@@ -239,3 +239,25 @@ func TestTheSignInIsCheckedBeforeAnythingElse(t *testing.T) {
 		})
 	}
 }
+
+// Asked while it cannot answer, pw code has not said that it has a model:
+// the next page asks again, and hears that one is needed.
+func TestAModelIsAskedForAgainOncePWCodeAnswers(t *testing.T) {
+	f := &fakePW{status: map[string]any{"machineId": "d9", "hostname": "login1"}}
+	f.routes = map[string]http.HandlerFunc{"POST /v1/sessions": func(w http.ResponseWriter, r *http.Request) { refuse(w, "model_invalid", tuiWords) }}
+	var down atomic.Bool
+	m, _ := droppingCluster(t, f, func(int32) bool { return down.Load() }, "TestStartBridgeHelper")
+	r := as("cy", http.MethodGet, "/api/chat/pwcode/model", "")
+	if _, err := m.pwcodeHereCached(r.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	down.Store(true)
+	pwSites().Daemon.CloseBridges()
+	if m.pwcodeNeedsModel(r) {
+		t.Error("a machine that does not answer said it needs a model")
+	}
+	down.Store(false)
+	if !m.pwcodeNeedsModel(r) {
+		t.Error("what it did not say was kept as having a model")
+	}
+}

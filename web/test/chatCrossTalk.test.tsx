@@ -455,6 +455,15 @@ describe('a new chat pw code answers, with no model for pw code', () => {
     }
   })
 
+  it('is closed once pw code is signed in and can say it has none', async () => {
+    needed = false
+    await show()
+    await opened()
+    needed = true
+    await act(async () => { window.dispatchEvent(new CustomEvent('ade-pwcode-signin', { detail: { signIn: { state: 'signed_in', machine: 'box', machineId: 'studio' } } })) })
+    await closed()
+  })
+
   it('opens once one is chosen, and the message carries it', async () => {
     await show()
     await closed()

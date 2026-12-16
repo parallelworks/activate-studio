@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -116,6 +117,13 @@ func (m *Module) pwcodeNeedsModel(r *http.Request) bool {
 		if id := jsonv.String(jsonv.Path(v, "id")); id != "" {
 			_, _ = h.client.Call(ctx, http.MethodDelete, "/v1/sessions/"+id, nil, 0)
 		}
+	}
+	// Only the daemon's own answer is kept: one not asked (the machine
+	// dropped the connection, or pw code there is not signed in) has said
+	// nothing of a model.
+	var said *pwcode.DaemonError
+	if err != nil && (!errors.As(err, &said) || said.Unreached) {
+		return false
 	}
 	needs := err != nil && err.Error() == pwcode.NoModel
 	m.pw.mu.Lock()

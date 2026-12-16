@@ -34,11 +34,15 @@ describe('pw code\'s sign-in after the Studio\'s', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let device: object = { state: 'none' }
     studio(() => ({ signIn: unsigned, device: null, offered: true }), () => device)
+    const shown = vi.fn()
+    Element.prototype.scrollIntoView = function () { shown(this.textContent) }
     const { rerender } = render(<PlatformSignInPanel key="a" />)
     await signIn()
     const step = await screen.findByTestId('second-sign-in')
     expect(step).toHaveTextContent('Step 2 of 2: sign pw code in on box')
     expect(step).toHaveTextContent('with a sign-in of its own')
+    // It may open below the part of the page that shows.
+    expect(shown).toHaveBeenLastCalledWith(expect.stringContaining('Step 2 of 2'))
     // The page around it may draw the panel anew.
     rerender(<PlatformSignInPanel key="b" />)
     fireEvent.click(await screen.findByTestId('pwcode-device-start'))

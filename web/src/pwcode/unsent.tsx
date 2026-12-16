@@ -12,15 +12,17 @@ export function setUnsent(conversationId: string | null | undefined, detail: str
   for (const l of [...listeners]) l()
 }
 
-/** Over the composer, folded: the error in the chat says in plain words
+/** Over the thread, folded: the error in the chat says in plain words
  *  that the machine took no connection, and this is what ssh said. */
 export function PWCodeUnsentDetail({ conversationId }: { conversationId: string | null }) {
   const detail = useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l) } }, () => said.get(conversationId ?? '') ?? '')
   if (!detail) return null
   return (
-    <details className="pwcode-unsent muted" data-testid="pwcode-unsent-detail">
-      <summary>Details of the message that was not sent</summary>
-      <code>{detail}</code>
-    </details>
+    <div className="cred-banner pwcode-notice">
+      <details className="pwcode-unsent muted" data-testid="pwcode-unsent-detail">
+        <summary>Details of the message that was not sent</summary>
+        <code>{detail}</code>
+      </details>
+    </div>
   )
 }

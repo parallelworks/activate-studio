@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, Callout } from '@parallelworks/ui'
 import { DeviceSignIn, SIGNIN_EVENT, type SignIn, signInBlocks, useSignInNow } from './signIn'
 
@@ -25,6 +25,14 @@ export const endSecondSignIn = (): void => set('')
 
 const OWN = 'studio'
 
+/** Brings what has just appeared into view, where the page shows less than
+ *  all of it. `on` changes as each step does. */
+export function useInView<T extends HTMLElement>(on: unknown) {
+  const ref = useRef<T>(null)
+  useEffect(() => { if (on) ref.current?.scrollIntoView?.({ block: 'nearest' }) }, [on])
+  return ref
+}
+
 export function SecondSignIn() {
   const now = useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l) } }, () => step)
   const { signIn, device, offered } = useSignInNow(OWN, now === 'asked')
@@ -38,14 +46,17 @@ export function SecondSignIn() {
     return () => window.removeEventListener(SIGNIN_EVENT, on)
   }, [now, signIn])
   const notNow = useCallback(() => endSecondSignIn(), [])
-  if (now === 'done') return <Callout tone="success" live title="pw code is signed in too">You can start a chat.</Callout>
-  if (now !== 'asked' || !offered || !signIn || !signInBlocks(signIn)) return null
+  const asks = now === 'asked' && !!offered && !!signIn && signInBlocks(signIn)
+  const [live, setLive] = useState(false)
+  const ref = useInView<HTMLDivElement>(now === 'done' ? now : asks && (live ? 'code' : 'asks'))
+  if (now === 'done') return <div ref={ref} className="second-sign-in"><Callout tone="success" live title="pw code is signed in too">You can start a chat.</Callout></div>
+  if (!asks || !signIn) return null
   return (
-    <div data-testid="second-sign-in">
+    <div ref={ref} className="second-sign-in" data-testid="second-sign-in">
       <Callout tone="info" live title={`Step 2 of 2: sign pw code in on ${signIn.machine}`}
         action={<Button variant="secondary" size="sm" onClick={notNow}>Not now</Button>}>
         <p>pw code answers your chats from {signIn.machine}, and reaches ACTIVATE with a sign-in of its own, kept in your home folder there.</p>
-        <DeviceSignIn machine={OWN} name={signIn.machine} device={device} />
+        <DeviceSignIn machine={OWN} name={signIn.machine} device={device} onLive={setLive} />
       </Callout>
     </div>
   )

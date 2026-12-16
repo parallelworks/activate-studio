@@ -17,6 +17,8 @@ it('folds what ssh said of a message that was not sent, until the next one', asy
   const note = screen.getByTestId('pwcode-unsent-detail')
   expect(note).toHaveTextContent('ssh: handshake failed: EOF')
   expect(note).not.toHaveAttribute('open')
+  // In a notice over the thread: alone in the chat's area it takes all of it.
+  expect(note.closest('.cred-banner')).not.toBeNull()
   await act(async () => { await ask('done', { finishReason: 'stop' }) })
   expect(screen.queryByTestId('pwcode-unsent-detail')).toBeNull()
 })
