@@ -1683,6 +1683,70 @@ def attach(u, name, text):
 SLOW_DIRS, SLOW_FILES = 40, 5000
 
 
+NEW = "/srv/new-studio"
+
+
+def new_studio(env=""):
+    """A second Studio on teamcluster, as olivia, with its own folders and no MAIN_LIBRARY_START but the one given."""
+    root("teamcluster", f"cd {NEW} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(grep -v ^MAIN_LIBRARY_START= /srv/studio/env) KB_ROOT={NEW}/kb INDEX_BASE={NEW}/base "
+                        f"STUDIO_DATA_DIR={NEW}/data PORT=7791 HOST=127.0.0.1 {env} /opt/studio/app/bin/studio-server >> {NEW}/server.log 2>&1 & echo $! > {NEW}/pid)")
+    for _ in range(60):
+        if root("teamcluster", "curl -fsS http://127.0.0.1:7791/healthz")[0] == 0:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def new_call(u, method, path, body=None):
+    cmd = (f"curl -sS -X {method} -H 'x-pw-user-token: {token(u)}' -H 'Origin: http://127.0.0.1:7791' -H 'Content-Type: application/json' -w '\\n%{{http_code}}' "
+           f"--data-binary @- 'http://127.0.0.1:7791{path}'")
+    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body or {}))
+    b, _, st = out.rpartition("\n")
+    return int(st or 0), b + err
+
+
+def new_stop():
+    root("teamcluster", f"p=$(cat {NEW}/pid) && kill $p; for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 0.25; done")
+
+
+@scenario("new-studio", "who may change files in the shared library of a new Studio, and of one that ran before and is launched again", fast=True)
+def new_studio_files():
+    fresh = f"rm -rf {NEW}; mkdir -p {NEW}/kb {NEW}/base/models {NEW}/data; echo a > {NEW}/kb/a.txt; chown -R olivia:olivia {NEW}"
+
+    def says(when, line, ada):
+        st, b = new_call("ada", "GET", "/api/config")
+        try:
+            main = next(l for l in json.loads(b)["libraries"] if l.get("primary"))
+        except (ValueError, KeyError, StopIteration):
+            main = {}
+        check(f"{when}: the line ada reads", main.get("access", {}).get("who") == line, f"{st} {main or b[:300]}")
+        st, b = new_call("ada", "POST", "/api/kb/mkdir", {"path": "by-ada-" + uuid.uuid4().hex[:6]})
+        check(f"{when}: a folder ada makes is {'made' if ada else 'refused'}", (st == 200) if ada else (st == 403 and "administrators" in b), f"{st} {b[:200]}")
+    root("teamcluster", fresh)
+    try:
+        if not check("a new Studio is up", new_studio(), root("teamcluster", f"tail -c 600 {NEW}/server.log")[1]):
+            return
+        says("new", "Everyone who signs in can read it. Administrators change files.", False)
+        st, b = new_call("olivia", "POST", "/api/kb/mkdir", {"path": "by-olivia"})
+        check("olivia, its administrator, makes one", st == 200, f"{st} {b[:200]}")
+        st, b = new_call("olivia", "PUT", "/api/settings", {"mainLibraryAdders": "everyone", "mainLibraryEditors": "admins"})
+        check("olivia: everyone may add", st == 200, f"{st} {b[:200]}")
+        new_stop()
+        check("started again, the form saying administrators", new_studio("MAIN_LIBRARY_START=admins"))
+        says("what olivia set stands", "Everyone who signs in can read it and add files. Administrators change files.", True)
+        new_stop()
+        root("teamcluster", f"rm {NEW}/base/settings.json")
+        check("one that ran before and never saved a setting, started by the new form", new_studio("MAIN_LIBRARY_START=admins"))
+        says("it keeps what it had", "Everyone who signs in can read it and change files.", True)
+        new_stop()
+        root("teamcluster", fresh)
+        check("a new one, the form saying everyone", new_studio("MAIN_LIBRARY_START=everyone"))
+        says("new, by the form", "Everyone who signs in can read it and change files.", True)
+    finally:
+        new_stop()
+        root("teamcluster", f"rm -rf {NEW}")
+
+
 @scenario("attach-my-library", "a chat attachment goes into the My library of a person who administers nothing, written as them; one with no My library is told how to make one", fast=True)
 def attach_my_library():
     # Names only: what is attached does not hang on how deep My library is indexed.

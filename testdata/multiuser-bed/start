@@ -99,6 +99,7 @@ STUDIO_HOME_CLUSTER=pw://olivia/teamcluster
 STUDIO_SELF_URL=https://studio.bed:8443/me/session/olivia/studio
 PW_USER=olivia
 STUDIO_ADMINS=olivia,group:studio-admins
+MAIN_LIBRARY_START=everyone
 CHAT_ENGINE=pwcode
 SWEEP_INTERVAL_SEC=86400
 STUDIO_UPDATE_URL=http://127.0.0.1:9/none

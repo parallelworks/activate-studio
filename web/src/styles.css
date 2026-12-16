@@ -2489,6 +2489,13 @@ a.identity-btn { text-decoration: none; }
 /* A path takes the whole line, so it is cut only where the card is narrow. */
 .lib-field-path dt { grid-column: 1; }
 .lib-field-path dd { grid-column: 2 / -1; }
+/* Access: who can open the library, and what its card lets one change of that. */
+.lib-field-who dt { align-self: start; padding-top: 1px; }
+.lib-who { display: flex; flex-direction: column; gap: 8px; max-width: var(--settings-measure); }
+.lib-who > p { margin: 0; }
+.lib-shares { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.lib-shares li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
+.lib-shares li > span { min-width: 0; overflow-wrap: anywhere; }
 .lib-path { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .lib-path > .machine-glyph { margin-right: 3px; }
 .lib-path-text { display: flex; min-width: 0; overflow: hidden; font-size: 12px; white-space: nowrap; }

@@ -8,7 +8,8 @@ type Access = FolderShare['access']
 
 const KIND_LABEL: Record<Kind, string> = { user: 'A person', group: 'A group', everyone: 'Every account' }
 
-function whom(s: FolderShare): string {
+/** Whom a folder is shared with, in words. */
+export function shareWhom(s: FolderShare): string {
   return s.kind === 'everyone' ? 'Every account' : s.kind === 'group' ? `Group ${s.name}` : s.name
 }
 
@@ -60,7 +61,7 @@ export function ShareDialog({ open, onClose, library, path }: {
     setBusy(s.id); setError('')
     try {
       await api.removeShare(library, s.id)
-      toast.success(`Stopped sharing with ${whom(s)}.`)
+      toast.success(`Stopped sharing with ${shareWhom(s)}.`)
       void load()
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy('') }
   }
@@ -79,7 +80,7 @@ export function ShareDialog({ open, onClose, library, path }: {
             <Table.Header />
             {shares.map(s => (
               <tr key={s.id}>
-                <Table.Item wrap>{whom(s)}</Table.Item>
+                <Table.Item wrap>{shareWhom(s)}</Table.Item>
                 <Table.Item>{s.access === 'write' ? 'Read and write' : 'Read'}</Table.Item>
                 <Table.Item>{s.recipients === 1 ? '1 library' : `${s.recipients} libraries`}</Table.Item>
                 <Table.Item><Button size="sm" variant="danger" loading={busy === s.id} disabled={!!busy} onClick={() => void stop(s)}>Stop sharing</Button></Table.Item>

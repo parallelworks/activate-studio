@@ -23,8 +23,9 @@ The names follow whether people sign in, so each mode has one My library.
   folder made that way before this rule, stored under the name My library,
   keeps its record and files and is shown by its folder's name
   (`libraries.UserDef.ShownLabel`); nothing stored changes.
-- Sign-in on: the main library is the one people share, read only for all
-  but its administrators, and its default name is **Shared library**
+- Sign-in on: the main library is the one people share, changed by its
+  administrators, and by others where Settings allows it. Its default name
+  is **Shared library**
   (`settings.MainLabelShared`). **My library** is each person's own folder
   on a remote computer (Add a library, a cluster, the folder, with **Use as
   My library** on), where their chats are saved. Any other folder
