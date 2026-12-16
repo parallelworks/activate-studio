@@ -45,7 +45,7 @@ func (x *Extractor) Legacy(ctx context.Context, path string) (string, error) {
 		return "", nil
 	}
 	defer func() { <-x.converts }()
-	run, err := office.Prepare(x.opt.Soffice, path, in, st.Size(), target)
+	run, err := office.Prepare(ctx, x.opt.Soffice, path, in, st.Size(), target)
 	if err != nil {
 		return "", err
 	}

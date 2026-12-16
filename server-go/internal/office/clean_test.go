@@ -80,7 +80,7 @@ func field(parts ...string) string {
 func cleaned(t *testing.T, b []byte) (map[string]string, []byte) {
 	t.Helper()
 	var out bytes.Buffer
-	if err := Clean(bytes.NewReader(b), int64(len(b)), &out); err != nil {
+	if err := Clean(t.Context(), bytes.NewReader(b), int64(len(b)), &out); err != nil {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
@@ -277,7 +277,7 @@ func TestRefusedPackages(t *testing.T) {
 			b = pack(t, mime, plain, file{"META-INF/manifest.xml", `<m><encryption-data/></m>`})
 		}
 		var no *Refused
-		err := Clean(bytes.NewReader(b), int64(len(b)), io.Discard)
+		err := Clean(t.Context(), bytes.NewReader(b), int64(len(b)), io.Discard)
 		if !errors.As(err, &no) {
 			t.Errorf("%s: %v", name, err)
 		} else if name == "a password" && no != errLocked {
@@ -288,7 +288,7 @@ func TestRefusedPackages(t *testing.T) {
 	b := odt(t, "<text:p>"+strings.Repeat("a", 4000)+"</text:p>")
 	for _, set := range []func(){func() { maxParts = 2 }, func() { maxParts, maxXML = 100, 1000 }, func() { maxXML, maxTotal = 1<<20, 1000 }} {
 		set()
-		if err := Clean(bytes.NewReader(b), int64(len(b)), io.Discard); err != errBig {
+		if err := Clean(t.Context(), bytes.NewReader(b), int64(len(b)), io.Discard); err != errBig {
 			t.Errorf("a package past the limits: %v", err)
 		}
 	}

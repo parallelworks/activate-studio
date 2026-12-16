@@ -3,7 +3,9 @@ package office
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"compress/gzip"
+	"context"
 	"errors"
 	"hash/crc32"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -18,12 +21,21 @@ import (
 var (
 	maxParts = 20_000
 	maxXML   = int64(128 << 20) // one XML part
-	maxTotal = int64(1 << 30)   // every part, unpacked
+	maxTotal = int64(1 << 30)   // what is unpacked of it, each time it is
+	maxAttrs = 1000             // of one element
+
+	// cleanWithin is how long one document may take.
+	cleanWithin = 20 * time.Second
 )
+
+// cleaning has a place for each document cleaned at a time: one takes a
+// core, and memory of several times its largest part.
+var cleaning = make(chan struct{}, 2)
 
 var (
 	errDamaged = &Refused{"This document is damaged or is made in a way the Studio does not convert, so its pages are not shown.", "damaged, or made in a way the Studio does not convert"}
 	errBig     = &Refused{"This document is too large to convert, so its pages are not shown.", "too large"}
+	errSlow    = &Refused{"This document takes too long to read, so its pages are not shown.", "takes too long to read"}
 )
 
 var typeRe = regexp.MustCompile(`^application/vnd\.oasis\.opendocument\.[a-z-]+$`)
@@ -41,8 +53,9 @@ type partKind int
 const (
 	partLeftOut partKind = iota
 	partXML
-	partAsIs // a picture or a font, which names no other file
-	partType // OpenDocument's mimetype
+	partPicture  // of pixels, kept as it is
+	partMetafile // a drawing in records (metafile.go)
+	partType     // OpenDocument's mimetype
 )
 
 type part struct {
@@ -51,17 +64,87 @@ type part struct {
 }
 
 type pkg struct {
+	ctx    context.Context
 	format format
 	parts  map[string]*part
 	order  []string
 	links  map[string]map[string]link // relationships, by part and id
-	total  int64
+	total  int64                      // what was unpacked so far
+}
+
+// counted reads for p, up to what one document may unpack and while it has
+// time.
+type counted struct {
+	p *pkg
+	r io.Reader
+}
+
+func (c *counted) Read(b []byte) (int, error) {
+	if err := c.p.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := c.r.Read(b)
+	if c.p.total += int64(n); c.p.total > maxTotal {
+		return n, errBig
+	}
+	return n, err
+}
+
+// kept is err where it ends the whole document: a limit, or no more time;
+// nil where it is one part that cannot be read.
+func (p *pkg) kept(err error) error {
+	if e := p.ctx.Err(); e != nil {
+		return e
+	}
+	var no *Refused
+	if errors.As(err, &no) {
+		return no
+	}
+	return nil
+}
+
+// failed is the error of a part that could not be read.
+func (p *pkg) failed(err error) error {
+	if kept := p.kept(err); kept != nil {
+		return kept
+	}
+	return errDamaged
+}
+
+// open unpacks a part.
+func (p *pkg) open(f *zip.File) (io.Reader, func() error, error) {
+	r, err := f.Open()
+	if err != nil {
+		return nil, nil, errDamaged
+	}
+	return &counted{p, r}, r.Close, nil
 }
 
 // Clean writes the package in src to w anew: the parts of known kinds, each
-// name once, the XML ones without the addresses that lead out of it. The
-// error is a *Refused for a package that cannot be read for certain.
-func Clean(src io.ReaderAt, size int64, w io.Writer) error {
+// name once, the XML ones without the addresses that lead out of it and
+// metafiles without what is no drawing. The error is a *Refused for a
+// package that cannot be read for certain, or not within cleanWithin, and
+// ctx's where that ended it. Two are cleaned at a time.
+func Clean(ctx context.Context, src io.ReaderAt, size int64, w io.Writer) error {
+	select {
+	case cleaning <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-cleaning }()
+	within, cancel := context.WithTimeout(ctx, cleanWithin)
+	defer cancel()
+	err := clean(within, src, size, w)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if within.Err() != nil && err != nil {
+		return errSlow
+	}
+	return err
+}
+
+func clean(ctx context.Context, src io.ReaderAt, size int64, w io.Writer) error {
 	z, err := zip.NewReader(src, size)
 	if err != nil {
 		return errDamaged
@@ -69,7 +152,10 @@ func Clean(src io.ReaderAt, size int64, w io.Writer) error {
 	if len(z.File) > maxParts {
 		return errBig
 	}
-	p := &pkg{parts: map[string]*part{}, links: map[string]map[string]link{}}
+	if !apart(z.File) {
+		return errDamaged
+	}
+	p := &pkg{ctx: ctx, parts: map[string]*part{}, links: map[string]map[string]link{}}
 	seen := map[string]bool{}
 	for _, f := range z.File {
 		if strings.HasSuffix(f.Name, "/") {
@@ -104,9 +190,18 @@ func Clean(src io.ReaderAt, size int64, w io.Writer) error {
 		}
 		head, err := p.head(pt.f)
 		if err != nil {
-			return errDamaged
+			return p.failed(err)
 		}
 		pt.kind = p.kindOf(name, head)
+		if pt.kind == partMetafile {
+			b, err := p.metafile(name)
+			if err != nil {
+				return err
+			}
+			if b == nil {
+				pt.kind = partLeftOut
+			}
+		}
 		// What a document keeps beside its pages, in any form: one that
 		// cannot be read is left out, and the pages are still shown.
 		if pt.kind == partXML && strings.HasPrefix(strings.ToLower(name), "customxml/") && !p.readable(name) {
@@ -139,10 +234,32 @@ func Clean(src io.ReaderAt, size int64, w io.Writer) error {
 	return out.Close()
 }
 
+// apart says whether no two parts share bytes of the file: one packed run
+// listed many times unpacks to as many times its size.
+func apart(files []*zip.File) bool {
+	type span struct{ from, to int64 }
+	var at []span
+	for _, f := range files {
+		data, err := f.DataOffset()
+		if err != nil || f.CompressedSize64 > 1<<40 {
+			return false
+		}
+		// The part's own header is before its data: 30 bytes and its name.
+		at = append(at, span{data - 30 - int64(len(f.Name)), data + int64(f.CompressedSize64)})
+	}
+	slices.SortFunc(at, func(a, b span) int { return cmp.Compare(a.from, b.from) })
+	for i := 1; i < len(at); i++ {
+		if at[i].from < at[i-1].to {
+			return false
+		}
+	}
+	return true
+}
+
 // readable says whether a part is XML that can be written anew.
 func (p *pkg) readable(name string) bool {
 	in, err := p.read(name)
-	return err == nil && walkXML(in, nil, rules{start: func(*node) bool { return true }}) == nil
+	return err == nil && walkXML(p.ctx, in, nil, rules{start: func(*node) bool { return true }}) == nil
 }
 
 // encrypted says whether an OpenDocument package's list of parts has one
@@ -208,54 +325,54 @@ func (p *pkg) kindOf(name string, head []byte) partKind {
 	switch {
 	case bytes.HasPrefix(text, []byte("<")):
 		return partXML
-	case isPicture(head), isFont(head):
-		return partAsIs
-	case path.Ext(low) == ".odttf" && p.format == openXML:
-		return partAsIs // a font with its first bytes disguised
+	case isPicture(head):
+		return partPicture
+	case isMetafile(head):
+		return partMetafile
 	case bytes.HasPrefix(head, []byte("\x1f\x8b")):
 		// Windows metafiles are kept packed (.emz, .wmz).
 		if z, err := gzip.NewReader(bytes.NewReader(head)); err == nil {
 			in := make([]byte, 64)
 			n, _ := io.ReadFull(z, in)
 			if isMetafile(in[:n]) {
-				return partAsIs
+				return partMetafile
 			}
 		}
 	}
 	return partLeftOut
 }
 
+// isPicture says whether what begins with b is a picture of pixels. Fonts
+// are none of the kept kinds: a page is drawn with the fonts of the
+// machine.
 func isPicture(b []byte) bool {
 	for _, s := range []string{"\x89PNG\r\n\x1a\n", "\xff\xd8\xff", "GIF87a", "GIF89a", "II*\x00", "MM\x00*"} {
 		if bytes.HasPrefix(b, []byte(s)) {
 			return true
 		}
 	}
-	return len(b) >= 26 && bytes.HasPrefix(b, []byte("BM")) ||
-		len(b) >= 12 && bytes.HasPrefix(b, []byte("RIFF")) && string(b[8:12]) == "WEBP" || isMetafile(b)
+	// A bitmap's two letters begin other files too: LibreOffice looks at
+	// its reserved bytes or its header's size.
+	return len(b) >= 26 && bytes.HasPrefix(b, []byte("BM")) && bytes.Equal(b[6:10], make([]byte, 4)) && (b[14] == 12 || b[14] >= 40) && b[15] == 0 ||
+		len(b) >= 12 && bytes.HasPrefix(b, []byte("RIFF")) && string(b[8:12]) == "WEBP" && !otherRe.Match(b)
 }
+
+// otherRe finds what LibreOffice takes a file for by words near its
+// beginning, which it looks for before it looks for WEBP.
+var otherRe = regexp.MustCompile(`(?i)<svg|<\?xml|<!doctype|%PDF|%!PS|SECTION|PCD_|XPM|#define`)
 
 func isMetafile(b []byte) bool {
 	return bytes.HasPrefix(b, []byte("\xd7\xcd\xc6\x9a")) || bytes.HasPrefix(b, []byte("\x01\x00\x09\x00\x00\x03")) ||
 		len(b) >= 44 && bytes.HasPrefix(b, []byte("\x01\x00\x00\x00")) && string(b[40:44]) == " EMF"
 }
 
-func isFont(b []byte) bool {
-	for _, s := range []string{"\x00\x01\x00\x00", "OTTO", "true", "ttcf", "wOFF", "wOF2"} {
-		if bytes.HasPrefix(b, []byte(s)) {
-			return true
-		}
-	}
-	return false
-}
-
 // head is the first bytes of a part.
 func (p *pkg) head(f *zip.File) ([]byte, error) {
-	r, err := f.Open()
+	r, shut, err := p.open(f)
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
+	defer shut()
 	b := make([]byte, 4096)
 	n, err := io.ReadFull(r, b)
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
@@ -264,16 +381,16 @@ func (p *pkg) head(f *zip.File) ([]byte, error) {
 	return b[:n], nil
 }
 
-// read is an XML part whole.
+// read is a part whole.
 func (p *pkg) read(name string) ([]byte, error) {
-	r, err := p.parts[name].f.Open()
+	r, shut, err := p.open(p.parts[name].f)
 	if err != nil {
-		return nil, errDamaged
+		return nil, err
 	}
-	defer r.Close()
+	defer shut()
 	b, err := io.ReadAll(io.LimitReader(r, maxXML+1))
 	if err != nil {
-		return nil, errDamaged
+		return nil, p.failed(err)
 	}
 	if int64(len(b)) > maxXML {
 		return nil, errBig
@@ -288,22 +405,28 @@ func (p *pkg) write(out *zip.Writer, name string) error {
 	}
 	var from io.Reader
 	switch pt.kind {
-	case partAsIs:
-		r, err := pt.f.Open()
+	case partPicture:
+		r, shut, err := p.open(pt.f)
 		if err != nil {
-			return errDamaged
+			return err
 		}
-		defer r.Close()
+		defer shut()
 		// What was looked at is what is written.
 		head := make([]byte, 4096)
 		n, err := io.ReadFull(r, head)
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			return errDamaged
+			return p.failed(err)
 		}
-		if p.kindOf(name, head[:n]) != partAsIs {
+		if p.kindOf(name, head[:n]) != partPicture {
 			return errDamaged
 		}
 		from = io.MultiReader(bytes.NewReader(head[:n]), r)
+	case partMetafile:
+		b, err := p.metafile(name)
+		if err != nil {
+			return err
+		}
+		from = bytes.NewReader(b)
 	case partType:
 		b, err := p.read(name)
 		if err != nil {
@@ -338,13 +461,8 @@ func (p *pkg) write(out *zip.Writer, name string) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(w, io.LimitReader(from, maxTotal-p.total+1))
-	p.total += n
-	if p.total > maxTotal {
-		return errBig
-	}
-	var bad *Refused
-	if err != nil && !errors.As(err, &bad) && (errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF)) {
+	_, err = io.Copy(w, from)
+	if err != nil && (errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF)) {
 		return errDamaged
 	}
 	return err

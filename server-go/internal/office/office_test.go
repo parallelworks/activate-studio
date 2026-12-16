@@ -47,7 +47,7 @@ func TestARunHasAProfileOfItsOwn(t *testing.T) {
 	bin, doc := install(t, schema), odt(t, "<text:p>hello</text:p>")
 	var dirs []string
 	for range 2 {
-		r, err := Prepare(bin, "folder/my file.odt", bytes.NewReader(doc), int64(len(doc)), "pdf")
+		r, err := Prepare(t.Context(), bin, "folder/my file.odt", bytes.NewReader(doc), int64(len(doc)), "pdf")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +104,7 @@ func TestWhatIsHandedOver(t *testing.T) {
 		{"a compound file of something else", "a.doc", knows, append([]byte("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"), make([]byte, 2000)...), errDamaged},
 		{"nothing", "a.doc", knows, nil, errNotDoc},
 	} {
-		r, err := Prepare(c.bin, c.name, bytes.NewReader(c.data), int64(len(c.data)), "pdf")
+		r, err := Prepare(t.Context(), c.bin, c.name, bytes.NewReader(c.data), int64(len(c.data)), "pdf")
 		if err != c.want && !(c.want != nil && errors.Is(err, c.want)) {
 			t.Errorf("%s: %v", c.what, err)
 		}
@@ -169,7 +169,7 @@ func TestLibreOfficeReachesNothing(t *testing.T) {
 	convert := func(settled, clean bool) int32 {
 		t.Helper()
 		asked.Store(0)
-		r, err := Prepare(bin, "a.odt", bytes.NewReader(doc), int64(len(doc)), "pdf")
+		r, err := Prepare(t.Context(), bin, "a.odt", bytes.NewReader(doc), int64(len(doc)), "pdf")
 		if err != nil {
 			t.Fatal(err)
 		}
