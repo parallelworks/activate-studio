@@ -147,6 +147,14 @@ gh workflow run container-go.yml --ref vX.Y -f release=vX.Y   # only if linux-ap
 
 A published tag is never moved or deleted: installs may already have it. A fix is a new version.
 
+### A Stable release without what `main` holds
+
+Where a fix goes to Stable and what `main` holds since does not, the release is cut from a branch of its own:
+
+1. Push `release-X.Y` at the last Stable release's tag, and open the pull request against it: the changes, and the `vX.Y` section of `CHANGELOG.md`.
+2. Merge it on green, then run `RELEASE_BRANCH=release-X.Y deploy/release_stable.sh vX.Y notes.md`, with the script as it is on that branch.
+3. Bring the same changes and the same change log section to `main` as a pull request, its number added to the section's headings. The next release from `main` needs that section: `vX.Y` is not an ancestor of `main`, and the script takes what the section names as released.
+
 ## When a build fails
 
 Read the failed step's log first (`gh run view RUN_ID --log-failed`). Then:
