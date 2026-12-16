@@ -338,6 +338,28 @@ func (m *Module) sharedOut(owner, id string) bool {
 	return false
 }
 
+// sharing is whom owner shared folders of their library id with, each
+// account and group once.
+func (m *Module) sharing(owner, id string) libraries.Sharing {
+	var out libraries.Sharing
+	seen := map[string]bool{}
+	for _, s := range m.cachedShares() {
+		if s.Owner != owner || s.Space != id || seen[s.who()] {
+			continue
+		}
+		seen[s.who()] = true
+		switch s.Kind {
+		case "user":
+			out.People++
+		case "group":
+			out.Groups++
+		case "everyone":
+			out.Everyone = true
+		}
+	}
+	return out
+}
+
 // cachedShares is the registry, read again when the file changes: the
 // libraries are listed on most requests.
 func (m *Module) cachedShares() []Share {

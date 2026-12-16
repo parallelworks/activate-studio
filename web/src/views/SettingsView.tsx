@@ -187,12 +187,6 @@ const CLAUDE_CODE: SelectItem<NonNullable<Effective['claudeCodeAccounts']>>[] = 
   { value: 'off', label: 'Off' },
 ]
 
-const MAIN_LIBRARY_ACCESS: SelectItem<MainLibraryAccess>[] = [
-  { value: 'write', label: 'Everyone who signs in' },
-  { value: 'add', label: 'Everyone adds; administrators change' },
-  { value: 'admins', label: 'Administrators only' },
-]
-
 /** Claude Code accounts as they stand for the viewer (GET /api/settings). */
 interface ClaudeCodeState { on: boolean; personal: boolean; locked?: string }
 
@@ -554,6 +548,14 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
     if (setupAvailable) window.dispatchEvent(new Event('ade:setup-open'))
   }, [setupAsked, setupKnown, setupAvailable])
 
+  // Who may change files in the main library, on its card: saved at once.
+  const saveMainFiles = async (v: MainLibraryAccess) => {
+    const patch = mainLibrarySettings(v)
+    const res = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) })
+    const data = await res.json().catch(() => ({})) as { error?: string }
+    if (!res.ok) throw new Error(data.error ?? `${res.status}`)
+    setForm(f => f && { ...f, ...patch })
+  }
   const save = async (where: string, reload = true) => {
     if (!form) return
     setBusy(true)
@@ -879,26 +881,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <Tabs label="Indexing settings" items={INDEXING_TABS.filter(t => t.value !== 'embedding' || savedEmbedPreview)}
                 value={tab === 'embedding' && !savedEmbedPreview ? INDEXING_TABS[0].value : tab} onValueChange={v => goSection(v)} className="settings-tabs">
                 <TabPanel value="libraries">
-                  <LibrariesSection heading={false} />
-                  {me?.authEnabled && (
-                    <Locked why={locked}>
-                      <div className="ix-cards" data-testid="main-library-adders">
-                        <IndexGroup title="Changing the main library" help="Who may add, edit and delete files in the main library.">
-                          <Field label="Who may change files"
-                            description={<>
-                              The main library is written by the Studio's own account, and everyone who signs in to this
-                              Studio can read it. Everyone who signs in may add, edit, rename, move, label and delete
-                              there, or only add new files and folders, or only read. Administrators always may. Each
-                              change is recorded in the app log with the account that made it.
-                            </>}>
-                            <Select items={MAIN_LIBRARY_ACCESS} value={mainLibraryAccess(form)} aria-label="Who may change files in the main library"
-                              onValueChange={v => v && setForm({ ...form, ...mainLibrarySettings(v) })} />
-                          </Field>
-                        </IndexGroup>
-                      </div>
-                      {saveRow('main-adders', false)}
-                    </Locked>
-                  )}
+                  <LibrariesSection heading={false}
+                    mainFiles={me?.authEnabled && !locked ? { value: mainLibraryAccess(form), save: saveMainFiles } : undefined} />
                   {me?.authEnabled && (
                     <Locked why={locked}>
                       <div className="ix-cards" data-testid="query-exporters">

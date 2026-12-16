@@ -320,6 +320,32 @@ func RuleOf(a *app.App) Rule {
 	return Rule{e.MainLibraryAdders, e.MainLibraryEditors}
 }
 
+// Says is who can open one of the deployment's libraries and, for the main
+// library (main), who changes its files: the line on its card and in the
+// library picker of a Studio with sign-in.
+func Says(a *app.App, main bool) string {
+	people := "Everyone who signs in"
+	read := people + " can read it"
+	if !a.Cfg.Auth.Required {
+		// A request with no sign-in is answered too, and never writes.
+		read = "Everyone who can reach this Studio can read it"
+	}
+	rule := RuleOf(a)
+	switch {
+	case !main:
+		return read + "."
+	case rule.Adders == AddersAdmins:
+		return read + ". Administrators change files."
+	case rule.Editors == EditorsAdmins && a.Cfg.Auth.Required:
+		return read + " and add files. Administrators change files."
+	case rule.Editors == EditorsAdmins:
+		return read + ". " + people + " can add files, and administrators change them."
+	case a.Cfg.Auth.Required:
+		return read + " and change files."
+	}
+	return read + ". " + people + " can change files."
+}
+
 // Account is who a change in r is recorded as: the signed-in person's
 // user name (or id), else the deployment's owner (PW_USER) on a Studio
 // without sign-in, else "local".
