@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
@@ -117,7 +118,7 @@ func (m *Module) proxyErr(w http.ResponseWriter, r *http.Request, c *conversatio
 func problemOf(err error) (int, string) {
 	var de *pwcode.DaemonError
 	if errors.As(err, &de) {
-		return de.Status, strings.TrimPrefix(de.Message, "pw code daemon: ")
+		return de.Status, strings.TrimPrefix(pwssh.Plain(de.Message), "pw code daemon: ")
 	}
 	status := http.StatusBadGateway
 	if s := apiStatus(err); s != 0 {

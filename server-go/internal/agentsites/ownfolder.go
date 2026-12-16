@@ -29,11 +29,7 @@ func (s *Sites) OwnFolder(ctx context.Context, site, key, dir string) *OwnFolder
 }
 
 func (f *OwnFolder) run(script string) (string, error) {
-	args := []string{"ssh"}
-	if h := f.s.platformHost(); h != "" {
-		args = append(args, "--platform-host", h)
-	}
-	out, err := f.s.pwWithKey(f.ctx, append(args, f.site, remote.Sh(`cd -- "$1" && `+script, f.dir)), f.key)
+	out, err := f.s.onSite(f.ctx, f.site, f.key, remote.Sh(`cd -- "$1" && `+script, f.dir))
 	return trimJS(out), err
 }
 

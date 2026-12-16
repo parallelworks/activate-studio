@@ -29,6 +29,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 )
 
 // ProtocolVersion is the daemon API this client speaks.
@@ -47,12 +48,28 @@ type DaemonError struct {
 	// said.
 	Unreached bool
 	Site      string
+	// dropped: the connection to Site closed before the login (pwssh), so
+	// nothing of the request was sent; Message says so in plain words.
+	dropped *pwssh.DroppedError
 	// stale: it failed on a kept bridge whose proxy had gone, before it
 	// reached a daemon (bridge.go), so it may be sent again.
 	stale bool
 }
 
 func (e *DaemonError) Error() string { return e.Message }
+
+// Unwrap is the connection that was dropped, where one was.
+func (e *DaemonError) Unwrap() error {
+	if e.dropped == nil {
+		return nil
+	}
+	return e.dropped
+}
+
+// droppedError is d as a failed daemon request.
+func droppedError(d *pwssh.DroppedError) *DaemonError {
+	return &DaemonError{Message: d.Error(), Unreached: true, Site: d.Site, dropped: d}
+}
 
 // Client is where daemon requests go: this host's socket, or another
 // machine's daemon through the bridge.
@@ -383,6 +400,9 @@ func transportError(ctx context.Context, err error) error {
 	}
 	if pe := OnAnotherPlatform(err); pe != nil {
 		return pe
+	}
+	if d := pwssh.Of(err); d != nil {
+		return droppedError(d)
 	}
 	var st *errStale
 	return &DaemonError{Message: "pw code daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
