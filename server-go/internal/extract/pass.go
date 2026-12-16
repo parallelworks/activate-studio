@@ -420,7 +420,7 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, st os.Fi
 		r.Action = Skipped
 		return r
 	}
-	text, complete, err := x.Image(ctx, src)
+	text, complete, err := x.Image(ctx, src, r.Rel)
 	if err != nil {
 		r.Action, r.Err = Failed, err
 		return r
