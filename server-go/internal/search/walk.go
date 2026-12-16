@@ -20,7 +20,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
-	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
@@ -130,30 +129,13 @@ func jsSlice(s string, n int) string {
 	return utf16String(u[:n])
 }
 
-// textHeld says whether the text an index holds for rel may be shown: in
-// the main library, not that of a link leading where its files are not
-// opened (internal/reach), which stays in the index until it is written
-// again.
-func (e *Engine) textHeld(indexRoot, rel string) bool {
-	if indexRoot != "" && indexRoot != e.GufiIndex || e.KBRoot == "" {
-		return true
-	}
-	return !reach.Refused(reach.Check(e.KBRoot, filepath.Join(e.KBRoot, filepath.FromSlash(rel))))
-}
-
-// heldRows is rows without the text textHeld holds back.
-func (e *Engine) heldRows(rows []gufi.WalkRow) []gufi.WalkRow {
-	return slices.DeleteFunc(rows, func(r gufi.WalkRow) bool {
-		return (r.Kind == gufi.KindFTS || r.Kind == gufi.KindVector) && r.Root == e.GufiIndex && !e.textHeld(r.Root, r.Path)
-	})
-}
-
 // WalkSearch is walkSearch: one walk over one or more index roots on one
 // machine, local roots in one gufi_query, a remote host's in one command.
 func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimits, roots []string, vectors []gufi.QueryVector, refine *gufi.RefineSpec) ([]gufi.WalkRow, error) {
 	if len(roots) == 0 {
 		return nil, nil
 	}
+	shows := e.showsText()
 	isRemote := strings.HasPrefix(roots[0], libraries.RemotePrefix)
 	printed := make([]string, len(roots))
 	for i, r := range roots {
@@ -186,7 +168,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 			if err != nil {
 				return nil, err
 			}
-			return e.heldRows(gufi.WalkRows(out, printed, roots)), nil
+			return e.shownRows(gufi.WalkRows(out, printed, roots), shows), nil
 		}
 		lim.Guard = false
 		stages = gufi.OnePassStages(text, lim, printed, vectors, refine)
@@ -203,7 +185,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if err != nil {
 		return nil, err
 	}
-	return e.heldRows(gufi.WalkRows(out, printed, roots)), nil
+	return e.shownRows(gufi.WalkRows(out, printed, roots), shows), nil
 }
 
 // walkOnce runs a walk's stages; current false is for a GUFI before
@@ -252,6 +234,7 @@ func (e *Engine) walkOnce(ctx context.Context, stages, roots, printed []string, 
 // SearchWordsAndNames is searchWordsAndNames: full-text and name matches of
 // one library in one walk (the gufi_vt search setting's path).
 func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit, nameLimit int, indexRoot string) (fts, names []gufi.SearchHit, err error) {
+	shows := e.showsText()
 	parsed := gufi.ParseSearchQuery(text)
 	expr := ""
 	if ftsLimit > 0 {
@@ -300,7 +283,7 @@ func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit,
 		if staging.In(h.Path) {
 			continue
 		}
-		if r[0] == "f" && !e.textHeld(indexRoot, h.Path) {
+		if r[0] == "f" && !shows(indexRoot, h.Path) {
 			continue
 		}
 		if r[0] == "f" {
@@ -496,6 +479,7 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 	if indexRoot == "" {
 		indexRoot = e.GufiIndex
 	}
+	shows := e.showsText()
 	if !e.vectorsAvailable() {
 		return nil, nil
 	}
@@ -571,7 +555,7 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		if p[1] != "." && p[1] != "" {
 			pth = p[1] + "/" + p[2]
 		}
-		if staging.In(pth) || !e.textHeld(indexRoot, pth) {
+		if staging.In(pth) || !shows(indexRoot, pth) {
 			continue
 		}
 		hits = append(hits, gufi.SearchHit{Path: pth, Name: p[2], Snippet: gufi.WithoutProvenance(gufi.PassageSnippet(strings.Join(p[4:], " "))), Score: dist, Mode: gufi.KindVector})
