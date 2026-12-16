@@ -76,6 +76,8 @@ func paintBar(color string) {
 	}
 	// The pop-ups' captions too (popup_windows.go).
 	paintPopupBars(caption, text, dark)
+	// And the menu bar under the caption (menubar_windows.go).
+	paintMenuBar(ctx, caption, text, dim, dark)
 }
 
 // barOptions is the theme and caption colors the window opens with: the
@@ -98,4 +100,5 @@ func barAttach(ctx context.Context) {
 	bar.mu.Lock()
 	bar.ctx = ctx
 	bar.mu.Unlock()
+	attachMenuBar(ctx)
 }

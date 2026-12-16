@@ -139,6 +139,8 @@ public static class StudioWin {
   // DWMWA_EXTENDED_FRAME_BOUNDS (9): the frame as drawn, without the invisible resize border.
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct MENUBARINFO { public int cbSize; public RECT rcBar; public IntPtr hMenu, hwndMenu; public int flags; }
+  [DllImport("user32.dll")] public static extern bool GetMenuBarInfo(IntPtr h, int idObject, int idItem, ref MENUBARINFO mbi);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
 
@@ -1233,6 +1235,24 @@ function PrintedCaptionColor([IntPtr]$Window) {
   $bmp.Dispose()
   return $color
 }
+# The menu bar's colour as PrintWindow draws it: right of its last item,
+# halfway down, where only the bar's own background is.
+function MenuBarColor([IntPtr]$Window) {
+  $mbi = New-Object StudioWin+MENUBARINFO
+  $mbi.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($mbi)
+  if (-not [StudioWin]::GetMenuBarInfo($Window, -3, 0, [ref]$mbi)) { return $null }
+  $r = WindowRect $Window
+  $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+  $bmp = New-Object Drawing.Bitmap $w, $h
+  $gr = [Drawing.Graphics]::FromImage($bmp)
+  $hdc = $gr.GetHdc()
+  $printed = [StudioWin]::PrintWindow($Window, $hdc, 2)
+  $gr.ReleaseHdc($hdc); $gr.Dispose()
+  $color = $null
+  if ($printed) { $color = $bmp.GetPixel($mbi.rcBar.Right - $r.Left - 30, [int](($mbi.rcBar.Top + $mbi.rcBar.Bottom) / 2) - $r.Top) }
+  $bmp.Dispose()
+  return $color
+}
 function HexColor([string]$Hex) {
   $Hex = $Hex.Trim().TrimStart('#')
   return [Drawing.Color]::FromArgb([Convert]::ToInt32($Hex.Substring(0, 2), 16), [Convert]::ToInt32($Hex.Substring(2, 2), 16), [Convert]::ToInt32($Hex.Substring(4, 2), 16))
@@ -1285,6 +1305,15 @@ if (Wait-Ready $h3) {
     } elseif ($build -ge 22000) {
       $wc = HexColor $want
       Check "the caption is the $theme page's colour $((Rgb $wc)) ($(Rgb $seen), $how)" { Near $seen $wc }
+      # The menu bar under it: the page's colour when dark, Windows' own light bar when light.
+      $mb = MenuBarColor $hw
+      if ($null -eq $mb) {
+        Bad "the $theme menu bar could not be read"
+      } elseif ($theme -eq 'dark') {
+        Check "the menu bar is the dark page's colour $((Rgb $wc)) ($(Rgb $mb))" { Near $mb $wc }
+      } else {
+        Check "the menu bar is light under the light page ($(Rgb $mb))" { ($mb.R + $mb.G + $mb.B) / 3 -gt 200 }
+      }
     } elseif ($theme -eq 'dark') {
       # Windows 10 has no caption colour, only its dark caption.
       Check "Windows 10: the dark page has the dark caption (the screen shows $(Rgb $seen))" { ($seen.R + $seen.G + $seen.B) / 3 -lt 100 }
