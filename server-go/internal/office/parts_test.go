@@ -375,3 +375,28 @@ func TestFormulasAndFieldsAreReadInOrder(t *testing.T) {
 func xlsx(t *testing.T, rows string) []byte {
 	return docx(t, "<w:p/>", "", file{"xl/worksheets/sheet1.xml", `<worksheet>` + rows + `</worksheet>`})
 }
+
+// A see-through picture in a metafile is laid on white: LibreOffice draws
+// the record without its transparency, black where there is nothing.
+func TestSeeThroughPicturesAreLaidOnWhite(t *testing.T) {
+	blend := func(constant, format byte, pixels []byte) []byte {
+		return emfRecord(114, le(make([]byte, 32), []byte{0, 0, constant, format}, make([]byte, 40), uint32(108), uint32(40), uint32(148), uint32(len(pixels)), int32(2), int32(1),
+			uint32(40), int32(2), int32(1), uint16(1), uint16(32), make([]byte, 24), pixels))
+	}
+	in := []byte{0, 0, 0, 0, 10, 20, 30, 128}
+	for _, c := range []struct {
+		constant, format byte
+		want             []byte
+	}{{255, 1, []byte{255, 255, 255, 255, 137, 147, 157, 255}}, {255, 0, in}, {0, 1, []byte{255, 255, 255, 255, 255, 255, 255, 255}}} {
+		got := metafile(emf(blend(c.constant, c.format, in)))
+		if want := emf(blend(c.constant, c.format, c.want)); !bytes.Equal(got, want) {
+			t.Errorf("%d %d:\n got %v\nwant %v", c.constant, c.format, got, want)
+		}
+	}
+	// One whose pixels are not where it says.
+	bad := blend(255, 1, in)
+	order.PutUint32(bad[96:], 4000)
+	if got := metafile(emf(bad, line)); !bytes.Equal(got, emf(line)) {
+		t.Errorf("pixels past the end: %v", got)
+	}
+}
