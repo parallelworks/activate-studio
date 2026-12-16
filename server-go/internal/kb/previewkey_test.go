@@ -1,7 +1,10 @@
 package kb
 
 import (
+	"archive/zip"
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,7 +49,7 @@ func TestRenderingsAreKeptByLibraryAndOwner(t *testing.T) {
 	roots := Roots{KBRoot: filepath.Join(base, "kb"), IndexBase: filepath.Join(base, "state"), IndexDir: filepath.Join(base, "state")}
 	// Stands for LibreOffice: the document is its PDF already.
 	office := filepath.Join(base, "soffice")
-	if err := os.WriteFile(office, []byte("#!/bin/sh\nb=$(basename \"$6\"); cp \"$6\" \"$5/${b%.*}.pdf\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(office, []byte("#!/bin/sh\nb=$(basename \"$7\"); cp \"$7\" \"$6/${b%.*}.pdf\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SOFFICE_BIN", office)
@@ -54,6 +57,9 @@ func TestRenderingsAreKeptByLibraryAndOwner(t *testing.T) {
 	files := map[string][]byte{}
 	for i, f := range []string{"aaaa/plan.pdf", "aaaa/notes.docx", "bbbb/plan.pdf", "bbbb/notes.docx"} {
 		files[f] = onePage(100 + 10*i)
+		if strings.HasSuffix(f, ".docx") {
+			files[f] = wordFile(t, "notes of "+f)
+		}
 	}
 	old := LibraryResolver
 	LibraryResolver = &ownersStub{files: files}
@@ -70,13 +76,13 @@ func TestRenderingsAreKeptByLibraryAndOwner(t *testing.T) {
 		return w.Body.String()
 	}
 	for _, o := range []string{"aaaa", "bbbb"} {
-		if got := get(o, "pdf", "notes.docx", m.pdf); got != string(files[o+"/notes.docx"]) {
+		if got := get(o, "pdf", "notes.docx", m.pdf); wordText(t, got) != "notes of "+o+"/notes.docx" {
 			t.Errorf("%s: not the PDF of their file", o)
 		}
 		get(o, "pdf-page", "plan.pdf", m.pdfPage)
 		key := "u-space-studio@" + o
 		for _, f := range []string{
-			filepath.Join(roots.Renderings(key), "pdf", "notes.pdf"),
+			filepath.Join(roots.Renderings(key), "office", "notes.pdf"),
 			filepath.Join(roots.Renderings(key), "pages", "plan.pdf", "p1.png"),
 		} {
 			if !exists(f) {
@@ -84,12 +90,61 @@ func TestRenderingsAreKeptByLibraryAndOwner(t *testing.T) {
 			}
 		}
 	}
-	if exists(filepath.Join(roots.Renderings(""), "pdf", "notes.pdf")) {
+	if exists(filepath.Join(roots.Renderings(""), "office", "notes.pdf")) {
 		t.Error("kept at the main library's path")
 	}
-	if _, err := m.Previews.OfficeToPDF(t.Context(), writeAt(t, filepath.Join(roots.KBRoot, "main.docx"), onePage(300)), "", "main.docx"); err != nil || !exists(filepath.Join(roots.Renderings(""), "pdf", "main.pdf")) {
+	if _, err := m.Previews.OfficeToPDF(t.Context(), writeAt(t, filepath.Join(roots.KBRoot, "main.docx"), wordFile(t, "main")), "", "main.docx"); err != nil || !exists(filepath.Join(roots.Renderings(""), "office", "main.pdf")) {
 		t.Errorf("the main library's is kept by path: %v", err)
 	}
+}
+
+// wordFile is a Word document that holds text.
+func wordFile(t *testing.T, text string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for _, p := range [][2]string{
+		{"[Content_Types].xml", `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`},
+		{"_rels/.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`},
+		{"word/document.xml", `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>` + text + `</w:t></w:r></w:p></w:body></w:document>`},
+	} {
+		w, err := z.Create(p[0])
+		if err == nil {
+			_, err = io.WriteString(w, p[1])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// wordPart is the body of the document in b, and wordText its first text.
+func wordPart(t *testing.T, b string) string {
+	t.Helper()
+	z, err := zip.NewReader(strings.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := z.Open("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(x)
+}
+
+func wordText(t *testing.T, b string) string {
+	t.Helper()
+	_, x, _ := strings.Cut(wordPart(t, b), "<w:t>")
+	x, _, _ = strings.Cut(x, "</w:t>")
+	return x
 }
 
 func writeAt(t *testing.T, p string, b []byte) string {
@@ -158,14 +213,15 @@ func TestEarlierRenderingsAreRemoved(t *testing.T) {
 	roots := Roots{IndexBase: base}
 	put := func(p string) string { return writeAt(t, filepath.Join(base, p), []byte("x")) }
 	key := "u-space-studio@aaaa"
-	kept := put("renderings/main/pdf/notes.pdf")
+	kept := put("renderings/main/office/notes.pdf")
 	os.Chmod(filepath.Join(base, "renderings"), 0o755)
-	theirs := []string{filepath.Join(roots.Renderings(key), "pdf", "notes.pdf"), filepath.Join(roots.Renderings(key), "pages", "plan.pdf", "p1.png"), roots.ModelCachePath(key, "part.stl")}
+	theirs := []string{filepath.Join(roots.Renderings(key), "office", "notes.pdf"), filepath.Join(roots.Renderings(key), "pages", "plan.pdf", "p1.png"), roots.ModelCachePath(key, "part.stl")}
 	for _, p := range theirs {
 		writeAt(t, p, []byte("x"))
 	}
 	for _, start := range []string{"first", "after an earlier version ran"} {
-		gone := []string{put("pdf-preview/notes.pdf"), put("pdf-preview/.libraries/parts/a.pdf"), put("pdf-pages/.libraries/u-space-studio/plan.pdf/p1.png"), put("model-cache/libraries/u-space-studio/part.stl.mdl")}
+		gone := []string{put("pdf-preview/notes.pdf"), put("pdf-preview/.libraries/parts/a.pdf"), put("pdf-pages/.libraries/u-space-studio/plan.pdf/p1.png"), put("model-cache/libraries/u-space-studio/part.stl.mdl"),
+			put(".soffice/user/registrymodifications.xcu"), put("renderings/main/pdf/notes.pdf"), put("renderings/libraries/" + key + "/pdf/notes.pdf")}
 		CloseRenderings(base)
 		for _, p := range gone {
 			for i := 0; i < 200 && exists(p); i++ {

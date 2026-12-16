@@ -37,7 +37,7 @@ const pruneAllEvery = time.Hour
 func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
 	made := kb.Roots{IndexBase: ix.P.IndexBase}.Renderings("")
 	ix.pruneCache(ctx, ix.P.ExtractCache, ".txt", rel, deep)
-	ix.pruneCache(ctx, filepath.Join(made, "pdf"), ".pdf", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(made, "office"), ".pdf", rel, deep)
 	ix.pruneCache(ctx, filepath.Join(made, "models"), ".json", rel, deep)
 }
 

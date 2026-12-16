@@ -142,7 +142,7 @@ func TestAFailedReadKeepsAnEntryThatStillMatches(t *testing.T) {
 	ctx := context.Background()
 	kb, cache := t.TempDir(), t.TempDir()
 	img := filepath.Join(kb, "p.png")
-	put(t, img, bytes.Repeat([]byte{1}, MinImageBytes+1))
+	put(t, img, append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{1}, MinImageBytes+1)...))
 	st, _ := os.Stat(img)
 	if err := writeEntry(CacheFile(cache, "p.png"), "", img, st); err != nil {
 		t.Fatal(err)

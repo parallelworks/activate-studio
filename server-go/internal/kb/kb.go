@@ -91,7 +91,7 @@ func (r Roots) Renderings(lib string) string {
 }
 
 // renderingKinds are the folders of a library's renderings, one a kind.
-var renderingKinds = []string{"pdf", "pages", "models"}
+var renderingKinds = []string{"office", "pages", "models"}
 
 // rendering is where one kind is kept of the file or folder at rel in lib.
 // A rel that climbs stays in the folder.
