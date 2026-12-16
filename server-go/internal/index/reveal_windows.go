@@ -14,15 +14,12 @@ import (
 const canReveal = true
 
 // revealFile opens the folder holding path in Explorer, the file selected
-// (shellSelect). Where the shell cannot, explorer.exe /select, opens it with
-// the file at least in focus. Its command line is written out: Go's quoting of /select,<path> as one
-// argument puts the quotes around all of it when the path has a space, a
-// form Explorer does not read. Explorer exits with 1 when it has opened the
+// (explorer.exe /select, then selectInExplorer). The command line is
+// written out: Go's quoting of /select,<path> as one argument puts the
+// quotes around all of it when the path has a space, a form Explorer does
+// not read. Explorer exits with 1 when it has opened the
 // window, so only a failure to start it is an error.
 func revealFile(ctx context.Context, path string) error {
-	if shellSelect(path) == nil {
-		return nil
-	}
 	exe := "explorer.exe"
 	if root := os.Getenv("SystemRoot"); root != "" {
 		exe = filepath.Join(root, "explorer.exe")
@@ -33,5 +30,6 @@ func revealFile(ctx context.Context, path string) error {
 	if err := cmd.Run(); err != nil && !errors.As(err, &exit) {
 		return err
 	}
+	go selectInExplorer(filepath.FromSlash(path))
 	return nil
 }
