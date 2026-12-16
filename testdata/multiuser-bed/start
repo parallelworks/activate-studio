@@ -17,6 +17,12 @@ for spec in $ACCOUNTS; do
     echo "$n ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/bed-$n"; chmod 440 "/etc/sudoers.d/bed-$n"
   fi
 done
+# Its groups beside each account's own (GROUPS_HERE, name:gid:member,member).
+for spec in ${GROUPS_HERE:-}; do
+  n=${spec%%:*}; r=${spec#*:}
+  groupadd -g "${r%%:*}" "$n"
+  for u in $(echo "${r#*:}" | tr , ' '); do usermod -aG "$n" "$u"; done
+done
 
 # The bed's CA, made for the run, as every host here trusts it.
 if [ -d /usr/local/share/ca-certificates ]; then
@@ -90,7 +96,7 @@ PW_GATEWAY_URL=http://platform.bed:7760/api/openai/v1
 STUDIO_HOME_CLUSTER=pw://olivia/teamcluster
 STUDIO_SELF_URL=https://studio.bed:8443/me/session/olivia/studio
 PW_USER=olivia
-STUDIO_ADMINS=olivia
+STUDIO_ADMINS=olivia,group:studio-admins
 CHAT_ENGINE=pwcode
 SWEEP_INTERVAL_SEC=86400
 STUDIO_UPDATE_URL=http://127.0.0.1:9/none

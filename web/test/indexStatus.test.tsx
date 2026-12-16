@@ -10,8 +10,13 @@ import { fmtDuration, indexSummary, jobPercent, phaseLine } from '../src/indexAc
 const phase = (id: string, state: string, done: number, total: number, ms: number | null = null) => ({
   id, label: id, state, done, total, unit: 'items', step: null, ms, note: null,
 })
+// One start time for every job made here: jobPercent remembers a job's
+// percent by id and start, so two calls a millisecond apart would read as
+// two jobs and the never-goes-back checks would pass or fail by timing.
+// A test meaning another job gives it its own id.
+const STARTED = new Date(Date.now() - 65_000).toISOString()
 const job = (over: Partial<IndexJob> = {}): IndexJob => ({
-  id: 4, kind: 'build', dir: '', label: 'Building the index', state: 'running', startedAt: new Date(Date.now() - 65_000).toISOString(),
+  id: 4, kind: 'build', dir: '', label: 'Building the index', state: 'running', startedAt: STARTED,
   runningAt: new Date(Date.now() - 65_000).toISOString(), finishedAt: null, ms: null, error: null, threads: 8, searchableAt: new Date().toISOString(),
   warnings: [], warningCount: 0,
   phases: [phase('names', 'done', 40, 40, 300), phase('documents', 'done', 12, 12, 9000), phase('text', 'running', 450, 1000), phase('meaning', 'pending', 0, 0)] as IndexJob['phases'],
@@ -41,8 +46,10 @@ describe('what is said about the index', () => {
   })
 
   it('meaning counts its passages, then the folders it writes, and neither reads as starting over', () => {
+    // One job, so one start: the percent is kept by it.
+    const startedAt = new Date(Date.now() - 65_000).toISOString()
     const meaning = (done: number, total: number, unit: string, step: string) =>
-      job({ id: 7, phases: [phase('names', 'done', 40, 40), phase('meaning', 'running', done, total)].map(p => p.id === 'meaning' ? { ...p, unit, step } : p) as IndexJob['phases'] })
+      job({ id: 7, startedAt, phases: [phase('names', 'done', 40, 40), phase('meaning', 'running', done, total)].map(p => p.id === 'meaning' ? { ...p, unit, step } : p) as IndexJob['phases'] })
     const embedding = meaning(600, 675, 'passages', 'embed')
     const writing = meaning(10, 300, 'folders', 'write')
     expect(phaseLine(embedding)).toBe('meaning 89%')
@@ -57,7 +64,7 @@ describe('what is said about the index', () => {
   })
 
   it('a phase that counts before it knows the total still shows the whole job\'s percent', () => {
-    const s = status({ running: true, job: job({ phases: [phase('names', 'running', 12345, 0), phase('documents', 'pending', 0, 0), phase('text', 'pending', 0, 0), phase('meaning', 'pending', 0, 0)] as IndexJob['phases'] }) })
+    const s = status({ running: true, job: job({ id: 8, phases: [phase('names', 'running', 12345, 0), phase('documents', 'pending', 0, 0), phase('text', 'pending', 0, 0), phase('meaning', 'pending', 0, 0)] as IndexJob['phases'] }) })
     expect(indexSummary(s)).toMatchObject({ tone: 'info', running: true, text: 'Indexing 0%: file names' })
   })
 
@@ -186,5 +193,23 @@ describe('the footer\'s index panel', () => {
     const log = await screen.findByRole('dialog', { name: 'Index log' }, { timeout: 5000 })
     expect(await within(log).findByText(/Building the index: started on 8 threads/, {}, { timeout: 5000 })).toBeInTheDocument()
     expect(within(log).getByText('/data/logs/indexing.log')).toBeInTheDocument()
+  })
+
+  it('offers no log to someone who may not read it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const path = String(input).split('?')[0]
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (path === '/api/index/status') return json(status({ running: true, job: job() }))
+      if (path === '/api/kb/stats') return json({ available: true, files: 500, dirs: 40, totalBytes: 1e9 })
+      return new Response('{}', { status: 404 })
+    }))
+    vi.resetModules()
+    ;(await import('../src/indexActivity')).setIndexPollingForTests(30, 60_000)
+    const { StatusFooter } = await import('../src/components/StatusFooter')
+    render(<StatusFooter />)
+    fireEvent.click(await screen.findByRole('button', { name: /Indexing 32%: reading file contents/ }, { timeout: 5000 }))
+    const panel = await screen.findByRole('dialog', { name: 'Index health' }, { timeout: 5000 })
+    expect(within(panel).getByText('450 of 1,000 items')).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: 'View log' })).toBeNull()
   })
 })

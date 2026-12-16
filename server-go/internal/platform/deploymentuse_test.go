@@ -39,6 +39,7 @@ var deploymentUses = map[string]struct {
 	"userlibs/userlibs.go":       {2, "keyOf: a Studio of one only; personsKey compares a key with it to word a refusal, never acts with it"},
 	"workflows/runs/runs.go":     {1, "SessionKey on a Studio of one only"},
 	"workflows/tab.go":           {5, "the Studio's workflow collection: reading the definitions kept in the deployment's account (never running or writing as it)"},
+	"platform/groups.go":         {1, "housekeeping: the name of the organization the Studio is in, which a bare group:NAME in STUDIO_ADMINS is a group of; people's groups are asked with their own credential"},
 	"platform/token.go":          {1, "housekeeping: renewing the deployment's own pw CLI sign-in"},
 }
 

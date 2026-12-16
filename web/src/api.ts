@@ -471,7 +471,9 @@ export interface SpaceAsk { sourceRoot: string; cluster?: string; destination?: 
 export interface ShareNames {
   cluster: string
   users: { name: string; full?: string }[]
-  groups: { name: string; mine?: boolean }[]
+  groups: { name: string; mine?: boolean; activate?: { description?: string; members: number } }[]
+  /** The viewer's ACTIVATE groups a share there cannot name, and why. */
+  absent?: { name: string; description?: string; members: number; why: string }[]
   partial: boolean
   why?: string
 }
@@ -800,6 +802,7 @@ export interface IndexStatus {
   threads?: number
   folder?: string
   indexDir?: string
+  /** The index log, for those who may read it: the administrators, where people sign in. */
   log?: { path: string; bytes: number; reveal: boolean }
 }
 
@@ -1403,9 +1406,9 @@ export const api = {
 }
 
 // ---- updates ----
-// The app and a hosted Studio that runs where it can replace itself install
-// updates; a clone is told the version and the command, and any other hosted
-// Studio the version and why not.
+// The desktop apps, and a hosted Studio that runs where it can replace
+// itself, install updates; a clone is told the version and the command, and
+// any other hosted Studio the version and why not.
 /** Preview also takes releases published before they are Stable
  *  (docs/UPDATES.md). */
 export type UpdateChannel = 'stable' | 'preview'
