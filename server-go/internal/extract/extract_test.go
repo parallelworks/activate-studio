@@ -93,6 +93,11 @@ func pdfDoc(pages ...string) []byte {
 	return b.Bytes()
 }
 
+// pngBytes is n bytes that begin as a PNG does.
+func pngBytes(n int) []byte {
+	return append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{1}, n-8)...)
+}
+
 // fakeTools writes stand-ins for the helpers: pdfinfo reports pages,
 // pdftoppm writes one PNG per page it is asked for, tesseract prints a
 // line naming the image and logs each call.
@@ -306,11 +311,11 @@ func TestPDFPageCount(t *testing.T) {
 func TestImages(t *testing.T) {
 	kb, cache := t.TempDir(), t.TempDir()
 	tools, _ := fakeTools(t, 1)
-	small := bytes.Repeat([]byte{1}, 100)
-	big := bytes.Repeat([]byte{1}, MinImageBytes+1)
+	small := pngBytes(100)
+	big := pngBytes(MinImageBytes+1)
 	put(t, filepath.Join(kb, "icon.png"), small)
 	put(t, filepath.Join(kb, "uploads", "chat", "pasted.png"), small)
-	put(t, filepath.Join(kb, "photo.jpg"), big)
+	put(t, filepath.Join(kb, "photo.jpg"), append([]byte{0xff, 0xd8, 0xff}, big...))
 	x := newX(t, Options{OCR: true, Tools: &tools})
 	for rel, want := range map[string]string{
 		"icon.png":                "", // too small: cached empty
@@ -336,7 +341,7 @@ func TestImages(t *testing.T) {
 
 func TestCaptionFailureNotCached(t *testing.T) {
 	kb, cache := t.TempDir(), t.TempDir()
-	put(t, filepath.Join(kb, "p.png"), bytes.Repeat([]byte{1}, MinImageBytes+1))
+	put(t, filepath.Join(kb, "p.png"), pngBytes(MinImageBytes+1))
 	x := newX(t, Options{Vision: Vision{Model: "m", Key: "k", BaseURL: "http://127.0.0.1:1"}})
 	r := x.Update(context.Background(), filepath.Join(kb, "p.png"), "p.png", cache)
 	if r.Action != Failed {
@@ -542,8 +547,8 @@ func TestUnchangedAgreesWithRun(t *testing.T) {
 	put(t, filepath.Join(kb, "thin.pdf"), pdfDoc("Header line"))
 	// Short (its entry is read again) but not thin for one page.
 	put(t, filepath.Join(kb, "short.pdf"), pdfDoc(strings.Repeat("enough words here ", 10)))
-	put(t, filepath.Join(kb, "photo.jpg"), bytes.Repeat([]byte{1}, MinImageBytes+1))
-	put(t, filepath.Join(kb, "icon.png"), bytes.Repeat([]byte{1}, 100))
+	put(t, filepath.Join(kb, "photo.jpg"), pngBytes(MinImageBytes+1))
+	put(t, filepath.Join(kb, "icon.png"), pngBytes(100))
 	put(t, filepath.Join(kb, "~$a.docx"), []byte("lock"))
 	put(t, filepath.Join(kb, "b.md"), []byte("text"))
 	ctx := context.Background()

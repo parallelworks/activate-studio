@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,6 +75,11 @@ func (b boundedOCR) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]gpd
 		return nil, err
 	}
 	defer b.x.release()
+	// A picture a PDF holds as JPEG is handed to tesseract as it is stored:
+	// only where it is one (pictureKind).
+	req.Page.Images = slices.DeleteFunc(slices.Clone(req.Page.Images), func(im gpdf.Image) bool {
+		return im.Filter == "DCTDecode" && pictureKind(im.Data) != "jpg"
+	})
 	return b.inner.ExtractPage(ctx, req)
 }
 
