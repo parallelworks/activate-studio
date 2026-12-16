@@ -62,7 +62,7 @@ def check(name, ok, detail="", pending=None):
     RESULTS.append({"scenario": CURRENT[0], "check": name, "state": state, "pending": pending or "", "detail": "" if ok else str(detail)[:600]})
     note = ""
     if state in ("FAIL", "XFAIL"):
-        note = f"  ({str(detail)[:300]})"
+        note = f"  ({str(detail)[:600]})"
     if state == "XPASS":
         note = f"  (passes now: remove its PENDING mark; {pending})"
     print(f"{state:5} [{CURRENT[0]}] {name}{note}", flush=True)
@@ -746,25 +746,52 @@ def tools_old_curl():
         bsh("if [ -f ~/.cshrc.bed ]; then mv ~/.cshrc.bed ~/.cshrc; else rm -f ~/.cshrc; fi; rm -rf ~/conda; pw code mcp remove studio >/dev/null 2>&1; pw code daemon stop >/dev/null 2>&1; true")
 
 
+# What space() last saw of each person's My library when it was not ready.
+NOT_MADE = {}
+
+
+def seen_of(l):
+    """A library as its card shows it, for a check that waited on it."""
+    return {k: l.get(k) for k in ("id", "state", "error", "site", "depth", "buildingDepth", "progress", "gaps") if l.get(k)}
+
+
+def build_log():
+    """The Studio's last warnings of a build, which say what it waits for."""
+    out = []
+    for line in root("teamcluster", "grep -a '\"level\":\"WARN\"' /srv/studio/server.log | grep -a build | tail -n 2")[1].splitlines():
+        try:
+            out.append(json.loads(line).get("msg", ""))
+        except ValueError:
+            out.append(line)
+    return out
+
+
 def space(user, wait=120, depth=None):
-    st, j, b = call(user, "GET", "/api/user-libraries")
-    for l in (j or {}).get("libraries", []) if isinstance(j, dict) else []:
-        if l.get("kind") == "space" or l.get("space"):
+    """user's My library, made where there is none: its id once it is ready.
+    None where it is not, with why in NOT_MADE[user]."""
+    def mine():
+        _, j, _ = call(user, "GET", "/api/user-libraries")
+        return next((l for l in (j or {}).get("libraries", []) if l.get("kind") == "space" or l.get("space")), None) if isinstance(j, dict) else None
+    l = mine()
+    if not l:
+        body = {"sourceRoot": "~/studio", "create": True, "label": "My library"}
+        if depth:
+            body["depth"] = depth
+        st, _, b = call(user, "POST", "/api/user-libraries/space", body)
+        if st != 200:
+            NOT_MADE[user] = f"not added: {st} {b}"
+            return None
+    # One an earlier scenario added may still be on its first build, and
+    # takes no files until that ends.
+    start = time.time()
+    while time.time() - start < wait:
+        l = mine()
+        if l and l.get("state") == "ready":
             return l["id"]
-    body = {"sourceRoot": "~/studio", "create": True, "label": "My library"}
-    if depth:
-        body["depth"] = depth
-    st, j, b = call(user, "POST", "/api/user-libraries/space", body)
-    if st != 200:
-        return None
-    lid = j["id"]
-    end = time.time() + wait
-    while time.time() < end:
-        _, j2, _ = call(user, "GET", "/api/user-libraries")
-        l = next((x for x in (j2 or {}).get("libraries", []) if x.get("id") == lid), None)
-        if l and l.get("state") in ("ready", "failed"):
-            return lid if l.get("state") == "ready" else None
+        if l and l.get("state") == "failed":
+            break
         time.sleep(1)
+    NOT_MADE[user] = f"after {time.time() - start:.0f}s: {json.dumps(seen_of(l or {}))}; the Studio's log: {' | '.join(build_log()) or 'no warning'}"
     return None
 
 
@@ -812,12 +839,17 @@ def libraries():
         ok, st, b = found(u, "team-handbook")
         check(f"{u}: finds the team handbook in the shared library", ok, f"{st} {b[:300]}")
     lib = space("ada")
-    if not check("ada: My library is made on teamcluster", lib):
+    if not check("ada: My library is made on teamcluster", lib, NOT_MADE.get("ada")):
         return
+    # What its search by meaning needs is in the Studio's own package.
+    fetched = root("teamcluster", "ls /srv/studio/index/embed-wheels 2>/dev/null")[1].split()
+    check("ada: what its build needed came from the Studio's package, nothing downloaded", not fetched, f"{fetched} {build_log()}")
     call("ada", "POST", "/api/kb/mkdir", {"library": lib, "path": "proj"})
     check("ada: a private file uploaded", upload("ada", lib, "", "ada-private-7301.txt", "notes of ada's") == 200)
     check("ada: a project file uploaded", upload("ada", lib, "proj", "proj-shared-7302.txt", "for bob") == 200)
-    check("ada: My library reindexed", reindex("ada", lib) == "ready")
+    check("ada: My library reindexed", reindex("ada", lib) == "ready", json.dumps(seen_of(lib_of("ada", lib) or {})))
+    l = lib_of("ada", lib) or {}
+    check("ada: with search by meaning", l.get("vectors") is True and not l.get("gaps"), json.dumps({k: l.get(k) for k in ("vectors", "gaps", "depth", "builtDepth")}))
     ok, st, b = found("ada", "ada-private-7301")
     check("ada: finds her own file in My library", ok, f"{st} {b[:300]}")
     for u in ("bob", "eve"):
@@ -887,7 +919,7 @@ def activate_groups():
     check("eve, in no ACTIVATE group: the cluster's names alone", st == 200 and not j.get("absent") and not any(x.get("activate") for x in j.get("groups", [])), b[:300])
 
     lib = space("ada", depth="names")
-    if not check("ada: My library is made on teamcluster", lib):
+    if not check("ada: My library is made on teamcluster", lib, NOT_MADE.get("ada")):
         return
     call("ada", "POST", "/api/kb/mkdir", {"library": lib, "path": "grp"})
     upload("ada", lib, "grp", "grp-7401.txt", "for research")
@@ -1130,8 +1162,7 @@ def cluster_gone():
     # By file names: a build by meaning waits for an embedding model, which
     # a runner may not have.
     lib = space(u, depth="names")
-    _, j, _ = call(u, "GET", "/api/user-libraries")
-    check(f"{u}: My library is made on teamcluster", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "site", "depth", "buildingDepth", "progress")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j)
+    check(f"{u}: My library is made on teamcluster", lib, NOT_MADE.get(u))
     a, b = new_chat(u), new_chat(u)
     ta, tb = send(u, a, "first, in chat a"), send(u, b, "first, in chat b")
     check(f"{u}: two pw code chats answered", answered(ta, u) and answered(tb, u), ta.said + " | " + tb.said)
@@ -1656,8 +1687,7 @@ SLOW_DIRS, SLOW_FILES = 40, 5000
 def attach_my_library():
     # Names only: what is attached does not hang on how deep My library is indexed.
     lib = space("ada", wait=300, depth="names")
-    _, j, _ = call("ada", "GET", "/api/user-libraries")
-    if not check("ada: My library is there", lib, json.dumps([{k: x.get(k) for k in ("id", "state", "error", "depth")} for x in (j or {}).get("libraries", [])])[:600] if isinstance(j, dict) else j):
+    if not check("ada: My library is there", lib, NOT_MADE.get("ada")):
         return
     st, ref = attach("ada", "pump notes.txt", "P-200 at 40 m head")
     rid = ref.get("id", "") if isinstance(ref, dict) else ""
