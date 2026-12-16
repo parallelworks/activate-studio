@@ -50,6 +50,9 @@ func hold(abs string) (*held, error) {
 	return h, nil
 }
 
+// enter is h: it was opened for reading.
+func enter(h *held, _ string) (*held, error) { return h, nil }
+
 // reader is the file held.
 func (h *held) reader(string) (*os.File, error) {
 	if h.f == nil {

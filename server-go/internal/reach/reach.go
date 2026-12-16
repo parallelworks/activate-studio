@@ -34,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -188,6 +189,9 @@ func (s *state) rootOf(root string) string {
 func place(p string) (string, os.FileInfo) {
 	h, err := hold(p)
 	if err == nil {
+		h, err = enter(h, p)
+	}
+	if err == nil {
 		defer h.close()
 		return h.real, h.st
 	}
@@ -271,15 +275,8 @@ func (s *state) judgeOwn(root, real string) error {
 	// The same folders reached by another path, as a second mount of them.
 	for at := real; len(marks) > 0 && !(in && samePath(at, root)); {
 		if st, err := os.Lstat(at); err == nil {
-			for _, m := range marks {
-				if !os.SameFile(m.st, st) {
-					continue
-				}
-				// Still that file: the number of one removed is given to
-				// the next one made.
-				if now, err := os.Lstat(m.at); err == nil && os.SameFile(now, st) {
-					return ErrOwn
-				}
+			if s.marked(st) {
+				return ErrOwn
 			}
 		}
 		up := filepath.Dir(at)
@@ -289,6 +286,22 @@ func (s *state) judgeOwn(root, real string) error {
 		at = up
 	}
 	return nil
+}
+
+// marked says whether st is one of the Studio's own files.
+func (s *state) marked(st os.FileInfo) bool {
+	_, marks := s.owned()
+	for _, m := range marks {
+		if !os.SameFile(m.st, st) {
+			continue
+		}
+		// Still that file: the number of one removed is given to the next
+		// one made.
+		if now, err := os.Lstat(m.at); err == nil && os.SameFile(now, st) {
+			return true
+		}
+	}
+	return false
 }
 
 func samePath(a, b string) bool { return under(a, b) && under(b, a) }
@@ -369,6 +382,17 @@ func Open(root, abs string) (*File, error) {
 	h, err := open(root, abs)
 	if err != nil {
 		return nil, err
+	}
+	if h.st.IsDir() {
+		if h, err = enter(h, abs); err != nil {
+			return nil, at(err, abs)
+		}
+		if s := cur.Load(); s != nil {
+			if err := s.judge(s.rootOf(root), h.real); err != nil {
+				h.close()
+				return nil, err
+			}
+		}
 	}
 	f, err := h.reader(abs)
 	if err != nil {
@@ -512,6 +536,16 @@ func (d *Dir) OpenIn(name string) (*File, error) {
 
 // StatIn is os.Stat of name in the folder, judged the same.
 func (d *Dir) StatIn(name string) (os.FileInfo, error) {
+	// What is not a link is in the folder held, which was judged: only the
+	// Studio's own files are left to look for.
+	if s := cur.Load(); s != nil {
+		if st, err := os.Lstat(d.At(name)); err == nil && st.Mode()&fs.ModeSymlink == 0 {
+			if s.ownName(s.rootOf(d.root), filepath.Join(d.Real, name)) || s.marked(st) {
+				return nil, ErrOwn
+			}
+			return st, nil
+		}
+	}
 	st, err := Stat(d.root, d.At(name))
 	return st, at2(err, filepath.Join(d.abs, name))
 }
@@ -613,6 +647,9 @@ func WriteFile(root, abs string, data []byte, perm os.FileMode) error {
 		if err != nil {
 			return err
 		}
+		if m := st.Mode(); m&fs.ModeSymlink == 0 && !m.IsRegular() {
+			return apiNotPlain()
+		}
 		if st.Mode()&fs.ModeSymlink != 0 {
 			// The file it leads to, opened and judged, is the one written.
 			f, err := Open(root, abs)
@@ -630,14 +667,14 @@ func WriteFile(root, abs string, data []byte, perm os.FileMode) error {
 }
 
 // writeTo writes data to the file at p; want, where set, is the file it
-// has to be.
+// has to be. Opening does not wait on a named pipe put there meanwhile.
 func writeTo(p string, flag int, perm os.FileMode, want os.FileInfo, data []byte) error {
-	f, err := os.OpenFile(p, flag, perm)
+	f, err := os.OpenFile(p, flag|syscall.O_NONBLOCK, perm)
 	if err != nil {
 		return err
 	}
 	if want != nil {
-		if now, err := f.Stat(); err != nil || !os.SameFile(want, now) {
+		if now, err := f.Stat(); err != nil || !now.Mode().IsRegular() || !os.SameFile(want, now) {
 			f.Close()
 			return apierr.New(409, "the file changed while it was opened")
 		}

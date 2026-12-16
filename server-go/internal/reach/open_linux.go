@@ -25,18 +25,24 @@ type held struct {
 
 func (h *held) close() { h.f.Close() }
 
-func hold(abs string) (*held, error) {
-	h, err := holdOnce(abs)
-	if err == nil && h.st.IsDir() && !strings.HasSuffix(abs, "/.") {
-		// A handle on a folder not mounted yet (automount) is on the empty
-		// folder under it; asking for what is in it mounts it.
-		h.close()
-		return holdOnce(strings.TrimSuffix(abs, "/") + "/.")
+// enter is h, a folder about to be read or written in, held by what is in
+// it: a handle on a folder not mounted yet (automount) is on the empty
+// folder under it, and asking for what is in it mounts it. One this
+// account may not enter stays as it is held. It closes h where it gives
+// another.
+func enter(h *held, abs string) (*held, error) {
+	if !h.st.IsDir() || strings.HasSuffix(abs, "/.") {
+		return h, nil
 	}
-	return h, err
+	in, err := hold(strings.TrimSuffix(abs, "/") + "/.")
+	if errors.Is(err, fs.ErrPermission) {
+		return h, nil
+	}
+	h.close()
+	return in, err
 }
 
-func holdOnce(abs string) (*held, error) {
+func hold(abs string) (*held, error) {
 	var fd int
 	var err error
 	for {
