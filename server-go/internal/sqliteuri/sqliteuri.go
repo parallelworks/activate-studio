@@ -15,3 +15,11 @@ func File(path, query string) string {
 	}
 	return u
 }
+
+// Reader is path as a URI for a program that only reads a database and
+// takes no locks, as GUFI's do: they open with SQLite's unix-none VFS, which
+// neither takes nor sees a lock. Opened for writing, such a reader takes the
+// journal of a write in progress for one a crash left, rolls the write back
+// and deletes the journal. Read-only and immutable, it leaves the journal
+// alone and reads what was last committed.
+func Reader(path string) string { return File(path, "mode=ro&immutable=1") }
