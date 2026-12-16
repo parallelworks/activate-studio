@@ -55,6 +55,7 @@ var (
 	procGetWindowDC        = user32.NewProc("GetWindowDC")
 	procReleaseDC          = user32.NewProc("ReleaseDC")
 	procDrawMenuBar        = user32.NewProc("DrawMenuBar")
+	procGetWindowLongPtr   = user32.NewProc("GetWindowLongPtrW")
 	menuBarProcPtr         = windows.NewCallback(menuBarProc)
 	setPreferredAppMode    uintptr // uxtheme #135, Windows 10 1903 on
 	flushMenuThemes        uintptr // uxtheme #136
@@ -119,15 +120,23 @@ func attachMenuBar(ctx context.Context) {
 	}
 	invoke(func() {
 		darkMenu.mu.Lock()
-		defer darkMenu.mu.Unlock()
 		if darkMenu.hwnd != 0 {
+			darkMenu.mu.Unlock()
 			return
 		}
+		// orig is set before the procedure is swapped in: the swap can
+		// deliver a message to menuBarProc at once.
+		darkMenu.orig, _, _ = procGetWindowLongPtr.Call(hwnd, gwlpWndProc)
 		old, _, _ := procSetWindowLongPtr.Call(hwnd, gwlpWndProc, menuBarProcPtr)
-		if old != 0 {
-			darkMenu.hwnd, darkMenu.orig = hwnd, old
-			procDrawMenuBar.Call(hwnd) // in the colors paintBar may have set already
+		if old == 0 {
+			darkMenu.orig = 0
+			darkMenu.mu.Unlock()
+			return
 		}
+		darkMenu.hwnd, darkMenu.orig = hwnd, old
+		darkMenu.mu.Unlock()
+		// Unlocked: DrawMenuBar paints through menuBarProc, which takes the lock.
+		procDrawMenuBar.Call(hwnd) // in the colors paintBar may have set already
 	})
 }
 
