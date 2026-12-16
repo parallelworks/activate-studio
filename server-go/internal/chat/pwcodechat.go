@@ -24,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
@@ -973,7 +974,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", where))
 			return nil
 		}
-		res.event("error", reqbody.O("message", pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), "kind", "pwcode"))
+		said, detail := m.failure(err)
+		out := reqbody.O("message", said, "kind", "pwcode")
+		if detail != "" {
+			out.SetValue("detail", detail)
+		}
+		res.event("error", out)
 		return nil
 	}
 	if strings.TrimSpace(content) == "" && len(attached) == 0 {
@@ -995,6 +1001,24 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	// Where the person chose to start it counts for the session a first
 	// message makes; a later one works in the folder they chose then.
+	//
+	// Before anything else that goes there over pw ssh, the folder it works
+	// in included, pw code on the Studio's own machine is asked whether it
+	// is signed in: without that it would retry for minutes and then fail.
+	asked := false
+	signedIn := func() error {
+		own := m.ownCluster()
+		if asked || own == "" {
+			return nil
+		}
+		asked = true
+		return m.signInBefore(ctx, r, own, agentSiteName(own), directMachine, prior == nil || prior.Session == "")
+	}
+	if at := strings.TrimSpace(deref(body.PWCodeMachine)); prior != nil && prior.Session != "" && !prior.Relay || (prior == nil || prior.Session == "") && (at == "" || at == directMachine) {
+		if err := signedIn(); err != nil {
+			return fail(err)
+		}
+	}
 	start, err := m.startFor(r, body, c, prior)
 	if err != nil {
 		return fail(err)
@@ -1008,16 +1032,14 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			return fail(errors.New("the conversation is gone"))
 		}
 	}
+	if machine == "" && (prior == nil || !prior.Relay) {
+		if err := signedIn(); err != nil {
+			return fail(err)
+		}
+	}
 	t, err := m.pwcodeTargetIn(ctx, r, prior, start.folder)
 	if err != nil {
 		return fail(err)
-	}
-	// Not sent where pw code cannot reach a model: it would retry for
-	// minutes and then fail.
-	if !t.relay {
-		if err := m.signInBefore(ctx, r, m.clusterOfTarget(t), agentSiteName(t.site), directMachine); err != nil {
-			return fail(err)
-		}
 	}
 	t.chatModel = StripAvailabilityMark(jsString(body.Model))
 	// A pick is for the session a first message makes: one the chat has
@@ -1144,7 +1166,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	sent, err := pwcode.SendMessageWith(tctx, t.client, link.Session, text, images)
 	if err != nil {
 		cancel()
-		return fail(m.goneErr(ctx, r, t, err))
+		return fail(m.goneErr(ctx, r, t, m.sentUnsure(err, t)))
 	}
 	if link.Owed != nil || told != "" {
 		m.changeLink(c, func(l *conversations.PWCodeLink) {
@@ -1316,7 +1338,7 @@ func (t *pwTurn) run(events <-chan *jsonv.Object, followErr <-chan error) {
 		return
 	}
 	if err != nil && t.failed == "" {
-		t.failed = "lost the session's events: " + err.Error()
+		t.failed = t.lostReply(err)
 	}
 	if t.failed == "" {
 		t.failed = "the session's events ended before the reply did"
@@ -1555,9 +1577,9 @@ func sliceRunes(s string, n int) string {
 func apiMessage(err error) string {
 	var ae *apierr.Error
 	if errors.As(err, &ae) {
-		return ae.Message
+		return pwssh.Plain(ae.Message)
 	}
-	return err.Error()
+	return pwssh.Plain(err.Error())
 }
 
 func firstLine(s string, n int) string {

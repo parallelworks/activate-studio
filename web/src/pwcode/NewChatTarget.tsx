@@ -17,7 +17,7 @@ import { modeOf, onStart, setDeployedMode, setMachineLimits, setStart, startOf, 
 import { PwCodeWords } from './PWCodeSession'
 import { MachineLabel } from '../components/MachineLabel'
 import { useLibraryShortcuts } from './libraryShortcuts'
-import { CheckAgain, DeviceSignIn, SIGNIN_EVENT, type SignIn, signInBlocks, SignInMessage, useRowShowsSignIn } from './signIn'
+import { CheckAgain, SIGNIN_EVENT, type SignIn, signInBlocks, SignInSteps, useRowShowsSignIn, useSignInNow } from './signIn'
 
 /** Lists a machine's folders as the Studio reads them for this chat: on its
  *  own pw code machine as the person, on another through ACTIVATE. */
@@ -202,7 +202,33 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   // The person's libraries there, found beside the folder listing.
   const shortcuts = useLibraryShortcuts(listing?.available && machine ? machine.id : '')
   // The steps show here, so the chat's notice need not (signIn.tsx).
-  useRowShowsSignIn(!!listing?.available && signInBlocks(machine?.signIn))
+  // How pw code there stands is asked as the row opens, ahead of the
+  // listing, which may be slow: a page never looks ready before it is known.
+  const chosenId = machine?.id ?? start.machine?.id ?? STUDIO_MACHINE
+  const now = useSignInNow(chosenId, !listing || listing.available)
+  const stands = checked[chosenId] ?? now.signIn ?? machine?.signIn
+  const codeWaits = !!now.device && stands?.state !== 'signed_in'
+  const unsigned = signInBlocks(stands) || codeWaits
+  const asking = !unsigned && (stands?.state === 'checking' || !!stands?.unreached)
+  useRowShowsSignIn((!listing || listing.available) && unsigned)
+  const standsAt = stands?.machine || machine?.name || 'the machine'
+  const signInNote = unsigned && stands
+    ? (
+      <div className="pwcode-start-note warn machine-signin-note" role="status" data-testid="pwcode-start-signin">
+        <SignInSteps key={chosenId} signIn={stands} device={now.device} machine={chosenId} name={standsAt} onChecked={() => {}} />
+      </div>
+    )
+    : stands?.state === 'checking'
+      ? <p className="pwcode-start-note" role="status" data-testid="pwcode-start-checking">Checking whether pw code on {standsAt} is signed in to ACTIVATE…</p>
+      : stands?.unreached
+        ? (
+          <div className="pwcode-start-note warn machine-signin-note" role="status" data-testid="pwcode-start-unreached">
+            <p>{stands.message || `The Studio cannot reach ${standsAt} now.`}</p>
+            {stands.detail && <details className="machine-signin-byhand"><summary>Details</summary><code>{stands.detail}</code></details>}
+            <CheckAgain machine={chosenId} onChecked={() => {}} />
+          </div>
+        )
+        : null
 
   // The machine chosen is no longer there to start on: back to the default,
   // as the row shows it. Not before the whole listing has said so.
@@ -240,7 +266,8 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
     // Until the Studio says where a chat may start, the chip says it is
     // looking, so the row does not appear out of nothing.
     return (
-      <fieldset className="pwcode-start" data-testid="pwcode-start" disabled aria-label="Where this chat starts" aria-busy="true">
+      <fieldset className="pwcode-start" data-testid="pwcode-start" aria-label="Where this chat starts" aria-busy="true">
+        {signInNote}
         <MachineChip finding machine={undefined} items={[]} t={t} />
       </fieldset>
     )
@@ -266,15 +293,8 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
           {start.folder} is on {start.library?.machineName ? <MachineLabel machine={{ id: start.machine?.id, name: start.library.machineName }} /> : 'another machine'}, which takes no new sessions now. Start this chat again from the Library once it does, or choose another machine here.
         </p>
       )}
-      {machine && !lost && !waiting && signInBlocks(machine.signIn) && (
-        <div className="pwcode-start-note warn machine-signin-note" role="status" data-testid="pwcode-start-signin">
-          {machine.signIn?.message
-            ? <SignInMessage text={machine.signIn.message} offer={<DeviceSignIn machine={machine.id} name={machine.signIn.machine || machine.name} />} />
-            : <><p>pw code on {machine.name} is not signed in to ACTIVATE.</p><DeviceSignIn machine={machine.id} name={machine.name} /></>}
-          <CheckAgain machine={machine.id} onChecked={() => {}} />
-        </div>
-      )}
-      {waits && conversationId && (
+      {!lost && !waiting && signInNote}
+      {waits && conversationId && !unsigned && !asking && (
         <p className="pwcode-start-note" role="status">{HELD_SAY}</p>
       )}
       <MachineChip finding={waiting} machine={lost || waiting ? undefined : machine} items={withRemote(machineMenuEntries(location, t, tools), remoteEntries(read))} t={t} />

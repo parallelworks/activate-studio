@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -39,6 +40,10 @@ func signInStudio(t *testing.T, f *fakePW, env ...string) *Module {
 		t.Fatal(err)
 	}
 	m.forgetPWCodeAvailability("")
+	// pw code on the cluster is signed in, unless a test says otherwise.
+	pwSites().Daemon.SetSignInSpawn(func(resource, key string) *exec.Cmd {
+		return exec.Command("sh", "-c", `echo "$1"; echo "@@studio-whoami 0"`, "who", "cy")
+	})
 	return m
 }
 
