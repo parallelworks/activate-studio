@@ -55,12 +55,26 @@ on:
       - desktop/wails/**
       - server-go/**
       - .github/workflows/windows-app.yml
+  # On main only when what the cached GUFI build is made from changes (the
+  # native job's cache key), so that main holds it: a pull request reads
+  # main's cache as well as its own.
+  push:
+    branches: [main]
+    paths:
+      - deploy/windows/build_gufi.sh
+      - deploy/windows/cygdlls.sh
+      - deploy/common/lib.sh
+      - deploy/common/pins.sh
+      - deploy/common/gufi-no-lembed.patch
+      - .github/workflows/windows-app.yml
 
 permissions: {}
 
+# A newer push to a pull request supersedes the running check; a run on main
+# (a push, or a release asked for) is left to finish.
 concurrency:
   group: windows-app-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # GUFI (the lean build, sqlite-vec without llama.cpp) and tesseract, each
@@ -85,10 +99,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # GUFI is built from pinned sources by the scripts in the key, with the
+      # Cygwin packages above, so a run whose scripts, pins and package list
+      # match an earlier run's takes that run's zip, Cygwin and its build
+      # skipped. A release builds it afresh. tesseract is Cygwin's own
+      # package, which changes with Cygwin, so the ocr build runs every time.
+      - name: the cache key
+        id: key
+        if: matrix.component == 'gufi' && inputs.release == ''
+        shell: bash
+        env:
+          PACKAGES: ${{ matrix.packages }}
+          SCRIPTS: ${{ hashFiles('deploy/windows/build_gufi.sh', 'deploy/windows/cygdlls.sh', 'deploy/common/lib.sh', 'deploy/common/pins.sh', 'deploy/common/gufi-no-lembed.patch') }}
+        run: echo "key=gufi-windows-x64-$(printf '%s' "$PACKAGES" | sha256sum | cut -c1-16)-$SCRIPTS" >>"$GITHUB_OUTPUT"
+      - name: GUFI from an earlier run
+        id: cache
+        if: steps.key.outputs.key != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/out/gufi-windows-x64.zip
+            ${{ runner.temp }}/out/gufi-windows-x64.zip.sha256
+          key: ${{ steps.key.outputs.key }}
       - uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7.0.0
+        if: steps.cache.outputs.cache-hit != 'true'
         with:
           packages: ${{ matrix.packages }}
       - name: build ${{ matrix.component }} in Cygwin
+        if: steps.cache.outputs.cache-hit != 'true'
         shell: C:\cygwin\bin\bash.exe --noprofile --norc -o igncr -eo pipefail '{0}'
         env:
           COMPONENT: ${{ matrix.component }}
@@ -110,6 +148,22 @@ jobs:
                       z.write(os.path.join(d, f))' "$COMPONENT" "$COMPONENT-windows-x64.zip"
           sha256sum "$COMPONENT-windows-x64.zip" >"$COMPONENT-windows-x64.zip.sha256"
           echo "build_$COMPONENT took $(( $(date +%s) - start )) s; $(du -sh "$COMPONENT" | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+      - name: keep it for later runs
+        if: steps.key.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/out/gufi-windows-x64.zip
+            ${{ runner.temp }}/out/gufi-windows-x64.zip.sha256
+          key: ${{ steps.key.outputs.key }}
+      - name: GUFI from the cache
+        if: steps.cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          sha256sum -c gufi-windows-x64.zip.sha256
+          echo "GUFI from an earlier run's build of these scripts, pins and Cygwin packages" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.component }}
@@ -340,21 +394,30 @@ jobs:
   # The zip and the setup exe installed, used and uninstalled on Windows as a
   # person would, in Windows PowerShell 5.1, the one every Windows has
   # (deploy/windows/test_install.ps1, which runs by hand on any Windows 10 or
-  # 11 too), for each architecture on its own runner.
+  # 11 too), for each architecture, from the zip and from the setup exe each
+  # on a runner of its own: side by side, they take half as long as one
+  # after the other on one runner.
   install:
     needs: app
     strategy:
       fail-fast: false
       matrix:
+        platform: [x64, arm64]
+        from: [zip, setup]
         include:
           - platform: x64
             runner: windows-2025
           - platform: arm64
             runner: windows-11-arm
+    name: install (${{ matrix.platform }}, from the ${{ matrix.from == 'zip' && 'zip' || 'setup exe' }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
+    env:
+      # The zip's run keeps the artifact names it had before the setup exe's
+      # got a runner of its own.
+      SUFFIX: ${{ matrix.from == 'setup' && '-setup' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -379,6 +442,7 @@ jobs:
       # ships. The version and its hash are pinned here: the download is run,
       # so what runs must be the file that was checked.
       - name: Inno Setup 7
+        if: matrix.from == 'setup'
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -397,6 +461,7 @@ jobs:
           if (-not $iscc) { throw "no ISCC.exe after installing Inno Setup" }
           (Split-Path -Parent $iscc) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: build the setup exe
+        if: matrix.from == 'setup'
         shell: powershell
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -406,6 +471,7 @@ jobs:
           Expand-Archive -LiteralPath "$env:RUNNER_TEMP\in\activate-studio-windows-$env:PLATFORM.zip" -DestinationPath $payload
           & deploy/windows/build_installer.ps1 -Payload $payload -Out "$env:RUNNER_TEMP\setup"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.from == 'setup'
         with:
           name: activate-studio-windows-${{ matrix.platform }}-setup
           path: |
@@ -422,6 +488,7 @@ jobs:
             try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Output "the screen stays as it is: $_" }
           }
       - name: install, use and uninstall it from the zip
+        if: matrix.from == 'zip'
         shell: powershell
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -429,59 +496,45 @@ jobs:
           & deploy/windows/test_install.ps1 -Zip "$env:RUNNER_TEMP\in\activate-studio-windows-$env:PLATFORM.zip" -Out "$env:RUNNER_TEMP\out"
           exit $LASTEXITCODE
       - name: install, use and uninstall it from the setup exe
+        if: matrix.from == 'setup'
         shell: powershell
         run: |
-          & deploy/windows/test_install.ps1 -Setup "$env:RUNNER_TEMP\setup\ACTIVATE-Studio-Setup.exe" -Out "$env:RUNNER_TEMP\out-setup"
+          & deploy/windows/test_install.ps1 -Setup "$env:RUNNER_TEMP\setup\ACTIVATE-Studio-Setup.exe" -Out "$env:RUNNER_TEMP\out"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: shots
         if: always()
         with:
-          name: windows-window-shots-${{ matrix.platform }}
+          name: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}
           path: ${{ runner.temp }}/out/*.png
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        id: setup-shots
         if: always()
         with:
-          name: windows-installer-shots-${{ matrix.platform }}
-          path: ${{ runner.temp }}/out-setup/*.png
-          if-no-files-found: warn
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: windows-install-log-${{ matrix.platform }}
-          path: |
-            ${{ runner.temp }}/out
-            ${{ runner.temp }}/out-setup
+          name: windows-install-log-${{ matrix.platform }}${{ env.SUFFIX }}
+          path: ${{ runner.temp }}/out
           retention-days: 30
       - name: summary
         if: always()
         shell: powershell
         env:
           PLATFORM: ${{ matrix.platform }}
+          FROM: ${{ matrix.from == 'zip' && 'from the zip' || 'from the setup exe' }}
+          ARTIFACT: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}
           SHOTS_URL: ${{ steps.shots.outputs.artifact-url }}
-          SETUP_SHOTS_URL: ${{ steps.setup-shots.outputs.artifact-url }}
         run: |
-          $lines = @("### Installed and used on Windows ($env:PLATFORM)")
-          foreach ($run in @(@{ Name = 'from the zip'; Dir = 'out' }, @{ Name = 'from the setup exe'; Dir = 'out-setup' })) {
-            $lines += "#### $($run.Name)"
-            $lines += '```'
-            $log = Join-Path $env:RUNNER_TEMP (Join-Path $run.Dir 'test.log')
-            if (Test-Path -LiteralPath $log) {
-              $lines += Get-Content -LiteralPath $log | Where-Object { $_ -match '^(Windows:|  (ok|FAIL|note) |Result:)' }
-            } else {
-              $lines += 'the test wrote no log'
-            }
-            $lines += '```'
-            $shots = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP $run.Dir) -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-            $url = if ($run.Dir -eq 'out') { $env:SHOTS_URL } else { $env:SETUP_SHOTS_URL }
-            $artifact = if ($run.Dir -eq 'out') { "windows-window-shots-$env:PLATFORM" } else { "windows-installer-shots-$env:PLATFORM" }
-            if ($shots.Count -gt 0 -and $url) {
-              $lines += "Screenshots ($($shots -join ', ')): [$artifact]($url)"
-            }
+          $lines = @("### Installed and used on Windows ($env:PLATFORM), $env:FROM", '```')
+          $log = Join-Path $env:RUNNER_TEMP 'out\test.log'
+          if (Test-Path -LiteralPath $log) {
+            $lines += Get-Content -LiteralPath $log | Where-Object { $_ -match '^(Windows:|  (ok|FAIL|note) |Result:)' }
+          } else {
+            $lines += 'the test wrote no log'
+          }
+          $lines += '```'
+          $shots = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'out') -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+          if ($shots.Count -gt 0 -and $env:SHOTS_URL) {
+            $lines += "Screenshots ($($shots -join ', ')): [$env:ARTIFACT]($env:SHOTS_URL)"
           }
           [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
 

@@ -36,7 +36,9 @@
 # (x86_64, on macos-15-intel). The Intel build takes GUFI from the same
 # places when they have a gufi-macos-x86_64 archive, and otherwise builds
 # the lean GUFI (build_gufi.sh, GUFI_LEMBED=0) in the job; it builds OCR on
-# the run, since ocr-macos.yml makes Apple silicon archives only. The bridge
+# the run, since ocr-macos.yml makes Apple silicon archives only. Outside a
+# release, those builds are kept in the Actions cache and taken by later
+# runs whose build scripts and pins are the same (the build job). The bridge
 # job updates from earlier releases, which were Apple silicon only, and the
 # window shots are of the Apple silicon app.
 name: mac-app
@@ -76,6 +78,23 @@ on:
       - server-go/**
       - desktop/wails/**
       - .github/workflows/mac-app.yml
+  # On main only when what the cached GUFI and OCR builds are made from
+  # changes (the build job's cache keys), so that main holds them: a pull
+  # request reads main's cache as well as its own, and without main's its
+  # first run would build GUFI for Intel, most of an hour.
+  push:
+    branches: [main]
+    paths:
+      - deploy/mac/build_gufi.sh
+      - deploy/mac/check_gufi.sh
+      - deploy/mac/build_ocr.sh
+      - deploy/mac/macho_check.py
+      - deploy/mac/macho_relink.py
+      - deploy/common/lib.sh
+      - deploy/common/pins.sh
+      - deploy/common/ocr_build.sh
+      - deploy/common/gufi-no-lembed.patch
+      - .github/workflows/mac-app.yml
 
 permissions: {}
 
@@ -94,8 +113,11 @@ env:
   OCR_RELEASE: ocr-1fbcd2827092-macos14
   OCR_SHA256: 87dff212d61d54143f69eaec4a6d6ff1bae81682f0927d84064afe0089fe7477
 
+# A newer push to a pull request supersedes the running check, as in the
+# other workflows; without it the newer run waits for the older one to end.
 concurrency:
   group: mac-app-${{ inputs.release || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -161,6 +183,20 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
+      # The Intel GUFI and the OCR trees are built from pinned sources by the
+      # scripts in the keys, so a run whose scripts and pins match an earlier
+      # run's takes that run's build: the Intel GUFI alone takes most of an
+      # hour, Homebrew building its tools from source for Intel. A release
+      # builds both afresh. The keys name the build settings the steps below
+      # pass (GUFI_LEMBED=0, the default deployment target); change them
+      # together.
+      - name: the Intel GUFI from an earlier run
+        id: gufi-cache
+        if: matrix.arch == 'x86_64' && inputs.release == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gufi-cache
+          key: gufi-vec-macos-x86_64-lembed0-macos14-${{ hashFiles('deploy/mac/build_gufi.sh', 'deploy/mac/check_gufi.sh', 'deploy/mac/macho_check.py', 'deploy/mac/macho_relink.py', 'deploy/common/lib.sh', 'deploy/common/pins.sh', 'deploy/common/gufi-no-lembed.patch') }}
       - name: GUFI
         env:
           GH_TOKEN: ${{ github.token }}
@@ -177,9 +213,17 @@ jobs:
             gh release download "$GUFI_RELEASE" -R "$GITHUB_REPOSITORY" -p "$gufi*" -D "$RUNNER_TEMP/gufi" || [ "$ARCH" != arm64 ]
           fi
           if [ ! -f "$RUNNER_TEMP/gufi/$gufi" ] && [ "$ARCH" != arm64 ]; then
-            echo "No $gufi: building the lean GUFI here (build_gufi.sh, GUFI_LEMBED=0)."
-            GUFI_LEMBED=0 OUT_DIR="$RUNNER_TEMP/gufi" deploy/mac/build_gufi.sh
             gufi="gufi-vec-macos-$ARCH.tar.gz"
+            if [ -f "$RUNNER_TEMP/gufi-cache/$gufi" ]; then
+              echo "No gufi-macos-$ARCH.tar.gz: the lean GUFI build_gufi.sh made from these scripts and pins on an earlier run."
+              cp "$RUNNER_TEMP/gufi-cache/$gufi" "$RUNNER_TEMP/gufi-cache/$gufi.sha256" "$RUNNER_TEMP/gufi/"
+            else
+              echo "No gufi-macos-$ARCH.tar.gz: building the lean GUFI here (build_gufi.sh, GUFI_LEMBED=0)."
+              GUFI_LEMBED=0 OUT_DIR="$RUNNER_TEMP/gufi" deploy/mac/build_gufi.sh
+              mkdir -p "$RUNNER_TEMP/gufi-cache"
+              cp "$RUNNER_TEMP/gufi/$gufi" "$RUNNER_TEMP/gufi/$gufi.sha256" "$RUNNER_TEMP/gufi-cache/"
+              echo "GUFI_BUILT=1" >> "$GITHUB_ENV"
+            fi
           fi
           if [ -f "$RUNNER_TEMP/gufi/$gufi" ]; then
             (cd "$RUNNER_TEMP/gufi" && shasum -a 256 -c "$gufi.sha256")
@@ -187,7 +231,21 @@ jobs:
           else
             echo "No GUFI archive: the app uses GUFI's own macOS package."
           fi
+      # Kept as soon as it is built, so a later step's failure does not lose it.
+      - name: keep the Intel GUFI for later runs
+        if: steps.gufi-cache.outcome == 'success' && env.GUFI_BUILT == '1'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gufi-cache
+          key: ${{ steps.gufi-cache.outputs.cache-primary-key }}
 
+      - name: OCR from an earlier run
+        id: ocr-cache
+        if: inputs.release == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ocr-cache
+          key: ocr-macos-${{ matrix.arch }}-macos14-${{ hashFiles('deploy/mac/build_ocr.sh', 'deploy/common/ocr_build.sh', 'deploy/mac/macho_check.py', 'deploy/mac/macho_relink.py', 'deploy/common/lib.sh', 'deploy/common/pins.sh') }}
       - name: OCR
         env:
           # The sources' fallback through the release API (deploy/common/lib.sh),
@@ -197,8 +255,23 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ocr"
           want="ocr-$(deploy/mac/ocr_key.sh)-macos14"
+          ocr="ocr-macos-$ARCH.tar.gz"
+          # build_ocr.sh, or what it made from these scripts and pins on an
+          # earlier run.
+          build_ocr() {
+            if [ -f "$RUNNER_TEMP/ocr-cache/$ocr" ]; then
+              cp "$RUNNER_TEMP/ocr-cache/$ocr" "$RUNNER_TEMP/ocr-cache/$ocr.sha256" "$RUNNER_TEMP/ocr/"
+              (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c "$ocr.sha256")
+              echo "OCR that build_ocr.sh made from these scripts and pins on an earlier run"
+            else
+              OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
+              mkdir -p "$RUNNER_TEMP/ocr-cache"
+              cp "$RUNNER_TEMP/ocr/$ocr" "$RUNNER_TEMP/ocr/$ocr.sha256" "$RUNNER_TEMP/ocr-cache/"
+              echo "OCR_BUILT=1" >> "$GITHUB_ENV"
+            fi
+          }
           if [ "$ARCH" != arm64 ]; then
-            OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
+            build_ocr
           elif [ -n "$OCR_RUN" ]; then
             gh run download "$OCR_RUN" -R "$GITHUB_REPOSITORY" -n ocr-macos-arm64 -D "$RUNNER_TEMP/ocr"
             (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c ocr-macos-arm64.tar.gz.sha256)
@@ -210,11 +283,17 @@ jobs:
             echo "OCR from the release $OCR_RELEASE"
           else
             if [ -n "$OCR_RELEASE" ]; then
-              echo "::notice title=OCR built on this run::OCR_RELEASE is $OCR_RELEASE; this build_ocr.sh and its pins need $want (ocr-macos.yml makes it from that tag)."
+              echo "::notice title=OCR from this checkout's build_ocr.sh::OCR_RELEASE is $OCR_RELEASE; this build_ocr.sh and its pins need $want (ocr-macos.yml makes it from that tag)."
             fi
-            OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
+            build_ocr
           fi
           echo "OCR_TARBALL=$RUNNER_TEMP/ocr/ocr-macos-$ARCH.tar.gz" >> "$GITHUB_ENV"
+      - name: keep the OCR build for later runs
+        if: steps.ocr-cache.outcome == 'success' && env.OCR_BUILT == '1'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ocr-cache
+          key: ${{ steps.ocr-cache.outputs.cache-primary-key }}
 
       - name: build the app
         env:
