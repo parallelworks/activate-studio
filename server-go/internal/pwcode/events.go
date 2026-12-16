@@ -11,6 +11,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 )
 
 // A session's events come over a WebSocket at /v1/sessions/:id/events:
@@ -44,6 +45,18 @@ func (l *localClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
 // Dial starts a `pw ssh … pw code daemon proxy --ensure` of its own and
 // gives its stdio as the connection.
 func (r *remoteClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	var c io.ReadWriteCloser
+	err := pwssh.Do(ctx, func() (err error) {
+		c, err = r.dial(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (r *remoteClient) dial(ctx context.Context) (io.ReadWriteCloser, error) {
 	cmd, err := r.command(ctx)
 	if err != nil {
 		return nil, err
@@ -51,13 +64,20 @@ func (r *remoteClient) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
 	// A bridge of its own, so its stderr is not the request bridge's.
 	b := &bridge{id: r.id + "|events", resource: r.resource}
 	c, err := b.open(cmd)
-	if err != nil || !r.s.checksPlatform() {
-		return c, err
+	if err != nil {
+		return nil, err
+	}
+	if !r.s.checksPlatform() {
+		return c, nil
 	}
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
 	st, err := statusOn(c, bufio.NewReader(c))
-	if err == nil {
+	if err != nil {
+		if d := b.dropped(c); d != nil {
+			err = droppedError(d)
+		}
+	} else {
 		err = r.s.allowed(ctx, daemonAt{resource: r.resource, key: r.key}, st)
 	}
 	if err != nil {

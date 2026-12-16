@@ -3,6 +3,7 @@ import { Button, Callout, CopyButton, ExternalLink, Loader } from '@parallelwork
 import { api, type PlatformSignIn } from '../api'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED } from '../accounts'
 import { useWatch } from '../live'
+import { askSecondSignIn, endSecondSignIn, resumeSecondSignIn, SecondSignIn, useInView } from '../pwcode/signInSecond'
 
 const FAILED = 'The sign-in did not finish'
 
@@ -57,6 +58,10 @@ export function PlatformSignInPanel({ onChanged }: { onChanged?: () => void }) {
     if (!st) return
     const was = last.current
     last.current = st.state
+    // Signed in on this page a moment ago: pw code's own sign-in is next.
+    if (st.state === 'signed-in' && was !== null && was !== 'signed-in') askSecondSignIn()
+    else if (st.state !== 'signed-in') endSecondSignIn()
+    else if (was === null) resumeSecondSignIn()
     const kept = (x: string | null) => x === 'signed-in' || x === 'expired'
     // Found stopped when the panel first reads it: the page's own reads,
     // made at the same time, may not know yet.
@@ -64,9 +69,13 @@ export function PlatformSignInPanel({ onChanged }: { onChanged?: () => void }) {
     else if (was !== null && was !== st.state && (kept(st.state) || (kept(was) && st.state === 'none'))) onChanged?.()
   }, [st, onChanged])
 
+  // The code a press here asked for may open below the part that shows.
+  const pressed = useRef(false)
+  const code = useInView<HTMLDivElement>(pressed.current && st?.state === 'waiting')
+
   if (hidden || (!st && !error)) return null
   const run = async (what: () => Promise<PlatformSignIn>) => {
-    setBusy(true); setError('')
+    setBusy(true); setError(''); pressed.current = true
     try { setSt(await what()) } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy(false) }
   }
   const failure = st?.state === 'failed' && st.message && st.message.replace(/\.$/, '') !== FAILED ? st.message : ''
@@ -85,8 +94,9 @@ export function PlatformSignInPanel({ onChanged }: { onChanged?: () => void }) {
           {st.signedInAt && <p className="muted key-note">Since {st.signedInAt.slice(0, 16).replace('T', ' ')}.</p>}
         </Callout>
       )}
+      {st?.state === 'signed-in' && <SecondSignIn />}
       {(st?.state === 'starting' || st?.state === 'waiting') && (
-        <Callout className="rag-banner device-code" tone="info" live title="Approve the sign-in on the platform"
+        <div ref={code}><Callout className="rag-banner device-code" tone="info" live title="Approve the sign-in on the platform"
           action={<Button variant="secondary" size="sm" disabled={busy} onClick={() => void run(api.cancelPlatformSignIn)}>Cancel</Button>}>
           {st.url && st.code ? (
             <>
@@ -98,7 +108,7 @@ export function PlatformSignInPanel({ onChanged }: { onChanged?: () => void }) {
             </>
           ) : null}
           <p className="key-note"><Loader inline size={14} label={st.url ? 'Waiting for approval…' : 'Starting…'} /></p>
-        </Callout>
+        </Callout></div>
       )}
       {st?.state === 'failed' && (
         <Callout tone="error" title={FAILED}>

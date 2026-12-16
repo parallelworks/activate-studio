@@ -9,7 +9,7 @@ import { pwCode } from './api'
 import { engineInfo, useEngine } from '../chatEngine'
 import { pickModel, pickedModel } from './newChatPick'
 import { limitsOf, type MachineFacts, modeOf, onStart, setMode, startOf, STUDIO_MACHINE } from './newChatStart'
-import { usePlatformModels } from './session/usePlatformModels'
+import { useOnlyHeldModel, usePlatformModels } from './session/usePlatformModels'
 import { PwCodeWords } from './PWCodeSession'
 import { useNewChatModel } from './useNewChatModel'
 
@@ -46,6 +46,11 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   const limits = useSyncExternalStore(onStart, () => limitsOf(chosen?.id ?? STUDIO_MACHINE))
   const on = chosen ?? machine
   const claudeReady = !!(on.claudeCodeAllowed && on.claudeInstalled)
+  // No model is set and there is one to choose: it is chosen. Claude's are
+  // several, so the machine is known to run none first.
+  const only = useOnlyHeldModel()
+  const alone = only && on.id && !claudeReady ? only : ''
+  useEffect(() => { if (alone) pickModel(conversationId, { model: alone }) }, [alone, conversationId])
   const [panel, setPanel] = useState<PwCodePicker>(null)
   const { saved: effort, remember: rememberEffort } = useStartEffort()
   const model: BoundSetting = { value: shown || null, onChange: v => pickModel(conversationId, { model: v }) }
