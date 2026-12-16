@@ -23,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // PrimaryID names the main folder's library.
@@ -132,6 +133,7 @@ type probeEntry struct {
 
 type probeCall struct {
 	done chan struct{}
+	gen  int // the tree's generation as it began
 	caps Caps
 	err  error
 }
@@ -523,7 +525,7 @@ func (r *Registry) externalTables(ctx context.Context, db string) (text, legacy,
 	if ext == "" {
 		return false, false, false
 	}
-	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(ext)+"' AS x;\nSELECT name FROM x.sqlite_master WHERE name IN ('ext_bm25','ext_bm25_by_file','ext_vectors');\n")
+	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(sqliteuri.Reader(ext))+"' AS x;\nSELECT name FROM x.sqlite_master WHERE name IN ('ext_bm25','ext_bm25_by_file','ext_vectors');\n")
 	if err != nil {
 		return false, false, false
 	}
@@ -651,7 +653,7 @@ func (r *Registry) countRolledUp(ctx context.Context, a string) *bool {
 
 // DetectFormat is detectFormat: which GUFI wrote a tree; nil if unknown.
 func (r *Registry) DetectFormat(ctx context.Context, a string) *FormatRecord {
-	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(filepath.Join(a, "db.db"))+"' AS d;\nSELECT group_concat(name) FROM pragma_table_info('summary', 'd');\n")
+	out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(sqliteuri.Reader(filepath.Join(a, "db.db")))+"' AS d;\nSELECT group_concat(name) FROM pragma_table_info('summary', 'd');\n")
 	if err != nil {
 		return nil
 	}
@@ -670,25 +672,38 @@ var wordsRe = regexp.MustCompile(`\bwords\b`)
 var gvecRe = regexp.MustCompile(`\bgvec\b`)
 
 // Probe is probeLibrary: what a tree supports, one probe at a time per tree.
+// One that began before the last StaleProbe may have read the tree as it was
+// before a build wrote it: it is waited for, and another is run.
 func (r *Registry) Probe(ctx context.Context, indexRoot string) (Caps, error) {
 	a := abs(indexRoot)
 	r.mu.Lock()
-	if c, ok := r.probeCache[a]; ok && time.Since(c.at) < probeTTL {
-		r.mu.Unlock()
-		return c.caps, nil
-	}
-	if call, ok := r.probing[a]; ok {
+	for {
+		if c, ok := r.probeCache[a]; ok && time.Since(c.at) < probeTTL {
+			r.mu.Unlock()
+			return c.caps, nil
+		}
+		call, ok := r.probing[a]
+		if !ok {
+			break
+		}
+		current := call.gen == r.generation[a]
 		r.mu.Unlock()
 		<-call.done
-		return call.caps, call.err
+		if current {
+			return call.caps, call.err
+		}
+		r.mu.Lock()
 	}
-	call := &probeCall{done: make(chan struct{})}
+	call := &probeCall{done: make(chan struct{}), gen: r.generation[a]}
 	r.probing[a] = call
 	r.mu.Unlock()
 	// A probe outlives the request that started it, as Node's does.
 	call.caps, call.err = r.probeNow(context.WithoutCancel(ctx), a)
 	r.mu.Lock()
 	delete(r.probing, a)
+	if r.generation[a] != call.gen {
+		delete(r.probeCache, a)
+	}
 	r.mu.Unlock()
 	close(call.done)
 	return call.caps, call.err
@@ -710,7 +725,7 @@ func (r *Registry) probeNow(ctx context.Context, a string) (Caps, error) {
 		if r.gufiInstalled() {
 			for _, db := range sampleDbs(a, 12) {
 				tried++
-				out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(db)+"' AS d;\nSELECT name FROM d.sqlite_master WHERE name IN ('words','gvec');\n")
+				out, err := r.sqlite(ctx, "ATTACH '"+sqlQuote(sqliteuri.Reader(db))+"' AS d;\nSELECT name FROM d.sqlite_master WHERE name IN ('words','gvec');\n")
 				if err != nil {
 					failed++
 					lastError = firstLineOf(err.Error())
