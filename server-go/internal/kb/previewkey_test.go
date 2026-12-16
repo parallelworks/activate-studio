@@ -82,7 +82,7 @@ func TestRenderingsAreKeptByLibraryAndOwner(t *testing.T) {
 		get(o, "pdf-page", "plan.pdf", m.pdfPage)
 		key := "u-space-studio@" + o
 		for _, f := range []string{
-			filepath.Join(roots.Renderings(key), "office", "notes.pdf"),
+			filepath.Join(roots.Renderings(key), "office", "notes.docx.pdf"),
 			filepath.Join(roots.Renderings(key), "pages", "plan.pdf", "p1.png"),
 		} {
 			if !exists(f) {
@@ -90,10 +90,10 @@ func TestRenderingsAreKeptByLibraryAndOwner(t *testing.T) {
 			}
 		}
 	}
-	if exists(filepath.Join(roots.Renderings(""), "office", "notes.pdf")) {
+	if exists(filepath.Join(roots.Renderings(""), "office", "notes.docx.pdf")) {
 		t.Error("kept at the main library's path")
 	}
-	if _, err := m.Previews.OfficeToPDF(t.Context(), writeAt(t, filepath.Join(roots.KBRoot, "main.docx"), wordFile(t, "main")), "", "main.docx"); err != nil || !exists(filepath.Join(roots.Renderings(""), "office", "main.pdf")) {
+	if _, err := m.Previews.OfficeToPDF(t.Context(), writeAt(t, filepath.Join(roots.KBRoot, "main.docx"), wordFile(t, "main")), "", "main.docx"); err != nil || !exists(filepath.Join(roots.Renderings(""), "office", "main.docx.pdf")) {
 		t.Errorf("the main library's is kept by path: %v", err)
 	}
 }
