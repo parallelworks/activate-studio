@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
 // A library with links: one to a file in it, and others that lead out of it
@@ -506,4 +507,95 @@ func TestTheIndexsTextWaitsForTheRule(t *testing.T) {
 	if code, out := ask("ada", "/api/query", text[0]); code != 200 || !strings.Contains(out, farText) {
 		t.Errorf("once in step: %d %.300s", code, out)
 	}
+}
+
+// Until the index is in step with the rule for links, search does not show
+// the text it has of a link, in words or by meaning, nor once the link is
+// gone or a file is in its place.
+func TestSearchWaitsForTheRule(t *testing.T) {
+	bin := "/opt/gufi/bin"
+	if out, err := exec.Command(filepath.Join(bin, "gufi_sqlite3"), ":memory:", "CREATE VIRTUAL TABLE v USING vec0(a float[2]);").CombinedOutput(); err != nil || len(out) > 0 {
+		t.Skip("no GUFI with vectors")
+	}
+	b := newLinkBed(t, true, map[string]string{"GUFI_BIN": bin})
+	engine := search.Of(b.a)
+	engine.Embed = oneDirection{7}
+	tree := filepath.Join(b.ix, "gufi", "kb")
+	os.MkdirAll(filepath.Dir(tree), 0o755)
+	if out, err := exec.Command(filepath.Join(bin, "gufi_dir2index"), b.kb, filepath.Dir(tree)).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	vec := make([]string, 384)
+	for i := range vec {
+		vec[i] = "0"
+	}
+	vec[7] = "1"
+	v := "[" + strings.Join(vec, ",") + "]"
+	text := func(name string) string {
+		return "CASE " + name + " WHEN 'own.md' THEN 'ownmarker " + farText + "' ELSE '" + farText + " zebrafinch' END"
+	}
+	if out, err := exec.Command(filepath.Join(bin, "gufi_sqlite3"), filepath.Join(tree, "docs", "db.db"),
+		"CREATE VIRTUAL TABLE words USING fts5(tinode, fname, wordf); INSERT INTO words SELECT inode, name, "+text("name")+" FROM entries WHERE name IN ('far.md', 'own.md');"+
+			"CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT);"+
+			"INSERT INTO gchunks SELECT row_number() OVER (), inode, name, 0, "+text("name")+", name FROM entries WHERE name IN ('far.md', 'own.md');"+
+			"CREATE VIRTUAL TABLE gvec USING vec0(cid INTEGER PRIMARY KEY, fp384 float[384]); INSERT INTO gvec VALUES (1, '"+v+"'), (2, '"+v+"');"+
+			"CREATE TABLE gvecmodel (model TEXT); INSERT INTO gvecmodel VALUES ('minilm-l6-mean-int8');").CombinedOutput(); err != nil || strings.Contains(string(out), "rror") {
+		t.Fatalf("%s %v", out, err)
+	}
+	mark := func(applied string) {
+		v, _ := json.Marshal(map[string]any{"folders": []string{}, "applied": applied})
+		if err := os.WriteFile(filepath.Join(b.ix, app.LinksFile), v, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each way text is asked for, with what it answered.
+	ways := map[string]func() string{
+		"search":            func() string { _, out := b.get("ada", "/api/search?q="+farText); return out },
+		"search by meaning": func() string { _, out := b.get("ada", "/api/search?q=something+quite+different"); return out },
+		"indexed text": func() string {
+			far := engine.IndexedTextState(t.Context(), tree, "docs", "far.md")
+			own := engine.IndexedTextState(t.Context(), tree, "docs", "own.md")
+			return far.Text + own.Text
+		},
+		"the vector tables": func() string {
+			hits, err := engine.SearchVector(t.Context(), "something quite different", 10, tree)
+			return fmt.Sprintf("%+v %v", hits, err)
+		},
+		"words and names": func() string {
+			hits, _, err := engine.SearchWordsAndNames(t.Context(), farText, 10, 10, tree)
+			return fmt.Sprintf("%+v %v", hits, err)
+		},
+	}
+	far := filepath.Join(b.kb, "docs", "far.md")
+	check := func(when string, shown bool) {
+		t.Helper()
+		for how, ask := range ways {
+			out := ask()
+			if got := strings.Contains(out, "zebrafinch"); got != shown {
+				t.Errorf("%s, %s: the link's text is shown %v: %.600s", when, how, got, out)
+			}
+			if !strings.Contains(out, "ownmarker") {
+				t.Errorf("%s, %s: the library's own text is not shown: %.600s", when, how, out)
+			}
+		}
+	}
+	mark("")
+	check("the link there", false)
+	if err := os.Remove(far); err != nil {
+		t.Fatal(err)
+	}
+	check("the link gone", false)
+	if err := os.WriteFile(far, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check("a file in its place", false)
+	if err := os.Rename(filepath.Join(b.kb, "docs"), filepath.Join(b.kb, "old")); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(b.kb, "docs"), 0o755)
+	os.WriteFile(filepath.Join(b.kb, "docs", "own.md"), []byte("x"), 0o644)
+	check("its folder moved", false)
+	os.WriteFile(far, []byte("mine\n"), 0o644)
+	mark(reach.Rule())
+	check("once in step", true)
 }

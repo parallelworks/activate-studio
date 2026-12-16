@@ -37,7 +37,7 @@ type IndexedText struct {
 func (e *Engine) IndexedTextState(ctx context.Context, indexRoot, dir, name string) IndexedText {
 	remote := strings.HasPrefix(indexRoot, libraries.RemotePrefix)
 	got := IndexedText{State: "none"}
-	if !e.textHeld(indexRoot, path.Join(dir, name)) {
+	if !e.showsText()(indexRoot, path.Join(dir, name)) {
 		return got
 	}
 	if !e.textOnlyExternal(indexRoot) {
