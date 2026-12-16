@@ -64,8 +64,10 @@ pm_install() {
       [ $try = 1 ] || apt-get update -qq >/dev/null 2>&1
       apt-get install -y -qq --no-install-recommends "$@" >/dev/null && return 0
     else
-      # shellcheck disable=SC2086 # PM_FLAGS is a list of options
-      dnf install -y -q --setopt=install_weak_deps=False ${PM_FLAGS:-} $([ $try = 1 ] || echo --refresh) "$@" >/dev/null && return 0
+      local refresh=
+      [ $try = 1 ] || refresh=--refresh
+      # shellcheck disable=SC2086 # PM_FLAGS and refresh are lists of options
+      dnf install -y -q --setopt=install_weak_deps=False ${PM_FLAGS:-} $refresh "$@" >/dev/null && return 0
     fi
     [ $try = 5 ] || { note "the install failed (try $try of 5); trying again in $wait s"; sleep $wait; wait=$((wait * 2)); }
   done
