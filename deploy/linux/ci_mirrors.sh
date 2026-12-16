@@ -11,7 +11,8 @@
 # drops a download that stalls and tries it again; and Ubuntu's packages come
 # from Azure's mirror, near GitHub's runners (UBUNTU_MIRROR to use another).
 set -euo pipefail
-. /etc/os-release
+# Only ID is wanted: sourcing os-release here would also replace the build's own VERSION.
+os_id=$(. /etc/os-release && echo "${ID:-}")
 if [ -f /etc/dnf/dnf.conf ]; then
   printf 'fastestmirror=True\nminrate=512k\ntimeout=30\n' >>/etc/dnf/dnf.conf
 fi
@@ -20,7 +21,7 @@ if [ -d /etc/apt/apt.conf.d ]; then
   # tried again, on Debian's mirrors as on Ubuntu's.
   printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\n' >/etc/apt/apt.conf.d/99ci-mirrors
 fi
-if [ "${ID:-}" = ubuntu ]; then
+if [ "$os_id" = ubuntu ]; then
   mirror="${UBUNTU_MIRROR:-http://azure.archive.ubuntu.com/ubuntu}"
   for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
     if [ -f "$f" ]; then sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#$mirror/#g" "$f"; fi
