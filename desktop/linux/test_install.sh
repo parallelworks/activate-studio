@@ -52,14 +52,30 @@ wait_for() {   # wait_for SECONDS COMMAND...
 }
 
 if command -v dpkg-query >/dev/null 2>&1; then PM=deb; else PM=rpm; fi
+# A mirror caught mid-update serves packages that cannot be installed
+# together, so a failed install is tried four more times on fresh package lists,
+# waiting 2, 4, 8, then 16 s between tries.
+# PM_FLAGS: more dnf options, such as --nobest for the test tools.
 pm_install() {
-  if [ $PM = deb ]; then
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get install -y -qq --no-install-recommends "$@" >/dev/null
-  else
-    dnf install -y -q --setopt=install_weak_deps=False "$@" >/dev/null
-  fi
+  local try wait=2
+  for try in 1 2 3 4 5; do
+    if [ $PM = deb ]; then
+      export DEBIAN_FRONTEND=noninteractive
+      [ $try = 1 ] || apt-get update -qq >/dev/null 2>&1
+      apt-get install -y -qq --no-install-recommends "$@" >/dev/null && return 0
+    else
+      local refresh=
+      [ $try = 1 ] || refresh=--refresh
+      # shellcheck disable=SC2086 # PM_FLAGS and refresh are lists of options
+      dnf install -y -q --setopt=install_weak_deps=False ${PM_FLAGS:-} $refresh "$@" >/dev/null && return 0
+    fi
+    [ $try = 5 ] || { note "the install failed (try $try of 5); trying again in $wait s"; sleep $wait; wait=$((wait * 2)); }
+  done
+  return 1
 }
+# Without the test tools no window can be tested: stop here rather than wait
+# out every window check's time limit.
+stop() { bad "$1"; echo "        the test stops here"; echo; echo "Result: $failures failure(s)"; exit 1; }
 
 section "Test tools"
 if [ $PM = deb ]; then
@@ -68,8 +84,13 @@ if [ $PM = deb ]; then
   pm_install xvfb dbus-x11 procps imagemagick fonts-dejavu-core desktop-file-utils ca-certificates python3
 else
   dnf install -y -q epel-release >/dev/null 2>&1 || true
-  pm_install xorg-x11-server-Xvfb dbus-x11 dbus-daemon procps-ng findutils ImageMagick dejavu-sans-fonts desktop-file-utils glibc-langpack-en python3
+  # --nobest: an older build of a tool is as good, where the newest one's
+  # dependencies are not on the mirror yet.
+  PM_FLAGS=--nobest pm_install xorg-x11-server-Xvfb dbus-x11 dbus-daemon procps-ng findutils ImageMagick dejavu-sans-fonts desktop-file-utils glibc-langpack-en python3
 fi
+for t in Xvfb dbus-run-session ps desktop-file-validate python3; do
+  command -v $t >/dev/null 2>&1 || stop "the test tools could not be installed ($t is missing)"
+done
 ok "Xvfb, a session bus, ImageMagick, desktop-file-utils and python3 installed"
 # The checks' Python: the system's (the app carries none).
 PY3="$(command -v python3)"
@@ -100,7 +121,7 @@ find "$H" "/home/tester2" 2>/dev/null | sort >"$T/home-before.txt"
 Xvfb :99 -screen 0 1600x1000x24 -ac -nolisten tcp >"$T/xvfb.log" 2>&1 &
 XVFB=$!
 sleep 2
-kill -0 $XVFB 2>/dev/null && ok "Xvfb is running on :99" || bad "Xvfb did not start: $(cat "$T/xvfb.log")"
+kill -0 $XVFB 2>/dev/null && ok "Xvfb is running on :99" || stop "Xvfb did not start: $(cat "$T/xvfb.log")"
 
 # Anything of the Studio's still running for a user: the shell, the run loop,
 # the server and the programs it starts, WebKitGTK's helper processes, and the

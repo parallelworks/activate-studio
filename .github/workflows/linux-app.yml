@@ -97,7 +97,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
           start=$(date +%s)
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
-            -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=0 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash "/src/deploy/linux/build_$COMPONENT.sh"
+            -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=0 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/deploy/linux/build_$COMPONENT.sh"
           echo "build_$COMPONENT took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -137,7 +137,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
-            -e SRC=/src -e OUT_DIR=/out -e CACHE_DIR=/cache -e VERSION="$GITHUB_SHA" "$IMAGE" bash "/src/desktop/linux/build_shell.sh" "$VARIANT"
+            -e SRC=/src -e OUT_DIR=/out -e CACHE_DIR=/cache -e VERSION="$GITHUB_SHA" "$IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/desktop/linux/build_shell.sh" "$VARIANT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shell-${{ matrix.variant }}
@@ -298,7 +298,7 @@ jobs:
           set -euo pipefail
           (cd "$RUNNER_TEMP/in" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/in:/in:ro" -e EXTRA_PACKAGES \
-            "$IMAGE" bash /src/deploy/linux/test_in_container.sh 2>&1 | tee "$RUNNER_TEMP/test.log"
+            "$IMAGE" bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/test_in_container.sh 2>&1 | tee "$RUNNER_TEMP/test.log"
       - name: summary
         if: always()
         env:
@@ -547,7 +547,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           docker run --rm --init --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/in:/in:ro" -v "$RUNNER_TEMP/out:/out" \
-            -e WEBKIT_PACKAGES -e EXPECT_SHELL "$IMAGE" bash /src/desktop/linux/test_install.sh "$KIND" 2>&1 | tee "$RUNNER_TEMP/out/test.log"
+            -e WEBKIT_PACKAGES -e EXPECT_SHELL "$IMAGE" bash /src/deploy/linux/ci_mirrors.sh /src/desktop/linux/test_install.sh "$KIND" 2>&1 | tee "$RUNNER_TEMP/out/test.log"
       - name: summary
         if: always()
         env:
