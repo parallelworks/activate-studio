@@ -4,7 +4,7 @@ Every version, newest first. Each entry is the description of the pull request t
 
 ## v1.233 (2026-12-16)
 
-### pw code's sign-in follows the Studio's own (#1206)
+### pw code's sign-in follows the Studio's own (#1206, #1208)
 
 pw code on the Studio's machine reaches ACTIVATE with a sign-in of its own. The Studio asked for it only in a chat, sometimes after a message had failed, and a page could look ready before it was.
 
@@ -12,7 +12,7 @@ pw code on the Studio's machine reaches ACTIVATE with a sign-in of its own. The 
 - A chat checks pw code's sign-in before anything else. Where there is none it says so, and a message is held with its words kept. A code that waits for approval is shown again after a reload, and the page goes on by itself once it is approved.
 - A person with no model set for pw code is asked to choose one once pw code is signed in. The first message failed with "No model is set" before.
 
-### A message survives a machine that drops its first connections (#1206)
+### A message survives a machine that drops its first connections (#1206, #1208)
 
 Where a machine closes a new connection before the login, the Studio tries again for about ten seconds, and only where nothing can have reached pw code, so a message is not sent twice. What still fails names the machine and says what to do, with what ssh said under **Details of the message that was not sent**.
 
