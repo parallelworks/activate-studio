@@ -42,7 +42,7 @@ describe('pw code\'s sign-in after the Studio\'s', () => {
     expect(step).toHaveTextContent('Step 2 of 2: sign pw code in on box')
     expect(step).toHaveTextContent('with a sign-in of its own')
     // It may open below the part of the page that shows.
-    expect(shown).toHaveBeenLastCalledWith(expect.stringContaining('Step 2 of 2'))
+    await waitFor(() => expect(shown).toHaveBeenLastCalledWith(expect.stringContaining('Step 2 of 2')))
     // The page around it may draw the panel anew.
     rerender(<PlatformSignInPanel key="b" />)
     fireEvent.click(await screen.findByTestId('pwcode-device-start'))
