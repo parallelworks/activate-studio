@@ -292,6 +292,7 @@ var apiRoutes = []apiRoute{
 	{"GET", "/api/chat/pwcode/names"},
 	{"GET", "/api/chat/pwcode/signin"},
 	{"GET", "/api/chat/pwcode/signin/device"},
+	{"GET", "/api/chat/pwcode/signin/now"},
 	{"GET", "/api/chat/pwcode/start"},
 	{"GET", "/api/chat/pwcode/start/library"},
 	{"GET", "/api/chat/pwcode/start/machines/{machine}/directories"},
