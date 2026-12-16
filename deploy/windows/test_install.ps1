@@ -1388,7 +1388,11 @@ new Promise(res => {
     # Explorer as the user sees it: its folder read and the log selected,
     # which it reports through the shell's own window list.
     $script:sel = ''
+    $script:seenEx = ''
     $selected = Wait-Until 20 {
+      $script:seenEx = (@((New-Object -ComObject Shell.Application).Windows()) | ForEach-Object {
+          try { "$($_.Document.Folder.Self.Path) selected=$(@($_.Document.SelectedItems()).Count) focused=$($_.Document.FocusedItem.Name)" } catch { "(unreadable: $($_.Exception.Message))" }
+        }) -join '; '
       # By folder: a tabbed Explorer's tabs do not give back its window handle.
       foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) {
         try {
@@ -1400,7 +1404,7 @@ new Promise(res => {
       }
       $false
     }
-    Check "Explorer shows the logs folder with the index log selected ($(if ($script:sel) { $script:sel } else { 'nothing selected' }))" { $selected }
+    Check "Explorer shows the logs folder with the index log selected ($(if ($script:sel) { $script:sel } else { "nothing selected; Explorer reports: $(if ($script:seenEx) { $script:seenEx } else { 'no windows' })" }))" { $selected }
     Start-Sleep -Seconds 1
     # From the screen: PrintWindow leaves out Explorer's address bar.
     ShotScreen $script:ex 'index-log-in-explorer'
