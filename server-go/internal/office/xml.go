@@ -2,8 +2,10 @@ package office
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/xml"
+	"errors"
 	"io"
 	"path"
 	"regexp"
@@ -53,16 +55,17 @@ type rules struct {
 	// text is an element's text as it is kept; at is its place among the
 	// part's pieces of text, the left out included.
 	text func(n *node, s string, at int) string
-	// end is told of each element's end, the left out ones apart.
-	end func(n *node)
+	// end is told of each element's end, the left out ones apart, and gives
+	// text to write before it.
+	end func(n *node) string
 }
 
 // walkXML reads a part strictly, UTF-8 and without a document type, and
 // hands it to r, writing what is kept to w. It is an error for a part that
 // is not well formed.
-func walkXML(in []byte, w *bytes.Buffer, r rules) error {
+func walkXML(ctx context.Context, in []byte, w *bytes.Buffer, r rules) error {
 	in = bytes.TrimPrefix(in, []byte("\xEF\xBB\xBF"))
-	d := xml.NewDecoder(bytes.NewReader(in))
+	d := xml.NewDecoder(&tags{ctx: ctx, b: in})
 	d.Strict = true
 	// No CharsetReader: an encoding that is not UTF-8 is an error.
 	type open struct {
@@ -93,7 +96,14 @@ func walkXML(in []byte, w *bytes.Buffer, r rules) error {
 			break
 		}
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return errDamaged
+		}
+		// What is written can be longer than what was read.
+		if w != nil && int64(w.Len()) > 2*maxXML {
+			return errBig
 		}
 		switch t := t.(type) {
 		case xml.Directive:
@@ -186,7 +196,9 @@ func walkXML(in []byte, w *bytes.Buffer, r rules) error {
 				continue
 			}
 			if r.end != nil {
-				r.end(n)
+				if s := r.end(n); s != "" && w != nil {
+					xml.EscapeText(w, []byte(s))
+				}
 			}
 			if w != nil {
 				w.WriteString("</")
@@ -237,18 +249,89 @@ func writeAttr(w *bytes.Buffer, n xml.Name, v string) {
 	w.WriteByte('"')
 }
 
+// tags gives an XML part to its reader a byte at a time, and ends it at an
+// element of more than maxAttrs attributes, which the reader would first
+// gather all of, or when ctx does.
+type tags struct {
+	ctx   context.Context
+	b     []byte
+	at    int
+	plain int // no element begins before here
+	in    bool
+	quote byte
+	attrs int
+}
+
+var errTags = errors.New("an element of too many attributes")
+
+func (t *tags) Read([]byte) (int, error) { return 0, errTags } // ReadByte is used
+
+func (t *tags) ReadByte() (byte, error) {
+	if t.at&0xffff == 0 && t.ctx.Err() != nil {
+		return 0, t.ctx.Err()
+	}
+	if t.at >= len(t.b) {
+		return 0, io.EOF
+	}
+	c := t.b[t.at]
+	switch {
+	case t.at < t.plain:
+	case t.quote != 0:
+		if c == t.quote {
+			t.quote = 0
+		}
+	case t.in:
+		switch c {
+		case '"', '\'':
+			t.quote = c
+		case '=':
+			if t.attrs++; t.attrs > maxAttrs {
+				return 0, errTags
+			}
+		case '>':
+			t.in = false
+		}
+	case c == '<':
+		rest, end, skip := t.b[t.at:], "", 0
+		switch {
+		case bytes.HasPrefix(rest, []byte("<!--")):
+			end, skip = "-->", 4
+		case bytes.HasPrefix(rest, []byte("<![CDATA[")):
+			end, skip = "]]>", 9
+		case bytes.HasPrefix(rest, []byte("<?")):
+			end, skip = "?>", 2
+		}
+		if end == "" {
+			t.in, t.attrs = true, 0
+		} else if i := bytes.Index(rest[skip:], []byte(end)); i >= 0 {
+			t.plain = t.at + skip + i + len(end)
+		} else {
+			t.plain = len(t.b)
+		}
+	}
+	t.at++
+	return c, nil
+}
+
+// maxValue is the longest value that is looked through for an address: a
+// longer one is none of those a page needs.
+const maxValue = 4 << 20
+
 // addressRe finds what can be an address of a file or a page: a scheme
 // with a slash after it, a drive, a network share.
 var addressRe = regexp.MustCompile(`(?i)(^|[^a-z0-9+.\-])[a-z][a-z0-9+.\-]*:[ \t\r\n]*[/\\]|^[ \t\r\n"']*[/\\]{2}|^[ \t\r\n]*/[a-z0-9._~-]+/`)
 
 // isAddress says whether v holds an address, or a style that names one.
-func isAddress(v string) bool { return addressRe.MatchString(v) || styleNames(v) }
+func isAddress(v string) bool { return len(v) > maxValue || addressRe.MatchString(v) || styleNames(v) }
 
 var urlRe = regexp.MustCompile(`(?i)url\s*\(\s*["']?\s*([^)"']?)`)
 
 // styleNames says whether a style holds an address that is not of a part
 // of its own file (url(#name)).
 func styleNames(css string) bool {
+	if len(css) > maxValue {
+		return true
+	}
 	for _, m := range urlRe.FindAllStringSubmatch(css, -1) {
 		if m[1] != "#" {
 			return true
@@ -278,7 +361,7 @@ var addressNames = map[string]bool{"href": true, "src": true, "althref": true, "
 // package; nil where nothing of it is kept.
 func (p *pkg) cleanXML(name string, in []byte) ([]byte, error) {
 	root := ""
-	if err := walkRoot(in, &root); err != nil {
+	if err := walkRoot(p.ctx, in, &root); err != nil {
 		return nil, err
 	}
 	var r rules
@@ -298,14 +381,14 @@ func (p *pkg) cleanXML(name string, in []byte) ([]byte, error) {
 		}
 	}
 	var w bytes.Buffer
-	if err := walkXML(in, &w, r); err != nil {
+	if err := walkXML(p.ctx, in, &w, r); err != nil {
 		return nil, err
 	}
 	return w.Bytes(), nil
 }
 
-func walkRoot(in []byte, root *string) error {
-	d := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(in, []byte("\xEF\xBB\xBF"))))
+func walkRoot(ctx context.Context, in []byte, root *string) error {
+	d := xml.NewDecoder(&tags{ctx: ctx, b: bytes.TrimPrefix(in, []byte("\xEF\xBB\xBF"))})
 	for {
 		t, err := d.RawToken()
 		if err != nil {
@@ -327,13 +410,14 @@ var svgLeftOut = map[string]bool{"script": true, "foreignobject": true, "handler
 // svgRules keep in a picture what it draws itself: an address is kept only
 // of a name in it, or of a picture written in it.
 func svgRules() rules {
-	css := ""
+	var css strings.Builder
+	in := false
 	return rules{
 		start: func(n *node) bool {
-			if svgLeftOut[strings.ToLower(n.name)] {
+			if in || svgLeftOut[strings.ToLower(n.name)] {
 				return false
 			}
-			css = ""
+			in = strings.EqualFold(n.name, "style")
 			n.keep(func(a attr) bool {
 				if addressNames[strings.ToLower(a.name)] {
 					return strings.HasPrefix(a.value, "#") || strings.EqualFold(n.name, "image") && pictureData(a.value)
@@ -343,11 +427,23 @@ func svgRules() rules {
 			return true
 		},
 		text: func(n *node, s string, at int) string {
-			if strings.EqualFold(n.name, "style") {
-				// Its text may come in pieces, with comments between them.
-				if css += s; hiddenStyle(css, true) || styleNames(css) {
-					return ""
-				}
+			if in {
+				// It may come in pieces, with comments between them, and is
+				// judged whole at its end.
+				css.WriteString(s)
+				return ""
+			}
+			return s
+		},
+		end: func(n *node) string {
+			if !in {
+				return ""
+			}
+			in = false
+			s := css.String()
+			css.Reset()
+			if hiddenStyle(s, true) || styleNames(s) {
+				return ""
 			}
 			return s
 		},
@@ -375,7 +471,7 @@ func pictureData(v string) bool {
 		return r
 	}, data[:min(len(data), 400)])
 	b, err := base64.StdEncoding.DecodeString(data[:len(data)/4*4])
-	return err == nil && isPicture(b)
+	return err == nil && (bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) || bytes.HasPrefix(b, []byte("\xff\xd8\xff")) || bytes.HasPrefix(b, []byte("GIF8")))
 }
 
 // keep keeps the attributes ok answers for.
@@ -397,7 +493,7 @@ var odfLeftOut = map[string]bool{"scripts": true, "script": true, "event-listene
 	"dde-connection-decls": true, "dde-source": true, "dde-links": true, "dde-link": true,
 	"section-source": true, "table-source": true, "cell-range-source": true, "connection-resource": true,
 	"database-source-sql": true, "database-source-table": true, "database-source-query": true, "source-service": true,
-	"binary-data": true, "applet": true, "plugin": true, "floating-frame": true, "font-face-uri": true, "encryption-data": true}
+	"binary-data": true, "applet": true, "plugin": true, "floating-frame": true, "font-face-uri": true, "font-face-src": true, "encryption-data": true}
 
 // isReference says whether an attribute of OpenDocument holds a formula or
 // a reference to cells.
@@ -478,7 +574,8 @@ var schemaNames = map[string]bool{"uri": true, "Type": true}
 var ooxmlLeftOut = map[string]bool{"attachedTemplate": true, "mailMerge": true, "linkStyles": true, "altChunk": true, "subDoc": true,
 	"externalData": true, "externalReferences": true, "externalReference": true, "oleLink": true, "ddeLink": true, "controls": true, "oleObjects": true,
 	"webPublishItems": true, "queryTableParts": true, "dataConsolidate": true, "binData": true, "binaryData": true, "scriptAnchor": true,
-	"sheetBackgroundPicture": true, "pivotSource": true, "sldSyncPr": true, "connection": true}
+	"sheetBackgroundPicture": true, "pivotSource": true, "sldSyncPr": true, "connection": true,
+	"embedRegular": true, "embedBold": true, "embedItalic": true, "embedBoldItalic": true, "embeddedFontLst": true}
 
 // isFormula says whether an element's text is a formula or a reference.
 func isFormula(name string) bool {
@@ -529,7 +626,7 @@ func (p *pkg) readLinks() error {
 		source := path.Join(dir, strings.TrimSuffix(path.Base(rels), path.Ext(rels)))
 		kept := map[string]link{}
 		again := false
-		err = walkXML(in, nil, rules{start: func(n *node) bool {
+		err = walkXML(p.ctx, in, nil, rules{start: func(n *node) bool {
 			if n.name != "Relationship" {
 				return true
 			}
@@ -548,7 +645,7 @@ func (p *pkg) readLinks() error {
 			switch {
 			case l.hyperlink:
 				ok = ok && plainLink(l.target)
-			case l.external, strings.EqualFold(l.kind, "aFChunk"), strings.EqualFold(l.kind, "subDocument"), strings.EqualFold(l.kind, "attachedTemplate"):
+			case l.external, strings.EqualFold(l.kind, "aFChunk"), strings.EqualFold(l.kind, "subDocument"), strings.EqualFold(l.kind, "attachedTemplate"), strings.EqualFold(l.kind, "font"):
 				ok = false
 			default:
 				ok = ok && p.inside(source, l.target) != ""
@@ -591,7 +688,7 @@ func (p *pkg) writeLinks(rels string) []byte {
 func (p *pkg) openXMLRules(name string, in []byte) (rules, error) {
 	links := p.links[relsOf(name)]
 	types := name == "[Content_Types].xml"
-	unplain, fields, err := readAhead(in)
+	unplain, fields, err := p.readAhead(in)
 	if err != nil {
 		return rules{}, err
 	}
@@ -638,8 +735,8 @@ func (p *pkg) openXMLRules(name string, in []byte) (rules, error) {
 			return true
 		},
 		text: func(n *node, s string, at int) string {
-			if fields[at] {
-				return ""
+			if whole, ok := fields[at]; ok {
+				return whole
 			}
 			return s
 		},
@@ -648,38 +745,52 @@ func (p *pkg) openXMLRules(name string, in []byte) (rules, error) {
 
 // readAhead reads a part once before it is written: which elements are a
 // formula that is not plain and are left out, so that a cell keeps the
-// value it last had, and which pieces of text are of a field's instruction that is
-// not kept, by their places. A formula written once for many cells counts
-// for all of them. An instruction may be written in
-// pieces, in any element between a field's beginning and its result.
-func readAhead(in []byte) (unplain, fields map[int]bool, err error) {
+// value it last had, and what is written for the pieces of text of fields'
+// instructions, by their places. A formula written once for many cells
+// counts for all of them. An instruction may be written in pieces, some of
+// them where one reader looks and another does not, so it is judged whole
+// and written whole in the place of its first piece, or not at all; other
+// text between a field's beginning and its result is not kept.
+func (p *pkg) readAhead(in []byte) (unplain map[int]bool, fields map[int]string, err error) {
+	type formula struct {
+		text   strings.Builder
+		shared string
+		holds  bool // another element
+	}
 	type field struct {
 		pieces []int
 		text   strings.Builder
 		result bool
 		nested bool
 	}
-	unplain, fields = map[int]bool{}, map[int]bool{}
+	unplain, fields = map[int]bool{}, map[int]string{}
 	var open []*field
-	formula, shared := strings.Builder{}, ""
+	var formulas []*formula
+	depth := []bool{} // of the elements open, which is a formula
 	sharers, bad := map[string][]int{}, map[string]bool{}
 	settle := func(f *field) {
-		if f.nested || !plainField(f.text.String()) {
-			for _, i := range f.pieces {
-				fields[i] = true
-			}
+		for _, i := range f.pieces {
+			fields[i] = ""
+		}
+		if s := f.text.String(); !f.nested && len(f.pieces) > 0 && plainField(s) {
+			fields[f.pieces[0]] = " " + strings.TrimSpace(s) + " "
 		}
 	}
-	err = walkXML(in, nil, rules{
+	err = walkXML(p.ctx, in, nil, rules{
 		start: func(n *node) bool {
 			if leftOutOfXML(n.name) {
 				return false
 			}
+			if len(depth) > 0 && depth[len(depth)-1] {
+				formulas[len(formulas)-1].holds = true
+			}
+			depth = append(depth, isFormula(n.name))
 			if isFormula(n.name) {
-				formula.Reset()
-				if shared, _ = n.get("si"); shared != "" {
-					sharers[shared] = append(sharers[shared], n.at)
+				f := &formula{}
+				if f.shared, _ = n.get("si"); f.shared != "" {
+					sharers[f.shared] = append(sharers[f.shared], n.at)
 				}
+				formulas = append(formulas, f)
 			}
 			switch n.name {
 			case "fldChar":
@@ -704,24 +815,38 @@ func readAhead(in []byte) (unplain, fields map[int]bool, err error) {
 		},
 		text: func(n *node, s string, at int) string {
 			if isFormula(n.name) {
-				formula.WriteString(s)
+				formulas[len(formulas)-1].text.WriteString(s)
 			}
-			if len(open) > 0 && !open[len(open)-1].result {
+			instruction := strings.HasSuffix(strings.ToLower(n.name), "instrtext")
+			switch {
+			case len(open) == 0 || open[len(open)-1].result:
+				if instruction {
+					fields[at] = ""
+				}
+			case instruction && wordSpaces[n.space]:
 				f := open[len(open)-1]
 				f.pieces = append(f.pieces, at)
 				f.text.WriteString(s)
-			} else if strings.HasSuffix(strings.ToLower(n.name), "instrtext") {
-				fields[at] = true
+			default:
+				// No part of an instruction, and some readers take it for one.
+				fields[at] = ""
 			}
 			return s
 		},
-		end: func(n *node) {
-			if isFormula(n.name) && !plainFormula(formula.String(), false) {
+		end: func(n *node) string {
+			depth = depth[:len(depth)-1]
+			if !isFormula(n.name) {
+				return ""
+			}
+			f := formulas[len(formulas)-1]
+			formulas = formulas[:len(formulas)-1]
+			if s := f.text.String(); !plainFormula(s, false) || f.holds && strings.TrimSpace(s) != "" {
 				unplain[n.at] = true
-				if shared != "" {
-					bad[shared] = true
+				if f.shared != "" {
+					bad[f.shared] = true
 				}
 			}
+			return ""
 		},
 	})
 	for _, f := range open {
@@ -742,18 +867,41 @@ var fieldNames = wordSet(`PAGE NUMPAGES SECTION SECTIONPAGES PAGEREF REF NOTEREF
 	DOCPROPERTY SYMBOL LISTNUM AUTONUM AUTONUMLGL AUTONUMOUT BIBLIOGRAPHY CITATION FORMTEXT FORMCHECKBOX FORMDROPDOWN ADVANCE BIDIOUTLINE
 	MERGEFIELD EQ`)
 
-// plainField says whether a field's instruction is one of fieldNames, and
-// names no file.
+// fieldsElse are the fields that bring in something else, run something or
+// work out another field.
+var fieldsElse = wordSet(`INCLUDEPICTURE INCLUDETEXT INCLUDE IMPORT LINK DDE DDEAUTO EMBED DATABASE RD MACROBUTTON GOTOBUTTON ASK FILLIN QUOTE SET IF
+	PRINT ADDIN CONTROL HTMLCONTROL AUTOTEXT AUTOTEXTLIST GLOSSARY BARCODE DISPLAYBARCODE MERGEBARCODE DATA NEXT NEXTIF SKIPIF COMPARE
+	GREETINGLINE ADDRESSBLOCK USERINFO`)
+
+// wordSpaces are WordprocessingML's two namespaces.
+var wordSpaces = map[string]bool{"http://schemas.openxmlformats.org/wordprocessingml/2006/main": true, "http://purl.oclc.org/ooxml/wordprocessingml/main": true}
+
+// plainField says whether a field's instruction is one of fieldNames, names
+// no file, and has no other field's name in it: its pieces can be put
+// together in more ways than one.
 func plainField(s string) bool {
-	words := strings.Fields(s)
+	if len(s) > 64<<10 {
+		return false
+	}
+	words := strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '"' || r == '\u201c' || r == '\u201d' })
 	if len(words) == 0 {
 		return true
+	}
+	for _, w := range words {
+		if fieldsElse[strings.ToUpper(w)] {
+			return false
+		}
 	}
 	first := strings.ToUpper(words[0])
 	if !fieldNames[first] {
 		return false
 	}
 	if first == "HYPERLINK" {
+		for _, w := range words {
+			if isAddress(w) && !plainLink(w) {
+				return false
+			}
+		}
 		return true
 	}
 	return !isAddress(s) && !strings.ContainsAny(s, "/")
@@ -774,10 +922,10 @@ var formulaFunctions = wordSet(`ABS ACOS AND ASIN ATAN ATAN2 AVERAGE AVERAGEA AV
 	STDEV.S STDEV.P VAR.S VAR.P COVARIANCE.S COVARIANCE.P`)
 
 var (
-	// textRe is a text in a formula, and nameRe a name in quotes: a sheet's.
-	textRe = regexp.MustCompile(`"(?:[^"]|"")*"`)
-	nameRe = regexp.MustCompile(`'(?:[^']|'')*'`)
-	errRe  = regexp.MustCompile(`#(REF!|N/A|VALUE!|NAME\?|DIV/0!|NUM!|NULL!)`)
+	// quotedRe is a text in a formula, or a name in quotes: a sheet's. The
+	// one that begins first is read first.
+	quotedRe = regexp.MustCompile(`"(?:[^"]|"")*"|'(?:[^']|'')*'`)
+	errRe    = regexp.MustCompile(`#(REF!|N/A|VALUE!|NAME\?|DIV/0!|NUM!|NULL!)`)
 	// cellRe is a cell of this file as OpenDocument writes it, and columnRe
 	// a column of one of its tables as Excel does.
 	cellRe   = regexp.MustCompile(`\[[$:\p{L}\p{N}_ ]*\.[$.:\p{L}\p{N}_ ]*\]`)
@@ -800,15 +948,20 @@ var (
 // cell in brackets, where Excel writes a column of a table, which is kept,
 // or another workbook.
 func plainFormula(s string, cells bool) bool {
+	if len(s) > 64<<10 {
+		return false
+	}
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
 			return ' '
 		}
 		return r
 	}, s)
-	s = textRe.ReplaceAllString(s, " 0 ")
 	ok := true
-	s = nameRe.ReplaceAllStringFunc(s, func(name string) string {
+	s = quotedRe.ReplaceAllStringFunc(s, func(name string) string {
+		if name[0] == '"' {
+			return " 0 "
+		}
 		ok = ok && plainSheet(name)
 		return "Q"
 	})
@@ -850,7 +1003,7 @@ func plainCalls(s string) bool {
 // plainSheet says whether a name can be a sheet's: the rest name a file, a
 // program or an address.
 func plainSheet(name string) bool {
-	return !strings.ContainsAny(name, `:/\[]?*|`) && !strings.Contains(name, "#$")
+	return !strings.ContainsAny(name, `:/\[]?*|"`) && !strings.Contains(name, "#$")
 }
 
 func wordSet(s string) map[string]bool {

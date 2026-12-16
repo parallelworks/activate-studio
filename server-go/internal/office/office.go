@@ -20,6 +20,7 @@ package office
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/url"
@@ -102,7 +103,7 @@ type Run struct {
 // Prepare readies the document src, called name, to be converted to the
 // format to ("pdf", "docx") by the soffice at bin. The error is a *Refused
 // for a document that is not converted.
-func Prepare(bin, name string, src io.ReaderAt, size int64, to string) (*Run, error) {
+func Prepare(ctx context.Context, bin, name string, src io.ReaderAt, size int64, to string) (*Run, error) {
 	kind := KindOf(Head(src))
 	switch kind {
 	case Package:
@@ -123,14 +124,14 @@ func Prepare(bin, name string, src io.ReaderAt, size int64, to string) (*Run, er
 		return nil, err
 	}
 	r := &Run{dir: dir, to: to}
-	if err := r.fill(kind, name, src, size); err != nil {
+	if err := r.fill(ctx, kind, name, src, size); err != nil {
 		r.Done()
 		return nil, err
 	}
 	return r, nil
 }
 
-func (r *Run) fill(kind Kind, name string, src io.ReaderAt, size int64) error {
+func (r *Run) fill(ctx context.Context, kind Kind, name string, src io.ReaderAt, size int64) error {
 	user := filepath.Join(r.dir, "profile", "user")
 	in, out, home := filepath.Join(r.dir, "in"), filepath.Join(r.dir, "out"), filepath.Join(r.dir, "home")
 	for _, d := range []string{user, in, out, home} {
@@ -149,7 +150,7 @@ func (r *Run) fill(kind Kind, name string, src io.ReaderAt, size int64) error {
 		return err
 	}
 	if kind == Package {
-		err = Clean(src, size, f)
+		err = Clean(ctx, src, size, f)
 	} else {
 		_, err = io.Copy(f, io.NewSectionReader(src, 0, size))
 	}

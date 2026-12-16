@@ -131,7 +131,7 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (strin
 		return "", err
 	}
 	defer in.Close()
-	run, err := office.Prepare(bin, rel, in, src.Size(), "pdf")
+	run, err := office.Prepare(ctx, bin, rel, in, src.Size(), "pdf")
 	if err != nil {
 		var no *office.Refused
 		if errors.As(err, &no) {
