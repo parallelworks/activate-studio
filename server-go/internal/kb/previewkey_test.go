@@ -221,7 +221,12 @@ func TestRenderingsFollowTheMainLibrarysFiles(t *testing.T) {
 	theirs := append(all("u-space-studio@aaaa", "docs/a.docx"), all("parts", "docs/a.docx")...)
 	put(theirs)
 	put(all("", "docs/a.docx"))
-	f.moveCaches("docs/a.docx", "new/b.docx")
+	writeAt(t, filepath.Join(roots.KBRoot, "new/b.docx"), []byte("x"))
+	st, err := os.Lstat(filepath.Join(roots.KBRoot, "new/b.docx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.moveCaches("docs/a.docx", "new/b.docx", st)
 	is("moved from", false, all("", "docs/a.docx"))
 	is("moved to", true, all("", "new/b.docx"))
 	f.dropCaches("new/b.docx")
