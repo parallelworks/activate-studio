@@ -9,13 +9,14 @@
 //     is of no known kind is left out, and a document that cannot be read
 //     is not converted.
 //   - It runs with a profile made for that one run, in a folder only this
-//     account may open, whose settings refuse links to other files, active
-//     content, and the network (settings).
+//     account may open, whose settings refuse links to other files, macros
+//     and the network (settings).
 //
 // The Word, Excel and PowerPoint formats from before 2007 are not packages
-// and are handed over as they are, so they are converted only by a
-// LibreOffice that has those settings. RTF, HTML and XML files under an
-// Office name are never handed over.
+// and are handed over as they are. So they are converted only where nobody
+// signs in (shared.go), by a LibreOffice that has those settings, with
+// active content turned off too. RTF, HTML and XML files under an Office
+// name are never handed over.
 package office
 
 import (
@@ -104,7 +105,11 @@ type Run struct {
 // format to ("pdf", "docx") by the soffice at bin. The error is a *Refused
 // for a document that is not converted.
 func Prepare(ctx context.Context, bin, name string, src io.ReaderAt, size int64, to string) (*Run, error) {
-	kind := KindOf(Head(src))
+	head := Head(src)
+	if err := Closed(head); err != nil {
+		return nil, err
+	}
+	kind := KindOf(head)
 	switch kind {
 	case Package:
 	case Compound:
@@ -119,7 +124,7 @@ func Prepare(ctx context.Context, bin, name string, src io.ReaderAt, size int64,
 	default:
 		return nil, errNotDoc
 	}
-	dir, err := os.MkdirTemp("", "studio-office-") // 0700
+	dir, err := os.MkdirTemp("", folderOf) // 0700
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +144,7 @@ func (r *Run) fill(ctx context.Context, kind Kind, name string, src io.ReaderAt,
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(user, "registrymodifications.xcu"), []byte(settings), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(user, "registrymodifications.xcu"), []byte(settings(kind)), 0o600); err != nil {
 		return err
 	}
 	name = filepath.Base(filepath.FromSlash(name))
@@ -200,10 +205,13 @@ func fileURL(p string) string {
 // The settings the copy of an old format depends on.
 var needed = []string{"BlockUntrustedRefererLinks", "DisableActiveContent"}
 
-// settings is the profile's settings file: links to other files, active
-// content (OLE objects, plugins, frames, DDE) and macros refused, and a
-// proxy that is not there for whatever asks for the network.
-var settings = func() string {
+// settings is the profile's settings file for a document of kind: links to
+// other files and macros refused, and a proxy that is not there for
+// whatever asks for the network. Active content (OLE objects, plugins,
+// frames, DDE) is refused in an old format. In a package it stays: charts
+// and equations are objects to LibreOffice, and of the rest the copy has
+// none.
+func settings(kind Kind) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
 		`<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` + "\n")
@@ -212,7 +220,9 @@ var settings = func() string {
 	}
 	const scripting = "/org.openoffice.Office.Common/Security/Scripting"
 	for _, p := range needed {
-		set(scripting, p, "true")
+		if kind == Compound || p != "DisableActiveContent" {
+			set(scripting, p, "true")
+		}
 	}
 	set(scripting, "DisableMacrosExecution", "true")
 	const inet = "/org.openoffice.Inet/Settings"
@@ -224,7 +234,7 @@ var settings = func() string {
 	set(inet, "ooInetNoProxy", "")
 	b.WriteString("</oor:items>\n")
 	return b.String()
-}()
+}
 
 var settingsOf struct {
 	sync.Mutex

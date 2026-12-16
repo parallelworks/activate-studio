@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/office"
 )
 
 // The text of a document read by LibreOffice is of the document alone: it
@@ -79,5 +81,67 @@ cp "$in" "` + base + `/given"; cp "$p/user/registrymodifications.xcu" "` + base 
 	}
 	if _, err := os.Stat(filepath.Join(base, "given")); err == nil {
 		t.Error("LibreOffice was given one of them")
+	}
+}
+
+// Where people sign in, a file from before 2007 the readers here get
+// nothing from is not given to LibreOffice, and the library's card says
+// what to do; text read of one before stays.
+func TestOldFormatsWherePeopleSignIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stand-ins")
+	}
+	base := t.TempDir()
+	soffice := filepath.Join(base, "program", "soffice")
+	for p, b := range map[string]string{soffice: "#!/bin/sh\necho x >> \"" + base + "/started\"\n",
+		filepath.Join(base, "share", "registry", "main.xcd"): `oor:name="BlockUntrustedRefererLinks" oor:name="DisableActiveContent"`} {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(b), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	book, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "office", "budget.xls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A workbook under the names of the other two, whose readers find
+	// nothing in it.
+	lib, cache := filepath.Join(base, "lib"), filepath.Join(base, "cache")
+	os.MkdirAll(lib, 0o755)
+	for _, n := range []string{"a.ppt", "a.doc", "a.xls"} {
+		if err := os.WriteFile(filepath.Join(lib, n), book, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x, err := New(Options{Soffice: soffice, Jobs: 1, Tools: &Tools{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := func() bool { _, err := os.Stat(filepath.Join(base, "started")); return err == nil }
+	office.SetAlone(false)
+	t.Cleanup(func() { office.SetAlone(false) })
+	for _, n := range []string{"a.ppt", "a.doc"} {
+		r := x.Update(t.Context(), filepath.Join(lib, n), n, cache)
+		if why := ReasonFor(filepath.Join(lib, n), r.Err); r.Action != Failed || !strings.Contains(why, "save it as .docx, .xlsx or .pptx") {
+			t.Errorf("%s: %v %q", n, r.Action, why)
+		}
+	}
+	if r := x.Update(t.Context(), filepath.Join(lib, "a.xls"), "a.xls", cache); r.Action != Written {
+		t.Errorf("a workbook its own reader reads: %v %v", r.Action, r.Err)
+	}
+	if started() {
+		t.Error("LibreOffice was started")
+	}
+	st, _ := os.Stat(filepath.Join(lib, "a.ppt"))
+	if err := writeEntry(CacheFile(cache, "a.ppt"), "read before", filepath.Join(lib, "a.ppt"), st); err != nil {
+		t.Fatal(err)
+	}
+	if r := x.Update(t.Context(), filepath.Join(lib, "a.ppt"), "a.ppt", cache); r.Action != Reused {
+		t.Errorf("text read before: %v %v", r.Action, r.Err)
+	}
+	os.Remove(CacheFile(cache, "a.ppt"))
+	office.SetAlone(true)
+	if x.Update(t.Context(), filepath.Join(lib, "a.ppt"), "a.ppt", cache); !started() {
+		t.Error("LibreOffice was not started where nobody signs in")
 	}
 }

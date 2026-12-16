@@ -39,17 +39,17 @@ func (x *Extractor) Legacy(ctx context.Context, path string) (string, error) {
 	if x.opt.Soffice == "" {
 		return "", nil
 	}
+	run, err := office.Prepare(ctx, x.opt.Soffice, path, in, st.Size(), target)
+	if err != nil {
+		return "", err
+	}
+	defer run.Done()
 	select {
 	case x.converts <- struct{}{}:
 	case <-ctx.Done():
 		return "", nil
 	}
 	defer func() { <-x.converts }()
-	run, err := office.Prepare(ctx, x.opt.Soffice, path, in, st.Size(), target)
-	if err != nil {
-		return "", err
-	}
-	defer run.Done()
 	cmd, hctx, cancel := helper(ctx, sofficeTimeout, x.opt.Soffice, run.Args...)
 	cmd.Env = append(cmd.Env, run.Env...)
 	defer cancel()
