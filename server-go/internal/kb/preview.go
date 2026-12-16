@@ -74,9 +74,10 @@ func (p *Previews) Soffice() string {
 }
 
 // pdfOut is where the PDF of an office document at rel in lib (a StateKey,
-// "" for the main library) is cached.
+// "" for the main library) is cached, by its whole name: a folder can hold
+// plan.docx and plan.odt.
 func (p *Previews) pdfOut(lib, rel string) string {
-	return p.Roots.rendering(lib, "office", strings.TrimSuffix(rel, ExtName(rel))+".pdf")
+	return p.Roots.rendering(lib, "office", rel+".pdf")
 }
 
 func (p *Previews) pageDir(lib, rel string) string {

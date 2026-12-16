@@ -138,3 +138,20 @@ func TestASlowDocumentKeepsNoOtherWaiting(t *testing.T) {
 		t.Error(fmt.Sprint("started ", started(), " times"))
 	}
 }
+
+// Two documents of one name and two kinds have pages of their own.
+func TestDocumentsOfOneNameKeepTheirOwnPages(t *testing.T) {
+	m, get, started := officeBed(t)
+	writeAt(t, filepath.Join(m.Roots.KBRoot, "plan.docx"), wordFile(t, "theirs"))
+	writeAt(t, filepath.Join(m.Roots.KBRoot, "plan.odt"), wordFile(t, "mine"))
+	long := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(m.Roots.KBRoot, "plan.odt"), long, long)
+	for i, rel := range []string{"plan.docx", "plan.odt"} {
+		if err := get(t.Context(), rel); err != nil {
+			t.Fatal(err)
+		}
+		if started() != i+1 {
+			t.Errorf("%s: shown the pages drawn of the other", rel)
+		}
+	}
+}
