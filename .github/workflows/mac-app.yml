@@ -94,8 +94,11 @@ env:
   OCR_SHA256_ARM64: 87dff212d61d54143f69eaec4a6d6ff1bae81682f0927d84064afe0089fe7477
   OCR_SHA256_X86_64: ""
 
+# A newer push to a pull request supersedes the running check, as in the
+# other workflows; without it the newer run waits for the older one to end.
 concurrency:
   group: mac-app-${{ inputs.release || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
