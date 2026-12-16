@@ -253,7 +253,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 		return nil, pwErr(502, "ACTIVATE started a session on "+name+" but did not say which.")
 	}
 	link := &conversations.PWCodeLink{Site: pwcode.RelaySite(p.machine), Relay: true, Session: id, Workspace: firstNonEmpty(jsonv.String(jsonv.Path(s, "workspace")), p.folder),
-		URL:   firstNonEmpty(jsonv.String(jsonv.Path(s, "url")), strings.TrimRight(m.pf.Origin(), "/")+"/code/"+url.PathEscape(p.machine)+"/"+url.PathEscape(id)),
+		URL:   firstNonEmpty(jsonv.String(jsonv.Path(s, "url")), m.sessionPage(p.machine, id)),
 		Model: firstNonEmpty(jsonv.String(jsonv.Path(s, "model")), p.model), CreatedAt: m.Conv.Now(), Machine: p.machine, MachineName: name, Picked: true}
 	// A model the person's connection does not offer is moved off, as a
 	// session made here is.
@@ -346,6 +346,11 @@ func (m *Module) relayInstructions(r *http.Request) string {
 		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If pw code says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it."
 }
 
+// sessionPage is a session's page in PW Code on the web.
+func (m *Module) sessionPage(machine, session string) string {
+	return strings.TrimRight(m.pf.Origin(), "/") + "/code/" + url.PathEscape(machine) + "/" + url.PathEscape(session)
+}
+
 // startFromCode is codesessions.StartInChat: a Code page session starts as
 // a chat's does, and has its chat from the start. On the machine the
 // Studio drives for the viewer it is a session of the Studio's own, with
@@ -393,7 +398,7 @@ func (m *Module) startFromCode(r *http.Request, machine string, mach, body *json
 		}
 		c := m.Conv.CreateWith(title, owner, nil, l)
 		if p.prompt != "" {
-			m.recordSent(r, c, &pwTarget{client: client, site: l.Site, workspace: l.Workspace, relay: true}, p.prompt, 0)
+			m.recordSent(r, c, &pwTarget{client: client, site: l.Site, workspace: l.Workspace, relay: true}, p.prompt, 0, nil)
 			m.nameTold(r, c, &pwTarget{client: client, site: l.Site, workspace: l.Workspace, relay: true}, p.prompt)
 		}
 		return answer(c, l), true, nil
@@ -423,12 +428,13 @@ func (m *Module) startFromCode(r *http.Request, machine string, mach, body *json
 		c = now
 	}
 	if p.prompt != "" {
-		if _, err := pwcode.SendMessage(ctx, t.client, l.Session, p.prompt); err != nil {
+		sent, err := pwcode.SendMessage(ctx, t.client, l.Session, p.prompt)
+		if err != nil {
 			_, _ = pwcode.ArchiveSession(ctx, t.client, l.Session)
 			gone()
 			return nil, false, pwErr(502, "The session started, but it did not take the message: "+apiMessage(err))
 		}
-		m.recordSent(r, c, t, p.prompt, 0)
+		m.recordSent(r, c, t, p.prompt, 0, sent)
 	}
 	return answer(c, l), true, nil
 }

@@ -514,8 +514,20 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 	if ws := jsonv.String(jsonv.Path(was, "workspace")); ws == "" || ws != jsonv.String(jsonv.Path(now, "workspace")) {
 		return pwErr(409, "That session is not this chat's session cleared: it works in another folder.")
 	}
+	// It is another session: at an address of its own, and told of neither
+	// the chat's scope nor, on another machine, the Studio. The chat it was
+	// cleared of is not given back to it.
+	page := ""
+	if t.relay {
+		page = m.sessionPage(c.PWCode.Machine, next)
+	} else if st, err := pwcode.SessionState(ctx, t.client, next); err == nil {
+		page = jsonv.String(jsonv.Path(st, "remoteUrl"))
+	}
 	from := c.PWCode.Session
-	if !m.changeLink(c, func(l *conversations.PWCodeLink) { l.Session, l.Owed = next, nil }) {
+	if !m.changeLink(c, func(l *conversations.PWCodeLink) {
+		l.Session, l.URL, l.Owed, l.ScopeNote = next, page, nil, ""
+		l.Untold = l.Untold || l.HasTools
+	}) {
 		// Another page of the chat may have followed it first.
 		if now := m.Conv.Get(c.ID); now == nil || now.PWCode == nil || now.PWCode.Session != next {
 			return pwErr(409, "This chat has gone on in another session. Reload it to go on there.")
@@ -717,7 +729,9 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if told && c.PWCode.LastMessage == "" {
 			m.nameTold(r, c, t, sentText)
 		}
-		m.recordSent(r, c, t, sentText, lastSeq)
+		m.recordSent(r, c, t, sentText, lastSeq, v)
+	case "DELETE /queued/{turn}":
+		m.withdrawn(c.ID, r.PathValue("rest")[len("queued/"):])
 	}
 	if v == nil {
 		w.WriteHeader(http.StatusNoContent)
@@ -901,55 +915,6 @@ func (m *Module) setToolsNote(c *conversations.Conversation, why string) {
 	if c.PWCode != nil {
 		m.changeLink(c, func(l *conversations.PWCodeLink) { l.ToolsError = why })
 	}
-}
-
-// recordSent keeps a message the view sent in the Studio's own copy of the
-// chat, which its list and search read, and records the session's reply
-// there when it ends.
-func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *pwTarget, text string, after int64) {
-	// The Code page's own pane: no chat holds it.
-	if c.ID == "" {
-		return
-	}
-	m.giveWaitingName(r, c, t)
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	owner := ""
-	if u := user(r); u != nil {
-		owner = u.Username
-	}
-	msgID := "pwu-" + strconv.FormatInt(time.Now().UnixMilli(), 10)
-	var parent *string
-	if n := len(c.Messages); n > 0 {
-		p := c.Messages[n-1].ID
-		parent = &p
-	}
-	m.Conv.RecordUserTurn(c.ID, msgID, text, parent, owner)
-	if m.following(c.ID) {
-		return
-	}
-	link := *c.PWCode
-	turn := &pwTurn{m: m, convID: c.ID, link: &link, parent: &msgID, started: time.Now(), done: make(chan struct{})}
-	m.follow(turn)
-	tctx, cancel := context.WithTimeout(context.Background(), pwcodeTurnLimit)
-	events := make(chan *jsonv.Object, 256)
-	followErr := make(chan error, 1)
-	go func() {
-		followErr <- pwcode.Follow(tctx, t.client, link.Session, after, func(ev *jsonv.Object) bool {
-			select {
-			case events <- ev:
-				return true
-			case <-tctx.Done():
-				return false
-			}
-		})
-		close(events)
-	}()
-	m.pw.bg.Go(func() {
-		defer cancel()
-		turn.run(events, followErr)
-	})
 }
 
 // codeMachine is the chat's machine as the view reads it (an
