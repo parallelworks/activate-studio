@@ -369,10 +369,12 @@ type jobRec struct {
 
 // jobCtx is what a running job's work gets.
 type jobCtx struct {
-	ix       *Indexer
-	rec      *jobRec
-	ctx      context.Context
-	threads  int
+	ix      *Indexer
+	rec     *jobRec
+	ctx     context.Context
+	threads int
+	// lastPID is the last tool started's process (lastStopped).
+	lastPID  int
 	settings Settings
 	// visionKey: LibraryWorkOptions.VisionKey.
 	visionKey func() (key, why string, ok bool)

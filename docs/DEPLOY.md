@@ -42,6 +42,18 @@ In a scheduler job:
 - **A served model** is a second target beside the gateway (`SIDECAR_MODEL_URL`), so the platform's models stay in the model list.
 - **At the walltime** the job's processes are killed before they can delete their sessions. The job deletes both by name as it ends, and on Slurm asks for its signal a minute early.
 
+### Memory
+
+A Studio shared on a cluster's node keeps itself, and every program it starts, inside one memory limit, so it cannot take the node down with it. The form's **Memory Limit**, under App & Bundle, sets it as `STUDIO_MEMORY_LIMIT`: a share of the node's memory (`10%`), an amount (`6G`, `512M`), or `off`. Left empty it is half. The node's memory here is what the kernel leaves to programs: the images clusters' nodes are built from keep 4 GiB free for the kernel (`vm.min_free_kbytes`), so on a 16 GiB node half is about 5.7 GiB. A job's or a container's own memory limit counts where it is less.
+
+Those nodes run without swap, and when a program outgrows the memory left the kernel does not stop it: the node stalls, reclaiming file pages, until it is restarted. So the Studio keeps under its limit instead of waiting for the kernel:
+
+- **The index reads documents as many at a time as fit**: three quarters of the limit at about 1 GiB a worker, at most the thread setting (Settings, Indexing). Each worker takes its next file only when the Studio has room for it.
+- **Past the limit, the server stops the biggest program it started**, never itself: a page being drawn is answered with an error, and the index runs the documents again with half the workers, keeping what it read. With one worker, a file that alone needs more than the limit leaves is left out, listed among the files not read with that reason, until it changes.
+- **The server's own Go runtime** collects before half the limit, and each program it starts before four fifths of its share.
+
+The log says when any of this happens: the server's log (`memory limit: stopped …`) and the index log (`memory limit: …`).
+
 ### Where the Studio keeps its data
 
 Where the resource has `/shared`, `setup` puts what is left at its default in the launching account's folder there, made if it is missing:

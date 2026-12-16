@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/nodeproc"
 	"github.com/parallelworks/activate-studio/server-go/internal/server"
@@ -77,6 +79,16 @@ func run() int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// The Studio's memory limit: the server's Go runtime collects before
+	// half of it, and Govern keeps the server and what it starts under it.
+	if err := memlimit.Err(); err != nil {
+		log.Warn("memory limit: " + err.Error() + "; the Studio runs without one")
+	}
+	if l := memlimit.Limit(); l > 0 {
+		debug.SetMemoryLimit(int64(l / 2))
+		go memlimit.Govern(ctx, l, log)
+	}
 
 	front, nodeEnv, err := identityFront(cfg, log)
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/ppt"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/xls"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -456,6 +457,13 @@ type PassOptions struct {
 	SkipTypes []string
 	// Progress is called with the files done of those found.
 	Progress func(done, total int)
+	// Budget is the pass's share of the Studio's memory limit: a worker
+	// takes its next file when the budget has room for it. Nil is none.
+	Budget *memlimit.Budget
+	// InFlight is a file kept naming the files being read (memory.go).
+	InFlight string
+	// LeftOut are files not read for the memory limit (memory.go).
+	LeftOut LeftOut
 }
 
 // KindCount is a pass's count for one suffix.
@@ -519,6 +527,7 @@ func (x *Extractor) Run(ctx context.Context, p PassOptions) (Summary, error) {
 	results := make([]FileResult, total)
 	order := handOutOrder(p.KBRoot, files, x.jobs)
 	work := make(chan int)
+	flight := &inFlight{file: p.InFlight}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	done := 0
@@ -528,7 +537,15 @@ func (x *Extractor) Run(ctx context.Context, p PassOptions) (Summary, error) {
 			defer wg.Done()
 			for i := range work {
 				rel := files[i]
-				results[i] = x.Update(ctx, filepath.Join(p.KBRoot, filepath.FromSlash(rel)), rel, p.CacheRoot)
+				abs := filepath.Join(p.KBRoot, filepath.FromSlash(rel))
+				if p.LeftOut.Has(rel, abs) {
+					results[i] = FileResult{Rel: rel, Kind: x.KindOf(filepath.Base(abs)), Action: Failed, Reason: ReasonMemory}
+				} else if release, ok := p.Budget.Room(ctx, x.need(abs)); ok {
+					flight.set(rel, true)
+					results[i] = x.Update(ctx, abs, rel, p.CacheRoot)
+					flight.set(rel, false)
+					release()
+				}
 				mu.Lock()
 				done++
 				if p.Progress != nil {
