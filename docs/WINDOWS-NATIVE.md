@@ -57,7 +57,7 @@ Starting the server has a budget rather than a deadline to beat. On a virtual ma
 
 ## Building it
 
-GUFI is built on Windows in Cygwin, with the packages listed in `build_gufi.sh`; tesseract in MSYS2, in the CLANG64 environment for x64 or CLANGARM64 for ARM64, with the packages listed in `build_ocr.sh`; the Visual C++ runtime DLLs are copied out of Visual Studio's redistributable folder:
+GUFI is built on Windows in Cygwin, with the packages listed in `deploy/windows/cygwin_packages`; tesseract in MSYS2, in the CLANG64 environment for x64 or CLANGARM64 for ARM64, with the packages listed in `build_ocr.sh`; the Visual C++ runtime DLLs are copied out of Visual Studio's redistributable folder:
 
 ```
 deploy/windows/build_gufi.sh                    # in Cygwin: deploy/windows/out/gufi
@@ -101,7 +101,7 @@ The server alone still runs without the window from a folder laid out by hand, w
 
 ## Testing it on Windows
 
-The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requests that change `deploy/windows`, `deploy/common` (the build scripts it shares), `desktop/wails` or `server-go`, as mac-app does for the Mac app. On `windows-2025` runners (Windows Server 2025, which shares Windows 11 24H2's code) it builds GUFI and tesseract in Cygwin and runs the window's Go tests; on `windows-11-arm` (Windows 11 on ARM) it builds tesseract in MSYS2's CLANGARM64 and copies the Visual C++ runtime DLLs out of each runner's Visual Studio; on Linux it builds the app with `build_app.sh` for x64 and ARM64; then a Windows runner of each architecture installs Inno Setup 7 (7.1.1, its SHA-256 checked), builds that architecture's setup exe with `build_installer.ps1`, and installs and uses the zip and then the exe with [`deploy/windows/test_install.ps1`](../deploy/windows/test_install.ps1), in Windows PowerShell 5.1. That script is the counterpart of the Linux packages' `desktop/linux/test_install.sh` and the Mac's `check_app.sh --launch`, with the same `ok`, `FAIL` and `note` lines:
+The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requests that change `deploy/windows`, `deploy/common` (the build scripts it shares), `desktop/wails` or `server-go`, as mac-app does for the Mac app. On `windows-2025` runners (Windows Server 2025, which shares Windows 11 24H2's code) it takes GUFI from its release (below) or builds it in Cygwin, builds tesseract in MSYS2's CLANG64 and runs the window's Go tests; on `windows-11-arm` (Windows 11 on ARM) it builds tesseract in MSYS2's CLANGARM64 and copies the Visual C++ runtime DLLs out of each runner's Visual Studio; on Linux it builds the app with `build_app.sh` for x64 and ARM64; then a Windows runner of each architecture installs Inno Setup 7 (7.1.1, its SHA-256 checked), builds that architecture's setup exe with `build_installer.ps1`, and installs and uses the zip and then the exe with [`deploy/windows/test_install.ps1`](../deploy/windows/test_install.ps1), in Windows PowerShell 5.1. That script is the counterpart of the Linux packages' `desktop/linux/test_install.sh` and the Mac's `check_app.sh --launch`, with the same `ok`, `FAIL` and `note` lines:
 
 - the zip, marked as downloaded, unpacked into a folder with a space, and `install.ps1` run as above: the install's folder, shortcut, Settings entry and version, the mark of the web cleared, nothing outside the user;
 - the launch `install.ps1` makes runs the window's self test (`desktop/wails/selftest.go`, which the Linux test drives too): the Studio draws in WebView2, the folder chooser's bridge answers, an index build and a search, a relaunch, a port changed in Settings and followed;
@@ -114,12 +114,16 @@ The script runs as one user; the other-user case is set up with a second local u
 program of theirs holds a file in open, and the uninstall must leave both alone
 ([Checked by CI](#checked-by-ci)).
 
-The workflow runs the same script again with `-Setup`, against the setup exe, on a runner of its own beside the zip's: it captures the installer's wizard as `installer-wizard.png`, installs silently per-user with `/VERYSILENT`, and runs the same checks (the installed folder, shortcut, Settings entry and version, the launch and the window, the page, the zoom, the update, closing and killing it, and the uninstaller keeping the data). Both architectures run it on their own runner. The screenshots of the window are in the run's `windows-window-shots-x64` and `windows-window-shots-arm64` artifacts, the installer's wizard in `windows-installer-shots-x64` and `-arm64`, and the logs and the window's reports in `windows-install-log-x64` and `-arm64` (from the zip) and `windows-install-log-x64-setup` and `-arm64-setup` (from the setup exe). The script runs the same way by hand on a Windows 10 or 11 PC, from the zip or the setup exe, as the user who would install the app (the update check needs Go on the machine, since it builds and signs the stand-in release):
+The workflow runs the same script again with `-Setup`, against the setup exe, on a runner of its own beside the zip's: it captures the installer's wizard as `installer-wizard.png`, installs silently per-user with `/VERYSILENT`, and runs the same checks (the installed folder, shortcut, Settings entry and version, the launch and the window, the page, the zoom, the update, closing and killing it, and the uninstaller keeping the data). Both architectures run it on their own runner. Each of those four runs is split again with `-Part`: `update` installs, runs the window's self test, checks for updates and uninstalls; `use` does every other step; side by side on two runners they end sooner than one runner doing both. The screenshots of the window are in the run's `windows-window-shots-x64` and `windows-window-shots-arm64` artifacts, the installer's wizard in `windows-installer-shots-x64` and `-arm64`, and the logs and the window's reports in `windows-install-log-x64` and `-arm64` (from the zip) and `windows-install-log-x64-setup` and `-arm64-setup` (from the setup exe); the `update` part's carry `-update` after those names. The script runs the same way by hand on a Windows 10 or 11 PC, from the zip or the setup exe, as the user who would install the app (the update check needs Go on the machine, since it builds and signs the stand-in release):
 
 ```
 powershell -ExecutionPolicy Bypass -File test_install.ps1 -Zip activate-studio-windows-x64.zip
 powershell -ExecutionPolicy Bypass -File test_install.ps1 -Setup ACTIVATE-Studio-Setup.exe
 ```
+
+By hand it runs every step unless given `-Part use` or `-Part update`.
+
+GUFI is taken from the `gufi-KEY-windows` release that `GUFI_WINDOWS_RELEASE` in the workflow names, its zip checked against `GUFI_WINDOWS_SHA256`, when KEY is `deploy/common/native_key.sh gufi-windows` for the commit being built: a hash of `build_gufi.sh`, `cygdlls.sh`, `cygwin_packages`, `deploy/common/lib.sh`, the GUFI pins and `gufi-no-lembed.patch`. After a change to any of those it comes from an earlier run's build of the same key, or is built in Cygwin (about 12 minutes), until a new release is made: push the tag `gufi-KEY-windows` from a commit with the change, and the `native-archives` workflow builds GUFI and attaches the zip to that tag's release (a prerelease that is never latest); then put the tag and the SHA-256 it reports in `windows-app.yml`.
 
 Asked to for a published release (the workflow's `release` input) and only when every build and install test passed, the release job signs the two archives' update manifests with the key the apps carry ([`deploy/windows/sign_release.sh`](../deploy/windows/sign_release.sh), Ed25519) and attaches the zips, manifests, signatures and setup exes to that release. The `channel` input signs them for `stable` or `preview`: a preview release reaches installs that chose Preview, and leaves the fixed `windows` release alone. On the stable channel the same files go in the fixed `windows` release, so `https://github.com/parallelworks/activate-studio/releases/download/windows/ACTIVATE-Studio-Setup.exe` always holds the newest stable app. That release is a GitHub prerelease that is never latest, and its tag is not a version, so the app's update check skips it as a release and reads the versioned ones published beside it.
 
@@ -184,9 +188,9 @@ These do not stop a release; they are where the Windows app differs:
 - GUFI is the x64 build on ARM64 too: Cygwin has no ARM64 port and GUFI is a POSIX program (34
   source files include POSIX headers, and its CMake asks for extended attributes). A native port
   is a change to GUFI, not to the app.
-- tesseract is Cygwin's package of it, with its DLLs, rather than a build from the pinned sources
-  as on macOS and Linux; the Apache 2.0 text and the Cygwin runtime's LGPL 3 and attr's LGPL 2.1
-  texts ship in `ocr\licenses` and `gufi\licenses`.
+- tesseract is MSYS2's package of it, with its DLLs, rather than a build from the pinned sources
+  as on macOS and Linux; its licenses ship in `ocr\licenses`, and the Cygwin runtime's LGPL 3 and
+  attr's LGPL 2.1 texts in `gufi\licenses`.
 - The window's size and place, the title bar in the page's color, and the system proxy are not
   there as they are on the Mac.
 - The chat's text search without GUFI (`GrepFallback`) runs `grep`, which Windows does not have.

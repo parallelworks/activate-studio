@@ -25,7 +25,8 @@ on:
       - deploy/common/pins.sh
       - .github/workflows/ocr-macos.yml
   push:
-    tags: ["ocr-*"]
+    # The macOS ones only: ocr-KEY-linux is native-archives'.
+    tags: ["ocr-*-macos*"]
 
 permissions:
   contents: read

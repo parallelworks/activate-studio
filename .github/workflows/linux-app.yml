@@ -53,6 +53,7 @@ on:
       - deploy/linux/build_gufi.sh
       - deploy/linux/build_ocr.sh
       - deploy/linux/ci_mirrors.sh
+      - deploy/linux/elf_check.py
       - deploy/common/**
       - desktop/linux/build_shell.sh
       - desktop/wails/**
@@ -80,11 +81,21 @@ env:
   # Base images for the build and the tests. Tags, not digests: the point of
   # the test jobs is to run on what a person has today.
   BUILD_IMAGE: rockylinux:8
+  # GUFI and OCR from gufi-KEY-linux and ocr-KEY-linux releases
+  # (.github/workflows/native-archives.yml) and the SHA-256 of each one's
+  # archive. Each is taken only when KEY is the key of the checkout
+  # (deploy/common/native_key.sh); otherwise it is taken from an earlier
+  # run's build of the same key, or built.
+  GUFI_LINUX_RELEASE: ""
+  GUFI_LINUX_SHA256: ""
+  OCR_LINUX_RELEASE: ""
+  OCR_LINUX_SHA256: ""
 
 jobs:
-  # The lean GUFI (sqlite-vec, no llama.cpp: GUFI_LEMBED=0) and tesseract,
-  # built in a Rocky 8 container. They do not depend on each other, so they
-  # build side by side.
+  # The lean GUFI (sqlite-vec, no llama.cpp: GUFI_LEMBED=0) and tesseract:
+  # from the releases pinned above when they are this checkout's, else from
+  # an earlier run's build of the same key, else built in a Rocky 8
+  # container. They do not depend on each other, so they build side by side.
   native:
     strategy:
       fail-fast: false
@@ -107,25 +118,52 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.release }}
-      # Built from pinned sources by the scripts in the key, in the image the
-      # key names, so a run whose scripts, pins and image tag match an
-      # earlier run's takes that run's archive and skips the build.
-      - name: the cache key
+      # Built from pinned sources by the scripts in its key, in the image the
+      # key names.
+      - name: ${{ matrix.component }}'s key
         id: key
         env:
           COMPONENT: ${{ matrix.component }}
-          SCRIPTS: ${{ hashFiles('deploy/linux/build_gufi.sh', 'deploy/linux/build_ocr.sh', 'deploy/linux/ci_mirrors.sh', 'deploy/common/**', '.github/workflows/linux-app.yml') }}
-        run: echo "key=$COMPONENT-linux-x86_64-$(printf '%s' "$BUILD_IMAGE" | sha256sum | cut -c1-12)-$SCRIPTS" >>"$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          key="$(bash deploy/common/native_key.sh "$COMPONENT-linux")"
+          case "$COMPONENT" in
+            gufi) release="$GUFI_LINUX_RELEASE" sum="$GUFI_LINUX_SHA256" asset=gufi-vec-linux-x86_64.tar.gz ;;
+            ocr) release="$OCR_LINUX_RELEASE" sum="$OCR_LINUX_SHA256" asset=ocr-linux-x86_64.tar.gz ;;
+          esac
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          if [ -n "$sum" ] && [ "$release" = "$COMPONENT-$key-linux" ]; then
+            { echo "release=$release"; echo "sum=$sum"; echo "asset=$asset"; } >>"$GITHUB_OUTPUT"
+          else
+            echo "$COMPONENT's key is $key; the pinned release is ${release:-none}, so it comes from an earlier run or is built" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: ${{ matrix.component }} from its release
+        if: steps.key.outputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.key.outputs.release }}
+          SUM: ${{ steps.key.outputs.sum }}
+          ASSET: ${{ steps.key.outputs.asset }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$ASSET" -D "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          echo "$SUM  $ASSET" >"$ASSET.sha256"
+          sha256sum -c "$ASSET.sha256"
+          echo "$ASSET from the release $RELEASE" | tee -a "$GITHUB_STEP_SUMMARY"
+      # A run whose key matches an earlier run's takes that run's archive and
+      # skips the build.
       - name: ${{ matrix.component }} from an earlier run
         id: cache
+        if: steps.key.outputs.release == ''
         # A cache that cannot be read means a build, not a failed run.
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/out
-          key: ${{ steps.key.outputs.key }}
+          key: ${{ matrix.component }}-linux-x86_64-${{ steps.key.outputs.key }}
       - name: build ${{ matrix.component }} in Rocky Linux 8
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.key.outputs.release == '' && steps.cache.outputs.cache-hit != 'true'
         env:
           COMPONENT: ${{ matrix.component }}
         run: |
@@ -136,11 +174,11 @@ jobs:
             -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=0 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/deploy/linux/build_$COMPONENT.sh"
           echo "build_$COMPONENT took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: keep it for later runs
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.key.outputs.release == '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/out
-          key: ${{ steps.key.outputs.key }}
+          key: ${{ matrix.component }}-linux-x86_64-${{ steps.key.outputs.key }}
       - name: ${{ matrix.component }} from the cache
         if: steps.cache.outputs.cache-hit == 'true'
         run: |
