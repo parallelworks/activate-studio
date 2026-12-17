@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -86,8 +87,12 @@ type App struct {
 	// controls sit at a plain title bar's height over it (titlebar.go).
 	compactTitle bool
 	// zoom: the web view's page zoom (zoom.go).
-	zoom  float64
-	moved *struct {
+	zoom float64
+	// placeRestored: the window took the place the last launch closed it
+	// in, already kept on a screen (window_windows.go), so fitWindow leaves
+	// it there.
+	placeRestored bool
+	moved         *struct {
 		port int
 		hash string
 	}
@@ -115,6 +120,11 @@ func NewApp(cfg Config) *App {
 		KBRoot:      cfg.KBRoot,
 		Events:      a.onServerEvent,
 	}
+	// Windows: the server runs on in the background when the window closes,
+	// as on the Mac, and the window attaches to it (bghost.go).
+	if r := backgroundRunner(cfg, a.onServerEvent); r != nil {
+		a.sup = r
+	}
 	if cfg.Test {
 		a.test = NewSelfTest(a)
 	}
@@ -124,6 +134,8 @@ func NewApp(cfg Config) *App {
 // startup runs once the window exists (Wails OnStartup).
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	// Windows: the place it was closed in, before fitWindow looks at it.
+	a.nativeWindow()
 	a.fitWindow()
 	wruntime.OnFileDrop(ctx, a.onFileDrop)
 	// TERM, INT or HUP (a logout, kill, Ctrl-C) stop the server first.
@@ -160,6 +172,11 @@ func (a *App) fitWindow() {
 		// The self test's screenshots compare against fixed positions (the
 		// zoom check's menu, the title bar's controls); leave the window at
 		// the size the test expects.
+		return
+	}
+	if a.placeRestored {
+		// Where the window was closed, pulled onto the monitor it is on,
+		// not moved to the primary one.
 		return
 	}
 	// On Windows the monitor's work area is read directly: Wails'
@@ -245,6 +262,9 @@ func (a *App) show() {
 // shutdown runs after the window closed (Wails OnShutdown): the server and
 // everything it started stop before the shell exits.
 func (a *App) shutdown(ctx context.Context) {
+	if a.test != nil {
+		log.Printf("close: the window's loop ended; stopping")
+	}
 	a.sup.Stop()
 	if a.local != nil {
 		_ = a.local.Close()
@@ -308,10 +328,25 @@ func (a *App) onServerEvent(e ServerEvent) {
 			// loads again from the server now answering.
 			a.reloadStudio()
 		}
+	case "closing":
+		// Setup or the uninstaller stopped the background server to
+		// replace or remove the app (--stop install, --stop uninstall):
+		// quit, so its files are free.
+		hostLog(a.cfg.DataDir, "the window closes: %s", e.Message)
+		a.setState(ShellState{Phase: "starting", Message: e.Message})
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			wruntime.Quit(a.ctx)
+		}()
 	case "relaunch":
 		// The Windows updater put the new version beside the app and left a
 		// helper waiting for this window to end; it swaps the folders and
-		// opens the new copy. Quit so it can.
+		// opens the new copy. Quit so it can. The note tells it a window was
+		// open, so it opens the window again rather than the background
+		// server alone; it reads the note once every program of the app has
+		// ended, so the window's quitting cannot race it.
+		_ = os.MkdirAll(filepath.Join(a.cfg.DataDir, "updates"), 0o755)
+		_ = os.WriteFile(filepath.Join(a.cfg.DataDir, "updates", "open-window"), nil, 0o644)
 		a.setState(ShellState{Phase: "starting", Message: "Installing the update…"})
 		go func() {
 			time.Sleep(300 * time.Millisecond)

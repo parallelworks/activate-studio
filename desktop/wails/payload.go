@@ -52,6 +52,14 @@ func (s *Supervisor) payloadCommand(port int, settings map[string]string) *exec.
 	env := payloadEnv(runtime.GOOS, os.Environ(), payloadStart{
 		Tree: s.Tree, DataDir: s.DataDir, KBRoot: s.KBRoot, Port: port, Settings: settings, SemanticMap: semanticMap,
 	})
+	// The desktop's proxy, read at each start since a laptop changes
+	// networks, unless the environment or studio.env names one
+	// (systemproxy.go).
+	if sp, ok := readSystemProxy(); ok {
+		if pac := applySystemProxy(env, sp); pac != "" {
+			s.note("%s", pacNote(pac))
+		}
+	}
 	if kb, _ := env.get("KB_ROOT"); kb == s.KBRoot && kb != "" {
 		// The default folder; on its first start the server writes a README
 		// and a few starter folders into it.

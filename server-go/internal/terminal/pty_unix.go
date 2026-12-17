@@ -3,18 +3,55 @@
 package terminal
 
 import (
+	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/creack/pty"
 )
 
-// startPTY starts cmd on a new pseudo-terminal of the given size.
-func startPTY(cmd *exec.Cmd, size winsize) (*os.File, error) {
-	return pty.StartWithSize(cmd, &pty.Winsize{Cols: size.Cols, Rows: size.Rows})
+// localShell is the user's login shell: $SHELL, else /bin/sh, as a login.
+func localShell() *exec.Cmd {
+	shell := os.Getenv("SHELL")
+	if !filepath.IsAbs(shell) {
+		shell = "/bin/sh"
+	}
+	return exec.Command(shell, "-l")
 }
 
-// resizePTY tells the shell its viewport changed.
-func resizePTY(f *os.File, size winsize) error {
-	return pty.Setsize(f, &pty.Winsize{Cols: size.Cols, Rows: size.Rows})
+// unixPTY is a program on a PTY.
+type unixPTY struct {
+	*os.File
+	cmd *exec.Cmd
+}
+
+// startPTY starts cmd on a new pseudo-terminal of the given size.
+func startPTY(cmd *exec.Cmd, size winsize) (ptyProc, error) {
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: size.Cols, Rows: size.Rows})
+	if err != nil {
+		return nil, err
+	}
+	return &unixPTY{File: f, cmd: cmd}, nil
+}
+
+func (p *unixPTY) Resize(size winsize) error {
+	return pty.Setsize(p.File, &pty.Winsize{Cols: size.Cols, Rows: size.Rows})
+}
+
+func (p *unixPTY) Wait() int {
+	var ee *exec.ExitError
+	switch err := p.cmd.Wait(); {
+	case errors.As(err, &ee):
+		return ee.ExitCode()
+	case err != nil:
+		return -1
+	}
+	return 0
+}
+
+func (p *unixPTY) Kill() {
+	if p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+	}
 }

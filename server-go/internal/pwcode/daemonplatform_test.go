@@ -126,9 +126,6 @@ func TestParseProcess(t *testing.T) {
 // The script reads a real process on this computer: its command line, its
 // start and what its environment says, and no credential.
 func TestReadsAProcess(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no sh")
-	}
 	dir := t.TempDir()
 	cred := filepath.Join(dir, ".credentials")
 	os.WriteFile(cred, []byte(`{"currentIdentity":"mine","identities":{"mine":{"server":"https://studio.example"},"theirs":{"server":"https://other.example"}}}`), 0o600)
@@ -146,7 +143,9 @@ func TestReadsAProcess(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		return cmd.Process.Pid
 	}
-	s := New(newPlatform(t, nil))
+	// Windows tells no other process's environment, so the Studio reads its
+	// own credentials file there: the same one, as for a daemon of this user.
+	s := New(newPlatform(t, map[string]string{"PW_CREDENTIALS_DIR": dir}))
 	s.checkPlatform = true
 	host := func(pid int) string {
 		return s.daemonHost(context.Background(), daemonAt{}, jsonv.NewObject("pid", float64(pid)), &platformSeen{})

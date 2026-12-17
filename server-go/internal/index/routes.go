@@ -8,9 +8,7 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -341,7 +339,7 @@ func (ix *Indexer) register(mux route.Mux) {
 				logObj = append(logObj, [2]any{k, v})
 			}
 		}
-		logObj = append(logObj, [2]any{"reveal", runtime.GOOS == "darwin" && !ix.authEnabled()})
+		logObj = append(logObj, [2]any{"reveal", canReveal && !ix.authEnabled()})
 		o = append(o, [2]any{"log", logObj.Map()})
 		return writeOK(w, o.Map())
 	}))
@@ -496,7 +494,7 @@ func (ix *Indexer) register(mux route.Mux) {
 		if err := ix.requireSingleUser("Opening the log"); err != nil {
 			return err
 		}
-		if runtime.GOOS != "darwin" {
+		if !canReveal {
 			return apierr.New(409, "open %s on the machine the Studio runs on", ix.Log.File)
 		}
 		if !exists(ix.Log.File) {
@@ -504,7 +502,7 @@ func (ix *Indexer) register(mux route.Mux) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		if err := exec.CommandContext(ctx, "open", "-R", ix.Log.File).Run(); err != nil {
+		if err := revealFile(ctx, ix.Log.File); err != nil {
 			return err
 		}
 		return writeOK(w, map[string]string{"opened": ix.Log.File})

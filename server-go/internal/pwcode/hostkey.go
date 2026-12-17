@@ -100,8 +100,13 @@ func (s *Service) dial(ctx context.Context) (net.Conn, error) {
 		if err == nil {
 			return conn, nil
 		}
-		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+		if !errors.Is(err, fs.ErrNotExist) && !isRefused(err) {
 			return nil, err
+		}
+		// No socket file at all is ENOENT, as the CLI says it, also where
+		// Windows answers a missing path as refused.
+		if _, serr := os.Stat(path); errors.Is(serr, fs.ErrNotExist) && !errors.Is(err, fs.ErrNotExist) {
+			err = &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", syscall.ENOENT)}
 		}
 		if first == nil {
 			first = err
