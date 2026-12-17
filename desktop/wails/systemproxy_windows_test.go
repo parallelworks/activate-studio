@@ -37,7 +37,7 @@ func TestReadProxyKey(t *testing.T) {
 	must(k.SetStringValue("ProxyOverride", "*.corp.test;<local>"))
 	must(k.SetStringValue("AutoConfigURL", "http://wpad.test/proxy.pac"))
 	sp, ok := readProxyKey(registry.CURRENT_USER, path)
-	want := systemProxy{HTTPS: "http://proxy.test:3128", HTTP: "http://proxy.test:3128", NoProxy: "localhost,127.0.0.1,::1,.corp.test", PAC: "http://wpad.test/proxy.pac"}
+	want := systemProxy{HTTPS: "http://proxy.test:3128", HTTP: "http://proxy.test:3128", NoProxy: "localhost,127.0.0.1,::1,.corp.test", PAC: "http://wpad.test/proxy.pac", Local: true}
 	if !ok || sp != want {
 		t.Errorf("%+v, want %+v", sp, want)
 	}
