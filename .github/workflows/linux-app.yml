@@ -86,10 +86,10 @@ env:
   # archive. Each is taken only when KEY is the key of the checkout
   # (deploy/common/native_key.sh); otherwise it is taken from an earlier
   # run's build of the same key, or built.
-  GUFI_LINUX_RELEASE: ""
-  GUFI_LINUX_SHA256: ""
-  OCR_LINUX_RELEASE: ""
-  OCR_LINUX_SHA256: ""
+  GUFI_LINUX_RELEASE: gufi-91b522f3d6f8-linux
+  GUFI_LINUX_SHA256: 0a7fbc56cbaedcf5e2fe8d53bdd4b7799ef98ead497377cae389f78c08f3e53d
+  OCR_LINUX_RELEASE: ocr-fdc0be7fbcdc-linux
+  OCR_LINUX_SHA256: 239f0b5442f4dbd3f175430287909a5838e0b47685ac1ada3b7c11583c61518e
 
 jobs:
   # The lean GUFI (sqlite-vec, no llama.cpp: GUFI_LEMBED=0) and tesseract:

@@ -85,8 +85,8 @@ env:
   # and the SHA-256 of its gufi-windows-x64.zip. Taken only when KEY is the
   # key of the checkout (deploy/common/native_key.sh gufi-windows); otherwise
   # GUFI is taken from an earlier run's build of the same key, or built.
-  GUFI_WINDOWS_RELEASE: ""
-  GUFI_WINDOWS_SHA256: ""
+  GUFI_WINDOWS_RELEASE: gufi-3ab8dcee2935-windows
+  GUFI_WINDOWS_SHA256: bc2670da1c1560cb5c9fc915cf84f50857a291bf83f1a606eebaf88ebd1db6fa
 
 jobs:
   # GUFI (the lean build, sqlite-vec without llama.cpp) with every Cygwin DLL
