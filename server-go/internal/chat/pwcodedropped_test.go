@@ -80,13 +80,17 @@ func TestAMessageIsSentOnceThroughDroppedConnections(t *testing.T) {
 func TestAMachineThatDropsEveryConnectionIsSaidPlainly(t *testing.T) {
 	f := &fakePW{script: helloTurn, status: map[string]any{"machineId": "d9", "hostname": "login1"}}
 	m, _ := droppingCluster(t, f, func(int32) bool { return true }, "")
-	sse := sendAs(t, m, "cy", m.Conv.CreateWith(nil, "cy", nil, nil).ID, "u1", "", "")
+	id := m.Conv.CreateWith(nil, "cy", nil, nil).ID
+	sse := sendAs(t, m, "cy", id, "u1", "", "")
 	want := `"message":"testcluster is not accepting connections now, so your message was not sent. Try again in a minute.","kind":"pwcode","detail":"failed to start SSH connection: ssh: handshake failed: EOF"`
 	if !strings.Contains(sse, want) || strings.Contains(sse, "[ERROR]") || strings.Contains(sse, "2026-12-15") {
 		t.Errorf("%s", sse)
 	}
 	if sentTo(f) != 0 {
 		t.Error("sent")
+	}
+	if got := pwcodeContext(m.Conv.Get(id), true, "u2"); got != "" {
+		t.Errorf("a message that was not sent is in the history: %q", got)
 	}
 }
 
@@ -127,9 +131,14 @@ func TestAMessageWhosePipeBreaksIsNotSentAgain(t *testing.T) {
 		time.Sleep(2 * time.Second)
 	}}
 	m, _ := droppingCluster(t, f, func(int32) bool { return false }, "TestCutBridgeHelper")
-	sse := sendAs(t, m, "cy", m.Conv.CreateWith(nil, "cy", nil, nil).ID, "u1", "", "")
+	id := m.Conv.CreateWith(nil, "cy", nil, nil).ID
+	sse := sendAs(t, m, "cy", id, "u1", "", "")
 	if got.Load() != 1 {
 		t.Errorf("sent %d times", got.Load())
+	}
+	// It may be there, so a later session is told of it.
+	if c := m.Conv.Get(id); !strings.Contains(pwcodeContext(c, true, "u2"), "The person: hello") {
+		t.Errorf("left out of the history: %+v", c.Messages)
 	}
 	if !strings.Contains(sse, "The connection to testcluster closed as your message was sent, so pw code there may have it.") || strings.Contains(sse, "was not sent") {
 		t.Errorf("%s", sse)

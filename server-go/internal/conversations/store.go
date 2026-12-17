@@ -216,8 +216,13 @@ func (s *Store) RecordUserTurn(conversationID, userMessageID, content string, pa
 		c.Owner = strp(owner)
 	}
 	if userMessageID != "" {
-		for _, m := range c.Messages {
-			if m.ID == userMessageID {
+		for i := range c.Messages {
+			if m := &c.Messages[i]; m.ID == userMessageID {
+				// Sent again: it may get there now.
+				if m.Unsent {
+					m.Unsent = false
+					s.persist()
+				}
 				return
 			}
 		}
@@ -233,6 +238,21 @@ func (s *Store) RecordUserTurn(conversationID, userMessageID, content string, pa
 	}
 	c.UpdatedAt = now
 	s.persist()
+}
+
+// MarkUnsent keeps that a message of the person's did not reach the pw
+// code it was for. It stays in the chat, to be sent again.
+func (s *Store) MarkUnsent(conversationID, messageID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil || messageID == "" {
+		return
+	}
+	if i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" }); i >= 0 && !c.Messages[i].Unsent {
+		c.Messages[i].Unsent = true
+		s.persist()
+	}
 }
 
 // DropUserTurn takes back a turn of the person's whose message reached

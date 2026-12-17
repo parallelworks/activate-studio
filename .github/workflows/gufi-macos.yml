@@ -51,7 +51,8 @@ on:
         type: boolean
         default: true
   push:
-    tags: ["gufi-*"]
+    # The macOS ones only: gufi-KEY-windows and gufi-KEY-linux are native-archives'.
+    tags: ["gufi-*-macos*"]
 
 # Read-only token for the build and the checks.
 permissions:

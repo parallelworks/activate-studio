@@ -294,12 +294,15 @@ type Message struct {
 	FinishReason      string
 	// Error is set on read only (withUnanswered); never stored.
 	Error string
+	// Unsent is a message of the person's that did not reach the pw code
+	// it was for: no session is told of it as a turn it missed.
+	Unsent bool
 
 	// Extra is the stored message's other fields and key order.
 	Extra Extra
 }
 
-var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error")
+var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent")
 
 // Text is the content, ” for null.
 func (m *Message) Text() string {
@@ -350,6 +353,9 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	if m.Error != "" {
 		_ = o.SetValue("error", m.Error)
 	}
+	if m.Unsent {
+		_ = o.SetValue("unsent", true)
+	}
 	return jsonobj.Marshal(m.Extra.apply(o))
 }
 
@@ -371,12 +377,13 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		TokensUsed        json.RawMessage `json:"tokensUsed"`
 		Parts             []Part          `json:"parts"`
 		FinishReason      string          `json:"finishReason"`
+		Unsent            bool            `json:"unsent"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	*m = Message{ID: raw.ID, Role: raw.Role, Content: raw.Content, ParentID: raw.ParentID, Timestamp: raw.Timestamp, Model: raw.Model, HasModel: o.Has("model"),
-		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason}
+		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent}
 	if t := bytes.TrimSpace(raw.TokensUsed); len(t) > 0 && string(t) != "null" {
 		m.TokensUsed = append(json.RawMessage(nil), t...)
 	}

@@ -20,8 +20,8 @@
 # windows-window-shots and windows-installer-shots artifacts.
 #
 # GUFI and tesseract are built on Windows: GUFI in Cygwin (build_gufi.sh),
-# tesseract in Cygwin for x64 (build_ocr.sh) and in MSYS2's CLANGARM64 for
-# ARM64 (build_ocr_msys2.sh). Cygwin has no ARM64 port, so the ARM64 app
+# tesseract in MSYS2, CLANG64 for x64 and CLANGARM64 for ARM64
+# (build_ocr.sh). Cygwin has no ARM64 port, so the ARM64 app
 # carries the x64 GUFI, which Windows 11 on ARM runs emulated. The Visual C++
 # runtime DLLs come from the runner's Visual Studio (build_vc.ps1) and ship
 # beside the programs that load them. The rest of the app, Go and the web
@@ -55,19 +55,21 @@ on:
       - desktop/wails/**
       - server-go/**
       - .github/workflows/windows-app.yml
-  # On main only when what the cached GUFI build is made from changes (the
-  # native job's cache key), so that main holds it: a pull request reads
-  # main's cache as well as its own. Such a run builds the GUFI zip (the
-  # native job) and nothing else.
+  # On main only when what GUFI is built from changes (its key, from
+  # deploy/common/native_key.sh), so that main's cache holds the new build
+  # until a release of it is made and pinned below: a pull request reads
+  # main's cache as well as its own (a release reads no cache). Such a run builds the
+  # GUFI zip (the native job) and nothing else.
   push:
     branches: [main]
     paths:
       - deploy/windows/build_gufi.sh
       - deploy/windows/cygdlls.sh
+      - deploy/windows/cygwin_packages
+      - deploy/common/native_key.sh
       - deploy/common/lib.sh
       - deploy/common/pins.sh
       - deploy/common/gufi-no-lembed.patch
-      - .github/workflows/windows-app.yml
 
 permissions: {}
 
@@ -78,15 +80,22 @@ concurrency:
   group: windows-app-${{ inputs.release || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # GUFI from a gufi-KEY-windows release (.github/workflows/native-archives.yml)
+  # and the SHA-256 of its gufi-windows-x64.zip. Taken only when KEY is the
+  # key of the checkout (deploy/common/native_key.sh gufi-windows); otherwise
+  # GUFI is built, or, except for a release, taken from an earlier run's
+  # build of the same key.
+  GUFI_WINDOWS_RELEASE: gufi-3ab8dcee2935-windows
+  GUFI_WINDOWS_SHA256: bc2670da1c1560cb5c9fc915cf84f50857a291bf83f1a606eebaf88ebd1db6fa
+
 jobs:
-  # GUFI (the lean build, sqlite-vec without llama.cpp) and tesseract, each
-  # with every Cygwin DLL it loads, built side by side in Cygwin for x64. A
-  # push to main builds GUFI only, for the cache; nothing takes its tesseract.
+  # GUFI (the lean build, sqlite-vec without llama.cpp) with every Cygwin DLL
+  # it loads: from the release pinned above when it is this checkout's, else
+  # (not for a release) from an earlier run's build of the same key, else
+  # built in Cygwin for x64. A push to main runs only this, to keep that
+  # build in main's cache, which pull requests read.
   native:
-    strategy:
-      fail-fast: false
-      matrix:
-        component: ${{ fromJSON(github.event_name == 'push' && '["gufi"]' || '["gufi","ocr"]') }}
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -98,34 +107,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: the Cygwin packages
-        id: packages
-        shell: bash
-        env:
-          COMPONENT: ${{ matrix.component }}
-        run: |
-          case "$COMPONENT" in
-            gufi) list="attr autoconf cmake curl gcc-g++ git libattr1 libgomp1 libiconv-devel libintl-devel libpcre2-devel make patch pkg-config python3 zlib-devel" ;;
-            ocr) list="curl python3 tesseract-ocr" ;;
-          esac
-          echo "list=$list" >>"$GITHUB_OUTPUT"
-      # GUFI is built from pinned sources by the scripts in the key, with the
-      # Cygwin packages above, so a run whose scripts, pins and package list
-      # match an earlier run's takes that run's zip, Cygwin and its build
-      # skipped. A release builds it afresh. tesseract is Cygwin's own
-      # package, which changes with Cygwin, so the ocr build runs every time.
-      - name: the cache key
+      # GUFI is built from pinned sources by the scripts in its key, with the
+      # Cygwin packages in deploy/windows/cygwin_packages.
+      - name: GUFI's key
         id: key
-        if: matrix.component == 'gufi' && inputs.release == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$(bash deploy/common/native_key.sh gufi-windows)"
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          echo "packages=$(cat deploy/windows/cygwin_packages)" >>"$GITHUB_OUTPUT"
+          if [ -n "$GUFI_WINDOWS_SHA256" ] && [ "$GUFI_WINDOWS_RELEASE" = "gufi-$key-windows" ]; then
+            echo "release=$GUFI_WINDOWS_RELEASE" >>"$GITHUB_OUTPUT"
+          else
+            echo "GUFI's key is $key; the pinned release is ${GUFI_WINDOWS_RELEASE:-none}, so it comes from an earlier run or is built" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: GUFI from its release
+        if: steps.key.outputs.release != ''
         shell: bash
         env:
-          PACKAGES: ${{ steps.packages.outputs.list }}
-          # This workflow too: its build step runs the script and makes the zip.
-          SCRIPTS: ${{ hashFiles('deploy/windows/build_gufi.sh', 'deploy/windows/cygdlls.sh', 'deploy/common/lib.sh', 'deploy/common/pins.sh', 'deploy/common/gufi-no-lembed.patch', '.github/workflows/windows-app.yml') }}
-        run: echo "key=gufi-windows-x64-$(printf '%s' "$PACKAGES" | sha256sum | cut -c1-16)-$SCRIPTS" >>"$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.key.outputs.release }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p gufi-windows-x64.zip -D "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          echo "$GUFI_WINDOWS_SHA256  gufi-windows-x64.zip" >gufi-windows-x64.zip.sha256
+          sha256sum -c gufi-windows-x64.zip.sha256
+          echo "GUFI from the release $RELEASE" | tee -a "$GITHUB_STEP_SUMMARY"
+      # A run whose key matches an earlier run's takes that run's zip, Cygwin
+      # and its build skipped. Not a release: what it ships is built on the
+      # run or taken from the pinned release, whose SHA-256 is in this file.
       - name: GUFI from an earlier run
         id: cache
-        if: steps.key.outputs.key != ''
+        if: steps.key.outputs.release == '' && inputs.release == ''
         # A cache that cannot be read means a build, not a failed run.
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -133,42 +148,30 @@ jobs:
           path: |
             ${{ runner.temp }}/out/gufi-windows-x64.zip
             ${{ runner.temp }}/out/gufi-windows-x64.zip.sha256
-          key: ${{ steps.key.outputs.key }}
+          key: gufi-windows-x64-${{ steps.key.outputs.key }}
       - uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7.0.0
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.key.outputs.release == '' && steps.cache.outputs.cache-hit != 'true'
         with:
-          packages: ${{ steps.packages.outputs.list }}
-      - name: build ${{ matrix.component }} in Cygwin
-        if: steps.cache.outputs.cache-hit != 'true'
+          packages: ${{ steps.key.outputs.packages }}
+      - name: build gufi in Cygwin
+        if: steps.key.outputs.release == '' && steps.cache.outputs.cache-hit != 'true'
         shell: C:\cygwin\bin\bash.exe --noprofile --norc -o igncr -eo pipefail '{0}'
-        env:
-          COMPONENT: ${{ matrix.component }}
         run: |
           export PATH="/usr/local/bin:/usr/bin:$(cygpath -u "$SYSTEMROOT")/system32"
           cd "$(cygpath -u "$GITHUB_WORKSPACE")"
           tmp="$(cygpath -u "$RUNNER_TEMP")"
           start=$(date +%s)
-          OUT_DIR="$tmp/out" WORK="$tmp/work" CACHE_DIR="$tmp/cache" JOBS="$(nproc)" bash "deploy/windows/build_$COMPONENT.sh"
-          # The zip build_app.sh takes (GUFI_ZIP, OCR_ZIP), holding gufi/ or
-          # ocr/; Cygwin's links are stored as the files they lead to.
-          cd "$tmp/out"
-          python3 -I -c 'import os, sys, zipfile
-          top, out = sys.argv[1], sys.argv[2]
-          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-              for d, dirs, files in os.walk(top):
-                  dirs.sort()
-                  for f in sorted(files):
-                      z.write(os.path.join(d, f))' "$COMPONENT" "$COMPONENT-windows-x64.zip"
-          sha256sum "$COMPONENT-windows-x64.zip" >"$COMPONENT-windows-x64.zip.sha256"
-          echo "build_$COMPONENT took $(( $(date +%s) - start )) s; $(du -sh "$COMPONENT" | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+          # build_gufi.sh makes the zip build_app.sh takes (GUFI_ZIP), with its .sha256.
+          OUT_DIR="$tmp/out" WORK="$tmp/work" CACHE_DIR="$tmp/cache" JOBS="$(nproc)" bash deploy/windows/build_gufi.sh
+          echo "build_gufi took $(( $(date +%s) - start )) s; $(du -sh "$tmp/out/gufi" | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
       - name: keep it for later runs
-        if: steps.key.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.key.outputs.release == '' && inputs.release == '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ runner.temp }}/out/gufi-windows-x64.zip
             ${{ runner.temp }}/out/gufi-windows-x64.zip.sha256
-          key: ${{ steps.key.outputs.key }}
+          key: gufi-windows-x64-${{ steps.key.outputs.key }}
       - name: GUFI from the cache
         if: steps.cache.outputs.cache-hit == 'true'
         shell: bash
@@ -179,20 +182,30 @@ jobs:
           echo "GUFI from an earlier run's build of these scripts, pins and Cygwin packages" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-${{ matrix.component }}
+          name: native-gufi
           path: |
             ${{ runner.temp }}/out/*.zip
             ${{ runner.temp }}/out/*.zip.sha256
           if-no-files-found: error
           retention-days: 30
 
-  # tesseract for ARM64, native, in MSYS2's CLANGARM64 environment. GUFI is
-  # not built here: Cygwin, which it is built in, has no ARM64 port, and the
-  # ARM64 app carries the x64 GUFI above, which Windows 11 on ARM runs
-  # emulated (deploy/windows/build_app.sh writes that in its README).
-  native-arm64:
+  # tesseract, native, from MSYS2: CLANG64 for x64, CLANGARM64 for ARM64.
+  # GUFI is not built for ARM64: Cygwin, which it is built in, has no ARM64
+  # port, and the ARM64 app carries the x64 GUFI above, which Windows 11 on
+  # ARM runs emulated (deploy/windows/build_app.sh writes that in its README).
+  ocr:
     if: github.event_name != 'push'
-    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x64
+            runner: windows-2025
+            msystem: CLANG64
+          - platform: arm64
+            runner: windows-11-arm
+            msystem: CLANGARM64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -204,20 +217,22 @@ jobs:
           persist-credentials: false
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
-          msystem: CLANGARM64
+          msystem: ${{ matrix.msystem }}
           update: true
           install: curl python
           pacboy: tesseract-ocr:p binutils:p
           # The tesseract package is not cached with the rest: it changes
-          # when the CLANGARM64 repository does.
+          # when the environment's repository does.
           cache: false
       - name: build ocr in MSYS2
         shell: msys2 {0}
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
           cd "$GITHUB_WORKSPACE"
           tmp="$(cygpath -u "$RUNNER_TEMP")"
           start=$(date +%s)
-          OUT_DIR="$tmp/out" CACHE_DIR="$tmp/cache" bash deploy/windows/build_ocr_msys2.sh
+          OUT_DIR="$tmp/out" CACHE_DIR="$tmp/cache" bash deploy/windows/build_ocr.sh
           cd "$tmp/out"
           python3 -I -c 'import os, sys, zipfile
           top, out = sys.argv[1], sys.argv[2]
@@ -225,12 +240,12 @@ jobs:
               for d, dirs, files in os.walk(top):
                   dirs.sort()
                   for f in sorted(files):
-                      z.write(os.path.join(d, f))' ocr ocr-windows-arm64.zip
-          sha256sum ocr-windows-arm64.zip >ocr-windows-arm64.zip.sha256
-          echo "build_ocr for ARM64 took $(( $(date +%s) - start )) s; $(du -sh ocr | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+                      z.write(os.path.join(d, f))' ocr "ocr-windows-$PLATFORM.zip"
+          sha256sum "ocr-windows-$PLATFORM.zip" >"ocr-windows-$PLATFORM.zip.sha256"
+          echo "build_ocr for $PLATFORM took $(( $(date +%s) - start )) s; $(du -sh ocr | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-ocr-arm64
+          name: native-ocr-${{ matrix.platform }}
           path: |
             ${{ runner.temp }}/out/*.zip
             ${{ runner.temp }}/out/*.zip.sha256
@@ -323,7 +338,7 @@ jobs:
   # everything else is ARM64.
   app:
     if: github.event_name != 'push'
-    needs: [native, native-arm64, runtime]
+    needs: [native, ocr, runtime]
     strategy:
       fail-fast: false
       matrix:
@@ -362,6 +377,21 @@ jobs:
           pattern: native-*
           path: ${{ runner.temp }}/native
           merge-multiple: true
+      # Main's Go modules (ci's go-modules job), checked against go.sum before
+      # anything is built from them, so a module cache can save the downloads
+      # without being trusted.
+      - name: the Go modules
+        id: gomod
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ hashFiles('server-go/go.sum', 'desktop/wails/go.sum') }}
+      - name: check them against go.sum
+        if: steps.gomod.outputs.cache-hit == 'true'
+        run: |
+          (cd server-go && go mod verify)
+          (cd desktop/wails && go mod verify)
       - name: the scripts
         shell: bash
         run: |
@@ -413,7 +443,9 @@ jobs:
   # (deploy/windows/test_install.ps1, which runs by hand on any Windows 10 or
   # 11 too), for each architecture, from the zip and from the setup exe each
   # on a runner of its own: side by side, they take half as long as one
-  # after the other on one runner.
+  # after the other on one runner. Each of those is split in two runners
+  # again (-Part): the check for updates, the longest step, on one, and every
+  # other step on the other, both installing and uninstalling.
   install:
     needs: app
     strategy:
@@ -421,20 +453,22 @@ jobs:
       matrix:
         platform: [x64, arm64]
         from: [zip, setup]
+        part: [use, update]
         include:
           - platform: x64
             runner: windows-2025
           - platform: arm64
             runner: windows-11-arm
-    name: install (${{ matrix.platform }}, from the ${{ matrix.from == 'zip' && 'zip' || 'setup exe' }})
+    name: install (${{ matrix.platform }}, from the ${{ matrix.from == 'zip' && 'zip' || 'setup exe' }}, ${{ matrix.part }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
     env:
       # The zip's run keeps the artifact names it had before the setup exe's
-      # got a runner of its own.
-      SUFFIX: ${{ matrix.from == 'setup' && '-setup' || '' }}
+      # got a runner of its own, and the use part those it had before the
+      # check for updates got one.
+      SUFFIX: ${{ matrix.from == 'setup' && '-setup' || '' }}${{ matrix.part == 'update' && '-update' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -448,6 +482,7 @@ jobs:
           sparse-checkout-cone-mode: false
       # The update check's helper (update_e2e.go) is run with Go.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.part == 'update'
         with:
           go-version-file: server-go/go.mod
           cache: false
@@ -487,8 +522,9 @@ jobs:
           $payload = Join-Path $env:RUNNER_TEMP 'payload'
           Expand-Archive -LiteralPath "$env:RUNNER_TEMP\in\activate-studio-windows-$env:PLATFORM.zip" -DestinationPath $payload
           & deploy/windows/build_installer.ps1 -Payload $payload -Out "$env:RUNNER_TEMP\setup"
+      # Both parts build the same setup exe; the use part keeps it.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.from == 'setup'
+        if: matrix.from == 'setup' && matrix.part == 'use'
         with:
           name: activate-studio-windows-${{ matrix.platform }}-setup
           path: |
@@ -509,20 +545,23 @@ jobs:
         shell: powershell
         env:
           PLATFORM: ${{ matrix.platform }}
+          PART: ${{ matrix.part }}
         run: |
-          & deploy/windows/test_install.ps1 -Zip "$env:RUNNER_TEMP\in\activate-studio-windows-$env:PLATFORM.zip" -Out "$env:RUNNER_TEMP\out"
+          & deploy/windows/test_install.ps1 -Zip "$env:RUNNER_TEMP\in\activate-studio-windows-$env:PLATFORM.zip" -Part $env:PART -Out "$env:RUNNER_TEMP\out"
           exit $LASTEXITCODE
       - name: install, use and uninstall it from the setup exe
         if: matrix.from == 'setup'
         shell: powershell
+        env:
+          PART: ${{ matrix.part }}
         run: |
-          & deploy/windows/test_install.ps1 -Setup "$env:RUNNER_TEMP\setup\ACTIVATE-Studio-Setup.exe" -Out "$env:RUNNER_TEMP\out"
+          & deploy/windows/test_install.ps1 -Setup "$env:RUNNER_TEMP\setup\ACTIVATE-Studio-Setup.exe" -Part $env:PART -Out "$env:RUNNER_TEMP\out"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: shots
         if: always()
         with:
-          name: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}
+          name: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}${{ matrix.part == 'update' && '-update' || '' }}
           path: ${{ runner.temp }}/out/*.png
           if-no-files-found: warn
           retention-days: 14
@@ -537,8 +576,8 @@ jobs:
         shell: powershell
         env:
           PLATFORM: ${{ matrix.platform }}
-          FROM: ${{ matrix.from == 'zip' && 'from the zip' || 'from the setup exe' }}
-          ARTIFACT: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}
+          FROM: ${{ matrix.from == 'zip' && 'from the zip' || 'from the setup exe' }}, ${{ matrix.part == 'update' && 'the check for updates' || 'everything else' }}
+          ARTIFACT: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}${{ matrix.part == 'update' && '-update' || '' }}
           SHOTS_URL: ${{ steps.shots.outputs.artifact-url }}
         run: |
           $lines = @("### Installed and used on Windows ($env:PLATFORM), $env:FROM", '```')

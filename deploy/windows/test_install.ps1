@@ -5,7 +5,7 @@
 # windows-app workflow runs it on a runner, from the zip a build made and again
 # from the setup exe build_installer.ps1 made; by hand it runs the same way:
 #
-#   powershell -ExecutionPolicy Bypass -File test_install.ps1 [-Zip FILE | -Setup FILE] [-Out FOLDER] [-DataDir FOLDER] [-Keep]
+#   powershell -ExecutionPolicy Bypass -File test_install.ps1 [-Zip FILE | -Setup FILE] [-Part all|use|update] [-Out FOLDER] [-DataDir FOLDER] [-Keep]
 #
 #   -Zip      activate-studio-windows-x64.zip (default: the one beside this
 #             script, else in Downloads); the .sha256 beside it is checked
@@ -15,6 +15,10 @@
 #             (default: activate-studio-test in the current folder)
 #   -DataDir  a new folder for the app's data, on a computer where
 #             %LOCALAPPDATA%\ACTIVATE Studio already holds someone's
+#   -Part     all (the default) runs every step below. use and update split
+#             them in two for runners side by side: both install, run the
+#             window's self test and uninstall; use runs every other step,
+#             update only the check for updates
 #   -Keep     leave the data and documents the test made
 #
 # Each step is reported as ok, FAIL or note, as on the other systems:
@@ -52,6 +56,7 @@
 param(
   [string]$Zip = '',
   [string]$Setup = '',
+  [ValidateSet('all', 'use', 'update')][string]$Part = 'all',
   [string]$Out = '',
   [string]$DataDir = '',
   [switch]$Keep
@@ -778,6 +783,8 @@ Check 'the server moved to another port and the window followed it' { $Sum.moved
 Check 'the check did not run out of time' { $Sum.timeout -eq $false }
 if (Wait-Gone) { Ok 'after the window closed nothing of the Studio''s was left running' } else { Bad 'left running after the window closed:'; Show-Remaining }
 Check "the window left its log and no 'already running' marker" { (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log')) -and -not (Test-Path -LiteralPath (Join-Path $Data 'run\shell.pid')) }
+# -Part update goes from here straight to the check for updates.
+if ($Part -ne 'update') {
 if ($Zip) {
   $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-again'
   Check 'installing again over it works' { $code -eq 0 -and (Test-Path -LiteralPath $Exe) }
@@ -1137,8 +1144,10 @@ if (Wait-Ready $v3) {
 Save-Evidence $v3
 Remove-Item -LiteralPath $declined -ErrorAction SilentlyContinue
 [void](Wait-Gone)
+}
 
 # --- the update check -------------------------------------------------------------
+if ($Part -ne 'use') {
 Section 'Check for Updates: a newer version is downloaded, the app replaces itself and opens again'
 $UpdateHelper = Join-Path $PSScriptRoot 'update_e2e.go'
 $GoExe = Get-Command 'go' -ErrorAction SilentlyContinue
@@ -1339,8 +1348,10 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
   if ($feedProc -and -not $feedProc.HasExited) { Stop-Process -Id $feedProc.Id -Force -ErrorAction SilentlyContinue }
   [void](Wait-Gone)
 }
+}
 
 # --- documents in OneDrive -----------------------------------------------------------
+if ($Part -ne 'update') {
 Section 'Documents moved to OneDrive: the library the app offers'
 # OneDrive's backup moves Documents by pointing the known folder at
 # %USERPROFILE%\OneDrive\Documents, which is what the app reads
@@ -1471,6 +1482,7 @@ try {
 } catch {
   Note "another user's copy not set up: $($_.Exception.Message)"
 }
+}
 
 # --- uninstall --------------------------------------------------------------------
 Section 'Uninstall, as Settings, Apps runs it'
@@ -1535,6 +1547,6 @@ if (-not $Keep) {
   Note "kept: $T and $Data"
 }
 Say ''
-Say "Result: $($script:failures) failure(s)"
+Say "Result: $($script:failures) failure(s)$(if ($Part -ne 'all') { " (-Part $Part)" })"
 if ($script:failures -gt 0) { exit 1 }
 exit 0
