@@ -28,6 +28,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -71,11 +72,19 @@ func child(sub, override string) (string, []string, error) {
 // file that failed are counted as the job's warnings. It runs in a process
 // group of its own, so stopping the job stops its workers too.
 func (c *jobCtx) runTool(ph *phaseH, t tool) ([]string, error) {
+	out, _, err := c.runToolR(ph, t)
+	return out, err
+}
+
+// runToolR is runTool, with the tool run, which says whether the server
+// stopped it for the memory limit.
+func (c *jobCtx) runToolR(ph *phaseH, t tool) ([]string, *running, error) {
 	r, err := c.startTool(t, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return c.waitTool(ph.progressFn(), t, r)
+	out, err := c.waitTool(ph.progressFn(), t, r)
+	return out, r, err
 }
 
 // progressFn is ph's progress, nil for none.
@@ -91,6 +100,16 @@ type running struct {
 	cmd            *exec.Cmd
 	stdin          io.WriteCloser // nil unless asked for
 	stdout, stderr io.ReadCloser
+	mem            *memlimit.Handle
+}
+
+// memStopped is the stop of tool run r for the memory limit
+// (memlimit.Govern), if the server stopped it.
+func (r *running) memStopped() (memlimit.Stop, bool) {
+	if r == nil {
+		return memlimit.Stop{}, false
+	}
+	return r.mem.Stopped()
 }
 
 func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
@@ -113,9 +132,18 @@ func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
 	if r.stderr, err = cmd.StderrPipe(); err != nil {
 		return nil, err
 	}
+	// The extraction and embedding passes are run again with fewer
+	// workers when stopped, so the server stops them first; GUFI's is
+	// not.
+	class := memlimit.Work
+	if t.name == "extract" || t.name == "embed" {
+		class = memlimit.Index
+	}
+	r.mem = memlimit.Track(class)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("%s: %s", t.name, err.Error())
 	}
+	r.mem.Started(cmd.Process.Pid)
 	return r, nil
 }
 
@@ -684,8 +712,8 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 		return "", err
 	}
 	skip, types := ix.SkipDirs(), ix.SkipTypes()
-	args := append(pre, "--kb-root", ix.P.KBRoot, "--extract-cache", ix.P.ExtractCache, "--jobs", strconv.Itoa(c.threads), "--progress",
-		"--pdf-reader", c.settings.PDFReader, "--skip-file", ix.P.SkipFile)
+	args := append(pre, "--kb-root", ix.P.KBRoot, "--extract-cache", ix.P.ExtractCache, "--progress",
+		"--pdf-reader", c.settings.PDFReader, "--skip-file", ix.P.SkipFile, "--leave-out", ix.leftOutFile())
 	if len(types) > 0 {
 		args = append(args, "--skip-types-file", ix.P.SkipTypesFile)
 	}
@@ -712,9 +740,13 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 		args = append(args, "--extractors", extractors)
 	}
 	extra := map[string]string{"OMP_THREAD_LIMIT": "1"}
+	if share := extractShare(); share > 0 {
+		extra[memlimit.ToolEnv] = strconv.FormatUint(share, 10)
+	}
 	vm, vkey := c.vision()
 	env := visionEnv(ix.gufiEnv(extra, true), vm, vkey)
-	if reused, online, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR, c.download, skip, types); ok {
+	leftOut, _ := extract.ReadLeftOut(ix.leftOutFile(), extractShare())
+	if reused, online, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR, c.download, skip, types, leftOut); ok {
 		if c.aborted() {
 			return "", ErrCancelled
 		}
@@ -723,12 +755,7 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 		}
 		return convertedNote(0, reused, 0), nil
 	}
-	t := tool{name: "extract", cmd: cmd, args: args, env: env}
-	r, err := c.startTool(t, false)
-	if err != nil {
-		return "", err
-	}
-	out, err := c.waitTool(progress, t, r)
+	out, err := c.extractWithinLimit(cmd, args, env, progress)
 	if err != nil {
 		return "", err
 	}
@@ -750,6 +777,118 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 		}
 	}
 	return note, nil
+}
+
+// withFlag is args with flag's value set to v.
+func withFlag(args []string, flag, v string) []string {
+	args = slices.Clone(args)
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			args[i+1] = v
+			return args
+		}
+	}
+	return append(args, flag, v)
+}
+
+func (ix *Indexer) leftOutFile() string {
+	return filepath.Join(ix.P.IndexBase, "left-out-for-memory.txt")
+}
+
+// extractShare is the part of the Studio's memory limit the extraction
+// pass may hold, and embedShare the embedding pass's, which can run beside
+// it (earlyEmbedder): the quarter left is the server's, for the pages it
+// draws and the searches it runs while the index builds.
+func extractShare() uint64 { return memlimit.Limit() / 8 * 5 }
+
+func embedShare() uint64 { return memlimit.Limit() / 8 }
+
+// extractWithinLimit runs the extraction pass with as many workers as the
+// thread setting asks and the memory limit holds. Stopped by the server
+// for the memory limit (memlimit.Govern), it runs again, keeping what it
+// read: with half the workers, down to one. With one, a stop while the
+// rest of the Studio or the computer held the memory is waited out, and a
+// file the pass was reading alone at two stops in a row is left out:
+// listed (Indexer.leftOutFile) and reported as not read until it changes
+// or the limit is raised.
+func (c *jobCtx) extractWithinLimit(cmd string, args, env []string, progress func(done, total int, step *string)) ([]string, error) {
+	share := extractShare()
+	jobs := memlimit.Jobs(c.threads, share, memlimit.PerExtractJob)
+	if jobs < c.threads {
+		c.log(fmt.Sprintf("memory limit %s: the documents are read %d at a time, not %d", memlimit.Describe(), jobs, c.threads))
+	}
+	flight, err := os.CreateTemp("", "studio-extract-in-flight-")
+	if err != nil {
+		return nil, err
+	}
+	flight.Close()
+	defer os.Remove(flight.Name())
+	done, lastDone := 0, 0
+	track := func(d, total int, step *string) {
+		done = d
+		if progress != nil {
+			progress(d, total, step)
+		}
+	}
+	waits, suspect := 0, ""
+	for {
+		done = 0
+		t := tool{name: "extract", cmd: cmd, args: append(slices.Clone(args), "--jobs", strconv.Itoa(jobs), "--in-flight", flight.Name()), env: env}
+		r, err := c.startTool(t, false)
+		if err != nil {
+			return nil, err
+		}
+		out, err := c.waitTool(track, t, r)
+		if err == nil {
+			return out, nil
+		}
+		stop, stopped := r.memStopped()
+		if !stopped || c.aborted() {
+			return nil, err
+		}
+		// A run that got further than the last one is progress.
+		if done > lastDone {
+			waits = 0
+		}
+		lastDone = done
+		if jobs > 1 {
+			jobs = max(1, jobs/2)
+			c.log(fmt.Sprintf("memory limit: the Studio held %s of %s; reading the documents %d at a time", memlimit.Bytes(stop.Total), memlimit.Bytes(stop.Limit), jobs))
+			continue
+		}
+		rels := extract.ReadInFlight(flight.Name())
+		if stop.Low || stop.RSS < share/2 || len(rels) == 0 {
+			// The rest of the Studio (pages being drawn, searches) or of
+			// the computer held the memory, not this pass's file: again
+			// once that has passed.
+			if waits++; waits > 20 {
+				return nil, fmt.Errorf("reading the documents kept running out of memory under the Studio's limit, %s (STUDIO_MEMORY_LIMIT)", memlimit.Describe())
+			}
+			why := fmt.Sprintf("the Studio held %s of %s, the documents pass %s of it", memlimit.Bytes(stop.Total), memlimit.Bytes(stop.Limit), memlimit.Bytes(stop.RSS))
+			if stop.Low {
+				why = "the computer was running out of memory"
+			}
+			c.log("memory limit: " + why + "; reading on in a moment")
+			select {
+			case <-c.ctx.Done():
+				return nil, ErrCancelled
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		// Memory the pass kept from the files before is gone in a new
+		// run: a file is to blame once it alone takes the pass over twice.
+		if key := strings.Join(rels, "\n"); key != suspect {
+			suspect = key
+			c.log(fmt.Sprintf("memory limit: the documents pass held %s reading %s; reading it again on its own", memlimit.Bytes(stop.RSS), strings.Join(rels, ", ")))
+			continue
+		}
+		suspect = ""
+		if err := extract.AddLeftOut(c.ix.leftOutFile(), c.ix.P.KBRoot, rels, share); err != nil {
+			return nil, err
+		}
+		c.log("memory limit: left out " + strings.Join(rels, ", ") + ": " + extract.ReasonMemory)
+	}
 }
 
 // convertedNote is the documents phase's note from the extraction pass's
@@ -774,7 +913,7 @@ func convertedNote(converted, reused, failed int) string {
 // the OCR setting: where tesseract can't run, a thin PDF entry still
 // starts the child, which then keeps it. skip is the skip file's names,
 // which the child passes over, and types the file types it does not read.
-func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr, download bool, skip, types []string) (reused, online int, ok bool) {
+func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr, download bool, skip, types []string, leftOut extract.LeftOut) (reused, online int, ok bool) {
 	if posixaccess.FileLevel() {
 		return 0, 0, false
 	}
@@ -803,7 +942,7 @@ func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, e
 		return 0, 0, false
 	}
 	reused, online, ok, err = x.UnchangedOnline(context.Background(), extract.PassOptions{KBRoot: kbRoot, CacheRoot: cacheRoot, Subdir: s.subdir, NoRecurse: s.noRecurse,
-		Skip: skipfile.Set(skip), SkipTypes: types})
+		Skip: skipfile.Set(skip), SkipTypes: types, LeftOut: leftOut})
 	if err != nil || !ok || logged {
 		return 0, 0, false
 	}
@@ -1051,6 +1190,9 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	// kept beside the settings: the next pass starts at it, and the depth
 	// record names it so a change re-embeds the library.
 	extra["STUDIO_EMBED_WINDOW"] = filepath.Join(ix.P.IndexBase, embed.WindowFile)
+	if share := embedShare(); share > 0 {
+		extra[memlimit.ToolEnv] = strconv.FormatUint(share, 10)
+	}
 	if c.settings.EmbedModel != "" && embedendpoint.Enabled() {
 		args = append(args, "--embed-model", c.settings.EmbedModel)
 	}
@@ -1139,6 +1281,7 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 		return err
 	}
 	var out []string
+	var r *running
 	if early != nil {
 		if c.aborted() {
 			return ErrCancelled
@@ -1146,11 +1289,26 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 		early.used = true
 		io.WriteString(early.r.stdin, "go\n")
 		early.r.stdin.Close()
+		r = early.r
 		out, err = c.waitTool(ph.progressFn(), early.t, early.r)
 	} else {
-		out, err = c.runTool(ph, t)
+		out, r, err = c.runToolR(ph, t)
+	}
+	// Stopped for the memory limit (memlimit.Govern): again with half the
+	// workers, the passages embedded so far kept in the cache.
+	for jobs := c.threads; err != nil && jobs > 1 && !c.aborted(); {
+		if _, stopped := r.memStopped(); !stopped {
+			break
+		}
+		jobs = max(1, jobs/2)
+		c.log(fmt.Sprintf("memory limit: search by meaning held more than its share of %s; embedding with %d workers", memlimit.Describe(), jobs))
+		t.args = withFlag(t.args, "--jobs", strconv.Itoa(jobs))
+		out, r, err = c.runToolR(ph, t)
 	}
 	if err != nil {
+		if _, stopped := r.memStopped(); stopped {
+			return fmt.Errorf("search by meaning needed more memory than the Studio's limit, %s (STUDIO_MEMORY_LIMIT)", memlimit.Describe())
+		}
 		return err
 	}
 	note, embedded := meaningNote(strings.Join(out, "\n"))
