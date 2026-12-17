@@ -5,9 +5,7 @@
 # Studio runs them as any other program and passes them paths with forward
 # slashes, the only separator GUFI built here splits on.
 #
-# Run it in Cygwin with these packages: attr autoconf cmake curl gcc-g++ git
-# libattr1 libgomp1 libiconv-devel libintl-devel libpcre2-devel make patch
-# pkg-config python3 zlib-devel.
+# Run it in Cygwin with the packages deploy/windows/cygwin_packages lists.
 #
 # Usage: deploy/windows/build_gufi.sh
 #   GUFI_REF     GUFI commit (default: the commit of GUFI's 0.8.1 tag,
@@ -20,7 +18,9 @@
 #   JOBS         parallel build jobs (default: the number of CPUs)
 #
 # Output: OUT_DIR/gufi/bin, the tools, getfattr and setfattr (the Studio's
-# labels) and their DLLs; OUT_DIR/gufi/extras/sh.exe, which gufi_vt runs.
+# labels) and their DLLs; OUT_DIR/gufi/extras/sh.exe, which gufi_vt runs;
+# and OUT_DIR/gufi-windows-x64.zip holding gufi/, with its .sha256, which
+# deploy/windows/build_app.sh takes as GUFI_ZIP.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,3 +77,16 @@ cyg_dlls "$G/extras" "$G/extras/sh.exe"
 for f in "$G"/extras/*.dll; do [ -e "$G/bin/$(basename "$f")" ] && rm "$f"; done
 for t in gufi_dir2index gufi_query gufi_sqlite3; do [ -x "$G/bin/$t.exe" ] || die "no $t.exe in $G/bin"; done
 echo "Done: $G ($(du -sm "$G" | cut -f1) MB, $(ls "$G"/bin/*.dll | wc -l) DLLs)"
+
+# The zip, in a set order; Cygwin's links are stored as the files they lead to.
+cd "$OUT_DIR"
+rm -f gufi-windows-x64.zip gufi-windows-x64.zip.sha256
+python3 -I -c 'import os, sys, zipfile
+top, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for d, dirs, files in os.walk(top):
+        dirs.sort()
+        for f in sorted(files):
+            z.write(os.path.join(d, f))' gufi gufi-windows-x64.zip
+sha256sum gufi-windows-x64.zip >gufi-windows-x64.zip.sha256
+echo "Archive: $OUT_DIR/gufi-windows-x64.zip, with .sha256"
