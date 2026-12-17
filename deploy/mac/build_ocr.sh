@@ -96,6 +96,15 @@ export MACOSX_DEPLOYMENT_TARGET="$TARGET"
 SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 CC="$(xcrun -f clang)"
 CXX="$(xcrun -f clang++)"
+# For another Mac's processor, the compilers themselves say so: giflib is
+# built with make, which CMake's CMAKE_APPLE_SILICON_PROCESSOR never reaches.
+if [ "$ARCH" != "$HOST_ARCH" ]; then
+  mkdir -p "$WORK/cc"
+  printf '#!/bin/sh\nexec "%s" -arch %s "$@"\n' "$CC" "$ARCH" >"$WORK/cc/clang"
+  printf '#!/bin/sh\nexec "%s" -arch %s "$@"\n' "$CXX" "$ARCH" >"$WORK/cc/clang++"
+  chmod 755 "$WORK/cc/clang" "$WORK/cc/clang++"
+  CC="$WORK/cc/clang" CXX="$WORK/cc/clang++"
+fi
 export SDKROOT CC CXX PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig" CMAKE_POLICY_VERSION_MINIMUM=3.5
 COMPILER="$("$CC" --version | head -n 1)"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
