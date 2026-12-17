@@ -316,6 +316,15 @@ jobs:
       - name: the Wails window's tests
         working-directory: desktop/wails
         run: go test -tags desktop,production -p 4 ./...
+      # The memory limit on Windows itself: the job the system caps the
+      # Studio's processes in, and the Governor stopping programs in it.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      - name: the memory limit's tests
+        working-directory: server-go
+        run: go test -v -run 'TestGovernJobCapsAndStops|TestPick|TestUnitsAndHandle|TestRoom|TestParse|TestJobs' ./internal/memlimit
 
   # The app: the Go server, the web app and the window built here, with the
   # archives above, put together and checked (check_app.sh), for x64 and for

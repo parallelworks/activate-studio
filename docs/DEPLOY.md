@@ -48,13 +48,21 @@ A Studio shared on a cluster's node keeps itself, and every program it starts, i
 
 Those nodes run without swap, and when a program outgrows the memory left the kernel does not stop it: the node stalls, reclaiming file pages, until it is restarted. No root is needed for any of what follows, and none is asked for: the Studio keeps under its limit itself.
 
-- **What counts** is the memory each process holds of its own (anonymous and shared memory), not the file pages several processes map, such as the Studio's binary each indexing program runs. The server adopts what its programs leave behind (it is their subreaper), so a daemon pw starts or a job a terminal leaves running stays counted.
+- **What counts** is the memory each process holds of its own (anonymous and shared memory), not the file pages several processes map, such as the Studio's binary each indexing program runs. A daemon pw starts or a job a terminal leaves running stays counted (see below for how, on each system).
 - **The index reads documents as many at a time as fit**: five eighths of the limit at about 1 GiB a worker, at most the thread setting (Settings, Indexing). Each worker takes its next document only when the pass and the whole Studio have room for it. The embedding pass has an eighth, and the server the last quarter.
 - **Past the limit, the server stops one program it started**, with everything that program started, never itself: an indexing pass first, then work (a page being drawn, a transfer, a tool call, a terminal, pw code's agents), the one growing fastest, and a long-lived service (the query embedder, voice, an endpoint) only when nothing else is left. It does the same, short of the services, when the node itself is close to running out (under 3% of its memory available, at least 512 MiB), whatever the Studio's own share.
 - **A stopped indexing pass runs again**, keeping what it read: with half the workers, down to one. With one, a stop while the rest of the Studio or the node held the memory is waited out, and a document the pass was reading alone at two stops in a row is left out: listed among the files not read with that reason until it changes or the limit is raised.
 - **The Go runtime** of the server collects before its quarter (at least 256 MiB), and each indexing program before four fifths of its share.
 
 The log says when any of this happens: the server's log (`memory limit: stopped …`) and the index log (`memory limit: …`).
+
+On each system the server reads its processes in that system's own way, and adds what the system offers an account without administrator rights:
+
+- **Linux** reads `/proc`, and the server is the subreaper of what it starts.
+- **Windows** reads each process's committed memory, and runs the server and everything it starts in a job whose memory the system itself caps at the limit: no process in it is ever granted memory past the line, whatever it does to its parent. The server stops programs an eighth below the limit, so a program is stopped whole before the system refuses one; if the system refuses one all the same, that program is stopped and its owner told, as for any other stop.
+- **macOS** reads each process's memory footprint (what Activity Monitor shows as Memory). A process that leaves its parent for launchd still carries a mark in its environment the server's programs pass on, and stays counted.
+
+Indexing programs end when the server that started them does, on all three.
 
 ### Where the Studio keeps its data
 
