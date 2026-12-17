@@ -15,7 +15,7 @@ func TestProxyLocal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		u, err := Proxy(req)
+		u, err := ProxyFor(req)
 		if err != nil {
 			t.Fatal(err)
 		}

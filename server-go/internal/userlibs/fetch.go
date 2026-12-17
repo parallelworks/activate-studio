@@ -46,7 +46,7 @@ var fetchClient = newFetchClient(fetchConnect)
 func newFetchClient(connect time.Duration) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			Proxy:                 netx.Proxy,
+			Proxy:                 netx.ProxyFor,
 			DialContext:           (&net.Dialer{Timeout: connect}).DialContext,
 			TLSHandshakeTimeout:   connect,
 			ResponseHeaderTimeout: connect,
