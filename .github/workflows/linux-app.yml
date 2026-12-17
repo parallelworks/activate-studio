@@ -46,9 +46,9 @@ on:
   push:
     branches: [linux-app, linux-desktop, main]
     # On main only when what the cached GUFI, OCR and window shell builds are
-    # made from changes, so that main holds them: a release, which runs on its
-    # tag, reads its own entries and main's. Such a run builds those (native
-    # and shell) and nothing else.
+    # made from changes, so that main holds them for pull requests, which
+    # read main's cache as well as their own (a release reads no cache). Such
+    # a run builds those (native and shell) and nothing else.
     paths:
       - deploy/linux/build_gufi.sh
       - deploy/linux/build_ocr.sh
@@ -152,10 +152,11 @@ jobs:
           sha256sum -c "$ASSET.sha256"
           echo "$ASSET from the release $RELEASE" | tee -a "$GITHUB_STEP_SUMMARY"
       # A run whose key matches an earlier run's takes that run's archive and
-      # skips the build.
+      # skips the build. Not a release: what it ships is built on the run or
+      # taken from the pinned release, whose SHA-256 is in this file.
       - name: ${{ matrix.component }} from an earlier run
         id: cache
-        if: steps.key.outputs.release == ''
+        if: steps.key.outputs.release == '' && inputs.release == ''
         # A cache that cannot be read means a build, not a failed run.
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -174,7 +175,7 @@ jobs:
             -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=0 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/deploy/linux/build_$COMPONENT.sh"
           echo "build_$COMPONENT took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: keep it for later runs
-        if: steps.key.outputs.release == '' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.key.outputs.release == '' && inputs.release == '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/out
@@ -229,8 +230,10 @@ jobs:
           IMAGE: ${{ matrix.image }}
           SOURCES: ${{ hashFiles('desktop/wails/**', 'desktop/linux/build_shell.sh', 'deploy/linux/ci_mirrors.sh', '.github/workflows/linux-app.yml') }}
         run: echo "key=shell-$VARIANT-$(printf '%s' "$IMAGE" | sha256sum | cut -c1-12)-$SOURCES" >>"$GITHUB_OUTPUT"
+      # Not a release: the shell it ships is built, and tested, on the run.
       - name: the shell from an earlier run
         id: cache
+        if: inputs.release == ''
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -247,7 +250,7 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
             -e SRC=/src -e OUT_DIR=/out -e CACHE_DIR=/cache -e VERSION="$GITHUB_SHA" "$IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/desktop/linux/build_shell.sh" "$VARIANT"
       - name: keep it for later runs
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/out/activate-studio-${{ matrix.variant }}

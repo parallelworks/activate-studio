@@ -57,8 +57,8 @@ on:
       - .github/workflows/windows-app.yml
   # On main only when what GUFI is built from changes (its key, from
   # deploy/common/native_key.sh), so that main's cache holds the new build
-  # until a release of it is made and pinned below: a pull request or a
-  # release reads main's cache as well as its own. Such a run builds the
+  # until a release of it is made and pinned below: a pull request reads
+  # main's cache as well as its own (a release reads no cache). Such a run builds the
   # GUFI zip (the native job) and nothing else.
   push:
     branches: [main]
@@ -84,16 +84,17 @@ env:
   # GUFI from a gufi-KEY-windows release (.github/workflows/native-archives.yml)
   # and the SHA-256 of its gufi-windows-x64.zip. Taken only when KEY is the
   # key of the checkout (deploy/common/native_key.sh gufi-windows); otherwise
-  # GUFI is taken from an earlier run's build of the same key, or built.
+  # GUFI is built, or, except for a release, taken from an earlier run's
+  # build of the same key.
   GUFI_WINDOWS_RELEASE: gufi-3ab8dcee2935-windows
   GUFI_WINDOWS_SHA256: bc2670da1c1560cb5c9fc915cf84f50857a291bf83f1a606eebaf88ebd1db6fa
 
 jobs:
   # GUFI (the lean build, sqlite-vec without llama.cpp) with every Cygwin DLL
   # it loads: from the release pinned above when it is this checkout's, else
-  # from an earlier run's build of the same key, else built in Cygwin for
-  # x64. A push to main runs only this, to keep that build in main's cache,
-  # which pull requests and releases read.
+  # (not for a release) from an earlier run's build of the same key, else
+  # built in Cygwin for x64. A push to main runs only this, to keep that
+  # build in main's cache, which pull requests read.
   native:
     runs-on: windows-2025
     timeout-minutes: 90
@@ -135,12 +136,11 @@ jobs:
           sha256sum -c gufi-windows-x64.zip.sha256
           echo "GUFI from the release $RELEASE" | tee -a "$GITHUB_STEP_SUMMARY"
       # A run whose key matches an earlier run's takes that run's zip, Cygwin
-      # and its build skipped. A release reads it too: a run on a tag sees
-      # only its own entries and main's, and main's are written only by
-      # pushes to main.
+      # and its build skipped. Not a release: what it ships is built on the
+      # run or taken from the pinned release, whose SHA-256 is in this file.
       - name: GUFI from an earlier run
         id: cache
-        if: steps.key.outputs.release == ''
+        if: steps.key.outputs.release == '' && inputs.release == ''
         # A cache that cannot be read means a build, not a failed run.
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -165,7 +165,7 @@ jobs:
           OUT_DIR="$tmp/out" WORK="$tmp/work" CACHE_DIR="$tmp/cache" JOBS="$(nproc)" bash deploy/windows/build_gufi.sh
           echo "build_gufi took $(( $(date +%s) - start )) s; $(du -sh "$tmp/out/gufi" | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
       - name: keep it for later runs
-        if: steps.key.outputs.release == '' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.key.outputs.release == '' && inputs.release == '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
