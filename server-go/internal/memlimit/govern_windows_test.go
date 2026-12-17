@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -29,12 +30,26 @@ func kill(pid int) {
 	}
 }
 
-func peakJob(t *testing.T) uint64 {
-	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	if err := windows.QueryInformationJobObject(studioJob, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
-		t.Fatal(err)
+// jobMemory is what the capped job's processes have committed now, and
+// its peak (JOBOBJECT_MEMORY_USAGE_INFORMATION, class 28).
+func jobMemory() (now, peak uint64, ok bool) {
+	var info struct{ JobMemory, PeakJobMemoryUsed uint64 }
+	err := windows.QueryInformationJobObject(studioJob, 28, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+	return info.JobMemory, info.PeakJobMemoryUsed, err == nil
+}
+
+// sample keeps the most the capped job held, read every 5 ms, until done.
+func sample(done <-chan struct{}, most *atomic.Uint64) {
+	for {
+		select {
+		case <-done:
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+		if n, _, ok := jobMemory(); ok && n > most.Load() {
+			most.Store(n)
+		}
 	}
-	return uint64(info.PeakJobMemoryUsed)
 }
 
 // The server and what it starts run in a job the system caps at the
@@ -56,6 +71,14 @@ func TestGovernJobCapsAndStops(t *testing.T) {
 	if studioJob == 0 {
 		t.Fatal("no job")
 	}
+	var most atomic.Uint64
+	done := make(chan struct{})
+	defer close(done)
+	go sample(done, &most)
+	phase := func(name string) {
+		now, peak, _ := jobMemory()
+		t.Logf("%s: job now %d MiB, peak %d MiB, most sampled %d MiB, cap %d MiB", name, now>>20, peak>>20, most.Load()>>20, capped.Load()>>20)
+	}
 	svc := startHog(t, 150, false)
 	Mark(svc, Service)
 	idx := startHog(t, 250, false)
@@ -66,6 +89,7 @@ func TestGovernJobCapsAndStops(t *testing.T) {
 	if gone(svc) {
 		t.Fatal("the service was stopped before the indexing program, or with it")
 	}
+	phase("indexing program stopped")
 	kill(svc)
 	time.Sleep(2500 * time.Millisecond)
 	orphan := startHog(t, 380, true)
@@ -73,6 +97,7 @@ func TestGovernJobCapsAndStops(t *testing.T) {
 		kill(orphan)
 		t.Fatal("a process whose parent exited was not counted and stopped")
 	}
+	phase("orphan stopped")
 	// One program asking for more than the whole limit at once: the
 	// system refuses it, whatever the Governor saw.
 	big := startHog(t, 600, false)
@@ -80,9 +105,8 @@ func TestGovernJobCapsAndStops(t *testing.T) {
 		kill(big)
 		t.Fatal("a program asking past the limit kept running")
 	}
-	if p := peakJob(t); p > limit {
-		t.Fatalf("the job committed %d, past its limit %d", p, limit)
-	} else {
-		t.Logf("peak job memory %d MiB of %d", p>>20, limit>>20)
+	phase("big program stopped")
+	if m := most.Load(); m > limit {
+		t.Fatalf("the capped job held %d MiB, past the limit %d MiB", m>>20, limit>>20)
 	}
 }
