@@ -33,3 +33,6 @@ func exited(err error) bool { return false }
 func FollowParent() {}
 
 func retune(limit, server uint64) {}
+
+// nudge never fires here: the Governor looks on its own clock.
+var nudge chan struct{}

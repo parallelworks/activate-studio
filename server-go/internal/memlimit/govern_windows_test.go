@@ -81,6 +81,10 @@ func TestGovernJobCapsAndStops(t *testing.T) {
 	}
 	svc := startHog(t, 150, false)
 	Mark(svc, Service)
+	// The service holds its memory before the indexing program starts: two
+	// programs asking at the same moment at the system's line are both
+	// refused, whatever their order.
+	time.Sleep(1500 * time.Millisecond)
 	idx := startHog(t, 250, false)
 	Mark(idx, Index)
 	if !waitGone(idx, 6*time.Second) {

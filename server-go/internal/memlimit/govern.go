@@ -58,6 +58,7 @@ func Govern(ctx context.Context, limit uint64, log *slog.Logger) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-nudge:
 		}
 		selfMem, below, ok := Snapshot(self)
 		if !ok {

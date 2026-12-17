@@ -76,3 +76,6 @@ func FollowParent() {}
 
 // retune has no hard line to move on Linux.
 func retune(limit, server uint64) {}
+
+// nudge never fires here: the Governor looks on its own clock.
+var nudge chan struct{}

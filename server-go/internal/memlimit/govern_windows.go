@@ -17,11 +17,23 @@ var studioJob windows.Handle
 // capped is the hard line retune last gave studioJob.
 var capped atomic.Uint64
 
+// nudge wakes the Governor the moment the programs pass its line, which
+// the job reports, before the system's own line refuses one of them.
+var nudge = make(chan struct{}, 1)
+
+// noted is set once the job reported its programs past the line; the
+// report is then set again on the Governor's next look (retune), at most
+// as often as it looks.
+var noted atomic.Bool
+
 // Job messages a job's completion port receives (winnt.h), and the keys
 // adopt tells its two jobs apart by.
 const (
-	jobMsgNewProcess     = 6
-	jobMsgJobMemoryLimit = 10
+	jobMsgNewProcess        = 6
+	jobMsgJobMemoryLimit    = 10
+	jobMsgNotificationLimit = 11
+
+	jobObjectNotificationLimitInformation = 12
 
 	keyServer   = 1
 	keyPrograms = 2
@@ -100,16 +112,32 @@ func adopt(ctx context.Context, limit uint64, log *slog.Logger) bool {
 	return true
 }
 
-// setCap gives job a hard line of n bytes.
+// notificationLimit is JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION.
+type notificationLimit struct {
+	IoReadBytesLimit, IoWriteBytesLimit uint64
+	PerJobUserTimeLimit                 int64
+	JobMemoryLimit                      uint64
+	RateControlTolerance                int32
+	RateControlToleranceInterval        int32
+	LimitFlags                          uint32
+}
+
+// setCap gives job a hard line of n bytes, and asks it to report when its
+// programs pass the Governor's line, an eighth below.
 func setCap(job windows.Handle, n uint64) error {
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_JOB_MEMORY
 	info.JobMemoryLimit = uintptr(n)
 	_, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
-	if err == nil {
-		capped.Store(n)
+	if err != nil {
+		return err
 	}
-	return err
+	capped.Store(n)
+	// Without the report the Governor still looks ten times a second near
+	// the line.
+	note := notificationLimit{JobMemoryLimit: n - n/8, RateControlTolerance: 1, RateControlToleranceInterval: 1, LimitFlags: windows.JOB_OBJECT_LIMIT_JOB_MEMORY}
+	windows.SetInformationJobObject(job, jobObjectNotificationLimitInformation, uintptr(unsafe.Pointer(&note)), uint32(unsafe.Sizeof(note)))
+	return nil
 }
 
 // retune moves the programs' hard line to what the limit leaves after the
@@ -124,7 +152,7 @@ func retune(limit, server uint64) {
 	if server+leastCap < limit {
 		n = int(limit - server)
 	}
-	if d := int64(n) - int64(capped.Load()); d > 8<<20 || d < -8<<20 {
+	if d := int64(n) - int64(capped.Load()); d > 8<<20 || d < -8<<20 || noted.Swap(false) {
 		setCap(studioJob, uint64(n))
 	}
 }
@@ -157,6 +185,12 @@ func messages(ctx context.Context, port, programs windows.Handle, limit uint64, 
 			windows.CloseHandle(h)
 		case key == keyPrograms && msg == jobMsgJobMemoryLimit:
 			refused(self, pid, limit, log)
+		case key == keyPrograms && msg == jobMsgNotificationLimit:
+			noted.Store(true)
+			select {
+			case nudge <- struct{}{}:
+			default:
+			}
 		}
 	}
 }
