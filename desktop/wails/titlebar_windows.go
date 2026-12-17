@@ -9,8 +9,8 @@ package main
 // white ink and light otherwise, is the light or dark caption Windows 10
 // draws where it cannot color one: a dark page gets a dark bar there too. In
 // a high contrast theme Wails leaves the caption to Windows. The menu bar
-// under the caption keeps Windows' own colors; a Win32 menu bar takes no
-// color of its own without drawing every item itself.
+// under the caption takes the caption's colors too, drawn item by item
+// (menubar_windows.go), except in a high contrast theme.
 
 import (
 	"context"

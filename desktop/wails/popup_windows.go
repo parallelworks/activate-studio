@@ -14,8 +14,9 @@ package main
 // zoom (and every later change, zoom.go), the title bar in the page's color
 // (titlebar_windows.go), the same browser permissions (window_windows.go),
 // no zoom of its own from Ctrl and the wheel, Ctrl+R and F5 reloading it and
-// Ctrl+W closing it, and the shell's bridge for its page (bridgeCall), whose
-// links out, downloads and folder chooser then work there too. Its own
+// Ctrl+W closing it, and the shell's bridge for the Studio's own pages
+// (bridgeCall), whose links out, downloads and folder chooser then work there
+// too; a session's page in a pop-up gets no bridge (onStudioOrigin). Its own
 // pop-ups are handled the same way, and window.close() from its page closes
 // it. The pop-ups close with the main window.
 //
@@ -133,6 +134,11 @@ type popup struct {
 	started  time.Time
 	ready    bool
 	shown    bool // its web view made visible after its first page
+	// given up: its request was handed back to WebView2 after half a minute,
+	// and the window waits, hidden, for its web view to end it. Destroying
+	// the window under a web view still being made would fail the controller,
+	// and go-webview2 ends the program on that.
+	givenUp bool
 }
 
 // popups is touched on the window's thread only (WebView2's events, the
@@ -194,7 +200,7 @@ func onNewWindow(_ *comHandler, _ *edge.ICoreWebView2, args *comObj) uintptr {
 		uri = windows.UTF16PtrToString(p)
 		windows.CoTaskMemFree(unsafe.Pointer(p))
 	}
-	if !isStudioURL(uri) {
+	if !studioPage(uri, a.studioOrigin()) {
 		_ = a.bridge.OpenExternal(uri)
 		args.call(argsPutHandled, 1)
 		return sOK
@@ -348,7 +354,7 @@ func popupProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		if p != nil {
 			delete(popups.open, hwnd)
 			procKillTimer.Call(hwnd, popupTimer)
-			if !p.ready {
+			if !p.ready && p.deferral != nil {
 				p.deferral.call(deferralComplete)
 				p.deferral.release()
 				p.args.release()
@@ -368,22 +374,30 @@ func popupProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 }
 
 // popupTick waits for the pop-up's web view, then finishes it; one that
-// takes more than half a minute is given up, and WebView2's own pop-up opens.
+// takes more than half a minute is given up: WebView2's own pop-up opens, and
+// the hidden window is closed once its web view is made.
 func (a *App) popupTick(p *popup) {
 	if p.ready {
 		return
 	}
 	inited, _ := fieldOf(p.chrome, "inited")
 	if n, _ := inited.(uintptr); n == 0 {
-		if time.Since(p.started) > 30*time.Second {
-			procKillTimer.Call(p.hwnd, popupTimer)
-			log.Printf("pop-up window: its web view did not start")
-			procDestroyWindow.Call(p.hwnd)
+		if !p.givenUp && time.Since(p.started) > 30*time.Second {
+			log.Printf("pop-up window: its web view did not start; WebView2's own opens")
+			p.givenUp = true
+			p.deferral.call(deferralComplete)
+			p.deferral.release()
+			p.args.release()
+			p.args, p.deferral = nil, nil
 		}
 		return
 	}
 	procKillTimer.Call(p.hwnd, popupTimer)
 	p.ready = true
+	if p.givenUp {
+		procDestroyWindow.Call(p.hwnd) // WM_DESTROY closes its web view
+		return
+	}
 	a.finishPopup(p)
 }
 
@@ -416,7 +430,17 @@ func (a *App) finishPopup(p *popup) {
 	// The page knows it is a pop-up: the self test runs in the main window
 	// only (shell/selftest.js).
 	_ = wv.AddScriptToExecuteOnDocumentCreated("window.__studioPopup = true;", nil)
-	p.chrome.MessageCallback = func(msg string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+	// Only text reaches the app: go-webview2 ends the program when a page
+	// posts anything else (Chromium.MessageReceived), and a pop-up may show
+	// any page.
+	_ = wv.AddScriptToExecuteOnDocumentCreated(postTextOnly, nil)
+	p.chrome.MessageCallback = func(msg string, _ *edge.ICoreWebView2, args *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+		if args == nil {
+			return
+		}
+		if src, err := args.GetSource(); err != nil || !onStudioOrigin(src, a.studioOrigin()) {
+			return
+		}
 		a.popupMessage(p, msg)
 	}
 	p.chrome.AcceleratorKeyCallback = func(vkey uint) bool { return popupKey(p, vkey) }
@@ -447,8 +471,25 @@ func (a *App) finishPopup(p *popup) {
 	}
 }
 
-// popupMessage answers a pop-up page's call to the shell. The self test's
-// calls are the main window's.
+// postTextOnly makes the page's chrome.webview.postMessage send text only,
+// before any of the page's own scripts run, so that it cannot take the
+// original back.
+const postTextOnly = `(function () {
+  var w = window.chrome && window.chrome.webview;
+  if (!w || typeof w.postMessage !== 'function') return;
+  var post = w.postMessage;
+  var text = function (m) {
+    if (typeof m !== 'string') { try { m = JSON.stringify(m); } catch (e) { m = ''; } }
+    return post.call(w, String(m));
+  };
+  [w, Object.getPrototypeOf(w)].forEach(function (o) {
+    try { Object.defineProperty(o, 'postMessage', { value: text, writable: false, configurable: false }); } catch (e) {}
+  });
+})();`
+
+// popupMessage answers a pop-up page's call to the shell, from the Studio's
+// own pages only (onStudioOrigin). The self test's calls are the main
+// window's.
 func (a *App) popupMessage(p *popup, msg string) {
 	go func() {
 		answer, ok := bridgeCall(a.bridge, msg, func(m string) bool { return len(m) < 4 || m[:4] != "Test" })
@@ -533,8 +574,12 @@ func paintPopupBars(caption, text int32, dark bool) {
 }
 
 // paintPopupBar sets a pop-up's caption and caption text colors (Windows 11)
-// and its light or dark frame (Windows 10 too).
+// and its light or dark frame (Windows 10 too); in a high contrast theme
+// they stay Windows'.
 func paintPopupBar(hwnd uintptr, caption, text int32, dark bool) {
+	if highContrast() {
+		return
+	}
 	d := int32(0)
 	if dark {
 		d = 1
@@ -549,17 +594,31 @@ func paintPopupBar(hwnd uintptr, caption, text int32, dark bool) {
 }
 
 // limitChromium gives a web view the main window's permissions
-// (limitPermissions): what the Studio uses is allowed, the camera, location,
-// notifications and sensors refused.
+// (limitPermissions): what the Studio uses is allowed, the microphone
+// (dictation), reading the clipboard, several downloads at once and media
+// that plays by itself (a voice's answer); everything else a site may ask
+// for is refused, as the Mac's window refuses it: the camera, location,
+// notifications, sensors, files and folders on disk, the computer's fonts,
+// MIDI devices, the screens' layout, and requests of no known kind. A kind
+// WebView2 adds later gets WebView2's own prompt. The kinds by number
+// (ICoreWebView2PermissionKind), as Microsoft numbers them; go-webview2
+// names the first seven.
 func limitChromium(c *edge.Chromium) {
-	for k := edge.CoreWebView2PermissionKind(0); k <= 12; k++ {
-		c.SetPermission(k, edge.CoreWebView2PermissionStateAllow)
+	const (
+		multipleDownloads = 7
+		autoplay          = 9
+		lastKind          = 12 // window management
+	)
+	allowed := map[edge.CoreWebView2PermissionKind]bool{
+		edge.CoreWebView2PermissionKindMicrophone: true, edge.CoreWebView2PermissionKindClipboardRead: true,
+		multipleDownloads: true, autoplay: true,
 	}
-	for _, k := range []edge.CoreWebView2PermissionKind{
-		edge.CoreWebView2PermissionKindCamera, edge.CoreWebView2PermissionKindGeolocation,
-		edge.CoreWebView2PermissionKindNotifications, edge.CoreWebView2PermissionKindOtherSensors,
-	} {
-		c.SetPermission(k, edge.CoreWebView2PermissionStateDeny)
+	for k := edge.CoreWebView2PermissionKind(0); k <= lastKind; k++ {
+		if allowed[k] {
+			c.SetPermission(k, edge.CoreWebView2PermissionStateAllow)
+		} else {
+			c.SetPermission(k, edge.CoreWebView2PermissionStateDeny)
+		}
 	}
 	setFieldNil(c, "globalPermission")
 }

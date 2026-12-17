@@ -332,9 +332,10 @@ func (a *App) onServerEvent(e ServerEvent) {
 			a.reloadStudio()
 		}
 	case "closing":
-		// Setup stopped the background server to replace the app (--stop
-		// install): quit, so its files are free.
-		hostLog(a.cfg.DataDir, "the window closes: Setup is installing the app")
+		// Setup or the uninstaller stopped the background server to
+		// replace or remove the app (--stop install, --stop uninstall):
+		// quit, so its files are free.
+		hostLog(a.cfg.DataDir, "the window closes: %s", e.Message)
 		a.setState(ShellState{Phase: "starting", Message: e.Message})
 		go func() {
 			time.Sleep(300 * time.Millisecond)

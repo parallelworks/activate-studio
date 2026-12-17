@@ -16,10 +16,13 @@ import (
 )
 
 // systemProxy is the desktop's proxy setting, as the server's environment
-// names it: proxy URLs, the NO_PROXY list, and a PAC script's address, for
-// the log.
+// names it: proxy URLs, the NO_PROXY list, whether names without a dot go
+// direct ("<local>", which NO_PROXY cannot say: the server reads it as
+// STUDIO_NO_PROXY_LOCAL, netx.Proxy), and a PAC script's address, for the
+// log.
 type systemProxy struct {
 	HTTPS, HTTP, NoProxy, PAC string
+	Local                     bool
 }
 
 // wininetProxy reads the per-user proxy Windows' Settings, Network & internet,
@@ -56,7 +59,9 @@ func wininetProxy(enabled bool, server, override, autoConfigURL string) systemPr
 	}
 	no := []string{"localhost", "127.0.0.1", "::1"}
 	for _, e := range strings.Split(override, ";") {
-		if v := noProxyEntry(e); v != "" {
+		if strings.EqualFold(strings.TrimSpace(e), "<local>") {
+			sp.Local = true
+		} else if v := noProxyEntry(e); v != "" {
 			no = append(no, v)
 		}
 	}
@@ -77,8 +82,8 @@ func proxyURL(v string) string {
 // noProxyEntry is one of Windows' proxy exceptions as a NO_PROXY entry, or ""
 // for one NO_PROXY cannot say: "*.example.com" is ".example.com", as on the
 // Mac; "10.*" and "192.168.1.*" are the networks 10.0.0.0/8 and
-// 192.168.1.0/24; "<local>" (names without a dot) and other wildcards have no
-// NO_PROXY form.
+// 192.168.1.0/24; "<local>" (names without a dot, systemProxy.Local) and
+// other wildcards have no NO_PROXY form.
 func noProxyEntry(e string) string {
 	e = strings.TrimSpace(e)
 	switch {
@@ -146,6 +151,9 @@ func applySystemProxy(e *envList, sp systemProxy) string {
 		b, _ := e.get("no_proxy")
 		if a == "" && b == "" {
 			e.set("NO_PROXY", sp.NoProxy)
+			if sp.Local {
+				e.set("STUDIO_NO_PROXY_LOCAL", "1")
+			}
 		}
 	}
 	return sp.PAC

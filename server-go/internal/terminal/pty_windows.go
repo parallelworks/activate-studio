@@ -62,6 +62,9 @@ type conPTY struct {
 	console windows.Handle
 	in      *os.File // what is typed, to the console
 	out     *os.File // what the console draws
+	// consoleMu keeps Resize off a console Close has freed (gone).
+	consoleMu sync.RWMutex
+	gone      bool
 
 	mu      sync.Mutex
 	process windows.Handle // closed by Wait, once the program has ended
@@ -186,7 +189,14 @@ func envBlock(env []string) []uint16 {
 func (c *conPTY) Read(p []byte) (int, error)  { return c.out.Read(p) }
 func (c *conPTY) Write(p []byte) (int, error) { return c.in.Write(p) }
 
+// Resize resizes the console while it is open: one closed, or closing, is
+// freed, and a resize then would use freed memory.
 func (c *conPTY) Resize(size winsize) error {
+	c.consoleMu.RLock()
+	defer c.consoleMu.RUnlock()
+	if c.gone {
+		return nil
+	}
 	return windows.ResizePseudoConsole(c.console, coord(size))
 }
 
@@ -197,6 +207,10 @@ func (c *conPTY) Close() error {
 	c.closed.Do(func() {
 		_ = c.in.Close()
 		go func() {
+			// A resize under way ends first; none starts after.
+			c.consoleMu.Lock()
+			c.gone = true
+			c.consoleMu.Unlock()
 			windows.ClosePseudoConsole(c.console)
 			_ = c.out.Close()
 		}()

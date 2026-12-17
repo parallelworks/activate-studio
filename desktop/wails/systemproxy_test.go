@@ -8,6 +8,7 @@ func TestWininetProxy(t *testing.T) {
 		enabled                  bool
 		server, override, pac    string
 		https, http, noProxy, pa string
+		local                    bool
 	}{
 		{name: "off", enabled: false, server: "proxy:8080"},
 		{name: "off, PAC", enabled: false, server: "proxy:8080", pac: "http://wpad/proxy.pac", pa: "http://wpad/proxy.pac"},
@@ -20,11 +21,11 @@ func TestWininetProxy(t *testing.T) {
 			https: "https://secure:443", noProxy: "localhost,127.0.0.1,::1"},
 		{name: "exceptions", enabled: true, server: "p:3128", override: "*.corp.example; intranet ;<local>;10.*;192.168.1.*;172.16.*.*;*;a*b;1.2.3.4.*",
 			https: "http://p:3128", http: "http://p:3128",
-			noProxy: "localhost,127.0.0.1,::1,.corp.example,intranet,10.0.0.0/8,192.168.1.0/24,172.16.0.0/16,*"},
+			noProxy: "localhost,127.0.0.1,::1,.corp.example,intranet,10.0.0.0/8,192.168.1.0/24,172.16.0.0/16,*", local: true},
 		{name: "trailing separator", enabled: true, server: "p:3128;", https: "http://p:3128", http: "http://p:3128", noProxy: "localhost,127.0.0.1,::1"},
 	} {
 		got := wininetProxy(c.enabled, c.server, c.override, c.pac)
-		want := systemProxy{HTTPS: c.https, HTTP: c.http, NoProxy: c.noProxy, PAC: c.pa}
+		want := systemProxy{HTTPS: c.https, HTTP: c.http, NoProxy: c.noProxy, PAC: c.pa, Local: c.local}
 		if got != want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, want)
 		}
@@ -67,6 +68,26 @@ func TestApplySystemProxy(t *testing.T) {
 	}
 	if v, _ := e.get("HTTPS_PROXY"); v != sp.HTTPS {
 		t.Errorf("HTTPS_PROXY=%q", v)
+	}
+
+	// "<local>": names without a dot go direct too, which the server reads
+	// apart from NO_PROXY; not when the person's own NO_PROXY stands.
+	local := sp
+	local.Local = true
+	e = newEnvList("windows", nil)
+	applySystemProxy(e, local)
+	if v, _ := e.get("STUDIO_NO_PROXY_LOCAL"); v != "1" {
+		t.Errorf("<local>: STUDIO_NO_PROXY_LOCAL=%q", v)
+	}
+	e = newEnvList("windows", []string{"NO_PROXY=.mine"})
+	applySystemProxy(e, local)
+	if v, ok := e.get("STUDIO_NO_PROXY_LOCAL"); ok {
+		t.Errorf("<local> under the person's own NO_PROXY: STUDIO_NO_PROXY_LOCAL=%q", v)
+	}
+	e = newEnvList("windows", nil)
+	applySystemProxy(e, sp)
+	if v, ok := e.get("STUDIO_NO_PROXY_LOCAL"); ok {
+		t.Errorf("no <local>: STUDIO_NO_PROXY_LOCAL=%q", v)
 	}
 
 	// Nothing set on the desktop: nothing given.

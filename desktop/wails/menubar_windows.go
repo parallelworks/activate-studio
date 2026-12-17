@@ -140,10 +140,28 @@ func attachMenuBar(ctx context.Context) {
 	})
 }
 
+var procSystemParametersInfoW = user32.NewProc("SystemParametersInfoW")
+
+// highContrast: a high contrast theme is on, whose colors are the person's
+// to keep: the menu bar and the pop-ups' captions are left to Windows then,
+// as Wails leaves the main caption (SPI_GETHIGHCONTRAST, HCF_HIGHCONTRASTON).
+func highContrast() bool {
+	hc := struct {
+		size, flags uint32
+		scheme      uintptr
+	}{}
+	hc.size = uint32(unsafe.Sizeof(hc))
+	r, _, _ := procSystemParametersInfoW.Call(0x0042, uintptr(hc.size), uintptr(unsafe.Pointer(&hc)), 0)
+	return r != 0 && hc.flags&0x1 != 0
+}
+
 // paintMenuBar takes the caption's colors: dark draws the bar itself, light
-// leaves it to Windows. Runs on any goroutine.
+// leaves it to Windows, as does a high contrast theme. Runs on any goroutine.
 func paintMenuBar(ctx context.Context, caption, text, dim int32, dark bool) {
 	menuBarLoadUxthemeOnce.Do(loadUxtheme)
+	if highContrast() {
+		dark = false
+	}
 	set := func() {
 		darkMenu.mu.Lock()
 		for _, b := range []*uintptr{&darkMenu.bg, &darkMenu.hot} {

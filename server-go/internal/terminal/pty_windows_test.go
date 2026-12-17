@@ -91,6 +91,38 @@ func TestConPTYCloseEndsTheProgram(t *testing.T) {
 	}
 }
 
+// Resizes as the console closes, as a pane resized while its shell exits:
+// none reaches a console Close has freed, and one after it does nothing.
+func TestConPTYResizeWhileClosing(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		p, err := startPTY(localShell(), winsize{Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := make(chan struct{})
+		resized := make(chan struct{})
+		go func() {
+			defer close(resized)
+			for n := 0; ; n++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = p.Resize(winsize{Cols: uint16(80 + n%40), Rows: 24})
+			}
+		}()
+		_ = p.Close()
+		p.Kill()
+		_ = p.Wait()
+		close(stop)
+		<-resized
+		if err := p.Resize(winsize{Cols: 100, Rows: 30}); err != nil {
+			t.Fatalf("a resize after close: %v", err)
+		}
+	}
+}
+
 func TestEnvBlock(t *testing.T) {
 	b := envBlock([]string{"A=1", "B=\x00x", "C=ü"})
 	want := []uint16{'A', '=', '1', 0, 'C', '=', 'ü', 0, 0}

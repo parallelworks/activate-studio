@@ -79,11 +79,12 @@ func callBridge(b *Bridge, name string, args []json.RawMessage, allowed func(str
 	return result, err
 }
 
-// isStudioURL: the Studio's own pages (the shell's listener and the server,
-// on 127.0.0.1), and about:blank and blob: pages a Studio page opens, which
-// are its own; window.open(”) then setting the location is how a session is
-// popped out (web/src/sideBySide.ts).
-func isStudioURL(raw string) bool {
+// studioPage is whether raw is one of the Studio's own pages, which a pop-up
+// shows in a window of the app: the shell's listener (origin, proxy.go), and
+// the about:blank and blob: pages a Studio page opens, which are its own.
+// window.open with no address, then setting the location, is how a session
+// is popped out (web/src/sideBySide.ts), so that page may be anywhere.
+func studioPage(raw, origin string) bool {
 	if raw == "" {
 		return true
 	}
@@ -92,10 +93,20 @@ func isStudioURL(raw string) bool {
 		return false
 	}
 	switch u.Scheme {
-	case "about", "blob":
+	case "about":
 		return true
-	case "http", "https":
-		return u.Hostname() == "127.0.0.1"
+	case "blob":
+		return u.Opaque != "" && onStudioOrigin(u.Opaque, origin)
 	}
-	return false
+	return onStudioOrigin(raw, origin)
+}
+
+// onStudioOrigin is whether raw is a page on the shell's listener itself:
+// only such a page may call the shell from a pop-up, as Wails lets only the
+// Studio's own origin call it from the main window. A pop-up's page may be a
+// session anywhere, and about:blank takes its opener's origin, so neither
+// is enough.
+func onStudioOrigin(raw, origin string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && origin != "" && u.Scheme+"://"+u.Host == origin
 }

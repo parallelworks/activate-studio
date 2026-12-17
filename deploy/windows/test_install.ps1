@@ -857,7 +857,13 @@ if ($Zip) {
   if ($openForSetup) {
     Check 'Setup closed the open window itself (exit status 0, and the log says why)' {
       $hSetup.Process.HasExited -and $hSetup.Process.ExitCode -eq 0 -and
-        (Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue) -match 'the window closes: Setup is installing the app'
+        (Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue) -match 'the window closes: Installing ACTIVATE Studio'
+    }
+    # Setup's stop runs from its temporary folder: it knows the window by the
+    # installed program it is told (--app), and waits for it to end before
+    # any file is replaced.
+    Check 'Setup waited for the window to close before replacing the files' {
+      (Get-Content -Raw -LiteralPath (Join-Path $Data 'logs\studio.log') -ErrorAction SilentlyContinue) -match '--stop: waited for the window \(pid \d+\) to close: closed True'
     }
   }
 }
@@ -1435,6 +1441,9 @@ new Promise(res => {
   Check "notifications are refused ($n)" { $n -eq 'denied' }
   $geo = Ask $h3 "new Promise(r=>navigator.geolocation.getCurrentPosition(()=>r('allowed'),e=>r('error '+e.code),{timeout:15000}))" 30
   Check "location is refused ($geo; error 1 is PERMISSION_DENIED)" { $geo -eq 'error 1' }
+  # Nor the screens' layout, which a page asks for without a click.
+  $scr = Ask $h3 "('getScreenDetails' in window)?window.getScreenDetails().then(()=>'allowed',e=>e.name):Promise.resolve('no such call')" 30
+  Check "the screens' layout is refused ($scr)" { $scr -eq 'NotAllowedError' }
   $mic = Ask $h3 "navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return 'allowed'},e=>e.name)" 30
   Check "the microphone is not refused ($mic; a runner without one says NotFoundError)" { @('allowed', 'NotFoundError', 'NotReadableError') -contains $mic }
   # A runner has no camera, so its answer cannot tell a refusal from no
@@ -1498,6 +1507,68 @@ new Promise(res => {
     # session's own Close does.
     [void](Page $h3 "window.__pop.eval('window.close()')")
     Check 'window.close() in the pop-up''s page closes it, and the window stays' { (Wait-Until 10 { -not [StudioWin]::IsWindow($pop) }) -and -not $h3.Process.HasExited }
+    # Only the Studio's own pages reach the shell from a pop-up. A session
+    # popped out may show a page from anywhere: here a page on another
+    # 127.0.0.1 port, served by a stand-in, which posts a call to save a file
+    # in Downloads (and, first, a message that is not text, which go-webview2
+    # would end the program on). Nothing is saved and the app keeps running;
+    # the same call from the Studio's own pop-up page does save it, so the
+    # check is not passing for want of a working call.
+    $downloads = (New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path
+    $probeName = 'studio-bridge-probe-foreign.txt'
+    $ownName = 'studio-bridge-probe-own.txt'
+    foreach ($f in @($probeName, $ownName)) { Remove-Item -LiteralPath (Join-Path $downloads $f) -Force -ErrorAction SilentlyContinue }
+    $call = { param($n) "'C'+JSON.stringify({name:'main.Bridge.SaveDownload',args:['$n','eA=='],callbackID:'probe'})" }
+    $probeLog = Join-Path $T 'probe-requests.log'
+    $probeServer = Join-Path $T 'probe-server.ps1'
+    $probePage = "<!doctype html><title>probe</title><script>let r='no webview';const w=window.chrome&&window.chrome.webview;if(w){try{w.postMessage({not:'text'});w.postMessage($(& $call $probeName));r='posted'}catch(e){r='error '+e.message}}fetch('/done?r='+encodeURIComponent(r));</script>"
+    Set-Content -LiteralPath $probeServer -Encoding UTF8 -Value @"
+`$l = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0
+`$l.Start()
+Set-Content -LiteralPath '$probeLog.port' -Value `$l.LocalEndpoint.Port
+`$page = [Text.Encoding]::UTF8.GetBytes(@'
+$probePage
+'@)
+`$deadline = (Get-Date).AddMinutes(3)
+while ((Get-Date) -lt `$deadline) {
+  if (-not `$l.Pending()) { Start-Sleep -Milliseconds 100; continue }
+  `$c = `$l.AcceptTcpClient()
+  try {
+    `$s = `$c.GetStream()
+    `$line = (New-Object IO.StreamReader(`$s)).ReadLine()
+    Add-Content -LiteralPath '$probeLog' -Value `$line
+    `$head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK``r``nContent-Type: text/html``r``nContent-Length: `$(`$page.Length)``r``nConnection: close``r``n``r``n")
+    `$s.Write(`$head, 0, `$head.Length); `$s.Write(`$page, 0, `$page.Length); `$s.Flush()
+  } catch { } finally { `$c.Close() }
+}
+"@
+    $probeProc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $probeServer) -PassThru -WindowStyle Hidden
+    $probePort = 0
+    [void](Wait-Until 20 { try { $script:pport = [int](Get-Content -LiteralPath "$probeLog.port" -ErrorAction Stop) } catch { $script:pport = 0 }; $script:pport -gt 0 })
+    $probePort = $script:pport
+    if ($probePort -gt 0) {
+      [void](Ask $h3 "(()=>{const w=window.open('','_blank','popup');if(!w)return 'refused';w.location.href='http://127.0.0.1:$probePort/';return 'opened'})()")
+      $ran = Wait-Until 30 { (Test-Path -LiteralPath $probeLog) -and ((Get-Content -Raw -LiteralPath $probeLog) -match 'GET /done\?r=(\S+)') }
+      $said = if ($ran) { [regex]::Match((Get-Content -Raw -LiteralPath $probeLog), 'GET /done\?r=(\S+)').Groups[1].Value } else { 'nothing' }
+      Check "a page from elsewhere in a pop-up ran and posted to the shell ($said)" { $said -eq 'posted' }
+      Start-Sleep -Seconds 5
+      Check 'its call to save a file in Downloads was not answered' { -not (Test-Path -LiteralPath (Join-Path $downloads $probeName)) }
+      Check 'and a message that is not text did not end the app' { -not $h3.Process.HasExited }
+      # The Studio's own page in a pop-up (window.__pop has closed above).
+      [void](Ask $h3 "(()=>{const w=window.open('','_blank','popup');if(!w)return 'refused';window.__own=w;w.location.href=location.origin+'/#view=library';return 'opened'})()")
+      [void](Wait-Until 30 { (Ask $h3 "String(!!(window.__own&&window.__own.document&&window.__own.document.querySelector('#root > *')))" 10) -eq 'true' })
+      [void](Page $h3 "window.__own.eval($([char]34)chrome.webview.postMessage($(& $call $ownName))$([char]34))")
+      Check 'the same call from the Studio''s own pop-up page saves it' { Wait-Until 15 { Test-Path -LiteralPath (Join-Path $downloads $ownName) } }
+      foreach ($f in @($probeName, $ownName)) { Remove-Item -LiteralPath (Join-Path $downloads $f) -Force -ErrorAction SilentlyContinue }
+      # Explorer, opened on Downloads by the save, and the probe's pop-up.
+      foreach ($ex in @([StudioWin]::OfClass('CabinetWClass'))) { [void][StudioWin]::PostMessage($ex, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
+    } else {
+      Bad 'the stand-in for a page from elsewhere did not start'
+    }
+    if ($probeProc -and -not $probeProc.HasExited) { Stop-Process -Id $probeProc.Id -Force -ErrorAction SilentlyContinue }
+    foreach ($pw in @([StudioWin]::Windows([uint32]$h3.Process.Id) | Where-Object { [StudioWin]::Class($_) -eq 'ACTIVATEStudioPopup' })) {
+      [void][StudioWin]::PostMessage($pw, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    }
     # One left open closes with the window below.
     [void](Ask $h3 "(()=>{const w=window.open('','_blank','popup');if(!w)return 'refused';w.location.href=location.origin+'/#view=library';return 'opened'})()")
     $script:left = @()
@@ -1591,6 +1662,9 @@ try {
     Check "the server goes through the system's proxy, not for its exceptions ($line)" {
       $line -match "^through the proxy http://127\.0\.0\.1:$pp \(not for [^)]*localhost[^)]*\.studio-test\.invalid[^)]*10\.0\.0\.0/8"
     }
+    # "<local>": names without a dot go direct too (NO_PROXY cannot say it;
+    # the server is told apart, STUDIO_NO_PROXY_LOCAL).
+    Check "and not for names without a dot, Internet Options' <local> ($line)" { $line -match 'nor names without a dot\)' }
     Check 'the automatic configuration file is named in the log, as on a Mac' { $proxyLog -match [regex]::Escape("automatic configuration file ($pac)") }
     # An update check reaches out: through the proxy, as a CONNECT.
     [void](Page $px "fetch('/api/updates/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})")

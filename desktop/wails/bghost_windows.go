@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -32,7 +33,86 @@ func backgroundRunner(cfg Config, events func(ServerEvent)) serverRunner {
 	if err != nil {
 		return nil
 	}
+	startAtSignIn(exe)
 	return newHostServer(cfg.DataDir, exe, func() error { return startServerHost(exe, cfg.DataDir) }, waitPID, events)
+}
+
+// The Run value that starts the background server at sign-in, as the
+// installers write it (install.ps1, installer.iss).
+const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
+
+func runCommand(exe string) string { return `"` + exe + `" --background` }
+
+// startAtSignIn writes the Run value when an installed copy's window opens.
+// The installers write it, but an update from inside the app runs neither,
+// so a copy updated from a version without the background server would
+// otherwise never start it at sign-in; and File, Stop Background Server
+// removes it, as the Mac's disables its LaunchAgent, until the app is opened
+// again. Turning it off in Task Manager's Startup apps is kept apart
+// (StartupApproved\Run), so writing the value again does not undo that.
+func startAtSignIn(exe string) {
+	if !installedAt(filepath.Dir(exe)) {
+		return
+	}
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	if v, _, err := k.GetStringValue(windowTitle); err == nil && v == runCommand(exe) {
+		return
+	}
+	_ = k.SetStringValue(windowTitle, runCommand(exe))
+}
+
+// notAtSignIn removes the Run value when it is this copy's.
+func notAtSignIn(exe string) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	if v, _, err := k.GetStringValue(windowTitle); err == nil && strings.Contains(strings.ToLower(v), strings.ToLower(exe)) {
+		_ = k.DeleteValue(windowTitle)
+	}
+}
+
+// installedAt: dir is where Setup or install.ps1 put the app, by the
+// uninstall entry each writes; a copy run from anywhere else (an unpacked zip
+// not yet installed) is not started at sign-in.
+func installedAt(dir string) bool {
+	for _, key := range []string{
+		`Software\Microsoft\Windows\CurrentVersion\Uninstall\ActivateStudio`,
+		`Software\Microsoft\Windows\CurrentVersion\Uninstall\{A7C4E2B1-3F5D-4B8E-9C2A-6D1F0E9B4A77}_is1`,
+	} {
+		k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		loc, _, err := k.GetStringValue("InstallLocation")
+		k.Close()
+		if err == nil && loc != "" && sameProgram(strings.TrimRight(loc, `\`), dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// A program started by its short (8.3) path, as an old shortcut can name it,
+// is the same program as the long path names.
+func init() {
+	longPath = func(p string) string {
+		in, err := windows.UTF16FromString(p)
+		if err != nil {
+			return p
+		}
+		buf := make([]uint16, windows.MAX_LONG_PATH)
+		n, err := windows.GetLongPathName(&in[0], &buf[0], uint32(len(buf)))
+		if err != nil || n == 0 || int(n) > len(buf) {
+			return p
+		}
+		return windows.UTF16ToString(buf[:n])
+	}
 }
 
 // unixSockets: this Windows can listen on a Unix-domain socket.
@@ -107,25 +187,43 @@ func maybeBackground() (int, bool) {
 		exe, _ := os.Executable()
 		return runServerHost(cfg, exe), true
 	case "--stop":
-		// --stop install: Setup and the uninstaller, which also close the
-		// open window rather than leave it saying the server was stopped.
-		why := ""
-		if len(os.Args) > 2 && os.Args[2] == "install" {
-			why = "install"
-		}
-		stopBackground(envOr("STUDIO_DATA_DIR", defaultDataDir()), why)
+		why, app := stopArgs(os.Args[2:])
+		stopBackground(envOr("STUDIO_DATA_DIR", defaultDataDir()), why, app)
 		return 0, true
 	}
 	return 0, false
 }
 
+// stopArgs reads --stop's command line: "install" (Setup) or "uninstall"
+// (the uninstaller) also closes the open window rather than leave it saying
+// the server was stopped; --app names the installed program to recognise
+// when it is not this one, as for Setup, which runs this program from its
+// temporary folder.
+func stopArgs(args []string) (why, app string) {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "install", "uninstall":
+			why = args[i]
+		case "--app":
+			if i+1 < len(args) {
+				app = args[i+1]
+				i++
+			}
+		}
+	}
+	if app == "" {
+		app, _ = os.Executable()
+	}
+	return why, app
+}
+
 // stopBackground ends the background server of dataDir, if one runs. One
-// that does not answer is ended by its pid, when that is this program and
-// it started before it wrote that pid.
-func stopBackground(dataDir, why string) {
+// that does not answer is ended by its pid, when that is program (the
+// installed app's) and it started before it wrote that pid.
+func stopBackground(dataDir, why, program string) {
 	if stopHost(hostSocketPath(dataDir), why, waitPID) {
-		if why == "install" {
-			waitWindow(dataDir)
+		if why != "" {
+			waitWindow(dataDir, program)
 		}
 		return
 	}
@@ -142,7 +240,6 @@ func stopBackground(dataDir, why string) {
 	if err != nil || pid <= 0 {
 		return
 	}
-	exe, _ := os.Executable()
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		return
@@ -150,7 +247,7 @@ func stopBackground(dataDir, why string) {
 	defer windows.CloseHandle(h)
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n := uint32(len(buf))
-	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil || !sameProgram(windows.UTF16ToString(buf[:n]), exe) {
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil || !sameProgram(windows.UTF16ToString(buf[:n]), program) {
 		return
 	}
 	// The background server writes the file once it has started: a process
@@ -166,10 +263,10 @@ func stopBackground(dataDir, why string) {
 }
 
 // waitWindow waits for the window of dataDir to end, once it was told to
-// close (--stop install): Setup then finds its files free rather than ask
-// to close it. run\shell.pid names the window while it runs; a pid whose
-// program is not this one is another process's now.
-func waitWindow(dataDir string) {
+// close (--stop install or uninstall): Setup then finds its files free rather
+// than ask to close it. run\shell.pid names the window while it runs; a pid
+// whose program is not program is another process's now.
+func waitWindow(dataDir, program string) {
 	b, err := os.ReadFile(filepath.Join(dataDir, "run", "shell.pid"))
 	if err != nil {
 		return
@@ -184,11 +281,11 @@ func waitWindow(dataDir string) {
 	}
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n := uint32(len(buf))
-	exe, _ := os.Executable()
-	same := windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil && sameProgram(windows.UTF16ToString(buf[:n]), exe)
+	same := windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil && sameProgram(windows.UTF16ToString(buf[:n]), program)
 	windows.CloseHandle(h)
 	if same {
-		waitPID(pid, 15*time.Second)
+		ended := waitPID(pid, 15*time.Second)
+		hostLog(dataDir, "--stop: waited for the window (pid %d) to close: closed %v", pid, ended)
 	}
 }
 
@@ -211,7 +308,9 @@ func (a *App) stopBackgroundServer() {
 		return
 	}
 	a.sup.Stop()
-	stopBackground(a.cfg.DataDir, "")
+	exe, _ := os.Executable()
+	stopBackground(a.cfg.DataDir, "", exe)
+	notAtSignIn(exe)
 	wruntime.Quit(a.ctx)
 }
 

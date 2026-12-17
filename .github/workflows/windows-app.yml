@@ -339,10 +339,11 @@ jobs:
         run: go test -tags desktop,production -p 4 ./...
       # The server's own Windows code, which the install job then uses through
       # the window: the terminal's pseudo console, Explorer for Show in
-      # Explorer, LibreOffice where its installer puts it.
+      # Explorer, LibreOffice where its installer puts it, and the update's
+      # swap helper with no window open and when its swap fails.
       - name: the server's Windows parts
         working-directory: server-go
-        run: go test -count=1 -run 'TestConPTY|TestEnvBlock|TestExplorerSelect|TestInstalledSoffice|TestInstallCommandOnWindows' ./internal/terminal ./internal/index ./internal/kb
+        run: go test -count=1 -run 'TestConPTY|TestEnvBlock|TestExplorerSelect|TestInstalledSoffice|TestInstallCommandOnWindows|TestSwapScript' ./internal/terminal ./internal/index ./internal/kb ./internal/updates
       # pw code as ci.yml's macOS job checks it: the daemon's sockets by the
       # hardware's key and the hostname's, reading a process, and the chat's
       # relays, against stand-in daemons (no pw CLI is installed).

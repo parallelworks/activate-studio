@@ -42,10 +42,18 @@ import (
 )
 
 // hostSocketPath is the background server's control socket for a data
-// folder, beside the window's (instance.go), in the temporary folder: a
-// socket path is limited to about a hundred characters.
+// folder, in the temporary folder: a socket path is limited to about a
+// hundred characters. On Windows it is the user's own Temp folder rather
+// than %TEMP%, which a Remote Desktop host can make one per session: the
+// same person's sessions share the data folder, so they share its
+// background server.
 func hostSocketPath(dataDir string) string {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" && runtime.GOOS == "windows" {
+		if l := os.Getenv("LOCALAPPDATA"); l != "" {
+			dir = filepath.Join(l, "Temp")
+		}
+	}
 	if dir == "" {
 		dir = os.TempDir()
 	}
@@ -263,7 +271,7 @@ func (h *serverHost) close(final hostMsg) {
 }
 
 // stoppedMsg is the last word to the windows once the server is stopped,
-// carrying why ("install" closes them).
+// carrying why ("install" and "uninstall" close them).
 func (h *serverHost) stoppedMsg() hostMsg {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -409,10 +417,14 @@ func readMsg(r *bufio.Reader) (hostMsg, error) {
 	return m, nil
 }
 
+// longPath is a path written out in full: on Windows, a short (8.3) name's
+// long one (bghost_windows.go); elsewhere the path itself.
+var longPath = func(p string) string { return p }
+
 // sameProgram: two paths name the same program (Windows paths match whatever
-// their case).
+// their case, and a short name its long one).
 func sameProgram(a, b string) bool {
-	a, b = filepath.Clean(a), filepath.Clean(b)
+	a, b = filepath.Clean(longPath(a)), filepath.Clean(longPath(b))
 	if runtime.GOOS == "windows" {
 		return strings.EqualFold(a, b)
 	}
@@ -537,11 +549,16 @@ func (h *hostServer) Run() {
 			if e.Kind == "stopped" || e.Kind == "relaunch" {
 				ended = e.Kind
 			}
-			if e.Kind == "stopped" && e.Reason == "install" {
-				// Setup is replacing the app: the window closes, as it does
-				// for an update, rather than say the server was stopped.
+			if e.Kind == "stopped" && (e.Reason == "install" || e.Reason == "uninstall") {
+				// Setup is replacing the app, or the uninstaller removing
+				// it: the window closes, as it does for an update, rather
+				// than say the server was stopped.
 				ended = "relaunch"
-				e = ServerEvent{Kind: "closing", Message: "Installing ACTIVATE Studio…"}
+				msg := "Installing ACTIVATE Studio…"
+				if e.Reason == "uninstall" {
+					msg = "Uninstalling ACTIVATE Studio…"
+				}
+				e = ServerEvent{Kind: "closing", Message: msg}
 			} else if e.Kind == "stopped" {
 				// Stopped from elsewhere (--stop): the window says so and
 				// starts it again only on Try Again.
@@ -629,7 +646,8 @@ func (h *hostServer) Stop() {
 
 // stopHost ends the background server at sock and waits until its program
 // has ended: File, Stop Background Server, and --stop, which the installers
-// and the uninstallers run. why "install" also closes its windows. False
+// and the uninstallers run. why "install" or "uninstall" also closes its
+// windows. False
 // when none answered.
 func stopHost(sock, why string, wait func(int, time.Duration) bool) bool {
 	h := &hostServer{sock: sock}

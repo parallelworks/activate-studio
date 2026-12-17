@@ -237,10 +237,9 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 
 // limitPermissions answers WebView2's permission requests as the Mac's
-// window does: the microphone yes, the camera, the location, notifications
-// and other sensors no, and the rest as Wails answers them (yes). Wails sets
-// one answer for every kind (go-webview2's globalPermission), which is
-// cleared for the per-kind answers to apply.
+// window does (limitChromium): what the Studio uses yes, the rest no. Wails
+// sets one answer for every kind (go-webview2's globalPermission, yes), which
+// is cleared for the per-kind answers to apply.
 func (a *App) limitPermissions() {
 	c, _ := fieldOf(a.ctx.Value("frontend"), "chromium")
 	chromium, ok := c.(*edge.Chromium)

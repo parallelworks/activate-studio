@@ -84,13 +84,16 @@ Type: filesandordirs; Name: "{app}"
 // The background server runs from the app's folder and holds its files, and
 // keeps running when the window closes: it is stopped (--stop, which waits
 // for it and its server to end) before the files are replaced, and before
-// they are removed. "install" closes an open window first, as an update
-// does, rather than leave it saying the server was stopped.
-procedure StopBackgroundServer(Exe: String);
+// they are removed. Why ("install" or "uninstall") closes an open window
+// first, as an update does, saying which, rather than leave it saying the
+// server was stopped. --app names the installed program, by which the stop
+// knows the window and the background server: Setup runs studio-stop.exe
+// from its own temporary folder.
+procedure StopBackgroundServer(Exe, Why: String);
 var
   Code: Integer;
 begin
-  if not Exec(Exe, '--stop install', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  if not Exec(Exe, '--stop ' + Why + ' --app "' + ExpandConstant('{app}\ACTIVATE Studio.exe') + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
     Log('Could not stop the background server: ' + SysErrorMessage(Code));
 end;
 
@@ -99,7 +102,7 @@ begin
   if FileExists(ExpandConstant('{app}\ACTIVATE Studio.exe')) then
   begin
     ExtractTemporaryFile('studio-stop.exe');
-    StopBackgroundServer(ExpandConstant('{tmp}\studio-stop.exe'));
+    StopBackgroundServer(ExpandConstant('{tmp}\studio-stop.exe'), 'install');
   end;
   Result := '';
 end;
@@ -108,5 +111,5 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usUninstall) and FileExists(ExpandConstant('{app}\ACTIVATE Studio.exe')) then
-    StopBackgroundServer(ExpandConstant('{app}\ACTIVATE Studio.exe'));
+    StopBackgroundServer(ExpandConstant('{app}\ACTIVATE Studio.exe'), 'uninstall');
 end;

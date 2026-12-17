@@ -23,7 +23,9 @@ type Outbound struct {
 	Proxy string
 	// NoProxy is the hosts that go direct.
 	NoProxy string
-	Error   string
+	// Local: names without a dot go direct too (STUDIO_NO_PROXY_LOCAL, Proxy).
+	Local bool
+	Error string
 }
 
 var loopbackHosts = []string{"localhost", "127.0.0.1", "::1"}
@@ -131,6 +133,7 @@ func Setup() Outbound {
 	os.Setenv("no_proxy", noProxy)
 	o.Proxy = RedactProxy(proxy)
 	o.NoProxy = noProxy
+	o.Local = os.Getenv("STUDIO_NO_PROXY_LOCAL") == "1"
 	return o
 }
 
@@ -159,7 +162,11 @@ func (o Outbound) Line() string {
 		parts = append(parts, fmt.Sprintf("outbound HTTPS trusts the system's certificates (%d) as well as the bundled list (%d)", o.SystemCertificates, o.Bundled))
 	}
 	if o.Proxy != "" {
-		parts = append(parts, fmt.Sprintf("through the proxy %s (not for %s)", o.Proxy, o.NoProxy))
+		not := o.NoProxy
+		if o.Local {
+			not += ", nor names without a dot"
+		}
+		parts = append(parts, fmt.Sprintf("through the proxy %s (not for %s)", o.Proxy, not))
 	}
 	if o.Error != "" {
 		parts = append(parts, "("+o.Error+")")

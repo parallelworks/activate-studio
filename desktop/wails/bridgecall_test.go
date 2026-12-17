@@ -41,14 +41,32 @@ func TestBridgeCall(t *testing.T) {
 	}
 }
 
-func TestIsStudioURL(t *testing.T) {
+func TestStudioPage(t *testing.T) {
+	const origin = "http://127.0.0.1:4180"
 	for raw, want := range map[string]bool{
 		"": true, "about:blank": true, "blob:http://127.0.0.1:4180/x": true,
-		"http://127.0.0.1:4180/?embed=run": true, "https://127.0.0.1:9/": true,
-		"https://example.com/": false, "http://localhost:4180/": false, "mailto:a@b.c": false, "file:///c:/x": false,
+		"http://127.0.0.1:4180/?embed=run": true,
+		"blob:https://example.com/x":       false,
+		"blob:":                            false,
+		"http://127.0.0.1:9/":              false, "https://127.0.0.1:4180/": false, "https://example.com/": false,
+		"http://localhost:4180/": false, "mailto:a@b.c": false, "file:///c:/x": false,
 	} {
-		if got := isStudioURL(raw); got != want {
-			t.Errorf("isStudioURL(%q) = %v", raw, got)
+		if got := studioPage(raw, origin); got != want {
+			t.Errorf("studioPage(%q) = %v", raw, got)
 		}
+	}
+	// Only the Studio's own pages call the shell: not a session's page, and
+	// not about:blank, which a session's page can open and write into.
+	for raw, want := range map[string]bool{
+		"http://127.0.0.1:4180/": true, "http://127.0.0.1:4180/?embed=run": true,
+		"about:blank": false, "": false, "blob:http://127.0.0.1:4180/x": false,
+		"http://127.0.0.1:4181/": false, "https://example.com/": false,
+	} {
+		if got := onStudioOrigin(raw, origin); got != want {
+			t.Errorf("onStudioOrigin(%q) = %v", raw, got)
+		}
+	}
+	if onStudioOrigin("http://127.0.0.1:4180/", "") {
+		t.Error("no listener yet, but a page counted as the Studio's")
 	}
 }
