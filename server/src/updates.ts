@@ -1334,6 +1334,20 @@ export function startUpdates(logger: (msg: string) => void): void {
 }
 
 /** For tests: forget everything, and optionally change timings or the version that counts as running. */
+// Checks and installs a reset let go of while they still ran: one that ends
+// later writes its state (its checkedAt among it) into the next test's.
+let dropped: Promise<void>[] = []
+
+/** Waits, up to ten seconds, for what resetUpdatesForTests let go of while
+ *  it ran. */
+export async function settleUpdatesForTests(): Promise<void> {
+  const until = Date.now() + 10_000
+  while (dropped.length && Date.now() < until) {
+    const left = dropped.splice(0)
+    await Promise.race([Promise.all(left), new Promise(r => setTimeout(r, until - Date.now()).unref?.())])
+  }
+}
+
 export function resetUpdatesForTests(opts: Partial<typeof timings> & { version?: string | null } = {}): void {
   for (const t of [checkTimer, healthyTimer]) if (t) clearTimeout(t)
   stopIdleWait()
@@ -1347,6 +1361,7 @@ export function resetUpdatesForTests(opts: Partial<typeof timings> & { version?:
   Object.assign(st, { state: 'idle', error: null, progress: null, offline: false })
   saved = null
   prepared = null
+  if (op) dropped.push(op.catch(() => {}))
   op = null
   installWanted = false
   refusedVersion = null

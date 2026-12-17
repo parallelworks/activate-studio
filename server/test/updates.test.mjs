@@ -160,6 +160,10 @@ const settled = async () => {
 
 /** The app at `version`, nothing beside it, no updates state. */
 async function fresh(version = 'v1.139', opts = {}) {
+  // A check the last test left running would save its time here, and with it
+  // whether one is due.
+  U.resetUpdatesForTests()
+  await U.settleUpdatesForTests()
   fs.rmSync(APPS, { recursive: true, force: true })
   fs.rmSync(UPD, { recursive: true, force: true })
   fs.rmSync(CALLS, { force: true })
