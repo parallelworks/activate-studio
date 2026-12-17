@@ -1967,7 +1967,7 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
           }
           const moved = placeFlatInputs(merged, declared)
           const clusterSlot = declared.find(r => r.type === 'compute-clusters')?.path
-          const cluster = String(args.resource ?? (clusterSlot ? (pathGet(merged, clusterSlot) ?? '') : '') ?? '')
+          const cluster = String(args.resource ?? (clusterSlot ? pathGet(merged, clusterSlot) : undefined) ?? '')
           const filled: string[] = []
           const schedulerOn = findKey(merged, 'scheduler') !== false && findKey(merged, 'scheduler') !== 'false'
           if (cluster && schedulerOn) {
