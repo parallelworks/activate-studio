@@ -24,53 +24,58 @@ OUT="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/make-dmg.XXXXXX")"
 cleanup() {
-  if [ -d "$WORK/mnt" ]; then hdiutil detach -force "$WORK/mnt" >/dev/null 2>&1 || true; fi
+  local i d
+  for i in "$WORK/rw.dmg" "$OUT"; do
+    d="$(image_disk "$i")"
+    [ -z "$d" ] || hdiutil detach -force "$d" >/dev/null 2>&1 || true
+  done
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 
-# Whether a volume is mounted at a path, by its real path as mount(8) prints
-# it (/private/var/..., where mktemp gave /var/...).
-mounted() {
-  local p
-  p="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
-  # All of mount's output is read, so pipefail never sees a SIGPIPE.
-  mount | grep -F " on $p (" >/dev/null
+# The disk an image file is attached as (/dev/disk5), or nothing. hdiutil
+# info gives each image a block: its path, as image-path and image-alias (the
+# /private/var form of /var/...), then its disks, the whole one first.
+image_disk() {
+  local dir
+  dir="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 0
+  hdiutil info 2>/dev/null | P="$dir/$(basename "$1")" awk '
+    /^=====/ { on = 0 }
+    /^image-(path|alias)/ && index($0, ENVIRON["P"]) { on = 1 }
+    on && disk == "" && $1 ~ /^\/dev\/disk[0-9]+$/ { disk = $1 }
+    END { if (disk != "") print disk }' || true
 }
 
-# Whether an image file is still attached: hdiutil info prints it as an
-# image-path and an image-alias (the /private/var form of /var/...), so a
-# line naming the real path means some device still has it open.
-image_attached() {
-  local p dir
-  dir="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 1
-  p="$dir/$(basename "$1")"
-  hdiutil info | grep -F "$p" >/dev/null
-}
-
-# hdiutil fails now and then on CI runners ("Resource busy", mostly on
-# detach while the system still holds the new volume): each call is tried
-# a few times, a detach is forced last, and the message shows if it gives up.
-# convert's busies last longer than the rest ("Resource temporarily
-# unavailable" outlasts 30 s), so it backs off further between tries.
-hdi() {
-  local n out max=5
-  if [ "$1" = convert ]; then max=6; fi
-  for n in $(seq 1 "$max"); do
-    if out="$(hdiutil "$@" 2>&1)"; then return 0; fi
-    # A detach can report failure and still go through, and the next try
-    # then finds nothing there ("No such file or directory"): it is done
-    # once nothing is mounted at the mount point.
-    if [ "$1" = detach ] && ! mounted "${@: -1}"; then return 0; fi
-    if [ "$n" -lt "$max" ]; then
-      if [ "$1" = convert ]; then
-        sleep "$((1 << n))" # 2, 4, 8, 16, 32 s between its six tries
-      else
-        sleep "$((n * 2))"
-      fi
+# Detach an image by its disk, until hdiutil lists it no more. A detach can
+# unmount the volume and then fail ("Resource busy") while the system, such as
+# Spotlight, still reads from it: the mount point is gone, the disk stays and
+# holds the image file, and convert fails for as long as it does. It can also
+# report a failure and still go through, so what counts is the list. The last
+# tries are forced.
+eject() {
+  local n d out=''
+  for n in 1 2 3 4 5 6 7 8; do
+    d="$(image_disk "$1")"
+    [ -n "$d" ] || return 0
+    if [ "$n" -le 5 ]; then
+      out="$(hdiutil detach "$d" 2>&1)" || sleep "$((n * 2))"
+    else
+      out="$(hdiutil detach -force "$d" 2>&1)" || sleep 5
     fi
   done
-  if [ "$1" = detach ] && out="$(hdiutil detach -force "${@: -1}" 2>&1)"; then return 0; fi
+  d="$(image_disk "$1")"
+  [ -n "$d" ] || return 0
+  fail "$(basename "$1") is still attached as $d: $out"
+}
+
+# hdiutil fails now and then on CI runners ("Resource busy"): each call is
+# tried a few times, and the message shows if it gives up.
+hdi() {
+  local n out
+  for n in 1 2 3 4 5; do
+    if out="$(hdiutil "$@" 2>&1)"; then return 0; fi
+    [ "$n" = 5 ] || sleep "$((n * 2))"
+  done
   echo "make_dmg: hdiutil $1 failed: $out" >&2
   return 1
 }
@@ -105,15 +110,7 @@ if [ -n "$ICNS" ]; then
   hdi attach -nobrowse -noautoopen -mountpoint "$WORK/mnt" "$WORK/rw.dmg"
   # Finder info: 32 bytes, with kHasCustomIcon (0x0400) in the flags at byte 8.
   xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 "$WORK/mnt"
-  hdi detach "$WORK/mnt"
-  # detach can return while the system still has the read-write image
-  # attached; convert then fails "Resource temporarily unavailable" until
-  # it lets go. Wait for hdiutil to forget it before converting (convert's
-  # own retries cover a busy that outlasts this).
-  for _ in $(seq 1 15); do
-    image_attached "$WORK/rw.dmg" || break
-    sleep 2
-  done
+  eject "$WORK/rw.dmg"
   hdi convert "$WORK/rw.dmg" -format UDZO -ov -o "$OUT"
   rm -f "$WORK/rw.dmg"
   # Checked on the finished image, read only.
@@ -121,7 +118,7 @@ if [ -n "$ICNS" ]; then
   flags="$(xattr -px com.apple.FinderInfo "$WORK/mnt" 2>/dev/null | tr -d ' \n' | cut -c17-20 || true)"
   have_icon=0
   [ -f "$WORK/mnt/.VolumeIcon.icns" ] && have_icon=1
-  hdi detach "$WORK/mnt"
+  eject "$OUT"
   rmdir "$WORK/mnt"
   if [ "$have_icon" != 1 ] || [ "$((0x${flags:-0} & 0x0400))" = 0 ]; then
     fail "the disk image's volume icon did not take (icon file $have_icon, Finder flags ${flags:-none})."
