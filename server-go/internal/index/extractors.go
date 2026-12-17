@@ -68,7 +68,7 @@ type Report struct {
 type probed struct {
 	tools                   extract.Tools
 	brew, soffice, tessPath string
-	apt                     bool
+	apt, winget             bool
 }
 
 var (
@@ -90,6 +90,10 @@ func getProbe() *probed {
 		}
 		_, err := exec.LookPath("apt-get")
 		p.apt = err == nil
+		if runtime.GOOS == "windows" {
+			_, err = exec.LookPath("winget")
+			p.winget = err == nil
+		}
 		probe = p
 	}
 	return probe
@@ -122,7 +126,15 @@ func strPtr(s string) *string {
 	return &s
 }
 
-func installCommand(tool, brew string, apt bool) *string {
+func installCommand(tool, brew string, apt, winget bool) *string {
+	if runtime.GOOS == "windows" {
+		// LibreOffice's own package; its installer puts it where
+		// InstalledSoffice looks. Poppler has no package of its maker's.
+		if winget && tool == "libreoffice" {
+			return strPtr("winget install --id TheDocumentFoundation.LibreOffice -e")
+		}
+		return nil
+	}
 	if runtime.GOOS == "darwin" {
 		if brew == "" {
 			return nil
@@ -138,9 +150,9 @@ func installCommand(tool, brew string, apt bool) *string {
 	return nil
 }
 
-func installInfo(tesseract, poppler, soffice, scanOCR bool, brew string, apt bool) InstallInfo {
+func installInfo(tesseract, poppler, soffice, scanOCR bool, brew string, apt, winget bool) InstallInfo {
 	item := func(name, adds, tool string) InstallItem {
-		cmd := installCommand(tool, brew, apt)
+		cmd := installCommand(tool, brew, apt, winget)
 		var link *string
 		if cmd == nil && runtime.GOOS == "darwin" {
 			link = strPtr("https://brew.sh")
@@ -184,6 +196,8 @@ func ExtractorReportFor(o ReaderOptions, projectRoot string) Report {
 		sofficeNote = "Found at " + p.soffice + "."
 	} else if runtime.GOOS == "darwin" {
 		sofficeNote = "Not found in /Applications/LibreOffice.app. Office files are still read; install LibreOffice for their previews."
+	} else if runtime.GOOS == "windows" {
+		sofficeNote = `Not found in Program Files\LibreOffice or on the PATH. Office files are still read; install LibreOffice for their previews.`
 	}
 	pdftotextNote := "Not installed (poppler). Not needed while downmark reads PDFs."
 	if p.tools.Pdftotext != "" {
@@ -245,5 +259,5 @@ func ExtractorReportFor(o ReaderOptions, projectRoot string) Report {
 			missing = append(missing, f)
 		}
 	}
-	return Report{ex, formats, missing, installInfo(tess != "", p.tools.Pdftotext != "" && p.tools.Pdftoppm != "", p.soffice != "", tess != "", p.brew, p.apt)}
+	return Report{ex, formats, missing, installInfo(tess != "", p.tools.Pdftotext != "" && p.tools.Pdftoppm != "", p.soffice != "", tess != "", p.brew, p.apt, p.winget)}
 }

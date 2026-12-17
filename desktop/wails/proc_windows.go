@@ -1,9 +1,10 @@
 package main
 
 // The server runs in a Job Object that kills every process in it when the
-// job's last handle closes. The shell holds that handle, so the server and
-// everything it started end when the shell stops it, and also when the
-// shell itself dies without stopping it. The server is created suspended,
+// job's last handle closes. The Supervisor's process holds that handle (the
+// background server, bghost.go, or a window running its own server), so the
+// server and everything it started end when it is stopped, and also when
+// that process dies without stopping it. The server is created suspended,
 // put in the job, then resumed, so not even its first child can start
 // outside the job.
 

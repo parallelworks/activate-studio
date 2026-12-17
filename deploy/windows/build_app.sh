@@ -111,6 +111,23 @@ fi
 
 mkdir -p "$APP/app/bin" "$APP/app/web" "$APP/app/deploy" "$APP/app/indexer" "$APP/app/occt" "$APP/models" "$APP/licenses"
 
+# The Go modules, fetched before anything is built: a fetch from the module
+# proxy or the checksum database is sometimes reset mid-stream (HTTP/2
+# INTERNAL_ERROR), and the go command does not try again itself. What is
+# fetched is checked against go.sum either way, so a retry ships the same.
+retry() {
+  local n
+  for n in 1 2 3 4; do
+    "$@" && return 0
+    [ "$n" = 4 ] && return 1
+    echo "  failed (try $n of 4); trying again in $((n * 5)) s"
+    sleep $((n * 5))
+  done
+}
+echo "The Go modules..."
+(cd "$PROJECT_ROOT/server-go" && retry go mod download) || die "could not fetch the server's Go modules"
+(cd "$PROJECT_ROOT/desktop/wails" && retry go mod download) || die "could not fetch the window's Go modules"
+
 echo "The Go server (studio-server.exe, semantic-map.exe)..."
 (cd "$PROJECT_ROOT/server-go" && CGO_ENABLED=0 GOOS=windows GOARCH="$ARCH" go build -trimpath -ldflags "-s -w" \
   -o "$APP/app/bin/" ./cmd/studio-server ./cmd/semantic-map)
@@ -274,7 +291,7 @@ echo "The window..."
 # Built from a copy, with the icon, version and manifest (per-monitor DPI,
 # the common controls' current look) as a resource file beside main.go.
 cp -R "$PROJECT_ROOT/desktop/wails" "$WORK/shell"
-(cd "$WORK/shell" && GOOS='' GOARCH='' go run "$WINRES" simply --arch "$ARCH" --out rsrc --manifest gui \
+(cd "$WORK/shell" && GOOS='' GOARCH='' retry go run "$WINRES" simply --arch "$ARCH" --out rsrc --manifest gui \
   --icon "$HERE/../mac/AppIcon-1024.png" --product-name "$APP_NAME" --file-description "$APP_NAME" \
   --original-filename "$APP_NAME.exe" --product-version "$NUMERIC" --file-version "$NUMERIC" \
   --copyright "$(sed -n 's/^\(Copyright .*\)$/\1/p' "$PROJECT_ROOT/NOTICE" | head -n 1)")

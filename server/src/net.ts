@@ -180,7 +180,7 @@ export function proxyMessage(host: string, f: ProxyFailure): string {
   const to = host || 'the server'
   if (f.code === 'refused' && f.status === 407) return `The proxy at ${f.proxy} asks for a sign-in (407), so it did not open a connection to ${to}. The Studio signs in with a user name and password given in the proxy address (HTTPS_PROXY=http://user:password@host:port); other kinds of proxy sign-in are not supported.`
   if (f.code === 'refused') return `The proxy at ${f.proxy} would not open a connection to ${to} (it answered ${f.status ?? 'with a refusal'}).`
-  return `The proxy at ${f.proxy} could not be reached (${f.code}), so ${to} could not be either. Check the proxy setting (HTTPS_PROXY, or the system's proxy settings in the macOS app).`
+  return `The proxy at ${f.proxy} could not be reached (${f.code}), so ${to} could not be either. Check the proxy setting (HTTPS_PROXY, or the system's proxy settings in the macOS and Windows apps).`
 }
 
 /** A sentence about a certificate or proxy problem behind an error for a

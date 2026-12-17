@@ -5,11 +5,17 @@
 # Server 2025, which shares Windows 11 24H2's code; windows-11-arm, Windows 11
 # on ARM), by deploy/windows/test_install.ps1: unzipped from a download,
 # installed with install.ps1, opened from the Start menu, its window starting
-# the server and drawing the Studio in WebView2, an index build and searches
-# through the window (by word, by meaning, by text OCR read), a library
-# added, a Query, the View menu's zoom, a second launch bringing the first
-# window forward, closing the window and killing it ending the server, the
-# Visual C++ runtime offer, and uninstall.ps1 keeping the data. The same test
+# the background server and drawing the Studio in WebView2, an index build and
+# searches through the window (by word, by meaning, by text OCR read), a
+# library added, a Query, the View menu's zoom, a second launch bringing the
+# first window forward, what the macOS app does too (the server running on
+# after the window closes or is killed, the next window attaching to it,
+# File, Stop Background Server, the server started at sign-in, the title bar
+# in the page's colour, the terminal on this computer, the index log shown in
+# Explorer, the page's permissions, a pop-out in a window of the app's own,
+# the window's size and place kept, the system proxy passed to the server),
+# the Visual C++ runtime offer, and uninstall.ps1 stopping the server and
+# keeping the data. The same test
 # then runs from the setup exe: deploy/windows/installer.iss compiled by Inno
 # Setup 7 (deploy/windows/build_installer.ps1), installed silently per-user
 # and used the same way, so CI proves the exe a release ships works. Both
@@ -331,6 +337,22 @@ jobs:
       - name: the Wails window's tests
         working-directory: desktop/wails
         run: go test -tags desktop,production -p 4 ./...
+      # The server's own Windows code, which the install job then uses through
+      # the window: the terminal's pseudo console, Explorer for Show in
+      # Explorer, LibreOffice where its installer puts it, and the update's
+      # swap helper with no window open and when its swap fails.
+      - name: the server's Windows parts
+        working-directory: server-go
+        run: go test -count=1 -run 'TestConPTY|TestEnvBlock|TestExplorerSelect|TestInstalledSoffice|TestInstallCommandOnWindows|TestSwapScript' ./internal/terminal ./internal/index ./internal/kb ./internal/updates
+      # pw code as ci.yml's macOS job checks it: the daemon's sockets by the
+      # hardware's key and the hostname's, reading a process, and the chat's
+      # relays, against stand-in daemons (no pw CLI is installed).
+      - name: pw code on Windows
+        working-directory: server-go
+        run: go test -count=1 -v -run 'TestHostKey|TestSocketPaths|TestDaemonOnEitherSocket|TestReadsAProcess' ./internal/pwcode
+      - name: the chat's relays on Windows
+        working-directory: server-go
+        run: go test -count=1 -v -run 'Relay|AMessage|SignInOffHasOne' ./internal/chat
 
   # The app: the Go server, the web app and the window built here, with the
   # archives above, put together and checked (check_app.sh), for x64 and for

@@ -1,5 +1,6 @@
 # Remove ACTIVATE Studio as install.ps1 installed it: the app's folder (the one
-# this script is in), its Start menu shortcut and its entry in Settings, Apps.
+# this script is in), its Start menu shortcut, its entry in Settings, Apps and
+# its background server, stopped and no longer started at login.
 # The documents folder is never removed. The index, settings, logs and the
 # window's own data (%LOCALAPPDATA%\ACTIVATE Studio) stay, unless -Purge.
 #
@@ -16,17 +17,22 @@ if (-not (Test-Path -LiteralPath (Join-Path $Dir "$Name.exe")) -or -not $manifes
   throw "$Dir is not an installed $Name (no $Name.exe and manifest.json): nothing removed."
 }
 
-# A program running from the folder holds its files: the window, and the
-# server or semantic map started from it by hand. Only those are asked, by
-# their path, since a window running from another -Dest's folder does not hold
-# this one's. The path is read in a try: reading it from another user's throws
-# in Windows PowerShell, and this script stops on any error. A path that
-# cannot be read is another user's, not this copy.
-$running = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-  try { $_.Path -and $_.Path.StartsWith($Dir + '\', [StringComparison]::OrdinalIgnoreCase) } catch { $false }
+# A program running from the folder holds its files: the window, the
+# background server, and the server or semantic map started from it by hand.
+# Only those are asked, by their path, since a window running from another
+# -Dest's folder does not hold this one's. CIM gives another user's program
+# no path (to an administrator, the path of their own copy, in their
+# profile), where reading it from Get-Process stops with "Access is denied".
+$Exe = Join-Path $Dir "$Name.exe"
+function FromFolder {
+  @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+      $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Dir + '\', [StringComparison]::OrdinalIgnoreCase)
+    })
 }
-if ($running) {
-  throw "A program from $Dir is running. Close it, then uninstall again."
+function IsBackground($P) { $P.Name -eq "$Name.exe" -and $P.CommandLine -match '--background' }
+# An open window is the person's to close.
+if (@(FromFolder | Where-Object { $_.Name -eq "$Name.exe" -and -not (IsBackground $_) }).Count -gt 0) {
+  throw "$Name is open from $Dir. Close it, then uninstall again."
 }
 if (-not $Quiet) {
   $what = "This removes $Name from`n  $Dir"
@@ -34,11 +40,26 @@ if (-not $Quiet) {
   $answer = Read-Host "$what`nYour documents are not touched. Continue? [y/N]"
   if ($answer -notmatch '^(y|yes)$') { Write-Host 'Nothing removed.'; exit 0 }
 }
+# The background server stops (--stop waits for it to end), and any other copy
+# of it from this folder, for another data folder, ends with its server.
+if (@(FromFolder | Where-Object { IsBackground $_ }).Count -gt 0) {
+  Start-Process -FilePath $Exe -ArgumentList '--stop' -Wait -WindowStyle Hidden
+  foreach ($p in @(FromFolder | Where-Object { IsBackground $_ })) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+for ($i = 0; $i -lt 40 -and @(FromFolder | Where-Object { $_.Name -eq 'studio-server.exe' }).Count -gt 0; $i++) { Start-Sleep -Milliseconds 250 }
+$running = FromFolder
+if ($running) {
+  throw "A program from $Dir is running ($(($running | ForEach-Object { $_.Name }) -join ', ')). Close it, then uninstall again."
+}
 
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$Name.lnk"
 if (Test-Path -LiteralPath $lnk) { Remove-Item -LiteralPath $lnk -Force }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ActivateStudio'
 if (Test-Path $key) { Remove-Item -Path $key -Recurse -Force }
+# Started at login no more: the Run key's entry, when it is this copy's.
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$atLogin = (Get-ItemProperty -Path $run -Name $Name -ErrorAction SilentlyContinue).$Name
+if ($atLogin -and $atLogin.IndexOf($Exe, [StringComparison]::OrdinalIgnoreCase) -ge 0) { Remove-ItemProperty -Path $run -Name $Name -Force }
 # Out of the folder before it goes.
 Set-Location -LiteralPath $env:TEMP
 Remove-Item -LiteralPath $Dir -Recurse -Force
