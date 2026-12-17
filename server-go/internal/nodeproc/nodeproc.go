@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // Proc is a running Node server.
@@ -48,6 +50,7 @@ func Start(ctx context.Context, log *slog.Logger, nodeBin, main string, wait tim
 	if err != nil {
 		return nil, fmt.Errorf("starting node: %w", err)
 	}
+	memlimit.Mark(cmd.Process.Pid, memlimit.Service)
 	p := &Proc{URL: &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(port)}, cmd: cmd, done: make(chan struct{})}
 	go func() { p.err = cmd.Wait(); close(p.done) }()
 	log.Info("node starting", "pid", cmd.Process.Pid, "url", p.URL.String())

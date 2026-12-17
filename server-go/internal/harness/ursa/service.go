@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 const (
@@ -195,6 +197,7 @@ func (s *service) start(ctx context.Context, bin string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("URSA's dashboard could not start: %w", err)
 	}
+	memlimit.Mark(cmd.Process.Pid, memlimit.Service)
 	r := &running{bin: bin, cmd: cmd, since: time.Now(), gone: make(chan struct{}), c: newClient("http://127.0.0.1:"+strconv.Itoa(port), bearer)}
 	_ = os.WriteFile(s.pidFile(), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
 	go func() {

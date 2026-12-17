@@ -267,6 +267,12 @@ permissions:
             type: string
             optional: true
             tooltip: Bucket path of an office-runtime.tar.gz (the official LibreOffice Linux binaries repacked as a relocatable directory). Pulled and cached once per host when soffice is absent, like the Node runtime, so Word, PowerPoint and Excel files render as pages. Leave empty to fall back to extracted-text previews.
+          memory_limit:
+            label: Memory Limit
+            type: string
+            default: ''
+            optional: true
+            tooltip: Most memory the Studio and what it starts may use, a share (10%) or an amount (6G). Empty is half; off is none. See docs/DEPLOY.md, Memory. Sets STUDIO_MEMORY_LIMIT.
           app_port:
             label: App Port
             type: number
@@ -908,6 +914,9 @@ jobs:
           fi
           echo "export STUDIO_CLUSTER_PROVIDER='${{ inputs.resource_and_execution.resource.provider }}'" >> ${SCRIPT}
           echo "export APP_NAME='${{ inputs.app_settings.app_name }}'" >> ${SCRIPT}
+          if [ -n "${{ inputs.app_settings.memory_limit }}" ]; then
+            printf 'export STUDIO_MEMORY_LIMIT=%q\n' '${{ inputs.app_settings.memory_limit }}' >> ${SCRIPT}
+          fi
           if [ -n "${{ inputs.app_settings.banner_text }}" ]; then
             echo "export BANNER_TEXT='${{ inputs.app_settings.banner_text }}'" >> ${SCRIPT}
           fi
@@ -1051,6 +1060,7 @@ jobs:
             ${STUDIO_SECTIONS:+--env STUDIO_SECTIONS="${STUDIO_SECTIONS}"} \
             ${STUDIO_WORKFLOWS:+--env STUDIO_WORKFLOWS="${STUDIO_WORKFLOWS}"} \
             ${BANNER_TEXT:+--env BANNER_TEXT="${BANNER_TEXT}"} \
+            ${STUDIO_MEMORY_LIMIT:+--env STUDIO_MEMORY_LIMIT="${STUDIO_MEMORY_LIMIT}"} \
             ${BANNER_COLOR:+--env BANNER_COLOR="${BANNER_COLOR}"} \
             ${APP_ICON:+--env APP_ICON="${APP_ICON}"} \
             ${APP_ICON_DARK:+--env APP_ICON_DARK="${APP_ICON_DARK}"} \
