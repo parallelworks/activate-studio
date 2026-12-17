@@ -2,10 +2,12 @@ package memlimit
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -13,18 +15,37 @@ import (
 	"time"
 )
 
-// hog starts a python3 holding mb MiB, through sh; with detach it leaves
-// sh for a session of its own and sh exits, as a daemon does. It returns
-// the python's process id.
+// hogEnv makes the test binary a memory hog (TestMain) instead of running
+// the tests.
+const hogEnv = "MEMLIMIT_TEST_HOG_MIB"
+
+func TestMain(m *testing.M) {
+	if v := os.Getenv(hogEnv); v != "" {
+		mb, _ := strconv.Atoi(v)
+		// Its id first, so the test can mark it before it grows.
+		fmt.Println(os.Getpid())
+		time.Sleep(500 * time.Millisecond)
+		b := make([]byte, mb<<20)
+		for i := range b {
+			b[i] = 1
+		}
+		time.Sleep(time.Minute)
+		runtime.KeepAlive(b)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// hog starts this test binary holding mb MiB; with detach it starts it
+// through sh, leaving for a session of its own while sh exits, as a
+// daemon does. It returns the hog's process id.
 func hog(t *testing.T, mb int, detach bool) int {
 	t.Helper()
-	// Its id first, so the test can mark it before it grows.
-	py := "import os,time; print(os.getpid(), flush=True); time.sleep(0.5); b=b'\\x01'*(" + strconv.Itoa(mb) + "<<20); time.sleep(60)"
-	script := "exec python3 -c \"" + py + "\""
+	cmd := exec.Command(os.Args[0])
 	if detach {
-		script = "setsid python3 -c \"" + py + "\" & sleep 0.5"
+		cmd = exec.Command("sh", "-c", `setsid "$0" & sleep 0.5`, os.Args[0])
 	}
-	cmd := exec.Command("sh", "-c", script)
+	cmd.Env = append(os.Environ(), hogEnv+"="+strconv.Itoa(mb))
 	out, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -59,9 +80,6 @@ func gone(pid int) bool {
 // own, counts it, and stops it over the limit; it stops an indexing
 // program before a service, and waits for what it adopted once it exits.
 func TestGovernAdoptsAndStops(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("no python3")
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go Govern(ctx, 200<<20, slog.New(slog.NewTextHandler(io.Discard, nil)))
