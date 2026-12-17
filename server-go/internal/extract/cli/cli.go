@@ -105,14 +105,17 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	opts := extract.PassOptions{KBRoot: *kb, CacheRoot: *cache, Subdir: *subdir, NoRecurse: *noRecurse, Skip: skip, SkipTypes: types, InFlight: *inFlight}
 	// The share of the Studio's memory limit the server gave this pass.
 	if l := memlimit.Tool(); l > 0 {
-		server := os.Getppid()
-		opts.Budget = &memlimit.Budget{Limit: l, Whole: memlimit.Limit(), WholeRSS: func() uint64 {
-			t, _, _ := memlimit.Tree(server)
-			return t
-		}}
+		// A pass left running by a server that died is outside any
+		// Studio's limit, and the server started again runs its own.
+		studio := memlimit.Watch(ctx, os.Getppid(), os.Getppid, func() {
+			fmt.Fprintln(stderr, "extract: the server that started this pass is gone; stopping")
+			os.Exit(3)
+		})
+		opts.Budget = &memlimit.Budget{Limit: l, Whole: memlimit.Limit(), Studio: studio}
+		extract.CleanStages()
 	}
 	if *leaveOut != "" {
-		l, err := extract.ReadLeftOut(*leaveOut)
+		l, err := extract.ReadLeftOut(*leaveOut, memlimit.Tool())
 		if err != nil {
 			fmt.Fprintf(stderr, "extract: %v\n", err)
 			return 2

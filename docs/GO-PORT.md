@@ -91,7 +91,7 @@ Environment the Go server reads today:
 | `AUTH_*`, `OIDC_*` | as Node | identity, read by the Go server in front-auth mode (DEPLOY.md, Sign-in) |
 | `STUDIO_EXTRACTORS` | `INDEX_BASE/extractors.json` | `studio-server extract`: the external extractor file (CUSTOMIZATION.md) |
 | `STUDIO_GUFI_CONCURRENCY`, `STUDIO_GUFI_QUEUE`, `STUDIO_GUFI_TIMEOUT_MS`, `STUDIO_GUFI_THREADS` | 2, 256, 60000, cores up to 16 | the GUFI runner (Stage 1) |
-| `STUDIO_MEMORY_LIMIT` | `50%` | the most memory the server and every program it starts may hold: a share, an amount (`6G`) or `off` (`internal/memlimit`; DEPLOY.md, Memory) |
+| `STUDIO_MEMORY_LIMIT` | `50%` where the workflow launched the Studio or a control group limits its memory, otherwise `off` | the most memory the server and every program it starts may hold: a share, an amount (`6G`) or `off` (`internal/memlimit`; DEPLOY.md, Memory) |
 | `STUDIO_TOOL_MEMORY_LIMIT` | set by the server | an indexing program's share of that limit, in bytes |
 
 When Node exits on its own the Go server exits with Node's code, so exit 76 (a relaunch after an update, `lifecycle.ts`) still reaches the launcher. The desktop shell's supervisor (`desktop/wails/supervisor.go`) starts Node by default. With `STUDIO_GO_SERVER=1` in the shell's environment it starts `studio-server` with `STUDIO_NODE_SPAWN=1` in its place and sets `STUDIO_SEMANTIC_MAP_BIN` to the `semantic-map` beside it: in the Linux payload the two binaries are `app/bin/studio-server` and `app/bin/semantic-map`, which `studio-run.sh` starts (the payload build does not put them there yet), and in a checkout `server-go/bin/`. Without the binary the shell starts Node as before. The process tree is then the shell, `studio-run.sh`, `studio-server`, Node.

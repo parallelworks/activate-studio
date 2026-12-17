@@ -52,6 +52,8 @@ func meminfo(key string) uint64 {
 	return 0
 }
 
+func bounded() bool { return cgroupLimit() > 0 }
+
 // cgroupLimit is this process's control group's memory limit, 0 for none.
 func cgroupLimit() uint64 {
 	b, err := os.ReadFile("/proc/self/cgroup")
@@ -91,32 +93,48 @@ func cgroupLimit() uint64 {
 	return best
 }
 
-// SelfRSS is this process's resident memory, 0 where it cannot be read.
-func SelfRSS() uint64 { return rss(os.Getpid()) }
+// SelfRSS is the memory this process holds, 0 where it cannot be read.
+func SelfRSS() uint64 {
+	m, _, _ := status(os.Getpid())
+	return m
+}
 
-func rss(pid int) uint64 {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/statm")
+// status is process pid's own memory: its anonymous and shared memory
+// (RssAnon and RssShmem), not the pages of files it maps, which it shares
+// with every other process mapping them (the studio-server binary each
+// child runs, a model, a database) and the kernel can drop. It also says
+// whose the process is.
+func status(pid int) (mem uint64, uid int, ok bool) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
 	if err != nil {
-		return 0
+		return 0, -1, false
 	}
-	f := bytes.Fields(b)
-	if len(f) < 2 {
-		return 0
+	uid = -1
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		k, v, found := bytes.Cut(line, []byte(":"))
+		if !found {
+			continue
+		}
+		switch string(k) {
+		case "RssAnon", "RssShmem":
+			f := bytes.Fields(v)
+			if len(f) > 0 {
+				n, _ := strconv.ParseUint(string(f[0]), 10, 64)
+				mem += n << 10
+			}
+		case "Uid":
+			f := bytes.Fields(v)
+			if len(f) > 0 {
+				uid, _ = strconv.Atoi(string(f[0]))
+			}
+		}
 	}
-	n, _ := strconv.ParseUint(string(f[1]), 10, 64)
-	return n * pageSize
+	return mem, uid, true
 }
 
-// Proc is one process of the Studio's tree.
-type Proc struct {
-	PID, PGID int
-	RSS       uint64
-	Name      string
-}
-
-// Tree is the resident memory of process root and every process below
-// it, and those below it, the biggest first.
-func Tree(root int) (total uint64, below []Proc, ok bool) {
+// Snapshot is the memory of process root itself and every process below
+// it, each with its parent.
+func Snapshot(root int) (self uint64, below []Proc, ok bool) {
 	ents, err := os.ReadDir("/proc")
 	if err != nil {
 		return 0, nil, false
@@ -124,6 +142,7 @@ func Tree(root int) (total uint64, below []Proc, ok bool) {
 	type st struct {
 		ppid, pgid int
 		name       string
+		zombie     bool
 	}
 	all := map[int]st{}
 	for _, e := range ents {
@@ -147,20 +166,31 @@ func Tree(root int) (total uint64, below []Proc, ok bool) {
 		}
 		ppid, _ := strconv.Atoi(string(f[1]))
 		pgid, _ := strconv.Atoi(string(f[2]))
-		all[pid] = st{ppid, pgid, string(b[j+1 : i])}
+		all[pid] = st{ppid, pgid, string(b[j+1 : i]), string(f[0]) == "Z"}
 	}
 	kids := map[int][]int{}
 	for pid, s := range all {
 		kids[s.ppid] = append(kids[s.ppid], pid)
 	}
-	total = rss(root)
+	self, _, _ = status(root)
 	for queue := kids[root]; len(queue) > 0; {
 		pid := queue[0]
 		queue = append(queue[1:], kids[pid]...)
-		p := Proc{PID: pid, PGID: all[pid].pgid, RSS: rss(pid), Name: all[pid].name}
-		total += p.RSS
+		s := all[pid]
+		p := Proc{PID: pid, PPID: s.ppid, PGID: s.pgid, Name: s.name, Zombie: s.zombie, UID: -1}
+		if !s.zombie {
+			p.RSS, p.UID, _ = status(pid)
+		}
 		below = append(below, p)
 	}
-	sortBiggest(below)
-	return total, below, true
+	return self, below, true
+}
+
+// cmdline is process pid's arguments.
+func cmdline(pid int) []string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -530,6 +531,9 @@ func (b *bridge) open(cmd *exec.Cmd) (*pipeConn, error) {
 	cmd.Stderr = stderrTail{b}
 	err = cmd.Start()
 	w.Close()
+	if err == nil {
+		memlimit.Mark(cmd.Process.Pid, memlimit.Service)
+	}
 	if err != nil {
 		stdout.Close()
 		return nil, err

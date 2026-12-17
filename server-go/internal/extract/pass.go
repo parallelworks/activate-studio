@@ -538,13 +538,19 @@ func (x *Extractor) Run(ctx context.Context, p PassOptions) (Summary, error) {
 			for i := range work {
 				rel := files[i]
 				abs := filepath.Join(p.KBRoot, filepath.FromSlash(rel))
-				if p.LeftOut.Has(rel, abs) {
+				need := x.need(abs)
+				switch {
+				case p.LeftOut.Has(rel, abs) && !x.current(abs, rel, p.CacheRoot):
 					results[i] = FileResult{Rel: rel, Kind: x.KindOf(filepath.Base(abs)), Action: Failed, Reason: ReasonMemory}
-				} else if release, ok := p.Budget.Room(ctx, x.need(abs)); ok {
-					flight.set(rel, true)
+				case need <= lightNeed || p.Budget == nil:
 					results[i] = x.Update(ctx, abs, rel, p.CacheRoot)
-					flight.set(rel, false)
-					release()
+				default:
+					if release, ok := p.Budget.Room(ctx, need); ok {
+						flight.set(rel, true)
+						results[i] = x.Update(ctx, abs, rel, p.CacheRoot)
+						flight.set(rel, false)
+						release()
+					}
 				}
 				mu.Lock()
 				done++
@@ -686,6 +692,11 @@ func (x *Extractor) UnchangedOnline(ctx context.Context, p PassOptions) (reused,
 				online++
 				return true
 			}
+		}
+		// Left out for the memory limit: a pass would leave it out again,
+		// or keep the text it has.
+		if p.LeftOut.Has(rel, src) {
+			return true
 		}
 		k, cur := x.stated(src, rel, p.CacheRoot)
 		if !cur {

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // Queries is embedWorker.ts: query vectors for search by meaning over
@@ -139,6 +141,7 @@ func (q *Queries) start() (*queryWorker, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("the query embedder could not run: %w", err)
 	}
+	memlimit.Mark(cmd.Process.Pid, memlimit.Service)
 	var once sync.Once
 	settle := func(err error) { once.Do(func() { w.readyOK = err; close(w.ready) }) }
 	go func() {

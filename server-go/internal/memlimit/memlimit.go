@@ -8,8 +8,8 @@
 // the program keeps asking. The Studio therefore keeps under its own limit
 // instead of waiting for the kernel: workers take new files only while
 // there is room (Room), the index runs fewer of them (Jobs), and the
-// Governor stops the biggest program the server started when the whole of
-// it is over the limit all the same.
+// Governor stops a program the server started when the whole of it is
+// over the limit all the same, the indexing programs first (pick).
 package memlimit
 
 import (
@@ -25,10 +25,18 @@ import (
 // amount ("6G", "512M", or bytes), or "off".
 const Env = "STUDIO_MEMORY_LIMIT"
 
-// Default is the limit where Env is not set: half the computer's memory
-// leaves the other half to whatever else the computer runs, which on a
-// cluster's node is other people's work and the platform's own agent.
+// Default is the limit where Env is not set on a cluster (Shared): half
+// the computer's memory leaves the other half to whatever else the
+// computer runs, which on a cluster's node is other people's work and the
+// platform's own agent. Elsewhere, on a person's own computer, there is no
+// limit unless Env sets one.
 const Default = "50%"
+
+// Shared reports whether the Studio runs where others share the memory: a
+// deployment the workflow launched on a cluster (it sets
+// STUDIO_CLUSTER_PROVIDER), or inside a control group with a memory limit
+// (a scheduler job, a container).
+func Shared() bool { return os.Getenv("STUDIO_CLUSTER_PROVIDER") != "" || bounded() }
 
 // Parse is the limit s names, in bytes, on a computer with total bytes of
 // memory; 0 is no limit.
@@ -82,7 +90,10 @@ func Limit() uint64 {
 	once.Do(func() {
 		v, set := os.LookupEnv(Env)
 		if !set {
-			v = Default
+			v = "off"
+			if Shared() {
+				v = Default
+			}
 		}
 		limitOf = v
 		limit, limitEr = Parse(v, Total())

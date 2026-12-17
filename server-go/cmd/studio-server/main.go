@@ -81,12 +81,14 @@ func run() int {
 	defer stop()
 
 	// The Studio's memory limit: the server's Go runtime collects before
-	// half of it, and Govern keeps the server and what it starts under it.
+	// its quarter of it (the indexing passes have the rest), though never
+	// below 256 MiB, where collecting would take the server's time for
+	// little; Govern keeps the server and what it starts under it.
 	if err := memlimit.Err(); err != nil {
 		log.Warn("memory limit: " + err.Error() + "; the Studio runs without one")
 	}
 	if l := memlimit.Limit(); l > 0 {
-		debug.SetMemoryLimit(int64(l / 2))
+		debug.SetMemoryLimit(int64(max(l/4, 256<<20)))
 		go memlimit.Govern(ctx, l, log)
 	}
 

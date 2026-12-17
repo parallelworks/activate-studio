@@ -10,3 +10,5 @@ func Total() uint64 {
 	}
 	return n
 }
+
+func bounded() bool { return false }

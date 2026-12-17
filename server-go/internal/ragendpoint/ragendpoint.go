@@ -26,6 +26,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
@@ -217,6 +218,7 @@ func (e *Endpoint) Start() Status {
 		e.mu.Unlock()
 		return st
 	}
+	memlimit.Mark(cmd.Process.Pid, memlimit.Service)
 	e.mu.Lock()
 	e.child = cmd
 	st := e.status

@@ -2,6 +2,7 @@ package memlimit
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -77,7 +78,9 @@ func TestRoom(t *testing.T) {
 	}
 	r3()
 	// So does what the rest of the Studio holds.
-	b3 := &Budget{Limit: 1000, RSS: func() uint64 { return 0 }, Whole: 2000, WholeRSS: func() uint64 { return 1900 }}
+	studio := &atomic.Uint64{}
+	studio.Store(1900)
+	b3 := &Budget{Limit: 1000, RSS: func() uint64 { return 0 }, Whole: 2000, Studio: studio}
 	r4, _ := b3.Room(ctx, 10)
 	cctx2, cancel2 := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel2()
@@ -85,4 +88,70 @@ func TestRoom(t *testing.T) {
 		t.Fatal("a worker got in with the rest of the Studio leaving no room")
 	}
 	r4()
+}
+
+// Over the limit, an indexing program goes before work, work before a
+// service; within a class the one growing goes first.
+func TestPick(t *testing.T) {
+	const mb = 1 << 20
+	us := []unit{
+		{PID: 1, Class: Service, RSS: 900 * mb},
+		{PID: 2, Class: Work, RSS: 300 * mb},
+		{PID: 3, Class: Index, RSS: 200 * mb},
+		{PID: 4, Class: Index, RSS: 100 * mb, Grew: 50 * mb},
+		{PID: 5, Class: Index, RSS: 10 * mb, Grew: 9 * mb},
+	}
+	if i := pick(us, 100*mb, 1600*mb, 1000*mb, false); i < 0 || us[i].PID != 4 {
+		t.Fatalf("pick = %d, want the growing indexing program", i)
+	}
+	if i := pick(us, 100*mb, 900*mb, 1000*mb, false); i >= 0 {
+		t.Fatalf("pick under the limit = %d, want none", i)
+	}
+	work := us[:2]
+	if i := pick(work, 100*mb, 1300*mb, 1000*mb, false); i < 0 || work[i].PID != 2 {
+		t.Fatalf("pick = %d, want the work before the service", i)
+	}
+	svc := us[:1]
+	if i := pick(svc, 100*mb, 1000*mb+1, 1000*mb, false); i != 0 {
+		t.Fatalf("pick = %d, want the service when nothing else is left", i)
+	}
+	// The server itself most of the Studio: stopping a service would not help.
+	if i := pick(svc, 1200*mb, 2100*mb, 1000*mb, false); i >= 0 {
+		t.Fatalf("pick = %d, want none with the server most of the Studio", i)
+	}
+	// The computer low, the Studio within its limit: work, never a service.
+	if i := pick(us, 100*mb, 900*mb, 1000*mb, true); i < 0 || us[i].Class == Service {
+		t.Fatalf("pick with the computer low = %d", i)
+	}
+	if i := pick(svc, 100*mb, 900*mb, 1000*mb, true); i >= 0 {
+		t.Fatalf("pick with the computer low = %d, want no service", i)
+	}
+}
+
+// A program's processes count toward the child of the server they descend
+// from, and a stop is reported to the handle of that program alone.
+func TestUnitsAndHandle(t *testing.T) {
+	h := Track(Index)
+	h.Started(10)
+	below := []Proc{
+		{PID: 10, PPID: 1, RSS: 5},
+		{PID: 11, PPID: 10, RSS: 7},
+		{PID: 12, PPID: 11, RSS: 11},
+		{PID: 20, PPID: 1, RSS: 3},
+	}
+	us := units(1, below)
+	if len(us) != 2 || us[0].RSS != 23 || us[1].RSS != 3 || us[0].Procs[0].PID != 10 || us[0].Class != Index {
+		t.Fatalf("units = %+v", us)
+	}
+	noteStop(Stop{PID: 10, At: time.Now()})
+	if _, ok := h.Stopped(); !ok {
+		t.Fatal("the handle did not learn of its stop")
+	}
+	time.Sleep(time.Millisecond)
+	later := Track(Index)
+	later.Started(10) // the same id, a later process
+	if _, ok := later.Stopped(); ok {
+		t.Fatal("a later process with the same id took an earlier stop")
+	}
+	forget(map[int]bool{})
 }
