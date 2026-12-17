@@ -18,7 +18,7 @@ import (
 // systemProxy is the desktop's proxy setting, as the server's environment
 // names it: proxy URLs, the NO_PROXY list, whether names without a dot go
 // direct ("<local>", which NO_PROXY cannot say: the server reads it as
-// STUDIO_NO_PROXY_LOCAL, netx.ProxyFor), and a PAC script's address, for the
+// STUDIO_NO_PROXY_LOCAL, netx.TransportProxy), and a PAC script's address, for the
 // log.
 type systemProxy struct {
 	HTTPS, HTTP, NoProxy, PAC string

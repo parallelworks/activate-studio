@@ -7,13 +7,13 @@ import (
 	"strings"
 )
 
-// ProxyFor is http.ProxyFromEnvironment, except that with
+// TransportProxy is http.ProxyFromEnvironment, except that with
 // STUDIO_NO_PROXY_LOCAL=1 a host name without a dot goes direct: Windows'
 // "<local>" proxy exception ("Don't use the proxy server for local
 // addresses"), which the Windows app passes on from the system's setting and
 // which NO_PROXY has no way to say. Without that variable it is
 // http.ProxyFromEnvironment itself.
-func ProxyFor(req *http.Request) (*url.URL, error) {
+func TransportProxy(req *http.Request) (*url.URL, error) {
 	if os.Getenv("STUDIO_NO_PROXY_LOCAL") == "1" && req != nil && req.URL != nil && simpleHost(req.URL.Hostname()) {
 		return nil, nil
 	}
@@ -30,6 +30,6 @@ func simpleHost(h string) bool {
 // the server's proxy rule.
 func init() {
 	if t, ok := http.DefaultTransport.(*http.Transport); ok {
-		t.Proxy = ProxyFor
+		t.Proxy = TransportProxy
 	}
 }

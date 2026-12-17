@@ -23,7 +23,7 @@ type Outbound struct {
 	Proxy string
 	// NoProxy is the hosts that go direct.
 	NoProxy string
-	// Local: names without a dot go direct too (STUDIO_NO_PROXY_LOCAL, ProxyFor).
+	// Local: names without a dot go direct too (STUDIO_NO_PROXY_LOCAL, TransportProxy).
 	Local bool
 	Error string
 }

@@ -209,6 +209,11 @@ func ProxyFor(host string, env Getenv) *url.URL {
 	if env == nil {
 		env = os.Getenv
 	}
+	// Names without a dot go direct with STUDIO_NO_PROXY_LOCAL, as the
+	// transport sends them (TransportProxy).
+	if env("STUDIO_NO_PROXY_LOCAL") == "1" && simpleHost(hostName(host)) {
+		return nil
+	}
 	raw := firstEnv(env, "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
 	if raw == "" {
 		return nil
