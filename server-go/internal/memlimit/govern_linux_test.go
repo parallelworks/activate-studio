@@ -2,39 +2,16 @@ package memlimit
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
-
-// hogEnv makes the test binary a memory hog (TestMain) instead of running
-// the tests.
-const hogEnv = "MEMLIMIT_TEST_HOG_MIB"
-
-func TestMain(m *testing.M) {
-	if v := os.Getenv(hogEnv); v != "" {
-		mb, _ := strconv.Atoi(v)
-		// Its id first, so the test can mark it before it grows.
-		fmt.Println(os.Getpid())
-		time.Sleep(500 * time.Millisecond)
-		b := make([]byte, mb<<20)
-		for i := range b {
-			b[i] = 1
-		}
-		time.Sleep(time.Minute)
-		runtime.KeepAlive(b)
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
 
 // hog starts this test binary holding mb MiB; with detach it starts it
 // through sh, leaving for a session of its own while sh exits, as a

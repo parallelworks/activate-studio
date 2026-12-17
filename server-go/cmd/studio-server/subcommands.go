@@ -56,6 +56,9 @@ func dispatchSubcommand() (int, bool) {
 	// the Studio's memory limit (internal/memlimit) runs out.
 	if l := memlimit.Tool(); l > 0 {
 		debug.SetMemoryLimit(int64(l / 10 * 8))
+		// Left behind by a server that died, it would run outside any
+		// Studio's limit.
+		memlimit.FollowParent()
 	}
 	return c.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr), true
 }
