@@ -73,3 +73,6 @@ func tender() func(self int, below []Proc, alive map[int]bool) {
 // FollowParent has nothing to do on Linux: the server starts its programs
 // with a parent-death signal (index.parentDeath).
 func FollowParent() {}
+
+// retune has no hard line to move on Linux.
+func retune(limit, server uint64) {}

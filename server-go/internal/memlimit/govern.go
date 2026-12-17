@@ -18,10 +18,11 @@ import (
 //
 // Each system adds what it can (adopt): on Linux the server becomes the
 // subreaper of what it starts, so a process that leaves its parent stays
-// counted; on Windows the server and everything it starts run in a job
-// whose memory the kernel caps at the limit, so the Governor stops
-// programs before that line and the kernel holds it; on macOS a process
-// that leaves its parent is followed by Snapshot.
+// counted; on Windows everything the server starts runs in a job whose
+// memory the system caps at what the limit leaves after the server
+// (retune), so the Governor stops programs before that line and the
+// system holds it; on macOS a process that leaves its parent is followed
+// by Snapshot.
 func Govern(ctx context.Context, limit uint64, log *slog.Logger) {
 	if limit == 0 {
 		return
@@ -41,7 +42,7 @@ func Govern(ctx context.Context, limit uint64, log *slog.Logger) {
 	// Below this much available memory the computer is close to stalling,
 	// whatever the Studio's own share.
 	floor := max(512<<20, physical()*3/100)
-	log.Info("memory limit", "limit", Describe())
+	log.Info("memory limit", "limit", Bytes(limit))
 	// Twice a second, and ten times a second near the limit, where a
 	// program growing fast would get far past it between two looks.
 	const slow, fast = 500 * time.Millisecond, 100 * time.Millisecond
@@ -62,6 +63,7 @@ func Govern(ctx context.Context, limit uint64, log *slog.Logger) {
 		if !ok {
 			continue
 		}
+		retune(limit, selfMem)
 		alive := map[int]bool{}
 		for _, p := range below {
 			alive[p.PID] = true

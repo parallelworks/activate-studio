@@ -59,7 +59,7 @@ The log says when any of this happens: the server's log (`memory limit: stopped 
 On each system the server reads its processes in that system's own way, and adds what the system offers an account without administrator rights:
 
 - **Linux** reads `/proc`, and the server is the subreaper of what it starts.
-- **Windows** reads each process's committed memory, and runs the server and everything it starts in a job whose memory the system itself caps at the limit: no process in it is ever granted memory past the line, whatever it does to its parent. The server stops programs an eighth below the limit, so a program is stopped whole before the system refuses one; if the system refuses one all the same, that program is stopped and its owner told, as for any other stop.
+- **Windows** reads each process's committed memory, and runs everything the server starts in a job whose memory the system itself caps at what the limit leaves after the server: no process in it is ever granted memory past that line, whatever it does to its parent. The server stays outside that job, so the system never refuses the server memory for what its programs hold. The server stops programs an eighth below the limit, so a program is stopped whole before the system refuses one; if the system refuses one all the same, that program is stopped and its owner told, as for any other stop.
 - **macOS** reads each process's memory footprint (what Activity Monitor shows as Memory). A process that leaves its parent for launchd still carries a mark in its environment the server's programs pass on, and stays counted.
 
 Indexing programs end when the server that started them does, on all three.

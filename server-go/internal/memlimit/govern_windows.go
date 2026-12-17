@@ -4,19 +4,27 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// studioJob is the job adopt put the server in, 0 for none.
+// studioJob is the job adopt runs what the server starts in, 0 for none.
 var studioJob windows.Handle
 
-// Job messages a job's completion port receives (winnt.h).
+// capped is the hard line retune last gave studioJob.
+var capped atomic.Uint64
+
+// Job messages a job's completion port receives (winnt.h), and the keys
+// adopt tells its two jobs apart by.
 const (
 	jobMsgNewProcess     = 6
 	jobMsgJobMemoryLimit = 10
+
+	keyServer   = 1
+	keyPrograms = 2
 )
 
 // associateCompletionPort is JOBOBJECT_ASSOCIATE_COMPLETION_PORT.
@@ -25,59 +33,109 @@ type associateCompletionPort struct {
 	CompletionPort windows.Handle
 }
 
-// adopt puts the server in a job whose memory the kernel caps at limit:
-// every process the server starts joins it, whatever it does to its
-// parent, and together they can never commit more than limit, which is
+// leastCap is the smallest hard line retune gives the programs, so a
+// server that outgrew the whole limit still leaves them room to start.
+const leastCap = 64 << 20
+
+// adopt runs every process the server starts in a job whose memory the
+// system caps: together they can never commit more than the limit leaves
+// after the server (retune), whatever they do to their parents, which is
 // the hard line no account-level setting gives on Linux or macOS. The
-// Governor stops programs below that line (Govern), and a program the
-// kernel refuses memory all the same is stopped whole and its owner told,
+// server itself stays out of that job, so the system never refuses the
+// server memory for what its programs hold. It sits in a job of its own
+// with no limit, which reports each process started below it at once;
+// adopt moves each into the capped job, the processes they start included.
+// The Governor stops programs below the line (Govern), and a program the
+// system refuses memory all the same is stopped whole and its owner told,
 // as if the Governor had stopped it. It reports whether the line is set.
 func adopt(ctx context.Context, limit uint64, log *slog.Logger) bool {
-	job, err := windows.CreateJobObject(nil, nil)
-	if err != nil {
-		log.Warn("memory limit: no job for the Studio; only the Governor keeps it to its limit", "err", err.Error())
-		return false
-	}
-	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_JOB_MEMORY
-	info.JobMemoryLimit = uintptr(limit)
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
-		windows.CloseHandle(job)
-		log.Warn("memory limit: the Studio's job takes no memory limit; only the Governor keeps it to its limit", "err", err.Error())
+	fail := func(what string, err error) bool {
+		log.Warn("memory limit: "+what+"; only the Governor keeps the Studio to its limit", "err", err.Error())
 		return false
 	}
 	port, err := windows.CreateIoCompletionPort(windows.InvalidHandle, 0, 0, 1)
+	if err != nil {
+		return fail("no completion port for the Studio's jobs", err)
+	}
+	newJob := func(key uintptr) (windows.Handle, error) {
+		job, err := windows.CreateJobObject(nil, nil)
+		if err != nil {
+			return 0, err
+		}
+		acp := associateCompletionPort{CompletionKey: key, CompletionPort: port}
+		if _, err := windows.SetInformationJobObject(job, windows.JobObjectAssociateCompletionPortInformation, uintptr(unsafe.Pointer(&acp)), uint32(unsafe.Sizeof(acp))); err != nil {
+			windows.CloseHandle(job)
+			return 0, err
+		}
+		return job, nil
+	}
+	programs, err := newJob(keyPrograms)
+	if err != nil {
+		windows.CloseHandle(port)
+		return fail("no job for the Studio's programs", err)
+	}
+	if err := setCap(programs, max(leastCap, limit-SelfRSS())); err != nil {
+		windows.CloseHandle(programs)
+		windows.CloseHandle(port)
+		return fail("the Studio's programs' job takes no memory limit", err)
+	}
+	server, err := newJob(keyServer)
 	if err == nil {
-		acp := associateCompletionPort{CompletionPort: port}
-		if _, err = windows.SetInformationJobObject(job, windows.JobObjectAssociateCompletionPortInformation, uintptr(unsafe.Pointer(&acp)), uint32(unsafe.Sizeof(acp))); err != nil {
-			windows.CloseHandle(port)
-			port = 0
+		err = windows.AssignProcessToJobObject(server, windows.CurrentProcess())
+	}
+	if err != nil {
+		windows.CloseHandle(programs)
+		windows.CloseHandle(port)
+		if server != 0 {
+			windows.CloseHandle(server)
 		}
+		return fail("the server cannot join a job", err)
 	}
-	if err := windows.AssignProcessToJobObject(job, windows.CurrentProcess()); err != nil {
-		windows.CloseHandle(job)
-		if port != 0 {
-			windows.CloseHandle(port)
-		}
-		log.Warn("memory limit: the server cannot join a job; only the Governor keeps it to its limit", "err", err.Error())
-		return false
-	}
-	studioJob = job
-	jobMembers = func() map[int]bool { return members(job) }
-	log.Info("memory limit: the server and what it starts run in a job the system caps", "limit", Bytes(limit))
-	if port != 0 {
-		go refusals(ctx, port, limit, log)
-	}
-	// The job lives as long as the server: its handle closes with it, and
-	// the processes left in it keep running, as on Linux.
+	studioJob = programs
+	jobMembers = func() map[int]bool { return members(server) }
+	log.Info("memory limit: what the server starts runs in a job the system caps", "limit", Bytes(limit))
+	go messages(ctx, port, programs, limit, log)
+	// The jobs live as long as the server: their handles close with it, and
+	// the processes left in them keep running, as on Linux.
 	return true
 }
 
-// refusals stops the program whose request for memory the job refused,
-// with everything below it, and tells its owner, until ctx ends.
-func refusals(ctx context.Context, port windows.Handle, limit uint64, log *slog.Logger) {
+// setCap gives job a hard line of n bytes.
+func setCap(job windows.Handle, n uint64) error {
+	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_JOB_MEMORY
+	info.JobMemoryLimit = uintptr(n)
+	_, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+	if err == nil {
+		capped.Store(n)
+	}
+	return err
+}
+
+// retune moves the programs' hard line to what the limit leaves after the
+// server, as the server grows and shrinks, so the server and its programs
+// together stay within the limit. A line under what the programs already
+// hold refuses them more, not the server.
+func retune(limit, server uint64) {
+	if studioJob == 0 {
+		return
+	}
+	n := leastCap
+	if server+leastCap < limit {
+		n = int(limit - server)
+	}
+	if d := int64(n) - int64(capped.Load()); d > 8<<20 || d < -8<<20 {
+		setCap(studioJob, uint64(n))
+	}
+}
+
+// messages reads the jobs' completion port until ctx ends: each process
+// started below the server moves into the programs' job, and the program
+// whose request for memory that job refused is stopped, with everything
+// below it, and its owner told.
+func messages(ctx context.Context, port, programs windows.Handle, limit uint64, log *slog.Logger) {
 	defer windows.CloseHandle(port)
-	self := windows.GetCurrentProcessId()
+	self := int(windows.GetCurrentProcessId())
 	for ctx.Err() == nil {
 		var msg uint32
 		var key uintptr
@@ -85,36 +143,47 @@ func refusals(ctx context.Context, port windows.Handle, limit uint64, log *slog.
 		if err := windows.GetQueuedCompletionStatus(port, &msg, &key, &ov, 500); err != nil {
 			continue
 		}
-		if msg != jobMsgJobMemoryLimit {
-			continue
-		}
-		// For this message the overlapped pointer is the process id.
+		// For these messages the overlapped pointer is the process id.
 		pid := int(uintptr(unsafe.Pointer(ov)))
-		if pid == int(self) {
-			log.Warn("memory limit: the system refused the server itself memory at the Studio's limit", "limit", Bytes(limit))
-			continue
+		switch {
+		case key == keyServer && msg == jobMsgNewProcess && pid != self:
+			h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
+			if err != nil {
+				continue
+			}
+			if err := windows.AssignProcessToJobObject(programs, h); err != nil {
+				log.Warn("memory limit: a process the server started is outside the system's cap; the Governor still counts it", "pid", pid, "err", err.Error())
+			}
+			windows.CloseHandle(h)
+		case key == keyPrograms && msg == jobMsgJobMemoryLimit:
+			refused(self, pid, limit, log)
 		}
-		selfMem, below, ok := Snapshot(int(self))
-		if !ok {
-			continue
-		}
-		total := selfMem
-		var hit *unit
-		us := units(int(self), below)
-		for i := range us {
-			total += us[i].RSS
-			for _, p := range us[i].Procs {
-				if p.PID == pid {
-					hit = &us[i]
-				}
+	}
+}
+
+// refused stops the program whose request for memory the programs' job
+// refused, with everything below it, and tells its owner.
+func refused(self, pid int, limit uint64, log *slog.Logger) {
+	selfMem, below, ok := Snapshot(self)
+	if !ok {
+		return
+	}
+	total := selfMem
+	var hit *unit
+	us := units(self, below)
+	for i := range us {
+		total += us[i].RSS
+		for _, p := range us[i].Procs {
+			if p.PID == pid {
+				hit = &us[i]
 			}
 		}
-		if hit == nil || stop(*hit, owner()) != nil {
-			continue
-		}
-		noteStop(Stop{PID: hit.PID, Name: hit.Name, Class: hit.Class, RSS: hit.RSS, Total: total, Limit: limit, At: time.Now()})
-		log.Warn("memory limit: the system refused memory at the Studio's limit; stopped the program", "program", hit.Name, "class", hit.Class.String(), "pid", hit.PID, "rss", Bytes(hit.RSS), "studio", Bytes(total), "limit", Bytes(limit))
 	}
+	if hit == nil || stop(*hit, owner()) != nil {
+		return
+	}
+	noteStop(Stop{PID: hit.PID, Name: hit.Name, Class: hit.Class, RSS: hit.RSS, Total: total, Limit: limit, At: time.Now()})
+	log.Warn("memory limit: the system refused memory at the Studio's limit; stopped the program", "program", hit.Name, "class", hit.Class.String(), "pid", hit.PID, "rss", Bytes(hit.RSS), "studio", Bytes(total), "limit", Bytes(limit))
 }
 
 // basicProcessIDList is JOBOBJECT_BASIC_PROCESS_ID_LIST, its ids following.
@@ -123,7 +192,7 @@ type basicProcessIDList struct {
 	NumberOfProcessIdsInList  uint32
 }
 
-// members is the processes in job.
+// members is the processes in job, including those in jobs nested in it.
 func members(job windows.Handle) map[int]bool {
 	n := 256
 	for {

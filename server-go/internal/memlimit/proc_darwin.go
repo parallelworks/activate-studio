@@ -243,3 +243,6 @@ func FollowParent() {
 		}
 	}()
 }
+
+// retune has no hard line to move on macOS.
+func retune(limit, server uint64) {}

@@ -31,3 +31,5 @@ func stop(u unit, uid int) error { return nil }
 func exited(err error) bool { return false }
 
 func FollowParent() {}
+
+func retune(limit, server uint64) {}
