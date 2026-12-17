@@ -10,6 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 )
 
 // Signing pw on a machine in from the Studio: `pw auth --device <host>` run
@@ -172,7 +173,11 @@ func (s *Service) StartDeviceSignIn(resource, key, username, machine string, wai
 			return
 		}
 		if err != nil {
-			msg := lastLine(platform.StripANSI(out.String()))
+			said := platform.StripANSI(out.String())
+			msg := pwssh.Plain(lastLine(said))
+			if d := pwssh.Dropped(resource, said); d != nil {
+				msg = d.Error()
+			}
 			low := strings.ToLower(msg)
 			state := DeviceFailed
 			switch {

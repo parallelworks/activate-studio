@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -41,6 +42,43 @@ func (m *Module) plainReach(err error, what string) error {
 	}
 	m.A.Log.Warn("pw code chat: "+what, "site", site, "err", err.Error())
 	return pwErr(502, m.notAnswering(site))
+}
+
+// failure is a message's failure as the chat shows it, and what ssh said of
+// it for the details. A connection dropped before the login is said as the
+// machine's, not pw code's: nothing of the message went.
+func (m *Module) failure(err error) (said, detail string) {
+	if d := pwssh.Of(err); d != nil {
+		m.A.Log.Warn("pw code chat: the machine dropped the connection before the login, so the message was not sent", "site", d.Site, "err", d.Said)
+		return remote.ShortName(d.Site) + " is not accepting connections now, so your message was not sent. Try again in a minute.", d.Said
+	}
+	var u *unreachedMachine
+	if errors.As(err, &u) {
+		m.A.Log.Warn("pw code chat: the machine cannot be reached, so the message was not sent", "machine", u.name, "err", u.said)
+		return u.Error(), u.said
+	}
+	return pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), ""
+}
+
+// sentUnsure is err for a message whose connection closed as it was sent:
+// pw code may have it, so the chat does not say it was not sent, nor ask
+// for it again. Any other err as it is.
+func (m *Module) sentUnsure(err error, t *pwTarget) error {
+	if _, ok := unreached(err); !ok || pwssh.Of(err) != nil {
+		return err
+	}
+	m.A.Log.Warn("pw code chat: the connection closed as a message was sent", "site", t.site, "err", err.Error())
+	return pwErr(502, "The connection to "+siteWords(t.site)+" closed as your message was sent, so pw code there may have it. Look at the chat's session before you send it again.")
+}
+
+// lostReply is why a reply ended where its events could not be followed to
+// the end: the message went, and pw code may still be working on it.
+func (t *pwTurn) lostReply(err error) string {
+	if _, ok := unreached(err); !ok && pwssh.Of(err) == nil {
+		return "lost the session's events: " + apiMessage(err)
+	}
+	t.m.A.Log.Warn("pw code chat: the connection a reply was followed on closed", "session", t.link.Session, "err", err.Error())
+	return "the connection to " + siteWords(t.link.Site) + " closed. pw code may still be working there: look at the chat's session before you send this again."
 }
 
 // pwSaid is a pw code failure as a chat shows it: said as pw code's, once.

@@ -96,9 +96,9 @@ func (m *Module) ChatStates(r *http.Request) []ChatState {
 	type turn struct{ asks []ChatAsk }
 	turns := map[string]turn{}
 	m.pw.mu.Lock()
-	for id, t := range m.pw.turns {
+	for id, ts := range m.pw.turns {
 		var x turn
-		for _, a := range t.asks {
+		for _, a := range ts[0].asks {
 			x.asks = append(x.asks, ChatAsk{ID: jsonv.String(jsonv.Path(a, "id")), At: jsonv.String(jsonv.Path(a, "createdAt")), Approval: a})
 		}
 		turns[id] = x

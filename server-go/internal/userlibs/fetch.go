@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,19 +31,45 @@ import (
 // urlopen(timeout=120) allows each connection and read.
 var fetchIdle = 120 * time.Second
 
+// fetchConnect is how long reaching a download's host may take, and then its
+// TLS and its first answer. The script waits 120 seconds for each, but a
+// build on another system waits for this, its library not yet there to use,
+// and a network that drops what it does not allow answers nothing.
+const fetchConnect = 20 * time.Second
+
 // fetchTotal bounds the whole of one sending's downloads.
 const fetchTotal = 15 * time.Minute
 
-var fetchClient = &http.Client{
-	Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 120 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   120 * time.Second,
-		ResponseHeaderTimeout: 120 * time.Second,
-		// The script asks for the bytes as they are stored.
-		DisableCompression: true,
-		ForceAttemptHTTP2:  true,
-	},
+var fetchClient = newFetchClient(fetchConnect)
+
+func newFetchClient(connect time.Duration) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: connect}).DialContext,
+			TLSHandshakeTimeout:   connect,
+			ResponseHeaderTimeout: connect,
+			// The script asks for the bytes as they are stored.
+			DisableCompression: true,
+			ForceAttemptHTTP2:  true,
+		},
+	}
+}
+
+// downloadError is a download that did not come. Its text is the script's
+// exit message, which the Studio logs; plain is one line for a card.
+type downloadError struct{ url, why string }
+
+func (e *downloadError) Error() string {
+	return fmt.Sprintf("could not download %s: %s. Without network, search by meaning keeps using the older model.", e.url, e.why)
+}
+
+func (e *downloadError) plain() string {
+	host := e.url
+	if u, err := url.Parse(e.url); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return "the Studio could not download it from " + host
 }
 
 // fetchMu keeps two sendings from writing the same .part file at once.
@@ -78,7 +105,7 @@ func (i *idleReader) Read(p []byte) (int, error) {
 // fetchPinned is fetch(): a pinned download, from the cache when it is
 // already there and intact. Its errors are the script's exit messages.
 func fetchPinned(ctx context.Context, p *jsonv.Object, cache string) error {
-	url, want := jsonv.String(get(p, "url")), jsonv.String(get(p, "sha256"))
+	from, want := jsonv.String(get(p, "url")), jsonv.String(get(p, "sha256"))
 	if err := os.MkdirAll(cache, 0o777); err != nil {
 		return err
 	}
@@ -91,13 +118,13 @@ func fetchPinned(ctx context.Context, p *jsonv.Object, cache string) error {
 	part := dest + ".part"
 	couldNot := func(why string) error {
 		os.Remove(part)
-		return fmt.Errorf("could not download %s: %s. Without network, search by meaning keeps using the older model.", url, why)
+		return &downloadError{from, why}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	idle := time.AfterFunc(fetchIdle, cancel)
 	defer idle.Stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, from, nil)
 	if err != nil {
 		return couldNot(err.Error())
 	}
@@ -137,7 +164,7 @@ func fetchPinned(ctx context.Context, p *jsonv.Object, cache string) error {
 	}
 	if got != want {
 		os.Remove(part)
-		return fmt.Errorf("%s has SHA-256 %s, not the pinned %s; nothing was installed.", url, got, want)
+		return fmt.Errorf("%s has SHA-256 %s, not the pinned %s; nothing was installed.", from, got, want)
 	}
 	return os.Rename(part, dest)
 }

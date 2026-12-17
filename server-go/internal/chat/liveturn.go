@@ -150,7 +150,7 @@ func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, 
 			// sends beside this; the page reads the chat again once this
 			// answers, so it waits a little for the turn to be stored.
 			m.pw.mu.Lock()
-			pt := m.pw.turns[c.ID]
+			pt := m.pw.running(c.ID)
 			m.pw.mu.Unlock()
 			if pt != nil {
 				select {

@@ -100,8 +100,24 @@ echo "Build tools from Homebrew..."
 # Command Line Tools' clang, which takes OpenMP through its preprocessor.
 if [ "$ARCH" = arm64 ]; then BREW_LLVM=llvm; else BREW_LLVM=; fi
 if [ "${SKIP_BREW:-}" != 1 ]; then
-  brew install cmake pkgconf $BREW_LLVM autoconf automake libtool gettext \
-    coreutils findutils gnu-sed gpatch grep diffutils flock
+  # Only what is missing: brew install upgrades a tool that is there, and
+  # Homebrew has no Intel bottles of some. Upgrading the CMake that
+  # macos-15-intel has meant building it from source, 27 minutes.
+  MISSING=
+  for f in cmake pkgconf $BREW_LLVM autoconf automake libtool gettext \
+    coreutils findutils gnu-sed gpatch grep diffutils flock; do
+    brew list --versions "$f" >/dev/null 2>&1 || MISSING="$MISSING $f"
+  done
+  echo "  to install:${MISSING:- none}"
+  # What has no bottle is built from its source, the GNU tools' from a site
+  # that does not always answer. Each try takes up what the last one has.
+  for try in 1 2 3; do
+    # shellcheck disable=SC2086  # a list of names
+    if [ -z "$MISSING" ] || brew install $MISSING; then break; fi
+    [ "$try" -lt 3 ] || die "Homebrew could not install the build tools"
+    echo "  Homebrew could not install them all; again in a minute (try $try of 3 failed)"
+    sleep 60
+  done
 fi
 BREW_PREFIX="$(brew --prefix)"
 if [ -n "$BREW_LLVM" ]; then

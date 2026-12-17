@@ -35,9 +35,10 @@ const pruneAllEvery = time.Hour
 // pruneCaches prunes the extract, preview and model caches of the folder
 // rel, and of every folder below it where deep.
 func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
+	made := kb.Roots{IndexBase: ix.P.IndexBase}.Renderings("")
 	ix.pruneCache(ctx, ix.P.ExtractCache, ".txt", rel, deep)
-	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "pdf-preview"), ".pdf", rel, deep)
-	ix.pruneCache(ctx, filepath.Join(ix.P.IndexBase, "model-cache"), ".json", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(made, "pdf"), ".pdf", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(made, "models"), ".json", rel, deep)
 }
 
 // pruneCache removes cache entries whose source file no longer exists,
@@ -607,6 +608,14 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 					}
 				} else {
 					next.set(key, float64(scan.Latest[rel]))
+				}
+			}
+			// What is below a folder that cannot be listed now is kept as it
+			// was recorded, so that one gone meanwhile is removed once the
+			// folder is listed again.
+			for _, rel := range state.keys {
+				if _, ok := scan.Latest[rel]; !ok && ix.underDenied(rel) {
+					next.set(rel, state.m[rel])
 				}
 			}
 			b, _ := next.MarshalJSON()

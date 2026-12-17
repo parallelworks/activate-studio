@@ -1182,9 +1182,7 @@ func (m *Module) bridgeMachineSeen(r *http.Request) {
 	// A session just started there from here is the one that reached them.
 	for _, c := range m.Conv.List() {
 		if l := c.PWCode; l != nil && l.Relay && l.Picked && !l.HasTools && l.Machine == machine && deref(c.Owner) == user(r).Username && m.bridgeJustMade(l) {
-			now := *l
-			now.HasTools, now.ToolsError = true, ""
-			m.Conv.SetPWCode(c.ID, &now)
+			m.changeLink(c, func(l *conversations.PWCodeLink) { l.HasTools, l.ToolsError = true, "" })
 		}
 	}
 }

@@ -20,6 +20,13 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
+// whoLine is what the main library's card says, by sign-in and rule.
+var whoLine = map[bool]map[string]string{true: {
+	"write": "Everyone who signs in can read it and change files.",
+	"add":   "Everyone who signs in can read it and add files. Administrators change files.",
+	"read":  "Everyone who signs in can read it. Administrators change files.",
+}}
+
 // On a Studio with sign-in, everyone who signs in changes the main library
 // by default; Settings may leave it to adding only (mainLibraryEditors) or
 // read only (mainLibraryAdders) for all but its administrators (the
@@ -37,7 +44,7 @@ func TestWhoChangesTheMainLibraryForSignedInPeople(t *testing.T) {
 		env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
 			"PW_USER": "owner", "STUDIO_ADMINS": "ada@platform.example"}
 		if signIn {
-			env["AUTH_JWKS_URL"] = "http://127.0.0.1:1/jwks"
+			env["AUTH_JWKS_URL"], env["AUTH_REQUIRED"] = "http://127.0.0.1:1/jwks", "1"
 		}
 		defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
 		mainlib.Getenv = func(k string) string { return env[k] }
@@ -83,6 +90,10 @@ func TestWhoChangesTheMainLibraryForSignedInPeople(t *testing.T) {
 			json.Unmarshal(raws[0], &main)
 			if main.ID != libraries.PrimaryID || main.Writable != may || main.Access.Write != may || (main.ReadOnlyWhy != "") == may {
 				t.Errorf("%+v, %s: listed %+v", c, name, main)
+			}
+			// The line on its card and in the picker says what is enforced.
+			if want := whoLine[signIn][c.rule]; main.Access.Who != want {
+				t.Errorf("%+v, %s: who can open it: %q, want %q", c, name, main.Access.Who, want)
 			}
 			if addOnly := name == "eve" && signIn && c.rule == "add"; main.AddOnly != addOnly {
 				t.Errorf("%+v, %s: addOnly %v", c, name, main.AddOnly)

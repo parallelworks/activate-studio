@@ -575,7 +575,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
               <div className="access-panel">
                 <p className="muted view-sub">
                   The pw CLI on this server shows a code, which you approve on the platform. Nobody else here can use the
-                  sign-in, and it lasts until you sign out. It covers {cfg.signIn ? 'My library, ' : ''}pw code, desktops,
+                  sign-in, and it lasts until you sign out. It covers {cfg.signIn ? 'My library, ' : ''}desktops,
                   your folders on ACTIVATE systems{aiEnabled ? ', the platform and its models' : ' and the platform'}.
                 </p>
                 <PlatformSignInPanel onChanged={() => { announceChange(); void load(true) }} />

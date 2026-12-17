@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,6 +26,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/nodeproc"
 	"github.com/parallelworks/activate-studio/server-go/internal/server"
@@ -68,6 +71,7 @@ func run() int {
 	// state's format, before anything reads settings or conversations
 	// (and before Node starts, which checks it again and finds it done).
 	log.Info(netx.Setup().Line())
+	mainlib.Start(cfg, log)
 	ver := version.Of(cfg.ProjectRoot).Version
 	if _, err := (state.Dir{Base: cfg.IndexBase}).Reconcile(ver, func(m string) { log.Info(m) }); err != nil {
 		log.Warn("state: the state format could not be checked: " + err.Error())
@@ -75,6 +79,18 @@ func run() int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// The Studio's memory limit: the server's Go runtime collects before
+	// its quarter of it (the indexing passes have the rest), though never
+	// below 256 MiB, where collecting would take the server's time for
+	// little; Govern keeps the server and what it starts under it.
+	if err := memlimit.Err(); err != nil {
+		log.Warn("memory limit: " + err.Error() + "; the Studio runs without one")
+	}
+	if l := memlimit.Limit(); l > 0 {
+		debug.SetMemoryLimit(int64(max(l/4, 256<<20)))
+		go memlimit.Govern(ctx, l, log)
+	}
 
 	front, nodeEnv, err := identityFront(cfg, log)
 	if err != nil {

@@ -5,7 +5,7 @@
 # windows-app workflow runs it on a runner, from the zip a build made and again
 # from the setup exe build_installer.ps1 made; by hand it runs the same way:
 #
-#   powershell -ExecutionPolicy Bypass -File test_install.ps1 [-Zip FILE | -Setup FILE] [-Out FOLDER] [-DataDir FOLDER] [-Keep]
+#   powershell -ExecutionPolicy Bypass -File test_install.ps1 [-Zip FILE | -Setup FILE] [-Part all|use|update] [-Out FOLDER] [-DataDir FOLDER] [-Keep]
 #
 #   -Zip      activate-studio-windows-x64.zip (default: the one beside this
 #             script, else in Downloads); the .sha256 beside it is checked
@@ -15,6 +15,10 @@
 #             (default: activate-studio-test in the current folder)
 #   -DataDir  a new folder for the app's data, on a computer where
 #             %LOCALAPPDATA%\ACTIVATE Studio already holds someone's
+#   -Part     all (the default) runs every step below. use and update split
+#             them in two for runners side by side: both install, run the
+#             window's self test and uninstall; use runs every other step,
+#             update only the check for updates
 #   -Keep     leave the data and documents the test made
 #
 # Each step is reported as ok, FAIL or note, as on the other systems:
@@ -52,6 +56,7 @@
 param(
   [string]$Zip = '',
   [string]$Setup = '',
+  [ValidateSet('all', 'use', 'update')][string]$Part = 'all',
   [string]$Out = '',
   [string]$DataDir = '',
   [switch]$Keep
@@ -492,6 +497,16 @@ function Zoom($S) {
   $v = Ask $S "new Promise(r=>setTimeout(r,800)).then(()=>JSON.stringify({zoom:window.__studioShell.zoom(),width:innerWidth,dpr:devicePixelRatio}))"
   try { return ($v | ConvertFrom-Json) } catch { return $null }
 }
+# Waits, up to 15 seconds, for the page to be laid out at LEVEL in a window
+# FULL px wide at 100%, and returns what Zoom last read. The level the window
+# reports is the one asked for; the page's width follows it a moment later.
+function Wait-Zoom($S, [double]$Level, [double]$Full) {
+  [void](Wait-Until 15 {
+      $script:seenZoom = Zoom $S
+      $script:seenZoom -and (Same $script:seenZoom.zoom $Level 0.001) -and (Same ($script:seenZoom.width * $Level) $Full ($Full * 0.03))
+    })
+  return $script:seenZoom
+}
 function Invoke-MenuItem([IntPtr]$Window, [string]$Path) {
   foreach ($line in [StudioWin]::MenuItems($Window)) {
     $f = $line.Split('|')
@@ -823,6 +838,8 @@ Check 'the window closed and its background server keeps running, as on a Mac: o
   (Wait-Until 10 { @(WindowProcesses).Count -eq 0 }) -and $bg.Count -eq 1 -and $bgSrv.Count -eq 1 -and $bgSrv[0].ParentProcessId -eq $bg[0].ProcessId
 }
 Check "the window left its log and no 'already running' marker" { (Test-Path -LiteralPath (Join-Path $Data 'logs\studio.log')) -and -not (Test-Path -LiteralPath (Join-Path $Data 'run\shell.pid')) }
+# -Part update goes from here straight to the check for updates.
+if ($Part -ne 'update') {
 if ($Zip) {
   $code = Invoke-Script (Join-Path $Unpacked 'install.ps1') '-NoLaunch' 'install-again'
   Check 'installing again over it works' { $code -eq 0 -and (Test-Path -LiteralPath $Exe) }
@@ -991,7 +1008,7 @@ if (Wait-Ready $h1) {
   # build's state is waited for, not the search alone.
   $script:secondState = ''
   $okB = Wait-Until 300 {
-    $script:secondState = Ask $h1 "fetch('/api/libraries').then(r=>r.json()).then(d=>JSON.stringify((d.libraries||[]).filter(l=>l.id==='second-library').map(l=>(l.build||{}).state)))"
+    $script:secondState = Ask $h1 "fetch('/api/libraries').then(r=>r.json()).then(d=>JSON.stringify((d.libraries||[]).filter(l=>l.id==='second-library').map(l=>[(l.build||{}).state,(l.build||{}).error])))"
     $script:secondState -match '"ready"'
   }
   if (-not $okB) { Note "the added library's build did not finish ($($script:secondState))" }
@@ -1026,9 +1043,10 @@ if (Wait-Ready $h1) {
   $W0 = 0
   if ($z) { $W0 = [double]$z.width }
   $sent = Invoke-MenuItem $hw 'View|Zoom In'
-  Start-Sleep -Milliseconds 700
+  $z1 = Wait-Zoom $h1 1.1 $W0
+  Note "after the first Zoom In: level $($z1.zoom), $($z1.width) px wide"
   $sent = (Invoke-MenuItem $hw 'View|Zoom In') -and $sent
-  $z = Zoom $h1
+  $z = Wait-Zoom $h1 1.25 $W0
   Check "View, Zoom In twice: the page lays out at 125% ($($z.width) px wide, was $W0)" { $sent -and $z -and (Same $z.zoom 1.25 0.001) -and (Same ($z.width * 1.25) $W0 ($W0 * 0.03)) }
   Check 'the level is kept for the next launch (run\window-zoom)' { (Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-zoom')).Trim() -eq '1.25' }
   Shot $hw 'zoom-125-library'
@@ -1115,7 +1133,7 @@ if (Wait-Ready $h2) {
   $z = Zoom $h2
   Check "the window opened at 125%, as it was closed ($($z.width) px wide)" { $z -and (Same $z.zoom 1.25 0.001) -and $W0 -gt 0 -and (Same ($z.width * 1.25) $W0 ($W0 * 0.03)) }
   [void](Invoke-MenuItem $hw 'View|Actual Size')
-  $z = Zoom $h2
+  $z = Wait-Zoom $h2 1 $W0
   Check 'View, Actual Size: back to 100%' { $z -and (Same $z.zoom 1 0.001) -and (Same $z.width $W0 ($W0 * 0.03)) }
   Stop-Process -Id $h2.Process.Id -Force
   Check 'the window killed outright (no chance to clean up): the server keeps running' {
@@ -1683,8 +1701,10 @@ Save-Evidence $v3
 Remove-Item -LiteralPath $declined -ErrorAction SilentlyContinue
 Close-Background
 [void](Wait-Gone)
+}
 
 # --- the update check -------------------------------------------------------------
+if ($Part -ne 'use') {
 Section 'Check for Updates: a newer version is downloaded, the app replaces itself and opens again'
 $UpdateHelper = Join-Path $PSScriptRoot 'update_e2e.go'
 $GoExe = Get-Command 'go' -ErrorAction SilentlyContinue
@@ -1891,8 +1911,10 @@ if (-not $GoExe -or -not (Test-Path -LiteralPath $UpdateHelper)) {
   Close-Background
   [void](Wait-Gone)
 }
+}
 
 # --- documents in OneDrive -----------------------------------------------------------
+if ($Part -ne 'update') {
 Section 'Documents moved to OneDrive: the library the app offers'
 # OneDrive's backup moves Documents by pointing the known folder at
 # %USERPROFILE%\OneDrive\Documents, which is what the app reads
@@ -2032,6 +2054,7 @@ try {
 } catch {
   Note "another user's copy not set up: $($_.Exception.Message)"
 }
+}
 
 # --- signed in ---------------------------------------------------------------------
 Section 'As at sign-in: the Run key''s command starts the background server, with no window'
@@ -2117,6 +2140,6 @@ if (-not $Keep) {
   Note "kept: $T and $Data"
 }
 Say ''
-Say "Result: $($script:failures) failure(s)"
+Say "Result: $($script:failures) failure(s)$(if ($Part -ne 'all') { " (-Part $Part)" })"
 if ($script:failures -gt 0) { exit 1 }
 exit 0

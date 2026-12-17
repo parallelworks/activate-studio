@@ -18,7 +18,9 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -126,6 +128,9 @@ func (s *Service) target(ctx context.Context, at daemonAt) (startTarget, error) 
 		return t, nil
 	}
 	out, err := s.run(ctx, at, remote.Sh(contextsScript))
+	if d := pwssh.Of(err); d != nil {
+		return t, droppedError(d)
+	}
 	if err != nil {
 		return t, &DaemonError{Message: err.Error(), Unreached: true, Site: at.resource}
 	}
@@ -225,24 +230,42 @@ func (r *remoteClient) bridge() *bridge {
 	return b
 }
 
+// on has send make its one request over r's bridge, which it returns. A
+// request whose bridge was dropped before the login, or whose kept bridge
+// had gone (staleBridge), never reached a daemon and is sent on a fresh
+// one; any other failure may have reached it and is not sent again.
+func (r *remoteClient) on(ctx context.Context, send func(b *bridge) error) (*bridge, error) {
+	var b *bridge
+	err := pwssh.Do(ctx, func() error {
+		b = r.bridge()
+		b.mu.Lock()
+		b.last = time.Now()
+		b.mu.Unlock()
+		err := send(b)
+		if staleBridge(err) {
+			// pw code daemon proxy exits when its daemon stops; --ensure
+			// starts the daemon for the fresh one.
+			r.s.bridges.drop(b)
+			b.destroy()
+			b = r.bridge()
+			err = send(b)
+		}
+		return err
+	})
+	return b, err
+}
+
 func (r *remoteClient) Call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
-	b := r.bridge()
-	b.mu.Lock()
-	b.last = time.Now()
-	b.mu.Unlock()
-	v, err := Request(ctx, b, method, route, body, timeout)
-	if staleBridge(err) {
-		// The kept proxy had gone (pw code daemon proxy exits when its
-		// daemon stops) and the request never reached a daemon: once more
-		// on a fresh one, which --ensure starts the daemon for.
-		r.s.bridges.drop(b)
-		b.destroy()
-		b = r.bridge()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var v any
+	b, err := r.on(ctx, func(b *bridge) (err error) {
 		v, err = Request(ctx, b, method, route, body, timeout)
-	}
+		return err
+	})
 	if err == nil || OnAnotherPlatform(err) != nil {
 		return v, err
 	}
@@ -254,6 +277,10 @@ func (r *remoteClient) Call(ctx context.Context, method, route string, body any,
 		return nil, err
 	}
 	r.s.bridges.drop(b)
+	if pwssh.Of(err) != nil {
+		b.destroy()
+		return nil, err
+	}
 	if c := b.destroy(); c != nil {
 		// What ssh said reaches stderr through a copy that ends only when
 		// the process is reaped; a write that failed with EPIPE can come
@@ -294,17 +321,11 @@ func (r *remoteClient) Call(ctx context.Context, method, route string, body any,
 // GetBytes reads a body that is not JSON through the bridge; a failure that
 // is not the daemon's answer starts a fresh bridge next time, as Call does.
 func (r *remoteClient) GetBytes(ctx context.Context, route string, max int64) (*Bytes, error) {
-	b := r.bridge()
-	b.mu.Lock()
-	b.last = time.Now()
-	b.mu.Unlock()
-	v, err := RequestBytes(ctx, b, route, max)
-	if staleBridge(err) {
-		r.s.bridges.drop(b)
-		b.destroy()
-		b = r.bridge()
+	var v *Bytes
+	b, err := r.on(ctx, func(b *bridge) (err error) {
 		v, err = RequestBytes(ctx, b, route, max)
-	}
+		return err
+	})
 	var de *DaemonError
 	if err != nil && OnAnotherPlatform(err) == nil && !(errors.As(err, &de) && de.Status != 0) {
 		r.s.bridges.drop(b)
@@ -357,7 +378,9 @@ func staleBridge(err error) bool {
 // replaced before anything is written. A request that then fails on a
 // kept connection is errStale only where it cannot have reached a daemon:
 // its write failed, or it only reads (GET or HEAD) and no byte of an
-// answer came. Anything else fails the request, which is not sent again.
+// answer came. One on a new connection that the machine dropped before
+// the login is a pwssh.DroppedError, under the same condition. Anything else
+// fails the request, which is not sent again.
 func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 	b.reqMu.Lock()
 	b.mu.Lock()
@@ -391,6 +414,8 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 	type result struct {
 		res *http.Response
 		err error
+		// unsent: none of the request can have reached a daemon.
+		unsent bool
 	}
 	done := make(chan result, 1)
 	reads := req.Method == http.MethodGet || req.Method == http.MethodHead
@@ -402,11 +427,12 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 			if err != nil && kept {
 				err = &errStale{err}
 			}
-			if err == nil {
-				err = b.allowed(req.Context(), st)
-			}
 			if err != nil {
-				done <- result{nil, err}
+				done <- result{err: err, unsent: true}
+				return
+			}
+			if err = b.allowed(req.Context(), st); err != nil {
+				done <- result{err: err}
 				return
 			}
 			c.checked = time.Now()
@@ -415,7 +441,7 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 			if kept {
 				err = &errStale{err}
 			}
-			done <- result{nil, err}
+			done <- result{err: err, unsent: reads}
 			return
 		}
 		if _, err := rd.Peek(1); err != nil {
@@ -423,12 +449,12 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 			if kept && reads {
 				err = &errStale{err}
 			}
-			done <- result{nil, err}
+			done <- result{err: err, unsent: reads}
 			return
 		}
 		res, err := http.ReadResponse(rd, req)
 		if err != nil {
-			done <- result{nil, err}
+			done <- result{err: err}
 			return
 		}
 		// The body is read whole here, so the connection is free for the
@@ -436,7 +462,7 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 		data, err := io.ReadAll(res.Body)
 		res.Body.Close()
 		if err != nil {
-			done <- result{nil, err}
+			done <- result{err: err}
 			return
 		}
 		res.Body = io.NopCloser(bytes.NewReader(data))
@@ -448,10 +474,15 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 			b.mu.Unlock()
 			c.Close()
 		}
-		done <- result{res, nil}
+		done <- result{res: res}
 	}()
 	select {
 	case r := <-done:
+		if r.unsent && !kept {
+			if d := b.dropped(c); d != nil {
+				r.err = d
+			}
+		}
 		b.reqMu.Unlock()
 		return r.res, r.err
 	case <-req.Context().Done():
@@ -465,6 +496,20 @@ func (b *bridge) Do(req *http.Request) (*http.Response, error) {
 		b.reqMu.Unlock()
 		return nil, req.Context().Err()
 	}
+}
+
+// dropped is why c's process ended, where its connection closed before the
+// login. What ssh said reaches stderr through a copy that ends only when the
+// process is reaped, so that is waited for, briefly.
+func (b *bridge) dropped(c *pipeConn) *pwssh.DroppedError {
+	select {
+	case <-c.exited:
+	case <-time.After(2 * time.Second):
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return pwssh.Dropped(b.resource, b.stderr)
 }
 
 // open starts the bridge process and gives its stdio as a connection.
@@ -486,6 +531,9 @@ func (b *bridge) open(cmd *exec.Cmd) (*pipeConn, error) {
 	cmd.Stderr = stderrTail{b}
 	err = cmd.Start()
 	w.Close()
+	if err == nil {
+		memlimit.Mark(cmd.Process.Pid, memlimit.Service)
+	}
 	if err != nil {
 		stdout.Close()
 		return nil, err

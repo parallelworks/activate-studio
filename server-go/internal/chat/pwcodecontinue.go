@@ -87,6 +87,13 @@ func (m *Module) pwcodeHere(ctx context.Context, r *http.Request) (*pwHere, erro
 	if err != nil {
 		return nil, err
 	}
+	// Asked first whether it is signed in: pw code is not started there,
+	// over more connections, only to be found without a sign-in.
+	if c := m.ownCluster(); c != "" {
+		if err := m.signInBefore(ctx, r, c, agentSiteName(c), directMachine, false); err != nil {
+			return nil, err
+		}
+	}
 	st := pwSites().Daemon.Status(ctx, client)
 	if st == nil {
 		return nil, pwErr(502, "Your pw code daemon did not answer.")

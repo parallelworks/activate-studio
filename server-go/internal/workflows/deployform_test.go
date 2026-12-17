@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
 // The deployment workflow's sign-in and sharing settings (docs/DEPLOY.md,
@@ -123,6 +124,7 @@ func accessValues(work string) map[string]string {
 		"inputs.model_settings.posture":                   "multi-strict",
 		"inputs.model_settings.platform_host":             "platform.example.com",
 		"inputs.access_settings.admins":                   exAdmins,
+		"inputs.access_settings.change_files":             "add",
 		"inputs.access_settings.bucket_endpoints":         exEndpoints,
 		"inputs.access_settings.shared_chat_history":      "true",
 		"inputs.access_settings.custom_tools":             "false",
@@ -135,6 +137,7 @@ func accessValues(work string) map[string]string {
 // wantAccess is what the Studio is given for accessValues.
 var wantAccess = map[string]string{
 	"STUDIO_ADMINS":                 exAdmins,
+	"MAIN_LIBRARY_START":            "add",
 	"STUDIO_BUCKET_ENDPOINTS":       exEndpoints,
 	"CHAT_SHARED_HISTORY":           "1",
 	"STUDIO_CUSTOM_TOOLS":           "0",
@@ -176,6 +179,22 @@ func TestDeployFormSignInFields(t *testing.T) {
 		} else if d != "" || jsonv.Path(o, "optional") != true {
 			t.Fatalf("%s is not optional and empty by default", f)
 		}
+	}
+}
+
+// Who may change files: the form starts a new Studio as the server does
+// where nothing says, and offers each choice the server knows.
+func TestDeployFormWhoMayChangeFiles(t *testing.T) {
+	f := formField(deployDoc(t), "access_settings", "change_files")
+	if d, _ := f.Get("default"); d != mainlib.StartAccess {
+		t.Errorf("the form starts with %v, the server with %s", d, mainlib.StartAccess)
+	}
+	var got []string
+	for _, o := range jsonv.Arr(jsonv.Path(f, "options")) {
+		got = append(got, jsonv.Str(jsonv.Path(o, "value")))
+	}
+	if strings.Join(got, " ") != "everyone add admins" {
+		t.Errorf("the form offers %v", got)
 	}
 }
 

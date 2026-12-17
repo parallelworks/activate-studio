@@ -18,8 +18,8 @@
 #                                menu shortcut and an entry in Settings, Apps
 #
 # The window starts the server itself (desktop/wails/payload.go), so the tree
-# has no run script. GUFI and tesseract are built on Windows, in Cygwin; the
-# rest needs Go, Python 3, curl, git and pnpm.
+# has no run script. GUFI and tesseract are built on Windows, GUFI in Cygwin
+# and tesseract in MSYS2; the rest needs Go, Python 3, curl, git and pnpm.
 #
 # Usage: deploy/windows/build_app.sh
 #   ARCH        amd64 (x64, the default) or arm64
@@ -247,18 +247,19 @@ if [ -n "$OCR_DIR" ] || [ -n "${OCR_ZIP:-}" ]; then
   for f in bin/tesseract.exe share/tessdata/eng.traineddata; do
     [ -f "$APP/ocr/$f" ] || die "OCR has no $f; it is not what deploy/windows/build_ocr.sh makes"
   done
-  # tesseract and its trained data are Apache 2.0; Cygwin's tesseract is a
+  # tesseract and its trained data are Apache 2.0; MSYS2's tesseract is a
   # package of the upstream sources, and the package's license text is not on
   # the build computer, so the full Apache text goes in.
   mkdir -p "$APP/ocr/licenses"
   copy_license "$HERE/licenses/apache-2.0.txt" "$APP/ocr/licenses/tesseract-Apache-2.0.txt" "$APACHE2_SHA256"
   cat >"$APP/ocr/README.txt" <<OCRREADME
-tesseract for native Windows, from Cygwin's tesseract-ocr package
-(deploy/windows/build_ocr.sh), with English from tessdata_fast.
-tesseract and tessdata_fast are Apache 2.0: the text is in
-licenses/tesseract-Apache-2.0.txt, and https://github.com/tesseract-ocr has
-the sources. The Cygwin DLLs beside it are LGPL 3; their text is in
-../gufi/licenses/cygwin-LGPL-3.0.txt.
+tesseract for native Windows, from MSYS2's tesseract-ocr package (CLANG64
+for x64, CLANGARM64 for ARM64; deploy/windows/build_ocr.sh), with English
+from tessdata_fast. tesseract and tessdata_fast are Apache 2.0: the text is
+in licenses/tesseract-Apache-2.0.txt, and https://github.com/tesseract-ocr
+has the sources. The DLLs beside it are the MSYS2 packages tesseract loads
+(leptonica and its image libraries, and LLVM's C++ runtime), each under its
+own license, listed with its sources at https://packages.msys2.org.
 OCRREADME
 else
   echo "OCR: no OCR_DIR or OCR_ZIP (deploy/windows/build_ocr.sh); this app has no OCR"

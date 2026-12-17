@@ -73,7 +73,7 @@ jobs:
     outputs:
       image: ${{ steps.files.outputs.image }}
     steps:
-      - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -103,8 +103,8 @@ jobs:
           if [ -n "$files" ]; then
             image=false
             # Not web/ or docs/: the image builds the web client as ci.yml's
-            # build-and-test does, from the same lockfile on the same Node,
-            # and copies docs/ in as files nothing in the build or the
+            # build-and-test (server) does, from the same lockfile on the
+            # same Node, and copies docs/ in as files nothing in the build or the
             # smoke test reads. A change to either alone is tested there,
             # and would only make this job build GUFI and the image again.
             while read -r f; do
@@ -136,7 +136,7 @@ jobs:
       # images, npm, Hugging Face for the models, and PyPI's file host for
       # the ONNX embedding packages. Anything else is blocked and shows in
       # the job's StepSecurity report.
-      - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -310,7 +310,7 @@ jobs:
       # Audit, not block, until a release run shows this job's full set
       # (Sigstore and the OIDC token service for the attestation among it).
       # It runs no build code.
-      - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

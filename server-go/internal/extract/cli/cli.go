@@ -32,6 +32,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/mounts"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
@@ -52,6 +53,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	report := fs.String("report", "", "also write the summary to this JSON file")
 	download := fs.Bool("download", false, "read files that are online only (cloud storage placeholders), which downloads them")
 	stage := fs.String("stage", "auto", "copy each document here before reading it: auto (where the knowledge base is on a network share), on, or off")
+	inFlight := fs.String("in-flight", "", "keep this file naming the files being read, one a line")
+	leaveOut := fs.String("leave-out", "", "a list of files not to read for the memory limit, as AddLeftOut writes it")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -62,7 +65,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *kb == "" || *cache == "" || fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "usage: studio-server extract --kb-root DIR --extract-cache DIR [--subdir REL] [--no-recurse] [--skip-file FILE] [--skip-types-file FILE] [--jobs N] [--progress] [--no-ocr] [--no-documents] [--pdf-reader auto|pdftotext|pypdf] [--soffice PATH] [--extractors FILE] [--report FILE] [--download] [--stage auto|on|off]")
+		fmt.Fprintln(stderr, "usage: studio-server extract --kb-root DIR --extract-cache DIR [--subdir REL] [--no-recurse] [--skip-file FILE] [--skip-types-file FILE] [--jobs N] [--progress] [--no-ocr] [--no-documents] [--pdf-reader auto|pdftotext|pypdf] [--soffice PATH] [--extractors FILE] [--report FILE] [--download] [--stage auto|on|off] [--in-flight FILE] [--leave-out FILE]")
 		return 2
 	}
 	var skip map[string]bool
@@ -99,7 +102,26 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 	var outMu sync.Mutex
 	var last time.Time
-	opts := extract.PassOptions{KBRoot: *kb, CacheRoot: *cache, Subdir: *subdir, NoRecurse: *noRecurse, Skip: skip, SkipTypes: types}
+	opts := extract.PassOptions{KBRoot: *kb, CacheRoot: *cache, Subdir: *subdir, NoRecurse: *noRecurse, Skip: skip, SkipTypes: types, InFlight: *inFlight}
+	// The share of the Studio's memory limit the server gave this pass.
+	if l := memlimit.Tool(); l > 0 {
+		// A pass left running by a server that died is outside any
+		// Studio's limit, and the server started again runs its own.
+		studio := memlimit.Watch(ctx, os.Getppid(), os.Getppid, func() {
+			fmt.Fprintln(stderr, "extract: the server that started this pass is gone; stopping")
+			os.Exit(3)
+		})
+		opts.Budget = &memlimit.Budget{Limit: l, Whole: memlimit.Limit(), Studio: studio}
+		extract.CleanStages()
+	}
+	if *leaveOut != "" {
+		l, err := extract.ReadLeftOut(*leaveOut, memlimit.Tool())
+		if err != nil {
+			fmt.Fprintf(stderr, "extract: %v\n", err)
+			return 2
+		}
+		opts.LeftOut = l
+	}
 	if *progress {
 		// At most a few lines a second, and always the first and last.
 		opts.Progress = func(done, total int) {
