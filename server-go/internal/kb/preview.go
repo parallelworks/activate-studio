@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // MIME is preview.ts's table: what a file is served as.
@@ -151,7 +153,10 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (strin
 	cmd.Env = append(os.Environ(), "HOME="+home)
 	var se strings.Builder
 	cmd.Stderr = &se
-	if err := cmd.Run(); err != nil {
+	if err := memlimit.RunNeeding(cmd, 256<<20); err != nil {
+		if e := memoryError(err); e != nil {
+			return "", e
+		}
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			msg := fmt.Sprintf("LibreOffice is not available on this deployment (%s not found), so Word, PowerPoint and Excel files cannot be rendered here.", shown)
 			switch runtime.GOOS {
@@ -260,7 +265,10 @@ func (p *Previews) PagePNG(ctx context.Context, abs, lib, rel string, page, dpi 
 	cmd := exec.CommandContext(cctx, "pdftoppm", "-f", n, "-l", n, "-r", strconv.Itoa(dpi), "-png", pdf, filepath.Join(dir, "p"))
 	var se strings.Builder
 	cmd.Stderr = &se
-	if err := cmd.Run(); err != nil {
+	if err := memlimit.Run(cmd); err != nil {
+		if e := memoryError(err); e != nil {
+			return "", e
+		}
 		if e := popplerMissing(err, "pdftoppm"); e != nil {
 			return "", e
 		}
@@ -348,4 +356,13 @@ func ForgetRenderings(indexBase, key string) {
 	if key != "" {
 		os.RemoveAll(Roots{IndexBase: indexBase}.Renderings(key))
 	}
+}
+
+// memoryError is a render the Studio's memory limit held back or stopped,
+// as the page gets it (503: try again), nil for any other failure.
+func memoryError(err error) error {
+	if memlimit.IsMemory(err) {
+		return Error(503, "%s", err.Error())
+	}
+	return nil
 }

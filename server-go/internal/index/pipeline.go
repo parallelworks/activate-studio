@@ -140,6 +140,7 @@ func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
 		class = memlimit.Index
 	}
 	r.mem = memlimit.Track(class)
+	memlimit.Prepare(cmd, class)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("%s: %s", t.name, err.Error())
 	}
@@ -497,7 +498,7 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	// GUFI built under Cygwin splits paths on "/" only: given C:\kb it
 	// named the tree it wrote "C:\kb" instead of "kb".
 	args = append(args, "--skip-file", ix.P.SkipFile, filepath.ToSlash(src), filepath.ToSlash(dest))
-	_, err := c.runTool(nil, tool{
+	gufi := tool{
 		name: "gufi_dir2index", cmd: filepath.Join(ix.P.GufiBin, "gufi_dir2index"), args: args, env: ix.gufiEnv(nil, false),
 		onDenied: func(paths []string) {
 			paths = slices.DeleteFunc(paths, staging.In)
@@ -520,7 +521,39 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 				}
 			}
 		},
-	})
+	}
+	// Stopped for the memory limit (memlimit.Govern), the walk starts
+	// over once the memory is back, a few times: it keeps nothing.
+	_, r, err := c.runToolR(nil, gufi)
+	for try := 1; err != nil && try <= 3 && !c.aborted(); try++ {
+		stop, stopped := r.memStopped()
+		if !stopped {
+			break
+		}
+		// Stopped for others' sake (work waiting to start, the computer):
+		// it waits for the room, and that is not one of its tries.
+		if stop.Cause != memlimit.CauseLimit {
+			if err = c.waitForMemory(stop, try, "walking the folders", ph.say); err != nil {
+				break
+			}
+			try--
+			umu.Lock()
+			unmade = nil
+			umu.Unlock()
+			_, r, err = c.runToolR(nil, gufi)
+			continue
+		}
+		c.log(fmt.Sprintf("memory limit: the Studio held %s of %s while the folders were walked; walking them again in a moment", memlimit.Bytes(stop.Total), memlimit.Bytes(stop.Limit)))
+		select {
+		case <-c.ctx.Done():
+			err = ErrCancelled
+		case <-time.After(time.Duration(try) * 10 * time.Second):
+			umu.Lock()
+			unmade = nil
+			umu.Unlock()
+			_, r, err = c.runToolR(nil, gufi)
+		}
+	}
 	close(done)
 	if err != nil {
 		return "", err
@@ -823,11 +856,16 @@ func (c *jobCtx) extractWithinLimit(cmd string, args, env []string, progress fun
 	}
 	flight.Close()
 	defer os.Remove(flight.Name())
-	done, lastDone := 0, 0
+	done, lastDone, all := 0, 0, 0
 	track := func(d, total int, step *string) {
-		done = d
+		done, all = d, total
 		if progress != nil {
 			progress(d, total, step)
+		}
+	}
+	show := func(step string) {
+		if progress != nil {
+			progress(done, all, &step)
 		}
 	}
 	waits, suspect := 0, ""
@@ -851,28 +889,27 @@ func (c *jobCtx) extractWithinLimit(cmd string, args, env []string, progress fun
 			waits = 0
 		}
 		lastDone = done
-		if jobs > 1 {
+		// Only a stop for the pass's own size reads fewer at a time or
+		// blames a file. One that made room for other work, or for the
+		// computer, or that work of the moment (pages, terminals) took
+		// over the line, is waited out, as is one where the rest of the
+		// Studio held most of the memory.
+		others := stop.Passing() || stop.RSS < share/2
+		if jobs > 1 && !others {
 			jobs = max(1, jobs/2)
 			c.log(fmt.Sprintf("memory limit: the Studio held %s of %s; reading the documents %d at a time", memlimit.Bytes(stop.Total), memlimit.Bytes(stop.Limit), jobs))
 			continue
 		}
 		rels := extract.ReadInFlight(flight.Name())
-		if stop.Low || stop.RSS < share/2 || len(rels) == 0 {
+		if others || len(rels) == 0 {
 			// The rest of the Studio (pages being drawn, searches) or of
 			// the computer held the memory, not this pass's file: again
 			// once that has passed.
-			if waits++; waits > 20 {
-				return nil, fmt.Errorf("reading the documents kept running out of memory under the Studio's limit, %s (STUDIO_MEMORY_LIMIT)", memlimit.Describe())
-			}
-			why := fmt.Sprintf("the Studio held %s of %s, the documents pass %s of it", memlimit.Bytes(stop.Total), memlimit.Bytes(stop.Limit), memlimit.Bytes(stop.RSS))
-			if stop.Low {
-				why = "the computer was running out of memory"
-			}
-			c.log("memory limit: " + why + "; reading on in a moment")
-			select {
-			case <-c.ctx.Done():
-				return nil, ErrCancelled
-			case <-time.After(5 * time.Second):
+			// It waits as long as that lasts, longer each time, never
+			// failing the index for memory this pass does not hold.
+			waits++
+			if err := c.waitForMemory(stop, waits, "reading the documents", show); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -888,6 +925,68 @@ func (c *jobCtx) extractWithinLimit(cmd string, args, env []string, progress fun
 			return nil, err
 		}
 		c.log("memory limit: left out " + strings.Join(rels, ", ") + ": " + extract.ReasonMemory)
+	}
+}
+
+// memoryWait is how long a pass waits for room the server and its
+// services alone leave it before the index fails, and memoryPause the
+// least it waits after a first stop (twice it after a second, and so on,
+// up to a minute).
+var (
+	memoryWait  = 10 * time.Minute
+	memoryPause = 5 * time.Second
+	// What the Governor measures, as the tests give it.
+	roomForIndex       = memlimit.RoomForIndex
+	roomBesideServices = memlimit.RoomBesideServices
+	memoryUsed         = memlimit.Used
+)
+
+const indexNeed = memlimit.IndexNeed
+
+// waitForMemory waits, after stop, until the rest of the Studio leaves an
+// indexing pass room under the stop line and the Studio need not give way
+// to the computer, saying so in the log and the job's status. Work of the
+// moment (pages, terminals, tool calls) ends, so while only that holds the
+// room it waits as long as it takes. It fails the index only once the
+// server and its long-lived services alone have left too little room for
+// memoryWait together: then waiting would never end, and the limit is too
+// small for this Studio.
+func (c *jobCtx) waitForMemory(stop memlimit.Stop, waits int, what string, show func(step string)) error {
+	why := fmt.Sprintf("the rest of the Studio held %s of %s", memlimit.Bytes(stop.Total-min(stop.RSS, stop.Total)), memlimit.Bytes(stop.Limit))
+	switch stop.Cause {
+	case memlimit.CauseComputer:
+		why = "the computer was running out of memory"
+	case memlimit.CauseRoom:
+		why = "pages and other work waiting to start needed the room"
+	}
+	c.log(fmt.Sprintf("memory limit: %s; waiting for memory before %s again", why, what))
+	show("waiting for memory: " + why)
+	// At least a moment, longer each time, so a pass stopped for the
+	// computer's sake does not start again into the same pressure.
+	pause := min(time.Duration(max(waits, 1))*memoryPause, time.Minute)
+	var short time.Time // since when the services alone leave too little
+	for {
+		select {
+		case <-c.ctx.Done():
+			return ErrCancelled
+		case <-time.After(pause):
+		}
+		pause = min(time.Second, memoryPause)
+		u := memoryUsed()
+		if roomForIndex() >= indexNeed && !u.Yield {
+			return nil
+		}
+		if roomBesideServices() >= indexNeed {
+			short = time.Time{}
+			continue
+		}
+		if short.IsZero() {
+			short = time.Now()
+		}
+		if time.Since(short) > memoryWait {
+			return fmt.Errorf("the index waited %s for memory: the server and its services hold %s of the Studio's limit, %s, and indexing needs %s more (STUDIO_MEMORY_LIMIT, or Settings, Indexing, Building)",
+				memoryWait, memlimit.Bytes(u.Server+u.ByClass["service"]), memlimit.Describe(), memlimit.Bytes(indexNeed))
+		}
 	}
 }
 
@@ -1296,19 +1395,33 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 	}
 	// Stopped for the memory limit (memlimit.Govern): again with half the
 	// workers, the passages embedded so far kept in the cache.
-	for jobs := c.threads; err != nil && jobs > 1 && !c.aborted(); {
-		if _, stopped := r.memStopped(); !stopped {
+	// With one worker, a stop while the rest of the Studio or of the
+	// computer held the memory is waited out, longer each time; only a pass
+	// that alone takes the Studio over its limit fails.
+	for jobs, waits := c.threads, 0; err != nil && !c.aborted(); {
+		stop, stopped := r.memStopped()
+		if !stopped {
 			break
 		}
-		jobs = max(1, jobs/2)
-		c.log(fmt.Sprintf("memory limit: search by meaning held more than its share of %s; embedding with %d workers", memlimit.Describe(), jobs))
+		// As for reading the documents: only a stop for the pass's own
+		// size halves its workers, or at one worker fails it.
+		own := !stop.Passing() && stop.Total-min(stop.RSS, stop.Total) < stop.Limit/2
+		if jobs > 1 && own {
+			jobs = max(1, jobs/2)
+			c.log(fmt.Sprintf("memory limit: search by meaning held more than its share of %s; embedding with %d workers", memlimit.Describe(), jobs))
+		} else {
+			if own {
+				return fmt.Errorf("search by meaning needed more memory than the Studio's limit, %s (STUDIO_MEMORY_LIMIT)", memlimit.Describe())
+			}
+			waits++
+			if err := c.waitForMemory(stop, waits, "embedding", ph.say); err != nil {
+				return err
+			}
+		}
 		t.args = withFlag(t.args, "--jobs", strconv.Itoa(jobs))
 		out, r, err = c.runToolR(ph, t)
 	}
 	if err != nil {
-		if _, stopped := r.memStopped(); stopped {
-			return fmt.Errorf("search by meaning needed more memory than the Studio's limit, %s (STUDIO_MEMORY_LIMIT)", memlimit.Describe())
-		}
 		return err
 	}
 	note, embedded := meaningNote(strings.Join(out, "\n"))

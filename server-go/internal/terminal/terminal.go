@@ -49,6 +49,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
@@ -627,6 +628,7 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	began := time.Now().Add(-time.Second)
 
 	exited := make(chan int, 1)
 	go func() { exited <- ptmx.Wait() }()
@@ -678,6 +680,13 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc) {
 		case <-outputDone:
 		case <-time.After(time.Second):
 		case <-ctx.Done():
+		}
+		// Stopped for the Studio's memory limit: the person reads why.
+		// (Only Linux's Governor stops a terminal; its PTY has a pid.)
+		if p, ok := ptmx.(interface{ Pid() int }); ok && p.Pid() > 0 {
+			if why := memlimit.ReasonFor(p.Pid(), began); why != "" {
+				send(frameOutput, []byte("\r\n"+why+"\r\n"))
+			}
 		}
 		b, _ := json.Marshal(map[string]int{"code": code})
 		send(frameExit, b)

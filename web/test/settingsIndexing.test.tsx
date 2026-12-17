@@ -41,10 +41,21 @@ const INDEX_INFO = {
   location: { current: '/data/index', default: '/data/index', folder: '/home/u/Notes', canChange: true, saved: '' },
 }
 
+const GiB = 2 ** 30
+const MiB = 2 ** 20
+const MEMORY = {
+  limit: { limit: 6 * GiB, of: '50%', source: 'deployment', locked: false, total: 12 * GiB },
+  used: { studio: 900 * MiB, server: 300 * MiB, computerLow: false, pressure: 0, available: 8 * GiB, at: new Date().toISOString() },
+  stops: [{ pid: 9, name: 'studio-server', class: 'indexing', rss: 700 * MiB, total: 6 * GiB, limit: 6 * GiB, computerLow: false, at: new Date().toISOString() }],
+  governed: true,
+  canChange: true,
+  floor: 556 * MiB,
+}
+
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-function stub(info: typeof INDEX_INFO = INDEX_INFO) {
-  const s = { puts: [] as Record<string, unknown>[], indexPuts: [] as unknown[] }
+function stub(info: typeof INDEX_INFO = INDEX_INFO, memory: typeof MEMORY = MEMORY, libraries: unknown[] = []) {
+  const s = { puts: [] as Record<string, unknown>[], indexPuts: [] as unknown[], memoryPuts: [] as unknown[] }
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input).split('?')[0]
     const method = init?.method ?? 'GET'
@@ -55,7 +66,9 @@ function stub(info: typeof INDEX_INFO = INDEX_INFO) {
     if (url === '/api/me/model-key') return reply({ authEnabled: false, single: true, verified: true, mode: 'none' })
     if (url === '/api/index/settings' && method === 'PUT') { s.indexPuts.push(body); return reply({ settings: { ...SETTINGS, ...body }, threads: 8, readers: INDEX_INFO.readers }) }
     if (url === '/api/index/settings') return reply(info)
-    if (url === '/api/config') return reply({ appName: 'Studio', kbLabel: 'My library', signIn: false, libraries: [] })
+    if (url === '/api/config') return reply({ appName: 'Studio', kbLabel: 'My library', signIn: false, libraries })
+    if (url === '/api/memory' && method === 'PUT') { s.memoryPuts.push(body); return reply({ ...memory, limit: { ...memory.limit, limit: body.limit === 'off' ? 0 : 2 * GiB, of: body.limit, source: 'app' } }) }
+    if (url === '/api/memory') return reply(memory)
     if (url === '/api/index/status') return reply({ running: false, job: null, queued: [], last: null, lastBuild: null, runs: [], indexed: true, threads: 8 })
     return reply({})
   }))
@@ -245,4 +258,57 @@ describe('Settings, Indexing', () => {
     expect(await screen.findByText('/data/index')).toBeInTheDocument()
     expect(screen.getByText('The index of My library and its caches, on this computer.')).toBeInTheDocument()
   })
+})
+
+describe('Settings, Indexing, Memory limit', () => {
+  it('shows the limit, where it came from and what the Studio holds, and saves a new one', async () => {
+    const s = stub()
+    at('#view=settings:building')
+    render(<SettingsView />)
+    await screen.findByText('Threads')
+    const field = await screen.findByRole('textbox', { name: 'Memory limit' }, { timeout: 5000 })
+    expect(screen.getByText(/Now: 6\.0 GiB \(50% of 12\.0 GiB\), from the deployment/)).toBeTruthy()
+    expect(screen.getByText(/The Studio holds 900 MiB of it now/)).toBeTruthy()
+    expect(screen.getByText(/Last stopped: studio-server \(indexing, 700 MiB\)/)).toBeTruthy()
+    fireEvent.change(field, { target: { value: '2G' } })
+    const save = screen.getByRole('button', { name: 'Save memory limit' })
+    await act(async () => { fireEvent.click(save) })
+    await waitFor(() => expect(s.memoryPuts).toEqual([{ limit: '2G' }]))
+    expect(await screen.findByText(/Now: 2\.0 GiB, from this setting/)).toBeTruthy()
+  }, 15000)
+
+  it('asks before turning the limit off', async () => {
+    const s = stub()
+    at('#view=settings:building')
+    render(<SettingsView />)
+    await screen.findByText('Threads')
+    const field = await screen.findByRole('textbox', { name: 'Memory limit' }, { timeout: 5000 })
+    expect(screen.getByText(/at least 556 MiB/)).toBeTruthy()
+    fireEvent.change(field, { target: { value: 'off' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save memory limit' })) })
+    expect(await screen.findByText('Turn the memory limit off?')).toBeTruthy()
+    expect(s.memoryPuts).toEqual([])
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn it off' })) })
+    await waitFor(() => expect(s.memoryPuts).toEqual([{ limit: 'off' }]))
+  }, 15000)
+
+  it('is shown, not changeable, to someone who is not an administrator', async () => {
+    stub(INDEX_INFO, { ...MEMORY, canChange: false, stops: [] })
+    at('#view=settings:building')
+    render(<SettingsView />)
+    await screen.findByText('Threads')
+    const field = await screen.findByRole('textbox', { name: 'Memory limit' }, { timeout: 5000 })
+    expect(field).toBeDisabled()
+    expect(screen.getByText('Only an administrator of this Studio can change it.')).toBeTruthy()
+    expect(screen.queryByText(/Last stopped/)).toBeNull()
+  }, 15000)
+
+  it('stays changeable when the main library is read-only, as it is the Studio\'s', async () => {
+    stub(INDEX_INFO, MEMORY, [{ id: 'kb', label: 'My library', primary: true, readOnlyWhy: 'Shared with you read-only' }])
+    at('#view=settings:building')
+    render(<SettingsView />)
+    await screen.findByText('Threads')
+    const field = await screen.findByRole('textbox', { name: 'Memory limit' }, { timeout: 5000 })
+    expect(field).not.toBeDisabled()
+  }, 15000)
 })

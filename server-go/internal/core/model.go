@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/stepmesh"
 )
 
@@ -252,6 +253,10 @@ func (c *Core) model(w http.ResponseWriter, r *http.Request) error {
 			// next request tries again.
 			c.log.Warn("model: STEP meshing stopped at the bound", "path", rel, "bytes", len(buf), "ms", ms)
 			return apierr.New(422, "this STEP file is too complex to preview")
+		case memlimit.IsMemory(err):
+			// Held back for the memory limit: a 503, which the viewer
+			// shows as "try again in a moment".
+			return apierr.New(503, "%s", err.Error())
 		case err != nil:
 			c.log.Warn("model: STEP meshing failed", "path", rel, "bytes", len(buf), "ms", ms, "err", err)
 			return err

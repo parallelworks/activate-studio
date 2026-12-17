@@ -194,6 +194,7 @@ func (s *service) start(ctx context.Context, bin string) error {
 		modelKeyEnv+"="+key)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	ownGroup(cmd)
+	memlimit.Prepare(cmd, memlimit.Service)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("URSA's dashboard could not start: %w", err)
 	}

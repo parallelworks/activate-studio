@@ -683,6 +683,11 @@ func (h *phaseH) start(total int) error {
 	return nil
 }
 
+// say shows step under the phase, its counts as they are.
+func (h *phaseH) say(step string) {
+	h.c.with(func(*IndexJob) { h.p.Step = &step })
+}
+
 func (h *phaseH) progress(done, total int, step *string) {
 	h.c.with(func(*IndexJob) {
 		h.p.Done, h.p.Total = done, total
