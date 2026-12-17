@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/wailsapp/go-webview2/pkg/edge"
 	"golang.org/x/sys/windows"
 )
 
@@ -67,6 +68,7 @@ var (
 var darkMenu = struct {
 	mu                sync.Mutex
 	hwnd, orig        uintptr
+	chrome            *edge.Chromium // the main window's web view, for focus
 	dark              bool
 	bg, hot           uintptr // brushes, while dark
 	inkColor, grayInk int32   // COLORREF, while dark
@@ -134,6 +136,8 @@ func attachMenuBar(ctx context.Context) {
 			return
 		}
 		darkMenu.hwnd, darkMenu.orig = hwnd, old
+		c, _ := fieldOf(ctx.Value("frontend"), "chromium")
+		darkMenu.chrome, _ = c.(*edge.Chromium)
 		darkMenu.mu.Unlock()
 		// Unlocked: DrawMenuBar paints through menuBarProc, which takes the lock.
 		procDrawMenuBar.Call(hwnd) // in the colors paintBar may have set already
@@ -222,9 +226,19 @@ func lighten(c int32, by float64) int32 {
 
 func menuBarProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	darkMenu.mu.Lock()
-	dark, orig := darkMenu.dark, darkMenu.orig
+	dark, orig, chrome := darkMenu.dark, darkMenu.orig, darkMenu.chrome
 	bg, hot, ink, gray := darkMenu.bg, darkMenu.hot, darkMenu.inkColor, darkMenu.grayInk
 	darkMenu.mu.Unlock()
+	// Wails answers WM_SETFOCUS with the web view's MoveFocus and ends the
+	// process when that fails (go-webview2's errorCallback calls os.Exit). It
+	// can fail as a pop-up's web view closes and the window takes the focus
+	// back, so the focus is given here and a failure only leaves it unmoved.
+	if msg == wmSetFocus && chrome != nil {
+		if ctl := chrome.GetController(); ctl != nil {
+			_ = ctl.MoveFocus(edge.COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+		}
+		return 0
+	}
 	if dark && bg != 0 {
 		switch msg {
 		case wmUahDrawMenu:

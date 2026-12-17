@@ -128,6 +128,8 @@ public static class StudioWin {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr h, bool enable);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
   [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr h);
   [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr m);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr m, uint item, StringBuilder s, int n, uint flags);
@@ -1569,6 +1571,15 @@ while ((Get-Date) -lt `$deadline) {
     foreach ($pw in @([StudioWin]::Windows([uint32]$h3.Process.Id) | Where-Object { [StudioWin]::Class($_) -eq 'ACTIVATEStudioPopup' })) {
       [void][StudioWin]::PostMessage($pw, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     }
+    # The window taking the focus when its web view cannot (MoveFocus fails
+    # on a disabled window, as it did once as a pop-up closed): Wails would
+    # end the program over it; the app gives the focus itself and goes on.
+    [void][StudioWin]::EnableWindow($hw, $false)
+    $res = [IntPtr]::Zero
+    [void][StudioWin]::SendMessageTimeout($hw, 0x0007, [IntPtr]::Zero, [IntPtr]::Zero, 0x0002, 5000, [ref]$res)
+    [void][StudioWin]::EnableWindow($hw, $true)
+    Start-Sleep -Seconds 2
+    Check 'the window given the focus while its web view cannot take it keeps running' { -not $h3.Process.HasExited }
     # One left open closes with the window below.
     [void](Ask $h3 "(()=>{const w=window.open('','_blank','popup');if(!w)return 'refused';w.location.href=location.origin+'/#view=library';return 'opened'})()")
     $script:left = @()
