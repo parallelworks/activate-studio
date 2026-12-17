@@ -57,5 +57,10 @@ func dispatchSubcommand() (int, bool) {
 	if l := memlimit.Tool(); l > 0 {
 		debug.SetMemoryLimit(int64(l / 10 * 8))
 	}
+	// An indexing pass left behind by a server that died would run outside
+	// any Studio's limit, beside the pass the server started again runs.
+	if os.Args[1] == "extract" || os.Args[1] == "embed" {
+		memlimit.FollowParent()
+	}
 	return c.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr), true
 }
