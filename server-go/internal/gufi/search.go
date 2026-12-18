@@ -275,13 +275,6 @@ func FtsExprBare(query string) (string, bool) {
 	return strings.Join(parts, " OR "), true
 }
 
-const ftsColumns = `rpath(sname, sroll)||'/'||vrpentries.name, vrpentries.name, size, mtime, ` +
-	`replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ')`
-
-func ftsFrom(expr string) string {
-	return `FROM vrpentries INNER JOIN words ON inode=CAST(tinode AS TEXT) WHERE wordf MATCH ` + q(expr)
-}
-
 // walkEntries reads the rows of GUFI's vrpentries, a folder's own entries
 // and those it rolled up, with only the columns the walk uses. vrpentries
 // joins every summary and entry column through two nested views and a
@@ -332,9 +325,10 @@ func PassageSnippet(s string) string {
 
 const jsSpaceChars = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
-// FtsSQL is full-text search's per-directory SQL for an fts5 expression.
+// FtsSQL is full-text search's per-directory SQL for an fts5 expression,
+// after WordsInit.
 func FtsSQL(expr string, limit int) string {
-	return fmt.Sprintf("SELECT %s %s ORDER BY bm25(words), 1 LIMIT %d;", ftsColumns, ftsFrom(expr), limit)
+	return WordsBest("", "", expr, limit)
 }
 
 // NamesSQL is name search's per-directory SQL, or "" when the query names
@@ -949,6 +943,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		capSQL = fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors)
 	}
 	I := []string{"CREATE TABLE t (" + cols + ");"}
+	if studioWords || (external != "" && expr != "") {
+		I = append(I, WordsInit)
+	}
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
 	}
@@ -1048,24 +1045,44 @@ func heldCases(per []modelVector) string {
 // bestWords is a folder's k best rows of the fts5 table from (named table)
 // for expr, matched on match, as rows of kind 'f'. inode and mtime are the
 // table's keys of a file; mtime is "" where it keeps none.
-//
-// The entries have no index on inode, so each row matched to its file is a
-// scan of them, and a common word in a folder of thousands of files took
-// seconds. Only the matches ranked no worse than the k-th are matched:
-// those m holds are each of a file that counts, so the k best rows are
-// among them, and ranks tied at the last place are still told apart by
-// path. LIMIT -1 keeps m a table of its own, which bm25 and snippet need.
 func bestWords(from, table, match string, column int, inode, mtime, expr string, k int, and func(string) string, entries string) string {
-	keys, files, on := inode, "e.inode", "e.inode = m.i"
-	cols := inode + " AS i"
+	return wordsBest("INSERT INTO t ", "'f', k.b, ", from, table, match, column, inode, mtime, expr, k, and("e."), entries)
+}
+
+// WordsInit makes the tables wordsBest gathers a folder's matches in, each
+// with an index on its file's keys: once per walk thread (-I). wm_t keys
+// a file by its inode as text, as the Studio's words table does; wm_n by
+// inode and mtime as integers, as GUFI's external databases do.
+const WordsInit = "CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); " +
+	"CREATE TEMP TABLE wm_n (r INTEGER, i INTEGER, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t);"
+
+// wordsBest is the statements that write, after into, a folder's k best
+// rows of the fts5 table from by bm25, then path, each as sel then path,
+// name, size, mtime and snippet: the rows of a join of every match to its
+// file, keeping the files filter keeps. They need WordsInit's tables.
+//
+// The entries have no index on inode, so a join led by the matches scans
+// them once for each match, and a common word in a folder of thousands of
+// files took seconds. gufi_query turns SQLite's automatic indexes off, so
+// the matches go into a table with an index of its own, and the entries
+// lead: they are read once, each looked up among the matches. A folder
+// without a match reads no entries (EXISTS), and snippet is worked out
+// only for the rows kept, by rowid.
+func wordsBest(into, sel, from, table, match string, column int, inode, mtime, expr string, k int, filter, entries string) string {
+	m, keys, cols, on := "wm_t", "r, i, b", inode, "m.i = e.inode"
 	if mtime != "" {
-		keys, files, on = "("+inode+", "+mtime+")", "e.inode, e.mtime", "e.inode = m.i AND e.mtime = m.t"
-		cols += ", " + mtime + " AS t"
+		m, keys, cols, on = "wm_n", "r, i, t, b", inode+", "+mtime, on+" AND m.t = e.mtime"
 	}
-	return fmt.Sprintf("INSERT INTO t WITH m AS (SELECT %s, bm25(%s) AS b, replace(replace(snippet(%s, %d, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') AS x ", cols, table, table, column) +
-		fmt.Sprintf("FROM %s WHERE %s MATCH %s AND %s IN (SELECT %s FROM %s e WHERE 1%s) LIMIT -1) ", from, match, q(expr), keys, files, entries, and("e.")) +
-		"SELECT 'f', m.b, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, m.x " +
-		fmt.Sprintf("FROM m CROSS JOIN %s e ON %s WHERE m.b <= coalesce((SELECT b FROM m ORDER BY b LIMIT 1 OFFSET %d), 9e999)%s ORDER BY 2, 3 LIMIT %d;", entries, on, max(0, k-1), and("e."), k)
+	return fmt.Sprintf("DELETE FROM %s; INSERT INTO %s (%s) SELECT rowid, %s, bm25(%s) FROM %s WHERE %s MATCH %s; ", m, m, keys, cols, table, from, match, q(expr)) +
+		fmt.Sprintf("%sWITH k AS (SELECT m.r, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM %s e CROSS JOIN %s m ON %s WHERE EXISTS (SELECT 1 FROM %s)%s ORDER BY 2, 3 LIMIT %d) ", into, entries, m, on, m, filter, k) +
+		fmt.Sprintf("SELECT %sk.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(%s, %d, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM %s WHERE %s MATCH %s AND rowid = k.r) FROM k ORDER BY k.b, k.p;", sel, table, column, from, match, q(expr))
+}
+
+// WordsBest is wordsBest over the Studio's words table and a folder's
+// vrpentries, for the searches that build their own statements; they run
+// WordsInit first.
+func WordsBest(into, sel, expr string, k int) string {
+	return wordsBest(into, sel, "words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, k, "", "vrpentries")
 }
 
 // commonExternal is the walk's reading of GUFI's common external database
@@ -1149,12 +1166,6 @@ func nearestExternal(kind, query, model string, width, k int, and func(string) s
 	}
 }
 
-// FTSColumns, FTSFrom and ChunkSnippet are the word and passage SQL other
-// packages build their own walks from (searchWordsAndNames, searchVector).
-const FTSColumns = ftsColumns
-
-// FTSFrom is FTS_FROM(expr).
-func FTSFrom(expr string) string { return ftsFrom(expr) }
-
-// ChunkSnippet is CHUNK_SNIPPET.
+// ChunkSnippet is CHUNK_SNIPPET, the passage SQL searchVector builds its
+// walk from.
 func ChunkSnippet() string { return chunkSnippet }

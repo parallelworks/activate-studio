@@ -89,7 +89,7 @@ func TestSearchWalksOnlyFoldersWithEntries(t *testing.T) {
 				}
 				if strings.Contains(c.Command, "--path-list /dev/stdin") {
 					list = true
-					if strings.Contains(c.Command, "WHERE EXISTS") {
+					if strings.Contains(c.Command, "WHERE EXISTS (SELECT 1 FROM walk_files)") {
 						t.Errorf("a walk over a path list keeps the files gate: %s", c.Command)
 					}
 				}

@@ -260,9 +260,9 @@ func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit,
 		G = append(G, fmt.Sprintf("SELECT 'n', r, p, n, s, m, '' FROM (SELECT * FROM an ORDER BY r, p LIMIT %d)", nameTotal))
 	}
 	if words {
-		I = append(I, "CREATE TABLE tf ("+ftsCols+");")
+		I = append(I, "CREATE TABLE tf ("+ftsCols+");", gufi.WordsInit)
 		K = append(K, "CREATE TABLE af ("+ftsCols+");")
-		E = append(E, fmt.Sprintf("INSERT INTO tf SELECT bm25(words), %s %s ORDER BY 1, 2 LIMIT %d;", gufi.FTSColumns, gufi.FTSFrom(expr), ftsLimit), trim("tf", ftsTotal))
+		E = append(E, gufi.WordsBest("INSERT INTO tf ", "k.b, ", expr, ftsLimit), trim("tf", ftsTotal))
 		J = append(J, "INSERT INTO af SELECT * FROM tf;")
 		G = append(G, fmt.Sprintf("SELECT 'f', r, p, n, s, m, x FROM (SELECT * FROM af ORDER BY r, p LIMIT %d)", ftsTotal))
 	}

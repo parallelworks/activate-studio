@@ -8,15 +8,25 @@ import (
 	"testing"
 )
 
-// The best matches are picked before any is matched to its file. Matching
-// each by a scan of the folder's entries took 3.6 s for a word in 5,394 of
-// a folder's 6,090 files.
-func TestWordMatchesArePickedBeforeTheirFiles(t *testing.T) {
+// Each statement that reads words reads a folder's entries once, looking
+// each up among the matches in an indexed table (gufi_query turns SQLite's
+// automatic indexes off), and makes snippets of the rows kept alone.
+// Matching each match by a scan of the entries took 3.6 s for a word in
+// 5,394 of a folder's 6,090 files.
+func TestWordMatchesReadTheEntriesOnce(t *testing.T) {
 	pat := `\.db$`
 	for _, refine := range []*RefineSpec{nil, {Name: "report", Text: "budget", Match: "all"}} {
 		all := strings.Join(OnePassStages("budget", WalkLimits{Words: 10, WordsPerDir: 7, StudioText: true, External: &pat}, []string{"/ix"}, nil, refine), " ")
-		if n := strings.Count(all, "m.b <= coalesce((SELECT b FROM m ORDER BY b LIMIT 1 OFFSET 6), 9e999)"); n != 3 {
-			t.Errorf("refined %v: %d of the 3 statements that read words pick the best first:\n%s", refine != nil, n, all)
+		if !strings.Contains(all, WordsInit) {
+			t.Errorf("refined %v: the walk makes no tables for the matches:\n%s", refine != nil, all)
+		}
+		for _, want := range []string{" e CROSS JOIN wm_", "WHERE EXISTS (SELECT 1 FROM wm_", "AND rowid = k.r)"} {
+			if n := strings.Count(all, want); n != 3 {
+				t.Errorf("refined %v: %d of the 3 statements that read words have %q:\n%s", refine != nil, n, want, all)
+			}
+		}
+		if strings.Contains(all, "IN (SELECT e.inode") {
+			t.Errorf("refined %v: a statement reads the entries twice:\n%s", refine != nil, all)
 		}
 	}
 }
@@ -124,6 +134,28 @@ func TestWordMatchesAreTheRowsOfAFullJoin(t *testing.T) {
 					}
 					if len(want) == 0 || strings.Join(rows, "\n") != strings.Join(want, "\n") {
 						t.Errorf("%s limit %d, refined %v, direct %v, %s:\n got %d rows\n%s\nwant %d rows\n%s", c.name, limit, refine != nil, direct, db, len(rows), strings.Join(rows, "\n"), len(want), strings.Join(want, "\n"))
+					}
+					if c.name == "words" && refine == nil && !direct {
+						// The statements SearchWordsAndNames and the gufi_vt
+						// search (FtsSQL) send: the same rows, FtsSQL's
+						// without bm25.
+						var bare []string
+						for _, w := range want {
+							bare = append(bare, w[strings.Index(w, "|")+1:])
+						}
+						for _, o := range []struct {
+							sql  string
+							cols int
+							want []string
+						}{{WordsBest("", "k.b, ", "quokka", limit), 6, want}, {FtsSQL("quokka", limit), 5, bare}} {
+							var got []string
+							for _, r := range ParseRows(run(ToolQuery, "", "-n", "1", "-d", Delim, "-I", WordsInit, "-E", o.sql, dir), o.cols) {
+								got = append(got, strings.Join(r, "|"))
+							}
+							if strings.Join(got, "\n") != strings.Join(o.want, "\n") {
+								t.Errorf("limit %d, %s:\n got %d rows\n%s\nwant %d rows\n%s", limit, o.sql, len(got), strings.Join(got, "\n"), len(o.want), strings.Join(o.want, "\n"))
+							}
+						}
 					}
 				}
 			}
