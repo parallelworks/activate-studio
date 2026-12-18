@@ -36,8 +36,16 @@ if [ -n "${EXTRA_PACKAGES:-}" ]; then
       apt-get install -y -qq --no-install-recommends $EXTRA_PACKAGES >/dev/null
     fi
   else
-    # shellcheck disable=SC2086
-    dnf install -y -q --setopt=install_weak_deps=False $EXTRA_PACKAGES >/dev/null
+    # A mirror in the middle of an update can fail an install (as on the day
+    # an image is published); retried with fresh metadata, as test_install.sh does.
+    wait=2 refresh=""
+    for try in 1 2 3 4 5; do
+      # shellcheck disable=SC2086  # a list of names, and an optional flag
+      dnf install -y -q --setopt=install_weak_deps=False $refresh $EXTRA_PACKAGES >/dev/null && break
+      [ $try = 5 ] && exit 1
+      echo "The install failed (try $try of 5); trying again in $wait s"
+      sleep $wait; wait=$((wait * 2)) refresh=--refresh
+    done
   fi
 else
   echo "Extra packages installed first: none"
