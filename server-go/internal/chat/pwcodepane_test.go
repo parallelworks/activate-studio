@@ -77,7 +77,6 @@ func TestTheCodePagesPaneIsNeverTheStudiosAccount(t *testing.T) {
 	title := "Ada's"
 	m.Conv.CreateWith(&title, "ada", nil, &conversations.PWCodeLink{Site: "local", Session: "s9", CreatedAt: m.Conv.Now()})
 	m.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
-	m.A.Cfg.FrontAuth = true
 	m.Convs.AuthEnabled = func() bool { return true }
 	calls := local.calls + remote.calls
 	for _, c := range []struct {

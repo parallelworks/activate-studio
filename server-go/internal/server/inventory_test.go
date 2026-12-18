@@ -2,123 +2,98 @@ package server
 
 import (
 	"log/slog"
-	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
-	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 )
 
-// TestInventoryMatchesNode reads the Node server's route registrations and
-// checks nodeRoutes lists each of them (the templated fleet and
-// user-library loops expanded).
-func TestInventoryMatchesNode(t *testing.T) {
-	src := "../../../server/src"
-	re := regexp.MustCompile("app\\.(get|post|put|delete|patch)(?:<[^(]*?>)?\\(\\s*['`]([^'`]+)['`]")
-	want := map[string]bool{}
-	filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || !strings.HasSuffix(p, ".ts") {
-			return nil
-		}
-		b, _ := os.ReadFile(p)
-		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
-			paths := []string{m[2]}
-			switch {
-			case strings.Contains(m[2], "${name}"):
-				paths = nil
-				for _, n := range []string{"tick", "pause", "resume", "retire", "message"} {
-					paths = append(paths, strings.ReplaceAll(m[2], "${name}", n))
-				}
-			case strings.Contains(m[2], "${t}"):
-				paths = []string{strings.ReplaceAll(m[2], "${t}", "ssh"), strings.ReplaceAll(m[2], "${t}", "pw")}
-			}
-			for _, p := range paths {
-				p = regexp.MustCompile(`:([A-Za-z_]+)`).ReplaceAllString(p, "{$1}")
-				want[strings.ToUpper(m[1])+" "+p] = true
-			}
-		}
-		return nil
-	})
-	want["GET /api/session-proxy/{host}/{rest...}"] = true // app.route
-	if len(want) == 0 {
-		t.Skip("no Node sources")
+// Every route of the inventory has a handler, so the web app never calls
+// one that is gone.
+func TestInventoryIsServed(t *testing.T) {
+	cfg := testConfig(t, nil)
+	s := New(cfg, slog.New(slog.DiscardHandler), auth.NewFront(cfg, nil, nil))
+	if missing := s.Missing(); len(missing) > 0 {
+		t.Fatalf("no handler for %v", missing)
 	}
-	have := map[string]bool{}
-	for _, r := range nodeRoutes {
-		have[r.method+" "+r.pattern] = true
-	}
-	for k := range want {
-		if !have[k] {
-			t.Errorf("Node route missing from the inventory: %s", k)
-		}
-	}
-	for k := range have {
-		if !want[k] {
-			t.Errorf("inventory route Node no longer has: %s", k)
-		}
-	}
-}
-
-func TestNodeFreeAnswers501ForUnported(t *testing.T) {
-	cfg, _ := config.Load(func(k string) string {
-		return map[string]string{"STUDIO_NODE": "off", "INDEX_BASE": t.TempDir(), "KB_ROOT": t.TempDir(), "STUDIO_WEB_DIST": t.TempDir()}[k]
-	})
-	s := New(cfg, slog.New(slog.DiscardHandler), nil, nil)
-	// Any unported route without a path parameter serves as the example,
-	// so the test holds as routes move to Go.
-	var unported []string
-	for _, k := range s.Unported() {
-		if m, p, _ := strings.Cut(k, " "); m == "GET" && !strings.Contains(p, "{") {
-			unported = append(unported, p)
-		}
-	}
-	type check struct {
+	for _, c := range []struct {
 		method, path string
 		status       int
-	}
-	checks := []check{
+	}{
 		{"GET", "/api/no-such-route", 404},
+		{"POST", "/no-such-page", 404},
 		{"GET", "/healthz", 200},
-	}
-	if len(unported) > 0 {
-		checks = append(checks, check{"GET", unported[0], 501})
-	}
-	for _, c := range checks {
+	} {
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, httptest.NewRequest(c.method, c.path, nil))
 		if w.Code != c.status {
 			t.Errorf("%s %s: %d, want %d (%s)", c.method, c.path, w.Code, c.status, w.Body)
 		}
 	}
-	w := httptest.NewRecorder()
-	s.App.Node().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/x", nil))
-	if w.Code != 501 {
-		t.Errorf("App.Node() without Node: %d", w.Code)
-	}
 }
 
-func TestClientCannotClaimAnInternalCall(t *testing.T) {
-	var got string
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.Header.Get("X-Studio-Internal") + "|" + r.Header.Get("X-Other")
-	}))
-	defer node.Close()
-	cfg, _ := config.Load(func(k string) string {
-		return map[string]string{"INDEX_BASE": t.TempDir(), "KB_ROOT": t.TempDir(), "STUDIO_WEB_DIST": t.TempDir()}[k]
+// The mux registers exactly the inventory's patterns, and with OIDC the
+// front's /api/auth/* routes on top. A route removed, added or renamed
+// fails here even where a wildcard would answer the removed route's path.
+func TestInventoryMatchesRegistered(t *testing.T) {
+	cfg := testConfig(t, nil)
+	s := New(cfg, slog.New(slog.DiscardHandler), auth.NewFront(cfg, nil, nil))
+	checkRegistered(t, "without OIDC", s.routes.patterns, inventoryPatterns())
+
+	cfg = testConfig(t, map[string]string{
+		"OIDC_ISSUER":    "https://idp.example.org",
+		"OIDC_CLIENT_ID": "studio",
 	})
-	s := New(cfg, slog.New(slog.DiscardHandler), nil, nil)
-	u, _ := url.Parse(node.URL)
-	s.AttachNode(u)
-	r := httptest.NewRequest("GET", "/api/node-only", nil)
-	r.Header.Set("X-Studio-Internal", "1")
-	r.Header.Set("X-Other", "kept")
-	s.ServeHTTP(httptest.NewRecorder(), r)
-	if got != "|kept" {
-		t.Fatalf("Node saw %q", got)
+	s = New(cfg, slog.New(slog.DiscardHandler), auth.NewFront(cfg, nil, nil))
+	want := append(inventoryPatterns(),
+		"GET "+auth.LoginPath,
+		"GET "+auth.CallbackPath,
+		"GET "+auth.LogoutPath,
+		"POST "+auth.LogoutPath,
+	)
+	checkRegistered(t, "with OIDC", s.routes.patterns, want)
+}
+
+func testConfig(t *testing.T, extra map[string]string) config.Config {
+	t.Helper()
+	env := map[string]string{"INDEX_BASE": t.TempDir(), "KB_ROOT": t.TempDir(), "STUDIO_WEB_DIST": t.TempDir()}
+	for k, v := range extra {
+		env[k] = v
+	}
+	cfg, err := config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func inventoryPatterns() []string {
+	out := make([]string, 0, len(apiRoutes))
+	for _, r := range apiRoutes {
+		out = append(out, r.method+" "+r.pattern)
+	}
+	return out
+}
+
+func checkRegistered(t *testing.T, what string, got, want []string) {
+	t.Helper()
+	inGot := make(map[string]bool, len(got))
+	for _, p := range got {
+		inGot[p] = true
+	}
+	inWant := make(map[string]bool, len(want))
+	for _, p := range want {
+		inWant[p] = true
+	}
+	for _, p := range want {
+		if !inGot[p] {
+			t.Errorf("%s: %q is in the inventory but no handler registers it", what, p)
+		}
+	}
+	for _, p := range got {
+		if !inWant[p] {
+			t.Errorf("%s: %q is registered but not in the inventory", what, p)
+		}
 	}
 }

@@ -28,7 +28,7 @@ import (
 )
 
 // The cases of libraryBuild.test.mjs and the build cases of
-// omissions.test.mjs, against the Go routes in Node-free mode: the check,
+// omissions.test.mjs, against the Go routes: the check,
 // a build as an index job, the sync, the depth, a rebuild, removal, and a
 // folder the Studio may not read.
 
@@ -89,12 +89,12 @@ func newBuildFixture(t *testing.T) *buildFixture {
 	t.Setenv("STUDIO_EXTRACT_BIN", wrapper)
 	t.Setenv("STUDIO_EMBED_BIN", filepath.Join(dir, "no-embedder"))
 	t.Setenv("HOME", dir)
-	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": testGufi, "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0"}
+	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": testGufi, "SWEEP_INTERVAL_SEC": "0"}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	f.mux = http.NewServeMux()
 	index.Register(f.mux, f.a)
 	Register(f.mux, f.a)
@@ -210,7 +210,14 @@ func TestLibraryBuild(t *testing.T) {
 			t.Fatalf("%v: %v", body, r)
 		}
 	}
-	fail(map[string]any{"sourceRoot": papers, "indexRoot": filepath.Join(papers, "idx")}, "inside the folder being indexed")
+	// Through a link, so the check resolves the index folder's nearest
+	// existing ancestor on every platform: a Mac's temp folder already runs
+	// through /var, but a Linux one does not.
+	linked := filepath.Join(f.dir, "papers-link")
+	if err := os.Symlink(papers, linked); err != nil {
+		t.Fatal(err)
+	}
+	fail(map[string]any{"sourceRoot": linked, "indexRoot": filepath.Join(linked, "idx")}, "inside the folder being indexed")
 	fail(map[string]any{"sourceRoot": f.kb}, "is the main folder")
 	fail(map[string]any{"sourceRoot": filepath.Join(f.base, "x")}, "Studio's own data")
 	put(t, filepath.Join(f.dir, "busy", "other.txt"), "x")
@@ -463,7 +470,8 @@ func TestBuildBesideAnUnreadableFolder(t *testing.T) {
 	if got := f.hits("platypusword", "perm"); !slices.Equal(got, []string{"open/a.md", "open/c.md", "shut/b.md"}) {
 		t.Fatalf("kept as last indexed: %v", got)
 	}
-	if d := f.s.Reg.ReadDenied("perm"); d == nil || !slices.Contains(d.Folders, filepath.Join(src, "shut")) {
+	resolved, _ := filepath.EvalSymlinks(src)
+	if d := f.s.Reg.ReadDenied("perm"); d == nil || !slices.Contains(d.Folders, filepath.Join(resolved, "shut")) {
 		t.Fatalf("denied record: %+v", d)
 	}
 	// Rebuilt beside the unreadable folder, many times: the readable one is
@@ -494,8 +502,7 @@ func TestMissingIndexDirsSkipsWhatCouldNotBeRead(t *testing.T) {
 }
 
 // At start (startLibrarySync), a build a stop cut off is built again and a
-// change of depth a stop cut off is finished; the hook is registered only
-// Node-free, where the Go server owns library builds.
+// change of depth a stop cut off is finished.
 func TestStartResumesInterruptedBuilds(t *testing.T) {
 	f := newBuildFixture(t)
 	papers := filepath.Join(f.dir, "papers")

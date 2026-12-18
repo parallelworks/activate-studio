@@ -1572,19 +1572,11 @@ func plistString(plist, key string) string {
 	return m[1]
 }
 
-// hasServer: the copy holds a server to run, Node's or Go's. A Go copy
-// carries Go's (app/bin/studio-server); the Node files a Node updater looks
-// for may be placeholders there (docs/UPDATES.md, "The Go version").
-func hasServer(res string, nodeExec bool) bool {
-	if executable(filepath.Join(res, "app", "bin", "studio-server")) {
-		return true
-	}
-	node := filepath.Join(res, "node", "bin", "node")
-	ok := isFile(node) && isFile(filepath.Join(res, "app", "server", "dist", "main.js"))
-	if nodeExec {
-		ok = ok && executable(node)
-	}
-	return ok
+// hasServer: the copy holds the Go server to run (app/bin/studio-server).
+// The Node files beside it are only the stand-ins older updaters look for
+// (docs/UPDATES.md, "The Go version"), and no copy runs Node any more.
+func hasServer(res string) bool {
+	return executable(filepath.Join(res, "app", "bin", "studio-server"))
 }
 
 // checkPayload: the unpacked Linux payload is this app, complete, and the
@@ -1609,14 +1601,8 @@ func (u *Updater) checkPayload(dir, version string, relaunch bool) error {
 				return refuse("The new app has no %s.", f)
 			}
 		}
-		if !hasServer(dir, true) {
-			if !isFile(filepath.Join(dir, "node", "bin", "node")) {
-				return refuse("The new app has no node/bin/node.")
-			}
-			if !isFile(filepath.Join(dir, "app", "server", "dist", "main.js")) {
-				return refuse("The new app has no app/server/dist/main.js.")
-			}
-			return refuse("The new app has no executable node.")
+		if !hasServer(dir) {
+			return refuse("The new app has no app/bin/studio-server.")
 		}
 	}
 	if v := u.versionOf(dir); v == "" || !sameVersion(v, version) {
@@ -1675,12 +1661,8 @@ func (u *Updater) checkBundle(dir, version string, relaunch bool) error {
 		if !isFile(filepath.Join(res, "studio-run.sh")) {
 			return refuse("The new app has no Resources/studio-run.sh.")
 		}
-		if !hasServer(res, false) {
-			for _, f := range []string{"node/bin/node", "app/server/dist/main.js"} {
-				if !isFile(filepath.Join(res, f)) {
-					return refuse("The new app has no Resources/%s.", f)
-				}
-			}
+		if !hasServer(res) {
+			return refuse("The new app has no Resources/app/bin/studio-server.")
 		}
 	}
 	if v := u.versionOf(dir); v == "" || !sameVersion(v, version) {

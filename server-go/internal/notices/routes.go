@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
@@ -35,7 +36,7 @@ type Service struct {
 }
 
 // Register serves /api/notices.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	s := New(a.Cfg.IndexBase, a.Cfg.AuthEnabled, sources(a))
 	s.Routes(mux, a)
 }
@@ -48,7 +49,7 @@ func New(indexBase string, authOn func() bool, src Sources) *Service {
 // Routes: the notices, a chat seen, and notices dismissed. Each answers
 // with the notices as they now are, so a page that marks the chat in
 // front of the person asks once.
-func (s *Service) Routes(mux *http.ServeMux, a *app.App) {
+func (s *Service) Routes(mux route.Mux, a *app.App) {
 	h := func(fn func(r *http.Request, owner string) (any, error)) http.HandlerFunc {
 		return platform.Handler(a.Log, func(w http.ResponseWriter, r *http.Request) (any, error) {
 			owner, err := s.owner(r)

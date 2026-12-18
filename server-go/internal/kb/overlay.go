@@ -13,8 +13,8 @@ import (
 // The label overlay (tagsOverlay.ts): labels for filesystems that refuse
 // user xattrs, in INDEX_BASE/tags-overlay.json, keyed by fsid.inode with
 // the file's creation time so a recycled inode is not taken for the old
-// file. The file is shared with the Node server: both read it again when
-// it changes and write it by renaming a temporary file over it.
+// file. It is read again when it changes and written by renaming a
+// temporary file over it; overlays the Node server wrote read the same.
 
 // OverlayEntry is one file's labels.
 type OverlayEntry struct {

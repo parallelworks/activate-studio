@@ -7,18 +7,14 @@ import (
 
 func TestBridge(t *testing.T) {
 	t.Setenv("STUDIO_BRIDGE_SECRET", "")
-	RegisterPrivatePrefix("/api/__bridge/")
-	RegisterNodeEnv("t", func(front string) map[string]string {
-		return map[string]string{"STUDIO_GO_T": "1", "AUTH_HEADER": "module"}
-	})
-	if !IsPrivate("/api/__bridge/x") || IsPrivate("/api/kb/tree") {
+	RegisterPrivatePrefix("/internal/gufi-vt")
+	if !IsPrivate("/internal/gufi-vt") || IsPrivate("/api/kb/tree") {
 		t.Fatal("prefix")
 	}
-	env := NodeEnv(map[string]string{"AUTH_HEADER": "x-studio-identity"}, "http://127.0.0.1:1")
-	if env["STUDIO_GO_T"] != "1" || env["AUTH_HEADER"] != "x-studio-identity" || env["STUDIO_BRIDGE_SECRET"] == "" || env["STUDIO_FRONT_URL"] != "http://127.0.0.1:1" {
-		t.Fatalf("env %v", env)
+	if Secret() == "" {
+		t.Fatal("no secret")
 	}
-	r := httptest.NewRequest("GET", "/api/__bridge/x", nil)
+	r := httptest.NewRequest("POST", "/internal/gufi-vt", nil)
 	if Authorized(r) {
 		t.Fatal("no secret authorized")
 	}

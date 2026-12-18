@@ -95,7 +95,7 @@ One person releases at a time. Tell the others before you start: nothing else me
    - The heading is `## vX.Y (YYYY-MM-DD)`.
    - Each entry is `### Title (#N)`, or `### Title (#N, #M, …)` for several pull requests under one entry (fixes, dependency bumps). What's new links each pull request the heading names.
    - Every pull request merged since the last Stable release is named in the section (dependency bumps under one entry), and the section has at least one entry. `deploy/release_stable.sh` checks both.
-   - "Change log through …" is never an entry. `server/test/changelog.test.mjs` checks that every `## v` heading parses and that every entry carries a pull request number: `pnpm --filter @activate-studio/server build && node --import ./server/test/setup.mjs --test server/test/changelog.test.mjs`.
+   - "Change log through …" is never an entry. The change log tests in `server-go/internal/updates` parse this repository's `CHANGELOG.md`: `cd server-go && go test -run Changelog ./internal/updates`.
 
 3. **Merge it on green, and never ahead of its checks.** Merged up to date with `main`, its commit has the same tree as the pull request's head, so the release script takes the pull request's passed checks and does not wait for `main`'s run.
 

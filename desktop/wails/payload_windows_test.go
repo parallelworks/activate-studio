@@ -25,13 +25,13 @@ func TestTheTreesServerStartsAndStops(t *testing.T) {
 		t.Skip("STUDIO_TEST_TREE names no app folder")
 	}
 	data, kb := t.TempDir(), filepath.Join(t.TempDir(), "ACTIVATE Studio")
-	server, semanticMap := payloadServer(runtime.GOOS, os.Getenv, tree)
+	server, _ := payloadServer(runtime.GOOS, os.Getenv, tree)
 	if server == "" {
 		t.Fatalf("%s has no app\\bin\\studio-server.exe", tree)
 	}
 	events := make(chan ServerEvent, 16)
 	sup := &Supervisor{Tree: tree, AppDir: filepath.Join(tree, "app"), DataDir: data, KBRoot: kb,
-		GoServer: server, SemanticMap: semanticMap, Events: func(e ServerEvent) { events <- e }}
+		Events: func(e ServerEvent) { events <- e }}
 	go sup.Run()
 	t.Cleanup(sup.Stop)
 	deadline := time.After(120 * time.Second)

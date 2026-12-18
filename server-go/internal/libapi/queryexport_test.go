@@ -32,7 +32,7 @@ func TestQueryExportIsTheAdministrators(t *testing.T) {
 		os.WriteFile(filepath.Join(exports, "done.tsv"), []byte("/ix/a.txt\t5\t2026-01-01 00:00:00\n"), 0o644)
 		os.WriteFile(filepath.Join(dir, "secret"), []byte("not an export"), 0o644)
 		os.Symlink(filepath.Join(dir, "secret"), filepath.Join(exports, "link.tsv"))
-		env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+		env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "SWEEP_INTERVAL_SEC": "0",
 			"PW_USER": "owner"}
 		if signIn {
 			env["AUTH_JWKS_URL"] = "http://127.0.0.1:1/jwks"
@@ -43,7 +43,7 @@ func TestQueryExportIsTheAdministrators(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+		a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 		mux := http.NewServeMux()
 		Register(mux, a)
 		for name, u := range map[string]*auth.User{"eve": {ID: "e1", Username: "eve"}, "owner": {ID: "o1", Username: "owner"}, "nobody": nil} {
@@ -107,7 +107,7 @@ func TestQueryExportRefusesWhoMayChangeTheMainLibraryButIsNoAdministrator(t *tes
 	t.Setenv("STUDIO_EXPORT_DIR", exports)
 	os.MkdirAll(exports, 0o755)
 	os.WriteFile(filepath.Join(exports, "theirs.tsv"), []byte("/ix/payroll.xlsx\t5\t2026-01-01 00:00:00\n"), 0o644)
-	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "SWEEP_INTERVAL_SEC": "0",
 		"PW_USER": "owner", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}
 	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
 	mainlib.Getenv = func(k string) string { return env[k] }
@@ -115,7 +115,7 @@ func TestQueryExportRefusesWhoMayChangeTheMainLibraryButIsNoAdministrator(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	mux := http.NewServeMux()
 	Register(mux, a)
 	eve := &auth.User{ID: "e1", Username: "eve"}
@@ -154,7 +154,7 @@ func TestQueryExportEveryoneIsAPerson(t *testing.T) {
 	t.Setenv("QUERY_EXPORTERS", "everyone")
 	os.MkdirAll(exports, 0o755)
 	os.WriteFile(filepath.Join(exports, "done.tsv"), []byte("/ix/a.txt\t5\t2026-01-01 00:00:00\n"), 0o644)
-	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "SWEEP_INTERVAL_SEC": "0",
 		"PW_USER": "owner", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}
 	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
 	mainlib.Getenv = func(k string) string { return env[k] }
@@ -162,7 +162,7 @@ func TestQueryExportEveryoneIsAPerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	mux := http.NewServeMux()
 	Register(mux, a)
 	do := func(r *http.Request) *httptest.ResponseRecorder {
@@ -226,7 +226,7 @@ func TestQueryExportPermitsASavedQuerysLibrary(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ix", "saved-queries.json"), []byte(saved), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "SWEEP_INTERVAL_SEC": "0",
 		"PW_USER": "owner", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}
 	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
 	mainlib.Getenv = func(k string) string { return env[k] }
@@ -234,7 +234,7 @@ func TestQueryExportPermitsASavedQuerysLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	mux := http.NewServeMux()
 	Register(mux, a)
 	r := httptest.NewRequest("POST", "/api/query/export", bytes.NewBufferString(`{"saved":"mine","name":"eve.tsv"}`))
@@ -253,9 +253,9 @@ func TestQueryExportPermitsASavedQuerysLibrary(t *testing.T) {
 // saved names a saved query; the body's own fields go over its payload.
 func TestWithSavedQuery(t *testing.T) {
 	dir := t.TempDir()
-	env := map[string]string{"INDEX_BASE": dir, "STUDIO_NODE": "off", "KB_ROOT": filepath.Join(dir, "kb")}
+	env := map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb")}
 	cfg, _ := config.Load(func(k string) string { return env[k] })
-	s := &Service{a: app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)}
+	s := &Service{a: app.New(cfg, slog.New(slog.DiscardHandler), nil)}
 	got, err := s.withSaved([]byte(`{"saved":"starter-large","name":"large.tsv","library":"kb"}`))
 	if err != nil {
 		t.Fatal(err)

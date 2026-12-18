@@ -4,10 +4,10 @@
 # passes (prepare.mjs).
 #
 # Both inputs come from the npm registry at exact versions, each checked
-# against the npm integrity hash recorded here (the sha512 the registry and
-# pnpm-lock.yaml give); a mismatch stops the build. They go into a
-# temporary folder; nothing is installed. To move to a new version, change
-# the version and its hash together (npm view PACKAGE@VERSION dist.integrity).
+# against the npm integrity hash recorded here (the sha512 the registry
+# gives); a mismatch stops the build. They go into a temporary folder;
+# nothing is installed. To move to a new version, change the version and
+# its hash together (npm view PACKAGE@VERSION dist.integrity).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
@@ -48,14 +48,6 @@ fetch() {
 }
 fetch occt-import-js "$OCCT_VERSION" "$OCCT_INTEGRITY"
 fetch binaryen "$BINARYEN_VERSION" "$BINARYEN_INTEGRITY"
-
-# The same occt-import-js as server/ installs (pnpm-lock.yaml), so the Go
-# mesher and Node's model.ts read STEP files with one module.
-lock="$root/pnpm-lock.yaml"
-if [ -f "$lock" ] && ! grep -qF "occt-import-js@$OCCT_VERSION:" "$lock"; then
-  echo "build.sh: pnpm-lock.yaml does not pin occt-import-js@$OCCT_VERSION" >&2
-  exit 1
-fi
 
 mkdir -p "$out"
 limit 600 node "$here/prepare.mjs" "$tmp/binaryen/package/index.js" "$tmp/occt-import-js/package/dist/occt-import-js.wasm" "$out/occt-import-js.wasm"

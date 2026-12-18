@@ -35,7 +35,7 @@ cp -r "$MODEL" "$bed/ix/models/minilm-l6"
 
 echo "== the Studio on 127.0.0.1:$PORT"
 # Its own HOME and no pw CLI, so it offers no account's clusters or buckets.
-env HOME="$bed/home" PW_CLI="$bed/no-pw-cli" STUDIO_NODE=off STUDIO_PROJECT_ROOT="$root" \
+env HOME="$bed/home" PW_CLI="$bed/no-pw-cli" STUDIO_PROJECT_ROOT="$root" \
   PORT="$PORT" HOST=127.0.0.1 INDEX_BASE="$bed/ix" KB_ROOT="$bed/kb" GUFI_BIN="$GUFI_BIN" \
   STUDIO_REMOTE_SPAWN="$here/forced.sh" BED="$bed" BED_GUFI="$GUFI_BIN" STUDIO_WEB_DIST="$root/web/dist" \
   "$bed/studio-server" > "$bed/server.log" 2>&1 &

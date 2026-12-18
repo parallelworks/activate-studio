@@ -34,7 +34,7 @@ func (m *Module) toolsRoute(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		o := reqbody.O("name", t.Name, "description", t.Description, "builtin", true, "enabled", !disabled(t.Name), "parameters", t.Parameters,
-			"implementation", "built-in (server/src/chat/tools.ts)")
+			"implementation", "built-in")
 		if c, ok := toolCalls[t.Name]; ok {
 			o.SetValue("calls", c)
 		}
@@ -59,10 +59,6 @@ func (m *Module) toolsRoute(w http.ResponseWriter, r *http.Request) error {
 
 // toolOptions is GET /api/chat/tool-options: the composer's Tools menu.
 func (m *Module) toolOptions(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the viewer is Node's")
-		return nil
-	}
 	options := m.readerToolOptions()
 	var own *string
 	if c := m.platformCred(r); c != nil {
@@ -128,7 +124,7 @@ type toolError struct{ msg string }
 
 func (e *toolError) Error() string { return e.msg }
 
-// executeInGo runs a tool ported to Go; false when the tool is Node's.
+// executeInGo runs a tool; false when no tool has the name.
 func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx) (*Outcome, bool) {
 	fn, builtin := goExecutors[name]
 	remote := !builtin && !isBuiltin(name) && m.mcp.IsRemoteTool(name)

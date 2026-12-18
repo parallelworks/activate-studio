@@ -21,25 +21,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The web client, which every build ships, and the Node server and
-  # indexer, which only the earlier builds carry (STUDIO_SERVER=node or go
-  # in the build scripts); releases ship the Go version (the go job). Two
-  # jobs side by side, the build with the server's tests and the web
-  # client's tests, and build-and-test, the required check, which passes
-  # when both do.
-  build-and-test-server:
-    name: build-and-test (server)
-    # 24.04: ubuntu-latest became 26.04, whose python3 is 3.14, and the
-    # indexer's pinned wheels (indexer/fetch_embed.py) go up to 3.13. Move
-    # to ubuntu-latest again once they cover 3.14.
-    runs-on: ubuntu-24.04
+  build-and-test-deploy:
+    name: build-and-test (deploy)
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       # Dependency installs run package scripts, so allow only GitHub,
-      # nodejs.org (setup-node's fallback), npm, the Ubuntu mirrors
-      # (including the ones apt falls back to when the Azure mirror is
-      # down), and PyPI's file host for the pinned, hash-checked readers and
-      # embedding packages.
+      # nodejs.org (setup-node's fallback) and npm.
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
@@ -51,20 +39,10 @@ jobs:
             results-receiver.actions.githubusercontent.com:443
             nodejs.org:443
             registry.npmjs.org:443
-            files.pythonhosted.org:443
-            azure.archive.ubuntu.com:80
-            archive.ubuntu.com:80
-            archive.ubuntu.com:443
-            security.ubuntu.com:80
-            security.ubuntu.com:443
-            esm.ubuntu.com:443
-            motd.ubuntu.com:443
-            packages.microsoft.com:443
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Node 26 matches the container base image, so a syntax or API level
-      # the image cannot run fails here rather than at deploy time.
+      # Node 26, as package.json's engines asks.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -72,32 +50,9 @@ jobs:
       # it in both places is an error the action refuses to guess through.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # The extraction tests skip what a host cannot do; installing these
-      # means the OCR and pdftotext paths are actually exercised rather
-      # than quietly skipped on every run.
-      - name: install extraction tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tesseract-ocr poppler-utils
-      # The pinned packages beside the indexer, as a clone gets them: the .xls
-      # and .ppt readers, whose tests fail rather than skip without them, and
-      # numpy and the rest, so the semantic map's own build runs in the tests.
-      - name: install the document readers and embedding packages
-        run: python3 indexer/fetch_embed.py --deps indexer/.deps
-
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      # `pnpm test` is test:server then test:web; test:web runs in the job
-      # below.
-      - run: pnpm test:server
-
-      # The container and the bundle ship what `pnpm deploy` produces, not
-      # the workspace. This is where the native binary would go missing or
-      # lose its executable bit, and the app would still start.
-      - name: check the deployed server tree
-        run: |
-          pnpm --filter @activate-studio/server --prod deploy --legacy /tmp/deploy-check
-          node testdata/check-packaging.mjs /tmp/deploy-check
+      - run: pnpm test:deploy
 
   # The web client's suite (test/run-passes.mjs): every file in jsdom, then,
   # on an engine whose Intl is broken as on RHEL 9, every file that used what
@@ -185,17 +140,17 @@ jobs:
   # was cancelled, so the check always reports.
   build-and-test:
     if: ${{ always() }}
-    needs: [build-and-test-server, build-and-test-web]
+    needs: [build-and-test-deploy, build-and-test-web]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: both halves passed
         env:
-          SERVER: ${{ needs.build-and-test-server.result }}
+          DEPLOY: ${{ needs.build-and-test-deploy.result }}
           WEB: ${{ needs.build-and-test-web.result }}
         run: |
-          echo "build-and-test (server): $SERVER, build-and-test (web): $WEB"
-          [ "$SERVER" = success ] && [ "$WEB" = success ]
+          echo "build-and-test (deploy): $DEPLOY, build-and-test (web): $WEB"
+          [ "$DEPLOY" = success ] && [ "$WEB" = success ]
 
   # GUFI 0.8.1 for the go job's tests that need it, which skip without it:
   # the lean build the Linux app carries (sqlite-vec, no llama.cpp), by
@@ -271,8 +226,8 @@ jobs:
   # The Go server (server-go), the server releases ship: vet and tests on
   # Linux, vet for every platform the desktop app targets (the go-crossvet
   # job), and the release binaries built as the build scripts build them.
-  # The tests run with GUFI (the gufi job); those that need Node or the
-  # ONNX runtime skip themselves when those are absent, as here.
+  # The tests run with GUFI (the gufi job); those that need the ONNX
+  # runtime skip themselves when it is absent, as here.
   go:
     needs: gufi
     # Also when the gufi job failed, so that the tests that need GUFI fail
@@ -283,7 +238,7 @@ jobs:
     steps:
       # GitHub (setup-go's version manifest and Go's archives), Go's own
       # download host, the module proxy and checksum database, and the
-      # Ubuntu mirrors for the login shells below.
+      # Ubuntu mirrors for the login shells and extraction tools below.
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
@@ -310,6 +265,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The extraction tests skip what a host cannot do; installing these
+      # means the OCR and pdftotext paths are actually exercised rather
+      # than quietly skipped on every run.
+      - name: install extraction tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr poppler-utils
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server-go/go.mod
@@ -392,17 +354,7 @@ jobs:
         working-directory: server-go
         run: sh scripts/crossvet.sh
 
-  # The server on macOS: its build and its tests, with the Go helper and
-  # rsync tests. The web client's suite runs in jsdom, whose results do not
-  # depend on the host, so it runs on Linux only (build-and-test); its build
-  # (tsc and Vite) is part of `pnpm build` here.
   macos:
-    # The Studio is expected to run from source on a laptop, and macOS is
-    # where that claim rots quietly: a Linux-only assumption in the server
-    # or a tool that exists only under apt shows up here and nowhere else.
-    # GUFI is not built in this job, which takes far longer than the tests
-    # and has its own upstream CI; what is checked is that the server and
-    # web build and the server's suite passes on macOS.
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -415,13 +367,15 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: install extraction tools
         run: brew install tesseract poppler
-      # The helper a library's build on a Mac runs there (cmd/studio-remote),
-      # built and run as darwin-arm64: its text pass, its check of a kit,
-      # and ONNX Runtime's library taken from a wheel.
+      # Among them the helper a library's build on a Mac runs there
+      # (cmd/studio-remote), built and run as darwin-arm64: its text pass,
+      # its check of a kit, and ONNX Runtime's library taken from a wheel.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
+      # The rest of the Go suite runs in the go job: several of its tests
+      # assume a Linux host and fail on a Mac.
       - name: go test (the remote helper)
         working-directory: server-go
         run: go test ./cmd/studio-remote ./internal/remotepass && go test -run 'TestONNXRuntimeFromTheWheel|TestHelperPlatforms' ./internal/userlibs
@@ -443,13 +397,6 @@ jobs:
       - name: go test (the Studio's tools over pw ssh)
         working-directory: server-go
         run: go test -v -run 'Relay|AMessage|SignInOffHasOne' ./internal/chat
-      - name: install the document readers
-        run: python3 indexer/fetch_embed.py --deps indexer/.deps --readers-only
-      # The runner's python3 can be newer than the pinned wheels; the map's
-      # own build is then left to the Linux job, and its tests here skip.
-      - name: install the embedding packages
-        run: python3 indexer/fetch_embed.py --deps indexer/.deps || echo "no pinned wheels for this Python; the semantic map's build tests skip"
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      # `pnpm test` is test:server then test:web.
-      - run: pnpm test:server
+      - run: pnpm test:deploy

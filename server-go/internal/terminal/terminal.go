@@ -52,6 +52,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
@@ -123,7 +124,7 @@ type Routes struct {
 }
 
 // Register registers the terminal's WebSocket route.
-func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
+func Register(mux route.Mux, a *app.App, p *platform.Platform) {
 	pool, _ := libraries.SharedRemote(a)
 	r := &Routes{p: p, a: a, pool: pool, viewer: p.ViewerOf, sameOrigin: sessions.SameOrigin,
 		sections: func() []string { return a.Settings.Effective().Sections },

@@ -42,12 +42,12 @@ func newPartsBed(t *testing.T) *partsBed {
 }
 
 func (b *partsBed) module() *Module {
-	env := map[string]string{"KB_ROOT": b.root, "INDEX_BASE": b.ix, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(b.ix, "no-gufi")}
+	env := map[string]string{"KB_ROOT": b.root, "INDEX_BASE": b.ix, "GUFI_BIN": filepath.Join(b.ix, "no-gufi")}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	return New(app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	return New(app.New(cfg, slog.New(slog.DiscardHandler), nil))
 }
 
 func (b *partsBed) do(person, method, url string, body io.Reader) (int, map[string]any) {

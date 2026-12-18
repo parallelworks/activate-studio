@@ -225,6 +225,15 @@ func padB64(s string) string {
 	return s
 }
 
+// KindOf and Last4 are what a status says of key: "token" for a JWT, else
+// "api-key", and its last four characters.
+func KindOf(key string) string {
+	kind, _ := inspect(strings.TrimSpace(key))
+	return kind
+}
+
+func Last4(key string) string { return last4Of(strings.TrimSpace(key)) }
+
 func last4Of(key string) string {
 	t := strings.TrimRight(key, "=")
 	r := []rune(t)

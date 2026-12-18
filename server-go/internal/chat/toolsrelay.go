@@ -904,9 +904,6 @@ func (t *toolsRelay) answer(msg []byte) string {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "studio-mcp over pw ssh")
-	if !t.m.known() {
-		return fail("This Studio cannot tell whose session this is.")
-	}
 	if t.m.toolsKey(req) == "" {
 		return fail("The Studio has no ACTIVATE sign-in of yours now: sign in with ACTIVATE under Settings, Accounts, then try again.")
 	}

@@ -1,5 +1,6 @@
-// The helper of deploy/linux/test_update_e2e.sh, run with the payload's own
-// Node so that the test host needs no other tool. Nothing here publishes
+// The helper of the bridge tests (deploy/linux/test_go_bridge_e2e.sh and
+// deploy/mac/test_go_bridge_e2e.sh), run with the old release's own Node so
+// that the test host needs no other tool. Nothing here publishes
 // anything: it makes a throwaway signing key, stamps a copy of the payload
 // as a version, and serves release archives on 127.0.0.1 in the shape of
 // GitHub's releases API, for the Studio's update check.

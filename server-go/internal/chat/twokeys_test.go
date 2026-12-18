@@ -33,7 +33,7 @@ type keysStudio struct {
 // server checks, so the keys are Go's; X-Test-User names who asks.
 func newKeysStudio(t *testing.T) *keysStudio {
 	t.Helper()
-	m, _, _, _ := newTestModule(t, map[string]string{"AUTH_JWKS_URL": "https://platform.example/keys", "STUDIO_FRONT_AUTH": "1"})
+	m, _, _, _ := newTestModule(t, map[string]string{"AUTH_JWKS_URL": "https://platform.example/keys"})
 	mux := http.NewServeMux()
 	Register(mux, m.A)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

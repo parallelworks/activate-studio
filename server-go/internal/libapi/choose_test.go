@@ -29,12 +29,12 @@ func TestChooseHere(t *testing.T) {
 	put(t, filepath.Join(dir, "data", "b.md"), "# b\n")
 	put(t, filepath.Join(dir, "index", "db.db"), "")
 	put(t, filepath.Join(dir, "kb", "main.md"), "# main\n")
-	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0"}
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "SWEEP_INTERVAL_SEC": "0"}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &buildFixture{t: t, dir: dir, a: app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil), mux: http.NewServeMux()}
+	f := &buildFixture{t: t, dir: dir, a: app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil), mux: http.NewServeMux()}
 	f.s = New(f.a)
 	Register(f.mux, f.a)
 	t.Cleanup(func() { f.s.builds.stop() })

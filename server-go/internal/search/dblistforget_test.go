@@ -18,12 +18,12 @@ import (
 // it.
 func TestIndexChangeDropsTheListOfIndexFolders(t *testing.T) {
 	kbRoot, base := t.TempDir(), t.TempDir()
-	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": base, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(base, "no-gufi")}
+	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": base, "GUFI_BIN": filepath.Join(base, "no-gufi")}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	Of(a)
 	root := filepath.Join(t.TempDir(), "kb")
 	folder := func(rel string) {

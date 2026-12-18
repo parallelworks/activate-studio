@@ -7,10 +7,8 @@ import (
 	"time"
 )
 
-// JobIDBase is where the Go server's job ids start. Node numbers its own
-// jobs (jobs.ts) from 1 in the same id space, which GET /api/jobs/:id
-// serves for both while Node runs behind the Go server: ids from here up
-// are Go's, the rest Node's.
+// JobIDBase is where job ids start: above the ids the Node server of
+// earlier builds gave its own jobs.
 const JobIDBase = 1 << 20
 
 // Job is jobs.ts's Job, in memory: only interesting while the page that

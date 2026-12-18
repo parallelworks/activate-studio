@@ -8,7 +8,7 @@ gvec_vector_chunks00 holds the float32 vectors, gvec_chunks marks the
 valid slots), so nothing is dumped as text and memory stays bounded: one
 mean vector per file, kept in a scratch file rather than in memory. For an
 index on another system, --vectors reads the file means the server fetched
-from it instead (server/src/remoteMap.ts): one JSON line per file.
+from it instead (server-go/internal/maps): one JSON line per file.
 
 Then: the mean of each file's passages; PCA (an SVD of at most --fit files,
 then every file projected) to three components for the map and sixteen for

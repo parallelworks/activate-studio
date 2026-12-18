@@ -43,7 +43,7 @@ func TestLocalSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	p := platform.New(platform.Options{IndexBase: env["INDEX_BASE"], Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
 	was := agentsites.Current()
 	agentsites.SetCurrent(&agentsites.Sites{P: p, Daemon: pwcode.New(p)})

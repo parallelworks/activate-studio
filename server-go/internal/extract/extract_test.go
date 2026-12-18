@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -152,23 +151,6 @@ func read(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
-}
-
-func TestDownmarkVersionMatchesNPM(t *testing.T) {
-	b, err := os.ReadFile("../../../server/package.json")
-	if err != nil {
-		t.Skip("no server/package.json")
-	}
-	var pkg struct {
-		Dependencies map[string]string `json:"dependencies"`
-	}
-	if err := json.Unmarshal(b, &pkg); err != nil {
-		t.Fatal(err)
-	}
-	want := pkg.Dependencies["@giraffesyo/downmark"]
-	if got := DownmarkVersion(); got != want {
-		t.Fatalf("downmark is %s in go.mod and %s in server/package.json: entries one writes would be reconverted by the other", got, want)
-	}
 }
 
 func TestDownmarkEntryAndReuse(t *testing.T) {

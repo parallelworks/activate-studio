@@ -726,10 +726,6 @@ func (m *Module) toolSuggestLabels(r *http.Request, args map[string]any, ctx Too
 
 // labelSuggestionsRoute is POST /api/kb/label-suggestions.
 func (m *Module) labelSuggestionsRoute(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the viewer is Node's")
-		return nil
-	}
 	b, err := reqbody.Read(r)
 	if err != nil {
 		return err

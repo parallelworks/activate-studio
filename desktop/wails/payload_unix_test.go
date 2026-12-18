@@ -24,7 +24,7 @@ func TestSupervisorRunsATreeWithoutARunScript(t *testing.T) {
 	}
 	tree, data, kb := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "ACTIVATE Studio")
 	put(t, filepath.Join(tree, "app", "bin", "studio-server"), fmt.Sprintf(`#!/bin/bash
-env | grep -E '^(PORT|HOST|KB_ROOT|INDEX_BASE|STUDIO_NODE|STUDIO_PROJECT_ROOT|STUDIO_SEMANTIC_MAP_BIN|STUDIO_GUFI_PREFIX|TESSDATA_PREFIX)=' | sort >"$STUDIO_DATA_DIR/started"
+env | grep -E '^(PORT|HOST|KB_ROOT|INDEX_BASE|STUDIO_NODE|NODE_ENV|STUDIO_PROJECT_ROOT|STUDIO_SEMANTIC_MAP_BIN|STUDIO_GUFI_PREFIX|TESSDATA_PREFIX)=' | sort >"$STUDIO_DATA_DIR/started"
 echo "PWD=$(pwd -P)" >>"$STUDIO_DATA_DIR/started"
 exec env STUDIO_FAKE_SERVER=1 STUDIO_RUN_PORT="$PORT" %q
 `, exe))
@@ -64,7 +64,7 @@ exec env STUDIO_FAKE_SERVER=1 STUDIO_RUN_PORT="$PORT" %q
 	got := string(b)
 	for _, want := range []string{
 		fmt.Sprintf("PORT=%d\n", first.Port), "HOST=127.0.0.1\n", "KB_ROOT=" + kb + "\n",
-		"INDEX_BASE=" + filepath.Join(data, "index") + "\n", "STUDIO_NODE=off\n",
+		"INDEX_BASE=" + filepath.Join(data, "index") + "\n",
 		"STUDIO_PROJECT_ROOT=" + filepath.Join(tree, "app") + "\n",
 		"STUDIO_SEMANTIC_MAP_BIN=" + filepath.Join(tree, "app", "bin", "semantic-map") + "\n",
 		"STUDIO_GUFI_PREFIX=" + filepath.Join(tree, "gufi") + "\n",
@@ -73,6 +73,11 @@ exec env STUDIO_FAKE_SERVER=1 STUDIO_RUN_PORT="$PORT" %q
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the server was started with\n%s\nwant %q", got, want)
+		}
+	}
+	for _, unwanted := range []string{"STUDIO_NODE", "NODE_ENV"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("the server was started with\n%s\nwith %q", got, unwanted)
 		}
 	}
 	if !isFile(filepath.Join(data, "index", "models", "minilm-l6", "model.onnx")) {

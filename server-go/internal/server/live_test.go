@@ -12,7 +12,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,18 +41,17 @@ func TestThePagesSocketReadsAsTheSignedInPerson(t *testing.T) {
 		sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, h[:])
 		return in + "." + b64.EncodeToString(sig)
 	}
-	// A route that gives the person a cookie.
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Set-Cookie", "k=v")
-		w.Write([]byte(`{}`))
-	}))
-	defer node.Close()
-	u, _ := url.Parse(node.URL)
 	dir := t.TempDir()
-	cfg := config.Config{WebDist: webDist(t), GufiBin: t.TempDir(), GufiIndex: filepath.Join(dir, "none"), IndexBase: filepath.Join(dir, "ix"), FrontAuth: true,
+	cfg := config.Config{WebDist: webDist(t), GufiBin: t.TempDir(), GufiIndex: filepath.Join(dir, "none"), IndexBase: filepath.Join(dir, "ix"),
 		Auth: config.Auth{JWKSURL: platform.URL, Header: "x-pw-user-token", Issuer: "pw-session-proxy", Required: true}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := httptest.NewServer(New(cfg, log, u, auth.NewFront(cfg, log, nil, nil)))
+	s := New(cfg, log, auth.NewFront(cfg, log, nil))
+	// A route that gives the person a cookie.
+	s.routes.HandleFunc("GET /api/__test/cookie", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "k=v")
+		w.Write([]byte(`{}`))
+	})
+	srv := httptest.NewServer(s)
 	defer srv.Close()
 	dial := func(tok string) (*websocket.Conn, error) {
 		wc, _ := websocket.NewConfig(strings.Replace(srv.URL, "http", "ws", 1)+"/api/live", srv.URL)
@@ -99,7 +97,7 @@ func TestThePagesSocketReadsAsTheSignedInPerson(t *testing.T) {
 	}
 	// Another person's answer sets a cookie: nothing for this one's socket.
 	visit := func(tok string) {
-		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/node-only", nil)
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/__test/cookie", nil)
 		req.Header.Set("x-pw-user-token", tok)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {

@@ -11,7 +11,7 @@ import (
 
 // If the shell itself dies without stopping the server (SIGKILL, a crash),
 // the kernel sends TERM to its direct child. That child is the guard: the
-// shell's own executable run as "--guard node script", which starts the
+// shell's own executable run as "--guard COMMAND...", which starts the
 // server in the same process group and, on TERM (from the shell's stop or
 // from the shell's death), ends the server and then every process left in
 // the group, the server's own children included. Without the guard the

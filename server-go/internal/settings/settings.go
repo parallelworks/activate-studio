@@ -1,9 +1,7 @@
 // Package settings reads INDEX_BASE/settings.json as server/src/settings.ts
-// does, so the Go server and the Node server behind it see the same
-// settings: the file is read again whenever its size, modification time or
-// inode changes (Node does the same since stage 1), a file that does not
-// parse leaves the last good read in place, and writes go through a
-// temporary file renamed over the old one.
+// did: the file is read again whenever its size, modification time or
+// inode changes, a file that does not parse leaves the last good read in
+// place, and writes go through a temporary file renamed over the old one.
 //
 // Effective is settings.ts's effectiveSettings: the saved values over the
 // environment's defaults, field for field and in the same order, so the

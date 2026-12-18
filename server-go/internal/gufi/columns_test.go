@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// The cases are shared with server/test/queryColumns.test.mjs, which runs
-// them through query.ts's selectColumnNames.
 func TestSelectColumnNames(t *testing.T) {
 	raw, err := os.ReadFile("testdata/select_columns.json")
 	if err != nil {

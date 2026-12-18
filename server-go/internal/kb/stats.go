@@ -178,7 +178,7 @@ func (m *Module) statsRoute(w http.ResponseWriter, r *http.Request) error {
 	if strings.ToLower(qs(r, "library")) != All {
 		lib, err := m.lib(r, body{})
 		if err != nil {
-			return m.handled(w, r, err)
+			return err
 		}
 		c, err := m.corpusStats(r.Context(), lib.IndexRoot)
 		if err != nil {
@@ -189,7 +189,7 @@ func (m *Module) statsRoute(w http.ResponseWriter, r *http.Request) error {
 	}
 	libs, err := m.allLibs(r)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	type each struct {
 		c   corpus

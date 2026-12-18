@@ -149,7 +149,6 @@ func TestWhoGetsTheToolsOverARelay(t *testing.T) {
 	key := keyFor("platform.example")
 	m := parityModule(t, relayPlatform(t, "platform.example", ""))
 	m.A.Cfg.Auth.JWKSURL = "https://platform.example/api/platform/keys"
-	m.A.Cfg.FrontAuth = true
 	as := func(u *auth.User) string {
 		r := httptest.NewRequest("GET", "/", nil)
 		if u != nil {

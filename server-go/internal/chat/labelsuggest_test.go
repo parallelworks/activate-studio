@@ -120,7 +120,7 @@ func labelTestServer(t *testing.T) (dir string, srv *httptest.Server, gw *labelG
 		{"id": "idxonly", "label": "Index only", "indexRoot": filepath.Join(dir, "idx-only"), "sourceRoot": nil},
 	})
 	os.WriteFile(filepath.Join(ix, "libraries.json"), defs, 0o644)
-	env := map[string]string{"INDEX_BASE": ix, "KB_ROOT": kbRoot, "STUDIO_NODE": "off", "PW_API_KEY": "k", "AI_ENABLED": "1",
+	env := map[string]string{"INDEX_BASE": ix, "KB_ROOT": kbRoot, "PW_API_KEY": "k", "AI_ENABLED": "1",
 		"HOME": dir, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "STUDIO_WEB_DIST": filepath.Join(dir, "web")}
 	for k, v := range env {
 		t.Setenv(k, v)
@@ -129,7 +129,7 @@ func labelTestServer(t *testing.T) (dir string, srv *httptest.Server, gw *labelG
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	prevResolver, prevKnown := kbpkg.LibraryResolver, kbpkg.RemoteStatsKnown
 	t.Cleanup(func() { kbpkg.LibraryResolver, kbpkg.RemoteStatsKnown = prevResolver, prevKnown })
 	mux := http.NewServeMux()

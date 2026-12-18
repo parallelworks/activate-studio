@@ -188,7 +188,6 @@ func TestARelayedChatIsOnlyItsOwners(t *testing.T) {
 	plat.mu.Lock()
 	plat.relayed = nil
 	plat.mu.Unlock()
-	m.A.Cfg.FrontAuth = true
 	shared := true
 	m.Convs.SharedHistory = func() bool { return shared }
 	m.Convs.AuthEnabled = func() bool { return true }

@@ -69,19 +69,11 @@ func rpcError(id json.RawMessage, code int, message string) *jsonobj.Object {
 }
 
 func (m *Module) mcpGet(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the viewer is identified by Node")
-		return nil
-	}
 	// The SSE half of the transport: this server sends no messages of its own.
 	return reqbody.JSON(w, 405, reqbody.O("error", "POST JSON-RPC messages to this endpoint"))
 }
 
 func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the viewer is identified by Node")
-		return nil
-	}
 	token := taskBearer(r)
 	// A pw code chat session's token acts as the person it was made for
 	// (pwcodechat.go); it is not a task token.

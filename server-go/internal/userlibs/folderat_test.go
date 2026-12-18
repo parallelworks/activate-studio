@@ -122,6 +122,11 @@ func TestAFolderOfAPersonsLibrary(t *testing.T) {
 func TestAFolderOnAHostOverSSHNamesItsPWCode(t *testing.T) {
 	h := newHarness(t, nil)
 	h.homes["me@box"] = filepath.Join(h.dir, "box")
+	// The fake pw, ahead of any the host itself has on its PATH. It is set
+	// before the first call because the session keeps the PATH it opens
+	// with, and written after it because the first call means a host with
+	// none.
+	h.path["me@box"] = filepath.Join(h.homes["me@box"], ".local", "bin")
 	root := filepath.Join(h.homes["me@box"], "work")
 	write(t, filepath.Join(root, "runs", "a.md"), "a")
 	dest := "me@box"

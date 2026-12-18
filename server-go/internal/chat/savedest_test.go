@@ -37,9 +37,9 @@ func newSaveBed(t *testing.T) *saveBed {
 	t.Setenv("PW_CLI", filepath.Join(dir, "no-pw"))
 	cfg, _ := config.Load(func(k string) string {
 		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": b.kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web"),
-			"STUDIO_NODE": "off", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}[k]
+			"AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}[k]
 	})
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	b.mux = http.NewServeMux()
 	kbpkg.Register(b.mux, a)
 	Register(b.mux, a)

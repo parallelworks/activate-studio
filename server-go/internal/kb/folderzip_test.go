@@ -70,12 +70,12 @@ func TestAFolderDownloadsAsAZip(t *testing.T) {
 	os.Symlink(outside, filepath.Join(kbRoot, "reports/linked-dir"))
 	os.Symlink(filepath.Join(outside, "elsewhere.txt"), filepath.Join(kbRoot, "reports/linked-file.txt"))
 
-	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(ix, "no-gufi")}
+	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(ix, "no-gufi")}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil))
 	mux := http.NewServeMux()
 	m.Routes(mux)
 	get := func(url string) *httptest.ResponseRecorder {
@@ -152,9 +152,9 @@ func TestAFolderZipIsSizedFirst(t *testing.T) {
 	os.MkdirAll(filepath.Join(kbRoot, "data/deep"), 0o755)
 	os.WriteFile(filepath.Join(kbRoot, "data/a.txt"), []byte("12345"), 0o644)
 	os.WriteFile(filepath.Join(kbRoot, "data/deep/b.txt"), []byte("123"), 0o644)
-	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(ix, "no-gufi")}
+	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(ix, "no-gufi")}
 	cfg, _ := config.Load(func(k string) string { return env[k] })
-	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil))
 	mux := http.NewServeMux()
 	m.Routes(mux)
 	rec := httptest.NewRecorder()

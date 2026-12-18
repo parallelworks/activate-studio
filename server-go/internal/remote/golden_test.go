@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"reflect"
 	"testing"
 
@@ -113,22 +112,5 @@ func TestMatchesNodeGolden(t *testing.T) {
 			wj, _ := json.MarshalIndent(w[k], "", " ")
 			t.Errorf("%s differs:\ngo   %s\nnode %s", k, gj, wj)
 		}
-	}
-}
-
-// TestGoldenIsCurrent regenerates the golden file from the built Node
-// server when STUDIO_GOLDEN_NODE names a node binary.
-func TestGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../scripts/golden/remote.mjs", "testdata/cases.json", "../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/golden.json")
-	if !reflect.DeepEqual(normal(t, out), normal(t, want)) {
-		t.Fatal("Node's remoteExec.ts changed: regenerate testdata/golden.json")
 	}
 }

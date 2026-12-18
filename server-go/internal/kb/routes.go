@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Module is the files track's state: one per server.
@@ -108,7 +109,7 @@ var Default *Module
 
 // Register registers the KB file, upload and label routes on mux, sets the
 // ApplyLabels provider, and the label overlay's recovery at start.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := New(a)
 	Default = m
 	m.Routes(mux)
@@ -121,15 +122,14 @@ func Register(mux *http.ServeMux, a *app.App) {
 	a.OnStop("files: end uploads", func() int { m.stopUploads(); return 0 })
 	a.OnIndexWork("files: clear ended uploads", func(context.Context) { m.clearUploads() })
 	// An empty overlay beside an index that still carries labels is a lost
-	// overlay; recover once the index is up. With Node behind the Go
-	// server, Node's own timer does it (tags.ts).
+	// overlay; recover once the index is up.
 	a.OnStart("files: label overlay recovery", func(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(20 * time.Second):
 		}
-		if a.NodeFree() && m.Tags.Overlay.Empty() {
+		if m.Tags.Overlay.Empty() {
 			if n := m.Tags.Recover(ctx); n > 0 {
 				a.Log.Warn("label overlay was empty; entries recovered from the index", "adopted", n)
 			}
@@ -138,7 +138,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 }
 
 // Routes registers the handlers.
-func (m *Module) Routes(mux *http.ServeMux) {
+func (m *Module) Routes(mux route.Mux) {
 	h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
 		mux.Handle(pattern, apierr.Handler(m.A.Log, fn))
 	}
@@ -183,30 +183,6 @@ func (m *Module) Routes(mux *http.ServeMux) {
 }
 
 /* ---- requests ---- */
-
-// errToNode is a request this module leaves to Node: a library only Node
-// reaches (a viewer's own on a cluster, one read through another host).
-type errToNode struct{ why string }
-
-func (e errToNode) Error() string { return "to node: " + e.why }
-
-// toNode passes the request on to Node, logging why.
-func (m *Module) toNode(w http.ResponseWriter, r *http.Request, why string) error {
-	m.A.Log.Info("files: to node", "path", r.URL.Path, "why", why)
-	// A deliberate hand-off, marked so the proxy tells Node (and the
-	// front harness's strict mode) it was meant. Node-free, it is a 501.
-	m.A.Node().ServeHTTP(w, app.HandOff(r, why))
-	return nil
-}
-
-// handled wraps a handler body: an errToNode goes to Node.
-func (m *Module) handled(w http.ResponseWriter, r *http.Request, err error) error {
-	var tn errToNode
-	if errors.As(err, &tn) {
-		return m.toNode(w, r, tn.why)
-	}
-	return err
-}
 
 // q is a query value as Fastify gives it: a repeated key joined by commas
 // (String of the array).
@@ -356,7 +332,7 @@ func (m *Module) splitAll(r *http.Request, rel string) (Library, string, error) 
 /* ---- listings and contents ---- */
 
 func (m *Module) tree(w http.ResponseWriter, r *http.Request) error {
-	return m.handled(w, r, m.treeBody(w, r))
+	return m.treeBody(w, r)
 }
 
 func (m *Module) treeBody(w http.ResponseWriter, r *http.Request) error {
@@ -680,7 +656,7 @@ func (m *Module) SourceFile(r *http.Request) (lib, rel, abs string, err error) {
 func (m *Module) raw(w http.ResponseWriter, r *http.Request) error {
 	_, _, abs, err := m.previewSource(r, true)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	return sendFile(w, abs, rawHeaders(MimeFor(abs)))
 }
@@ -726,7 +702,7 @@ const printScript = "\n<script>addEventListener('load',function(){setTimeout(fun
 func (m *Module) html(w http.ResponseWriter, r *http.Request) error {
 	_, _, abs, err := m.previewSource(r, true)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	if !htmlFile(abs) {
 		return Error(415, "not an html file")
@@ -752,7 +728,7 @@ func (m *Module) html(w http.ResponseWriter, r *http.Request) error {
 func (m *Module) pdf(w http.ResponseWriter, r *http.Request) error {
 	lib, rel, abs, err := m.previewSource(r, true)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	if !Convertible[strings.ToLower(ExtName(abs))] {
 		return Error(415, "no PDF preview for this file type")
@@ -776,7 +752,7 @@ func renderingsOf(lib Library) string {
 func (m *Module) pdfInfo(w http.ResponseWriter, r *http.Request) error {
 	lib, rel, abs, err := m.previewSource(r, true)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	pdf, err := m.Previews.PreviewPDF(r.Context(), abs, renderingsOf(lib), rel)
 	if err != nil {
@@ -793,7 +769,7 @@ func (m *Module) pdfInfo(w http.ResponseWriter, r *http.Request) error {
 func (m *Module) pdfPage(w http.ResponseWriter, r *http.Request) error {
 	lib, rel, abs, err := m.previewSource(r, false)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	page := "1"
 	if v, ok := q(r, "page"); ok {
@@ -858,7 +834,7 @@ func fresh(w http.ResponseWriter, r *http.Request, abs, part string) bool {
 func (m *Module) officePreview(w http.ResponseWriter, r *http.Request) error {
 	_, _, abs, err := m.previewSource(r, true)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	out, err := m.Office.Outline(abs)
 	if err != nil {
@@ -871,7 +847,7 @@ func (m *Module) officePreview(w http.ResponseWriter, r *http.Request) error {
 func (m *Module) officeMedia(w http.ResponseWriter, r *http.Request) error {
 	_, _, abs, err := m.previewSource(r, false)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	if fresh(w, r, abs, "m"+qs(r, "name")) {
 		return nil
@@ -927,7 +903,7 @@ func (m *Module) addition(w http.ResponseWriter, r *http.Request, fn func(b body
 	}
 	lib, err := m.addableLib(r, b)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	return fn(b, lib.AddOnly)
 }
@@ -939,7 +915,7 @@ func (m *Module) mutation(w http.ResponseWriter, r *http.Request, fn func(b body
 		return err
 	}
 	if err := m.writableLib(r, b); err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	return fn(b)
 }
@@ -1107,7 +1083,7 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 
 func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 	if err := m.writableLib(r, body{}); err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	cleaned := trimSlashes(qs(r, "path"))
 	if cleaned == "" {
@@ -1167,7 +1143,7 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}()
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	if rel == "" {
 		return Error(400, "path required")
@@ -1229,7 +1205,7 @@ func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
 func (m *Module) upload(w http.ResponseWriter, r *http.Request) error {
 	lib, err := m.addableLib(r, body{})
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	dir := "uploads"
 	if v, ok := q(r, "dir"); ok {
@@ -1326,7 +1302,7 @@ func stored(lib Library) string {
 func (m *Module) vocabulary(w http.ResponseWriter, r *http.Request) error {
 	others, err := m.others(r)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	writeJSON(w, 200, O("tags", m.Tags.Vocabulary(r.Context(), others)))
 	return nil
@@ -1335,7 +1311,7 @@ func (m *Module) vocabulary(w http.ResponseWriter, r *http.Request) error {
 func (m *Module) getTags(w http.ResponseWriter, r *http.Request) error {
 	lib, rel, err := m.labelLib(r, body{}, qs(r, "path"))
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	var out *Obj
 	if lib.ID == PrimaryID {
@@ -1398,7 +1374,7 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 	for _, p := range b.list("paths") {
 		lib, rel, err := m.labelLib(r, b, p)
 		if err != nil {
-			return m.handled(w, r, err)
+			return err
 		}
 		// Labels in the main library change it for everyone: only those who
 		// may change it set them (ForRequest).
@@ -1462,8 +1438,7 @@ func (m *Module) recoverTags(w http.ResponseWriter, r *http.Request) error {
 
 /* ---- jobs ---- */
 
-// job is GET /api/jobs/:id: this server's jobs, and Node's (ids below
-// JobIDBase) from Node.
+// job is GET /api/jobs/:id: this server's jobs.
 func (m *Module) job(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	n := jsNumberOr(id, -1)
@@ -1479,7 +1454,6 @@ func (m *Module) job(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 404, map[string]string{"error": "no such job"})
 		return nil
 	}
-	// Every route that starts a job runs here, so Node has none to show.
 	writeJSON(w, 404, map[string]string{"error": "no such job"})
 	return nil
 }

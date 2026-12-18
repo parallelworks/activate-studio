@@ -41,13 +41,13 @@ func TestRemoteStatsFollowTheLibraries(t *testing.T) {
 	statsFile := filepath.Join(ix, "remote-stats.json")
 	put(t, statsFile, `{"`+keep+`":`+stat+`,"`+gone+`":`+stat+`,"`+also+`":`+stat+`,"`+stranger+`":`+stat+`}`)
 
-	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1"}
+	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(dir, "no-gufi"), "SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1"}
 	t.Setenv("HOME", dir)
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	prevResolver, prevKnown := kb.LibraryResolver, kb.RemoteStatsKnown
 	t.Cleanup(func() { kb.LibraryResolver, kb.RemoteStatsKnown = prevResolver, prevKnown })
 	Register(http.NewServeMux(), a)

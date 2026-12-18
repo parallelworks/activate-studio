@@ -1,6 +1,6 @@
 # Keeps the commit-SHA pins on actions and the npm lockfile current.
-# deploy/app.def's base images are outside Dependabot's reach; the
-# base-images workflow bumps those.
+# deploy/app-go.def's base image is outside Dependabot's reach; the
+# base-images workflow bumps it.
 
 version: 2
 updates:

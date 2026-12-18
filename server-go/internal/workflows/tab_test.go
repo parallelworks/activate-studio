@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
-	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows/runs"
@@ -323,25 +322,6 @@ func TestInstallCopiesTheOwnersRecord(t *testing.T) {
 
 func runsInput(slug, workflow string) runs.RecordInput {
 	return runs.RecordInput{Slug: slug, Workflow: workflow}
-}
-
-func TestNodeRecordsARunThroughTheInternalRoute(t *testing.T) {
-	f := newFixture(t, nil)
-	body := mustJSON(t, `{"slug":"n-1","workflow":"w","conversationId":"c1","launchedAt":"2026-09-05T00:00:00Z","state":"running"}`)
-	if a := f.do("POST", "/internal/platform/runs", body); a.status != 404 {
-		t.Fatal("without the secret:", a.status)
-	}
-	req := httptest.NewRequest("POST", "/internal/platform/runs", strings.NewReader(js(body)))
-	req.Header.Set("Content-Type", "application/json")
-	bridge.Sign(req)
-	rec := httptest.NewRecorder()
-	f.mux.ServeHTTP(rec, req)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok":true`) {
-		t.Fatal(rec.Code, rec.Body.String())
-	}
-	if r := f.r.Runs.Get("n-1"); r == nil || r.LaunchedAt != "2026-09-05T00:00:00Z" || *r.ConversationID != "c1" {
-		t.Fatal(r)
-	}
 }
 
 // Another part of the Studio launches a workflow it chose, as the person,

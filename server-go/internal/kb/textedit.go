@@ -140,7 +140,7 @@ func checkText(name string, b []byte) error {
 func (m *Module) openText(w http.ResponseWriter, r *http.Request) error {
 	lib, rel, err := m.textTarget(r, false)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	if rel, err = spaceRel(rel); err != nil {
 		return err
@@ -167,7 +167,7 @@ func (m *Module) openText(w http.ResponseWriter, r *http.Request) error {
 func (m *Module) saveText(w http.ResponseWriter, r *http.Request) error {
 	lib, rel, err := m.textTarget(r, qs(r, "base") == NoBase)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	base := qs(r, "base")
 	if base != NoBase && !versionRe.MatchString(base) {

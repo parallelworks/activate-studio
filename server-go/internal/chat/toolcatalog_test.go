@@ -1,22 +1,21 @@
 package chat
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
-	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
-	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
+	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
 func TestPlatformToolHashesMatchTheCatalog(t *testing.T) {
@@ -38,208 +37,177 @@ func TestSplitToolArgs(t *testing.T) {
 	}
 }
 
-func compactJSON(t *testing.T, b []byte) string {
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, b); err != nil {
-		t.Fatalf("%v: %s", err, b)
+// Only the groups a reply needs go to the model: the knowledge base tools
+// always, the others when the question or the conversation calls for them,
+// and more_tools to add the rest.
+func TestToolGroups(t *testing.T) {
+	groups := initialToolGroups("Which proposals mention cybersecurity? Summarize them.", nil)
+	sent := specNames(selectToolSpecs(builtinSpecs, groups))
+	if len(groups) != 0 || len(sent) >= len(builtinSpecs)/2 {
+		t.Errorf("a question about documents: groups %v, %d of %d tools", groups, len(sent), len(builtinSpecs))
 	}
-	return buf.String()
+	for _, n := range []string{"search_kb", "read_kb_file", "list_kb_dir", MoreTools} {
+		if !slices.Contains(sent, n) {
+			t.Errorf("%s not sent", n)
+		}
+	}
+	for _, n := range []string{"run_workflow", "start_agent", "write_kb_file"} {
+		if slices.Contains(sent, n) {
+			t.Errorf("%s sent", n)
+		}
+	}
+
+	for _, c := range []struct {
+		text, group string
+		used        []string
+	}{
+		{"Launch the DOE workflow on the cluster", "workflows", nil},
+		{"What applications does my ACTIVATE account offer?", "workflows", nil},
+		{"Delegate this to two agents", "agents", nil},
+		{"Label these files as draft", "editing", nil},
+		{"And what about the second one?", "workflows", []string{"watch_run"}},
+		{"Stop cluster-a, it is idle", "changes", nil},
+		{"cancel that run", "changes", nil},
+		{"How much storage do I have in buckets?", "workflows", nil},
+	} {
+		if !initialToolGroups(c.text, c.used)[c.group] {
+			t.Errorf("%q (after %v) does not bring %s", c.text, c.used, c.group)
+		}
+	}
+	if initialToolGroups("Which clusters are running?", nil)["changes"] {
+		t.Error("a question about clusters is taken for a change")
+	}
+	all := map[string]bool{"workflows": true, "agents": true, "editing": true, "changes": true, "transfers": true}
+	if slices.Contains(specNames(selectToolSpecs(builtinSpecs, all)), MoreTools) {
+		t.Error("more_tools offered with nothing left to add")
+	}
+	for name, want := range map[string]string{"stop_cluster": "changes", "list_storage": "workflows", "run_workflow": "workflows", "search_kb": ""} {
+		if got := toolGroupOf(name); got != want {
+			t.Errorf("toolGroupOf(%s) = %q, want %q", name, got, want)
+		}
+	}
 }
 
-func toJSON(t *testing.T, v any) string {
-	b, err := jsonobj.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
+// The reader switches tools by kind, and a kind switched off is neither
+// sent nor offered through more_tools.
+func TestReaderToolSwitches(t *testing.T) {
+	m := commandsModule(t)
+	for name, want := range map[string]string{"search_kb": "kb", "run_workflow": "workflows", "write_kb_file": "editing"} {
+		if got := m.toolOptionOf(name); got != want {
+			t.Errorf("toolOptionOf(%s) = %q, want %q", name, got, want)
+		}
 	}
-	return compactJSON(t, b)
+	var ids []string
+	for _, o := range m.readerToolOptions() {
+		var e struct{ ID string }
+		b, _ := json.Marshal(o)
+		json.Unmarshal(b, &e)
+		ids = append(ids, e.ID)
+	}
+	if len(ids) == 0 || ids[0] != "kb" {
+		t.Errorf("the knowledge base is not first: %q", ids)
+	}
+	for _, id := range []string{"kb", "workflows", "agents", "editing"} {
+		if !slices.Contains(ids, id) {
+			t.Errorf("no %s switch: %q", id, ids)
+		}
+	}
+
+	allowed := map[string]bool{"kb": true, "agents": true}
+	if !m.readerAllows("search_kb", allowed) || m.readerAllows("run_workflow", allowed) || !m.readerAllows(MoreTools, allowed) || !m.readerAllows("run_workflow", nil) {
+		t.Error("readerAllows")
+	}
+	var on []ToolSpec
+	for _, s := range builtinSpecs {
+		if m.readerAllows(s.Name, allowed) {
+			on = append(on, s)
+		}
+	}
+	sent := selectToolSpecs(on, map[string]bool{})
+	if slices.Contains(specNames(sent), "run_workflow") {
+		t.Error("run_workflow sent with workflows switched off")
+	}
+	i := slices.IndexFunc(sent, func(s ToolSpec) bool { return s.Name == MoreTools })
+	if i < 0 {
+		t.Fatal("no more_tools")
+	}
+	var params struct {
+		Properties struct {
+			Group struct {
+				Enum []string `json:"enum"`
+			} `json:"group"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(sent[i].Parameters, &params); err != nil || !slices.Equal(params.Properties.Group.Enum, []string{"agents"}) {
+		t.Errorf("more_tools offers %q (%v)", params.Properties.Group.Enum, err)
+	}
 }
 
-// TestToolCatalogMatchesNode checks the embedded catalog against Node's,
-// and the catalog's uses against tools.ts, platformTools.ts and
-// context.ts: the routes, the slash commands, the groups, the tools sent,
-// prepared arguments, approval cards, projected results, system prompts.
-func TestToolCatalogMatchesNode(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
+// read_kb_file reads several files in one call, each under its own heading.
+func TestReadSeveralFiles(t *testing.T) {
 	dir := t.TempDir()
-	kb, ix := filepath.Join(dir, "kb"), filepath.Join(dir, "ix")
-	for _, d := range []string{filepath.Join(kb, "notes"), filepath.Join(ix, "extensions", "skills"), filepath.Join(ix, "extensions", "agents"), filepath.Join(ix, "extensions", "tools"), filepath.Join(kb, ".agents")} {
-		os.MkdirAll(d, 0o755)
-	}
-	write := func(p, s string) { os.WriteFile(p, []byte(s), 0o644) }
-	write(filepath.Join(kb, conventionsFile), "Write plainly.\n")
-	write(filepath.Join(ix, "extensions", "skills", "brief-writer.md"), "---\ndescription: Writes a two page brief from the sources.\n---\nSteps.\n")
-	write(filepath.Join(ix, "extensions", "agents", "reviewer.md"), "---\ndescription: Reviews drafts.\n---\nReview hard.\n")
-	write(filepath.Join(kb, ".agents", "steward.md"), "---\ndescription: Keeps the library tidy.\n---\nTidy.\n")
-	write(filepath.Join(ix, "extensions", "tools", "greet.json"), `{"name":"greet","description":"Says hello","command":"echo hello"}`)
-	write(filepath.Join(ix, "settings.json"), `{"customTools":[{"name":"uptime","description":"","command":"uptime"},{"name":"greet","description":"Says hi","command":"echo hi"},{"name":"search_kb","command":"x"}],"disabledTools":["pw_help"],"kbMission":"Support the design team."}`)
-
-	env := map[string]string{
-		"INDEX_BASE": ix, "KB_ROOT": kb, "PW_GATEWAY_URL": "http://127.0.0.1:9/v1", "PW_API_KEY": "test-key",
-		"PW_CREDENTIALS_DIR": filepath.Join(dir, "nopw"), "PW_CLI": "/bin/false", "HOME": dir, "AI_ENABLED": "1",
-	}
-	for k, v := range env {
-		t.Setenv(k, v)
-	}
-	for _, k := range []string{"AUTH_JWKS_URL", "OPENAI_BASE_URL", "OPENAI_API_KEY", "PW_CONTEXT"} {
-		t.Setenv(k, "")
-		os.Unsetenv(k)
-	}
-	cases := map[string]any{
-		"slash":     []string{"/help", "/tools", "/nope", "/nope with text", "/greet hello", "/search_kb pumps", "/brief-writer do it", "/Brief_Writer", "/reviewer", "plain text", "/uptime"},
-		"texts":     []string{"run the workflow on the cluster", "please stop cluster c1 now", "label these files", "delegate to agents in parallel", "what is in the report"},
-		"used":      []string{"get_labels", "list_clusters"},
-		"groupSets": [][]string{{}, {"workflows"}, {"workflows", "changes", "agents", "editing"}},
-		"prepare": []map[string]any{
-			{"tool": "stop_cluster", "args": `{"clusterName":"c1"}`, "user": "alice"},
-			{"tool": "stop_cluster", "args": `{}`, "user": "alice"},
-			{"tool": "stop_cluster", "args": `{"clusterName":"c1"}`, "user": nil},
-			{"tool": "list_storage", "args": map[string]any{"category": "buckets", "type": []any{"aws-bucket", 3}, "provisioned": "true", "scope": "  mine "}, "user": nil},
-			{"tool": "list_storage", "args": map[string]any{"category": "bad"}, "user": nil},
-			{"tool": "list_storage", "args": map[string]any{"provisioned": "yes"}, "user": nil},
-			{"tool": "cancel_workflow_run", "args": "not json", "user": nil},
-			{"tool": "cancel_workflow_run", "args": "", "user": nil},
-			{"tool": "start_cluster", "args": `{"user":"bob","clusterName":"c"}`, "user": nil},
-			{"tool": "destroy_cluster", "args": map[string]any{"clusterName": 5}, "user": "u"},
-			{"tool": "nope", "args": "{}", "user": nil},
-		},
-		"project": []map[string]any{
-			{"tool": "list_storage", "value": []any{map[string]any{"name": "a", "token": "x", "csp": "aws", "region": nil}}},
-			{"tool": "list_storage", "value": map[string]any{"$schema": "s", "count": 2, "items": []any{map[string]any{"name": "b", "secret": 1}}, "meta": map[string]any{"x": 1}}},
-			{"tool": "cancel_workflow_run", "value": map[string]any{"$schema": "s", "ok": true}},
-		},
-	}
-	in, _ := json.Marshal(cases)
-	cmd := exec.Command(node, "../../scripts/golden/chat.mjs", "../../..", "tools")
-	cmd.Env = os.Environ()
-	cmd.Stdin = bytes.NewReader(in)
-	cmd.Stderr = os.Stderr
-	raw, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &want); err != nil {
-		t.Fatal(err)
-	}
-
+	kb := filepath.Join(dir, "kb")
+	os.MkdirAll(kb, 0o755)
+	os.WriteFile(filepath.Join(kb, "a.md"), []byte("alpha body"), 0o644)
+	os.WriteFile(filepath.Join(kb, "b.md"), []byte("bravo body"), 0o644)
+	t.Setenv("PW_CLI", filepath.Join(dir, "no-pw"))
 	cfg, _ := config.Load(func(k string) string {
-		return map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
+		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
 	})
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
-	a.Providers.PlatformAvailable = func(*http.Request, string) bool { return false }
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	mux := http.NewServeMux()
+	kbpkg.Register(mux, a)
 	Register(mux, a)
-	m := Default
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	get := func(path string) string {
-		res, err := http.Get(srv.URL + path)
-		if err != nil {
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	out, ok := Default.executeInGo(r, "read_kb_file", `{"paths":["a.md","b.md","missing.md"]}`, ToolCtx{})
+	if !ok || out == nil || out.Summary != "3 files" {
+		t.Fatalf("%v %+v", ok, out)
+	}
+	for _, want := range []string{"### a.md\n[source: ", "alpha body", "### b.md\n[source: ", "bravo body", "### missing.md\nnot read: "} {
+		if !strings.Contains(out.Result, want) {
+			t.Errorf("lacks %q:\n%s", want, out.Result)
+		}
+	}
+	if strings.Index(out.Result, "### a.md") > strings.Index(out.Result, "### b.md") || strings.Index(out.Result, "### b.md") > strings.Index(out.Result, "### missing.md") {
+		t.Errorf("not in the order asked:\n%s", out.Result)
+	}
+}
+
+func TestLargeSkillLibraryKeepsUseSkillShort(t *testing.T) {
+	idx := t.TempDir()
+	dir := filepath.Join(idx, "extensions", "skills")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	long := "Produces a structured competitive analysis from corpus material, covering positioning, pricing, and differentiators"
+	for i := range 60 {
+		body := fmt.Sprintf("---\nname: skill_%d\ndescription: %s\n---\n\nBody.", i, long)
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("skill-%d.md", i)), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
-		b, _ := io.ReadAll(res.Body)
-		return compactJSON(t, b)
 	}
-	check := func(what, got string) {
-		t.Helper()
-		if w := compactJSON(t, want[what]); got != w {
-			t.Errorf("%s differs\n go:   %s\n node: %s", what, got, w)
-		}
+	spec := skillToolSpec(extensions.New(idx, t.TempDir(), t.TempDir()))
+	if spec == nil {
+		t.Fatal("no use_skill with 60 skills")
 	}
-	check("tools", get("/api/chat/tools"))
-	check("options", get("/api/chat/tool-options"))
-
-	var active []string
-	for _, s := range activeToolSpecs(m.eff(), m.Ext) {
-		active = append(active, s.Name)
+	// Unclipped, the description is about 8,800 characters on every request.
+	if n := len([]rune(spec.Description)); n >= 5000 {
+		t.Errorf("description is %d characters", n)
 	}
-	check("active", toJSON(t, active))
-	labels := jsonobj.New()
-	for _, s := range m.activeToolSpecsWithRemote() {
-		labels.SetValue(s.Name, m.toolOptionLabel(s.Name))
+	if !strings.Contains(spec.Description, "shortened") {
+		t.Errorf("description does not say it is shortened: %.200s", spec.Description)
 	}
-	check("labels", toJSON(t, labels))
-
-	var slash []any
-	for _, s := range cases["slash"].([]string) {
-		text, listing := m.expandSlashCommand(httptest.NewRequest("GET", "/", nil), s)
-		switch {
-		case listing != nil:
-			slash = append(slash, reqbody.O("listing", *listing))
-		case text != "":
-			slash = append(slash, text)
-		default:
-			slash = append(slash, nil)
-		}
+	var params struct {
+		Properties struct {
+			Name struct {
+				Enum []string `json:"enum"`
+			} `json:"name"`
+		} `json:"properties"`
 	}
-	check("slash", toJSON(t, slash))
-
-	var groups [][]string
-	for _, s := range cases["texts"].([]string) {
-		g := groupOrderList(initialToolGroups(s, cases["used"].([]string)))
-		sortStrings(g)
-		groups = append(groups, g)
+	if err := json.Unmarshal(spec.Parameters, &params); err != nil {
+		t.Fatal(err)
 	}
-	check("groups", toJSON(t, groups))
-
-	var selected [][]json.RawMessage
-	all := m.activeToolSpecsWithRemote()
-	for _, gs := range cases["groupSets"].([][]string) {
-		set := map[string]bool{}
-		for _, g := range gs {
-			set[g] = true
-		}
-		var out []json.RawMessage
-		for _, s := range selectToolSpecs(all, set) {
-			out = append(out, s.JSON())
-		}
-		selected = append(selected, out)
-	}
-	check("selected", toJSON(t, selected))
-
-	var prepared, approvals []any
-	for _, c := range cases["prepare"].([]map[string]any) {
-		user, _ := c["user"].(string)
-		var argIn any = c["args"]
-		if _, ok := argIn.(string); !ok {
-			b, _ := json.Marshal(argIn)
-			argIn = json.RawMessage(b)
-		}
-		args, canonical, problem := prepareArgs(c["tool"].(string), argIn, user)
-		if problem != "" {
-			prepared = append(prepared, reqbody.O("problem", problem))
-			approvals = append(approvals, nil)
-			continue
-		}
-		prepared = append(prepared, reqbody.O("args", args, "canonical", canonical))
-		approvals = append(approvals, approvalPart(c["tool"].(string), args, "call_1", "2026-01-01T00:00:00.000Z"))
-	}
-	check("prepared", toJSON(t, prepared))
-	check("approvals", toJSON(t, approvals))
-
-	var projected []json.RawMessage
-	for _, c := range cases["project"].([]map[string]any) {
-		b, _ := json.Marshal(c["value"])
-		projected = append(projected, projectResult(platformByName[c["tool"].(string)], b))
-	}
-	check("projected", toJSON(t, projected))
-
-	var prompts []string
-	for _, pc := range [][2]bool{{true, true}, {false, true}, {false, false}} {
-		r := httptest.NewRequest("GET", "/", nil)
-		prompts = append(prompts, m.systemPrompt(r.Context(), pc[0], pc[1]))
-	}
-	check("prompts", toJSON(t, prompts))
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
+	if len(params.Properties.Name.Enum) != 60 {
+		t.Errorf("%d skills selectable, want 60", len(params.Properties.Name.Enum))
 	}
 }

@@ -311,9 +311,7 @@ func runServerHost(cfg Config, exe string) int {
 	h.sup = &Supervisor{
 		Tree:        cfg.Tree,
 		RunScript:   cfg.RunScript,
-		Node:        cfg.Node,
-		Script:      filepath.Join(cfg.AppDir, "server", "dist", "main.js"),
-		GoServer:    cfg.GoServer,
+		Server:      cfg.Server,
 		SemanticMap: cfg.SemanticMap,
 		AppDir:      cfg.AppDir,
 		DataDir:     cfg.DataDir,

@@ -17,7 +17,6 @@ func bridgeStudio(t *testing.T) *Module {
 	t.Helper()
 	m := parityModule(t, nil)
 	m.A.Cfg.Auth.JWKSURL = "https://platform.example/api/platform/keys"
-	m.A.Cfg.FrontAuth = true
 	// The Studio's own tool runner, so a call runs as it would.
 	m.Tools = goTools{m}
 	return m
@@ -132,11 +131,11 @@ func TestOnlyAPersonTheProxyVouchesForGetsThem(t *testing.T) {
 			t.Errorf("%s gets %v", what, got)
 		}
 	}
-	m.A.Cfg.Auth.JWKSURL, m.A.Cfg.FrontAuth = "", false
+	m.A.Cfg.Auth.JWKSURL = ""
 	if got := listedTools(t, m, bobProxy, nil); !readOnly(got) {
 		t.Errorf("a Studio without sign-in gives %v", got)
 	}
-	m.A.Cfg.Auth.JWKSURL, m.A.Cfg.FrontAuth = "https://platform.example/api/platform/keys", true
+	m.A.Cfg.Auth.JWKSURL = "https://platform.example/api/platform/keys"
 
 	t.Setenv("MCP_ENABLED", "0")
 	if code, _ := mcpAs(t, m, bobProxy, nil, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); code != 403 {

@@ -82,9 +82,9 @@ func TestAttachmentsGoIntoMyLibrary(t *testing.T) {
 	dir := t.TempDir()
 	kb := filepath.Join(dir, "kb")
 	os.MkdirAll(kb, 0o755)
-	env := map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "STUDIO_NODE": "off", "HOME": dir, "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}
+	env := map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "HOME": dir, "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}
 	cfg, _ := config.Load(func(k string) string { return env[k] })
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	mux := http.NewServeMux()
 	kbpkg.Register(mux, a)
 	Register(mux, a)

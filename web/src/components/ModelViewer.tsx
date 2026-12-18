@@ -18,7 +18,7 @@ interface Span { o: number; n: number }
 interface HeaderMesh { name?: string; color?: [number, number, number]; positions: Span; normals?: Span; indices?: Span }
 
 /**
- * Read the binary reply described in server/src/model.ts: a length-prefixed
+ * Read the binary reply described in server-go/internal/core/model.go: a length-prefixed
  * JSON header followed by the arrays. The typed arrays are views onto the
  * response buffer rather than copies of it, so a large part costs its own
  * size once and nothing more.

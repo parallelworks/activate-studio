@@ -91,7 +91,6 @@ pnpm install && pnpm build
 indexer/setup_gufi.sh                      # once: builds the GUFI index engine (release 0.8.1)
 export KB_ROOT=/path/to/your/folder
 export OPENAI_BASE_URL=https://api.openai.com/v1 OPENAI_API_KEY=<your key>
-indexer/reindex.sh                         # indexes the folder (later: Settings, Indexing, Libraries, Build index)
 pnpm start                                 # builds and starts the Go server; then open http://localhost:4080
 ```
 

@@ -425,8 +425,8 @@ or Skipped.
 
 On a Studio with sign-in off, **Add a library**, "This computer" indexes
 a folder here as the main folder is
-indexed (`server/src/libraryBuild.ts`): `gufi_dir2index -x`, then text
-extraction (`preextract` and `indexer/enrich.py`), then embeddings
+indexed (`server-go/internal/index`): `gufi_dir2index -x`, then text
+extraction (`studio-server extract` and `indexer/enrich.py`), then embeddings
 (`indexer/embed.py`) where the model is installed, so full-text and
 semantic search work there, as far as its index depth says (`depth`,
 below the folder on the form: Meaning on documents when none is chosen;
@@ -491,7 +491,7 @@ last pass are indexed again, the topmost of each changed branch, with
 extraction and embeddings for those alone, and the index of a folder that
 is gone is removed. Files added to the folder by any means are picked up
 this way. The pass reads the time of every folder and file on a worker
-thread (`server/src/dirScan.ts`), so the server goes on answering while
+thread (`server-go/internal/index`), so the server goes on answering while
 it runs. A build that a restart interrupted runs again at startup.
 The build, the sync and their passes leave out the folders named in the
 library's own `INDEX_BASE/libraries/<id>/skip-dirs.txt`, and read no file
@@ -520,7 +520,7 @@ into place. The folder scan the build and the sync already take lists the
 folders whose owner may not write them; before `gufi_dir2index` runs the
 index folders inside those are made, and after it those index folders get
 read, write and search permission for their owner, with the source's group
-and other bits kept (`server/src/indexModes.ts`). What GUFI records about
+and other bits kept (`server-go/internal/index`). What GUFI records about
 the source, the modes included, is unchanged. The sync, the text pass, a
 change of depth, and removing the library then write in the index as for
 any other. A tree an earlier version built of such a folder, with
@@ -1044,7 +1044,7 @@ uses to read it: plain ssh (`user@host` or `user@host:port`, with your
 keys, agent, and `~/.ssh/config`, on a Studio with sign-in off) or
 `pw ssh` to one of the systems the signed-in pw CLI reaches, picked from
 a list (`GET /api/user-libraries/pw/systems`, below). No workflow and no scheduler are
-involved (`server/src/remoteBuild.ts`).
+involved (`server-go/internal/userlibs`).
 
 The form uses `POST /api/user-libraries/space/test` and `.../space`, with
 `{cluster | destination, sshOptions?, sourceRoot, indexRoot?, gufiBin?,
@@ -1210,12 +1210,12 @@ its text, and its card says why it has no search by meaning. Each kit
 is sent with a `SHA256SUMS` file, which the helper checks before the build
 uses the folder. The index, its reports and the files described below are
 the same; the extract cache entries start with the line the Studio's own
-cache has. The rest of this section describes the Node version.
+cache has.
 
 Search reads a remote index's vectors in its one-pass walk, which embeds
 the query with the Studio's ONNX model and matches the directories whose
 `gvecmodel` names that model, so the build there embeds with the same
-model (`server/src/remoteEmbed.ts`). It needs onnxruntime, tokenizers and
+model (`server-go/internal/userlibs`). It needs onnxruntime, tokenizers and
 numpy for the Python the build runs, and `model.onnx` and
 `tokenizer.json`, as pinned in `indexer/embed_deps.json`: wheels are
 pinned for CPython 3.11 to 3.13 on Linux x86_64 and aarch64 (manylinux
@@ -1350,7 +1350,7 @@ On the Library page the status panel's first card, **Details**, describes
 what was last clicked in the tree, a folder or a file, or with nothing
 clicked the library itself (`web/src/components/LibraryDetails.tsx`).
 It reads `GET /api/kb/details?path=<path>&library=<id>`
-(`server/src/libraryDetails.ts`), answered from the library's index
+(`server-go/internal/libapi`), answered from the library's index
 wherever it is, on this computer or over the session:
 
 | Field | From |
@@ -1435,7 +1435,7 @@ have yet. **Refresh** reruns the workflow in update mode; **Remove** drops
 the library from the Studio and leaves the index on the cluster.
 
 The commands run over long-lived `pw ssh` sessions, up to three per user
-and cluster (`server/src/remoteExec.ts`; `STUDIO_REMOTE_SESSIONS`, 1 to
+and cluster (`server-go/internal/remote`; `STUDIO_REMOTE_SESSIONS`, 1 to
 8): a request takes an idle session, else opens another, else waits on
 the least busy one, so a long count does not hold up a search. Each
 request is the command's argv with every argument base64-encoded, run on
@@ -1452,7 +1452,7 @@ the processors the login may use, else `getconf _NPROCESSORS_ONLN`, else
 whose policy allows fewer.
 
 To the rest of the Studio a user library's index root is an opaque
-reference (`remote:<owner>:<id>`); `server/src/gufi.ts` sends any query on
+reference (`remote:<owner>:<id>`); the server sends any query on
 one to the cluster, so search and statistics work unchanged. Definitions
 live in `INDEX_BASE/users/<owner hash>/libraries.json`. Routes:
 `GET /api/user-libraries`, `POST /api/user-libraries`,

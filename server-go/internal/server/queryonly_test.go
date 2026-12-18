@@ -191,7 +191,7 @@ func (s studio) call(method, u string, body any) (int, map[string]any) {
 func newStudio(t *testing.T, dir string, host forcedHost) studio {
 	t.Helper()
 	env := map[string]string{"KB_ROOT": filepath.Join(dir, "kb"), "INDEX_BASE": filepath.Join(dir, "ix"), "GUFI_BIN": filepath.Join(dir, "no-local-gufi"),
-		"STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1", "STUDIO_WEB_DIST": filepath.Join(dir, "web")}
+		"SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1", "STUDIO_WEB_DIST": filepath.Join(dir, "web")}
 	for _, d := range []string{env["KB_ROOT"], env["INDEX_BASE"], env["STUDIO_WEB_DIST"]} {
 		os.MkdirAll(d, 0o755)
 	}
@@ -199,13 +199,13 @@ func newStudio(t *testing.T, dir string, host forcedHost) studio {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	pool, _ := remote.Shared(a, func() remote.Options {
 		return remote.Options{IndexBase: cfg.IndexBase, Getenv: func(string) string { return "" }, Spawn: host.spawn,
 			SSHLocal: func([]string, time.Duration) remote.LocalResult { return remote.LocalResult{Code: 255} }}
 	})
 	t.Cleanup(pool.Close)
-	s := NewWithApp(cfg, slog.New(slog.DiscardHandler), a, nil, nil)
+	s := NewWithApp(cfg, slog.New(slog.DiscardHandler), a, nil)
 	search.Of(a).Embed = oneDirection{7}
 	return studio{t: t, s: s}
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // registerEmbedEndpoint serves Settings, Indexing, Embedding model: the
@@ -15,7 +16,7 @@ import (
 // The key is write-only: no answer carries it, only its last four
 // characters. Saving an endpoint replaces the deployment's
 // STUDIO_EMBED_* variables; removing it puts them back in force.
-func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http.ResponseWriter, *http.Request) error) http.HandlerFunc) {
+func (ix *Indexer) registerEmbedEndpoint(mux route.Mux, wrap func(func(http.ResponseWriter, *http.Request) error) http.HandlerFunc) {
 	store := func() *embedendpoint.Store { return embedendpoint.Of(ix.P.IndexBase) }
 	// After a change, every library whose model is no longer offered goes
 	// back to the offline model, and the sync re-embeds (or clears) it.

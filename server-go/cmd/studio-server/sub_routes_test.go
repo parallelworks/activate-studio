@@ -7,29 +7,25 @@ import (
 	"testing"
 )
 
-// The listing counts /api/whoami as Go's wherever the server answers it:
-// through the front with Node off, and through userlibs with the front's
-// identity off.
-func TestRoutesListWhoami(t *testing.T) {
-	for _, env := range []map[string]string{
-		{"STUDIO_NODE": "off"},
-		{"STUDIO_NODE": "", "STUDIO_NODE_URL": "http://127.0.0.1:9", "STUDIO_FRONT_AUTH": "0"},
-	} {
-		for k, v := range env {
-			t.Setenv(k, v)
+// The listing counts the front's own routes (/api/whoami) and the tracks'
+// as served, and finds nothing of the inventory missing.
+func TestRoutesListing(t *testing.T) {
+	t.Setenv("INDEX_BASE", t.TempDir())
+	t.Setenv("KB_ROOT", t.TempDir())
+	var out, errb bytes.Buffer
+	if code := subcommands["routes"].Run(nil, nil, &out, &errb); code != 0 {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	var got struct{ Served, Missing []string }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []string{"GET /api/whoami", "GET /api/updates", "GET /api/tasks/{id}"} {
+		if !slices.Contains(got.Served, r) {
+			t.Errorf("%s not served", r)
 		}
-		t.Setenv("INDEX_BASE", t.TempDir())
-		t.Setenv("KB_ROOT", t.TempDir())
-		var out, errb bytes.Buffer
-		if code := subcommands["routes"].Run(nil, nil, &out, &errb); code != 0 {
-			t.Fatalf("%v: %d %s", env, code, errb.String())
-		}
-		var got struct{ Ported, Unported []string }
-		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Contains(got.Ported, "GET /api/whoami") || slices.Contains(got.Unported, "GET /api/whoami") {
-			t.Errorf("%v: whoami not counted as Go's", env)
-		}
+	}
+	if len(got.Missing) != 0 {
+		t.Errorf("missing: %v", got.Missing)
 	}
 }

@@ -1,15 +1,17 @@
 # Build the Linux x86_64 payload of ACTIVATE Studio, the equivalent of the
 # macOS app's contents without a package: a relocatable directory tree in
 # activate-studio-linux-x86_64.tar.gz, with a manifest and a SHA-256. See
-# docs/LINUX-APP.md. The payload is the Go version
-# (deploy/linux/build_app.sh's default, STUDIO_SERVER=go-only): the Go
-# server with the ONNX runtime and model, the built web app, the lean GUFI
-# (sqlite-vec, no llama.cpp), tesseract, the STEP preview's modules and the
-# window shells, with no Node and no Python. It is updated to from the
-# Node releases (v1.187, the first Linux release, and v1.188) through their
-# own updaters, on the Stable and the Preview channel (bridge-e2e), and
-# built into the Go container image (container-go). The earlier builds (node, and go with Node behind it) are
-# built on request (the legacy input) and do not fail the run.
+# docs/LINUX-APP.md. The payload is the Go server with the ONNX runtime and
+# model, the built web app, the lean GUFI (sqlite-vec, no llama.cpp),
+# tesseract, the STEP preview's modules and the window shells, with no Node
+# and no Python. It is updated to from the Node releases (v1.187, the first
+# Linux release, and v1.188) through their own updaters, on the Stable and
+# the Preview channel (bridge-e2e), and built into the Go container image
+# (build-test).
+#
+# It starts on every PR and merge queue run so build-test can be a required
+# check: the changes job skips the builds unless the payload's or the
+# image's inputs changed, and a skipped build-test counts as passing.
 #
 # GUFI and tesseract are built from source in a Rocky Linux 8 container
 # (glibc 2.28, the oldest target), so one payload runs on RHEL 8 and later
@@ -58,6 +60,8 @@ on:
       - desktop/linux/build_shell.sh
       - desktop/wails/**
       - .github/workflows/linux-app.yml
+  pull_request:
+  merge_group:
   workflow_dispatch:
     inputs:
       release:
@@ -66,10 +70,6 @@ on:
       channel:
         description: For a release, the channel its manifest is signed for (stable, or preview for a prerelease that only Preview installs take; a preview release leaves the fixed linux release alone)
         default: stable
-      legacy:
-        description: Also build and check the earlier payloads (STUDIO_SERVER=node, and go with Node behind it); they do not fail the run
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -92,11 +92,51 @@ env:
   OCR_LINUX_SHA256: 239f0b5442f4dbd3f175430287909a5838e0b47685ac1ada3b7c11583c61518e
 
 jobs:
+  # Whether a PR or merge queue run changes what the payload or the
+  # container image is built from. Fails open: when the file list cannot be
+  # had, build. A push (filtered by paths above) or a manual run builds.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      build: ${{ steps.files.outputs.build }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          build=true
+          files=""
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename') || files="" ;;
+            merge_group)
+              files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$QUEUE_BASE...$GITHUB_SHA" --jq '.files[].filename') || files="" ;;
+          esac
+          if [ -n "$files" ]; then
+            build=false
+            while read -r f; do
+              case "$f" in
+                deploy/app-go.def|deploy/linux/*|deploy/common/*|desktop/linux/*|desktop/wails/*|.github/workflows/linux-app.yml)
+                  echo "payload or image input changed: $f"; build=true; break ;;
+              esac
+            done <<< "$files"
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
   # The lean GUFI (sqlite-vec, no llama.cpp: GUFI_LEMBED=0) and tesseract:
   # from the releases pinned above when they are this checkout's, else from
   # an earlier run's build of the same key, else built in a Rocky 8
   # container. They do not depend on each other, so they build side by side.
   native:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -202,6 +242,8 @@ jobs:
   # container of the oldest distribution that has the API, so that its glibc
   # requirement is the lowest it can be.
   shell:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -332,7 +374,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends patchelf libatomic1 imagemagick shellcheck
+          sudo apt-get install -y -qq --no-install-recommends imagemagick shellcheck
           shellcheck -x -s bash -S warning desktop/linux/*.sh desktop/linux/activate-studio
           export SHELL_DIR="$RUNNER_TEMP/shells"
           ls -l "$SHELL_DIR"
@@ -458,105 +500,6 @@ jobs:
           path: ${{ runner.temp }}/test.log
           retention-days: 30
 
-  # The earlier payloads, on request (the legacy input): Node
-  # (STUDIO_SERVER=node, the build of v1.188 and earlier) and the Go server
-  # with Node behind it (go), both with the full GUFI (sqlite-lembed and
-  # llama.cpp) that Node's indexer embeds with. Kept buildable for a
-  # fallback; each is built, then run in a Rocky 8 container. They do not
-  # fail the run and publish nothing.
-  native-legacy:
-    if: inputs.release == '' && inputs.legacy
-    continue-on-error: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: build the full GUFI in Rocky Linux 8
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
-          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
-            -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=1 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/build_gufi.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: legacy-gufi
-          path: |
-            ${{ runner.temp }}/out/*.tar.gz
-            ${{ runner.temp }}/out/*.tar.gz.sha256
-          if-no-files-found: error
-          retention-days: 30
-
-  app-legacy:
-    if: inputs.release == '' && inputs.legacy
-    needs: [native, native-legacy, shell]
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        server: [node, go]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          package-manager-cache: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: server-go/go.mod
-          cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: "{native-ocr,legacy-gufi}"
-          path: ${{ runner.temp }}/native
-          merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: shell-*
-          path: ${{ runner.temp }}/shells
-          merge-multiple: true
-      - name: install and build
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-      - name: build the payload
-        env:
-          OUT_DIR: ${{ runner.temp }}/out
-          CACHE_DIR: ${{ runner.temp }}/cache
-          SKIP_BUILD: "1"
-          STUDIO_SERVER: ${{ matrix.server }}
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends imagemagick patchelf libatomic1
-          export SHELL_DIR="$RUNNER_TEMP/shells"
-          (cd "$RUNNER_TEMP/native" && sha256sum -c gufi-linux-x86_64.tar.gz.sha256 ocr-linux-x86_64.tar.gz.sha256)
-          GUFI_TARBALL="$RUNNER_TEMP/native/gufi-linux-x86_64.tar.gz" OCR_TARBALL="$RUNNER_TEMP/native/ocr-linux-x86_64.tar.gz" \
-            deploy/linux/build_app.sh 2>&1 | tee "$RUNNER_TEMP/build_app.log"
-          {
-            echo "### The earlier payload ($STUDIO_SERVER)"
-            echo '```'
-            ls -l "$OUT_DIR"/activate-studio-linux-x86_64.*
-            du -sh "$OUT_DIR/activate-studio"
-            echo '```'
-          } >>"$GITHUB_STEP_SUMMARY"
-      - name: run it in Rocky Linux 8
-        run: |
-          set -euo pipefail
-          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/in:ro" -e EXTRA_PACKAGES=findutils \
-            rockylinux:8 bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/test_in_container.sh
-
   # A Node release installed in a scratch home with its own install.sh,
   # given data, sent a copy of this payload whose server exits at once
   # (which the run loop puts back), then updated to this payload through its
@@ -612,9 +555,10 @@ jobs:
         run: |
           { echo "### Update to the Go version from $FROM ($CHANNEL)"; echo '```'; grep -E '^(  (ok|FAIL) |[A-Z])' "$RUNNER_TEMP/bridge.log" | cut -c1-200; echo '```'; } >>"$GITHUB_STEP_SUMMARY" || true
 
-  # The container image of the Go version, from the payload above, started
-  # as container.yaml starts the Node one.
-  container-go:
+  # The container image of the Go version, from the payload above.
+  # The Go container image (deploy/app-go.def) around this payload, built
+  # and smoke-tested; container-go.yml publishes a release's.
+  build-test:
     needs: app
     runs-on: ubuntu-24.04
     timeout-minutes: 45

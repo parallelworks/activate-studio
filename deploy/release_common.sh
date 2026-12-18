@@ -4,17 +4,17 @@
 
 # The checks main's ruleset requires ("main: required checks"). Keep this
 # list and the ruleset the same.
-REQUIRED_CHECKS="${REQUIRED_CHECKS:-build-and-test macos build-test zizmor}"
+REQUIRED_CHECKS="${REQUIRED_CHECKS:-build-and-test macos zizmor}"
 
 # The commit builds the Go version by default, and the workflows at REF sign
 # for a channel.
 require_go_build() { # COMMIT REF
   local w
   # grep -c reads to the end: grep -q would quit early and, under pipefail, git show's SIGPIPE would fail the check.
-  git show "$1:deploy/linux/build_app.sh" | grep -c 'STUDIO_SERVER:-go-only' >/dev/null ||
-    fail "deploy/linux/build_app.sh at $1 does not build the Go version by default"
-  git show "$1:deploy/mac/build_app.sh" | grep -c 'STUDIO_SERVER:-go-only' >/dev/null ||
-    fail "deploy/mac/build_app.sh at $1 does not build the Go version by default"
+  git show "$1:deploy/linux/build_app.sh" | grep -c './cmd/studio-server' >/dev/null ||
+    fail "deploy/linux/build_app.sh at $1 does not build the Go server"
+  git show "$1:deploy/mac/build_app.sh" | grep -c './cmd/studio-server' >/dev/null ||
+    fail "deploy/mac/build_app.sh at $1 does not build the Go server"
   for w in linux-app mac-app windows-app; do
     git show "$2:.github/workflows/$w.yml" 2>/dev/null | grep -c '^      channel:' >/dev/null ||
       fail ".github/workflows/$w.yml at $2 has no channel input"

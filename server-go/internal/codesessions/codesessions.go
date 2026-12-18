@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
@@ -167,7 +168,7 @@ type routes struct {
 
 // Register serves GET /api/code-sessions and /api/code-sessions/item, and
 // POST /api/code-sessions/approve.
-func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
+func Register(mux route.Mux, a *app.App, p *platform.Platform) {
 	s := &routes{a: a, p: p}
 	registered.Store(s)
 	a.Providers.LocalCode = func(r *http.Request) bool { return localCode(r, a, p) }

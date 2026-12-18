@@ -2,8 +2,8 @@
  * A first look at a library's ssh options as they are typed, so the form
  * can say what is wrong before a test: the flags the server takes (-J, -p,
  * -i, -l, -F, -o Keyword=value, -4, -6, -C), no quotes, and the keywords it
- * refuses outright. The server checks everything again (parseSshOptions in
- * server/src/remoteExec.ts), including each value and the full list of
+ * refuses outright. The server checks everything again (ParseSSHOptions in
+ * server-go/internal/remote/sshopts.go), including each value and the full list of
  * keywords it allows; this only catches the common mistakes early.
  */
 const REFUSED: Record<string, string> = {

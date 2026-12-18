@@ -48,7 +48,7 @@ func TestSignedInPeopleChangeTheMainLibraryAndEachChangeIsLogged(t *testing.T) {
 	for _, f := range []string{"a.zip", "b.zip", "notes/list.md"} {
 		os.WriteFile(filepath.Join(root, filepath.FromSlash(f)), []byte("- one\n"), 0o644)
 	}
-	env := map[string]string{"KB_ROOT": root, "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+	env := map[string]string{"KB_ROOT": root, "INDEX_BASE": filepath.Join(dir, "ix"), "SWEEP_INTERVAL_SEC": "0",
 		"PW_USER": "owner", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks"}
 	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
 	mainlib.Getenv = func(k string) string { return env[k] }
@@ -57,7 +57,7 @@ func TestSignedInPeopleChangeTheMainLibraryAndEachChangeIsLogged(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logged lockedBuffer
-	a := app.New(cfg, slog.New(slog.NewTextHandler(&logged, nil)), nil, nil)
+	a := app.New(cfg, slog.New(slog.NewTextHandler(&logged, nil)), nil)
 	mux := http.NewServeMux()
 	kb.Register(mux, a)
 	Register(mux, a)

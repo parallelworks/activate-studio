@@ -549,14 +549,14 @@ func newSignInFixture(t *testing.T, p *fakePlatform) *signInFixture {
 	f := &signInFixture{buildFixture: &buildFixture{t: t, dir: dir, kb: filepath.Join(dir, "kb"), base: filepath.Join(dir, "ix")}, keys: map[string]string{}, logs: &lockedLog{}}
 	put(t, filepath.Join(f.kb, "main.md"), "# main\n")
 	t.Setenv("HOME", dir)
-	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": testGufi, "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks", "AUTH_REQUIRED": "1"}
+	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": testGufi, "SWEEP_INTERVAL_SEC": "0", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks", "AUTH_REQUIRED": "1"}
 	// The strict posture: everyone signs in and brings their own credential.
 	t.Setenv("REQUIRE_PERSONAL_KEY", "1")
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.a = app.New(cfg, slog.New(slog.NewTextHandler(f.logs, nil)), nil, nil)
+	f.a = app.New(cfg, slog.New(slog.NewTextHandler(f.logs, nil)), nil)
 	f.mux = http.NewServeMux()
 	index.Register(f.mux, f.a)
 	Register(f.mux, f.a)

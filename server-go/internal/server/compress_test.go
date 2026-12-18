@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +66,7 @@ func fetch(t *testing.T, method, u string, hdr map[string]string) (*http.Respons
 
 func TestStaticCompression(t *testing.T) {
 	dist, js := bigDist(t)
-	srv := front(t, dist, nil)
+	srv := front(t, dist)
 	u := srv.URL + "/assets/index-Big12345.js"
 
 	plain, body := fetch(t, "GET", u, nil)
@@ -124,7 +123,7 @@ func TestStaticCompression(t *testing.T) {
 			t.Fatalf("%s HEAD: %d %q %d", enc, res.StatusCode, res.Header.Get("Content-Encoding"), len(body))
 		}
 	}
-	// The identity ETag stays Node's, and does not match a compressed answer.
+	// The identity ETag is weak, and does not match a compressed answer.
 	if !strings.HasPrefix(etags[""], `W/"`) || strings.Contains(etags[""], "br") {
 		t.Fatalf("identity ETag %q", etags[""])
 	}
@@ -147,9 +146,7 @@ func TestStaticCompression(t *testing.T) {
 // Fonts already compressed, small files and the API are sent as they are.
 func TestStaticNotCompressed(t *testing.T) {
 	dist, _ := bigDist(t)
-	node := fakeNode(t)
-	u, _ := url.Parse(node.URL)
-	srv := front(t, dist, u)
+	srv := front(t, dist)
 	for _, p := range []string{"/assets/font-Big12345.woff2", "/assets/index-AbCd1234.js", "/logo.svg"} {
 		res, _ := fetch(t, "GET", srv.URL+p, map[string]string{"Accept-Encoding": "br, gzip"})
 		if res.StatusCode != 200 || res.Header.Get("Content-Encoding") != "" || res.Header.Get("Vary") != "" {
@@ -167,7 +164,7 @@ func TestStaticNotCompressed(t *testing.T) {
 // A rebuilt file is compressed again: the cache is keyed by size and time.
 func TestStaticCompressionFollowsRebuild(t *testing.T) {
 	dist, _ := bigDist(t)
-	srv := front(t, dist, nil)
+	srv := front(t, dist)
 	u := srv.URL + "/assets/index-Big12345.css"
 	res, _ := fetch(t, "GET", u, map[string]string{"Accept-Encoding": "gzip"})
 	first := res.Header.Get("ETag")

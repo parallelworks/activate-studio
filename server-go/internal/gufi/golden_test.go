@@ -5,16 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"reflect"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 )
 
-// The golden tests hold the Go port to the Node server's output for the
-// cases in testdata/cases.json; scripts/golden/gufi.mjs wrote
-// testdata/golden.json from server/dist.
+// The golden tests hold the Go server to the Node server's output for the
+// cases in testdata/cases.json, recorded in testdata/golden.json.
 
 type stageCase struct {
 	Q       string        `json:"q"`
@@ -164,26 +162,5 @@ func TestGoldenPlans(t *testing.T) {
 			v = map[string]any{"stages": plan.List(), "commands": []map[string]string{{"engine": "gufi_query", "command": cmd}}}
 		}
 		same(t, fmt.Sprintf("plan %s", body), outcome(v, err), g.Plans[i])
-	}
-}
-
-// TestGoldenIsCurrent regenerates the golden file from the Node server
-// when STUDIO_GOLDEN_NODE names a node binary, and fails when it has
-// drifted from the committed one.
-func TestGoldenIsCurrent(t *testing.T) {
-	node := os.Getenv("STUDIO_GOLDEN_NODE")
-	if node == "" {
-		t.Skip("STUDIO_GOLDEN_NODE unset")
-	}
-	out, err := exec.Command(node, "../../scripts/golden/gufi.mjs", "testdata/cases.json", "../../..").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := os.ReadFile("testdata/golden.json")
-	var a, b any
-	json.Unmarshal(out, &a)
-	json.Unmarshal(want, &b)
-	if !reflect.DeepEqual(a, b) {
-		t.Fatal("Node's output changed: regenerate testdata/golden.json")
 	}
 }

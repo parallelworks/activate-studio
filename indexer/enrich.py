@@ -9,7 +9,7 @@ previews. Every directory db gets the `words` table, empty or not, so
 MATCH queries never hit a missing table.
 
 Documents normally arrive already converted: the server (and reindex.sh)
-run `server/dist/preextract.js`, which turns .docx/.pptx/.xlsx/.doc, and
+run `studio-server extract`, which turns .docx/.pptx/.xlsx/.doc, and
 PDFs where downmark's native binary is installed, into Markdown and writes
 the cache entries this script reuses. The readers below are the fallback:
 the standard-library OOXML pass for Office files, pdftotext for PDFs on a
@@ -665,7 +665,7 @@ def extract(path: Path) -> str | None:
 
 
 # The first line of a cache entry the server's converter wrote names the
-# converter (preextract.ts), for the cache's own use: not the document's text.
+# converter (studio-server extract), for the cache's own use: not the document's text.
 PROVENANCE_PREFIX = '<!-- extracted by downmark '
 # The line an extract cache entry carries, naming the size, mtime, ctime and
 # SHA-256 its source had when it was read. It is metadata, not content.

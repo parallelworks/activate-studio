@@ -1,7 +1,7 @@
 // Command semantic-map makes the semantic map of an index, with the same
-// arguments, output files and summary line as indexer/semantic_map.py, so
-// the server can run either (STUDIO_SEMANTIC_MAP_BIN; docs/GO-PORT.md). The
-// server binary runs the same as `studio-server semantic-map`.
+// arguments, output files and summary line as indexer/semantic_map.py
+// (docs/GO-PORT.md). The server binary runs the same as
+// `studio-server semantic-map`.
 //
 //	semantic-map --index <tree> --out <dir> [--sample 3000] [--fit 20000]
 //	semantic-map --vectors <vectors.jsonl> --model <model> [--of M] --out <dir>

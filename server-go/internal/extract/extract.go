@@ -271,10 +271,9 @@ func (x *Extractor) log(format string, args ...any) {
 // without module information (go test sets it).
 const fallbackVersion = "0.10.0"
 
-// DownmarkVersion is the version of the downmark module linked in, as
-// the npm package's package.json gives it to preextract.ts ("0.10.0").
-// The two must match for a cache written by either to stay current for
-// the other; TestDownmarkVersionMatchesNPM checks that they do.
+// DownmarkVersion is the version of the downmark module linked in. Cache
+// entries name it, so entries the Node server wrote with the npm package
+// of the same version ("0.10.0") stay current.
 func DownmarkVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, m := range bi.Deps {

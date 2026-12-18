@@ -214,10 +214,6 @@ func lastSeg(model string) string {
 }
 
 func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the viewer is identified by Node")
-		return nil
-	}
 	rb, err := reqbody.Read(r)
 	if err != nil {
 		return err

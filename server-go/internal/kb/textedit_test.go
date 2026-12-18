@@ -26,12 +26,12 @@ type textRig struct {
 func newTextRig(t *testing.T) *textRig {
 	t.Helper()
 	root, ix := t.TempDir(), t.TempDir()
-	env := map[string]string{"KB_ROOT": root, "INDEX_BASE": ix, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(ix, "no-gufi")}
+	env := map[string]string{"KB_ROOT": root, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(ix, "no-gufi")}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil))
 	mux := http.NewServeMux()
 	m.Routes(mux)
 	return &textRig{root: root, mux: mux}

@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Core holds the routes' state (the remote icon cache).
@@ -37,11 +38,10 @@ type Core struct {
 }
 
 // Register registers the core routes on mux and the core's start-up work
-// on a (seeding the starter extensions in Node-free mode, which Node does
-// when it runs).
-func Register(mux *http.ServeMux, a *app.App) { register(mux, a) }
+// on a (seeding the starter extensions).
+func Register(mux route.Mux, a *app.App) { register(mux, a) }
 
-func register(mux *http.ServeMux, a *app.App) *Core {
+func register(mux route.Mux, a *app.App) *Core {
 	c := &Core{a: a, log: a.Log, icons: newIconCache(), exts: extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)}
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
 		mux.Handle(pattern, apierr.Handler(a.Log, fn))
@@ -78,14 +78,17 @@ func register(mux *http.ServeMux, a *app.App) *Core {
 
 	h("GET /api/kb/model", c.model)
 
-	if a.NodeFree() {
+	// Seeding writes into the index folder, so it waits for a real start:
+	// registering the tracks also serves the routes subcommand, which must
+	// leave the machine as it found it.
+	a.OnStart("extensions: seed", func(ctx context.Context) {
 		c.exts.Seed(func(m string) { a.Log.Info(m) })
-		a.OnStart("personas: label", func(ctx context.Context) {
-			if n := c.labelPersonas(ctx, nil); n > 0 {
-				a.Log.Info("personas: labeled definitions", "n", n)
-			}
-		})
-	}
+	})
+	a.OnStart("personas: label", func(ctx context.Context) {
+		if n := c.labelPersonas(ctx, nil); n > 0 {
+			a.Log.Info("personas: labeled definitions", "n", n)
+		}
+	})
 	return c
 }
 

@@ -197,7 +197,7 @@ platform deploys, does not check.
 
 *Networks that inspect HTTPS, and proxies:* the server trusts the
 certificate authorities macOS trusts (in Keychain Access, including one an
-administrator or the Mac's management installed) as well as Node's own
+administrator or the Mac's management installed) as well as its bundled
 list, so the update check, model providers and the platform work on a
 network that inspects HTTPS with its own authority. Without that authority
 installed, they report a certificate this computer does not trust, instead
@@ -207,8 +207,8 @@ time it starts; a proxy set by an automatic configuration (PAC) file is not
 followed, and the log says so. To set a proxy for the Studio alone, put
 `HTTPS_PROXY='http://host:port'` (with `user:password@` before the host if
 the proxy asks for a sign-in) and, if needed, `NO_PROXY` in `studio.env`.
-`STUDIO_SYSTEM_CA=0` there leaves Node's own list alone, and
-`NODE_EXTRA_CA_CERTS` adds a file of authorities as it does for any Node.
+`STUDIO_SYSTEM_CA=0` there trusts the bundled list only. To trust another
+authority, add it in Keychain Access.
 
 *Rolling back:* Settings, General, Updates offers Roll back, which
 downloads the version installed before again (the size is shown), checks
@@ -260,12 +260,9 @@ macOS release the app declares as its minimum, which its bundled GUFI sets: macO
 built by `deploy/mac/build_gufi.sh`, macOS 27 with GUFI's own package (see
 [GUFI in the app](#gufi-in-the-app)).
 
-*Building the app:* `deploy/mac/build_app.sh` writes the Go version by
-default (`STUDIO_SERVER=go-only`, with the Wails window, which builds only
-on a Mac); `STUDIO_SERVER=node` writes the app of v1.188 and earlier (Node,
-Python and the Swift window, on macOS or Linux, Apple silicon only). It
-builds for the Mac it runs on, or for `MACOS_ARCH` (`arm64` or `x86_64`).
-The Intel app is the Go version, takes the GUFI archive from
+*Building the app:* `deploy/mac/build_app.sh` builds the Go server and,
+on macOS, the Wails window. It builds for the Mac it runs on, or for
+`MACOS_ARCH` (`arm64` or `x86_64`). The Intel app takes the GUFI archive from
 `GUFI_TARBALL` (`deploy/mac/build_gufi.sh` on an Intel Mac, or
 `GUFI_LEMBED=0` for the lean build) and ONNX Runtime 1.23.2, the last
 onnxruntime with Intel macOS wheels (`macos-x86_64` in
@@ -286,7 +283,7 @@ come from `web/icons/`.
 with the hardened runtime, a secure timestamp, and the entitlements in
 `deploy/mac/entitlements` (`server.plist` for the Go server, whose STEP
 preview runs WebAssembly compiled in memory; `app.plist`, the microphone for
-the window's dictation and voice conversations; `node.plist`, Node's JIT, in a Node build); `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
+the window's dictation and voice conversations); `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
 `deploy/mac/notarize.sh APP DMG` signs the image, notarizes it with an
 App Store Connect API key, staples the ticket to the image and the app,
 and checks both with Gatekeeper. `deploy/mac/keychain.sh` keeps the
@@ -295,7 +292,7 @@ that order, then packs the archive from the stapled app.
 
 ## The Go version's window (Wails)
 
-The Go version (`STUDIO_SERVER=go-only`, the default of `deploy/mac/build_app.sh`, which then defaults to `MAC_SHELL=wails`) is the app releases ship. It replaces the Swift window (`deploy/mac/shell/StudioShell.swift`) with `desktop/wails`, built for macOS with `-tags desktop,production` into `Contents/MacOS/ACTIVATE Studio`. Like the Swift window it does not supervise the server: it runs `Resources/launcher.sh` with `STUDIO_NO_BROWSER=1`, reads the address the launcher prints, and leaves the server running when the window closes. The launcher restarts a server whose `builtAt` differs from its own copy, so the first start after the update to the Go version stops the Node server the LaunchAgent ran and starts the Go one.
+The released app builds with `MAC_SHELL=wails`, the default of `deploy/mac/build_app.sh`. It replaces the Swift window (`deploy/mac/shell/StudioShell.swift`) with `desktop/wails`, built for macOS with `-tags desktop,production` into `Contents/MacOS/ACTIVATE Studio`. Like the Swift window it does not supervise the server: it runs `Resources/launcher.sh` with `STUDIO_NO_BROWSER=1`, reads the address the launcher prints, and leaves the server running when the window closes. The launcher restarts a server whose `builtAt` differs from its own copy, so the first start after the update to the Go version stops the Node server the LaunchAgent ran and starts the Go one.
 
 | Swift window | Wails window |
 | --- | --- |
@@ -332,7 +329,7 @@ full suite.
 brew install node pnpm go
 ```
 
-Node 26 or newer and Go 1.26 or newer. Nothing else is needed to start: `pnpm start` builds the Go server and runs it, as the app does (`pnpm start:node` runs the Node reference server).
+Node 26 or newer and Go 1.26 or newer. Nothing else is needed to start: `pnpm start` builds the Go server and runs it, as the app does.
 
 ### 2. Run it
 

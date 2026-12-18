@@ -134,7 +134,7 @@ type Access struct {
 	DeploymentKey string  `json:"deploymentKey"`
 	ContextName   *string `json:"contextName"`
 	Platform      bool    `json:"platform"`
-	// CLI is PW_CLI, the pw CLI Node chose.
+	// CLI is PW_CLI, the pw CLI the server chose.
 	CLI string `json:"cli"`
 }
 
@@ -153,7 +153,7 @@ type Tools interface {
 }
 
 // envAccess is GATEWAY_BASE and the deployment credential from the
-// environment and the pw CLI's credentials file, without Node.
+// environment and the pw CLI's credentials file.
 func envAccess() *Access {
 	base := os.Getenv("PW_GATEWAY_URL")
 	if base == "" {

@@ -4,7 +4,7 @@ package main
 // run studio-run.sh. The supervisor does what that script's serve() does for
 // a Go-only tree (deploy/linux/studio-run.sh): the server's environment, the
 // documents folder, and the embedding model where the index refers to it,
-// and starts the tree's own Go server, with no Node behind it.
+// and starts the tree's own Go server.
 //
 // A Windows tree (deploy/windows/build_app.sh):
 //
@@ -33,7 +33,7 @@ import (
 func (s *Supervisor) payload() bool { return s.Tree != "" && s.RunScript == "" }
 
 // payloadServer: the tree's Go server and semantic map, the only server a
-// tree without a run script has, so STUDIO_GO_SERVER does not apply.
+// tree without a run script has.
 func payloadServer(goos string, getenv func(string) string, tree string) (server, semanticMap string) {
 	return serverPrograms(goos, getenv, filepath.Join(tree, "app", "bin"))
 }
@@ -105,7 +105,6 @@ func payloadEnv(goos string, environ []string, p payloadStart) *envList {
 	e.unset("KB_ROOT")
 	e.set("INDEX_BASE", filepath.Join(p.DataDir, "index"))
 	e.set("STUDIO_GUFI_PREFIX", filepath.Join(p.Tree, "gufi"))
-	e.set("NODE_ENV", "production")
 	keys := make([]string, 0, len(p.Settings))
 	for k := range p.Settings {
 		keys = append(keys, k)
@@ -157,7 +156,6 @@ func payloadEnv(goos string, environ []string, p payloadStart) *envList {
 	if p.SemanticMap != "" {
 		e.setDefault("STUDIO_SEMANTIC_MAP_BIN", p.SemanticMap)
 	}
-	e.set("STUDIO_NODE", "off")
 	return e
 }
 

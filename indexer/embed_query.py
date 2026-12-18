@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Query vectors for search by meaning, from one loaded ONNX model.
 
-The server (server/src/embedWorker.ts) starts this once and keeps it, so
+The server (server-go/internal/embed) starts this once and keeps it, so
 the model loads once rather than on every search. It speaks JSON lines:
 
   on start   {"ready": true, "model": "minilm-l6-mean-int8"}, or

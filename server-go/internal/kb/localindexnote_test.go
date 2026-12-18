@@ -59,7 +59,7 @@ func TestALocalFileTheIndexHasNotCaughtUpWithSaysSo(t *testing.T) {
 	}
 	t.Cleanup(func() { kb.LocalIndexing = nil })
 	mux := http.NewServeMux()
-	kb.Register(mux, app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	kb.Register(mux, app.New(cfg, slog.New(slog.DiscardHandler), nil))
 	note := func(p string) map[string]any {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/kb/file?path="+p, nil))
@@ -139,7 +139,7 @@ func TestLocalIndexedTextOlderThanTheFileSaysSo(t *testing.T) {
 	kb.LocalIndexing = func(lib kb.Library) (kb.LocalIndex, bool) { return st, lib.Primary }
 	t.Cleanup(func() { kb.LocalIndexing = nil })
 	mux := http.NewServeMux()
-	kb.Register(mux, app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	kb.Register(mux, app.New(cfg, slog.New(slog.DiscardHandler), nil))
 	note := func(p string) map[string]any {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/kb/file?path="+p, nil))

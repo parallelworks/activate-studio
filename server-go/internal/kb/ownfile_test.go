@@ -86,12 +86,12 @@ func (s *ownStub) List(_ *http.Request, _ Library, _ string) ([]Entry, error) {
 // for each change of it.
 func TestASpaceListsWithoutTheStudiosOwnAgentsFile(t *testing.T) {
 	kbRoot, ix := t.TempDir(), t.TempDir()
-	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "STUDIO_NODE": "off", "GUFI_BIN": filepath.Join(ix, "no-gufi")}
+	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "GUFI_BIN": filepath.Join(ix, "no-gufi")}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil))
 	mux := http.NewServeMux()
 	m.Routes(mux)
 	stub := &ownStub{spaceStub{files: map[string]string{"AGENTS.md": studioText()}}}

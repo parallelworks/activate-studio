@@ -12,11 +12,12 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Register serves the /api/transfers routes, clears what a stop left once
 // the server is up, and holds automatic updates while a transfer runs.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	s := Of(a)
 	s.Routes(mux, a.Log, func(r *http.Request) (Viewer, error) { return ViewerOf(a, r) })
 	a.AddBusy(s.Active)
@@ -55,7 +56,7 @@ func decode(r *http.Request, out any) error {
 }
 
 // Routes registers the routes; viewer is who a request is.
-func (s *Service) Routes(mux *http.ServeMux, log *slog.Logger, viewer func(*http.Request) (Viewer, error)) {
+func (s *Service) Routes(mux route.Mux, log *slog.Logger, viewer func(*http.Request) (Viewer, error)) {
 	h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, v Viewer) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			v, err := viewer(r)

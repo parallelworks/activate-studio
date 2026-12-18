@@ -60,12 +60,11 @@ if [ "${SKIP_DEPS:-}" != 1 ] && [ "$(id -u)" = 0 ] && command -v dnf >/dev/null 
   echo "Build tools from dnf..."
   # GUFI's cmake needs column (util-linux) and setfattr/getfattr (attr) at
   # configure time; its dependencies build with autotools; patchelf is from
-  # EPEL. libatomic and libgomp are the GCC runtime libraries the tree
-  # carries (libgomp) and the app's Node needs (libatomic).
+  # EPEL. libgomp is the GCC runtime library the tree carries.
   dnf install -y -q --setopt=install_weak_deps=False \
     gcc gcc-c++ make cmake git ca-certificates tar xz bzip2 python3 pkgconf-pkg-config \
     util-linux attr libattr-devel diffutils patch gawk which file findutils \
-    autoconf automake libtool binutils zlib-devel libgomp libatomic epel-release >/dev/null
+    autoconf automake libtool binutils zlib-devel libgomp epel-release >/dev/null
   dnf install -y -q patchelf >/dev/null
   el8_tools
 fi
@@ -197,7 +196,7 @@ cp -a "$WORK/root$STAGE/lib/." "$TREE/lib/"
 # dependency prefix (llama.cpp, and its own SQLite, which gufi_vt and the
 # sqlite3-pcre and dsi plugins load by the unversioned name libsqlite3.so);
 # a plain install leaves them out. They are copied in where the install has
-# not already put them, as the container recipe (deploy/app.def) does.
+# not already put them.
 find "$TREE/lib" -xtype l -delete
 for l in "$BUILD"/deps/*/lib/*.so*; do
   [ -e "$l" ] || continue

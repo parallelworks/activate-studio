@@ -7,12 +7,13 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Register serves GET /api/delegated, the person's delegated sessions
 // (the Code page marks them), and at start watches again the local
 // sessions still working.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	s := New(a)
 	Default = s
 	// The sessions the viewer delegated to are theirs on the Code page.

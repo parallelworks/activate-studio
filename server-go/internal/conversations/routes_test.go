@@ -15,7 +15,7 @@ import (
 )
 
 // The cases of server/test/bulkDelete.test.mjs and unansweredTurn.test.mjs,
-// which run against Node directly (their app injects a user).
+// with a verified user.
 
 func serve(t *testing.T, convs string, auth bool) (*Store, *http.ServeMux) {
 	ix := t.TempDir()
@@ -24,8 +24,7 @@ func serve(t *testing.T, convs string, auth bool) (*Store, *http.ServeMux) {
 	}
 	s := New(ix, t.TempDir(), Hooks{})
 	rt := &Routes{Store: s, AuthEnabled: func() bool { return auth }, SharedHistory: func() bool { return true },
-		Who:    func(*http.Request) (Who, bool) { return Who{UserID: "u-me", Username: "me", ViewerID: "u-me"}, true },
-		ToNode: func(http.ResponseWriter, *http.Request, string) { t.Fatal("handed to Node") }}
+		Who: func(*http.Request) Who { return Who{UserID: "u-me", Username: "me", ViewerID: "u-me"} }}
 	mux := http.NewServeMux()
 	rt.Register(mux, func(p string, fn func(http.ResponseWriter, *http.Request) error) {
 		mux.Handle(p, apierr.Handler(slog.New(slog.DiscardHandler), fn))

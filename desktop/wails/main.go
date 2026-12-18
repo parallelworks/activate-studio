@@ -26,7 +26,7 @@
 //
 // Environment:
 //
-//	STUDIO_TREE            the payload tree (studio-run.sh, node/, app/); default: the
+//	STUDIO_TREE            the payload tree (studio-run.sh, app/); default: the
 //	                       folder above the one this executable is in, when it has
 //	                       studio-run.sh. The launcher sets it to the logical path of
 //	                       the install's "current" link, which survives an update.
@@ -37,17 +37,12 @@
 //	                       ~/.local/share/activate-studio-data, on Windows
 //	                       %LOCALAPPDATA%\ACTIVATE Studio
 //	STUDIO_DEFAULT_KB      the documents folder when studio.env names none;
-//	                       default ACTIVATE Studio in the Documents folder
-//	STUDIO_APP_DIR         without a tree: the Studio checkout (server/dist/main.js, web/dist)
-//	STUDIO_NODE            without a tree: the node binary; default: node on PATH
+//	                       default ~/Documents/ACTIVATE Studio
+//	STUDIO_APP_DIR         without a tree: the Studio checkout (server-go, web/dist)
+//	STUDIO_GO_SERVER_BIN   without a tree: the server; default: the checkout's
+//	                       server-go/bin/studio-server, with the semantic map beside it
+//	                       (or STUDIO_SEMANTIC_MAP_BIN)
 //	STUDIO_SHELL_TEST=1    the install check (selftest.go)
-//	STUDIO_GO_SERVER=1     run the Go front server (studio-server, Node behind it) in
-//	                       place of Node, from app/bin in the tree or server-go/bin in a
-//	                       checkout, or STUDIO_GO_SERVER_BIN; the Go semantic map
-//	                       beside it is used for STUDIO_SEMANTIC_MAP_BIN. On by default
-//	                       for a Go release (the tree's manifest.json says "server":
-//	                       "go"), off otherwise; STUDIO_GO_SERVER=0 turns it off where
-//	                       the tree still has a Node.
 //
 // Build (Linux): go build -tags desktop,production,webkit2_41 for WebKitGTK
 // 4.1, without webkit2_41 for 4.0 (see desktop/linux/build_shell.sh).
@@ -59,7 +54,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -251,36 +245,22 @@ func loadConfig() (Config, error) {
 			cfg.RunScript = p
 		}
 		cfg.AppDir = filepath.Join(tree, "app")
-		cfg.Node = nodeInTree(tree)
+		if cfg.RunScript == "" {
+			if server, _ := payloadServer(runtime.GOOS, os.Getenv, tree); server == "" {
+				return cfg, fmt.Errorf("%s has no Go server (%s)", tree, filepath.Join("app", "bin", binName(runtime.GOOS, "studio-server")))
+			}
+		}
 	} else {
 		cfg.AppDir = os.Getenv("STUDIO_APP_DIR")
 		if cfg.AppDir == "" {
 			cfg.AppDir = findAppDir()
 		}
 		if cfg.AppDir == "" {
-			return cfg, fmt.Errorf("the Studio was not found: set STUDIO_TREE to the folder holding studio-run.sh, or STUDIO_APP_DIR to the folder holding server/dist/main.js")
+			return cfg, fmt.Errorf("the Studio was not found: set STUDIO_TREE to the folder holding studio-run.sh, or STUDIO_APP_DIR to the checkout holding server-go")
 		}
-		cfg.Node = envOr("STUDIO_NODE", "node")
-		if p, err := exec.LookPath(cfg.Node); err == nil {
-			cfg.Node = p
-		}
-	}
-	if cfg.Tree != "" && cfg.RunScript == "" {
-		if cfg.GoServer, cfg.SemanticMap = payloadServer(runtime.GOOS, os.Getenv, cfg.Tree); cfg.GoServer == "" {
-			return cfg, fmt.Errorf("%s has no Go server (%s)", cfg.Tree, filepath.Join("app", "bin", "studio-server.exe"))
-		}
-		if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
-			return cfg, err
-		}
-		return cfg, nil
-	}
-	cfg.GoServer, cfg.SemanticMap = goServerPaths(os.Getenv, cfg.Tree, cfg.AppDir)
-	if os.Getenv("STUDIO_GO_SERVER") == "1" && cfg.GoServer == "" {
-		fmt.Fprintln(os.Stderr, "STUDIO_GO_SERVER=1, but studio-server was not found; starting Node")
-	}
-	if cfg.Tree != "" && cfg.GoServer == "" {
-		if _, noNode := treeServer(cfg.Tree); noNode {
-			return cfg, fmt.Errorf("%s has no Node and no Go server (app/bin/studio-server)", cfg.Tree)
+		cfg.Server, cfg.SemanticMap = checkoutServer(runtime.GOOS, os.Getenv, cfg.AppDir)
+		if cfg.Server == "" {
+			return cfg, fmt.Errorf("%s has no server-go/bin/studio-server: build it there (go build -o bin/ ./cmd/studio-server ./cmd/semantic-map in server-go), or set STUDIO_GO_SERVER_BIN", cfg.AppDir)
 		}
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
@@ -335,30 +315,13 @@ func isTree(dir string) bool {
 	return fileExists(filepath.Join(dir, "app", "bin", binName(runtime.GOOS, "studio-server")))
 }
 
-// nodeInTree is the tree's node binary, when it has a real one (a Go-only
-// payload has node/PLACEHOLDER instead).
-func nodeInTree(tree string) string {
-	if fileExists(filepath.Join(tree, "node", "PLACEHOLDER")) {
-		return ""
-	}
-	for _, p := range []string{
-		filepath.Join(tree, "node", "bin", "node"),
-		filepath.Join(tree, "node", "node.exe"),
-	} {
-		if fileExists(p) {
-			return p
-		}
-	}
-	return ""
-}
-
 func fileExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && !st.IsDir()
 }
 
-// findAppDir looks for server/dist/main.js beside and above the
-// executable, then the working directory.
+// findAppDir looks for a checkout (server-go/go.mod) beside and above
+// the executable, then the working directory.
 func findAppDir() string {
 	var starts []string
 	if exe, err := os.Executable(); err == nil {
@@ -369,7 +332,7 @@ func findAppDir() string {
 	}
 	for _, dir := range starts {
 		for d := dir; ; d = filepath.Dir(d) {
-			if _, err := os.Stat(filepath.Join(d, "server", "dist", "main.js")); err == nil {
+			if _, err := os.Stat(filepath.Join(d, "server-go", "go.mod")); err == nil {
 				return d
 			}
 			if filepath.Dir(d) == d {

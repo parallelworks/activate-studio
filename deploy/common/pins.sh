@@ -2,19 +2,7 @@
 # have in common, sourced by their scripts so that one change moves every
 # platform. Every download is checked against its SHA-256 on each build.
 # What only one platform uses (macOS's libomp and GUFI package, each
-# platform's Node and Python archives) is pinned in that platform's own
-# scripts.
-
-NODE_VERSION=v26.10.0    # as deploy/make_bundle.sh; package.json asks for Node 26
-PY_TAG=20261013          # python-build-standalone release
-PY_VERSION=3.12.15
-MODEL_COMMIT=7a7bac37782986fe1d4f213de771a8a3d9170b35    # as deploy/app.def
-MODEL_SHA256=71f1d177171468fb5f186c07019e303015aea17af275a67767760bba7be8d2e6
-# The PDF reader for files downmark cannot read (indexer/enrich.py), pure
-# Python, so it needs no build for any platform.
-PYPDF_VERSION=6.21.2
-PYPDF_URL=https://files.pythonhosted.org/packages/1b/4d/c9d2d67f204eff463237a1a8f5e25a6923b7b1043982b91fcaf104c8ef60/pypdf-6.21.2-py3-none-any.whl
-PYPDF_SHA256=1d44d1a3a200f25062adff0085b02040e4646431ac2ccac22e42679e91466084
+# platform's ONNX runtime) is pinned in that platform's own scripts.
 
 # GUFI 0.8.1 (its tag), built from source, with the sources it links.
 GUFI_REPO=https://github.com/mar-file-system/GUFI
@@ -44,8 +32,8 @@ TESSDATA_TAG=4.1.0
 ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
 TESSDATA_LICENSE_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 
-# The license texts of GCC's runtime libraries (libgomp and libatomic, which
-# the Linux app ships), from the GCC 11 source tag: GPL 3 and the runtime
+# The license texts of GCC's runtime library libgomp, which the Linux app
+# ships, from the GCC 11 source tag: GPL 3 and the runtime
 # library exception. Their package in the build container carries none.
 GCC_LICENSE_TAG=releases/gcc-11.5.0
 GCC_COPYING3_SHA256=8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903

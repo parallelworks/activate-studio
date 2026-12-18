@@ -55,26 +55,19 @@ func TestServerProgramsFindTheExe(t *testing.T) {
 	}
 }
 
-func TestGoServerPathsOnWindows(t *testing.T) {
+func TestCheckoutAndPayloadServerOnWindows(t *testing.T) {
 	// A checkout on Windows: server-go\bin holds studio-server.exe.
 	checkout := t.TempDir()
 	put(t, filepath.Join(checkout, "server-go", "bin", "studio-server.exe"), "")
-	on := envOf(map[string]string{"STUDIO_GO_SERVER": "1"})
-	if s, _ := goServerPathsFor("windows", on, "", checkout); s != filepath.Join(checkout, "server-go", "bin", "studio-server.exe") {
+	if s, _ := checkoutServer("windows", envOf(nil), checkout); s != filepath.Join(checkout, "server-go", "bin", "studio-server.exe") {
 		t.Errorf("checkout: %q", s)
 	}
 	// A Go release's tree.
 	tree := t.TempDir()
 	put(t, filepath.Join(tree, "app", "bin", "studio-server.exe"), "")
 	put(t, filepath.Join(tree, "manifest.json"), `{"server": "go"}`)
-	if s, _ := goServerPathsFor("windows", envOf(nil), tree, filepath.Join(tree, "app")); s != filepath.Join(tree, "app", "bin", "studio-server.exe") {
-		t.Errorf("tree: %q", s)
-	}
-	// A tree without a run script has only the Go server: the switch does
-	// not turn it off.
-	off := envOf(map[string]string{"STUDIO_GO_SERVER": "0"})
-	if s, _ := payloadServer("windows", off, tree); s != filepath.Join(tree, "app", "bin", "studio-server.exe") {
-		t.Errorf("payloadServer with STUDIO_GO_SERVER=0: %q", s)
+	if s, _ := payloadServer("windows", envOf(nil), tree); s != filepath.Join(tree, "app", "bin", "studio-server.exe") {
+		t.Errorf("payloadServer: %q", s)
 	}
 }
 
@@ -104,8 +97,6 @@ func TestPayloadEnvOnWindows(t *testing.T) {
 		"PORT":                    "4181",
 		"HOST":                    "127.0.0.1",
 		"OPENAI_API_KEY":          "k",
-		"NODE_ENV":                "production",
-		"STUDIO_NODE":             "off",
 		"STUDIO_RESTARTABLE":      "1",
 		"STUDIO_DATA_DIR":         data,
 		"STUDIO_CONFIG_FILE":      filepath.Join(data, "studio.env"),

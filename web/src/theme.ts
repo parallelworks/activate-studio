@@ -59,7 +59,7 @@ export function onThemeChoice(fn: (choice: ThemeChoice) => void): () => void {
 }
 
 /** The cookie the manifest reads for an installed app's splash
- *  (GROUND_COOKIE in server/src/routes.ts, GroundCookie in server-go). */
+ *  (GroundCookie in server-go/internal/core). */
 export const GROUND_COOKIE = 'ade_ground'
 
 /** A CSS color as "#rrggbb", or null for one this cannot read or one that

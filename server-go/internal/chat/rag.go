@@ -159,10 +159,6 @@ func (s *ragState) update(fn func()) {
 }
 
 func (m *Module) ragCalls(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the viewer is identified by Node")
-		return nil
-	}
 	m.rag.mu.Lock()
 	out := make([]*jsonobj.Object, len(m.rag.calls))
 	for i, c := range m.rag.calls {
@@ -332,10 +328,6 @@ func (m *Module) refuseV1(w http.ResponseWriter, model, why string) error {
 }
 
 func (m *Module) v1Models(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the RAG proxy's call log is Node's where Node identifies the viewer")
-		return nil
-	}
 	if m.ragGate(w) {
 		return nil
 	}
@@ -404,10 +396,6 @@ func chunkOf(id, model string, delta *jsonobj.Object, finish *string) string {
 func headerString(r *http.Request, k string) string { return strings.Join(r.Header.Values(k), ", ") }
 
 func (m *Module) v1Completions(w http.ResponseWriter, r *http.Request) error {
-	if !m.known() {
-		m.toNode(w, r, "the RAG proxy's call log is Node's where Node identifies the viewer")
-		return nil
-	}
 	if m.ragGate(w) {
 		return nil
 	}

@@ -214,7 +214,6 @@ func TestAnotherPersonsRenameStaysHere(t *testing.T) {
 	title := "Tune the solver"
 	c := m.Conv.CreateWith(&title, "ada", nil, &conversations.PWCodeLink{Site: "local", Session: "s1", CreatedAt: m.Conv.Now()})
 	m.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
-	m.A.Cfg.FrontAuth = true
 	m.Convs.AuthEnabled = func() bool { return true }
 	m.Convs.SharedHistory = func() bool { return true }
 	renamed := m.Conv.Rename(c.ID, sp("Other"))

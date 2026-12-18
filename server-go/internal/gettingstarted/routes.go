@@ -17,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 )
 
@@ -62,7 +63,7 @@ func Of(a *app.App) *Module {
 
 // Register serves GET /api/me/getting-started and records, from the file
 // routes, each person's first added file.
-func Register(mux *http.ServeMux, a *app.App) {
+func Register(mux route.Mux, a *app.App) {
 	m := Of(a)
 	kb.Added = func(r *http.Request) {
 		if owner := m.owner(r); owner != "" {

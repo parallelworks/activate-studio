@@ -420,7 +420,6 @@ func signInOn(t *testing.T, m *Module, owner string) {
 	t.Cleanup(func() { mainlib.Getenv = was })
 	mainlib.Getenv = func(k string) string { return map[string]string{"PW_USER": owner, "STUDIO_ADMINS": "ada"}[k] }
 	m.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
-	m.A.Cfg.FrontAuth = true
 	m.Convs.AuthEnabled = func() bool { return true }
 }
 

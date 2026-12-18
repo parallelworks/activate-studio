@@ -777,7 +777,7 @@ export interface SearchHit {
 export interface LibraryStats { id: string; label: string; site: string | null; writable: boolean; available: boolean; files?: number; dirs?: number; totalBytes?: number; error?: string }
 
 /** The index's status, one answer for every view that shows indexing
- *  (GET /api/index/status; server/src/indexing.ts). */
+ *  (GET /api/index/status; server-go/internal/index). */
 /** The sync's walk of the folder while it runs: folders read so far, and
  *  when it began. The total is not known until it ends. */
 export interface IndexScan { folders: number; since: string }

@@ -84,8 +84,13 @@ func mountAt(path string) Mount {
 	if err != nil {
 		return Mount{Point: "/"}
 	}
-	if r, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = r
+	// The path may name a file that is not there yet (an index is opened
+	// before its first write), so links are resolved down to its directory
+	// and the base kept as written: EvalSymlinks refuses a missing last
+	// component.
+	dir, base := filepath.Split(abs)
+	if r, err := filepath.EvalSymlinks(filepath.Clean(dir)); err == nil {
+		abs = filepath.Join(r, base)
 	}
 	if m, ok := mountOf(abs); ok && m.Point != "" {
 		return m

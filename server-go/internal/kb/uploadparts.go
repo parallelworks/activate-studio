@@ -184,7 +184,7 @@ func (m *Module) startParts(w http.ResponseWriter, r *http.Request) error {
 		err = m.startSpaceParts(r, u, dir, rel)
 	} else {
 		if u.lib, err = m.addableLib(r, body{}); err != nil {
-			return m.handled(w, r, err)
+			return err
 		}
 		u.noReplace.Store(u.lib.AddOnly)
 		err = m.startMainParts(u, dir, rel)

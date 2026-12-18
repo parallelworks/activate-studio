@@ -288,9 +288,7 @@ func (p *Platform) Stop(stopped bool) error {
 		return err
 	}
 	p.reach.reset()
-	if err := p.AccessChanged(false); err != nil {
-		p.log.Warn("access choice: Node did not answer", "err", err.Error())
-	}
+	p.AccessChanged()
 	return nil
 }
 
@@ -368,9 +366,7 @@ func (p *Platform) ChooseContext(name string) error {
 	}
 	p.syncGateway()
 	p.reach.reset()
-	if err := p.AccessChanged(false); err != nil {
-		p.log.Warn("access choice: Node did not answer", "err", err.Error())
-	}
+	p.AccessChanged()
 	return nil
 }
 

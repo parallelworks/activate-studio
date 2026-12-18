@@ -31,7 +31,7 @@ func TestDesktopSessionsComeWithTheirCard(t *testing.T) {
 	env := map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb"), "STUDIO_WEB_DIST": filepath.Join(dir, "web"),
 		"PW_GATEWAY_URL": plat.URL + "/api/openai/v1"}
 	cfg, _ := config.Load(func(k string) string { return env[k] })
-	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil, nil))
+	m := New(app.New(cfg, slog.New(slog.DiscardHandler), nil))
 	m.pf = platform.New(platform.Options{IndexBase: dir, Home: dir, LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
 	key := "desk-tools-key"
 	ctx := ToolCtx{UserKey: &key}

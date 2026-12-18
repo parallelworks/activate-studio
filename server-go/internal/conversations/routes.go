@@ -8,6 +8,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/route"
 )
 
 // Who is the request's person as the routes need it.
@@ -26,14 +27,11 @@ type Routes struct {
 	AuthEnabled   func() bool
 	SharedHistory func() bool
 	Held          func(r *http.Request, conversationID string) []Holder
-	// Who identifies the request; ok false hands it to Node, which knows
-	// the viewer where this server does not.
-	Who func(r *http.Request) (Who, bool)
+	// Who identifies the request.
+	Who func(r *http.Request) Who
 	// Renamed, when set, gives a title a person gave a chat to the pw code
 	// session it runs in, and says why the session did not take it, or "".
 	Renamed func(r *http.Request, c *Conversation) string
-	// ToNode passes a request on.
-	ToNode func(w http.ResponseWriter, r *http.Request, why string)
 }
 
 // VisibleTo says whether who may read c. With sign-in, a visitor who has
@@ -132,7 +130,7 @@ func Summary(c *Conversation, own bool) *jsonobj.Object {
 }
 
 // Register adds the seven routes.
-func (rt *Routes) Register(mux *http.ServeMux, h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
+func (rt *Routes) Register(mux route.Mux, h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
 	h("GET /api/chat/conversations", rt.list)
 	h("GET /api/chat/conversations/{id}", rt.get)
 	h("POST /api/chat/conversations", rt.create)
@@ -142,19 +140,8 @@ func (rt *Routes) Register(mux *http.ServeMux, h func(pattern string, fn func(ht
 	h("DELETE /api/chat/conversations/{id}", rt.deleteOne)
 }
 
-func (rt *Routes) who(w http.ResponseWriter, r *http.Request) (Who, bool) {
-	who, ok := rt.Who(r)
-	if !ok {
-		rt.ToNode(w, r, "the viewer is identified by Node")
-	}
-	return who, ok
-}
-
 func (rt *Routes) list(w http.ResponseWriter, r *http.Request) error {
-	who, ok := rt.who(w, r)
-	if !ok {
-		return nil
-	}
+	who := rt.Who(r)
 	out := []*jsonobj.Object{}
 	for _, c := range Sorted(rt.Store.List()) {
 		if rt.VisibleTo(c, who) {
@@ -165,10 +152,7 @@ func (rt *Routes) list(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (rt *Routes) get(w http.ResponseWriter, r *http.Request) error {
-	who, ok := rt.who(w, r)
-	if !ok {
-		return nil
-	}
+	who := rt.Who(r)
 	c, err := rt.FindVisible(r.PathValue("id"), who)
 	if err != nil {
 		return err
@@ -190,10 +174,7 @@ func (rt *Routes) get(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (rt *Routes) create(w http.ResponseWriter, r *http.Request) error {
-	who, ok := rt.who(w, r)
-	if !ok {
-		return nil
-	}
+	who := rt.Who(r)
 	b, err := reqbody.Read(r)
 	if err != nil {
 		return err
@@ -216,10 +197,7 @@ func (rt *Routes) create(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (rt *Routes) patch(w http.ResponseWriter, r *http.Request) error {
-	who, ok := rt.who(w, r)
-	if !ok {
-		return nil
-	}
+	who := rt.Who(r)
 	if _, err := rt.FindOwn(r.PathValue("id"), who); err != nil {
 		return err
 	}
@@ -245,10 +223,7 @@ func (rt *Routes) patch(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
-	who, ok := rt.who(w, r)
-	if !ok {
-		return nil
-	}
+	who := rt.Who(r)
 	b, err := reqbody.Read(r)
 	if err != nil {
 		return err
@@ -267,10 +242,7 @@ func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (rt *Routes) bulkDelete(w http.ResponseWriter, r *http.Request) error {
-	who, ok := rt.who(w, r)
-	if !ok {
-		return nil
-	}
+	who := rt.Who(r)
 	b, err := reqbody.Read(r)
 	if err != nil {
 		return err
@@ -314,10 +286,7 @@ func (rt *Routes) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (rt *Routes) deleteOne(w http.ResponseWriter, r *http.Request) error {
-	who, ok := rt.who(w, r)
-	if !ok {
-		return nil
-	}
+	who := rt.Who(r)
 	id := r.PathValue("id")
 	// With sign-in, one that is not there is answered as another person's.
 	if _, err := rt.FindOwn(id, who); err != nil && (rt.AuthEnabled() || rt.Store.Get(id) != nil) {

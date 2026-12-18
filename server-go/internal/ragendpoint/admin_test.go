@@ -21,12 +21,12 @@ func TestOnlyAdministratorsStartOrStopTheEndpoint(t *testing.T) {
 	t.Setenv("STUDIO_ADMINS", "")
 	ix, kb := t.TempDir(), t.TempDir()
 	cfg, err := config.Load(func(k string) string {
-		return map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "PORT": "5999", "STUDIO_NODE": "off", "AUTH_JWKS_URL": "http://127.0.0.1:9/keys"}[k]
+		return map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "PORT": "5999", "AUTH_JWKS_URL": "http://127.0.0.1:9/keys"}[k]
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	p := platform.New(platform.Options{IndexBase: ix, KBRoot: kb, Home: t.TempDir(), LookupEnv: func(string) (string, bool) { return "", false }})
 	mux := http.NewServeMux()
 	Register(mux, a, p)

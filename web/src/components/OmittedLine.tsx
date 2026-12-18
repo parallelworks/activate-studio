@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 
 /** A library a search or a query left out, or searched only in part, and
- *  why (server/src/omissions.ts). */
+ *  why (server-go/internal/libraries/types.go). */
 export interface Omission {
   id: string
   label: string

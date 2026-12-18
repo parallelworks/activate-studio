@@ -1,6 +1,4 @@
-// Package config reads the server's settings from the same environment
-// variables as server/src/config.ts, with the same defaults, plus the few
-// the Go server adds (STUDIO_NODE_URL and the rest below).
+// Package config reads the server's settings from the environment.
 package config
 
 import (
@@ -15,8 +13,8 @@ import (
 
 // Config is what the Go server needs at start.
 type Config struct {
-	// ProjectRoot holds web/, server/ and indexer/ (STUDIO_PROJECT_ROOT, else
-	// found from the executable or the working directory).
+	// ProjectRoot holds web/ and indexer/ (STUDIO_PROJECT_ROOT, else found
+	// from the executable or the working directory).
 	ProjectRoot string
 	// WebDist is the built web app (STUDIO_WEB_DIST, else ProjectRoot/web/dist).
 	WebDist string
@@ -29,40 +27,9 @@ type Config struct {
 	GufiIndex string // IndexDir/gufi/<basename of KBRoot>
 	GufiBin   string // GUFI_BIN, else the same search as config.ts
 
-	// NodeURL is the Node server routes not yet ported go to
-	// (STUDIO_NODE_URL). Empty with NodeSpawn set: the Go server starts Node.
-	NodeURL string
-	// NodeSpawn (STUDIO_NODE_SPAWN=1) starts `node server/dist/main.js` on a
-	// loopback port and stops it on shutdown.
-	NodeSpawn bool
-	NodeBin   string // STUDIO_NODE_BIN, default node
-	NodeMain  string // STUDIO_NODE_MAIN, default ProjectRoot/server/dist/main.js
-
 	LogFormat string // STUDIO_LOG_FORMAT: json (default) or text
 	// LogLevel is STUDIO_LOG_LEVEL: debug, info (default), warn or error.
 	LogLevel string
-
-	// NodeOff (STUDIO_NODE=off) runs the Go server with no Node server:
-	// every route is Go's, a route not ported yet answers 501, and the Go
-	// server does what main.ts does at start (state check, seeding, the
-	// index lock, background work). The release configuration once every
-	// track has landed. STUDIO_NODE_URL and STUDIO_NODE_SPAWN are ignored.
-	NodeOff bool
-	// GoIndex (STUDIO_GO_INDEX=1): the Go server does the index work (holds
-	// the index lock, runs OnIndexWork hooks) while Node is behind it; for
-	// the index track's transition. Always on in Node-free mode.
-	GoIndex bool
-
-	// FrontAuth: the Go server verifies identity itself (the session
-	// proxy's JWT, OIDC sign-in) and hands it to Node in a token of its
-	// own (docs/GO-PORT.md, Stage 1). STUDIO_FRONT_AUTH=1 or 0; unset, on
-	// when the Go server starts Node (it then sets Node's AUTH_* itself) and
-	// off with STUDIO_NODE_URL, where identity headers pass through to Node
-	// unchanged as before.
-	FrontAuth bool
-	// IdentityAddr is the loopback address the key set for Node's tokens is
-	// served on (STUDIO_IDENTITY_ADDR, default 127.0.0.1:0, any free port).
-	IdentityAddr string
 
 	Auth Auth
 	OIDC OIDC
@@ -133,16 +100,8 @@ func Load(env Getenv) (Config, error) {
 	}
 	c := Config{
 		Host:      orDefault(env("HOST"), "0.0.0.0"),
-		NodeURL:   env("STUDIO_NODE_URL"),
-		NodeSpawn: env("STUDIO_NODE_SPAWN") == "1",
-		NodeBin:   orDefault(env("STUDIO_NODE_BIN"), "node"),
 		LogFormat: orDefault(env("STUDIO_LOG_FORMAT"), "json"),
 		LogLevel:  strings.ToLower(orDefault(env("STUDIO_LOG_LEVEL"), "info")),
-		NodeOff:   strings.EqualFold(env("STUDIO_NODE"), "off"),
-		GoIndex:   env("STUDIO_GO_INDEX") == "1",
-	}
-	if c.NodeOff {
-		c.NodeURL, c.NodeSpawn = "", false
 	}
 	port, err := strconv.Atoi(orDefault(env("PORT"), "4080"))
 	if err != nil || port < 0 || port > 65535 {
@@ -154,7 +113,6 @@ func Load(env Getenv) (Config, error) {
 		c.ProjectRoot = findProjectRoot()
 	}
 	c.WebDist = orDefault(env("STUDIO_WEB_DIST"), filepath.Join(c.ProjectRoot, "web", "dist"))
-	c.NodeMain = orDefault(env("STUDIO_NODE_MAIN"), filepath.Join(c.ProjectRoot, "server", "dist", "main.js"))
 
 	// As config.ts: KB_ROOT, else /data/knowledge-base where it exists,
 	// else beside the code.
@@ -171,17 +129,6 @@ func Load(env Getenv) (Config, error) {
 	c.GufiIndex = filepath.Join(c.IndexDir, "gufi", filepath.Base(c.KBRoot))
 	c.GufiBin = findGufiBin(env, c.ProjectRoot)
 
-	switch env("STUDIO_FRONT_AUTH") {
-	case "1":
-		c.FrontAuth = true
-	case "0":
-		c.FrontAuth = false
-	default:
-		// On wherever the Go server is the only one checking identity:
-		// it starts Node itself, or there is no Node.
-		c.FrontAuth = (c.NodeSpawn || c.NodeOff) && c.NodeURL == ""
-	}
-	c.IdentityAddr = orDefault(env("STUDIO_IDENTITY_ADDR"), "127.0.0.1:0")
 	c.Auth = Auth{
 		JWKSURL:      env("AUTH_JWKS_URL"),
 		Header:       strings.ToLower(orDefault(env("AUTH_HEADER"), "x-pw-user-token")),
@@ -238,7 +185,8 @@ func orDefault(v, d string) string {
 }
 
 // findProjectRoot looks up from the executable, then the working
-// directory, for the folder that holds both web/ and server/.
+// directory, for the folder that holds web/ beside the server: server-go/
+// in a checkout, bin/ in an installed tree.
 func findProjectRoot() string {
 	var starts []string
 	if exe, err := os.Executable(); err == nil {
@@ -249,7 +197,7 @@ func findProjectRoot() string {
 	}
 	for _, s := range starts {
 		for d := s; ; d = filepath.Dir(d) {
-			if isDir(filepath.Join(d, "web")) && isDir(filepath.Join(d, "server")) {
+			if isDir(filepath.Join(d, "web")) && (isDir(filepath.Join(d, "server-go")) || isDir(filepath.Join(d, "bin"))) {
 				return d
 			}
 			if filepath.Dir(d) == d {

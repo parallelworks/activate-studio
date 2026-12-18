@@ -49,9 +49,9 @@ func TestSaveChat(t *testing.T) {
 	os.MkdirAll(kb, 0o755)
 	t.Setenv("PW_CLI", filepath.Join(dir, "no-pw"))
 	cfg, _ := config.Load(func(k string) string {
-		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "STUDIO_NODE": "off"}[k]
+		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
 	})
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil)
 	var labeled []string
 	mux := http.NewServeMux()
 	kbpkg.Register(mux, a)

@@ -147,7 +147,6 @@ func newFixture(t *testing.T, env map[string]string, curated ...string) *fixture
 	f.mux = http.NewServeMux()
 	r.register(f.mux)
 	f.mux.HandleFunc("GET /api/kb/dag", platform.Handler(p.Log(), r.kbDag))
-	f.mux.HandleFunc("POST /internal/platform/runs", platform.Handler(p.Log(), r.recordFromNode))
 	return f
 }
 

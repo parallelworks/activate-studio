@@ -515,7 +515,7 @@ func sheetDrawings(abs string, idx int) (charts, pictures int) {
 func (m *Module) sheetGrid(w http.ResponseWriter, r *http.Request) error {
 	_, _, abs, err := m.previewSource(r, true)
 	if err != nil {
-		return m.handled(w, r, err)
+		return err
 	}
 	want := -1
 	if s := qs(r, "sheet"); s != "" {

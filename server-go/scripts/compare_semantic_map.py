@@ -8,7 +8,7 @@ Usage:
 
 Each case writes an index the way the Studio stores vectors (sqlite-vec's
 gvec_rowids, gvec_vector_chunks00 and gvec_chunks validity bits, with the
-passages in gchunks), or a vectors.jsonl as server/src/remoteMap.ts fetches
+passages in gchunks), or a vectors.jsonl as server-go/internal/maps fetches
 it, runs both programs, and reports:
 
   files, clusters      must be equal

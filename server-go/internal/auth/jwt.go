@@ -242,14 +242,3 @@ func verifySig(alg string, key crypto.PublicKey, signed, sig []byte) bool {
 	}
 	return false
 }
-
-// SignEdDSA makes a compact JWS of claims with an Ed25519 key.
-func SignEdDSA(key ed25519.PrivateKey, kid string, claims any) (string, error) {
-	hb, _ := json.Marshal(map[string]string{"alg": "EdDSA", "kid": kid, "typ": "JWT"})
-	pb, err := json.Marshal(claims)
-	if err != nil {
-		return "", err
-	}
-	in := b64.EncodeToString(hb) + "." + b64.EncodeToString(pb)
-	return in + "." + b64.EncodeToString(ed25519.Sign(key, []byte(in))), nil
-}
