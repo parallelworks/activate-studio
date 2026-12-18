@@ -913,9 +913,16 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		}
 		const qe = "(SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1)"
 		if filter != nil {
-			own(HasGvecSQL, fmt.Sprintf("INSERT INTO t SELECT * FROM (SELECT 'v', vec_distance_l2(v.fp384, %s) AS d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", qe)+
+			// vec0 searches the kept files' passages alone, so the others take
+			// none of the places. Its MATCH refuses NULL, which qe is where
+			// the folder's model has no query vector here: a zero vector
+			// stands in and no row is kept, as an error here would stop the
+			// statements after this one.
+			own(HasGvecSQL, "INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 				chunkSnippet+" "+
-				fmt.Sprintf("FROM %s e JOIN gchunks g ON g.tinode = e.inode JOIN gvec v ON v.cid = g.cid WHERE %s) WHERE d IS NOT NULL ORDER BY 2, 3 LIMIT %d;", entries, filter("e."), lim.VectorsPerDir))
+				fmt.Sprintf("FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH coalesce(%s, zeroblob(1536)) ", qe)+
+				fmt.Sprintf("AND cid IN (SELECT g.cid FROM gchunks g WHERE g.tinode IN (SELECT e.inode FROM %s e WHERE %s)) ORDER BY distance LIMIT %d) k ", entries, filter("e."), lim.VectorsPerDir)+
+				fmt.Sprintf("CROSS JOIN gchunks g ON g.cid = k.cid CROSS JOIN %s e ON e.inode = g.tinode WHERE %s IS NOT NULL AND (%s) ORDER BY 2, 3 LIMIT %d;", entries, qe, filter("e."), lim.VectorsPerDir))
 		} else {
 			own(HasGvecSQL, "INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 				chunkSnippet+" "+
@@ -927,12 +934,18 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		// The library's own endpoint-model vectors, one statement per model
 		// and its rank, from each folder's studio_vectors. The model is
 		// matched by its exact name and its dimensions, so a row another
-		// model wrote is never measured against this model's query.
+		// model wrote is never measured against this model's query. The
+		// nearest passages of the folder's files are picked first and then
+		// matched to their files: entries has no index on inode, so matching
+		// every passage scans it once for each.
 		for _, m := range per {
 			w := len(m.qv.Hex) / 2
-			own(HasStudioVectorsSQL, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(s.v, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
+			own(HasStudioVectorsSQL, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * k.d), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind))+
 				chunkSnippet+" "+
-				fmt.Sprintf("FROM studio_vectors s JOIN gchunks g ON g.cid = s.cid JOIN %s e ON e.inode = g.tinode WHERE s.model = %s AND s.dims * 4 = %d%s ORDER BY 2, 3 LIMIT %d;", entries, q(m.qv.Pattern), w, and("e."), m.k))
+				fmt.Sprintf("FROM (SELECT s.cid, vec_distance_cosine(substr(s.v, 1, %d), X'%s') AS d ", w, m.qv.Hex)+
+				fmt.Sprintf("FROM studio_vectors s WHERE s.model = %s AND s.dims * 4 = %d ", q(m.qv.Pattern), w)+
+				fmt.Sprintf("AND s.cid IN (SELECT g.cid FROM gchunks g WHERE g.tinode IN (SELECT e.inode FROM %s e WHERE 1%s)) ORDER BY d, s.cid LIMIT %d) k ", entries, and("e."), m.k)+
+				fmt.Sprintf("CROSS JOIN gchunks g ON g.cid = k.cid CROSS JOIN %s e ON e.inode = g.tinode WHERE 1%s ORDER BY 2, 3 LIMIT %d;", entries, and("e."), m.k))
 		}
 	}
 	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END",
