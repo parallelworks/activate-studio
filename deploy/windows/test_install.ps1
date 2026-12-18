@@ -392,6 +392,17 @@ function Wait-Dialog($P, [double]$Seconds) {
     })
   return $script:dialog
 }
+# Test-Running S WHAT: ok while the app is still running; a FAIL that says
+# it quit by itself otherwise, with the end of its log. Close-Studio answers
+# true for an app that already ended, so a check on closing it would pass on
+# an app that had crashed, and the crash show up checks later as something else.
+function Test-Running($S, [string]$What) {
+  if ($S.Process -and -not $S.Process.HasExited) { return $true }
+  $code = if ($S.Process) { $S.Process.ExitCode } else { 'none' }
+  Bad "the app quit by itself before $What (exit status $code)"
+  Indent (Get-Content -LiteralPath (Join-Path $Out "$($S.Name)-stderr.log") -ErrorAction SilentlyContinue | Select-Object -Last 12)
+  return $false
+}
 # Closes the window as its X button does (WM_CLOSE); true once the process ended.
 function Close-Studio($S, [int]$Seconds = 30) {
   $h = MainWindow $S.Process
@@ -1115,7 +1126,7 @@ if (Wait-Ready $h1) {
     Check 'uninstall.ps1 refuses while its window is open' { $code -ne 0 -and (LogOf 'uninstall-running') -match 'is open' -and (Test-Path -LiteralPath $Exe) }
   }
 
-  $closed = Close-Studio $h1
+  $closed = (Test-Running $h1 'its window was closed') -and (Close-Studio $h1)
   Check 'closing the window (WM_CLOSE, as its X button sends) ends it with exit status 0' { $closed -and $h1.Process.ExitCode -eq 0 }
   Check "the server keeps running, as on a Mac: it still answers /api/version on port $Port" {
     (Answers $Port) -and @(ServerProcesses | Where-Object { $_.ProcessId -eq $SrvPid }).Count -eq 1
@@ -1593,11 +1604,14 @@ while ((Get-Date) -lt `$deadline) {
   [void](Invoke-MenuItem $hw 'View|Actual Size')
 
   # Closed at a size and place of its own, for the next launch.
+  $alive = Test-Running $h3 'it was moved and closed'
   [void][StudioWin]::SetWindowPos($hw, [IntPtr]::Zero, 60, 40, 820, 600, 0x0014)
   Start-Sleep -Milliseconds 500
   $placed = WindowRect $hw
-  $closed = Close-Studio $h3
-  Check "closed at $(RectText $placed): its size and place are kept (run\window-place)" { $closed -and (Test-Path -LiteralPath (Join-Path $Data 'run\window-place')) }
+  $closed = $alive -and (Close-Studio $h3)
+  Check "closed at $(RectText $placed): its size and place are kept (run\window-place)" {
+    $closed -and (Same ($placed.Right - $placed.Left) 820 2) -and (Same ($placed.Bottom - $placed.Top) 600 2) -and (Test-Path -LiteralPath (Join-Path $Data 'run\window-place'))
+  }
   if ($LeftPopups) {
     Check "with a pop-up open it closed as before (exit status $($h3.Process.ExitCode)), the pop-up with it" {
       $closed -and $h3.Process.ExitCode -eq 0 -and @($LeftPopups | Where-Object { [StudioWin]::IsWindow($_) }).Count -eq 0
@@ -1626,7 +1640,7 @@ if (Wait-Ready $h4) {
   Shot $hw 'place-kept'
   [void][StudioWin]::ShowWindow($hw, 3)
   Start-Sleep -Seconds 1
-  $closed = Close-Studio $h4
+  $closed = (Test-Running $h4 'it was maximized and closed') -and (Close-Studio $h4)
   Check 'closed maximized' { $closed -and (Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-place')) -match ' 1\s*$' }
 } else {
   Bad 'the window did not come up'

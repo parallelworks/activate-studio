@@ -32,7 +32,7 @@ func TestLinksAreFoundByTextOnlyInsideTheLibrary(t *testing.T) {
 
 	found := func(word string) string {
 		t.Helper()
-		out, err := exec.Command(filepath.Join(gufiBin, "gufi_query"), "-d", "|", "-E", gufi.FtsSQL(`"`+word+`"`, 10), f.ix.P.GufiIndex).Output()
+		out, err := exec.Command(filepath.Join(gufiBin, "gufi_query"), "-d", "|", "-I", gufi.WordsInit, "-E", gufi.FtsSQL(`"`+word+`"`, 10), f.ix.P.GufiIndex).Output()
 		if err != nil {
 			t.Fatalf("gufi_query: %v %s", err, out)
 		}

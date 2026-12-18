@@ -44,10 +44,10 @@ func TestCommonExternalStages(t *testing.T) {
 		t.Errorf("the earlier schema's copy changed: %s", copies[0])
 	}
 	for _, want := range []string{
-		"AND (CAST(inode AS INT64), CAST(mtime AS INT64)) IN (SELECT e.inode, e.mtime FROM vrpentries e WHERE 1",
-		"FROM m CROSS JOIN vrpentries e ON e.inode = m.i AND e.mtime = m.t",
+		"INSERT INTO wm_n (r, i, t, b) SELECT rowid, CAST(inode AS INT64), CAST(mtime AS INT64), bm25(ext_bm25) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH ",
+		"FROM vrpentries e CROSS JOIN wm_n m ON m.i = e.inode AND m.t = e.mtime",
 		"WHERE ext_bm25 MATCH ",
-		"LIMIT 20;",
+		"LIMIT 20) ",
 	} {
 		if !strings.Contains(copies[1], want) {
 			t.Errorf("ext_bm25 copy lacks %q: %s", want, copies[1])
