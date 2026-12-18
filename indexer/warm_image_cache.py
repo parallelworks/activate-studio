@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from enrich import EXCLUDE_DIRS, IMAGE_SUFFIXES, MIN_IMAGE_BYTES, extract_image_status, image_cache_usable  # noqa: E402
+from enrich import EXCLUDE_DIRS, IMAGE_SUFFIXES, MIN_IMAGE_BYTES, extract_image_status, image_cache_usable, read_entry  # noqa: E402
 
 
 def main() -> int:
@@ -37,9 +37,11 @@ def main() -> int:
                 continue
             rel = fpath.relative_to(kb_root)
             cache_file = cache_root / rel.parent / (fname + '.txt')
-            if cache_file.exists() and cache_file.stat().st_mtime >= fpath.stat().st_mtime \
-                    and image_cache_usable(cache_file.read_text(errors='replace')):
-                continue
+            try:
+                if cache_file.stat().st_mtime >= fpath.stat().st_mtime and image_cache_usable(read_entry(cache_file)):
+                    continue
+            except OSError:
+                pass
             todo.append((fpath, cache_file))
 
     print(f'{len(todo)} images to extract', flush=True)
