@@ -278,10 +278,8 @@ func FtsExprBare(query string) (string, bool) {
 const ftsColumns = `rpath(sname, sroll)||'/'||vrpentries.name, vrpentries.name, size, mtime, ` +
 	`replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ')`
 
-func ftsFrom(expr string) string { return ftsFromOver("vrpentries", expr) }
-
-func ftsFromOver(entries, expr string) string {
-	return `FROM ` + entries + ` INNER JOIN words ON inode=CAST(tinode AS TEXT) WHERE wordf MATCH ` + q(expr)
+func ftsFrom(expr string) string {
+	return `FROM vrpentries INNER JOIN words ON inode=CAST(tinode AS TEXT) WHERE wordf MATCH ` + q(expr)
 }
 
 // walkEntries reads the rows of GUFI's vrpentries, a folder's own entries
@@ -823,9 +821,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	const cols = "k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT"
 	const rp = "rpath(sname, sroll)||'/'||name"
-	entries, named := "vrpentries", "vrpentries"
+	entries := "vrpentries"
 	if lim.DirectEntries {
-		entries, named = walkFiles, walkFiles+" vrpentries"
+		entries = walkFiles
 	}
 	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3, heldCases(per), lim.Vectors*3)
 	if len(per) == 0 {
@@ -871,14 +869,11 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		}
 	}
 	if studioWords {
-		own(HasWordsSQL, fmt.Sprintf("INSERT INTO t SELECT 'f', bm25(words), %s %s%s ORDER BY 2, 3 LIMIT %d;", ftsColumns, ftsFromOver(named, expr), and(""), lim.WordsPerDir))
+		own(HasWordsSQL, bestWords("words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, lim.WordsPerDir, and, entries))
 	}
 	var ext []string
 	if external != "" && expr != "" && !lim.CommonOnly {
-		ext = append(ext, "INSERT INTO t SELECT 'f', bm25(ext_bm25_by_file), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
-			"replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') "+
-			"FROM extdb.ext_bm25_by_file JOIN "+entries+" e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime "+
-			fmt.Sprintf("WHERE ext_bm25_by_file MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
+		ext = append(ext, bestWords("extdb.ext_bm25_by_file", "ext_bm25_by_file", "ext_bm25_by_file", -1, "CAST(binode AS INT64)", "CAST(bmtime AS INT64)", expr, lim.WordsPerDir, and, entries))
 	}
 	patternRestrict := ""
 	if len(per) > 0 {
@@ -1050,6 +1045,29 @@ func heldCases(per []modelVector) string {
 	return b.String()
 }
 
+// bestWords is a folder's k best rows of the fts5 table from (named table)
+// for expr, matched on match, as rows of kind 'f'. inode and mtime are the
+// table's keys of a file; mtime is "" where it keeps none.
+//
+// The entries have no index on inode, so each row matched to its file is a
+// scan of them, and a common word in a folder of thousands of files took
+// seconds. Only the matches ranked no worse than the k-th are matched:
+// those m holds are each of a file that counts, so the k best rows are
+// among them, and ranks tied at the last place are still told apart by
+// path. LIMIT -1 keeps m a table of its own, which bm25 and snippet need.
+func bestWords(from, table, match string, column int, inode, mtime, expr string, k int, and func(string) string, entries string) string {
+	keys, files, on := inode, "e.inode", "e.inode = m.i"
+	cols := inode + " AS i"
+	if mtime != "" {
+		keys, files, on = "("+inode+", "+mtime+")", "e.inode, e.mtime", "e.inode = m.i AND e.mtime = m.t"
+		cols += ", " + mtime + " AS t"
+	}
+	return fmt.Sprintf("INSERT INTO t WITH m AS (SELECT %s, bm25(%s) AS b, replace(replace(snippet(%s, %d, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') AS x ", cols, table, table, column) +
+		fmt.Sprintf("FROM %s WHERE %s MATCH %s AND %s IN (SELECT %s FROM %s e WHERE 1%s) LIMIT -1) ", from, match, q(expr), keys, files, entries, and("e.")) +
+		"SELECT 'f', m.b, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, m.x " +
+		fmt.Sprintf("FROM m CROSS JOIN %s e ON %s WHERE m.b <= coalesce((SELECT b FROM m ORDER BY b LIMIT 1 OFFSET %d), 9e999)%s ORDER BY 2, 3 LIMIT %d;", entries, on, max(0, k-1), and("e."), k)
+}
+
 // commonExternal is the walk's reading of GUFI's common external database
 // schema (ext_assets, the fts5 table ext_bm25 and the vec0 table
 // ext_vectors, published in GUFI's examples): the best text by bm25 and,
@@ -1066,10 +1084,7 @@ func commonExternal(external, expr string, combined []QueryVector, per []modelVe
 	}
 	var out []string
 	if expr != "" {
-		out = append(out, "INSERT INTO t SELECT 'f', bm25(ext_bm25), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
-			"replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') "+
-			"FROM extdb.ext_bm25 JOIN "+entries+" e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime "+
-			fmt.Sprintf("WHERE ext_bm25 MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
+		out = append(out, bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, "CAST(inode AS INT64)", "CAST(mtime AS INT64)", expr, lim.WordsPerDir, and, entries))
 	}
 	// The patterns of one query vector are one search; they are one vector
 	// but in tests.
