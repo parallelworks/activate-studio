@@ -7,7 +7,11 @@
 # and no Python. It is updated to from the Node releases (v1.187, the first
 # Linux release, and v1.188) through their own updaters, on the Stable and
 # the Preview channel (bridge-e2e), and built into the Go container image
-# (container-go).
+# (build-test).
+#
+# It starts on every PR and merge queue run so build-test can be a required
+# check: the changes job skips the builds unless the payload's or the
+# image's inputs changed, and a skipped build-test counts as passing.
 #
 # GUFI and tesseract are built from source in a Rocky Linux 8 container
 # (glibc 2.28, the oldest target), so one payload runs on RHEL 8 and later
@@ -56,6 +60,8 @@ on:
       - desktop/linux/build_shell.sh
       - desktop/wails/**
       - .github/workflows/linux-app.yml
+  pull_request:
+  merge_group:
   workflow_dispatch:
     inputs:
       release:
@@ -86,11 +92,51 @@ env:
   OCR_LINUX_SHA256: 239f0b5442f4dbd3f175430287909a5838e0b47685ac1ada3b7c11583c61518e
 
 jobs:
+  # Whether a PR or merge queue run changes what the payload or the
+  # container image is built from. Fails open: when the file list cannot be
+  # had, build. A push (filtered by paths above) or a manual run builds.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      build: ${{ steps.files.outputs.build }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          build=true
+          files=""
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename') || files="" ;;
+            merge_group)
+              files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$QUEUE_BASE...$GITHUB_SHA" --jq '.files[].filename') || files="" ;;
+          esac
+          if [ -n "$files" ]; then
+            build=false
+            while read -r f; do
+              case "$f" in
+                deploy/app-go.def|deploy/linux/*|deploy/common/*|desktop/linux/*|desktop/wails/*|.github/workflows/linux-app.yml)
+                  echo "payload or image input changed: $f"; build=true; break ;;
+              esac
+            done <<< "$files"
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
   # The lean GUFI (sqlite-vec, no llama.cpp: GUFI_LEMBED=0) and tesseract:
   # from the releases pinned above when they are this checkout's, else from
   # an earlier run's build of the same key, else built in a Rocky 8
   # container. They do not depend on each other, so they build side by side.
   native:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -196,6 +242,8 @@ jobs:
   # container of the oldest distribution that has the API, so that its glibc
   # requirement is the lowest it can be.
   shell:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -508,7 +556,9 @@ jobs:
           { echo "### Update to the Go version from $FROM ($CHANNEL)"; echo '```'; grep -E '^(  (ok|FAIL) |[A-Z])' "$RUNNER_TEMP/bridge.log" | cut -c1-200; echo '```'; } >>"$GITHUB_STEP_SUMMARY" || true
 
   # The container image of the Go version, from the payload above.
-  container-go:
+  # The Go container image (deploy/app-go.def) around this payload, built
+  # and smoke-tested; container-go.yml publishes a release's.
+  build-test:
     needs: app
     runs-on: ubuntu-24.04
     timeout-minutes: 45

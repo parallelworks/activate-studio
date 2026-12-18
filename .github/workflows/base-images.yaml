@@ -4,7 +4,7 @@
 # this checks each pinned tag weekly and opens a PR when one has moved.
 #
 # A PR pushed with the job token does not trigger pull_request workflows,
-# so the job dispatches ci and linux-app (whose container-go job builds the
+# so the job dispatches ci and linux-app (whose build-test job builds the
 # image) on the branch itself; their results show on the PR's head commit.
 
 name: base-images
