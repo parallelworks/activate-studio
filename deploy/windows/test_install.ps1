@@ -1550,8 +1550,12 @@ while ((Get-Date) -lt `$deadline) {
     $probePort = $script:pport
     if ($probePort -gt 0) {
       [void](Ask $h3 "(()=>{const w=window.open('','_blank','popup');if(!w)return 'refused';w.location.href='http://127.0.0.1:$probePort/';return 'opened'})()")
-      $ran = Wait-Until 30 { (Test-Path -LiteralPath $probeLog) -and ((Get-Content -Raw -LiteralPath $probeLog) -match 'GET /done\?r=(\S+)') }
-      $said = if ($ran) { [regex]::Match((Get-Content -Raw -LiteralPath $probeLog), 'GET /done\?r=(\S+)').Groups[1].Value } else { 'nothing' }
+      # The answer is kept from the read that found it: the probe server may be
+      # appending a later request (the favicon) as the log is read again, and
+      # that read then fails.
+      $script:said = 'nothing'
+      [void](Wait-Until 30 { $t = Get-Content -Raw -LiteralPath $probeLog -ErrorAction SilentlyContinue; if ($t -match 'GET /done\?r=(\S+)') { $script:said = $Matches[1]; $true } else { $false } })
+      $said = $script:said
       Check "a page from elsewhere in a pop-up ran and posted to the shell ($said)" { $said -eq 'posted' }
       Start-Sleep -Seconds 5
       Check 'its call to save a file in Downloads was not answered' { -not (Test-Path -LiteralPath (Join-Path $downloads $probeName)) }
