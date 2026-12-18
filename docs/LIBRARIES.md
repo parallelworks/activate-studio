@@ -1210,7 +1210,7 @@ its text, and its card says why it has no search by meaning. Each kit
 is sent with a `SHA256SUMS` file, which the helper checks before the build
 uses the folder. The index, its reports and the files described below are
 the same; the extract cache entries start with the line the Studio's own
-cache has. The rest of this section describes the Node version.
+cache has.
 
 Search reads a remote index's vectors in its one-pass walk, which embeds
 the query with the Studio's ONNX model and matches the directories whose

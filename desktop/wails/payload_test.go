@@ -66,11 +66,8 @@ func TestCheckoutAndPayloadServerOnWindows(t *testing.T) {
 	tree := t.TempDir()
 	put(t, filepath.Join(tree, "app", "bin", "studio-server.exe"), "")
 	put(t, filepath.Join(tree, "manifest.json"), `{"server": "go"}`)
-	// A tree without a run script has only the Go server: the switch does
-	// not turn it off.
-	off := envOf(map[string]string{"STUDIO_GO_SERVER": "0"})
-	if s, _ := payloadServer("windows", off, tree); s != filepath.Join(tree, "app", "bin", "studio-server.exe") {
-		t.Errorf("payloadServer with STUDIO_GO_SERVER=0: %q", s)
+	if s, _ := payloadServer("windows", envOf(nil), tree); s != filepath.Join(tree, "app", "bin", "studio-server.exe") {
+		t.Errorf("payloadServer: %q", s)
 	}
 }
 
