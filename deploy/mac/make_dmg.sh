@@ -111,11 +111,8 @@ if [ -n "$ICNS" ]; then
   # Finder info: 32 bytes, with kHasCustomIcon (0x0400) in the flags at byte 8.
   xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 "$WORK/mnt"
   eject "$WORK/rw.dmg"
-  # Convert a fresh inode in case DiskImages still holds the detached image open.
-  cp -c "$WORK/rw.dmg" "$WORK/convert.dmg"
+  hdi convert "$WORK/rw.dmg" -format UDZO -ov -o "$OUT"
   rm -f "$WORK/rw.dmg"
-  hdi convert "$WORK/convert.dmg" -format UDZO -ov -o "$OUT"
-  rm -f "$WORK/convert.dmg"
   # Checked on the finished image, read only.
   hdi attach -nobrowse -noautoopen -readonly -mountpoint "$WORK/mnt" "$OUT"
   flags="$(xattr -px com.apple.FinderInfo "$WORK/mnt" 2>/dev/null | tr -d ' \n' | cut -c17-20 || true)"

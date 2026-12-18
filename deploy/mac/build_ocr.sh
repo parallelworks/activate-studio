@@ -5,7 +5,7 @@
 #
 # The indexer runs tesseract on pictures (indexer/enrich.py), and downmark
 # hands it each scanned PDF page as a PNG on stdin, with tesseract's tsv
-# config (server/src/preextract.ts), so with this tree in the app OCR needs
+# config (server-go/internal/extract), so with this tree in the app OCR needs
 # nothing installed, poppler included. Homebrew's bottles target the newest
 # macOS releases and load their libraries from Homebrew's prefix, so
 # tesseract and leptonica, its image library, are built here from their

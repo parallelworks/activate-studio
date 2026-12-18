@@ -34,7 +34,7 @@ func (m *Module) toolsRoute(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		o := reqbody.O("name", t.Name, "description", t.Description, "builtin", true, "enabled", !disabled(t.Name), "parameters", t.Parameters,
-			"implementation", "built-in (server/src/chat/tools.ts)")
+			"implementation", "built-in")
 		if c, ok := toolCalls[t.Name]; ok {
 			o.SetValue("calls", c)
 		}

@@ -110,7 +110,7 @@ func TestReadThroughShowsIndexedText(t *testing.T) {
 esac`
 	hosts := map[string]string{"me@gufi-host": queryOnly, "me@xfer": `eval "$CMD"`}
 	t.Setenv("HOME", dir)
-	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "GUFI_BIN": bin, "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1"}
+	env := map[string]string{"KB_ROOT": kbRoot, "INDEX_BASE": ix, "GUFI_BIN": bin, "SWEEP_INTERVAL_SEC": "0", "HOST": "127.0.0.1"}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)

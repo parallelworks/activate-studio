@@ -100,8 +100,6 @@ func TestPayloadEnvOnWindows(t *testing.T) {
 		"PORT":                    "4181",
 		"HOST":                    "127.0.0.1",
 		"OPENAI_API_KEY":          "k",
-		"NODE_ENV":                "production",
-		"STUDIO_NODE":             "off",
 		"STUDIO_RESTARTABLE":      "1",
 		"STUDIO_DATA_DIR":         data,
 		"STUDIO_CONFIG_FILE":      filepath.Join(data, "studio.env"),

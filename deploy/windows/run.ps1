@@ -6,6 +6,6 @@
 param([string]$Root = $PSScriptRoot, [Parameter(Mandatory)][string]$Library, [int]$Port = 4180)
 $env:PORT = "$Port"; $env:HOST = '127.0.0.1'
 $env:KB_ROOT = $Library; $env:INDEX_BASE = "$Root\index"; $env:GUFI_BIN = "$Root\gufi\bin"
-$env:STUDIO_WEB_DIST = "$Root\web"; $env:STUDIO_NODE = 'off'; $env:STUDIO_LOG_FORMAT = 'text'
+$env:STUDIO_WEB_DIST = "$Root\web"; $env:STUDIO_LOG_FORMAT = 'text'
 $env:PATH = "$Root\ocr\bin;" + $env:PATH; $env:TESSDATA_PREFIX = "$Root\ocr\share\tessdata"
 & "$Root\app\studio-server.exe" *> "$Root\server.log"

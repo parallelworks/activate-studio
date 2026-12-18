@@ -197,7 +197,7 @@ platform deploys, does not check.
 
 *Networks that inspect HTTPS, and proxies:* the server trusts the
 certificate authorities macOS trusts (in Keychain Access, including one an
-administrator or the Mac's management installed) as well as Node's own
+administrator or the Mac's management installed) as well as its bundled
 list, so the update check, model providers and the platform work on a
 network that inspects HTTPS with its own authority. Without that authority
 installed, they report a certificate this computer does not trust, instead
@@ -207,8 +207,8 @@ time it starts; a proxy set by an automatic configuration (PAC) file is not
 followed, and the log says so. To set a proxy for the Studio alone, put
 `HTTPS_PROXY='http://host:port'` (with `user:password@` before the host if
 the proxy asks for a sign-in) and, if needed, `NO_PROXY` in `studio.env`.
-`STUDIO_SYSTEM_CA=0` there leaves Node's own list alone, and
-`NODE_EXTRA_CA_CERTS` adds a file of authorities as it does for any Node.
+`STUDIO_SYSTEM_CA=0` there trusts the bundled list only. To trust another
+authority, add it in Keychain Access.
 
 *Rolling back:* Settings, General, Updates offers Roll back, which
 downloads the version installed before again (the size is shown), checks

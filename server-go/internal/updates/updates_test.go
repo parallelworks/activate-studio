@@ -381,7 +381,7 @@ func TestAssetNamesByArchitecture(t *testing.T) {
 func TestCloneAndHosted(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
 	delete(fx.env, "STUDIO_APP_BUNDLE")
-	fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
+	fx.feed.set(fx.rel("v1.140", bridgeLayout, relOpts{}))
 	fx.u.Check()
 	s := fx.u.Status()
 	if s.Mode != "clone" || !s.Available || s.CanInstall || s.Command == nil || *s.Command != cloneCommand {
@@ -461,7 +461,7 @@ func TestMacInstallKickstartsTheAgent(t *testing.T) {
 func TestDetachedRunLoopRestartsWith76(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
 	fx.env["STUDIO_SUPERVISOR"] = "detached"
-	fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
+	fx.feed.set(fx.rel("v1.140", bridgeLayout, relOpts{}))
 	fx.install(nil)
 	fx.settle()
 	if len(fx.restarts) != 1 || fx.restarts[0] != RelaunchExitCode {
@@ -472,22 +472,22 @@ func TestDetachedRunLoopRestartsWith76(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
 	stranger := newKeys(t)
-	outside := archive(t, func(d string) { macApp(t, d, "v1.140", fx.keys.pub, nodeLayout, "x") }, "ACTIVATE Studio.app")
+	outside := archive(t, func(d string) { macApp(t, d, "v1.140", fx.keys.pub, bridgeLayout, "x") }, "ACTIVATE Studio.app")
 	_ = outside
 	cases := []struct {
 		name string
 		rel  map[string]any
 		want string
 	}{
-		{"signature", fx.rel("v1.140", nodeLayout, relOpts{signWith: stranger.priv}), "signature does not verify"},
-		{"asset", fx.rel("v1.140", nodeLayout, relOpts{manifest: map[string]any{"asset": "other.tar.gz"}}), "names the asset other.tar.gz"},
-		{"version", fx.rel("v1.140", nodeLayout, relOpts{manifest: map[string]any{"version": "v1.141"}}), "is for v1.141, but the release is v1.140"},
-		{"size", fx.rel("v1.140", nodeLayout, relOpts{manifest: map[string]any{"size": 10}}), "larger than the 10 bytes"},
-		{"sha", fx.rel("v1.140", nodeLayout, relOpts{corrupt: true}), "SHA-256 does not match"},
-		{"macos", fx.rel("v1.140", nodeLayout, relOpts{manifest: map[string]any{"minMacos": "15.0"}}), "needs macOS 15.0; this Mac has 14.5"},
-		{"preview on stable", fx.rel("v1.140", nodeLayout, relOpts{manifest: map[string]any{"channel": "preview"}}), "Preview release, but it was published as a stable release"},
-		{"channel", fx.rel("v1.140", nodeLayout, relOpts{manifest: map[string]any{"channel": "beta"}}), "channel beta is not stable or preview"},
-		{"stateFormat", fx.rel("v1.140", nodeLayout, relOpts{manifest: map[string]any{"stateFormat": 1.5}}), "stateFormat is not a whole number"},
+		{"signature", fx.rel("v1.140", bridgeLayout, relOpts{signWith: stranger.priv}), "signature does not verify"},
+		{"asset", fx.rel("v1.140", bridgeLayout, relOpts{manifest: map[string]any{"asset": "other.tar.gz"}}), "names the asset other.tar.gz"},
+		{"version", fx.rel("v1.140", bridgeLayout, relOpts{manifest: map[string]any{"version": "v1.141"}}), "is for v1.141, but the release is v1.140"},
+		{"size", fx.rel("v1.140", bridgeLayout, relOpts{manifest: map[string]any{"size": 10}}), "larger than the 10 bytes"},
+		{"sha", fx.rel("v1.140", bridgeLayout, relOpts{corrupt: true}), "SHA-256 does not match"},
+		{"macos", fx.rel("v1.140", bridgeLayout, relOpts{manifest: map[string]any{"minMacos": "15.0"}}), "needs macOS 15.0; this Mac has 14.5"},
+		{"preview on stable", fx.rel("v1.140", bridgeLayout, relOpts{manifest: map[string]any{"channel": "preview"}}), "Preview release, but it was published as a stable release"},
+		{"channel", fx.rel("v1.140", bridgeLayout, relOpts{manifest: map[string]any{"channel": "beta"}}), "channel beta is not stable or preview"},
+		{"stateFormat", fx.rel("v1.140", bridgeLayout, relOpts{manifest: map[string]any{"stateFormat": 1.5}}), "stateFormat is not a whole number"},
 	}
 	// A copy with no server at all.
 	noServer := fx.feed.release("v1.140", fx.asset(), archive(t, func(d string) {
@@ -498,7 +498,7 @@ func TestRefusals(t *testing.T) {
 		name string
 		rel  map[string]any
 		want string
-	}{"no server", noServer, "has no Resources/node/bin/node"})
+	}{"no server", noServer, "has no Resources/app/bin/studio-server"})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			fx.u.mu.Lock()
@@ -526,7 +526,7 @@ func TestRefusals(t *testing.T) {
 func updated(t *testing.T, flavor string) *fixture {
 	t.Helper()
 	fx := newFixture(t, flavor, "v1.139", nodeLayout)
-	fx.feed.set(fx.rel("v1.139", nodeLayout, relOpts{}), fx.rel("v1.140", goLayout, relOpts{}))
+	fx.feed.set(fx.rel("v1.139", bridgeLayout, relOpts{}), fx.rel("v1.140", goLayout, relOpts{}))
 	fx.u.Check()
 	fx.install(nil)
 	if s := fx.settle(); s.State != "restarting" {
@@ -706,7 +706,7 @@ func TestAutoInstallWaitsForIdle(t *testing.T) {
 	var busy sync.Mutex
 	isBusy := true
 	fx.u.o.Busy = func() bool { busy.Lock(); defer busy.Unlock(); return isBusy }
-	fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
+	fx.feed.set(fx.rel("v1.140", bridgeLayout, relOpts{}))
 	fx.u.Check()
 	end := time.Now().Add(10 * time.Second)
 	for {
@@ -739,9 +739,9 @@ func TestAutoInstallWaitsForIdle(t *testing.T) {
 func TestChannelsPickerAndMoveToStable(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.142", nodeLayout)
 	fx.feed.set(
-		fx.rel("v1.143", nodeLayout, relOpts{prerelease: true, manifest: map[string]any{"channel": "preview"}}),
-		fx.rel("v1.141", nodeLayout, relOpts{}),
-		fx.rel("v1.140", nodeLayout, relOpts{}),
+		fx.rel("v1.143", bridgeLayout, relOpts{prerelease: true, manifest: map[string]any{"channel": "preview"}}),
+		fx.rel("v1.141", bridgeLayout, relOpts{}),
+		fx.rel("v1.140", bridgeLayout, relOpts{}),
 	)
 	fx.u.Check()
 	s := fx.u.Status()
@@ -790,7 +790,7 @@ func TestStateNewerFormatNeedsSnapshot(t *testing.T) {
 	}
 	write(t, filepath.Join(idx, "conversations.json"), `{"v":2}`, 0o644)
 	fx.u.state.WriteMarker(2, "v1.150")
-	fx.feed.set(fx.rel("v1.149", nodeLayout, relOpts{}))
+	fx.feed.set(fx.rel("v1.149", bridgeLayout, relOpts{}))
 	fx.u.Check()
 	_, body := call(fx, "POST", "/api/updates/inspect", map[string]any{"version": "v1.149"})
 	if !strings.Contains(body, `"readable":false`) || !strings.Contains(body, old.ID) {
@@ -874,7 +874,7 @@ func TestChangelog(t *testing.T) {
 	cl := filepath.Join(fx.root, "CHANGELOG.md")
 	write(t, cl, "# Change log\n\n## v1.140 (2026-10-01)\n\n### Fix a thing (#5)\n\nBody.\n\n```\n## v9.9 not a version\n```\n\n### Change log through v1.139 (#6)\n\n## v1.139\n\n_No pull requests; tag only._\n", 0o644)
 	fx.env["STUDIO_CHANGELOG_FILE"] = cl
-	fx.feed.set(fx.rel("v1.141", nodeLayout, relOpts{}), fx.rel("v1.142", nodeLayout, relOpts{}))
+	fx.feed.set(fx.rel("v1.141", bridgeLayout, relOpts{}), fx.rel("v1.142", bridgeLayout, relOpts{}))
 	fx.u.Check()
 	c := fx.u.Changelog("")
 	if !c.Included || len(c.Versions) != 2 || c.Versions[0].Version != "v1.141" || c.Versions[1].Entries[0].Title != "Fix a thing" {
@@ -1009,8 +1009,8 @@ func TestNodeReleasesNotOffered(t *testing.T) {
 	fx.feed.set(
 		fx.rel("v1.188.3", goLayout, preview),
 		fx.rel("v1.188.1", goLayout, preview),
-		fx.rel("v1.188", nodeLayout, relOpts{}),
-		fx.rel("v1.187", nodeLayout, relOpts{}),
+		fx.rel("v1.188", bridgeLayout, relOpts{}),
+		fx.rel("v1.187", bridgeLayout, relOpts{}),
 	)
 	fx.u.Check()
 	versions := func(s Status) []string {
@@ -1052,7 +1052,7 @@ func TestNodeReleasesNotOffered(t *testing.T) {
 	fx.feed.set(
 		fx.rel("v1.189", goLayout, relOpts{}),
 		fx.rel("v1.188.3", goLayout, preview),
-		fx.rel("v1.188", nodeLayout, relOpts{}),
+		fx.rel("v1.188", bridgeLayout, relOpts{}),
 	)
 	fx.setPolicy(map[string]any{"check": true, "install": "manual", "channel": "stable"})
 	fx.u.Check()

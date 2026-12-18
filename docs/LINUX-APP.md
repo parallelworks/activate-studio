@@ -98,7 +98,7 @@ With no `install-kind` file (a tarball unpacked by hand), the path decides. A pa
 - The directory holding the payload must be writable by the user, because an update unpacks `.activate-studio.new` beside it and keeps the old payload as `.activate-studio.previous` until the new one has started cleanly. Nothing else in the tree is written by the Studio, so a package can install it read-only.
 - A window shell inside the payload is named in the payload's `manifest.json` as `"shell": "path/inside/the/payload"` (here `bin/activate-studio-wk41`; the manifest also lists `shells` by name). When an update changes that file, the Studio tells the person to reopen the window; the run loop alone is restarted by the update. A payload with no `shell` entry has no window to reopen.
 - A package that installs into `/opt/activate-studio` writes `install-kind` as `deb` or `rpm` and is named `activate-studio` (or writes the name after the kind). The commands the Studio shows are `sudo apt update` then `sudo apt install --only-upgrade activate-studio` for a `deb`, and `sudo dnf upgrade --refresh activate-studio` for an `rpm`.
-- `STUDIO_APP_BUNDLE` stays unset for Linux. The server finds the payload from its own place (`<payload>/app/server/dist`), or from `STUDIO_PAYLOAD_ROOT` where that is set.
+- `STUDIO_APP_BUNDLE` stays unset for Linux. The server finds the payload from `STUDIO_PAYLOAD_ROOT` where that is set, or as the folder above its project root (`<payload>/app`).
 
 ### What the window does about updates
 

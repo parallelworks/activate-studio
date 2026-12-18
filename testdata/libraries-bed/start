@@ -33,7 +33,6 @@ PORT=7700
 KB_ROOT=/srv/studio/kb
 INDEX_BASE=/srv/studio/index
 STUDIO_DATA_DIR=/srv/studio/data
-STUDIO_NODE=off
 STUDIO_PROJECT_ROOT=/opt/studio/app
 GUFI_BIN=/opt/studio/gufi/bin
 STUDIO_SEMANTIC_MAP_BIN=/opt/studio/app/bin/semantic-map

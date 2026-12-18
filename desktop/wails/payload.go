@@ -105,7 +105,6 @@ func payloadEnv(goos string, environ []string, p payloadStart) *envList {
 	e.unset("KB_ROOT")
 	e.set("INDEX_BASE", filepath.Join(p.DataDir, "index"))
 	e.set("STUDIO_GUFI_PREFIX", filepath.Join(p.Tree, "gufi"))
-	e.set("NODE_ENV", "production")
 	keys := make([]string, 0, len(p.Settings))
 	for k := range p.Settings {
 		keys = append(keys, k)
@@ -157,7 +156,6 @@ func payloadEnv(goos string, environ []string, p payloadStart) *envList {
 	if p.SemanticMap != "" {
 		e.setDefault("STUDIO_SEMANTIC_MAP_BIN", p.SemanticMap)
 	}
-	e.set("STUDIO_NODE", "off")
 	return e
 }
 
