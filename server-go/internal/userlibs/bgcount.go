@@ -66,14 +66,18 @@ func (m *Module) countLater(owner string, d *libraries.UserDef, key string, agai
 		}
 		c := m.readIndex(ctx, h, m.runner(ctx, h), bin, root, bgCountFor, bgCountFor)
 		ok := c.Directories != nil && !c.Pending
-		m.mu.Lock()
-		delete(m.counts.running, cid)
-		if ok {
-			delete(m.counts.failed, cid)
-		} else {
-			m.counts.failed[cid] = time.Now()
-		}
-		m.mu.Unlock()
+		// Stored before the count is marked done, so a library no longer
+		// listed as being counted already carries its counts.
+		defer func() {
+			m.mu.Lock()
+			delete(m.counts.running, cid)
+			if ok {
+				delete(m.counts.failed, cid)
+			} else {
+				m.counts.failed[cid] = time.Now()
+			}
+			m.mu.Unlock()
+		}()
 		if !ok {
 			if m.Log != nil {
 				m.Log.Warn("counting a library's index in the background did not finish", "library", id, "error", c.Error)

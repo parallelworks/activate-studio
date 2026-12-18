@@ -524,7 +524,13 @@ func (m *Module) Overview(id string, viewer libraries.Viewer, kick bool) (*jsonv
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.stateOf(t.Key)
-	if hit := readJSON(filepath.Join(t.Out, "overview.json"), st.overview); hit != nil && jsonv.Truthy(get(hit.data, "available")) {
+	hit := readJSON(filepath.Join(t.Out, "overview.json"), st.overview)
+	if hit == nil && st.running {
+		// A build is replacing the map (between the swap's two renames, or
+		// mid-write): the last one read stays the answer until it is done.
+		hit = st.overview
+	}
+	if hit != nil && jsonv.Truthy(get(hit.data, "available")) {
 		st.overview = hit
 		return hit.data.Clone().Set("building", st.running).Set("library", lib), nil
 	}
