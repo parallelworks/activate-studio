@@ -952,6 +952,7 @@ func (d *daemon) startMCP(name string, cfg map[string]any) *mcpConn {
 		cmd.Stderr = &errb
 		in, _ := cmd.StdinPipe()
 		out, _ := cmd.StdoutPipe()
+		memlimit.Prepare(cmd, memlimit.Service)
 		if err := cmd.Start(); err != nil {
 			c.err = err.Error()
 			return c

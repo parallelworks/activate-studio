@@ -10,3 +10,7 @@ func SelfRSS() uint64 { return 0 }
 func Snapshot(root int) (self uint64, below []Proc, ok bool) { return 0, nil, false }
 
 func cmdline(pid int) []string { return nil }
+
+func environ(pid int) map[string]string { return nil }
+
+func procStart(pid int) uint64 { return 0 }

@@ -45,6 +45,7 @@ func Start(ctx context.Context, log *slog.Logger, nodeBin, main string, wait tim
 	if err != nil {
 		return nil, fmt.Errorf("readiness pipe: %w", err)
 	}
+	memlimit.Prepare(cmd, memlimit.Service)
 	err = cmd.Start()
 	started()
 	if err != nil {

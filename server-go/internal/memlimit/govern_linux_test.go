@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ func hog(t *testing.T, mb int, detach bool) int {
 	t.Helper()
 	cmd := exec.Command(os.Args[0])
 	if detach {
-		cmd = exec.Command("sh", "-c", `setsid "$0" & sleep 0.5`, os.Args[0])
+		cmd = exec.Command("sh", "-c", `setsid "$0" & sleep 2`, os.Args[0])
 	}
 	cmd.Env = append(os.Environ(), hogEnv+"="+strconv.Itoa(mb))
 	out, _ := cmd.StdoutPipe()
@@ -82,7 +83,11 @@ func gone(pid int) bool {
 func TestGovernAdoptsAndStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go Govern(ctx, 200<<20, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t.Setenv(Env, "200M")
+	t.Setenv(LockEnv, "")
+	st.once = sync.Once{}
+	Init("")
+	go Govern(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	time.Sleep(200 * time.Millisecond) // the subreaper set
 	svc := hog(t, 120, false)
 	Mark(svc, Service)

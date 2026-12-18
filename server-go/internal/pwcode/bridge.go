@@ -529,6 +529,7 @@ func (b *bridge) open(cmd *exec.Cmd) (*pipeConn, error) {
 	b.stderr = ""
 	b.mu.Unlock()
 	cmd.Stderr = stderrTail{b}
+	memlimit.Prepare(cmd, memlimit.Service)
 	err = cmd.Start()
 	w.Close()
 	if err == nil {
