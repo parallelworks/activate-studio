@@ -308,7 +308,7 @@ section "Started from a terminal: an interactive bash in a pseudo-terminal runs 
 mkdir -p "$T/term1" && chmod 777 "$T/term1"
 as tester env DISPLAY=:99 NO_AT_BRIDGE=1 "${SANDBOX[@]}" SHELL=/bin/bash \
   STUDIO_SHELL_TEST=1 STUDIO_SHELL_TEST_PLAN=hold STUDIO_SHELL_TEST_DIR="$T/term1" \
-  dbus-run-session -- "$(py_of "$TREE")" -I -c 'import pty, sys; pty.spawn(["/bin/bash", "-ic", "\"$1\"; true", "bash", sys.argv[1]])' "$BIN" \
+  dbus-run-session -- "$PY3" -I -c 'import pty, sys; pty.spawn(["/bin/bash", "-ic", "\"$1\"; true", "bash", sys.argv[1]])' "$BIN" \
   </dev/null >"$OUT/term1.log" 2>&1 &
 LAUNCHED=$!
 if wait_for 300 test -s "$T/term1/ready"; then
