@@ -23,7 +23,7 @@ func TestOnePassStagesReadsStudioVectorsPerModel(t *testing.T) {
 	}
 	all := strings.Join(OnePassStages("hello world", lim, []string{"/ix/kb"}, vecs, nil), " ")
 	for _, want := range []string{
-		"FROM studio_vectors s JOIN gchunks g ON g.cid = s.cid",
+		"FROM studio_vectors s WHERE s.model = ",
 		"s.model = 'BAAI/bge-small-en-v1.5'",
 		"s.dims * 4 = 8",
 		"LIMIT 4;",
