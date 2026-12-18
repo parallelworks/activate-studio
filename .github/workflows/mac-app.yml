@@ -31,8 +31,10 @@
 # (deploy/mac/ocr_key.sh), else a build from source by
 # deploy/mac/build_ocr.sh on this run, as before.
 #
-# The app is built for Apple silicon (arm64, on macos-15) and for Intel
-# (x86_64, on macos-15-intel). The Intel build takes GUFI from the same
+# The app is built for Apple silicon (arm64) and for Intel (x86_64), both on
+# macos-15: the Intel runner takes twice as long to build the same app. The
+# Intel app is run on an Intel Mac by the window tests, the hardened job and
+# the sign job (macos-15-intel). The Intel build takes GUFI from the same
 # places when they have a gufi-macos-x86_64 archive, and otherwise builds
 # the lean GUFI (build_gufi.sh, GUFI_LEMBED=0) in the job. The bridge
 # job updates from earlier releases, which were Apple silicon only, and the
@@ -102,17 +104,17 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
           - arch: x86_64
-            runner: macos-15-intel
     name: build (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     timeout-minutes: 90
     permissions:
       contents: read
       actions: read
     env:
       ARCH: ${{ matrix.arch }}
+      # build_app.sh and build_ocr.sh build for it on this Apple silicon Mac.
+      MACOS_ARCH: ${{ matrix.arch }}
       ASSET: activate-studio-macos-${{ matrix.arch }}
     steps:
       - name: the release
@@ -135,19 +137,6 @@ jobs:
           # No cache: this job's output is what releases ship.
           package-manager-cache: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: matrix.arch == 'arm64'
-      # The action switches to pnpm's native binary (@pnpm/exe), which has
-      # no Intel Mac build, so the Intel build installs pnpm's JavaScript
-      # package from a lockfile of its own, at package.json's version.
-      - name: pnpm
-        if: matrix.arch != 'arm64'
-        working-directory: .github/pnpm-intel
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          want=$(node -p 'require("../../package.json").packageManager.split("@")[1]')
-          have=$(node_modules/.bin/pnpm --version)
-          [ "$have" = "$want" ] || { echo "::error::.github/pnpm-intel pins pnpm $have, package.json wants $want"; exit 1; }
-          echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server-go/go.mod
@@ -168,16 +157,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gufi"
           run="${GUFI_RUN_INPUT:-$GUFI_RUN}"
           gufi="gufi-macos-$ARCH.tar.gz"
-          # An Intel build goes on without one: it builds GUFI below.
           if [ -n "$run" ]; then
             gh run download "$run" -R "$GITHUB_REPOSITORY" -n "gufi-macos-$ARCH" -D "$RUNNER_TEMP/gufi" || [ "$ARCH" != arm64 ]
           elif [ -n "$GUFI_RELEASE" ]; then
             gh release download "$GUFI_RELEASE" -R "$GITHUB_REPOSITORY" -p "$gufi*" -D "$RUNNER_TEMP/gufi" || [ "$ARCH" != arm64 ]
           fi
+          # build_gufi.sh builds for the Mac it runs on, and GUFI's own
+          # package is for Apple silicon: the Intel app needs the archive.
           if [ ! -f "$RUNNER_TEMP/gufi/$gufi" ] && [ "$ARCH" != arm64 ]; then
-            echo "No $gufi: building the lean GUFI here (build_gufi.sh, GUFI_LEMBED=0)."
-            GUFI_LEMBED=0 OUT_DIR="$RUNNER_TEMP/gufi" deploy/mac/build_gufi.sh
-            gufi="gufi-vec-macos-$ARCH.tar.gz"
+            echo "::error::No $gufi in ${run:-$GUFI_RELEASE}: gufi-macos.yml makes it on an Intel Mac."
+            exit 1
           fi
           if [ -f "$RUNNER_TEMP/gufi/$gufi" ]; then
             (cd "$RUNNER_TEMP/gufi" && shasum -a 256 -c "$gufi.sha256")
@@ -230,11 +219,14 @@ jobs:
             sed -n '/^Size$/,/^$/p' "$RUNNER_TEMP/build_app.log" | head -n 14
           } >>"$GITHUB_STEP_SUMMARY"
 
+      # The Intel build's run on an Intel Mac (window-tests-intel).
       - name: the Wails window's tests
+        if: matrix.arch == 'arm64'
         working-directory: desktop/wails
         run: go test -p 4 ./...
 
-      # On a runner older than the app's minimum macOS, static checks only.
+      # The Intel app gets the static checks here (check_app.sh runs only
+      # what is built for this Mac); hardened and sign run it on an Intel Mac.
       - name: check it on this Mac
         env:
           OUT_DIR: ${{ runner.temp }}/out
@@ -250,6 +242,26 @@ jobs:
             ${{ runner.temp }}/out/install.sh
           if-no-files-found: error
           retention-days: 30
+
+  # The Wails window's tests on an Intel Mac, beside the builds: the Intel
+  # app is built on Apple silicon.
+  window-tests-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      - name: the Wails window's tests
+        working-directory: desktop/wails
+        run: go test -p 4 ./...
 
   # A released app (Node and the Swift window) installed, updated to this
   # build through that release's own updater (deploy/mac/test_go_bridge_e2e.sh,
@@ -345,9 +357,9 @@ jobs:
   # as ad hoc, and for ad hoc code it enforces neither the hardened runtime
   # (code compiled in memory runs without its entitlement, DYLD_* variables
   # work) nor library validation. The sign job's run of the signed app shows that,
-  # for a release.
+  # for a release. It runs for a release too, so the Intel app, built on
+  # Apple silicon, is run on an Intel Mac even when the sign job is not.
   hardened:
-    if: inputs.release == ''
     needs: build
     strategy:
       fail-fast: false
@@ -368,6 +380,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.release }}
           sparse-checkout: |
             deploy/mac/keychain.sh
             deploy/mac/sign_app.sh
@@ -597,7 +610,8 @@ jobs:
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release != ''
       && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
-    needs: [build, sign]
+      && needs.hardened.result == 'success' && needs.window-tests-intel.result == 'success'
+    needs: [build, sign, hardened, window-tests-intel]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -491,9 +491,12 @@ SHA-256, builds it with Apple's compilers for `MACOSX_DEPLOYMENT_TARGET`
 `/usr/local`, or targets a newer macOS. It checks that every file loads only
 the tree's library and the system's, signs them ad hoc, and reads the text
 in a sample of each image format (`deploy/mac/testdata`) before it packs
-`ocr-macos-<arch>.tar.gz` (`arm64` or `x86_64`, the Mac it runs on) with its `.sha256` and manifest. The macOS app
-workflow builds it on each run and hands it to `build_app.sh` as
-`OCR_TARBALL`. `check_app.sh --run` then reads each sample with the app's
+`ocr-macos-<arch>.tar.gz` (`arm64` or `x86_64`: the Mac it runs on, or
+`MACOS_ARCH`, which on Apple silicon builds the Intel tree too) with its
+`.sha256` and manifest. The macOS app workflow builds both apps on Apple
+silicon, the Intel one with `MACOS_ARCH=x86_64`, hands the tree to
+`build_app.sh` as `OCR_TARBALL`, and runs the Intel app on an Intel Mac in
+its hardened and sign jobs. `check_app.sh --run` then reads each sample with the app's
 tesseract, reads the scanned sample PDF through downmark, and has the
 server's own index find the picture and the PDF by words only OCR could
 read.
