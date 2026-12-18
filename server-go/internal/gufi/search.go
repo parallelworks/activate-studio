@@ -903,7 +903,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 				fmt.Sprintf("WHERE x.vector_model_name = %s AND length(x.embedding) >= %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
 		}
 	}
-	common := commonExternal(external, expr, combined, per, patternRestrict, lim, and, entries)
+	common := commonExternal(external, expr, combined, per, lim, and, entries)
 	if studioVecs {
 		// A folder with no passages has no gvec, where the long statement
 		// below fails after it is parsed; this one fails there first. A
@@ -1047,7 +1047,7 @@ func heldCases(per []modelVector) string {
 // an --external-copy of its own: GUFI attaches the file for each, so one
 // that holds the earlier schema, or text without vectors, fails only the
 // statements whose tables it lacks.
-func commonExternal(external, expr string, combined []QueryVector, per []modelVector, restrict string, lim WalkLimits, and func(string) string, entries string) []string {
+func commonExternal(external, expr string, combined []QueryVector, per []modelVector, lim WalkLimits, and func(string) string, entries string) []string {
 	if external == "" {
 		return nil
 	}
@@ -1058,21 +1058,67 @@ func commonExternal(external, expr string, combined []QueryVector, per []modelVe
 			"FROM extdb.ext_bm25 JOIN "+entries+" e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime "+
 			fmt.Sprintf("WHERE ext_bm25 MATCH %s%s ORDER BY 2, 3 LIMIT %d;", q(expr), and("e."), lim.WordsPerDir))
 	}
-	if len(combined) > 0 {
-		out = append(out, "INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, length(qv.qe)), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
-			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
-			"FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat"+restrict+
-			" JOIN "+entries+" e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime "+
-			fmt.Sprintf("WHERE x.vector_native_dimensions * 4 = length(qv.qe)%s ORDER BY 2, 3 LIMIT %d;", and("e."), lim.VectorsPerDir))
+	// The patterns of one query vector are one search; they are one vector
+	// but in tests.
+	var order []string
+	pats := map[string][]string{}
+	for _, v := range combined {
+		if _, ok := pats[v.Hex]; !ok {
+			order = append(order, v.Hex)
+		}
+		pats[v.Hex] = append(pats[v.Hex], v.Pattern)
+	}
+	for _, h := range order {
+		like := make([]string, len(pats[h]))
+		for i, p := range pats[h] {
+			like[i] = "c.vector_model_name LIKE " + q(p)
+		}
+		out = append(out, nearestExternal("v", "(SELECT qe FROM qv WHERE pat = "+q(pats[h][0])+")", "("+strings.Join(like, " OR ")+")", len(h)/2, lim.VectorsPerDir, and, entries)...)
 	}
 	for _, m := range per {
-		w := len(m.qv.Hex) / 2
-		out = append(out, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
-			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
-			"FROM extdb.ext_vectors x JOIN "+entries+" e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime "+
-			fmt.Sprintf("WHERE x.vector_model_name = %s AND x.vector_native_dimensions * 4 = %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
+		out = append(out, nearestExternal(m.kind, "(SELECT X'"+m.qv.Hex+"' AS qe)", "c.vector_model_name = "+q(m.qv.Pattern), len(m.qv.Hex)/2, m.k, and, entries)...)
 	}
 	return out
+}
+
+// extVectorBytes is the size of a vector in ext_vectors: 4096 floats, a
+// model's own dimensions first, then zeros.
+const extVectorBytes = 4096 * 4
+
+// standardVectors is whether ext_vectors is as GUFI's schema declares it.
+const standardVectors = "EXISTS (SELECT 1 FROM extdb.sqlite_master WHERE name = 'ext_vectors' AND sql LIKE 'CREATE VIRTUAL TABLE%vec0%[4096]%')"
+
+// nearestExternal is a folder's k nearest passages in ext_vectors to the
+// query vector query selects (width bytes), of the models the model
+// condition takes (on c), as rows of kind.
+//
+// vec0 finds them, in one pass over the vectors as it stores them: reading
+// them row by row through the table, each then matched to its file by a
+// scan of the folder's entries, took over a minute in a folder of
+// thousands of files. vec0 is given the rows that count (of the model, at
+// its dimensions, of a file as it is now, which the filter keeps), so the
+// others take none of the k places. CROSS JOIN keeps the order: the
+// search once, then the files of its k rows. The distance is worked out
+// again from those k vectors, as a table may be declared with L2; on unit
+// vectors that orders them as cosine does.
+//
+// An index another tool wrote may have ext_vectors at another size, or as
+// an ordinary table, which MATCH cannot search: the first statement fails
+// there and the second, which reads nothing from a standard table, works
+// out each distance, then matches the nearest to their files.
+func nearestExternal(kind, query, model string, width, k int, and func(string) string, entries string) []string {
+	insert := fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), v.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(kind), width) +
+		fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars) +
+		"FROM " + query + " v CROSS JOIN extdb.ext_vectors x CROSS JOIN " + entries + " e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime WHERE "
+	count := fmt.Sprintf("%s AND c.vector_native_dimensions * 4 = %d ", model, width) +
+		"AND (CAST(c.inode AS INT64), CAST(c.mtime AS INT64)) IN (SELECT e.inode, e.mtime FROM " + entries + " e WHERE 1" + and("e.") + ")"
+	end := fmt.Sprintf("%s ORDER BY 2, 3 LIMIT %d;", and("e."), k)
+	return []string{
+		insert + fmt.Sprintf("x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(%d)))) AND x.k = %d ", max(0, extVectorBytes-width), k) +
+			"AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE " + count + ")" + end,
+		insert + "x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT " + standardVectors + " AND " + count +
+			fmt.Sprintf(" ORDER BY vec_distance_cosine(substr(c.embedding, 1, %d), %s), c.rowid LIMIT %d)", width, query, k) + end,
+	}
 }
 
 // FTSColumns, FTSFrom and ChunkSnippet are the word and passage SQL other

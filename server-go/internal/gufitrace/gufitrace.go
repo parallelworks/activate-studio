@@ -82,7 +82,10 @@ type Run struct {
 	Source    string // outside a trace
 }
 
-var expected = regexp.MustCompile(`no such table: (?:\w+\.)?(?:words|gvec|gchunks|gvecmodel|gvec_rowids|studio_vectors|ext_bm25_by_file|ext_vectors_by_file|ext_bm25|ext_vectors)\b`)
+var expected = regexp.MustCompile(`no such table: (?:\w+\.)?(?:words|gvec|gchunks|gvecmodel|gvec_rowids|studio_vectors|ext_bm25_by_file|ext_vectors_by_file|ext_bm25|ext_vectors)\b` +
+	// vec0's search of an ext_vectors that is not as GUFI's schema declares
+	// it, which the walk's next statement reads (gufi.nearestExternal).
+	`|no such column: x\.k$|Dimension mismatch for query vector for the "embedding" column`)
 
 // SplitStderr is splitStderr.
 func SplitStderr(text string) (other string, n int, example string) {
