@@ -13,3 +13,7 @@ import (
 func inodeOf(path string, st os.FileInfo) uint64 {
 	return kb.FileIndex(path, st.Mode()&os.ModeSymlink == 0)
 }
+
+func devOf(os.FileInfo) uint64 { return 0 }
+
+func ownerOf(os.FileInfo) (uid, gid uint32) { return 0, 0 }
