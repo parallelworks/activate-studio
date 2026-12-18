@@ -392,11 +392,11 @@ function Wait-Dialog($P, [double]$Seconds) {
     })
   return $script:dialog
 }
-# Still-Running S WHAT: ok while the app is still running; a FAIL that says
+# Test-Running S WHAT: ok while the app is still running; a FAIL that says
 # it quit by itself otherwise, with the end of its log. Close-Studio answers
 # true for an app that already ended, so a check on closing it would pass on
 # an app that had crashed, and the crash show up checks later as something else.
-function Still-Running($S, [string]$What) {
+function Test-Running($S, [string]$What) {
   if ($S.Process -and -not $S.Process.HasExited) { return $true }
   $code = if ($S.Process) { $S.Process.ExitCode } else { 'none' }
   Bad "the app quit by itself before $What (exit status $code)"
@@ -1126,7 +1126,7 @@ if (Wait-Ready $h1) {
     Check 'uninstall.ps1 refuses while its window is open' { $code -ne 0 -and (LogOf 'uninstall-running') -match 'is open' -and (Test-Path -LiteralPath $Exe) }
   }
 
-  $closed = (Still-Running $h1 'its window was closed') -and (Close-Studio $h1)
+  $closed = (Test-Running $h1 'its window was closed') -and (Close-Studio $h1)
   Check 'closing the window (WM_CLOSE, as its X button sends) ends it with exit status 0' { $closed -and $h1.Process.ExitCode -eq 0 }
   Check "the server keeps running, as on a Mac: it still answers /api/version on port $Port" {
     (Answers $Port) -and @(ServerProcesses | Where-Object { $_.ProcessId -eq $SrvPid }).Count -eq 1
@@ -1604,7 +1604,7 @@ while ((Get-Date) -lt `$deadline) {
   [void](Invoke-MenuItem $hw 'View|Actual Size')
 
   # Closed at a size and place of its own, for the next launch.
-  $alive = Still-Running $h3 'it was moved and closed'
+  $alive = Test-Running $h3 'it was moved and closed'
   [void][StudioWin]::SetWindowPos($hw, [IntPtr]::Zero, 60, 40, 820, 600, 0x0014)
   Start-Sleep -Milliseconds 500
   $placed = WindowRect $hw
@@ -1640,7 +1640,7 @@ if (Wait-Ready $h4) {
   Shot $hw 'place-kept'
   [void][StudioWin]::ShowWindow($hw, 3)
   Start-Sleep -Seconds 1
-  $closed = (Still-Running $h4 'it was maximized and closed') -and (Close-Studio $h4)
+  $closed = (Test-Running $h4 'it was maximized and closed') -and (Close-Studio $h4)
   Check 'closed maximized' { $closed -and (Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-place')) -match ' 1\s*$' }
 } else {
   Bad 'the window did not come up'
