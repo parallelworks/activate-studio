@@ -10,7 +10,8 @@ import (
 
 // Each statement that reads words reads a folder's entries once, looking
 // each up among the matches in an indexed table (gufi_query turns SQLite's
-// automatic indexes off), and makes snippets of the rows kept alone.
+// automatic indexes off), and makes snippets of the rows kept alone, by
+// rowid and the file's keys.
 // Matching each match by a scan of the entries took 3.6 s for a word in
 // 5,394 of a folder's 6,090 files.
 func TestWordMatchesReadTheEntriesOnce(t *testing.T) {
@@ -20,10 +21,15 @@ func TestWordMatchesReadTheEntriesOnce(t *testing.T) {
 		if !strings.Contains(all, WordsInit) {
 			t.Errorf("refined %v: the walk makes no tables for the matches:\n%s", refine != nil, all)
 		}
-		for _, want := range []string{" e CROSS JOIN wm_", "WHERE EXISTS (SELECT 1 FROM wm_", "AND rowid = k.r)"} {
+		for _, want := range []string{" e CROSS JOIN wm_", "WHERE EXISTS (SELECT 1 FROM wm_", "AND rowid = k.r AND ", "INSERT INTO wq VALUES ('"} {
 			if n := strings.Count(all, want); n != 3 {
 				t.Errorf("refined %v: %d of the 3 statements that read words have %q:\n%s", refine != nil, n, want, all)
 			}
+		}
+		// An argument to a GUFI tool on Windows is cut at about 8 KB: each
+		// statement carries the expression once.
+		if n := strings.Count(all, "budget"); n != 3 {
+			t.Errorf("refined %v: the expression is written %d times for 3 statements:\n%s", refine != nil, n, all)
 		}
 		if strings.Contains(all, "IN (SELECT e.inode") {
 			t.Errorf("refined %v: a statement reads the entries twice:\n%s", refine != nil, all)

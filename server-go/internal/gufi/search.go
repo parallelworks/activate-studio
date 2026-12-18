@@ -1052,8 +1052,10 @@ func bestWords(from, table, match string, column int, inode, mtime, expr string,
 // WordsInit makes the tables wordsBest gathers a folder's matches in, each
 // with an index on its file's keys: once per walk thread (-I). wm_t keys
 // a file by its inode as text, as the Studio's words table does; wm_n by
-// inode and mtime as integers, as GUFI's external databases do.
-const WordsInit = "CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); " +
+// inode and mtime as integers, as GUFI's external databases do. wq holds
+// the expression, so each statement carries it once: an argument to a
+// GUFI tool on Windows is cut at about 8 KB.
+const WordsInit = "CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); " +
 	"CREATE TEMP TABLE wm_n (r INTEGER, i INTEGER, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t);"
 
 // wordsBest is the statements that write, after into, a folder's k best
@@ -1067,15 +1069,19 @@ const WordsInit = "CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE IN
 // the matches go into a table with an index of its own, and the entries
 // lead: they are read once, each looked up among the matches. A folder
 // without a match reads no entries (EXISTS), and snippet is worked out
-// only for the rows kept, by rowid.
+// only for the rows kept, by rowid and the file's keys: a folder whose
+// words are written again between the two reads gives no snippet rather
+// than another file's.
 func wordsBest(into, sel, from, table, match string, column int, inode, mtime, expr string, k int, filter, entries string) string {
-	m, keys, cols, on := "wm_t", "r, i, b", inode, "m.i = e.inode"
+	m, keys, cols, on, same := "wm_t", "r, i, b", inode, "m.i = e.inode", inode+" = k.i"
 	if mtime != "" {
-		m, keys, cols, on = "wm_n", "r, i, t, b", inode+", "+mtime, on+" AND m.t = e.mtime"
+		m, keys, cols, on, same = "wm_n", "r, i, t, b", inode+", "+mtime, on+" AND m.t = e.mtime", same+" AND "+mtime+" = k.t"
 	}
-	return fmt.Sprintf("DELETE FROM %s; INSERT INTO %s (%s) SELECT rowid, %s, bm25(%s) FROM %s WHERE %s MATCH %s; ", m, m, keys, cols, table, from, match, q(expr)) +
-		fmt.Sprintf("%sWITH k AS (SELECT m.r, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM %s e CROSS JOIN %s m ON %s WHERE EXISTS (SELECT 1 FROM %s)%s ORDER BY 2, 3 LIMIT %d) ", into, entries, m, on, m, filter, k) +
-		fmt.Sprintf("SELECT %sk.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(%s, %d, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM %s WHERE %s MATCH %s AND rowid = k.r) FROM k ORDER BY k.b, k.p;", sel, table, column, from, match, q(expr))
+	kt := map[bool]string{true: "m.t, ", false: ""}[mtime != ""]
+	ex := "(SELECT e FROM wq)"
+	return fmt.Sprintf("DELETE FROM wq; INSERT INTO wq VALUES (%s); DELETE FROM %s; INSERT INTO %s (%s) SELECT rowid, %s, bm25(%s) FROM %s WHERE %s MATCH %s; ", q(expr), m, m, keys, cols, table, from, match, ex) +
+		fmt.Sprintf("%sWITH k AS (SELECT m.r, m.i, %sm.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM %s e CROSS JOIN %s m ON %s WHERE EXISTS (SELECT 1 FROM %s)%s ORDER BY m.b, p LIMIT %d) ", into, kt, entries, m, on, m, filter, k) +
+		fmt.Sprintf("SELECT %sk.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(%s, %d, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM %s WHERE %s MATCH %s AND rowid = k.r AND %s) FROM k ORDER BY k.b, k.p;", sel, table, column, from, match, ex, same)
 }
 
 // WordsBest is wordsBest over the Studio's words table and a folder's
