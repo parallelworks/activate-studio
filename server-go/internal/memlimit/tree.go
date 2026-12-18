@@ -8,6 +8,9 @@ type Proc struct {
 	Name   string
 	UID    int
 	Zombie bool
+	// Start is when the process started, in clock ticks since boot: with
+	// PID it names the process, as ids are reused.
+	Start uint64
 }
 
 // Tree is the memory process root and every process below it hold.

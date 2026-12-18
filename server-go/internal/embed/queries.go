@@ -138,6 +138,7 @@ func (q *Queries) start() (*queryWorker, error) {
 	var errTail tail
 	cmd.Stderr = &errTail
 	w := &queryWorker{cmd: cmd, stdin: stdin, ready: make(chan struct{}), pending: map[int]chan queryAnswer{}}
+	memlimit.Prepare(cmd, memlimit.Service)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("the query embedder could not run: %w", err)
 	}

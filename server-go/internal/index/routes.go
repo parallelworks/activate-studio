@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/route"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
@@ -750,4 +752,47 @@ func writableDir(p string) bool {
 	f.Close()
 	os.Remove(name)
 	return true
+}
+
+// RegisterMemory is the Studio's memory limit's routes, served whichever
+// of Go and Node indexes: what the limit is and where it came from, what
+// the Studio holds now and what was stopped for it. Its administrators
+// change it here, at once, unless the deployment locked it
+// (memlimit.LockEnv).
+func RegisterMemory(mux route.Mux, a *app.App) {
+	wrap := func(h func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+		return apierr.Handler(a.Log, h)
+	}
+	// Anyone sees the limit and what the Studio holds; what was stopped
+	// (programs and their sizes) and changing it are for its
+	// administrators.
+	memoryAnswer := func(w http.ResponseWriter, r *http.Request) error {
+		admin, _ := mainlib.AdminRequest(a, r)
+		info := memlimit.Current()
+		stops := []memlimit.Stop{}
+		if admin {
+			stops = memlimit.Stops()
+		}
+		return writeOK(w, ordered{
+			{"limit", info}, {"used", memlimit.Used()}, {"stops", stops},
+			{"governed", runtime.GOOS == "linux"}, {"canChange", admin && !info.Locked},
+			{"floor", memlimit.Floor()},
+		}.Map())
+	}
+	mux.HandleFunc("GET /api/memory", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		return memoryAnswer(w, r)
+	}))
+	mux.HandleFunc("PUT /api/memory", wrap(func(w http.ResponseWriter, r *http.Request) error {
+		if ok, _ := mainlib.AdminRequest(a, r); !ok {
+			return apierr.New(403, "%s", mainlib.Settings)
+		}
+		v, ok := readBody(r)["limit"].(string)
+		if !ok {
+			return apierr.New(400, "limit: a share (50%%), an amount (6G), off, or empty for the deployment's")
+		}
+		if err := memlimit.Set(v); err != nil {
+			return apierr.New(400, "%s", err.Error())
+		}
+		return memoryAnswer(w, r)
+	}))
 }

@@ -37,14 +37,15 @@ func TestCommonExternalStages(t *testing.T) {
 	vecs := []QueryVector{{Pattern: "%all-MiniLM-L6-v2", Hex: floatsHex(384)}}
 
 	copies := externalCopies(t, OnePassStages("budget", lim, []string{"/ix"}, vecs, nil), ext)
-	if len(copies) != 3 {
-		t.Fatalf("want the earlier schema's copy and one each for ext_bm25 and ext_vectors, got %d: %q", len(copies), copies)
+	if len(copies) != 4 {
+		t.Fatalf("want the earlier schema's copy, one for ext_bm25 and two for ext_vectors, got %d: %q", len(copies), copies)
 	}
 	if !strings.Contains(copies[0], "extdb.ext_bm25_by_file") || !strings.Contains(copies[0], "extdb.ext_vectors_by_file") {
 		t.Errorf("the earlier schema's copy changed: %s", copies[0])
 	}
 	for _, want := range []string{
-		"FROM extdb.ext_bm25 JOIN vrpentries e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime",
+		"AND (CAST(inode AS INT64), CAST(mtime AS INT64)) IN (SELECT e.inode, e.mtime FROM vrpentries e WHERE 1",
+		"FROM m CROSS JOIN vrpentries e ON e.inode = m.i AND e.mtime = m.t",
 		"WHERE ext_bm25 MATCH ",
 		"LIMIT 20;",
 	} {
@@ -53,9 +54,10 @@ func TestCommonExternalStages(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat",
+		"CROSS JOIN extdb.ext_vectors x ",
+		"(c.vector_model_name LIKE '%all-MiniLM-L6-v2')",
 		"JOIN vrpentries e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime",
-		"WHERE x.vector_native_dimensions * 4 = length(qv.qe)",
+		"c.vector_native_dimensions * 4 = 1536",
 		"LIMIT 3;",
 	} {
 		if !strings.Contains(copies[2], want) {
