@@ -5,6 +5,12 @@
 #
 # linux-app.yml starts this when it has attached the Linux app to a release;
 # it can also be run by hand for a release that already carries the app.
+#
+# It also starts on every PR, merge queue run and push to main, so
+# build-test can be a required check: the changes job decides whether the
+# image recipe changed, and a skipped build-test counts as passing. When it
+# did, build-test builds the change's app-go.def around the latest release's
+# Linux app and smoke-tests it, and nothing is pushed.
 # linux-app.yml's container-go job builds and tests the same image on every
 # run from the payload it builds; this workflow is the one that publishes.
 #
@@ -21,6 +27,10 @@
 name: container-go
 
 on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       release:
@@ -34,8 +44,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: container-go-${{ inputs.release }}
-  cancel-in-progress: false
+  group: container-go-${{ inputs.release || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
   # Pinned as in linux-app.yml's container-go job; change both together.
@@ -43,15 +53,65 @@ env:
   SINGULARITY_DEB_SHA256: "e9cdcec5e479e9f96f7fb95338d5bae2835099ee9f97222d204cb8a3f3f38070"
 
 jobs:
+  # Whether this PR or push changes the image recipe. Fails open: when the
+  # file list cannot be had, build. A release or manual run always builds.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      image: ${{ steps.files.outputs.image }}
+      release: ${{ steps.files.outputs.release }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          image=true
+          files=""
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename') || files="" ;;
+            push)
+              if [ "${BEFORE//0/}" != "" ]; then
+                files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files=""
+              fi ;;
+            merge_group)
+              files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$QUEUE_BASE...$GITHUB_SHA" --jq '.files[].filename') || files="" ;;
+          esac
+          if [ -n "$files" ]; then
+            image=false
+            while read -r f; do
+              case "$f" in
+                deploy/app-go.def|.github/workflows/container-go.yml)
+                  echo "image recipe changed: $f"; image=true; break ;;
+              esac
+            done <<< "$files"
+          fi
+          # A PR or push tests its recipe around the latest release's app.
+          if [ -z "$RELEASE" ] && [ "$image" = true ]; then
+            RELEASE=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          fi
+          { echo "image=$image"; echo "release=$RELEASE"; } | tee -a "$GITHUB_OUTPUT"
+
   build-test:
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      RELEASE: ${{ needs.changes.outputs.release }}
     steps:
       - name: check the release name
-        env:
-          RELEASE: ${{ inputs.release }}
         run: |
           [[ "$RELEASE" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::not a release version: $RELEASE"; exit 1; }
 
@@ -63,7 +123,6 @@ jobs:
       - name: download the release's Linux app
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/in"
@@ -85,8 +144,6 @@ jobs:
           singularity --version
 
       - name: build studio.sif
-        env:
-          RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
           mkdir -p .container
@@ -95,8 +152,6 @@ jobs:
           { echo "### The Go container image for $RELEASE"; echo '```'; ls -l studio.sif; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
 
       - name: smoke test
-        env:
-          RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
           kb="$RUNNER_TEMP/kb"; data="$RUNNER_TEMP/data"; log="$RUNNER_TEMP/studio.log"
