@@ -196,6 +196,10 @@ jobs:
           retention-days: 30
 
   # tesseract, native, from MSYS2: CLANG64 for x64, CLANGARM64 for ARM64.
+  # Then Microsoft's Visual C++ runtime DLLs, from the runner's Visual Studio,
+  # for the same architecture: the app carries them so a computer without the
+  # redistributable can load ONNX Runtime and search by meaning. One job per
+  # architecture for both, as each is a minute's work on that runner.
   # GUFI is not built for ARM64: Cygwin, which it is built in, has no ARM64
   # port, and the ARM64 app carries the x64 GUFI above, which Windows 11 on
   # ARM runs emulated (deploy/windows/build_app.sh writes that in its README).
@@ -206,9 +210,11 @@ jobs:
       matrix:
         include:
           - platform: x64
+            arch: amd64
             runner: windows-2025
             msystem: CLANG64
           - platform: arm64
+            arch: arm64
             runner: windows-11-arm
             msystem: CLANGARM64
     runs-on: ${{ matrix.runner }}
@@ -257,42 +263,18 @@ jobs:
             ${{ runner.temp }}/out/*.zip.sha256
           if-no-files-found: error
           retention-days: 30
-
-  # Microsoft's Visual C++ runtime DLLs, from the runner's Visual Studio, for
-  # each architecture: the app carries them so a computer without the
-  # redistributable can load ONNX Runtime and search by meaning.
-  runtime:
-    if: github.event_name != 'push'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            platform: x64
-            runner: windows-2025
-          - arch: arm64
-            platform: arm64
-            runner: windows-11-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: the Visual C++ runtime
         shell: powershell
         env:
           ARCH: ${{ matrix.arch }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          & deploy/windows/build_vc.ps1 -Arch $env:ARCH -Out "$env:RUNNER_TEMP\out\vc"
+          & deploy/windows/build_vc.ps1 -Arch $env:ARCH -Out "$env:RUNNER_TEMP\vc-out\vc"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Entry names joined with /, as build_app.sh's python-written zips:
           # Windows PowerShell's Compress-Archive writes \ there.
-          $src = Join-Path $env:RUNNER_TEMP 'out\vc'
-          $zipPath = Join-Path $env:RUNNER_TEMP "out\vc-windows-$env:PLATFORM.zip"
+          $src = Join-Path $env:RUNNER_TEMP 'vc-out\vc'
+          $zipPath = Join-Path $env:RUNNER_TEMP "vc-out\vc-windows-$env:PLATFORM.zip"
           Add-Type -AssemblyName System.IO.Compression
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [IO.Compression.ZipFile]::Open($zipPath, 'Create')
@@ -309,8 +291,8 @@ jobs:
         with:
           name: native-vc-${{ matrix.platform }}
           path: |
-            ${{ runner.temp }}/out/*.zip
-            ${{ runner.temp }}/out/*.zip.sha256
+            ${{ runner.temp }}/vc-out/*.zip
+            ${{ runner.temp }}/vc-out/*.zip.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -360,7 +342,7 @@ jobs:
   # everything else is ARM64.
   app:
     if: github.event_name != 'push'
-    needs: [native, ocr, runtime]
+    needs: [native, ocr]
     strategy:
       fail-fast: false
       matrix:

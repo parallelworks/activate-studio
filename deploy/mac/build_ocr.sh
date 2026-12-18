@@ -34,6 +34,10 @@
 #   OUT_DIR    where the outputs go (default deploy/mac/out)
 #   CACHE_DIR  downloads, kept between builds (default deploy/mac/.cache)
 #   JOBS       parallel build jobs (default: the number of CPUs)
+#   MACOS_ARCH arm64 or x86_64: the Macs the tree is for (default: this
+#              Mac's). x86_64 builds on Apple silicon too, as mac-app.yml
+#              does: CMake is told the processor (CMAKE_APPLE_SILICON_PROCESSOR)
+#              so each project configures for Intel, not for the Mac it is on.
 #
 # Outputs in OUT_DIR: ocr-macos-<arch>.tar.gz, <arch> arm64 or x86_64 (ocr/
 # as above), its .sha256, and ocr-macos-<arch>.manifest.json (the manifest
@@ -55,7 +59,13 @@ NAME=build_ocr
 # The target can come from a workflow's free-text input, and goes into
 # compiler flags.
 [[ "$TARGET" =~ ^[0-9]{2}(\.[0-9]{1,2})?$ ]] || die "MACOSX_DEPLOYMENT_TARGET must look like 14.0, not '$TARGET'"
-ARCH="$(mac_arch)"
+HOST_ARCH="$(mac_arch)"
+ARCH="${MACOS_ARCH:-$HOST_ARCH}"
+case "$ARCH" in arm64 | x86_64) ;; *) die "MACOS_ARCH is arm64 or x86_64, not '$ARCH'" ;; esac
+if [ "$ARCH" != "$HOST_ARCH" ]; then
+  [ "$HOST_ARCH" = arm64 ] || die "an $ARCH tree builds on Apple silicon or on a Mac of its own; this one is $HOST_ARCH"
+  export CMAKE_APPLE_SILICON_PROCESSOR="$ARCH"
+fi
 ASSET="ocr-macos-$ARCH"
 for tool in xcrun codesign otool curl tar make python3; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
@@ -86,6 +96,15 @@ export MACOSX_DEPLOYMENT_TARGET="$TARGET"
 SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 CC="$(xcrun -f clang)"
 CXX="$(xcrun -f clang++)"
+# For another Mac's processor, the compilers themselves say so: giflib is
+# built with make, which CMake's CMAKE_APPLE_SILICON_PROCESSOR never reaches.
+if [ "$ARCH" != "$HOST_ARCH" ]; then
+  mkdir -p "$WORK/cc"
+  printf '#!/bin/sh\nexec "%s" -arch %s "$@"\n' "$CC" "$ARCH" >"$WORK/cc/clang"
+  printf '#!/bin/sh\nexec "%s" -arch %s "$@"\n' "$CXX" "$ARCH" >"$WORK/cc/clang++"
+  chmod 755 "$WORK/cc/clang" "$WORK/cc/clang++"
+  CC="$WORK/cc/clang" CXX="$WORK/cc/clang++"
+fi
 export SDKROOT CC CXX PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig" CMAKE_POLICY_VERSION_MINIMUM=3.5
 COMPILER="$("$CC" --version | head -n 1)"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
@@ -198,16 +217,22 @@ with open(sys.argv[1], 'w') as fh:
 PY
 
 echo "Checking it runs, from a clean environment..."
-check_ocr() {
-  env -i PATH=/usr/bin:/bin TESSDATA_PREFIX="$TREE/share/tessdata" "$TREE/bin/tesseract" "$@"
-}
-check_ocr --version 2>&1 | head -n 1 | grep -q "tesseract $TESSERACT_VERSION" || die "tesseract --version does not say $TESSERACT_VERSION"
-check_ocr --list-langs 2>&1 | grep -qx eng || die "tesseract does not list eng"
-for img in "$HERE"/testdata/ocr-sample.*; do
-  case "$img" in *.pdf) continue ;; esac
-  check_ocr "$img" stdout 2>/dev/null | grep -qi heliotrope || die "tesseract does not read $(basename "$img")"
-  echo "  reads $(basename "$img")"
-done
+# An Intel tree built on Apple silicon runs through Rosetta; without it, the
+# reads are left to check_app.sh --run on an Intel Mac.
+if [ "$ARCH" != "$HOST_ARCH" ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+  echo "  not run: this Mac has no Rosetta for an $ARCH tesseract"
+else
+  check_ocr() {
+    env -i PATH=/usr/bin:/bin TESSDATA_PREFIX="$TREE/share/tessdata" "$TREE/bin/tesseract" "$@"
+  }
+  check_ocr --version 2>&1 | head -n 1 | grep -q "tesseract $TESSERACT_VERSION" || die "tesseract --version does not say $TESSERACT_VERSION"
+  check_ocr --list-langs 2>&1 | grep -qx eng || die "tesseract does not list eng"
+  for img in "$HERE"/testdata/ocr-sample.*; do
+    case "$img" in *.pdf) continue ;; esac
+    check_ocr "$img" stdout 2>/dev/null | grep -qi heliotrope || die "tesseract does not read $(basename "$img")"
+    echo "  reads $(basename "$img")"
+  done
+fi
 
 echo "Packing..."
 rm -f "$OUT_DIR/$ASSET.tar.gz" "$OUT_DIR/$ASSET.tar.gz.sha256" "$OUT_DIR/$ASSET.manifest.json"
