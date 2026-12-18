@@ -20,7 +20,7 @@ func TestOnePassStagesPerModelK(t *testing.T) {
 
 	// The shared vector (K=0) keeps one combined statement, restricted to
 	// its own patterns so the per-model vector is not counted twice.
-	if !strings.Contains(all, "LIKE qv.pat AND qv.pat IN ('minilm-l6-mean-int8')") {
+	if !strings.Contains(all, "(c.vector_model_name LIKE 'minilm-l6-mean-int8') AND ") {
 		t.Errorf("combined vector statement not restricted:\n%s", all)
 	}
 	// The per-model vector is its own rank, kind v1, with its own K.
