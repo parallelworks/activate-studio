@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import {
-  ActionMenu, Button, Callout, CopyButton, ExternalLink, Field, Loader, Modal, NumberInput, SegmentedControl, Select, type SelectItem, Switch, Table,
+  ActionMenu, Button, Callout, CopyButton, ExternalLink, Field, Input, Loader, Modal, NumberInput, SegmentedControl, Select, type SelectItem, Switch, Table,
+  useConfirm,
 } from '@parallelworks/ui'
 import { MoreIcon } from '@parallelworks/ui/icons'
-import { api, type IndexSettings, type IndexSettingsInfo, type InstallItem, type ReadersReport } from '../api'
+import { api, type IndexSettings, type IndexSettingsInfo, type InstallItem, type MemoryInfo, type ReadersReport } from '../api'
 import { useIndexStatus } from '../indexActivity'
 import { aiOn, useAppConfig } from '../config'
 import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, IndexScanView, LastBuild, useIndexControls } from './IndexActivity'
@@ -160,6 +161,7 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
                 onClick={() => void save({ threads }, 'threads')}>Save</Button>
             </div>
           </Field>
+          <MemoryLimitField />
         </IndexGroup>
 
         <IndexGroup title="What is read from files" help={`How deep ${main} is indexed, and how documents, images and meaning are read.`}>
@@ -379,3 +381,80 @@ function InstallLine({ item }: { item: InstallItem }) {
   )
 }
 
+
+function sizeText(n: number): string {
+  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} GiB`
+  return `${Math.round(n / (1 << 20))} MiB`
+}
+
+const MEMORY_SOURCE: Record<MemoryInfo['limit']['source'], string> = {
+  default: 'the default', deployment: 'the deployment', app: 'this setting',
+}
+
+/** The Studio's memory limit: everything it starts is kept under it, the
+ *  indexing passes stopped first. Administrators change it at once. */
+// The Studio's own setting, not the library's: a read-only library does not
+// keep its administrators from it.
+function MemoryLimitField() {
+  const [info, setInfo] = useState<MemoryInfo | null>(null)
+  const [value, setValue] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const { confirm, dialog } = useConfirm()
+  useEffect(() => {
+    let live = true
+    const load = () => api.memory().then(i => { if (live) setInfo(i) }).catch(() => {})
+    void load()
+    const t = setInterval(() => void load(), 5000)
+    return () => { live = false; clearInterval(t) }
+  }, [])
+  useEffect(() => { if (info?.limit && value === '') setValue(info.limit.source === 'app' ? info.limit.of : '') }, [info?.limit.of]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A server without the route (an older one) answers something else.
+  if (!info?.limit) return null
+  const l = info.limit
+  const save = async (v: string) => {
+    setSaving(true); setError('')
+    try { const i = await api.setMemoryLimit(v); setInfo(i); setValue(i.limit.source === 'app' ? i.limit.of : '') } catch (e) { setError(errText(e)) } finally { setSaving(false) }
+  }
+  const now = l.limit > 0
+    ? `${sizeText(l.limit)}${l.of.trim().endsWith('%') && l.total > 0 ? ` (${l.of.trim()} of ${sizeText(l.total)})` : ''}, from ${MEMORY_SOURCE[l.source]}`
+    : `None, from ${MEMORY_SOURCE[l.source]}`
+  // A server from before canChange lets anyone who sees the field try.
+  const mayChange = info.canChange !== false
+  const disabled = l.locked || !mayChange
+  const last = info.stops?.[0]
+  const off = ['off', 'none', '0', 'unlimited'].includes(value.trim().toLowerCase())
+  const submit = () => {
+    if (!off) { void save(value); return }
+    void confirm({
+      title: 'Turn the memory limit off?',
+      description: 'Nothing then keeps the Studio and what it starts from taking the memory this computer has left, which on a shared node is everyone\'s.',
+      confirmLabel: 'Turn it off',
+      onConfirm: () => save(value),
+    })
+  }
+  return (
+    <Field label="Memory limit"
+      description={`The most memory the Studio and everything it starts may hold: a share (50%) or an amount (6G${info.floor ? `, at least ${sizeText(info.floor)}` : ''}), off for none. Empty uses the deployment's. Near it, indexing is slowed or stopped first, then other work. Now: ${now}.`}>
+      <div className="ix-inline">
+        <Input aria-label="Memory limit" value={value} placeholder={l.source === 'app' ? '' : l.of} disabled={disabled} autoComplete="off"
+          onChange={e => setValue(e.target.value)} />
+        <Button variant="secondary" aria-label="Save memory limit" loading={saving} disabled={disabled || value.trim() === (l.source === 'app' ? l.of : '')}
+          onClick={submit}>Save</Button>
+      </div>
+      {l.locked && <p className="ix-note">The deployment fixes this limit.</p>}
+      {!l.locked && !mayChange && <p className="ix-note">Only an administrator of this Studio can change it.</p>}
+      {l.error && <Callout tone="error" size="sm">{l.error}</Callout>}
+      {error && <Callout tone="error" size="sm">{error}</Callout>}
+      {l.limit > 0 && info.governed && (
+        <p className="ix-note">
+          The Studio holds {sizeText(info.used.studio)} of it now, the server {sizeText(info.used.server)}.
+          {info.used.computerLow && ' This computer is close to running out of memory.'}
+          {last && ` Last stopped: ${last.name} (${last.class}, ${sizeText(last.rss)}) at ${new Date(last.at).toLocaleTimeString()}${(info.stops?.length ?? 0) > 1 ? `, ${info.stops.length} in the last hour` : ''}.`}
+        </p>
+      )}
+      {l.limit > 0 && !info.governed && <p className="ix-note">Here only the indexing passes keep to it.</p>}
+      {dialog}
+    </Field>
+  )
+}

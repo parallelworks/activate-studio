@@ -209,6 +209,7 @@ func (r *run) serve(id string) error {
 		defer runtime.UnlockOSThread()
 		defer close(exited)
 		defer log.Close()
+		memlimit.Prepare(cmd, memlimit.Service)
 		err := cmd.Start()
 		if err == nil {
 			memlimit.Mark(cmd.Process.Pid, memlimit.Service)

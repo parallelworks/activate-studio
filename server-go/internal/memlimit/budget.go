@@ -7,6 +7,12 @@ import (
 	"time"
 )
 
+// firstNeed is the room the first piece of work waits for, and firstWait
+// how long at most.
+const firstNeed = 64 << 20
+
+var firstWait = 2 * time.Minute
+
 // Budget is a process's share of the limit, handed out to its workers.
 type Budget struct {
 	Limit uint64
@@ -34,13 +40,18 @@ func (b *Budget) Room(ctx context.Context, need uint64) (release func(), ok bool
 		return func() {}, true
 	}
 	need = min(need, b.Limit)
+	start := time.Now()
 	for {
 		// Measured outside the lock: reading the process table is slow
 		// next to handing out work.
 		rss := b.rss()
 		whole := b.Whole == 0 || b.Studio == nil || b.Studio.Load()+need <= b.Whole
+		// The first piece goes ahead whatever it may need, or nothing
+		// would: once the rest of the Studio leaves it some room, or after
+		// a while (it is stopped if it does not fit, and left out).
+		alone := b.Whole == 0 || b.Studio == nil || b.Studio.Load()-min(rss, b.Studio.Load())+firstNeed <= b.Whole || time.Since(start) > firstWait
 		b.mu.Lock()
-		if b.inFlight == 0 || (b.reserved+need <= b.Limit && rss+need <= b.Limit && whole) {
+		if b.inFlight == 0 && alone || (b.reserved+need <= b.Limit && rss+need <= b.Limit && whole) {
 			b.inFlight++
 			b.reserved += need
 			b.mu.Unlock()

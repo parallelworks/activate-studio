@@ -50,6 +50,14 @@ func (p *unixPTY) Wait() int {
 	return 0
 }
 
+// Pid is the program's process id, 0 before it started.
+func (p *unixPTY) Pid() int {
+	if p.cmd.Process == nil {
+		return 0
+	}
+	return p.cmd.Process.Pid
+}
+
 func (p *unixPTY) Kill() {
 	if p.cmd.Process != nil {
 		_ = p.cmd.Process.Kill()

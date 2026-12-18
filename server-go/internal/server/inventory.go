@@ -89,6 +89,8 @@ var apiRoutes = []apiRoute{
 	{"POST", "/api/index/log/reveal"},
 	{"GET", "/api/index/settings"},
 	{"PUT", "/api/index/settings"},
+	{"GET", "/api/memory"},
+	{"PUT", "/api/memory"},
 	{"POST", "/api/index/location"},
 	{"GET", "/api/index/status"},
 	{"GET", "/api/index/extractors"},

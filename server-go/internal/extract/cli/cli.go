@@ -111,7 +111,13 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "extract: the server that started this pass is gone; stopping")
 			os.Exit(3)
 		})
-		opts.Budget = &memlimit.Budget{Limit: l, Whole: memlimit.Limit(), Studio: studio}
+		// The pass's own memory with its helpers' (pdftotext, soffice,
+		// tesseract), which hold most of it while they read.
+		self := os.Getpid()
+		opts.Budget = &memlimit.Budget{Limit: l, Whole: memlimit.StopLine(memlimit.Limit()), Studio: studio, RSS: func() uint64 {
+			t, _ := memlimit.Tree(self)
+			return t
+		}}
 		extract.CleanStages()
 	}
 	if *leaveOut != "" {
