@@ -253,7 +253,7 @@ index 04f83620e1074b82887f53bac24aa0a7662501cb..71e624e054766add46730fb466851c31
  				run();
  			}, 200);
 diff --git a/dist/ai/core/ChatProvider.js b/dist/ai/core/ChatProvider.js
-index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a2a1b38a3 100644
+index 2f794995d0d112d929d8f069959a8720e3a27768..21d83e8272998b907fac099e0a48b93aef20c369 100644
 --- a/dist/ai/core/ChatProvider.js
 +++ b/dist/ai/core/ChatProvider.js
 @@ -70,6 +70,7 @@ function historyMessages(messages, selectedProvider) {
@@ -738,7 +738,30 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  		}
  	}, [
  		resolvedConfig,
-@@ -995,17 +1049,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -962,6 +1016,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		const messages = state.currentConversation?.messages || [];
+ 		const failedMessage = messages.find((m) => m.id === messageId);
+ 		if (!failedMessage?.error || !currentConvId) return false;
++		// With no model chosen nothing would be sent: the failure stays, and
++		// its Retry with it.
++		if (!isSelectedModelAvailable || !state.selectedProvider) {
++			toast.error(resolvedConfig.strings.modelPicker.selectFirst);
++			return false;
++		}
+ 		if (failedMessage.role === "user") {
+ 			dispatch({
+ 				type: "UPDATE_MESSAGE",
+@@ -987,6 +1047,9 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 	}, [
+ 		state.currentConversation?.messages,
+ 		state.currentConversation?.id,
++		isSelectedModelAvailable,
++		state.selectedProvider,
++		resolvedConfig,
+ 		sendMessage
+ 	]);
+ 	const stopStreaming = useCallback(() => {
+@@ -995,17 +1058,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		if (bgStream) bgStream.follower = null;
  		if (bgStream && followingRef.current === bgStream) {
  			followingRef.current = null;
@@ -761,7 +784,7 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  		}
  		const stoppedContent = bgStream?.content || watched?.reply.content || "";
  		const stoppedReasoning = bgStream?.reasoning || watched?.reply.reasoning || "";
-@@ -1089,28 +1143,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -1089,28 +1152,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		});
  	}, [state.currentConversation]);
  	const removeQueuedMessage = useCallback((id) => {

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startEffortPreference } from '@parallelworks/code'
 import { ChatProvider, useChat, type ChatAdapter } from '@parallelworks/ui/ai'
@@ -20,7 +20,7 @@ import { forgetModels } from '../src/api'
 import { forgetEngines } from '../src/chatEngine'
 import { clearChatRecords } from '../src/chatRecord'
 import { clearModelPick, pickedModel, pickModel } from '../src/pwcode/newChatPick'
-import { heldModels } from '../src/pwcode/ownModel'
+import { heldModels, modelHeld } from '../src/pwcode/ownModel'
 import { forgetModelSource } from '../src/pwcode/session/usePlatformModels'
 
 type Engine = 'studio' | 'pwcode'
@@ -430,7 +430,7 @@ describe('a new chat pw code answers, with no Studio assistant model', () => {
 // error named pw code's terminal.
 describe('a new chat pw code answers, with no model for pw code', () => {
   beforeEach(() => { engine = 'pwcode'; settingsModel = ''; needed = true })
-  afterEach(() => clearModelPick(null))
+  afterEach(() => { clearModelPick(null); clearModelPick(ID(1)) })
   const closed = () => waitFor(() => expect(screen.getByPlaceholderText('Choose a model to start chatting')).toBeDisabled(), { timeout: 5000 })
   const opened = () => waitFor(() => expect(screen.getByPlaceholderText('Ask anything')).toBeEnabled(), { timeout: 5000 })
 
@@ -499,6 +499,34 @@ describe('a new chat pw code answers, with no model for pw code', () => {
     await opened()
     await start(1, 'hello')
     expect(streams.get(ID(1))!.body).toMatchObject({ pwcodeModel: 'm' })
+  })
+
+  it('keeps Retry under a message that was not sent until there is a model to send it with', async () => {
+    const signIn = { state: 'signed_out', machine: 'box', machineId: 'studio', message: 'pw code on box is not signed in to ACTIVATE.' }
+    needed = false
+    await show()
+    await opened()
+    await start(1, 'hello')
+    const refused = streams.get(ID(1))!
+    await act(async () => { refused.send('error', { message: signIn.message, kind: 'pwcode', signIn }); refused.end(); await new Promise(r => setTimeout(r, 60)) })
+    const retry = () => screen.findByRole('button', { name: /Retry/ })
+    await retry()
+    // Signed in now, and pw code can say that it has no model.
+    needed = true
+    await act(async () => { window.dispatchEvent(new CustomEvent('ade-pwcode-signin', { detail: { signIn: { ...signIn, state: 'signed_in' } } })) })
+    await waitFor(() => expect(modelHeld()).toBe(true))
+    await waitFor(() => expect(heldModels()).not.toBeNull())
+    await act(async () => { fireEvent.click(await retry()); await new Promise(r => setTimeout(r, 100)) })
+    expect(posts).toHaveLength(1)
+    // Why it was not sent stays too.
+    expect(within(document.querySelector<HTMLElement>('.chat-canvas [data-transcript]')!).getByText(/is not signed in to ACTIVATE/)).toBeInTheDocument()
+    await act(async () => pickModel(ID(1), { model: 'm' }))
+    await waitFor(() => expect(modelHeld()).toBe(false))
+    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+    await act(async () => { fireEvent.click(await retry()); await new Promise(r => setTimeout(r, 100)) })
+    await waitFor(() => expect(posts.map(x => x.text)).toEqual(['hello', 'hello']))
+    expect(streams.get(ID(1))!.body).toMatchObject({ pwcodeModel: 'm' })
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull())
   })
 
   it('starts at the effort its slider shows, named as the Studio\'s menu names it', async () => {
