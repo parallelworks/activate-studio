@@ -4,7 +4,7 @@ package main
 // run studio-run.sh. The supervisor does what that script's serve() does for
 // a Go-only tree (deploy/linux/studio-run.sh): the server's environment, the
 // documents folder, and the embedding model where the index refers to it,
-// and starts the tree's own Go server, with no Node behind it.
+// and starts the tree's own Go server.
 //
 // A Windows tree (deploy/windows/build_app.sh):
 //
@@ -33,7 +33,7 @@ import (
 func (s *Supervisor) payload() bool { return s.Tree != "" && s.RunScript == "" }
 
 // payloadServer: the tree's Go server and semantic map, the only server a
-// tree without a run script has, so STUDIO_GO_SERVER does not apply.
+// tree without a run script has.
 func payloadServer(goos string, getenv func(string) string, tree string) (server, semanticMap string) {
 	return serverPrograms(goos, getenv, filepath.Join(tree, "app", "bin"))
 }

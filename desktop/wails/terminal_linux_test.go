@@ -281,7 +281,7 @@ func loginProbeTree(t *testing.T, src, startup string) (*exec.Cmd, string) {
 	cmd := exec.Command("/bin/bash", filepath.Join(tree, "studio-run.sh"), "--once", data)
 	cmd.Dir = home
 	cmd.Env = append(envWithout(os.Environ(), "SHELL", "HOME", "KRB5CCNAME", "STUDIO_GO_SERVER_BIN", "STUDIO_RUN_PORT"),
-		"SHELL=/bin/bash", "HOME="+home, "STUDIO_GO_SERVER=1", "STUDIO_DEFAULT_KB="+t.TempDir())
+		"SHELL=/bin/bash", "HOME="+home, "STUDIO_DEFAULT_KB="+t.TempDir())
 	return cmd, data
 }
 
