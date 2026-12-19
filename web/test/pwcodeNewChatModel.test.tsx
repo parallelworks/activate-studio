@@ -123,10 +123,23 @@ describe('a new pw code chat, before its first message', () => {
       act(() => setStart('c12', {}))
       expect(await screen.findByRole('button', { name: 'inference-server/lab/m1' })).toBeInTheDocument()
     })
-    it('is the one Settings names where it names one', async () => {
-      engine = { model: 'claude-code/haiku', lastModel: '', lastAllocation: '' }
+    it('is the one Settings names only where the person has chosen none, or theirs does not run there', async () => {
+      engine = { model: 'me:openai/gpt-4.1', lastModel: 'claude-code/haiku', lastAllocation: '' }
       show('c10')
       expect(await screen.findByRole('button', { name: 'claude-code/haiku' })).toBeInTheDocument()
+      act(() => setStart('c10', { machine: { id: 'm2', claudeInstalled: false } }))
+      expect(await screen.findByRole('button', { name: 'me:openai/gpt-4.1' })).toBeInTheDocument()
+      act(() => setStart('c10', {}))
+      engine = { ...engine, lastModel: '' }
+      await act(async () => { await readEngine('c10') })
+      expect(await screen.findByRole('button', { name: 'me:openai/gpt-4.1' })).toBeInTheDocument()
+    })
+    it('is kept as it is picked, before any message', async () => {
+      show('c11')
+      await screen.findByRole('button', { name: 'me:openai/gpt-5' })
+      fireEvent.click(screen.getByRole('button', { name: 'both' }))
+      const kept = vi.mocked(fetch).mock.calls.filter(([u, i]) => u === '/api/chat/pwcode/model' && i?.method === 'PUT').map(([, i]) => JSON.parse(String(i?.body)))
+      expect(kept.at(-1)).toEqual({ model: 'org:openai/gpt-5', allocation: 'alloc-2', machine: 'studio' })
     })
   })
   it('offers pw code\'s own effort slider until there is a session, and the Studio\'s menu only to the Studio assistant', async () => {

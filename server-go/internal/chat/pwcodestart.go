@@ -46,7 +46,7 @@ type startPick struct {
 	allocation                   *string
 	effort, account, prompt      string
 	// chose is whether the person named the model with this start; last is
-	// the one it starts with where they did not and Settings names none.
+	// the one it starts with where they did not.
 	chose bool
 	last  lastModel
 	// tools is whether the person chose to add the Studio's tools on the
