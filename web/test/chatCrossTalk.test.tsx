@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startEffortPreference } from '@parallelworks/code'
+import { startEffortPreference } from '@parallelworks/piko'
 import { ChatProvider, useChat, type ChatAdapter } from '@parallelworks/ui/ai'
 
 // The session view's client takes the page's fetch as it loads, and the chat
@@ -272,7 +272,7 @@ describe('the Studio assistant: a chat draws its own reply', () => {
   })
 })
 
-describe('pw code: a chat draws its own session', () => {
+describe('piko: a chat draws its own session', () => {
   beforeEach(() => { engine = 'pwcode' })
   /** pw code takes the message: the chat shows the session from here. */
   const sessionUp = async (n: number) => {
@@ -406,7 +406,7 @@ describe('a session view in front', () => {
   })
 })
 
-describe('a new chat pw code answers, with no Studio assistant model', () => {
+describe('a new chat piko answers, with no Studio assistant model', () => {
   it.each([['none listed', []], ['the listing failing', 'fails']] as const)('takes a message, %s', async (_why, listed) => {
     engine = 'pwcode'
     models = listed as never
@@ -428,7 +428,7 @@ describe('a new chat pw code answers, with no Studio assistant model', () => {
 
 // With no model set and none on the account the box still sent, and the
 // error named pw code's terminal.
-describe('a new chat pw code answers, with no model for pw code', () => {
+describe('a new chat piko answers, with no model for piko', () => {
   beforeEach(() => { engine = 'pwcode'; settingsModel = ''; needed = true })
   afterEach(() => clearModelPick(null))
   const closed = () => waitFor(() => expect(screen.getByPlaceholderText('Choose a model to start chatting')).toBeDisabled(), { timeout: 5000 })
@@ -453,13 +453,13 @@ describe('a new chat pw code answers, with no model for pw code', () => {
       expect(screen.getByRole('listbox')).toBeInTheDocument()
     } else {
       // None to choose: one is added under Accounts.
-      expect(await screen.findByText('pw code lists no model for you. Add one under Settings, Accounts.')).toBeInTheDocument()
+      expect(await screen.findByText('piko lists no model for you. Add one under Settings, Accounts.')).toBeInTheDocument()
       fireEvent.click(screen.getByRole('link', { name: /Open Accounts/ }))
       expect(location.hash).toBe('#view=settings:accounts')
     }
   })
 
-  it('is closed once pw code is signed in and can say it has none', async () => {
+  it('is closed once piko is signed in and can say it has none', async () => {
     needed = false
     await show()
     await opened()
@@ -481,7 +481,7 @@ describe('a new chat pw code answers, with no model for pw code', () => {
     ['there are two', () => { models = [{ id: 'org:a/one', name: 'one' }, { id: 'org:a/two', name: 'two' }] }],
     ['there is none', () => { models = [] }],
     ['the machine runs Claude\'s models too', () => { claude = true }],
-    ['the one listed is an endpoint\'s, which pw code cannot run', () => { source = 'endpoint' }],
+    ['the one listed is an endpoint\'s, which piko cannot run', () => { source = 'endpoint' }],
   ] as const)('chooses none where %s', async (_what, has) => {
     source = 'platform'
     has()
@@ -519,7 +519,7 @@ describe('a new chat pw code answers, with no model for pw code', () => {
     expect(heldModels()).toBeNull()
   })
 
-  it.each([['a model of its own', () => { needed = false }], ['the one Settings names', () => { settingsModel = 'm' }], ['the one the person chose last', () => { lastModel = 'm' }]] as const)('is open where pw code has %s', async (_what, has) => {
+  it.each([['a model of its own', () => { needed = false }], ['the one Settings names', () => { settingsModel = 'm' }], ['the one the person chose last', () => { lastModel = 'm' }]] as const)('is open where piko has %s', async (_what, has) => {
     has()
     await show()
     await opened()

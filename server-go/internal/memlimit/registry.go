@@ -4,7 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -236,18 +236,15 @@ func tagOwner(p Proc) (Class, bool) {
 	return c, runs(p, prog)
 }
 
-// isHost says whether p is pw code's daemon, wherever it was started
-// from: the Studio's, or the person's from a terminal of the Studio.
+// hostRe is a piko daemon's command line, started as pw piko or as pw code.
+// A running one has written its own, with its version, as one argument:
+// "/usr/bin/pw code[v8.3.0] daemon run --context mine".
+var hostRe = regexp.MustCompile(`^(?:.*[/\\])?pw(?:\.exe)?(?: .*)? (?:code|piko)(?:\[[^\]]*\])?(?: .*)? daemon(?: |$)`)
+
+// isHost says whether p is piko's daemon, wherever it was started from:
+// the Studio's, or the person's from a terminal of the Studio.
 func isHost(p Proc) bool {
-	args := cachedCmdline(p)
-	if len(args) < 2 {
-		return false
-	}
-	switch filepath.Base(args[0]) {
-	case "pw", "pw.exe":
-		return slices.Contains(args, "code") && slices.Contains(args, "daemon")
-	}
-	return false
+	return hostRe.MatchString(strings.Join(cachedCmdline(p), " "))
 }
 
 func cachedCmdline(p Proc) []string {

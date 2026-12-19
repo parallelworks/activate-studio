@@ -85,8 +85,8 @@ export async function removeTools(body: { conversationId?: string; machineId?: s
 /** What a removal did. */
 export function removedSaid(r: { removed: boolean; rules: number }, where: string): string {
   return r.removed || r.rules
-    ? `This Studio's tools are out of pw code on ${where}, and so is what it allowed there. A session already open keeps the tools it started with.`
-    : `pw code on ${where} had none of this Studio's tools.`
+    ? `This Studio's tools are out of piko on ${where}, and so is what it allowed there. A session already open keeps the tools it started with.`
+    : `piko on ${where} had none of this Studio's tools.`
 }
 
 /** The person took them out of a machine the Studio does not reach. */
@@ -124,11 +124,11 @@ export function takeAutoSetup(conversationId: string): boolean {
 
 /** What a finished setup says, in a sentence or two. */
 export function setupSaid(r: SetupResult, where: string, inChat = true): string {
-  if (!r.worked) return r.why || `The Studio could not check pw code on ${where}.`
+  if (!r.worked) return r.why || `The Studio could not check piko on ${where}.`
   const n = r.tools ? ` (${r.tools} of them)` : ''
   const how = r.already || r.changed === false
-    ? `pw code on ${where} already has this Studio's tools${n}, as you.`
-    : `pw code on ${where} now has this Studio's tools${n}, as you, ${r.relay ? RELAYED : 'through its own ACTIVATE sign-in; no key was made'}.`
+    ? `piko on ${where} already has this Studio's tools${n}, as you.`
+    : `piko on ${where} now has this Studio's tools${n}, as you, ${r.relay ? RELAYED : 'through its own ACTIVATE sign-in; no key was made'}.`
   const live = r.live === 'now'
     ? ' This session has them now.'
     : ` Sessions you start there from now on have them${r.liveWhy ? `; this one could not take them now (${r.liveWhy.replace(/\.$/, '')})` : inChat ? `; one already open, this one included, ${KEEPS_TOOLS}` : `; one already open ${KEEPS_TOOLS}`}.`
@@ -152,7 +152,7 @@ export const KEEPS_TOOLS = 'keeps the tools it started with'
 
 /** The setup card's word for a machine whose pw code has the tools. */
 export function machineHasSaid(where: string): string {
-  return `pw code on ${where} has this Studio's tools, as you. Sessions started there since it was set up have them; one open from before ${KEEPS_TOOLS}.`
+  return `piko on ${where} has this Studio's tools, as you. Sessions started there since it was set up have them; one open from before ${KEEPS_TOOLS}.`
 }
 
 /** How a session's tools stand, as the chat's menu says it. */
@@ -167,14 +167,14 @@ export function sessionToolsSaid({ tools, continued, relay, machine }: {
     // is whether pw code on the machine has the Studio.
     return tools?.machineHas
       ? { ok: false, offerNew: true, text: `${machineHasSaid(where)} This chat's session has them only if it started after that.` }
-      : { ok: false, offerNew: false, text: `This chat's session runs on ${where} and ${KEEPS_TOOLS}. pw code there does not have this Studio's tools yet; the card in the chat adds them, and sessions started there afterwards have them.` }
+      : { ok: false, offerNew: false, text: `This chat's session runs on ${where} and ${KEEPS_TOOLS}. piko there does not have this Studio's tools yet; the card in the chat adds them, and sessions started there afterwards have them.` }
   }
-  if (tools?.connected) return { ok: true, offerNew: false, text: `This chat's pw code session has the Studio's tools: ${tools.count} of them, the index included.` }
+  if (tools?.connected) return { ok: true, offerNew: false, text: `This chat's piko session has the Studio's tools: ${tools.count} of them, the index included.` }
   const why = tools?.error ? `: ${tools.error}` : ''
   if (continued) {
     return tools
-      ? { ok: false, offerNew: false, text: `This chat's pw code session does not have the Studio's tools${why}. The next message tries to reconnect them.` }
-      : { ok: false, offerNew: false, text: 'This session began outside the Studio, so it works with its own tools and not the Studio\'s library tools: pw code cannot add them to a session that already exists.' }
+      ? { ok: false, offerNew: false, text: `This chat's piko session does not have the Studio's tools${why}. The next message tries to reconnect them.` }
+      : { ok: false, offerNew: false, text: 'This session began outside the Studio, so it works with its own tools and not the Studio\'s library tools: piko cannot add them to a session that already exists.' }
   }
-  return { ok: false, offerNew: false, text: `This chat's pw code session does not have the Studio's tools${why}. The next message reconnects them or starts a session that has them.` }
+  return { ok: false, offerNew: false, text: `This chat's piko session does not have the Studio's tools${why}. The next message reconnects them or starts a session that has them.` }
 }

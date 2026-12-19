@@ -1,4 +1,4 @@
-import { type PwCodeMachine, type PwCodeStartScreen, sessionLabel, sessionRowState, useResumeClock, useTranscriptWords, waitingQuestions } from '@parallelworks/code'
+import { type PwCodeMachine, type PwCodeStartScreen, sessionLabel, sessionRowState, useResumeClock, useTranscriptWords, waitingQuestions } from '@parallelworks/piko'
 import { Button, statusTextClass, toast } from '@parallelworks/ui'
 import { ApprovalBlock, NoticeCard } from '@parallelworks/ui/ai'
 import { useTranslations } from 'use-intl'
@@ -49,7 +49,7 @@ export function LinkedSession({ session, machine, missing, goneLine = '', delega
   const resumeClock = useResumeClock()
   if (!session) {
     return missing
-      ? <NoticeCard tone="warning" testId="agents-link-notice" onDismiss={onClose}>{goneLine || 'This session is not among your pw code sessions any more. It may have been deleted, or it is on a machine you no longer reach.'}</NoticeCard>
+      ? <NoticeCard tone="warning" testId="agents-link-notice" onDismiss={onClose}>{goneLine || 'This session is not among your piko sessions any more. It may have been deleted, or it is on a machine you no longer reach.'}</NoticeCard>
       : null
   }
   const { stateText, tone } = sessionRowState(session, machine, t, resumeClock)

@@ -55,7 +55,7 @@ import { fitControls, watchNotices } from '../chatTop'
 import { PWCodeSession } from '../pwcode/PWCodeSession'
 import { useNames } from '../pwcode/chatNames'
 import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
-import { BACKGROUND_TOOL } from '@parallelworks/code'
+import { BACKGROUND_TOOL } from '@parallelworks/piko'
 
 import { type ChatLink, useChatLink } from '../pwcode/useChatLink'
 import { CitedPaths } from '../citedPaths'
@@ -719,9 +719,9 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
             feedbackPlaceholder: 'Tell the assistant what to do instead…',
           },
           emptyState: {
-            noProvidersTitle: signedOut ? 'Sign in to chat' : stopped ? SIGN_IN_STOPPED : signInFirst && !held ? 'Sign in with ACTIVATE first' : held && pwSignInFirst ? 'Sign pw code in first' : held ? HELD_TITLE : 'A model is needed',
+            noProvidersTitle: signedOut ? 'Sign in to chat' : stopped ? SIGN_IN_STOPPED : signInFirst && !held ? 'Sign in with ACTIVATE first' : held && pwSignInFirst ? 'Sign piko in first' : held ? HELD_TITLE : 'A model is needed',
             noProvidersBody: signedOut ? (place ? 'Each chat belongs to the person who started it.' : SIGN_IN_ELSEWHERE) : held && pwSignInFirst ? 'The one step it needs is over the message box.' : held ? (choose ? HELD_SAY : HELD_NONE_SAY) : noModelsBody(cfg, noCredential !== false),
-            addProvider: signedOut ? 'Sign in' : held && pwSignInFirst ? 'Sign pw code in' : choose ? 'Choose a model' : stopped ? SIGN_IN_AGAIN : 'Open Accounts',
+            addProvider: signedOut ? 'Sign in' : held && pwSignInFirst ? 'Sign piko in' : choose ? 'Choose a model' : stopped ? SIGN_IN_AGAIN : 'Open Accounts',
           },
           sidebar: {
             manageProviders: 'Model access',
@@ -732,7 +732,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           },
           input: {
             ...(signedOut ? { placeholder: 'Sign in to chat' } : {}),
-            placeholderNoProviders: signedOut ? 'Sign in to chat' : stopped ? 'Sign in again to start chatting' : held && pwSignInFirst ? 'Sign pw code in to start chatting' : held ? 'Choose a model to start chatting' : signInFirst ? 'Sign in with ACTIVATE to start chatting' : 'Add a model under Settings, Accounts to start chatting',
+            placeholderNoProviders: signedOut ? 'Sign in to chat' : stopped ? 'Sign in again to start chatting' : held && pwSignInFirst ? 'Sign piko in to start chatting' : held ? 'Choose a model to start chatting' : signInFirst ? 'Sign in with ACTIVATE to start chatting' : 'Add a model under Settings, Accounts to start chatting',
           },
         },
       }}

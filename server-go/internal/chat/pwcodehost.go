@@ -116,7 +116,7 @@ func (m *Module) followHolder(r *http.Request, c *conversations.Conversation, st
 		if l.HeldOn == host || !m.changeLink(c, func(l *conversations.PWCodeLink) { l.HeldOn = host }) {
 			return nil, false
 		}
-		m.A.Log.Warn("pw code chat: the session is open in another pw code", "conversation", c.ID, "session", l.Session, "host", liveHost)
+		m.A.Log.Warn("piko chat: the session is open in another piko", "conversation", c.ID, "session", l.Session, "host", liveHost)
 		return nil, false
 	}
 	move := func(l *conversations.PWCodeLink) {
@@ -129,7 +129,7 @@ func (m *Module) followHolder(r *http.Request, c *conversations.Conversation, st
 	if err != nil || !m.changeLink(c, move) {
 		return nil, false
 	}
-	m.A.Log.Info("pw code chat: moved to the pw code that has its session open", "conversation", c.ID, "session", l.Session, "from", nl.HostOf, "to", to)
+	m.A.Log.Info("piko chat: moved to the piko that has its session open", "conversation", c.ID, "session", l.Session, "from", nl.HostOf, "to", to)
 	return t, true
 }
 
@@ -140,7 +140,7 @@ func heldWhy(host string) string {
 	if host == "" {
 		host = "another host"
 	}
-	return "This session is open in another pw code on " + host + ", and pw code lets only one run it at a time, so the Studio cannot drive it until that one lets it go. " +
+	return "This session is open in another piko on " + host + ", and piko lets only one run it at a time, so the Studio cannot drive it until that one lets it go. " +
 		"To see it, run pw code daemon status in a terminal on " + host + " (it names the pid; ps -o pid,etime,args -p <pid> shows what it is). " +
 		"If no turn of yours is running there, pw code daemon stop on " + host + " closes it; the session stays saved, and this chat goes on from your next message. The Studio does not stop it for you."
 }

@@ -52,7 +52,7 @@ func Fate(cluster string) string {
 
 // StoreFate is Fate for pw code's sessions, which it keeps under home.
 func StoreFate(cluster string) string {
-	return cluster + " is a cloud cluster: home there, where pw code keeps its sessions, is on its own disks " + lost
+	return cluster + " is a cloud cluster: home there, where piko keeps its sessions, is on its own disks " + lost
 }
 
 // StorageName is how a note names the storage: "NFS at /shared".
@@ -87,11 +87,11 @@ func Gone(folder, machine string, known bool, w *Where) string {
 // that its pw code no longer has, n of them ("This session" for one that is
 // asked for), with why on a cloud cluster: pw code keeps them under home.
 func StoreGone(n int, machine string, w *Where) string {
-	s := "This pw code session is no longer on " + machine + "."
+	s := "This piko session is no longer on " + machine + "."
 	if n > 1 {
-		s = strconv.Itoa(n) + " pw code sessions this Studio opened are no longer on " + machine + "."
+		s = strconv.Itoa(n) + " piko sessions this Studio opened are no longer on " + machine + "."
 	} else if n == 1 {
-		s = "A pw code session this Studio opened is no longer on " + machine + "."
+		s = "A piko session this Studio opened is no longer on " + machine + "."
 	}
 	if w != nil && w.Cloud && !w.HomeShared {
 		s += " " + StoreFate(machine)

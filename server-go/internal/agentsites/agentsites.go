@@ -540,7 +540,7 @@ func (s *Sites) Start(ctx context.Context, o StartAgent, authEnabled bool) (*jso
 		}
 		if pick, why := o.ModelFor(cur); pick != "" {
 			if _, err := pwcode.SetSessionModel(ctx, c, sidStr, pick); err != nil {
-				modelNote = "pw code's model " + cur + " is not one the AI connection offers, and the session could not be moved to " + pick + ": " + err.Error()
+				modelNote = "piko's model " + cur + " is not one the AI connection offers, and the session could not be moved to " + pick + ": " + err.Error()
 			} else {
 				modelNote = why
 			}

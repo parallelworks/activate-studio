@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FleetPage } from '../src/views/FleetPage'
 
-const why = "Standing agents run on this computer's pw code, which needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts."
+const why = "Standing agents run on this computer's piko, which needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts."
 
 describe('the Fleet page with no ACTIVATE in use', () => {
   afterEach(() => vi.unstubAllGlobals())

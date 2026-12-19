@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IntlProvider } from 'use-intl'
-import { loadPwCodeMessages, type PwCodeMessages } from '@parallelworks/code'
+import { loadPwCodeMessages, type PwCodeMessages } from '@parallelworks/piko'
 import type { TodoItem } from '@parallelworks/ui/ai'
 
 const api = vi.hoisted(() => ({

@@ -71,11 +71,11 @@ func TestEveryCallForAPersonIsOnTheirOwnKey(t *testing.T) {
 					t.Errorf("models: %s", models)
 				}
 				if checked || len(took) != 0 {
-					t.Errorf("pw code's check %v; the gateway was called %v", checked, took)
+					t.Errorf("piko's check %v; the gateway was called %v", checked, took)
 				}
 			} else {
 				if code != http.StatusOK || !checked {
-					t.Errorf("labels: %d %s; pw code's check %v", code, out, checked)
+					t.Errorf("labels: %d %s; piko's check %v", code, out, checked)
 				}
 				for _, k := range took {
 					if !strings.HasPrefix(k, "studio-key ") {

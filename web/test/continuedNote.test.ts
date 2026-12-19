@@ -7,7 +7,7 @@ import { CONTINUED_NOTE_MARK, markNotes } from '../src/adapter'
 describe('the note opening a continued chat', () => {
   const note = () => ({
     messages: [
-      { id: 'note-continued-1', content: 'Continued from the pw code session **x** on box. [See the session on the Code page](#view=code?machine=m1&session=s1)' },
+      { id: 'note-continued-1', content: 'Continued from the piko session **x** on box. [See the session on the Code page](#view=code?machine=m1&session=s1)' },
       { id: 'pwh-0-a', content: 'A reply that links [the session](#view=code?machine=m1&session=s1).' },
     ],
   })

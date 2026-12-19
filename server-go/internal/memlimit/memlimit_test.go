@@ -493,6 +493,36 @@ func TestUnitsHostBelowService(t *testing.T) {
 	}
 }
 
+// piko's daemon is known by its command line, started as pw piko or as pw
+// code, and as a running one writes its own, in one argument.
+func TestIsHost(t *testing.T) {
+	t.Cleanup(func() { forget(map[int]bool{}, time.Now().Add(time.Hour)) })
+	for i, c := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"/usr/bin/pw", "code", "daemon", "run"}, true},
+		{[]string{"/usr/bin/pw", "piko", "daemon", "run", "--context", "mine"}, true},
+		{[]string{"pw", "--context", "mine", "piko", "daemon", "run"}, true},
+		{[]string{"/home/x/.local/bin/pw code[v8.3.0] daemon run --context mine"}, true},
+		{[]string{"pw piko[v8.4.0] daemon run"}, true},
+		{[]string{`C:\Program Files\pw\pw.exe`, "piko", "daemon", "run"}, true},
+		{[]string{"/usr/bin/pw", "piko", "-r", "s1"}, false},
+		{[]string{"/usr/bin/pw", "ssh", "box", "pikocam daemon"}, false},
+		{[]string{"/usr/bin/vim", "pw piko daemon.md"}, false},
+		{[]string{"dockerd", "code", "daemon"}, false},
+		{nil, false},
+	} {
+		p := Proc{PID: 9000 + i}
+		reg.Lock()
+		reg.cmd[procKey{p.PID, 0}] = c.args
+		reg.Unlock()
+		if got := isHost(p); got != c.want {
+			t.Errorf("%q: %v", c.args, got)
+		}
+	}
+}
+
 // A reservation counts until a measure taken settle after it was let in,
 // which holds the program's own memory.
 func TestReservationsSettle(t *testing.T) {

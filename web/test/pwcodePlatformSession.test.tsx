@@ -13,9 +13,9 @@ vi.hoisted(() => {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-describe("a session whose machine's pw code is on another ACTIVATE platform", () => {
+describe("a session whose machine's piko is on another ACTIVATE platform", () => {
   it('offers the restart beside Try again, then reads the session again', async () => {
-    const unsaid = 'pw code on cluster-a does not say which ACTIVATE platform it runs on; this Studio uses studio.example.'
+    const unsaid = 'piko on cluster-a does not say which ACTIVATE platform it runs on; this Studio uses studio.example.'
     const sent: unknown[] = []
     let up = false
     let read = 0
@@ -39,9 +39,9 @@ describe("a session whose machine's pw code is on another ACTIVATE platform", ()
     )
     const failed = within((await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).parentElement!)
     expect(failed.getByRole('alert')).toHaveTextContent(unsaid)
-    fireEvent.click(failed.getByRole('button', { name: 'Restart pw code on studio.example' }))
+    fireEvent.click(failed.getByRole('button', { name: 'Restart piko on studio.example' }))
     await waitFor(() => expect(read).toBeGreaterThan(0), { timeout: 5000 })
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Restart pw code/ })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Restart piko/ })).toBeNull())
     expect(sent).toEqual([{ sessions: 0, conversation: 'c1', machine: 'm2' }])
   }, 20_000)
 })

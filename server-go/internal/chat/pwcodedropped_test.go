@@ -140,7 +140,7 @@ func TestAMessageWhosePipeBreaksIsNotSentAgain(t *testing.T) {
 	if c := m.Conv.Get(id); !strings.Contains(pwcodeContext(c, true, "u2"), "The person: hello") {
 		t.Errorf("left out of the history: %+v", c.Messages)
 	}
-	if !strings.Contains(sse, "The connection to testcluster closed as your message was sent, so pw code there may have it.") || strings.Contains(sse, "was not sent") {
+	if !strings.Contains(sse, "The connection to testcluster closed as your message was sent, so piko there may have it.") || strings.Contains(sse, "was not sent") {
 		t.Errorf("%s", sse)
 	}
 }
@@ -176,7 +176,7 @@ func TestPWCodesSignInIsOfferedOnlyWhereItAnswers(t *testing.T) {
 		return strings.Contains(rec.Body.String(), `"offered":true`)
 	}
 	if !offered("cy") {
-		t.Error("not offered to someone pw code answers")
+		t.Error("not offered to someone piko answers")
 	}
 	if offered("bob") {
 		t.Error("offered to someone with no ACTIVATE sign-in")
@@ -223,7 +223,7 @@ func TestAPageThatOpensHearsHowTheSignInStands(t *testing.T) {
 // made and no pw code started.
 func TestTheSignInIsCheckedBeforeAnythingElse(t *testing.T) {
 	for _, tc := range []struct{ name, whoami, want string }{
-		{"not signed in", `echo "no context configured"; echo "@@studio-whoami 1"`, "pw code on testcluster is not signed in to ACTIVATE"},
+		{"not signed in", `echo "no context configured"; echo "@@studio-whoami 1"`, "piko on testcluster is not signed in to ACTIVATE"},
 		{"not reached", `echo "2026-12-15T18:02:11Z [ERROR] cluster is not running" >&2; exit 1`, `"message":"The Studio cannot reach testcluster now, so your message was not sent. Try again in a minute.","kind":"pwcode","detail":"cluster is not running"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

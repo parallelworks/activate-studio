@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { IntlProvider } from 'use-intl'
-import { loadPwCodeMessages, type PwCodeConversation, type PwCodeMessages } from '@parallelworks/code'
+import { loadPwCodeMessages, type PwCodeConversation, type PwCodeMessages } from '@parallelworks/piko'
 import type { ReactNode } from 'react'
 
 const hooks = vi.hoisted(() => ({ subagent: null as unknown, usePwCodeSubagent: vi.fn(), useSubagentDetail: vi.fn() }))
-vi.mock('@parallelworks/code', async original => ({
-  ...(await original<typeof import('@parallelworks/code')>()),
+vi.mock('@parallelworks/piko', async original => ({
+  ...(await original<typeof import('@parallelworks/piko')>()),
   usePwCodeSubagent: (...args: unknown[]) => {
     hooks.usePwCodeSubagent(...args)
     return hooks.subagent

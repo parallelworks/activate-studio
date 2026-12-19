@@ -13,7 +13,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
     const url = String(input)
     if (url === '/api/config') return json({ aiEnabled: true, features: {}, user: { id: 'alex', username: 'alex' }, ...config })
-    if (url === '/api/fleet') return json({ agents: standing, unavailable: 'Standing agents run on pw code, which needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts.' })
+    if (url === '/api/fleet') return json({ agents: standing, unavailable: 'Standing agents run on piko, which needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts.' })
     return json({ runs: [], tasks: [], personas: [], skills: [], templates: [] })
   }))
 })
@@ -52,7 +52,7 @@ describe('the Agents page without ACTIVATE', () => {
   it('does not send Earlier tasks to the Code page, which is not shown', async () => {
     localStorage.setItem('ade-agents-page', 'tasks')
     await open()
-    expect(screen.getByText(/Work you delegate now goes to pw code/)).toBeInTheDocument()
+    expect(screen.getByText(/Work you delegate now goes to piko/)).toBeInTheDocument()
     expect(document.querySelector('a[href^="#view=code"]')).toBeNull()
     config = { platform: true }
     await act(async () => { window.dispatchEvent(new CustomEvent('ade:model-access-changed')) })

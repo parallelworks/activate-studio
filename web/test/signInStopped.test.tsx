@@ -106,7 +106,7 @@ describe('a kept ACTIVATE sign-in that stopped working', () => {
     act(() => reloadAppConfig())
     expect(await screen.findByText('Your ACTIVATE sign-in stopped working')).toBeInTheDocument()
     expect(screen.queryByText('Sign in with ACTIVATE to use this')).toBeNull()
-    expect(screen.getByText(/lists, starts and changes your pw code sessions as you/)).toBeInTheDocument()
+    expect(screen.getByText(/lists, starts and changes your piko sessions as you/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
     expect(location.hash).toBe('#view=settings:accounts?open=activate')
   })

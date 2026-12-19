@@ -14,7 +14,7 @@ import {
   useDismissSubagent,
   usePwCodeAgentLine,
   usePwCodeAgentSwitcher,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import {
   ArrowLeftIcon,
   ChevronDownIcon,
@@ -39,7 +39,7 @@ import {
 import { useTranslations } from 'use-intl'
 import './AgentSwitcher.css'
 
-export { type PwCodeSwitcherAgent as SwitcherAgent, switcherAgent } from '@parallelworks/code'
+export { type PwCodeSwitcherAgent as SwitcherAgent, switcherAgent } from '@parallelworks/piko'
 
 function cx(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(' ')
@@ -370,7 +370,7 @@ export function SessionActivity({ activity, brief = false }: {
       return (
         <div className="pwcode-status-reconnecting">
           <span className="pwcode-ellipsis">
-            pw code waits for its usage limit to reset{activity.resumeAt ? `, at ${new Date(activity.resumeAt).toLocaleTimeString()}` : ''}.
+            piko waits for its usage limit to reset{activity.resumeAt ? `, at ${new Date(activity.resumeAt).toLocaleTimeString()}` : ''}.
           </span>
         </div>
       )

@@ -96,7 +96,7 @@ describe("A chat's kept record", () => {
   })
 
   it("goes through the Studio, not the session's own view, while the Studio assistant has the last reply", async () => {
-    const answers: { id: string; role: string; model?: string }[] = [{ id: 'u1', role: 'user' }, { id: 'pwc-1', role: 'assistant', model: 'pw code · haiku' }]
+    const answers: { id: string; role: string; model?: string }[] = [{ id: 'u1', role: 'user' }, { id: 'pwc-1', role: 'assistant', model: 'piko · haiku' }]
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ id: 'c3', engine: 'pwcode', pwcode: { session: 's1' }, messages: answers }), { status: 200 })))
     const { result } = renderHook(() => useChatLink('c3'))
     await waitFor(() => expect(result.current.shown).toBe(true))
@@ -106,7 +106,7 @@ describe("A chat's kept record", () => {
     act(() => { window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: 'c3' } })) })
     await waitFor(() => expect(result.current.shown).toBe(false))
     // pw code answers again: its view comes back.
-    answers.push({ id: 'u3', role: 'user' }, { id: 'pwc-2', role: 'assistant', model: 'pw code · haiku' })
+    answers.push({ id: 'u3', role: 'user' }, { id: 'pwc-2', role: 'assistant', model: 'piko · haiku' })
     act(() => { window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: 'c3' } })) })
     await waitFor(() => expect(result.current.shown).toBe(true))
   })

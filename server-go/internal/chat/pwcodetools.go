@@ -249,7 +249,7 @@ func ensureStudioMCP(ctx context.Context, c pwcode.Client, id string, want []str
 			if errors.As(err, &de) && de.Status == http.StatusNotFound {
 				return mcpCheck{OK: true, Unknown: true}
 			}
-			return mcpCheck{Detail: "pw code did not say how its MCP servers stand: " + err.Error()}
+			return mcpCheck{Detail: "piko did not say how its MCP servers stand: " + err.Error()}
 		}
 		if s == nil {
 			return mcpCheck{Detail: "the session has no studio MCP server"}
@@ -334,7 +334,7 @@ func (m *Module) setToolsDown(site, why string) {
 type studioToolsError struct{ detail string }
 
 func (e *studioToolsError) Error() string {
-	return "pw code could not reach this Studio's tools at " + e.detail
+	return "piko could not reach this Studio's tools at " + e.detail
 }
 
 // shortMCPError is the cause at the end of a daemon's MCP error, such as

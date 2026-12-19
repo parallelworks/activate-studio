@@ -282,7 +282,7 @@ func (p *Platform) relay(w http.ResponseWriter, r *http.Request, cfg *Config, a 
 		}
 		res, err := http.ReadResponse(bufio.NewReader(c), out)
 		if err != nil {
-			http.Error(w, "the machine's pw code did not answer: "+err.Error(), 502)
+			http.Error(w, "the machine's piko did not answer: "+err.Error(), 502)
 			return
 		}
 		defer res.Body.Close()

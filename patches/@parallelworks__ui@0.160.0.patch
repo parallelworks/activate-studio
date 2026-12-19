@@ -1,16 +1,16 @@
 diff --git a/dist/ai/components/ChatMessageList.js b/dist/ai/components/ChatMessageList.js
-index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b71f94be9a 100644
+index bf9dfd1..44f59b2 100644
 --- a/dist/ai/components/ChatMessageList.js
 +++ b/dist/ai/components/ChatMessageList.js
-@@ -7,6 +7,7 @@ import { CheckIcon } from "../../icons/CheckIcon.js";
- import { ClockIcon } from "../../icons/ClockIcon.js";
+@@ -8,6 +8,7 @@ import { ClockIcon } from "../../icons/ClockIcon.js";
+ import { prefersReducedMotion } from "../../reducedMotion.js";
  import { useChat, useChatStream } from "../core/ChatProvider.js";
  import { useChatConfig } from "../core/config.js";
 +import { onScreen } from "../core/onScreen.js";
  import { ReaderHoldContext } from "../core/readerHold.js";
  import { laterSlice, replyOf, sliceReplies } from "../core/replySlices.js";
  import { RowMemoryContext, createRowMemory, useExpandAll } from "../core/rowMemory.js";
-@@ -76,6 +77,9 @@ function heldRows(content) {
+@@ -94,6 +95,9 @@ function heldRows(content) {
  	return rows.filter((row) => row !== null);
  }
  var READ_PARTS = 50;
@@ -20,7 +20,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  /** The next messages to read for a search: those the list doesn't draw and
  *  hasn't read, about READ_PARTS parts of them, nearest the window first. With a
  *  query, only those whose stored text holds it. */
-@@ -95,12 +99,51 @@ function unread(messages, start, end, index, query) {
+@@ -113,12 +117,51 @@ function unread(messages, start, end, index, query) {
  	}
  	return picked.sort((a, b) => a - b).flatMap((i) => messages[i] ?? []);
  }
@@ -64,16 +64,16 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
 +}
  var jumpClasses = "chat-composer chat-jump rounded-full px-3 py-1.5 text-xs font-medium theme-text transition-colors";
  var pinFrameClasses = "relative flex min-h-0 flex-1 flex-col";
- function ChatMessageList({ messages: given, allMessages, streamingMessage: streamingMessageProp, queuedMessages, onRemoveQueued, canRemoveQueued, onEditQueued, queueDelivery = "afterReply", editingMessageId, showAuthor, currentUsername, onNavigateBranch, onEditMessage, onSaveEdit, onCancelEdit, onRegenerateMessage, onRetryMessage, onOpenReasoning, onApprovalAnswer, inputElement, isStreaming: isStreamingProp, flush, foldEveryRun, label, footer, workingIndicator = true, pinPrompt, whole = false, textIndex, indexing = false, readsStored, onReachStart, loadingStart = false, earlierPrompt, loadReply, ref }) {
+ function ChatMessageList({ messages: given, allMessages, streamingMessage: streamingMessageProp, streamingStore, queuedMessages, onRemoveQueued, canRemoveQueued, onEditQueued, queueDelivery = "afterReply", editingMessageId, showAuthor, currentUsername, onNavigateBranch, onEditMessage, onSaveEdit, onCancelEdit, onRegenerateMessage, onRetryMessage, onOpenReasoning, onApprovalAnswer, inputElement, isStreaming: isStreamingProp, flush, foldEveryRun, label, footer, workingIndicator = true, pinPrompt, whole = false, textIndex, indexing = false, readsStored, onReachStart, loadingStart = false, earlierPrompt, loadReply, ref }) {
  	const messages = useMemo(() => sliceReplies(given), [given]);
  	const { adapter, isStreaming: providerStreaming } = useChat();
 -	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = useChatStream();
 +	const providerStream = useChatStream();
-+	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = streamingMessageProp === void 0 ? providerStream : NO_STREAM;
++	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = streamingMessageProp === void 0 && !streamingStore ? providerStream : NO_STREAM;
  	const isStreaming = isStreamingProp ?? providerStreaming;
  	const conversationId = messages[0]?.conversationId;
  	const textInParts = streamingParts.some((part) => part.kind === "text");
-@@ -219,10 +262,16 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -242,10 +285,16 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	const readerRef = useRef(null);
  	useEffect(() => {
  		if (!indexing || !textIndex || reading.length > 0) return;
@@ -92,7 +92,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  		return () => clearTimeout(timer);
  	}, [
  		indexing,
-@@ -237,7 +286,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -260,7 +309,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	useLayoutEffect(() => {
  		if (reading.length === 0 || !textIndex) return;
  		const rows = [...readerRef.current?.children ?? []];
@@ -101,7 +101,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  			const row = rows.find((r) => r instanceof HTMLElement && r.dataset["row"] === message.id);
  			textIndex.set(message, row ? visibleText(row) : "");
  		}
-@@ -289,7 +338,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -313,7 +362,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		const lowest = keep.length > 0 ? Math.min(...keep) : indexOfRow(rows.at(-1));
  		const highest = keep.length > 0 ? Math.max(...keep) : indexOfRow(rows[0]);
  		const remember = (gone) => {
@@ -110,15 +110,15 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  			for (const row of index ? rows : []) {
  				const message = all[indexOfRow(row)];
  				if (message && gone(indexOfRow(row))) index?.set(message, visibleText(row));
-@@ -309,6 +358,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -333,6 +382,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	}, []);
  	const isNearBottomRef = useRef(true);
  	const lastScrollTopRef = useRef(0);
 +	const dockHeightRef = useRef(null);
- 	const [pinned, setPinned] = useState(true);
+ 	const [pinned, setPinned] = useChangingState(true);
  	const touchedAtRef = useRef(Number.NEGATIVE_INFINITY);
  	const releaseReaderHold = useCallback(() => {
-@@ -317,7 +367,11 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -341,7 +391,11 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	const handleScroll = useCallback(() => {
  		if (!containerRef.current) return;
  		const { scrollTop, scrollHeight, clientHeight } = containerRef.current;
@@ -131,10 +131,10 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  		lastScrollTopRef.current = scrollTop;
  		const { messages: all, end: last } = windowRef.current;
  		if (scrollHeight - scrollTop - clientHeight < 24) {
-@@ -326,15 +380,21 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -350,15 +404,21 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		setPinned(isNearBottomRef.current);
  		fitWindow();
- 	}, [fitWindow]);
+ 	}, [fitWindow, setPinned]);
 +	const raiseFloor = useCallback(() => {
 +		const floor = floorRef.current;
 +		const height = contentRef.current?.offsetHeight ?? 0;
@@ -152,9 +152,9 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
 -	}, [handleScroll]);
 +	}, [handleScroll, raiseFloor]);
  	const jumpToLatest = useCallback(() => {
+ 		glideRef.current?.abort();
  		const el = containerRef.current;
- 		if (el) {
-@@ -398,23 +458,35 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -425,23 +485,35 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	useEffect(() => {
  		const container = containerRef.current;
  		if (!container) return;
@@ -198,8 +198,8 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
 +			container.removeEventListener("touchcancel", touch.end);
  		};
  	}, [handleScroll, hasContent]);
- 	const [anchor, setAnchor] = useState(null);
-@@ -502,6 +574,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 	const [anchor, setAnchor] = useChangingState(null);
+@@ -561,6 +633,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		} else if (el && kept?.row.isConnected) {
  			const moved = kept.row.getBoundingClientRect().top - kept.top;
  			if (Math.abs(moved) >= 1) {
@@ -207,7 +207,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  				el.scrollTop += moved;
  				lastScrollTopRef.current = el.scrollTop;
  			}
-@@ -513,7 +586,8 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -572,7 +645,8 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		end,
  		loadingRow,
  		asksForEarlier,
@@ -217,7 +217,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  	]);
  	useEffect(() => {
  		if (messageCount === 0) {
-@@ -552,6 +626,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -611,6 +685,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		});
  		observer.observe(content);
  		if (dock) observer.observe(dock);
@@ -226,7 +226,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  			observer.disconnect();
  			content.removeEventListener("click", touched, true);
 diff --git a/dist/ai/components/TranscriptFind.js b/dist/ai/components/TranscriptFind.js
-index 04f83620e1074b82887f53bac24aa0a7662501cb..71e624e054766add46730fb466851c314c1cd642 100644
+index 04f8362..71e624e 100644
 --- a/dist/ai/components/TranscriptFind.js
 +++ b/dist/ai/components/TranscriptFind.js
 @@ -13,6 +13,9 @@ import { isMac } from "../utils.js";
@@ -253,7 +253,7 @@ index 04f83620e1074b82887f53bac24aa0a7662501cb..71e624e054766add46730fb466851c31
  				run();
  			}, 200);
 diff --git a/dist/ai/core/ChatProvider.js b/dist/ai/core/ChatProvider.js
-index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a2a1b38a3 100644
+index 2f79499..a901bea 100644
 --- a/dist/ai/core/ChatProvider.js
 +++ b/dist/ai/core/ChatProvider.js
 @@ -70,6 +70,7 @@ function historyMessages(messages, selectedProvider) {
@@ -797,7 +797,7 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  		inputFocusPendingRef.current = null;
  		dispatch({
 diff --git a/dist/ai/core/useSSEStream.js b/dist/ai/core/useSSEStream.js
-index d53aa5cca238d66203867a0711dafe73003c9d43..0c5710fcf67a7864d91c59bbee0f0ee20f115178 100644
+index d53aa5c..0c5710f 100644
 --- a/dist/ai/core/useSSEStream.js
 +++ b/dist/ai/core/useSSEStream.js
 @@ -70,8 +70,8 @@ function useSSEStream(dispatch) {
@@ -820,7 +820,7 @@ index d53aa5cca238d66203867a0711dafe73003c9d43..0c5710fcf67a7864d91c59bbee0f0ee2
  		streamingConversationIdRef,
  		backgroundStreamsRef,
 diff --git a/dist/components/MarkdownImpl.js b/dist/components/MarkdownImpl.js
-index cb7e2f411606ed4a3c3823740664f0674582bc55..40d184de8147fdd0cb99e764e86654afbf65d9b4 100644
+index cb7e2f4..40d184d 100644
 --- a/dist/components/MarkdownImpl.js
 +++ b/dist/components/MarkdownImpl.js
 @@ -4,6 +4,7 @@ import { CODE_THEMES } from "./codeTheme.js";
@@ -850,7 +850,7 @@ index cb7e2f411606ed4a3c3823740664f0674582bc55..40d184de8147fdd0cb99e764e86654af
  	});
 diff --git a/dist/components/mathDelimiters.js b/dist/components/mathDelimiters.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..12ae620640e9d37daec5c5d8a8d94d99f962010d
+index 0000000..12ae620
 --- /dev/null
 +++ b/dist/components/mathDelimiters.js
 @@ -0,0 +1,294 @@

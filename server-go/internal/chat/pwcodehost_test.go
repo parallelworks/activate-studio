@@ -151,7 +151,7 @@ func TestARelayedChatWhoseSessionAnotherPwCodeHoldsSaysWhatToRun(t *testing.T) {
 		t.Fatalf("link %+v", l)
 	}
 	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "messages": []any{map[string]any{"role": "user", "content": "go on"}}})
-	for _, want := range []string{"open in another pw code on login-9.example.org", "pw code daemon status", "pw code daemon stop", "does not stop it for you"} {
+	for _, want := range []string{"open in another piko on login-9.example.org", "pw code daemon status", "pw code daemon stop", "does not stop it for you"} {
 		if !strings.Contains(sse, want) {
 			t.Errorf("the message lacks %q:\n%s", want, sse)
 		}

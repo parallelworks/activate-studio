@@ -2,7 +2,7 @@
 // message (NewChatTarget.tsx). The first message carries it, and the Studio
 // makes the chat's session there (server-go chat, pwcodestart.go); with
 // nothing chosen, where the Studio always did.
-import { startingMode } from '@parallelworks/code'
+import { startingMode } from '@parallelworks/piko'
 import { NEW_CHAT } from './newChatPick'
 
 /** The Studio's own pw code machine, as the server names it. */

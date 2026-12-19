@@ -116,5 +116,5 @@ func (m *Module) runAction(r *http.Request, name string, args *jsonobj.Object, k
 	if n == 1.0 {
 		one = ""
 	}
-	return strings.TrimSpace(site + ": pw code " + tmpl(prop(st, "version")) + " runs on " + tmpl(prop(st, "hostname")) + ", " + tmpl(n) + " session" + one + "."), false
+	return strings.TrimSpace(site + ": piko " + tmpl(prop(st, "version")) + " runs on " + tmpl(prop(st, "hostname")) + ", " + tmpl(n) + " session" + one + "."), false
 }

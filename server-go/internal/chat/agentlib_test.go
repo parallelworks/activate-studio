@@ -33,7 +33,7 @@ func TestFindSessions(t *testing.T) {
 	if hits := findSessions(rows, "Budget"); len(hits) != 1 || sessionScore(hits[0], "Budget") != 1000 {
 		t.Fatalf("exact name: %v", hits)
 	}
-	if hits := findSessions(rows, "pw code agent session"); len(hits) != 0 {
+	if hits := findSessions(rows, "piko agent session"); len(hits) != 0 {
 		t.Fatalf("stop words matched: %v", hits)
 	}
 	line := sessionLine(rows[0])

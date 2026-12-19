@@ -309,7 +309,7 @@ func TestPWCodeAnswersByDefaultWhereItRuns(t *testing.T) {
 		`"phase":"call","id":"c1","name":"search_kb"`,
 		`"phase":"result","id":"c1","name":"search_kb","summary":"notes/budget.md","error":false`,
 		"event: content\ndata: {\"text\":\"Hel\"}", "event: content\ndata: {\"text\":\"lo\"}",
-		`event: done` + "\n" + `data: {"content":"Hello","finishReason":"stop","model":"pw code · m1"`,
+		`event: done` + "\n" + `data: {"content":"Hello","finishReason":"stop","model":"piko · m1"`,
 	} {
 		if !strings.Contains(sse, want) {
 			t.Errorf("missing %q in\n%s", want, sse)
@@ -342,7 +342,7 @@ func TestPWCodeAnswersByDefaultWhereItRuns(t *testing.T) {
 	}
 	got := m.Conv.Get(c.ID)
 	last := got.Messages[len(got.Messages)-1]
-	if last.Role != "assistant" || *last.Content != "Hello" || len(last.Parts) != 1 || last.Parts[0].Status != "ok" || *last.Model != "pw code · m1" {
+	if last.Role != "assistant" || *last.Content != "Hello" || len(last.Parts) != 1 || last.Parts[0].Status != "ok" || *last.Model != "piko · m1" {
 		t.Errorf("recorded: %+v", last)
 	}
 	if got.PWCode == nil || got.PWCode.Session != "s1" || got.PWCode.LastMessage != last.ID || got.PWCode.URL == "" {
@@ -360,7 +360,7 @@ func TestPWCodeAnswersByDefaultWhereItRuns(t *testing.T) {
 func TestPWCodeSessionHearsWhatItMissed(t *testing.T) {
 	c := &conversations.Conversation{Messages: []conversations.Message{
 		{ID: "u1", Role: "user", Content: sp("first question")},
-		{ID: "a1", Role: "assistant", Content: sp("pw code's answer")},
+		{ID: "a1", Role: "assistant", Content: sp("piko's answer")},
 		{ID: "u2", Role: "user", Content: sp("second question")},
 		{ID: "a2", Role: "assistant", Content: sp("the Studio assistant's answer")},
 		{ID: "u3", Role: "user", Content: sp("third")},
@@ -413,7 +413,7 @@ func TestPWCodeApprovalReachesTheChatAndIsAnswered(t *testing.T) {
 	}
 	plain := m.Conv.Create(nil, "")
 	if st := get(t, base+"/api/chat/pwcode/"+plain.ID); st["session"] != nil || st["status"] != "idle" {
-		t.Errorf("a chat without pw code: %v", st)
+		t.Errorf("a chat without piko: %v", st)
 	}
 	if code, _, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/"+c.ID+"/approvals/..%2f", `{}`); code == 200 {
 		t.Error("a bad approval id was sent on")
@@ -427,7 +427,7 @@ func TestStudioAnswersWhenChosenOrWherePWCodeIsNot(t *testing.T) {
 	post(t, base, map[string]any{"conversationId": c.ID, "engine": "studio", "model": "m",
 		"messages": []any{map[string]any{"role": "user", "content": "hi"}}})
 	if len(f.created) != 0 {
-		t.Error("pw code answered a message sent to the Studio assistant")
+		t.Error("piko answered a message sent to the Studio assistant")
 	}
 	if out := get(t, base+"/api/chat/engine"); out["default"] != "pwcode" || out["pwcode"] != true {
 		t.Errorf("engine: %v", out)
@@ -436,11 +436,11 @@ func TestStudioAnswersWhenChosenOrWherePWCodeIsNot(t *testing.T) {
 	// No ACTIVATE credential: auto falls back, a choice of pw code says why.
 	m2, base2 := pwModule(t, &fakePW{}, map[string]string{"PW_API_KEY": ""})
 	m2.setAccess(&Access{GatewayBase: "http://127.0.0.1:9/v1"})
-	if out := get(t, base2+"/api/chat/engine"); out["default"] != "studio" || out["pwcode"] != false || !strings.Contains(out["reason"].(string), "pw code needs ACTIVATE") {
+	if out := get(t, base2+"/api/chat/engine"); out["default"] != "studio" || out["pwcode"] != false || !strings.Contains(out["reason"].(string), "piko needs ACTIVATE") {
 		t.Errorf("engine: %v", out)
 	}
 	sse := post(t, base2, map[string]any{"engine": "pwcode", "messages": []any{map[string]any{"role": "user", "content": "hi"}}})
-	if !strings.Contains(sse, `"message":"pw code needs ACTIVATE`) {
+	if !strings.Contains(sse, `"message":"piko needs ACTIVATE`) {
 		t.Errorf("%s", sse)
 	}
 }

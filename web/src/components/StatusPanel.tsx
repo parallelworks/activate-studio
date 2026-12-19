@@ -224,7 +224,7 @@ export const CONN_GROUPS: { kind: ConnKind; label: string }[] = [
   { kind: 'platform', label: 'ACTIVATE platform' },
   { kind: 'mcp', label: 'Attached MCP servers' },
   { kind: 'site', label: 'Machines with remote libraries' },
-  { kind: 'pwcode', label: 'pw code sign-in to ACTIVATE' },
+  { kind: 'pwcode', label: 'piko sign-in to ACTIVATE' },
 ]
 
 export function connectionLines(o: {

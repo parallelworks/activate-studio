@@ -75,17 +75,17 @@ func signInLabel(state, user string) string {
 	switch state {
 	case SignedIn:
 		if user != "" {
-			return "pw code signed in as " + user
+			return "piko signed in as " + user
 		}
-		return "pw code signed in"
+		return "piko signed in"
 	case SignedOut:
-		return "pw code not signed in to ACTIVATE"
+		return "piko not signed in to ACTIVATE"
 	case SignInExpired:
-		return "pw code sign-in expired"
+		return "piko sign-in expired"
 	case SignInChecking:
-		return "checking pw code's sign-in"
+		return "checking piko's sign-in"
 	}
-	return "pw code sign-in not checked"
+	return "piko sign-in not checked"
 }
 
 // The words, in one place. SignInMessage is what the Studio tells the
@@ -104,7 +104,7 @@ func SignInMessageThen(machine, host string, expired bool, then string) string {
 }
 
 // DeviceOfferLabel is the button that signs pw code in on machine.
-func DeviceOfferLabel(machine string) string { return "Sign pw code in on " + machine }
+func DeviceOfferLabel(machine string) string { return "Sign piko in on " + machine }
 
 func signInWords(machine, host string, expired, offer bool, then string) string {
 	if machine == "" {
@@ -114,9 +114,9 @@ func signInWords(machine, host string, expired, offer bool, then string) string 
 	if host != "" {
 		auth += " " + host
 	}
-	what := "pw code on " + machine + " is not signed in to ACTIVATE, so it cannot reach a model."
+	what := "piko on " + machine + " is not signed in to ACTIVATE, so it cannot reach a model."
 	if expired {
-		what = "pw code on " + machine + " has an ACTIVATE sign-in that expired or was revoked, so it cannot reach a model."
+		what = "piko on " + machine + " has an ACTIVATE sign-in that expired or was revoked, so it cannot reach a model."
 	}
 	how := "To sign it in:"
 	if offer {
@@ -126,7 +126,7 @@ func signInWords(machine, host string, expired, offer bool, then string) string 
 		"1. Open a terminal on " + machine + ".\n" +
 		"2. Run `" + auth + "` and enter the code it shows in a browser. Or save an API key instead: run `pw auth --with-api-key` and paste the key.\n" +
 		"3. " + then + "\n\n" +
-		"pw code there uses that sign-in from then on. If a session already open there still cannot reach a model, run `pw code daemon stop` there while no reply is running, then send again: pw code starts again with the sign-in."
+		"piko there uses that sign-in from then on. If a session already open there still cannot reach a model, run `pw code daemon stop` there while no reply is running, then send again: piko starts again with the sign-in."
 }
 
 // ---- reading it ----
@@ -304,7 +304,7 @@ func (s *Service) unreachedSignIn(machine, said string) SignIn {
 	v := s.signInOf(SignInUnknown, machine, "", pwssh.Plain(said))
 	v.Unreached = true
 	v.Label = "cannot be reached now"
-	v.Message = "The Studio cannot reach " + machine + " now, so it cannot say whether pw code there is signed in to ACTIVATE. Try again in a minute."
+	v.Message = "The Studio cannot reach " + machine + " now, so it cannot say whether piko there is signed in to ACTIVATE. Try again in a minute."
 	return v
 }
 

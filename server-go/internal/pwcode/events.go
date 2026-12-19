@@ -88,7 +88,7 @@ func (r *remoteClient) dial(ctx context.Context) (io.ReadWriteCloser, error) {
 }
 
 // ErrNoStream is a client that cannot open an event stream.
-var ErrNoStream = errors.New("this pw code daemon offers no event stream here")
+var ErrNoStream = errors.New("this piko daemon offers no event stream here")
 
 // Follow reads session id's events after seq after (0 for all), calling
 // fn with each until fn returns false, the stream ends or ctx ends.

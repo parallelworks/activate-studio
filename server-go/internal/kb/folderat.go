@@ -48,7 +48,7 @@ func ErrFolderNone() error { return Error(404, folderNone) }
 // ErrFolderReadOnly is why no session starts in a folder the viewer cannot
 // write in.
 func ErrFolderReadOnly(what string) error {
-	return Error(403, "%s, so a pw code session cannot work here.", what)
+	return Error(403, "%s, so a piko session cannot work here.", what)
 }
 
 // FolderFor is the folder at rel of the library named id, or the folder of
@@ -83,7 +83,7 @@ func (m *Module) FolderFor(r *http.Request, id, rel string) (FolderAt, error) {
 	}
 	switch {
 	case lib.Bucket:
-		return FolderAt{}, Error(409, "%s is in a bucket, which has no folder a pw code session can work in.", lib.Label)
+		return FolderAt{}, Error(409, "%s is in a bucket, which has no folder a piko session can work in.", lib.Label)
 	case lib.ReadThrough:
 		return FolderAt{}, Error(409, "The files of %s are read through another host, which the Studio starts no session on.", lib.Label)
 	case lib.Elsewhere():

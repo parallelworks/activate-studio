@@ -7,7 +7,7 @@ import {
   useGoalElapsed,
   usePwCodeTranslations,
   useSessionGoal,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import { Button, Popover, StatusLabel, Textarea } from '@parallelworks/ui'
 import { EditIcon, PauseIcon, StartIcon } from '@parallelworks/ui/icons'
 import { type KeyboardEvent, type ReactNode, useId, useState } from 'react'

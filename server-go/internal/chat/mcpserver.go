@@ -103,7 +103,7 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 		}
 		token, chatGrant = "", true
 	} else if strings.HasPrefix(token, chatTokenPrefix) {
-		return reqbody.JSON(w, 401, reqbody.O("error", "this chat's pw code token is not valid here; send a new message to renew it"))
+		return reqbody.JSON(w, 401, reqbody.O("error", "this chat's piko token is not valid here; send a new message to renew it"))
 	}
 	// An unsigned call with some other bearer is refused where sign-in is
 	// required. (The retired task engine's board tokens were the one

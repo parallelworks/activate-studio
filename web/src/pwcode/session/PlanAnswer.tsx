@@ -4,7 +4,7 @@ import { Button, Callout } from '@parallelworks/ui'
 import './PlanAnswer.css'
 
 /** The plan waiting for an answer, among the session's open approvals
- *  (pendingApprovals from @parallelworks/code: the unresolved ones of the
+ *  (pendingApprovals from @parallelworks/piko: the unresolved ones of the
  *  turn in flight). */
 export function openPlan(pending: readonly MessagePart[] | null | undefined): { id: string; plan: string } | null {
   for (const p of pending ?? []) {
@@ -49,12 +49,12 @@ export function PlanAnswer({ approvals, approvalId }: {
   }
   return (
     <div className="pwcode-plan-answer" data-testid="pwcode-plan-answer">
-      <Callout variant="bar" tone="warning" live title="pw code has a plan for you to approve"
+      <Callout variant="bar" tone="warning" live title="piko has a plan for you to approve"
         action={<>
           <Button variant="primary" size="sm" loading={busy === 'approve'} disabled={!!busy} onClick={() => void answer(true)}>Approve plan</Button>
           <Button variant="secondary" size="sm" loading={busy === 'keep'} disabled={!!busy} onClick={() => void answer(false)}>Keep planning</Button>
         </>}>
-        <p className="muted">Approve it and pw code starts the work; keep planning and it revises the plan, with what you write here.</p>
+        <p className="muted">Approve it and piko starts the work; keep planning and it revises the plan, with what you write here.</p>
         <input className="pwcode-answer" type="text" aria-label="What to change in the plan" placeholder="What to change, sent with Keep planning"
           value={change} onChange={e => setChange(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && change.trim() && !busy) { e.preventDefault(); void answer(false) } }} />

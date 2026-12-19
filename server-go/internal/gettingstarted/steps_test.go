@@ -46,13 +46,13 @@ func TestEachStepIsDoneFromWhatTheStudioKeeps(t *testing.T) {
 			"signin=done data=todo index=todo pwcode=todo"},
 		{"a library added", func(f *Facts) { f.Activate, f.Libraries = true, 1 },
 			"signin=done data=todo index=done pwcode=todo"},
-		{"a pw code chat", func(f *Facts) { f.Activate, f.PWCodeChats = true, 2 },
+		{"a piko chat", func(f *Facts) { f.Activate, f.PWCodeChats = true, 2 },
 			"signin=done data=todo index=todo pwcode=done"},
 		{"the Studio's own account acts for everyone", func(f *Facts) { f.PersonalOffered = false },
 			"signin=done data=todo index=todo pwcode=todo"},
 		{"no platform", func(f *Facts) { f.Activate, f.Platform = true, false },
 			"signin=done data=todo index=unavailable:" + WhyNoPlatform + " pwcode=unavailable:" + WhyNoPWCode},
-		{"pw code turned off", func(f *Facts) { f.Activate, f.PWCodeOff = true, true },
+		{"piko turned off", func(f *Facts) { f.Activate, f.PWCodeOff = true, true },
 			"signin=done data=todo index=todo pwcode=unavailable:" + WhyPWCodeOff},
 		// Done stays done whatever has changed since.
 		{"done before the platform went", func(f *Facts) { f.Activate, f.Platform, f.Libraries, f.PWCodeChats = true, false, 1, 1 },
@@ -103,11 +103,11 @@ func TestFinished(t *testing.T) {
 	f := signedIn()
 	f.Activate, f.AddedFile, f.Libraries = true, "x", 1
 	if Decide(f).Finished {
-		t.Fatal("finished with pw code still to do")
+		t.Fatal("finished with piko still to do")
 	}
 	f.PWCodeOff = true
 	if !Decide(f).Finished {
-		t.Fatal("not finished though pw code cannot apply here")
+		t.Fatal("not finished though piko cannot apply here")
 	}
 	f.PWCodeOff, f.PWCodeChats = false, 1
 	if !Decide(f).Finished {

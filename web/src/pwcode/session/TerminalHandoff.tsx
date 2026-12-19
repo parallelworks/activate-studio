@@ -1,7 +1,8 @@
-import { handoffCommandParts, terminalHandoffPanel, usePwCodeTranslations } from '@parallelworks/code'
+import { handoffCommandParts, terminalHandoffPanel, usePwCodeTranslations } from '@parallelworks/piko'
 import { Button, CopyCodeBlock, IconButton, Popover, useClosePopover } from '@parallelworks/ui'
 import { TerminalIcon } from '@parallelworks/ui/icons'
 import { pwCode } from '../api'
+import { pwCommand } from '../pwCommand'
 import './TerminalHandoff.css'
 
 export interface TerminalHandoffProps {
@@ -35,7 +36,7 @@ function HandoffPanel({ machine, sessionId, username, onOpenTerminal }: Terminal
   const { data } = pwCode.useSessions()
   const panel = terminalHandoffPanel(data, machine, sessionId, username, t)
   if (panel.status !== 'ready') return <p className="pwcode-handoff-muted">{panel.note}</p>
-  const { command } = panel.handoff
+  const command = pwCommand(panel.handoff.command)
   return (
     <div className="pwcode-handoff">
       <p className="pwcode-handoff-muted">{panel.body}</p>
