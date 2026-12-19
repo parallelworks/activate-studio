@@ -155,3 +155,64 @@ func TestASmallAttachedPictureIsRead(t *testing.T) {
 		}
 	}
 }
+
+// The copies tesseract reads are named by their real path: on macOS its
+// image library takes a path that begins with /tmp/, where /tmp is a link
+// to /private/tmp, for one in the account's own temp folder.
+func TestTheCopiesTesseractReadsHaveTheirRealPath(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "tmp")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", link)
+	src := filepath.Join(t.TempDir(), "scan.png")
+	put(t, src, picture(t, "png"))
+	at, kind, done, err := pictureOf(src)
+	if err != nil || kind != "png" {
+		t.Fatalf("pictureOf: %q %q %v", at, kind, err)
+	}
+	defer done()
+	if resolved, err := filepath.EvalSymlinks(at); err != nil || resolved != at {
+		t.Errorf("the picture is copied to %s, by a link to %s", at, resolved)
+	}
+	b, _ := os.ReadFile(at)
+	if !bytes.Equal(b, picture(t, "png")) {
+		t.Error("the copy is not the picture")
+	}
+	dir, err := tempFolder("studio-ocr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if resolved, _ := filepath.EvalSymlinks(dir); resolved != dir {
+		t.Errorf("the pages are rendered in %s, by a link to %s", dir, resolved)
+	}
+}
+
+// When tesseract prints nothing, the pass logs why.
+func TestTesseractReadingNothingIsLogged(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "tesseract")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho 'Error in fopenReadStream: file not found' >&2\necho second line >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var logged []string
+	x := newX(t, Options{OCR: true, Tools: &Tools{Tesseract: bin}, Log: func(s string) { logged = append(logged, s) }})
+	if s, _ := x.tesseract(context.Background(), "/nowhere/scan.png", ocrImageTimeout); s != "" {
+		t.Fatalf("read %q", s)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "exit status 1") || !strings.Contains(logged[0], "fopenReadStream: file not found") || strings.Contains(logged[0], "second line") {
+		t.Errorf("logged %q", logged)
+	}
+
+	// A picture with no text in it, read without error, is not logged.
+	quiet := filepath.Join(t.TempDir(), "tesseract")
+	if err := os.WriteFile(quiet, []byte("#!/bin/sh\necho 'Estimating resolution as 300' >&2\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logged = nil
+	x = newX(t, Options{OCR: true, Tools: &Tools{Tesseract: quiet}, Log: func(s string) { logged = append(logged, s) }})
+	if s, _ := x.tesseract(context.Background(), "/nowhere/photo.png", ocrImageTimeout); s != "" || len(logged) != 0 {
+		t.Errorf("a picture with no text: read %q, logged %q", s, logged)
+	}
+}
