@@ -59,12 +59,12 @@ func TestStudioAssistantAnswersWhenPWCodeCannotReachTheTools(t *testing.T) {
 	c := m.Conv.Create(nil, "")
 	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "model": "m",
 		"messages": []any{map[string]any{"role": "user", "content": "What is the budget?"}}})
-	short := "pw code could not reach this Studio's tools at http://127.0.0.1:" + strconv.Itoa(m.A.Cfg.Port) + "/api/mcp (connection refused), so the Studio answered this message"
+	short := "piko could not reach this Studio's tools at http://127.0.0.1:" + strconv.Itoa(m.A.Cfg.Port) + "/api/mcp (connection refused), so the Studio answered this message"
 	if !strings.Contains(sse, "event: pwcode_fallback") || !strings.Contains(sse, short) {
 		t.Errorf("no fallback:\n%s", sse)
 	}
 	if len(f.messages) != 0 || f.reconnects != 1 || f.archived != 1 {
-		t.Errorf("pw code: sent %q, %d reconnects, %d archived", f.messages, f.reconnects, f.archived)
+		t.Errorf("piko: sent %q, %d reconnects, %d archived", f.messages, f.reconnects, f.archived)
 	}
 	if got := m.Conv.Get(c.ID); got.PWCode != nil || len(got.Messages) == 0 || got.Messages[0].ID != "u1" {
 		t.Errorf("conversation: %+v", got)
@@ -77,7 +77,7 @@ func TestStudioAssistantAnswersWhenPWCodeCannotReachTheTools(t *testing.T) {
 	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u2", "model": "m",
 		"messages": []any{map[string]any{"role": "user", "content": "hi"}}})
 	if len(f.created) != 1 {
-		t.Errorf("auto tried pw code again: %d sessions", len(f.created))
+		t.Errorf("auto tried piko again: %d sessions", len(f.created))
 	}
 }
 
@@ -197,14 +197,14 @@ func TestAStudioWithoutACTIVATEAnswersWithTheStudioAssistant(t *testing.T) {
 	m, base := pwModule(t, f, nil)
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return false }
 	out := get(t, base+"/api/chat/engine")
-	if out["default"] != "studio" || out["pwcode"] != false || !strings.Contains(fmt.Sprint(out["reason"]), "pw code needs ACTIVATE") {
+	if out["default"] != "studio" || out["pwcode"] != false || !strings.Contains(fmt.Sprint(out["reason"]), "piko needs ACTIVATE") {
 		t.Errorf("engine: %v", out)
 	}
 	c := m.Conv.Create(nil, "")
 	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "model": "m",
 		"messages": []any{map[string]any{"role": "user", "content": "What is the budget?"}}})
 	if strings.Contains(sse, "event: pwcode") || f.calls != 0 || m.Conv.Get(c.ID).PWCode != nil {
-		t.Errorf("pw code was asked: %d daemon requests\n%s", f.calls, sse)
+		t.Errorf("piko was asked: %d daemon requests\n%s", f.calls, sse)
 	}
 }
 

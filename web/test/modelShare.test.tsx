@@ -73,14 +73,14 @@ const studioChat = (id: string) => {
 }
 
 describe("the status panel's Model card", () => {
-  it("shows a pw code chat's session model, as the chat bar does, and follows it as it changes", async () => {
+  it("shows a piko chat's session model, as the chat bar does, and follows it as it changes", async () => {
     pwChat('a1')
     render(<Page id="a1" />)
     await waitFor(() => expect(row()).toHaveTextContent('haiku'))
-    expect(row()).toHaveTextContent('pw code')
+    expect(row()).toHaveTextContent('piko')
     expect(row()).not.toHaveTextContent('selected')
     expect(row()).toHaveAttribute('title', 'org:up/haiku')
-    expect(screen.getByRole('button', { name: 'pw code · haiku' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'piko · haiku' })).toBeInTheDocument()
     expect(card()).not.toHaveTextContent('Studio model')
     // Picked in the session's composer, on the Code page or with /model.
     act(() => announceModel('a1', 'org:up/sonnet'))
@@ -98,7 +98,7 @@ describe("the status panel's Model card", () => {
     act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: 'a2', session: 's-a2', model: 'org:up/gpt', modelFrom: 'org:up/haiku', modelNote: 'Moved to gpt.', modelMoved: true } })) })
     await waitFor(() => expect(row()).toHaveTextContent('gpt'))
     expect(row()).toHaveAttribute('title', 'org:up/gpt\nMoved to gpt.')
-    expect(screen.getByRole('button', { name: 'pw code · gpt' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'piko · gpt' })).toBeInTheDocument()
   })
 
   it("keeps the session's live model over the one a later reply's stream names from the link", async () => {
@@ -154,7 +154,7 @@ describe("the status panel's Model card", () => {
     expect(row()).toHaveTextContent('Studio model')
   })
 
-  it("never names the composer's pick while a pw code chat's record is read", async () => {
+  it("never names the composer's pick while a piko chat's record is read", async () => {
     pwChat('d1')
     let open = () => {}
     held = new Promise(r => { open = r })
@@ -162,7 +162,7 @@ describe("the status panel's Model card", () => {
     share({ model: 'before', modelProvider: 'Provider A' })
     render(<Page id="d1" />)
     watch.observe(document.body, { subtree: true, childList: true, characterData: true })
-    await screen.findByRole('button', { name: 'pw code' })
+    await screen.findByRole('button', { name: 'piko' })
     expect(row()).toHaveTextContent('before')
     await act(async () => { open(); await held })
     await waitFor(() => expect(row()).toHaveTextContent('haiku'))
@@ -173,14 +173,14 @@ describe("the status panel's Model card", () => {
   it("says what the engine's own note says where no model is known", async () => {
     pwChat('e1', { model: undefined })
     render(<Page id="e1" />)
-    await waitFor(() => expect(row()).toHaveTextContent("pw code's own model"))
+    await waitFor(() => expect(row()).toHaveTextContent("piko's own model"))
     expect(row()).toHaveTextContent('or the one Settings names')
     expect(card()).not.toHaveTextContent('Studio model')
-    fireEvent.click(screen.getByRole('button', { name: 'pw code' }))
-    expect(await screen.findByText(/It runs on pw code's own model, or the one Settings names\./)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'piko' }))
+    expect(await screen.findByText(/It runs on piko's own model, or the one Settings names\./)).toBeInTheDocument()
   })
 
-  it('shows the model a new pw code chat is to start on', async () => {
+  it('shows the model a new piko chat is to start on', async () => {
     engines[''] = { model: 'org:up/sonnet' }
     render(<Page id={null} />)
     await waitFor(() => expect(row()).toHaveTextContent('sonnet'))

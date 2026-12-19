@@ -6,7 +6,7 @@ const own = (remoteMaxPermissionMode?: string, permissionModes: string[] | undef
 
 afterEach(() => { forgetStarts() })
 
-describe('the mode a new pw code chat starts in', () => {
+describe('the mode a new piko chat starts in', () => {
   it('is auto where nothing is picked', () => {
     expect(DEFAULT_START_MODE).toBe('auto')
   })
@@ -37,7 +37,7 @@ describe('the mode a new pw code chat starts in', () => {
     expect(firstMessageStart(null)).toEqual({ pwcodeMode: want })
   })
 
-  it('is accept-edits on a pw code too old for auto', () => {
+  it('is accept-edits on a piko too old for auto', () => {
     setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'bypass-permissions' }])
     expect(modeOf(null)).toBe('accept-edits')
     own('bypass-permissions', ['read-only', 'accept-edits', 'bypass-permissions'])

@@ -64,9 +64,9 @@ func (e *PlatformError) Error() string {
 		return "pw on " + where + " is signed in to " + e.Daemon + "; this Studio uses " + studio + ". Run pw auth " + e.Studio + " there."
 	}
 	if e.Daemon == "" {
-		return "pw code on " + where + " does not say which ACTIVATE platform it runs on; this Studio uses " + studio + "."
+		return "piko on " + where + " does not say which ACTIVATE platform it runs on; this Studio uses " + studio + "."
 	}
-	return "pw code on " + where + " runs on " + e.Daemon + "; this Studio uses " + studio + "."
+	return "piko on " + where + " runs on " + e.Daemon + "; this Studio uses " + studio + "."
 }
 
 // Unwrap gives the routes the status and the words to answer with.
@@ -567,9 +567,9 @@ func elapsed(s string) (int64, bool) {
 }
 
 var (
-	// daemonRe is a pw code daemon's command line; pw names its version in
-	// it ("pw code[v8.1.2] daemon run").
-	daemonRe = regexp.MustCompile(`^(.*\S)\s+code(?:\[[^\]]*\])? daemon run(?:\s+(.*))?$`)
+	// daemonRe is a piko daemon's command line, started as pw piko or as pw
+	// code; pw names its version in it ("pw code[v8.1.2] daemon run").
+	daemonRe = regexp.MustCompile(`^(.*\S)\s+(?:code|piko)(?:\[[^\]]*\])? daemon run(?:\s+(.*))?$`)
 	flagRe   = regexp.MustCompile(`(?:^|\s)--(context|platform-host)(?:=|\s+)(\S+)`)
 )
 
@@ -700,7 +700,7 @@ func (f process) unknown(node string) string {
 // logUnknown says in the Studio's log why a daemon's platform is not known.
 func (s *Service) logUnknown(at daemonAt, why string) {
 	if s.ownLog != nil {
-		s.ownLog.Warn("pw code: the platform of the daemon there is not known", "machine", at.resource, "why", why)
+		s.ownLog.Warn("piko: the platform of the daemon there is not known", "machine", at.resource, "why", why)
 	}
 }
 
@@ -758,10 +758,10 @@ func statusOn(w io.Writer, rd *bufio.Reader) (*jsonv.Object, error) {
 		return nil, err
 	}
 	if res.Close || rd.Buffered() > 0 {
-		return nil, errors.New("the pw code daemon closed the connection it was asked on")
+		return nil, errors.New("the piko daemon closed the connection it was asked on")
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the pw code daemon gave no status (%d)", res.StatusCode)
+		return nil, fmt.Errorf("the piko daemon gave no status (%d)", res.StatusCode)
 	}
 	v, _ := jsonv.Decode(b)
 	if o := jsonv.Obj(v); o != nil {
@@ -781,7 +781,7 @@ func (e *SessionsError) Error() string {
 	if e.Sessions == 1 {
 		what = "session that would end"
 	}
-	return "pw code has " + strconv.Itoa(e.Sessions) + " live " + what + "."
+	return "piko has " + strconv.Itoa(e.Sessions) + " live " + what + "."
 }
 
 func (e *SessionsError) Unwrap() error { return apierr.New(http.StatusConflict, "%s", e.Error()) }
@@ -805,7 +805,7 @@ func (s *Service) Restart(ctx context.Context, c Client, agreed int) (*jsonv.Obj
 		// Asking does not start one.
 		c = s.RemoteIfRunning(rc.resource, rc.key)
 	} else if !s.IsLocal(c) {
-		return nil, apierr.New(http.StatusConflict, "pw code there is not restarted from the Studio.")
+		return nil, apierr.New(http.StatusConflict, "piko there is not restarted from the Studio.")
 	} else {
 		// The account's is stopped only where the Studio can have none of
 		// its own.
@@ -837,7 +837,7 @@ func (s *Service) Restart(ctx context.Context, c Client, agreed int) (*jsonv.Obj
 				break // Another took its place already.
 			}
 			if time.Now().After(until) {
-				return nil, apierr.New(http.StatusBadGateway, "pw code did not stop within a minute. Try again in a moment.")
+				return nil, apierr.New(http.StatusBadGateway, "piko did not stop within a minute. Try again in a moment.")
 			}
 			select {
 			case <-ctx.Done():

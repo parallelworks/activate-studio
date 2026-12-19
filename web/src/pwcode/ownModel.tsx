@@ -14,7 +14,7 @@ import { SIGNIN_EVENT } from './signIn'
  * A new chat of its with no model at all is held: its box stays closed
  * until one is chosen or set.
  */
-export const PWCODE_MODEL = { id: 'pwcode', name: 'pw code' }
+export const PWCODE_MODEL = { id: 'pwcode', name: 'piko' }
 
 /** What a new pw code chat with no model at all says, in one line: every
  *  person meets it once where Settings names no model for pw code (the
@@ -69,7 +69,7 @@ export function useHeldModelCount(): number { return useSyncExternalStore(onHeld
 
 /** What the no-model empty state says where pw code lists no model to
  *  choose: then Accounts is where one is added. */
-export const HELD_NONE_SAY = 'pw code lists no model for you. Add one under Settings, Accounts.'
+export const HELD_NONE_SAY = 'piko lists no model for you. Add one under Settings, Accounts.'
 
 /** The models held back from the chat package, which a pw code picker lists. */
 export function heldModels(): ModelsList['models'] | null { return heldList }

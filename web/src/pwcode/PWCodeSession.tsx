@@ -10,7 +10,6 @@ import {
   type ChatMessage,
 } from '@parallelworks/ui/ai'
 import {
-  loadPwCodeMessages,
   pendingApprovals,
   promptHistory,
   type PwCodeMessages,
@@ -20,19 +19,20 @@ import {
   sessionSettingsOptions,
   useComposerPastes,
   useGoalNotice,
+  usePanelHost,
   usePwCodeComposer,
   usePwCodeConversation,
   usePwCodeSessionScreen,
   usePwUpdate,
-  useSessionPicker,
   useStaleFor,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import { createTranslator, IntlProvider } from 'use-intl'
 import { CitedPaths } from '../citedPaths'
 import { refreshNotices, setReplying } from '../notices'
 import { type Translate, useStartEffort } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
+import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
 import { canRestart, RestartPWCode } from './platform'
 import { ofMachine, useRefused } from './refused'
@@ -72,7 +72,7 @@ export { describeError }
 
 /**
  * A pw code chat, shown as PW Code on the web shows a session: the
- * session's own transcript and live feed from @parallelworks/code, drawn
+ * session's own transcript and live feed from @parallelworks/piko, drawn
  * with @parallelworks/ui/ai's session view, and composed the way PW Code
  * web's session page composes them. So a turn is followed whoever started
  * it (this chat, PW Code on the web, a terminal, a goal step), from the
@@ -88,7 +88,7 @@ export function PWCodeSession(props: PWCodeSessionProps) {
   )
 }
 
-/** pw code's words around its parts (@parallelworks/code reads them from
+/** pw code's words around its parts (@parallelworks/piko reads them from
  *  use-intl), and `loading` until they are loaded. */
 export function PwCodeWords({ children, loading = null }: { children: ReactNode; loading?: ReactNode }) {
   const [messages, setMessages] = useState<PwCodeMessages | null>(loadedMessages)
@@ -123,7 +123,7 @@ export function usePwCodeWords(): Translate | null {
 let loadedMessages: PwCodeMessages | null = null
 let loadingMessages: Promise<PwCodeMessages> | null = null
 function loadMessages(): Promise<PwCodeMessages> {
-  loadingMessages ??= loadPwCodeMessages('en').then(m => (loadedMessages = m), e => { loadingMessages = null; throw e })
+  loadingMessages ??= loadPikoWords().then(m => (loadedMessages = m), e => { loadingMessages = null; throw e })
   return loadingMessages
 }
 
@@ -202,10 +202,13 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
   return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed }), [record])
 }
 
+/** What a command typed in the composer opens here in place of being sent. */
+const PANELS = ['models', 'claude'] as const
+
 function SessionPane({ conversationId, machine, sessionId, username, notes, settingsExtra, first, onMoved }: PWCodeSessionProps) {
   const [note, setNote] = useState('')
   const notify = useCallback((text: string) => setNote(text), [])
-  const { picker, setPicker, handleLocally, addsToTranscript } = useSessionPicker()
+  const { current: panel, open: openPanel, close: closePanel, handleLocally, addsToTranscript } = usePanelHost(PANELS)
   // /clear makes a new session: the chat goes on with it, as PW Code on the
   // web moves to it.
   const onCleared = useCallback((newId: string) => {
@@ -428,7 +431,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   }, [waiting])
   useEffect(() => { if (transcript) seen.current = true }, [transcript])
 
-  const openAccounts = () => setPicker('claude')
+  const openAccounts = () => openPanel('claude')
   const activityLine = (a: PwCodeSessionActivity | null): StatusActivity =>
     a ? brief => (a.kind === 'usageLimit'
       ? <UsageLimitWait resumeAt={a.resumeAt} onOpenAccounts={openAccounts} />
@@ -489,7 +492,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                 </div>
               ) : undefined}
               banners={banner}
-              label="pw code session"
+              label="piko session"
               flush
               find
               workingIndicator={false}
@@ -562,8 +565,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     effort={settings.effort}
                     allocation={settings.allocation}
                     account={settings.account.value ?? undefined}
-                    panel={picker}
-                    onPanelChange={setPicker}
+                    panel={panel}
+                    onPanelChange={open => (open ? openPanel('models') : closePanel('models'))}
                     onAccounts={openAccounts}
                   />
                   <TerminalHandoff machine={machine} sessionId={sessionId} username={username} />
@@ -575,10 +578,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
           </div>
         </BackgroundCommandsContext>
       </CitedPaths>
-      {picker === 'claude' && (
+      {panel === 'claude' && (
         <AccountPanelModal key={`accounts:${machine}/${sessionId}`} machine={machine} machineName={page.machineName}
           sessionId={sessionId} machineFacts={screen.claude} waitingAtLimit={screen.waitingAtLimit}
-          account={settings.account} onClose={() => setPicker(p => (p === 'claude' ? null : p))}
+          account={settings.account} onClose={() => closePanel('claude')}
           onMovedOthers={notify} onMoveError={showError} />
       )}
     </div>

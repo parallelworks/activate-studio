@@ -163,12 +163,12 @@ END { n = length(s); p = 1
 const bridgeRules = `LC_ALL=C; export LC_ALL; umask 077
 no() { printf 'why=%s\n' "$1"; exit 0; }
 f=${XDG_CONFIG_HOME:-$HOME/.config}/pw/code.json
-[ -f "$f" ] || { [ "$1" = remove ] && { echo changed=0; exit 0; }; no "pw code has no settings file there"; }
+[ -f "$f" ] || { [ "$1" = remove ] && { echo changed=0; exit 0; }; no "piko has no settings file there"; }
 l=$f.lock
 if [ -L "$f" ]; then f=$(readlink -f "$f") && [ -f "$f" ] || no "its settings file is a link the Studio cannot follow"; fi
 [ -r "$f" ] && [ -w "$f" ] && [ -O "$f" ] || no "its settings file is not yours to change"
 command -v awk >/dev/null 2>&1 || no "awk is not installed there"
-if [ ! -L "$l" ] && command -v flock >/dev/null 2>&1; then exec 9>>"$l" && { flock -w 20 9 || no "pw code is busy with its settings file"; }; fi
+if [ ! -L "$l" ] && command -v flock >/dev/null 2>&1; then exec 9>>"$l" && { flock -w 20 9 || no "piko is busy with its settings file"; }; fi
 t=$(mktemp "$f.XXXXXX") || no "its settings file cannot be written"
 e=$(mktemp "$f.XXXXXX") || { rm -f "$t"; no "its settings file cannot be written"; }
 trap 'rm -f "$t" "$e"' EXIT
@@ -258,7 +258,7 @@ func (m *Module) bridgeRemove(w http.ResponseWriter, r *http.Request) error {
 	if look.entry != nil {
 		at, _, _ := look.entry.target()
 		if at != url {
-			return pwErr(409, "The "+toolsEntry(url)+" entry in pw code on "+machine+" is for "+entryFor(at)+", not this Studio, so it was left as it is.")
+			return pwErr(409, "The "+toolsEntry(url)+" entry in piko on "+machine+" is for "+entryFor(at)+", not this Studio, so it was left as it is.")
 		}
 		entry = true
 	}
@@ -272,11 +272,11 @@ func (m *Module) bridgeRemove(w http.ResponseWriter, r *http.Request) error {
 			return bridgeUnreached(machine, site, err)
 		}
 		if res.Code != 0 {
-			return pwErr(502, "pw code on "+machine+" did not remove the entry: "+firstLine(strings.TrimSpace(res.Stderr+" "+res.Stdout), 300))
+			return pwErr(502, "piko on "+machine+" did not remove the entry: "+firstLine(strings.TrimSpace(res.Stderr+" "+res.Stdout), 300))
 		}
 	}
 	m.toolsRelayDrop(who, mach.ID)
 	m.bridgePrefs().set(who, mach.ID, bridgePref{Declined: true})
-	m.A.Log.Info("mcp setup: the Studio's tools removed from pw code", "user", who, "machine", machine, "entry", entry, "rules", rules)
+	m.A.Log.Info("mcp setup: the Studio's tools removed from piko", "user", who, "machine", machine, "entry", entry, "rules", rules)
 	return reqbody.OK(w, reqbody.O("removed", entry, "rules", rules, "machine", machine))
 }

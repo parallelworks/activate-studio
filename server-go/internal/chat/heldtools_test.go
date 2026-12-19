@@ -109,7 +109,7 @@ func TestAgentReadsStartNothing(t *testing.T) {
 		if len(got) == 0 || slices.ContainsFunc(got, func(l string) bool { return !strings.HasSuffix(l, "cluster-a pw code daemon proxy") }) {
 			t.Errorf("%s ran %q", name, got)
 		}
-		if out != "pw code is not running on cluster-a, and reading does not start it." {
+		if out != "piko is not running on cluster-a, and reading does not start it." {
 			t.Errorf("%s said %q", name, out)
 		}
 	}
@@ -146,7 +146,7 @@ func TestToolsGivenWithoutAskingOnlyRead(t *testing.T) {
 	for _, person := range []bool{true, false} {
 		for _, n := range specNames(m.chatTools(r, person)) {
 			if isActionAsksFirst(n) {
-				t.Errorf("a pw code chat (person %v) is given %s", person, n)
+				t.Errorf("a piko chat (person %v) is given %s", person, n)
 			}
 		}
 	}

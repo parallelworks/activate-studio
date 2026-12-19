@@ -21,7 +21,7 @@ import {
   useRemoveSessionDirectory,
   usePwCodeTranslations,
   workingDirectoryText,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import { IconButton, Popover, Tooltip } from '@parallelworks/ui'
 import { ExternalLinkIcon, FolderIcon, PullRequestIcon, RemoveIcon } from '@parallelworks/ui/icons'
 import { MachineIcon } from '../../code/parts'

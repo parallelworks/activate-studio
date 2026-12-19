@@ -39,7 +39,7 @@ func TestAChatWhoseSessionIsGoneIsToldSo(t *testing.T) {
 	c := m.Conv.Create(nil, "")
 	link(c.ID, here, false)
 	out := say(c.ID)
-	if want := "This chat's pw code session is no longer on this computer. A new session started in " + here + ", with this chat's earlier messages."; !strings.Contains(out, want) {
+	if want := "This chat's piko session is no longer on this computer. A new session started in " + here + ", with this chat's earlier messages."; !strings.Contains(out, want) {
 		t.Fatalf("folder there: %.600s", out)
 	}
 	if got := m.Conv.Get(c.ID).PWCode; got.Session != "s1" || got.Workspace != here {
@@ -51,7 +51,7 @@ func TestAChatWhoseSessionIsGoneIsToldSo(t *testing.T) {
 	c2 := m.Conv.Create(nil, "")
 	link(c2.ID, gone, false)
 	out = say(c2.ID)
-	if !strings.Contains(out, "This chat's pw code session is no longer on this computer, and its folder "+gone+" is gone. A new session started in ") {
+	if !strings.Contains(out, "This chat's piko session is no longer on this computer, and its folder "+gone+" is gone. A new session started in ") {
 		t.Fatalf("folder gone: %.600s", out)
 	}
 	if ws := m.Conv.Get(c2.ID).PWCode.Workspace; ws == gone || !strings.HasSuffix(ws, "studio-chat") {
@@ -109,8 +109,8 @@ func TestTheCodePageFindsSessionsTheClusterNoLongerHas(t *testing.T) {
 	}
 	m.pageMissing(r, toAny(machines("connected")), toAny(rows))
 	got, _ := jsonv.Marshal(m.missingNow(r))
-	for _, want := range []string{`"line":"2 pw code sessions this Studio opened are no longer on testcluster. testcluster is a cloud cluster: home there, where pw code keeps its sessions, is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed."`,
-		`"session":"lost-1"`, `"session":"lost-2"`, `"sessionLine":"This pw code session is no longer on testcluster.`} {
+	for _, want := range []string{`"line":"2 piko sessions this Studio opened are no longer on testcluster. testcluster is a cloud cluster: home there, where piko keeps its sessions, is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed."`,
+		`"session":"lost-1"`, `"session":"lost-2"`, `"sessionLine":"This piko session is no longer on testcluster.`} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("missing %s in %s", want, got)
 		}
@@ -136,7 +136,7 @@ func TestAChatsViewFindsItsSessionGone(t *testing.T) {
 	m.Conv.SetPWCode(c.ID, &conversations.PWCodeLink{Site: agentsites.Local, Session: "gone-1", Workspace: here,
 		CreatedAt: time.Now().Format(time.RFC3339Nano)})
 	code, out, h := send(t, http.MethodGet, base+"/api/code/machines/"+directMachine+"/sessions/gone-1", "")
-	want := "This chat's pw code session is no longer on this computer. Send a message to go on in a new session, with this chat's earlier messages."
+	want := "This chat's piko session is no longer on this computer. Send a message to go on in a new session, with this chat's earlier messages."
 	if code != 409 || out["detail"] != want || h.Get("X-Studio-Chat-Moved") != c.ID {
 		t.Fatalf("view: %d %v %q", code, out, h.Get("X-Studio-Chat-Moved"))
 	}
@@ -158,7 +158,7 @@ func TestAChatMovedToTheStudiosOwnPWCode(t *testing.T) {
 	was := leftBehind
 	t.Cleanup(func() { leftBehind = was })
 	leftBehind = func(_ *pwTarget, l *conversations.PWCodeLink) bool { return l.Session == "theirs" }
-	const moved = "This chat now continues in the Studio's own pw code, since pw code in your terminal may be on another ACTIVATE platform. Earlier messages came along."
+	const moved = "This chat now continues in the Studio's own piko, since piko in your terminal may be on another ACTIVATE platform. Earlier messages came along."
 	f := &fakePW{script: helloTurn}
 	m, base := pwModule(t, f, nil)
 	here := t.TempDir()
@@ -218,7 +218,7 @@ func TestAChatMovedToTheStudiosOwnPWCode(t *testing.T) {
 		t.Errorf("lost, message: %s", sse)
 	}
 
-	if got := movedLine("/home/me/studio-chat"); !strings.HasPrefix(got, "This chat now continues in the Studio's own pw code, in /home/me/studio-chat, since ") {
+	if got := movedLine("/home/me/studio-chat"); !strings.HasPrefix(got, "This chat now continues in the Studio's own piko, in /home/me/studio-chat, since ") {
 		t.Errorf("another folder: %s", got)
 	}
 }

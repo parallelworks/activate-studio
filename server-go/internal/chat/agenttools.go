@@ -758,7 +758,7 @@ func (m *Module) toolAgentSites(r *http.Request, args map[string]any, ctx ToolCt
 	}
 	out := orStr(strings.Join(lines, "\n"), "No sites: the user has no active clusters.")
 	if truthy(arg(args, "probe")) {
-		out += "\nagent_sites only lists, so no site was checked. " + startDaemonTool + " asks the user in the Studio's chat, then starts pw code on a site and says its version."
+		out += "\nagent_sites only lists, so no site was checked. " + startDaemonTool + " asks the user in the Studio's chat, then starts piko on a site and says its version."
 	}
 	return &Outcome{Result: capText(out), Summary: strconv.Itoa(len(list)) + " site" + plural(len(list))}, nil
 }
@@ -839,7 +839,7 @@ func (m *Module) toolStartAgent(r *http.Request, args map[string]any, ctx ToolCt
 	if l := prop(st, "library"); truthy(l) {
 		lib = ", the library folder " + tmpl(l) + " (what it writes there is indexed and linked when agent_status finds it finished)"
 	}
-	return &Outcome{Result: "Started pw code session " + tmpl(prop(st, "session")) + " on " + site + " (" + tmpl(prop(st, "host")) + "), workspace " + tmpl(prop(st, "workspace")) + lib + ", mode " + tmpl(prop(st, "mode")) + goal +
+	return &Outcome{Result: "Started piko session " + tmpl(prop(st, "session")) + " on " + site + " (" + tmpl(prop(st, "host")) + "), workspace " + tmpl(prop(st, "workspace")) + lib + ", mode " + tmpl(prop(st, "mode")) + goal +
 		". Follow it with agent_status (wait lets it block until the agent finishes); it can also be opened in a terminal" + openInTerminal(site, tmpl(prop(st, "session"))) + ".", Summary: "agent started on " + site}, nil
 }
 
@@ -1067,7 +1067,7 @@ func (m *Module) toolDelegate(r *http.Request, args map[string]any, ctx ToolCtx)
 			with += " at the top of its brief"
 		}
 	}
-	return &Outcome{Result: "Started pw code session " + rec.Session + " on " + rec.Site + ", working in " + where + with + ", with a goal it works toward until met or bounded. " + modelNote(rec) +
+	return &Outcome{Result: "Started piko session " + rec.Session + " on " + rec.Site + ", working in " + where + with + ", with a goal it works toward until met or bounded. " + modelNote(rec) +
 		"In your reply, give the user this link to follow it: [Open on the Code page](#view=code?session=" + rec.Session + "). Follow it with agent_status (site " + rec.Site + ", session " + rec.Session + "); do not wait idly, tell the user it is running." + unrecorded(rec),
 		Summary: "delegated to " + rec.Session}, nil
 }

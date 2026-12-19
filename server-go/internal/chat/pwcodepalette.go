@@ -340,7 +340,7 @@ func (m *Module) startPalette(w http.ResponseWriter, r *http.Request) error {
 		palette, err = read()
 	}
 	if err != nil {
-		m.A.Log.Info("pw code chat: what a machine has for a new chat could not be read", "user", userID(r), "machine", machine, "err", err.Error())
+		m.A.Log.Info("piko chat: what a machine has for a new chat could not be read", "user", userID(r), "machine", machine, "err", err.Error())
 		palette = nil
 	}
 	l := <-listed

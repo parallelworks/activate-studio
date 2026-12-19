@@ -54,7 +54,7 @@ describe('opening an attachment from a chat message', () => {
     openAttachment({ id: studioId('uploads/chat/my shot.png') })
     expect(location.hash).toBe('#open=file:uploads/chat/my%20shot.png')
   })
-  it('opens a pw code session’s picture in the image viewer, never the Library', async () => {
+  it('opens a piko session’s picture in the image viewer, never the Library', async () => {
     render(<ChatImageViewer />)
     act(() => openAttachment({ id: sessionImage, contentType: 'image/png', previewUrl: preview }))
     expect(location.hash).toBe('')

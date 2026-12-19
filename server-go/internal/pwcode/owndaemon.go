@@ -261,7 +261,7 @@ func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 	if err != nil && ctx.Err() == nil {
 		s.ownFailed, s.ownFailedAt = err, time.Now()
 		if s.ownLog != nil {
-			s.ownLog.Warn("pw code: the Studio's own did not start", "err", err.Error())
+			s.ownLog.Warn("piko: the Studio's own did not start", "err", err.Error())
 		}
 	}
 	return st, err
@@ -270,13 +270,13 @@ func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 func (s *Service) startOwn(ctx context.Context) (*jsonv.Object, error) {
 	state := s.ownState()
 	if state == "" {
-		return nil, &DaemonError{Message: "the Studio cannot run a pw code of its own here"}
+		return nil, &DaemonError{Message: "the Studio cannot run a piko of its own here"}
 	}
 	if s.p.Stopped() {
 		return nil, errStopped()
 	}
 	if err := os.MkdirAll(state, 0o700); err != nil {
-		return nil, &DaemonError{Message: "could not make the folder of the Studio's own pw code: " + err.Error()}
+		return nil, &DaemonError{Message: "could not make the folder of the Studio's own piko: " + err.Error()}
 	}
 	st, err := s.start(ctx, s.own, map[string]string{"XDG_STATE_HOME": state})
 	if err != nil {
@@ -334,7 +334,7 @@ func (s *Service) listBoth(ctx context.Context, route string, timeout time.Durat
 
 // ResumeCommand is what opens session id, on this host, in a terminal.
 func (s *Service) ResumeCommand(id string) string {
-	cmd := "pw code"
+	cmd := "pw code" // a command every supported pw has; pw piko is from 8.3.0
 	if c := s.p.StudioContext(); c != "" {
 		cmd += " --context " + shellWord(c)
 	}

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
-import { loadPwCodeMessages, type PwCodeMachine, type PwCodeSession } from '@parallelworks/code'
+import { loadPwCodeMessages, type PwCodeMachine, type PwCodeSession } from '@parallelworks/piko'
 import { createTranslator } from 'use-intl'
 import App from '../src/App'
 import { chatRowState, StudioChatLayout } from '../src/components/ChatList'

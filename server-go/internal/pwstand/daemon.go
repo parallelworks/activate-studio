@@ -325,7 +325,7 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 	// refuses it (workspace_invalid).
 	if (rest == "messages" && r.Method == http.MethodPost) || rest == "attach" {
 		if st, err := os.Stat(s.Workspace); err != nil || !st.IsDir() {
-			problem(w, 422, "Workspace invalid", fmt.Sprintf("this session's workspace %q no longer exists; pick the session from /resume in pw code to continue it in another directory", s.Workspace), "workspace_invalid")
+			problem(w, 422, "Workspace invalid", fmt.Sprintf("this session's workspace %q no longer exists; pick the session from /resume in piko to continue it in another directory", s.Workspace), "workspace_invalid")
 			return
 		}
 	}

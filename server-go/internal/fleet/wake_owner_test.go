@@ -142,7 +142,7 @@ func TestAStandingAgentStartsOnAModelOffered(t *testing.T) {
 		}
 		asked = append(asked, who+" "+cur)
 		if cur == "acct:anthropic/claude-x" {
-			return "acct:codex/gpt-b", "pw code's model " + cur + " is not enabled for the AI connection, so the session runs on acct:codex/gpt-b"
+			return "acct:codex/gpt-b", "piko's model " + cur + " is not enabled for the AI connection, so the session runs on acct:codex/gpt-b"
 		}
 		return "", ""
 	}

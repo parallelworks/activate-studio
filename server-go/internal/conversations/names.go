@@ -39,10 +39,18 @@ func IsDefaultTitle(title, first string) bool {
 		return true
 	}
 	t := plainTitle(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(title), "..."), "…"))
-	if t == "" || t == "Untitled session" || strings.HasPrefix(t, "pw code in ") {
+	if t == "" || t == "Untitled session" || strings.HasPrefix(t, "piko in ") || strings.HasPrefix(t, "pw code in ") {
 		return true
 	}
 	return strings.HasPrefix(plainTitle(first), t) || strings.HasPrefix(plainTitle(titleCode.ReplaceAllString(first, "")), t)
+}
+
+// PikoReply reports whether a reply's model names piko as what answered:
+// "piko", or "piko · " and the model. Chats from before the rename have
+// "pw code" in its place.
+func PikoReply(model string) bool {
+	name, _, _ := strings.Cut(model, " · ")
+	return name == "piko" || strings.HasPrefix(model, "pw code")
 }
 
 // FirstMessage is the conversation's first message from a person.

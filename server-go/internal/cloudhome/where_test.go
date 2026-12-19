@@ -32,10 +32,10 @@ func TestWhere(t *testing.T) {
 	if got, want := Gone("/scratch/x", "c1", false, w), "/scratch/x on c1 does not exist."; got != want {
 		t.Errorf("Gone, never known = %q", got)
 	}
-	if got, want := StoreGone(3, "c1", w), "3 pw code sessions this Studio opened are no longer on c1. c1 is a cloud cluster: home there, where pw code keeps its sessions, is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed."; got != want {
+	if got, want := StoreGone(3, "c1", w), "3 piko sessions this Studio opened are no longer on c1. c1 is a cloud cluster: home there, where piko keeps its sessions, is on its own disks and can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed."; got != want {
 		t.Errorf("StoreGone = %q", got)
 	}
-	if got, want := StoreGone(0, "box", nil), "This pw code session is no longer on box."; got != want {
+	if got, want := StoreGone(0, "box", nil), "This piko session is no longer on box."; got != want {
 		t.Errorf("StoreGone, not cloud = %q", got)
 	}
 }

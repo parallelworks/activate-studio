@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import { toast } from '@parallelworks/ui'
 import createClient from 'openapi-fetch'
-import { createPwCodeApi, type PwCodePaths } from '@parallelworks/code'
+import { createPwCodeApi, type PwCodePaths } from '@parallelworks/piko'
 import { DirectoryPicker } from '../code/DirectoryPicker'
 import { PwCodeWords } from '../pwcode/PWCodeSession'
 import type { Target } from './addLibraryTarget'

@@ -110,7 +110,7 @@ func (m *Module) studioSection(ctx context.Context, r *http.Request, t *pwTarget
 		err = agentsmd.ApplyStudio(f, body)
 	}
 	if err != nil {
-		m.A.Log.Info("pw code chat: the Studio's section of AGENTS.md was not written; the session's prompt says the same", "folder", t.workspace, "why", apiMessage(err))
+		m.A.Log.Info("piko chat: the Studio's section of AGENTS.md was not written; the session's prompt says the same", "folder", t.workspace, "why", apiMessage(err))
 		return
 	}
 	m.pw.mu.Lock()

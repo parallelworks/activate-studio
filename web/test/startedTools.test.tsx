@@ -34,7 +34,7 @@ describe('what a chat says of the tools its session started with', () => {
   it('says why a session has none', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })))
     note({ session: 's1', continued: true, picked: true, toolsError: 'connection refused' })
-    expect(screen.getByText(/started without the Studio's tools, which pw code could not connect to \(connection refused\)/)).toBeInTheDocument()
+    expect(screen.getByText(/started without the Studio's tools, which piko could not connect to \(connection refused\)/)).toBeInTheDocument()
   })
 
   // One short line; the setup card and the reason are behind it.

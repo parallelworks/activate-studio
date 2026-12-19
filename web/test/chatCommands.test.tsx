@@ -59,8 +59,8 @@ const type = async (text: string) => {
 }
 const START = '/api/chat/pwcode/start/machines/studio/palette'
 
-describe('"/" in a pw code chat', () => {
-  it('lists what pw code has, and none of the Studio’s own', async () => {
+describe('"/" in a piko chat', () => {
+  it('lists what piko has, and none of the Studio’s own', async () => {
     render(<Harness />)
     await type('/')
     await waitFor(() => expect(names()).toEqual(['compact', 'plan', 'search-files', 'harbor:tide', 'mcp__harbor__ebb']))
@@ -69,7 +69,7 @@ describe('"/" in a pw code chat', () => {
     expect(asked.filter(u => u !== '/api/config')).toEqual([`${START}?own=1`, START])
   })
 
-  it('has pw code’s own commands until the machine answers, and where it does not', async () => {
+  it('has piko’s own commands until the machine answers, and where it does not', async () => {
     let answer = (_: unknown) => {}
     answers = url => (url.searchParams.get('own') ? OWN : new Promise(r => { answer = r }))
     render(<Harness />)

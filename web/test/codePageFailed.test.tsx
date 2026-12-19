@@ -60,6 +60,6 @@ describe('the Code page with the platform not answering', () => {
       expect(describeError(new ApiError({ status: 0, code }))).toMatch(/^[A-Z].* .*\.$/)
     }
     expect(describeError(new ApiError({ status: 502, code: 'internal', message: DOWN }))).toBe(DOWN)
-    expect(describeError({ error: 'pw code is busy', status: 409 })).toBe('pw code is busy')
+    expect(describeError({ error: 'piko is busy', status: 409 })).toBe('piko is busy')
   })
 })

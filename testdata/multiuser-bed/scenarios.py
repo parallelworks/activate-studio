@@ -1155,7 +1155,7 @@ def loose_parent():
 @scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
 def cluster_gone():
     cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")
-    fate = "teamcluster is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+    fate = "teamcluster is a cloud cluster: home there, where piko keeps its sessions, is deleted when the cluster is destroyed."
     u = "dan"
 
     def gone_of(t):
@@ -1196,7 +1196,7 @@ def cluster_gone():
     line = found[0].get("line", "") if found else ""
     convs = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
     n = len(convs)
-    want = f"{n} pw code sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
+    want = f"{n} piko sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
     check(f"{u}: the Code page says the sessions are gone, its two chats' among them, in one line", line == want and a in convs and b in convs, line or b_[:300])
     mach = found[0].get("machineId", "") if found else ""
 
@@ -1212,7 +1212,7 @@ def cluster_gone():
     # The chat goes on in a new session, and says why.
     t = send(u, a, "second, in chat a")
     g = gone_of(t)
-    want = f"This chat's pw code session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
+    want = f"This chat's piko session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
     check(f"{u}: chat a is answered in a new session", answered(t, u) and t.session not in (None, ta.session), t.said)
     check(f"{u}: and told why, in one line", g.startswith(want) and "with this chat's earlier messages" in g, g)
     st, j, b_ = call(u, "GET", "/api/code-page/sessions")
@@ -1224,7 +1224,7 @@ def cluster_gone():
         if a not in now:
             break
     line = found[0].get("line", "") if found else ""
-    want = ("A pw code session this Studio opened is no longer" if n == 2 else f"{n - 1} pw code sessions this Studio opened are no longer") + " on teamcluster."
+    want = ("A piko session this Studio opened is no longer" if n == 2 else f"{n - 1} piko sessions this Studio opened are no longer") + " on teamcluster."
     check(f"{u}: the Code page no longer names chat a's session, and still names chat b's", line.startswith(want) and a not in now and b in now, json.dumps(found)[:400])
 
 

@@ -46,7 +46,7 @@ function ToolsLine({ conversationId, link }: { conversationId: string; link: Cha
     if (link.continued && link.picked) {
       return (
         <NoticeCard tone="warning" onDismiss={() => setHidden(true)}>
-          This session started without the Studio's tools, which pw code could not connect to ({link.toolsError}). A session keeps the tools it started with: start a new one to try again.
+          This session started without the Studio's tools, which piko could not connect to ({link.toolsError}). A session keeps the tools it started with: start a new one to try again.
         </NoticeCard>
       )
     }

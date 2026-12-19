@@ -19,7 +19,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-describe('one name for a pw code chat and its session', () => {
+describe('one name for a piko chat and its session', () => {
   it('reads the names now and then, and the chats again only when one changed', async () => {
     const { readNames, useNames } = await import('../src/pwcode/chatNames')
     let reads = 0
@@ -59,8 +59,8 @@ describe('one name for a pw code chat and its session', () => {
     answer = { id: 'c1', title: 'Mesh study' }
     await rename('c1', 'Mesh study')
     expect(warned).toEqual([])
-    answer = { id: 'c1', title: 'Mesh study', sessionKeeps: 'The chat is renamed here. Its pw code session keeps its name for now.' }
+    answer = { id: 'c1', title: 'Mesh study', sessionKeeps: 'The chat is renamed here. Its piko session keeps its name for now.' }
     await rename('c1', 'Mesh study')
-    expect(warned).toEqual(['The chat is renamed here. Its pw code session keeps its name for now.'])
+    expect(warned).toEqual(['The chat is renamed here. Its piko session keeps its name for now.'])
   })
 })

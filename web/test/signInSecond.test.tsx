@@ -5,7 +5,7 @@ import { endSecondSignIn } from '../src/pwcode/signInSecond'
 
 const none = { state: 'none', host: 'platform.example' }
 const signedIn = { state: 'signed-in', account: 'alex', host: 'platform.example' }
-const unsigned = { state: 'signed_out', machine: 'box', machineId: 'studio', message: 'pw code on box is not signed in to ACTIVATE.' }
+const unsigned = { state: 'signed_out', machine: 'box', machineId: 'studio', message: 'piko on box is not signed in to ACTIVATE.' }
 const code = { state: 'waiting', machine: 'box', url: 'https://platform.example/device', code: 'WXYZ-1234' }
 
 /** The Studio: its own sign-in is approved at once, and now is how pw code
@@ -29,7 +29,7 @@ const signIn = async () => fireEvent.click(await screen.findByRole('button', { n
 beforeEach(() => endSecondSignIn())
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
-describe('pw code\'s sign-in after the Studio\'s', () => {
+describe('piko\'s sign-in after the Studio\'s', () => {
   it('goes on to it in the same place as step 2 of 2, and says when both are done', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let device: object = { state: 'none' }
@@ -39,7 +39,7 @@ describe('pw code\'s sign-in after the Studio\'s', () => {
     const { rerender } = render(<PlatformSignInPanel key="a" />)
     await signIn()
     const step = await screen.findByTestId('second-sign-in')
-    expect(step).toHaveTextContent('Step 2 of 2: sign pw code in on box')
+    expect(step).toHaveTextContent('Step 2 of 2: sign piko in on box')
     expect(step).toHaveTextContent('with a sign-in of its own')
     // It may open below the part of the page that shows.
     await waitFor(() => expect(shown).toHaveBeenLastCalledWith(expect.stringContaining('Step 2 of 2')))
@@ -49,7 +49,7 @@ describe('pw code\'s sign-in after the Studio\'s', () => {
     expect(await screen.findByTestId('pwcode-device-code')).toHaveTextContent('WXYZ-1234')
     device = { state: 'done', machine: 'box', user: 'alex' }
     await act(async () => { await vi.advanceTimersByTimeAsync(2500) })
-    expect(await screen.findByText('pw code is signed in too')).toBeInTheDocument()
+    expect(await screen.findByText('piko is signed in too')).toBeInTheDocument()
     expect(screen.queryByTestId('second-sign-in')).toBeNull()
   })
 
@@ -63,8 +63,8 @@ describe('pw code\'s sign-in after the Studio\'s', () => {
   })
 
   it.each([
-    ['pw code there is signed in already', { signIn: { state: 'signed_in', machine: 'box', machineId: 'studio' }, device: null, offered: true }],
-    ['pw code is off', { signIn: unsigned, device: null, offered: false }],
+    ['piko there is signed in already', { signIn: { state: 'signed_in', machine: 'box', machineId: 'studio' }, device: null, offered: true }],
+    ['piko is off', { signIn: unsigned, device: null, offered: false }],
     ['the machine cannot be reached', { signIn: { state: 'unknown', unreached: true, machine: 'box' }, device: null, offered: true }],
     ['nothing is asked of machines', { signIn: null, device: null, offered: false }],
   ])('is never shown where %s', async (_, now) => {
@@ -74,7 +74,7 @@ describe('pw code\'s sign-in after the Studio\'s', () => {
     await waitFor(() => expect(asked.some(a => a.includes('/signin/now'))).toBe(true))
     await act(async () => { await new Promise(r => setTimeout(r, 50)) })
     expect(screen.queryByText(/Step 2/)).toBeNull()
-    expect(screen.queryByText('pw code is signed in too')).toBeNull()
+    expect(screen.queryByText('piko is signed in too')).toBeNull()
   })
 
   it('is not asked for on a page opened by someone signed in before', async () => {

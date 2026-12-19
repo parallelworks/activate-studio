@@ -96,7 +96,7 @@ func (m *Module) ownStart(r *http.Request, out *libraryStart) error {
 			// Said plainly already: a sign-in, a setting.
 			return pwErr(409, ae.Message)
 		}
-		m.A.Log.Warn("pw code chat here: pw code did not answer", "err", err.Error())
+		m.A.Log.Warn("piko chat here: piko did not answer", "err", err.Error())
 		return pwErr(409, m.notAnswering(""))
 	}
 	if st := jsonv.Obj(here.status); st != nil {
@@ -158,7 +158,7 @@ func (m *Module) machineStart(r *http.Request, f kb.FolderAt, out *libraryStart)
 	name := remote.ShortName(f.Site)
 	if f.SSH {
 		if f.Daemon == "" {
-			return pwErr(409, name+" runs no pw code for your account now. Start it there (pw code, then /rc), then try again.")
+			return pwErr(409, name+" runs no piko for your account now. Start it there (pw code, then /rc), then try again.")
 		}
 		if here, err := m.pwcodeHereWithin(r.Context(), r, placeFresh); err == nil && here.daemonID == f.Daemon {
 			return m.ownStart(r, out)
@@ -169,7 +169,7 @@ func (m *Module) machineStart(r *http.Request, f kb.FolderAt, out *libraryStart)
 	}
 	ms, _, err := codesessions.PlatformListing(r, m.pf)
 	if err != nil {
-		return pwErr(502, "ACTIVATE did not list your pw code machines: "+firstLine(apiMessage(err), 300))
+		return pwErr(502, "ACTIVATE did not list your piko machines: "+firstLine(apiMessage(err), 300))
 	}
 	var on []*jsonv.Object
 	for _, mach := range ms {
@@ -193,22 +193,22 @@ func (m *Module) machineStart(r *http.Request, f kb.FolderAt, out *libraryStart)
 	}
 	switch {
 	case len(on) == 0:
-		return pwErr(409, name+" has no pw code connected to ACTIVATE as you. Start it there (pw code, then /rc), then try again.")
+		return pwErr(409, name+" has no piko connected to ACTIVATE as you. Start it there (pw code, then /rc), then try again.")
 	case len(on) > 1:
-		return pwErr(409, "ACTIVATE lists more than one pw code machine named "+name+" to you, and the Studio does not guess which one this library is on.")
+		return pwErr(409, "ACTIVATE lists more than one piko machine named "+name+" to you, and the Studio does not guess which one this library is on.")
 	}
 	mach := on[0]
 	if here, err := m.pwcodeHereWithin(r.Context(), r, placeFresh); err == nil && m.startIsOwn(mach, here) {
 		return m.ownStart(r, out)
 	}
 	if started, _ := jsonv.Path(mach, "remoteStart").(bool); jsonv.String(jsonv.Path(mach, "status")) != "connected" || !started {
-		return pwErr(409, name+" does not take new sessions from ACTIVATE now. Start pw code there, then try again.")
+		return pwErr(409, name+" does not take new sessions from ACTIVATE now. Start piko there, then try again.")
 	}
 	shown := codesessions.ClaudeCodeShown(r, mach)
 	out.machine, out.name = jsonv.String(jsonv.Path(mach, "id")), firstNonEmpty(jsonv.String(jsonv.Path(mach, "name")), name)
 	out.claudeAllowed, out.claudeInstalled = jsonv.Path(shown, "claudeCodeAllowed"), jsonv.Path(shown, "claudeInstalled")
 	if !pwcode.IsRouteID(out.machine) {
-		return pwErr(409, "The Studio cannot name the pw code machine on "+name+".")
+		return pwErr(409, "The Studio cannot name the piko machine on "+name+".")
 	}
 	return nil
 }
@@ -234,7 +234,7 @@ func (m *Module) machineIs(r *http.Request, mach *jsonv.Object, f kb.FolderAt) (
 		}
 		cs, err := m.bridgeClusters()(r, key)
 		if err != nil {
-			return false, pwErr(502, firstLine(apiMessage(err), 300)+", so the Studio cannot tell which pw code machine this library is on.")
+			return false, pwErr(502, firstLine(apiMessage(err), 300)+", so the Studio cannot tell which piko machine this library is on.")
 		}
 		owners := map[string]bool{}
 		for _, c := range cs {

@@ -55,7 +55,7 @@ func TestClaudeCodeAccountsTurnedOffAreNeitherOfferedNorReached(t *testing.T) {
 	defer f.mu.Unlock()
 	for _, a := range f.asked {
 		if strings.Contains(a, "claude-code") {
-			t.Errorf("pw code was asked: %s", a)
+			t.Errorf("piko was asked: %s", a)
 		}
 	}
 }

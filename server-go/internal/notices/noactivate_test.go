@@ -46,6 +46,6 @@ func TestDelegatedNoticesNeedActivate(t *testing.T) {
 	}
 	platform, local = false, true
 	if n := got(); n != 1 {
-		t.Fatal("with this computer's pw code:", n)
+		t.Fatal("with this computer's piko:", n)
 	}
 }

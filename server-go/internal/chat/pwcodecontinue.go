@@ -56,7 +56,7 @@ type pwHere struct {
 func (m *Module) pwcodeDaemon(r *http.Request) (pwcode.Client, string, error) {
 	s := pwSites()
 	if s == nil {
-		return nil, "", pwErr(409, "pw code is not set up on this Studio.")
+		return nil, "", pwErr(409, "piko is not set up on this Studio.")
 	}
 	if !m.A.Cfg.AuthEnabled() {
 		if err := m.localPWCodeRefused(); err != nil {
@@ -65,15 +65,15 @@ func (m *Module) pwcodeDaemon(r *http.Request) (pwcode.Client, string, error) {
 		return s.Daemon.Local(), m.pwSite(), nil
 	}
 	if user(r) == nil {
-		return nil, "", pwErr(401, "Sign in to use pw code.")
+		return nil, "", pwErr(401, "Sign in to use piko.")
 	}
 	key := m.viewerPlatformKey(r)
 	if key == "" {
-		return nil, "", pwErr(409, "pw code runs as you: sign in with ACTIVATE under Settings, Accounts.")
+		return nil, "", pwErr(409, "piko runs as you: sign in with ACTIVATE under Settings, Accounts.")
 	}
 	site := m.pwSite()
 	if site == "" {
-		return nil, "", pwErr(409, "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your pw code.")
+		return nil, "", pwErr(409, "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your piko.")
 	}
 	return s.Daemon.Remote(site, key), site, nil
 }
@@ -96,7 +96,7 @@ func (m *Module) pwcodeHere(ctx context.Context, r *http.Request) (*pwHere, erro
 	}
 	st := pwSites().Daemon.Status(ctx, client)
 	if st == nil {
-		return nil, pwErr(502, "Your pw code daemon did not answer.")
+		return nil, pwErr(502, "Your piko daemon did not answer.")
 	}
 	// Where Claude Code accounts are off unless in use, whether this
 	// person's pw code already has some, which keeps them on for them.
@@ -227,7 +227,7 @@ func continuedHistory(items []any, model string, now string) (msgs []conversatio
 			}
 		case "error":
 			if t := strings.TrimSpace(str("text")); t != "" {
-				cur().text = append(cur().text, "pw code reported an error: "+t)
+				cur().text = append(cur().text, "piko reported an error: "+t)
 			}
 		case "tool_call":
 			t := cur()
@@ -253,7 +253,7 @@ func continuedHistory(items []any, model string, now string) (msgs []conversatio
 		dropped = len(turns) - continueTurns
 		turns = turns[dropped:]
 	}
-	shown := "pw code"
+	shown := "piko"
 	if model != "" {
 		shown += " · " + model
 	}
@@ -280,7 +280,7 @@ func continuedHistory(items []any, model string, now string) (msgs []conversatio
 // link to all of it on the Code page.
 func continueNote(v *codesessions.View, dropped int, extra ...string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Continued from the pw code session **%s** on %s", strings.ReplaceAll(v.Title, "*", ""), v.Machine)
+	fmt.Fprintf(&b, "Continued from the piko session **%s** on %s", strings.ReplaceAll(v.Title, "*", ""), v.Machine)
 	if v.Workspace != "" {
 		fmt.Fprintf(&b, ", in `%s`", strings.ReplaceAll(shortWorkspace(v.Workspace), "`", ""))
 	}
@@ -314,14 +314,14 @@ func shortWorkspace(p string) string {
 // question is always asked, and says more when the session is open on
 // another host or at work.
 func continueConfirm(status, liveHost string) string {
-	base := "Your messages from this chat go to the same session. If it is also open in a terminal or in PW Code on the web, messages from there go to it too."
+	base := "Your messages from this chat go to the same session. If it is also open in a terminal or in piko on the web, messages from there go to it too."
 	switch status {
 	case "live_elsewhere":
 		where := "another machine"
 		if liveHost != "" {
 			where = liveHost
 		}
-		return "This session is open in another pw code on " + where + ", and pw code lets only one run it at a time: the chat can drive it once that one lets it go (pw code daemon status there shows it, pw code daemon stop closes it). " + base
+		return "This session is open in another piko on " + where + ", and piko lets only one run it at a time: the chat can drive it once that one lets it go (pw code daemon status there shows it, pw code daemon stop closes it). " + base
 	case "running":
 		return "This session is working on a reply now. The chat follows from your next message. " + base
 	case "awaiting_approval":
@@ -413,7 +413,7 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 		d, err := pwcode.GetSession(ctx, here.client, in.Session)
 		var de *pwcode.DaemonError
 		if errors.As(err, &de) && de.Status == http.StatusNotFound {
-			return pwErr(404, "pw code on "+firstNonEmpty(here.hostname, mach.Name)+" does not have this session for you.")
+			return pwErr(404, "piko on "+firstNonEmpty(here.hostname, mach.Name)+" does not have this session for you.")
 		} else if err != nil {
 			return err
 		}
@@ -430,7 +430,7 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 			if status == "live_elsewhere" {
 				return pwErr(409, heldWhy(liveHost))
 			}
-			return pwErr(502, "pw code did not open the session here: "+apiMessage(err))
+			return pwErr(502, "piko did not open the session here: "+apiMessage(err))
 		}
 		model := jsonv.String(jsonv.Path(d, "model"))
 		link := &conversations.PWCodeLink{Site: here.site, Session: in.Session, Workspace: jsonv.String(jsonv.Path(d, "workspace")),
@@ -442,7 +442,7 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 			link.Model = firstNonEmpty(jsonv.String(jsonv.Path(st, "model")), model)
 		}
 		// The Studio's tools, when the session has the studio server.
-		tools := reqbody.O("connected", false, "count", 0, "note", "This session began outside the Studio, so it has its own tools and not the Studio's library tools: pw code cannot add them to a session that already exists.")
+		tools := reqbody.O("connected", false, "count", 0, "note", "This session began outside the Studio, so it has its own tools and not the Studio's library tools: piko cannot add them to a session that already exists.")
 		if s, err := studioMCPState(ctx, here.client, in.Session); err == nil && s != nil {
 			if ck := ensureStudioMCP(ctx, here.client, in.Session, specNames(m.chatTools(r, true))); ck.OK {
 				link.MCPURL = jsonv.String(jsonv.Path(s, "url"))
@@ -466,7 +466,7 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 		title := v.Title
 		c := m.Conv.CreateWith(&title, owner, msgs, link)
 		m.sessionNamed(c, d)
-		m.A.Log.Info("pw code chat: continued a session from the Code page", "session", in.Session, "conversation", c.ID, "status", status)
+		m.A.Log.Info("piko chat: continued a session from the Code page", "session", in.Session, "conversation", c.ID, "status", status)
 		return reqbody.OK(w, reqbody.O("conversationId", c.ID, "tools", tools))
 	})
 }
@@ -480,14 +480,14 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTarget, l *conversations.PWCodeLink) error {
 	where := firstNonEmpty(l.MachineName, l.Site)
 	if l.Site != t.site {
-		return pwErr(409, "This chat continues a pw code session on "+where+", which this Studio does not reach for you.")
+		return pwErr(409, "This chat continues a piko session on "+where+", which this Studio does not reach for you.")
 	}
 	d, err := pwcode.GetSession(ctx, t.client, l.Session)
 	var de *pwcode.DaemonError
 	if errors.As(err, &de) && de.Status == http.StatusNotFound {
 		if !t.relay && pwcode.NotStored(err) {
 			// pw code on the machine answered: it no longer has the session.
-			line := "The pw code session this chat continues is no longer on " + where
+			line := "The piko session this chat continues is no longer on " + where
 			if s := pwSites(); s != nil && l.Workspace != "" {
 				if ok, err := s.FolderThere(ctx, t.site, m.viewerPlatformKey(r), l.Workspace); err == nil && !ok {
 					line += ", and its folder " + l.Workspace + " is gone"
@@ -499,12 +499,12 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 			}
 			return pwErr(409, line+" Start a new chat to go on.")
 		}
-		return pwErr(409, "The pw code session this chat continues is no longer on "+where+", or ACTIVATE does not reach that machine for you now. Start a new chat to go on.")
+		return pwErr(409, "The piko session this chat continues is no longer on "+where+", or ACTIVATE does not reach that machine for you now. Start a new chat to go on.")
 	} else if err != nil {
 		return err
 	}
 	if jsonv.String(jsonv.Path(d, "archivedAt")) != "" {
-		return pwErr(409, "The pw code session this chat continues was archived. Restore it in ACTIVATE to go on here, or start a new chat.")
+		return pwErr(409, "The piko session this chat continues was archived. Restore it in ACTIVATE to go on here, or start a new chat.")
 	}
 	status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))
 	if t.relay {
@@ -538,7 +538,7 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 	}
 	if s, err := studioMCPState(ctx, t.client, l.Session); err == nil && s != nil {
 		if ck := ensureStudioMCP(ctx, t.client, l.Session, specNames(m.chatTools(r, true))); !ck.OK {
-			m.A.Log.Warn("pw code chat: a continued session's studio server did not connect", "session", l.Session, "detail", ck.Detail)
+			m.A.Log.Warn("piko chat: a continued session's studio server did not connect", "session", l.Session, "detail", ck.Detail)
 		}
 	}
 	return nil
@@ -602,13 +602,13 @@ func (m *Module) continueRelayed(w http.ResponseWriter, r *http.Request, mach *c
 	title := v.Title
 	c := m.Conv.CreateWith(&title, owner, msgs, link)
 	m.sessionNamed(c, d)
-	m.A.Log.Info("pw code chat: continued a session on another machine through the platform", "session", session, "conversation", c.ID, "status", status)
+	m.A.Log.Info("piko chat: continued a session on another machine through the platform", "session", session, "conversation", c.ID, "status", status)
 	toolsNote := "This session runs on " + mach.Name + " and keeps its own tools there, not the Studio's library tools."
 	switch {
 	case has:
-		toolsNote = "This session runs on " + mach.Name + ", where pw code has this Studio's tools."
+		toolsNote = "This session runs on " + mach.Name + ", where piko has this Studio's tools."
 	case set:
-		toolsNote = "This session runs on " + mach.Name + ". pw code there has this Studio's tools now; one that opened before they were added keeps its own."
+		toolsNote = "This session runs on " + mach.Name + ". piko there has this Studio's tools now; one that opened before they were added keeps its own."
 	}
 	return reqbody.OK(w, reqbody.O("conversationId", c.ID, "relay", true,
 		"tools", reqbody.O("connected", has, "count", 0, "note", toolsNote)))

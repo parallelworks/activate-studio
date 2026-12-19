@@ -79,7 +79,7 @@ async function chooseMachine(name: RegExp) {
 beforeEach(() => { forgetStarts(); localStorage.clear(); chat.isStreaming = false })
 afterEach(() => { vi.unstubAllGlobals() })
 
-describe('where a new pw code chat starts', () => {
+describe('where a new piko chat starts', () => {
   it('shows the machine and folder the Studio starts it in, and sends nothing for them but auto', async () => {
     const asked = studio()
     render(<Chat kept />)
@@ -145,7 +145,7 @@ describe('where a new pw code chat starts', () => {
     expect(screen.queryByTestId('machine-tools-command')).toBeNull()
   })
 
-  it('is there only while pw code answers a chat with no session, right over the composer', async () => {
+  it('is there only while piko answers a chat with no session, right over the composer', async () => {
     studio()
     const { rerender, container } = render(<Chat id="c1" />)
     await machineChip()
@@ -159,7 +159,7 @@ describe('where a new pw code chat starts', () => {
     expect(screen.queryByTestId('pwcode-start')).toBeNull()
   })
 
-  it('is not there where the Studio has no pw code for the person', async () => {
+  it('is not there where the Studio has no piko for the person', async () => {
     studio({ available: false, machines: [] })
     render(<Chat />)
     await act(async () => { await new Promise(r => setTimeout(r, 200)) })
@@ -253,7 +253,7 @@ describe('where a new pw code chat starts', () => {
     expect(await folderChip()).toHaveTextContent('reviewer')
     expect(screen.queryByTestId('pwcode-start-persona')).toBeNull()
     await chooseMachine(/gpu/)
-    expect(await screen.findByTestId('pwcode-start-persona')).toHaveTextContent("The reviewer persona works only on this Studio's own pw code machine")
+    expect(await screen.findByTestId('pwcode-start-persona')).toHaveTextContent("The reviewer persona works only on this Studio's own piko machine")
     rerender(<Chat />)
     await waitFor(() => expect(screen.queryByTestId('pwcode-start-persona')).toBeNull())
   })
@@ -639,9 +639,9 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
   })
 })
 
-describe('a machine whose pw code is not signed in to ACTIVATE', () => {
-  const message = 'pw code on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign pw code in on gpu and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on gpu.\n\nOr sign it in by hand:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser.\n3. Press Check again.'
-  const unsignedGpu = { ...gpu, signIn: { state: 'signed_out', machine: 'gpu', machineId: 'm2', label: 'pw code not signed in to ACTIVATE', message } }
+describe('a machine whose piko is not signed in to ACTIVATE', () => {
+  const message = 'piko on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign piko in on gpu and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on gpu.\n\nOr sign it in by hand:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser.\n3. Press Check again.'
+  const unsignedGpu = { ...gpu, signIn: { state: 'signed_out', machine: 'gpu', machineId: 'm2', label: 'piko not signed in to ACTIVATE', message } }
 
   it('is marked in the machine menu, and chosen, says so with the steps before a first message', async () => {
     studio({ machines: [own, unsignedGpu] })
@@ -649,7 +649,7 @@ describe('a machine whose pw code is not signed in to ACTIVATE', () => {
     fireEvent.click(await machineChip())
     const rows = await menuRows()
     const row = rows.find(r => /^gpu/.test(r.textContent ?? ''))
-    expect(row).toHaveTextContent('pw code not signed in to ACTIVATE')
+    expect(row).toHaveTextContent('piko not signed in to ACTIVATE')
     expect(row?.querySelector('[data-testid="pwcode-signin-mark"]')).not.toBeNull()
     expect(rows[0].querySelector('[data-testid="pwcode-signin-mark"]')).toBeNull()
     fireEvent.click(row as HTMLElement)
@@ -658,7 +658,7 @@ describe('a machine whose pw code is not signed in to ACTIVATE', () => {
     expect(note.querySelector('code')?.textContent).toBe('pw auth platform.example')
     // Signing it in from the Studio is offered first, after the line that says why.
     const offer = within(note).getByTestId('pwcode-device-start')
-    expect(offer).toHaveTextContent('Sign pw code in on gpu')
+    expect(offer).toHaveTextContent('Sign piko in on gpu')
     expect(offer.compareDocumentPosition(within(note).getByText('Open a terminal on gpu.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
@@ -682,8 +682,8 @@ describe('a machine whose pw code is not signed in to ACTIVATE', () => {
   })
 })
 
-describe('how pw code on the machine stands, as the page opens', () => {
-  const message = 'pw code on box is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign pw code in on box and approve the code it shows in your browser, as yourself.\n\nOr sign it in by hand:\n\n1. Open a terminal on box.'
+describe('how piko on the machine stands, as the page opens', () => {
+  const message = 'piko on box is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign piko in on box and approve the code it shows in your browser, as yourself.\n\nOr sign it in by hand:\n\n1. Open a terminal on box.'
   const unsigned = { state: 'signed_out', machine: 'box', machineId: 'studio', message }
   const signedIn = { state: 'signed_in', machine: 'box', machineId: 'studio', user: 'alex' }
 
@@ -691,11 +691,11 @@ describe('how pw code on the machine stands, as the page opens', () => {
     let signIn: object = { state: 'checking', machine: 'box', machineId: 'studio' }
     const asked = studio({ now: () => ({ signIn, device: null }), check: () => signedIn, listing: new Promise(() => {}) })
     render(<Chat id="c1" />)
-    expect(await screen.findByTestId('pwcode-start-checking')).toHaveTextContent('Checking whether pw code on box is signed in')
+    expect(await screen.findByTestId('pwcode-start-checking')).toHaveTextContent('Checking whether piko on box is signed in')
     expect(holdForSignIn(document)).toBe(false)
     signIn = unsigned
     const note = await screen.findByTestId('pwcode-start-signin', {}, { timeout: 3000 })
-    expect(note).toHaveTextContent('pw code on box is not signed in to ACTIVATE')
+    expect(note).toHaveTextContent('piko on box is not signed in to ACTIVATE')
     expect(screen.queryByTestId('pwcode-start-checking')).toBeNull()
     // A send is held, and looks for a sign-in made at the machine meanwhile.
     expect(holdForSignIn(document)).toBe(true)
@@ -712,7 +712,7 @@ describe('how pw code on the machine stands, as the page opens', () => {
     // At once, from what /now said: the code is not asked for again first.
     expect(await screen.findByTestId('pwcode-device-code')).toHaveTextContent('WXYZ-1234')
     const note = screen.getByTestId('pwcode-start-signin')
-    expect(note).not.toHaveTextContent('Press Sign pw code in on')
+    expect(note).not.toHaveTextContent('Press Sign piko in on')
     expect(screen.queryByText('Or sign it in by hand')).toBeNull()
     expect(screen.queryByTestId('pwcode-signin-check')).toBeNull()
   })

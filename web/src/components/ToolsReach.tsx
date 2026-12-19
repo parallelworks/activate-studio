@@ -46,7 +46,7 @@ function HttpsReach({ tools }: { tools: MachineTools }) {
   }
   return (
     <div className="tools-reach warn" data-testid="tools-reach" data-state="failed">
-      <p>{tools.machine} cannot reach this Studio over HTTPS, so its pw code would not reach the Studio's tools. {reach.why}</p>
+      <p>{tools.machine} cannot reach this Studio over HTTPS, so its piko would not reach the Studio's tools. {reach.why}</p>
       <p><Button variant="secondary" size="sm" loading={busy} disabled={busy} onClick={() => void ask(true)}>Check again</Button></p>
     </div>
   )

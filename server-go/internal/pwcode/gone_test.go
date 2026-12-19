@@ -10,10 +10,10 @@ import (
 
 func TestFolderGone(t *testing.T) {
 	for said, want := range map[string]string{
-		`pw code daemon: this session's workspace "/home/ann/studio-chat" no longer exists; pick the session from /resume in pw code to continue it in another directory`: "/home/ann/studio-chat",
-		`pw code daemon: workspace "/home/ann/x" does not exist`:  "/home/ann/x",
-		`pw code daemon: directory "/home/ann/y" does not exist`:  "/home/ann/y",
-		`pw code daemon: directory "/home/ann/y" is not readable`: "",
+		`piko daemon: this session's workspace "/home/ann/studio-chat" no longer exists; pick the session from /resume in piko to continue it in another directory`: "/home/ann/studio-chat",
+		`piko daemon: workspace "/home/ann/x" does not exist`:  "/home/ann/x",
+		`piko daemon: directory "/home/ann/y" does not exist`:  "/home/ann/y",
+		`piko daemon: directory "/home/ann/y" is not readable`: "",
 		`model is required`: "",
 	} {
 		if got := FolderGone(&DaemonError{Message: said, Status: 422}); got != want {

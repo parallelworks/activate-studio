@@ -288,7 +288,7 @@ describe('askChat', () => {
     expect(a.stop).toHaveBeenCalled()
   })
 
-  it('reads the reply from the pw code session a new chat passes to', async () => {
+  it('reads the reply from the piko session a new chat passes to', async () => {
     vi.useFakeTimers()
     const studio = chat(null)
     setAnswerer('studio', studio)

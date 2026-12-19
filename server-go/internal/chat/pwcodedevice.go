@@ -22,7 +22,7 @@ const deviceWait = 25 * time.Second
 func (m *Module) deviceTarget(r *http.Request, machine string) (cluster, name, key string, err error) {
 	key, ok := m.signInCheckable(r)
 	if !ok {
-		return "", "", "", pwErr(409, "This Studio signs pw code in only for someone signed in with ACTIVATE here: sign in under Settings, Accounts first.")
+		return "", "", "", pwErr(409, "This Studio signs piko in only for someone signed in with ACTIVATE here: sign in under Settings, Accounts first.")
 	}
 	cluster, name, err = m.clusterFor(r, strings.TrimSpace(machine))
 	return cluster, name, key, err
@@ -32,7 +32,7 @@ func (m *Module) pwcodeDeviceRoutes(h func(pattern string, fn func(http.Response
 	// Starts the sign-in, or answers the one already waiting.
 	h("POST /api/chat/pwcode/signin/device", func(w http.ResponseWriter, r *http.Request) error {
 		if bridgeCrossSite(r) {
-			return pwErr(403, "Sign pw code in from this Studio's own pages.")
+			return pwErr(403, "Sign piko in from this Studio's own pages.")
 		}
 		b, err := reqbody.Read(r)
 		if err != nil {
@@ -40,7 +40,7 @@ func (m *Module) pwcodeDeviceRoutes(h func(pattern string, fn func(http.Response
 		}
 		u := user(r)
 		if u == nil || u.Username == "" {
-			return pwErr(401, "Sign in to sign pw code in.")
+			return pwErr(401, "Sign in to sign piko in.")
 		}
 		cluster, name, key, err := m.deviceTarget(r, b.Str("machine"))
 		if err != nil {
@@ -56,17 +56,17 @@ func (m *Module) pwcodeDeviceRoutes(h func(pattern string, fn func(http.Response
 			n, failed, err := d.ReauthenticateLive(ctx, cluster, key)
 			switch {
 			case err != nil:
-				m.A.Log.Warn("pw code sign-in: the live sessions were not told", "machine", name, "err", err.Error())
+				m.A.Log.Warn("piko sign-in: the live sessions were not told", "machine", name, "err", err.Error())
 			case len(failed) > 0:
-				m.A.Log.Warn("pw code sign-in: some live sessions did not take it", "machine", name, "took", n, "failed", strings.Join(failed, "; "))
+				m.A.Log.Warn("piko sign-in: some live sessions did not take it", "machine", name, "took", n, "failed", strings.Join(failed, "; "))
 			default:
-				m.A.Log.Info("pw code sign-in: done", "machine", name, "sessions", n)
+				m.A.Log.Info("piko sign-in: done", "machine", name, "sessions", n)
 			}
 		})
 		if err != nil {
 			return pwErr(409, err.Error())
 		}
-		m.A.Log.Info("pw code sign-in: started", "user", u.Username, "machine", name, "state", st.State)
+		m.A.Log.Info("piko sign-in: started", "user", u.Username, "machine", name, "state", st.State)
 		return reqbody.OK(w, st)
 	})
 	// How it stands, for any tab of the viewer's.

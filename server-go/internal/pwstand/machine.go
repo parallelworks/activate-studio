@@ -85,9 +85,9 @@ func (m *Machine) Run(args []string) int {
 		return 0
 	case args[0] == "auth" && strings.Contains(a, "--with-api-key"):
 		return m.withKey()
-	case a == "code daemon status":
+	case a == "code daemon status" || a == "piko daemon status":
 		return m.status()
-	case a == "code daemon stop":
+	case a == "code daemon stop" || a == "piko daemon stop":
 		return m.stop()
 	case args[0] == "context":
 		return m.contexts()

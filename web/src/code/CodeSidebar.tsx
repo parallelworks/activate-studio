@@ -18,7 +18,7 @@ import {
   useCompactAgo,
   useResumeClock,
   useSessionList,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import {
   ConversationSidebar,
   type ConversationSidebarGroup,
@@ -40,7 +40,7 @@ import { rowShortcut, useCodeSessionActions } from './sessionMenu'
 
 /**
  * The Code page's list of sessions, as PW Code on the web's sidebar lists
- * them (its AgentsSidebar): the sections @parallelworks/code makes (what
+ * them (its AgentsSidebar): the sections @parallelworks/piko makes (what
  * needs you, pinned, the reader's own groups, then by when, and archived
  * last), each row with its state, machine and pull requests, the row's
  * menu and keys, and a rail of live sessions when the list is folded away.
@@ -50,6 +50,7 @@ import { rowShortcut, useCodeSessionActions } from './sessionMenu'
 type SidebarGroup = ConversationSidebarGroup<PageSession> & { label: string }
 
 const SIDEBAR_KEY = 'studio.code.sidebar'
+const SEARCH = 'Search sessions'
 
 export function CodeSidebar({ open, onOpen, onNewSession, delegated, onlyDelegated, onOnlyDelegated, inChat, onChat, extraMenu, collapsed, onToggle, drawer }: {
   /** The session that is open, which the list marks. */
@@ -129,7 +130,7 @@ export function CodeSidebar({ open, onOpen, onNewSession, delegated, onlyDelegat
   const groups: SidebarGroup[] = onlyDelegated
     ? [{ key: 'delegated', label: 'Delegated by a chat', items: query ? found(delegatedHere) : delegatedHere }].filter(g => g.items.length > 0)
     : query
-      ? [{ key: 'search', label: t('sidebar.search'), items: found(list.sessions) }].filter(g => g.items.length > 0)
+      ? [{ key: 'search', label: SEARCH, items: found(list.sessions) }].filter(g => g.items.length > 0)
       : list.sections.map(toGroup)
   const groupMenus = new Map(list.sections.filter(s => s.group).map(s => [s.key, toMenu(list.groupMenu(s.group!))]))
 
@@ -145,14 +146,14 @@ export function CodeSidebar({ open, onOpen, onNewSession, delegated, onlyDelegat
         collapsed={collapsed}
         onToggle={onToggle}
         toggleLabels={{ open: t('sidebar.open'), close: t('sidebar.close') }}
-        resize={{ storageKey: SIDEBAR_KEY, label: t('sidebar.resize'), hint: t('sidebar.resizeHint') }}
+        resize={{ storageKey: SIDEBAR_KEY, label: 'Resize session list', hint: 'Drag to resize; double-click to reset' }}
         drawer={drawer}
         top={!collapsed && (list.searchable || delegatedHere.length > 0 || onlyDelegated) && (
           <div className="code-sidebar-search">
-            {list.searchable && <SearchInput value={search} onValueChange={setSearch} label={t('sidebar.search')} placeholder={t('sidebar.search')} />}
+            {list.searchable && <SearchInput value={search} onValueChange={setSearch} label={SEARCH} placeholder={SEARCH} />}
             {(delegatedHere.length > 0 || onlyDelegated) && (
               <Button variant={onlyDelegated ? 'primary' : 'secondary'} size="sm" aria-pressed={onlyDelegated} data-testid="code-only-delegated"
-                title="Work a chat handed to pw code, in a library folder" onClick={() => onOnlyDelegated(!onlyDelegated)}>
+                title="Work a chat handed to piko, in a library folder" onClick={() => onOnlyDelegated(!onlyDelegated)}>
                 Delegated ({delegatedHere.length})
               </Button>
             )}

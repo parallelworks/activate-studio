@@ -62,7 +62,7 @@ func TestTheCodePageWithoutActivateAsksToSignIn(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			if len(asked) != 0 {
-				t.Fatalf("this computer's pw code was asked: %v", asked)
+				t.Fatalf("this computer's piko was asked: %v", asked)
 			}
 		})
 	}

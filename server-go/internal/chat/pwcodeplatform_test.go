@@ -26,7 +26,7 @@ func TestChatRefusesPWCodeOnAnotherPlatform(t *testing.T) {
 	if studio == "" {
 		t.Fatal("the test Studio is on no platform")
 	}
-	want := "pw code on this computer runs on other.example; this Studio uses " + studio + "."
+	want := "piko on this computer runs on other.example; this Studio uses " + studio + "."
 	c := m.Conv.Create(nil, "")
 	say := func() string {
 		return post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "engine": "pwcode",
@@ -37,7 +37,7 @@ func TestChatRefusesPWCodeOnAnotherPlatform(t *testing.T) {
 		t.Fatalf("%s", sse)
 	}
 	if len(f.created) != 0 || len(f.messages) != 0 || f.attached != 0 {
-		t.Fatalf("pw code was sent %v %v", f.created, f.messages)
+		t.Fatalf("piko was sent %v %v", f.created, f.messages)
 	}
 	// The menu greys it, with why and where.
 	out := get(t, base+"/api/chat/engine")

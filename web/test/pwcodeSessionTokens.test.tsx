@@ -17,7 +17,7 @@ const live = {
 }
 const listed = [{ id: 'task-1', agentType: 'explore', description: 'Read the library notes', usage: { inputTokens: 3000, outputTokens: 400, latestInputTokens: 3000 } }]
 
-describe("a pw code session's tokens", () => {
+describe("a piko session's tokens", () => {
   it('splits the totals into the main conversation and each subagent, from the latest frame', () => {
     const t = sessionTokens({ live, stored: [{ inputTokens: 24690, outputTokens: 1356 }], subagents: listed })
     expect(t.total).toEqual({ input: 28690, output: 1856 })
@@ -46,7 +46,7 @@ describe("a pw code session's tokens", () => {
     expect(t.main).toEqual({ input: 0, output: 0 })
   })
 
-  it("reads the context from pw code's status line as the terminal writes it", () => {
+  it("reads the context from piko's status line as the terminal writes it", () => {
     expect(parseContextLine('15.2K/200.0K ctx · ~$0.0421')).toEqual({ used: 15200, limit: 200000, usedText: '15.2K', limitText: '200.0K' })
     expect(parseContextLine('~1.2K/~1.0M ctx')).toMatchObject({ used: 1200, limit: 1_000_000, usedText: '~1.2K', limitText: '~1.0M' })
     expect(parseContextLine('812 ctx')).toEqual({ used: 812, limit: null, usedText: '812', limitText: null })

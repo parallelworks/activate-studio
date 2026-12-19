@@ -14,7 +14,7 @@ beforeEach(() => { forgetEngines() })
 describe("A continued chat's opening note", () => {
   const chat = () => ({
     id: 'c4',
-    messages: [{ id: 'note-continued-1', content: 'Continued from the pw code session **x** on box-a. Messages you send here go to that session. [See the session on the Code page](#view=code?machine=m1&session=s1)' }],
+    messages: [{ id: 'note-continued-1', content: 'Continued from the piko session **x** on box-a. Messages you send here go to that session. [See the session on the Code page](#view=code?machine=m1&session=s1)' }],
   })
 
   it('says where messages go as what answers the chat changes', () => {
