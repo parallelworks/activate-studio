@@ -25,7 +25,7 @@ const TITLES: Record<StepId, string> = {
   signin: 'Sign in with ACTIVATE',
   data: 'Move your data',
   index: 'Add an index',
-  pwcode: 'Use pw code',
+  pwcode: 'Use piko',
 }
 
 /** Whose checklist this browser shows: the person signed in to this
@@ -151,8 +151,8 @@ export function GettingStarted() {
     switch (s.id) {
       case 'signin':
         return list.single
-          ? 'Optional here. It adds pw code, clusters and buckets.'
-          : 'The Studio then reaches your clusters, buckets and pw code as you.'
+          ? 'Optional here. It adds piko, clusters and buckets.'
+          : 'The Studio then reaches your clusters, buckets and piko as you.'
       case 'data':
         return <>Add files to {filesLib ? <strong>{filesLib.label}</strong> : 'a library'}, or bring them from a cluster with{' '}
           <a href="#view=transfers:new">Transfers</a>.</>
@@ -161,7 +161,7 @@ export function GettingStarted() {
           ? 'Index another folder, on this computer or a cluster, or an ACTIVATE bucket, so it is searched with the rest.'
           : 'Index a folder on a cluster or host, or an ACTIVATE bucket, so it is searched with the rest.'
       case 'pwcode':
-        return chatLib ? <>Start a chat that pw code answers, in <strong>{chatLib.label}</strong>.</> : 'Start a chat that pw code answers.'
+        return chatLib ? <>Start a chat that piko answers, in <strong>{chatLib.label}</strong>.</> : 'Start a chat that piko answers.'
     }
   }
   const action = (s: ChecklistStep): ReactNode => {
@@ -177,7 +177,7 @@ export function GettingStarted() {
       case 'index':
         return <Button size="sm" variant="secondary" disabled={waits} onClick={() => void goLibrary('add-library')}>Add a library</Button>
       case 'pwcode':
-        return <Button size="sm" variant="secondary" disabled={waits} onClick={() => void pwChat()}>New pw code chat</Button>
+        return <Button size="sm" variant="secondary" disabled={waits} onClick={() => void pwChat()}>New piko chat</Button>
     }
   }
 

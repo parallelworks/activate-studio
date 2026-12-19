@@ -76,14 +76,14 @@ func localAnswerError(err error) error {
 	if errors.As(err, &de) && (de.Status == http.StatusNotFound || de.Status == http.StatusConflict) {
 		return platform.KbError(409, "That approval is no longer waiting: the session went on, or someone answered it.")
 	}
-	return platform.KbError(502, "pw code on this computer did not take the answer: "+err.Error())
+	return platform.KbError(502, "piko on this computer did not take the answer: "+err.Error())
 }
 
 // answerOnPlatform posts the answer to the platform as the viewer.
 func (s *routes) answerOnPlatform(r *http.Request, b approveBody, answer *jsonv.Object) error {
 	origin := s.p.Origin()
 	if origin == "" {
-		return platform.KbError(409, "This Studio is not connected to an ACTIVATE platform, where pw code sessions are listed.")
+		return platform.KbError(409, "This Studio is not connected to an ACTIVATE platform, where piko sessions are listed.")
 	}
 	key, err := viewerKey(r, s.p)
 	if err != nil {

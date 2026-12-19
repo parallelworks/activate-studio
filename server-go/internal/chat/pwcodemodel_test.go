@@ -77,7 +77,7 @@ func TestPWCodeChatSaysWhenTheModelCannotMove(t *testing.T) {
 	c := m.Conv.Create(nil, "")
 	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1",
 		"messages": []any{map[string]any{"role": "user", "content": "Hi"}}})
-	if !strings.Contains(sse, `"modelStuck":true`) || !strings.Contains(sse, "sonnet-x is not enabled for you, and pw code did not take gpt-a in its place: ") ||
+	if !strings.Contains(sse, `"modelStuck":true`) || !strings.Contains(sse, "sonnet-x is not enabled for you, and piko did not take gpt-a in its place: ") ||
 		!strings.Contains(sse, `"modelMoved":false`) {
 		t.Errorf("pwcode event:\n%s", sse)
 	}
@@ -96,12 +96,12 @@ func TestPWCodeChatMovesOffAModelTheConnectionDoesNotOffer(t *testing.T) {
 	if len(f.settings) != 1 || f.settings[0] != `{"model":"acct:codex/gpt-b"}` {
 		t.Fatalf("settings sent: %q", f.settings)
 	}
-	if !strings.Contains(sse, `"model":"acct:codex/gpt-b","modelNote":"Runs on gpt-b because sonnet-x is not enabled for you. Choose another under Settings, External access, pw code model."`) ||
+	if !strings.Contains(sse, `"model":"acct:codex/gpt-b","modelNote":"Runs on gpt-b because sonnet-x is not enabled for you. Choose another under Settings, External access, piko model."`) ||
 		!strings.Contains(sse, `"modelMoved":true`) {
 		t.Errorf("pwcode event:\n%s", sse)
 	}
 	l := m.Conv.Get(c.ID).PWCode
-	if l == nil || l.Model != "acct:codex/gpt-b" || !strings.Contains(l.ModelNote, "Settings, External access, pw code model") || l.ModelFrom != "acct:anthropic/sonnet-x" {
+	if l == nil || l.Model != "acct:codex/gpt-b" || !strings.Contains(l.ModelNote, "Settings, External access, piko model") || l.ModelFrom != "acct:anthropic/sonnet-x" {
 		t.Fatalf("link: %+v", l)
 	}
 	// The next message finds the session on an offered model and leaves it.

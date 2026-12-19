@@ -323,7 +323,7 @@ var toolOptionText = []optionText{
 	{"kb", "Knowledge base", "Search, read and query the library"},
 	{"workflows", "Platform workflows", "Run and follow workflows and sessions"},
 	{"changes", "Platform changes", "Start, stop, and destroy clusters and cancel runs"},
-	{"agents", "Agents", "Start pw code agents and subtasks"},
+	{"agents", "Agents", "Start piko agents and subtasks"},
 	{"editing", "Editing the library", "Write files and apply labels"},
 	{"transfers", "Transfers", "Copy, move and sync files between libraries, this computer, clusters and hosts"},
 	{"extensions", "Extensions", "This deployment's own tools and skills"},

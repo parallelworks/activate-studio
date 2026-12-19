@@ -56,7 +56,7 @@ func (m *Module) pwcodeAttachments(ctx context.Context, r *http.Request, c pwcod
 				seq++
 				continue
 			}
-			m.A.Log.Warn("pw code chat: an attached image was not saved with the session", "session", session, "err", err)
+			m.A.Log.Warn("piko chat: an attached image was not saved with the session", "session", session, "err", err)
 		}
 		rest = append(rest, id)
 	}

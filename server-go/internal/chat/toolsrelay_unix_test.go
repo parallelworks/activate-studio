@@ -257,7 +257,7 @@ func TestTheDesktopAppsToolsGoOverARelay(t *testing.T) {
 		addr := m.relayAddress(r)
 		args := f.added(relayEntry)
 		if i := slices.Index(args, bridgeShimName); i < 0 || args[i+1] != addr || len(args) != i+3 {
-			t.Fatalf("pw code was given %q", args)
+			t.Fatalf("piko was given %q", args)
 		}
 		if p := m.bridgePrefs().get(localViewer, "workspace"); p.URL != addr || !p.Relay || p.Site != "workspace" {
 			t.Fatalf("kept %+v", p)
@@ -470,7 +470,7 @@ func TestAMachineThatReachesNoStudioGetsARelay(t *testing.T) {
 	url := "https://platform.example/me/session/ada/studio/api/mcp"
 	args := f.added(studioMCPName)
 	if i := slices.Index(args, bridgeShimName); i < 0 || args[i+1] != m.relayAddress(r) || args[len(args)-1] != url {
-		t.Fatalf("pw code was given %q", args)
+		t.Fatalf("piko was given %q", args)
 	}
 	if p := m.bridgePrefs().get("bob", "m-bob"); p.URL != url || !p.Relay {
 		t.Fatalf("kept %+v", p)

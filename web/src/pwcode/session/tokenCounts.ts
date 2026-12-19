@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
-import type { PwCodeSubagentUsage } from '@parallelworks/code'
+import type { PwCodeSubagentUsage } from '@parallelworks/piko'
 
 /**
  * A pw code session's tokens, as the terminal's pw code counts them, for the

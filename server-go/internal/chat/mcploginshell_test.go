@@ -52,7 +52,7 @@ func TestSetUpForMeThroughEachLoginShell(t *testing.T) {
 		args := strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
 		// The session loop drops an argument's trailing newlines.
 		if len(args) != 14 || args[10] != strings.TrimRight(bridgeShim, "\n") || args[11] != bridgeShimName || args[12] != "https://platform.example/me/session/ada/studio/api/mcp" || args[13] != filepath.Join(bin, "pw") {
-			t.Fatalf("pw code was given %q", args)
+			t.Fatalf("piko was given %q", args)
 		}
 	})
 }

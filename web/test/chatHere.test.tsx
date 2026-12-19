@@ -95,8 +95,8 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); window.removeEventListener(CHAT_HERE_EVENT, heard); vi.unstubAllGlobals(); vi.restoreAllMocks(); setLibrary('kb') })
 
-describe('New pw code chat here', () => {
-  it('opens a chat on pw code, on the machine and in the folder the Studio found, for that chat alone', async () => {
+describe('New piko chat here', () => {
+  it('opens a chat on piko, on the machine and in the folder the Studio found, for that chat alone', async () => {
     await chatHere({ library: 'u-work', path: 'runs' }, LIBS)
     expect(events).toEqual([''])
     expect(location.hash).toBe('#view=chat')
@@ -132,10 +132,10 @@ describe('New pw code chat here', () => {
   })
 
   it('says why it cannot, and opens nothing', async () => {
-    place = { status: 409, detail: 'gpu has no pw code connected to ACTIVATE as you.' }; placeStatus = 409
+    place = { status: 409, detail: 'gpu has no piko connected to ACTIVATE as you.' }; placeStatus = 409
     const error = vi.spyOn(toast, 'error').mockImplementation(() => '')
     await chatHere({ library: 'u-work', path: 'runs' }, LIBS)
-    expect(error).toHaveBeenCalledWith('gpu has no pw code connected to ACTIVATE as you.')
+    expect(error).toHaveBeenCalledWith('gpu has no piko connected to ACTIVATE as you.')
     expect(events).toEqual([]); expect(startOf(null)).toEqual({}); expect(location.hash).toBe('')
   })
 
@@ -159,13 +159,13 @@ describe('New pw code chat here', () => {
 })
 
 describe('in the Library\'s menu', () => {
-  const open = async (text = 'plans', name: RegExp | string = /^New pw code chat here/) => {
+  const open = async (text = 'plans', name: RegExp | string = /^New piko chat here/) => {
     render(<LibraryView display={null} onDisplay={() => {}} />)
     await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 20)) })
     fireEvent.contextMenu(await screen.findByText(text))
     return screen.findByRole('menuitem', { name })
   }
-  const item = () => screen.getByRole('menuitem', { name: /^New pw code chat here/ })
+  const item = () => screen.getByRole('menuitem', { name: /^New piko chat here/ })
 
   it('is on folders and files, beside Add to chat, and opens the chat', async () => {
     const entry = await open()
@@ -184,7 +184,7 @@ describe('in the Library\'s menu', () => {
     activate = { platform: false }
     const menu = async (text: string) => {
       const entry = await open(text, 'Add to chat')
-      expect(screen.queryByRole('menuitem', { name: /pw code/ })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: /piko/ })).toBeNull()
       cleanup()
       return entry
     }
@@ -198,7 +198,7 @@ describe('in the Library\'s menu', () => {
   it('comes with a sign-in and goes with a sign-out, with no reload', async () => {
     activate = { platform: false }
     await open('plans', 'Add to chat')
-    expect(screen.queryByRole('menuitem', { name: /pw code/ })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /piko/ })).toBeNull()
     const again = async () => {
       fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Add to chat' }), { key: 'Escape' })
       await waitFor(() => expect(screen.queryByRole('menuitem')).toBeNull())
@@ -211,7 +211,7 @@ describe('in the Library\'s menu', () => {
     expect(item()).not.toHaveAttribute('aria-disabled', 'true')
     activate = { platform: false }
     await again()
-    expect(screen.queryByRole('menuitem', { name: /pw code/ })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /piko/ })).toBeNull()
     // This computer's own pw code is ACTIVATE too.
     activate = { platform: false, localCode: true }
     await again()
@@ -231,14 +231,14 @@ describe('in the Library\'s menu', () => {
   })
 
   it('is disabled with the reason once the Studio says it cannot, in the open menu', async () => {
-    place = { status: 409, detail: 'gpu has no pw code connected to ACTIVATE as you.' }; placeStatus = 409
+    place = { status: 409, detail: 'gpu has no piko connected to ACTIVATE as you.' }; placeStatus = 409
     let go!: () => void
     wait = new Promise(r => { go = r })
     const entry = await open()
     expect(entry).not.toHaveAttribute('aria-disabled', 'true')
     go()
     await waitFor(() => expect(item()).toHaveAttribute('aria-disabled', 'true'))
-    expect(item()).toHaveTextContent('gpu has no pw code connected to ACTIVATE as you.')
+    expect(item()).toHaveTextContent('gpu has no piko connected to ACTIVATE as you.')
     expect(screen.getAllByRole('menuitem').length).toBeGreaterThan(3)
   })
 
@@ -251,7 +251,7 @@ describe('in the Library\'s menu', () => {
       fireEvent.keyDown(item(), { key: 'Escape' })
       await waitFor(() => expect(screen.queryByRole('menuitem')).toBeNull())
       fireEvent.contextMenu(screen.getByText('plans'))
-      await screen.findByRole('menuitem', { name: /^New pw code chat here/ })
+      await screen.findByRole('menuitem', { name: /^New piko chat here/ })
     }
     const reads = () => asked.filter(a => a.includes('/start/library')).length
     await open()
@@ -260,7 +260,7 @@ describe('in the Library\'s menu', () => {
     // At once again: what the page has.
     await reopen(); await settle()
     expect(reads()).toBe(1)
-    const stopped = 'pw code does not answer for you on this Studio\'s machine now. Try again in a moment; if it goes on, tell the Studio\'s administrator.'
+    const stopped = 'piko does not answer for you on this Studio\'s machine now. Try again in a moment; if it goes on, tell the Studio\'s administrator.'
     place = { status: 409, detail: stopped }; placeStatus = 409
     now += 6_000
     await reopen()
@@ -300,7 +300,7 @@ describe('in the Library\'s menu', () => {
     window.removeEventListener('ade-chat-insert', on)
     expect(got).toEqual(['@[My library:note.md]'])
     fireEvent.contextMenu(screen.getByText('note.md'))
-    fireEvent.click(await screen.findByRole('menuitem', { name: /^New pw code chat here/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^New piko chat here/ }))
     await waitFor(() => expect(events).toEqual(['@[My library:note.md]']))
   })
 
@@ -331,7 +331,7 @@ describe('in the Library\'s menu', () => {
   it('knows a folder shared to read without asking, and asks for one shared to write', async () => {
     libraries = [lib('kb', 'eve-notes (eve)', { writable: false, sharedFrom: 'eve' })]
     expect(await open()).toHaveAttribute('aria-disabled', 'true')
-    expect(item()).toHaveTextContent('eve-notes (eve) is shared with you to read, so a pw code session cannot work here.')
+    expect(item()).toHaveTextContent('eve-notes (eve) is shared with you to read, so a piko session cannot work here.')
     await settle()
     expect(asked.some(a => a.includes('/start/library'))).toBe(false)
     cleanup()

@@ -1061,7 +1061,7 @@ func (m *Module) relayedToolsReady(ctx context.Context, r *http.Request, l *conv
 			continue
 		}
 		if _, err := pwcode.ReconnectMCP(ctx, c, l.Session, name); err != nil {
-			m.A.Log.Warn("Studio tools relay: pw code did not connect to the tools again", "machine", t.name, "session", l.Session, "err", err.Error())
+			m.A.Log.Warn("Studio tools relay: piko did not connect to the tools again", "machine", t.name, "session", l.Session, "err", err.Error())
 			return ""
 		}
 	}

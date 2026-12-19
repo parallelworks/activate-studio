@@ -40,5 +40,5 @@ export function studioMachineTip(m: Partial<StudioMachineFacts> | undefined): st
   // The viewer the server names, never the machine's owner: the cluster a
   // Studio runs beside is its operator's.
   const as = m?.runsAs ? `as you (${m.runsAs})` : 'as you'
-  return `Where this Studio runs. pw code here runs ${as}, with this Studio's tools.`
+  return `Where this Studio runs. piko here runs ${as}, with this Studio's tools.`
 }

@@ -151,7 +151,7 @@ func folderFor(who, objective string, now time.Time) string {
 func (s *Service) Start(r *http.Request, o Start) (*Record, error) {
 	sites := s.Sites()
 	if sites == nil {
-		return nil, apierr.New(503, "pw code is not set up on this Studio")
+		return nil, apierr.New(503, "piko is not set up on this Studio")
 	}
 	auth := s.A.Cfg.AuthEnabled()
 	objective := strings.TrimSpace(o.Objective)

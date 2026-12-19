@@ -1,8 +1,8 @@
-import { type PwCodePresence, useAwayRecap as usePwCodeAwayRecap } from '@parallelworks/code'
+import { type PwCodePresence, useAwayRecap as usePwCodeAwayRecap } from '@parallelworks/piko'
 import { readDraft } from '@parallelworks/ui/ai'
 import { pwCode } from '../api'
 
-export { recapAfterLeavingMs, recapAfterTurnMs } from '@parallelworks/code'
+export { recapAfterLeavingMs, recapAfterTurnMs } from '@parallelworks/piko'
 
 function away(): boolean {
   return document.visibilityState === 'hidden' || !document.hasFocus()

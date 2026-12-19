@@ -24,7 +24,7 @@ var deploymentUses = map[string]struct {
 	"app/providers.go":           {1, "GatewayConfigured without the chat track: says whether the deployment has one"},
 	"chat/gotools.go":            {3, "the deployment credential the chat module holds (Module.GatewayKey); pwCLI (its declaration and its one use): the list of workflows a Studio's prompt names, read with the sign-in the server's own environment has, held to the Studio's platform"},
 	"chat/module.go":             {3, "GatewayKey itself; deploymentModelsKey: a Studio of one, or the administrator's OpenAI-compatible endpoint"},
-	"chat/pwcodechat.go":         {1, "pw code on a Studio of one"},
+	"chat/pwcodechat.go":         {1, "piko on a Studio of one"},
 	"chat/rag.go":                {1, "compared, never used: /v1 refuses a call that brings the Studio's own key where each person uses their own"},
 	"chat/stream.go":             {1, "changes on a Studio of one (sign-in off)"},
 	"chat/toolroutes.go":         {1, "tool options on a Studio of one (sign-in off)"},

@@ -6,8 +6,8 @@ import { ToolsReach } from '../src/components/ToolsReach'
 import { PWCodeSignInNotice, SIGNIN_EVENT, type SignIn, SignInMessage } from '../src/pwcode/signIn'
 
 // What the server says (pwcode.SignInMessage), steps and all.
-const message = 'pw code on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign pw code in on gpu and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on gpu.\n\nOr sign it in by hand:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser. Or save an API key instead: run `pw auth --with-api-key` and paste the key.\n3. Press Check again.\n\npw code there uses that sign-in from then on.'
-const unsigned: SignIn = { state: 'signed_out', machine: 'gpu', machineId: 'm2', label: 'pw code not signed in to ACTIVATE', message, host: 'platform.example' }
+const message = 'piko on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign piko in on gpu and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on gpu.\n\nOr sign it in by hand:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser. Or save an API key instead: run `pw auth --with-api-key` and paste the key.\n3. Press Check again.\n\npiko there uses that sign-in from then on.'
+const unsigned: SignIn = { state: 'signed_out', machine: 'gpu', machineId: 'm2', label: 'piko not signed in to ACTIVATE', message, host: 'platform.example' }
 
 const sse = (events: [string, unknown][]) => new ReadableStream({
   start(c) {
@@ -18,7 +18,7 @@ const sse = (events: [string, unknown][]) => new ReadableStream({
 
 afterEach(() => { vi.unstubAllGlobals() })
 
-describe('pw code not signed in to ACTIVATE', () => {
+describe('piko not signed in to ACTIVATE', () => {
   it('shows the steps as a numbered list with the commands as code', () => {
     render(<SignInMessage text={message} />)
     const steps = screen.getAllByRole('listitem')
@@ -37,9 +37,9 @@ describe('pw code not signed in to ACTIVATE', () => {
     render(<PWCodeSignInNotice conversationId="c1" />)
     const { createStudioAdapter } = await import('../src/adapter')
     const sent = createStudioAdapter().streamCompletion({ model: 'm', messages: [{ role: 'user', content: 'hi' }], conversationId: 'c1' } as never, { onContent: () => {} } as never)
-    await expect(sent).rejects.toThrow(/^pw code on gpu is not signed in to ACTIVATE, so it cannot reach a model\.$/)
+    await expect(sent).rejects.toThrow(/^piko on gpu is not signed in to ACTIVATE, so it cannot reach a model\.$/)
     const notice = await screen.findByTestId('pwcode-signin-notice')
-    expect(notice).toHaveTextContent('pw code on gpu is not signed in to ACTIVATE')
+    expect(notice).toHaveTextContent('piko on gpu is not signed in to ACTIVATE')
     expect(notice).toHaveTextContent('Run pw auth platform.example')
     // Check again asks that machine, and the notice goes once it is signed in.
     const asked: unknown[] = []
@@ -106,7 +106,7 @@ describe('whether a machine reaches the Studio over HTTPS', () => {
   })
 })
 
-describe('Sign pw code in on a machine', () => {
+describe('Sign piko in on a machine', () => {
   const waiting = { state: 'waiting', machine: 'gpu', url: 'https://platform.example/device', code: 'WXYZ-1234' }
   // A stand-in for the routes: answers in turn for each POST and GET.
   function routes(r: { start?: object; cancel?: object; get: () => object }) {
@@ -133,7 +133,7 @@ describe('Sign pw code in on a machine', () => {
     render(<PWCodeSignInNotice conversationId="c1" />)
     act(() => { window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: 'c1', signIn: unsigned } })) })
     const offer = await screen.findByTestId('pwcode-device-start')
-    expect(offer).toHaveTextContent('Sign pw code in on gpu')
+    expect(offer).toHaveTextContent('Sign piko in on gpu')
     // The steps by hand fold under the offer.
     expect(screen.getByText('Or sign it in by hand').tagName).toBe('SUMMARY')
     // The offer comes before the steps by hand.
@@ -146,7 +146,7 @@ describe('Sign pw code in on a machine', () => {
     fireEvent.click(screen.getByTestId('pwcode-device-copy'))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('WXYZ-1234'))
     // Approved in the browser: the next look finds it done.
-    now = { state: 'done', machine: 'gpu', user: 'alex', message: 'pw code on gpu is signed in to ACTIVATE as alex.' }
+    now = { state: 'done', machine: 'gpu', user: 'alex', message: 'piko on gpu is signed in to ACTIVATE as alex.' }
     await act(async () => { await vi.advanceTimersByTimeAsync(2500) })
     await waitFor(() => expect(screen.queryByTestId('pwcode-signin-notice')).toBeNull())
     expect(seen.some(s => s.state === 'signed_in' && s.machineId === 'm2' && s.user === 'alex')).toBe(true)
@@ -163,7 +163,7 @@ describe('Sign pw code in on a machine', () => {
     fireEvent.click(await screen.findByTestId('pwcode-device-cancel'))
     expect(await screen.findByTestId('pwcode-device-said')).toHaveTextContent('Nothing was saved on gpu.')
     expect(asked).toContain('POST /api/chat/pwcode/signin/device/cancel {"machine":"m2"}')
-    expect(screen.getByTestId('pwcode-device-start')).toHaveTextContent('Sign pw code in on gpu again')
+    expect(screen.getByTestId('pwcode-device-start')).toHaveTextContent('Sign piko in on gpu again')
     expect(screen.queryByTestId('pwcode-device-code')).toBeNull()
   })
 

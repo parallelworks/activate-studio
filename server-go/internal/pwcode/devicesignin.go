@@ -200,7 +200,7 @@ func (s *Service) StartDeviceSignIn(resource, key, username, machine string, wai
 		d.mu.Lock()
 		switch {
 		case si.State == SignedIn && strings.EqualFold(si.User, username):
-			run.st.State, run.st.User, run.st.Message = DeviceDone, si.User, "pw code on "+machine+" is signed in to ACTIVATE as "+si.User+"."
+			run.st.State, run.st.User, run.st.Message = DeviceDone, si.User, "piko on "+machine+" is signed in to ACTIVATE as "+si.User+"."
 		case si.State == SignedIn:
 			run.st.State, run.st.User = DeviceFailed, si.User
 			run.st.Message = "pw on " + machine + " is now signed in as " + si.User + ", not as you (" + username + "): the code was approved by another account. In a terminal there, run pw auth " + host + " as yourself."

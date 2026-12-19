@@ -218,7 +218,7 @@ export function SignInSteps({ signIn, device, machine, name, conversation, skipF
     <>
       {signIn.message && signInBlocks(signIn)
         ? <SignInMessage text={signIn.message} skipFirst={skipFirst} offer={offer} waiting={waiting} />
-        : <>{!skipFirst && <p>pw code on {name} is not signed in to ACTIVATE.</p>}{offer}</>}
+        : <>{!skipFirst && <p>piko on {name} is not signed in to ACTIVATE.</p>}{offer}</>}
       {!waiting && <CheckAgain machine={machine} conversation={conversation} onChecked={onChecked} />}
     </>
   )
@@ -266,7 +266,7 @@ export function PWCodeSignInNotice({ conversationId }: { conversationId: string 
   const checked = (s: SignIn) => { if (!signInBlocks(s)) close() }
   return (
     <div className="cred-banner pwcode-notice" data-testid="pwcode-signin-notice">
-      <Callout variant="bar" tone="warning" title={`pw code on ${note.machine} is not signed in to ACTIVATE`}
+      <Callout variant="bar" tone="warning" title={`piko on ${note.machine} is not signed in to ACTIVATE`}
         action={<Button variant="ghost" size="sm" onClick={close}>Dismiss</Button>}>
         <SignInSteps signIn={note} machine={signInMachineId(note)} name={note.machine} conversation={conversationId} skipFirst onChecked={checked} />
       </Callout>
@@ -366,7 +366,7 @@ export function DeviceSignIn({ machine, name, device, onLive }: { machine: strin
     if (!st?.code) return
     void navigator.clipboard?.writeText(st.code).then(() => setCopied(true), () => {})
   }
-  const label = `Sign pw code in on ${name}`
+  const label = `Sign piko in on ${name}`
   return (
     <div className="machine-signin-device" data-testid="pwcode-device-signin">
       {!live && st?.state !== 'done' && (

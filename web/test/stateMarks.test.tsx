@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { render } from '@testing-library/react'
-import type { PwCodeMachine, PwCodeSession } from '@parallelworks/code'
+import type { PwCodeMachine, PwCodeSession } from '@parallelworks/piko'
 import { describe, expect, it } from 'vitest'
 import { SessionMark } from '../src/code/parts'
 import { runLook, statusLook } from '../src/statusLook'

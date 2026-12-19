@@ -1,4 +1,4 @@
-import { startEffortPreference } from '@parallelworks/code'
+import { startEffortPreference } from '@parallelworks/piko'
 import { EFFORT_WORDS } from '../labelScope'
 
 // The model a new pw code chat runs on, picked in its composer before the

@@ -144,7 +144,7 @@ func TestDaemonOnEitherSocket(t *testing.T) {
 	t.Run("one started later", func(t *testing.T) {
 		s, byKey, byHost := setup(t)
 		abandon(t, byHost)
-		if got := asked(t, s); got != "pw code daemon unreachable: ENOENT" {
+		if got := asked(t, s); got != "piko daemon unreachable: ENOENT" {
 			t.Fatal(got)
 		}
 		pwcodetest.Listen(t, byKey, serving("newer"))

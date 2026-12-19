@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@parallelworks/ui/ai'
+import { pikoReply } from './pikoReply'
 
 /**
  * The turns a pw code session missed, which the Studio sends before the
@@ -49,7 +50,7 @@ export const EARLIER_STUDIO = 'earlier-studio-'
 const textOf = (m: ChatMessage): string =>
   typeof m.content === 'string' && m.content ? m.content : (m.parts ?? []).flatMap(p => (p.kind === 'text' ? [p.text] : [])).join('')
 const byPWCode = (m: ChatMessage): boolean =>
-  m.id.startsWith('pwc-') || m.id.startsWith('pwh-') || String((m as { model?: string }).model ?? '').startsWith('pw code')
+  m.id.startsWith('pwc-') || m.id.startsWith('pwh-') || pikoReply((m as { model?: string }).model)
 
 /** The first of the person's messages in the record, from index `from`,
  *  that reads `typed`. */

@@ -17,8 +17,9 @@ import {
   useStartEffortPreference,
   useStartMachinePreference,
   useStartModePreference,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import { useTranslations } from 'use-intl'
+import { pwCommand } from '../pwcode/pwCommand'
 import { startingLook } from '../statusLook'
 import { VIEWER_CACHES_CLEARED } from '../viewerEvents'
 import { type IconMachine, machineImage } from './machineIcon'
@@ -138,7 +139,7 @@ export function HowSessionsAppear({ compact = false }: { compact?: boolean }) {
         {how.steps.map(step => (
           <li key={step.command}>
             {step.before}
-            <CopyCommand command={step.command} />
+            <CopyCommand command={pwCommand(step.command)} />
             {step.after}
           </li>
         ))}

@@ -130,11 +130,11 @@ func (m *Module) pwcodeModel(ctx context.Context, r *http.Request, t *pwTarget, 
 	}
 	// Two short sentences by the models' short names; the menu shows the
 	// full ids (modelFrom, model) on hover, and links the setting.
-	const other = " Choose another under Settings, External access, pw code model."
+	const other = " Choose another under Settings, External access, piko model."
 	if _, err := pwcode.SetSessionModel(ctx, t.client, link.Session, pick); err != nil {
-		m.A.Log.Warn("pw code chat: the session's model could not be changed", "session", link.Session, "from", link.Model, "to", pick, "err", err)
+		m.A.Log.Warn("piko chat: the session's model could not be changed", "session", link.Session, "from", link.Model, "to", pick, "err", err)
 		// Said in the chat too: the turn is about to fail on that model.
-		link.ModelNote = shortModel(link.Model) + " " + why + ", and pw code did not take " + shortModel(pick) + " in its place: " + oneLineErr(err) + "." + other
+		link.ModelNote = shortModel(link.Model) + " " + why + ", and piko did not take " + shortModel(pick) + " in its place: " + oneLineErr(err) + "." + other
 		t.modelStuck = true
 		return
 	}
@@ -171,5 +171,5 @@ func (m *Module) agentModel(r *http.Request, current, chosen string) (string, st
 	if listed(current, enabled) {
 		why = "failed when last used, in the last ten minutes"
 	}
-	return pick, "pw code's model " + current + " " + why + ", so the session runs on " + pick
+	return pick, "piko's model " + current + " " + why + ", so the session runs on " + pick
 }

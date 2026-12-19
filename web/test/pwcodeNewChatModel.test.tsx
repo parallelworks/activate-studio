@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startEffortPreference } from '@parallelworks/code'
+import { startEffortPreference } from '@parallelworks/piko'
 import { type BoundSetting, EffortPicker } from '@parallelworks/ui/ai'
 
 // pw code's picker itself is the package's (AgentModelControls); here it
@@ -39,8 +39,8 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); document.body.innerHTML = '' })
 
-describe('a new pw code chat, before its first message', () => {
-  it('offers pw code\'s models from the start, from the model Settings names, and the first message carries the pick', async () => {
+describe('a new piko chat, before its first message', () => {
+  it('offers piko\'s models from the start, from the model Settings names, and the first message carries the pick', async () => {
     render(<ComposerEngineSlot conversationId={null} hasSession={false} />, { container: canvas.appendChild(document.createElement('div')) })
     const picker = await screen.findByRole('button', { name: 'claude-code/haiku' })
     await waitFor(() => expect(picker).toHaveAttribute('data-ready', 'true'))
@@ -142,7 +142,7 @@ describe('a new pw code chat, before its first message', () => {
       expect(kept.at(-1)).toEqual({ model: 'org:openai/gpt-5', allocation: 'alloc-2', machine: 'studio' })
     })
   })
-  it('offers pw code\'s own effort slider until there is a session, and the Studio\'s menu only to the Studio assistant', async () => {
+  it('offers piko\'s own effort slider until there is a session, and the Studio\'s menu only to the Studio assistant', async () => {
     const { rerender } = render(<ComposerEngineSlot conversationId="c9" hasSession={false} />, { container: canvas.appendChild(document.createElement('div')) })
     // Nothing chosen: pw code's own default, high. The chat's own choice for
     // the Studio assistant is not pw code's.

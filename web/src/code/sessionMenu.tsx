@@ -11,7 +11,7 @@ import {
   useSessionActions,
   useWorktreeChoice,
   worktreeWork,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import { Callout, type MenuEntry, menuDivider, RadioGroup, SettingModeOption, toast, useConfirm, useShortcutFormat } from '@parallelworks/ui'
 import { RenameDialog, type SidebarRowShortcut, useSessionMenu } from '@parallelworks/ui/ai'
 import {
@@ -22,7 +22,7 @@ import { describeError } from '../pwcode/PWCodeSession'
 import { pwCodePage } from './api'
 
 /**
- * A session's menu on the Code page: @parallelworks/code's session actions
+ * A session's menu on the Code page: @parallelworks/piko's session actions
  * (rename, pin, move to a group, fork, stop, archive or restore, delete,
  * leave its worktree), drawn with @parallelworks/ui's menus and dialogs as
  * PW Code on the web draws them (its useAgentSessionMenu).

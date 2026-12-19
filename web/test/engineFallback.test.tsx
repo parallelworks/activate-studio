@@ -25,14 +25,14 @@ afterEach(() => { vi.unstubAllGlobals() })
 
 // A person pw code is not for here gets the Studio assistant in a pw code
 // chat, with a note the server stores after its reply.
-describe('When the Studio assistant answers in pw code\'s place', () => {
+describe('When the Studio assistant answers in piko\'s place', () => {
   it('sends no engine of its own, only the last choice for a new chat, and takes the chat as the Studio assistant\'s', async () => {
     localStorage.setItem('ade-chat-engine', 'pwcode')
     const bodies: Record<string, unknown>[] = []
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)))
       return new Response(sse([
-        ['engine_fallback', { conversationId: 'c1', note: 'pw code is not available to you here, so the Studio answered.' }],
+        ['engine_fallback', { conversationId: 'c1', note: 'piko is not available to you here, so the Studio answered.' }],
         ['content', { text: 'Hello' }],
         ['done', { finishReason: 'stop', model: 'm', messageId: 'srv-1' }],
       ]), { status: 200 })
@@ -47,7 +47,7 @@ describe('When the Studio assistant answers in pw code\'s place', () => {
     // last choice for a chat nothing answered yet; a pick is a switch.
     expect(bodies[0]).not.toHaveProperty('engine')
     expect(bodies[0].newChatEngine).toBe('pwcode')
-    expect(told).toEqual([{ conversationId: 'c1', note: 'pw code is not available to you here, so the Studio answered.' }])
+    expect(told).toEqual([{ conversationId: 'c1', note: 'piko is not available to you here, so the Studio answered.' }])
     expect(knownEngine('c1')).toBe('studio')
   }, 30_000)
 
@@ -78,10 +78,10 @@ describe('When the Studio assistant answers in pw code\'s place', () => {
 // Opened by a person pw code is not for here, a chat pw code answered is
 // the Studio assistant's, as its next message will be: the chat shows its
 // own thread, and the message goes through the Studio.
-describe('A pw code chat opened by a person pw code is not for', () => {
+describe('A piko chat opened by a person piko is not for', () => {
   it("is shown as the Studio assistant's, from the menu's read of it", async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url.startsWith('/api/chat/engine')
-      ? { setting: 'auto', default: 'studio', current: 'studio', answered: true, pwcode: false, reason: 'pw code runs as you: sign in with ACTIVATE under Settings, Accounts.' }
+      ? { setting: 'auto', default: 'studio', current: 'studio', answered: true, pwcode: false, reason: 'piko runs as you: sign in with ACTIVATE under Settings, Accounts.' }
       : {}), { status: 200 })))
     render(<PWCodeEngine conversationId="c7" />)
     await vi.waitFor(() => expect(knownEngine('c7')).toBe('studio'))
@@ -90,7 +90,7 @@ describe('A pw code chat opened by a person pw code is not for', () => {
 
 // A chat switched to pw code sends its session the turns it missed before
 // the person's message; the chat's session view shows what they typed.
-describe("A pw code session's transcript in the chat", () => {
+describe("A piko session's transcript in the chat", () => {
   const earlier = "Earlier in this conversation, before you joined it:\n\nThe person: Tell me about tides.\n\nThe Studio: Tides rise and fall twice a day [cut]\n\nThe person's new message:\n\nWhat did I first ask?"
   const since = "In this conversation since your last reply:\n\nThe Studio: Two.\n\nThe person's new message:\n\nAnd now?"
 
@@ -123,17 +123,17 @@ describe("A pw code session's transcript in the chat", () => {
 
 // While a chat switched to pw code is on pw code, its view drew only the
 // session's turns: everything before the switch was hidden.
-describe("A pw code session's view of a chat switched to it", () => {
+describe("A piko session's view of a chat switched to it", () => {
   const record: ChatMessage[] = [
     { id: 'u1', role: 'user', content: 'Tell me about tides.' },
     { id: 'a1', role: 'assistant', content: 'Tides rise and fall twice a day.', model: 'gpt-b' } as ChatMessage,
     { id: 'note-engine-1', role: 'assistant', content: 'A note.' },
     { id: 'u2', role: 'user', content: 'What did I first ask?' },
-    { id: 'pwc-2', role: 'assistant', content: 'You asked about tides.', model: 'pw code · haiku' } as ChatMessage,
+    { id: 'pwc-2', role: 'assistant', content: 'You asked about tides.', model: 'piko · haiku' } as ChatMessage,
     { id: 'u3', role: 'user', content: 'Two more?' },
     { id: 'a3', role: 'assistant', content: 'Two.', model: 'gpt-b' } as ChatMessage,
     { id: 'u4', role: 'user', content: 'And now?' },
-    { id: 'pwc-4', role: 'assistant', content: 'Now.', model: 'pw code · haiku' } as ChatMessage,
+    { id: 'pwc-4', role: 'assistant', content: 'Now.', model: 'piko · haiku' } as ChatMessage,
   ]
   const session: ChatMessage[] = [
     { id: 's1', role: 'user', content: "Earlier in this conversation, before you joined it:\n\nThe person: Tell me about tides.\n\nThe Studio: Tides rise [cut]\n\nThe person's new message:\n\nWhat did I first ask?" },

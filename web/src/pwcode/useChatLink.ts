@@ -3,6 +3,7 @@ import { cachedChat, readChat, type ChatRecord } from '../chatRecord'
 import { type Engine, readEngine, useEngine } from '../chatEngine'
 import { sessionMachine } from './api'
 import type { Owed } from './carried'
+import { pikoReply } from './pikoReply'
 
 /** A chat's pw code session as the Studio keeps it (conversations.PWCodeLink). */
 export interface ChatLink {
@@ -53,7 +54,7 @@ function behindOf(c: ChatRecord | null | undefined): boolean {
   const id = String(last.id ?? '')
   const owed = linkOf(c)?.owed, ids = (c?.messages ?? []).map(m => (m as { id?: string }).id)
   if (owed && ids.indexOf(owed.upto) >= ids.indexOf(last.id)) return false
-  return !(id.startsWith('pwc-') || id.startsWith('pwh-') || String(last.model ?? '').startsWith('pw code'))
+  return !(id.startsWith('pwc-') || id.startsWith('pwh-') || pikoReply(last.model as string | undefined))
 }
 
 /** The chat's session as its record has it, or null: another person's is

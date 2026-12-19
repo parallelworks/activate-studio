@@ -169,17 +169,17 @@ func TestAChatStartsOnTheMachineThatHoldsTheLibrary(t *testing.T) {
 
 	// Another person's cluster of the same name is not the library's.
 	owner("eve")
-	refused("another's", "has no pw code connected to ACTIVATE as you")
+	refused("another's", "has no piko connected to ACTIVATE as you")
 	// The listing names no owner: the person's cluster listing does, alone.
 	owner("")
 	m.bridgeClustersFn = func(*http.Request, string) ([]bridgeCluster, error) {
 		return []bridgeCluster{{Name: "other-box", Type: "existing", User: "eve"}}, nil
 	}
-	refused("listed as another's", "has no pw code connected to ACTIVATE as you")
+	refused("listed as another's", "has no piko connected to ACTIVATE as you")
 	m.bridgeClustersFn = func(*http.Request, string) ([]bridgeCluster, error) {
 		return []bridgeCluster{{Name: "other-box", Type: "existing", User: "me"}, {Name: "other-box", Type: "existing", User: "eve"}}, nil
 	}
-	refused("listed twice", "has no pw code connected to ACTIVATE as you")
+	refused("listed twice", "has no piko connected to ACTIVATE as you")
 	m.bridgeClustersFn = func(*http.Request, string) ([]bridgeCluster, error) {
 		return []bridgeCluster{{Name: "other-box", Type: "existing", User: "me"}}, nil
 	}
@@ -188,7 +188,7 @@ func TestAChatStartsOnTheMachineThatHoldsTheLibrary(t *testing.T) {
 	}
 	// A computer that took the name is not the cluster.
 	canStart(plat, map[string]any{"kind": "local"})
-	refused("a computer by that name", "has no pw code connected to ACTIVATE as you")
+	refused("a computer by that name", "has no piko connected to ACTIVATE as you")
 	canStart(plat, map[string]any{"kind": "existing", "status": "disconnected"})
 	refused("off", "does not take new sessions")
 	canStart(plat, map[string]any{"status": "connected", "remoteStart": false})
@@ -216,7 +216,7 @@ func TestAChatStartsOnTheMachineThatHoldsTheLibrary(t *testing.T) {
 		t.Errorf("by its name: %d %v, looked on %s", code, out, seen)
 	}
 	ino = "78"
-	refused("another folder there", "has no pw code connected to ACTIVATE as you")
+	refused("another folder there", "has no piko connected to ACTIVATE as you")
 
 	// A host over ssh is the machine whose daemon runs there, by no name.
 	daemon := "d2"
@@ -241,9 +241,9 @@ func TestAChatStartsOnTheMachineThatHoldsTheLibrary(t *testing.T) {
 	plat.listDown = false
 	plat.mu.Unlock()
 	daemon = "d9"
-	refused("a daemon not listed", "has no pw code connected to ACTIVATE as you")
+	refused("a daemon not listed", "has no piko connected to ACTIVATE as you")
 	daemon = ""
-	refused("no pw code there", "runs no pw code for your account")
+	refused("no piko there", "runs no piko for your account")
 }
 
 // On a Studio people sign in to, a library on its host is looked at as the
@@ -384,7 +384,7 @@ func TestPWCodeThatStopsAnsweringIsSaidPlainly(t *testing.T) {
 	// It stops: the bridge to it is gone, and pw is not there any more.
 	gone = true
 	pwSites().Daemon.CloseBridges()
-	const plain = "pw code does not answer for you on this Studio's machine now. Try again in a moment; if it goes on, tell the Studio's administrator."
+	const plain = "piko does not answer for you on this Studio's machine now. Try again in a moment; if it goes on, tell the Studio's administrator."
 	body := `"engine":"pwcode","pwcodeFolder":"` + filepath.Join(root, "runs") + `","pwcodeLibrary":"kb","pwcodePath":"runs",`
 	// Sent while the look a moment ago still stands: the start fails, and
 	// says so plainly.
@@ -420,7 +420,7 @@ func TestPWCodeThatDoesNotStartHereIsSaidPlainlyAndComesBack(t *testing.T) {
 	m, base := pwModule(t, f, map[string]string{"PW_CODE_SOCKET": sock, "PW_CLI": cli})
 	withLibraries(t, m, nil)
 	os.MkdirAll(filepath.Join(m.A.Cfg.KBRoot, "runs"), 0o755)
-	const plain = "pw code does not answer for you on this Studio's machine now. Try again in a moment; if it goes on, tell the Studio's administrator."
+	const plain = "piko does not answer for you on this Studio's machine now. Try again in a moment; if it goes on, tell the Studio's administrator."
 	if code, out := askPlace(t, base, "kb", "runs"); code != 409 || out["detail"] != plain {
 		t.Fatalf("not started: %d %v", code, out)
 	}
@@ -451,7 +451,7 @@ func TestALookGivenUpOnIsNotKept(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/api/chat/pwcode/start/library", nil).WithContext(ctx)
 	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
 	why, _ := m.pwcodeAvailability(ctx, r)
-	if why != "pw code does not answer for you on this Studio's machine now. Try again in a moment; if it goes on, tell the Studio's administrator." {
+	if why != "piko does not answer for you on this Studio's machine now. Try again in a moment; if it goes on, tell the Studio's administrator." {
 		t.Errorf("said %q", why)
 	}
 	m.pw.mu.Lock()

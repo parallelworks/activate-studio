@@ -33,7 +33,7 @@ describe('Help, Getting started', () => {
     expect(await screen.findByRole('heading', { name: 'Getting started' })).toBeInTheDocument()
     const page = document.querySelector('.help-content')!
     await waitFor(() => {
-      for (const step of ['Sign in with ACTIVATE.', 'Move your data.', 'Add an index.', 'Use pw code.']) expect(page).toHaveTextContent(step)
+      for (const step of ['Sign in with ACTIVATE.', 'Move your data.', 'Add an index.', 'Use piko.']) expect(page).toHaveTextContent(step)
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Show the checklist' }))
     expect(shownFor('single')).toBe('open')

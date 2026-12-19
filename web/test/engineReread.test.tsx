@@ -16,7 +16,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals() })
 
-const NEEDS = 'pw code needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts.'
+const NEEDS = 'piko needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts.'
 
 // The pw CLI signed in at a terminal tells the page nothing: an open chat
 // learns of it when the person comes back to the tab.
@@ -55,7 +55,7 @@ describe('A sign-in made outside the Studio', () => {
       visibility = 'visible'; document.dispatchEvent(new Event('visibilitychange'))
       window.dispatchEvent(new Event('focus'))
     })
-    await waitFor(() => expect(document.querySelector('.engine-btn')).toHaveTextContent('pw code'))
+    await waitFor(() => expect(document.querySelector('.engine-btn')).toHaveTextContent('piko'))
     expect(reads()).toBe(2)
     await new Promise(r => setTimeout(r, 400))
     expect(reads()).toBe(2)
@@ -69,7 +69,7 @@ describe('A sign-in made outside the Studio', () => {
     expect(reads()).toBe(4)
   })
 
-  it('reads the configuration again where pw code then cannot answer for another reason', async () => {
+  it('reads the configuration again where piko then cannot answer for another reason', async () => {
     let reason = NEEDS
     const calls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -82,7 +82,7 @@ describe('A sign-in made outside the Studio', () => {
     render(<PWCodeEngine conversationId="c8" />)
     await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 20)) })
     const before = reads()
-    reason = 'This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your pw code.'
+    reason = 'This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your piko.'
     await act(async () => { window.dispatchEvent(new Event('focus')); await new Promise(r => setTimeout(r, 30)) })
     await waitFor(() => expect(reads()).toBeGreaterThan(before))
     // Once, and not again as the person comes and goes.

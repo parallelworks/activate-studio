@@ -49,9 +49,9 @@ func TestAShortcutIsOnTheMachineThatHoldsItsLibrary(t *testing.T) {
 		{"full name with the person unknown, listed bare", at("pw://me/gpu-b"), "", mine, "", false},
 		{"another name", at("gpu-c"), "", mine, "me", false},
 		{"a computer of the same name", at("gpu-b"), "", computer, "me", false},
-		{"an ssh host whose pw code is the machine's", kbpkg.LibraryRoot{Site: "ssh://me@box", Root: "/w", SSH: true}, "d9", computer, "me", true},
-		{"an ssh host whose pw code is another's", kbpkg.LibraryRoot{Site: "ssh://me@box", Root: "/w", SSH: true}, "d8", computer, "me", false},
-		{"an ssh host with no pw code", kbpkg.LibraryRoot{Site: "ssh://me@box", Root: "/w", SSH: true}, "", shortcutMachine{kind: "local"}, "me", false},
+		{"an ssh host whose piko is the machine's", kbpkg.LibraryRoot{Site: "ssh://me@box", Root: "/w", SSH: true}, "d9", computer, "me", true},
+		{"an ssh host whose piko is another's", kbpkg.LibraryRoot{Site: "ssh://me@box", Root: "/w", SSH: true}, "d8", computer, "me", false},
+		{"an ssh host with no piko", kbpkg.LibraryRoot{Site: "ssh://me@box", Root: "/w", SSH: true}, "", shortcutMachine{kind: "local"}, "me", false},
 	} {
 		if got := shortcutOn(c.root, c.daemon, c.mach, home, c.viewer); got != c.want {
 			t.Errorf("%s: %v, want %v", c.what, got, c.want)

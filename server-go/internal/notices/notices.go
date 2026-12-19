@@ -273,7 +273,7 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 			text += " · " + n
 		}
 		items = append(items, Item{ID: "code:" + id + ":" + approvalIDs(o), Kind: "code", What: "waiting",
-			Title: first(str(o, "name"), str(o, "autoName"), line(str(o, "preview")), "pw code session"), Text: text,
+			Title: first(str(o, "name"), str(o, "autoName"), line(str(o, "preview")), "piko session"), Text: text,
 			At: first(str(firstApproval(o), "createdAt"), str(o, "updatedAt")), Href: chat.CodePageLink(str(o, "machineId"), id), Session: id, Nav: []string{"code"}})
 	}
 

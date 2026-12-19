@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import type { PwCodePicker } from '@parallelworks/code'
+import type { PwCodePanel } from '@parallelworks/piko'
 import { type BoundSetting, PermissionPicker } from '@parallelworks/ui/ai'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { useStartEffort } from '../code/parts'
@@ -51,7 +51,7 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   const only = useOnlyHeldModel()
   const alone = only && on.id && !claudeReady ? only : ''
   useEffect(() => { if (alone) pickModel(conversationId, { model: alone }) }, [alone, conversationId])
-  const [panel, setPanel] = useState<PwCodePicker>(null)
+  const [panel, setPanel] = useState<PwCodePanel | null>(null)
   const { saved: effort, remember: rememberEffort } = useStartEffort()
   const choose = (change: Partial<NewChatPick>) => {
     pickModel(conversationId, change)
@@ -66,7 +66,7 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
     <span className="pwcode-new-model" data-testid="pwcode-new-model">
       <AgentModelControls key={chosen?.id ?? STUDIO_MACHINE} api={pwCode} platform={platform} machine={chosen?.id ?? STUDIO_MACHINE} machineName={on.name}
         claudeReady={claudeReady} canStart
-        model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} panel={panel} onPanelChange={setPanel} />
+        model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} panel={panel} onPanelChange={open => setPanel(open ? 'models' : null)} />
       {limits && (
         <span className="pwcode-new-mode" data-testid="pwcode-new-mode">
           <PermissionPicker mode={mode} ceiling={limits.ceiling} accepted={limits.accepted} onPick={m => setMode(conversationId, m)} />

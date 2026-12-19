@@ -126,7 +126,7 @@ for (const engineName of engines) {
           await page.screenshot({ path: path.join(out, `${tag}-2-status.png`) })
           const ptext = await panel.innerText().catch(() => '')
           check(where, 'the Connections card is there', await conns.count() > 0, ptext.slice(0, 300))
-          check(where, 'the Connections card says pw code on the machine is not signed in to ACTIVATE', /pw code sign-in to ACTIVATE\s+teamcluster\s+not signed in/i.test(ptext), ptext.replace(/\s+/g, ' ').slice(0, 300))
+          check(where, 'the Connections card says pw code on the machine is not signed in to ACTIVATE', /piko sign-in to ACTIVATE\s+teamcluster\s+not signed in/i.test(ptext), ptext.replace(/\s+/g, ' ').slice(0, 300))
         }
         check(where, 'no page errors', errors.length === 0, errors.join(' | '))
       } catch (e) {

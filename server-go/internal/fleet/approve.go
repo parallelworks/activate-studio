@@ -89,7 +89,7 @@ func (f *Fleet) Waiting(ctx context.Context, a *Agent) *Approval {
 func (f *Fleet) Answer(ctx context.Context, a *Agent, approval string, allowed bool) error {
 	c := f.Daemon()
 	if c == nil {
-		return apierr.New(503, "pw code is not set up on this Studio")
+		return apierr.New(503, "piko is not set up on this Studio")
 	}
 	if a.Session == "" {
 		return apierr.New(409, "it has no session")
@@ -115,7 +115,7 @@ func (f *Fleet) Answer(ctx context.Context, a *Agent, approval string, allowed b
 		if errors.As(err, &de) && (de.Status == http.StatusNotFound || de.Status == http.StatusConflict) {
 			return apierr.New(409, "That approval is no longer waiting: the session went on, or someone answered it.")
 		}
-		return apierr.New(502, "pw code on this computer did not take the answer: %s", err.Error())
+		return apierr.New(502, "piko on this computer did not take the answer: %s", err.Error())
 	}
 	f.journal(a.ID, "message", map[bool]string{true: "approved", false: "denied"}[allowed]+" a call in its session", a.Session)
 	return nil

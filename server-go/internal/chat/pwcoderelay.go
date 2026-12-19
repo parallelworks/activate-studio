@@ -63,7 +63,7 @@ func relayConfirm(machine, workspace, status, liveHost string, signIn, studio bo
 	}
 	s := "This session runs on " + where + ", and stays there: this chat sends your messages, answers and Stop to it through ACTIVATE, as you, and its commands run on " + machine + ". "
 	if studio {
-		s += "pw code there has this Studio's tools; a session that opened before they were added may lack them."
+		s += "piko there has this Studio's tools; a session that opened before they were added may lack them."
 	} else {
 		s += "It keeps its own tools, not the Studio's library tools."
 	}
@@ -79,7 +79,7 @@ func relayConfirm(machine, workspace, status, liveHost string, signIn, studio bo
 		}
 		s += " It is open on " + host + " now, which may answer for it: messages from here can be refused until it is closed there."
 	}
-	s += " If it is also open in a terminal or in PW Code on the web, messages from there go to it too."
+	s += " If it is also open in a terminal or in piko on the web, messages from there go to it too."
 	if signIn {
 		s += " Only you can see the chat in this Studio, even where chats are shared, since it holds the session's turns from your machine."
 	}
@@ -91,7 +91,7 @@ func relayConfirm(machine, workspace, status, liveHost string, signIn, studio bo
 func relayNote(machine string, studio bool) string {
 	s := " It keeps running on " + machine + ", where its commands run: this chat reaches it through ACTIVATE, and "
 	if studio {
-		return s + "pw code there has this Studio's tools."
+		return s + "piko there has this Studio's tools."
 	}
 	return s + "it has its own tools, not the Studio's library tools."
 }

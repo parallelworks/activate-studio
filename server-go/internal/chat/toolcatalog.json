@@ -360,7 +360,7 @@
   },
   {
    "name": "agent_sites",
-   "description": "List where pw code agents can run: the user's active clusters, plus this Studio's host when it is offered. Lists only.",
+   "description": "List where piko agents can run: the user's active clusters, plus this Studio's host when it is offered. Lists only.",
    "parameters": {
     "type": "object",
     "properties": {},
@@ -369,7 +369,7 @@
   },
   {
    "name": "start_agent_daemon",
-   "description": "Start pw code on a site where it is not running, and say its version and how many sessions it has. The user approves the call. start_agent starts it by itself, so use this only when the user asks whether pw code works on a site, or to start it there.",
+   "description": "Start piko on a site where it is not running, and say its version and how many sessions it has. The user approves the call. start_agent starts it by itself, so use this only when the user asks whether piko works on a site, or to start it there.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -385,7 +385,7 @@
   },
   {
    "name": "agent_sessions",
-   "description": "List the pw code sessions on a site: id, state, name (or the topic pw code gave it), workspace, model, and how its first request began. These include sessions the user started in pw code itself. With find, only the sessions whose name, topic, first request or workspace hold those words, best match first; use it when the user names a session or what it was about, then pass its id to the other agent tools.",
+   "description": "List the piko sessions on a site: id, state, name (or the topic piko gave it), workspace, model, and how its first request began. These include sessions the user started in piko itself. With find, only the sessions whose name, topic, first request or workspace hold those words, best match first; use it when the user names a session or what it was about, then pass its id to the other agent tools.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -405,7 +405,7 @@
   },
   {
    "name": "start_agent",
-   "description": "Start a pw code agent on a site: a session in a workspace there, given the objective. With a goal it keeps working turn after turn until an evaluator finds the goal met or max_turns is reached, without returning to you in between; use a goal for iterative work (fix until the tests pass, run until the residual converges, refine until a check succeeds) and write it as a condition that can be checked from the transcript. The agent runs as the user on that machine with their files and tools. Only start one when the user asks for an agent, pw code, or remote work in this conversation. pw code is a full coding agent, so hand it work that needs more than the library tools: a report or document built with code, figures or formatting the PDF and Word writers do not offer, analysis over many files, or anything run on the site. On a site that sees this Studio's library (always the local site; a cluster where the library is on the same machine or shared storage) it works in a new library folder under agents/, or in the folder you name, so what it writes appears in the Library; brief it to write its outputs there. Returns the session id; follow it with agent_status, whose wait holds until the agent finishes and which then lists and indexes the files it wrote in the library.",
+   "description": "Start a piko agent on a site: a session in a workspace there, given the objective. With a goal it keeps working turn after turn until an evaluator finds the goal met or max_turns is reached, without returning to you in between; use a goal for iterative work (fix until the tests pass, run until the residual converges, refine until a check succeeds) and write it as a condition that can be checked from the transcript. The agent runs as the user on that machine with their files and tools. Only start one when the user asks for an agent, piko, or remote work in this conversation. piko is a full coding agent, so hand it work that needs more than the library tools: a report or document built with code, figures or formatting the PDF and Word writers do not offer, analysis over many files, or anything run on the site. On a site that sees this Studio's library (always the local site; a cluster where the library is on the same machine or shared storage) it works in a new library folder under agents/, or in the folder you name, so what it writes appears in the Library; brief it to write its outputs there. Returns the session id; follow it with agent_status, whose wait holds until the agent finishes and which then lists and indexes the files it wrote in the library.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -435,7 +435,7 @@
      },
      "model": {
       "type": "string",
-      "description": "Model id for the session; default: the chat's current model when it is a platform model, else the site's pw code default"
+      "description": "Model id for the session; default: the chat's current model when it is a platform model, else the site's piko default"
      },
      "permission_mode": {
       "type": "string",
@@ -455,7 +455,7 @@
   },
   {
    "name": "agent_status",
-   "description": "Where a pw code agent stands: running or idle, its goal (active, paused) and the last goal check (turn count, met or not and why), what it waits for approval on, and the end of its transcript. When the agent works in a library folder and is not running, it also lists the files there with links, newest first, and indexes them. With wait, it first holds while the agent works (through a goal's turns too), returning as soon as it finishes or asks for approval.",
+   "description": "Where a piko agent stands: running or idle, its goal (active, paused) and the last goal check (turn count, met or not and why), what it waits for approval on, and the end of its transcript. When the agent works in a library folder and is not running, it also lists the files there with links, newest first, and indexes them. With wait, it first holds while the agent works (through a goal's turns too), returning as soon as it finishes or asks for approval.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -465,7 +465,7 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
+      "description": "The piko session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      },
      "lines": {
       "type": "number",
@@ -484,7 +484,7 @@
   },
   {
    "name": "agent_steer",
-   "description": "Give a pw code agent direction. By default the text reaches the turn it is working on without ending it; with mode message it queues as the next turn. Use it to correct course, add a constraint, or answer a question the agent asked.",
+   "description": "Give a piko agent direction. By default the text reaches the turn it is working on without ending it; with mode message it queues as the next turn. Use it to correct course, add a constraint, or answer a question the agent asked.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -494,7 +494,7 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
+      "description": "The piko session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      },
      "text": {
       "type": "string"
@@ -516,7 +516,7 @@
   },
   {
    "name": "agent_goal",
-   "description": "Manage a pw code agent's goal: set a new condition (it starts working toward it), show the current one, pause the loop, resume it, or clear it.",
+   "description": "Manage a piko agent's goal: set a new condition (it starts working toward it), show the current one, pause the loop, resume it, or clear it.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -526,7 +526,7 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
+      "description": "The piko session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      },
      "action": {
       "type": "string",
@@ -556,7 +556,7 @@
   },
   {
    "name": "agent_approve",
-   "description": "Answer a pw code agent's approval request (listed by agent_status). Only when the user has decided it in this conversation: show them the request and ask, then pass their answer.",
+   "description": "Answer a piko agent's approval request (listed by agent_status). Only when the user has decided it in this conversation: show them the request and ask, then pass their answer.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -566,7 +566,7 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
+      "description": "The piko session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      },
      "approval": {
       "type": "string",
@@ -590,7 +590,7 @@
   },
   {
    "name": "agent_stop",
-   "description": "Interrupt a pw code agent's current turn. A goal stays set; pause or clear it with agent_goal to keep it from starting again.",
+   "description": "Interrupt a piko agent's current turn. A goal stays set; pause or clear it with agent_goal to keep it from starting again.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -600,7 +600,7 @@
      },
      "session": {
       "type": "string",
-      "description": "The pw code session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
+      "description": "The piko session id, from start_agent or agent_sessions; a session's name or words from its topic also find it"
      }
     },
     "required": [
@@ -1123,7 +1123,7 @@
   },
   {
    "name": "studio_docs",
-   "description": "Read this Studio's own documentation to answer questions about using the application itself: \"help\" is the in-app user guide (chat, library, search, agents, workflows, query, labels, adding material, installing as an app, navigation), \"reference\" the details behind each part of the guide (search syntax, keyboard use, model markers, query types, the external endpoints), \"deploy\" running it on ACTIVATE, in a container, or as a server and connecting models, \"architecture\" explains the index and retrieval design, \"customization\" covers deployment configuration, \"libraries\" several indexes at once, \"workflows\" the Workflows tab, \"agents\" delegated agents and pw code sessions, \"multi-user\" several people on one deployment, \"access-control\" who can find what and who may change what, \"macos\" running on macOS, \"extraction\" the index-extract program that reads a list of files and writes their text for an index (on this computer, next to the storage, or as a scheduler job array), \"extdb-preview\" the GUFI common external database schema feature preview (what it writes, pointing GUFI's tools at it, its risks). A long document comes back as its opening and the names of its sections: pass find with the question's main words for the passages that have them, or section for one section whole. Use for any question about how the Studio works or how to do something in it; do not search the knowledge base for these.",
+   "description": "Read this Studio's own documentation to answer questions about using the application itself: \"help\" is the in-app user guide (chat, library, search, agents, workflows, query, labels, adding material, installing as an app, navigation), \"reference\" the details behind each part of the guide (search syntax, keyboard use, model markers, query types, the external endpoints), \"deploy\" running it on ACTIVATE, in a container, or as a server and connecting models, \"architecture\" explains the index and retrieval design, \"customization\" covers deployment configuration, \"libraries\" several indexes at once, \"workflows\" the Workflows tab, \"agents\" delegated agents and piko sessions, \"multi-user\" several people on one deployment, \"access-control\" who can find what and who may change what, \"macos\" running on macOS, \"extraction\" the index-extract program that reads a list of files and writes their text for an index (on this computer, next to the storage, or as a scheduler job array), \"extdb-preview\" the GUFI common external database schema feature preview (what it writes, pointing GUFI's tools at it, its risks). A long document comes back as its opening and the names of its sections: pass find with the question's main words for the passages that have them, or section for one section whole. Use for any question about how the Studio works or how to do something in it; do not search the knowledge base for these.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1250,7 +1250,7 @@
   },
   {
    "name": "delegate",
-   "description": "Hand a substantial piece of work to pw code: one session working in a library folder, with agent instructions from the library written into that folder's AGENTS.md and the goal set, so it keeps working until the goal is met or max_turns is reached. pw code splits the work itself where that helps, so give it the whole of it rather than splitting it yourself. Use it when the user asks for work to be delegated or handed to an agent, or for work too long for this reply: many documents, a report built with code, analysis run on a system. The session shows on the Code page; follow it with agent_status, whose wait holds until it finishes and which then lists and indexes the files it wrote. When it finishes the Studio indexes its folder even if you do not ask.",
+   "description": "Hand a substantial piece of work to piko: one session working in a library folder, with agent instructions from the library written into that folder's AGENTS.md and the goal set, so it keeps working until the goal is met or max_turns is reached. piko splits the work itself where that helps, so give it the whole of it rather than splitting it yourself. Use it when the user asks for work to be delegated or handed to an agent, or for work too long for this reply: many documents, a report built with code, analysis run on a system. The session shows on the Code page; follow it with agent_status, whose wait holds until it finishes and which then lists and indexes the files it wrote. When it finishes the Studio indexes its folder even if you do not ask.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1280,11 +1280,11 @@
      },
      "model": {
       "type": "string",
-      "description": "Model id for the session; default: the chat's current model when it is a platform model, else the site's pw code default"
+      "description": "Model id for the session; default: the chat's current model when it is a platform model, else the site's piko default"
      },
      "subtasks": {
       "type": "array",
-      "description": "Optional strands you already see; they are listed in the brief as a suggestion, and pw code decides how to split",
+      "description": "Optional strands you already see; they are listed in the brief as a suggestion, and piko decides how to split",
       "items": {
        "type": "object",
        "properties": {
@@ -1310,7 +1310,7 @@
   },
   {
    "name": "task_status",
-   "description": "A task delegated before delegation moved to pw code sessions: its subtasks, their state, and recent board messages. With no id, lists those tasks. For work delegated now, use agent_status on its session.",
+   "description": "A task delegated before delegation moved to piko sessions: its subtasks, their state, and recent board messages. With no id, lists those tasks. For work delegated now, use agent_status on its session.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1506,14 +1506,14 @@
   "workflow_runs": "pw workflows runs ls",
   "list_sessions": "GET /api/sessions on the platform with the user's key",
   "agent_sites": "pw clusters ls",
-  "start_agent_daemon": "after the user approves the call in the chat: pw ssh to the site, or pw code daemon start on this host, then GET /v1/status on its pw code daemon",
-  "agent_sessions": "GET /v1/sessions on the site's pw code daemon",
-  "start_agent": "pw ssh to the site, then POST /v1/sessions, a message, and /goal on its pw code daemon",
-  "agent_status": "GET /v1/sessions/<id> and its state on the site's pw code daemon",
-  "agent_steer": "POST /v1/sessions/<id>/direction or /messages on the site's pw code daemon",
-  "agent_goal": "POST /v1/sessions/<id>/goal on the site's pw code daemon",
-  "agent_approve": "POST /v1/sessions/<id>/approvals/<approval> on the site's pw code daemon",
-  "agent_stop": "POST /v1/sessions/<id>/interrupt on the site's pw code daemon",
+  "start_agent_daemon": "after the user approves the call in the chat: pw ssh to the site, or pw code daemon start on this host, then GET /v1/status on its piko daemon",
+  "agent_sessions": "GET /v1/sessions on the site's piko daemon",
+  "start_agent": "pw ssh to the site, then POST /v1/sessions, a message, and /goal on its piko daemon",
+  "agent_status": "GET /v1/sessions/<id> and its state on the site's piko daemon",
+  "agent_steer": "POST /v1/sessions/<id>/direction or /messages on the site's piko daemon",
+  "agent_goal": "POST /v1/sessions/<id>/goal on the site's piko daemon",
+  "agent_approve": "POST /v1/sessions/<id>/approvals/<approval> on the site's piko daemon",
+  "agent_stop": "POST /v1/sessions/<id>/interrupt on the site's piko daemon",
   "workflow_run_detail": "pw workflows runs get <id>",
   "compose_workflow": "reads each source workflow with pw workflows get, then emits a workflow that runs them as `uses:` subworkflow steps",
   "validate_workflow": "parses the YAML (inline or a knowledge base file) and validates it against the platform's /workflow.schema.json",
@@ -1525,7 +1525,7 @@
   "show_in_viewer": "no external call; returns viewer deep-link or inline-embed markdown",
   "studio_docs": "reads one of the documents under docs/ in the app installation",
   "use_skill": "loads extensions/skills/<name>.md into the conversation",
-  "delegate": "starts one pw code session in a library folder with the chosen agent instructions in its AGENTS.md and the goal set; the Studio records it, watches it, and indexes the folder when it finishes",
+  "delegate": "starts one piko session in a library folder with the chosen agent instructions in its AGENTS.md and the goal set; the Studio records it, watches it, and indexes the folder when it finishes",
   "task_status": "reads past tasks from the retired task engine",
   "list_storage": "GET /api/storage on the platform with the user's key; each item reduced to its name, display name, category, type, owner, cloud, region, size, status, attachment, URI, and group",
   "start_cluster": "POST /api/organizations/<organization>/users/<user>/clusters/<name>/provision on the platform with the user's key, after the user approves the call in the chat",
@@ -1582,7 +1582,7 @@
    "cue": "\\b(start|resume|restart|stop|shut ?down|destroy|tear ?down|cancel|abort|turn (on|off)|spin (up|down)|power (on|off|up|down))\\b[^.?!\\n]{0,60}\\b(clusters?|controllers?|runs?|jobs?)\\b|\\b(clusters?|runs?)\\b[^.?!\\n]{0,40}\\b(start|resume|stop|destroy|cancel)"
   },
   "agents": {
-   "summary": "pw code agents on connected systems, and work delegated to pw code",
+   "summary": "piko agents on connected systems, and work delegated to piko",
    "names": [
     "agent_sites",
     "start_agent_daemon",
@@ -1596,7 +1596,7 @@
     "delegate",
     "task_status"
    ],
-   "cue": "\\b(agents?|delegat|pw[ -]?code|cod(e|ing) sessions?|subtasks?|steer|in parallel)"
+   "cue": "\\b(agents?|delegat|piko|pw[ -]?code|cod(e|ing) sessions?|subtasks?|steer|in parallel)"
   },
   "editing": {
    "summary": "writing and editing files in the knowledge base (a report as Markdown, PDF and Word), saving this chat to a library, moving, renaming, copying and deleting them (deletes are approved by the user), and suggesting or applying labels",

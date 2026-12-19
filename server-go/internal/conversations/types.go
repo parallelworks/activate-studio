@@ -387,6 +387,13 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 	if t := bytes.TrimSpace(raw.TokensUsed); len(t) > 0 && string(t) != "null" {
 		m.TokensUsed = append(json.RawMessage(nil), t...)
 	}
+	if m.Model != nil {
+		// What answered, by its name since the rename.
+		if rest, ok := strings.CutPrefix(*m.Model, "pw code"); ok && (rest == "" || strings.HasPrefix(rest, " · ")) {
+			now := "piko" + rest
+			m.Model = &now
+		}
+	}
 	x, err := readExtra(b, messageKeys)
 	m.Extra = x
 	return err
@@ -592,7 +599,7 @@ func (c *Conversation) AnsweredBy() string {
 		if m.Role != "assistant" || strings.HasPrefix(m.ID, "note-") {
 			continue
 		}
-		if strings.HasPrefix(m.ID, "pwc-") || strings.HasPrefix(m.ID, "pwh-") || (m.Model != nil && strings.HasPrefix(*m.Model, "pw code")) {
+		if strings.HasPrefix(m.ID, "pwc-") || strings.HasPrefix(m.ID, "pwh-") || (m.Model != nil && PikoReply(*m.Model)) {
 			return "pwcode"
 		}
 		return "studio"

@@ -143,7 +143,7 @@ func TestSlashListLeavesOutPWCodeWithoutActivate(t *testing.T) {
 	}
 	r := httptest.NewRequest("GET", "/", nil)
 	if a, s := listed("?mine=1"); a || !s {
-		t.Fatal("pw code tools are listed, or others are not", a, s)
+		t.Fatal("piko tools are listed, or others are not", a, s)
 	}
 	if a, _ := listed(""); !a {
 		t.Fatal("Settings lists every tool")

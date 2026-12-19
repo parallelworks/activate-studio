@@ -70,7 +70,7 @@ func TestUnsignedPWCodeIsSaidBeforeTheMessageGoes(t *testing.T) {
 	c := m.Conv.CreateWith(nil, "cy", nil, nil)
 
 	sse := sendAs(t, m, "cy", c.ID, "u1", "", "")
-	for _, want := range []string{"event: error", "pw code on testcluster is not signed in to ACTIVATE", "Open a terminal on testcluster", "pw auth --with-api-key", "Press Check again", `"signIn":{"state":"signed_out","machine":"testcluster"`} {
+	for _, want := range []string{"event: error", "piko on testcluster is not signed in to ACTIVATE", "Open a terminal on testcluster", "pw auth --with-api-key", "Press Check again", `"signIn":{"state":"signed_out","machine":"testcluster"`} {
 		if !strings.Contains(sse, want) {
 			t.Errorf("missing %q in\n%s", want, sse)
 		}
@@ -82,7 +82,7 @@ func TestUnsignedPWCodeIsSaidBeforeTheMessageGoes(t *testing.T) {
 	sent := len(f.messages)
 	f.mu.Unlock()
 	if sent != 0 {
-		t.Fatalf("the message went to a pw code that is not signed in: %d", sent)
+		t.Fatalf("the message went to a piko that is not signed in: %d", sent)
 	}
 
 	// The status panel lists it.
@@ -90,7 +90,7 @@ func TestUnsignedPWCodeIsSaidBeforeTheMessageGoes(t *testing.T) {
 	if err := m.signInRoutesHandler(t, "GET /api/chat/pwcode/signin")(rec, as("cy", http.MethodGet, "/api/chat/pwcode/signin", "")); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(rec.Body.String(), `"state":"signed_out"`) || !strings.Contains(rec.Body.String(), `"label":"pw code not signed in to ACTIVATE"`) {
+	if !strings.Contains(rec.Body.String(), `"state":"signed_out"`) || !strings.Contains(rec.Body.String(), `"label":"piko not signed in to ACTIVATE"`) {
 		t.Errorf("listing: %s", rec.Body.String())
 	}
 
@@ -192,9 +192,9 @@ func TestATurnThatFailsForWantOfASignInSaysSo(t *testing.T) {
 			sse := sendAs(t, m, "cy", c.ID, "u1", "", "")
 			got := replyOf(m, c.ID)
 			body := deref(got.Content)
-			want := "pw code on testcluster is not signed in to ACTIVATE"
+			want := "piko on testcluster is not signed in to ACTIVATE"
 			if tc.expired {
-				want = "pw code on testcluster has an ACTIVATE sign-in that expired or was revoked"
+				want = "piko on testcluster has an ACTIVATE sign-in that expired or was revoked"
 			}
 			if !strings.Contains(body, want) || !strings.Contains(body, "Press Check again") {
 				t.Errorf("reply: %q", body)
@@ -202,7 +202,7 @@ func TestATurnThatFailsForWantOfASignInSaysSo(t *testing.T) {
 			if strings.Contains(body, "did not finish") || strings.Contains(body, "context canceled") || strings.Contains(body, "protocol scheme") {
 				t.Errorf("the raw error is the reply: %q", body)
 			}
-			if !strings.Contains(got.Reasoning, "What pw code on testcluster said: ") || !strings.Contains(got.Reasoning, tc.said) {
+			if !strings.Contains(got.Reasoning, "What piko on testcluster said: ") || !strings.Contains(got.Reasoning, tc.said) {
 				t.Errorf("details: %q", got.Reasoning)
 			}
 			if !strings.Contains(sse, "event: pwcode_signin") {

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SWRConfig } from 'swr'
 import { IntlProvider } from 'use-intl'
-import { loadPwCodeMessages, type PwCodeMessages,  } from '@parallelworks/code'
+import type { PwCodeMessages } from '@parallelworks/piko'
+import { loadPikoWords } from '../pwcode/pwCommand'
 import { Button, IconButton, type MenuEntry, Popover, toast } from '@parallelworks/ui'
 import { ChatProvider } from '@parallelworks/ui/ai'
 import { createOpenAIChatAdapter } from '@parallelworks/ui/ai/openai'
@@ -27,7 +28,7 @@ import { HowSessionsAppear } from './parts'
 
 /**
  * The Code page: the person's pw code sessions as PW Code on the web shows
- * them, built from the same packages (@parallelworks/code for what is
+ * them, built from the same packages (@parallelworks/piko for what is
  * listed, started and changed, @parallelworks/ui/ai for how it is drawn).
  * The list of sessions by machine sits beside the start of a new one, or
  * the session that is open, drawn as a pw code chat draws it and live
@@ -38,7 +39,7 @@ export function CodePage() {
   const [messages, setMessages] = useState<PwCodeMessages | null>(null)
   useEffect(() => {
     let gone = false
-    void loadPwCodeMessages('en').then(m => { if (!gone) setMessages(m) }, () => {})
+    void loadPikoWords().then(m => { if (!gone) setMessages(m) }, () => {})
     return () => { gone = true }
   }, [])
   if (!messages) return <div className="code-page code-page-loading" aria-busy="true" />
@@ -296,7 +297,7 @@ function CodeScreen() {
 function SignInNeeded() {
   return (
     <div className="code-page code-sign-in" data-testid="code-sign-in">
-      <NeedsActivate>The Code page lists, starts and changes your pw code sessions as you, with your own ACTIVATE sign-in.</NeedsActivate>
+      <NeedsActivate>The Code page lists, starts and changes your piko sessions as you, with your own ACTIVATE sign-in.</NeedsActivate>
     </div>
   )
 }

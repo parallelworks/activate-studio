@@ -177,7 +177,7 @@ func Request(ctx context.Context, client Doer, method, route string, body any, t
 	}
 	req, err := http.NewRequestWithContext(cctx, method, "http://daemon"+route, rd)
 	if err != nil {
-		return nil, &DaemonError{Message: "pw code daemon unreachable: " + err.Error(), Unreached: true}
+		return nil, &DaemonError{Message: "piko daemon unreachable: " + err.Error(), Unreached: true}
 	}
 	req.Host = "daemon"
 	req.Header.Set("Accept", "application/json")
@@ -230,7 +230,7 @@ func statusError(status int, parsed any, text []byte) error {
 	if WantsModel(detail) {
 		return &DaemonError{Message: NoModel, Status: status}
 	}
-	return &DaemonError{Message: "pw code daemon: " + detail, Status: status, Code: code}
+	return &DaemonError{Message: "piko daemon: " + detail, Status: status, Code: code}
 }
 
 // goneRe is pw code's refusal of a folder that is not there: a session's
@@ -295,7 +295,7 @@ func RequestBytes(ctx context.Context, client Doer, route string, max int64) (*B
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, "http://daemon"+route, nil)
 	if err != nil {
-		return nil, &DaemonError{Message: "pw code daemon unreachable: " + err.Error(), Unreached: true}
+		return nil, &DaemonError{Message: "piko daemon unreachable: " + err.Error(), Unreached: true}
 	}
 	req.Host = "daemon"
 	res, err := client.Do(req)
@@ -312,7 +312,7 @@ func RequestBytes(ctx context.Context, client Doer, route string, max int64) (*B
 		return nil, statusError(res.StatusCode, parsed, body)
 	}
 	if int64(len(body)) > max {
-		return nil, &DaemonError{Message: "pw code daemon: the answer is larger than the Studio passes on", Status: http.StatusBadGateway}
+		return nil, &DaemonError{Message: "piko daemon: the answer is larger than the Studio passes on", Status: http.StatusBadGateway}
 	}
 	return &Bytes{Type: res.Header.Get("Content-Type"), Body: body}, nil
 }
@@ -343,7 +343,7 @@ func RequestStream(ctx context.Context, client Doer, route string) (*Stream, err
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, "http://daemon"+route, nil)
 	if err != nil {
 		cancel()
-		return nil, &DaemonError{Message: "pw code daemon unreachable: " + err.Error(), Unreached: true}
+		return nil, &DaemonError{Message: "piko daemon unreachable: " + err.Error(), Unreached: true}
 	}
 	req.Host = "daemon"
 	req.Header.Set("Accept", "application/json")
@@ -392,7 +392,7 @@ func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*B
 // its errno code, else its message.
 func transportError(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return &DaemonError{Message: "pw code daemon did not answer in time", Unreached: true}
+		return &DaemonError{Message: "piko daemon did not answer in time", Unreached: true}
 	}
 	var de *DaemonError
 	if errors.As(err, &de) {
@@ -405,7 +405,7 @@ func transportError(ctx context.Context, err error) error {
 		return droppedError(d)
 	}
 	var st *errStale
-	return &DaemonError{Message: "pw code daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
+	return &DaemonError{Message: "piko daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
 }
 
 func errCode(err error) string {
@@ -467,7 +467,7 @@ func (s *Service) Status(ctx context.Context, c Client) *jsonv.Object {
 // UnusableReason is unusableReason: why the daemon cannot be used, or "".
 func UnusableReason(st *jsonv.Object) string {
 	if st == nil {
-		return "no pw code daemon answers on this host"
+		return "no piko daemon answers on this host"
 	}
 	pv, _ := st.Get("protocolVersion")
 	if f, ok := pv.(float64); !ok || f != ProtocolVersion {
@@ -479,7 +479,7 @@ func UnusableReason(st *jsonv.Object) string {
 		default:
 			shown = jsonv.String(pv)
 		}
-		return "the pw code daemon speaks protocol " + shown + "; this Studio speaks " + strconv.Itoa(ProtocolVersion)
+		return "the piko daemon speaks protocol " + shown + "; this Studio speaks " + strconv.Itoa(ProtocolVersion)
 	}
 	return ""
 }
@@ -557,7 +557,7 @@ func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
 // errStopped is a daemon not started, since it would run on the pw CLI's
 // sign-in, which the Studio was told to stop using.
 func errStopped() error {
-	return &DaemonError{Message: "The Studio is not using the pw CLI, so it does not start pw code. Choose Use it again under Settings, Accounts."}
+	return &DaemonError{Message: "The Studio is not using the pw CLI, so it does not start piko. Choose Use it again under Settings, Accounts."}
 }
 
 // start starts c's daemon on the Studio's platform, with env over the
@@ -570,7 +570,7 @@ func (s *Service) start(ctx context.Context, c *localClient, env map[string]stri
 	args := append([]string{"code", "daemon", "start"}, s.p.DaemonTarget()...)
 	// pw waits out a daemon that is still stopping before it starts one.
 	if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Env: env}); err != nil {
-		return nil, &DaemonError{Message: "could not start the pw code daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
+		return nil, &DaemonError{Message: "could not start the piko daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
 	}
 	var st *jsonv.Object
 	for i := 0; i < 40 && st == nil; i++ {
@@ -626,7 +626,7 @@ func CreateSession(ctx context.Context, c Client, req *jsonv.Object) (*jsonv.Obj
 			if id := jsonv.String(jsonv.Path(s, "id")); id != "" {
 				_, _ = ArchiveSession(ctx, c, id)
 			}
-			return nil, apierr.New(403, "%s pw code started the session on its default model, %s; choose another model, such as under Settings, External access, pw code model.", why, jsonv.String(jsonv.Path(s, "model")))
+			return nil, apierr.New(403, "%s piko started the session on its default model, %s; choose another model, such as under Settings, External access, piko model.", why, jsonv.String(jsonv.Path(s, "model")))
 		}
 	}
 	return s, err
@@ -704,7 +704,7 @@ func SaveImage(ctx context.Context, c Client, id string, seq int, mime string, d
 	}
 	p := jsonv.String(jsonv.Path(v, "path"))
 	if p == "" {
-		return "", errors.New("pw code did not say where it kept the image")
+		return "", errors.New("piko did not say where it kept the image")
 	}
 	return p, nil
 }

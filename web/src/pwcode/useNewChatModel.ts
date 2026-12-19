@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { isClaudeModel } from '@parallelworks/code'
+import { isClaudeModel } from '@parallelworks/piko'
 import { useEngine } from '../chatEngine'
 import { type NewChatPick, onPick, pickedModel } from './newChatPick'
 import { type MachineFacts, onStart, startOf } from './newChatStart'
