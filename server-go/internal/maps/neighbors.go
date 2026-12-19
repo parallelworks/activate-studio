@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // A file's nearest files by meaning (semanticNeighbors).
@@ -131,7 +132,7 @@ func (m *Module) vectorDbModels(ctx context.Context, id, root string) (map[strin
 	for s := 0; s < len(all); s += 200 {
 		var lines []string
 		for _, db := range all[s:min(s+200, len(all))] {
-			lines = append(lines, "ATTACH "+esc(db)+" AS c;",
+			lines = append(lines, "ATTACH "+esc(sqliteuri.Reader(db))+" AS c;",
 				"SELECT 'HAS' || "+esc(sep)+" || "+esc(db)+" || "+esc(sep)+" || name FROM c.sqlite_master WHERE name IN ('gvec', 'gvecmodel');", "DETACH c;")
 		}
 		for _, l := range strings.Split(m.sqliteScript(ctx, lines), "\n") {
@@ -156,7 +157,7 @@ func (m *Module) vectorDbModels(ctx context.Context, id, root string) (map[strin
 	for s := 0; s < len(withModel); s += 200 {
 		var lines []string
 		for _, db := range withModel[s:min(s+200, len(withModel))] {
-			lines = append(lines, "ATTACH "+esc(db)+" AS c;",
+			lines = append(lines, "ATTACH "+esc(sqliteuri.Reader(db))+" AS c;",
 				"SELECT 'MODEL' || "+esc(sep)+" || "+esc(db)+" || "+esc(sep)+" || model FROM c.gvecmodel LIMIT 1;", "DETACH c;")
 		}
 		for _, l := range strings.Split(m.sqliteScript(ctx, lines), "\n") {
@@ -358,7 +359,7 @@ func (m *Module) localNeighbors(ctx context.Context, id, root, rel string, k int
 	if !ok {
 		return none(), nil
 	}
-	out := m.sqliteScript(ctx, []string{"ATTACH " + esc(own) + " AS s;",
+	out := m.sqliteScript(ctx, []string{"ATTACH " + esc(sqliteuri.Reader(own)) + " AS s;",
 		"SELECT 'Q' || " + esc(sep) + " || vec_to_json(v.fp384) FROM s.gvec v JOIN s.gchunks g ON g.cid = v.cid WHERE g.fname = " + esc(name) + ";", "DETACH s;"})
 	var vecs [][]float64
 	for _, l := range strings.Split(out, "\n") {
@@ -411,7 +412,7 @@ func (m *Module) localNeighbors(ctx context.Context, id, root, rel string, k int
 		if relDir == "." {
 			relDir = ""
 		}
-		script = append(script, "ATTACH "+esc(db)+" AS d;",
+		script = append(script, "ATTACH "+esc(sqliteuri.Reader(db))+" AS d;",
 			"SELECT 'N' || "+esc(sep)+" || "+esc(relDir)+" || "+esc(sep)+" || g.fname || "+esc(sep)+" || n.distance FROM "+
 				"(SELECT cid, distance FROM d.gvec WHERE fp384 MATCH (SELECT qe FROM temp.q) ORDER BY distance ASC LIMIT "+strconv.Itoa(k+4)+") n JOIN d.gchunks g ON g.cid = n.cid;",
 			"DETACH d;")

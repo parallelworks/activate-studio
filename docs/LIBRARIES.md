@@ -1079,6 +1079,14 @@ the helper cannot run, it is read only, with one line that says why
 a library about such a folder above it, with advice to use a folder under
 home, is dropped when the libraries are read.
 
+The paths of a library on the Studio's own host are judged by the file opened (`internal/reach`):
+the file is opened, the system is asked where it is, and that place is
+compared with the library's folder and the folders administrators named. On
+Linux the kernel names the place and reads, writes and the programs that draw
+a page all go through the same handle. On macOS and Windows reads do; a write,
+and the program that draws a page, go by the place found, so on those systems
+the check of a write and the write are two steps.
+
 Another account that can write in such a folder can rename what is in it, or
 put a link in its place, at any moment. A program that looks at a path and
 then uses it by name could be sent to another of the person's folders between

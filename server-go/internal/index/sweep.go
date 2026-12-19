@@ -36,7 +36,7 @@ const pruneAllEvery = time.Hour
 func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
 	made := kb.Roots{IndexBase: ix.P.IndexBase}.Renderings("")
 	ix.pruneCache(ctx, ix.P.ExtractCache, ".txt", rel, deep)
-	ix.pruneCache(ctx, filepath.Join(made, "pdf"), ".pdf", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(made, "office"), ".pdf", rel, deep)
 	ix.pruneCache(ctx, filepath.Join(made, "models"), ".json", rel, deep)
 }
 
@@ -823,6 +823,10 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	if !exists(ix.P.DepthState) {
 		ix.pendingDepthChange(ix.Settings.Get("kb"))
 	}
+	// First, so it does not wait for a long sync.
+	if err := ix.applyLinks(ctx); err != nil {
+		log("index: links that lead outside the library: " + err.Error())
+	}
 	ix.indexOnLaunch()
 	wait := func() time.Duration { return time.Duration(max(ix.sweepInterval(), 60) * float64(time.Second)) }
 	ix.mu.Lock()
@@ -840,6 +844,10 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 		ix.mu.Lock()
 		ix.status.SweepIntervalSec = sec
 		ix.mu.Unlock()
+		// Again, where a folder could not be written at the start.
+		if err := ix.applyLinks(ctx); err != nil {
+			log("index: links that lead outside the library: " + err.Error())
+		}
 		if sec > 0 && !ix.Running() {
 			ix.Sweep(ctx, log)
 			if afterSweep != nil {

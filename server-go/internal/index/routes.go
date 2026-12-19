@@ -652,6 +652,8 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		return skipAnswer(w)
 	}))
 
+	ix.registerLinks(mux, wrap)
+
 	mux.HandleFunc("POST /api/index/location", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		if err := ix.requireSingleUser("Moving the index"); err != nil {
 			return err

@@ -6,13 +6,13 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // A folder of a library downloads as a zip of what the Library shows in
@@ -37,6 +37,7 @@ const (
 type zipFile struct {
 	name string
 	abs  string   // a file on this host
+	root string   // the folder of the library it is in
 	rel  string   // a file of a library elsewhere, by its path in the library
 	lib  *Library // that library, where a zip holds files of several
 	size int64
@@ -57,8 +58,8 @@ func zipName(lib Library, rel string) string {
 }
 
 // localFolderFiles is what goes into the zip of the folder abs on this
-// host, under name.
-func localFolderFiles(abs, name string) ([]zipFile, error) {
+// host, under name; root is the library's folder.
+func localFolderFiles(root, abs, name string) ([]zipFile, error) {
 	var out []zipFile
 	var total int64
 	err := filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
@@ -72,6 +73,9 @@ func localFolderFiles(abs, name string) ([]zipFile, error) {
 		}
 		if p == abs {
 			return nil
+		}
+		if d.IsDir() && reach.Check(root, p) != nil {
+			return fs.SkipDir
 		}
 		if HiddenName(d.Name()) || Excluded(d.Name(), d.IsDir()) {
 			if d.IsDir() {
@@ -88,7 +92,7 @@ func localFolderFiles(abs, name string) ([]zipFile, error) {
 		}
 		rel, _ := filepath.Rel(abs, p)
 		total += info.Size()
-		out = append(out, zipFile{name: name + "/" + filepath.ToSlash(rel), abs: p, size: info.Size(), mod: info.ModTime()})
+		out = append(out, zipFile{name: name + "/" + filepath.ToSlash(rel), abs: p, root: root, size: info.Size(), mod: info.ModTime()})
 		if len(out) > zipMaxFiles || total > zipMaxBytes {
 			return errTooBig
 		}
@@ -171,7 +175,7 @@ func (m *Module) sendZip(w http.ResponseWriter, r *http.Request, lib Library, na
 		}
 		var src io.ReadCloser
 		if f.abs != "" {
-			fh, err := os.Open(f.abs)
+			fh, err := reach.Open(f.root, f.abs)
 			if err != nil {
 				continue
 			}

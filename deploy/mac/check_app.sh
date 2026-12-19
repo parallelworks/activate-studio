@@ -270,6 +270,45 @@ if [ "$RUN" = 1 ]; then
       mkdir -p "$T/corpus/scans"
       cp "$HERE/testdata/ocr-sample.png" "$HERE/testdata/ocr-sample.pdf" "$T/corpus/scans/"
     fi
+    # The samples' times and attributes, where the system may change them as
+    # the Studio reads them: printed as copied and again after the search.
+    ocr_stat() {
+      local f
+      for f in "$T/corpus/scans/ocr-sample.png" "$T/corpus/scans/ocr-sample.pdf"; do
+        [ -f "$f" ] || continue
+        echo "  note  $1: $(stat -f '%N ino=%i size=%z mtime=%Fm ctime=%Fc' "$f" 2>&1)"
+        xattr -l "$f" 2>&1 | sed 's/^/          xattr /' || true
+        if [ -n "${2:-}" ]; then
+          echo "          entry: $(head -c 160 "$T/data/index/extract/scans/$(basename "$f").txt" 2>&1 | head -n 1)"
+        fi
+      done
+    }
+    # What the index holds for the samples' folder, and what indexing and
+    # the server logged about them.
+    ocr_index() {
+      local db q
+      echo "  note  indexing.log:"
+      sed 's/^/          /' "$T/data/logs/indexing.log" 2>&1 || true
+      echo "  note  studio.log lines on the samples, words and extraction:"
+      grep -n -i -E 'ocr-sample|scans|words|extract|tesseract|ocr' "$T/data/logs/studio.log" 2>&1 | cut -c1-400 | sed 's/^/          /' || true
+      echo "  note  extract cache:"
+      ls -lRT "$T/data/index/extract" 2>&1 | sed 's/^/          /' || true
+      for e in "$T"/data/index/extract/scans/*.txt; do
+        [ -f "$e" ] || continue
+        echo "  note  $e:"
+        head -c 1000 "$e" | sed 's/^/          /' || true
+        echo
+      done
+      for db in $(find "$T/data/index/gufi" -path '*/scans/db.db' 2>/dev/null); do
+        echo "  note  $db:"
+        for q in "SELECT 'entry', name, inode, size, type FROM entries" \
+          "SELECT 'word', tinode, fname, length(wordf), substr(replace(wordf, char(10), ' '), 1, 80) FROM words" \
+          "SELECT 'chunk', count(*) FROM gchunks"; do
+          /usr/bin/sqlite3 -readonly "$db" "$q" 2>&1 | sed 's/^/          /' || true
+        done
+      done
+    }
+    if [ "$OCR_RUN" = 1 ]; then ocr_stat "as copied"; fi
 
     echo "Running"
     if [ "$SERVER" != go-only ]; then
@@ -501,6 +540,8 @@ SQL
         sleep 1
       done
       if [ "$ocr_found" = 1 ]; then ok "and search finds a picture and a scanned PDF by the text OCR read"; else bad "search did not find both OCR samples:"; tail -n 30 "$T/data/logs/studio.log" | sed 's/^/        /'; fi
+      ocr_stat "after the search" entry
+      ocr_index
     fi
     # A query across two libraries goes through gufi_vt, with node and the
     # wrapper inside "ACTIVATE Studio.app" and a second index whose path has

@@ -371,6 +371,9 @@ type jobCtx struct {
 	phaseSeen func(Phase)
 	// download: LibraryWorkOptions.Download.
 	download bool
+	// whole: folders are written anew, with nothing kept of their index
+	// before (applyLinks).
+	whole bool
 	// read: what the last documents pass of a LibraryWork said.
 	read *DocumentsRead
 }

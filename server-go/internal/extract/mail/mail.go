@@ -59,7 +59,10 @@ var ErrTooLarge = errors.New("mail: message too large")
 // ReadFile reads the message in the file at path as text, at most maxText
 // characters (none when maxText <= 0). A name ending in .emlx is read as
 // Apple Mail's format, anything else as a bare message.
-func ReadFile(path string, maxText int) (string, error) {
+func ReadFile(path string, maxText int) (string, error) { return ReadNamed(path, path, maxText) }
+
+// ReadNamed is ReadFile of the file at path, whose name is name's.
+func ReadNamed(path, name string, maxText int) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -69,7 +72,7 @@ func ReadFile(path string, maxText int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if strings.HasSuffix(strings.ToLower(filepath.Base(path)), ".emlx") {
+	if strings.HasSuffix(strings.ToLower(filepath.Base(name)), ".emlx") {
 		b = Unwrap(b)
 	}
 	if len(b) > MaxInputBytes {

@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
@@ -75,6 +76,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if len(roots) == 0 {
 		return nil, nil
 	}
+	shows := e.showsText()
 	isRemote := strings.HasPrefix(roots[0], libraries.RemotePrefix)
 	printed := make([]string, len(roots))
 	for i, r := range roots {
@@ -102,7 +104,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 			if err != nil {
 				return nil, err
 			}
-			return gufi.WalkRows(out, printed, roots), nil
+			return e.shownRows(gufi.WalkRows(out, printed, roots), shows), nil
 		}
 		lim.Guard = false
 		stages = gufi.OnePassStages(text, lim, printed, vectors, refine)
@@ -115,7 +117,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if err != nil {
 		return nil, err
 	}
-	return gufi.WalkRows(out, printed, roots), nil
+	return e.shownRows(gufi.WalkRows(out, printed, roots), shows), nil
 }
 
 // walkOnce runs a walk's stages; current false is for a GUFI before
@@ -148,6 +150,7 @@ func (e *Engine) walkOnce(ctx context.Context, stages, roots, printed []string, 
 // SearchWordsAndNames is searchWordsAndNames: full-text and name matches of
 // one library in one walk (the gufi_vt search setting's path).
 func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit, nameLimit int, indexRoot string) (fts, names []gufi.SearchHit, err error) {
+	shows := e.showsText()
 	parsed := gufi.ParseSearchQuery(text)
 	expr := ""
 	if ftsLimit > 0 {
@@ -194,6 +197,9 @@ func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit,
 		row := r[2:]
 		h := gufi.SearchHit{Path: e.toKbRel(row[0], indexRoot), Name: row[1], Size: num(row[2]), Mtime: num(row[3]), Rank: &rank}
 		if staging.In(h.Path) {
+			continue
+		}
+		if r[0] == "f" && !shows(indexRoot, h.Path) {
 			continue
 		}
 		if r[0] == "f" {
@@ -316,7 +322,7 @@ func (e *Engine) listVectorDbs(ctx context.Context, root string) []vecDB {
 	}
 	var lines []string
 	for _, db := range all {
-		lines = append(lines, "ATTACH "+q(db)+" AS c;",
+		lines = append(lines, "ATTACH "+q(sqliteuri.Reader(db))+" AS c;",
 			"SELECT 'HASVEC' || "+q(Delim)+" || "+q(db)+" || "+q(Delim)+" || name FROM c.sqlite_master WHERE type IN ('table','view') AND name IN ('gvec', 'gvecmodel');",
 			"DETACH c;")
 	}
@@ -344,7 +350,7 @@ func (e *Engine) listVectorDbs(ctx context.Context, root string) []vecDB {
 	if len(withModel) > 0 {
 		var ml []string
 		for _, db := range withModel {
-			ml = append(ml, "ATTACH "+q(db)+" AS c;", "SELECT 'VMODEL' || "+q(Delim)+" || "+q(db)+" || "+q(Delim)+" || model FROM c.gvecmodel LIMIT 1;", "DETACH c;")
+			ml = append(ml, "ATTACH "+q(sqliteuri.Reader(db))+" AS c;", "SELECT 'VMODEL' || "+q(Delim)+" || "+q(db)+" || "+q(Delim)+" || model FROM c.gvecmodel LIMIT 1;", "DETACH c;")
 		}
 		out, _ := e.sqliteScript(ctx, ml)
 		for _, l := range strings.Split(out, "\n") {
@@ -389,6 +395,7 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 	if indexRoot == "" {
 		indexRoot = e.GufiIndex
 	}
+	shows := e.showsText()
 	if !e.vectorsAvailable() {
 		return nil, nil
 	}
@@ -435,7 +442,7 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		if rel == "." {
 			rel = ""
 		}
-		script = append(script, "ATTACH "+q(v.db)+" AS d;",
+		script = append(script, "ATTACH "+q(sqliteuri.Reader(v.db))+" AS d;",
 			"SELECT 'VROW' || "+q(Delim)+" || "+q(rel)+" || "+q(Delim)+" || g.fname || "+q(Delim)+" || k.distance || "+q(Delim)+" || "+
 				gufi.ChunkSnippet()+" "+
 				"FROM (SELECT cid, distance FROM d.gvec WHERE fp384 MATCH (SELECT qe FROM "+t+") ORDER BY distance ASC LIMIT 3) k "+
@@ -463,7 +470,7 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		if p[1] != "." && p[1] != "" {
 			pth = p[1] + "/" + p[2]
 		}
-		if staging.In(pth) {
+		if staging.In(pth) || !shows(indexRoot, pth) {
 			continue
 		}
 		hits = append(hits, gufi.SearchHit{Path: pth, Name: p[2], Snippet: gufi.WithoutProvenance(gufi.PassageSnippet(strings.Join(p[4:], " "))), Score: dist, Mode: gufi.KindVector})

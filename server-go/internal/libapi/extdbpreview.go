@@ -546,6 +546,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	b.extKept(l.ID, ex)
 	defer func() {
 		b.s.Reg.StaleProbe(l.Index)
+		b.s.Reg.Probe(b.ctx, l.Index)
 		search.InvalidateDbList()
 	}()
 	if len(owns) == 0 || b.stopping.Load() {
@@ -628,6 +629,7 @@ func (b *builds) extWriteBucket(l extLib) error {
 		b.markExt(l.ID, "", sh)
 	}
 	b.s.Reg.StaleProbe(l.Index)
+	b.s.Reg.Probe(b.ctx, l.Index)
 	search.InvalidateDbList()
 	return nil
 }

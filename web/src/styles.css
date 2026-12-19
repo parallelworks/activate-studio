@@ -2500,6 +2500,10 @@ a.identity-btn { text-decoration: none; }
 .leave-out-names code { font-size: 12px; }
 .leave-out-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .leave-out-edit { display: grid; gap: 12px; }
+.lib-links { font-size: 13px; }
+.lib-links ul { margin: 6px 0 0; padding-left: 18px; max-height: 260px; overflow: auto; }
+.lib-links li { overflow-wrap: anywhere; }
+.lib-links code { font-size: 12px; }
 .lib-card-foot > :last-child { margin-left: auto; }
 .lib-depth-note { font-size: 12px; margin: 8px 0 0; max-width: var(--settings-measure); }
 .lib-no { color: var(--pw-muted); }

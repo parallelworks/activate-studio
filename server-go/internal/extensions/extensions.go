@@ -12,6 +12,7 @@ package extensions
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,6 +21,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // PersonaLabel labels every corpus persona, so retrieval can tell a
@@ -105,8 +108,60 @@ func NormalizeName(raw string) string {
 // StripFrontmatter is text without its leading --- block.
 func StripFrontmatter(text string) string { return frontCut.ReplaceAllString(text, "") }
 
+// corpusOf is the library a personas folder or a file in one belongs to,
+// "" for the deployment's own.
+func corpusOf(p string) string {
+	for dir := p; ; dir = filepath.Dir(dir) {
+		if filepath.Base(dir) == ".agents" {
+			return filepath.Dir(dir)
+		}
+		if filepath.Dir(dir) == dir {
+			return ""
+		}
+	}
+}
+
+// ReadDir is the names in a folder of extensions, the library's opened as
+// the library's files are (internal/reach).
+func ReadDir(dir string) ([]fs.DirEntry, error) {
+	if root := corpusOf(dir); root != "" {
+		return reach.ReadDir(root, dir)
+	}
+	return os.ReadDir(dir)
+}
+
+// Read is the text of a file in one.
+func Read(file string) ([]byte, error) {
+	if root := corpusOf(file); root != "" {
+		return reach.ReadFile(root, file)
+	}
+	return os.ReadFile(file)
+}
+
+// Write writes a file in one, making its folder.
+func Write(file string, data []byte) error {
+	if root := corpusOf(file); root != "" {
+		if err := reach.MkdirAll(root, filepath.Dir(file), 0o755); err != nil {
+			return err
+		}
+		return reach.WriteFile(root, file, data, 0o644)
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(file, data, 0o644)
+}
+
+// Remove removes a file in one.
+func Remove(file string) error {
+	if root := corpusOf(file); root != "" {
+		return reach.Change(root, file, os.Remove)
+	}
+	return os.Remove(file)
+}
+
 func listFiles(dir, ext string) []string {
-	entries, err := os.ReadDir(dir)
+	entries, err := ReadDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -132,7 +187,7 @@ func fmField(fm, k string) (string, bool) {
 func DocMeta(file string) Doc {
 	fallback := NormalizeName(strings.TrimSuffix(filepath.Base(file), ".md"))
 	name, description := fallback, ""
-	if b, err := os.ReadFile(file); err == nil {
+	if b, err := Read(file); err == nil {
 		text := string(b)
 		fm := front.FindStringSubmatch(text)
 		if fm != nil {
@@ -270,7 +325,7 @@ func (s *Set) AgentFiles() []AgentFile {
 
 // IconOf is iconOf: the icon field, an emoji or a corpus-relative image path.
 func IconOf(file string) string {
-	b, err := os.ReadFile(file)
+	b, err := Read(file)
 	if err != nil {
 		return ""
 	}
@@ -307,7 +362,7 @@ func (s *Set) AgentPrompt(name string) string {
 	if want := NormalizeName(name); want != "" {
 		for _, a := range s.AgentFiles() {
 			if a.Name == want {
-				if b, err := os.ReadFile(a.File); err == nil {
+				if b, err := Read(a.File); err == nil {
 					return jsTrim(StripFrontmatter(string(b)))
 				}
 			}
@@ -338,11 +393,8 @@ func WriteDoc(dir, rawName, body, description, icon string) (string, string, err
 		iconLine = "icon: " + strings.ReplaceAll(slice(icon, 200), "\n", "") + "\n"
 	}
 	doc := "---\nname: " + name + "\ndescription: " + desc + "\n" + iconLine + "---\n\n" + without + "\n"
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", "", err
-	}
 	file := filepath.Join(dir, name+".md")
-	if err := os.WriteFile(file, []byte(doc), 0o644); err != nil {
+	if err := Write(file, []byte(doc)); err != nil {
 		return "", "", err
 	}
 	return name, file, nil

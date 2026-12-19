@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/xls"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
@@ -66,23 +67,27 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	r.Rel = rel
 	name := path.Base(rel)
 	r.Kind = x.KindOf(name)
-	orig := src
+	orig, shut := src, func() {}
 	defer func() {
 		if r.Action == Failed && r.Text == "" {
 			r.Reason = ReasonFor(orig, r.Err)
 		}
+		shut()
 	}()
-	st, err := os.Stat(src)
-	if err != nil {
-		r.Action, r.Err = Failed, err
-		return r
-	}
-	cache := CacheFile(cacheRoot, rel)
 	switch r.Kind {
 	case KindNone, KindText:
 		r.Action = Skipped
 		return r
 	}
+	at, st, done, err := hold(rootOf(src, rel), src)
+	if err != nil {
+		r.Action, r.Err = Failed, err
+		return r
+	}
+	src, shut = at, done
+	// What is read, hashed and stamped from here on is the file held.
+	orig = src
+	cache := CacheFile(cacheRoot, rel)
 	if x.onlineOnly(src, st) {
 		r.Action = OnlineOnly
 		return r
@@ -136,13 +141,16 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 			r.Err = err
 		}
 	case KindDownmark:
-		text = x.fallback(ctx, src)
+		var why error
+		if text, why = x.fallback(ctx, src); why != nil {
+			r.Err = why
+		}
 	case KindNative:
 		text = x.native(src)
 		if text == "" {
 			// LibreOffice, where configured, for a file the reader here
 			// could not read.
-			text = x.Legacy(ctx, src)
+			text, r.Err = x.Legacy(ctx, src)
 		}
 	}
 	text = pytext.Head(text, MaxText)
@@ -167,6 +175,75 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	}
 	r.Action = Written
 	return r
+}
+
+// rootOf is the library's folder: src without rel.
+func rootOf(src, rel string) string {
+	root, ok := strings.CutSuffix(src, string(filepath.Separator)+filepath.FromSlash(rel))
+	if !ok {
+		return filepath.Dir(src)
+	}
+	return root
+}
+
+// hold opens src, a file of the library at root, and is a path that reads
+// the file opened, whatever is put at src meanwhile, until shut is called.
+// The path keeps the file's name, which picks its reader: it is a link to
+// the open file in a folder of this account's own.
+func hold(root, src string) (at string, st os.FileInfo, shut func(), err error) {
+	if _, ok := reach.Current(); !ok {
+		st, err = os.Stat(src)
+		return src, st, func() {}, err
+	}
+	f, err := reach.Open(root, src)
+	if err != nil {
+		return src, nil, nil, err
+	}
+	if st, err = f.Stat(); err != nil {
+		f.Close()
+		return src, nil, nil, err
+	}
+	if filepath.Base(f.Path()) == filepath.Base(src) {
+		return f.Path(), st, func() { f.Close() }, nil
+	}
+	dir, err := os.MkdirTemp("", "studio-read-")
+	if err != nil {
+		f.Close()
+		return src, nil, nil, err
+	}
+	shut = func() { os.RemoveAll(dir); f.Close() }
+	at = filepath.Join(dir, filepath.Base(src))
+	if os.Symlink(f.Path(), at) != nil {
+		// Windows makes links only for some accounts.
+		if err := copyWhole(f.Path(), at); err != nil {
+			shut()
+			return src, nil, nil, err
+		}
+		os.Chtimes(at, st.ModTime(), st.ModTime())
+	}
+	return at, st, shut, nil
+}
+
+// owned is a copy of src at a path of its own, for a program that looks up
+// where a file is and opens that place again; src itself where nothing is
+// held (hold).
+func owned(src string) (string, func(), error) {
+	if st, err := os.Lstat(src); err != nil || st.Mode()&fs.ModeSymlink == 0 {
+		return src, func() {}, nil
+	}
+	if _, ok := reach.Current(); !ok {
+		return src, func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "studio-read-")
+	if err != nil {
+		return "", nil, err
+	}
+	at := filepath.Join(dir, filepath.Base(src))
+	if err := copyWhole(src, at); err != nil {
+		os.RemoveAll(dir)
+		return "", nil, err
+	}
+	return at, func() { os.RemoveAll(dir) }, nil
 }
 
 // updateDownmark is preextract.ts's step for one document.
@@ -258,31 +335,31 @@ func (x *Extractor) recheck(ctx context.Context, src, cache, orig string, st os.
 
 // fallback is enrich.py's reader for a PDF or Office document downmark
 // did not convert.
-func (x *Extractor) fallback(ctx context.Context, src string) string {
+func (x *Extractor) fallback(ctx context.Context, src string) (string, error) {
 	switch Suffix(src) {
 	case ".pdf":
-		return x.pdfText(ctx, src)
+		return x.pdfText(ctx, src), nil
 	case ".doc":
 		return x.Legacy(ctx, src)
 	}
 	f, err := os.Open(src)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	switch Suffix(src) {
 	case ".docx":
-		return ooxmlDocx(f, st.Size())
+		return ooxmlDocx(f, st.Size()), nil
 	case ".pptx":
-		return ooxmlPptx(f, st.Size())
+		return ooxmlPptx(f, st.Size()), nil
 	case ".xlsx":
-		return ooxmlXlsx(f, st.Size())
+		return ooxmlXlsx(f, st.Size()), nil
 	}
-	return ""
+	return "", nil
 }
 
 // native reads an OpenDocument, .xls, .ppt or mail file with the reader
@@ -322,7 +399,7 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, st os.Fi
 		r.Action = Skipped
 		return r
 	}
-	text, complete, err := x.Image(ctx, src)
+	text, complete, err := x.Image(ctx, src, r.Rel)
 	if err != nil {
 		r.Action, r.Err = Failed, err
 		return r
@@ -375,7 +452,7 @@ type kept struct {
 func (x *Extractor) stated(src, rel, cacheRoot string) (k *kept, ok bool) {
 	name := path.Base(rel)
 	kind := x.KindOf(name)
-	st, err := os.Stat(src)
+	st, err := reach.Stat(rootOf(src, rel), src)
 	if err != nil {
 		return nil, false
 	}
@@ -706,7 +783,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 		}
 		start = filepath.Join(p.KBRoot, filepath.FromSlash(sub))
 	}
-	err := filepath.WalkDir(start, func(abs string, d fs.DirEntry, err error) error {
+	err := reach.WalkDir(p.KBRoot, start, func(abs string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if abs == start {
 				return err
@@ -740,7 +817,7 @@ func (x *Extractor) walkAll(p PassOptions, each func(rel string) bool, text func
 			if d.Type()&fs.ModeSymlink == 0 {
 				return nil
 			}
-			st, err := os.Stat(abs)
+			st, err := reach.Stat(p.KBRoot, abs)
 			if err != nil || !st.Mode().IsRegular() {
 				return nil
 			}

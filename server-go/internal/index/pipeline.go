@@ -27,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
@@ -501,6 +502,9 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	LeaveOutOwnProgress(built, src, c.log, func(done, all int) {
 		ph.progress(done, all, &checking)
 	})
+	if err := leaveOutOutside(ix.P.KBRoot, built, src); err != nil {
+		return "", err
+	}
 	if len(unmade) > 0 {
 		c.log(fmt.Sprintf("%d folder(s) could not be indexed and are left out: %s", len(unmade), strings.Join(first(unmade, 5), ", ")))
 		if ix.deniedTo != nil {
@@ -719,6 +723,9 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 		}
 		return convertedNote(0, reused, 0), nil
 	}
+	if held := reach.Env(); held != "" {
+		env = append(env, held)
+	}
 	t := tool{name: "extract", cmd: cmd, args: args, env: env}
 	r, err := c.startTool(t, false)
 	if err != nil {
@@ -880,7 +887,7 @@ func (c *jobCtx) text(o textScope) error {
 	vm := c.visionModel()
 	soffice := c.settings.LegacyOffice && ix.Hooks.SofficeFound() != ""
 	res, err := WriteWords(c.ctx, WordsOptions{
-		KBRoot: o.kbRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, ahead: o.ahead, Jobs: c.threads,
+		KBRoot: o.kbRoot, Root: ix.P.KBRoot, Index: o.index, Cache: o.cache, NoRecurse: o.noRecurse, Previous: o.previous, KeepVectors: o.keepVectors, ahead: o.ahead, Jobs: c.threads,
 		Soffice: soffice, Download: c.download, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
 		Skip:      skipfile.Set(ix.SkipDirs()),
 		SkipTypes: ix.SkipTypes(),
@@ -1164,7 +1171,7 @@ func (c *jobCtx) searchable() {
 func (c *jobCtx) indexSubtree(cleaned string) error {
 	ix := c.ix
 	src := filepath.Join(ix.P.KBRoot, cleaned)
-	if st, err := os.Stat(src); err != nil || !st.IsDir() {
+	if st, err := reach.Stat(ix.P.KBRoot, src); err != nil || !st.IsDir() {
 		return fmt.Errorf("not a directory: %s", cleaned)
 	}
 	c.setCurrent(cleaned)
@@ -1213,7 +1220,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if rel == "" {
 		c.setCurrent("(files at the top)")
 	} else {
-		if st, err := os.Stat(src); err != nil || !st.IsDir() {
+		if st, err := reach.Stat(ix.P.KBRoot, src); err != nil || !st.IsDir() {
 			return fmt.Errorf("not a directory: %s", rel)
 		}
 		c.setCurrent(rel)
@@ -1227,10 +1234,15 @@ func (c *jobCtx) indexAlone(rel string) error {
 		return err
 	}
 	previous := filepath.Join(ix.P.GufiIndex, rel)
-	clones := c.startClones(built, previous, true)
+	var clones *clonesAhead
+	if c.whole {
+		previous = ""
+	} else {
+		clones = c.startClones(built, previous, true)
+	}
 	defer clones.discard()
 	ms := meaningScope{index: built, noRecurse: true}
-	ms.previous = c.meaningRuns(ms)
+	ms.previous = !c.whole && c.meaningRuns(ms)
 	early := c.startMeaningEarly(ms)
 	defer early.release()
 	if err := c.documents(scope{subdir: rel, noRecurse: true}, ahead); err != nil {

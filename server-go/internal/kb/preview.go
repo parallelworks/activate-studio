@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -12,8 +13,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/office"
 )
 
 // MIME is preview.ts's table: what a file is served as.
@@ -43,8 +45,7 @@ type Previews struct {
 	Roots Roots
 	// Getenv is os.Getenv; tests replace it.
 	Getenv func(string) string
-	// One LibreOffice at a time: instances fight over the user profile.
-	convert sync.Mutex
+	// One LibreOffice at a time: each takes a core and much memory.
 }
 
 func (p *Previews) env(k string) string {
@@ -73,9 +74,10 @@ func (p *Previews) Soffice() string {
 }
 
 // pdfOut is where the PDF of an office document at rel in lib (a StateKey,
-// "" for the main library) is cached.
+// "" for the main library) is cached, by its whole name: a folder can hold
+// plan.docx and plan.odt.
 func (p *Previews) pdfOut(lib, rel string) string {
-	return p.Roots.rendering(lib, "pdf", strings.TrimSuffix(rel, ExtName(rel))+".pdf")
+	return p.Roots.rendering(lib, "office", rel+".pdf")
 }
 
 func (p *Previews) pageDir(lib, rel string) string {
@@ -96,44 +98,72 @@ func (p *Previews) RemovePreview(rel string) {
 
 // OfficeToPDF is preview.ts's officeToPdf: the document rendered by
 // LibreOffice, cached by the source's modification time. A host without
-// LibreOffice gets a 415 that says so.
+// LibreOffice, and a document it is not given, get a 415 that says so.
 func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (string, error) {
-	p.convert.Lock()
-	defer p.convert.Unlock()
-	src, err := os.Stat(abs)
+	in, err := os.Open(abs)
 	if err != nil {
 		return "", err
 	}
+	defer in.Close()
+	src, err := in.Stat()
+	if err != nil {
+		return "", err
+	}
+	if err := office.Closed(office.Head(in)); err != nil {
+		return "", refusal(err)
+	}
 	outFile := p.pdfOut(lib, rel)
-	if c, err := os.Stat(outFile); err == nil && mtimeMs(c) >= mtimeMs(src) {
+	made := func() bool {
+		c, err := os.Stat(outFile)
+		return err == nil && mtimeMs(c) >= mtimeMs(src)
+	}
+	if made() {
 		return outFile, nil
-	}
-	outDir := filepath.Dir(outFile)
-	home := filepath.Join(p.Roots.IndexBase, ".soffice")
-	if err := os.MkdirAll(outDir, 0o700); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(home, 0o777); err != nil {
-		return "", err
 	}
 	bin := p.Soffice()
 	shown := bin
 	if bin == "" {
 		bin, shown = "soffice", "soffice"
 	}
+	missing := func() error {
+		msg := fmt.Sprintf("LibreOffice is not available on this deployment (%s not found), so Word, PowerPoint and Excel files cannot be rendered here.", shown)
+		if runtime.GOOS == "darwin" {
+			msg += " Install LibreOffice in Applications to preview them; their text is still shown."
+		}
+		return Error(415, "%s", msg)
+	}
+	if bin, err = exec.LookPath(bin); err != nil {
+		return "", missing()
+	}
+	// Each document made ready is a copy on the disk until it is drawn.
+	select {
+	case ready <- struct{}{}:
+		defer func() { <-ready }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	run, err := office.Prepare(ctx, bin, rel, in, src.Size(), "pdf")
+	if err != nil {
+		return "", refusal(err)
+	}
+	defer run.Done()
+	done, err := office.Turn(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	if made() { // for another who asked
+		return outFile, nil
+	}
 	cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, bin, "--headless", "--convert-to", "pdf", "--outdir", outDir, abs)
-	cmd.Env = append(os.Environ(), "HOME="+home)
+	cmd := exec.CommandContext(cctx, bin, run.Args...)
+	cmd.Env = append(os.Environ(), run.Env...)
 	var se strings.Builder
 	cmd.Stderr = &se
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-			msg := fmt.Sprintf("LibreOffice is not available on this deployment (%s not found), so Word, PowerPoint and Excel files cannot be rendered here.", shown)
-			if runtime.GOOS == "darwin" {
-				msg += " Install LibreOffice in Applications to preview them; their text is still shown."
-			}
-			return "", Error(415, "%s", msg)
+			return "", missing()
 		}
 		detail := se.String()
 		if detail == "" {
@@ -141,10 +171,56 @@ func (p *Previews) OfficeToPDF(ctx context.Context, abs, lib, rel string) (strin
 		}
 		return "", Error(415, "conversion failed: %s", detail)
 	}
-	if !exists(outFile) {
+	pdf := run.Out()
+	if pdf == "" {
 		return "", errors.New("conversion produced no output")
 	}
+	if err := os.MkdirAll(filepath.Dir(outFile), 0o700); err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(outFile), ".making-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	whole := filepath.Join(tmp, "a.pdf")
+	if err := copyPlain(pdf, whole); err != nil {
+		return "", err
+	}
+	if err := os.Rename(whole, outFile); err != nil {
+		return "", err
+	}
 	return outFile, nil
+}
+
+// ready has a place for each document made ready to be drawn at a time.
+var ready = make(chan struct{}, 4)
+
+// refusal is err as the viewer is answered.
+func refusal(err error) error {
+	var no *office.Refused
+	if errors.As(err, &no) {
+		return Error(415, "%s", no.Why)
+	}
+	return err
+}
+
+// copyPlain copies the plain file at from to a new file at to.
+func copyPlain(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // PreviewPDF is the PDF behind a preview: the file itself, or its
@@ -304,8 +380,18 @@ func CloseRenderings(indexBase string) {
 	top := filepath.Join(indexBase, renderingsDir)
 	os.MkdirAll(top, 0o700)
 	os.Chmod(top, 0o700)
-	for _, d := range []string{"pdf-preview", "pdf-pages", "model-cache"} {
-		if p := filepath.Join(indexBase, d); exists(p) {
+	go office.RemoveLeftovers()
+	old := []string{filepath.Join(indexBase, "pdf-preview"), filepath.Join(indexBase, "pdf-pages"), filepath.Join(indexBase, "model-cache"),
+		// LibreOffice's, which has a profile of its own for each document
+		// now, and the PDFs it made of documents as they were, with what
+		// they named of other files (internal/office).
+		filepath.Join(indexBase, ".soffice"), filepath.Join(top, "main", "pdf")}
+	theirs, _ := os.ReadDir(filepath.Join(top, "libraries"))
+	for _, lib := range theirs {
+		old = append(old, filepath.Join(top, "libraries", lib.Name(), "pdf"))
+	}
+	for _, p := range old {
+		if exists(p) {
 			go func() {
 				if err := os.RemoveAll(p); err != nil {
 					slog.Warn("earlier previews could not be removed", "folder", p, "error", err)

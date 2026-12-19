@@ -9,9 +9,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -148,9 +150,8 @@ func (x *Extractor) caption(ctx context.Context, path string, size int64) (strin
 	if err != nil {
 		return "", errCaption
 	}
-	s := Suffix(path)
-	mime := "image/" + strings.TrimPrefix(s, ".")
-	if s == ".jpg" || s == ".jpeg" {
+	mime := "image/" + strings.TrimPrefix(Suffix(path), ".")
+	if mime == "image/jpg" {
 		mime = "image/jpeg"
 	}
 	body, _ := json.Marshal(map[string]any{
@@ -218,28 +219,38 @@ func (x *Extractor) caption(ctx context.Context, path string, size int64) (strin
 	return pytext.Strip(text.String()), nil
 }
 
-// Image is enrich.py's extract_image_status: the image's caption and OCR
-// text, and whether the result is complete enough to cache (false when a
+// Image is enrich.py's extract_image_status for the image at file, rel in
+// its library: the image's caption and OCR text, and whether the result is complete enough to cache (false when a
 // caption request failed, so the next pass asks again). Images under
 // MinImageBytes are skipped, except in the chat attachments directory
-// (uploads/chat), where the user attached them deliberately.
-func (x *Extractor) Image(ctx context.Context, path string) (text string, complete bool, err error) {
-	st, err := os.Stat(path)
+// (uploads/chat), where the user attached them deliberately. A file that
+// is no picture, whatever its name, has no text.
+func (x *Extractor) Image(ctx context.Context, file, rel string) (text string, complete bool, err error) {
+	st, err := os.Stat(file)
 	if err != nil {
 		return "", false, err
 	}
-	dir := filepath.Dir(path)
-	deliberate := filepath.Base(dir) == "chat" && filepath.Base(filepath.Dir(dir)) == "uploads"
+	dir := path.Dir(rel)
+	deliberate := dir == "uploads/chat" || strings.HasSuffix(dir, "/uploads/chat")
 	if !deliberate && st.Size() < MinImageBytes {
 		return "", true, nil
 	}
+	at, kind, done, err := pictureOf(file)
+	if err != nil {
+		return "", false, err
+	}
+	defer done()
+	if kind == "" {
+		x.log("not a picture, whatever its name: %s", rel)
+		return "", true, nil
+	}
 	var parts []string
-	cap, cerr := x.caption(ctx, path, st.Size())
+	cap, cerr := x.caption(ctx, at, st.Size())
 	if cap != "" {
 		parts = append(parts, "Image description:\n"+cap)
 	}
 	if x.ocr {
-		if t, err := x.tesseract(ctx, path, ocrImageTimeout); err == nil {
+		if t, err := x.tesseract(ctx, at, ocrImageTimeout); err == nil {
 			if t = pytext.Strip(t); pytext.Len(t) > 20 {
 				parts = append(parts, "Text found in image (OCR):\n"+t)
 			}
@@ -253,4 +264,77 @@ func (x *Extractor) Image(ctx context.Context, path string) (text string, comple
 // (a successful caption is never empty).
 func (x *Extractor) ImageCacheUsable(text string) bool {
 	return pytext.Strip(text) != "" || x.opt.Vision.Model == ""
+}
+
+// pictureHead is how many of a file's first bytes pictureKind looks at.
+const pictureHead = 12
+
+// pictureKind is the kind of picture that begins with b, as its file's
+// suffix, and "" for anything else. It takes no more than tesseract's own
+// reader does, which takes a file it does not know for a list of the
+// pictures to read.
+func pictureKind(b []byte) string {
+	has := func(at int, s string) bool { return len(b) >= at+len(s) && string(b[at:at+len(s)]) == s }
+	switch {
+	case has(0, "\x89PNG\r\n\x1a\n"):
+		return "png"
+	case has(0, "\xff\xd8\xff"):
+		return "jpg"
+	case has(0, "GIF87a"), has(0, "GIF89a"):
+		return "gif"
+	case has(0, "RIFF") && has(8, "WEBP"):
+		return "webp"
+	}
+	return ""
+}
+
+// pictureOf is a copy of the picture at path, named by its own kind, for
+// the programs that read it; kind is "" for a file that is no picture.
+// What is looked at is what is copied.
+func pictureOf(path string) (at, kind string, done func(), err error) {
+	done = func() {}
+	in, err := os.Open(path)
+	if err != nil {
+		return "", "", done, err
+	}
+	defer in.Close()
+	head := make([]byte, pictureHead)
+	n, err := io.ReadFull(in, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return "", "", done, err
+	}
+	if kind = pictureKind(head[:n]); kind == "" {
+		return "", "", done, nil
+	}
+	dir, err := tempFolder("studio-picture-")
+	if err != nil {
+		return "", "", done, err
+	}
+	done = func() { os.RemoveAll(dir) }
+	at = filepath.Join(dir, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))+"."+kind)
+	out, err := os.OpenFile(at, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, err = io.Copy(out, io.MultiReader(bytes.NewReader(head[:n]), in))
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+	}
+	if err != nil {
+		done()
+		return "", "", func() {}, err
+	}
+	return at, kind, done, nil
+}
+
+// tempFolder is os.MkdirTemp("", prefix) under the temp folder's real
+// path, for files tesseract reads. Its image library, leptonica, takes a
+// path that begins with /tmp/ on macOS for one in the account's own temp
+// folder (confstr _CS_DARWIN_USER_TEMP_DIR), where the file is not; /tmp
+// is a link to /private/tmp there.
+func tempFolder(prefix string) (string, error) {
+	root := os.TempDir()
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	return os.MkdirTemp(root, prefix)
 }

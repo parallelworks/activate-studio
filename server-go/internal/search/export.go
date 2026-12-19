@@ -478,7 +478,7 @@ func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.
 	if plan.Raw {
 		res.Columns = gufi.SelectColumnNames(plan.Stages.E)
 	}
-	if gap := e.queryGap(l, plan); gap != nil {
+	if gap := e.queryGap(ctx, l, plan); gap != nil {
 		if !gap.Partial {
 			return nil, libraries.Library{}, gufi.Plan{}, nil, apierr.New(409, "%s cannot be queried: %s", gap.Label, gap.Reason)
 		}

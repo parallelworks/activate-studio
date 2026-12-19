@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // LibraryMark is the file placeInLibrary leaves in a folder for a moment
@@ -47,10 +49,10 @@ func shq(s string) string {
 func (s *Sites) placeInLibrary(ctx context.Context, site, key, root, rel string) (string, bool, error) {
 	dir := filepath.Join(root, filepath.FromSlash(rel))
 	existed := true
-	if _, err := os.Stat(dir); err != nil {
+	if _, err := reach.Stat(root, dir); err != nil {
 		existed = false
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := reach.MkdirAll(root, dir, 0o755); err != nil {
 		return "", false, err
 	}
 	if site == Local {
@@ -60,19 +62,19 @@ func (s *Sites) placeInLibrary(ctx context.Context, site, key, root, rel string)
 	rand.Read(b)
 	nonce := hex.EncodeToString(b)
 	mark := filepath.Join(dir, LibraryMark)
-	if err := os.WriteFile(mark, []byte(nonce), 0o644); err != nil {
+	if err := reach.WriteFile(root, mark, []byte(nonce), 0o644); err != nil {
 		return "", false, err
 	}
 	out, err := s.onSite(ctx, site, key, remote.Sh(`if [ "$(cat -- "$1"/`+LibraryMark+` 2>/dev/null)" = "$2" ]; then cd -- "$1" && pwd; fi`, dir, nonce))
-	os.Remove(mark)
+	reach.Change(root, mark, os.Remove)
 	lines := strings.Split(trimJS(out), "\n")
 	seen := lines[len(lines)-1]
 	if err != nil || !strings.HasPrefix(seen, "/") {
 		if !existed {
-			os.Remove(dir)
+			reach.Change(root, dir, os.Remove)
 			// The agents folder too, when this left it empty.
 			if parent := filepath.Dir(dir); parent != filepath.Clean(root) {
-				os.Remove(parent)
+				reach.Change(root, parent, os.Remove)
 			}
 		}
 		return "", false, nil

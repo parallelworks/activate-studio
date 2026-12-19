@@ -1534,6 +1534,91 @@ def main_library_write():
     root("teamcluster", "rm -rf /srv/studio/kb/sw")
 
 
+@scenario("library-links", "links of the shared library open inside it and in the folders an administrator names, for everyone; the others are listed for administrators, and search follows", fast=True)
+def library_links():
+    kb, far = "/srv/studio/kb/ln", "/srv/reference"
+    root("teamcluster", f"mkdir -p {kb} {far}/sub && printf 'the plainotter note\\n' > {kb}/here.md && printf 'the marlinquartz table\\n' > {far}/far.md && printf 'deep\\n' > {far}/sub/deep.md "
+                 f"&& chmod 600 {far}/far.md && ln -s here.md {kb}/in.md && ln -s {far}/far.md {kb}/far.md && ln -s {far} {kb}/away && ln -s /srv/studio/index/settings.json {kb}/own.json "
+                 f"&& chown -R -h olivia:olivia {kb} {far}")
+
+    def settled_index():
+        for _ in range(90):
+            _, j, _ = call("olivia", "GET", "/api/index/status")
+            if isinstance(j, dict) and not j.get("running") and not j.get("queued"):
+                return
+            time.sleep(1)
+
+    def has(u, word, name):
+        st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": "kb"}))
+        return st == 200 and f"ln/{name}" in b
+
+    st, _, b = call("olivia", "POST", "/api/index/build", {})
+    # A library an earlier scenario left in GUFI's format has its text written after the build.
+    for _ in range(60):
+        settled_index()
+        if has("ada", "plainotter", "here.md"):
+            break
+        time.sleep(1)
+    check("the shared library is indexed", st == 200 and has("ada", "plainotter", "here.md"), f"{st} {b[:200]}")
+    for u in ("ada", "bob", "olivia"):
+        st, _, b = call(u, "GET", "/api/kb/raw?path=ln/in.md")
+        check(f"{u}: a link inside the library opens", st == 200 and "plainotter" in b, f"{st} {b[:200]}")
+        for p in ("ln/far.md", "ln/away/far.md", "ln/own.json"):
+            # The editor refuses any link, in words of its own.
+            st, _, b = call(u, "GET", f"/api/kb/text?path={p}")
+            check(f"{u}: {p} is not opened to edit", st in (403, 409) and "marlinquartz" not in b, f"{st} {b[:200]}")
+            for route in ("file", "raw", "download"):
+                st, _, b = call(u, "GET", f"/api/kb/{route}?path={p}")
+                check(f"{u}: {route} of {p} is refused with the reason", st == 403 and "marlinquartz" not in b and ("outside the library" in b or "own files" in b), f"{st} {b[:200]}")
+        st, _, b = call(u, "GET", "/api/kb/tree?path=ln/away")
+        check(f"{u}: the linked folder is not listed", "deep" not in b and "far.md" not in b, f"{st} {b[:200]}")
+    check("search finds the library's own file and not the linked one", has("ada", "plainotter", "here.md") and not has("ada", "marlinquartz", "far.md"))
+    _, out, _ = root("teamcluster", "grep -rl marlinquartz /srv/studio/index 2>/dev/null")
+    check("no text of the linked file is under the index", out.strip() == "", out[:300])
+    _, before, _ = root("teamcluster", f"ls -lAR {far}")
+    st, b = text_put("ada", "ln/away/new.md", "x\n")
+    st2, _, b2 = call("ada", "POST", "/api/kb/delete", {"library": "kb", "paths": ["ln/away/far.md"]})
+    st3, _, b3 = call("ada", "POST", "/api/kb/mkdir", {"path": "ln/away/made"})
+    _, after, _ = root("teamcluster", f"ls -lAR {far}")
+    check("ada changes nothing in the linked folder", before == after and st >= 400 and st3 >= 400, f"{st} {b!r} {st2} {b2[:200]} {st3} {b3[:200]}")
+    st, j, b = call("olivia", "GET", "/api/index/links")
+    got = [l.get("path") for l in (j or {}).get("refused", [])] if isinstance(j, dict) else []
+    check("olivia sees the links not opened, with their paths", st == 200 and all(p in got for p in ("ln/away", "ln/far.md", "ln/own.json")) and "ln/in.md" not in got, f"{st} {b[:400]}")
+    for u in ("ada", "bob", None):
+        st, _, b = call(u, "GET", "/api/index/links")
+        st2, _, _ = call(u, "PUT", "/api/index/links", {"folders": ["/srv"]})
+        check(f"{u or 'a visitor'} neither sees nor sets them", st in (401, 403) and st2 in (401, 403), f"{st} {st2} {b[:200]}")
+    st, _, b = call("olivia", "PUT", "/api/index/links", {"folders": ["/srv/studio/index"]})
+    check("the Studio's own folder cannot be named", st == 400, f"{st} {b[:200]}")
+    st, j, b = call("olivia", "PUT", "/api/index/links", {"folders": [far]})
+    check("olivia names the folder", st == 200 and isinstance(j, dict) and j.get("folders") == [far], f"{st} {b[:200]}")
+    settled_index()
+    for u in ("ada", "bob"):
+        st, _, b = call(u, "GET", "/api/kb/raw?path=ln/away/far.md")
+        check(f"{u}: the linked file opens now", st == 200 and "marlinquartz" in b, f"{st} {b[:200]}")
+        st, _, b = call(u, "GET", "/api/kb/raw?path=ln/own.json")
+        check(f"{u}: the Studio's own file still does not", st == 403, f"{st} {b[:200]}")
+    _, out, _ = root("teamcluster", "grep -rl marlinquartz /srv/studio/index/gufi/kb/ln 2>/dev/null")
+    check("its text is in the index", out.strip() != "", out[:300])
+    # In GUFI's common format too, which keeps the text in files beside each folder's database.
+    check("the preview on", *preview(True))
+    call("olivia", "POST", "/api/extdb/kb/write", {})
+    x, n, tabs = ext_only("kb", "/srv/studio/index/gufi/kb", secs=15)
+    _, out, _ = root("teamcluster", "grep -rl marlinquartz /srv/studio/index 2>/dev/null")
+    check("the library written in GUFI's format", x.get("extOnly") and n > 0, (x, n, tabs, out[:300]))
+    call("olivia", "PUT", "/api/index/links", {"folders": []})
+    for _ in range(60):
+        settled_index()
+        _, out, _ = root("teamcluster", "grep -rl marlinquartz /srv/studio/index 2>/dev/null")
+        if not out.strip():
+            break
+        time.sleep(1)
+    st, _, b = call("ada", "GET", "/api/kb/raw?path=ln/far.md")
+    check("taken off the list: refused again, and out of the index", st == 403 and not has("ada", "marlinquartz", "far.md") and out.strip() == "", f"{st} {b[:200]} {out[:300]}")
+    preview(False)
+    root("teamcluster", f"rm -rf {kb} {far}")
+
+
 def proxied(u, method, path, timeout=60):
     """A request through the platform's session proxy on teamcluster, as u with their platform key, as the Studio's page sends it
     there: (status, body, seconds it took). The proxy gives up as /run/bed/proxy-wait says (proxy_wait)."""
