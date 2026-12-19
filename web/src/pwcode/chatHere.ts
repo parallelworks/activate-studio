@@ -93,7 +93,7 @@ export function fileReference(path: string, library: string, libraries: readonly
 /** Where the new chat starts, as its composer keeps it. */
 export function startAt(place: ChatPlace): NewChatStart {
   return {
-    ...(place.machine === STUDIO_MACHINE ? {} : { machine: { id: place.machine, claudeCodeAllowed: place.claudeCodeAllowed, claudeInstalled: place.claudeInstalled } }),
+    ...(place.machine === STUDIO_MACHINE ? {} : { machine: { id: place.machine, name: place.machineName, claudeCodeAllowed: place.claudeCodeAllowed, claudeInstalled: place.claudeInstalled } }),
     folder: place.folder,
     library: { id: place.library, path: place.file || place.path, machineName: place.machineName },
   }

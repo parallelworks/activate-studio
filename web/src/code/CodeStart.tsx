@@ -455,6 +455,7 @@ function Composer({ location, finding, permission, tools, onStarting, onStarted,
           key={machine?.id}
           api={pwCodePage}
           machine={machine?.id ?? ''}
+          machineName={machine?.name}
           claudeReady={claudeReady}
           canStart={canStart}
           model={{ value: model, onChange: settings.pickModel, disabled: disabled.model }}

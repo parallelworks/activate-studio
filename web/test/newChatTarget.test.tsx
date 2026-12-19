@@ -309,6 +309,17 @@ describe('the machine chosen last', () => {
     await waitFor(async () => expect(await machineChip()).toHaveTextContent('gpu'))
     expect(firstMessageStart(null)).toMatchObject({ pwcodeMachine: 'm2', pwcodeFolder: '/data/runs' })
   })
+  it('has what it is listed with now, such as Claude Code it runs since', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    await waitFor(() => expect(lastStart()?.machine).toMatchObject({ id: 'm2', name: 'gpu', claudeCodeAllowed: false }))
+    reloaded()
+    studio({ machines: [own, { ...gpu, claudeCodeAllowed: true, claudeInstalled: true }] })
+    render(<Chat />)
+    await waitFor(() => expect(startOf(null).machine).toMatchObject({ id: 'm2', claudeCodeAllowed: true, claudeInstalled: true }))
+    expect(lastStart()?.machine).toMatchObject({ claudeCodeAllowed: true, claudeInstalled: true })
+  })
   it('is the Studio\'s own again once that is chosen', async () => {
     studio()
     render(<Chat />)

@@ -9,7 +9,7 @@ import { NEW_CHAT } from './newChatPick'
 export const STUDIO_MACHINE = 'studio'
 
 /** What the models offered on a machine turn on. */
-export interface MachineFacts { id?: string; claudeCodeAllowed?: boolean; claudeInstalled?: boolean }
+export interface MachineFacts { id?: string; name?: string; claudeCodeAllowed?: boolean; claudeInstalled?: boolean }
 
 export interface NewChatStart {
   /** Another of the person's machines; none is the Studio's own. */
@@ -39,8 +39,8 @@ export function lastStart(): NewChatStart | undefined {
   try {
     const v = JSON.parse(localStorage.getItem(LAST_MACHINE) ?? 'null') as { by?: string; start?: NewChatStart } | null
     if (!v || v.by !== viewer || typeof v.start?.machine?.id !== 'string') return undefined
-    const { id, claudeCodeAllowed, claudeInstalled } = v.start.machine
-    return { machine: { id, claudeCodeAllowed, claudeInstalled }, ...(typeof v.start.folder === 'string' && v.start.folder ? { folder: v.start.folder } : {}) }
+    const { id, name, claudeCodeAllowed, claudeInstalled } = v.start.machine
+    return { machine: { id, name, claudeCodeAllowed, claudeInstalled }, ...(typeof v.start.folder === 'string' && v.start.folder ? { folder: v.start.folder } : {}) }
   } catch { return undefined }
 }
 
