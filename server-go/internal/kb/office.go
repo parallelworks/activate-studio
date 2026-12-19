@@ -1000,12 +1000,16 @@ type Office struct {
 }
 
 // Outline is officeOutline.
-func (o *Office) Outline(abs string) (out *Obj, err error) {
+func (o *Office) Outline(abs string) (out *Obj, err error) { return o.outlineOf(abs, abs) }
+
+// outlineOf is Outline of the file at abs, read by the path from
+// (Source.Path).
+func (o *Office) outlineOf(abs, from string) (out *Obj, err error) {
 	suffix := strings.ToLower(ExtName(abs))
 	if !OutlineSuffixes[suffix] {
 		return nil, Error(415, "This file type has no preview here; its indexed text is shown instead.")
 	}
-	st, err := os.Stat(abs)
+	st, err := os.Stat(from)
 	if err != nil {
 		return nil, err
 	}
@@ -1016,7 +1020,7 @@ func (o *Office) Outline(abs string) (out *Obj, err error) {
 	if hit != nil {
 		return hit, nil
 	}
-	z, err := openZip(abs)
+	z, err := openZip(from)
 	if err != nil {
 		return nil, err
 	}
@@ -1063,6 +1067,11 @@ var mediaMember = regexp.MustCompile(`^(ppt|word|xl)/media/[^/]+$|^Pictures/[^/]
 // Media is officeMedia: a picture in an Office file, by its name in the
 // package; only the pictures an outline can point at.
 func (o *Office) Media(abs, member string) ([]byte, string, error) {
+	return o.mediaOf(abs, abs, member)
+}
+
+// mediaOf is Media of the file at abs, read by the path from (Source.Path).
+func (o *Office) mediaOf(abs, from, member string) ([]byte, string, error) {
 	suffix := strings.ToLower(ExtName(abs))
 	if !OutlineSuffixes[suffix] {
 		return nil, "", Error(415, "no pictures for this file type")
@@ -1072,7 +1081,7 @@ func (o *Office) Media(abs, member string) ([]byte, string, error) {
 	if !ok || !mediaMember.MatchString(member) {
 		return nil, "", Error(400, "not a picture in this file")
 	}
-	z, err := openZip(abs)
+	z, err := openZip(from)
 	if err != nil {
 		return nil, "", err
 	}

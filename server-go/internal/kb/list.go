@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // Entry is kb.ts's KbEntry, with the labels a listing adds.
@@ -33,7 +34,7 @@ func ListDir(rel, base string, showHidden bool) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	dirents, err := os.ReadDir(abs)
+	dirents, err := reach.ReadDir(base, abs)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return []Entry{}, nil
@@ -54,7 +55,15 @@ func ListDir(rel, base string, showHidden bool) ([]Entry, error) {
 		if !showHidden && ownfile.At(p) {
 			continue
 		}
-		st, err := os.Stat(p)
+		st, err := reach.Stat(base, p)
+		if reach.Refused(err) {
+			// A link that is not opened is listed by its name, and says
+			// nothing of what it leads to.
+			if st, err = os.Lstat(p); err == nil {
+				out = append(out, Entry{Name: name, Path: relTo(base, p), Type: "file", Mtime: mtimeSec(st), Kind: Classify(name, false)})
+			}
+			continue
+		}
 		if err != nil {
 			continue
 		}
@@ -119,7 +128,7 @@ func Dirs(kbRoot string) []string {
 		if err != nil {
 			return
 		}
-		entries, err := os.ReadDir(abs)
+		entries, err := reach.ReadDir(kbRoot, abs)
 		if err != nil {
 			return
 		}

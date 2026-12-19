@@ -17,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libapi"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
@@ -173,6 +174,11 @@ func (m *Module) indexTextForTool(c context.Context, lib libraries.Library, rel 
 		}
 		if res.State == "unreadable" {
 			unreadable = res.Error
+		}
+	}
+	if lib.Site == "" && lib.SourceRoot != "" {
+		if _, err := kb.Resolve(rel, lib.SourceRoot); reach.Refused(err) {
+			return toolText{}, err
 		}
 	}
 	if (kind == kb.KindExtracted || kind == kb.KindImage) && lib.Site == "" {

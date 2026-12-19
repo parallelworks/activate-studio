@@ -6,6 +6,8 @@ import { AccountsSection } from '../components/AccountsSection'
 import { EmbeddingEndpointSection } from '../components/EmbeddingEndpointSection'
 import { IndexBuildSettings, IndexStorageSettings } from '../components/IndexingSection'
 import { IndexGroup } from '../components/IndexGroup'
+import { libraryNames } from '../libraryNames'
+import { LibraryLinks } from '../components/LibraryLinks'
 import { WorkflowsSection } from '../components/WorkflowsSection'
 import { TransfersSettingsSection } from '../components/TransfersSettingsSection'
 import { transfersPresent } from '../transferApi'
@@ -331,6 +333,7 @@ export function navWidthPreset(px: number): keyof typeof NAV_WIDTHS | null {
  *  when it is shown. */
 export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const cfg = useAppConfig()
+  const main = libraryNames(cfg).main
   const [form, setForm] = useState<Effective | null>(null)
   // The GUFI preview as saved: its library list shows only once it is on.
   const [savedExtdb, setSavedExtdb] = useState(false)
@@ -883,6 +886,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 <TabPanel value="libraries">
                   <LibrariesSection heading={false}
                     mainFiles={me?.authEnabled && !locked ? { value: mainLibraryAccess(form), save: saveMainFiles } : undefined} />
+                  {me?.authEnabled && !locked && <div className="ix-cards"><LibraryLinks main={main} /></div>}
                   {me?.authEnabled && (
                     <Locked why={locked}>
                       <div className="ix-cards" data-testid="query-exporters">

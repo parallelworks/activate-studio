@@ -14,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // localAgentTools reach a pw code daemon, which runs without the
@@ -202,7 +203,7 @@ func (m *Module) agentLibraryFiles(r *http.Request, st any) string {
 	}
 	var files []file
 	dir := filepath.Join(root, filepath.FromSlash(rel))
-	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	reach.WalkDir(root, dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

@@ -51,7 +51,7 @@ func TestPreviewOfARemoteFileReadsAFetchedCopy(t *testing.T) {
 	req := func() *http.Request {
 		return httptest.NewRequest("GET", "/api/kb/pdf-info?library=far&path=papers/a.pdf", nil)
 	}
-	lib, rel, abs, err := m.previewSource(req(), true)
+	lib, rel, abs, err := previewed(m, req(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,11 +64,11 @@ func TestPreviewOfARemoteFileReadsAFetchedCopy(t *testing.T) {
 	before, _ := os.Stat(abs)
 
 	// A page request uses the copy.
-	if _, _, _, err := m.previewSource(req(), false); err != nil || stub.downloads != 1 {
+	if _, _, _, err := previewed(m, req(), false); err != nil || stub.downloads != 1 {
 		t.Fatalf("page request: err %v, %d downloads", err, stub.downloads)
 	}
 	// Opening it again fetches it, and the same bytes leave the copy as it was.
-	if _, _, _, err := m.previewSource(req(), true); err != nil || stub.downloads != 2 {
+	if _, _, _, err := previewed(m, req(), true); err != nil || stub.downloads != 2 {
 		t.Fatalf("reopen: err %v, %d downloads", err, stub.downloads)
 	}
 	if after, _ := os.Stat(abs); !after.ModTime().Equal(before.ModTime()) {
@@ -76,7 +76,7 @@ func TestPreviewOfARemoteFileReadsAFetchedCopy(t *testing.T) {
 	}
 	// A changed file replaces the copy.
 	stub.files["papers/a.pdf"] = []byte("%PDF-1.4 two")
-	if _, _, _, err := m.previewSource(req(), true); err != nil {
+	if _, _, _, err := previewed(m, req(), true); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(abs); string(b) != "%PDF-1.4 two" {
@@ -84,7 +84,7 @@ func TestPreviewOfARemoteFileReadsAFetchedCopy(t *testing.T) {
 	}
 	// A path out of the library is refused before anything is fetched.
 	bad := httptest.NewRequest("GET", "/api/kb/pdf-info?library=far&path=../../etc/passwd", nil)
-	if _, _, _, err := m.previewSource(bad, true); err == nil {
+	if _, _, _, err := previewed(m, bad, true); err == nil {
 		t.Fatal("a path outside the library was accepted")
 	}
 }
@@ -125,7 +125,7 @@ func TestPreviewReusesACopyOfAnUnchangedFile(t *testing.T) {
 		return httptest.NewRequest("GET", "/api/kb/pdf-info?library=far&path=papers/a.pdf", nil)
 	}
 	for i := 0; i < 3; i++ {
-		if _, _, _, err := m.previewSource(req(), true); err != nil {
+		if _, _, _, err := previewed(m, req(), true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -134,7 +134,7 @@ func TestPreviewReusesACopyOfAnUnchangedFile(t *testing.T) {
 	}
 	stub.files["papers/a.pdf"] = []byte("%PDF-1.4 two!")
 	stub.mtime = 200
-	_, _, abs, err := m.previewSource(req(), true)
+	_, _, abs, err := previewed(m, req(), true)
 	if err != nil || stub.downloads != 2 {
 		t.Fatalf("after a change: err %v, %d downloads", err, stub.downloads)
 	}
@@ -142,7 +142,7 @@ func TestPreviewReusesACopyOfAnUnchangedFile(t *testing.T) {
 		t.Fatalf("copy holds %q", b)
 	}
 	stub.deny = true
-	if _, _, _, err := m.previewSource(req(), true); err == nil {
+	if _, _, _, err := previewed(m, req(), true); err == nil {
 		t.Fatal("a kept copy was shown to a viewer who can no longer read the file")
 	}
 }

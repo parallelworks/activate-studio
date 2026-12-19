@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,6 +75,11 @@ func (b boundedOCR) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]gpd
 		return nil, err
 	}
 	defer b.x.release()
+	// A picture a PDF holds as JPEG is handed to tesseract as it is stored:
+	// only where it is one (pictureKind).
+	req.Page.Images = slices.DeleteFunc(slices.Clone(req.Page.Images), func(im gpdf.Image) bool {
+		return im.Filter == "DCTDecode" && pictureKind(im.Data) != "jpg"
+	})
 	return b.inner.ExtractPage(ctx, req)
 }
 
@@ -87,10 +93,21 @@ func (x *Extractor) tesseract(ctx context.Context, path string, timeout time.Dur
 	defer x.release()
 	cmd, hctx, cancel := helper(ctx, timeout, x.tools.Tesseract, path, "stdout", "--psm", "3")
 	defer cancel()
-	var out bytes.Buffer
+	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil && hctx.Err() != nil {
+	cmd.Stderr = &limitWriter{w: &stderr, n: 4096}
+	err := cmd.Run()
+	if err != nil && hctx.Err() != nil {
 		return "", hctx.Err()
+	}
+	// A picture with no text in it is no failure; only a tesseract that
+	// failed is logged, so that one that cannot open its file is not silent.
+	if err != nil && pytext.Strip(out.String()) == "" {
+		why := err.Error()
+		if line, _, _ := strings.Cut(strings.TrimSpace(stderr.String()), "\n"); line != "" {
+			why += ": " + line
+		}
+		x.log("tesseract read no text from %s (%s)", path, why)
 	}
 	// enrich.py keeps whatever tesseract printed, whatever its exit status.
 	if !utf8.Valid(out.Bytes()) {
@@ -169,7 +186,7 @@ func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) string {
 		return ""
 	}
 	limit := min(pages, ocrMaxPages)
-	tmp, err := os.MkdirTemp("", "studio-ocr-")
+	tmp, err := tempFolder("studio-ocr-")
 	if err != nil {
 		return ""
 	}

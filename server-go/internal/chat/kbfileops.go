@@ -6,13 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
-	"os"
 	"path"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // Moving, copying and deleting files in the main library from the chat,
@@ -135,13 +135,13 @@ func (m *Module) ensureFolder(dest string) error {
 	if err != nil {
 		return &toolError{err.Error()}
 	}
-	if st, err := os.Stat(abs); err == nil {
+	if st, err := reach.Stat(m.A.Cfg.KBRoot, abs); err == nil {
 		if !st.IsDir() {
 			return &toolError{dest + " is a file, not a folder"}
 		}
 		return nil
 	}
-	if err := os.MkdirAll(abs, 0o755); err != nil {
+	if err := reach.MkdirAll(m.A.Cfg.KBRoot, abs, 0o755); err != nil {
 		return nodeFSError(err, "mkdir", abs)
 	}
 	return nil
@@ -485,7 +485,7 @@ func prepareKBArgs(name string, raw any) (*jsonobj.Object, string, string) {
 		if err != nil {
 			return nil, "", p + ": " + err.Error()
 		}
-		st, err := os.Stat(abs)
+		st, err := reach.Stat(kb.Default.Roots.KBRoot, abs)
 		switch {
 		case err != nil:
 			missing = append(missing, p)

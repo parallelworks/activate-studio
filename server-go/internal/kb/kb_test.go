@@ -219,7 +219,7 @@ func TestACopyLeavesOutWhatIsArriving(t *testing.T) {
 		os.MkdirAll(filepath.Dir(filepath.Join(base, p)), 0o755)
 		os.WriteFile(filepath.Join(base, p), []byte("x"), 0o644)
 	}
-	if err := copyTree(filepath.Join(base, "run"), filepath.Join(base, "run copy")); err != nil {
+	if err := copyTree(base, filepath.Join(base, "run"), filepath.Join(base, "run copy")); err != nil {
 		t.Fatal(err)
 	}
 	var got []string

@@ -21,6 +21,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -629,60 +630,95 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request) error {
 	// otherwise a folder is not a file to download.
 	if st, err := os.Lstat(abs); err == nil && st.IsDir() && qs(r, "folder") == "1" {
 		name := zipName(lib, sub)
-		files, err := localFolderFiles(abs, name)
+		files, err := localFolderFiles(root, abs, name)
 		if err != nil {
 			return err
 		}
 		return m.zipOrSize(w, r, lib, name, files)
 	}
-	return sendFile(w, abs, map[string]string{"Content-Type": MimeFor(abs), "Content-Disposition": contentDisposition(filepath.Base(abs))})
+	f, err := reach.Open(root, abs)
+	if err != nil {
+		return notFound(err)
+	}
+	defer f.Close()
+	return sendFile(w, f.Path(), map[string]string{"Content-Type": MimeFor(abs), "Content-Disposition": contentDisposition(filepath.Base(abs))})
+}
+
+// Source is the file a viewing route shows, held open: what is drawn is
+// the file that was judged (internal/reach), whatever is put at its path
+// since.
+type Source struct {
+	Lib Library
+	// Rel is its path in the library, and Abs on this host: what it is
+	// called, and what is kept of it is kept by.
+	Rel, Abs string
+	*reach.File
+}
+
+// openSource opens the file at abs of the library whose folder is root.
+func openSource(lib Library, rel, abs, root string) (*Source, error) {
+	// A file open in the viewer may be renamed or deleted under it: the
+	// routes that draw it answer 404 then, which the viewer shows as a
+	// moved or deleted file, not a fault.
+	f, err := reach.Open(root, abs)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	st, err := f.Stat()
+	if err == nil && st.IsDir() {
+		err = Error(400, "path is a directory")
+	}
+	if err != nil {
+		f.Close()
+		return nil, notFound(err)
+	}
+	return &Source{lib, rel, abs, f}, nil
+}
+
+// MainSource is the file at rel in the main library, whose folder is root.
+func MainSource(rel, root string) (*Source, error) {
+	abs, err := Resolve(rel, root)
+	if err != nil {
+		return nil, err
+	}
+	return openSource(Library{Primary: true}, InRoot(abs, root, rel), abs, root)
 }
 
 // sourceFile is the file a viewing route names in the library asked for.
-func (m *Module) sourceFile(r *http.Request) (Library, string, string, error) {
+func (m *Module) sourceFile(r *http.Request) (*Source, error) {
 	lib, err := m.lib(r, body{})
 	if err != nil {
-		return Library{}, "", "", err
+		return nil, err
 	}
 	root, err := m.source(lib)
 	if err != nil {
-		return Library{}, "", "", err
+		return nil, err
 	}
 	rel := qs(r, "path")
 	abs, err := Resolve(rel, root)
 	if err != nil {
-		return lib, rel, abs, err
+		return nil, err
 	}
 	// What is kept of the file is kept by its path as resolved, whatever
 	// way the request wrote it.
-	rel = InRoot(abs, root, rel)
-	// A file open in the viewer may be renamed or deleted under it: the
-	// routes that draw it answer 404 then, which the viewer shows as a
-	// moved or deleted file, not a fault.
-	st, err := os.Stat(abs)
-	if err != nil {
-		return lib, rel, abs, notFound(err)
-	}
-	if st.IsDir() {
-		return lib, rel, abs, Error(400, "path is a directory")
-	}
-	return lib, rel, abs, nil
+	return openSource(lib, InRoot(abs, root, rel), abs, root)
 }
 
-// SourceFile is the library (its StateKey, "" for the main library), path
-// and file on this host that a request's library and path name, for routes
-// outside this package (the 3D model preview).
-func (m *Module) SourceFile(r *http.Request) (lib, rel, abs string, err error) {
-	l, rel, abs, err := m.previewSource(r, true)
-	return renderingsOf(l), rel, abs, err
-}
+// SourceFile is the file on this host that a request's library and path
+// name, for routes outside this package (the 3D model preview).
+func (m *Module) SourceFile(r *http.Request) (*Source, error) { return m.previewSource(r, true) }
+
+// Key names what is kept of the file's library: "" for the main library,
+// and its StateKey for another.
+func (s *Source) Key() string { return renderingsOf(s.Lib) }
 
 func (m *Module) raw(w http.ResponseWriter, r *http.Request) error {
-	_, _, abs, err := m.previewSource(r, true)
+	src, err := m.previewSource(r, true)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	return sendFile(w, abs, rawHeaders(MimeFor(abs)))
+	defer src.Close()
+	return sendFile(w, src.Path(), rawHeaders(MimeFor(src.Abs)))
 }
 
 // rawHeaders serves a library file inline as its own type, never sniffed.
@@ -724,18 +760,19 @@ const printScript = "\n<script>addEventListener('load',function(){setTimeout(fun
 // html serves corpus HTML under htmlCSP, with printScript added after it
 // when print=1.
 func (m *Module) html(w http.ResponseWriter, r *http.Request) error {
-	_, _, abs, err := m.previewSource(r, true)
+	src, err := m.previewSource(r, true)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	if !htmlFile(abs) {
+	defer src.Close()
+	if !htmlFile(src.Abs) {
 		return Error(415, "not an html file")
 	}
 	headers := map[string]string{"Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": htmlCSP}
 	if r.URL.Query().Get("print") != "1" {
-		return sendFile(w, abs, headers)
+		return sendFile(w, src.Path(), headers)
 	}
-	data, err := os.ReadFile(abs)
+	data, err := os.ReadFile(src.Path())
 	if err != nil {
 		return notFound(err)
 	}
@@ -750,14 +787,15 @@ func (m *Module) html(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) pdf(w http.ResponseWriter, r *http.Request) error {
-	lib, rel, abs, err := m.previewSource(r, true)
+	src, err := m.previewSource(r, true)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	if !Convertible[strings.ToLower(ExtName(abs))] {
+	defer src.Close()
+	if !Convertible[strings.ToLower(ExtName(src.Abs))] {
 		return Error(415, "no PDF preview for this file type")
 	}
-	out, err := m.Previews.OfficeToPDF(r.Context(), abs, renderingsOf(lib), rel)
+	out, err := m.Previews.OfficeToPDF(r.Context(), src.Path(), src.Key(), src.Rel)
 	if err != nil {
 		return notFound(err)
 	}
@@ -774,27 +812,29 @@ func renderingsOf(lib Library) string {
 }
 
 func (m *Module) pdfInfo(w http.ResponseWriter, r *http.Request) error {
-	lib, rel, abs, err := m.previewSource(r, true)
+	src, err := m.previewSource(r, true)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	pdf, err := m.Previews.PreviewPDF(r.Context(), abs, renderingsOf(lib), rel)
+	defer src.Close()
+	pdf, err := m.Previews.PreviewPDF(r.Context(), src.Path(), src.Key(), src.Rel)
 	if err != nil {
 		return notFound(err)
 	}
 	n, err := m.Previews.PageCount(r.Context(), pdf)
 	if err != nil {
-		return missingSince(pdf, err)
+		return missingSince(src.Abs, err)
 	}
 	writeJSON(w, 200, O("pages", n))
 	return nil
 }
 
 func (m *Module) pdfPage(w http.ResponseWriter, r *http.Request) error {
-	lib, rel, abs, err := m.previewSource(r, false)
+	src, err := m.previewSource(r, false)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
+	defer src.Close()
 	page := "1"
 	if v, ok := q(r, "page"); ok {
 		page = v
@@ -812,10 +852,10 @@ func (m *Module) pdfPage(w http.ResponseWriter, r *http.Request) error {
 	if dpi != PageDPIs[0] {
 		part += "@" + strconv.Itoa(dpi)
 	}
-	if fresh(w, r, abs, part) {
+	if fresh(w, r, src.Path(), part) {
 		return nil
 	}
-	png, err := m.Previews.PagePNG(r.Context(), abs, renderingsOf(lib), rel, n, dpi)
+	png, err := m.Previews.PagePNG(r.Context(), src.Path(), src.Key(), src.Rel, n, dpi)
 	if err != nil {
 		// The tag belongs to a page image, not to an error.
 		w.Header().Del("ETag")
@@ -828,7 +868,7 @@ func (m *Module) pdfPage(w http.ResponseWriter, r *http.Request) error {
 			writeJSON(w, http.StatusRequestedRangeNotSatisfiable, O("error", past.Error(), "page", past.Page, "pages", past.Pages))
 			return nil
 		}
-		return missingSince(abs, err)
+		return missingSince(src.Abs, err)
 	}
 	return sendFile(w, png, map[string]string{"Content-Type": "image/png"})
 }
@@ -856,11 +896,12 @@ func fresh(w http.ResponseWriter, r *http.Request, abs, part string) bool {
 }
 
 func (m *Module) officePreview(w http.ResponseWriter, r *http.Request) error {
-	_, _, abs, err := m.previewSource(r, true)
+	src, err := m.previewSource(r, true)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	out, err := m.Office.Outline(abs)
+	defer src.Close()
+	out, err := m.Office.outlineOf(src.Abs, src.Path())
 	if err != nil {
 		return notFound(err)
 	}
@@ -869,14 +910,15 @@ func (m *Module) officePreview(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) officeMedia(w http.ResponseWriter, r *http.Request) error {
-	_, _, abs, err := m.previewSource(r, false)
+	src, err := m.previewSource(r, false)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	if fresh(w, r, abs, "m"+qs(r, "name")) {
+	defer src.Close()
+	if fresh(w, r, src.Path(), "m"+qs(r, "name")) {
 		return nil
 	}
-	b, typ, err := m.Office.Media(abs, qs(r, "name"))
+	b, typ, err := m.Office.mediaOf(src.Abs, src.Path(), qs(r, "name"))
 	if err != nil {
 		w.Header().Del("ETag")
 		w.Header().Del("Cache-Control")
@@ -1120,7 +1162,7 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	st, err := os.Stat(abs)
+	st, err := reach.Stat(m.Roots.KBRoot, abs)
 	if err != nil {
 		return Error(404, "not found")
 	}
@@ -1177,15 +1219,15 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 			return Error(400, "path not deletable")
 		}
 	}
-	abs, err := Resolve(rel, m.Roots.KBRoot)
+	abs, linked, err := m.Files.linkOr(rel)
 	if err != nil {
 		return err
 	}
 	st, err := os.Stat(abs)
-	if err != nil {
+	if err != nil && !linked {
 		return Error(404, "not found")
 	}
-	if !st.Mode().IsRegular() {
+	if !linked && !st.Mode().IsRegular() {
 		return Error(400, "only files can be deleted")
 	}
 	if err := m.Files.DeleteFile(rel, abs); err != nil {

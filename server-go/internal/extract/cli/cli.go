@@ -34,6 +34,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/mounts"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
@@ -85,6 +86,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		types = skipfile.CleanTypes(names)
+	}
+	if err := reach.FromEnv(); err != nil {
+		fmt.Fprintf(stderr, "extract: %v\n", err)
+		return 2
 	}
 	x, rc := ef.Extractor(stderr)
 	if x == nil {

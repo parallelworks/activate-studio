@@ -60,7 +60,7 @@ func TestAFolderListsWithoutTheStudiosOwnAgentsFile(t *testing.T) {
 			t.Errorf("%q, hidden %v: %s, want %s", c.rel, c.hidden, got, c.want)
 		}
 	}
-	zip, err := localFolderFiles(root, "kb")
+	zip, err := localFolderFiles(root, root, "kb")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,8 +4,9 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
-	"os"
 	"syscall"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // stat is GET /api/kb/stat?path=: a file's size and time, without its
@@ -62,7 +63,7 @@ func (m *Module) stat(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	st, err := os.Stat(abs)
+	st, err := reach.Stat(root, abs)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return Error(404, "no such file")
 	}

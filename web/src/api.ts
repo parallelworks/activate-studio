@@ -512,6 +512,16 @@ async function errorOf(res: Response, what: string): Promise<string> {
  *  files keep their names but are not read. */
 export interface AllSkipLists { dirs: string[]; types: string[]; default: string[] }
 
+/** The main library's links that lead outside it (GET /api/index/links):
+ *  whether they are held to folders, those folders, and the links not
+ *  opened (at most the first 200 of count). */
+export interface LibraryLinksState {
+  held: boolean
+  folders: string[]
+  count: number
+  refused: { path: string; target: string; own?: boolean }[]
+}
+
 /** What one library leaves out, and whether each list is its own or the
  *  list for all, which it follows. */
 export interface SkipLists {
@@ -1215,6 +1225,9 @@ export const api = {
   /** The lists for all libraries of what is left out (GET /api/index/skip). */
   indexSkip: () => getJson<AllSkipLists>('/api/index/skip'),
   saveIndexSkip: (lists: { dirs?: string[]; types?: string[] }) => sendJson<AllSkipLists>('PUT', '/api/index/skip', lists),
+  /** For administrators: links of the main library that lead outside it. */
+  libraryLinks: () => getJson<LibraryLinksState>('/api/index/links'),
+  saveLibraryLinks: (folders: string[]) => sendJson<LibraryLinksState>('PUT', '/api/index/links', { folders }),
   /** What one library the Studio builds leaves out. */
   librarySkip: (id: string) => getJson<SkipLists>(`/api/libraries/${encodeURIComponent(id)}/skip`),
   /** Lists of its own ({dirs}, {types}), or {follow: true} for the lists for all. */
