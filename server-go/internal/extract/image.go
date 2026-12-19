@@ -306,7 +306,7 @@ func pictureOf(path string) (at, kind string, done func(), err error) {
 	if kind = pictureKind(head[:n]); kind == "" {
 		return "", "", done, nil
 	}
-	dir, err := os.MkdirTemp("", "studio-picture-")
+	dir, err := tempFolder("studio-picture-")
 	if err != nil {
 		return "", "", done, err
 	}
@@ -324,4 +324,17 @@ func pictureOf(path string) (at, kind string, done func(), err error) {
 		return "", "", func() {}, err
 	}
 	return at, kind, done, nil
+}
+
+// tempFolder is os.MkdirTemp("", prefix) under the temp folder's real
+// path, for files tesseract reads. Its image library, leptonica, takes a
+// path that begins with /tmp/ on macOS for one in the account's own temp
+// folder (confstr _CS_DARWIN_USER_TEMP_DIR), where the file is not; /tmp
+// is a link to /private/tmp there.
+func tempFolder(prefix string) (string, error) {
+	root := os.TempDir()
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	return os.MkdirTemp(root, prefix)
 }
