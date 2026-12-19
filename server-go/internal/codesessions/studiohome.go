@@ -21,7 +21,7 @@ const RunsAs = "runsAs"
 
 // NoHomeCluster is why a Studio with sign-in has no machine of its own for
 // the person's pw code.
-const NoHomeCluster = "This Studio does not know the cluster it runs on, so it cannot start pw code here. Its operator sets STUDIO_HOME_CLUSTER."
+const NoHomeCluster = "This Studio does not know the cluster it runs on, so it cannot start piko here. Its operator sets STUDIO_HOME_CLUSTER."
 
 // IsHomeCluster is whether the platform's machine (its kind, name and
 // owner) is the cluster home names (pw://owner/name, or a bare name).

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { sessionGroupsPreference, startEffortPreference } from '@parallelworks/code'
+import { sessionGroupsPreference, startEffortPreference } from '@parallelworks/piko'
 import { pagePath } from '../src/code/api'
 import { CodePage } from '../src/code/CodePage'
 import { PageHeadSlot } from '../src/pageHead'
@@ -107,7 +107,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); location.hash = '' })
 
 describe('the Code page client', () => {
-  it('calls the platform routes PW Code on the web calls, at the Studio', () => {
+  it('calls the platform routes piko on the web calls, at the Studio', () => {
     expect(pagePath('/api/code/sessions')).toBe('/api/code-page/sessions')
     expect(pagePath('/api/code/machines/m1/sessions/s1/rename')).toBe('/api/code-page/machines/m1/sessions/s1/rename')
     expect(pagePath('/api/openai/v1/models')).toBe('/api/code-page/openai/models')
@@ -175,7 +175,7 @@ describe('the Code page', () => {
     expect(within(open).getByTestId('code-continue')).toBeDisabled()
   })
 
-  it('lists the sessions as PW Code on the web lists them and continues one in Assistant, asking first', async () => {
+  it('lists the sessions as piko on the web lists them and continues one in Assistant, asking first', async () => {
     const sent = studio()
     render(<CodePage />)
     await listed('pump curves')
@@ -198,7 +198,7 @@ describe('the Code page', () => {
     let dialog = await screen.findByRole('dialog')
     const tick = within(dialog).getByTestId('studio-tools-tick') as HTMLInputElement
     expect(tick.checked).toBe(true)
-    expect(dialog).toHaveTextContent("Add this Studio's tools to pw code on gpu")
+    expect(dialog).toHaveTextContent("Add this Studio's tools to piko on gpu")
     fireEvent.click(within(dialog).getByRole('button', { name: 'Continue in Assistant' }))
     await waitFor(() => expect(location.hash).toBe('#chat=c1'))
     // The chat's card runs the setup as it opens; nothing else is recorded.
@@ -283,7 +283,7 @@ describe('the Code page', () => {
     // The Studio's own always has them.
     fireEvent.click(await screen.findByTestId('agents-machine-chip'))
     fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /^box/ }).catch(() => screen.findByRole('menuitem', { name: /^box/ })))
-    expect((await toolsMark())).toHaveAccessibleName("pw code on box has this Studio's tools")
+    expect((await toolsMark())).toHaveAccessibleName("piko on box has this Studio's tools")
     fireEvent.click(screen.getByTestId('agents-machine-chip'))
     const row = async (name: RegExp) => (await screen.findByText(name, { selector: '[role^="menuitem"] *' })).closest('[role^="menuitem"]') as HTMLElement
     for (const [name, on] of [[/^box$/, 'true'], [/^gpu$/, 'false'], [/^cpu$/, 'true']] as const) {
@@ -300,7 +300,7 @@ describe('the Code page', () => {
     render(<CodePage />)
     const chip = await screen.findByTestId('agents-machine-chip')
     await waitFor(() => expect(chip).toHaveTextContent('box (this Studio)'))
-    expect(chip.getAttribute('title')).toMatch(/Where this Studio runs\. pw code here runs as you \(alex\)/)
+    expect(chip.getAttribute('title')).toMatch(/Where this Studio runs\. piko here runs as you \(alex\)/)
     expect(chip.getAttribute('title')).not.toMatch(/ops/)
     fireEvent.click(chip)
     const rows = await menuRows()
@@ -310,7 +310,7 @@ describe('the Code page', () => {
     expect(rows.filter(r => /this Studio\)/.test(r.textContent ?? '')).length).toBe(1)
   })
 
-  it('never names the owner of the Studio\'s machine as whom pw code runs as', async () => {
+  it('never names the owner of the Studio\'s machine as whom piko runs as', async () => {
     studio({ machines: [{ ...machine, studioHome: true, owner: 'ops' }, other] })
     render(<CodePage />)
     const chip = await screen.findByTestId('agents-machine-chip')
@@ -327,7 +327,7 @@ describe('the Code page', () => {
   })
 
   it('says why the Studio\'s own machine takes no start, first in the menu', async () => {
-    const why = 'This Studio does not know the cluster it runs on, so it cannot start pw code here. Its operator sets STUDIO_HOME_CLUSTER.'
+    const why = 'This Studio does not know the cluster it runs on, so it cannot start piko here. Its operator sets STUDIO_HOME_CLUSTER.'
     studio({ machines: [{ id: 'studio', name: 'This Studio', kind: 'existing', status: 'unreachable', error: why, studioHome: true }, other] })
     render(<CodePage />)
     const chip = await screen.findByTestId('agents-machine-chip')
@@ -344,7 +344,7 @@ describe('the Code page', () => {
     fireEvent.click(await toolsMark())
     const tip = await screen.findByTestId('machine-tools-popover')
     expect(tip.querySelectorAll('p').length).toBe(1)
-    expect(tip).toHaveTextContent("Run this once in a terminal on gpu to give its pw code this Studio's tools. It fetches the setup from this Studio with your pw sign-in there.pw code mcp add --scope user studio -- sh -c 'x'")
+    expect(tip).toHaveTextContent("Run this once in a terminal on gpu to give its piko this Studio's tools. It fetches the setup from this Studio with your pw sign-in there.pw code mcp add --scope user studio -- sh -c 'x'")
     expect(within(tip).getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual(['Copy command'])
     expect(screen.queryByTestId('machine-tools-choice')).toBeNull()
   })
@@ -406,7 +406,7 @@ describe('the Code page', () => {
   it('adds them from the menu, saying what that allows, and says why it could not at a start', async () => {
     const sent = onGpu({ state: 'offer', available: true, chosen: true, held: 'pw there is signed in as someone else.', allows: ['list_kb_dir', 'search_kb'] })
     fireEvent.click(await toolsMark())
-    expect(await screen.findByTestId('machine-tools-popover')).toHaveTextContent("pw code on gpu does not have this Studio's tools: pw there is signed in as someone else.")
+    expect(await screen.findByTestId('machine-tools-popover')).toHaveTextContent("piko on gpu does not have this Studio's tools: pw there is signed in as someone else.")
     fireEvent.click(within(screen.getByTestId('machine-tools-popover')).getByRole('button', { name: 'Add' }))
     expect(await screen.findByTestId('studio-tools-allows')).toHaveTextContent('as they only read: list_kb_dir, search_kb.')
     const dialog = screen.getByTestId('studio-tools-allows').closest('[role$="dialog"]') as HTMLElement
@@ -563,7 +563,7 @@ describe('the Code page', () => {
       where: { local: true, codeUrl: '' },
       machines: [{ ...machine, id: 'local', name: 'This computer', kind: 'local' }],
       sessions: [session({ id: 's1', name: 'mesh refinement', machineId: 'local' })],
-      here: { available: false, reason: 'pw code needs ACTIVATE.', relay: false, relayReason: 'The Studio is not connected to an ACTIVATE platform.', hostname: undefined, daemonId: undefined },
+      here: { available: false, reason: 'piko needs ACTIVATE.', relay: false, relayReason: 'The Studio is not connected to an ACTIVATE platform.', hostname: undefined, daemonId: undefined },
     })
     render(<CodePage />)
     const card = await screen.findByTestId('code-linked-session')
@@ -577,7 +577,7 @@ describe('the Code page', () => {
     location.hash = '#view=code?session=gone1'
     studio()
     render(<CodePage />)
-    expect(await screen.findByText(/not among your pw code sessions/)).toBeInTheDocument()
+    expect(await screen.findByText(/not among your piko sessions/)).toBeInTheDocument()
   })
 
   it('offers nothing to open in ACTIVATE where it lists this computer\'s sessions', async () => {
@@ -644,10 +644,10 @@ describe('the Code page', () => {
   })
 
   it('leaves no session and no chat behind a command that was refused', async () => {
-    const sent = studio({ goal: 'A goal needs a newer pw code.' })
+    const sent = studio({ goal: 'A goal needs a newer piko.' })
     render(<CodePage />)
     await start('/goal finish the sweep')
-    expect(await screen.findByText(/A goal needs a newer pw code/)).toBeInTheDocument()
+    expect(await screen.findByText(/A goal needs a newer piko/)).toBeInTheDocument()
     await waitFor(() => expect(sent.filter(s => s.method === 'DELETE').map(s => s.path)).toEqual(['/api/code-page/machines/m1/sessions/new1', '/api/chat/conversations/c1']))
     expect(await screen.findByDisplayValue('/goal finish the sweep')).toBeVisible()
     expect(screen.queryByTestId('code-session')).toBeNull()
@@ -788,7 +788,7 @@ describe("the Code page's search", () => {
 })
 
 describe('the Code entry in the menu', () => {
-  it('counts the sessions waiting on the person, as PW Code on the web does, leaving out archived ones', async () => {
+  it('counts the sessions waiting on the person, as piko on the web does, leaving out archived ones', async () => {
     const { waitsOnYou } = await import('../src/code/waiting')
     expect(waitsOnYou({ status: 'awaiting_approval' })).toBe(true)
     expect(waitsOnYou({ status: 'idle', approvals: [{}] })).toBe(true)

@@ -242,7 +242,7 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
           // restart is over the composer (PWCodePlatformNotice).
           const platform = payload.platform as PWCodePlatform
           setRefused(ofChat(req.conversationId), platform)
-          if (canRestart(platform)) errorMessage = `${errorMessage} Restart pw code below, then try again.`
+          if (canRestart(platform)) errorMessage = `${errorMessage} Restart piko below, then try again.`
         }
         if (payload.kind === 'credential') {
           window.dispatchEvent(new CustomEvent('ade-credential-error', { detail: errorMessage }))

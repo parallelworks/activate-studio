@@ -176,7 +176,7 @@ func TestAFolderOfOnesOwnBesideMyLibrary(t *testing.T) {
 	}
 	eq(t, perm(t, filepath.Join(home, "results")), os.FileMode(0o700), "made closed to other accounts")
 	if site, folder := h.m.SpaceFolder("ada"); site != "" || folder != "" {
-		t.Fatalf("a folder they only index is where pw code runs: %s %s", site, folder)
+		t.Fatalf("a folder they only index is where piko runs: %s %s", site, folder)
 	}
 	// What the Studio writes in it stays closed, as the folder is.
 	s := h.m.SpaceFiles()

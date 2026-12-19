@@ -51,7 +51,7 @@ describe('the page named Assistant', () => {
     }
   })
 
-  it('is named so, and the Studio and pw code are, in the guide', () => {
+  it('is named so, and the Studio and piko are, in the guide', () => {
     for (const f of ['../docs/HELP.md', '../docs/REFERENCE.md', '../docs/CUSTOMIZATION.md', '../README.md']) {
       const text = readFileSync(f, 'utf8')
       expect(text, f).not.toMatch(/[Ss]tudio assistant|Studio chat\b/)

@@ -154,7 +154,7 @@ func movedLine(folder string) string {
 	if folder != "" {
 		in = ", in " + folder
 	}
-	return "This chat now continues in the Studio's own pw code" + in + ", since pw code in your terminal may be on another ACTIVATE platform. Earlier messages came along."
+	return "This chat now continues in the Studio's own piko" + in + ", since piko in your terminal may be on another ACTIVATE platform. Earlier messages came along."
 }
 
 // goneSaid is the line for a chat whose session pw code no longer has, and
@@ -167,10 +167,10 @@ func (m *Module) goneSaid(ctx context.Context, r *http.Request, t *pwTarget, l *
 			there = ok
 		}
 	}
-	line := "This chat's pw code session is no longer on " + machine
+	line := "This chat's piko session is no longer on " + machine
 	if leftBehind(t, l) {
 		// The computer's pw code has it, which the Studio does not use now.
-		line = "This chat's session is in the pw code on " + machine + ", which is not known to run on this Studio's ACTIVATE platform, so the Studio uses its own"
+		line = "This chat's session is in the piko on " + machine + ", which is not known to run on this Studio's ACTIVATE platform, so the Studio uses its own"
 	}
 	if !there {
 		line += ", and its folder " + l.Workspace + " is gone"

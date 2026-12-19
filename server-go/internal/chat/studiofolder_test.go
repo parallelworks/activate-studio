@@ -194,9 +194,9 @@ func TestAContinuedSessionIsToldOfTheTools(t *testing.T) {
 		told, has    bool
 		note, notOne string
 	}{
-		{"set up before it opened", true, "2026-11-20T12:00:00Z", nil, true, true, "pw code there has this Studio's tools", "its own tools"},
-		{"it has used one", true, "2026-11-01T12:00:00Z", []any{map[string]any{"kind": "tool_call", "toolName": "mcp__studio__search_kb"}}, true, true, "pw code there has this Studio's tools", "its own tools"},
-		{"set up after it opened", true, "2026-11-01T12:00:00Z", nil, true, false, "pw code there has this Studio's tools", "its own tools"},
+		{"set up before it opened", true, "2026-11-20T12:00:00Z", nil, true, true, "piko there has this Studio's tools", "its own tools"},
+		{"it has used one", true, "2026-11-01T12:00:00Z", []any{map[string]any{"kind": "tool_call", "toolName": "mcp__studio__search_kb"}}, true, true, "piko there has this Studio's tools", "its own tools"},
+		{"set up after it opened", true, "2026-11-01T12:00:00Z", nil, true, false, "piko there has this Studio's tools", "its own tools"},
 		{"not set up", false, "2026-11-20T12:00:00Z", nil, false, false, "its own tools", "has this Studio's tools"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -213,7 +213,7 @@ func TestAContinuedSessionIsToldOfTheTools(t *testing.T) {
 				s.all[m.toolsWho(r)]["m2"] = p
 			}
 			_, ask, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/continue", `{"machine":"m2","session":"s1"}`)
-			if q, _ := ask["confirm"].(string); strings.Contains(q, "pw code there has this Studio's tools") != c.set {
+			if q, _ := ask["confirm"].(string); strings.Contains(q, "piko there has this Studio's tools") != c.set {
 				t.Errorf("confirm: %s", q)
 			}
 			_, out, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/continue", `{"machine":"m2","session":"s1","confirmed":true}`)

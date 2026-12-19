@@ -204,12 +204,12 @@ func ViewerKey(r *http.Request, p *platform.Platform) (string, error) {
 	}
 	if signedIn(v) {
 		if v.UserID() == "" {
-			return "", platform.KbError(401, "Sign in to the Studio to see your pw code sessions.")
+			return "", platform.KbError(401, "Sign in to the Studio to see your piko sessions.")
 		}
 		if k := v.PlatformKey(); k != "" {
 			return k, nil
 		}
-		return "", platform.KbError(409, "The Code page lists your pw code sessions with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
+		return "", platform.KbError(409, "The Code page lists your piko sessions with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
 	}
 	if k := sessions.KeyFor(p, v); k != "" {
 		return k, nil
@@ -223,7 +223,7 @@ func (s *routes) fetch(r *http.Request, path string, out any) error { return fet
 // that mean the feature is not there for them.
 func fetch(r *http.Request, p *platform.Platform, path string, out any) error {
 	if p.Origin() == "" {
-		return platform.KbError(409, "This Studio is not connected to an ACTIVATE platform, where pw code sessions are listed.")
+		return platform.KbError(409, "This Studio is not connected to an ACTIVATE platform, where piko sessions are listed.")
 	}
 	key, err := viewerKey(r, p)
 	if err != nil {
@@ -236,11 +236,11 @@ func fetch(r *http.Request, p *platform.Platform, path string, out any) error {
 	case res.Status == http.StatusUnauthorized:
 		return platform.KbError(401, "The platform refused your credential; sign in again, or renew your API key under Settings, Accounts.")
 	case res.Status == http.StatusForbidden || res.Status == http.StatusNotFound && strings.HasSuffix(path, "/sessions"):
-		return platform.KbError(404, "PW Code on the web is not turned on for your account on this platform. It is a preview; ask your administrator to enable it.")
+		return platform.KbError(404, "piko on the web is not turned on for your account on this platform. It is a preview; ask your administrator to enable it.")
 	case res.Status == http.StatusNotFound:
 		return platform.KbError(404, "That session is no longer on its machine, or the machine is not reachable.")
 	case !res.OK:
-		return platform.KbError(502, "The platform answered "+http.StatusText(res.Status)+" for the pw code sessions.")
+		return platform.KbError(502, "The platform answered "+http.StatusText(res.Status)+" for the piko sessions.")
 	}
 	if err := json.Unmarshal(res.Raw, out); err != nil {
 		return platform.KbError(502, "The platform's answer was not the sessions it should be.")
@@ -283,7 +283,7 @@ func Find(r *http.Request, p *platform.Platform, machineID, id string) (*Machine
 			return mach, &v, nil
 		}
 	}
-	return nil, nil, platform.KbError(404, "The platform does not list that pw code session as yours.")
+	return nil, nil, platform.KbError(404, "The platform does not list that piko session as yours.")
 }
 
 func (s *routes) list(w http.ResponseWriter, r *http.Request) (any, error) {

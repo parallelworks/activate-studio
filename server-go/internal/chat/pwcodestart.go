@@ -162,7 +162,7 @@ func (m *Module) startElsewhere(ctx context.Context, r *http.Request, body *stre
 		return nil, pwErr(400, "Choose the folder on "+name+" the session works in.")
 	}
 	if started, _ := jsonv.Path(mach, "remoteStart").(bool); str("status") != "connected" || !started {
-		return nil, pwErr(409, name+" does not take new sessions from ACTIVATE now. Choose another machine, or start pw code there.")
+		return nil, pwErr(409, name+" does not take new sessions from ACTIVATE now. Choose another machine, or start piko there.")
 	}
 	if p.mode, err = m.startMode(mach, name, p.mode); err != nil {
 		return nil, err
@@ -268,7 +268,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 			err = m.bridgeAttach()(r, key, p.machine, id, toolsURL)
 		}
 		if err != nil {
-			m.A.Log.Warn("pw code chat: a new session on another machine could not take the Studio's tools", "machine", p.machine, "session", id, "err", err.Error())
+			m.A.Log.Warn("piko chat: a new session on another machine could not take the Studio's tools", "machine", p.machine, "session", id, "err", err.Error())
 			link.ToolsError = firstLine(apiMessage(err), 300)
 		}
 		has = err == nil
@@ -288,7 +288,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 		has, link.ToolsError = true, ""
 	}
 	link.HasTools, link.Untold = has, has && p.prompt == ""
-	m.A.Log.Info("pw code chat: started a session on another machine through the platform", "user", userID(r), "machine", p.machine, "session", id, "mode", p.mode, "tools", has)
+	m.A.Log.Info("piko chat: started a session on another machine through the platform", "user", userID(r), "machine", p.machine, "session", id, "mode", p.mode, "tools", has)
 	return link, nil
 }
 
@@ -343,7 +343,7 @@ func (m *Module) relayInstructions(r *http.Request) string {
 		other = " Tools named " + studioToolPrefix + " here are another Studio's: use them only where the person asks for that one."
 	}
 	return relayInstructionsHead + m.pwcodePromptFor(entry, m.personTools(r, m.personCtx(r)), folderElsewhere, false) + other +
-		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If pw code says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it."
+		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If piko says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it."
 }
 
 // sessionPage is a session's page in PW Code on the web.
@@ -382,7 +382,7 @@ func (m *Module) startFromCode(r *http.Request, machine string, mach, body *json
 	if u := user(r); u != nil {
 		owner = u.Username
 	}
-	title := sp(firstLine(firstNonEmpty(p.prompt, "pw code in "+shortWorkspace(p.folder)), 70))
+	title := sp(firstLine(firstNonEmpty(p.prompt, "piko in "+shortWorkspace(p.folder)), 70))
 	answer := func(c *conversations.Conversation, l *conversations.PWCodeLink) *jsonv.Object {
 		return jsonv.NewObject("id", l.Session, "machineId", machine, "name", "", "status", "idle", "workspace", l.Workspace, "model", l.Model,
 			"createdAt", l.CreatedAt, "updatedAt", l.CreatedAt, "conversationId", c.ID, "shownOn", proxyMachine(l))
@@ -451,7 +451,7 @@ func (m *Module) startPlain(ctx context.Context, r *http.Request, t *pwTarget, b
 	}
 	id := jsonv.String(jsonv.Path(s, "id"))
 	if id == "" {
-		return nil, errors.New("pw code made no session")
+		return nil, errors.New("piko made no session")
 	}
 	l := &conversations.PWCodeLink{Site: t.site, Session: id, Workspace: t.workspace, CreatedAt: m.Conv.Now(), Continued: true, Picked: true, ToolsError: why}
 	if st, err := pwcode.SessionState(ctx, t.client, id); err == nil {
@@ -462,7 +462,7 @@ func (m *Module) startPlain(ctx context.Context, r *http.Request, t *pwTarget, b
 
 // personaElsewhere is why a persona does not go to another machine.
 func personaElsewhere(persona, machine string) string {
-	return "The " + persona + " persona works only on this Studio's own pw code machine: a session on " + machine + " has no way to take it from the Studio. Chat without it, or choose the Studio's machine."
+	return "The " + persona + " persona works only on this Studio's own piko machine: a session on " + machine + " has no way to take it from the Studio. Chat without it, or choose the Studio's machine."
 }
 
 // startMode is the permission mode a session on mach starts in: the one
@@ -596,7 +596,7 @@ func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
 		var alias map[string]string
 		var err error
 		if ms, ss, alias, err = codesessions.MergedListing(r, m.pf); err != nil {
-			m.A.Log.Warn("pw code chat: the platform did not list the viewer's machines", "user", userID(r), "err", err)
+			m.A.Log.Warn("piko chat: the platform did not list the viewer's machines", "user", userID(r), "err", err)
 			remoteErr = "ACTIVATE did not list your clusters just now."
 		}
 		m.sawReleases(r, ms)
@@ -808,7 +808,7 @@ func (m *Module) listFolder(r *http.Request, dir, filter string) (*folders.Listi
 	} else {
 		key, site := m.viewerPlatformKey(r), m.pwSite()
 		if key == "" || site == "" {
-			return nil, pwErr(409, "pw code runs as you: sign in with ACTIVATE under Settings, Accounts.")
+			return nil, pwErr(409, "piko runs as you: sign in with ACTIVATE under Settings, Accounts.")
 		}
 		res, err := m.bridgeRun()(r.Context(), site, key, []string{"sh", "-c", folders.Script, "studio-folders", dir}, 30*time.Second)
 		if err != nil {

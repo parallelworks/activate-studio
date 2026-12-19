@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
-import { isArchived, isMachineDown, isStarting, machinesById, type PwCodeMachine, type PwCodeSession, sessionRowState } from '@parallelworks/code'
+import { isArchived, isMachineDown, isStarting, machinesById, type PwCodeMachine, type PwCodeSession, sessionRowState } from '@parallelworks/piko'
 import { type BadgeVariant, isPlainClick, RelativeTime, RunStatusIcon, SearchInput, StatusDot, statusTextClass, Tooltip, type MenuEntry, type useContextMenu } from '@parallelworks/ui'
 import { CodeIcon, ImageIcon, NewChatIcon, SearchIcon, UsersIcon } from '@parallelworks/ui/icons'
 import {

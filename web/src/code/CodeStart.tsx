@@ -6,7 +6,7 @@ import {
   machineMenu,
   machinesById,
   type PwCodeMachine,
-  type PwCodePicker,
+  type PwCodePanel,
   type PwCodeStartLocation,
   type PwCodeStartMachine,
   type PwCodeStartPermission,
@@ -29,7 +29,7 @@ import {
   useTranscriptWords,
   waitingQuestions,
   waitingSince,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import { ActionMenu, Loader, LoadingRegion, type MenuEntry, menuDivider, Section, Skeleton, StatusDot, toast } from '@parallelworks/ui'
 import {
   type ApprovalAnswerValue,
@@ -116,7 +116,7 @@ export function CodeStart({ onOpen, onStarting, onStarted, tools, top }: {
     return (
       <div data-testid="agents-list-error" className="code-start-failed">
         {/* As the list beside it says it: the package's words are by its code alone. */}
-        <NoticeCard tone="danger">{describeError(error) || 'The Studio could not list your pw code sessions.'}</NoticeCard>
+        <NoticeCard tone="danger">{describeError(error) || 'The Studio could not list your piko sessions.'}</NoticeCard>
       </div>
     )
   }
@@ -125,7 +125,7 @@ export function CodeStart({ onOpen, onStarting, onStarted, tools, top }: {
       {top && <div className="code-start-top">{top(screen.answer)}</div>}
       {screen.showComposer
         ? <Composer location={location} finding={screen.loading} permission={startMode} tools={tools} onStarting={onStarting} onStarted={onStarted} t={t} />
-        : <p data-testid="agents-start-none" className="code-start-none">{t('start.startHereNone')}</p>}
+        : <p data-testid="agents-start-none" className="code-start-none">No machine allows remote session start yet. In piko on a machine you use, run /settings and turn on Allow remote session start, and it is listed here.</p>}
       <div className="code-start-below">
         {screen.loading && <ShortlistLoading t={t} />}
         {screen.explainEmpty && <HowSessionsAppear />}
@@ -243,7 +243,7 @@ export function machineMenuEntries(location: PwCodeStartLocation<Machine>, t: Tr
     return {
       label: named(m.id, m.label),
       // The marks are only seen: the words are the row's.
-      description: unsigned ? `${said}, ${signIn?.label || 'pw code not signed in to ACTIVATE'}` : said,
+      description: unsigned ? `${said}, ${signIn?.label || 'piko not signed in to ACTIVATE'}` : said,
       icon: icon(m.id), checked: m.checked, onClick: () => menu.pick(m.id),
       ...(v || unsigned ? { badge: <>{unsigned && <SignInMark />}{v && <ToolsMark on={v.on} />}</> } : {}),
       ours: ours(m.id),
@@ -351,7 +351,7 @@ function Composer({ location, finding, permission, tools, onStarting, onStarted,
 }) {
   const { machine, directories, directory } = location
   const { selectedProvider, selectedAllocation, models, hasLoadedModels } = useChat()
-  const [panel, setPanel] = useState<PwCodePicker>(null)
+  const [panel, setPanel] = useState<PwCodePanel | null>(null)
   const last = useLastAgentModel()
   const settings = useStartModel(pwCodePage, {
     machine,
@@ -463,7 +463,7 @@ function Composer({ location, finding, permission, tools, onStarting, onStarted,
           allocation={{ value: allocation, onChange: settings.pickAllocation, disabled: disabled.allocation }}
           account={account}
           panel={panel}
-          onPanelChange={setPanel}
+          onPanelChange={open => setPanel(open ? 'models' : null)}
         />
       }
     />

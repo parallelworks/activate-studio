@@ -1,4 +1,5 @@
-import { loadPwCodeMessages, type PwCodeMessages } from '@parallelworks/code'
+import type { PwCodeMessages } from '@parallelworks/piko'
+import { loadPikoWords } from '../pwcode/pwCommand'
 import { useEffect, useState } from 'react'
 import { StatusLabel } from '@parallelworks/ui'
 import { IntlProvider } from 'use-intl'
@@ -35,7 +36,7 @@ export function ClaudeAccountSlot({ open = true, onOpenChange, onKnown }: {
     fetch('/api/chat/pwcode/here')
       .then(r => (r.ok ? r.json() : null))
       .then((h: Here | null) => { if (!gone) setHere(h) }, () => {})
-    void loadPwCodeMessages('en').then(m => { if (!gone) setMessages(m) }, () => {})
+    void loadPikoWords().then(m => { if (!gone) setMessages(m) }, () => {})
     return () => { gone = true }
   }, [])
   const shown = !!here?.available && here.claudeCode !== false && !!messages
@@ -48,7 +49,7 @@ export function ClaudeAccountSlot({ open = true, onOpenChange, onKnown }: {
   const machineName = here?.hostname || "this Studio's machine"
   return (
     <AccountRow id="claude-code" title="Claude Code accounts" open={open} onOpenChange={x => onOpenChange?.(x)}
-      description="The Claude accounts pw code signs in with where this Studio runs it, with their usage."
+      description="The Claude accounts piko signs in with where this Studio runs it, with their usage."
       state={count ? <StatusLabel variant="success">{count === 1 ? '1 account' : `${count} accounts`}</StatusLabel>
         : count === 0 ? <StatusLabel variant="muted">None added</StatusLabel>
         : names.error ? <StatusLabel variant="warning">Could not read</StatusLabel>

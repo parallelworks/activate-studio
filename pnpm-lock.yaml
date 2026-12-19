@@ -15,7 +15,7 @@ overrides:
   katex@<0.18.2: ^0.18.2
 
 patchedDependencies:
-  '@parallelworks/ui@0.159.0': 6b6e05f40ee31dde8a4fd3648c1a3624f4ae23c66e6d98d881c8d03e1dc457bc
+  '@parallelworks/ui@0.160.0': 7e3e82f683009364f5c920c7c9942ef638bbce1c7543c5e4c8dcc003cdf7be48
 
 importers:
 
@@ -114,15 +114,15 @@ importers:
       '@novnc/novnc':
         specifier: 1.7.0
         version: 1.7.0
-      '@parallelworks/code':
-        specifier: 0.8.0
-        version: 0.8.0(@parallelworks/problem@0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1)))(@parallelworks/ui@0.159.0(patch_hash=6b6e05f40ee31dde8a4fd3648c1a3624f4ae23c66e6d98d881c8d03e1dc457bc)(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1))(openapi-fetch@0.17.0)(react@19.3.1)(swr@2.5.1(react@19.3.1))(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))
+      '@parallelworks/piko':
+        specifier: 0.9.1
+        version: 0.9.1(@parallelworks/problem@0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1)))(@parallelworks/ui@0.160.0(patch_hash=7e3e82f683009364f5c920c7c9942ef638bbce1c7543c5e4c8dcc003cdf7be48)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1))(openapi-fetch@0.17.0)(react@19.3.1)(swr@2.5.1(react@19.3.1))(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))
       '@parallelworks/problem':
         specifier: ^0.7.0
         version: 0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))
       '@parallelworks/ui':
-        specifier: 0.159.0
-        version: 0.159.0(patch_hash=6b6e05f40ee31dde8a4fd3648c1a3624f4ae23c66e6d98d881c8d03e1dc457bc)(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
+        specifier: 0.160.0
+        version: 0.160.0(patch_hash=7e3e82f683009364f5c920c7c9942ef638bbce1c7543c5e4c8dcc003cdf7be48)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
       '@parallelworks/workflow-parser':
         specifier: ^0.9.0
         version: 0.9.0
@@ -1014,12 +1014,11 @@ packages:
   '@novnc/novnc@1.7.0':
     resolution: {integrity: sha512-ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==}
 
-  '@parallelworks/code@0.8.0':
-    resolution: {integrity: sha512-RsTFPSqBSLo4kPgHc6hO2tprM6K7FD8sHm327sYBou4+rcpQ02OqUFZnrTvpGY4clFdmAD6oVUMwDMXEdcydkQ==}
-    deprecated: This package has moved to @parallelworks/piko. Please update your dependencies and imports. See https://www.npmjs.com/package/@parallelworks/piko
+  '@parallelworks/piko@0.9.1':
+    resolution: {integrity: sha512-ZxmM4mLr44awdTdAPwV2M5F5j7GNS5RuBDnNSFqlcIGdN74et5nCnGZjkokozVLmqcuE5mKUbCgCR26FqkHBmA==}
     peerDependencies:
       '@parallelworks/problem': '>=0.6.1 <1'
-      '@parallelworks/ui': '>=0.153.0 <1'
+      '@parallelworks/ui': '>=0.160.0 <1'
       openapi-fetch: ^0.17.0
       react: ^19.0.0
       swr: ^2.0.0
@@ -1036,14 +1035,23 @@ packages:
       use-intl:
         optional: true
 
-  '@parallelworks/ui@0.159.0':
-    resolution: {integrity: sha512-ur0uFXp21wdWynbZrm4JQNVQHP/lDkaHDpj/4JO/3pZdXvmVhmU37jfWksaEb9xLJ07v9WR41aC9g82sHdsenA==}
+  '@parallelworks/ui@0.160.0':
+    resolution: {integrity: sha512-9JlNObNIMI5OgPcvMM1qgUCQur4qToZxLXYyq24a4Iw8TEESt236NtTKDLgcg0iLQ9T/Fsl+Rg9DBrwcxWd64g==}
     peerDependencies:
+      '@streamdown/math': ^1.0.4
+      '@streamdown/mermaid': ^1.0.4
+      katex: ^0.19.1
       monaco-editor: ^0.57.0 || ^0.58.0
       react: ^19.0.0
       react-dom: ^19.0.0
       react-hook-form: ^7.90.0
     peerDependenciesMeta:
+      '@streamdown/math':
+        optional: true
+      '@streamdown/mermaid':
+        optional: true
+      katex:
+        optional: true
       monaco-editor:
         optional: true
 
@@ -2991,10 +2999,6 @@ packages:
   sonic-boom@4.2.1:
     resolution: {integrity: sha512-w6AxtubXa2wTXAUsZMMWERrsIRAdrK0Sc+FUytWvYAhBJLyuI4llrMIC1DtlNSdI99EI86KZum2MMq3EAZlF9Q==}
 
-  source-map-js@1.2.2:
-    resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
-    engines: {node: '>=0.10.0'}
-
   source-map-js@1.3.0:
     resolution: {integrity: sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==}
     engines: {node: '>=6.0.0'}
@@ -3025,9 +3029,6 @@ packages:
   strictdom@1.0.1:
     resolution: {integrity: sha512-cEmp9QeXXRmjj/rVp9oyiqcvyocWab/HaoN4+bwFeZ7QzykJD6L3yD4v12K1x0tHpqRqVpJevN3gW7kyM39Bqg==}
 
-  stringify-entities@4.0.4:
-    resolution: {integrity: sha512-IwfBptatlO+QCJUo19AqvrPNqlVMpW9YEL2LIVY+Rpv2qsjCGxaDLNRgeGsQWJhfItebuJhsGSLjaBbNSQ+ieg==}
-
   stringify-entities@4.0.5:
     resolution: {integrity: sha512-jNuI2fNNw5ecxrWmgm90R3iH0Kc/94AQwoQWoSUYphWzvmUA2pjFG34H56Z7Z3FkvH3FpYwwewKAa97oQnPFhw==}
 
@@ -3051,9 +3052,6 @@ packages:
 
   symbol-tree@3.2.4:
     resolution: {integrity: sha512-9QNk5KwDF+Bvz+PyObkmSYjI5ksVUYtjW7AU22r2NKcfLJcXp96hkDWU3+XndOsUb+AQ9QhfzfCT2O+CNWT5Tw==}
-
-  tailwind-merge@3.7.1:
-    resolution: {integrity: sha512-v7y4BV4FUlO8exj/4M5UXKeoowDiuugVUg3tkMNIyOUCOHy5xp8+5aWQeXCtZ2491sUV1YPsVeM9EveZ6/xuZQ==}
 
   tailwind-merge@3.7.3:
     resolution: {integrity: sha512-mso1nJGehpi+6B8vjy21KqSBRiH07O2gTohSaf7TjbNTYRtT8CHqKJ+6IykDEhfE8e1UpKX7Cx5WjL3QI7jbrQ==}
@@ -3354,6 +3352,7 @@ snapshots:
     dependencies:
       package-manager-detector: 1.9.0
       tinyexec: 1.3.1
+    optional: true
 
   '@asamuzakjp/css-color@3.2.0':
     dependencies:
@@ -3504,9 +3503,11 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.3
 
-  '@braintree/sanitize-url@7.1.2': {}
+  '@braintree/sanitize-url@7.1.2':
+    optional: true
 
-  '@chevrotain/types@11.1.2': {}
+  '@chevrotain/types@11.1.2':
+    optional: true
 
   '@codemirror/autocomplete@6.20.4':
     dependencies:
@@ -3941,13 +3942,15 @@ snapshots:
       '@giraffesyo/downmark-win32-arm64': 0.10.0
       '@giraffesyo/downmark-win32-x64': 0.10.0
 
-  '@iconify/types@2.0.0': {}
+  '@iconify/types@2.0.0':
+    optional: true
 
   '@iconify/utils@3.1.7':
     dependencies:
       '@antfu/install-pkg': 2.1.0
       '@iconify/types': 2.0.0
       import-meta-resolve: 4.2.0
+    optional: true
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -4032,6 +4035,7 @@ snapshots:
   '@mermaid-js/parser@1.2.1':
     dependencies:
       '@chevrotain/types': 11.1.2
+    optional: true
 
   '@napi-rs/canvas-android-arm64@1.1.0':
     optional: true
@@ -4083,11 +4087,11 @@ snapshots:
 
   '@novnc/novnc@1.7.0': {}
 
-  '@parallelworks/code@0.8.0(@parallelworks/problem@0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1)))(@parallelworks/ui@0.159.0(patch_hash=6b6e05f40ee31dde8a4fd3648c1a3624f4ae23c66e6d98d881c8d03e1dc457bc)(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1))(openapi-fetch@0.17.0)(react@19.3.1)(swr@2.5.1(react@19.3.1))(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))':
+  '@parallelworks/piko@0.9.1(@parallelworks/problem@0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1)))(@parallelworks/ui@0.160.0(patch_hash=7e3e82f683009364f5c920c7c9942ef638bbce1c7543c5e4c8dcc003cdf7be48)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1))(openapi-fetch@0.17.0)(react@19.3.1)(swr@2.5.1(react@19.3.1))(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))':
     dependencies:
       '@parallelworks/problem': 0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))
-      '@parallelworks/ui': 0.159.0(patch_hash=6b6e05f40ee31dde8a4fd3648c1a3624f4ae23c66e6d98d881c8d03e1dc457bc)(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
-      gemoji: 8.1.0
+      '@parallelworks/ui': 0.160.0(patch_hash=7e3e82f683009364f5c920c7c9942ef638bbce1c7543c5e4c8dcc003cdf7be48)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
+      '@types/luxon': 3.7.6
       luxon: 3.7.2
       openapi-fetch: 0.17.0
       react: 19.3.1
@@ -4099,13 +4103,11 @@ snapshots:
       react: 19.3.1
       use-intl: 4.16.2(@types/react@19.3.3)(react@19.3.1)
 
-  '@parallelworks/ui@0.159.0(patch_hash=6b6e05f40ee31dde8a4fd3648c1a3624f4ae23c66e6d98d881c8d03e1dc457bc)(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)':
+  '@parallelworks/ui@0.160.0(patch_hash=7e3e82f683009364f5c920c7c9942ef638bbce1c7543c5e4c8dcc003cdf7be48)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@base-ui/react': 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@daypicker/react': 10.0.2(@types/react@19.3.3)(react@19.3.1)
       '@streamdown/code': 2.0.1(react@19.3.1)
-      '@streamdown/math': 1.1.0(react@19.3.1)
-      '@streamdown/mermaid': 1.0.4(react@19.3.1)
       '@tanstack/react-virtual': 3.14.28(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/luxon': 3.7.6
       anser: 2.3.5
@@ -4113,7 +4115,6 @@ snapshots:
       css-tree: 3.2.1
       dequal: 2.0.3
       gemoji: 8.1.0
-      katex: 0.19.1
       luxon: 3.7.2
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -4122,8 +4123,11 @@ snapshots:
       shiki: 4.6.0
       streamdown: 2.8.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       swr: 2.5.1(react@19.3.1)
-      tailwind-merge: 3.7.1
+      tailwind-merge: 3.7.3
     optionalDependencies:
+      '@streamdown/math': 1.1.0(react@19.3.1)
+      '@streamdown/mermaid': 1.0.4(react@19.3.1)
+      katex: 0.19.1
       monaco-editor: 0.58.0
     transitivePeerDependencies:
       - '@date-fns/tz'
@@ -4436,6 +4440,7 @@ snapshots:
     dependencies:
       mermaid: 11.17.2
       react: 19.3.1
+    optional: true
 
   '@tanstack/react-virtual@3.14.28(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
@@ -4509,89 +4514,119 @@ snapshots:
       '@types/deep-eql': 4.0.2
       assertion-error: 2.0.1
 
-  '@types/d3-array@3.2.2': {}
+  '@types/d3-array@3.2.2':
+    optional: true
 
   '@types/d3-axis@3.0.6':
     dependencies:
       '@types/d3-selection': 3.0.11
+    optional: true
 
   '@types/d3-brush@3.0.6':
     dependencies:
       '@types/d3-selection': 3.0.11
+    optional: true
 
-  '@types/d3-chord@3.0.6': {}
+  '@types/d3-chord@3.0.6':
+    optional: true
 
-  '@types/d3-color@3.1.3': {}
+  '@types/d3-color@3.1.3':
+    optional: true
 
   '@types/d3-contour@3.0.6':
     dependencies:
       '@types/d3-array': 3.2.2
       '@types/geojson': 7946.0.16
+    optional: true
 
-  '@types/d3-delaunay@6.0.4': {}
+  '@types/d3-delaunay@6.0.4':
+    optional: true
 
-  '@types/d3-dispatch@3.0.7': {}
+  '@types/d3-dispatch@3.0.7':
+    optional: true
 
   '@types/d3-drag@3.0.7':
     dependencies:
       '@types/d3-selection': 3.0.11
+    optional: true
 
-  '@types/d3-dsv@3.0.7': {}
+  '@types/d3-dsv@3.0.7':
+    optional: true
 
-  '@types/d3-ease@3.0.2': {}
+  '@types/d3-ease@3.0.2':
+    optional: true
 
   '@types/d3-fetch@3.0.7':
     dependencies:
       '@types/d3-dsv': 3.0.7
+    optional: true
 
-  '@types/d3-force@3.0.10': {}
+  '@types/d3-force@3.0.10':
+    optional: true
 
-  '@types/d3-format@3.0.4': {}
+  '@types/d3-format@3.0.4':
+    optional: true
 
   '@types/d3-geo@3.1.1':
     dependencies:
       '@types/geojson': 7946.0.16
+    optional: true
 
-  '@types/d3-hierarchy@3.1.7': {}
+  '@types/d3-hierarchy@3.1.7':
+    optional: true
 
   '@types/d3-interpolate@3.0.4':
     dependencies:
       '@types/d3-color': 3.1.3
+    optional: true
 
-  '@types/d3-path@3.1.1': {}
+  '@types/d3-path@3.1.1':
+    optional: true
 
-  '@types/d3-polygon@3.0.2': {}
+  '@types/d3-polygon@3.0.2':
+    optional: true
 
-  '@types/d3-quadtree@3.0.6': {}
+  '@types/d3-quadtree@3.0.6':
+    optional: true
 
-  '@types/d3-random@3.0.4': {}
+  '@types/d3-random@3.0.4':
+    optional: true
 
-  '@types/d3-scale-chromatic@3.1.0': {}
+  '@types/d3-scale-chromatic@3.1.0':
+    optional: true
 
   '@types/d3-scale@4.0.9':
     dependencies:
       '@types/d3-time': 3.0.4
+    optional: true
 
-  '@types/d3-selection@3.0.11': {}
+  '@types/d3-selection@3.0.11':
+    optional: true
 
   '@types/d3-shape@3.1.8':
     dependencies:
       '@types/d3-path': 3.1.1
+    optional: true
 
-  '@types/d3-time-format@4.0.3': {}
+  '@types/d3-time-format@4.0.3':
+    optional: true
 
-  '@types/d3-time@3.0.4': {}
+  '@types/d3-time@3.0.4':
+    optional: true
 
-  '@types/d3-timer@3.0.2': {}
+  '@types/d3-timer@3.0.2':
+    optional: true
 
   '@types/d3-transition@3.0.9':
     dependencies:
       '@types/d3-selection': 3.0.11
+    optional: true
 
   '@types/d3-zoom@3.0.8':
     dependencies:
       '@types/d3-interpolate': 3.0.4
       '@types/d3-selection': 3.0.11
+    optional: true
 
   '@types/d3@7.4.3':
     dependencies:
@@ -4625,6 +4660,7 @@ snapshots:
       '@types/d3-timer': 3.0.2
       '@types/d3-transition': 3.0.9
       '@types/d3-zoom': 3.0.8
+    optional: true
 
   '@types/debug@4.1.13':
     dependencies:
@@ -4640,7 +4676,8 @@ snapshots:
 
   '@types/estree@1.0.9': {}
 
-  '@types/geojson@7946.0.16': {}
+  '@types/geojson@7946.0.16':
+    optional: true
 
   '@types/hast@3.0.5':
     dependencies:
@@ -4752,6 +4789,7 @@ snapshots:
     optionalDependencies:
       d3-selection: 3.0.0
       d3-transition: 3.0.1(d3-selection@3.0.0)
+    optional: true
 
   '@vitejs/plugin-react@4.7.0(vite@6.4.6(@types/node@26.6.12)(tsx@4.23.15)(yaml@2.9.1))':
     dependencies:
@@ -4910,7 +4948,8 @@ snapshots:
 
   commander@15.0.0: {}
 
-  commander@7.2.0: {}
+  commander@7.2.0:
+    optional: true
 
   content-disposition@3.0.0: {}
 
@@ -4921,17 +4960,19 @@ snapshots:
   cose-base@1.0.3:
     dependencies:
       layout-base: 1.0.2
+    optional: true
 
   cose-base@2.2.0:
     dependencies:
       layout-base: 2.0.1
+    optional: true
 
   crelt@1.0.7: {}
 
   css-tree@3.2.1:
     dependencies:
       mdn-data: 2.27.1
-      source-map-js: 1.2.2
+      source-map-js: 1.3.0
 
   css.escape@1.5.1: {}
 
@@ -4946,23 +4987,29 @@ snapshots:
     dependencies:
       cose-base: 1.0.3
       cytoscape: 3.34.3
+    optional: true
 
   cytoscape-fcose@2.2.0(cytoscape@3.34.3):
     dependencies:
       cose-base: 2.2.0
       cytoscape: 3.34.3
+    optional: true
 
-  cytoscape@3.34.3: {}
+  cytoscape@3.34.3:
+    optional: true
 
   d3-array@2.12.1:
     dependencies:
       internmap: 1.0.1
+    optional: true
 
   d3-array@3.2.4:
     dependencies:
       internmap: 2.0.3
+    optional: true
 
-  d3-axis@3.0.0: {}
+  d3-axis@3.0.0:
+    optional: true
 
   d3-brush@3.0.0:
     dependencies:
@@ -4971,77 +5018,99 @@ snapshots:
       d3-interpolate: 3.0.1
       d3-selection: 3.0.0
       d3-transition: 3.0.1(d3-selection@3.0.0)
+    optional: true
 
   d3-chord@3.0.1:
     dependencies:
       d3-path: 3.1.0
+    optional: true
 
-  d3-color@3.1.0: {}
+  d3-color@3.1.0:
+    optional: true
 
   d3-contour@4.0.2:
     dependencies:
       d3-array: 3.2.4
+    optional: true
 
   d3-delaunay@6.0.4:
     dependencies:
       delaunator: 5.1.0
+    optional: true
 
-  d3-dispatch@3.0.1: {}
+  d3-dispatch@3.0.1:
+    optional: true
 
   d3-drag@3.0.0:
     dependencies:
       d3-dispatch: 3.0.1
       d3-selection: 3.0.0
+    optional: true
 
   d3-dsv@3.0.1:
     dependencies:
       commander: 7.2.0
       iconv-lite: 0.6.3
       rw: 1.3.3
+    optional: true
 
-  d3-ease@3.0.1: {}
+  d3-ease@3.0.1:
+    optional: true
 
   d3-fetch@3.0.1:
     dependencies:
       d3-dsv: 3.0.1
+    optional: true
 
   d3-force@3.0.0:
     dependencies:
       d3-dispatch: 3.0.1
       d3-quadtree: 3.0.1
       d3-timer: 3.0.1
+    optional: true
 
-  d3-format@3.1.2: {}
+  d3-format@3.1.2:
+    optional: true
 
   d3-geo@3.1.1:
     dependencies:
       d3-array: 3.2.4
+    optional: true
 
-  d3-hierarchy@3.1.2: {}
+  d3-hierarchy@3.1.2:
+    optional: true
 
   d3-interpolate@3.0.1:
     dependencies:
       d3-color: 3.1.0
+    optional: true
 
-  d3-path@1.0.9: {}
+  d3-path@1.0.9:
+    optional: true
 
-  d3-path@3.1.0: {}
+  d3-path@3.1.0:
+    optional: true
 
-  d3-polygon@3.0.1: {}
+  d3-polygon@3.0.1:
+    optional: true
 
-  d3-quadtree@3.0.1: {}
+  d3-quadtree@3.0.1:
+    optional: true
 
-  d3-random@3.0.1: {}
+  d3-random@3.0.1:
+    optional: true
 
   d3-sankey@0.12.3:
     dependencies:
       d3-array: 2.12.1
       d3-shape: 1.3.7
+    optional: true
 
   d3-scale-chromatic@3.1.0:
     dependencies:
       d3-color: 3.1.0
       d3-interpolate: 3.0.1
+    optional: true
 
   d3-scale@4.0.2:
     dependencies:
@@ -5050,26 +5119,33 @@ snapshots:
       d3-interpolate: 3.0.1
       d3-time: 3.1.0
       d3-time-format: 4.1.0
+    optional: true
 
-  d3-selection@3.0.0: {}
+  d3-selection@3.0.0:
+    optional: true
 
   d3-shape@1.3.7:
     dependencies:
       d3-path: 1.0.9
+    optional: true
 
   d3-shape@3.2.0:
     dependencies:
       d3-path: 3.1.0
+    optional: true
 
   d3-time-format@4.1.0:
     dependencies:
       d3-time: 3.1.0
+    optional: true
 
   d3-time@3.1.0:
     dependencies:
       d3-array: 3.2.4
+    optional: true
 
-  d3-timer@3.0.1: {}
+  d3-timer@3.0.1:
+    optional: true
 
   d3-transition@3.0.1(d3-selection@3.0.0):
     dependencies:
@@ -5079,6 +5155,7 @@ snapshots:
       d3-interpolate: 3.0.1
       d3-selection: 3.0.0
       d3-timer: 3.0.1
+    optional: true
 
   d3-zoom@3.0.0:
     dependencies:
@@ -5087,6 +5164,7 @@ snapshots:
       d3-interpolate: 3.0.1
       d3-selection: 3.0.0
       d3-transition: 3.0.1(d3-selection@3.0.0)
+    optional: true
 
   d3@7.9.0:
     dependencies:
@@ -5120,11 +5198,13 @@ snapshots:
       d3-timer: 3.0.1
       d3-transition: 3.0.1(d3-selection@3.0.0)
       d3-zoom: 3.0.0
+    optional: true
 
   dagre-d3-es@7.0.14:
     dependencies:
       d3: 7.9.0
       lodash-es: 4.18.1
+    optional: true
 
   data-urls@5.0.0:
     dependencies:
@@ -5133,7 +5213,8 @@ snapshots:
 
   date-fns@4.4.0: {}
 
-  dayjs@1.11.23: {}
+  dayjs@1.11.23:
+    optional: true
 
   debug@4.4.3:
     dependencies:
@@ -5148,6 +5229,7 @@ snapshots:
   delaunator@5.1.0:
     dependencies:
       robust-predicates: 3.0.3
+    optional: true
 
   depd@2.0.0: {}
 
@@ -5175,7 +5257,8 @@ snapshots:
 
   es-module-lexer@2.3.2: {}
 
-  es-toolkit@1.52.0: {}
+  es-toolkit@1.52.0:
+    optional: true
 
   esbuild@0.25.12:
     optionalDependencies:
@@ -5275,6 +5358,7 @@ snapshots:
   fastdom@1.0.12:
     dependencies:
       strictdom: 1.0.1
+    optional: true
 
   fastify-plugin@6.0.0: {}
 
@@ -5329,7 +5413,8 @@ snapshots:
       minipass: 7.1.3
       path-scurry: 2.0.2
 
-  hachure-fill@0.5.2: {}
+  hachure-fill@0.5.2:
+    optional: true
 
   hast-util-from-dom@5.0.1:
     dependencies:
@@ -5401,7 +5486,7 @@ snapshots:
       mdast-util-to-hast: 13.2.2
       property-information: 7.2.0
       space-separated-tokens: 2.0.2
-      stringify-entities: 4.0.4
+      stringify-entities: 4.0.5
       zwitch: 2.0.4
 
   hast-util-to-jsx-runtime@2.3.7:
@@ -5484,7 +5569,8 @@ snapshots:
     dependencies:
       safer-buffer: 2.1.2
 
-  import-meta-resolve@4.2.0: {}
+  import-meta-resolve@4.2.0:
+    optional: true
 
   indent-string@4.0.0: {}
 
@@ -5492,9 +5578,11 @@ snapshots:
 
   inline-style-parser@0.2.9: {}
 
-  internmap@1.0.1: {}
+  internmap@1.0.1:
+    optional: true
 
-  internmap@2.0.3: {}
+  internmap@2.0.3:
+    optional: true
 
   intl-messageformat@12.2.1:
     dependencies:
@@ -5568,16 +5656,20 @@ snapshots:
   katex@0.18.11:
     dependencies:
       commander: 15.0.0
+    optional: true
 
   katex@0.19.1:
     dependencies:
       commander: 15.0.0
 
-  khroma@2.1.0: {}
+  khroma@2.1.0:
+    optional: true
 
-  layout-base@1.0.2: {}
+  layout-base@1.0.2:
+    optional: true
 
-  layout-base@2.0.1: {}
+  layout-base@2.0.1:
+    optional: true
 
   light-my-request@6.6.0:
     dependencies:
@@ -5585,7 +5677,8 @@ snapshots:
       process-warning: 4.0.1
       set-cookie-parser: 2.7.2
 
-  lodash-es@4.18.1: {}
+  lodash-es@4.18.1:
+    optional: true
 
   longest-streak@3.1.0: {}
 
@@ -5609,7 +5702,8 @@ snapshots:
 
   marked@14.0.0: {}
 
-  marked@16.4.2: {}
+  marked@16.4.2:
+    optional: true
 
   marked@18.4.1: {}
 
@@ -5808,6 +5902,7 @@ snapshots:
       stylis: 4.4.0
       ts-dedent: 2.3.0
       uuid: 14.0.3
+    optional: true
 
   meshoptimizer@1.1.1: {}
 
@@ -6052,7 +6147,8 @@ snapshots:
 
   openapi-typescript-helpers@0.1.0: {}
 
-  package-manager-detector@1.9.0: {}
+  package-manager-detector@1.9.0:
+    optional: true
 
   parse-entities@4.0.2:
     dependencies:
@@ -6072,7 +6168,8 @@ snapshots:
     dependencies:
       entities: 9.0.0
 
-  path-data-parser@0.1.0: {}
+  path-data-parser@0.1.0:
+    optional: true
 
   path-scurry@2.0.2:
     dependencies:
@@ -6109,12 +6206,14 @@ snapshots:
       sonic-boom: 4.2.1
       thread-stream: 4.2.0
 
-  points-on-curve@0.2.0: {}
+  points-on-curve@0.2.0:
+    optional: true
 
   points-on-path@0.2.1:
     dependencies:
       path-data-parser: 0.1.0
       points-on-curve: 0.2.0
+    optional: true
 
   postcss@8.5.35:
     dependencies:
@@ -6275,7 +6374,8 @@ snapshots:
 
   rfdc@1.4.1: {}
 
-  robust-predicates@3.0.3: {}
+  robust-predicates@3.0.3:
+    optional: true
 
   rollup@4.71.1:
     dependencies:
@@ -6315,10 +6415,12 @@ snapshots:
       path-data-parser: 0.1.0
       points-on-curve: 0.2.0
       points-on-path: 0.2.1
+    optional: true
 
   rrweb-cssom@0.8.0: {}
 
-  rw@1.3.3: {}
+  rw@1.3.3:
+    optional: true
 
   safe-regex2@5.1.1:
     dependencies:
@@ -6363,8 +6465,6 @@ snapshots:
     dependencies:
       atomic-sleep: 1.0.0
 
-  source-map-js@1.2.2: {}
-
   source-map-js@1.3.0: {}
 
   space-separated-tokens@2.0.2: {}
@@ -6400,12 +6500,8 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  strictdom@1.0.1: {}
-
-  stringify-entities@4.0.4:
-    dependencies:
-      character-entities-html4: 2.1.0
-      character-entities-legacy: 3.0.0
+  strictdom@1.0.1:
+    optional: true
 
   stringify-entities@4.0.5:
     dependencies:
@@ -6422,7 +6518,8 @@ snapshots:
     dependencies:
       inline-style-parser: 0.2.9
 
-  stylis@4.4.0: {}
+  stylis@4.4.0:
+    optional: true
 
   swr@2.5.1(react@19.3.1):
     dependencies:
@@ -6431,8 +6528,6 @@ snapshots:
       use-sync-external-store: 1.7.0(react@19.3.1)
 
   symbol-tree@3.2.4: {}
-
-  tailwind-merge@3.7.1: {}
 
   tailwind-merge@3.7.3: {}
 
@@ -6475,7 +6570,8 @@ snapshots:
 
   trough@2.2.0: {}
 
-  ts-dedent@2.3.0: {}
+  ts-dedent@2.3.0:
+    optional: true
 
   tslib@2.9.1: {}
 
@@ -6583,7 +6679,8 @@ snapshots:
     dependencies:
       react: 19.3.1
 
-  uuid@14.0.3: {}
+  uuid@14.0.3:
+    optional: true
 
   vfile-location@5.0.4:
     dependencies:

@@ -201,7 +201,7 @@ func (c *RelayClient) GetStream(ctx context.Context, route string) (*Stream, err
 
 // relayError says a relay refusal in the person's terms.
 func relayError(de *DaemonError) error {
-	said := strings.TrimPrefix(de.Message, "pw code daemon: ")
+	said := strings.TrimPrefix(de.Message, "piko daemon: ")
 	switch de.Status {
 	case http.StatusUnauthorized:
 		return &DaemonError{Status: de.Status, Message: "ACTIVATE refused your credential; sign in again, or renew your API key under Settings, Accounts."}

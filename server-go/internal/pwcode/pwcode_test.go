@@ -65,18 +65,18 @@ func TestStatusAndProtocol(t *testing.T) {
 		t.Fatal(got)
 	}
 	proto.Store(3)
-	if why := UnusableReason(s.Status(ctx, nil)); why != "the pw code daemon speaks protocol 3; this Studio speaks 2" {
+	if why := UnusableReason(s.Status(ctx, nil)); why != "the piko daemon speaks protocol 3; this Studio speaks 2" {
 		t.Fatal(why)
 	}
-	if why := UnusableReason(nil); why != "no pw code daemon answers on this host" {
+	if why := UnusableReason(nil); why != "no piko daemon answers on this host" {
 		t.Fatal(why)
 	}
-	if why := UnusableReason(jsonv.NewObject()); why != "the pw code daemon speaks protocol undefined; this Studio speaks 2" {
+	if why := UnusableReason(jsonv.NewObject()); why != "the piko daemon speaks protocol undefined; this Studio speaks 2" {
 		t.Fatal(why)
 	}
 	_, err := GetSession(ctx, s.Local(), "nope")
 	var de *DaemonError
-	if !errors.As(err, &de) || de.Status != 404 || de.Message != "pw code daemon: no such session" {
+	if !errors.As(err, &de) || de.Status != 404 || de.Message != "piko daemon: no such session" {
 		t.Fatal(err)
 	}
 	// Nothing on the socket.
@@ -85,7 +85,7 @@ func TestStatusAndProtocol(t *testing.T) {
 		t.Fatal("no daemon")
 	}
 	_, err = GetSession(ctx, gone.Local(), "x")
-	if err == nil || err.Error() != "pw code daemon unreachable: ENOENT" {
+	if err == nil || err.Error() != "piko daemon unreachable: ENOENT" {
 		t.Fatal(err)
 	}
 }
@@ -100,11 +100,11 @@ func TestPlainErrorAndTimeout(t *testing.T) {
 	}))
 	s := New(newPlatform(t, map[string]string{"PW_CODE_SOCKET": sock}))
 	_, err := s.Local().Call(context.Background(), "GET", "/x", nil, 0)
-	if err == nil || err.Error() != "pw code daemon: plain failure" {
+	if err == nil || err.Error() != "piko daemon: plain failure" {
 		t.Fatal(err)
 	}
 	_, err = s.Local().Call(context.Background(), "GET", "/slow", nil, 100*time.Millisecond)
-	if err == nil || err.Error() != "pw code daemon did not answer in time" {
+	if err == nil || err.Error() != "piko daemon did not answer in time" {
 		t.Fatal(err)
 	}
 }
@@ -198,7 +198,7 @@ func TestEnsureDaemonStartsOne(t *testing.T) {
 	bad := filepath.Join(dir, "bad")
 	os.WriteFile(bad, []byte("#!/bin/sh\necho '  no login here  ' >&2\nexit 1\n"), 0o755)
 	q := New(newPlatform(t, map[string]string{"PW_CODE_SOCKET": filepath.Join(dir, "none.sock"), "PW_CLI": bad}))
-	if _, err := q.EnsureDaemon(context.Background()); err == nil || err.Error() != "could not start the pw code daemon: no login here" {
+	if _, err := q.EnsureDaemon(context.Background()); err == nil || err.Error() != "could not start the piko daemon: no login here" {
 		t.Fatal(err)
 	}
 }
@@ -263,7 +263,7 @@ func TestBridgeOneConnectionPerKeyAndMachine(t *testing.T) {
 		}
 	}
 	// A 404 is an answer: the connection stays.
-	if _, err := GetSession(ctx, c, "x"); err == nil || err.Error() != "pw code daemon: no route" {
+	if _, err := GetSession(ctx, c, "x"); err == nil || err.Error() != "piko daemon: no route" {
 		t.Fatal(err)
 	}
 	s.Status(ctx, s.Remote("cluster-a", "0123456789abcdefuser-key-tail"))

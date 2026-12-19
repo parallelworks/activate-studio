@@ -190,7 +190,7 @@ describe('in the chats', () => {
   const want = [['plan.docx', '#open=file:reports/plan.docx'], ['/home/alex/kb/notes.md', '#open=file:notes.md']]
 
   it.each<[string, ReactNode]>([
-    ['a pw code chat', <ChatProvider key="c" adapter={adapter} currentUser={user} navigation={navigation} config={{ markdownComponents: { ...citedMarkdown, a: ChatMarkdownLink } }}>
+    ['a piko chat', <ChatProvider key="c" adapter={adapter} currentUser={user} navigation={navigation} config={{ markdownComponents: { ...citedMarkdown, a: ChatMarkdownLink } }}>
       <PWCodeSession conversationId="c1" machine="studio" sessionId="s1" username="alex" />
     </ChatProvider>],
     ["the Code page's pane", <CodePage key="p" />],

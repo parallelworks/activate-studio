@@ -8,6 +8,7 @@ import { useChatSessionHref } from '../code/chatSession'
 import { hasActivate, reloadAppConfig, useAppConfig } from '../config'
 import { sessionToolsSaid } from './studioTools'
 import { announceModel, liveModel, onModel } from '../pwcode/liveModel'
+import { pikoReply } from '../pwcode/pikoReply'
 import { RestartPWCode } from '../pwcode/platform'
 import { cachedChat, readChat, takeReadAhead, type ChatRecord } from '../chatRecord'
 
@@ -25,7 +26,7 @@ export function shortModel(id?: string): string {
 }
 
 const ENGINES: { value: 'pwcode' | 'studio'; label: string; hint: string }[] = [
-  { value: 'pwcode', label: 'pw code', hint: 'The ACTIVATE agent harness: works in files, runs commands you approve, searches these libraries, and shows in PW Code on the web.' },
+  { value: 'pwcode', label: 'piko', hint: 'The ACTIVATE agent harness: works in files, runs commands you approve, searches these libraries, and shows in piko on the web.' },
   { value: 'studio', label: 'Studio', hint: "Answers from the libraries with this Studio's own tools and the model chosen below." },
 ]
 
@@ -196,7 +197,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
   // not set; the picker is hidden while pw code answers (styles.css).
   const pwModel = session.modelNote
     ? <ModelNote session={session} />
-    : session.model ? <span title={session.model}>This chat runs on {shortModel(session.model)}.</span> : <>It runs on pw code&apos;s own model, or the one Settings names.</>
+    : session.model ? <span title={session.model}>This chat runs on {shortModel(session.model)}.</span> : <>It runs on piko&apos;s own model, or the one Settings names.</>
   // A relayed chat moves to a new session on its machine, which has the
   // tools pw code there has now; its next message carries the chat over.
   const [starting, setStarting] = useState(false)
@@ -217,9 +218,9 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
   }
   const harnesses = info.harnesses ?? []
   const harness = harnesses.find(h => h.id === current)
-  const label = current === 'pwcode' ? (session.model ? `pw code · ${shortModel(session.model)}` : 'pw code')
+  const label = current === 'pwcode' ? (session.model ? `piko · ${shortModel(session.model)}` : 'piko')
     : harness ? harness.name : 'Studio'
-  const named = [...(pwcode ? ['pw code'] : []), ...harnesses.map(h => h.name), 'the Studio']
+  const named = [...(pwcode ? ['piko'] : []), ...harnesses.map(h => h.name), 'the Studio']
   const choices = `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`
   return (
     <Popover
@@ -266,12 +267,12 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
       {!tools && !session.continued && info.toolsDown && <p className="engine-tools engine-tools-off">{info.toolsDown}</p>}
       {codeHref && (
         <p className="engine-web">
-          {session.continued && 'This chat continues a pw code session. '}<a href={codeHref}>Open in Code</a>
+          {session.continued && 'This chat continues a piko session. '}<a href={codeHref}>Open in Code</a>
         </p>
       )}
       {session.url && (
         <p className="engine-web">
-          <ExternalLink href={session.url}>Open this chat in PW Code on the web</ExternalLink>
+          <ExternalLink href={session.url}>Open this chat in piko on the web</ExternalLink>
         </p>
       )}
     </Popover>
@@ -288,7 +289,7 @@ export function EngineMarks() {
   const { currentConversation } = useChat()
   const messages = (currentConversation?.messages ?? []) as { id: string; role: string; model?: string }[]
   const replies = messages.filter(m => m.role === 'assistant' && !m.id.startsWith('note-'))
-  const pw = (m: { id: string; model?: string }) => m.id.startsWith('pwc-') || m.id.startsWith('pwh-') || !!m.model?.startsWith('pw code')
+  const pw = (m: { id: string; model?: string }) => m.id.startsWith('pwc-') || m.id.startsWith('pwh-') || pikoReply(m.model)
   const mixed = new Set(replies.map(m => (pw(m) ? 'pwcode' : m.id.startsWith('hns-') ? (m.model ?? '').split(' · ')[0] : 'studio'))).size > 1
   useEffect(() => {
     const canvas = document.querySelector('.chat-canvas')
@@ -299,7 +300,7 @@ export function EngineMarks() {
       for (const meta of canvas.querySelectorAll('.chat-meta')) {
         const model = meta.children[1] as HTMLElement | undefined
         if (!model || model.dataset.engineLabel !== undefined || /^\d/.test(model.textContent ?? '')) continue
-        model.dataset.engineLabel = /^pw code| · /.test(model.textContent ?? '') ? '' : 'Studio'
+        model.dataset.engineLabel = pikoReply(model.textContent) || (model.textContent ?? '').includes(' · ') ? '' : 'Studio'
       }
     }
     mark()
@@ -479,9 +480,9 @@ export function PWCodeApprovals({ conversationId }: { conversationId: string | n
   const plan = a.approval.kind === 'plan' ? a.approval.plan ?? '' : ''
   const folded = plan.length > PLAN_FOLD && !whole[a.approval.id]
   const change = (feedback[a.approval.id] ?? '').trim()
-  const what = a.approval.kind === 'plan' ? 'pw code has a plan for you to approve'
-    : a.approval.kind === 'ask' ? (questions.length === 1 ? 'pw code asks you a question' : 'pw code asks you some questions')
-    : `pw code asks to run ${a.approval.tool ?? 'a tool'}`
+  const what = a.approval.kind === 'plan' ? 'piko has a plan for you to approve'
+    : a.approval.kind === 'ask' ? (questions.length === 1 ? 'piko asks you a question' : 'piko asks you some questions')
+    : `piko asks to run ${a.approval.tool ?? 'a tool'}`
   const action = a.approval.kind === 'ask' ? undefined : a.approval.kind === 'plan' ? <>
     <Button variant="primary" size="sm" loading={busy === a.approval.id + 'true'} disabled={!!busy || folded}
       title={folded ? 'Show the whole plan to approve it' : undefined} onClick={() => void answer(a, true)}>Approve</Button>
@@ -514,7 +515,7 @@ export function PWCodeApprovals({ conversationId }: { conversationId: string | n
           <input className="pwcode-answer pwcode-plan-change" type="text" aria-label="What to change in the plan" placeholder="What to change, sent with Reject"
             value={feedback[a.approval.id] ?? ''} onChange={e => setFeedback(f => ({ ...f, [a.approval.id]: e.target.value }))} />
         )}
-        {a.url && <p className="muted key-note"><ExternalLink href={a.url}>See it in PW Code on the web</ExternalLink></p>}
+        {a.url && <p className="muted key-note"><ExternalLink href={a.url}>See it in piko on the web</ExternalLink></p>}
         {error && <p role="alert">{error}</p>}
       </Callout>
     </div>
@@ -577,7 +578,7 @@ export function PWCodeModelNotice({ conversationId }: { conversationId: string |
   const close = () => setNotes(n => { const { [conversationId]: _, ...rest } = n; return rest })
   return (
     <div className="cred-banner pwcode-notice">
-      <Callout variant="bar" tone={note.stuck ? 'warning' : 'info'} title={note.stuck ? 'pw code could not move this chat to another model' : 'pw code runs this chat on another model'}
+      <Callout variant="bar" tone={note.stuck ? 'warning' : 'info'} title={note.stuck ? 'piko could not move this chat to another model' : 'piko runs this chat on another model'}
         action={<Button variant="ghost" size="sm" onClick={close}>Dismiss</Button>}>
         <p>{note.text}</p>
       </Callout>
@@ -612,7 +613,7 @@ export function PWCodeGoneNotice({ conversationId, said = '', moved = false }: {
   }
   return (
     <div className="cred-banner pwcode-notice">
-      <Callout variant="bar" {...(note.moved ? { tone: 'default', icon: false } : { tone: 'warning', title: 'pw code session gone' })}
+      <Callout variant="bar" {...(note.moved ? { tone: 'default', icon: false } : { tone: 'warning', title: 'piko session gone' })}
         action={<Button variant="ghost" size="sm" onClick={close}>Dismiss</Button>}>
         <p>{note.text}</p>
       </Callout>

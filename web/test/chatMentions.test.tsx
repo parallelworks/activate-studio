@@ -63,7 +63,7 @@ describe('paths in table cells', () => {
 
 describe('reasoning effort', () => {
   afterEach(() => localStorage.clear())
-  it('offers the model default and pw code\'s levels', () => {
+  it('offers the model default and piko\'s levels', () => {
     expect(EFFORTS.map(e => e.value)).toEqual(['', ...EFFORT_LEVELS])
     expect(EFFORTS.find(e => e.value === 'xhigh')?.label).toBe('Extra high')
     // pw code's slider has the same names.

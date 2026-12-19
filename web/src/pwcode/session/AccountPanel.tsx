@@ -13,7 +13,7 @@ import {
   useClaudeAccountStartRow as useAccountStartRow,
   useClaudeAccountUsage as useAccountUsage,
   usePwCodeTranslations,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import {
   Button,
   buttonClasses,

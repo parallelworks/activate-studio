@@ -71,7 +71,7 @@ const LocalName = "This computer"
 func call(ctx context.Context, c pwcode.Client, route string, out any) error {
 	v, err := c.Call(ctx, http.MethodGet, route, nil, 15*time.Second)
 	if err != nil {
-		return platform.KbError(502, "pw code on this computer did not answer: "+err.Error())
+		return platform.KbError(502, "piko on this computer did not answer: "+err.Error())
 	}
 	b, _ := json.Marshal(v)
 	return json.Unmarshal(b, out)

@@ -85,7 +85,7 @@ func TestAPersonsSessionElsewhereGetsTheirChatsTools(t *testing.T) {
 	chat := specNames(m.chatTools(r, true))
 	for _, n := range chat {
 		if !slices.Contains(got, n) && n != "save_chat_to_library" {
-			t.Errorf("a pw code chat of theirs has %s and their session elsewhere does not", n)
+			t.Errorf("a piko chat of theirs has %s and their session elsewhere does not", n)
 		}
 	}
 	for _, n := range []string{"search_kb", "query_corpus", "read_kb_file", "list_libraries", "greet", "use_skill", "crm__find_deals", "list_workflows", "delegate"} {

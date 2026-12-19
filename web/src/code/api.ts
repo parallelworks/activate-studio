@@ -1,9 +1,9 @@
 import createClient from 'openapi-fetch'
-import { createPwCodeApi, type PwCodePaths } from '@parallelworks/code'
+import { createPwCodeApi, type PwCodePaths } from '@parallelworks/piko'
 import { feedSocket, liveURL } from '../live'
 
 /**
- * The Code page's client: @parallelworks/code, as PW Code on the web uses
+ * The Code page's client: @parallelworks/piko, as PW Code on the web uses
  * it, calling the platform's routes at the Studio's /api/code-page
  * (server-go/internal/codesessions/page.go), which sends each on as the
  * person and only what the page uses. A pw code chat's session view keeps

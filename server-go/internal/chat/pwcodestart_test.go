@@ -273,7 +273,7 @@ func TestAnotherMachineIsRefusedWithAReason(t *testing.T) {
 		set   map[string]any
 		want  string
 	}{
-		{map[string]any{"pwcodeMachine": "m2", "pwcodeFolder": "/home/me", "agent": "reviewer"}, nil, "The reviewer persona works only on this Studio's own pw code machine"},
+		{map[string]any{"pwcodeMachine": "m2", "pwcodeFolder": "/home/me", "agent": "reviewer"}, nil, "The reviewer persona works only on this Studio's own piko machine"},
 		{map[string]any{"pwcodeMachine": "m2"}, nil, "Choose the folder on other-box"},
 		{map[string]any{"pwcodeMachine": "m7", "pwcodeFolder": "/home/me"}, nil, "does not list that machine as yours"},
 		{map[string]any{"pwcodeMachine": "../m2", "pwcodeFolder": "/home/me"}, nil, "Not a machine"},
@@ -397,7 +397,7 @@ func TestTheComposerListsFolders(t *testing.T) {
 	m.pw.here = nil
 	m.pw.mu.Unlock()
 	if _, out := list("studio", "path=/d"); out["path"] != "/d" {
-		t.Errorf("listed by pw code: %v", out)
+		t.Errorf("listed by piko: %v", out)
 	}
 }
 

@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { useTodoPanel } from '@parallelworks/code'
+import { useTodoPanel } from '@parallelworks/piko'
 import type { TodoItem } from '@parallelworks/ui/ai'
 import { ChevronDownIcon, ChevronRightIcon } from '@parallelworks/ui/icons'
 import './SessionTasks.css'

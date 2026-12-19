@@ -280,8 +280,8 @@ var effects = map[string]effect{
 	"destroy_cluster": {title: func(a *jsonobj.Object) string { return "Destroy cluster " + argText(a, "clusterName") + "?" }, reason: "Destroys its provisioned resources, including its disks, so nothing bills. Its definition stays, so it can be started again from scratch.",
 		insteadLabel: "Destroy it instead", insteadNote: "Deletes its disks too, so nothing bills."},
 	launchMonitorTool: {title: func(*jsonobj.Object) string { return "Launch a Status Monitor?" }, reason: "Runs this deployment's Status Monitor workflow as you. It can use compute."},
-	startDaemonTool: {title: func(a *jsonobj.Object) string { return "Start pw code on " + argText(a, "site") + "?" },
-		reason: "Starts pw code there as you, where it is not running. It stays running until it is stopped."},
+	startDaemonTool: {title: func(a *jsonobj.Object) string { return "Start piko on " + argText(a, "site") + "?" },
+		reason: "Starts piko there as you, where it is not running. It stays running until it is stopped."},
 	"cancel_workflow_run": {title: func(a *jsonobj.Object) string { return "Cancel run " + argText(a, "slug") + "?" }, reason: "Cancels the workflow run."},
 	"delete_kb_files": {title: func(a *jsonobj.Object) string {
 		if p := kbPaths(a); len(p) == 1 {

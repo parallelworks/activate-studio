@@ -52,7 +52,7 @@ func (m *Module) personaFolder(r *http.Request, t *pwTarget, persona string) {
 		err = svc.ApplyNamed(f, persona, nil)
 	}
 	if err != nil {
-		m.A.Log.Warn("pw code chat: the persona's folder could not be written, so the session works without it", "persona", persona, "err", err.Error())
+		m.A.Log.Warn("piko chat: the persona's folder could not be written, so the session works without it", "persona", persona, "err", err.Error())
 		return
 	}
 	t.workspace = ws
@@ -67,7 +67,7 @@ func (m *Module) pickedPersonaPrompt(t *pwTarget) string {
 	}
 	name, body, err := svc.Instructions(t.persona)
 	if err != nil {
-		m.A.Log.Warn("pw code chat: the persona could not be read, so the session works without it", "persona", t.persona, "err", err.Error())
+		m.A.Log.Warn("piko chat: the persona could not be read, so the session works without it", "persona", t.persona, "err", err.Error())
 		return ""
 	}
 	return "\n\nThe person chose the agent instructions " + name + " for this chat. Follow them in all your work here:\n\n" + body

@@ -61,12 +61,12 @@ export function RestartPWCode({ platform, conversationId, machine = platform.mac
       {sessions > 0
         ? (
           <>
-            <span role="alert">pw code has {live(sessions)}, which restarting it ends.</span>
+            <span role="alert">piko has {live(sessions)}, which restarting it ends.</span>
             <Button variant="danger" size="sm" disabled={busy} onClick={() => void run(sessions)}>{busy ? 'Restarting…' : `End ${live(sessions)} and restart`}</Button>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => setSessions(0)}>Cancel</Button>
           </>
         )
-        : <Button variant="secondary" size="sm" disabled={busy} onClick={() => void run(0)}>{busy ? 'Restarting…' : `Restart pw code on ${platform.studio}`}</Button>}
+        : <Button variant="secondary" size="sm" disabled={busy} onClick={() => void run(0)}>{busy ? 'Restarting…' : `Restart piko on ${platform.studio}`}</Button>}
       {error && <span className="muted" role="alert">{error}</span>}
     </span>
   )
@@ -83,7 +83,7 @@ export function PWCodePlatformNotice({ conversationId }: { conversationId: strin
   if (!platform) return null
   return (
     <div className="cred-banner pwcode-notice" data-testid="pwcode-platform-notice">
-      <Callout variant="bar" tone="warning" title={platform.daemon ? 'pw code is on another ACTIVATE platform' : 'pw code may be on another ACTIVATE platform'}>
+      <Callout variant="bar" tone="warning" title={platform.daemon ? 'piko is on another ACTIVATE platform' : 'piko may be on another ACTIVATE platform'}>
         {!refused && <p>{info?.reason}</p>}
         <RestartPWCode platform={platform} conversationId={conversationId} />
       </Callout>

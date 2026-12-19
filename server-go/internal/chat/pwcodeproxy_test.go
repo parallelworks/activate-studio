@@ -823,7 +823,7 @@ func TestATranscriptFromAnOlderPWCodeIsBuiltFromItsDetail(t *testing.T) {
 	f.routes["GET /v1/sessions/s1"] = notFound
 	f.mu.Unlock()
 	if code, out, h := send(t, http.MethodGet, base+"/api/code/machines/studio/sessions/s1/transcript", ""); code != 409 || h.Get("Content-Type") != "application/problem+json" ||
-		!strings.HasPrefix(fmt.Sprint(out["detail"]), "This chat's pw code session is no longer on this computer.") {
+		!strings.HasPrefix(fmt.Sprint(out["detail"]), "This chat's piko session is no longer on this computer.") {
 		t.Errorf("gone: %d %v", code, out)
 	}
 }

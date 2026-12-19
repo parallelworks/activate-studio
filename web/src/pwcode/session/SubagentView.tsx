@@ -12,7 +12,7 @@ import {
   type PwCodeSubagentUsage,
   type PwCodeSwitcherAgent,
   usePwCodeSubagent,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import { ListError } from '@parallelworks/ui/list'
 import { type ReactNode, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'use-intl'

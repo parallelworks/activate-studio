@@ -173,12 +173,12 @@ func (f *Fleet) tick(id, reason string, force bool) bool {
 // SharedOff says why a standing agent does not wake on a Studio several
 // people use: it would run on this host's pw code, which acts as the
 // Studio's own account, and no person borrows the deployment's credential.
-const SharedOff = "Standing agents run on this computer's pw code, which acts as the Studio's own account, so they do not run on a Studio several people use."
+const SharedOff = "Standing agents run on this computer's piko, which acts as the Studio's own account, so they do not run on a Studio several people use."
 
 // NeedsActivate says why a standing agent does not run on a Studio of one
 // with no ACTIVATE credential in use: this computer's pw code signs in
 // with it.
-const NeedsActivate = "Standing agents run on this computer's pw code, which needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts."
+const NeedsActivate = "Standing agents run on this computer's piko, which needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts."
 
 // refused is why no agent is made or woken now, or "".
 func (f *Fleet) refused() string {
@@ -209,7 +209,7 @@ func (f *Fleet) wake(ctx context.Context, a Agent, events []string) {
 	}
 	c := f.Daemon()
 	if c == nil {
-		fail("pw code is not set up on this Studio")
+		fail("piko is not set up on this Studio")
 		return
 	}
 	ws, inLibrary, err := f.writeInstructions(&a)
@@ -254,7 +254,7 @@ func (f *Fleet) wake(ctx context.Context, a Agent, events []string) {
 			}
 			s, err2 := pwcode.CreateSession(ctx, c, req)
 			if err2 != nil {
-				fail("could not start its pw code session: " + err2.Error())
+				fail("could not start its piko session: " + err2.Error())
 				return
 			}
 			session = jsonv.String(jsonv.Path(s, "id"))

@@ -24,7 +24,7 @@ function OpenChat({ id }: { id: string }) {
 // the Studio assistant has answered it: its record says pw code, and the
 // Studio says the Studio assistant answers it now.
 describe('What answers a chat, on the page', () => {
-  it('is read a few times when a pw code chat its person cannot use opens, not over and over', async () => {
+  it('is read a few times when a piko chat its person cannot use opens, not over and over', async () => {
     const calls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       calls.push(url)
@@ -32,11 +32,11 @@ describe('What answers a chat, on the page', () => {
       // running out of memory.
       if (calls.length > 60) return new Promise<Response>(() => {})
       const body = url.startsWith('/api/chat/engine')
-        ? { setting: 'auto', default: 'studio', current: 'studio', answered: true, pwcode: false, reason: 'pw code runs as you: sign in with ACTIVATE under Settings, Accounts.' }
+        ? { setting: 'auto', default: 'studio', current: 'studio', answered: true, pwcode: false, reason: 'piko runs as you: sign in with ACTIVATE under Settings, Accounts.' }
         : url.startsWith('/api/chat/conversations/')
           ? { id: 'c7', engine: 'pwcode', pwcode: { session: 's1', relay: true, machine: 'm1' }, messages: [
               { id: 'u1', role: 'user', content: 'Hello' },
-              { id: 'pwc-1', role: 'assistant', content: 'Hi', model: 'pw code · m' },
+              { id: 'pwc-1', role: 'assistant', content: 'Hi', model: 'piko · m' },
             ] }
           : {}
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })

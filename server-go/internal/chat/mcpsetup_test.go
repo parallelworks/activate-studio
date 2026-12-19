@@ -83,7 +83,7 @@ func TestTheEntryUsesTheMachinesOwnSignIn(t *testing.T) {
 		t.Errorf("tokens sent %v, want %v", seen, want)
 	}
 	if strings.Contains(bridgeShim, "${") || strings.Contains(bridgeShim, "Bearer $t") && !strings.Contains(bridgeShim, `>"$d/h"`) {
-		t.Error("the shim puts the token where pw code or ps can read it")
+		t.Error("the shim puts the token where piko or ps can read it")
 	}
 }
 
@@ -675,7 +675,7 @@ func TestAStartWaitsOnceForWhatWillNotChange(t *testing.T) {
 		"another Studio's entry": {func(f *fakeMachine) {
 			f.entry = &bridgeEntry{}
 			f.entry.Config.Type, f.entry.Config.URL = "http", "https://platform.example/me/session/cy/old/api/mcp"
-		}, "pw code there has a studio entry for https://platform.example/me/session/cy/old/api/mcp", true},
+		}, "piko there has a studio entry for https://platform.example/me/session/cy/old/api/mcp", true},
 		"pw signed in as someone else": {func(f *fakeMachine) { f.who = "ada" }, "signed in as ada", true},
 		"out of reach": {func(f *fakeMachine) {
 			f.m.bridgeRunFn = func(_ context.Context, site, key string, _ []string, _ time.Duration) (remote.Result, error) {

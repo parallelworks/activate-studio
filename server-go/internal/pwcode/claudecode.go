@@ -172,7 +172,7 @@ func Viewer(ctx context.Context) string {
 func ClaudeCodeOff(ctx context.Context) string { return ClaudeCode.Off(Viewer(ctx)) }
 
 // IsClaudeModel says the model runs on a Claude Code account, as
-// @parallelworks/code's isClaudeModel does.
+// @parallelworks/piko's isClaudeModel does.
 func IsClaudeModel(model string) bool { return strings.HasPrefix(model, "claude-code/") }
 
 // ClaudeCodeRefused is the refusal (403) of a session start or a settings

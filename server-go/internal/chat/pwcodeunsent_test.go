@@ -31,7 +31,7 @@ func TestARefusedMessageSentAgainIsNotItsOwnHistory(t *testing.T) {
 		sent := append([]string(nil), f.messages...)
 		f.mu.Unlock()
 		if len(sent) != 1 || strings.Count(sent[0], "hello") != 1 || strings.Contains(sent[0], "before you joined it") {
-			t.Errorf("%d refusals: pw code had %q", refusals, sent)
+			t.Errorf("%d refusals: piko had %q", refusals, sent)
 		}
 	}
 }
@@ -59,6 +59,6 @@ func TestAMessageWhoseAnswerFailedStaysInTheHistory(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.messages) != 2 || !strings.Contains(f.messages[1], "The person: What is the budget?") || !strings.HasSuffix(f.messages[1], "go on") {
-		t.Errorf("pw code had %q", f.messages)
+		t.Errorf("piko had %q", f.messages)
 	}
 }

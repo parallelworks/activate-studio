@@ -8,10 +8,10 @@ const agent = {
   triggers: { every: '30m', onRunEnd: true, watchPath: null }, budget: { maxTicks: null, maxTokens: null, maxTurns: 5 },
   state: 'input-required', note: 'resubmit run 42?', lastTickAt: null, nextTickAt: null, ticks: 4, tokens: 1200,
   folder: 'agents/fleet/watch-abcd', session: '20261121-120001-abcdef', sessions: [],
-  migrated: 'Moved to a pw code session working in agents/fleet/watch-abcd. Not carried over: its model gpt-x is a Studio model.',
+  migrated: 'Moved to a piko session working in agents/fleet/watch-abcd. Not carried over: its model gpt-x is a Studio model.',
 }
 
-describe('the Fleet page over pw code sessions', () => {
+describe('the Fleet page over piko sessions', () => {
   let posts: { url: string; body: Record<string, unknown> }[]
   beforeEach(() => {
     posts = []
@@ -70,7 +70,7 @@ describe('the Fleet page over pw code sessions', () => {
     fireEvent.click(await screen.findByText('Queue watcher', { selector: '.task-card-objective' }))
     await screen.findByText('No session until its first wake-up')
     expect(actions()).toEqual(['Wake now', 'Pause', 'Retire', 'No session until its first wake-up'])
-    expect(document.querySelector('.fleet-detail-meta')).toHaveTextContent('watcher · pw code\'s default model · every 30m · on run end')
+    expect(document.querySelector('.fleet-detail-meta')).toHaveTextContent('watcher · piko\'s default model · every 30m · on run end')
     unmount()
     shown = { ...agent, state: 'working', note: '' }
     render(<FleetPage personas={[]} onOpenTask={() => {}} />)
@@ -82,12 +82,12 @@ describe('the Fleet page over pw code sessions', () => {
     expect(readFileSync('src/styles.css', 'utf8')).toMatch(/\.fleet-detail-head \{ display: flex; flex-direction: column;/)
   })
 
-  it('creates an agent with a pw code model and turns per wake-up', async () => {
+  it('creates an agent with a piko model and turns per wake-up', async () => {
     render(<FleetPage personas={[]} onOpenTask={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: 'New agent' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Digest' } })
     fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Write the digest.' } })
-    fireEvent.change(screen.getByLabelText('pw code model'), { target: { value: 'claude-code/haiku' } })
+    fireEvent.change(screen.getByLabelText('piko model'), { target: { value: 'claude-code/haiku' } })
     fireEvent.change(screen.getByLabelText('Turns per wake-up'), { target: { value: '4' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create agent' }))
     await waitFor(() => expect(posts.some(p => p.url === '/api/fleet')).toBe(true))

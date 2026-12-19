@@ -128,7 +128,7 @@ func TestSignPwCodeInOnTheMachine(t *testing.T) {
 	w := &clusterWhoami{}
 	m := unsignedCluster(t, f, w)
 	dm := newDeviceMachine(t, m, w)
-	if si := pwSites().Daemon.CheckSignIn(t.Context(), "testcluster", "cy-own-key", "testcluster", true); si.State != pwcode.SignedOut || !strings.Contains(si.Message, "Press Sign pw code in on testcluster") {
+	if si := pwSites().Daemon.CheckSignIn(t.Context(), "testcluster", "cy-own-key", "testcluster", true); si.State != pwcode.SignedOut || !strings.Contains(si.Message, "Press Sign piko in on testcluster") {
 		t.Fatalf("before: %+v", si)
 	}
 

@@ -34,7 +34,7 @@ func TestTheCodePageSaysWhatIsGone(t *testing.T) {
 		case "/v1/directories":
 			problem(422, `directory "`+r.URL.Query().Get("path")+`" does not exist`)
 		case "/v1/sessions/20261121-120000-aaaaaa/fork":
-			problem(422, `this session's workspace "/home/ann/studio-chat" no longer exists; pick the session from /resume in pw code to continue it in another directory`)
+			problem(422, `this session's workspace "/home/ann/studio-chat" no longer exists; pick the session from /resume in piko to continue it in another directory`)
 		default:
 			problem(404, "session not found")
 		}
@@ -56,7 +56,7 @@ func TestTheCodePageSaysWhatIsGone(t *testing.T) {
 	Gone = func(_ *http.Request, machine, name, folder, session string) string {
 		asked = append(asked, machine+"|"+name+"|"+folder+"|"+session)
 		if session == "20261121-120000-bbbbbb" {
-			return "This pw code session is no longer on box."
+			return "This piko session is no longer on box."
 		}
 		if folder != "" {
 			return folder + " on box is gone."
@@ -93,7 +93,7 @@ func TestTheCodePageSaysWhatIsGone(t *testing.T) {
 	if st, d := get("POST", "/api/code-page/machines/mach1/sessions/20261121-120000-aaaaaa/fork"); st != 409 || d != "/home/ann/studio-chat on box is gone." {
 		t.Errorf("fork: %d %q", st, d)
 	}
-	if st, d := get("GET", "/api/code-page/machines/mach1/sessions/20261121-120000-bbbbbb"); st != 409 || d != "This pw code session is no longer on box." {
+	if st, d := get("GET", "/api/code-page/machines/mach1/sessions/20261121-120000-bbbbbb"); st != 409 || d != "This piko session is no longer on box." {
 		t.Errorf("a session the Studio opened: %d %q", st, d)
 	}
 	// One it did not open: as pw code said.

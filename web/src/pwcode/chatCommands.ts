@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
-import { paletteOptions, type PwCodePalette } from '@parallelworks/code'
+import { paletteOptions, type PwCodePalette } from '@parallelworks/piko'
 import { onPick, pickedModel } from './newChatPick'
 import { onStart, startOf, STUDIO_MACHINE } from './newChatStart'
 

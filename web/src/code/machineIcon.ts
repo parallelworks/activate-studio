@@ -1,4 +1,4 @@
-import { isComputer, type PwCodeComponents, type PwCodeMachine } from '@parallelworks/code'
+import { isComputer, type PwCodeComponents, type PwCodeMachine } from '@parallelworks/piko'
 
 /** What the platform's listing says of a machine that an icon goes by. */
 export type IconMachine = Pick<PwCodeMachine, 'kind'> & Pick<PwCodeComponents['schemas']['AgentMachine'], 'csp' | 'imageUrl' | 'os' | 'schedulerType'>

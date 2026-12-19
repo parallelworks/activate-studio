@@ -15,7 +15,7 @@ import { forgetModelSource, usePlatformModels } from '../src/pwcode/session/useP
 const answer = (source: string | null, ok = true) =>
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok, json: async () => (source ? { models: { source } } : {}) })))
 
-describe('the platform models a pw code session is offered', () => {
+describe('the platform models a piko session is offered', () => {
   afterEach(() => { vi.unstubAllGlobals(); forgetModelSource() })
 
   it("are the chat's models while they come from ACTIVATE", async () => {

@@ -329,17 +329,17 @@ func (m *Module) forgetPWCodeAvailability(owner string) {
 func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool, time.Duration) {
 	s := pwSites()
 	if s == nil {
-		return "pw code is not set up on this Studio.", true, time.Minute
+		return "piko is not set up on this Studio.", true, time.Minute
 	}
 	if m.A.Cfg.AuthEnabled() {
 		if user(r) == nil {
-			return "Sign in to use pw code.", true, time.Minute
+			return "Sign in to use piko.", true, time.Minute
 		}
 		if m.viewerPlatformKey(r) == "" {
-			return "pw code runs as you: sign in with ACTIVATE under Settings, Accounts.", true, time.Minute
+			return "piko runs as you: sign in with ACTIVATE under Settings, Accounts.", true, time.Minute
 		}
 		if userlibs.HomeCluster() == "" {
-			return "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your pw code.", true, time.Minute
+			return "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your piko.", true, time.Minute
 		}
 		// Its daemon is not asked; what it said last is kept.
 		if pe := s.Daemon.LastRefused(s.Daemon.Remote(m.pwSite(), m.viewerPlatformKey(r))); pe != nil {
@@ -347,7 +347,7 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 		}
 		return "", false, time.Minute
 	}
-	needs := "pw code needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts."
+	needs := "piko needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts."
 	signedIn := func() bool {
 		f := m.A.Providers.PlatformAvailable
 		return f != nil && f(r, userID(r)) && m.GatewayKey() != ""
@@ -371,7 +371,7 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 			return pe.Error(), false, platformWhyTTL
 		}
 		if _, ok := unreached(err); ok || cctx.Err() != nil {
-			m.A.Log.Warn("pw code chat: pw code did not start here", "err", err.Error())
+			m.A.Log.Warn("piko chat: piko did not start here", "err", err.Error())
 			// Asked by a page that went away, nothing was learned: it is
 			// not kept for the next ask.
 			if ctx.Err() != nil {
@@ -379,7 +379,7 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 			}
 			return m.notAnswering(""), false, 5 * time.Minute
 		}
-		return "pw code did not start here: " + err.Error(), false, 5 * time.Minute
+		return "piko did not start here: " + err.Error(), false, 5 * time.Minute
 	}
 	if why := pwcode.UnusableReason(st); why != "" {
 		return why, false, 5 * time.Minute
@@ -449,7 +449,7 @@ type engineView struct {
 // fallback). It is stored as a note after the reply, in markdown, its
 // links marked with engineNoteMark so the chat draws it as a quiet line.
 func fallbackNote(why string, c *conversations.Conversation) string {
-	s := "pw code is not available to you here, so the Studio answered. "
+	s := "piko is not available to you here, so the Studio answered. "
 	if strings.Contains(why, "Settings, Accounts") {
 		// Each such reason comes down to an ACTIVATE sign-in of the
 		// viewer's own.
@@ -465,7 +465,7 @@ func fallbackNote(why string, c *conversations.Conversation) string {
 		if where == "" {
 			where = "its machine"
 		}
-		s += " The pw code session on " + where + " keeps running there, and does not see this reply."
+		s += " The piko session on " + where + " keeps running there, and does not see this reply."
 	}
 	return s
 }
@@ -495,7 +495,7 @@ func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hin
 	default:
 		v.newChat = enginePWCode
 		if down := m.toolsDown(m.pwSite()); down != "" {
-			v.toolsDown = "pw code could not reach this Studio's tools at " + down + " a few minutes ago, so the Studio answers new chats by default for now."
+			v.toolsDown = "piko could not reach this Studio's tools at " + down + " a few minutes ago, so the Studio answers new chats by default for now."
 			v.newChat = engineStudio
 		}
 	}
@@ -575,7 +575,7 @@ func (m *Module) engineFor(r *http.Request, asked, hint, convID string) (string,
 // already running included).
 func (m *Module) localPWCodeRefused() error {
 	if m.pf != nil && !m.pf.HasActivate() {
-		return pwErr(409, "pw code needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts.")
+		return pwErr(409, "piko needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts.")
 	}
 	return nil
 }
@@ -596,7 +596,7 @@ func (m *Module) pwcodeTargetIn(ctx context.Context, r *http.Request, link *conv
 	}
 	s := pwSites()
 	if s == nil {
-		return nil, pwErr(409, "pw code is not set up on this Studio.")
+		return nil, pwErr(409, "piko is not set up on this Studio.")
 	}
 	if !m.A.Cfg.AuthEnabled() {
 		if err := m.localPWCodeRefused(); err != nil {
@@ -612,15 +612,15 @@ func (m *Module) pwcodeTargetIn(ctx context.Context, r *http.Request, link *conv
 	}
 	u := user(r)
 	if u == nil {
-		return nil, pwErr(401, "Sign in to use pw code.")
+		return nil, pwErr(401, "Sign in to use piko.")
 	}
 	key := m.viewerPlatformKey(r)
 	if key == "" {
-		return nil, pwErr(409, "pw code runs as you: sign in with ACTIVATE under Settings, Accounts.")
+		return nil, pwErr(409, "piko runs as you: sign in with ACTIVATE under Settings, Accounts.")
 	}
 	site := userlibs.HomeCluster()
 	if site == "" {
-		return nil, pwErr(409, "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your pw code.")
+		return nil, pwErr(409, "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your piko.")
 	}
 	if link != nil && link.Site == site && link.Workspace != "" {
 		return &pwTarget{client: s.Daemon.Remote(site, key), site: site, workspace: link.Workspace, folderPicked: link.Picked}, nil
@@ -692,7 +692,7 @@ func (m *Module) pwcodePromptFor(entry string, tools []ToolSpec, folder folderKi
 		}
 	}
 	if g.has["delegate"] {
-		b.WriteString("\n- When the person asks to delegate work, hand it to an agent or have it done in the background, call " + t("delegate") + " with the objective (and the agent instructions they name): it starts a pw code session of its own in a library folder, and the person follows it on the Code page. Do not do delegated work yourself in this chat. Give the person the link its result names, and check on it with " + t("agent_status") + " when they ask.")
+		b.WriteString("\n- When the person asks to delegate work, hand it to an agent or have it done in the background, call " + t("delegate") + " with the objective (and the agent instructions they name): it starts a piko session of its own in a library folder, and the person follows it on the Code page. Do not do delegated work yourself in this chat. Give the person the link its result names, and check on it with " + t("agent_status") + " when they ask.")
 	}
 	b.WriteString(g.platform())
 	b.WriteString(g.rest() + " Your working folder is where you may write other files the person asks for.")
@@ -745,7 +745,7 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 				}
 				return l, false, nil
 			}
-			m.A.Log.Warn("pw code chat: the session lost the Studio's tools, so another starts", "session", l.Session, "detail", ck.Detail)
+			m.A.Log.Warn("piko chat: the session lost the Studio's tools, so another starts", "session", l.Session, "detail", ck.Detail)
 			_, _ = pwcode.ArchiveSession(ctx, t.client, l.Session)
 		}
 	}
@@ -820,10 +820,10 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 		}
 		id := jsonv.String(jsonv.Path(s, "id"))
 		if id == "" {
-			return nil, false, errors.New("pw code made no session")
+			return nil, false, errors.New("piko made no session")
 		}
 		if ck := ensureStudioMCP(ctx, t.client, id, want); !ck.OK {
-			m.A.Log.Warn("pw code chat: the session could not reach the Studio's tools", "url", url, "detail", ck.Detail)
+			m.A.Log.Warn("piko chat: the session could not reach the Studio's tools", "url", url, "detail", ck.Detail)
 			tried = append(tried, url+" ("+shortMCPError(ck.Detail)+")")
 			_, _ = pwcode.ArchiveSession(ctx, t.client, id)
 			continue
@@ -895,7 +895,7 @@ func contextBetween(c *conversations.Conversation, after, upto, current string) 
 		who := "The person"
 		if mm.Role == "assistant" {
 			who = "The Studio"
-			if mm.Model != nil && strings.HasPrefix(*mm.Model, "pw code") {
+			if mm.Model != nil && conversations.PikoReply(*mm.Model) {
 				who = "You, in an earlier session"
 			} else if mm.Model != nil && strings.HasPrefix(mm.ID, harnessReplyPrefix) {
 				who, _, _ = strings.Cut(*mm.Model, " · ")
@@ -1447,12 +1447,12 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 		}
 	case "warning":
 		if s := str("content"); strings.HasPrefix(s, "mcp studio:") {
-			t.m.A.Log.Warn("pw code chat: the Studio's MCP server did not connect", "session", t.link.Session, "detail", s)
-			t.emit("reasoning", reqbody.O("text", "\n↳ the Studio's library tools did not connect to pw code\n"))
+			t.m.A.Log.Warn("piko chat: the Studio's MCP server did not connect", "session", t.link.Session, "detail", s)
+			t.emit("reasoning", reqbody.O("text", "\n↳ the Studio's library tools did not connect to piko\n"))
 		}
 	case "error":
 		if t.mine(ev) {
-			t.failed = firstNonEmpty(str("content"), str("message"), "pw code reported an error")
+			t.failed = firstNonEmpty(str("content"), str("message"), "piko reported an error")
 			if failed, expired := pwcode.SignInFailure(t.failed); failed {
 				t.sawSignIn(t.failed, expired, false)
 			}
@@ -1521,14 +1521,14 @@ func (t *pwTurn) finish() {
 		}
 	}
 	if t.failed != "" && strings.TrimSpace(content) == "" {
-		content = "pw code did not finish this reply: " + t.failed
+		content = "piko did not finish this reply: " + t.failed
 		t.emit("content", reqbody.O("text", content))
 	}
 	model := t.model
 	if model == "" {
 		model = t.link.Model
 	}
-	shown := "pw code"
+	shown := "piko"
 	if model != "" {
 		shown += " · " + model
 	}
@@ -1545,19 +1545,19 @@ func (t *pwTurn) finish() {
 		if calls == 1 {
 			s = ""
 		}
-		reasoning = fmt.Sprintf("pw code ran %d tool call%s in %ds.", calls, s, int(max(1, time.Since(t.started).Round(time.Second).Seconds())))
+		reasoning = fmt.Sprintf("piko ran %d tool call%s in %ds.", calls, s, int(max(1, time.Since(t.started).Round(time.Second).Seconds())))
 		t.emit("reasoning", reqbody.O("text", reasoning))
 	}
 	// What pw code said, behind the reply's details toggle.
 	if raw != "" {
-		said := "What pw code on " + t.machine + " said: " + raw
+		said := "What piko on " + t.machine + " said: " + raw
 		if reasoning != "" {
 			reasoning += "\n\n"
 			said = "\n\n" + said
 		}
 		reasoning += strings.TrimPrefix(said, "\n\n")
 		t.emit("reasoning", reqbody.O("text", said))
-		m.A.Log.Warn("pw code chat turn did not finish: pw code there is not signed in to ACTIVATE", "session", t.link.Session, "machine", t.machine, "why", raw)
+		m.A.Log.Warn("piko chat turn did not finish: piko there is not signed in to ACTIVATE", "session", t.link.Session, "machine", t.machine, "why", raw)
 	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),
@@ -1565,7 +1565,7 @@ func (t *pwTurn) finish() {
 	})
 	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) { l.LastMessage = messageID })
 	if t.failed != "" {
-		m.A.Log.Warn("pw code chat turn did not finish", "session", t.link.Session, "why", t.failed)
+		m.A.Log.Warn("piko chat turn did not finish", "session", t.link.Session, "why", t.failed)
 	}
 	t.emit("done", reqbody.O("content", content, "finishReason", "stop", "model", shown, "messageId", messageID))
 	if t.res != nil {
@@ -1749,7 +1749,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		}
 		m.Conv.SetPWCode(c.ID, link.link)
 		m.Conv.SetEngine(c.ID, enginePWCode)
-		m.A.Log.Info("pw code chat: started a new session on the chat's machine", "conversation", c.ID, "machine", link.link.Machine, "from", c.PWCode.Session, "session", link.link.Session)
+		m.A.Log.Info("piko chat: started a new session on the chat's machine", "conversation", c.ID, "machine", link.link.Machine, "from", c.PWCode.Session, "session", link.link.Session)
 		return reqbody.OK(w, reqbody.O("session", link.link.Session, "url", link.link.URL, "model", link.link.Model, "machine", relayMachine(link.link)))
 	})
 	h("POST /api/chat/pwcode/{id}/interrupt", func(w http.ResponseWriter, r *http.Request) error {
@@ -1880,7 +1880,7 @@ func (m *Module) ownPWChat(r *http.Request, id string) (*conversations.Conversat
 	if m.A.Cfg.AuthEnabled() {
 		u := user(r)
 		if u == nil || c.Owner == nil || *c.Owner != u.Username {
-			return nil, pwErr(403, "Only the person whose chat this is can direct its pw code session.")
+			return nil, pwErr(403, "Only the person whose chat this is can direct its piko session.")
 		}
 	}
 	return c, nil
@@ -1906,14 +1906,14 @@ func (m *Module) ownPWCode(r *http.Request) (*conversations.Conversation, *pwTar
 		return nil, nil, err
 	}
 	if c.PWCode == nil || c.PWCode.Session == "" {
-		return nil, nil, pwErr(409, "This chat has no pw code session.")
+		return nil, nil, pwErr(409, "This chat has no piko session.")
 	}
 	t, err := m.pwcodeTarget(r.Context(), r, c.PWCode)
 	if err != nil {
 		return nil, nil, err
 	}
 	if t.site != c.PWCode.Site {
-		return nil, nil, pwErr(409, "This chat's pw code session is on "+c.PWCode.Site+", which this Studio does not reach for you.")
+		return nil, nil, pwErr(409, "This chat's piko session is on "+c.PWCode.Site+", which this Studio does not reach for you.")
 	}
 	return c, t, nil
 }

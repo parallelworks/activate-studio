@@ -83,8 +83,8 @@ type Checklist struct {
 // Reasons a step cannot apply here.
 const (
 	WhyNoPlatform  = "This Studio is not connected to ACTIVATE, so it has no clusters or buckets to add."
-	WhyNoPWCode    = "pw code runs under ACTIVATE, and this Studio is not connected to it."
-	WhyPWCodeOff   = "This Studio answers chats itself; pw code is turned off in its settings."
+	WhyNoPWCode    = "piko runs under ACTIVATE, and this Studio is not connected to it."
+	WhyPWCodeOff   = "This Studio answers chats itself; piko is turned off in its settings."
 	WhyNotSignedIn = "Sign in to this Studio first."
 	WhySignInFirst = "Sign in with ACTIVATE first (step 1)."
 )

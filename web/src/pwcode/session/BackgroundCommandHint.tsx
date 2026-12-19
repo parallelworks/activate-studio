@@ -1,4 +1,4 @@
-import { offersBackground, usePwCodeTranslations } from '@parallelworks/code'
+import { offersBackground, usePwCodeTranslations } from '@parallelworks/piko'
 import { Tooltip } from '@parallelworks/ui'
 import type { ToolFooterProps } from '@parallelworks/ui/ai'
 import { createContext, use, useEffect, useRef } from 'react'
