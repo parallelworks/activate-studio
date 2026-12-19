@@ -13,7 +13,7 @@ import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { useAnsweredByPWCode } from './NewChatModel'
 import { HELD_SAY, useModelHeld } from './ownModel'
 import { clearModelPick, pickedModel } from './newChatPick'
-import { hasStart, lastStart, modeOf, type NewChatStart, onStart, rememberStart, setDeployedMode, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
+import { hasStart, lastStart, type MachineFacts, modeOf, type NewChatStart, onStart, rememberStart, setDeployedMode, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
 import { PwCodeWords } from './PWCodeSession'
 import { runsThere } from './useNewChatModel'
 import { MachineLabel } from '../components/MachineLabel'
@@ -152,6 +152,9 @@ function withRemote(entries: MenuEntry[], extra: MenuEntry[]): MenuEntry[] {
   return at < 0 ? [...entries, ...extra] : [...entries.slice(0, at), ...extra, ...entries.slice(at)]
 }
 
+/** What a start keeps of the machine it is on. */
+const factsOf = ({ id, name, claudeCodeAllowed, claudeInstalled }: MachineFacts & { id: string }) => ({ id, name, claudeCodeAllowed, claudeInstalled })
+
 /**
  * Where a new pw code chat starts, over its composer until its first
  * message: the machine and the folder, with the Code page's own controls.
@@ -191,7 +194,7 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   }, [set, persona, conversationId])
   const pickMachine = useCallback((id: string) => {
     const m = machines.find(x => x.id === id)
-    const next: NewChatStart = m && id !== STUDIO_MACHINE ? { machine: { id, claudeCodeAllowed: m.claudeCodeAllowed, claudeInstalled: m.claudeInstalled } } : {}
+    const next: NewChatStart = m && id !== STUDIO_MACHINE ? { machine: factsOf(m) } : {}
     // A model picked stays with the chat where the machine runs it too.
     const model = pickedModel(conversationId)?.model
     if (model && id !== (startOf(conversationId).machine?.id ?? STUDIO_MACHINE) && !runsThere(model, next.machine ?? m ?? {})) clearModelPick(conversationId)
@@ -274,10 +277,12 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   // What the row shows on another machine is what the message carries.
   useEffect(() => {
     if (!other || start.machine?.id !== machine.id) return
-    setStart(conversationId, { machine: start.machine, ...(start.library ? { library: start.library } : {}), ...(folder ? { folder } : {}), ...(asks ? { tools: ticked } : {}) })
+    // As listed now: one remembered may have gained Claude Code since.
+    const facts = factsOf(machine)
+    setStart(conversationId, { machine: facts, ...(start.library ? { library: start.library } : {}), ...(folder ? { folder } : {}), ...(asks ? { tools: ticked } : {}) })
     // The folder is kept with the machine, for a message sent before the
     // listing is back; one found for the Library is that chat's alone.
-    if (!start.library && lastStart()?.machine?.id === machine.id) rememberStart({ machine: start.machine, folder })
+    if (!start.library && lastStart()?.machine?.id === machine.id) rememberStart({ machine: facts, folder })
   }, [other, machine, start.machine, start.library, folder, asks, ticked, conversationId])
 
   if (!listing) {

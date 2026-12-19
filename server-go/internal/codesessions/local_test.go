@@ -2,16 +2,19 @@ package codesessions
 
 import (
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode/pwcodetest"
@@ -25,7 +28,10 @@ func TestLocalSessions(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/status":
-			json.NewEncoder(w).Encode(map[string]any{"protocolVersion": pwcode.ProtocolVersion, "machineId": "mach1", "hostname": "box.example", "permissionModes": []string{"read-only", "auto"}})
+			json.NewEncoder(w).Encode(map[string]any{"protocolVersion": pwcode.ProtocolVersion, "machineId": "mach1", "hostname": "box.example", "permissionModes": []string{"read-only", "auto"},
+				"claudeCodeAllowed": true, "claudeInstalled": true})
+		case "/v1/claude-code/models":
+			json.NewEncoder(w).Encode([]any{map[string]any{"id": "claude-code/opus-" + r.URL.Query().Get("account")}})
 		case "/v1/sessions":
 			json.NewEncoder(w).Encode([]any{map[string]any{"id": "20261121-120000-abcdef", "name": "pump summary", "status": "idle", "messages": 3, "workspace": "/kb/agents/x"}})
 		case "/v1/sessions/20261121-120000-abcdef":
@@ -105,6 +111,29 @@ func TestLocalSessions(t *testing.T) {
 	}
 	if modes, _ := page.Machines[0]["permissionModes"].([]any); res.StatusCode != 200 || len(modes) != 2 || modes[1] != "auto" {
 		t.Fatalf("this computer on the Code page: %d %v", res.StatusCode, page.Machines)
+	}
+	// Claude Code as its daemon has it, with its models read from there.
+	if page.Machines[0]["claudeCodeAllowed"] != true || page.Machines[0]["claudeInstalled"] != true {
+		t.Errorf("this computer runs Claude Code: %v", page.Machines[0])
+	}
+	models := func() string {
+		res, err := http.Get(srv.URL + pagePrefix + "/machines/mach1/claude-code/models?account=work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return strings.TrimSpace(string(b))
+	}
+	if got := models(); got != `[{"id":"claude-code/opus-work"}]` {
+		t.Errorf("this computer's Claude models: %s", got)
+	}
+	withRule(t, "off")
+	if got := models(); got != "[]" {
+		t.Errorf("with Claude Code accounts off: %s", got)
+	}
+	if ms, _, _ := Listing(httptest.NewRequest("GET", "/", nil)); jsonv.Path(ms[0], "claudeCodeAllowed") != false {
+		t.Errorf("with Claude Code accounts off: %v", ms[0])
 	}
 	m, v, err := Find(httptest.NewRequest("GET", "/", nil), p, "mach1", "20261121-120000-abcdef")
 	if err != nil || m.Name != LocalName || v.Title != "pump summary" {

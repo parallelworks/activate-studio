@@ -37,6 +37,10 @@ type Machine struct {
 	// PermissionModes are the modes the daemon accepts, as its status
 	// lists them; the session views offer only these.
 	PermissionModes []string `json:"permissionModes,omitempty"`
+	// ClaudeAllowed and ClaudeInstalled are whether this computer's daemon
+	// runs Claude Code, as its status says (localMachineView).
+	ClaudeAllowed   bool `json:"-"`
+	ClaudeInstalled bool `json:"-"`
 }
 
 // approval is a decision a session is waiting on, as its daemon reports
@@ -448,5 +452,7 @@ func PlatformListing(r *http.Request, p *platform.Platform) (machines, sessions 
 		}
 		return out
 	}
-	return decode(body.Machines), decode(body.Sessions), nil
+	machines, sessions = decode(body.Machines), decode(body.Sessions)
+	lookElsewhere(r, p, machines)
+	return machines, sessions, nil
 }

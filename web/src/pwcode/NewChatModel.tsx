@@ -64,7 +64,7 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   const allocation: BoundSetting = { value: billed, onChange: v => choose({ model: pickedModel(conversationId)?.model || shown, allocation: v }) }
   return (
     <span className="pwcode-new-model" data-testid="pwcode-new-model">
-      <AgentModelControls key={chosen?.id ?? STUDIO_MACHINE} api={pwCode} platform={platform} machine={chosen?.id ?? STUDIO_MACHINE}
+      <AgentModelControls key={chosen?.id ?? STUDIO_MACHINE} api={pwCode} platform={platform} machine={chosen?.id ?? STUDIO_MACHINE} machineName={on.name}
         claudeReady={claudeReady} canStart
         model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} panel={panel} onPanelChange={setPanel} />
       {limits && (

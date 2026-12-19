@@ -553,6 +553,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     api={pwCode}
                     platform={platformModels}
                     machine={machine}
+                    machineName={page.machineName}
                     sessionId={sessionId}
                     claudeReady={screen.claude.available}
                     canStart={screen.canStart}
