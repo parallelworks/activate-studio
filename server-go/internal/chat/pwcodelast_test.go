@@ -49,17 +49,53 @@ func TestANewPWCodeChatStartsOnTheModelThePersonChoseLast(t *testing.T) {
 	}
 }
 
-func TestTheModelSettingsNamesWinsOverTheLastOne(t *testing.T) {
+// The model Settings names is where a person starts, not where each of their
+// chats goes back to.
+func TestTheLastModelWinsOverTheOneSettingsNames(t *testing.T) {
 	f := &fakePW{script: helloTurn}
 	m, base := pwModule(t, f, map[string]string{"PWCODE_MODEL": "claude-code/haiku"})
-	m.choseModel(httptest.NewRequest("GET", "/", nil), "me:openai/gpt-5", nil, false)
-	c := m.Conv.Create(nil, "")
-	startMessage(t, base, c.ID, "u1", nil)
-	if f.created[0]["model"] != "claude-code/haiku" {
-		t.Errorf("made on %v", f.created[0]["model"])
+	start := func() any {
+		t.Helper()
+		startMessage(t, base, m.Conv.Create(nil, "").ID, "u1", nil)
+		return f.created[len(f.created)-1]["model"]
 	}
-	if out := get(t, base+"/api/chat/engine"); out["model"] != "claude-code/haiku" || out["lastModel"] != "" {
+	if got := start(); got != "claude-code/haiku" {
+		t.Errorf("with none chosen, made on %v", got)
+	}
+	// Picked beside the box, with no message sent.
+	if code, out, _ := send(t, http.MethodPut, base+"/api/chat/pwcode/model", `{"model":"me:openai/gpt-5","allocation":"a1","machine":"studio"}`); code != 200 || out["lastModel"] != "me:openai/gpt-5" || out["lastAllocation"] != "a1" {
+		t.Fatalf("%d %v", code, out)
+	}
+	if got := start(); got != "me:openai/gpt-5" {
+		t.Errorf("made on %v", got)
+	}
+	if out := get(t, base+"/api/chat/engine"); out["model"] != "claude-code/haiku" || out["lastModel"] != "me:openai/gpt-5" {
 		t.Errorf("engine: %v", out)
+	}
+	// Another machine's own model is not one for the next chats.
+	if code, out, _ := send(t, http.MethodPut, base+"/api/chat/pwcode/model", `{"model":"inference-server/lab/m1","machine":"m2"}`); code != 200 || out["lastModel"] != "me:openai/gpt-5" {
+		t.Errorf("another machine's own: %d %v", code, out)
+	}
+	if code, _, _ := send(t, http.MethodPut, base+"/api/chat/pwcode/model", `{}`); code != 400 {
+		t.Errorf("no model: %d", code)
+	}
+}
+
+// One that is gone gives way to the model Settings names.
+func TestALastModelThatIsGoneGivesWayToSettings(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	var asked []any
+	f.routes = map[string]http.HandlerFunc{"POST /v1/sessions": func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		json.NewDecoder(r.Body).Decode(&b)
+		asked = append(asked, b["model"])
+		refuse(w, "model_invalid", "unknown model")
+	}}
+	m, base := pwModule(t, f, map[string]string{"PWCODE_MODEL": "me:openai/set"})
+	m.choseModel(httptest.NewRequest("GET", "/", nil), "me:openai/gone", nil, false)
+	post(t, base, first(m.Conv.Create(nil, "").ID, "Hi", true))
+	if len(asked) != 2 || asked[0] != "me:openai/gone" || asked[1] != "me:openai/set" {
+		t.Errorf("asked %v", asked)
 	}
 }
 

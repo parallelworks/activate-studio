@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import createClient from 'openapi-fetch'
 import { createPwCodeApi, type PwCodePaths, useStartLocation } from '@parallelworks/code'
@@ -12,9 +12,10 @@ import type { PageSession } from '../code/api'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { useAnsweredByPWCode } from './NewChatModel'
 import { HELD_SAY, useModelHeld } from './ownModel'
-import { clearModelPick } from './newChatPick'
-import { modeOf, onStart, setDeployedMode, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
+import { clearModelPick, pickedModel } from './newChatPick'
+import { hasStart, lastStart, modeOf, type NewChatStart, onStart, rememberStart, setDeployedMode, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
 import { PwCodeWords } from './PWCodeSession'
+import { runsThere } from './useNewChatModel'
 import { MachineLabel } from '../components/MachineLabel'
 import { useLibraryShortcuts } from './libraryShortcuts'
 import { CheckAgain, SIGNIN_EVENT, type SignIn, signInBlocks, SignInSteps, useRowShowsSignIn, useSignInNow } from './signIn'
@@ -154,8 +155,9 @@ function withRemote(entries: MenuEntry[], extra: MenuEntry[]): MenuEntry[] {
 /**
  * Where a new pw code chat starts, over its composer until its first
  * message: the machine and the folder, with the Code page's own controls.
- * They start at what the Studio does by default, and the first message
- * carries a choice (newChatStart.ts). The permission mode is picked beside
+ * They start at the machine chosen last, where it still takes sessions, else
+ * at what the Studio does by default, and the first message carries a choice
+ * (newChatStart.ts). The permission mode is picked beside
  * the effort (NewChatModel.tsx), held to what the machine here takes, whose
  * limits this keeps from the listing. From then on the session's own
  * composer names them.
@@ -180,10 +182,21 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   }, [])
   const machines = useMemo(() => (listing?.machines ?? []).map(m => (checked[m.id] ? { ...m, signIn: checked[m.id] } : m)), [listing, checked])
   const sessions = useMemo(() => listing?.sessions ?? [], [listing])
+  // The machine chosen last is where this chat starts too, until the person
+  // chooses here. Not with a persona, which only the Studio's own machine has.
+  const set = useSyncExternalStore(onStart, () => hasStart(conversationId))
+  useLayoutEffect(() => {
+    const last = set || persona ? undefined : lastStart()
+    if (last) setStart(conversationId, last)
+  }, [set, persona, conversationId])
   const pickMachine = useCallback((id: string) => {
-    clearModelPick(conversationId)
     const m = machines.find(x => x.id === id)
-    setStart(conversationId, m && id !== STUDIO_MACHINE ? { machine: { id, claudeCodeAllowed: m.claudeCodeAllowed, claudeInstalled: m.claudeInstalled } } : {})
+    const next: NewChatStart = m && id !== STUDIO_MACHINE ? { machine: { id, claudeCodeAllowed: m.claudeCodeAllowed, claudeInstalled: m.claudeInstalled } } : {}
+    // A model picked stays with the chat where the machine runs it too.
+    const model = pickedModel(conversationId)?.model
+    if (model && id !== (startOf(conversationId).machine?.id ?? STUDIO_MACHINE) && !runsThere(model, next.machine ?? m ?? {})) clearModelPick(conversationId)
+    setStart(conversationId, next)
+    rememberStart(next)
   }, [conversationId, machines])
   const at = useStartLocation(machines, sessions, { saved: start.machine?.id ?? STUDIO_MACHINE, remember: () => {} })
   const machine = at.machine
@@ -231,8 +244,9 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
         : null
 
   // The machine chosen is no longer there to start on: back to the default,
-  // as the row shows it. Not before the whole listing has said so.
-  const listed = remote.state === 'done'
+  // as the row shows it. Not while the whole listing is on its way; one that
+  // failed leaves the Studio's own to start on.
+  const listed = remote.state !== 'loading'
   useEffect(() => {
     if (listed && listing && start.machine && !start.library && machine?.id !== start.machine.id) setStart(conversationId, {})
   }, [listed, listing, start.machine, start.library, machine?.id, conversationId])
@@ -259,7 +273,11 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
     : start.folder || listing?.folder || ''
   // What the row shows on another machine is what the message carries.
   useEffect(() => {
-    if (other && start.machine?.id === machine.id) setStart(conversationId, { machine: start.machine, ...(start.library ? { library: start.library } : {}), ...(folder ? { folder } : {}), ...(asks ? { tools: ticked } : {}) })
+    if (!other || start.machine?.id !== machine.id) return
+    setStart(conversationId, { machine: start.machine, ...(start.library ? { library: start.library } : {}), ...(folder ? { folder } : {}), ...(asks ? { tools: ticked } : {}) })
+    // The folder is kept with the machine, for a message sent before the
+    // listing is back; one found for the Library is that chat's alone.
+    if (!start.library && lastStart()?.machine?.id === machine.id) rememberStart({ machine: start.machine, folder })
   }, [other, machine, start.machine, start.library, folder, asks, ticked, conversationId])
 
   if (!listing) {

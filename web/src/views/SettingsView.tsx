@@ -1127,7 +1127,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 <Field label="Engine">
                   <Select items={CHAT_ENGINES} value={form.chatEngine ?? 'auto'} onValueChange={v => v && setForm({ ...form, chatEngine: v })} />
                 </Field>
-                <Field label="pw code model" description="The model new pw code chats start with. Empty uses the pw code default.">
+                <Field label="pw code model" description="The model a person's new pw code chats start with until they choose another. Empty uses the pw code default.">
                   <Input value={form.pwcodeModel ?? ''} placeholder="pw code default" onChange={e => setForm({ ...form, pwcodeModel: e.target.value })} />
                 </Field>
                 <Field label="pw code permissions" description="What new pw code chats may do without asking. Studio tools that only read never ask.">

@@ -9,7 +9,7 @@ import { createStudioAdapter } from '../src/adapter'
 import { holdForSignIn } from '../src/pwcode/signIn'
 import { NewChatTargetSlot } from '../src/pwcode/NewChatTarget'
 import { pickModel, pickedModel } from '../src/pwcode/newChatPick'
-import { bindLibraryStart, firstMessageStart, forgetStarts, modeOf, setMode, setStart, startOf } from '../src/pwcode/newChatStart'
+import { bindLibraryStart, firstMessageStart, forgetStarts, lastStart, modeOf, setMode, setStart, setStartViewer, startOf } from '../src/pwcode/newChatStart'
 
 // A checkbox forwards its press to its hidden input as a PointerEvent, which
 // jsdom does not define.
@@ -180,7 +180,7 @@ describe('where a new pw code chat starts', () => {
     expect(startOf(null)).toEqual({})
   })
 
-  it('starts on another machine in the folder used there last, within its ceiling, and drops the model picked for the first', async () => {
+  it('starts on another machine in the folder used there last, within its ceiling, and drops a model it does not run', async () => {
     studio()
     setMode(null, 'bypass-permissions')
     pickModel(null, { model: 'claude-code/opus' })
@@ -203,6 +203,7 @@ describe('where a new pw code chat starts', () => {
     expect(sent.pwcodeModel).toBeUndefined()
     // And back. Until the listing describes the machine again, the server
     // chooses the mode.
+    localStorage.clear()
     forgetStarts()
     await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
     expect(modeOf(null)).toBe('auto')
@@ -282,8 +283,83 @@ describe('where a new pw code chat starts', () => {
     render(<Chat />)
     await chooseMachine(/gpu/)
     await waitFor(() => expect(startOf(null).machine?.id).toBe('m2'))
-    act(() => clearViewerCaches())
+    act(() => { setStartViewer('someone-else'); clearViewerCaches() })
     expect(startOf(null)).toEqual({})
+    setStartViewer('')
+  })
+})
+
+describe('the machine chosen last', () => {
+  const reloaded = () => { cleanup(); forgetStarts() }
+  it('is where the next new chat starts, after a reload too, with the folder used there', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    await waitFor(() => expect(lastStart()).toMatchObject({ machine: { id: 'm2' }, folder: '/data/runs' }))
+    reloaded()
+    // Before the platform has listed the machines, the chip looks for it
+    // rather than naming another, and a message sent then goes there.
+    let list = () => {}
+    studio({ listing: new Promise<void>(r => { list = r }) })
+    render(<Chat />)
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMachine: 'm2', pwcodeFolder: '/data/runs' })
+    expect(await screen.findByTestId('agents-finding-machines')).toBeInTheDocument()
+    expect(screen.queryByTestId('agents-machine-chip')).toBeNull()
+    act(() => list())
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('gpu'))
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMachine: 'm2', pwcodeFolder: '/data/runs' })
+  })
+  it('is the Studio\'s own again once that is chosen', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    await chooseMachine(/box/)
+    reloaded()
+    render(<Chat />)
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    expect(startOf(null)).toEqual({})
+  })
+  it.each([['is gone', { machines: [own] }], ['takes no sessions now', { machines: [own, { ...gpu, status: 'disconnected' }] }]])('gives way to the default where it %s', async (_, over) => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    reloaded()
+    studio(over)
+    render(<Chat />)
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    await waitFor(() => expect(startOf(null)).toEqual({}))
+  })
+  it('gives way to it where the platform could not list the machines, as the chip shows', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    reloaded()
+    studio()
+    const answer = fetch
+    vi.stubGlobal('fetch', vi.fn(async (u: RequestInfo, init?: RequestInit) => {
+      const s = String(u)
+      if (!/\/pwcode\/start(\?|$)/.test(s)) return answer(u, init)
+      return new Response(JSON.stringify({ available: true, machine: 'studio', machines: [own], sessions: [], folder: '/home/me/kb', ...(s.includes('machines=own') ? { partial: true } : { remoteError: 'The platform did not answer.' }) }), { status: 200 })
+    }))
+    render(<Chat />)
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    await waitFor(() => expect(startOf(null)).toEqual({}))
+  })
+  it('is not taken with a persona, which only the Studio\'s own machine has', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    reloaded()
+    render(<Chat persona="reviewer" />)
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    expect(startOf(null)).toEqual({})
+  })
+  it('keeps a model picked that it runs too', async () => {
+    studio()
+    pickModel(null, { model: 'me:openai/gpt-5' })
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    expect(pickedModel(null)?.model).toBe('me:openai/gpt-5')
   })
 })
 

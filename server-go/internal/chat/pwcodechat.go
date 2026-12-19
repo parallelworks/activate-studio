@@ -1631,10 +1631,10 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		if down != "" {
 			tools = down
 		}
-		// model is the one Settings names for pw code, which a new chat's
-		// session runs on unless the person picks another first ("" for
-		// pw code's own); lastModel, where it names none, the one the
-		// person chose last, with the allocation that billed it.
+		// lastModel is the one the person chose last for pw code, with the
+		// allocation that billed it, which a new chat's session runs on
+		// unless they pick another first; model, where they have none, the
+		// one Settings names ("" for pw code's own).
 		last := m.startModel(r)
 		agent := ""
 		if c != nil && c.Harness != nil {
@@ -1649,6 +1649,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 	h("GET /api/chat/pwcode/model", func(w http.ResponseWriter, r *http.Request) error {
 		return reqbody.OK(w, reqbody.O("needed", m.pwcodeNeedsModel(r)))
 	})
+	h("PUT /api/chat/pwcode/model", m.rememberModel)
 	// The person switches what answers a conversation, between turns.
 	h("PUT /api/chat/conversations/{id}/engine", func(w http.ResponseWriter, r *http.Request) error {
 		c, err := m.ownChat(r, r.PathValue("id"))

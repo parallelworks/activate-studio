@@ -11,15 +11,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
 // The model each person chose last for pw code here, beside a new chat's
 // message box, in a session's own composer or at the Code page's start. A
-// new pw code chat starts with it where Settings names no model, whatever
-// browser it is in.
+// new pw code chat starts with it, whatever browser it is in; the model
+// Settings names is for a person who has chosen none, or whose own is gone.
 
 // lastModel is that model, with the allocation that bills it ("" for none).
 type lastModel struct {
@@ -110,10 +112,33 @@ func machinesModel(id string) bool {
 	return !platformModel(id) && !pwcode.IsClaudeModel(id)
 }
 
+// rememberModel is PUT /api/chat/pwcode/model {model, allocation, machine}:
+// the model picked beside a new chat's message box, kept as it is picked, so
+// that a page loaded again before the first message still has it. machine is
+// the one the chat is set to start on.
+func (m *Module) rememberModel(w http.ResponseWriter, r *http.Request) error {
+	b, err := reqbody.Read(r)
+	if err != nil {
+		return err
+	}
+	model := strings.TrimSpace(jsString(b.Get("model")))
+	if model == "" {
+		return apierr.New(http.StatusBadRequest, "Name the model.")
+	}
+	var alloc *string
+	if v, ok := b.Get("allocation").(string); ok {
+		alloc = &v
+	}
+	machine := strings.TrimSpace(jsString(b.Get("machine")))
+	m.choseModel(r, model, alloc, machine != "" && machine != directMachine)
+	l := m.startModel(r)
+	return reqbody.OK(w, reqbody.O("lastModel", l.Model, "lastAllocation", l.Allocation))
+}
+
 // startModel is the model the viewer's new chats start with where they pick
-// none: the one they chose last, unless Settings names one.
+// none: the one they chose last.
 func (m *Module) startModel(r *http.Request) lastModel {
-	if m.eff().PWCodeModel != "" || !m.keepsModel(r) {
+	if !m.keepsModel(r) {
 		return lastModel{}
 	}
 	l := m.lastModels().get(userID(r))

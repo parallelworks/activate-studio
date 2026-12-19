@@ -2,7 +2,7 @@ import { mutate } from 'swr'
 import { clearChatRecords, setRecordViewer } from './chatRecord'
 import { forgetEngines } from './chatEngine'
 import { forgetCommands } from './pwcode/chatCommands'
-import { forgetStarts } from './pwcode/newChatStart'
+import { forgetStarts, setStartViewer } from './pwcode/newChatStart'
 import { VIEWER_CACHES_CLEARED } from './viewerEvents'
 import { forgetModelSource } from './pwcode/session/usePlatformModels'
 
@@ -25,6 +25,7 @@ export { VIEWER_CACHES_CLEARED }
 export function setCacheViewer(username: string): void {
   if (viewer !== null && viewer !== username) clearViewerCaches()
   viewer = username
+  setStartViewer(username)
   setRecordViewer(username)
 }
 
