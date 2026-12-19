@@ -13,6 +13,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cfb"
+	"github.com/parallelworks/activate-studio/server-go/internal/office"
 )
 
 // UnreadMax is how many unread files a pass names; the rest are counted.
@@ -50,6 +51,10 @@ func ReasonFor(path string, err error) string {
 	}
 	if err == nil {
 		return ReasonNoText
+	}
+	var no *office.Refused
+	if errors.As(err, &no) {
+		return no.Reason
 	}
 	msg := strings.ToLower(err.Error())
 	has := func(words ...string) bool {

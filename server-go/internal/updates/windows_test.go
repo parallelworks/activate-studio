@@ -1,8 +1,9 @@
 package updates
 
 // The Windows app's kit, its check and its zip unpacking. The swap itself
-// (swap_windows.go) runs only on Windows and is tested there by
-// deploy/windows/test_install.ps1, which installs an update end to end.
+// (swap_windows.go) runs only on Windows: its helper is tested there
+// (swap_windows_test.go), and deploy/windows/test_install.ps1 installs an
+// update end to end.
 
 import (
 	"archive/zip"

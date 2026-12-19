@@ -24,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
@@ -886,8 +887,9 @@ func contextBetween(c *conversations.Conversation, after, upto, current string) 
 	}
 	var lines []string
 	for _, mm := range msgs[start:end] {
-		// A fallback note (fallbackNote) is about pw code, not for it.
-		if mm.ID == current || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
+		// A fallback note (fallbackNote) is about pw code, not for it. A
+		// message that was not sent is no turn: sent again, it is there.
+		if mm.ID == current || mm.Unsent || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
 			continue
 		}
 		who := "The person"
@@ -955,7 +957,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// machine is the one a first message was to start on, which the chat
 	// does not have yet.
 	machine := ""
+	// may is that pw code may have the message, though its sending failed.
+	may := false
 	fail := func(err error) error {
+		if !may {
+			m.Conv.MarkUnsent(convID, msgID)
+		}
 		// pw code where it would go is not signed in: what to do, and the
 		// machine, which Check again asks afresh.
 		var signIn *signInError
@@ -973,7 +980,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", where))
 			return nil
 		}
-		res.event("error", reqbody.O("message", pwSaid(apiMessage(m.plainReach(err, "pw code did not answer"))), "kind", "pwcode"))
+		said, detail := m.failure(err)
+		out := reqbody.O("message", said, "kind", "pwcode")
+		if detail != "" {
+			out.SetValue("detail", detail)
+		}
+		res.event("error", out)
 		return nil
 	}
 	if strings.TrimSpace(content) == "" && len(attached) == 0 {
@@ -995,6 +1007,24 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	// Where the person chose to start it counts for the session a first
 	// message makes; a later one works in the folder they chose then.
+	//
+	// Before anything else that goes there over pw ssh, the folder it works
+	// in included, pw code on the Studio's own machine is asked whether it
+	// is signed in: without that it would retry for minutes and then fail.
+	asked := false
+	signedIn := func() error {
+		own := m.ownCluster()
+		if asked || own == "" {
+			return nil
+		}
+		asked = true
+		return m.signInBefore(ctx, r, own, agentSiteName(own), directMachine, prior == nil || prior.Session == "")
+	}
+	if at := strings.TrimSpace(deref(body.PWCodeMachine)); prior != nil && prior.Session != "" && !prior.Relay || (prior == nil || prior.Session == "") && (at == "" || at == directMachine) {
+		if err := signedIn(); err != nil {
+			return fail(err)
+		}
+	}
 	start, err := m.startFor(r, body, c, prior)
 	if err != nil {
 		return fail(err)
@@ -1008,16 +1038,14 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			return fail(errors.New("the conversation is gone"))
 		}
 	}
+	if machine == "" && (prior == nil || !prior.Relay) {
+		if err := signedIn(); err != nil {
+			return fail(err)
+		}
+	}
 	t, err := m.pwcodeTargetIn(ctx, r, prior, start.folder)
 	if err != nil {
 		return fail(err)
-	}
-	// Not sent where pw code cannot reach a model: it would retry for
-	// minutes and then fail.
-	if !t.relay {
-		if err := m.signInBefore(ctx, r, m.clusterOfTarget(t), agentSiteName(t.site), directMachine); err != nil {
-			return fail(err)
-		}
 	}
 	t.chatModel = StripAvailabilityMark(jsString(body.Model))
 	// A pick is for the session a first message makes: one the chat has
@@ -1144,7 +1172,9 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	sent, err := pwcode.SendMessageWith(tctx, t.client, link.Session, text, images)
 	if err != nil {
 		cancel()
-		return fail(m.goneErr(ctx, r, t, err))
+		_, cut := unreached(err)
+		may = cut && pwssh.Of(err) == nil
+		return fail(m.goneErr(ctx, r, t, m.sentUnsure(err, t)))
 	}
 	if link.Owed != nil || told != "" {
 		m.changeLink(c, func(l *conversations.PWCodeLink) {
@@ -1316,7 +1346,7 @@ func (t *pwTurn) run(events <-chan *jsonv.Object, followErr <-chan error) {
 		return
 	}
 	if err != nil && t.failed == "" {
-		t.failed = "lost the session's events: " + err.Error()
+		t.failed = t.lostReply(err)
 	}
 	if t.failed == "" {
 		t.failed = "the session's events ended before the reply did"
@@ -1555,9 +1585,9 @@ func sliceRunes(s string, n int) string {
 func apiMessage(err error) string {
 	var ae *apierr.Error
 	if errors.As(err, &ae) {
-		return ae.Message
+		return pwssh.Plain(ae.Message)
 	}
-	return err.Error()
+	return pwssh.Plain(err.Error())
 }
 
 func firstLine(s string, n int) string {
@@ -1601,10 +1631,10 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		if down != "" {
 			tools = down
 		}
-		// model is the one Settings names for pw code, which a new chat's
-		// session runs on unless the person picks another first ("" for
-		// pw code's own); lastModel, where it names none, the one the
-		// person chose last, with the allocation that billed it.
+		// lastModel is the one the person chose last for pw code, with the
+		// allocation that billed it, which a new chat's session runs on
+		// unless they pick another first; model, where they have none, the
+		// one Settings names ("" for pw code's own).
 		last := m.startModel(r)
 		agent := ""
 		if c != nil && c.Harness != nil {
@@ -1619,6 +1649,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 	h("GET /api/chat/pwcode/model", func(w http.ResponseWriter, r *http.Request) error {
 		return reqbody.OK(w, reqbody.O("needed", m.pwcodeNeedsModel(r)))
 	})
+	h("PUT /api/chat/pwcode/model", m.rememberModel)
 	// The person switches what answers a conversation, between turns.
 	h("PUT /api/chat/conversations/{id}/engine", func(w http.ResponseWriter, r *http.Request) error {
 		c, err := m.ownChat(r, r.PathValue("id"))

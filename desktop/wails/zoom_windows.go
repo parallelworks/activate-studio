@@ -32,6 +32,8 @@ func initPageZoom(float64) {}
 
 func (a *App) setPageZoom(z float64) {
 	webviewZoom(a.ctx, z)
+	// The pop-ups' web views too, as on the Mac (popup_windows.go).
+	a.popupsZoom(z)
 	a.execJS(fmt.Sprintf("window.__studioShell && window.__studioShell.setZoom && window.__studioShell.setZoom(%g)", z))
 }
 

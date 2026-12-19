@@ -27,6 +27,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // A stand-in for pw code's daemon, run by the machine's pw (pw code daemon
@@ -950,10 +952,12 @@ func (d *daemon) startMCP(name string, cfg map[string]any) *mcpConn {
 		cmd.Stderr = &errb
 		in, _ := cmd.StdinPipe()
 		out, _ := cmd.StdoutPipe()
+		memlimit.Prepare(cmd, memlimit.Service)
 		if err := cmd.Start(); err != nil {
 			c.err = err.Error()
 			return c
 		}
+		memlimit.Mark(cmd.Process.Pid, memlimit.Service)
 		c.cmd, c.in, c.out = cmd, in, bufio.NewReader(out)
 		defer func() {
 			if c.err != "" {

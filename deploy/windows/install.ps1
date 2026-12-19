@@ -2,9 +2,11 @@
 # "ACTIVATE Studio" folder of activate-studio-windows-x64.zip), with no
 # administrator rights: the folder is copied to
 # %LOCALAPPDATA%\Programs\ACTIVATE Studio, with a Start menu shortcut and an
-# entry in Settings, Apps, Installed apps that removes it (uninstall.ps1). A
-# copy already there is replaced; the documents, index and settings, which live
-# elsewhere (%LOCALAPPDATA%\ACTIVATE Studio), are kept. Then the app opens.
+# entry in Settings, Apps, Installed apps that removes it (uninstall.ps1), and
+# the background server started at login (the Run key, as the Mac app's
+# LaunchAgent). A copy already there is replaced, its background server
+# stopped first; the documents, index and settings, which live elsewhere
+# (%LOCALAPPDATA%\ACTIVATE Studio), are kept. Then the app opens.
 # One install per user: installing to another -Dest moves the shortcut and the
 # Settings entry to that copy, and leaves the first one's folder in place. A
 # window running from that first folder does not stop it, since only a program
@@ -26,17 +28,34 @@ if (-not (Test-Path -LiteralPath (Join-Path $Src "$Name.exe"))) {
 $Dest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dest).TrimEnd('\')
 $Exe = Join-Path $Dest "$Name.exe"
 
-# A program running from the folder holds its files: the window, and the
-# server or semantic map started from it by hand. Only those are asked, by
-# their path, since a window running from another -Dest's folder does not hold
-# this one's. The path is read in a try: reading it from another user's throws
-# in Windows PowerShell, and this script stops on any error. A path that
-# cannot be read is another user's, not this copy.
-$running = Get-Process -ErrorAction SilentlyContinue | Where-Object {
-  try { $_.Path -and $_.Path.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase) } catch { $false }
+# A program running from the folder holds its files: the window, the
+# background server, and the server or semantic map started from it by hand.
+# Only those are asked, by their path, since a window running from another
+# -Dest's folder does not hold this one's. CIM gives another user's program
+# no path (to an administrator, the path of their own copy, in their
+# profile), where reading it from Get-Process stops with "Access is denied".
+function FromFolder {
+  @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+      $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Dest + '\', [StringComparison]::OrdinalIgnoreCase)
+    })
 }
+function IsBackground($P) { $P.Name -eq "$Name.exe" -and $P.CommandLine -match '--background' }
+# An open window is the person's to close. The background server is stopped
+# here (--stop, which waits for it to end), and any other copy of it from this
+# folder, for another data folder, is ended with its server.
+if (@(FromFolder | Where-Object { $_.Name -eq "$Name.exe" -and -not (IsBackground $_) }).Count -gt 0) {
+  throw "$Name is open from $Dest. Close it, then run install.ps1 again."
+}
+# Only a copy that runs one is asked: an earlier version, without a background
+# server, would take --stop for a launch and open its window.
+if ((Test-Path -LiteralPath $Exe) -and @(FromFolder | Where-Object { IsBackground $_ }).Count -gt 0) {
+  Start-Process -FilePath $Exe -ArgumentList '--stop' -Wait -WindowStyle Hidden
+  foreach ($p in @(FromFolder | Where-Object { IsBackground $_ })) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+  for ($i = 0; $i -lt 40 -and @(FromFolder | Where-Object { $_.Name -eq 'studio-server.exe' }).Count -gt 0; $i++) { Start-Sleep -Milliseconds 250 }
+}
+$running = FromFolder
 if ($running) {
-  throw "A program from $Dest is running. Close it, then run install.ps1 again."
+  throw "A program from $Dest is running ($(($running | ForEach-Object { $_.Name }) -join ', ')). Close it, then run install.ps1 again."
 }
 
 if ([IO.Path]::GetFullPath($Src).TrimEnd('\') -ne $Dest.TrimEnd('\')) {
@@ -83,6 +102,14 @@ $values = @{
 foreach ($k in $values.Keys) { Set-ItemProperty -Path $key -Name $k -Value $values[$k] }
 Set-ItemProperty -Path $key -Name NoModify -Value 1 -Type DWord
 Set-ItemProperty -Path $key -Name NoRepair -Value 1 -Type DWord
+
+# The background server at login, with no window, as the Mac app's LaunchAgent
+# starts its server: the window opens on a server already running, and closing
+# it leaves the server running. It is listed in Task Manager's Startup apps
+# and Settings, Apps, Startup, where it can be turned off.
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+New-Item -Path $run -Force | Out-Null
+Set-ItemProperty -Path $run -Name $Name -Value ('"' + $Exe + '" --background')
 
 # What the app needs from Windows: the window renders in the WebView2 runtime,
 # which Windows 11 ships and Edge installs on Windows 10; on a machine without

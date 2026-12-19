@@ -30,16 +30,16 @@ func TestASweepPrunesTheCachesBesideItsFolders(t *testing.T) {
 	gone := []string{
 		filepath.Join(ext, "alpha", "gone.pdf.txt"),
 		filepath.Join(ext, "alpha", "old.tmp"),
-		filepath.Join(made, "pdf", "alpha", "gone.pdf"),
+		filepath.Join(made, "office", "alpha", "gone.pdf"),
 		filepath.Join(made, "models", "old.tmp"),
 	}
 	kept := []string{
 		filepath.Join(ext, "alpha", "note.md.txt"),
 		filepath.Join(ext, "alpha", "new.tmp"),
-		filepath.Join(made, "pdf", "node_modules", "x", "deck.pdf"),
+		filepath.Join(made, "office", "node_modules", "x", "deck.pdf"),
 		filepath.Join(made, "models", "m.json"),
 		// Another library's are by its own files' paths.
-		filepath.Join(roots.Renderings("u-space-studio@aaaa"), "pdf", "alpha", "gone.pdf"),
+		filepath.Join(roots.Renderings("u-space-studio@aaaa"), "office", "alpha", "gone.pdf"),
 	}
 	hourAgo := time.Now().Add(-61 * time.Minute)
 	for _, p := range append(slices.Clone(gone), kept...) {
@@ -146,17 +146,17 @@ func TestASweepPrunesItsFoldersCachesAndTheWholeHourly(t *testing.T) {
 	now := []string{
 		filepath.Join(ext, "alpha", "gone.pdf.txt"),
 		filepath.Join(ext, "alpha", "old.tmp"),
-		filepath.Join(made, "pdf", "alpha", "gone.pdf"),
+		filepath.Join(made, "office", "alpha", "gone.pdf"),
 		filepath.Join(ext, "beta", "gone.pdf.txt"),
 		filepath.Join(ext, "beta", "inner", "note.md.txt"),
-		filepath.Join(made, "pdf", "beta", "inner", "gone.pdf"),
+		filepath.Join(made, "office", "beta", "inner", "gone.pdf"),
 		filepath.Join(made, "models", "alpha", "old.tmp"),
 	}
 	hourly := []string{
 		filepath.Join(ext, "gone-top.md.txt"),
 		filepath.Join(ext, "old.tmp"),
 		filepath.Join(ext, "alpha", "sub", "gone.pdf.txt"),
-		filepath.Join(made, "pdf", "node_modules", "x", "gone.pdf"),
+		filepath.Join(made, "office", "node_modules", "x", "gone.pdf"),
 		filepath.Join(made, "models", "old.tmp"),
 	}
 	kept := []string{
@@ -165,7 +165,7 @@ func TestASweepPrunesItsFoldersCachesAndTheWholeHourly(t *testing.T) {
 		filepath.Join(ext, "README.md.txt"),
 		filepath.Join(made, "models", "alpha", "m.json"),
 		// Another library's are by its own files' paths.
-		filepath.Join(roots.Renderings("u-space-studio@aaaa"), "pdf", "alpha", "gone.pdf"),
+		filepath.Join(roots.Renderings("u-space-studio@aaaa"), "office", "alpha", "gone.pdf"),
 	}
 	hourAgo := time.Now().Add(-61 * time.Minute)
 	for _, p := range slices.Concat(now, hourly, kept) {
@@ -307,9 +307,9 @@ func TestStoppingASweepStopsItsPrune(t *testing.T) {
 func TestTheMainFoldersRenderingsGoWithIt(t *testing.T) {
 	f := newFixture(t)
 	roots := kb.Roots{IndexBase: f.ix.P.IndexBase}
-	theirs := filepath.Join(roots.Renderings("u-space-studio@aaaa"), "pdf", "a.pdf")
+	theirs := filepath.Join(roots.Renderings("u-space-studio@aaaa"), "office", "a.pdf")
 	write(t, theirs, "theirs")
-	mains := []string{filepath.Join(roots.Renderings(""), "pdf", "a.pdf"), filepath.Join(roots.Renderings(""), "pages", "a.pdf", "p1.png"), roots.ModelCachePath("", "a.stl")}
+	mains := []string{filepath.Join(roots.Renderings(""), "office", "a.pdf"), filepath.Join(roots.Renderings(""), "pages", "a.pdf", "p1.png"), roots.ModelCachePath("", "a.stl")}
 	put := func() {
 		for _, p := range mains {
 			write(t, p, "main's")

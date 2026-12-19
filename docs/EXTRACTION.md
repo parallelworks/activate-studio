@@ -14,6 +14,8 @@ gufi_query -E "SELECT inode, mtime, size, rpath(sname, sroll)||'/'||name FROM vr
 
 The listed paths begin with the index's path. `--strip /index/top` removes that, and `--root /data/top` names the folder the rest is found in. Any other walk that knows the four values can write the list, with another delimiter given by `--delim` (`\t`, `,` and so on).
 
+The program reads each path of the list as the account that runs it, and a path that is a symbolic link, or goes through one, is read where it leads. The query above lists plain files only. For a tree other people can write in, run the program as an account that may read no more than the people who will read its output.
+
 ## Running it
 
 ```sh
@@ -116,7 +118,9 @@ Text files, Office documents (`.docx`, `.pptx`, `.xlsx`, `.doc`), PDFs with a te
 | `tesseract` | OCR of images and of scanned PDF pages | images get text only from a vision model, where one is set; scanned pages give none |
 | `pdftoppm` (poppler) | rendering a thin PDF's pages for OCR | the built-in renderer |
 | `pdftotext`, `pdfinfo` (poppler) | a PDF the converter cannot open; the page count | the built-in reader and page count |
-| `soffice` (LibreOffice, `--soffice`) | a legacy file the built-in readers get nothing from | those files stay without text |
+| `soffice` (LibreOffice, `--soffice`) | an OpenDocument file the built-in reader gets nothing from, given as a copy without what it names outside itself ([REFERENCE.md](REFERENCE.md), Readers); `.doc`, `.xls` and `.ppt` files are read by the built-in readers alone | those files stay without text |
 | a vision model (`ADE_VISION_MODEL` and a gateway key) | describing images | images are read by OCR alone |
+
+`STUDIO_OFFICE_ALONE` and `STUDIO_OFFICE_PAGES` ([MULTI-USER.md](MULTI-USER.md), Office files) are read from the environment the extractor runs in. The Studio passes both to the passes it starts. A pass run by hand (`index-extract`, `studio-server extract`) counts as one for a Studio people sign in to unless `STUDIO_OFFICE_ALONE=1` is set there, and follows `STUDIO_OFFICE_PAGES=off` only where it is set there.
 
 `vectors` needs `gufi_sqlite3` from a GUFI build with sqlite-vec and sqlite-lembed, and a MiniLM GGUF file (see Vectors). `shards` needs the same `gufi_sqlite3` to write `ext_vectors`; without it the shards hold text alone.

@@ -3,6 +3,7 @@ import { type ModelsList, useChat } from '@parallelworks/ui/ai'
 import { useEngine } from '../chatEngine'
 import { onPick, pickedModel } from './newChatPick'
 import { onStart, startOf } from './newChatStart'
+import { SIGNIN_EVENT } from './signIn'
 
 /**
  * pw code runs on its own model (the one Settings names, or the one picked
@@ -78,7 +79,8 @@ export function useModelHeld(): boolean { return useSyncExternalStore(onHeld, mo
 const ASK_AGAIN_MS = 20_000
 
 /** Whether pw code has no model of its own here, asked while `on`: again
- *  when the person comes back, and now and then while it has none. */
+ *  when the person comes back, once pw code is signed in (before that it
+ *  does not say), and now and then while it has none. */
 function useNeedsModel(on: boolean): boolean {
   const [needed, setNeeded] = useState(false)
   useEffect(() => {
@@ -91,8 +93,10 @@ function useNeedsModel(on: boolean): boolean {
     }
     if (!needed) ask()
     const timer = needed ? window.setInterval(ask, ASK_AGAIN_MS) : 0
+    const signedIn = (e: Event) => { if ((e as CustomEvent).detail?.signIn?.state === 'signed_in') ask() }
     document.addEventListener('visibilitychange', ask)
-    return () => { gone = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', ask) }
+    window.addEventListener(SIGNIN_EVENT, signedIn)
+    return () => { gone = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', ask); window.removeEventListener(SIGNIN_EVENT, signedIn) }
   }, [on, needed])
   return needed
 }

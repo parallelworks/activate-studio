@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 )
 
 // fetch_embed.py's download step in Go: a pinned file of embed_deps.json
@@ -45,7 +46,7 @@ var fetchClient = newFetchClient(fetchConnect)
 func newFetchClient(connect time.Duration) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
+			Proxy:                 netx.TransportProxy,
 			DialContext:           (&net.Dialer{Timeout: connect}).DialContext,
 			TLSHandshakeTimeout:   connect,
 			ResponseHeaderTimeout: connect,

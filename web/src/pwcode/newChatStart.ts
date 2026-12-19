@@ -9,7 +9,7 @@ import { NEW_CHAT } from './newChatPick'
 export const STUDIO_MACHINE = 'studio'
 
 /** What the models offered on a machine turn on. */
-export interface MachineFacts { id?: string; claudeCodeAllowed?: boolean; claudeInstalled?: boolean }
+export interface MachineFacts { id?: string; name?: string; claudeCodeAllowed?: boolean; claudeInstalled?: boolean }
 
 export interface NewChatStart {
   /** Another of the person's machines; none is the Studio's own. */
@@ -22,6 +22,34 @@ export interface NewChatStart {
    *  while the machine and the folder are still the ones found for it: the
    *  Studio finds them again, and starts the session nowhere else. */
   library?: { id: string; path: string; machineName: string }
+}
+
+// The machine last chosen for a new chat, kept in this browser as its chip
+// and first message need it, so that both have it before the platform has
+// listed the person's machines. It is the person's who chose it.
+const LAST_MACHINE = 'studio.chat.startMachine'
+let viewer = ''
+
+/** Says whose new chats these are (viewerCache.ts). */
+export function setStartViewer(username: string): void { viewer = username }
+
+/** Where the person's last new chat was set to start, undefined for the
+ *  Studio's own machine. */
+export function lastStart(): NewChatStart | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAST_MACHINE) ?? 'null') as { by?: string; start?: NewChatStart } | null
+    if (!v || v.by !== viewer || typeof v.start?.machine?.id !== 'string') return undefined
+    const { id, name, claudeCodeAllowed, claudeInstalled } = v.start.machine
+    return { machine: { id, name, claudeCodeAllowed, claudeInstalled }, ...(typeof v.start.folder === 'string' && v.start.folder ? { folder: v.start.folder } : {}) }
+  } catch { return undefined }
+}
+
+/** Keeps it for the next new chat; {} is the Studio's own machine. */
+export function rememberStart({ machine, folder }: NewChatStart): void {
+  try {
+    if (!machine) localStorage.removeItem(LAST_MACHINE)
+    else localStorage.setItem(LAST_MACHINE, JSON.stringify({ by: viewer, start: { machine, ...(folder ? { folder } : {}) } }))
+  } catch { /* storage unavailable: the choice lasts for this chat */ }
 }
 
 const starts = new Map<string, NewChatStart>()
@@ -124,6 +152,11 @@ export function startOf(conversationId: string | null | undefined): NewChatStart
   // One from the Library is the new chat's alone (bindLibraryStart).
   const next = starts.get(NEW_CHAT)
   return next && !next.library ? next : NONE
+}
+
+/** Whether where the chat starts has been set, to the default or not. */
+export function hasStart(conversationId: string | null | undefined): boolean {
+  return starts.has(conversationId ?? NEW_CHAT) || (!!conversationId && !!starts.get(NEW_CHAT) && !starts.get(NEW_CHAT)?.library)
 }
 
 /** Gives the new chat's start from the Library to the conversation made

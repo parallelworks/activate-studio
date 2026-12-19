@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/office"
 )
 
 // extractors.ts: which readers this host has for each kind of file, so a
@@ -68,7 +69,7 @@ type Report struct {
 type probed struct {
 	tools                   extract.Tools
 	brew, soffice, tessPath string
-	apt                     bool
+	apt, winget             bool
 }
 
 var (
@@ -90,6 +91,10 @@ func getProbe() *probed {
 		}
 		_, err := exec.LookPath("apt-get")
 		p.apt = err == nil
+		if runtime.GOOS == "windows" {
+			_, err = exec.LookPath("winget")
+			p.winget = err == nil
+		}
 		probe = p
 	}
 	return probe
@@ -122,7 +127,15 @@ func strPtr(s string) *string {
 	return &s
 }
 
-func installCommand(tool, brew string, apt bool) *string {
+func installCommand(tool, brew string, apt, winget bool) *string {
+	if runtime.GOOS == "windows" {
+		// LibreOffice's own package; its installer puts it where
+		// InstalledSoffice looks. Poppler has no package of its maker's.
+		if winget && tool == "libreoffice" {
+			return strPtr("winget install --id TheDocumentFoundation.LibreOffice -e")
+		}
+		return nil
+	}
 	if runtime.GOOS == "darwin" {
 		if brew == "" {
 			return nil
@@ -138,9 +151,9 @@ func installCommand(tool, brew string, apt bool) *string {
 	return nil
 }
 
-func installInfo(tesseract, poppler, soffice, scanOCR bool, brew string, apt bool) InstallInfo {
+func installInfo(tesseract, poppler, soffice, scanOCR bool, brew string, apt, winget bool) InstallInfo {
 	item := func(name, adds, tool string) InstallItem {
-		cmd := installCommand(tool, brew, apt)
+		cmd := installCommand(tool, brew, apt, winget)
 		var link *string
 		if cmd == nil && runtime.GOOS == "darwin" {
 			link = strPtr("https://brew.sh")
@@ -184,6 +197,18 @@ func ExtractorReportFor(o ReaderOptions, projectRoot string) Report {
 		sofficeNote = "Found at " + p.soffice + "."
 	} else if runtime.GOOS == "darwin" {
 		sofficeNote = "Not found in /Applications/LibreOffice.app. Office files are still read; install LibreOffice for their previews."
+	} else if runtime.GOOS == "windows" {
+		sofficeNote = `Not found in Program Files\LibreOffice or on the PATH. Office files are still read; install LibreOffice for their previews.`
+	}
+	sofficeFor := "previews of Office documents, and .doc, .ppt, .xls and OpenDocument files the readers above cannot read"
+	switch {
+	case office.Off():
+		sofficeFor, sofficeNote = "nothing on this Studio", "Turned off here ("+office.PagesEnv+"), so Office documents show their text and not their pages."
+	case !office.OldFormats():
+		if p.soffice != "" {
+			sofficeNote += " Not used for .doc, .xls and .ppt files, as people sign in here."
+		}
+		sofficeFor = "previews of .docx, .xlsx, .pptx and OpenDocument files, and OpenDocument files the reader above cannot read"
 	}
 	pdftotextNote := "Not installed (poppler). Not needed while downmark reads PDFs."
 	if p.tools.Pdftotext != "" {
@@ -197,7 +222,7 @@ func ExtractorReportFor(o ReaderOptions, projectRoot string) Report {
 		{"xlrd", true, ".xls", "Part of the Studio. Reads Excel 97-2003 workbooks.", false},
 		{"olefile", true, ".ppt", "Part of the Studio. Reads PowerPoint 97-2003 slides and speaker notes.", false},
 		{"Mail reader", true, ".emlx, .eml", "Part of the Studio. Reads Apple Mail messages and .eml files: headers, body and attachment names.", false},
-		{"LibreOffice", p.soffice != "", "previews of Office documents, and .doc, .ppt, .xls and OpenDocument files the readers above cannot read", sofficeNote, false},
+		{"LibreOffice", p.soffice != "", sofficeFor, sofficeNote, false},
 		{"tesseract", tess != "", "text inside images and scanned PDF pages (OCR)", tessNote, false},
 	}
 	formats := []FormatReadiness{}
@@ -205,11 +230,15 @@ func ExtractorReportFor(o ReaderOptions, projectRoot string) Report {
 		formats = append(formats, FormatReadiness{".pdf, .docx, .pptx, .xlsx, .doc", []string{}, false, "The index depth is Names, so these index by name only."})
 	} else {
 		formats = append(formats, FormatReadiness{".docx, .pptx, .xlsx", []string{"downmark"}, true, "Read by downmark, with a standard-library reader for any it cannot."})
-		lo := []string{}
-		if o.LegacyOffice && p.soffice != "" {
+		// What LibreOffice reads of the formats it is given here.
+		lo, old := []string{}, []string{}
+		if o.LegacyOffice && p.soffice != "" && !office.Off() {
 			lo = []string{"LibreOffice"}
+			if office.OldFormats() {
+				old = lo
+			}
 		}
-		doc := append([]string{"downmark"}, lo...)
+		doc := append([]string{"downmark"}, old...)
 		formats = append(formats, FormatReadiness{".doc", doc, true, "Read by " + strings.Join(doc, ", then ") + "."})
 		scans := ""
 		if o.OCR && tess != "" {
@@ -219,7 +248,7 @@ func ExtractorReportFor(o ReaderOptions, projectRoot string) Report {
 		odf := append([]string{"OpenDocument reader"}, lo...)
 		formats = append(formats, FormatReadiness{".odt, .ods, .odp", odf, true, "Read by " + strings.Join(odf, ", then ") + ": text, tables, slides and speaker notes."})
 		for _, f := range [][2]string{{".xls", "xlrd"}, {".ppt", "olefile"}} {
-			r := append([]string{f[1]}, lo...)
+			r := append([]string{f[1]}, old...)
 			formats = append(formats, FormatReadiness{f[0], r, true, "Read by " + strings.Join(r, ", then ") + "."})
 		}
 		formats = append(formats, FormatReadiness{".emlx, .eml", []string{"Mail reader"}, true, "Read by the Mail reader: headers, body and attachment names."})
@@ -245,5 +274,5 @@ func ExtractorReportFor(o ReaderOptions, projectRoot string) Report {
 			missing = append(missing, f)
 		}
 	}
-	return Report{ex, formats, missing, installInfo(tess != "", p.tools.Pdftotext != "" && p.tools.Pdftoppm != "", p.soffice != "", tess != "", p.brew, p.apt)}
+	return Report{ex, formats, missing, installInfo(tess != "", p.tools.Pdftotext != "" && p.tools.Pdftoppm != "", p.soffice != "", tess != "", p.brew, p.apt, p.winget)}
 }

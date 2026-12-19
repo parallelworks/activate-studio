@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/nodeproc"
 	"github.com/parallelworks/activate-studio/server-go/internal/server"
@@ -77,6 +79,16 @@ func run() int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// The Studio's memory limit, from Settings, Indexing where an
+	// administrator set it there, else the deployment's: Govern keeps the
+	// server and what it starts under it, and follows a change at once.
+	memlimit.Init(filepath.Join(cfg.IndexBase, "memory-limit"))
+	if err := memlimit.Err(); err != nil {
+		log.Warn("memory limit: " + err.Error() + "; the Studio runs without one")
+	}
+	memlimit.KeepTemp(cfg.IndexBase, log)
+	go memlimit.Govern(ctx, log)
 
 	front, nodeEnv, err := identityFront(cfg, log)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
@@ -22,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode/pwcodetest"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 )
 
 // A cluster's daemon is reached over `pw ssh … pw code daemon proxy`; here
@@ -350,5 +352,37 @@ func TestRoutes(t *testing.T) {
 	}
 	if c, b := do("POST", "/api/agent-sites/local/sessions/s1/interrupt", ""); c != 200 || b != `{"ok":true}` {
 		t.Fatal(c, b)
+	}
+}
+
+// The folder a chat works in is made through connections the machine drops
+// before the login; one that drops them all is named in plain words, and a
+// command that failed there is not run again.
+func TestMakeWorkspaceThroughDroppedConnections(t *testing.T) {
+	was := pwssh.Waits
+	pwssh.Waits = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { pwssh.Waits = was })
+	const drop = "2026-12-15T18:02:11Z [ERROR] failed to start SSH connection: ssh: handshake failed: EOF"
+	run := func(drops int, then string) (string, string, int) {
+		dir := t.TempDir()
+		count, fake := filepath.Join(dir, "n"), filepath.Join(dir, "pw")
+		os.WriteFile(fake, []byte(fmt.Sprintf("#!/bin/sh\necho x >> %s\nif [ $(wc -l < %s) -le %d ]; then echo '%s' >&2; exit 1; fi\n%s\n", count, count, drops, drop, then)), 0o755)
+		f := newFixture(t, map[string]string{"PW_CLI": fake})
+		ws, err := f.s.MakeWorkspace(context.Background(), "pw://u/cluster-a", "user-key", "~/studio-chat")
+		b, _ := os.ReadFile(count)
+		said := ""
+		if err != nil {
+			said = err.Error()
+		}
+		return ws, said, strings.Count(string(b), "x")
+	}
+	if ws, said, n := run(2, "echo /home/u/studio-chat"); ws != "/home/u/studio-chat" || said != "" || n != 3 {
+		t.Error(ws, said, n)
+	}
+	if _, said, n := run(99, ""); said != "cluster-a is not accepting connections now. Try again in a minute." || n != 4 {
+		t.Error(said, n)
+	}
+	if _, said, n := run(0, "echo '2026-12-15T18:02:11Z [ERROR] no space left on device' >&2; exit 1"); said != "cluster-a: no space left on device" || n != 1 {
+		t.Error(said, n)
 	}
 }

@@ -174,7 +174,7 @@ type Extractor struct {
 	shared   *downmark.Engine
 	version  string
 	external map[string]*External
-	profiles chan string // LibreOffice profiles, one per conversion at a time
+	converts chan struct{} // LibreOffice conversions at once
 	tmpRoot  string
 }
 
@@ -206,10 +206,7 @@ func New(opt Options) (*Extractor, error) {
 			x.opt.Soffice = ""
 		}
 	}
-	x.profiles = make(chan string, x.jobs)
-	for i := 0; i < x.jobs; i++ {
-		x.profiles <- filepath.Join(os.TempDir(), fmt.Sprintf("studio-soffice-%d-%d", os.Getpid(), i))
-	}
+	x.converts = make(chan struct{}, x.jobs)
 	return x, nil
 }
 

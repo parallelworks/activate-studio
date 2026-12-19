@@ -49,7 +49,7 @@ func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
 		}
 	}
 	made := kb.Roots{IndexBase: ix.P.IndexBase}.Renderings("")
-	ix.pruneCache(ctx, filepath.Join(made, "pdf"), ".pdf", rel, deep, false)
+	ix.pruneCache(ctx, filepath.Join(made, "office"), ".pdf", rel, deep, false)
 	ix.pruneCache(ctx, filepath.Join(made, "models"), ".json", rel, deep, false)
 }
 
@@ -874,6 +874,10 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	if !exists(ix.P.DepthState) {
 		ix.pendingDepthChange(ix.Settings.Get("kb"))
 	}
+	// First, so it does not wait for a long sync.
+	if err := ix.applyLinks(ctx); err != nil {
+		log("index: links that lead outside the library: " + err.Error())
+	}
 	ix.indexOnLaunch()
 	wait := func() time.Duration { return time.Duration(max(ix.sweepInterval(), 60) * float64(time.Second)) }
 	ix.mu.Lock()
@@ -891,6 +895,10 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 		ix.mu.Lock()
 		ix.status.SweepIntervalSec = sec
 		ix.mu.Unlock()
+		// Again, where a folder could not be written at the start.
+		if err := ix.applyLinks(ctx); err != nil {
+			log("index: links that lead outside the library: " + err.Error())
+		}
 		if sec > 0 && !ix.Running() {
 			ix.Sweep(ctx, log)
 			if afterSweep != nil {
@@ -1043,15 +1051,7 @@ func lookSoffice() string {
 	if p, err := exec.LookPath("soffice"); err == nil {
 		return p
 	}
-	if runtime.GOOS == "darwin" {
-		home, _ := os.UserHomeDir()
-		for _, app := range []string{"/Applications/LibreOffice.app", filepath.Join(home, "Applications", "LibreOffice.app")} {
-			if bin := filepath.Join(app, "Contents", "MacOS", "soffice"); exists(bin) {
-				return bin
-			}
-		}
-	}
-	return ""
+	return kb.InstalledSoffice(runtime.GOOS, os.Getenv)
 }
 
 // logInfo is the server's own log (Node's console), not the index log.

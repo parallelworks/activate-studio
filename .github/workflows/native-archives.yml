@@ -1,0 +1,199 @@
+# Build GUFI for the Windows app, or GUFI or tesseract for the Linux app,
+# and, for a tag naming it, attach the archive to that tag's release, from
+# where windows-app.yml (GUFI_WINDOWS_RELEASE) and linux-app.yml
+# (GUFI_LINUX_RELEASE, OCR_LINUX_RELEASE) take it instead of building it on
+# every run, as mac-app.yml takes GUFI and OCR from gufi-macos and ocr-macos
+# releases. The builds are the ones windows-app and linux-app run when they
+# have no release to take: deploy/windows/build_gufi.sh in Cygwin, and
+# deploy/linux/build_gufi.sh (GUFI_LEMBED=0) or build_ocr.sh in Rocky Linux 8.
+# Those workflows test the apps made with them; this one only builds.
+#
+#   workflow_dispatch          : build the archive asked for
+#   push of a gufi-KEY-windows : build GUFI for Windows, then release it
+#   push of a gufi-KEY-linux   : build GUFI for Linux, then release it
+#   push of an ocr-KEY-linux   : build tesseract for Linux, then release it
+#
+# KEY is deploy/common/native_key.sh's for the tagged commit; the release job
+# refuses any other name. To move an app to a new build: push the tag from a
+# commit with the change, then put the tag and the archive's SHA-256 (in the
+# release, and in this run's summary) in that app's workflow.
+name: native-archives
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive:
+        description: The archive to build
+        type: choice
+        options: [gufi-windows, gufi-linux, ocr-linux]
+  push:
+    tags: ["gufi-*-windows", "gufi-*-linux", "ocr-*-linux"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-archives-${{ github.ref }}-${{ inputs.archive }}
+  cancel-in-progress: false
+
+env:
+  # As in linux-app.yml: the key names it, so the two must agree for
+  # linux-app to take the release.
+  BUILD_IMAGE: rockylinux:8
+
+jobs:
+  # Which archive, from the tag or the input, and its key here.
+  which:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      archive: ${{ steps.which.outputs.archive }}
+      component: ${{ steps.which.outputs.component }}
+      system: ${{ steps.which.outputs.system }}
+      key: ${{ steps.which.outputs.key }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the archive and its key
+        id: which
+        env:
+          INPUT: ${{ inputs.archive }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$TAG" ]; then
+            component="${TAG%%-*}" system="${TAG##*-}"
+          else
+            component="${INPUT%%-*}" system="${INPUT##*-}"
+          fi
+          case "$component-$system" in
+            gufi-windows | gufi-linux | ocr-linux) ;;
+            *) echo "::error::no archive $component-$system"; exit 1 ;;
+          esac
+          key="$(bash deploy/common/native_key.sh "$component-$system")"
+          { echo "archive=$component-$system"; echo "component=$component"; echo "system=$system"; echo "key=$key"; } >>"$GITHUB_OUTPUT"
+          echo "$component for $system: key $key, release name $component-$key-$system" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    needs: which
+    if: needs.which.outputs.archive == 'gufi-windows'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      # Cygwin's bash runs the scripts, which must keep their LF line ends.
+      - name: line ends
+        run: git config --global core.autocrlf input
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the Cygwin packages
+        id: packages
+        shell: bash
+        run: echo "list=$(cat deploy/windows/cygwin_packages)" >>"$GITHUB_OUTPUT"
+      - uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7.0.0
+        with:
+          packages: ${{ steps.packages.outputs.list }}
+      - name: build gufi in Cygwin
+        shell: C:\cygwin\bin\bash.exe --noprofile --norc -o igncr -eo pipefail '{0}'
+        run: |
+          export PATH="/usr/local/bin:/usr/bin:$(cygpath -u "$SYSTEMROOT")/system32"
+          cd "$(cygpath -u "$GITHUB_WORKSPACE")"
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          OUT_DIR="$tmp/out" WORK="$tmp/work" CACHE_DIR="$tmp/cache" JOBS="$(nproc)" bash deploy/windows/build_gufi.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive
+          path: |
+            ${{ runner.temp }}/out/gufi-windows-x64.zip
+            ${{ runner.temp }}/out/gufi-windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  linux:
+    needs: which
+    if: needs.which.outputs.system == 'linux'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build ${{ needs.which.outputs.component }} in Rocky Linux 8
+        env:
+          COMPONENT: ${{ needs.which.outputs.component }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
+            -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=0 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/deploy/linux/build_$COMPONENT.sh"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive
+          path: |
+            ${{ runner.temp }}/out/*.tar.gz
+            ${{ runner.temp }}/out/*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  # Only this job can write to the repository, and it runs no build code.
+  release:
+    needs: [which, windows, linux]
+    if: >-
+      !cancelled() && github.ref_type == 'tag'
+      && (needs.windows.result == 'success' || needs.linux.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write     # create the release and upload its assets
+    steps:
+      # GitHub's API and uploads, and the artifact storage.
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            uploads.github.com:443
+            results-receiver.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive
+          path: archive
+
+      - name: attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          COMPONENT: ${{ needs.which.outputs.component }}
+          SYSTEM: ${{ needs.which.outputs.system }}
+          KEY: ${{ needs.which.outputs.key }}
+        run: |
+          set -euo pipefail
+          want="$COMPONENT-$KEY-$SYSTEM"
+          [ "$TAG" = "$want" ] || { echo "::error::the tag for these scripts and pins is $want, not $TAG"; exit 1; }
+          cd archive
+          sha256sum -c ./*.sha256
+          files=(*)
+          case "$COMPONENT-$SYSTEM" in
+            gufi-windows) what="GUFI for the Windows app (x64; the ARM64 app runs it emulated), built in Cygwin by deploy/windows/build_gufi.sh" var=GUFI_WINDOWS ;;
+            gufi-linux) what="GUFI for the Linux app (x86_64, without sqlite-lembed and llama.cpp), built in $BUILD_IMAGE by deploy/linux/build_gufi.sh" var=GUFI_LINUX ;;
+            ocr-linux) what="tesseract and leptonica for the Linux app (x86_64), built in $BUILD_IMAGE by deploy/linux/build_ocr.sh" var=OCR_LINUX ;;
+          esac
+          sum="$(cut -d' ' -f1 ./*.sha256)"
+          # A prerelease that is never "latest": the app's installer and its
+          # update check read the latest release, which stays the app's.
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+              --title "$COMPONENT for $SYSTEM ($TAG)" \
+              --notes "$what. In its app's workflow: ${var}_RELEASE: $TAG and ${var}_SHA256: $sum"
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          echo "${var}_RELEASE: $TAG, ${var}_SHA256: $sum" | tee -a "$GITHUB_STEP_SUMMARY"

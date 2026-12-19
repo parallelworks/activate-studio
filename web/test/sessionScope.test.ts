@@ -51,6 +51,8 @@ const ALLOWED = new Set([
   ".chat-canvas[data-engine='pwcode'] .chat-composer:not(.pwcode-session *) [class*='justify-end'] > :is(button[aria-haspopup='dialog'], span.cursor-default)",
   ".chat-composer:not(.pwcode-session *) [class*='shrink-[10]']:has(> .pwcode-new-model)",
   '.xfer-list > [class*="callout"]',
+  // A long address breaks in a session's card that asks for an answer too.
+  "[data-testid='approval-part']",
 ])
 
 describe('the Studio\'s restyles of the package\'s chat', () => {

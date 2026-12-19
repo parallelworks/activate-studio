@@ -92,10 +92,10 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 	viaVt := map[string]map[string]bool{"fts": {}, "names": {}}
 	vtHits := map[string][]gufi.SearchHit{}
 	var vmu sync.Mutex
-	across := func(which, sql string, members []libraries.Library, cap int, hit func([]string, string) gufi.SearchHit) {
+	across := func(which, init, sql string, members []libraries.Library, cap int, hit func([]string, string) gufi.SearchHit) {
 		items := make([]VtItem, len(members))
 		for i, l := range members {
-			items[i] = VtItem{Lib: l, Plan: gufi.Plan{Stages: gufi.Stages{E: sql}, Columns: []string{}}}
+			items[i] = VtItem{Lib: l, Plan: gufi.Plan{Stages: gufi.Stages{I: init, E: sql}, Columns: []string{}}}
 		}
 		r, err := e.RunAcross(ctx, items, nil)
 		if err != nil {
@@ -130,11 +130,14 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 	var wg sync.WaitGroup
 	if bare, ok := gufi.FtsExprBare(q); ok && bare != "" && len(ftsLibs) > 1 {
 		wg.Add(1)
-		go func() { defer wg.Done(); across("fts", gufi.FtsSQL(bare, limit), ftsLibs, limit*3, FtsHit) }()
+		go func() {
+			defer wg.Done()
+			across("fts", gufi.WordsInit, gufi.FtsSQL(bare, limit), ftsLibs, limit*3, FtsHit)
+		}()
 	}
 	if nSQL := gufi.NamesSQL(q, nameLimit); nSQL != "" {
 		wg.Add(1)
-		go func() { defer wg.Done(); across("names", nSQL, libs, nameLimit, NameHit) }()
+		go func() { defer wg.Done(); across("names", "", nSQL, libs, nameLimit, NameHit) }()
 	}
 	wg.Wait()
 	deadline := e.TimeLimitMs(o)

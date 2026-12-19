@@ -1,7 +1,7 @@
 import type { PwCodePlatformModelList } from '@parallelworks/code'
 import { useChat } from '@parallelworks/ui/ai'
 import { useEffect, useMemo, useState } from 'react'
-import { heldModels } from '../ownModel'
+import { heldModels, useHeldModelCount } from '../ownModel'
 
 /** Model sources that are not ACTIVATE: their models are not ones pw code can run. */
 const NOT_ACTIVATE = new Set(['endpoint', 'env-endpoint', 'admin-endpoint', 'sidecar', 'none'])
@@ -30,6 +30,20 @@ export function forgetModelSource(): void {
   modelSource.value = null
   modelSource.at = 0
   modelSource.read = null
+}
+
+/** The one model a new chat held for want of one can choose, '' where there
+ *  are several or none, or where they come from is not known to be ACTIVATE. */
+export function useOnlyHeldModel(): string {
+  const count = useHeldModelCount()
+  const [source, setSource] = useState<string | null>(() => modelSource.value)
+  useEffect(() => {
+    if (count !== 1) return
+    let gone = false
+    readModelSource().then(v => { if (!gone) setSource(v) }, () => {})
+    return () => { gone = true }
+  }, [count])
+  return count === 1 && source !== null && !NOT_ACTIVATE.has(source) ? heldModels()?.[0]?.id ?? '' : ''
 }
 
 /**

@@ -48,6 +48,9 @@ func (m *Module) pwcodeDeviceRoutes(h func(pattern string, fn func(http.Response
 		}
 		d := pwSites().Daemon
 		st, err := d.StartDeviceSignIn(cluster, key, u.Username, name, deviceWait, func() {
+			// What pw code there could not say while it had no sign-in.
+			d.ForgetRefused(d.Remote(cluster, key))
+			m.forgetPWCodeAvailability(u.ID)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			n, failed, err := d.ReauthenticateLive(ctx, cluster, key)

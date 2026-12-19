@@ -512,6 +512,16 @@ async function errorOf(res: Response, what: string): Promise<string> {
  *  files keep their names but are not read. */
 export interface AllSkipLists { dirs: string[]; types: string[]; default: string[] }
 
+/** The main library's links that lead outside it (GET /api/index/links):
+ *  whether they are held to folders, those folders, and the links not
+ *  opened (at most the first 200 of count). */
+export interface LibraryLinksState {
+  held: boolean
+  folders: string[]
+  count: number
+  refused: { path: string; target: string; own?: boolean }[]
+}
+
 /** What one library leaves out, and whether each list is its own or the
  *  list for all, which it follows. */
 export interface SkipLists {
@@ -1215,6 +1225,9 @@ export const api = {
   /** The lists for all libraries of what is left out (GET /api/index/skip). */
   indexSkip: () => getJson<AllSkipLists>('/api/index/skip'),
   saveIndexSkip: (lists: { dirs?: string[]; types?: string[] }) => sendJson<AllSkipLists>('PUT', '/api/index/skip', lists),
+  /** For administrators: links of the main library that lead outside it. */
+  libraryLinks: () => getJson<LibraryLinksState>('/api/index/links'),
+  saveLibraryLinks: (folders: string[]) => sendJson<LibraryLinksState>('PUT', '/api/index/links', { folders }),
   /** What one library the Studio builds leaves out. */
   librarySkip: (id: string) => getJson<SkipLists>(`/api/libraries/${encodeURIComponent(id)}/skip`),
   /** Lists of its own ({dirs}, {types}), or {follow: true} for the lists for all. */
@@ -1233,6 +1246,10 @@ export const api = {
     return res.text()
   },
   indexSettings: () => getJson<IndexSettingsInfo>('/api/index/settings'),
+  /** The Studio's memory limit, what it holds now, and what was stopped for it. */
+  memory: () => getJson<MemoryInfo>('/api/memory'),
+  /** A share ("50%"), an amount ("6G"), "off", or "" for the deployment's. */
+  setMemoryLimit: (limit: string) => putJson<MemoryInfo>('/api/memory', { limit }),
   /** The name the person gives a library, or null for the one it had. Its
    *  id, index and everything kept under them stay. */
   renameLibrary: (id: string, name: string | null) =>
@@ -1672,3 +1689,16 @@ export function forgetModels(): void { modelsLast = null; modelsAt = 0 }
 /** The machine a person's library is on, as the server names it (machine;
  *  reached or site from a server that does not say). */
 export const userMachine = (u: Pick<UserLibrary, 'site' | 'machine' | 'reached'>): string => u.machine ?? u.reached ?? u.site
+
+/** GET /api/memory. */
+export interface MemoryInfo {
+  limit: { limit: number; of: string; source: 'default' | 'deployment' | 'app'; locked: boolean; total: number; error?: string }
+  used: { studio: number; server: number; byClass?: Record<string, number>; computerLow: boolean; pressure: number; available: number; at: string }
+  stops: { pid: number; name: string; class: string; rss: number; total: number; limit: number; computerLow: boolean; at: string }[]
+  /** Whether the Studio measures and stops what it starts here (Linux). */
+  governed: boolean
+  /** Whether this person may change it: an administrator, and not locked. */
+  canChange?: boolean
+  /** The least limit the server takes. */
+  floor?: number
+}

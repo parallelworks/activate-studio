@@ -129,7 +129,11 @@ test('Query compiles the kept labels into its SQL for that library, and not the 
   assert.ok(e.includes(`IN ('${path.resolve(IDX)}/reports/q3.md')`), e)
   // A folder label becomes a path prefix.
   const fin = await app.inject({ method: 'POST', url: '/api/query/sql', payload: { builder: { ...builder, filters: [{ field: 'label', op: 'eq', value: 'finance' }] }, library: 'site' } })
-  assert.ok(fin.json().stages.find(s => s.flag === '-E').sql.includes(`LIKE '${path.resolve(IDX)}/reports/%'`))
+  // LIKE's own wildcards in the path are escaped: a temp folder's name may hold
+  // an underscore (macOS runners' /var/folders/… often do).
+  const like = `${path.resolve(IDX)}/reports`.replace(/([%_])/g, '\\$1')
+  const finSql = fin.json().stages.find(s => s.flag === '-E').sql
+  assert.ok(finSql.includes(`LIKE '${like}/%' ESCAPE`), finSql)
   // On the main library the kept labels play no part.
   const main = await app.inject({ method: 'POST', url: '/api/query/sql', payload: { builder } })
   assert.ok(!main.json().stages.find(s => s.flag === '-E').sql.includes(path.resolve(IDX)))

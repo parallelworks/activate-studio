@@ -82,6 +82,8 @@ func (s *routes) localMachine(ctx context.Context, c pwcode.Client) (Machine, er
 		MachineID       string   `json:"machineId"`
 		Hostname        string   `json:"hostname"`
 		PermissionModes []string `json:"permissionModes"`
+		ClaudeAllowed   bool     `json:"claudeCodeAllowed"`
+		ClaudeInstalled bool     `json:"claudeInstalled"`
 	}
 	if err := call(ctx, c, "/v1/status", &st); err != nil {
 		return Machine{}, err
@@ -90,7 +92,8 @@ func (s *routes) localMachine(ctx context.Context, c pwcode.Client) (Machine, er
 	if id == "" {
 		id = agentsites.Local
 	}
-	return Machine{ID: id, Name: LocalName, Kind: "local", Hostname: st.Hostname, Status: "connected", DaemonID: st.MachineID, PermissionModes: st.PermissionModes}, nil
+	return Machine{ID: id, Name: LocalName, Kind: "local", Hostname: st.Hostname, Status: "connected", DaemonID: st.MachineID, PermissionModes: st.PermissionModes,
+		ClaudeAllowed: st.ClaudeAllowed, ClaudeInstalled: st.ClaudeInstalled}, nil
 }
 
 func (s *routes) localList(r *http.Request, c pwcode.Client) (any, error) {

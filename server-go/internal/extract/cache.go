@@ -281,6 +281,16 @@ func Current(file, src string, st os.FileInfo) (bool, int64) {
 	return decide(file, src, st, false)
 }
 
+// Of reports whether an entry is the text of the file src whose stat is st:
+// Current, or an entry from before the stamp that decide would stamp.
+func Of(file, src string, st os.FileInfo) bool {
+	if ok, _ := Current(file, src, st); ok {
+		return true
+	}
+	est, err := os.Stat(file)
+	return err == nil && EntryStamp(file) == "" && !est.ModTime().Before(st.ModTime())
+}
+
 // decide is fresh's and Current's rule. An entry is current while it is
 // newer than its source's last change (the entry is written after the
 // source is read, so nothing has touched the source since), with no read.

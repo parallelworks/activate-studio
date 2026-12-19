@@ -1577,6 +1577,13 @@ a.identity-btn { text-decoration: none; }
   font-size: 11px; font-weight: 600; line-height: 16px; color: var(--pw-text); white-space: nowrap;
 }
 
+/* A long address breaks inside its message instead of running out of it or
+   scrolling the chat sideways. The thread's rule leaves the width a table's
+   column asks for as it is (the chat tables' rules above); in a card that
+   asks for an answer, whose rows are flex items, the address gives way too. */
+.chat-thread { overflow-wrap: break-word; }
+[data-testid='approval-part'], .tool-approval { overflow-wrap: anywhere; }
+
 /* The alternative a held call allows (destroy instead of stop), under the
    chat package's approval block. */
 .tool-approval-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -2px 0 8px; }
@@ -2515,6 +2522,10 @@ a.identity-btn { text-decoration: none; }
 .leave-out-names code { font-size: 12px; }
 .leave-out-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .leave-out-edit { display: grid; gap: 12px; }
+.lib-links { font-size: 13px; }
+.lib-links ul { margin: 6px 0 0; padding-left: 18px; max-height: 260px; overflow: auto; }
+.lib-links li { overflow-wrap: anywhere; }
+.lib-links code { font-size: 12px; }
 .lib-card-foot > :last-child { margin-left: auto; }
 .lib-depth-note { font-size: 12px; margin: 8px 0 0; max-width: var(--settings-measure); }
 .lib-no { color: var(--pw-muted); }
@@ -3445,7 +3456,11 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .machine-signin-recheck { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
 .machine-signin-recheck > button { flex: none; width: auto; white-space: nowrap; }
 .machine-signin-device { margin: 2px 0 8px; }
+.second-sign-in { margin-top: 12px; }
 .machine-signin-byhand { margin: 2px 0 6px; }
+.pwcode-unsent { margin: 8px 12px; font-size: 12px; }
+.pwcode-unsent > summary { cursor: pointer; width: fit-content; }
+.pwcode-unsent code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .machine-signin-byhand > summary { cursor: pointer; width: fit-content; }
 .machine-signin-byhand[open] > summary { margin-bottom: 4px; }
 .machine-signin-device > button { width: auto; white-space: nowrap; }

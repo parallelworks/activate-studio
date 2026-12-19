@@ -27,14 +27,23 @@ func (r Roots) remoteCopies(libID string) string {
 // previewSource is the file a preview route reads: the file itself on
 // this host, or for a library on another system the fetched copy. fresh
 // fetches it again even when a copy is kept.
-func (m *Module) previewSource(r *http.Request, fresh bool) (Library, string, string, error) {
+func (m *Module) previewSource(r *http.Request, fresh bool) (*Source, error) {
 	lib, err := m.lib(r, body{})
 	if err != nil {
-		return Library{}, "", "", err
+		return nil, err
 	}
 	if !lib.Elsewhere() {
 		return m.sourceFile(r)
 	}
+	lib, rel, abs, err := m.remoteCopy(r, lib, fresh)
+	if err != nil {
+		return nil, err
+	}
+	return openSource(lib, rel, abs, m.Roots.remoteCopies(lib.StateKey()))
+}
+
+// remoteCopy is previewSource's copy of a file on another system.
+func (m *Module) remoteCopy(r *http.Request, lib Library, fresh bool) (Library, string, string, error) {
 	if LibraryResolver == nil {
 		return Library{}, "", "", Error(409, "%s has no files on this host", lib.Label)
 	}

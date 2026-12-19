@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // maxUploadBytes is the most one file may hold in a request that carries
@@ -77,7 +79,7 @@ func (f *Files) TargetDir(rel string) (abs, cleaned string, err error) {
 	if abs, cleaned, err = f.uploadDir(rel); err != nil {
 		return "", "", err
 	}
-	return abs, cleaned, os.MkdirAll(abs, 0o777)
+	return abs, cleaned, reach.MkdirAll(f.Roots.KBRoot, abs, 0o777)
 }
 
 // uploadDir resolves an upload's directory, refusing machinery and hidden
@@ -155,11 +157,11 @@ func (f *Files) upload(r *http.Request, dir string, noReplace bool) (saved []str
 			return saved, cleaned, err
 		}
 		dest := filepath.Join(abs, rel)
-		if err := os.MkdirAll(filepath.Dir(dest), 0o777); err != nil {
+		if err := reach.MkdirAll(f.Roots.KBRoot, filepath.Dir(dest), 0o777); err != nil {
 			return saved, cleaned, err
 		}
 		rewrote := f.rewriting(path.Join(cleaned, rel), dest)
-		if err := saveLimited(dest, part, maxUploadBytes, noReplace); err != nil {
+		if err := f.change(dest, func(p string) error { return saveLimited(p, part, maxUploadBytes, noReplace) }); err != nil {
 			return saved, cleaned, err
 		}
 		rewrote()
@@ -368,11 +370,9 @@ func (f *Files) fetchURL(ctx context.Context, raw, dir string, client *http.Clie
 			name += ".txt"
 		}
 	}
-	if noReplace {
-		if err := saveLimited(filepath.Join(abs, name), bytes.NewReader(data), int64(len(data)), true); err != nil {
-			return "", "", err
-		}
-	} else if err := os.WriteFile(filepath.Join(abs, name), data, 0o666); err != nil {
+	if err := f.change(filepath.Join(abs, name), func(p string) error {
+		return saveLimited(p, bytes.NewReader(data), int64(len(data)), noReplace)
+	}); err != nil {
 		return "", "", err
 	}
 	saved := name

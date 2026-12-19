@@ -30,7 +30,7 @@ import {
 import { createTranslator, IntlProvider } from 'use-intl'
 import { CitedPaths } from '../citedPaths'
 import { refreshNotices, setReplying } from '../notices'
-import type { Translate } from '../code/parts'
+import { type Translate, useStartEffort } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
 import { STUDIO_MACHINE } from './newChatStart'
@@ -285,10 +285,14 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const draftKey = sessionDraftKey(sessionId, detail)
   useAwayRecap({ machine, sessionId, draftKey, turnEndSeq: transcript?.turnEndSeq, idle: page.idle })
   const pastes = useComposerPastes(pasteApi, { machine, sessionId, liveState, detail, describeError })
+  const { remember: rememberEffort } = useStartEffort()
   const settings = pwCode.useSessionSettings({
     ...sessionSettingsOptions(machine, conversation, page),
     onPatched: () => void mutate(),
     onError: showError,
+    // An effort picked here is the one new sessions start at, as a model
+    // picked here is the one they start on (server-go chat, pwcodelast.go).
+    onEffortPicked: rememberEffort,
   })
   // The chat bar's engine button names the model this session runs on now.
   useEffect(() => { if (conversationId) announceModel(conversationId, settings.model.value) }, [conversationId, settings.model.value])
@@ -549,6 +553,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     api={pwCode}
                     platform={platformModels}
                     machine={machine}
+                    machineName={page.machineName}
                     sessionId={sessionId}
                     claudeReady={screen.claude.available}
                     canStart={screen.canStart}

@@ -1,6 +1,7 @@
 package libapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -42,7 +43,7 @@ func (s *Service) query(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ctx, commands := gufitrace.Start(search.WithKeptAnswers(r.Context()), "query")
+	ctx, commands := gufitrace.Start(search.WithKeptAnswers(s.asAdmin(r)), "query")
 	res, err := s.Engine.QueryScope(ctx, body, viewer, s.kbLabel())
 	cmds := commands()
 	if cmds == nil {
@@ -59,6 +60,15 @@ func (s *Service) query(w http.ResponseWriter, r *http.Request) error {
 	out := append(append(append(b[:len(b)-1:len(b)-1], []byte(`,"gufi":`)...), g...), '}')
 	writeRaw(w, 200, out)
 	return nil
+}
+
+// asAdmin is r's context, marked where the person in it administers the
+// Studio.
+func (s *Service) asAdmin(r *http.Request) context.Context {
+	if admin, _ := mainlib.AdminRequest(s.a, r); admin {
+		return search.Administers(r.Context())
+	}
+	return r.Context()
 }
 
 // gufiError answers an error the client may see with the GUFI commands that
@@ -138,7 +148,7 @@ func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	ctx, commands := gufitrace.Start(r.Context(), "query")
+	ctx, commands := gufitrace.Start(s.asAdmin(r), "query")
 	cmds := func() []gufitrace.Command {
 		c := commands()
 		if c == nil {

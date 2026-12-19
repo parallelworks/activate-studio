@@ -140,7 +140,7 @@ func SaveLauncherSetting(key, value string) error {
 	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, file); err != nil {
+	if err := replaceFile(tmp, file); err != nil {
 		os.Remove(tmp)
 		return err
 	}

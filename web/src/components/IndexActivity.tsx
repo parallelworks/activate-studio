@@ -140,7 +140,7 @@ export function IndexLogDialog({ open, onClose }: { open: boolean; onClose: () =
       description={status?.log?.path ? <span className="ix-log-path">{status.log.path}</span> : 'What each index job did, newest last.'}
       footer={(
         <>
-          {status?.log?.reveal && <Button variant="ghost" onClick={() => void reveal()}>Show in Finder</Button>}
+          {status?.log?.reveal && <Button variant="ghost" onClick={() => void reveal()}>{revealLabel(status.log.path)}</Button>}
           <a className="ix-log-full" href="/api/index/log?full=1" target="_blank" rel="noopener noreferrer">Open the full log</a>
           <Button variant="secondary" onClick={onClose}>Close</Button>
         </>
@@ -391,4 +391,11 @@ export function LastBuild({ status }: { status: IndexStatus | null }) {
       {jobOutcome(b)}{b.finishedAt ? ` ${new Date(b.finishedAt).toLocaleString()}.` : ''}
     </p>
   )
+}
+
+/** The button that shows the log in its folder, named for the file manager
+ *  of the computer the server runs on (which opens it): Explorer for a
+ *  Windows path, the Finder otherwise (the server offers it on a Mac). */
+export function revealLabel(path: string | undefined): string {
+  return path && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path) ? 'Show in Explorer' : 'Show in Finder'
 }
