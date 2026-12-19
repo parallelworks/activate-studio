@@ -1577,6 +1577,13 @@ a.identity-btn { text-decoration: none; }
   font-size: 11px; font-weight: 600; line-height: 16px; color: var(--pw-text); white-space: nowrap;
 }
 
+/* A long address breaks inside its message instead of running out of it or
+   scrolling the chat sideways. The thread's rule leaves the width a table's
+   column asks for as it is (the chat tables' rules above); in a card that
+   asks for an answer, whose rows are flex items, the address gives way too. */
+.chat-thread { overflow-wrap: break-word; }
+[data-testid='approval-part'], .tool-approval { overflow-wrap: anywhere; }
+
 /* The alternative a held call allows (destroy instead of stop), under the
    chat package's approval block. */
 .tool-approval-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -2px 0 8px; }

@@ -1148,3 +1148,15 @@ index 0000000000000000000000000000000000000000..12ae620640e9d37daec5c5d8a8d94d99
 +	} : null;
 +}
 +export { normalizeMath };
+diff --git a/dist/ai/core/links.js b/dist/ai/core/links.js
+index d3eb83a..b0b8340 100644
+--- a/dist/ai/core/links.js
++++ b/dist/ai/core/links.js
+@@ -1,5 +1,6 @@
+ // src/ai/core/links.ts
+-var URL_PATTERN = /\bhttps?:\/\/[^\s<>"]+/gi;
++// Studio: a backtick closes the address, and so does a Markdown link's "](".
++var URL_PATTERN = /\bhttps?:\/\/(?:(?!\]\()[^\s<>"`])+/gi;
+ var TRAILING_PUNCTUATION = /[.,:;!?*_~'"]/;
+ var CLOSERS = {
+ 	")": "(",
