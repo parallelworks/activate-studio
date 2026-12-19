@@ -2,6 +2,31 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.234 (2026-12-19)
+
+### Links in the main library on a Studio people sign in to (#1248)
+
+A symbolic link in the main library opens when what it leads to is in that library. A link that leads outside it opens only into a folder an administrator names under **Settings**, **Indexing**, **Libraries**, **Links that lead outside the library**; everyone who can read the library can then read that folder. Other links stay listed by their names, without text or preview. After the update, an administrator should look there for the data sets the library links in. A Studio nobody signs in to follows links as before.
+
+Until the main library has been indexed again after the update, the Query page gives its text columns to administrators only, and says that the index is being updated.
+
+### Office page previews hold the document's own content (#1248)
+
+Page previews of Office and OpenDocument files are drawn from the document alone, on every Studio:
+
+- Pictures, sheets and sections a document takes from other files or from the web are blank, as are files embedded in it. Fonts embedded in a document are not used; its pages are drawn with the fonts of the Studio's machine.
+- A spreadsheet cell that reads another workbook or the web keeps the value it last had, and is blank where the file stores none.
+- Charts and equations are drawn. Some Windows metafile pictures, those with only the newer EMF+ records, are blank.
+- RTF files, and web pages or flat XML saved under an Office name, show their text and not their pages.
+
+On a Studio people sign in to, `.doc`, `.xls` and `.ppt` files show their text and not their pages. Save them as `.docx`, `.xlsx` or `.pptx` to see their pages. Their text is still found by search. An administrator can turn off Office page previews on such a Studio with `STUDIO_OFFICE_PAGES=off` ([`MULTI-USER.md`](docs/MULTI-USER.md), Office files).
+
+### Fixes (#1248)
+
+- Two documents with the same name and different types in one folder, such as `plan.docx` and `plan.odt`, no longer show each other's pages.
+- Text is read from a picture by the kind its contents are, whatever its name.
+- Reading an index while a folder's index was being written could lose that folder's words from search. It no longer does.
+
 ## v1.233 (2026-12-16)
 
 ### pw code's sign-in follows the Studio's own (#1206, #1208)
