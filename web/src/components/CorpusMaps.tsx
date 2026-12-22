@@ -622,14 +622,19 @@ export function TopologyMap({ libraries = [], follow }: { libraries?: PublicLibr
       {!full && busy}
     </div>
   )
-  if (!tree || (!tree.children.size && !tree.bytes)) {
-    if (!picker) return null
+  // The map draws folders: a library whose files are all at its top level
+  // has none, and the card says so rather than showing an empty frame.
+  const flat = !!tree && !tree.children.size && tree.bytes > 0
+  if (!tree || !tree.children.size) {
+    if (!picker && !flat) return null
+    const Label = label === 'the main folder' ? 'The main folder' : label
     const note = (
       <p className="muted">
         {error ? `The folders of ${label} could not be read: ${error}.`
-          : empty ? `${label} has no index yet, so there is nothing to draw.`
-            : loading ? `Reading the folders of ${label} from its index.`
-              : `${label} has no files in its index.`}
+          : empty ? `${Label} has no index yet, so there is nothing to draw.`
+            : flat ? `${Label} has ${plural(tree.files, 'file')} and no folders, so there is nothing to draw.`
+              : loading ? `Reading the folders of ${label} from its index.`
+                : `${Label} has no files in its index.`}
       </p>
     )
     return (

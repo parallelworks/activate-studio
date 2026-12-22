@@ -319,6 +319,18 @@ describe('the corpus topology', () => {
     act(() => { window.dispatchEvent(new Event('ade-kb-changed')) })
     expect(await screen.findByText(/has no index yet/)).toBeInTheDocument()
   })
+
+  // Files with no folders below them: the map, which draws folders, has
+  // nothing to draw, and the card says so rather than showing an empty frame.
+  it.each([
+    ['one library', undefined, 'The main folder'],
+    ['several', [{ id: 'kb', label: 'Main' }, { id: 'b', label: 'B' }] as PublicLibrary[], 'Main'],
+  ])('says a library with files and no folders has none to draw (%s)', async (_, libraries, label) => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ available: true, levels: 4, dirs: [{ dir: '', files: 3, bytes: 5000 }] })))
+    render(<TopologyMap libraries={libraries} />)
+    expect(await screen.findByText(`${label} has 3 files and no folders, so there is nothing to draw.`)).toBeInTheDocument()
+    expect(document.querySelector('canvas.treemap-canvas')).toBeNull()
+  })
 })
 
 describe('cluster names on the map', () => {
