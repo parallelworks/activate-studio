@@ -395,10 +395,10 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 		return st, err
 	}
 	name, mech := quote(e.ModelName), quote(Mechanism)
-	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'passage_step', %d, 'cut', %s, 'pooling', %s, 'model_file', %s)",
+	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', '"+VectorsMetric+"', 'embedded_chars', %d, 'passage_step', %d, 'cut', %s, 'pooling', %s, 'model_file', %s)",
 		name, e.Dims, StoredDims, win.Cap, win.Step, quote(embed.CutVersion(win)), quote(e.pooling()), quote(e.Model))
 	if head {
-		prov = fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'pooling', %s, 'model_file', %s)",
+		prov = fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', '"+VectorsMetric+"', 'embedded_chars', %d, 'pooling', %s, 'model_file', %s)",
 			name, e.Dims, StoredDims, win.Cap, quote(e.pooling()), quote(e.Model))
 	}
 	err = runSqlite3(ctx, e.GufiSqlite3, artifact,
@@ -446,12 +446,18 @@ func VecShards(ctx context.Context, bin string, shards []ShardVectors) error {
 	if len(shards) == 0 {
 		return nil
 	}
+	// Each shard's chunk size is given in the declaration of its metric: a
+	// schema without it (exactly once) would make every shard reserve
+	// vec0's default, so no vectors are written.
+	if n := strings.Count(VectorsSchema, vectorsDecl); n != 1 {
+		return fmt.Errorf("extdb: ext_vectors' schema (vectors.sql) declares %q %d times, not once, so no shard's vectors are written", vectorsDecl, n)
+	}
 	var stmts []string
 	for _, f := range shards {
 		// Each shard is attached as d; the schema's statements name it.
 		schema := strings.Replace(VectorsSchema, "CREATE VIRTUAL TABLE IF NOT EXISTS ext_vectors ", "CREATE VIRTUAL TABLE IF NOT EXISTS d.ext_vectors ", 1)
 		schema = strings.Replace(schema, "CREATE VIEW IF NOT EXISTS ext_vectors_v ", "CREATE VIEW IF NOT EXISTS d.ext_vectors_v ", 1)
-		schema = strings.Replace(schema, "distance_metric=cosine", fmt.Sprintf("distance_metric=cosine, chunk_size=%d", vecChunkSize(f.Vectors)), 1)
+		schema = strings.Replace(schema, vectorsDecl, fmt.Sprintf("%s, chunk_size=%d", vectorsDecl, vecChunkSize(f.Vectors)), 1)
 		stmts = append(stmts,
 			"ATTACH "+quote(f.Path)+" AS d;",
 			"BEGIN; "+schema+
@@ -468,6 +474,10 @@ func VecShards(ctx context.Context, bin string, shards []ShardVectors) error {
 				// chunk_id is its gchunk sequence, not an ext_bm25 chunk.
 				" LEFT JOIN temp.c ON c.asset_id = v.asset_id AND c.chunk_sequence = v.chunk_id AND v.passage >= 0"+
 				" WHERE v.chunk_content IS NOT NULL OR c.asset_id IS NOT NULL;"+
+				// Each file's provenance says what this shard's vectors
+				// were declared with, whatever its record said before.
+				" UPDATE d.ext_assets SET indexing_provenance = json_set(indexing_provenance, '$.semantic.distance_metric', "+declaredMetric+")"+
+				" WHERE CASE WHEN json_valid(indexing_provenance) THEN json_type(indexing_provenance, '$.semantic') = 'object' END;"+
 				" DROP TABLE d.studio_vectors; DROP TABLE temp.c; COMMIT;",
 			// studio_vectors' pages are given back.
 			"VACUUM d;",

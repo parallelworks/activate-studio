@@ -64,6 +64,22 @@ var Schema string
 //go:embed vectors.sql
 var VectorsSchema string
 
+// VectorsMetric is the distance_metric ext_vectors is declared with, as
+// GUFI's schema declares it (cosine before). On the unit vectors it holds,
+// L2 and cosine rank alike, and search works each distance out again from
+// the vectors, so shards declared either way are read together.
+const VectorsMetric = "L2"
+
+// vectorsDecl is the declaration in VectorsSchema that VecShards gives
+// each shard's chunk size to.
+var vectorsDecl = "distance_metric=" + VectorsMetric
+
+// declaredMetric is, in SQL, the distance_metric a shard's ext_vectors
+// was declared with (attached as d): vec0's default, L2, when it names
+// none.
+const declaredMetric = "(SELECT CASE WHEN lower(sql) LIKE '%distance_metric=cosine%' THEN 'cosine' WHEN lower(sql) LIKE '%distance_metric=l1%' THEN 'L1' ELSE 'L2' END " +
+	"FROM d.sqlite_master WHERE name = 'ext_vectors')"
+
 // PrefixTables are the tables of the prefix that carry records, as the
 // prefixtables configuration lists them.
 var PrefixTables = []string{"ext_assets", "ext_bm25", "ext_vectors"}

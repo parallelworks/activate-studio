@@ -153,7 +153,7 @@ func (e Embedder) embedEndpoint(ctx context.Context, artifact string) (EmbedStat
 				"native_dimensions": dims,
 				"stored_dimensions": StoredDims,
 				"normalized":        true,
-				"distance_metric":   "cosine",
+				"distance_metric":   VectorsMetric,
 				"embedded_chars":    win.Cap,
 				"passage_step":      win.Step,
 				"cut":               embed.CutVersion(win),

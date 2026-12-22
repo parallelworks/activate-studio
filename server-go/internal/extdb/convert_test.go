@@ -52,6 +52,16 @@ func vecOf(d int) []byte {
 // names (a vector's one dimension by file name).
 func studioTree(t *testing.T, bin string, files map[string]string, modes map[string]os.FileMode, vecs map[string]int) (src, tree string) {
 	t.Helper()
+	bytes := map[string][]byte{}
+	for name, d := range vecs {
+		bytes[name] = vecOf(d)
+	}
+	return studioTreeVecs(t, bin, files, modes, bytes)
+}
+
+// studioTreeVecs is studioTree with each file's 384-float vector given.
+func studioTreeVecs(t *testing.T, bin string, files map[string]string, modes map[string]os.FileMode, vecs map[string][]byte) (src, tree string) {
+	t.Helper()
 	top := t.TempDir()
 	src = filepath.Join(top, "papers")
 	for name, text := range files {
@@ -75,8 +85,8 @@ func studioTree(t *testing.T, bin string, files map[string]string, modes map[str
 	}
 	sort.Strings(cases)
 	var vcases []string
-	for name, d := range vecs {
-		vcases = append(vcases, fmt.Sprintf("WHEN %s THEN X'%s'", quote(filepath.Base(name)), hex.EncodeToString(vecOf(d))))
+	for name, v := range vecs {
+		vcases = append(vcases, fmt.Sprintf("WHEN %s THEN X'%s'", quote(filepath.Base(name)), hex.EncodeToString(v)))
 	}
 	sort.Strings(vcases)
 	filepath.Walk(tree, func(p string, info os.FileInfo, err error) error {

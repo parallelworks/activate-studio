@@ -2,7 +2,9 @@
 -- gufi_sqlite3 (which carries sqlite-vec). Every vector is stored at unit
 -- length in the first vector_native_dimensions of its 4096 floats, the
 -- rest zero, so cosine distance on the native part, L2 on the whole and
--- a KNN MATCH on the column (declared cosine) all rank alike.
+-- a KNN MATCH on the column all rank alike. The column is declared L2, as
+-- GUFI's schema declares it; shards an earlier Studio wrote declare it
+-- cosine, and are read the same.
 
 CREATE VIRTUAL TABLE IF NOT EXISTS ext_vectors USING vec0(
     inode TEXT,
@@ -23,7 +25,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS ext_vectors USING vec0(
     +chunk_content TEXT,
     +chunk_prefix TEXT,
     +chunk_overlap TEXT,
-    embedding FLOAT32[4096] distance_metric=cosine
+    embedding FLOAT32[4096] distance_metric=L2
 );
 
 CREATE VIEW IF NOT EXISTS ext_vectors_v AS
