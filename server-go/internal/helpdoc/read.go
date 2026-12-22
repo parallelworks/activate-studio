@@ -147,6 +147,13 @@ func one(secs []section, name string) (string, bool) {
 		if i < 0 {
 			continue
 		}
+		// Of the titles a longer name holds, the longest: "Assistant, A
+		// piko chat" is the page A piko chat, once a part of Assistant.
+		for j, s := range secs {
+			if s.level > 0 && same(s) && len(s.title) > len(secs[i].title) && strings.Contains(want, fold(s.title)) {
+				i = j
+			}
+		}
 		b := []string{secs[i].text()}
 		for _, s := range secs[i+1:] {
 			if s.level <= secs[i].level {

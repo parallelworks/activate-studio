@@ -94,7 +94,8 @@ const ASSISTANT_SLUG = 'chat'
 const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? ABOUT_SLUG : t === ASSISTANT ? ASSISTANT_SLUG : t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
 
 /** The guide's pages about pages AI features off removes. */
-export const AI_HELP_PAGES = [ASSISTANT, 'Agents']
+// The pages a chat needs; piko's own were part of Assistant's.
+export const AI_HELP_PAGES = [ASSISTANT, 'A piko chat', 'Sign piko in on a machine', 'Agents']
 /** The guide's page about the Transfers page, shown where the server has it. */
 export const TRANSFERS_HELP_PAGE = 'Transfers'
 
@@ -117,7 +118,7 @@ export function HelpView() {
     api.indexStatus().then(setIdx).catch(() => {})
   }, [])
 
-  // With AI features off, the guide's Assistant and Agents pages describe pages
+  // With AI features off, the guide's Assistant, piko and Agents pages describe pages
   // that are not there, so they leave the rail with them.
   const aiEnabled = aiOn(cfg)
   const parsed = parseHelp(aiGuideText(md, aiEnabled))
