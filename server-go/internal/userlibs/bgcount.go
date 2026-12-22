@@ -66,6 +66,27 @@ func (m *Module) countLater(owner string, d *libraries.UserDef, key string, agai
 		}
 		c := m.readIndex(ctx, h, m.runner(ctx, h), bin, root, bgCountFor, bgCountFor)
 		ok := c.Directories != nil && !c.Pending
+		if ok {
+			m.update(owner, id, func(x *libraries.UserDef) {
+				// A Refresh since may have counted it already.
+				if !x.ExtFound.Counting() || deref(x.IndexRoot) != root {
+					return
+				}
+				x.Directories, x.Files = toInt64(c.Directories), toInt64(c.Files)
+				x.FullText, x.ExtFound = c.FullText, c.Ext
+				if c.Vectors != nil {
+					x.Vectors = c.Vectors
+				}
+				if c.Format != nil {
+					x.IndexFormat = c.Format
+				}
+			})
+		} else if m.Log != nil {
+			m.Log.Warn("counting a library's index in the background did not finish", "library", id, "error", c.Error)
+		}
+		// Off the list once what it found is stored, not before: a Refresh
+		// in between would count it again, and a caller waiting for the
+		// list to empty would read the library as still being counted.
 		m.mu.Lock()
 		delete(m.counts.running, cid)
 		if ok {
@@ -74,26 +95,6 @@ func (m *Module) countLater(owner string, d *libraries.UserDef, key string, agai
 			m.counts.failed[cid] = time.Now()
 		}
 		m.mu.Unlock()
-		if !ok {
-			if m.Log != nil {
-				m.Log.Warn("counting a library's index in the background did not finish", "library", id, "error", c.Error)
-			}
-			return
-		}
-		m.update(owner, id, func(x *libraries.UserDef) {
-			// A Refresh since may have counted it already.
-			if !x.ExtFound.Counting() || deref(x.IndexRoot) != root {
-				return
-			}
-			x.Directories, x.Files = toInt64(c.Directories), toInt64(c.Files)
-			x.FullText, x.ExtFound = c.FullText, c.Ext
-			if c.Vectors != nil {
-				x.Vectors = c.Vectors
-			}
-			if c.Format != nil {
-				x.IndexFormat = c.Format
-			}
-		})
 	}()
 }
 
