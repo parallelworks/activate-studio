@@ -3,6 +3,7 @@ import { createPwCodeApi, type PwCodePaths } from '@parallelworks/piko'
 import { feedSocket } from '../live'
 import type { PWCodePlatform } from './platform'
 import { clearRefused, ofMachine, setRefused } from './refused'
+import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
 
 /**
  * pw code sessions over @parallelworks/piko, the client PW Code on the web
@@ -94,6 +95,21 @@ pwClient.use({
       if (p?.platform) setRefused(key, p.platform)
     }
     return undefined
+  },
+})
+
+// Send now on a machine whose piko predates it: no such route there, so a
+// 404. The view says why in a sentence and offers it there no more
+// (session/sendNowSupport.ts).
+pwClient.use({
+  async onResponse({ request, response }) {
+    if (request.method !== 'POST' || response.status !== 404) return undefined
+    const machine = /\/machines\/([^/]+)\/sessions\/[^/]+(?:\/subagents\/[^/]+)?\/direction\/now$/.exec(new URL(request.url).pathname)?.[1]
+    if (!machine) return undefined
+    const p = await response.clone().json().catch(() => null) as { code?: string } | null
+    if (!sendNowMissing(response.status, p?.code)) return undefined
+    const detail = refusedSendNow(decodeURIComponent(machine))
+    return new Response(JSON.stringify({ title: 'Send now unavailable', status: 404, detail, code: 'send_now_unsupported' }), { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
   },
 })
 
