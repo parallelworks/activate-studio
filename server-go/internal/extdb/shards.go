@@ -437,39 +437,48 @@ func readDir(dbFile string) ([]indexFile, int64, int64, error) {
 // GUFI keeps an inode as unsigned text; an index from an earlier GUFI with
 // an INT64 column holds integers, read as the inode's signed pattern.
 func readEntries(dbFile string) ([]IndexEntry, int64, int64, error) {
+	out, duid, dgid, _, err := readEntriesCounted(dbFile)
+	return out, duid, dgid, err
+}
+
+// readEntriesCounted is readEntries, with the number of entries passed by
+// because their inode could not be read.
+func readEntriesCounted(dbFile string) ([]IndexEntry, int64, int64, int, error) {
 	db, err := sql.Open("sqlite", sqliteuri.File(dbFile, "mode=ro&_pragma=busy_timeout(60000)"))
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, 0, err
 	}
 	defer db.Close()
 	var duid, dgid int64
 	if err := db.QueryRow("SELECT uid, gid FROM summary WHERE isroot = 1 LIMIT 1").Scan(&duid, &dgid); err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			return nil, 0, 0, err
+			return nil, 0, 0, 0, err
 		}
 	}
 	rows, err := db.Query("SELECT name, inode, mtime, size, uid, gid, mode FROM entries WHERE type = 'f'")
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, 0, err
 	}
 	defer rows.Close()
 	var out []IndexEntry
+	bad := 0
 	for rows.Next() {
 		var ino any
 		var f IndexEntry
 		var size sql.NullInt64
 		if err := rows.Scan(&f.Name, &ino, &f.Mtime, &size, &f.UID, &f.GID, &f.Mode); err != nil {
-			return nil, 0, 0, err
+			return nil, 0, 0, 0, err
 		}
 		f.Size = size.Int64
 		n, ok := InodeOf(ino)
 		if !ok {
+			bad++
 			continue
 		}
 		f.Inode = n
 		out = append(out, f)
 	}
-	return out, duid, dgid, rows.Err()
+	return out, duid, dgid, bad, rows.Err()
 }
 
 // pendingShard is a shard written to its temporary file, to be put in

@@ -251,3 +251,81 @@ func TestLoadSpreadRefusesUnreadableInodes(t *testing.T) {
 		t.Fatalf("a spread db was written: %v", err)
 	}
 }
+
+// The index decides which records of the artifact go, so a fold reads it
+// whole or not at all. A folder it cannot enter, an index root that is
+// gone (not mounted), a db.db that is no database, or an entry whose inode
+// is no number stops the fold with a sentence: nothing is dropped, both
+// artifacts stay, and the write after the repair folds as it should.
+func TestFoldEarlierStopsOnAnIndexItCannotRead(t *testing.T) {
+	cases := []struct {
+		name         string
+		why          string
+		break_, mend func(t *testing.T, ix string)
+	}{
+		{"a folder at mode 0", "permission denied",
+			func(t *testing.T, ix string) { os.Chmod(filepath.Join(ix, "sub"), 0) },
+			func(t *testing.T, ix string) { os.Chmod(filepath.Join(ix, "sub"), 0o755) }},
+		{"a root that is gone", "has no db.db at its top",
+			func(t *testing.T, ix string) { os.Rename(ix, ix+".away") },
+			func(t *testing.T, ix string) { os.Rename(ix+".away", ix) }},
+		{"a db.db that is no database", "cannot be read",
+			func(t *testing.T, ix string) {
+				p := filepath.Join(ix, "sub", "db.db")
+				os.Rename(p, p+".kept")
+				os.WriteFile(p, []byte(strings.Repeat("not a database ", 100)), 0o644)
+			},
+			func(t *testing.T, ix string) {
+				p := filepath.Join(ix, "sub", "db.db")
+				os.Rename(p+".kept", p)
+			}},
+		{"an entry whose inode is no number", "1 of its entries have an inode that cannot be read",
+			func(t *testing.T, ix string) {
+				execIn(t, filepath.Join(ix, "sub"), "INSERT INTO entries VALUES ('odd', 'f', 'no inode', 420, 1, 1, 70, 10)")
+			},
+			func(t *testing.T, ix string) {
+				execIn(t, filepath.Join(ix, "sub"), "DELETE FROM entries WHERE name = 'odd'")
+			}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.name == "a folder at mode 0" && os.Geteuid() == 0 {
+				t.Skip("root enters a folder at mode 0")
+			}
+			dir := t.TempDir()
+			ix := filepath.Join(dir, "ix")
+			fakeDir(t, ix, 1, 1, [][5]int64{{101, 10, 1, 1, 0o644}, {102, 20, 1, 1, 0o644}})
+			fakeDir(t, filepath.Join(ix, "sub"), 1, 1, [][5]int64{{103, 30, 1, 1, 0o644}})
+			artifact := filepath.Join(dir, ArtifactFile)
+			// 104 went from the index; 103 is in the folder that breaks.
+			foldArtifact(t, artifact, 1000, map[Version]string{{101, 10}: "heron colony", {102, 20}: "kestrel survey", {103, 30}: "osprey nest", {104, 40}: "gone file"})
+			earlier := filepath.Join(dir, EarlierArtifactFile)
+			foldArtifact(t, earlier, 2000, map[Version]string{{103, 30}: "osprey nest"})
+			integerInodes(t, earlier)
+			before, _ := versionsIn(t, artifact)
+
+			c.break_(t, ix)
+			st, err := FoldEarlier(artifact, earlier, Prefix, ix)
+			c.mend(t, ix)
+			if err == nil || !strings.Contains(err.Error(), "cannot all be read") || !strings.Contains(err.Error(), c.why) {
+				t.Fatalf("want the fold stopped with a sentence (%q): %+v %v", c.why, st, err)
+			}
+			if after, _ := versionsIn(t, artifact); len(after) != len(before) {
+				t.Fatalf("records went: %v, was %v", after, before)
+			}
+			if _, err := os.Stat(earlier); err != nil {
+				t.Fatalf("the earlier artifact went: %v", err)
+			}
+
+			// After the repair: 103 taken, 104 dropped.
+			st, err = FoldEarlier(artifact, earlier, Prefix, ix)
+			if err != nil || st.Taken != 1 || st.Dropped != 1 {
+				t.Fatalf("after the repair: %+v %v", st, err)
+			}
+			got, text := versionsIn(t, artifact)
+			if len(got) != 3 || got[Version{103, 30}] != "osprey nest" || !text {
+				t.Fatalf("after the repair: %v (all text: %v)", got, text)
+			}
+		})
+	}
+}

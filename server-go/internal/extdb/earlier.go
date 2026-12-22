@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -91,14 +92,17 @@ func FoldEarlier(artifact, earlier, prefix, tree string) (FoldStats, error) {
 	} else if err != nil {
 		return st, err
 	}
+	// What the index lists decides which records go, so it is read whole
+	// or not at all: a folder or db.db that cannot be read for a moment,
+	// or an index not mounted, would look like files deleted.
 	now := map[Version]bool{}
-	if err := walkIndex(tree, func(_ string, files []IndexEntry) error {
+	if err := walkIndexStrict(tree, func(_ string, files []IndexEntry) error {
 		for _, f := range files {
 			now[Version{f.Inode, f.Mtime}] = true
 		}
 		return nil
 	}); err != nil {
-		return st, err
+		return st, fmt.Errorf("the files the index lists cannot all be read, so the artifact an earlier Studio wrote (%s) is left as it is, as is this one, until the next write: %w", earlier, err)
 	}
 	old, err := sql.Open("sqlite", sqliteuri.File(earlier, "mode=ro&_pragma=busy_timeout(60000)"))
 	if err != nil {
@@ -419,4 +423,41 @@ func Recorded(artifact string) (map[Key]int64, error) {
 	}
 	defer db.Close()
 	return recordedAt(db)
+}
+
+// walkIndexStrict is walkIndex for a walk that decides which records go.
+// walkIndex passes by what it cannot read; this stops, with what it could
+// not read: an index with no db.db at its top (gone, or not mounted), a
+// folder it cannot enter, a db.db it cannot read (one that is not there is
+// a folder with no files), and an entry whose inode it cannot read.
+func walkIndexStrict(root string, fn func(dir string, files []IndexEntry) error) error {
+	if _, err := os.Stat(filepath.Join(root, "db.db")); err != nil {
+		return fmt.Errorf("the index %s has no db.db at its top (gone, or not mounted): %w", root, err)
+	}
+	return filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("%s cannot be read: %w", dir, err)
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		dbFile := filepath.Join(dir, "db.db")
+		if _, err := os.Stat(dbFile); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("%s cannot be read: %w", dbFile, err)
+		}
+		files, _, _, bad, err := readEntriesCounted(dbFile)
+		if err != nil {
+			return fmt.Errorf("%s cannot be read: %w", dbFile, err)
+		}
+		if bad > 0 {
+			return fmt.Errorf("%s: %d of its entries have an inode that cannot be read", dbFile, bad)
+		}
+		rel, _ := filepath.Rel(root, dir)
+		if rel == "." {
+			rel = ""
+		}
+		return fn(filepath.ToSlash(rel), files)
+	})
 }
