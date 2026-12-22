@@ -102,11 +102,15 @@ describe("a session's composer", () => {
     const box = screen.getByRole('textbox', { name: 'Message to this session' })
     const holder = box.parentElement!
     Object.defineProperty(holder, 'offsetHeight', { configurable: true, value: 96 })
-    const measured: string[] = []
-    Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => { measured.push(holder.style.minHeight); return 70 } })
+    // While the box is measured it either keeps its own height or, collapsed
+    // to measure a shorter text, its holder keeps the composer's.
+    const measured: { box: string, holder: string }[] = []
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => { measured.push({ box: (box as HTMLElement).style.height, holder: holder.style.minHeight }); return 70 } })
     fireEvent.change(box, { target: { value: 'a line\nand another' } })
-    expect(measured.length).toBeGreaterThan(0)
-    expect(new Set(measured)).toEqual(new Set(['96px']))
+    fireEvent.change(box, { target: { value: 'a line' } })
+    expect(measured.length).toBeGreaterThan(1)
+    expect(measured.some(m => m.box === 'auto')).toBe(true)
+    for (const m of measured) expect(m.box !== 'auto' || m.holder === '96px').toBe(true)
     expect(holder.style.minHeight).toBe('')
   }, 20_000)
 

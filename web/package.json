@@ -34,7 +34,7 @@
     "@xterm/xterm": "6.0.0",
     "@parallelworks/piko": "0.9.1",
     "@parallelworks/problem": "^0.7.0",
-    "@parallelworks/ui": "0.160.0",
+    "@parallelworks/ui": "0.173.1",
     "@parallelworks/workflow-parser": "^0.9.0",
     "@streamdown/math": "^1.1.0",
     "cmdk": "1.1.1",
