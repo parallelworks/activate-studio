@@ -49,5 +49,9 @@ overrides:
 # math through mathDelimiters.js (web/src/mathDelimiters.ts is the same code,
 # for the Library viewer). Keep it until a release has it
 # (test/chatMath.test.tsx).
+# Picker search where the locale is POSIX (#1260): in components/search.js,
+# under the C locale (WebKitGTK with LANG=C.UTF-8) the default collator is in
+# code-point order, where case counts, so every picker searches with English
+# rules there. No release has it yet (test/pickerSearchPosix.test.tsx).
 patchedDependencies:
   '@parallelworks/ui@0.173.1': patches/@parallelworks__ui@0.173.1.patch
