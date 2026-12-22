@@ -382,7 +382,7 @@ What your libraries hold: size, file types, labels, and recent changes. **Statis
 
 Two maps each show one library, picked beside the map or in its full screen:
 
-- **Corpus topology** shows folders by size. Click a folder to open it; the crumbs back out.
+- **Corpus topology** shows folders by size. Click a folder to open it; the crumbs back out. A library with files but no folders has nothing to draw, and the card says so.
 - The **semantic map** places files by what they say. Click a cluster for its files, or a file for its nearest files by meaning; **Open in Library**, a double-click or Enter opens it. **Show links** draws the closest clusters, and **3D** turns it. It needs a library with search by meaning; on a remote computer the map is fetched, with a sample of up to 3,000 files, and **Refresh** fetches it again.
 
 ## History
