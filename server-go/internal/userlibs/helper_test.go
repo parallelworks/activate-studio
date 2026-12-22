@@ -23,6 +23,25 @@ var (
 	helpersErr  error
 )
 
+// noHelper sets why no write helper runs ("" for none) and, with forget,
+// forgets the helpers found, under the lock the background checks read
+// them with.
+func (m *Module) noHelper(why string, forget bool) {
+	m.toolsMu.Lock()
+	defer m.toolsMu.Unlock()
+	m.noWriteTool = why
+	if forget {
+		m.tools = nil
+	}
+}
+
+// forgetHelpers forgets the helpers found, under their lock.
+func (m *Module) forgetHelpers() {
+	m.toolsMu.Lock()
+	defer m.toolsMu.Unlock()
+	m.tools = nil
+}
+
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if helpersDir != "" {

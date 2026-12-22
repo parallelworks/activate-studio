@@ -22,25 +22,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 )
 
-// noHelper sets why no write helper runs ("" for none) and, with forget,
-// forgets the helpers found, under the lock the background checks read
-// them with.
-func (m *Module) noHelper(why string, forget bool) {
-	m.toolsMu.Lock()
-	defer m.toolsMu.Unlock()
-	m.noWriteTool = why
-	if forget {
-		m.tools = nil
-	}
-}
-
-// forgetHelpers forgets the helpers found, under their lock.
-func (m *Module) forgetHelpers() {
-	m.toolsMu.Lock()
-	defer m.toolsMu.Unlock()
-	m.tools = nil
-}
-
 // looseLib is a library of a folder every account can write in, in a home
 // with a private folder beside it.
 func looseLib(t *testing.T) (h *harness, home, id string, s kb.SpaceFS, lib kb.Library, req *http.Request) {
