@@ -15,7 +15,7 @@ function view(sendNow: PwCodeSendNow) {
     <ChatProvider adapter={adapter} currentUser={{ username: 'alex' }} navigation={{ push: () => {}, replace: () => {} } as never}>
       <SessionView
         sessionKey="s1" messages={[asked]} queuedMessages={[steered]} queueDelivery={() => 'nextStep'}
-        {...sendNowProps(sendNow)}
+        {...sendNowProps(sendNow, 'm1')}
         turn={{ running: true, onStop: () => {} }} onSend={() => {}} label="piko session" />
     </ChatProvider>
   )

@@ -62,6 +62,11 @@ import (
 // that chose it would, and one that says "take Ns" waits N seconds before
 // its model call, so a test can steer a turn while it runs.
 //
+// ~/.pw-code-lacks makes it an older pw code's, without what it names:
+// direction-now (no such route, 404) and turn-started (the detail of a
+// running session does not say when its turn began, so piko's page queues
+// what is typed in place of steering it).
+//
 // Steering is pw code's: text steered into a running turn is read at its
 // next step, with a user_note event, or at once when asked (direction/now,
 // which ctrl+enter is in piko), cutting the step short and asking again
@@ -159,6 +164,13 @@ func (d *daemon) ceiling() string {
 		}
 	}
 	return "accept-edits"
+}
+
+// lacks reports whether ~/.pw-code-lacks names feature: the daemon is then an
+// older pw code's, without it.
+func (d *daemon) lacks(feature string) bool {
+	b, _ := os.ReadFile(filepath.Join(d.home, ".pw-code-lacks"))
+	return contains(strings.Fields(string(b)), feature)
 }
 
 // newDaemon is the daemon's state, its saved sessions loaded.
@@ -351,7 +363,10 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		o := d.summary(s)
 		o["history"], o["lastSeq"] = s.History, d.seq
 		if s.status == "running" {
-			o["turnId"], o["turnStartedAt"] = s.turnID, s.turnAt
+			o["turnId"] = s.turnID
+			if !d.lacks("turn-started") {
+				o["turnStartedAt"] = s.turnAt
+			}
 			steered, queued := []any{}, []any{}
 			for _, n := range s.notes {
 				steered = append(steered, map[string]any{"text": n.text, "noteId": n.id})
@@ -410,7 +425,7 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		}
 		s.notes = kept
 		send(w, map[string]any{"withdrawn": withdrawn})
-	case rest == "direction/now" && r.Method == http.MethodPost:
+	case rest == "direction/now" && r.Method == http.MethodPost && !d.lacks("direction-now"):
 		d.mu.Lock()
 		if len(s.notes) > 0 && s.step != nil {
 			s.step()

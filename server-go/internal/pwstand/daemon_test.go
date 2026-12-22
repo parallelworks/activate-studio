@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -345,5 +347,34 @@ func TestAMessageSentDuringATurnIsTheNextTurn(t *testing.T) {
 	waitFor(t, d, id, func(e event) bool { return e["type"] == "done" && e["turnId"] == second["turnId"] })
 	if e["content"] != "second" {
 		t.Errorf("%v", e)
+	}
+}
+
+// A daemon from an older pw code, as ~/.pw-code-lacks names it: without
+// direction/now it has no such route, and without turn-started its detail
+// does not say when the running turn began.
+func TestAnOlderDaemonLacksWhatItNames(t *testing.T) {
+	dir, env := home(t)
+	p := platformFor(t, "ada", "key-ada")
+	if err := WriteIdentity(env, "stand", Identity{Server: p.URL, APIKey: "key-ada"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".pw-code-lacks"), []byte("direction-now turn-started\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := newDaemon(env)
+	id := session(t, d)
+	base := "/v1/sessions/" + id
+	do(t, d, "POST", base+"/messages", `{"text":"take 2s to look"}`)
+	_, steered := do(t, d, "POST", base+"/direction", `{"text":"also this"}`)
+	if code, out := do(t, d, "POST", base+"/direction/now", ""); code != 404 || out["code"] != "not_found" {
+		t.Errorf("now: %d %v", code, out)
+	}
+	if _, o := do(t, d, "GET", base, ""); o["status"] != "running" || o["turnStartedAt"] != nil {
+		t.Errorf("detail: %v %v", o["status"], o["turnStartedAt"])
+	}
+	// What was steered is read at the next step all the same.
+	if note := waitFor(t, d, id, func(e event) bool { return e["type"] == "user_note" }); note["noteId"] != steered["id"] {
+		t.Errorf("note: %v", note)
 	}
 }

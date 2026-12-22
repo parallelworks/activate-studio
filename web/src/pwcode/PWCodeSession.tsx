@@ -65,7 +65,8 @@ import { announceModel } from './liveModel'
 import { announceName } from './chatNames'
 import { PlanAnswer, openPlan } from './session/PlanAnswer'
 import { focusComposer, focusWaiting } from './session/focusAnswer'
-import { sendNowProps } from './session/sendNow'
+import { useSendNowProps } from './session/sendNow'
+import { noteMachineName } from './session/sendNowSupport'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
 
@@ -267,6 +268,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   useEffect(() => { setAgent(undefined) }, [sessionId])
   useBackgroundShortcut(background, !agent)
   const sessionView = useRef<SessionViewHandle>(null)
+  const sendNow = useSendNowProps(page.sendNow, machine)
+  useEffect(() => { noteMachineName(machine, page.machineName) }, [machine, page.machineName])
   // While a subagent shows, what came back waits for the main composer's return.
   useTakeHandedBack(sessionView, page, { shown: !agent, holdsImages: composerImages.images.length > 0 })
   // The message the chat started with, where it is the session's to run.
@@ -478,7 +481,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               queuedMessages={queued}
               canRemoveQueued={conversation.canRemoveQueued}
               queueDelivery={conversation.queueDelivery}
-              {...sendNowProps(page.sendNow)}
+              {...sendNow}
               turn={{ running: page.turn.running, onStop: () => void page.turn.stop(), stopping: page.turn.stopping }}
               onSend={(text) => page.send(text)}
               addsToTranscript={addsToTranscript}
