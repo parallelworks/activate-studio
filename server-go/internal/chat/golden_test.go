@@ -57,6 +57,8 @@ type fakeGateway struct {
 	api map[string]string
 	// models is the /models listing, when not the one test model.
 	models string
+	// allocations is the X-Allocation of each model call.
+	allocations []string
 }
 
 func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +74,7 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		g.mu.Lock()
 		g.requests = append(g.requests, b)
+		g.allocations = append(g.allocations, r.Header.Get("X-Allocation"))
 		var rp reply
 		if len(g.queue) > 0 {
 			rp, g.queue = g.queue[0], g.queue[1:]

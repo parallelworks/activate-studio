@@ -386,6 +386,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.pwcodeDeviceRoutes(h)
 	m.keyRoutes(h)
 	h("GET /api/chat/models", m.models)
+	h("GET /api/chat/allocations", m.allocations)
 	h("GET /api/ai/health", m.health)
 	h("GET /api/chat/suggestions", m.suggestions)
 	h("POST /api/chat/stream", m.stream)

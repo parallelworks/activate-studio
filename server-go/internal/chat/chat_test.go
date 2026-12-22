@@ -81,8 +81,9 @@ func newTestModule(t *testing.T, env map[string]string) (*Module, *httptest.Serv
 	}))
 	t.Cleanup(gs.Close)
 	base := map[string]string{"INDEX_BASE": dir, "KB_ROOT": filepath.Join(dir, "kb"), "STUDIO_NODE": "off", "PW_API_KEY": "k", "AI_ENABLED": "1", "HOME": dir}
+	// "{gateway}" in a value is the stand-in gateway's address.
 	for k, v := range env {
-		base[k] = v
+		base[k] = strings.ReplaceAll(v, "{gateway}", gs.URL)
 	}
 	for k, v := range base {
 		t.Setenv(k, v)
