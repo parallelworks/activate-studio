@@ -158,11 +158,11 @@ URSA searches and reads the libraries the chat's **Scope** chooses, with the Stu
 
 ### While a reply is written
 
-- A message sent while it runs steers it: the reply takes it in at its next step and shows "You added". One sent while the final answer is written goes out after it. Escape stops the reply while the chat is on screen.
-- Thinking and tool calls stay folded to one line each; click one to open it. Finished calls fold into a row such as "Ran 3 searches, read 2 files". A folder listing's row lists its folders and files, up to 200 and then "and N more", and a search's row lists the files it found, each opening in the viewer (with the searched words in the find bar when the file was found by its words). A search's row also has **GUFI command**, the commands it ran, as Search does. Only you see the commands, the listing and the files found.
+- A message sent while it runs steers it: the reply takes it in at its next step and shows "You added". One sent while the final answer is written, or a new chat is made, goes after it; if that fails, with your next. Escape stops the reply while the chat is shown.
+- Thinking and tool calls stay folded to one line each; click one to open it. Finished calls fold into a row such as "Ran 3 searches, read 2 files". A folder listing's row lists its folders and files, up to 200 and then "and N more", and a search's row lists the files it found, each opening in the viewer (with the searched words in the find bar when found by them). A search's row also has **GUFI command**, the commands it ran, as Search does. Only you see the commands, the listing and the files found.
 - A reply with no answer says why and offers **Retry with** links to the other models. Nothing goes to another model until you click one. A provider that rate limits is retried twice. A message whose reply was cut off offers **Retry**.
-- Ctrl+F (⌘F on a Mac) finds text in the open conversation; Enter and Shift+Enter step through the matches, and Escape closes the bar.
-- Where the chat is too narrow, the buttons at the top right show only their icons; hover one for its name.
+- Ctrl+F (⌘F on a Mac) finds text in the open conversation; Enter and Shift+Enter step through matches, Escape closes the bar.
+- Where the chat is narrow, the buttons at the top right show only icons; hover one for its name.
 
 ## Library
 
