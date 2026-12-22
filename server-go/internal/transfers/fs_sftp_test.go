@@ -123,9 +123,10 @@ func TestSFTPDetect(t *testing.T) {
 	if n := run.probes.Load(); n != 1 {
 		t.Fatalf("the answer is kept: %d probes", n)
 	}
-	// A login that runs commands is not, and the answer is kept too.
+	// A login that runs commands is not, and the answer is kept too. The
+	// site is new to each run: what a site is is kept for the package.
 	loc := &localRunner{}
-	site, _ := remote.SSHSite("user@shell.example.com", 0, nil)
+	site, _ := remote.SSHSite("user@shell-"+itoa(int(siteSeq.Add(1)))+".example.com", 0, nil)
 	shell := &RemoteFS{R: shellSub{loc}, SiteID: site, Dir: t.TempDir(), Name: "Shell"}
 	if shell.SFTPOnly(ctx) || shell.SFTPOnly(ctx) || loc.calls.Load() != 1 {
 		t.Fatalf("a shell host: %d calls", loc.calls.Load())

@@ -100,7 +100,9 @@ func TestStartRunsTheForwarderAndStop(t *testing.T) {
 	mux, e, _ := setup(t, map[string]string{"PW_API_KEY": "deploykey", "PW_CONTEXT": "ctx1", "PW_CLI": cli}, "")
 	e.Self = []string{"/bin/self", Subcommand}
 	got := call(t, mux, "POST", "/api/rag/endpoint/start")
-	if s, _ := got.Get("state"); s != "starting" {
+	// Start answers the state as it is then: running already where the
+	// child said it was ready before the answer was read.
+	if s, _ := got.Get("state"); s != "starting" && s != "running" {
 		t.Fatal(string(jsonv.MustMarshal(got)))
 	}
 	deadline := time.Now().Add(5 * time.Second)
