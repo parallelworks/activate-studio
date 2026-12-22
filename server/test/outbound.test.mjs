@@ -132,10 +132,13 @@ test('a proxy that will not open the connection, and one that cannot be reached,
     assert.equal(refused.ok, false)
     assert.match(refused.message, new RegExp(`^The proxy at 127\\.0\\.0\\.1:${proxy.port} asks for a sign-in \\(407\\), so it did not open a connection to studio-test\\.invalid:${site.port}\\. The Studio signs in with a user name and password`))
   } finally { await proxy.close() }
-  // A port nothing listens on.
-  const free = await new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) }) })
-  const gone = await request(`https://studio-test.invalid:${site.port}/`, 'trust proxy', { HTTPS_PROXY: `http://127.0.0.1:${free}` })
-  assert.match(gone.message, new RegExp(`^The proxy at 127\\.0\\.0\\.1:${free} could not be reached \\(ECONNREFUSED\\), so studio-test\\.invalid:${site.port} could not be either\\.`))
+  // A port nothing listens on, and that is not handed to another process
+  // meanwhile. One freed by closing a server could be given to another
+  // test's server before the request, which then got no refusal but
+  // whatever answered there, and no sentence (it failed so once, in a full
+  // run). Ports below 1024 are not handed out, and nothing serves port 1.
+  const gone = await request(`https://studio-test.invalid:${site.port}/`, 'trust proxy', { HTTPS_PROXY: 'http://127.0.0.1:1' })
+  assert.match(gone.message ?? `no sentence for ${gone.code}`, new RegExp(`^The proxy at 127\\.0\\.0\\.1:1 could not be reached \\(ECONNREFUSED\\), so studio-test\\.invalid:${site.port} could not be either\\.`))
 })
 
 test('certificate failures map to a plain sentence for each kind, worded for the platform', () => {
