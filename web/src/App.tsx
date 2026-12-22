@@ -364,7 +364,7 @@ export default function App() {
   useEffect(() => { setPanelView(view) }, [view])
   const searchScope = useSearchScope()
   const pageNote = view === 'search' ? SEARCH_NOTE[searchReach(cfg.libraries ?? [], searchScope)]
-    : view === 'code' && !cfg.platform && cfg.localCode ? 'Your pw code sessions on this computer'
+    : view === 'code' && !cfg.platform && cfg.localCode ? 'Your piko sessions on this computer'
     : PAGE_NOTES[view]
   useEffect(() => { if (cfg.loaded) document.title = cfg.appName }, [cfg])
   // The tab's library: its own choice, else All libraries where there are

@@ -23,7 +23,7 @@ export function PWCodeHeldNote({ link }: { link: ChatLink }) {
   return (
     <NoticeCard tone="warning" testId="pwcode-held-line">
       <p>
-        This session is open in another pw code on {host}, and pw code lets only one run it at a time, so this chat cannot
+        This session is open in another piko on {host}, and piko lets only one run it at a time, so this chat cannot
         drive it until that one lets it go. To see it, run this in a terminal on {host}; it names the pid, and
         {' '}<code>ps -o pid,etime,args -p &lt;pid&gt;</code> shows what it is:
       </p>

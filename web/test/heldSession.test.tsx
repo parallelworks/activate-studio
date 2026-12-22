@@ -7,19 +7,19 @@ afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
 
 // Another pw code has the chat's session open on a host the Studio cannot
 // move the chat to (server-go chat/pwcodehost.go).
-describe('a session another pw code has open', () => {
+describe('a session another piko has open', () => {
   it('says where, and what to run there to see it and close it', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')))
     render(<PWCodeToolsNote conversationId="c1" link={{ session: 's1', relay: true, hasTools: true, machine: 'm2', machineName: 'my-cluster', heldOn: 'login-9.example.org' }} />)
     const note = screen.getByTestId('pwcode-held-line')
-    expect(note).toHaveTextContent('This session is open in another pw code on login-9.example.org')
+    expect(note).toHaveTextContent('This session is open in another piko on login-9.example.org')
     expect(note).toHaveTextContent('ps -o pid,etime,args -p <pid>')
     expect(note).toHaveTextContent('pw code daemon status')
     expect(note).toHaveTextContent('pw code daemon stop')
     expect(note).toHaveTextContent('The Studio does not stop it for you.')
   })
 
-  it('says nothing of it when no other pw code has it', () => {
+  it('says nothing of it when no other piko has it', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')))
     render(<PWCodeToolsNote conversationId="c1" link={{ session: 's1', relay: true, hasTools: true, machineName: 'my-cluster' }} />)
     expect(screen.queryByTestId('pwcode-held-line')).toBeNull()

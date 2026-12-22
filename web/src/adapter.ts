@@ -4,7 +4,8 @@ import { canRestart, type PWCodePlatform } from './pwcode/platform'
 import { clearRefused, ofChat, setRefused } from './pwcode/refused'
 import { setUnsent } from './pwcode/unsent'
 import { attachmentDownloadUrl, openAttachment } from './chatAttachments'
-import type { ChatAdapter, GeneratingReply, ModelsList, StreamCompletion } from '@parallelworks/ui/ai'
+import type { Allocation, ChatAdapter, GeneratingReply, ModelsList, StreamCompletion } from '@parallelworks/ui/ai'
+import { aiAllocations, allocationProblem, type PwCodeAllocationProblem } from '@parallelworks/piko'
 import { toast } from '@parallelworks/ui'
 import { SIGN_IN_TO_CHAT } from './signIn'
 import { forgetChat, readChat, takeReadAhead } from './chatRecord'
@@ -242,7 +243,7 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
           // restart is over the composer (PWCodePlatformNotice).
           const platform = payload.platform as PWCodePlatform
           setRefused(ofChat(req.conversationId), platform)
-          if (canRestart(platform)) errorMessage = `${errorMessage} Restart pw code below, then try again.`
+          if (canRestart(platform)) errorMessage = `${errorMessage} Restart piko below, then try again.`
         }
         if (payload.kind === 'credential') {
           window.dispatchEvent(new CustomEvent('ade-credential-error', { detail: errorMessage }))
@@ -398,8 +399,40 @@ async function stopReply(id: string): Promise<void> {
   await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/stop`, { method: 'POST' }).then(r => json(r))
 }
 
+/** Why an allocation cannot bill new usage, as the picker says it. */
+const ALLOCATION_PROBLEM: Record<PwCodeAllocationProblem, string> = {
+  notRatedInUsd: 'Not rated in USD',
+  noBudget: 'No budget set',
+  noActivePeriod: 'No active period',
+  budgetSpent: 'Budget used up',
+  noAccess: 'Not shared with you to bill',
+  budgetExceeded: 'Budget exceeded',
+}
+
+/** An allocation as the platform lists it, the parts the picker reads. */
+type PlatformAllocation = Allocation & Parameters<typeof aiAllocations>[0][number] & Parameters<typeof allocationProblem>[0]
+
+/** The person's allocations for the composer's picker, which shows beside
+ *  an organization's shared model: those AI usage can bill, as piko and the
+ *  platform's own chat offer them, one that cannot bill now listed but
+ *  disabled, saying why. The Studio asks the platform for them. */
+async function listAllocations(): Promise<Allocation[]> {
+  const { allocations } = await fetch('/api/chat/allocations').then(r => json<{ allocations?: PlatformAllocation[] }>(r))
+  return aiAllocations(allocations ?? []).map(a => {
+    const problem = allocationProblem(a, false)
+    return {
+      name: a.name,
+      total: a.total,
+      ...(a.used !== undefined ? { used: a.used } : {}),
+      ...(problem ? { description: ALLOCATION_PROBLEM[problem] } : {}),
+      disabled: problem !== null,
+    }
+  })
+}
+
 export function createStudioAdapter(): ChatAdapter {
   return {
+    allocations: { list: listAllocations },
     // Conversations live server-side beside the index; browser storage is
     // partitioned inside the platform iframe and loses history.
     conversations: {

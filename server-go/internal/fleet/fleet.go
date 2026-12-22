@@ -325,26 +325,26 @@ var pwModelRe = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*/\S+|[^\s:]+:\S+/\S+)$`
 func (f *Fleet) takeOver(a *Agent) {
 	var lost []string
 	if a.Execution == "campaign" {
-		lost = append(lost, "it ran its ticks as platform workflow runs on "+orStr(str(a.Resource), "a system")+"; it now runs as a pw code session on this computer, with that system named in its AGENTS.md so it can still submit runs there")
+		lost = append(lost, "it ran its ticks as platform workflow runs on "+orStr(str(a.Resource), "a system")+"; it now runs as a piko session on this computer, with that system named in its AGENTS.md so it can still submit runs there")
 	}
 	if a.Model != "" && !pwModelRe.MatchString(a.Model) {
-		lost = append(lost, "its model "+a.Model+" is a Studio model, not a pw code one, so its session uses pw code's default model")
+		lost = append(lost, "its model "+a.Model+" is a Studio model, not a piko one, so its session uses piko's default model")
 		a.Model = ""
 	}
 	if a.Tokens > 0 {
-		lost = append(lost, "its "+strconv.FormatFloat(a.Tokens, 'f', 0, 64)+" tokens so far were the Studio model's; from now on its pw code session's tokens add to them")
+		lost = append(lost, "its "+strconv.FormatFloat(a.Tokens, 'f', 0, 64)+" tokens so far were the Studio model's; from now on its piko session's tokens add to them")
 	}
 	if a.CurrentTaskID != nil && *a.CurrentTaskID != "" {
 		lost = append(lost, "the tick that was running ("+*a.CurrentTaskID+") is not resumed; its result, if any, stays under tasks/ in the library")
 	}
-	lost = append(lost, "its ticks used the task board's tools (posting to the board, spawning helpers); a pw code session has its own tools and the Studio's, and does its own splitting")
+	lost = append(lost, "its ticks used the task board's tools (posting to the board, spawning helpers); a piko session has its own tools and the Studio's, and does its own splitting")
 	a.Engine = "pwcode"
 	a.Folder = "agents/fleet/" + a.ID
 	a.Execution, a.CurrentTaskID = "", nil
 	if a.State == "working" {
 		a.State, a.Note = "idle", "taken over from the earlier engine while a tick ran; waiting for the next trigger"
 	}
-	a.Migrated = "Moved to a pw code session working in " + a.Folder + ". Goal, persona, triggers, budget and journal carried over. Not carried over: " + strings.Join(lost, "; ") + "."
+	a.Migrated = "Moved to a piko session working in " + a.Folder + ". Goal, persona, triggers, budget and journal carried over. Not carried over: " + strings.Join(lost, "; ") + "."
 	f.persist(a)
 	f.journal(a.ID, "migrated", a.Migrated, "")
 }
@@ -420,7 +420,7 @@ func (f *Fleet) Create(in Input, owner *auth.User) (*Agent, error) {
 	}
 	model := strings.TrimSpace(in.Model)
 	if model != "" && !pwModelRe.MatchString(model) {
-		return nil, errors.New("model: a pw code model id, such as claude-code/sonnet, or none for pw code's default")
+		return nil, errors.New("model: a piko model id, such as claude-code/sonnet, or none for piko's default")
 	}
 	every := "1h"
 	if _, ok := Cadence[in.Every]; ok {

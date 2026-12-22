@@ -1,5 +1,5 @@
 import { cloneElement, Fragment, type KeyboardEvent, type ReactElement, type Ref, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { directoryChip, listedText, pickedOnClose, type PwCodeApi, type PwCodePathRow, type RecentDirectory } from '@parallelworks/code'
+import { directoryChip, listedText, pickedOnClose, type PwCodeApi, type PwCodePathRow, type RecentDirectory } from '@parallelworks/piko'
 import { Input, Kbd, ListboxGroup, ListboxOption, Loader, LoadingRegion, Popover, Skeleton, useListboxNavigation } from '@parallelworks/ui'
 import { ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon, HistoryIcon, LibraryIcon, RepositoryIcon } from '@parallelworks/ui/icons'
 import { useTranslations } from 'use-intl'

@@ -84,7 +84,7 @@ func (m *Module) StudioSession(ctx context.Context, c pwcode.Client, owner *auth
 		}
 		id := jsonv.String(jsonv.Path(s, "id"))
 		if id == "" {
-			return "", errors.New("pw code made no session")
+			return "", errors.New("piko made no session")
 		}
 		if ck := ensureStudioMCP(ctx, c, id, want); !ck.OK {
 			tried = append(tried, url+" ("+shortMCPError(ck.Detail)+")")

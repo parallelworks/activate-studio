@@ -10,7 +10,7 @@ import { clearModelPick } from './newChatPick'
 import { type NewChatStart, setStart, STUDIO_MACHINE } from './newChatStart'
 import { setNewChatEngine } from '../chatEngine'
 
-export const CHAT_HERE = 'New pw code chat here'
+export const CHAT_HERE = 'New piko chat here'
 
 /** GET /api/chat/pwcode/start/library: where the chat's session works. */
 export interface ChatPlace {

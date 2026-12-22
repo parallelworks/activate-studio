@@ -54,7 +54,7 @@ describe('Settings, Accounts on a Studio of one', () => {
     expect(await screen.findByText(signedInCli)).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: 'ACTIVATE' })).toBeInTheDocument()
     expect(parts()).toEqual({
-      'pw code and the Code page': 'On',
+      'piko and the Code page': 'On',
       'Libraries on ACTIVATE systems (pw ssh)': 'On',
       Workflows: 'On',
       Desktops: 'On',
@@ -79,7 +79,7 @@ describe('Settings, Accounts on a Studio of one', () => {
     render(<AccountsSection />)
     expect(await screen.findByText(/^Not signed in\. The Studio works without ACTIVATE/)).toBeInTheDocument()
     const p = parts()
-    expect(p['pw code and the Code page']).toBe('Sign in to use')
+    expect(p['piko and the Code page']).toBe('Sign in to use')
     expect(p.Workflows).toBe('Sign in to use')
     expect(p.Models).toBe('From your endpoint http://127.0.0.1:11434/v1')
     expect(screen.getByLabelText('Base URL')).toHaveValue('http://127.0.0.1:11434/v1')
@@ -101,7 +101,7 @@ describe('Settings, Accounts on a Studio of one', () => {
     expect(within(row('ACTIVATE')).getByText('Not signed in')).toBeInTheDocument()
     expect(screen.queryByText(/^Signed in/)).toBeNull()
     const p = parts()
-    expect(p['pw code and the Code page']).toBe('Sign in to use')
+    expect(p['piko and the Code page']).toBe('Sign in to use')
     expect(p.Workflows).toBe('Sign in to use')
     expect(p.Models).toBe('From the endpoint in the Studio\'s environment https://models.example.org/v1')
     // The endpoint row says where its models come from, and is open.
@@ -177,7 +177,7 @@ describe('Settings, Accounts on a Studio of one', () => {
     stub(srv())
     render(<AccountsSection aiEnabled={false} />)
     await screen.findByText(signedInCli)
-    expect(Object.keys(parts())).toEqual(['pw code and the Code page', 'Libraries on ACTIVATE systems (pw ssh)', 'Workflows', 'Desktops'])
+    expect(Object.keys(parts())).toEqual(['piko and the Code page', 'Libraries on ACTIVATE systems (pw ssh)', 'Workflows', 'Desktops'])
     expect(screen.queryByRole('heading', { level: 2, name: 'OpenAI-compatible endpoint' })).toBeNull()
     expect(screen.queryByText('Subscriptions through ACTIVATE')).toBeNull()
     expect(screen.queryByRole('link', { name: 'Model access' })).toBeNull()
@@ -381,7 +381,7 @@ describe('Settings, Accounts on a Studio several people use', () => {
     expect(screen.getByText('Signed in as alex on platform-a.example.com')).toBeInTheDocument()
     expect(screen.getByText(/The key you added under ACTIVATE API key is kept, and used only while you are signed out\./)).toBeInTheDocument()
     expect(await screen.findByText('Subscriptions through ACTIVATE')).toBeInTheDocument()
-    expect(parts()['pw code and the Code page']).toBe('On')
+    expect(parts()['piko and the Code page']).toBe('On')
   })
 
   it('never lends the deployment\'s credential: with no sign-in of their own, every part asks for one', async () => {
@@ -391,7 +391,7 @@ describe('Settings, Accounts on a Studio several people use', () => {
     render(<AccountsSection />)
     expect(await screen.findByText(/^Not signed in\. Browsing and search work without ACTIVATE/)).toBeInTheDocument()
     expect(parts()).toEqual({
-      'pw code and the Code page': 'Sign in to use',
+      'piko and the Code page': 'Sign in to use',
       'Libraries on ACTIVATE systems (pw ssh)': 'Sign in to use',
       Workflows: 'Sign in to use',
       Desktops: 'Sign in to use',
@@ -447,7 +447,7 @@ describe('Stop using the pw CLI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use it again' }))
     expect(await screen.findByText(signedInCli)).toBeInTheDocument()
     expect(s.calls.filter(c => c.url === '/api/access/cli/use').map(c => c.body)).toEqual([{ use: false }, { use: true }])
-    expect(parts()['pw code and the Code page']).toBe('On')
+    expect(parts()['piko and the Code page']).toBe('On')
   })
 })
 
@@ -507,7 +507,7 @@ describe('each account a row that opens', () => {
     expect(rows()).toEqual(['endpoint', 'activate'])
     expect(row('OpenAI-compatible endpoint')).toHaveAttribute('aria-expanded', 'false')
     expect(row('ACTIVATE')).toHaveAttribute('aria-expanded', 'false')
-    expect(row('ACTIVATE')).toHaveAccessibleDescription('Adds pw code, workflows, desktops, ACTIVATE systems and models. Not signed in')
+    expect(row('ACTIVATE')).toHaveAccessibleDescription('Adds piko, workflows, desktops, ACTIVATE systems and models. Not signed in')
     expect(row('OpenAI-compatible endpoint')).toHaveAccessibleDescription(/OpenAI API.*Not saved$/)
     expect(screen.getByRole('heading', { level: 2, name: 'ACTIVATE' })).toBeInTheDocument()
     // What a row holds is out of the way until it opens.
@@ -543,7 +543,7 @@ describe('each account a row that opens', () => {
     await openRowShown('ACTIVATE')
     expect(rows()).toEqual(['activate'])
     expect(row('ACTIVATE')).toHaveAttribute('aria-expanded', 'true')
-    expect(row('ACTIVATE')).toHaveAccessibleDescription('Adds pw code, workflows, desktops and ACTIVATE systems. Not signed in')
+    expect(row('ACTIVATE')).toHaveAccessibleDescription('Adds piko, workflows, desktops and ACTIVATE systems. Not signed in')
   })
 
   it('opens the row an address names and brings it into view, on arrival and from a link later', async () => {

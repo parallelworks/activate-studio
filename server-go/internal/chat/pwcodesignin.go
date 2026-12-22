@@ -158,7 +158,7 @@ func (m *Module) clusterFor(r *http.Request, machine string) (string, string, er
 	if machine == "" || machine == directMachine {
 		c := m.ownCluster()
 		if c == "" {
-			return "", "", pwErr(409, "This Studio does not reach pw code as a cluster, so there is no sign-in to check.")
+			return "", "", pwErr(409, "This Studio does not reach piko as a cluster, so there is no sign-in to check.")
 		}
 		return c, agentSiteName(c), nil
 	}
@@ -171,7 +171,7 @@ func (m *Module) clusterFor(r *http.Request, machine string) (string, string, er
 	}
 	c := machineCluster(mach)
 	if c == "" {
-		return "", "", pwErr(409, "That machine is connected to ACTIVATE by its own pw code, which is signed in by being connected.")
+		return "", "", pwErr(409, "That machine is connected to ACTIVATE by its own piko, which is signed in by being connected.")
 	}
 	return c, firstNonEmpty(jsonv.String(jsonv.Path(mach, "name")), agentSiteName(c)), nil
 }
@@ -192,7 +192,7 @@ func (m *Module) reauthenticate(ctx context.Context, r *http.Request, c *convers
 		return
 	}
 	if err := pwcode.Reauthenticate(ctx, t.client, l.Session); err != nil {
-		m.A.Log.Warn("pw code chat: the session did not take the machine's sign-in", "session", l.Session, "err", err)
+		m.A.Log.Warn("piko chat: the session did not take the machine's sign-in", "session", l.Session, "err", err)
 	}
 }
 
@@ -263,7 +263,7 @@ func (m *Module) pwcodeSignInRoutes(h func(pattern string, fn func(http.Response
 		}
 		body := struct{ Machine, Conversation string }{b.Str("machine"), b.Str("conversation")}
 		if _, ok := m.signInCheckable(r); !ok {
-			return pwErr(409, "This Studio does not check pw code sign-ins: sign in with ACTIVATE first.")
+			return pwErr(409, "This Studio does not check piko sign-ins: sign in with ACTIVATE first.")
 		}
 		cluster, name, err := m.clusterFor(r, strings.TrimSpace(body.Machine))
 		if err != nil {

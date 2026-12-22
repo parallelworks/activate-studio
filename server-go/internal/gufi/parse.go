@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/ocrmark"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
@@ -31,12 +32,14 @@ func ParseRows(stdout string, fields int) [][]string {
 var headerRe = regexp.MustCompile(`(?:<!--[` + jsSpace + `]*)?(?:extracted[` + jsSpace + `]+)?(?:by[` + jsSpace + `]+)?downmark[` + jsSpace + `]+\d+(?:\.\d+)*(?:[` + jsSpace + `]*\(no OCR\))?[` + jsSpace + `]*(?:-->|[\x{2013}\x{2014}]>)[` + jsSpace + `]*`)
 
 // WithoutProvenance is textCleanup.ts's withoutProvenance: the converter's
-// provenance line off a snippet, whole or cut short.
+// provenance line off a snippet, whole or cut short, and downmark's marks
+// on the pages its OCR read, which an index built before the words left
+// them out still holds.
 func WithoutProvenance(text string) string {
-	if !strings.Contains(text, "downmark") {
-		return text
+	if strings.Contains(text, "downmark") {
+		text = headerRe.ReplaceAllString(text, "")
 	}
-	return headerRe.ReplaceAllString(text, "")
+	return ocrmark.Clean(text)
 }
 
 // Hit kinds, most exact first.

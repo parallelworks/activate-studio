@@ -76,7 +76,7 @@ export function activateParts(access: AccessStatus, aiEnabled: boolean): Activat
       : { part: 'Models', state: m === 'none' ? 'sign-in' : 'on' },
   ]
   return [
-    part('pw code and the Code page', true),
+    part('piko and the Code page', true),
     part('Libraries on ACTIVATE systems (pw ssh)', true),
     part('Workflows', true),
     part('Desktops'),
@@ -458,7 +458,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
         The accounts this Studio uses for you, set up once.{' '}
         {single ? <>The Studio works without any of them: chat with a model of
           your own{aiEnabled ? '' : ' (with AI features on)'}, libraries on this computer, and remote computers over ssh.</>
-          : signInFirst ? <>{!connected && 'Sign in with ACTIVATE first. '}My library, buckets, pw code, workflows and desktops run
+          : signInFirst ? <>{!connected && 'Sign in with ACTIVATE first. '}My library, buckets, piko, workflows and desktops run
             with your own ACTIVATE sign-in or key{aiEnabled && ', and so do models, unless you save an endpoint of your own'}.
             Browsing and searching {cfg.kbLabel} work without one.</>
           : <>Browsing and searching {cfg.kbLabel} need none of them.</>}
@@ -548,7 +548,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
         )}
 
         <AccountRow id="activate" title="ACTIVATE" open={!!opened.activate} onOpenChange={x => openRow('activate', x)}
-          description={aiEnabled ? 'Adds pw code, workflows, desktops, ACTIVATE systems and models.' : 'Adds pw code, workflows, desktops and ACTIVATE systems.'}
+          description={aiEnabled ? 'Adds piko, workflows, desktops, ACTIVATE systems and models.' : 'Adds piko, workflows, desktops and ACTIVATE systems.'}
           state={connected ? <StatusLabel variant="success">Signed in</StatusLabel>
             : stopped ? <StatusLabel variant="warning">Sign in again</StatusLabel>
             : <StatusLabel variant="muted">Not signed in</StatusLabel>}>
@@ -736,7 +736,7 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
     <div className="access-panel">
       <p className="muted view-sub">
         {aiEnabled
-          ? 'The context in use covers pw code, the Workflows page, clusters, runs, libraries on ACTIVATE systems, and the platform\'s models.'
+          ? 'The context in use covers piko, the Workflows page, clusters, runs, libraries on ACTIVATE systems, and the platform\'s models.'
           : 'The context in use covers the Workflows page, clusters, runs, and libraries on ACTIVATE systems.'}
       </p>
       <CliLocation cli={cli} busy={busy} onChoose={onChoosePath} />

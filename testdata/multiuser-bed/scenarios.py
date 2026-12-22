@@ -1155,7 +1155,7 @@ def loose_parent():
 @scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
 def cluster_gone():
     cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")
-    fate = "teamcluster is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+    fate = "teamcluster is a cloud cluster: home there, where piko keeps its sessions, is deleted when the cluster is destroyed."
     u = "dan"
 
     def gone_of(t):
@@ -1196,7 +1196,7 @@ def cluster_gone():
     line = found[0].get("line", "") if found else ""
     convs = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
     n = len(convs)
-    want = f"{n} pw code sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
+    want = f"{n} piko sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
     check(f"{u}: the Code page says the sessions are gone, its two chats' among them, in one line", line == want and a in convs and b in convs, line or b_[:300])
     mach = found[0].get("machineId", "") if found else ""
 
@@ -1212,7 +1212,7 @@ def cluster_gone():
     # The chat goes on in a new session, and says why.
     t = send(u, a, "second, in chat a")
     g = gone_of(t)
-    want = f"This chat's pw code session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
+    want = f"This chat's piko session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
     check(f"{u}: chat a is answered in a new session", answered(t, u) and t.session not in (None, ta.session), t.said)
     check(f"{u}: and told why, in one line", g.startswith(want) and "with this chat's earlier messages" in g, g)
     st, j, b_ = call(u, "GET", "/api/code-page/sessions")
@@ -1224,7 +1224,7 @@ def cluster_gone():
         if a not in now:
             break
     line = found[0].get("line", "") if found else ""
-    want = ("A pw code session this Studio opened is no longer" if n == 2 else f"{n - 1} pw code sessions this Studio opened are no longer") + " on teamcluster."
+    want = ("A piko session this Studio opened is no longer" if n == 2 else f"{n - 1} piko sessions this Studio opened are no longer") + " on teamcluster."
     check(f"{u}: the Code page no longer names chat a's session, and still names chat b's", line.startswith(want) and a not in now and b in now, json.dumps(found)[:400])
 
 
@@ -1773,8 +1773,8 @@ NEW = "/srv/new-studio"
 
 
 def new_studio(env=""):
-    """A second Studio on teamcluster, as olivia, with its own folders and no MAIN_LIBRARY_START but the one given."""
-    root("teamcluster", f"cd {NEW} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(grep -v ^MAIN_LIBRARY_START= /srv/studio/env) KB_ROOT={NEW}/kb INDEX_BASE={NEW}/base "
+    """A second Studio on teamcluster, as olivia, with its own folders."""
+    root("teamcluster", f"cd {NEW} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(cat /srv/studio/env) KB_ROOT={NEW}/kb INDEX_BASE={NEW}/base "
                         f"STUDIO_DATA_DIR={NEW}/data PORT=7791 HOST=127.0.0.1 {env} /opt/studio/app/bin/studio-server >> {NEW}/server.log 2>&1 & echo $! > {NEW}/pid)")
     for _ in range(60):
         if root("teamcluster", "curl -fsS http://127.0.0.1:7791/healthz")[0] == 0:
@@ -1795,7 +1795,7 @@ def new_stop():
     root("teamcluster", f"p=$(cat {NEW}/pid) && kill $p; for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 0.25; done")
 
 
-@scenario("new-studio", "who may change files in the shared library of a new Studio, and of one that ran before and is launched again", fast=True)
+@scenario("new-studio", "who may change files in the shared library of a new Studio, and after its administrator changes that", fast=True)
 def new_studio_files():
     fresh = f"rm -rf {NEW}; mkdir -p {NEW}/kb {NEW}/base/models {NEW}/data; echo a > {NEW}/kb/a.txt; chown -R olivia:olivia {NEW}"
 
@@ -1812,22 +1812,12 @@ def new_studio_files():
     try:
         if not check("a new Studio is up", new_studio(), root("teamcluster", f"tail -c 600 {NEW}/server.log")[1]):
             return
-        says("new", "Everyone who signs in can read it. Administrators change files.", False)
-        st, b = new_call("olivia", "POST", "/api/kb/mkdir", {"path": "by-olivia"})
-        check("olivia, its administrator, makes one", st == 200, f"{st} {b[:200]}")
+        says("new", "Everyone who signs in can read it and change files.", True)
         st, b = new_call("olivia", "PUT", "/api/settings", {"mainLibraryAdders": "everyone", "mainLibraryEditors": "admins"})
-        check("olivia: everyone may add", st == 200, f"{st} {b[:200]}")
+        check("olivia, its administrator: everyone may add", st == 200, f"{st} {b[:200]}")
         new_stop()
-        check("started again, the form saying administrators", new_studio("MAIN_LIBRARY_START=admins"))
+        check("started again", new_studio())
         says("what olivia set stands", "Everyone who signs in can read it and add files. Administrators change files.", True)
-        new_stop()
-        root("teamcluster", f"rm {NEW}/base/settings.json")
-        check("one that ran before and never saved a setting, started by the new form", new_studio("MAIN_LIBRARY_START=admins"))
-        says("it keeps what it had", "Everyone who signs in can read it and change files.", True)
-        new_stop()
-        root("teamcluster", fresh)
-        check("a new one, the form saying everyone", new_studio("MAIN_LIBRARY_START=everyone"))
-        says("new, by the form", "Everyone who signs in can read it and change files.", True)
     finally:
         new_stop()
         root("teamcluster", f"rm -rf {NEW}")

@@ -21,7 +21,7 @@ const URSA = {
   id: 'ursa', name: 'URSA', hint: 'A scientific agent harness.', reason: null as string | null, picksModel: true,
   agents: [{ id: 'chat', name: 'Chat', hint: 'Answers.' }, { id: 'execute', name: 'Execute', hint: 'Writes and runs code.' }],
 }
-const base = { setting: 'auto', default: 'studio', pwcode: false, reason: 'pw code is not here', harnesses: [URSA], harnessAgent: '' }
+const base = { setting: 'auto', default: 'studio', pwcode: false, reason: 'piko is not here', harnesses: [URSA], harnessAgent: '' }
 
 function serve(engine: Record<string, unknown>, conversation: Record<string, unknown> = {}) {
   const calls: string[] = []
@@ -40,13 +40,13 @@ beforeEach(() => { localStorage.clear(); forgetEngines(); chat.streaming = false
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('An outside harness in the chat bar', () => {
-  it('is offered beside the Studio where pw code is not, and takes the chat', async () => {
+  it('is offered beside the Studio where piko is not, and takes the chat', async () => {
     const calls = serve(base)
     render(<PWCodeEngine conversationId="c1" />)
     const button = await screen.findByTitle('What answers this conversation: URSA or the Studio')
     expect(button).toHaveTextContent('Studio')
     fireEvent.click(button)
-    expect(screen.queryByRole('button', { name: /^pw code/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^piko/ })).toBeNull()
     const row = await screen.findByRole('button', { name: /^URSA/ })
     expect(row).toHaveTextContent('A scientific agent harness.')
     fireEvent.click(row)
@@ -77,7 +77,7 @@ describe('An outside harness in the chat bar', () => {
     expect(screen.getByText('A reply is being written; switch what answers when it ends.')).toBeInTheDocument()
   })
 
-  it('shows no menu where there is neither pw code nor a harness', async () => {
+  it('shows no menu where there is neither piko nor a harness', async () => {
     const calls = serve({ ...base, harnesses: [] })
     const { container } = render(<PWCodeEngine conversationId="c1" />)
     await waitFor(() => expect(calls.some(c => c.startsWith('GET /api/chat/engine'))).toBe(true))
@@ -143,7 +143,7 @@ describe("An outside harness's agent in the composer", () => {
     expect(screen.queryByRole('option', { name: /^Execute/ })).toBeNull()
   })
 
-  it('is not there where the Studio or pw code answers', async () => {
+  it('is not there where the Studio or piko answers', async () => {
     for (const current of ['studio', 'pwcode']) {
       forgetEngines()
       serve({ ...base, pwcode: true, reason: null, current, answered: true })
@@ -172,7 +172,7 @@ describe("An outside harness's chat", () => {
     expect(knownEngine('c1')).toBe('ursa')
   })
 
-  it("shows the chat's own thread, not the pw code session it once had", async () => {
+  it("shows the chat's own thread, not the piko session it once had", async () => {
     serve({ ...base, current: 'ursa', answered: true }, { id: 'c1', engine: 'ursa', pwcode: { session: 's1' }, messages: [] })
     const Open = () => <p data-testid="view">{useChatLink('c1').shown ? 'session' : 'thread'}</p>
     render(<Open />)

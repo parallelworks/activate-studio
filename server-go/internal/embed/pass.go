@@ -25,6 +25,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/ocrmark"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
@@ -186,15 +187,18 @@ func EmbedsFile(name string, documentsOnly bool) bool {
 	return !documentsOnly || prefixOK(name, documentSuffixes)
 }
 
+// indexText is a words row's text as it is cut into passages: without the
+// provenance line, and without downmark's marks on the pages its OCR read,
+// which a row written before the words left them out still holds.
 func indexText(text string) string {
 	if strings.HasPrefix(text, provenancePrefix) {
 		nl := strings.IndexByte(text, '\n')
 		if nl < 0 {
 			return ""
 		}
-		return strings.TrimLeft(text[nl+1:], "\n")
+		text = strings.TrimLeft(text[nl+1:], "\n")
 	}
-	return text
+	return ocrmark.Strip(text)
 }
 
 func isProse(ch rune) bool { return unicode.IsLetter(ch) || pytext.IsSpace(ch) }

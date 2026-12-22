@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { feedURL, pwClient, pwCode, sessionMachine } from '../src/pwcode/api'
 
-describe('pw code chats over @parallelworks/code', () => {
+describe('piko chats over @parallelworks/piko', () => {
   it('opens the feed the package names at the Studio, on the page origin', () => {
     expect(feedURL('/ws/code/machines/m2/sessions/s1/events?after=7&heartbeat=10', 'https://studio.example'))
       .toBe('wss://studio.example/api/pwcode-feed/machines/m2/sessions/s1/events?after=7&heartbeat=10')

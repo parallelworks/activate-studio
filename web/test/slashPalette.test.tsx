@@ -49,7 +49,7 @@ describe('SlashPalette', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
       json: async () => url.includes('/api/config') ? { platform: signedIn }
         : url.includes('/api/extensions') ? {}
-        : { tools: [{ name: 'search_kb', description: 'Search.' }, ...(signedIn || !url.includes('mine=1') ? [{ name: 'start_agent', description: 'Start a pw code agent.' }] : [])] },
+        : { tools: [{ name: 'search_kb', description: 'Search.' }, ...(signedIn || !url.includes('mine=1') ? [{ name: 'start_agent', description: 'Start a piko agent.' }] : [])] },
     })))
     const user = userEvent.setup()
     render(<Harness />)

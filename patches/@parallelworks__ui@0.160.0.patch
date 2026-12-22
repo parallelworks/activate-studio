@@ -1,16 +1,32 @@
+diff --git a/dist/ai/components/ChatEmptyState.js b/dist/ai/components/ChatEmptyState.js
+index a8ab616266abe4ff593414b5eb94c0cffbca4a0b..0393312d03446961157480dc62f7f2a123bf6a1e 100644
+--- a/dist/ai/components/ChatEmptyState.js
++++ b/dist/ai/components/ChatEmptyState.js
+@@ -61,9 +61,8 @@ function ChatEmptyState({ targetSession }) {
+ 		isLoadingModels,
+ 		setSelectedProvider
+ 	]);
+-	const handleSendMessage = useCallback(async (content, attachmentIds, attachmentMeta) => {
+-		await sendMessage(content, attachmentIds, void 0, attachmentMeta);
+-	}, [sendMessage]);
++	// The composer puts a message back when it was not sent, so it is told.
++	const handleSendMessage = useCallback((content, attachmentIds, attachmentMeta) => sendMessage(content, attachmentIds, void 0, attachmentMeta), [sendMessage]);
+ 	const handleSuggestedPrompt = useCallback((prompt) => {
+ 		handleSendMessage(prompt);
+ 	}, [handleSendMessage]);
 diff --git a/dist/ai/components/ChatMessageList.js b/dist/ai/components/ChatMessageList.js
-index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b71f94be9a 100644
+index bf9dfd16280da278de542baab8cc684f9d1f08ca..44f59b2982a169beddf131a5f05d2c7f734063d4 100644
 --- a/dist/ai/components/ChatMessageList.js
 +++ b/dist/ai/components/ChatMessageList.js
-@@ -7,6 +7,7 @@ import { CheckIcon } from "../../icons/CheckIcon.js";
- import { ClockIcon } from "../../icons/ClockIcon.js";
+@@ -8,6 +8,7 @@ import { ClockIcon } from "../../icons/ClockIcon.js";
+ import { prefersReducedMotion } from "../../reducedMotion.js";
  import { useChat, useChatStream } from "../core/ChatProvider.js";
  import { useChatConfig } from "../core/config.js";
 +import { onScreen } from "../core/onScreen.js";
  import { ReaderHoldContext } from "../core/readerHold.js";
  import { laterSlice, replyOf, sliceReplies } from "../core/replySlices.js";
  import { RowMemoryContext, createRowMemory, useExpandAll } from "../core/rowMemory.js";
-@@ -76,6 +77,9 @@ function heldRows(content) {
+@@ -94,6 +95,9 @@ function heldRows(content) {
  	return rows.filter((row) => row !== null);
  }
  var READ_PARTS = 50;
@@ -20,7 +36,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  /** The next messages to read for a search: those the list doesn't draw and
  *  hasn't read, about READ_PARTS parts of them, nearest the window first. With a
  *  query, only those whose stored text holds it. */
-@@ -95,12 +99,51 @@ function unread(messages, start, end, index, query) {
+@@ -113,12 +117,51 @@ function unread(messages, start, end, index, query) {
  	}
  	return picked.sort((a, b) => a - b).flatMap((i) => messages[i] ?? []);
  }
@@ -64,16 +80,16 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
 +}
  var jumpClasses = "chat-composer chat-jump rounded-full px-3 py-1.5 text-xs font-medium theme-text transition-colors";
  var pinFrameClasses = "relative flex min-h-0 flex-1 flex-col";
- function ChatMessageList({ messages: given, allMessages, streamingMessage: streamingMessageProp, queuedMessages, onRemoveQueued, canRemoveQueued, onEditQueued, queueDelivery = "afterReply", editingMessageId, showAuthor, currentUsername, onNavigateBranch, onEditMessage, onSaveEdit, onCancelEdit, onRegenerateMessage, onRetryMessage, onOpenReasoning, onApprovalAnswer, inputElement, isStreaming: isStreamingProp, flush, foldEveryRun, label, footer, workingIndicator = true, pinPrompt, whole = false, textIndex, indexing = false, readsStored, onReachStart, loadingStart = false, earlierPrompt, loadReply, ref }) {
+ function ChatMessageList({ messages: given, allMessages, streamingMessage: streamingMessageProp, streamingStore, queuedMessages, onRemoveQueued, canRemoveQueued, onEditQueued, queueDelivery = "afterReply", editingMessageId, showAuthor, currentUsername, onNavigateBranch, onEditMessage, onSaveEdit, onCancelEdit, onRegenerateMessage, onRetryMessage, onOpenReasoning, onApprovalAnswer, inputElement, isStreaming: isStreamingProp, flush, foldEveryRun, label, footer, workingIndicator = true, pinPrompt, whole = false, textIndex, indexing = false, readsStored, onReachStart, loadingStart = false, earlierPrompt, loadReply, ref }) {
  	const messages = useMemo(() => sliceReplies(given), [given]);
  	const { adapter, isStreaming: providerStreaming } = useChat();
 -	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = useChatStream();
 +	const providerStream = useChatStream();
-+	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = streamingMessageProp === void 0 ? providerStream : NO_STREAM;
++	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = streamingMessageProp === void 0 && !streamingStore ? providerStream : NO_STREAM;
  	const isStreaming = isStreamingProp ?? providerStreaming;
  	const conversationId = messages[0]?.conversationId;
  	const textInParts = streamingParts.some((part) => part.kind === "text");
-@@ -219,10 +262,16 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -242,10 +285,16 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	const readerRef = useRef(null);
  	useEffect(() => {
  		if (!indexing || !textIndex || reading.length > 0) return;
@@ -92,7 +108,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  		return () => clearTimeout(timer);
  	}, [
  		indexing,
-@@ -237,7 +286,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -260,7 +309,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	useLayoutEffect(() => {
  		if (reading.length === 0 || !textIndex) return;
  		const rows = [...readerRef.current?.children ?? []];
@@ -101,7 +117,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  			const row = rows.find((r) => r instanceof HTMLElement && r.dataset["row"] === message.id);
  			textIndex.set(message, row ? visibleText(row) : "");
  		}
-@@ -289,7 +338,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -313,7 +362,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		const lowest = keep.length > 0 ? Math.min(...keep) : indexOfRow(rows.at(-1));
  		const highest = keep.length > 0 ? Math.max(...keep) : indexOfRow(rows[0]);
  		const remember = (gone) => {
@@ -110,15 +126,15 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  			for (const row of index ? rows : []) {
  				const message = all[indexOfRow(row)];
  				if (message && gone(indexOfRow(row))) index?.set(message, visibleText(row));
-@@ -309,6 +358,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -333,6 +382,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	}, []);
  	const isNearBottomRef = useRef(true);
  	const lastScrollTopRef = useRef(0);
 +	const dockHeightRef = useRef(null);
- 	const [pinned, setPinned] = useState(true);
+ 	const [pinned, setPinned] = useChangingState(true);
  	const touchedAtRef = useRef(Number.NEGATIVE_INFINITY);
  	const releaseReaderHold = useCallback(() => {
-@@ -317,7 +367,11 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -341,7 +391,11 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	const handleScroll = useCallback(() => {
  		if (!containerRef.current) return;
  		const { scrollTop, scrollHeight, clientHeight } = containerRef.current;
@@ -131,10 +147,10 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  		lastScrollTopRef.current = scrollTop;
  		const { messages: all, end: last } = windowRef.current;
  		if (scrollHeight - scrollTop - clientHeight < 24) {
-@@ -326,15 +380,21 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -350,15 +404,21 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		setPinned(isNearBottomRef.current);
  		fitWindow();
- 	}, [fitWindow]);
+ 	}, [fitWindow, setPinned]);
 +	const raiseFloor = useCallback(() => {
 +		const floor = floorRef.current;
 +		const height = contentRef.current?.offsetHeight ?? 0;
@@ -152,9 +168,9 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
 -	}, [handleScroll]);
 +	}, [handleScroll, raiseFloor]);
  	const jumpToLatest = useCallback(() => {
+ 		glideRef.current?.abort();
  		const el = containerRef.current;
- 		if (el) {
-@@ -398,23 +458,35 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -425,23 +485,35 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  	useEffect(() => {
  		const container = containerRef.current;
  		if (!container) return;
@@ -198,8 +214,8 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
 +			container.removeEventListener("touchcancel", touch.end);
  		};
  	}, [handleScroll, hasContent]);
- 	const [anchor, setAnchor] = useState(null);
-@@ -502,6 +574,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 	const [anchor, setAnchor] = useChangingState(null);
+@@ -561,6 +633,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		} else if (el && kept?.row.isConnected) {
  			const moved = kept.row.getBoundingClientRect().top - kept.top;
  			if (Math.abs(moved) >= 1) {
@@ -207,7 +223,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  				el.scrollTop += moved;
  				lastScrollTopRef.current = el.scrollTop;
  			}
-@@ -513,7 +586,8 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -572,7 +645,8 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		end,
  		loadingRow,
  		asksForEarlier,
@@ -217,7 +233,7 @@ index 44356ebb271b7ee035b29c86aecf93c2c322ca83..e71bbf7a79ee0a18b649dd5d9c6cf9b7
  	]);
  	useEffect(() => {
  		if (messageCount === 0) {
-@@ -552,6 +626,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+@@ -611,6 +685,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
  		});
  		observer.observe(content);
  		if (dock) observer.observe(dock);
@@ -253,7 +269,7 @@ index 04f83620e1074b82887f53bac24aa0a7662501cb..71e624e054766add46730fb466851c31
  				run();
  			}, 200);
 diff --git a/dist/ai/core/ChatProvider.js b/dist/ai/core/ChatProvider.js
-index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a2a1b38a3 100644
+index 2f794995d0d112d929d8f069959a8720e3a27768..17a631239b6e18aed27ea37a70719ad840a17997 100644
 --- a/dist/ai/core/ChatProvider.js
 +++ b/dist/ai/core/ChatProvider.js
 @@ -70,6 +70,7 @@ function historyMessages(messages, selectedProvider) {
@@ -612,14 +628,17 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  		}
  	}, [
  		adapter,
-@@ -645,31 +714,26 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -645,32 +714,28 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		streamOwner
  	]);
  	const sendMessage = useCallback(async (content, attachmentIds, parentId, attachmentMeta, precedingMessages) => {
 -		if (isSendingRef.current) {
+-			const convId = currentConversationIdRef.current;
+-			if (!convId) return false;
 +		if (sendingRef.current.has(currentConversationIdRef.current ?? NEW_CONVERSATION)) {
- 			const convId = currentConversationIdRef.current;
- 			if (!convId) return false;
++			// A new chat still being made holds its later messages too, under
++			// NEW_CONVERSATION until it has an id (activate-studio#1254).
++			const convId = currentConversationIdRef.current ?? NEW_CONVERSATION;
  			const MAX_QUEUED_MESSAGES = 10;
 -			if (pendingQueueRef.current.length >= MAX_QUEUED_MESSAGES) {
 +			const queue = queuesRef.current.get(convId) ?? [];
@@ -650,11 +669,13 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
 -					author: currentUser,
 -					attachments: attachmentRefs(attachmentIds, attachmentMeta)
 -				},
+-				conversationId: convId
 +				message: queuedMessage(held),
- 				conversationId: convId
++				conversationId: convId === NEW_CONVERSATION ? void 0 : convId
  			});
  			return true;
-@@ -679,21 +743,16 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		}
+@@ -679,21 +744,25 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  			toast.error(resolvedConfig.strings.modelPicker.selectFirst);
  			return false;
  		}
@@ -671,18 +692,41 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
 +		if (held.length > 0) precedingMessages = [...held.map(({ id: _id, ...rest }) => rest), ...precedingMessages ?? []];
  		let isNewConversation = false;
  		if (!conversationId) {
++			const making = loadSequenceRef.current;
  			const newId = await createConversation();
--			if (!newId) {
--				isSendingRef.current = false;
--				return false;
--			}
 +			sendingRef.current.delete(NEW_CONVERSATION);
-+			if (!newId) return false;
++			// Those sent while it was made stay held when it cannot be, and
++			// follow this message when it is sent again; not into another chat
++			// the person has gone to meanwhile.
+ 			if (!newId) {
+-				isSendingRef.current = false;
++				if (loadSequenceRef.current !== making) queuesRef.current.delete(NEW_CONVERSATION);
+ 				return false;
+ 			}
++			const early = queuesRef.current.get(NEW_CONVERSATION) ?? [];
++			queuesRef.current.delete(NEW_CONVERSATION);
 +			sendingRef.current.add(newId);
  			conversationId = newId;
  			isNewConversation = true;
  			currentConversationIdRef.current = newId;
-@@ -792,16 +851,8 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -710,6 +779,16 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 					canCollaborate: true
+ 				}
+ 			});
++			// They wait for this message's reply in the chat now made, and go
++			// after it in order, as any message sent while a reply is written.
++			if (early.length) {
++				queuesRef.current.set(newId, [...early, ...queuesRef.current.get(newId) ?? []]);
++				for (const held of early) dispatch({
++					type: "ADD_QUEUED_MESSAGE",
++					message: queuedMessage(held),
++					conversationId: newId
++				});
++			}
+ 			inputFocusPendingRef.current = newId;
+ 			navigation.toConversation(newId);
+ 			if (generatedTitle) adapter.conversations.rename(newId, generatedTitle).then(() => {
+@@ -792,16 +871,8 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  			if (outcome === "sent" && isNewConversation) loadConversations();
  			return outcome === "sent";
  		} finally {
@@ -701,7 +745,7 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  		}
  	}, [
  		adapter,
-@@ -817,8 +868,11 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -817,8 +888,11 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		createConversation,
  		loadConversations,
  		navigation,
@@ -714,7 +758,7 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  	]);
  	useEffect(() => {
  		sendMessageRef.current = sendMessage;
-@@ -826,12 +880,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -826,12 +900,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  	const answerToolApproval = useCallback(async (approvalId, answer) => {
  		const conversation = state.currentConversation;
  		const modelString = state.selectedProvider;
@@ -729,7 +773,7 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  		const t = resolvedConfig.strings.agentTranscript;
  		const askedParts = paused.parts ?? [];
  		let pausedParts = askedParts;
-@@ -904,7 +958,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -904,7 +978,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  				updatePaused({ parts: askedParts });
  			}
  		} finally {
@@ -738,7 +782,30 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  		}
  	}, [
  		resolvedConfig,
-@@ -995,17 +1049,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -962,6 +1036,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		const messages = state.currentConversation?.messages || [];
+ 		const failedMessage = messages.find((m) => m.id === messageId);
+ 		if (!failedMessage?.error || !currentConvId) return false;
++		// With no model chosen nothing would be sent: the failure stays, and
++		// its Retry with it.
++		if (!isSelectedModelAvailable || !state.selectedProvider) {
++			toast.error(resolvedConfig.strings.modelPicker.selectFirst);
++			return false;
++		}
+ 		if (failedMessage.role === "user") {
+ 			dispatch({
+ 				type: "UPDATE_MESSAGE",
+@@ -987,6 +1067,9 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 	}, [
+ 		state.currentConversation?.messages,
+ 		state.currentConversation?.id,
++		isSelectedModelAvailable,
++		state.selectedProvider,
++		resolvedConfig,
+ 		sendMessage
+ 	]);
+ 	const stopStreaming = useCallback(() => {
+@@ -995,17 +1078,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		if (bgStream) bgStream.follower = null;
  		if (bgStream && followingRef.current === bgStream) {
  			followingRef.current = null;
@@ -761,7 +828,7 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  		}
  		const stoppedContent = bgStream?.content || watched?.reply.content || "";
  		const stoppedReasoning = bgStream?.reasoning || watched?.reply.reasoning || "";
-@@ -1089,28 +1143,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -1089,28 +1172,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		});
  	}, [state.currentConversation]);
  	const removeQueuedMessage = useCallback((id) => {
@@ -796,6 +863,18 @@ index 2f794995d0d112d929d8f069959a8720e3a27768..a901beafa4c0e3bc4ea3a7e72632782a
  		watchingRef.current = null;
  		inputFocusPendingRef.current = null;
  		dispatch({
+diff --git a/dist/ai/core/links.js b/dist/ai/core/links.js
+index d3eb83ab3a3614eda4aec483b64e3330be4b8a5b..b0b8340d8ee220340f01c46c2535582a75f9cbd4 100644
+--- a/dist/ai/core/links.js
++++ b/dist/ai/core/links.js
+@@ -1,5 +1,6 @@
+ // src/ai/core/links.ts
+-var URL_PATTERN = /\bhttps?:\/\/[^\s<>"]+/gi;
++// Studio: a backtick closes the address, and so does a Markdown link's "](".
++var URL_PATTERN = /\bhttps?:\/\/(?:(?!\]\()[^\s<>"`])+/gi;
+ var TRAILING_PUNCTUATION = /[.,:;!?*_~'"]/;
+ var CLOSERS = {
+ 	")": "(",
 diff --git a/dist/ai/core/useSSEStream.js b/dist/ai/core/useSSEStream.js
 index d53aa5cca238d66203867a0711dafe73003c9d43..0c5710fcf67a7864d91c59bbee0f0ee20f115178 100644
 --- a/dist/ai/core/useSSEStream.js
@@ -1148,15 +1227,3 @@ index 0000000000000000000000000000000000000000..12ae620640e9d37daec5c5d8a8d94d99
 +	} : null;
 +}
 +export { normalizeMath };
-diff --git a/dist/ai/core/links.js b/dist/ai/core/links.js
-index d3eb83a..b0b8340 100644
---- a/dist/ai/core/links.js
-+++ b/dist/ai/core/links.js
-@@ -1,5 +1,6 @@
- // src/ai/core/links.ts
--var URL_PATTERN = /\bhttps?:\/\/[^\s<>"]+/gi;
-+// Studio: a backtick closes the address, and so does a Markdown link's "](".
-+var URL_PATTERN = /\bhttps?:\/\/(?:(?!\]\()[^\s<>"`])+/gi;
- var TRAILING_PUNCTUATION = /[.,:;!?*_~'"]/;
- var CLOSERS = {
- 	")": "(",

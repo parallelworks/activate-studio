@@ -141,28 +141,6 @@ func (d Dir) configFile() string {
 	return ""
 }
 
-// beforeFirstStart are what a launch puts in INDEX_BASE before the server's
-// first start: the model for search by meaning, and the mark that asks for
-// an index.
-var beforeFirstStart = map[string]bool{"models": true, "index-on-launch": true}
-
-// New reports whether no Studio has run on this state: INDEX_BASE is not
-// there, or holds only what a launch puts there. Anything else, a folder
-// that cannot be read and a kept snapshot included, is a Studio's.
-func (d Dir) New() bool {
-	entries, err := os.ReadDir(d.Base)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	for _, e := range entries {
-		if !beforeFirstStart[e.Name()] {
-			return false
-		}
-	}
-	_, err = os.Lstat(d.SnapshotsDir())
-	return errors.Is(err, os.ErrNotExist)
-}
-
 // StateFormat is the format the state is in: the marker's, or 1 for state
 // from before markers.
 func (d Dir) StateFormat() int {

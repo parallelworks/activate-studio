@@ -267,7 +267,7 @@ func (m *Module) bridgeScript(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	_, err := io.WriteString(w, "command -v pw >/dev/null 2>&1 || { echo \"studio: "+whyNoPW+"\" >&2; exit 1; }\n"+
 		setupCurlCheck+" || { echo \"studio: "+whyNoCurl+"\" >&2; exit 1; }\n"+
-		bridgePaste(url, machine)+" && echo \"pw code here has this Studio's tools from its next session.\"\n")
+		bridgePaste(url, machine)+" && echo \"piko here has this Studio's tools from its next session.\"\n")
 	return err
 }
 
@@ -408,7 +408,7 @@ func relayByHand(mach bridgeMach) string {
 func (m *Module) bridgeCheck(r *http.Request, mach bridgeMach) (key string, err error) {
 	name := firstNonEmpty(mach.Name, mach.ID)
 	if u := user(r); m.A.Cfg.AuthEnabled() && (u == nil || u.Username == "") {
-		return "", pwErr(401, "Sign in to set up pw code.")
+		return "", pwErr(401, "Sign in to set up piko.")
 	}
 	why := bridgeByHand(mach)
 	if m.relayOnly(r) {
@@ -422,7 +422,7 @@ func (m *Module) bridgeCheck(r *http.Request, mach bridgeMach) (key string, err 
 		// as them is what holds then.)
 		me := m.toolsName(r)
 		if (me != "" || m.A.Cfg.AuthEnabled()) && !strings.EqualFold(mach.Owner, me) {
-			return "", pwErr(403, name+" is "+firstNonEmpty(mach.Owner, "someone else")+"'s, not yours: only its owner sets up pw code there.")
+			return "", pwErr(403, name+" is "+firstNonEmpty(mach.Owner, "someone else")+"'s, not yours: only its owner sets up piko there.")
 		}
 	}
 	key = m.toolsKey(r)
@@ -801,7 +801,7 @@ func parseBridgeLook(out string) bridgeLooked {
 // (replace); one for this Studio is left as it is.
 func (m *Module) bridgeSetup(w http.ResponseWriter, r *http.Request) error {
 	if bridgeCrossSite(r) {
-		return pwErr(403, "Set up pw code from this Studio's own pages.")
+		return pwErr(403, "Set up piko from this Studio's own pages.")
 	}
 	rb, err := reqbody.Read(r)
 	if err != nil {
@@ -878,7 +878,7 @@ func (m *Module) bridgeClaim(r *http.Request) (func(), error) {
 		m.bridgeBusy = map[string]bool{}
 	}
 	if m.bridgeBusy[who] {
-		return nil, pwErr(409, "The Studio is already setting up pw code for you; wait for it to finish.")
+		return nil, pwErr(409, "The Studio is already setting up piko for you; wait for it to finish.")
 	}
 	m.bridgeBusy[who] = true
 	return func() { m.bridgeMu.Lock(); delete(m.bridgeBusy, who); m.bridgeMu.Unlock() }, nil
@@ -963,7 +963,7 @@ func (m *Module) bridgeInstall(r *http.Request, site, key string, mach bridgeMac
 			changed = true
 		case !replace:
 			return map[string]any{"done": false, "ask": true, "machine": machine, "current": at,
-				"why": "pw code on " + machine + " already has a " + entry + " entry, for " + entryFor(at) + ". Replace it with this Studio's?"}, nil
+				"why": "piko on " + machine + " already has a " + entry + " entry, for " + entryFor(at) + ". Replace it with this Studio's?"}, nil
 		default:
 			changed, replaced = true, at
 		}
@@ -980,16 +980,16 @@ func (m *Module) bridgeInstall(r *http.Request, site, key string, mach bridgeMac
 			return nil, bridgeUnreached(machine, site, err)
 		}
 		if res.Code != 0 {
-			return nil, pwErr(502, "pw code on "+machine+" did not take the entry: "+firstLine(strings.TrimSpace(res.Stderr+" "+res.Stdout), 300))
+			return nil, pwErr(502, "piko on "+machine+" did not take the entry: "+firstLine(strings.TrimSpace(res.Stderr+" "+res.Stdout), 300))
 		}
-		m.A.Log.Info("mcp setup: the Studio's tools added to pw code", "user", who, "machine", machine, "replaced", replaced != "")
+		m.A.Log.Info("mcp setup: the Studio's tools added to piko", "user", who, "machine", machine, "replaced", replaced != "")
 	}
 	// The tools that only read run there without asking (mcpallow.go). A
 	// machine whose settings cannot take that still gets the entry.
 	allows := m.bridgeAllows(r)
 	added, allowWhy := bridgeRulesRun(ctx, run, site, key, "add", machineRules(entry, allows))
 	if added > 0 {
-		m.A.Log.Info("mcp setup: the Studio's tools that read are allowed in pw code", "user", who, "machine", machine, "rules", added)
+		m.A.Log.Info("mcp setup: the Studio's tools that read are allowed in piko", "user", who, "machine", machine, "rules", added)
 	}
 	// Try it as a session there would: one tools/list through the shim,
 	// which the Studio records as this person's when it arrives.
@@ -1148,7 +1148,7 @@ func (m *Module) bridgeAtStart(r *http.Request, mach bridgeMach, url string, cho
 		why = apiMessage(err)
 	case out["ask"] == true:
 		at, _ := out["current"].(string)
-		p.Held = "pw code there has a " + toolsEntry(url) + " entry for " + entryFor(at) + ", which the Studio does not replace by itself."
+		p.Held = "piko there has a " + toolsEntry(url) + " entry for " + entryFor(at) + ", which the Studio does not replace by itself."
 	case out["worked"] != true:
 		why, _ = out["why"].(string)
 	default:

@@ -18,6 +18,7 @@ import (
 
 	gpdf "github.com/giraffesyo/pdf"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/ocrmark"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/render"
 )
@@ -43,8 +44,9 @@ var (
 )
 
 // downmarkOCRMarker is what downmark writes on a page its OCR filled in;
-// a document carrying it has already been read as ink.
-const downmarkOCRMarker = "includes OCR text"
+// a document carrying it has already been read as ink. IndexText leaves
+// the mark out, so it is looked for in the entry's text as written.
+const downmarkOCRMarker = ocrmark.Phrase
 
 // OCRHeader opens the text enrich.py's OCR pass appends to a thin PDF.
 const OCRHeader = "Text read from scanned pages (OCR):"
@@ -138,7 +140,6 @@ func (x *Extractor) ocrIfThin(ctx context.Context, path, text string) string {
 // count when it does. The provenance and stamp lines are metadata, not
 // text: an entry is no thicker for carrying them.
 func (x *Extractor) thinText(ctx context.Context, path, text string) (pages int, thin bool) {
-	text = IndexText(text)
 	if strings.Contains(text, downmarkOCRMarker) || strings.Contains(text, OCRHeader) {
 		return 0, false
 	}

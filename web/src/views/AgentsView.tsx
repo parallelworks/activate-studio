@@ -306,7 +306,7 @@ export function AgentsView({ active = true, onOpen }: { active?: boolean; onOpen
       {page === 'tasks' && (
         <section className="card task-board-card">
           <Callout tone="info" size="sm" className="task-moved">
-            Work you delegate now goes to pw code: one session in a library folder, with the agent instructions you choose
+            Work you delegate now goes to piko: one session in a library folder, with the agent instructions you choose
             in its <code>AGENTS.md</code>. {codeShown && <>Find it on the <a href="#view=code">Code page</a> under <b>Delegated</b>. </>}This page
             keeps the tasks of the earlier task engine to read: their agents, board and output, with their results in the
             library under <code>tasks/</code>.
@@ -315,7 +315,7 @@ export function AgentsView({ active = true, onOpen }: { active?: boolean; onOpen
             <EmptyState variant="bare" className="task-empty" title="Earlier tasks are kept for administrators" description={tasksAdminsOnly} />
           )}
           {taskRuns.length === 0 && !tasksAdminsOnly && (
-            <EmptyState variant="bare" className="task-empty" title="No earlier tasks" description="Tasks delegated before delegation moved to pw code sessions are listed here." />
+            <EmptyState variant="bare" className="task-empty" title="No earlier tasks" description="Tasks delegated before delegation moved to piko sessions are listed here." />
           )}
           {taskRuns.length > 0 && (
             <div className="task-cards">
@@ -328,7 +328,7 @@ export function AgentsView({ active = true, onOpen }: { active?: boolean; onOpen
                     {(mi as { execution?: string }).execution === 'campaign' && (
                       <StatusBadge>campaign · {(mi as { resource?: string }).resource ? <MachineLabel machine={{ name: (mi as { resource?: string }).resource }} /> : '?'}</StatusBadge>
                     )}
-                    {mi.runtime === 'session' && <StatusBadge>pw code sessions</StatusBadge>}
+                    {mi.runtime === 'session' && <StatusBadge>piko sessions</StatusBadge>}
                   </div>
                   <div className="task-card-objective">{mi.objective}</div>
                   <ProgressBar value={doneCount(mi)} max={Math.max(1, mi.agents)} tone={mi.failed ? 'warning' : 'success'} size="sm" aria-label="Agents done" />
@@ -388,7 +388,7 @@ export function AgentsView({ active = true, onOpen }: { active?: boolean; onOpen
                           )}
                           {a.sessionId && (
                             <p className="muted">
-                              pw code session <code>{a.sessionId}</code>{a.host ? <> on <MachineLabel machine={{ name: a.host }} /></> : null}{codeShown && <>; it may
+                              piko session <code>{a.sessionId}</code>{a.host ? <> on <MachineLabel machine={{ name: a.host }} /></> : null}{codeShown && <>; it may
                               still be on the <a href={`#view=code?session=${encodeURIComponent(a.sessionId)}`}>Code page</a></>}.
                             </p>
                           )}
@@ -434,8 +434,8 @@ export function AgentsView({ active = true, onOpen }: { active?: boolean; onOpen
           <h3>Agent instructions ({shownPersonas.length}{filter ? ` of ${personas.length}` : ''})</h3>
           <p className="muted view-sub">
             How an agent should work, written once and applied to the folders agents work in. <b>Apply to a folder</b> writes them
-            into the folder's <code>AGENTS.md</code>, which pw code reads in every session there; your own text in that file stays as it is.
-            In Assistant, the <b>Persona</b> button chooses one for a conversation: the Studio takes it as its stance, and a pw code
+            into the folder's <code>AGENTS.md</code>, which piko reads in every session there; your own text in that file stays as it is.
+            In Assistant, the <b>Persona</b> button chooses one for a conversation: the Studio takes it as its stance, and a piko
             chat works in <code>agents/&lt;name&gt;</code> with it in that folder's <code>AGENTS.md</code>. They are stored
             in the knowledge base{dir ? <> at <code>{dir}</code></> : null}, browsable under <code>.agents</code> in the Library, and labeled <code>agent-persona</code>.
           </p>
@@ -455,7 +455,7 @@ export function AgentsView({ active = true, onOpen }: { active?: boolean; onOpen
                   <Button variant="ghost" size="sm" className="agents-del"
                     onClick={e => { e.stopPropagation(); onOpen(`.agents/${p.name}.md`) }}>in library</Button>
                 )}
-                <Button variant="ghost" size="sm" className="agents-del" title="Write these instructions into a folder's AGENTS.md for pw code"
+                <Button variant="ghost" size="sm" className="agents-del" title="Write these instructions into a folder's AGENTS.md for piko"
                   onClick={e => { e.stopPropagation(); setApplying({ kind: 'persona', name: p.name }) }}>apply to a folder</Button>
                 <Button variant="ghost" size="sm" className="agents-del" title="Open a copy in the editor, to change without touching the original"
                   onClick={e => { e.stopPropagation(); void duplicate(p.name) }}>duplicate</Button>
@@ -473,8 +473,8 @@ export function AgentsView({ active = true, onOpen }: { active?: boolean; onOpen
           <h3>Skills ({shownSkills.length}{filter ? ` of ${skills.length}` : ''})</h3>
           <p className="muted view-sub">
             Task instructions loaded when the work matches the description. The Studio loads them mid-conversation:
-            ask for the work, or name the skill. <b>Apply to a folder</b> also writes one to <code>.agents/skills</code> there for pw code,
-            which uses a folder's skills once you have opened that folder in pw code and approved it. Write the
+            ask for the work, or name the skill. <b>Apply to a folder</b> also writes one to <code>.agents/skills</code> there for piko,
+            which uses a folder's skills once you have opened that folder in piko and approved it. Write the
             description so it can tell when the skill applies.
           </p>
           {pageOf(shownSkills, sPage).map(s => (
@@ -489,7 +489,7 @@ export function AgentsView({ active = true, onOpen }: { active?: boolean; onOpen
                   )}
                 </span>
                 <span className="agents-actions">
-                <Button variant="ghost" size="sm" className="agents-del" title="Write this skill into a folder for pw code"
+                <Button variant="ghost" size="sm" className="agents-del" title="Write this skill into a folder for piko"
                   onClick={e => { e.stopPropagation(); setApplying({ kind: 'skill', name: s.name }) }}>apply to a folder</Button>
                 </span>
               </span>

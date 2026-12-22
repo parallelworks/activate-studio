@@ -69,11 +69,11 @@ func TestSomeoneAlreadyUsingClaudeCodeKeepsIt(t *testing.T) {
 		t.Fatal("someone with no Claude Code accounts is not recorded")
 	}
 	if LookForAccounts(context.Background(), none, "sam") || len(none.calls) != 1 {
-		t.Fatalf("their pw code is asked again within ten minutes: %v", none.calls)
+		t.Fatalf("their piko is asked again within ten minutes: %v", none.calls)
 	}
 	some := &callsClient{answers: map[string]any{"GET /v1/claude-code/accounts": []any{map[string]any{"name": "work"}}}}
 	if !LookForAccounts(context.Background(), some, "alex") || p.Off("alex") != "" {
-		t.Fatal("someone whose pw code has an account keeps Claude Code")
+		t.Fatal("someone whose piko has an account keeps Claude Code")
 	}
 	if p.Off("sam") == "" {
 		t.Error("one person's accounts turn nothing on for another")
@@ -92,7 +92,7 @@ func TestSomeoneAlreadyUsingClaudeCodeKeepsIt(t *testing.T) {
 		t.Error("off turns them off for someone using them too")
 	}
 	if off.ShouldLook("nobody") {
-		t.Error("with the setting on or off, pw code is not asked")
+		t.Error("with the setting on or off, piko is not asked")
 	}
 }
 
@@ -110,7 +110,7 @@ func TestASessionOnClaudeCodeIsRefusedWhereItIsOff(t *testing.T) {
 		}
 	}
 	if len(c.calls) != 0 {
-		t.Fatalf("pw code was asked: %v", c.calls)
+		t.Fatalf("piko was asked: %v", c.calls)
 	}
 	// Another model starts as before.
 	if _, err := CreateSession(as("sam"), c, jsonv.NewObject("workspace", "/w", "model", "platform/model-a")); err != nil || len(c.calls) != 1 {

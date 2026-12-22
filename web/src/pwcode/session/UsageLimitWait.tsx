@@ -1,4 +1,4 @@
-import { useUsageLimitWait } from '@parallelworks/code'
+import { useUsageLimitWait } from '@parallelworks/piko'
 import { PauseIcon } from '@parallelworks/ui/icons'
 import './UsageLimitWait.css'
 

@@ -40,12 +40,12 @@ const reconfigure = () => act(async () => { reloadAppConfig(); await new Promise
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('What answers a conversation', () => {
-  it('shows pw code as the default where it is offered, links the session, and keeps a change for the chat', async () => {
+  it('shows piko as the default where it is offered, links the session, and keeps a change for the chat', async () => {
     const calls = serve({ setting: 'auto', default: 'pwcode', pwcode: true, reason: null }, { pwcode: { url: 'https://platform.example/code?session=s1', session: 's1' } })
     render(<PWCodeEngine conversationId="c1" />)
-    const button = await screen.findByRole('button', { name: /pw code/ })
+    const button = await screen.findByRole('button', { name: /piko/ })
     fireEvent.click(button)
-    expect(await screen.findByRole('link', { name: /Open this chat in PW Code on the web/ })).toHaveAttribute('href', 'https://platform.example/code?session=s1')
+    expect(await screen.findByRole('link', { name: /Open this chat in piko on the web/ })).toHaveAttribute('href', 'https://platform.example/code?session=s1')
     expect(await screen.findByText(/has the Studio's tools: 31 of them, the index included/)).toBeInTheDocument()
     expect(screen.getByText('default')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Studio/ }))
@@ -60,12 +60,12 @@ describe('What answers a conversation', () => {
     const calls = serve({ setting: 'auto', default: 'studio', current: 'pwcode', pwcode: true, reason: null }, { pwcode: { session: 's1', continued: true, machine: 'm1' } })
     localStorage.setItem('ade-chat-engine', 'studio')
     render(<PWCodeEngine conversationId="c1" />)
-    const button = await screen.findByRole('button', { name: /pw code/ })
+    const button = await screen.findByRole('button', { name: /piko/ })
     expect(calls).toContain('GET /api/chat/engine?conversation=c1&last=studio')
     const before = calls.filter(c => c.startsWith('GET /api/chat/engine')).length
     fireEvent.click(button)
     await waitFor(() => expect(calls.filter(c => c.startsWith('GET /api/chat/engine')).length).toBeGreaterThan(before))
-    const pw = await screen.findByRole('button', { name: /^pw code/, pressed: true })
+    const pw = await screen.findByRole('button', { name: /^piko/, pressed: true })
     expect(pw).toHaveClass('on')
     const studio = screen.getByRole('button', { name: /^Studio/ })
     expect(studio).not.toHaveClass('on')
@@ -77,7 +77,7 @@ describe('What answers a conversation', () => {
     chat.streaming = true
     const calls = serve({ setting: 'auto', default: 'pwcode', current: 'pwcode', pwcode: true, reason: null }, { pwcode: { session: 's1' } })
     render(<PWCodeEngine conversationId="c1" />)
-    fireEvent.click(await screen.findByRole('button', { name: /pw code/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /piko/ }))
     expect(await screen.findByText(/A reply is being written; switch what answers when it ends/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Studio/ })).toBeDisabled()
     expect(calls.some(c => c.startsWith('PUT'))).toBe(false)
@@ -88,8 +88,8 @@ describe('What answers a conversation', () => {
       { pwcode: { session: 's1', continued: true, relay: true, machine: 'm1', machineName: 'box-a' } },
       { session: 's1', status: 'idle', tools: { connected: false, count: 0, relay: true, machineHas: true }, continued: true, relay: true })
     render(<PWCodeEngine conversationId="c1" />)
-    fireEvent.click(await screen.findByRole('button', { name: /pw code/ }))
-    expect(await screen.findByText(/pw code on box-a has this Studio's tools, as you\. Sessions started there since it was set up have them; one open from before keeps the tools it started with\. This chat's session has them only if it started after that\./)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /piko/ }))
+    expect(await screen.findByText(/piko on box-a has this Studio's tools, as you\. Sessions started there since it was set up have them; one open from before keeps the tools it started with\. This chat's session has them only if it started after that\./)).toBeInTheDocument()
     expect(screen.queryByText(/tries to reconnect them/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Start a new session there with them' }))
     await waitFor(() => expect(calls).toContain('POST /api/chat/pwcode/c1/new-session'))
@@ -103,10 +103,10 @@ describe('What answers a conversation', () => {
     // In the bar, and in the menu, where a phone has it.
     const bar = await screen.findByRole('link', { name: 'Open in Code' })
     expect(bar).toHaveAttribute('href', '#view=code?machine=m1&session=s1')
-    fireEvent.click(screen.getByRole('button', { name: /pw code/ }))
+    fireEvent.click(screen.getByRole('button', { name: /piko/ }))
     const menu = await screen.findByRole('dialog')
     expect(within(menu).getByRole('link', { name: 'Open in Code' })).toHaveAttribute('href', '#view=code?machine=m1&session=s1')
-    expect(menu).toHaveTextContent('This chat continues a pw code session.')
+    expect(menu).toHaveTextContent('This chat continues a piko session.')
     expect(await screen.findByText(/began outside the Studio, so it works with its own tools/)).toBeInTheDocument()
     // Going to the session leaves no menu over the page.
     act(() => { window.dispatchEvent(new HashChangeEvent('hashchange')) })
@@ -125,21 +125,21 @@ describe('What answers a conversation', () => {
     serve({ setting: 'auto', default: 'pwcode', current: 'pwcode', pwcode: true, reason: null }, linked)
     render(<PWCodeEngine conversationId="c1" />)
     await reconfigure()
-    fireEvent.click(await screen.findByRole('button', { name: /pw code/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /piko/ }))
     await screen.findByRole('dialog')
     expect(screen.queryByRole('link', { name: 'Open in Code' })).toBeNull()
   })
 
-  it('says why pw code is not offered to a person with ACTIVATE when the Studio is set to it', async () => {
-    serve({ setting: 'pwcode', default: 'studio', pwcode: false, reason: 'The pw code daemon did not answer.' })
+  it('says why piko is not offered to a person with ACTIVATE when the Studio is set to it', async () => {
+    serve({ setting: 'pwcode', default: 'studio', pwcode: false, reason: 'The piko daemon did not answer.' })
     render(<PWCodeEngine conversationId="c1" />)
     fireEvent.click(await screen.findByRole('button', { name: /Studio/ }))
-    expect(await screen.findByText('The pw code daemon did not answer.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /pw code/ })).toBeDisabled()
+    expect(await screen.findByText('The piko daemon did not answer.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /piko/ })).toBeDisabled()
   })
 
   it('is not shown to a person without ACTIVATE, whatever the Studio is set to or the chat ran in', async () => {
-    const needs = 'pw code needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts.'
+    const needs = 'piko needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts.'
     const linked = { pwcode: { url: 'https://platform.example/code/m1/s1', session: 's1', continued: true, machine: 'm1' } }
     for (const [engine, conf] of [
       [{ setting: 'auto', default: 'studio', pwcode: false, reason: needs }, { platform: true }],
@@ -158,14 +158,14 @@ describe('What answers a conversation', () => {
     }
   })
 
-  it('shows pw code greyed out, with the reason, to a person with ACTIVATE where it cannot answer', async () => {
-    const reason = 'pw code did not start here: no pw code daemon answers on this host'
+  it('shows piko greyed out, with the reason, to a person with ACTIVATE where it cannot answer', async () => {
+    const reason = 'piko did not start here: no piko daemon answers on this host'
     for (const conversationId of ['c1', null]) {
       forgetEngines()
       const calls = serve({ setting: 'auto', default: 'studio', current: 'studio', pwcode: false, reason })
       const { unmount } = render(<PWCodeEngine conversationId={conversationId} />)
-      fireEvent.click(await screen.findByTitle('What answers this conversation: pw code or the Studio'))
-      const row = await screen.findByRole('button', { name: /^pw code/ })
+      fireEvent.click(await screen.findByTitle('What answers this conversation: piko or the Studio'))
+      const row = await screen.findByRole('button', { name: /^piko/ })
       expect(row).toBeDisabled()
       expect(row).toHaveTextContent(reason)
       expect(screen.getByRole('button', { name: /^Studio/, pressed: true })).toBeEnabled()
@@ -177,7 +177,7 @@ describe('What answers a conversation', () => {
 
   it('stays out of the way of a person without ACTIVATE', async () => {
     config = { platform: false }
-    const calls = serve({ setting: 'auto', default: 'studio', pwcode: false, reason: 'pw code is not set up on this Studio.' })
+    const calls = serve({ setting: 'auto', default: 'studio', pwcode: false, reason: 'piko is not set up on this Studio.' })
     const { container } = render(<PWCodeEngine conversationId={null} />)
     await waitFor(() => expect(calls).toContain('GET /api/chat/engine?'))
     await reconfigure()
@@ -185,7 +185,7 @@ describe('What answers a conversation', () => {
   })
 })
 
-describe("pw code's approvals", () => {
+describe("piko's approvals", () => {
   it('shows a request in its conversation and sends the answer', async () => {
     const calls = serve({ setting: 'auto', default: 'pwcode', pwcode: true, reason: null })
     render(<PWCodeApprovals conversationId="c1" />)
@@ -193,11 +193,11 @@ describe("pw code's approvals", () => {
       window.dispatchEvent(new CustomEvent('ade-pwcode-approval', { detail: { conversationId: 'other', approval: { id: 'ap-0', tool: 'Bash', command: 'ls' } } }))
       window.dispatchEvent(new CustomEvent('ade-pwcode-approval', { detail: { conversationId: 'c1', url: 'https://platform.example/code?session=s1', approval: { id: 'ap-1', kind: 'confirm', tool: 'Bash', command: 'date' } } }))
     })
-    expect(await screen.findByText('pw code asks to run Bash')).toBeInTheDocument()
+    expect(await screen.findByText('piko asks to run Bash')).toBeInTheDocument()
     expect(screen.getByText('date')).toBeInTheDocument()
     expect(screen.queryByText('ls')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
-    await waitFor(() => expect(screen.queryByText('pw code asks to run Bash')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('piko asks to run Bash')).not.toBeInTheDocument())
     expect(calls).toContain('POST /api/chat/pwcode/c1/approvals/ap-1 {"allowed":false}')
   })
 
@@ -209,7 +209,7 @@ describe("pw code's approvals", () => {
       { question: 'Anything else?' },
     ]
     act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-approval', { detail: { conversationId: 'c1', approval: { id: 'ap-q', kind: 'ask', questions } } })) })
-    expect(await screen.findByText('pw code asks you some questions')).toBeInTheDocument()
+    expect(await screen.findByText('piko asks you some questions')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Fine/ }))
     // The pick moves to the next question; notes on it go with it.
     fireEvent.click(screen.getByRole('tab', { name: /Mesh/ }))
@@ -218,7 +218,7 @@ describe("pw code's approvals", () => {
     fireEvent.click(screen.getByRole('tab', { name: /2/ }))
     fireEvent.change(within(screen.getByRole('tabpanel')).getByRole('textbox'), { target: { value: ' keep the old output ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Submit answers' }))
-    await waitFor(() => expect(screen.queryByText('pw code asks you some questions')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('piko asks you some questions')).not.toBeInTheDocument())
     expect(calls).toContain('POST /api/chat/pwcode/c1/approvals/ap-q {"allowed":true,"kind":"ask","answers":[{"question":"Which mesh?","picked":["Fine"],"notes":"only near the inlet"},{"question":"Anything else?","text":"keep the old output"}]}')
 
     act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-approval', { detail: { conversationId: 'c1', approval: { id: 'ap-r', kind: 'ask', questions: [questions[1]] } } })) })
@@ -254,7 +254,7 @@ describe("pw code's approvals", () => {
     await waitFor(() => expect(calls).toContain('POST /api/chat/pwcode/c1/approvals/ap-l {"allowed":true,"kind":"plan"}'))
   })
 
-  it('leaves when pw code says the request was answered elsewhere', async () => {
+  it('leaves when piko says the request was answered elsewhere', async () => {
     serve({ setting: 'auto', default: 'pwcode', pwcode: true, reason: null })
     render(<PWCodeApprovals conversationId="c1" />)
     act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-approval', { detail: { conversationId: 'c1', approval: { id: 'ap-2', tool: 'Bash', command: 'make' } } })) })
@@ -264,7 +264,7 @@ describe("pw code's approvals", () => {
   })
 })
 
-describe('A pw code turn that outlived its stream', () => {
+describe('A piko turn that outlived its stream', () => {
   it('shows what it waits on, then reads the chat again when it ends', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const states = [
@@ -281,13 +281,13 @@ describe('A pw code turn that outlived its stream', () => {
   })
 })
 
-describe('When pw code cannot reach the Studio tools', () => {
-  it('says the Studio assistant answered, in that chat only, until pw code answers again', async () => {
+describe('When piko cannot reach the Studio tools', () => {
+  it('says the Studio assistant answered, in that chat only, until piko answers again', async () => {
     serve({ setting: 'auto', default: 'studio', pwcode: true, reason: null, toolsDown: 'down' } as Engine)
     render(<PWCodeNotice conversationId="c1" />)
     act(() => {
       window.dispatchEvent(new CustomEvent('ade-pwcode-fallback', { detail: { conversationId: 'other', reason: 'not this one' } }))
-      window.dispatchEvent(new CustomEvent('ade-pwcode-fallback', { detail: { conversationId: 'c1', reason: 'pw code could not reach this Studio\'s tools (refused)' } }))
+      window.dispatchEvent(new CustomEvent('ade-pwcode-fallback', { detail: { conversationId: 'c1', reason: 'piko could not reach this Studio\'s tools (refused)' } }))
     })
     expect(await screen.findByText(/could not reach this Studio's tools \(refused\)/)).toBeInTheDocument()
     expect(screen.queryByText('not this one')).not.toBeInTheDocument()
@@ -296,15 +296,15 @@ describe('When pw code cannot reach the Studio tools', () => {
   })
 })
 
-describe("The model pw code answers with", () => {
-  it('is named on the button and in the menu, and the composer is told pw code answers', async () => {
+describe("The model piko answers with", () => {
+  it('is named on the button and in the menu, and the composer is told piko answers', async () => {
     expect(shortModel('acct:codex/gpt-6.2-sol')).toBe('gpt-6.2-sol')
     expect(shortModel('claude-code/haiku')).toBe('haiku')
-    const note = 'Runs on gpt-b because sonnet-x is not enabled for you. Choose another under Settings, External access, pw code model.'
+    const note = 'Runs on gpt-b because sonnet-x is not enabled for you. Choose another under Settings, External access, piko model.'
     serve({ setting: 'auto', default: 'pwcode', pwcode: true, reason: null }, { pwcode: { session: 's1', model: 'acct:codex/gpt-b', modelFrom: 'acct:anthropic/sonnet-x', modelNote: note } })
     const canvas = document.createElement('div'); canvas.className = 'chat-canvas'; document.body.appendChild(canvas)
     render(<PWCodeEngine conversationId="c1" />)
-    fireEvent.click(await screen.findByRole('button', { name: 'pw code · gpt-b' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'piko · gpt-b' }))
     // Short names in the text, the full ids on hover, and the setting a link.
     const link = await screen.findByRole('link', { name: 'Settings, External access' })
     expect(link).toHaveAttribute('href', '#view=settings:rag')
@@ -321,16 +321,16 @@ describe("The model pw code answers with", () => {
     // The session view said its model before the button mounted.
     announceModel('c7', 'claude-code/haiku')
     const { unmount } = render(<PWCodeEngine conversationId="c7" />)
-    expect(await screen.findByRole('button', { name: 'pw code · haiku' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'piko · haiku' })).toBeInTheDocument()
     act(() => announceModel('c7', 'claude-code/sonnet'))
-    expect(await screen.findByRole('button', { name: 'pw code · sonnet' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'piko · sonnet' })).toBeInTheDocument()
     // Another chat's session changing model leaves this one's name alone.
     act(() => announceModel('c8', 'claude-code/opus'))
-    expect(screen.getByRole('button', { name: 'pw code · sonnet' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'piko · sonnet' })).toBeInTheDocument()
     unmount()
     // Opened again, it names the model last said, not the one linked.
     render(<PWCodeEngine conversationId="c7" />)
-    expect(await screen.findByRole('button', { name: 'pw code · sonnet' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'piko · sonnet' })).toBeInTheDocument()
   })
   it('says once in the chat when the Studio moved the session to another model', async () => {
     render(<PWCodeModelNotice conversationId="c1" />)
@@ -341,7 +341,7 @@ describe("The model pw code answers with", () => {
     act(() => {
       window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: 'c1', modelMoved: true, modelNote: 'This chat runs on acct:codex/gpt-b.' } }))
     })
-    expect(screen.getByText('pw code runs this chat on another model')).toBeInTheDocument()
+    expect(screen.getByText('piko runs this chat on another model')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText('This chat runs on acct:codex/gpt-b.')).toBeNull()
   })
@@ -350,7 +350,7 @@ describe("The model pw code answers with", () => {
     act(() => {
       window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: 'c1', modelMoved: false, modelStuck: true, modelNote: 'could not move: the session is busy.' } }))
     })
-    expect(screen.getByText('pw code could not move this chat to another model')).toBeInTheDocument()
+    expect(screen.getByText('piko could not move this chat to another model')).toBeInTheDocument()
     expect(screen.getByText('could not move: the session is busy.')).toBeInTheDocument()
   })
 })

@@ -4,7 +4,7 @@ import {
   type PwCodeImageType,
   type PwCodeSavedImage,
   useComposerImages as usePwCodeComposerImages,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import type { ComposerFiles } from '@parallelworks/ui/ai'
 import { useEffect, useMemo, useRef } from 'react'
 import { pwCode } from '../api'
@@ -16,7 +16,7 @@ export {
   type PwCodeComposerImage as ComposerImage,
   type PwCodeSavedImage as SavedImage,
   type PwCodeTakenImages as TakenImages,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 
 /** Scales an image down until it fits the terminal's paste limits, as clipimage.Fit does. */
 export async function fitImage(file: Blob, mime: PwCodeImageType): Promise<{ blob: Blob; mime: PwCodeImageType }> {
@@ -70,7 +70,7 @@ export function useComposerImages({
   keep,
   onError,
 }: {
-  api?: Pick<typeof pwCode, 'saveImage'>
+  api?: Pick<typeof pwCode, 'saveImage' | 'stageImage'>
   machine?: string
   sessionId?: string
   /** The live transcript: the fetched history misses what the terminal sent since. */

@@ -162,7 +162,7 @@ describe('Settings, Accounts before signing in', () => {
     expect(await screen.findByText(/^Not signed in\. Sign in with ACTIVATE first/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'ACTIVATE' })).toHaveAttribute('aria-expanded', 'true')
     const text = document.querySelector('.accounts')!.textContent!
-    expect(text).toContain('Sign in with ACTIVATE first. My library, buckets, pw code, workflows and desktops run with your own ACTIVATE sign-in or key, and so do models, unless you save an endpoint of your own. Browsing and searching Shared library work without one.')
+    expect(text).toContain('Sign in with ACTIVATE first. My library, buckets, piko, workflows and desktops run with your own ACTIVATE sign-in or key, and so do models, unless you save an endpoint of your own. Browsing and searching Shared library work without one.')
     expect(text).not.toMatch(/Studio works without|a model server on this computer/)
   })
   it('says what works without one on another sign-in Studio', async () => {

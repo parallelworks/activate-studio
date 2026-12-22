@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { IntlProvider } from 'use-intl'
-import { loadPwCodeMessages, type PwCodeMessages } from '@parallelworks/code'
+import { loadPwCodeMessages, type PwCodeMessages } from '@parallelworks/piko'
 import type { ReactNode } from 'react'
 
 const hooks = vi.hoisted(() => ({
@@ -10,8 +10,8 @@ const hooks = vi.hoisted(() => ({
   usePanel: vi.fn(),
   useSignIn: vi.fn(),
 }))
-vi.mock('@parallelworks/code', async original => ({
-  ...(await original<typeof import('@parallelworks/code')>()),
+vi.mock('@parallelworks/piko', async original => ({
+  ...(await original<typeof import('@parallelworks/piko')>()),
   useClaudeAccountPanel: (...args: unknown[]) => {
     hooks.usePanel(...args)
     return hooks.panel

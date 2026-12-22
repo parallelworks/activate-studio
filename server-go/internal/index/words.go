@@ -632,9 +632,10 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 		return pytext.ReadText(b, extract.MaxText), true
 	}
 	// An entry is the text of the file listed, not of one that was at its
-	// path before.
+	// path before, nor of one put there since it was listed: the cache is
+	// kept by path, so the file at it now must be the one listed.
 	entry := extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name)))
-	if !extract.Of(entry, abs, f.st) {
+	if !extract.Of(entry, abs, f.st) || !stillListed(abs, f, o) {
 		return "", false
 	}
 	b, err := cacheentry.Read(entry)
@@ -672,6 +673,18 @@ func readTextFile(abs string, f wordFile, o WordsOptions) ([]byte, error) {
 		return nil, errFileChanged
 	}
 	return readHead(in)
+}
+
+// stillListed says whether the file at abs is the one f was listed as,
+// with what its folder let in then.
+func stillListed(abs string, f wordFile, o WordsOptions) bool {
+	in, err := reach.Open(o.root(), abs)
+	if err != nil {
+		return false
+	}
+	defer in.Close()
+	now, err := in.Stat()
+	return err == nil && os.SameFile(f.st, now) && textAllowed(f.dir, now)
 }
 
 // textAllowed says whether the text of the file st may be in the index of

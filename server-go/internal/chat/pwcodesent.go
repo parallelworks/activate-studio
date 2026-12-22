@@ -151,7 +151,7 @@ func (m *Module) watchWait(ctx context.Context, client pwcode.Client, t *pwTurn)
 	gone := t.dropped
 	m.pw.mu.Unlock()
 	if gone {
-		m.A.Log.Info("pw code chat: a message that waited for its turn will have none", "conversation", t.convID, "session", t.link.Session)
+		m.A.Log.Info("piko chat: a message that waited for its turn will have none", "conversation", t.convID, "session", t.link.Session)
 		t.cancel()
 	}
 }

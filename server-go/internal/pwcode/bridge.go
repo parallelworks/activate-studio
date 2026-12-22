@@ -313,7 +313,7 @@ func (r *remoteClient) Call(ctx context.Context, method, route string, body any,
 		}
 	}
 	if notRunning && r.read {
-		return nil, &DaemonError{Message: "pw code is not running on " + r.resource + ", and reading does not start it."}
+		return nil, &DaemonError{Message: "piko is not running on " + r.resource + ", and reading does not start it."}
 	}
 	return nil, &DaemonError{Message: r.resource + ": " + said, Unreached: true, Site: r.resource}
 }
@@ -663,7 +663,7 @@ func (s *Service) CloseBridges() int {
 // Start runs the sweeper under a and closes every bridge at stop.
 func (s *Service) Start(a *app.App) {
 	s.ownLog = a.Log
-	a.Go("pw code bridge sweeper", func(ctx context.Context) {
+	a.Go("piko bridge sweeper", func(ctx context.Context) {
 		t := time.NewTicker(SweepEvery)
 		defer t.Stop()
 		for {
@@ -675,5 +675,5 @@ func (s *Service) Start(a *app.App) {
 			}
 		}
 	})
-	a.OnStop("pw code bridges", s.CloseBridges)
+	a.OnStop("piko bridges", s.CloseBridges)
 }

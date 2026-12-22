@@ -85,7 +85,7 @@ describe('a command as a new chat’s first message', () => {
     show()
     await until(() => expect(sent()).toEqual(['/plan say the tide', '/messages say the tide']))
   })
-  it('that pw code does not know goes back to the box with why', async () => {
+  it('that piko does not know goes back to the box with why', async () => {
     handFirstMessage('c1', { text: '/nosuch x', refused: '' })
     show()
     await until(() => expect(screen.getByText(UNKNOWN)).toBeInTheDocument())

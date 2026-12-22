@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import type { PwCodeMachine, PwCodeSession } from '@parallelworks/code'
+import type { PwCodeMachine, PwCodeSession } from '@parallelworks/piko'
 import type { TransferSummary } from './transferApi'
 import { waitsOnYou } from './code/waiting'
 import { watch, type Watch } from './live'

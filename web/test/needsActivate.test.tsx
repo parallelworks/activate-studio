@@ -47,11 +47,11 @@ describe('one prompt for every ACTIVATE feature without a credential', () => {
 
   it('the Code page shows the prompt, and lists nothing without a credential', async () => {
     const calls = noCredential(url => url === '/api/code-page/where' ? reply({ local: false, codeUrl: 'https://platform.example/code', signIn: true })
-      : url === '/api/code-page/sessions' ? reply({ title: 'Conflict', status: 409, detail: 'The Code page lists your pw code sessions with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.' }, 409)
+      : url === '/api/code-page/sessions' ? reply({ title: 'Conflict', status: 409, detail: 'The Code page lists your piko sessions with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.' }, 409)
       : url === '/api/chat/pwcode/here' ? reply({ available: false, reason: 'x', chats: [] }) : null)
     render(<CodePage />)
     expect(await screen.findByText('Sign in with ACTIVATE to use this')).toBeInTheDocument()
-    expect(screen.getByText(/lists, starts and changes your pw code sessions as you/)).toBeInTheDocument()
+    expect(screen.getByText(/lists, starts and changes your piko sessions as you/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open Accounts' })).toBeInTheDocument()
     expect(screen.queryByTestId('agent-session-row')).toBeNull()
     expect(calls.some(u => u.includes('/machines/'))).toBe(false)

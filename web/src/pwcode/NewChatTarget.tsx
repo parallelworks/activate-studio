@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import createClient from 'openapi-fetch'
-import { createPwCodeApi, type PwCodePaths, useStartLocation } from '@parallelworks/code'
+import { createPwCodeApi, type PwCodePaths, useStartLocation } from '@parallelworks/piko'
 import { useChat } from '@parallelworks/ui/ai'
 import { useTranslations } from 'use-intl'
 import { type Machine, MachineChip, machineMenuEntries } from '../code/CodeStart'
@@ -235,7 +235,7 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
       </div>
     )
     : stands?.state === 'checking'
-      ? <p className="pwcode-start-note" role="status" data-testid="pwcode-start-checking">Checking whether pw code on {standsAt} is signed in to ACTIVATE…</p>
+      ? <p className="pwcode-start-note" role="status" data-testid="pwcode-start-checking">Checking whether piko on {standsAt} is signed in to ACTIVATE…</p>
       : stands?.unreached
         ? (
           <div className="pwcode-start-note warn machine-signin-note" role="status" data-testid="pwcode-start-unreached">
@@ -308,7 +308,7 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
     <fieldset className="pwcode-start" data-testid="pwcode-start" disabled={isStreaming} aria-label="Where this chat starts">
       {other && persona && (
         <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-persona">
-          The {persona} persona works only on this Studio's own pw code machine: a session on {machine.name} has no way to take it from the Studio. Choose Default under Persona, or the Studio's machine.
+          The {persona} persona works only on this Studio's own piko machine: a session on {machine.name} has no way to take it from the Studio. Choose Default under Persona, or the Studio's machine.
         </p>
       )}
       {lost && (

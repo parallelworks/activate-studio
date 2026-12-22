@@ -1,11 +1,11 @@
 import createClient from 'openapi-fetch'
-import { createPwCodeApi, type PwCodePaths } from '@parallelworks/code'
+import { createPwCodeApi, type PwCodePaths } from '@parallelworks/piko'
 import { feedSocket } from '../live'
 import type { PWCodePlatform } from './platform'
 import { clearRefused, ofMachine, setRefused } from './refused'
 
 /**
- * pw code sessions over @parallelworks/code, the client PW Code on the web
+ * pw code sessions over @parallelworks/piko, the client PW Code on the web
  * uses. The Studio's server serves the platform's own routes for the
  * viewer's own pw code chats (server-go/internal/chat/pwcodeproxy.go) and
  * sends each on: through ACTIVATE as the viewer for a session on another

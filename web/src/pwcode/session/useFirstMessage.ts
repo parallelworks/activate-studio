@@ -1,4 +1,4 @@
-import type { usePwCodeComposer } from '@parallelworks/code'
+import type { usePwCodeComposer } from '@parallelworks/piko'
 import type { SessionViewHandle } from '@parallelworks/ui/ai'
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { firstMessage, onFirstMessage, takeFirstMessage } from '../firstMessage'

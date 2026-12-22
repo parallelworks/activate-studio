@@ -3,7 +3,7 @@ import {
   canOpenSignInLink,
   useClaudeSignIn as useSignIn,
   usePwCodeTranslations,
-} from '@parallelworks/code'
+} from '@parallelworks/piko'
 import { Button, LoadingRegion, Skeleton } from '@parallelworks/ui'
 import { NoticeCard } from '@parallelworks/ui/ai'
 import { CheckIcon } from '@parallelworks/ui/icons'

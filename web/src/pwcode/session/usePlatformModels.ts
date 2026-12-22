@@ -1,4 +1,4 @@
-import type { PwCodePlatformModelList } from '@parallelworks/code'
+import type { PwCodePlatformModelList } from '@parallelworks/piko'
 import { useChat } from '@parallelworks/ui/ai'
 import { useEffect, useMemo, useState } from 'react'
 import { heldModels, useHeldModelCount } from '../ownModel'

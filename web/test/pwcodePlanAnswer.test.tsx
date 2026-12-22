@@ -7,7 +7,7 @@ const plan = (id: string, resolved?: boolean) => ({ kind: 'approval', id, approv
 
 afterEach(() => { vi.unstubAllGlobals() })
 
-describe('A plan pw code waits on in a chat', () => {
+describe('A plan piko waits on in a chat', () => {
   it('is the open plan approval of the turn in flight', () => {
     const parts = (...p: unknown[]) => p as MessagePart[]
     expect(openPlan(parts(plan('p1')))).toEqual({ id: 'p1', plan: 'one, two, three' })
@@ -38,10 +38,10 @@ describe('A plan pw code waits on in a chat', () => {
   })
 
   it('says so when the answer does not go through, and can be sent again', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"pw code did not answer"}', { status: 502, headers: { 'Content-Type': 'application/json' } })))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"piko did not answer"}', { status: 502, headers: { 'Content-Type': 'application/json' } })))
     render(<PlanAnswer approvals="/api/chat/pwcode/c1/approvals" approvalId="p1" />)
     fireEvent.click(screen.getByRole('button', { name: 'Approve plan' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('pw code did not answer')
+    expect(await screen.findByRole('alert')).toHaveTextContent('piko did not answer')
     expect(screen.getByRole('button', { name: 'Approve plan' })).toBeEnabled()
   })
 })

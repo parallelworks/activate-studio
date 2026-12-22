@@ -1,5 +1,4 @@
-import type { Dispatch, SetStateAction } from 'react'
-import { lastModelPreference, type PwCodeApi, type PwCodePicker, type PwCodePlatformModelList, useLastModelPreference, useModelPicker } from '@parallelworks/code'
+import { lastModelPreference, type PwCodeApi, type PwCodePanel, type PwCodePlatformModelList, useLastModelPreference, useModelPicker } from '@parallelworks/piko'
 import { Combobox } from '@parallelworks/ui'
 import { AllocationSelector, type BoundSetting, EffortPicker, useChat, useChatConfig } from '@parallelworks/ui/ai'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
@@ -57,8 +56,8 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   /** The Claude account Claude's models are listed for. */
   account: string | undefined
   /** Which picker is open: 'models' is this one's. */
-  panel: PwCodePicker
-  onPanelChange: Dispatch<SetStateAction<PwCodePicker>>
+  panel: PwCodePanel | null
+  onPanelChange: (open: boolean) => void
   /** Opens the Claude account panel, where the host has one. */
   onAccounts?: () => void
 }) {
@@ -90,7 +89,7 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
         open={panel === 'models'}
         onOpenChange={open => {
           if (open) picker.opened()
-          onPanelChange(current => (open ? 'models' : current === 'models' ? null : current))
+          onPanelChange(open)
         }}
         onValueChange={value => picker.pick(value ?? '')}
         aria-label={strings.modelPicker.choose}

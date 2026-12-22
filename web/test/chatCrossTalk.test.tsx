@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startEffortPreference } from '@parallelworks/code'
+import { startEffortPreference } from '@parallelworks/piko'
 import { ChatProvider, useChat, type ChatAdapter } from '@parallelworks/ui/ai'
 
 // The session view's client takes the page's fetch as it loads, and the chat
@@ -20,7 +20,7 @@ import { forgetModels } from '../src/api'
 import { forgetEngines } from '../src/chatEngine'
 import { clearChatRecords } from '../src/chatRecord'
 import { clearModelPick, pickedModel, pickModel } from '../src/pwcode/newChatPick'
-import { heldModels } from '../src/pwcode/ownModel'
+import { heldModels, modelHeld } from '../src/pwcode/ownModel'
 import { forgetModelSource } from '../src/pwcode/session/usePlatformModels'
 
 type Engine = 'studio' | 'pwcode'
@@ -35,6 +35,8 @@ let engine: Engine
 let posts: { id: string; text: string }[]
 let reads: string[]
 let held: Promise<void> | null
+/** A new chat's creation waits for this; `refuse` answers it with an error. */
+let making: Promise<'make' | 'refuse'> | null
 let slow: number
 let idle: boolean
 let models: unknown[] | 'fails'
@@ -65,6 +67,7 @@ function studio() {
     if (path === '/api/access') return json(source ? { models: { source } } : {})
     if (path === '/api/chat/conversations' && method === 'GET') return json([...chats.values()].map(c => ({ id: c.id, title: c.title, createdAt: now, updatedAt: now, isOwner: true })))
     if (path === '/api/chat/conversations' && method === 'POST') {
+      if (making && (await making) === 'refuse') { making = null; return json({ error: 'the index is busy' }, 503) }
       const id = ID(chats.size + 1)
       chats.set(id, { id, title: 'New', messages: [] })
       return json({ id, title: 'New', createdAt: now, updatedAt: now, isOwner: true })
@@ -121,6 +124,10 @@ function session(id: string) {
   }
 }
 
+/** A new chat's creation, held until `let_` says how it goes. */
+const hold = () => { let let_!: (how: 'make' | 'refuse') => void; making = new Promise(r => { let_ = r }); return (how: 'make' | 'refuse') => act(async () => { let_(how); await new Promise(r => setTimeout(r, 150)) }) }
+/** The open chat's message box. */
+const box = () => document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')
 /** Every stream's next word, drawn. */
 const word = async (n: number, text: string) => { await act(async () => { streams.get(ID(n))!.send('content', { text }); await new Promise(r => setTimeout(r, 60)) }) }
 const toolCall = async (n: number, name: string) => { await act(async () => { streams.get(ID(n))!.send('tool', { phase: 'call', id: `call-${n}`, name, args: '{}' }); await new Promise(r => setTimeout(r, 30)) }) }
@@ -147,7 +154,7 @@ const open = async (n: number) => { await act(async () => { location.hash = `#ch
 const show = async () => { render(<ChatView />); await waitFor(() => expect(screen.getAllByText('New chat').length).toBeGreaterThan(0), { timeout: 5000 }) }
 
 beforeEach(() => {
-  chats = new Map(); streams = new Map(); posts = []; reads = []; held = null; slow = 0; idle = false; engine = 'studio'; settingsModel = 'inference-server/stub/m'; lastModel = ''; needed = false; source = undefined; claude = false; forgetModelSource()
+  chats = new Map(); streams = new Map(); posts = []; reads = []; held = null; making = null; slow = 0; idle = false; engine = 'studio'; settingsModel = 'inference-server/stub/m'; lastModel = ''; needed = false; source = undefined; claude = false; forgetModelSource()
   models = [{ id: 'm', object: 'model', name: 'm', provider: 'p', provider_type: 'local', provider_name: 'local' }]
   localStorage.clear(); forgetEngines(); forgetModels(); clearChatRecords()
   location.hash = ''
@@ -156,6 +163,74 @@ beforeEach(() => {
 afterEach(() => { cleanup(); for (const s of streams.values()) { try { s.end() } catch { /* ended */ } } vi.unstubAllGlobals(); location.hash = '' })
 
 vi.setConfig({ testTimeout: 30_000 })
+
+// #1254: a message sent while a new chat is still being made waits, and is
+// sent after the first, in order, whatever becomes of the first.
+describe('a message sent while a new chat is being made', () => {
+  it('is sent after the first one’s reply, in order', async () => {
+    await show()
+    const made = hold()
+    await ask('first')
+    await ask('second')
+    await ask('third')
+    await made('make')
+    await waitFor(() => expect(streams.has(ID(1))).toBe(true), { timeout: 5000 })
+    expect(posts).toEqual([{ id: ID(1), text: 'first' }])
+    await drawn('second')
+    await drawn('third')
+    await finish(1, 'one')
+    // The two held go together in the next turn, as messages sent while a
+    // reply is written do: in the order they were sent, the last as the turn's.
+    await waitFor(() => expect(posts.map(p => p.text)).toEqual(['first', 'third']), { timeout: 5000 })
+    expect(posts.every(p => p.id === ID(1))).toBe(true)
+    expect(streams.get(ID(1))!.body.messages.map(m => m.content).slice(-2)).toEqual(['second', 'third'])
+  })
+
+  it('stays when the first one’s reply fails, and goes with the next', async () => {
+    await show()
+    const made = hold()
+    await ask('first')
+    await ask('second')
+    await made('make')
+    await waitFor(() => expect(streams.has(ID(1))).toBe(true), { timeout: 5000 })
+    await act(async () => { streams.get(ID(1))!.send('error', { message: 'the model failed' }); streams.get(ID(1))!.end(); await new Promise(r => setTimeout(r, 150)) })
+    await drawn('second')
+    expect(posts.map(p => p.text)).toEqual(['first'])
+    await ask('third')
+    await waitFor(() => expect(posts.map(p => p.text)).toEqual(['first', 'third']), { timeout: 5000 })
+    expect(streams.get(ID(1))!.body.messages.map(m => m.content).slice(-2)).toEqual(['second', 'third'])
+  })
+
+  it('stays when the chat cannot be made, and follows the first when it is sent again', async () => {
+    await show()
+    const made = hold()
+    await ask('first')
+    await ask('second')
+    await made('refuse')
+    // The first is back in the box, to send again.
+    await waitFor(() => expect(box()?.value).toBe('first'), { timeout: 5000 })
+    expect(posts).toEqual([])
+    await act(async () => { fireEvent.keyDown(box()!, { key: 'Enter' }); await new Promise(r => setTimeout(r, 30)) })
+    await waitFor(() => expect(streams.has(ID(1))).toBe(true), { timeout: 5000 })
+    await drawn('second')
+    await finish(1, 'one')
+    await waitFor(() => expect(posts.map(p => p.text)).toEqual(['first', 'second']), { timeout: 5000 })
+  })
+
+  it('does not follow into another chat when the person left before it could not be made', async () => {
+    await show()
+    const made = hold()
+    await ask('first')
+    await ask('second')
+    await act(async () => { fireEvent.click(screen.getAllByText('New chat')[0]); await new Promise(r => setTimeout(r, 100)) })
+    await made('refuse')
+    await start(1, 'elsewhere')
+    expect(streams.get(ID(1))!.body.messages.map(m => m.content)).toEqual(['elsewhere'])
+    await finish(1, 'one')
+    await new Promise(r => setTimeout(r, 300))
+    expect(posts.map(p => p.text)).toEqual(['elsewhere'])
+  })
+})
 
 describe('the Studio assistant: a chat draws its own reply', () => {
   it('in a new chat, while another chat’s reply is written', async () => {
@@ -272,7 +347,7 @@ describe('the Studio assistant: a chat draws its own reply', () => {
   })
 })
 
-describe('pw code: a chat draws its own session', () => {
+describe('piko: a chat draws its own session', () => {
   beforeEach(() => { engine = 'pwcode' })
   /** pw code takes the message: the chat shows the session from here. */
   const sessionUp = async (n: number) => {
@@ -406,7 +481,7 @@ describe('a session view in front', () => {
   })
 })
 
-describe('a new chat pw code answers, with no Studio assistant model', () => {
+describe('a new chat piko answers, with no Studio assistant model', () => {
   it.each([['none listed', []], ['the listing failing', 'fails']] as const)('takes a message, %s', async (_why, listed) => {
     engine = 'pwcode'
     models = listed as never
@@ -428,9 +503,9 @@ describe('a new chat pw code answers, with no Studio assistant model', () => {
 
 // With no model set and none on the account the box still sent, and the
 // error named pw code's terminal.
-describe('a new chat pw code answers, with no model for pw code', () => {
+describe('a new chat piko answers, with no model for piko', () => {
   beforeEach(() => { engine = 'pwcode'; settingsModel = ''; needed = true })
-  afterEach(() => clearModelPick(null))
+  afterEach(() => { clearModelPick(null); clearModelPick(ID(1)) })
   const closed = () => waitFor(() => expect(screen.getByPlaceholderText('Choose a model to start chatting')).toBeDisabled(), { timeout: 5000 })
   const opened = () => waitFor(() => expect(screen.getByPlaceholderText('Ask anything')).toBeEnabled(), { timeout: 5000 })
 
@@ -453,13 +528,13 @@ describe('a new chat pw code answers, with no model for pw code', () => {
       expect(screen.getByRole('listbox')).toBeInTheDocument()
     } else {
       // None to choose: one is added under Accounts.
-      expect(await screen.findByText('pw code lists no model for you. Add one under Settings, Accounts.')).toBeInTheDocument()
+      expect(await screen.findByText('piko lists no model for you. Add one under Settings, Accounts.')).toBeInTheDocument()
       fireEvent.click(screen.getByRole('link', { name: /Open Accounts/ }))
       expect(location.hash).toBe('#view=settings:accounts')
     }
   })
 
-  it('is closed once pw code is signed in and can say it has none', async () => {
+  it('is closed once piko is signed in and can say it has none', async () => {
     needed = false
     await show()
     await opened()
@@ -481,7 +556,7 @@ describe('a new chat pw code answers, with no model for pw code', () => {
     ['there are two', () => { models = [{ id: 'org:a/one', name: 'one' }, { id: 'org:a/two', name: 'two' }] }],
     ['there is none', () => { models = [] }],
     ['the machine runs Claude\'s models too', () => { claude = true }],
-    ['the one listed is an endpoint\'s, which pw code cannot run', () => { source = 'endpoint' }],
+    ['the one listed is an endpoint\'s, which piko cannot run', () => { source = 'endpoint' }],
   ] as const)('chooses none where %s', async (_what, has) => {
     source = 'platform'
     has()
@@ -499,6 +574,34 @@ describe('a new chat pw code answers, with no model for pw code', () => {
     await opened()
     await start(1, 'hello')
     expect(streams.get(ID(1))!.body).toMatchObject({ pwcodeModel: 'm' })
+  })
+
+  it('keeps Retry under a message that was not sent until there is a model to send it with', async () => {
+    const signIn = { state: 'signed_out', machine: 'box', machineId: 'studio', message: 'pw code on box is not signed in to ACTIVATE.' }
+    needed = false
+    await show()
+    await opened()
+    await start(1, 'hello')
+    const refused = streams.get(ID(1))!
+    await act(async () => { refused.send('error', { message: signIn.message, kind: 'pwcode', signIn }); refused.end(); await new Promise(r => setTimeout(r, 60)) })
+    const retry = () => screen.findByRole('button', { name: /Retry/ })
+    await retry()
+    // Signed in now, and pw code can say that it has no model.
+    needed = true
+    await act(async () => { window.dispatchEvent(new CustomEvent('ade-pwcode-signin', { detail: { signIn: { ...signIn, state: 'signed_in' } } })) })
+    await waitFor(() => expect(modelHeld()).toBe(true))
+    await waitFor(() => expect(heldModels()).not.toBeNull())
+    await act(async () => { fireEvent.click(await retry()); await new Promise(r => setTimeout(r, 100)) })
+    expect(posts).toHaveLength(1)
+    // Why it was not sent stays too.
+    expect(within(document.querySelector<HTMLElement>('.chat-canvas [data-transcript]')!).getByText(/is not signed in to ACTIVATE/)).toBeInTheDocument()
+    await act(async () => pickModel(ID(1), { model: 'm' }))
+    await waitFor(() => expect(modelHeld()).toBe(false))
+    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+    await act(async () => { fireEvent.click(await retry()); await new Promise(r => setTimeout(r, 100)) })
+    await waitFor(() => expect(posts.map(x => x.text)).toEqual(['hello', 'hello']))
+    expect(streams.get(ID(1))!.body).toMatchObject({ pwcodeModel: 'm' })
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull())
   })
 
   it('starts at the effort its slider shows, named as the Studio\'s menu names it', async () => {
@@ -519,7 +622,7 @@ describe('a new chat pw code answers, with no model for pw code', () => {
     expect(heldModels()).toBeNull()
   })
 
-  it.each([['a model of its own', () => { needed = false }], ['the one Settings names', () => { settingsModel = 'm' }], ['the one the person chose last', () => { lastModel = 'm' }]] as const)('is open where pw code has %s', async (_what, has) => {
+  it.each([['a model of its own', () => { needed = false }], ['the one Settings names', () => { settingsModel = 'm' }], ['the one the person chose last', () => { lastModel = 'm' }]] as const)('is open where piko has %s', async (_what, has) => {
     has()
     await show()
     await opened()

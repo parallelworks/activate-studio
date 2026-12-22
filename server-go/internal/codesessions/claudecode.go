@@ -15,7 +15,7 @@ import (
 
 // ClaudeCodeShown is a machine record as the person may use it: where
 // Claude Code accounts are off for them (pwcode.ClaudeCode), the machine
-// says it does not allow Claude Code, so @parallelworks/code offers no
+// says it does not allow Claude Code, so @parallelworks/piko offers no
 // Claude models, account chip or account panel for it.
 func ClaudeCodeShown(r *http.Request, mach *jsonv.Object) *jsonv.Object {
 	if mach != nil && pwcode.ClaudeCodeOff(r.Context()) != "" {

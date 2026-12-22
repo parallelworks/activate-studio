@@ -1,4 +1,4 @@
-import type { PwCodeUpdateNotice } from '@parallelworks/code'
+import type { PwCodeUpdateNotice } from '@parallelworks/piko'
 import { Button } from '@parallelworks/ui'
 import { NoticeCard } from '@parallelworks/ui/ai'
 import { useFormatter } from 'use-intl'

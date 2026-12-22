@@ -38,14 +38,14 @@ export function sameMachine(m: MachineRef, here: Here): boolean {
  *  on another of the viewer's machines it is driven through ACTIVATE and
  *  keeps running where it is (relay). */
 export function continuable(s: SessionRef, machines: readonly MachineRef[], here: Here | null): { ok: boolean; why: string; relay?: boolean } {
-  if (!here) return { ok: false, why: 'Checking where this Studio runs pw code…' }
+  if (!here) return { ok: false, why: 'Checking where this Studio runs piko…' }
   if (s.archivedAt) return { ok: false, why: 'This session is archived, so it cannot be continued in a chat. Restore it first.' }
   const m = machines.find(x => x.id === s.machineId)
   if (m && sameMachine(m, here)) return { ok: true, why: '' }
   if (here.relay) return { ok: true, why: '', relay: true }
   // This computer's own list, with no platform, has no ACTIVATE to open it in.
-  if (s.machineId === 'local') return { ok: false, why: `${here.relayReason || here.reason || 'pw code chat is not offered to you on this Studio.'} You can still answer what it waits on here, and open it in a terminal.` }
-  if (!here.available && !here.relayReason) return { ok: false, why: `${here.reason || 'pw code chat is not offered to you on this Studio.'} ${STILL_HERE}` }
+  if (s.machineId === 'local') return { ok: false, why: `${here.relayReason || here.reason || 'piko chat is not offered to you on this Studio.'} You can still answer what it waits on here, and open it in a terminal.` }
+  if (!here.available && !here.relayReason) return { ok: false, why: `${here.reason || 'piko chat is not offered to you on this Studio.'} ${STILL_HERE}` }
   const why = here.relayReason || here.reason
   const name = m?.name ?? s.machineId
   return { ok: false, why: `This session runs on ${name}, and this Studio cannot carry a chat's messages to it for you${why ? ` (${why.replace(/\.$/, '')})` : ''}. ${STILL_HERE}` }
@@ -140,7 +140,7 @@ export function useOpenInStudio(machines: readonly MachineRef[]): {
             <>
               <label className="studio-tools-tick">
                 <input type="checkbox" defaultChecked={add.on} data-testid="studio-tools-tick" onChange={e => { add.on = e.currentTarget.checked }} />
-                {' '}Add this Studio's tools to pw code on <MachineLabel machine={{ id: tools.machineId, name: tools.machine }} />
+                {' '}Add this Studio's tools to piko on <MachineLabel machine={{ id: tools.machineId, name: tools.machine }} />
                 <span className="muted"> (the Studio sets it up there over pw ssh as you, with that machine's own ACTIVATE sign-in)</span>
               </label>
               <AllowsNote allows={tools.allows} />

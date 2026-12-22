@@ -14,16 +14,16 @@ export function PwCodeHomeNote() {
   if (!cloud?.cloud) return null
   if (cloud.pwcode) {
     return (
-      <Callout tone="info" size="sm" title="pw code folders are on attached storage">
-        pw code works in <code>{cloud.pwcode.chat}</code> on {cloud.cluster} where you have no My library there, and agents in
+      <Callout tone="info" size="sm" title="piko folders are on attached storage">
+        piko works in <code>{cloud.pwcode.chat}</code> on {cloud.cluster} where you have no My library there, and agents in
         {' '}<code>{cloud.pwcode.agents}</code>. {lastingWhy(cloud)} A folder under home can still be chosen for a session on the Code page.
       </Callout>
     )
   }
   if (!underCloudHome(cloud, '~/studio-chat')) return null
   return (
-    <Callout tone="info" size="sm" title="pw code folders are under home">
-      pw code works in <code>~/studio-chat</code> on {cloud.cluster} where you have no My library there, and agents in
+    <Callout tone="info" size="sm" title="piko folders are under home">
+      piko works in <code>~/studio-chat</code> on {cloud.cluster} where you have no My library there, and agents in
       {' '}<code>~/studio-agents</code>. {cloudHomeFate(cloud.cluster)} {attachedStorage(cloud) || 'Attach storage to the cluster on the platform to keep files past that.'}
     </Callout>
   )

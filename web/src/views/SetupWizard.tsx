@@ -211,7 +211,7 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
             set up under OpenAI-compatible endpoint, Advanced, in {access}.
           </p>
           <p className="muted" style={{ margin: 0 }}>
-            An ACTIVATE account works too, and also turns on pw code, workflows and libraries on ACTIVATE systems: set it
+            An ACTIVATE account works too, and also turns on piko, workflows and libraries on ACTIVATE systems: set it
             up in {access}, under ACTIVATE, or enter it here with the base URL <code>https://&lt;platform host&gt;/api/openai/v1</code> and an API key from the account.
           </p>
           {connected && !saved && (

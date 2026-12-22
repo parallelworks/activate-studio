@@ -141,8 +141,8 @@ describe('over the socket', () => {
     watch('/api/chat/pwcode/here', 20_000, () => {}, bad)
     await tick(0)
     sock().open()
-    sock().say({ path: '/api/chat/pwcode/here', status: 502, body: { error: 'pw code is not running' } })
-    expect(bad.mock.lastCall![0]).toMatchObject({ message: 'pw code is not running', status: 502 })
+    sock().say({ path: '/api/chat/pwcode/here', status: 502, body: { error: 'piko is not running' } })
+    expect(bad.mock.lastCall![0]).toMatchObject({ message: 'piko is not running', status: 502 })
     stop()
   })
 

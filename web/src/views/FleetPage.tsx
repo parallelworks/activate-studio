@@ -168,8 +168,8 @@ export function FleetPage({ active = true, personas, onOpenTask }: { active?: bo
         <EmptyState variant="bare" className="task-empty" title="A standing agent keeps a goal across time."
           description={<>
             <span>
-              It is a pw code session in a library folder of its own, whose <code>AGENTS.md</code> holds its instructions and goal.
-              It wakes on a schedule, when a run ends, or when files change, does one bounded round of work with pw code's tools and
+              It is a piko session in a library folder of its own, whose <code>AGENTS.md</code> holds its instructions and goal.
+              It wakes on a schedule, when a run ends, or when files change, does one bounded round of work with piko's tools and
               the Studio's, reports what it did, and asks you only when a decision needs a person.
             </span>
             <span>Start from a template, or write a goal of your own.</span>
@@ -195,7 +195,7 @@ export function FleetPage({ active = true, personas, onOpenTask }: { active?: bo
               <Select value={form.persona} onValueChange={v => setForm({ ...form, persona: v ?? '' })}
                 items={[{ value: '', label: 'none' }, ...personas.map(p => ({ value: p.name, label: p.name }))]} />
             </Field>
-            <Input label="pw code model" value={form.model} onChange={e => setForm({ ...form, model: e.target.value })} placeholder="pw code's default" />
+            <Input label="piko model" value={form.model} onChange={e => setForm({ ...form, model: e.target.value })} placeholder="piko's default" />
             <Input label="System it works on (named in its instructions)" value={form.resource} onChange={e => setForm({ ...form, resource: e.target.value })} placeholder="my-cluster" />
             <Field label="Every">
               <Select value={form.every} onValueChange={v => v && setForm({ ...form, every: v })}
@@ -238,7 +238,7 @@ export function FleetPage({ active = true, personas, onOpenTask }: { active?: bo
           <div className="fleet-detail-head">
             <div className="fleet-detail-title">
               <span className="fleet-detail-name"><StatusDot {...statusLook(detail.agent.state)} />{detail.agent.name}</span>
-              <span className="muted fleet-detail-meta">{detail.agent.persona ?? 'no instructions'} · {detail.agent.model || "pw code's default model"} · {detail.agent.triggers.every === 'manual' ? 'no schedule' : `every ${detail.agent.triggers.every}`}{detail.agent.triggers.onRunEnd ? ' · on run end' : ''}{detail.agent.triggers.watchPath ? ` · watches ${detail.agent.triggers.watchPath}/` : ''}</span>
+              <span className="muted fleet-detail-meta">{detail.agent.persona ?? 'no instructions'} · {detail.agent.model || "piko's default model"} · {detail.agent.triggers.every === 'manual' ? 'no schedule' : `every ${detail.agent.triggers.every}`}{detail.agent.triggers.onRunEnd ? ' · on run end' : ''}{detail.agent.triggers.watchPath ? ` · watches ${detail.agent.triggers.watchPath}/` : ''}</span>
             </div>
             <div className="fleet-detail-actions">
               {/* The actions keep their places: Wake now stays, disabled, while a
@@ -306,7 +306,7 @@ export function FleetPage({ active = true, personas, onOpenTask }: { active?: bo
       )}
       <ConfirmModal open={!!retiring} destructive onClose={() => setRetiring(null)}
         title={retiring ? `Retire ${retiring.name}?` : 'Retire this agent?'}
-        description="It stops for good: no more wake-ups, and its pw code session is archived, where the Code page still shows it. Its folder, AGENTS.md and journal stay."
+        description="It stops for good: no more wake-ups, and its piko session is archived, where the Code page still shows it. Its folder, AGENTS.md and journal stay."
         confirmLabel="Retire"
         onConfirm={() => { if (retiring) { void act(retiring.id, 'retire'); setOpen(null) } setRetiring(null) }} />
     </section>

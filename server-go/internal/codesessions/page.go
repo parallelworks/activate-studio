@@ -19,7 +19,7 @@ import (
 )
 
 // The Code page draws the person's pw code sessions with the packages PW
-// Code on the web is built from (@parallelworks/code and
+// Code on the web is built from (@parallelworks/piko and
 // @parallelworks/ui/ai), which call the platform's own routes. The Studio
 // serves the ones the page uses under /api/code-page, with the platform's
 // paths after /api/code, and sends each on as the person: to the platform
@@ -122,7 +122,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		if de.Status != 0 {
 			status = de.Status
 		}
-		msg = strings.TrimPrefix(de.Message, "pw code daemon: ")
+		msg = strings.TrimPrefix(de.Message, "piko daemon: ")
 	}
 	if ae := apiErr(err); ae != nil {
 		status, msg = ae.Status, ae.Message
@@ -181,7 +181,7 @@ func (s *routes) pageTarget(r *http.Request, machine string) (*pageTarget, error
 		return &pageTarget{local: c, machine: m, own: own, only: only}, nil
 	}
 	if s.p.Origin() == "" {
-		return nil, platform.KbError(409, "pw code sessions are listed on an ACTIVATE platform. Sign in with ACTIVATE under Settings, Accounts.")
+		return nil, platform.KbError(409, "piko sessions are listed on an ACTIVATE platform. Sign in with ACTIVATE under Settings, Accounts.")
 	}
 	key, err := viewerKey(r, s.p)
 	if err != nil {
@@ -387,7 +387,7 @@ func (s *routes) pageListing(w http.ResponseWriter, r *http.Request) {
 func (t *pageTarget) localListing(r *http.Request) (machines, sessions []any, err error) {
 	list, err := pwcode.ListSessions(r.Context(), t.local)
 	if err != nil {
-		return nil, nil, platform.KbError(502, "pw code on this computer did not answer: "+err.Error())
+		return nil, nil, platform.KbError(502, "piko on this computer did not answer: "+err.Error())
 	}
 	rows := jsonv.Arr(list)
 	if rows == nil {
@@ -411,7 +411,7 @@ func (t *pageTarget) localListing(r *http.Request) (machines, sessions []any, er
 func Listing(r *http.Request) (machines, sessions []any, err error) {
 	s := registered.Load()
 	if s == nil {
-		return nil, nil, platform.KbError(409, "pw code sessions are not listed here.")
+		return nil, nil, platform.KbError(409, "piko sessions are not listed here.")
 	}
 	t, err := s.pageTarget(r, "")
 	if err != nil {
@@ -748,7 +748,7 @@ func (s *routes) pageSession(w http.ResponseWriter, r *http.Request) {
 	}
 	key := pwcode.PageRoute(r.Method, suffix)
 	if key == "" {
-		writeProblem(w, http.StatusNotFound, "The Studio's Code page does not send this to a session; do it in PW Code on the web or where the session runs.")
+		writeProblem(w, http.StatusNotFound, "The Studio's Code page does not send this to a session; do it in piko on the web or where the session runs.")
 		return
 	}
 	var body *jsonv.Object
@@ -791,7 +791,7 @@ func (s *routes) pageSession(w http.ResponseWriter, r *http.Request) {
 		s.a.Log.Info("code page: "+strings.ToLower(key), "user", s.viewerName(r), "machine", machine, "session", id)
 	}
 	if mode != "" {
-		s.a.Log.Info("pw code: permission mode changed", "user", s.viewerName(r), "machine", machine, "session", id, "mode", mode, "via", "plan answer on the Code page")
+		s.a.Log.Info("piko: permission mode changed", "user", s.viewerName(r), "machine", machine, "session", id, "mode", mode, "via", "plan answer on the Code page")
 	}
 	if key == "POST /rename" && Renamed != nil && body != nil {
 		a := &answered{ResponseWriter: w, status: http.StatusOK}

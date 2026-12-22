@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { type PwCodeMachine, sessionLabel, sessionRowState, useResumeClock } from '@parallelworks/code'
+import { type PwCodeMachine, sessionLabel, sessionRowState, useResumeClock } from '@parallelworks/piko'
 import { Button, IconButton, Loader, statusTextClass } from '@parallelworks/ui'
 import { CloseIcon } from '@parallelworks/ui/icons'
 import { SWRConfig } from 'swr'
@@ -156,7 +156,7 @@ export function StartingSession({ starting }: { starting: Starting }) {
         </p>
         {waited >= 3 && (
           <p className="muted code-starting-wait">
-            {waited} s: waiting for pw code there to make the session. {waited >= 15 ? 'A machine that has been idle can take longer. ' : ''}You can open other sessions meanwhile.
+            {waited} s: waiting for piko there to make the session. {waited >= 15 ? 'A machine that has been idle can take longer. ' : ''}You can open other sessions meanwhile.
           </p>
         )}
       </div>

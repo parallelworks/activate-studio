@@ -142,7 +142,7 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
   if (reach.seen && !result && !failed && (checked || !reach.setup || reach.setup.state === 'set' || reach.setup.state === 'unavailable')) {
     return (
       <Callout tone="success" size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
-        <p>pw code reaches this Studio's tools as you: a session of yours last did at {new Date(reach.seen.at).toLocaleTimeString()}.</p>
+        <p>piko reaches this Studio's tools as you: a session of yours last did at {new Date(reach.seen.at).toLocaleTimeString()}.</p>
         {manage}
       </Callout>
     )
@@ -157,7 +157,7 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
     )
   }
   const startThere = <>
-    Start a pw code session there: every session started there from then on has the Studio's tools
+    Start a piko session there: every session started there from then on has the Studio's tools
     ({reach.tools} of them), as you, with your own libraries. One already open {KEEPS_TOOLS}.
     {!reach.platformTools && <> The platform's tools come once you sign in with ACTIVATE in this Studio (Settings, Model access).</>}
   </>
@@ -179,8 +179,8 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
     <Callout tone={failed || result ? 'warning' : 'info'} size="sm" className="studio-tools-setup" onDismiss={onDismiss}>
       <p>
         {running
-          ? <>Adding this Studio's tools to pw code on {there}, as you…</>
-          : <>pw code on {there} does not have this Studio's tools (library search, queries, reading files and the rest) yet.</>}
+          ? <>Adding this Studio's tools to piko on {there}, as you…</>
+          : <>piko on {there} does not have this Studio's tools (library search, queries, reading files and the rest) yet.</>}
       </p>
       {canRun && !running && !result?.ask && <AllowsNote allows={reach.setup?.allows} />}
       {canRun && !running && reach.setup && <ToolsReach tools={reach.setup} />}
@@ -222,7 +222,7 @@ export function StudioToolsSetup({ machineName, conversationId, onDismiss, defau
                 </>}
             <p>
               <Button variant="secondary" size="sm" loading={checking} disabled={checking} onClick={() => void check()}>Check that it worked</Button>
-              {checked && !checking && <span className="muted studio-tools-check"> Not yet: no pw code session of yours has reached the tools since the Studio started.</span>}
+              {checked && !checking && <span className="muted studio-tools-check"> Not yet: no piko session of yours has reached the tools since the Studio started.</span>}
             </p>
           </>)}
     </Callout>

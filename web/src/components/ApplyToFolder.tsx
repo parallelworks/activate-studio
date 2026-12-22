@@ -127,8 +127,8 @@ export function ApplyToFolder({ kind, name, onClose, onDone }: {
   return (
     <Modal open onClose={onClose} size="md" title={`Apply ${name} to a folder`}
       description={kind === 'persona'
-        ? <>Studio writes {what} into the folder's <code>AGENTS.md</code>, in a section of their own; pw code reads that file in every session working there. Your own text in the file stays as it is.</>
-        : <>Studio writes {what} to <code>.agents/skills/{name}/SKILL.md</code> in the folder, where pw code finds a workspace's skills once you have opened the folder in pw code and approved it.</>}
+        ? <>Studio writes {what} into the folder's <code>AGENTS.md</code>, in a section of their own; piko reads that file in every session working there. Your own text in the file stays as it is.</>
+        : <>Studio writes {what} to <code>.agents/skills/{name}/SKILL.md</code> in the folder, where piko finds a workspace's skills once you have opened the folder in piko and approved it.</>}
       onSubmit={() => void apply()}
       footer={<>
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
