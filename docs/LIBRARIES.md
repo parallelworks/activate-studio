@@ -1004,8 +1004,9 @@ files --prefix studio --rclone <remote>:<path> --max-size 104857600
 --no-ocr --jobs 8` (docs/EXTRACTION.md; for a library converted to
 GUFI's format, `--prefix ext --extra-info <fsid>`), the program beside studio-server
 (`STUDIO_INDEX_EXTRACT_BIN` to name another), one `rclone cat` request for
-each object. Its artifact, `INDEX_BASE/libraries/<id>/text.db`, keeps every
-object version's outcome, so an object is read once until it changes,
+each object. Its artifact, `INDEX_BASE/libraries/<id>/records-inode-text.db`
+(`text.db` before; docs/EXTDB-PREVIEW.md, "Going back to an earlier
+version"), keeps every object version's outcome, so an object is read once until it changes,
 and a stopped pass goes on from where it stopped. What a pass added goes
 into the library's spread tree (`INDEX_BASE/libraries/<id>/spread`, under
 the library's fsid), and from there into the index's permission shards,

@@ -229,6 +229,7 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 		return st, fmt.Errorf("%s: %w", artifact, err)
 	}
 	byDB := map[string][]asset{}
+	unread, firstBad := 0, any(nil)
 	for rows.Next() {
 		vals := make([]any, 11)
 		ptrs := make([]any, 11)
@@ -240,9 +241,17 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 			return st, err
 		}
 		// An artifact written before keeps integers; every inode goes
-		// into the tree as text.
+		// into the tree as text. One that is neither (a floating-point
+		// number, an inode above 2^63-1 an INTEGER column could not keep)
+		// stops the load before anything is written: a load that went on
+		// without those files would leave them out of the library's
+		// shards without a word.
 		ino, ok := InodeOf(vals[0])
 		if !ok {
+			unread++
+			if unread == 1 {
+				firstBad = vals[0]
+			}
 			continue
 		}
 		vals[0] = InodeArg(ino)
@@ -252,6 +261,9 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return st, err
+	}
+	if unread > 0 {
+		return st, fmt.Errorf("%s: %d of its records have an inode this version cannot read (the first: %v), so nothing was loaded from it; an artifact made by an earlier index-extract with an inode above 2^63-1 is read again by this version's index-extract files", artifact, unread, firstBad)
 	}
 	paths := make([]string, 0, len(byDB))
 	for p := range byDB {

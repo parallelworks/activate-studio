@@ -35,10 +35,6 @@ import (
 // Studio keeps one for each library written here (extdb.json).
 const RecordFile = "extdb.json"
 
-// ArtifactFile is the artifact a converted library's records are kept in,
-// in its folder.
-const ArtifactFile = "ext-text.db"
-
 // Record is a library's extdb.json: the format its external databases are
 // written in, and what its last write did.
 type Record struct {
@@ -284,6 +280,12 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	artifact := filepath.Join(o.Dir, ArtifactFile)
 	spread := Spread{Top: filepath.Join(o.Dir, "spread"), Prefix: Prefix, Fsid: FsidFolder(fsid)}
+	// The artifact an earlier Studio wrote, before anything reads this one.
+	earlier := filepath.Join(o.Dir, EarlierArtifactFile)
+	fold, err := FoldEarlier(artifact, earlier, Prefix, tree)
+	if err != nil {
+		return fail(err)
+	}
 	// An earlier conversion's vectors are in the artifact, not in the
 	// index's own tables: they must be written to the shards again, or
 	// dropped, even where no table holds them now.
@@ -325,8 +327,13 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	// The endpoint's vectors of files the export passed by are new in the
 	// artifact too, so they are loaded as well.
-	if ex.Put > 0 || (moveVecs && endpointing) {
-		if _, err := LoadSpreadSince(spread, artifact, ex.Since); err != nil {
+	// What the earlier artifact gave goes into the spread tree too.
+	since := ex.Since
+	if fold.Load > 0 {
+		since = min(since, fold.Since)
+	}
+	if ex.Put > 0 || fold.Load > 0 || (moveVecs && endpointing) {
+		if _, err := LoadSpreadSince(spread, artifact, since); err != nil {
 			return fail(err)
 		}
 	}
@@ -370,6 +377,10 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if got.files != sh.Files || (sh.Files > 0 && got.chunks == 0) || (sh.Vectors > 0 && got.vectors == 0) {
 		undo()
 		return fail(fmt.Errorf("gufi_query in %s read %d of the %d files written in GUFI's format", o.GufiBin, got.files, sh.Files))
+	}
+	// Its records are in the artifact and the spread tree now.
+	if err := RemoveEarlier(earlier); err != nil {
+		return fail(err)
 	}
 	rep.Format, rep.Files, rep.Shards, rep.Vectors, rep.Chunks = Prefix, sh.Files, sh.Shards, sh.Vectors, got.vectors
 	rep.VectorsKept = gvec && !moveVecs

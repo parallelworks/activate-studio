@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/extdb"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
@@ -245,8 +246,13 @@ func TestExtdbStartWritesKeptLargeInodes(t *testing.T) {
 			db.Exec(q)
 		}
 	}
-	dropLarge(filepath.Join(dir, "ext-text.db"))
-	toIntegerInodes(t, filepath.Join(dir, "ext-text.db"))
+	// Its artifact, under the name it had then.
+	earlier := filepath.Join(dir, extdb.EarlierArtifactFile)
+	if err := os.Rename(filepath.Join(dir, extdb.ArtifactFile), earlier); err != nil {
+		t.Fatal(err)
+	}
+	dropLarge(earlier)
+	toIntegerInodes(t, earlier)
 	var spreadDBs []string
 	filepath.WalkDir(filepath.Join(dir, "spread"), func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".db") && filepath.Base(p) != "fsid.db" && filepath.Base(p) != "extdbprefix.db" {
@@ -295,7 +301,10 @@ func TestExtdbStartWritesKeptLargeInodes(t *testing.T) {
 	if _, typ := shardInode(t, tree); typ != "integer" {
 		t.Errorf("the top folder's shard was written again (inode %s)", typ)
 	}
-	for _, p := range []string{filepath.Join(dir, "ext-text.db")} {
+	if _, err := os.Stat(earlier); !os.IsNotExist(err) {
+		t.Errorf("the earlier artifact is still there: %v", err)
+	}
+	for _, p := range []string{filepath.Join(dir, extdb.ArtifactFile)} {
 		db, _ := sql.Open("sqlite", sqliteuri.File(p, "mode=ro"))
 		var typ string
 		db.QueryRow("SELECT type FROM pragma_table_info('ext_assets') WHERE name = 'inode'").Scan(&typ)

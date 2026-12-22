@@ -1,0 +1,253 @@
+package extdb
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
+)
+
+// foldArtifact writes an artifact holding one text record for each
+// version, with words of its own, recorded at the given time.
+func foldArtifact(t *testing.T, file string, at int64, vs map[Version]string) {
+	t.Helper()
+	a, err := Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v, words := range vs {
+		k := Key{Inode: v.Inode, Mtime: v.Mtime, ExtraInfo: "host:/data"}
+		if err := a.Put(File{Key: k, Size: 10, State: StateText, Reader: "text", Chunks: Split(words, 100)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	execOn(t, file, "UPDATE studio_extract_files SET at = "+strconv.FormatInt(at, 10))
+}
+
+// execOn runs statements on a db file.
+func execOn(t *testing.T, file string, stmts ...string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", sqliteuri.File(file, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, s := range stmts {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+}
+
+// versionsIn are the versions an artifact records, with the words of each
+// and whether every inode of its typed tables is text (ext_bm25, fts5, has
+// no types: rows written before keep their integers, which every join
+// reads).
+func versionsIn(t *testing.T, file string) (map[Version]string, bool) {
+	t.Helper()
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "mode=ro"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	out := map[Version]string{}
+	rows, err := db.Query("SELECT f.inode, f.mtime, coalesce((SELECT group_concat(content, ' ') FROM ext_bm25 b WHERE b.outer_file_uuid = a.outer_file_uuid), '') FROM studio_extract_files f LEFT JOIN ext_assets a ON a.inode = f.inode AND a.mtime = f.mtime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var ino any
+		var v Version
+		var words string
+		rows.Scan(&ino, &v.Mtime, &words)
+		n, _ := InodeOf(ino)
+		v.Inode = n
+		out[v] = words
+	}
+	rows.Close()
+	var notText int
+	for _, q := range []string{
+		"SELECT count(*) FROM studio_extract_files WHERE typeof(inode) <> 'text'",
+		"SELECT count(*) FROM ext_assets WHERE typeof(inode) <> 'text'",
+	} {
+		var n int
+		db.QueryRow(q).Scan(&n)
+		notText += n
+	}
+	return out, notText == 0
+}
+
+// After an update, the earlier artifact becomes the artifact, and its
+// inodes text, with nothing read again.
+func TestFoldEarlierMovesTheOnlyArtifact(t *testing.T) {
+	dir := t.TempDir()
+	ix := filepath.Join(dir, "ix")
+	fakeDir(t, ix, 1, 1, [][5]int64{{101, 10, 1, 1, 0o644}, {102, 20, 1, 1, 0o644}})
+	earlier := filepath.Join(dir, EarlierArtifactFile)
+	foldArtifact(t, earlier, 1000, map[Version]string{{101, 10}: "heron colony", {102, 20}: "kestrel survey"})
+	integerInodes(t, earlier)
+	artifact := filepath.Join(dir, ArtifactFile)
+	st, err := FoldEarlier(artifact, earlier, Prefix, ix)
+	if err != nil || !st.Moved || st.Taken != 0 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if _, err := os.Stat(earlier); !os.IsNotExist(err) {
+		t.Fatalf("the earlier artifact is still there: %v", err)
+	}
+	a, err := Create(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	got, text := versionsIn(t, artifact)
+	if len(got) != 2 || got[Version{101, 10}] != "heron colony" || !text {
+		t.Fatalf("after the move: %v (all text: %v)", got, text)
+	}
+	// No earlier artifact: nothing to do.
+	if st, err := FoldEarlier(artifact, earlier, Prefix, ix); err != nil || st.Moved || st.Taken != 0 || st.Dropped != 0 {
+		t.Fatalf("again: %+v %v", st, err)
+	}
+}
+
+// Forward, back to a Studio that writes the earlier artifact, and forward
+// again: both artifacts hold records the other lacks. The version the index
+// lists now wins, the more recent record where both have it, and a record
+// that matches no listed file goes. What was taken loads into the spread
+// tree, and after RemoveEarlier one artifact is left.
+func TestFoldEarlierKeepsWhatTheIndexListsNow(t *testing.T) {
+	dir := t.TempDir()
+	ix := filepath.Join(dir, "ix")
+	// While back there: 102 changed (mtime 21), 103 added, 104 deleted,
+	// 105 renamed (same inode and mtime), 101 left alone. 106 was read
+	// again after coming forward.
+	fakeDir(t, ix, 1, 1, [][5]int64{{101, 10, 1, 1, 0o644}, {102, 21, 1, 1, 0o644}, {103, 30, 1, 1, 0o644}, {105, 50, 1, 1, 0o644}, {106, 60, 1, 1, 0o644}})
+	artifact := filepath.Join(dir, ArtifactFile)
+	foldArtifact(t, artifact, 1000, map[Version]string{
+		{101, 10}: "heron colony", {102, 20}: "old plan", {104, 40}: "deleted notes", {105, 50}: "renamed memo", {106, 60}: "reread ours"})
+	execOn(t, artifact, "UPDATE studio_extract_files SET at = 3000 WHERE inode = '106'")
+	earlier := filepath.Join(dir, EarlierArtifactFile)
+	foldArtifact(t, earlier, 2000, map[Version]string{
+		{102, 21}: "new plan", {103, 30}: "added file", {105, 50}: "renamed memo", {106, 60}: "reread theirs"})
+	integerInodes(t, earlier)
+
+	st, err := FoldEarlier(artifact, earlier, Prefix, ix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 102@21, 103 and 105 taken (105's record there is the more recent);
+	// 102@20 and 104 dropped; 106 kept as read here, and loaded again with
+	// the rest, since the earlier Studio may have loaded its own.
+	if st.Moved || st.Taken != 3 || st.Load != 4 || st.Dropped != 2 {
+		t.Fatalf("%+v", st)
+	}
+	got, text := versionsIn(t, artifact)
+	want := map[Version]string{{101, 10}: "heron colony", {102, 21}: "new plan", {103, 30}: "added file", {105, 50}: "renamed memo", {106, 60}: "reread ours"}
+	if len(got) != len(want) || !text {
+		t.Fatalf("after the fold: %v (all text: %v)", got, text)
+	}
+	for v, w := range want {
+		if got[v] != w {
+			t.Fatalf("%v: %q, want %q (all: %v)", v, got[v], w, got)
+		}
+	}
+	// The earlier artifact stays until the write is done.
+	if _, err := os.Stat(earlier); err != nil {
+		t.Fatalf("the earlier artifact went before the write was done: %v", err)
+	}
+
+	// The write loads what was taken into the spread tree.
+	spread := Spread{Top: filepath.Join(dir, "spread"), Prefix: Prefix, Fsid: "host"}
+	ld, err := LoadSpreadSince(spread, artifact, st.Since)
+	if err != nil || ld.Files != 4 {
+		t.Fatalf("spread: %+v %v", ld, err)
+	}
+	var inSpread []string
+	for _, ino := range []uint64{102, 103, 105, 106} {
+		db, _ := sql.Open("sqlite", sqliteuri.File(spread.Path(ino), "mode=ro"))
+		var words string
+		db.QueryRow("SELECT group_concat(content, ' ') FROM ext_bm25 WHERE inode = ?", InodeArg(ino)).Scan(&words)
+		db.Close()
+		inSpread = append(inSpread, words)
+	}
+	sort.Strings(inSpread)
+	if strings.Join(inSpread, "|") != "added file|new plan|renamed memo|reread ours" {
+		t.Fatalf("spread tree: %q", inSpread)
+	}
+
+	// A stop before RemoveEarlier: the next write folds it again, to the
+	// same records (nothing more to take), and loads them again.
+	again, err := FoldEarlier(artifact, earlier, Prefix, ix)
+	if err != nil || again.Taken != 0 || again.Load != 4 || again.Dropped != 0 {
+		t.Fatalf("again: %+v %v", again, err)
+	}
+	if got2, _ := versionsIn(t, artifact); len(got2) != len(want) || got2[Version{102, 21}] != "new plan" {
+		t.Fatalf("after folding again: %v", got2)
+	}
+	if err := RemoveEarlier(earlier); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*.db"))
+	if len(left) != 1 || filepath.Base(left[0]) != ArtifactFile {
+		t.Fatalf("artifacts left: %v", left)
+	}
+}
+
+// An earlier artifact that cannot be read fails the write, with a
+// sentence, and changes nothing: the artifact keeps what it held, and the
+// earlier one stays.
+func TestFoldEarlierUnreadableChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	ix := filepath.Join(dir, "ix")
+	fakeDir(t, ix, 1, 1, [][5]int64{{101, 10, 1, 1, 0o644}, {102, 20, 1, 1, 0o644}})
+	artifact := filepath.Join(dir, ArtifactFile)
+	foldArtifact(t, artifact, 1000, map[Version]string{{101, 10}: "heron colony", {102, 19}: "old plan"})
+	earlier := filepath.Join(dir, EarlierArtifactFile)
+	foldArtifact(t, earlier, 2000, map[Version]string{{102, 20}: "new plan"})
+	execOn(t, earlier, "INSERT INTO studio_extract_files (inode, mtime, extra_info, state, at) VALUES ('no inode', 5, 'host:/data', 'text', 2000)")
+	before, _ := versionsIn(t, artifact)
+	_, err := FoldEarlier(artifact, earlier, Prefix, ix)
+	if err == nil || !strings.Contains(err.Error(), "cannot be read") || !strings.Contains(err.Error(), "neither a number nor its decimal text") {
+		t.Fatalf("want a sentence: %v", err)
+	}
+	if after, _ := versionsIn(t, artifact); len(after) != len(before) || after[Version{102, 19}] != "old plan" {
+		t.Fatalf("the artifact changed: %v, was %v", after, before)
+	}
+	if _, err := os.Stat(earlier); err != nil {
+		t.Fatalf("the earlier artifact went: %v", err)
+	}
+}
+
+// A load from an artifact with an inode this version cannot read stops,
+// with a sentence, before it writes anything: v1.235's skipped such
+// records and said nothing.
+func TestLoadSpreadRefusesUnreadableInodes(t *testing.T) {
+	dir := t.TempDir()
+	artifact := filepath.Join(dir, "site.db")
+	foldArtifact(t, artifact, 1000, map[Version]string{{101, 10}: "heron colony"})
+	integerInodes(t, artifact)
+	// An inode above 2^63-1 that an INTEGER column made floating point.
+	execOn(t, artifact, "INSERT INTO ext_assets (inode, mtime, extra_info, outer_file_uuid, asset_id, component_type, member_path_json) VALUES ('18446744073709551000', 5, 'host:/data', 'u5', 'u5', 'file', '[]')")
+	db, _ := sql.Open("sqlite", sqliteuri.File(artifact, "mode=ro"))
+	var typ string
+	db.QueryRow("SELECT typeof(inode) FROM ext_assets WHERE asset_id = 'u5'").Scan(&typ)
+	db.Close()
+	if typ != "real" {
+		t.Fatalf("the test's inode is %s, want real", typ)
+	}
+	spread := Spread{Top: filepath.Join(dir, "spread"), Prefix: Prefix, Fsid: "host"}
+	st, err := LoadSpread(spread, artifact)
+	if err == nil || !strings.Contains(err.Error(), "1 of its records have an inode this version cannot read") || st.Files != 0 {
+		t.Fatalf("want a refusal: %+v %v", st, err)
+	}
+	if _, err := os.Stat(spread.Path(101)); !os.IsNotExist(err) {
+		t.Fatalf("a spread db was written: %v", err)
+	}
+}

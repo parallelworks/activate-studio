@@ -32,9 +32,9 @@ Each library keeps its spread tree and records in a folder of its own, and its s
 
 | Library | GUFI index | Spread tree, artifact, record |
 | --- | --- | --- |
-| The main library (default `~/Documents/ACTIVATE Studio`) | `<data>/index/gufi/ACTIVATE Studio` (the folder's name) | `<data>/index/extdb/spread/ext`, `<data>/index/extdb/ext-text.db`, `<data>/index/extdb/extdb.json` |
-| A folder built here | the index it was built into (the library's Details card) | `<data>/index/libraries/<id>/spread/ext`, `…/ext-text.db`, `…/extdb.json` |
-| A bucket library | `<data>/index/libraries/<id>/index/files` | `<data>/index/libraries/<id>/spread/ext`, `…/text.db`, `…/extdb.json` |
+| The main library (default `~/Documents/ACTIVATE Studio`) | `<data>/index/gufi/ACTIVATE Studio` (the folder's name) | `<data>/index/extdb/spread/ext`, `<data>/index/extdb/records-inode-text.db`, `<data>/index/extdb/extdb.json` |
+| A folder built here | the index it was built into (the library's Details card) | `<data>/index/libraries/<id>/spread/ext`, `…/records-inode-text.db`, `…/extdb.json` |
+| A bucket library | `<data>/index/libraries/<id>/index/files` | `<data>/index/libraries/<id>/spread/ext`, `…/records-inode-text.db`, `…/extdb.json` |
 
 On another install, `<data>/index` is `INDEX_BASE`. A library the Studio built on another system is written there (see Libraries built on another system). An index the Studio only reads (connected) is not written; it is read in whichever format it holds (see Indexes the Studio only reads).
 
@@ -53,6 +53,8 @@ A folder library on this computer, and the main library, keep their text and vec
 A record in GUFI's common schema joins its file by inode, kept as text: `ext_assets`, `ext_vectors` and the Studio's own `studio_extract_files` declare `inode TEXT`, and every inode is written as its unsigned decimal number, as GUFI keeps `entries.inode`. GUFI's queries join a record to its file with `vrpentries.inode == ext.inode`. A Samba share mounted on macOS gives inodes above 2^63-1: smbfs shows the server's file ids, and Samba (4.12 and later, on a file system with birth times) sets their top bit. Their records are written into the shards with the rest, and a library on such a share keeps no text in its index's own tables. A spread tree db is named from the same decimal text, as GUFI's `gufi_spread_shard_path.sh` names it.
 
 Earlier Studios declared the inode INTEGER and joined with `CAST(inode AS INT64)`, which makes every number above 2^63-1 that number. Those databases are still read: the Studio's joins compare both sides as unsigned decimal text, whatever type each holds (`CASE WHEN typeof(inode) = 'integer' THEN printf('%u', inode) ELSE CAST(inode AS TEXT) END`), so an integer-inode shard, an index whose entries keep the inode as an integer (an older GUFI), and a large inode all join. The plain `CAST(x.inode AS TEXT) = e.inode` misses a large inode stored as an integer. Nothing is rewritten in the background. The Studio moves a database it owns (the library's artifact and its spread tree dbs) to text inodes the next time it writes to it, row for row, read back before the old table goes; a record whose inode an INTEGER column made a floating-point number names no file, so it is dropped and its file read again. Shards are written fresh at each write, so they have text inodes from the first write. A database a site administrator wrote is read and never rewritten.
+
+**Going back to an earlier version.** v1.235 and earlier read an artifact's inodes only as integers: given one with text inodes, they skip every record without a word, and a file they read would never reach the shards. So the artifact is named for what it holds, `records-inode-text.db`; before, it was `ext-text.db`, and `text.db` for a bucket library. An earlier version finds no artifact of its own, starts one with INTEGER inodes, and keeps the library right on its own; its search reads the text-inode shards and spread tree as they are. Coming forward again, both artifacts are there, and each may hold records the other lacks. The next write, at start when both are there, folds the earlier one into this one, in one transaction: for each file the index lists now, the more recently recorded of the two versions is kept, and a record that matches no listed file goes. What it took is read back and loaded into the spread tree, and the earlier artifact is removed once the shards are written; a stop before that leaves it, and the next write does it again. At an update, an earlier artifact alone becomes the artifact at the library's next write, its inodes moved to text as above, with nothing read again. One thing does not carry over: back there, the library's artifact holds only the folders indexed since going back, so a change of its embedding model there gives vectors to those folders alone, and the other files lose search by meaning until a **Rebuild**. Rebuild the library there before changing its model.
 
 The export leaves a file's text in its folder's `words`, `gchunks` and `gvec` only when the words row's inode is no longer its entry's (the file was replaced while it was indexed), until the next update; the index log names it and the record counts it in `kept`. Search reads such a tree as one that mixes both formats. A library written by a Studio before this, which kept the text of large-inode files in its index's own tables, is written again when the Studio next starts, once, with those files in its shards.
 
@@ -93,7 +95,7 @@ A library the Studio builds on a cluster or host, over `pw ssh` or `ssh` (My lib
 | --- | --- |
 | Shards | `ext_or.db`, `ext_gr.db`, `ext_ur.db`, else `ext_<uid>_<gid>.db`, beside each `db.db` of the index, classed and moded as above |
 | Spread tree | `<index folder>/.extdb/spread/ext/<fsid>/NN/NN/NN.db`, with `fsid.db`, `extdbprefix.db` and `ext.sql` |
-| Artifact | `<index folder>/.extdb/ext-text.db` |
+| Artifact | `<index folder>/.extdb/records-inode-text.db` |
 | Record | `<index folder>/.extdb/extdb.json`: the format, the file system id, when, and the counts |
 | Build manifest | `<index folder>/.studio-index.json` gains `"extdb"`: what was written, or why not |
 

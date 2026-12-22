@@ -444,6 +444,17 @@ func (b *builds) extConvertEarlier(ctx context.Context) {
 			b.extTextCheck(l)
 		}
 		rec := b.extRecordOf(l.ID)
+		// Both artifacts: the Studio went back to a version that writes
+		// the earlier one (v1.235 and before) and came forward again. The
+		// write folds in what that version read (extdb.FoldEarlier), with
+		// no change to wait for. An earlier artifact alone (an update)
+		// becomes the artifact at the library's next write.
+		dir := b.extDir(l.ID)
+		if rec.Format == extdb.Prefix && exists(filepath.Join(dir, extdb.EarlierArtifactFile)) && exists(filepath.Join(dir, extdb.ArtifactFile)) {
+			b.logLib(l.ID, fmt.Sprintf("library %s: an earlier Studio wrote it since; taking what it read", b.libName(l.ID)))
+			b.extSchedule(l.ID, 0)
+			continue
+		}
 		if rec.Format != extdb.Prefix || !hasOwnTables(l.Index) {
 			continue
 		}
@@ -583,8 +594,18 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	if err != nil {
 		return err
 	}
-	artifact := filepath.Join(dir, "ext-text.db")
+	artifact := filepath.Join(dir, extdb.ArtifactFile)
 	spread := extdb.Spread{Top: filepath.Join(dir, "spread"), Prefix: extdb.Prefix, Fsid: fsidFolder(fsid)}
+	// The artifact an earlier Studio wrote (an update, or a step back to
+	// one and forward again) is folded into this one first.
+	earlier := filepath.Join(dir, extdb.EarlierArtifactFile)
+	fold, err := extdb.FoldEarlier(artifact, earlier, extdb.Prefix, l.Index)
+	if err != nil {
+		return err
+	}
+	if fold.Taken > 0 || fold.Dropped > 0 {
+		b.logLib(l.ID, fmt.Sprintf("library %s: an earlier Studio wrote it since; %d files' text taken from what it read, %d no longer listed dropped", b.libName(l.ID), fold.Taken, fold.Dropped))
+	}
 	// The library's embedding model: the endpoint's when one is chosen, the
 	// Studio's own otherwise. Its vectors are made in the artifact, so they
 	// go into the shards with the text; the index's own tables hold only
@@ -625,9 +646,14 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		}
 	}
 	// The endpoint's vectors of files the export passed by are new in the
-	// artifact too, so they are loaded as well.
-	if ex.Put > 0 || wantModel != "" {
-		if _, err := extdb.LoadSpreadSince(spread, artifact, ex.Since); err != nil {
+	// artifact too, so they are loaded as well, as is what the earlier
+	// artifact gave.
+	since := ex.Since
+	if fold.Load > 0 {
+		since = min(since, fold.Since)
+	}
+	if ex.Put > 0 || fold.Load > 0 || wantModel != "" {
+		if _, err := extdb.LoadSpreadSince(spread, artifact, since); err != nil {
 			return err
 		}
 	}
@@ -649,6 +675,10 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	}
 	sh, err := extdb.FillShardsWith(spread, l.Index, fsid, opts)
 	if err != nil {
+		return err
+	}
+	// Its records are in the artifact, the spread tree and the shards.
+	if err := extdb.RemoveEarlier(earlier); err != nil {
 		return err
 	}
 	b.markExt(l.ID, fsid, sh)
@@ -806,7 +836,7 @@ func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
 		e := extdbLibrary{ID: l.ID, Label: l.Label, Kind: l.Kind, Index: l.Index, Spread: filepath.Join(dir, "spread"),
 			ExtTree: filepath.Join(dir, "spread", extdb.Prefix), Format: extdb.LegacyPrefix, Writing: b.extWriting(l.ID) || b.texts.isReading(l.ID),
 			Building: l.Building}
-		e.Artifact = filepath.Join(dir, "ext-text.db")
+		e.Artifact = filepath.Join(dir, extdb.ArtifactFile)
 		if l.Kind == "bucket" {
 			e.Artifact, _ = s.bucketTextPaths(l.ID)
 		}

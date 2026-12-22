@@ -217,7 +217,7 @@ func extdbPreviewBucket(t *testing.T, vectors bool) {
 	if _, err := os.Stat(filepath.Join(own, "extdb.json")); err == nil {
 		t.Fatal("a format record with the preview off")
 	}
-	art, _ := sql.Open("sqlite", "file:"+filepath.Join(own, "text.db")+"?mode=ro")
+	art, _ := sql.Open("sqlite", "file:"+filepath.Join(own, extdb.ArtifactFile)+"?mode=ro")
 	var keyed int
 	art.QueryRow("SELECT count(*) FROM ext_assets WHERE extra_info <> ''").Scan(&keyed)
 	var vecTable int
