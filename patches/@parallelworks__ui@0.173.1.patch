@@ -1227,3 +1227,21 @@ index 0000000000000000000000000000000000000000..12ae620640e9d37daec5c5d8a8d94d99
 +	} : null;
 +}
 +export { normalizeMath };
+diff --git a/dist/components/search.js b/dist/components/search.js
+index 3360d95ee901a391d9b4c37de1a08f68c3afba93..f42608a971dea919a021c0199d80558ca3749964 100644
+--- a/dist/components/search.js
++++ b/dist/components/search.js
+@@ -2,9 +2,12 @@ import { Combobox } from "@base-ui/react/combobox";
+ import { useCallback } from "react";
+ // src/components/search.ts
+ var fold = (text) => text.replaceAll("-", "");
++// The C and POSIX locales collate in code-point order: case counts there, so
++// "code group" would miss "Code Group". Search with English rules there.
++var searchLocale = /-u-va-posix\b/.test(new Intl.Collator().resolvedOptions().locale) ? "en" : void 0;
+ /** Whether a query matches any of the texts, the way every picker in the package searches. */
+ function useQueryMatch() {
+-	const { contains } = Combobox.useFilter();
++	const { contains } = Combobox.useFilter({ locale: searchLocale });
+ 	return useCallback((query, ...texts) => {
+ 		const q = fold(query);
+ 		return texts.some((text) => text !== void 0 && contains(fold(text), q));
