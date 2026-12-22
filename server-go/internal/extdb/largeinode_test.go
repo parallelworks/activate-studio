@@ -68,7 +68,7 @@ func TestExportWritesLargeInodes(t *testing.T) {
 	}
 	all := []string{ix, sub, other}
 	// Before the shards are written, no folder's text is in them.
-	if drop, held := Droppable(ix, all, st); len(drop) != 0 || !strings.Contains(held[other], "hold 0 of the 1 files") {
+	if drop, held, _ := Droppable(ix, all, st); len(drop) != 0 || !strings.Contains(held[other], "hold 0 of the 1 files") {
 		t.Errorf("before the shards: %v %v", drop, held)
 	}
 	a, err := Create(art)
@@ -111,8 +111,8 @@ func TestExportWritesLargeInodes(t *testing.T) {
 		t.Errorf("the top folder's shards hold %v", got)
 	}
 	// The folder whose words row names a replaced file keeps its words.
-	drop, held := Droppable(ix, all, st)
-	if len(drop) != 2 || drop[0] != ix || drop[1] != other || len(held) != 0 {
+	drop, held, unread := Droppable(ix, all, st)
+	if len(unread) != 0 || len(drop) != 2 || drop[0] != ix || drop[1] != other || len(held) != 0 {
 		t.Errorf("after: %v %v", drop, held)
 	}
 }

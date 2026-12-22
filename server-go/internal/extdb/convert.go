@@ -35,6 +35,11 @@ import (
 // Studio keeps one for each library written here (extdb.json).
 const RecordFile = "extdb.json"
 
+// convertStep is called as ConvertTree passes a step: "listed" once the
+// folders with the Studio's own tables are listed, "exported" once their
+// text is in the artifact. Tests change what goes on between them.
+var convertStep = func(step string) {}
+
 // Record is a library's extdb.json: the format its external databases are
 // written in, and what its last write did.
 type Record struct {
@@ -257,6 +262,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if err != nil {
 		return fail(err)
 	}
+	convertStep("listed")
 	sqlite3 := filepath.Join(o.GufiBin, "gufi_sqlite3")
 	query := filepath.Join(o.GufiBin, "gufi_query")
 	if !executable(query) {
@@ -312,6 +318,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if err != nil {
 		return fail(err)
 	}
+	convertStep("exported")
 	if moveVecs && endpointing {
 		e := Embedder{Endpoint: o.Endpoint, ModelName: o.EmbedModel, MaxChars: o.EmbedChars, Force: sameName, WindowFile: o.WindowFile}
 		st, err := e.EmbedArtifact(ctx, artifact)
@@ -396,7 +403,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	for i, w := range owns {
 		dirs[i] = w.dir
 	}
-	keep, held := Droppable(tree, dirs, ex)
+	keep, held, unread := Droppable(tree, dirs, ex)
 	var dbs []string
 	for _, d := range keep {
 		dbs = append(dbs, filepath.Join(d, "db.db"))
@@ -404,8 +411,17 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	for d, why := range held {
 		rep.Kept = append(rep.Kept, LeftFile{Path: IndexRel(tree, d), Why: "the folder keeps its own tables: " + why})
 	}
+	for i, d := range unread {
+		if i == LeftMax {
+			break
+		}
+		rep.Kept = append(rep.Kept, LeftFile{Path: IndexRel(tree, d), Why: WhyNotRead})
+	}
 	if ex.Left > 0 {
 		note = strings.TrimPrefix(note+"; "+LeftNote(ex.Left), "; ")
+	}
+	if len(unread) > 0 {
+		note = strings.TrimPrefix(note+"; "+UnreadNote(len(unread)), "; ")
 	}
 	n, derr := dropTables(ctx, sqlite3, dbs, drop)
 	rep.Dropped = n

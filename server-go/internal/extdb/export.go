@@ -53,6 +53,11 @@ type ExportStats struct {
 	// PerDir counts each folder's files with text (as WalkIndex names
 	// it): its shards must hold as many before its own tables go.
 	PerDir map[string]int `json:"-"`
+	// ReadDirs are the folders the export walked and read (as WalkIndex
+	// names them). Only those may have their own tables dropped: a folder
+	// listed before the export but unreadable while it walked has text the
+	// artifact never got.
+	ReadDirs map[string]bool `json:"-"`
 }
 
 // LeftMax is how many files ExportStats.Kept names.
@@ -73,13 +78,18 @@ func (st *ExportStats) perDir(dir string) {
 }
 
 // Droppable are the folders of an index tree (absolute paths) whose own
-// tables may be dropped once an export's records are in their shards: not
-// one with text the export could not put (LeftDirs), nor one whose shards
-// hold fewer files than it had text for. held says why of each folder
-// kept for the second reason.
-func Droppable(tree string, dirs []string, ex ExportStats) (drop []string, held map[string]string) {
+// tables may be dropped once an export's records are in their shards: only
+// one the export read (ReadDirs), and not one with text the export could
+// not put (LeftDirs), nor one whose shards hold fewer files than it had
+// text for. held says why of each folder kept for the last reason; unread
+// are the folders kept since the export did not read them.
+func Droppable(tree string, dirs []string, ex ExportStats) (drop []string, held map[string]string, unread []string) {
 	for _, d := range dirs {
 		rel := IndexRel(tree, d)
+		if !ex.ReadDirs[rel] {
+			unread = append(unread, d)
+			continue
+		}
 		if ex.LeftDirs[rel] {
 			continue
 		}
@@ -94,7 +104,19 @@ func Droppable(tree string, dirs []string, ex ExportStats) (drop []string, held 
 		}
 		drop = append(drop, d)
 	}
-	return drop, held
+	return drop, held, unread
+}
+
+// WhyNotRead is why a folder an export did not read keeps its own tables.
+const WhyNotRead = "the folder keeps its own tables: the write could not read it"
+
+// UnreadNote says that n folders the write could not read keep the
+// Studio's own tables.
+func UnreadNote(n int) string {
+	if n == 1 {
+		return "1 folder keeps the Studio's own tables: the write could not read it; the next write moves its text"
+	}
+	return fmt.Sprintf("%d folders keep the Studio's own tables: the write could not read them; the next write moves their text", n)
 }
 
 // leave notes a file the export could not put.
@@ -187,6 +209,10 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 		if err != nil {
 			return fmt.Errorf("%s: %w", dbFile, err)
 		}
+		if st.ReadDirs == nil {
+			st.ReadDirs = map[string]bool{}
+		}
+		st.ReadDirs[dir] = true
 		texts, fileVecs := ft.texts, ft.vecs
 		// Text or vectors that no entry's record can carry stay where
 		// they are.
