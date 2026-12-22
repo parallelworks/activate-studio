@@ -576,6 +576,12 @@ func hasShard(dir string) bool {
 	return false
 }
 
+// extWriteStep is called as extWriteFolderNow passes a step: "listed"
+// once the folders with the Studio's own tables are listed, "exported"
+// once their text is in the artifact. Tests change what goes on between
+// them.
+var extWriteStep = func(step string) {}
+
 func (b *builds) extWriteFolderNow(l extLib) error {
 	rec := b.extRecordOf(l.ID)
 	fsid := rec.Fsid
@@ -594,6 +600,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	if err != nil {
 		return err
 	}
+	extWriteStep("listed")
 	artifact := filepath.Join(dir, extdb.ArtifactFile)
 	spread := extdb.Spread{Top: filepath.Join(dir, "spread"), Prefix: extdb.Prefix, Fsid: fsidFolder(fsid)}
 	// The artifact an earlier Studio wrote (an update, or a step back to
@@ -635,6 +642,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	if err != nil {
 		return err
 	}
+	extWriteStep("exported")
 	if wantModel != "" {
 		e := extdb.Embedder{Endpoint: client, ModelName: model, MaxChars: wantChars, Force: sameName, WindowFile: windowFile}
 		st, err := e.EmbedArtifact(b.ctx, artifact)
@@ -721,9 +729,20 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	for d := range owns {
 		dirs = append(dirs, d)
 	}
-	keep, held := extdb.Droppable(l.Index, dirs, ex)
+	keep, held, unread := extdb.Droppable(l.Index, dirs, ex)
 	for d, why := range held {
 		b.log(fmt.Sprintf("library %s: %s keeps its text in the index's own tables: %s", b.libName(l.ID), orStr(extdb.IndexRel(l.Index, d), "its top folder"), why))
+	}
+	// Folders listed before the export but not read in it (unreadable
+	// for a moment): their text is not in the artifact, so they keep it.
+	if len(unread) > 0 {
+		sort.Strings(unread)
+		first := orStr(extdb.IndexRel(l.Index, unread[0]), "its top folder")
+		if len(unread) == 1 {
+			b.logLib(l.ID, fmt.Sprintf("library %s: 1 folder keeps its text in the index's own tables: the write could not read it (%s); the next write moves it", b.libName(l.ID), first))
+		} else {
+			b.logLib(l.ID, fmt.Sprintf("library %s: %d folders keep their text in the index's own tables: the write could not read them (the first: %s); the next write moves it", b.libName(l.ID), len(unread), first))
+		}
 	}
 	// A db.db replaced since it was read (a sync that swapped its folder)
 	// holds text not written to the shards yet: it is left for the next
