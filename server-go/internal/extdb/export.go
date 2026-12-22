@@ -273,7 +273,7 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 				"bm25": map[string]any{"engine": "sqlite_fts5", "tokenize": "unicode61", "chunk_chars": ChunkChars}}
 			if len(fv) > 0 {
 				prov["semantic"] = map[string]any{"model_name": fv[0].ModelName, "native_dimensions": fv[0].Dims, "stored_dimensions": StoredDims,
-					"normalized": true, "distance_metric": "cosine", "chunks": "the passages search by meaning cut"}
+					"normalized": true, "distance_metric": VectorsMetric, "chunks": "the passages search by meaning cut"}
 			}
 			pj, _ := json.Marshal(prov)
 			if err := a.Put(File{Key: k, Size: f.Size, State: StateText, Reader: r, Mimetype: mime.TypeByExtension(ext),
@@ -522,7 +522,7 @@ func EmbedArtifactWith(ctx context.Context, artifact, modelName string, dims, ma
 		return st, err
 	}
 	provOf := map[string]any{"model_name": modelName, "native_dimensions": dims, "stored_dimensions": StoredDims,
-		"normalized": true, "distance_metric": "cosine", "embedded_chars": win.Cap, "passage_step": win.Step, "cut": embed.CutVersion(win)}
+		"normalized": true, "distance_metric": VectorsMetric, "embedded_chars": win.Cap, "passage_step": win.Step, "cut": embed.CutVersion(win)}
 	if head {
 		delete(provOf, "passage_step")
 		delete(provOf, "cut")
