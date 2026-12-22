@@ -22,6 +22,25 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 )
 
+// noHelper sets why no write helper runs ("" for none) and, with forget,
+// forgets the helpers found, under the lock the background checks read
+// them with.
+func (m *Module) noHelper(why string, forget bool) {
+	m.toolsMu.Lock()
+	defer m.toolsMu.Unlock()
+	m.noWriteTool = why
+	if forget {
+		m.tools = nil
+	}
+}
+
+// forgetHelpers forgets the helpers found, under their lock.
+func (m *Module) forgetHelpers() {
+	m.toolsMu.Lock()
+	defer m.toolsMu.Unlock()
+	m.tools = nil
+}
+
 // looseLib is a library of a folder every account can write in, in a home
 // with a private folder beside it.
 func looseLib(t *testing.T) (h *harness, home, id string, s kb.SpaceFS, lib kb.Library, req *http.Request) {
@@ -174,9 +193,7 @@ func TestTheLibrarysFolderReplaced(t *testing.T) {
 			t.Fatal(err)
 		}
 		pin := find(h.m.load("single"), id).Pin
-		h.m.toolsMu.Lock()
-		h.m.noWriteTool, h.m.tools = why, nil
-		h.m.toolsMu.Unlock()
+		h.m.noHelper(why, true)
 		// Every step is checked on its own, to the nanosecond: a folder
 		// outside the library is set to a past time, so anything written
 		// in it, even a file made and removed, shows, and says which step.
@@ -333,9 +350,7 @@ func TestOlderLibrariesAreWrittenThroughTheHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.m.Users.Update("single", id, func(d *libraries.UserDef) { d.Guard, d.Loose, d.Own, d.Pin = false, nil, nil, "" })
-	h.m.toolsMu.Lock()
-	h.m.tools = nil
-	h.m.toolsMu.Unlock()
+	h.m.forgetHelpers()
 	if err := s.Put(req, lib, "y.txt", strings.NewReader("y"), 100); err != nil {
 		t.Fatal(err)
 	}
@@ -350,9 +365,7 @@ func TestOlderLibrariesAreWrittenThroughTheHelper(t *testing.T) {
 	}
 	// With no helper for its system, the same library is read only, and a
 	// write is refused before that is recorded.
-	h.m.toolsMu.Lock()
-	h.m.tools, h.m.noWriteTool = nil, "The Studio's write helper is not built for Plan9."
-	h.m.toolsMu.Unlock()
+	h.m.noHelper("The Studio's write helper is not built for Plan9.", true)
 	if err := s.Put(req, lib, "z.txt", strings.NewReader("z"), 100); err == nil || !strings.Contains(err.Error(), "not built for Plan9") {
 		t.Fatalf("%v", err)
 	}
@@ -368,9 +381,7 @@ func TestOlderLibrariesAreWrittenThroughTheHelper(t *testing.T) {
 		t.Error("written")
 	}
 	// And written again once it can run.
-	h.m.toolsMu.Lock()
-	h.m.tools, h.m.noWriteTool = nil, ""
-	h.m.toolsMu.Unlock()
+	h.m.noHelper("", true)
 	h.post("/api/user-libraries/"+id+"/refresh", nil)
 	eq(t, h.waitFor(id)["readOnlyWhy"], nil, "once it can run")
 }
@@ -383,9 +394,7 @@ func TestAHelperAnotherAccountCouldReplaceIsNotRun(t *testing.T) {
 	}
 	os.Chmod(home, 0o777)
 	defer os.Chmod(home, 0o755)
-	h.m.toolsMu.Lock()
-	h.m.tools = nil
-	h.m.toolsMu.Unlock()
+	h.m.forgetHelpers()
 	err := s.Mkdir(req, lib, "two")
 	if err == nil || !strings.Contains(err.Error(), "runs from your ~/.activate-studio") {
 		t.Fatalf("%s: %v", id, err)

@@ -357,14 +357,16 @@ jobs:
           "$RUNNER_TEMP/linux/index-extract" schema | grep -q "CREATE VIRTUAL TABLE IF NOT EXISTS ext_bm25"
           ls -l "$RUNNER_TEMP/linux" "$RUNNER_TEMP/darwin"
 
-  # The go job's tests under the race detector, beside it: two goroutines
-  # that share a value without a lock fail here, where the go job's run may
-  # pass them by chance.
+  # The go job's tests under the race detector: two goroutines that share a
+  # value without a lock fail here, where the go job's run may pass them by
+  # chance. It takes about twice as long as the go job (14 minutes against
+  # 8), so it runs on main and by hand, not on pull requests, and no one
+  # waits for it.
   go-race:
     needs: gufi
     # Also when the gufi job failed, so that the tests that need GUFI fail
     # here (at its restore) rather than this check being skipped.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
