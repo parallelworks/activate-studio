@@ -147,8 +147,13 @@ it('the session’s own list has none the Studio does not send', async () => {
   const { container } = show()
   await until(() => expect(box()).toBeEnabled())
   await act(async () => { fireEvent.change(box(), { target: { value: '/' } }) })
-  await until(() => expect([...container.querySelectorAll('[role="option"]')].map(o => /^\/[\w-]+/.exec(o.textContent!)![0])).toEqual(['/help', '/plan', '/compact']))
-})
+  // The AI accounts panel's command is the Studio's own, and opens it here.
+  await until(() => expect([...container.querySelectorAll('[role="option"]')].map(o => /^\/[a-z-]+/.exec(o.textContent!)![0])).toEqual(['/accounts', '/help', '/plan', '/compact']))
+  await act(async () => { fireEvent.change(box(), { target: { value: '/accounts' } }) })
+  await act(async () => { fireEvent.keyDown(box(), { key: 'Escape' }); fireEvent.keyDown(box(), { key: 'Enter' }) })
+  expect((await screen.findByRole('dialog', {}, { timeout: 5000 })).querySelector('.pwcode-accounts-title')).not.toBeNull()
+  expect(sent()).toEqual([])
+}, 15_000)
 
 it('the chat lets go of a message its session was handed', async () => {
   let current: unknown

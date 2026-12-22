@@ -129,7 +129,7 @@ describe("A subagent's view", () => {
     const stop = vi.fn(async () => {})
     hooks.subagent = {
       transcript: { messages: [], streaming: null, todos: [{ content: 'Read the loader', status: 'in_progress' }] },
-      messages: [], queued: [], canRemoveQueued: () => false, queueDelivery: () => 'nextStep',
+      messages: [], queued: [], canRemoveQueued: () => false, queueDelivery: () => 'nextStep', sendNow: { available: false, sending: false, send: async () => {} },
       agent: subagents[0], draftKey: 'k', historyId: 'h', model: 'm', modelLabel: 'Example Model 4',
       turn: { running: true, stop, stopping: false }, send: vi.fn(), answerApproval: vi.fn(), showAuthor: false,
       failed: null, notice: null, dismissNotice: vi.fn(), recall: { available: false, take: async () => [] },

@@ -65,6 +65,7 @@ import { announceModel } from './liveModel'
 import { announceName } from './chatNames'
 import { PlanAnswer, openPlan } from './session/PlanAnswer'
 import { focusComposer, focusWaiting } from './session/focusAnswer'
+import { sendNowProps } from './session/sendNow'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
 
@@ -477,6 +478,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               queuedMessages={queued}
               canRemoveQueued={conversation.canRemoveQueued}
               queueDelivery={conversation.queueDelivery}
+              {...sendNowProps(page.sendNow)}
               turn={{ running: page.turn.running, onStop: () => void page.turn.stop(), stopping: page.turn.stopping }}
               onSend={(text) => page.send(text)}
               addsToTranscript={addsToTranscript}

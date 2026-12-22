@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +59,14 @@ import (
 // unset), so a bed need not wait three minutes. Its "model" answers as the
 // platform stand-in says; a message that begins "use tool NAME {args}"
 // also calls that tool of the session's Studio MCP server, as a model
-// that chose it would.
+// that chose it would, and one that says "take Ns" waits N seconds before
+// its model call, so a test can steer a turn while it runs.
+//
+// Steering is pw code's: text steered into a running turn is read at its
+// next step, with a user_note event, or at once when asked (direction/now,
+// which ctrl+enter is in piko), cutting the step short and asking again
+// with it; until it is read it can be taken back. A message sent while a
+// turn runs is the next turn.
 
 // The real daemon's retry delays, as one run showed them.
 var retryDelays = []int{1, 2, 4, 8, 19, 29, 28, 30, 34, 31}
@@ -77,7 +85,11 @@ type dsession struct {
 	Mode      string `json:"permissionMode,omitempty"`
 
 	sign    *Identity
-	live    bool // loaded since the daemon started: its MCP servers run
+	live    bool         // loaded since the daemon started: its MCP servers run
+	notes   []dnote      // steered into the running turn, not read yet
+	queue   []queuedTurn // sent while a turn ran, in order
+	step    context.CancelFunc
+	turnAt  string
 	events  []event
 	status  string
 	turnID  string
@@ -86,6 +98,10 @@ type dsession struct {
 	mcpDone chan struct{}
 	wake    chan struct{}
 }
+
+type dnote struct{ id, text string }
+
+type queuedTurn struct{ id, text string }
 
 type daemon struct {
 	mu       sync.Mutex
@@ -335,7 +351,15 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		o := d.summary(s)
 		o["history"], o["lastSeq"] = s.History, d.seq
 		if s.status == "running" {
-			o["turnId"] = s.turnID
+			o["turnId"], o["turnStartedAt"] = s.turnID, s.turnAt
+			steered, queued := []any{}, []any{}
+			for _, n := range s.notes {
+				steered = append(steered, map[string]any{"text": n.text, "noteId": n.id})
+			}
+			for _, q := range s.queue {
+				queued = append(queued, map[string]any{"text": q.text, "turnId": q.id})
+			}
+			o["steered"], o["queued"] = steered, queued
 		}
 		d.mu.Unlock()
 		send(w, o)
@@ -355,6 +379,44 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		d.goLive(s)
 		tid, queued := d.turn(s, q.Text)
 		send(w, map[string]any{"queued": queued, "turnId": tid})
+	case rest == "direction" && r.Method == http.MethodPost:
+		var q struct {
+			Text string `json:"text"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if s.status != "running" {
+			send(w, map[string]any{"delivered": false})
+			return
+		}
+		n := dnote{"nt-" + randomHex(6), q.Text}
+		s.notes = append(s.notes, n)
+		send(w, map[string]any{"delivered": true, "id": n.id})
+	case rest == "direction/withdraw" && r.Method == http.MethodPost:
+		var q struct {
+			IDs []string `json:"ids"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		withdrawn, kept := []string{}, s.notes[:0:0]
+		for _, n := range s.notes {
+			if contains(q.IDs, n.id) {
+				withdrawn = append(withdrawn, n.id)
+			} else {
+				kept = append(kept, n)
+			}
+		}
+		s.notes = kept
+		send(w, map[string]any{"withdrawn": withdrawn})
+	case rest == "direction/now" && r.Method == http.MethodPost:
+		d.mu.Lock()
+		if len(s.notes) > 0 && s.step != nil {
+			s.step()
+		}
+		d.mu.Unlock()
+		w.WriteHeader(204)
 	case rest == "interrupt":
 		d.mu.Lock()
 		if s.cancel != nil {
@@ -544,23 +606,35 @@ func writeFrame(c net.Conn, b []byte) error {
 
 /* ---- a turn ---- */
 
-func (d *daemon) turn(s *dsession, text string) (string, bool) {
-	b := make([]byte, 8)
+func randomHex(n int) string {
+	b := make([]byte, n)
 	rand.Read(b)
-	tid := "tn-" + hex.EncodeToString(b)
+	return hex.EncodeToString(b)
+}
+
+// turn starts text as a turn, or queues it behind the one running.
+func (d *daemon) turn(s *dsession, text string) (string, bool) {
+	tid := "tn-" + randomHex(8)
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	if s.status == "running" {
-		d.mu.Unlock()
+		s.queue = append(s.queue, queuedTurn{tid, text})
 		return tid, true
 	}
+	d.start(s, tid, text)
+	return tid, false
+}
+
+// start runs text as turn tid (d.mu held).
+func (d *daemon) start(s *dsession, tid, text string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	s.status, s.turnID, s.cancel = "running", tid, cancel
+	s.status, s.turnID, s.cancel, s.turnAt = "running", tid, cancel, now()
 	d.add(s, event{"type": "user_message", "content": text, "turnId": tid})
 	s.History = append(s.History, map[string]any{"kind": "user", "text": text, "turnId": tid})
-	sign := s.sign
-	d.mu.Unlock()
-	go d.run(ctx, s, tid, text, sign)
-	return tid, false
+	// The first step's, so Send now finds it from the start.
+	stepCtx, cut := context.WithCancel(ctx)
+	s.step = cut
+	go d.run(ctx, stepCtx, cut, s, tid, text, s.sign)
 }
 
 func (d *daemon) end(s *dsession, tid string, started time.Time, e event) {
@@ -572,8 +646,18 @@ func (d *daemon) end(s *dsession, tid string, started time.Time, e event) {
 		s.History = append(s.History, map[string]any{"kind": "assistant", "text": c, "turnId": tid})
 	}
 	s.History = append(s.History, map[string]any{"kind": "turn_end", "turnId": tid})
-	s.status, s.cancel, s.UpdatedAt = "idle", nil, now()
+	s.status, s.cancel, s.step, s.UpdatedAt = "idle", nil, nil, now()
 	d.save(s)
+	// What was steered too late for the turn is a turn of its own, next.
+	for _, n := range s.notes {
+		s.queue = append(s.queue, queuedTurn{"tn-" + randomHex(8), n.text})
+	}
+	s.notes = nil
+	if len(s.queue) > 0 {
+		q := s.queue[0]
+		s.queue = s.queue[1:]
+		d.start(s, q.id, q.text)
+	}
 	d.mu.Unlock()
 }
 
@@ -593,45 +677,97 @@ func (e *modelError) Error() string {
 	return fmt.Sprintf("API error %d %s: %s", e.status, http.StatusText(e.status), e.body)
 }
 
-func (d *daemon) run(ctx context.Context, s *dsession, tid, text string, sign *Identity) {
+// run is a turn: a step, then one more for each time text was steered into
+// it, as pw code's model reads it at its next step.
+func (d *daemon) run(ctx, stepCtx context.Context, cut context.CancelFunc, s *dsession, tid, text string, sign *Identity) {
 	started := time.Now()
-	var reply string
+	for {
+		reply, now, ended := d.runStep(ctx, stepCtx, s, tid, text, sign, started)
+		cut()
+		if ended {
+			return
+		}
+		d.mu.Lock()
+		notes := s.notes
+		s.notes, s.step = nil, nil
+		if len(notes) == 0 {
+			d.mu.Unlock()
+			d.note(s, event{"type": "chunk", "content": reply, "turnId": tid})
+			d.end(s, tid, started, event{"type": "done", "content": reply, "iters": 1, "turn": map[string]any{"iters": 1, "model": s.Model}})
+			return
+		}
+		// A step asked to read the steered text now is cut short, and its
+		// reply is not kept; one that ended keeps its reply.
+		if !now {
+			d.add(s, event{"type": "chunk", "content": reply, "turnId": tid})
+			s.History = append(s.History, map[string]any{"kind": "assistant", "text": reply, "turnId": tid})
+		}
+		said := []string{}
+		for _, n := range notes {
+			d.add(s, event{"type": "user_note", "content": n.text, "noteId": n.id, "turnId": tid})
+			s.History = append(s.History, map[string]any{"kind": "user", "text": n.text, "turnId": tid})
+			said = append(said, n.text)
+		}
+		text = strings.Join(said, "\n")
+		stepCtx, cut = context.WithCancel(ctx)
+		s.step = cut
+		d.mu.Unlock()
+	}
+}
+
+// takeAsked is how long a message that says "take Ns" waits for its model.
+var takeAsked = regexp.MustCompile(`\btake (\d{1,3})s\b`)
+
+// runStep is one model call. now reports it was cut short to read steered
+// text; ended, that it ended the turn, as an error or a stop does.
+func (d *daemon) runStep(ctx, stepCtx context.Context, s *dsession, tid, text string, sign *Identity, started time.Time) (reply string, now, ended bool) {
+	if m := takeAsked.FindStringSubmatch(text); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		select {
+		case <-stepCtx.Done():
+		case <-time.After(time.Duration(n) * time.Second):
+		}
+	}
 	for attempt := 1; ; attempt++ {
 		var err error
-		reply, err = d.complete(ctx, s, text, sign)
-		if err == nil {
-			break
+		if stepCtx.Err() == nil {
+			reply, err = d.complete(stepCtx, s, text, sign)
+			if err == nil {
+				break
+			}
 		}
 		if ctx.Err() != nil {
 			d.end(s, tid, started, event{"type": "error", "content": "stream error: context canceled", "interrupted": true})
-			return
+			return "", false, true
+		}
+		if stepCtx.Err() != nil {
+			return "", true, false
 		}
 		var me *modelError
 		if errors.As(err, &me) && (me.status == 401 || me.status == 403) {
 			d.note(s, event{"type": "notice", "content": "\n⚠️ Authentication failed: your sign-in, token or API key is expired or invalid.\nRun `/auth` to sign in again without leaving this session.\n", "recorded": true, "turnId": tid})
 			d.end(s, tid, started, event{"type": "error", "content": "authentication expired or invalid (run /auth to sign in again): " + me.Error()})
-			return
+			return "", false, true
 		}
 		if errors.As(err, &me) {
 			d.end(s, tid, started, event{"type": "error", "content": "stream error: " + me.Error()})
-			return
+			return "", false, true
 		}
 		if attempt > len(retryDelays) {
 			d.end(s, tid, started, event{"type": "error", "content": "stream error: " + err.Error()})
-			return
+			return "", false, true
 		}
 		wait := retryDelays[attempt-1]
 		d.note(s, event{"type": "notice", "content": fmt.Sprintf("\nConnection interrupted (%s).\nRetrying in about %ds… (attempt %d/%d)\n\n", err.Error(), wait, attempt, len(retryDelays)), "recorded": true, "turnId": tid})
 		select {
-		case <-ctx.Done():
+		case <-stepCtx.Done():
 		case <-time.After(time.Duration(float64(wait) * d.scale * float64(time.Second))):
 		}
 	}
 	if name, args, ok := toolAsked(text); ok {
 		d.callTool(ctx, s, tid, name, args)
 	}
-	d.note(s, event{"type": "chunk", "content": reply, "turnId": tid})
-	d.end(s, tid, started, event{"type": "done", "content": reply, "iters": 1, "turn": map[string]any{"iters": 1, "model": s.Model}})
+	return reply, false, false
 }
 
 // complete is one model call to the platform the sign-in names.

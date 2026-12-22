@@ -239,3 +239,111 @@ func firstOr(s []string) string {
 	}
 	return s[0]
 }
+
+// signedIn is a daemon whose sessions take ada's sign-in.
+func signedIn(t *testing.T) *daemon {
+	t.Helper()
+	_, env := home(t)
+	p := platformFor(t, "ada", "key-ada")
+	if err := WriteIdentity(env, "stand", Identity{Server: p.URL, APIKey: "key-ada"}); err != nil {
+		t.Fatal(err)
+	}
+	return newDaemon(env)
+}
+
+// waitFor waits until the session has an event ok takes, and returns it.
+func waitFor(t *testing.T, d *daemon, id string, ok func(event) bool) event {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		d.mu.Lock()
+		evs := d.sessions[id].events
+		d.mu.Unlock()
+		for _, e := range evs {
+			if ok(e) {
+				return e
+			}
+		}
+	}
+	t.Fatal("no such event")
+	return nil
+}
+
+// Text steered into a running turn is read at the turn's next step, or at
+// once when asked (Send now, as ctrl+enter in piko), as pw code does; one
+// not read yet can be taken back, and with no turn running none is taken.
+func TestSteeringIsReadAtTheNextStepOrAtOnce(t *testing.T) {
+	d := signedIn(t)
+	id := session(t, d)
+	base := "/v1/sessions/" + id
+	if code, out := do(t, d, "POST", base+"/direction", `{"text":"too soon"}`); code != 200 || out["delivered"] != false {
+		t.Fatalf("with no turn running: %d %v", code, out)
+	}
+	if code, _ := do(t, d, "POST", base+"/direction/now", ""); code != 204 {
+		t.Errorf("now, with nothing steered: %d", code)
+	}
+	started := time.Now()
+	_, m := do(t, d, "POST", base+"/messages", `{"text":"take 30s to look"}`)
+	tid := m["turnId"]
+	_, one := do(t, d, "POST", base+"/direction", `{"text":"also this"}`)
+	_, two := do(t, d, "POST", base+"/direction", `{"text":"and that"}`)
+	if one["delivered"] != true || one["id"] == "" || two["id"] == one["id"] {
+		t.Fatalf("steered: %v %v", one, two)
+	}
+	if code, out := do(t, d, "POST", base+"/direction/withdraw", `{"ids":[`+jsonString(two["id"].(string))+`]}`); code != 200 || fmt.Sprint(out["withdrawn"]) != fmt.Sprint([]any{two["id"]}) {
+		t.Errorf("withdraw: %d %v", code, out)
+	}
+	// A page opened now reads that the turn runs, since when, and what waits.
+	_, queued := do(t, d, "POST", base+"/messages", `{"text":"next turn"}`)
+	if _, o := do(t, d, "GET", base, ""); o["turnStartedAt"] == nil || fmt.Sprint(o["steered"]) != fmt.Sprintf("[map[noteId:%s text:also this]]", one["id"]) ||
+		fmt.Sprint(o["queued"]) != fmt.Sprintf("[map[text:next turn turnId:%s]]", queued["turnId"]) {
+		t.Errorf("detail: %v %v %v", o["turnStartedAt"], o["steered"], o["queued"])
+	}
+	if code, _ := do(t, d, "POST", base+"/direction/now", ""); code != 204 {
+		t.Errorf("now: %d", code)
+	}
+	note := waitFor(t, d, id, func(e event) bool { return e["type"] == "user_note" })
+	if note["content"] != "also this" || note["noteId"] != one["id"] || note["turnId"] != tid {
+		t.Errorf("note: %v", note)
+	}
+	done := waitFor(t, d, id, func(e event) bool { return e["type"] == "done" })
+	if done["turnId"] != tid || time.Since(started) > 10*time.Second {
+		t.Errorf("done after %s: %v", time.Since(started), done)
+	}
+	d.mu.Lock()
+	read := fmt.Sprint(d.sessions[id].events)
+	d.mu.Unlock()
+	if strings.Contains(read, "and that") {
+		t.Error("the withdrawn text was read")
+	}
+	if _, out := do(t, d, "POST", base+"/direction/withdraw", `{"ids":[`+jsonString(one["id"].(string))+`]}`); len(out["withdrawn"].([]any)) != 0 {
+		t.Errorf("withdrawn after it was read: %v", out)
+	}
+
+	waitFor(t, d, id, func(e event) bool { return e["type"] == "done" && e["turnId"] == queued["turnId"] })
+
+	// Without Send now, it waits for the step to end.
+	_, m = do(t, d, "POST", base+"/messages", `{"text":"take 1s again"}`)
+	_, three := do(t, d, "POST", base+"/direction", `{"text":"after the step"}`)
+	note = waitFor(t, d, id, func(e event) bool { return e["noteId"] == three["id"] })
+	chunks := ofType(turn(t, d, id, "last"), "chunk")
+	if note["turnId"] != m["turnId"] || len(chunks) != 1 {
+		t.Errorf("note %v, then %q", note, chunks)
+	}
+}
+
+// A message sent while a turn runs waits, and is the next turn.
+func TestAMessageSentDuringATurnIsTheNextTurn(t *testing.T) {
+	d := signedIn(t)
+	id := session(t, d)
+	_, first := do(t, d, "POST", "/v1/sessions/"+id+"/messages", `{"text":"take 1s first"}`)
+	_, second := do(t, d, "POST", "/v1/sessions/"+id+"/messages", `{"text":"second"}`)
+	if first["queued"] != false || second["queued"] != true {
+		t.Fatalf("%v %v", first, second)
+	}
+	waitFor(t, d, id, func(e event) bool { return e["type"] == "done" && e["turnId"] == first["turnId"] })
+	e := waitFor(t, d, id, func(e event) bool { return e["type"] == "user_message" && e["turnId"] == second["turnId"] })
+	waitFor(t, d, id, func(e event) bool { return e["type"] == "done" && e["turnId"] == second["turnId"] })
+	if e["content"] != "second" {
+		t.Errorf("%v", e)
+	}
+}
