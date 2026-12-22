@@ -45,7 +45,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.93.0",
-    "streamdown": "^2.8.2",
+    "streamdown": "^2.8.3",
     "swr": "^2.5.1",
     "three": "^0.187.0",
     "use-intl": "^4.16.2",
