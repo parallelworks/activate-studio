@@ -32,7 +32,7 @@ overrides:
   katex@<0.18.2: ^0.18.2
 # parallelworks/foundation#842: in WebKit a transcript at its latest turn keeps
 # following through a send and an answered approval. No release has it yet
-# (0.160.0 included); drop that part on the release that has it.
+# (0.173.1 included); drop that part on the release that has it.
 # Streams kept by chat: in ChatProvider, useSSEStream and ChatMessageList, a
 # reply, its Stop and its queued messages belong to the chat they were sent in,
 # and a host's own session is not drawn with the provider's stream. No release
@@ -50,4 +50,4 @@ overrides:
 # for the Library viewer). Keep it until a release has it
 # (test/chatMath.test.tsx).
 patchedDependencies:
-  '@parallelworks/ui@0.160.0': patches/@parallelworks__ui@0.160.0.patch
+  '@parallelworks/ui@0.173.1': patches/@parallelworks__ui@0.173.1.patch
