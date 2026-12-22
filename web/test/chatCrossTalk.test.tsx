@@ -35,6 +35,8 @@ let engine: Engine
 let posts: { id: string; text: string }[]
 let reads: string[]
 let held: Promise<void> | null
+/** A new chat's creation waits for this; `refuse` answers it with an error. */
+let making: Promise<'make' | 'refuse'> | null
 let slow: number
 let idle: boolean
 let models: unknown[] | 'fails'
@@ -65,6 +67,7 @@ function studio() {
     if (path === '/api/access') return json(source ? { models: { source } } : {})
     if (path === '/api/chat/conversations' && method === 'GET') return json([...chats.values()].map(c => ({ id: c.id, title: c.title, createdAt: now, updatedAt: now, isOwner: true })))
     if (path === '/api/chat/conversations' && method === 'POST') {
+      if (making && (await making) === 'refuse') { making = null; return json({ error: 'the index is busy' }, 503) }
       const id = ID(chats.size + 1)
       chats.set(id, { id, title: 'New', messages: [] })
       return json({ id, title: 'New', createdAt: now, updatedAt: now, isOwner: true })
@@ -121,6 +124,10 @@ function session(id: string) {
   }
 }
 
+/** A new chat's creation, held until `let_` says how it goes. */
+const hold = () => { let let_!: (how: 'make' | 'refuse') => void; making = new Promise(r => { let_ = r }); return (how: 'make' | 'refuse') => act(async () => { let_(how); await new Promise(r => setTimeout(r, 150)) }) }
+/** The open chat's message box. */
+const box = () => document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')
 /** Every stream's next word, drawn. */
 const word = async (n: number, text: string) => { await act(async () => { streams.get(ID(n))!.send('content', { text }); await new Promise(r => setTimeout(r, 60)) }) }
 const toolCall = async (n: number, name: string) => { await act(async () => { streams.get(ID(n))!.send('tool', { phase: 'call', id: `call-${n}`, name, args: '{}' }); await new Promise(r => setTimeout(r, 30)) }) }
@@ -147,7 +154,7 @@ const open = async (n: number) => { await act(async () => { location.hash = `#ch
 const show = async () => { render(<ChatView />); await waitFor(() => expect(screen.getAllByText('New chat').length).toBeGreaterThan(0), { timeout: 5000 }) }
 
 beforeEach(() => {
-  chats = new Map(); streams = new Map(); posts = []; reads = []; held = null; slow = 0; idle = false; engine = 'studio'; settingsModel = 'inference-server/stub/m'; lastModel = ''; needed = false; source = undefined; claude = false; forgetModelSource()
+  chats = new Map(); streams = new Map(); posts = []; reads = []; held = null; making = null; slow = 0; idle = false; engine = 'studio'; settingsModel = 'inference-server/stub/m'; lastModel = ''; needed = false; source = undefined; claude = false; forgetModelSource()
   models = [{ id: 'm', object: 'model', name: 'm', provider: 'p', provider_type: 'local', provider_name: 'local' }]
   localStorage.clear(); forgetEngines(); forgetModels(); clearChatRecords()
   location.hash = ''
@@ -156,6 +163,74 @@ beforeEach(() => {
 afterEach(() => { cleanup(); for (const s of streams.values()) { try { s.end() } catch { /* ended */ } } vi.unstubAllGlobals(); location.hash = '' })
 
 vi.setConfig({ testTimeout: 30_000 })
+
+// #1254: a message sent while a new chat is still being made waits, and is
+// sent after the first, in order, whatever becomes of the first.
+describe('a message sent while a new chat is being made', () => {
+  it('is sent after the first one’s reply, in order', async () => {
+    await show()
+    const made = hold()
+    await ask('first')
+    await ask('second')
+    await ask('third')
+    await made('make')
+    await waitFor(() => expect(streams.has(ID(1))).toBe(true), { timeout: 5000 })
+    expect(posts).toEqual([{ id: ID(1), text: 'first' }])
+    await drawn('second')
+    await drawn('third')
+    await finish(1, 'one')
+    // The two held go together in the next turn, as messages sent while a
+    // reply is written do: in the order they were sent, the last as the turn's.
+    await waitFor(() => expect(posts.map(p => p.text)).toEqual(['first', 'third']), { timeout: 5000 })
+    expect(posts.every(p => p.id === ID(1))).toBe(true)
+    expect(streams.get(ID(1))!.body.messages.map(m => m.content).slice(-2)).toEqual(['second', 'third'])
+  })
+
+  it('stays when the first one’s reply fails, and goes with the next', async () => {
+    await show()
+    const made = hold()
+    await ask('first')
+    await ask('second')
+    await made('make')
+    await waitFor(() => expect(streams.has(ID(1))).toBe(true), { timeout: 5000 })
+    await act(async () => { streams.get(ID(1))!.send('error', { message: 'the model failed' }); streams.get(ID(1))!.end(); await new Promise(r => setTimeout(r, 150)) })
+    await drawn('second')
+    expect(posts.map(p => p.text)).toEqual(['first'])
+    await ask('third')
+    await waitFor(() => expect(posts.map(p => p.text)).toEqual(['first', 'third']), { timeout: 5000 })
+    expect(streams.get(ID(1))!.body.messages.map(m => m.content).slice(-2)).toEqual(['second', 'third'])
+  })
+
+  it('stays when the chat cannot be made, and follows the first when it is sent again', async () => {
+    await show()
+    const made = hold()
+    await ask('first')
+    await ask('second')
+    await made('refuse')
+    // The first is back in the box, to send again.
+    await waitFor(() => expect(box()?.value).toBe('first'), { timeout: 5000 })
+    expect(posts).toEqual([])
+    await act(async () => { fireEvent.keyDown(box()!, { key: 'Enter' }); await new Promise(r => setTimeout(r, 30)) })
+    await waitFor(() => expect(streams.has(ID(1))).toBe(true), { timeout: 5000 })
+    await drawn('second')
+    await finish(1, 'one')
+    await waitFor(() => expect(posts.map(p => p.text)).toEqual(['first', 'second']), { timeout: 5000 })
+  })
+
+  it('does not follow into another chat when the person left before it could not be made', async () => {
+    await show()
+    const made = hold()
+    await ask('first')
+    await ask('second')
+    await act(async () => { fireEvent.click(screen.getAllByText('New chat')[0]); await new Promise(r => setTimeout(r, 100)) })
+    await made('refuse')
+    await start(1, 'elsewhere')
+    expect(streams.get(ID(1))!.body.messages.map(m => m.content)).toEqual(['elsewhere'])
+    await finish(1, 'one')
+    await new Promise(r => setTimeout(r, 300))
+    expect(posts.map(p => p.text)).toEqual(['elsewhere'])
+  })
+})
 
 describe('the Studio assistant: a chat draws its own reply', () => {
   it('in a new chat, while another chat’s reply is written', async () => {
