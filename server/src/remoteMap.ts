@@ -1,5 +1,6 @@
 import { EXTERNAL_DB_PATTERN } from './gufi.js'
 import { remoteGufi } from './gufiTrace.js'
+import { inodeJoin, inodeText } from './inode.js'
 import { KbError } from './kb.js'
 import { remoteThreads, siteName } from './remoteExec.js'
 import { gufiTool, remoteTarget } from './userLibraries.js'
@@ -42,9 +43,16 @@ export const REMOTE_TEXT_CHARS = 1000
 /** The hash a file is sampled by, in [0, HASH_RANGE): its inode, scaled
  *  through a multiplicative hash so neighbouring inodes spread out. */
 export const HASH_RANGE = 2_147_483_648
-const hashSql = (inode: string) => `((CAST(${inode} AS INTEGER) % 2147483647) * 1103515245 + 12345) % ${HASH_RANGE}`
+/** The inode is read as unsigned text and taken modulo 2^31-1 in two
+ *  parts (the digits before the last nine, and the last nine), so no step
+ *  leaves a signed 64-bit integer and inodes above 2^63-1 hash apart. */
+const hashSql = (inode: string) => {
+  const t = inodeText(inode)
+  const mod = `((CAST(substr(${t}, 1, length(${t}) - 9) AS INTEGER) % 2147483647) * 1000000000 + CAST(substr(${t}, -9) AS INTEGER)) % 2147483647`
+  return `((${mod}) * 1103515245 + 12345) % ${HASH_RANGE}`
+}
 /** The same hash here, for tests. */
-export function fileHash(inode: number): number {
+export function fileHash(inode: number | bigint | string): number {
   return Number(((BigInt(inode) % 2147483647n) * 1103515245n + 12345n) % BigInt(HASH_RANGE))
 }
 
@@ -56,10 +64,10 @@ const DIR = '(SELECT rpath(sname, sroll) FROM vrsummary WHERE isroot = 1)'
 /** Text cleared of what would break a row: line ends and the delimiter. */
 const clean = (sql: string) => `replace(replace(replace(${sql}, char(10), ' '), char(13), ' '), char(30), ' ')`
 const lit = (s: string) => `'${s.replace(/'/g, "''")}'`
-const ENTRY = 'JOIN vrpentries e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime'
+const ENTRY = `JOIN vrpentries e ON ${inodeJoin('x.vinode', 'x.vmtime', 'e.inode', 'e.mtime')}`
 /** GUFI's common schema's ext_vectors (a library written in GUFI's format)
  *  joined to its entries; its 384 native floats are the first stored. */
-const COMMON = 'JOIN vrpentries e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime'
+const COMMON = `JOIN vrpentries e ON ${inodeJoin('x.inode', 'x.mtime', 'e.inode', 'e.mtime')}`
 const COMMON_VEC = 'x.vector_native_dimensions = 384'
 
 /** Where a model's vectors are: the Studio's own tables, the shared

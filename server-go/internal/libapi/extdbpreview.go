@@ -72,8 +72,9 @@ type extRecord struct {
 	// Dropped counts the db.db files they were dropped from.
 	ExtOnly bool `json:"extOnly,omitempty"`
 	Dropped int  `json:"dropped,omitempty"`
-	// Kept counts the files whose text stays in the index's own tables,
-	// since GUFI's format cannot key them (extdb.ExportStats.Left).
+	// Kept counts the files whose text stays in the index's own tables
+	// (extdb.ExportStats.Left): a file replaced while it was indexed, or,
+	// in a write before TextInodes, one whose inode is above 2^63-1.
 	Kept int `json:"kept,omitempty"`
 	// EmbedModel and EmbedEndpoint name the endpoint model the library's
 	// vectors in its shards were made with, and where: a change to either
@@ -85,6 +86,11 @@ type extRecord struct {
 	// characters: the limit its server reports, the one set in Settings,
 	// the one a write learned, or the default.
 	EmbedChars int `json:"embedChars,omitempty"`
+	// TextInodes: its last write keyed records by inode as text, so a
+	// file whose inode is above 2^63-1 (a Samba share on macOS) went into
+	// its shards like any other. A write before kept such files' text in
+	// the index's own tables (Kept); extConvertEarlier writes them once.
+	TextInodes bool `json:"textInodes,omitempty"`
 }
 
 // extWrites is the folder libraries' writes: one waiting or running per
@@ -172,7 +178,7 @@ func endpointBase(c *embed.OpenAI) string {
 func (b *builds) markExt(id, fsid string, sh extdb.ShardStats) {
 	rec := b.extRecordOf(id)
 	first := rec.Format != extdb.Prefix
-	rec.Format, rec.WrittenAt, rec.Error = extdb.Prefix, isoNow(), ""
+	rec.Format, rec.WrittenAt, rec.Error, rec.TextInodes = extdb.Prefix, isoNow(), "", true
 	if fsid != "" {
 		rec.Fsid = fsid
 	}
@@ -189,7 +195,7 @@ func (b *builds) markExt(id, fsid string, sh extdb.ShardStats) {
 }
 
 // extKept records and logs the files an export left in the index's own
-// tables, since GUFI's format cannot key them.
+// tables (a file replaced while it was indexed).
 func (b *builds) extKept(id string, ex extdb.ExportStats) {
 	rec := b.extRecordOf(id)
 	if rec.Kept == ex.Left && ex.Left == 0 {
@@ -412,6 +418,13 @@ var extEarlierDelay = 30 * time.Second
 // why. A library never converted, a bucket library (no tables to drop),
 // one being built (its build's write does it) and one on another system
 // (whose conversion there drops them, since v1.218) are left alone.
+//
+// It also writes, once, each folder library whose last write kept files'
+// text in its own tables (Kept) before records were keyed by inode as
+// text (TextInodes): files on a Samba share mounted on macOS, whose
+// inodes are above 2^63-1. Its records and shards written before keep
+// their INTEGER inodes, which search reads as they are; only the folders
+// that still hold the Studio's tables are written.
 func (b *builds) extConvertEarlier(ctx context.Context) {
 	select {
 	case <-ctx.Done():
@@ -430,10 +443,33 @@ func (b *builds) extConvertEarlier(ctx context.Context) {
 		if b.extRecordOf(l.ID).Format == extdb.Prefix {
 			b.extTextCheck(l)
 		}
-		if rec := b.extRecordOf(l.ID); rec.Format != extdb.Prefix || rec.ExtOnly || !hasOwnTables(l.Index) {
+		rec := b.extRecordOf(l.ID)
+		// Both artifacts: the Studio went back to a version that writes
+		// the earlier one (v1.235 and before) and came forward again. The
+		// write folds in what that version read (extdb.FoldEarlier), with
+		// no change to wait for. An earlier artifact alone (an update)
+		// becomes the artifact at the library's next write.
+		dir := b.extDir(l.ID)
+		if rec.Format == extdb.Prefix && exists(filepath.Join(dir, extdb.EarlierArtifactFile)) && exists(filepath.Join(dir, extdb.ArtifactFile)) {
+			b.logLib(l.ID, fmt.Sprintf("library %s: an earlier Studio wrote it since; taking what it read", b.libName(l.ID)))
+			b.extSchedule(l.ID, 0)
 			continue
 		}
-		b.logLib(l.ID, fmt.Sprintf("library %s: converted by an earlier Studio, it keeps its text in both formats; writing it in GUFI's format alone", b.libName(l.ID)))
+		if rec.Format != extdb.Prefix || !hasOwnTables(l.Index) {
+			continue
+		}
+		switch {
+		case !rec.ExtOnly:
+			b.logLib(l.ID, fmt.Sprintf("library %s: converted by an earlier Studio, it keeps its text in both formats; writing it in GUFI's format alone", b.libName(l.ID)))
+		case rec.Kept > 0 && !rec.TextInodes:
+			// Written before inodes were text in GUFI's format: the files
+			// whose inode is above 2^63-1 kept their text in the index's
+			// own tables, and go into its shards now. Only the folders
+			// that hold those tables are written (ExtOnly), once.
+			b.logLib(l.ID, fmt.Sprintf("library %s: %d files kept their text in the index's own tables when it was written in GUFI's format; writing them there now that GUFI's format keeps every inode", b.libName(l.ID), rec.Kept))
+		default:
+			continue
+		}
 		b.extSchedule(l.ID, 0)
 	}
 }
@@ -558,8 +594,18 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	if err != nil {
 		return err
 	}
-	artifact := filepath.Join(dir, "ext-text.db")
+	artifact := filepath.Join(dir, extdb.ArtifactFile)
 	spread := extdb.Spread{Top: filepath.Join(dir, "spread"), Prefix: extdb.Prefix, Fsid: fsidFolder(fsid)}
+	// The artifact an earlier Studio wrote (an update, or a step back to
+	// one and forward again) is folded into this one first.
+	earlier := filepath.Join(dir, extdb.EarlierArtifactFile)
+	fold, err := extdb.FoldEarlier(artifact, earlier, extdb.Prefix, l.Index)
+	if err != nil {
+		return err
+	}
+	if fold.Taken > 0 || fold.Dropped > 0 {
+		b.logLib(l.ID, fmt.Sprintf("library %s: an earlier Studio wrote it since; %d files' text taken from what it read, %d no longer listed dropped", b.libName(l.ID), fold.Taken, fold.Dropped))
+	}
 	// The library's embedding model: the endpoint's when one is chosen, the
 	// Studio's own otherwise. Its vectors are made in the artifact, so they
 	// go into the shards with the text; the index's own tables hold only
@@ -600,9 +646,14 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		}
 	}
 	// The endpoint's vectors of files the export passed by are new in the
-	// artifact too, so they are loaded as well.
-	if ex.Put > 0 || wantModel != "" {
-		if _, err := extdb.LoadSpreadSince(spread, artifact, ex.Since); err != nil {
+	// artifact too, so they are loaded as well, as is what the earlier
+	// artifact gave.
+	since := ex.Since
+	if fold.Load > 0 {
+		since = min(since, fold.Since)
+	}
+	if ex.Put > 0 || fold.Load > 0 || wantModel != "" {
+		if _, err := extdb.LoadSpreadSince(spread, artifact, since); err != nil {
 			return err
 		}
 	}
@@ -624,6 +675,10 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	}
 	sh, err := extdb.FillShardsWith(spread, l.Index, fsid, opts)
 	if err != nil {
+		return err
+	}
+	// Its records are in the artifact, the spread tree and the shards.
+	if err := extdb.RemoveEarlier(earlier); err != nil {
 		return err
 	}
 	b.markExt(l.ID, fsid, sh)
@@ -781,7 +836,7 @@ func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
 		e := extdbLibrary{ID: l.ID, Label: l.Label, Kind: l.Kind, Index: l.Index, Spread: filepath.Join(dir, "spread"),
 			ExtTree: filepath.Join(dir, "spread", extdb.Prefix), Format: extdb.LegacyPrefix, Writing: b.extWriting(l.ID) || b.texts.isReading(l.ID),
 			Building: l.Building}
-		e.Artifact = filepath.Join(dir, "ext-text.db")
+		e.Artifact = filepath.Join(dir, extdb.ArtifactFile)
 		if l.Kind == "bucket" {
 			e.Artifact, _ = s.bucketTextPaths(l.ID)
 		}

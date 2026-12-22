@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // Converting an index tree in place, on the machine that holds it, from the
@@ -33,10 +34,6 @@ import (
 // RecordFile is the record of a library's format in its folder, as the
 // Studio keeps one for each library written here (extdb.json).
 const RecordFile = "extdb.json"
-
-// ArtifactFile is the artifact a converted library's records are kept in,
-// in its folder.
-const ArtifactFile = "ext-text.db"
 
 // Record is a library's extdb.json: the format its external databases are
 // written in, and what its last write did.
@@ -154,8 +151,8 @@ type ConvertReport struct {
 	// characters.
 	EmbedChars int `json:"embedChars,omitempty"`
 	// Left counts the files whose text stays in their folders' own
-	// tables, since no record in GUFI's format can key them; Kept names
-	// the first of them, with why (ExportStats).
+	// tables (a file replaced while it was indexed); Kept names the first
+	// of them, with why (ExportStats).
 	Left      int        `json:"left,omitempty"`
 	Kept      []LeftFile `json:"kept,omitempty"`
 	WrittenAt string     `json:"writtenAt,omitempty"`
@@ -182,7 +179,7 @@ func LeftNote(n int) string {
 	if n != 1 {
 		what = fmt.Sprintf("%d files keep their", n)
 	}
-	return what + " text in the index's own tables: GUFI's external databases cannot key them (the index log says why)"
+	return what + " text in the index's own tables: the index lists another inode for them now (the index log says why)"
 }
 
 // studioTables are the Studio's own text and vector tables in a db.db.
@@ -194,7 +191,7 @@ func StudioTables(dbFile string) (map[string]bool, error) { return ownTables(dbF
 
 // ownTables is a db.db's Studio tables.
 func ownTables(dbFile string) (map[string]bool, error) {
-	db, err := sql.Open("sqlite", "file:"+dbFile+"?mode=ro&_pragma=busy_timeout(30000)")
+	db, err := sql.Open("sqlite", sqliteuri.File(dbFile, "mode=ro&_pragma=busy_timeout(30000)"))
 	if err != nil {
 		return nil, err
 	}
@@ -283,6 +280,12 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	artifact := filepath.Join(o.Dir, ArtifactFile)
 	spread := Spread{Top: filepath.Join(o.Dir, "spread"), Prefix: Prefix, Fsid: FsidFolder(fsid)}
+	// The artifact an earlier Studio wrote, before anything reads this one.
+	earlier := filepath.Join(o.Dir, EarlierArtifactFile)
+	fold, err := FoldEarlier(artifact, earlier, Prefix, tree)
+	if err != nil {
+		return fail(err)
+	}
 	// An earlier conversion's vectors are in the artifact, not in the
 	// index's own tables: they must be written to the shards again, or
 	// dropped, even where no table holds them now.
@@ -324,8 +327,13 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	// The endpoint's vectors of files the export passed by are new in the
 	// artifact too, so they are loaded as well.
-	if ex.Put > 0 || (moveVecs && endpointing) {
-		if _, err := LoadSpreadSince(spread, artifact, ex.Since); err != nil {
+	// What the earlier artifact gave goes into the spread tree too.
+	since := ex.Since
+	if fold.Load > 0 {
+		since = min(since, fold.Since)
+	}
+	if ex.Put > 0 || fold.Load > 0 || (moveVecs && endpointing) {
+		if _, err := LoadSpreadSince(spread, artifact, since); err != nil {
 			return fail(err)
 		}
 	}
@@ -369,6 +377,10 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if got.files != sh.Files || (sh.Files > 0 && got.chunks == 0) || (sh.Vectors > 0 && got.vectors == 0) {
 		undo()
 		return fail(fmt.Errorf("gufi_query in %s read %d of the %d files written in GUFI's format", o.GufiBin, got.files, sh.Files))
+	}
+	// Its records are in the artifact and the spread tree now.
+	if err := RemoveEarlier(earlier); err != nil {
+		return fail(err)
 	}
 	rep.Format, rep.Files, rep.Shards, rep.Vectors, rep.Chunks = Prefix, sh.Files, sh.Shards, sh.Vectors, got.vectors
 	rep.VectorsKept = gvec && !moveVecs
@@ -551,7 +563,7 @@ func dropTables(ctx context.Context, sqlite3 string, dbs, tables []string) (int,
 		return done, nil
 	}
 	for _, f := range dbs {
-		db, err := sql.Open("sqlite", "file:"+f+"?_pragma=busy_timeout(60000)")
+		db, err := sql.Open("sqlite", sqliteuri.File(f, "_pragma=busy_timeout(60000)"))
 		if err != nil {
 			return done, err
 		}

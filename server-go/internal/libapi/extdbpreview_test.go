@@ -217,7 +217,7 @@ func extdbPreviewBucket(t *testing.T, vectors bool) {
 	if _, err := os.Stat(filepath.Join(own, "extdb.json")); err == nil {
 		t.Fatal("a format record with the preview off")
 	}
-	art, _ := sql.Open("sqlite", "file:"+filepath.Join(own, "text.db")+"?mode=ro")
+	art, _ := sql.Open("sqlite", "file:"+filepath.Join(own, extdb.ArtifactFile)+"?mode=ro")
 	var keyed int
 	art.QueryRow("SELECT count(*) FROM ext_assets WHERE extra_info <> ''").Scan(&keyed)
 	var vecTable int
@@ -579,7 +579,7 @@ func TestExtdbPreviewFolderVectorsBackfill(t *testing.T) {
 	// The index's vectors for heron.md, as its embedder writes them: two
 	// passages in gchunks and their vectors in gvec.
 	var dir string
-	var ino int64
+	var ino uint64
 	extdb.WalkIndex(tree, func(d string, files []extdb.IndexEntry) error {
 		for _, e := range files {
 			if e.Name == "heron.md" {
@@ -599,7 +599,7 @@ func TestExtdbPreviewFolderVectorsBackfill(t *testing.T) {
 		v[d] = "1"
 		return "[" + strings.Join(v, ",") + "]"
 	}
-	in := strconv.FormatInt(ino, 10)
+	in := strconv.FormatUint(ino, 10)
 	sqlText := strings.Join([]string{
 		"DROP TABLE IF EXISTS gchunks; DROP TABLE IF EXISTS gvec; DROP TABLE IF EXISTS gvecmodel;",
 		"CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT);",

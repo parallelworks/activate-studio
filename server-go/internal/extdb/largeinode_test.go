@@ -25,13 +25,13 @@ func execIn(t *testing.T, dir string, stmts ...string) {
 }
 
 // A Samba share on macOS gives inodes above 2^63-1 (the server's file ids,
-// whose top bit Samba sets), which GUFI writes as unsigned text. No record
-// in GUFI's format can key such a file, and none of its text was put; the
-// export said nothing and its caller dropped the folder's words. Now the
-// file is left, with why, and its folder may not be dropped; so is a words
-// row whose inode is no longer the entry's. A folder whose shards hold all
-// its text may be dropped; one whose shards do not, may not.
-func TestExportLeavesTextItCannotKey(t *testing.T) {
+// whose top bit Samba sets), which GUFI writes as unsigned text. Since the
+// inode of GUFI's common schema is text too, such a file is written like
+// any other: its records carry the inode exactly, in the spread tree db
+// its unsigned digits name, and its folder's words may be dropped once the
+// shards hold it. A words row whose inode is no longer the entry's is
+// still left, with why, and its folder may not be dropped.
+func TestExportWritesLargeInodes(t *testing.T) {
 	ix := filepath.Join(t.TempDir(), "ix")
 	uid, gid := int64(os.Getuid()), int64(os.Getgid())
 	sub := filepath.Join(ix, "Staffing Plans")
@@ -50,8 +50,9 @@ func TestExportLeavesTextItCannotKey(t *testing.T) {
 	execIn(t, other,
 		"CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)",
 		"INSERT INTO words VALUES ('103', 'f103', 'kestrel survey')")
-	if _, unkeyed, _, _, err := readEntries(filepath.Join(ix, "db.db")); err != nil || unkeyed[9223372036885483337] != "plan.pptx" {
-		t.Fatalf("unkeyed %v %v", unkeyed, err)
+	files, _, _, err := readEntries(filepath.Join(ix, "db.db"))
+	if err != nil || len(files) != 2 || files[1].Name != "plan.pptx" || files[1].Inode != 9223372036885483337 {
+		t.Fatalf("entries %+v %v", files, err)
 	}
 	dir := t.TempDir()
 	art := filepath.Join(dir, "ext-text.db")
@@ -59,14 +60,10 @@ func TestExportLeavesTextItCannotKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Put != 2 || st.Left != 2 || !st.LeftDirs[""] || !st.LeftDirs["Staffing Plans"] || st.LeftDirs["other"] {
+	if st.Put != 3 || st.Left != 1 || st.LeftDirs[""] || !st.LeftDirs["Staffing Plans"] || st.LeftDirs["other"] {
 		t.Fatalf("%+v", st)
 	}
-	why := map[string]string{}
-	for _, k := range st.Kept {
-		why[k.Path] = k.Why
-	}
-	if why["plan.pptx"] != WhyInodeTooLarge || why["Staffing Plans/f102"] != WhyInodeChanged {
+	if len(st.Kept) != 1 || st.Kept[0].Path != "Staffing Plans/f102" || st.Kept[0].Why != WhyInodeChanged {
 		t.Errorf("kept %+v", st.Kept)
 	}
 	all := []string{ix, sub, other}
@@ -74,14 +71,48 @@ func TestExportLeavesTextItCannotKey(t *testing.T) {
 	if drop, held := Droppable(ix, all, st); len(drop) != 0 || !strings.Contains(held[other], "hold 0 of the 1 files") {
 		t.Errorf("before the shards: %v %v", drop, held)
 	}
+	a, err := Create(art)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states, _ := a.States()
+	a.Close()
+	if states[Key{Inode: 9223372036885483337, Mtime: 40, ExtraInfo: "host:/data"}] != StateText {
+		t.Errorf("the large inode's state: %v", states)
+	}
 	spread := Spread{Top: filepath.Join(dir, "spread"), Prefix: Prefix, Fsid: FsidFolder("host:/data")}
 	if _, err := LoadSpreadSince(spread, art, st.Since); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := FillShards(spread, ix, "host:/data"); err != nil {
+	// The spread tree db of the large inode is the one its digits name,
+	// and it keeps the inode as text, exactly.
+	sp := spread.Path(9223372036885483337)
+	if !strings.HasSuffix(sp, filepath.Join("37", "33", "48.db")) {
+		t.Errorf("spread db %s", sp)
+	}
+	db, err := sql.Open("sqlite", sp)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if drop, held := Droppable(ix, all, st); len(drop) != 1 || drop[0] != other || len(held) != 0 {
+	var ino, typ string
+	db.QueryRow("SELECT inode, typeof(inode) FROM ext_assets").Scan(&ino, &typ)
+	db.Close()
+	if ino != big || typ != "text" {
+		t.Errorf("spread db inode %q (%s), want %s as text", ino, typ, big)
+	}
+	sh, err := FillShards(spread, ix, "host:/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sh.Files != 3 {
+		t.Errorf("shards hold %d files, want 3: %+v", sh.Files, sh)
+	}
+	if got := ShardInodes(ix); len(got) != 2 {
+		t.Errorf("the top folder's shards hold %v", got)
+	}
+	// The folder whose words row names a replaced file keeps its words.
+	drop, held := Droppable(ix, all, st)
+	if len(drop) != 2 || drop[0] != ix || drop[1] != other || len(held) != 0 {
 		t.Errorf("after: %v %v", drop, held)
 	}
 }
