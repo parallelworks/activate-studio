@@ -84,6 +84,19 @@ const (
 	windowMinH   = 480
 )
 
+// windowMaxSize is the most the window may grow to: no limit (0 x 0) but on
+// Linux. There Wails takes 0 as the size of the monitor the window opened on
+// (SetMinMaxSize in its window.c), so a window opened on a laptop's screen
+// could not be maximized past it on a larger monitor plugged in later, or
+// moved to. A size past any screen leaves maximizing to the window manager,
+// which fills the screen the window is on.
+func windowMaxSize(goos string) (w, h int) {
+	if goos == "linux" {
+		return 16384, 16384
+	}
+	return 0, 0
+}
+
 // version is set at build time (-ldflags "-X main.version=...").
 var version = "dev"
 
@@ -156,6 +169,7 @@ func main() {
 	// Windows: the caption in the page's color and the window maximized if
 	// it was closed so (window_windows.go).
 	startState := app.startWindows(winOpts)
+	maxW, maxH := windowMaxSize(runtime.GOOS)
 
 	err = wails.Run(&options.App{
 		Title:            windowTitle,
@@ -163,6 +177,8 @@ func main() {
 		Height:           windowHeight,
 		MinWidth:         windowMinW,
 		MinHeight:        windowMinH,
+		MaxWidth:         maxW,
+		MaxHeight:        maxH,
 		WindowStartState: startState,
 		AssetServer: &assetserver.Options{
 			Handler: app.proxy.AssetHandler(),
