@@ -584,7 +584,14 @@ func (m *Module) Overview(id string, viewer libraries.Viewer, kick bool) (*jsonv
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.stateOf(t.Key)
-	if hit := readJSON(filepath.Join(t.Out, "overview.json"), st.overview); hit != nil && jsonv.Truthy(get(hit.data, "available")) {
+	hit := readJSON(filepath.Join(t.Out, "overview.json"), st.overview)
+	if hit == nil && st.running && st.overview != nil {
+		// A map made again is swapped in with two renames, with no folder
+		// between them, and one written in place is empty for a moment:
+		// while the build runs, the map last read stands in.
+		hit = st.overview
+	}
+	if hit != nil && jsonv.Truthy(get(hit.data, "available")) {
 		st.overview = hit
 		return hit.data.Clone().Set("building", st.running).Set("library", lib), nil
 	}

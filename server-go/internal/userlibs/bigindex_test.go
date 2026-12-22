@@ -223,3 +223,49 @@ func TestLargeIndexWithTextDeepOverPw(t *testing.T) {
 		t.Errorf("read from the shards alone once counted: %+v", l)
 	}
 }
+
+// A count in the background is listed as going on until what it found is
+// stored: one taken off the list first left a moment in which a caller
+// waiting for the list to empty read the library as still being counted
+// (TestLargeExtOnlyIndexOverSSHIsCountedInTheBackground failed so, now
+// and then, in CI). Here the store is held while the count runs, so the
+// count finishes its walks and waits to store them; it stays listed.
+func TestACountInTheBackgroundIsListedUntilItIsStored(t *testing.T) {
+	gufi := needGufi(t)
+	h, home, _ := sshHarness(t)
+	extOnlyStandIn(t, gufi, home, 0)
+	spec := map[string]any{"destination": "me@linux-box", "port": 2222, "label": "Big", "indexRoot": "~/bigidx/big", "gufiBin": gufi}
+	shortWalks(t, time.Millisecond, time.Minute)
+	holdCounts(t, time.Millisecond)
+	if added := h.post("/api/user-libraries/ssh", spec); added.Status != 200 {
+		t.Fatalf("%v", added.Body)
+	}
+	h.counted()
+	d := h.m.Users.Load("single")[0]
+	if !d.ExtFound.Counting() {
+		t.Fatalf("stored as counted already: %+v", d.ExtFound)
+	}
+
+	holdCounts(t, time.Hour)
+	held, release := make(chan struct{}), make(chan struct{})
+	go h.m.Users.Modify("single", func(defs []libraries.UserDef) ([]libraries.UserDef, error) {
+		close(held)
+		<-release
+		return defs, nil
+	})
+	<-held
+	h.m.countLater("single", &d, "", true)
+	// The walks of this small index take well under a second; the count
+	// then waits for the store.
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if h.m.countsLeft() == 0 {
+			close(release)
+			t.Fatal("the count was taken off the list before what it found was stored")
+		}
+	}
+	close(release)
+	h.counted()
+	if d := h.m.Users.Load("single")[0]; d.ExtFound.Counting() || d.Directories == nil || *d.Directories != 5 {
+		t.Errorf("once off the list, the count is stored: %+v dirs %v", d.ExtFound, d.Directories)
+	}
+}
