@@ -81,13 +81,16 @@ func gone(pid int) bool {
 // own, counts it, and stops it over the limit; it stops an indexing
 // program before a service, and waits for what it adopted once it exits.
 func TestGovernAdoptsAndStops(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	t.Setenv(Env, "200M")
 	t.Setenv(LockEnv, "")
 	st.once = sync.Once{}
 	Init("")
-	go Govern(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// The governor has stopped when the test ends: the next test resets the
+	// limit it reads.
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); Govern(ctx, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	defer func() { cancel(); <-stopped }()
 	time.Sleep(200 * time.Millisecond) // the subreaper set
 	svc := hog(t, 120, false)
 	Mark(svc, Service)

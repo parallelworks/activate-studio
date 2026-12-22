@@ -234,6 +234,33 @@ func TestHelperStdioDaemon(t *testing.T) {
 	os.Exit(0)
 }
 
+// bridgesExited waits until the process of every kept bridge of s has
+// exited, as one does a while after its daemon stops (longer under the race
+// detector, which waits a second at exit).
+func bridgesExited(t *testing.T, s *Service) {
+	t.Helper()
+	var exited []chan struct{}
+	s.bridges.mu.Lock()
+	for _, b := range s.bridges.m {
+		b.mu.Lock()
+		if b.conn != nil {
+			exited = append(exited, b.conn.exited)
+		}
+		b.mu.Unlock()
+	}
+	s.bridges.mu.Unlock()
+	if len(exited) == 0 {
+		t.Fatal("no bridge kept")
+	}
+	for _, e := range exited {
+		select {
+		case <-e:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the bridge's process did not exit")
+		}
+	}
+}
+
 func bridgeCLI(t *testing.T, dir string) (cli, calls, log string) {
 	calls = filepath.Join(dir, "calls")
 	log = filepath.Join(dir, "daemon.log")
@@ -329,7 +356,7 @@ func TestBridgeAfterDaemonStop(t *testing.T) {
 	if _, err := c.Call(ctx, "GET", "/v1/bye", nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(500 * time.Millisecond)
+	bridgesExited(t, s)
 	v, err := c.Call(ctx, "POST", "/v1/sessions", map[string]string{"model": "m"}, 0)
 	if err != nil || jsonv.String(jsonv.Path(v, "id")) != "s-1" {
 		t.Fatal(v, err)

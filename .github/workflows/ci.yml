@@ -357,6 +357,81 @@ jobs:
           "$RUNNER_TEMP/linux/index-extract" schema | grep -q "CREATE VIRTUAL TABLE IF NOT EXISTS ext_bm25"
           ls -l "$RUNNER_TEMP/linux" "$RUNNER_TEMP/darwin"
 
+  # The go job's tests under the race detector, beside it: two goroutines
+  # that share a value without a lock fail here, where the go job's run may
+  # pass them by chance.
+  go-race:
+    needs: gufi
+    # Also when the gufi job failed, so that the tests that need GUFI fail
+    # here (at its restore) rather than this check being skipped.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # GitHub (setup-go's version manifest and Go's archives), Go's own
+      # download host, the module proxy and checksum database, and the
+      # Ubuntu mirrors for the login shells below.
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            go.dev:443
+            dl.google.com:443
+            storage.googleapis.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
+            azure.archive.ubuntu.com:80
+            archive.ubuntu.com:80
+            archive.ubuntu.com:443
+            security.ubuntu.com:80
+            security.ubuntu.com:443
+            esm.ubuntu.com:443
+            motd.ubuntu.com:443
+            packages.microsoft.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      # Login shells a cluster account may have besides bash, sh and dash.
+      # Tests that run the Studio's commands through each one skip a shell
+      # that is missing; STUDIO_TEST_SHELLS=all makes a missing one fail.
+      - name: install the login shells
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tcsh csh zsh
+      # The gufi job's archive, in /opt/gufi, where the tests look for GUFI
+      # (STUDIO_GUFI_BIN, and /opt/gufi/bin where they read no variable).
+      - name: GUFI from the gufi job
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gufi
+          key: ${{ needs.gufi.outputs.key }}
+          fail-on-cache-miss: true
+      - name: install GUFI
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gufi"
+          sha256sum -c gufi-vec-linux-x86_64.tar.gz.sha256
+          sudo tar -xzf gufi-vec-linux-x86_64.tar.gz -C /opt
+          cat /opt/gufi/manifest.json
+      # The race detector needs cgo.
+      - name: go test -race
+        working-directory: server-go
+        env:
+          STUDIO_TEST_SHELLS: all
+          STUDIO_GUFI_BIN: /opt/gufi/bin
+          CGO_ENABLED: "1"
+        run: go test -race -p 4 ./...
+
   # go vet for each platform the desktop app targets (scripts/crossvet.sh,
   # six targets in series, the slowest part of the Go checks), beside the go
   # job above.

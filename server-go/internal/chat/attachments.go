@@ -121,10 +121,12 @@ func (m *Module) refFor(rel string) *attachRef {
 // reindexAttachments re-indexes uploads/chat in the main library after the
 // answer: in a large library the re-index can outlast a proxy in front of
 // the Studio.
+// The library's indexer is read here, in the request: the re-index runs
+// on after it, and must not read the module Register keeps then.
 func (m *Module) reindexAttachments(r *http.Request) {
-	if kb.Default != nil {
-		ctx := context.WithoutCancel(r.Context())
-		go func() { _, _ = kb.ReindexForDir(ctx, kb.Default.Files.Indexer, attachDir) }()
+	if main := kb.Default; main != nil {
+		ctx, ix := context.WithoutCancel(r.Context()), main.Files.Indexer
+		go func() { _, _ = kb.ReindexForDir(ctx, ix, attachDir) }()
 	}
 }
 

@@ -196,7 +196,7 @@ func TestHistoryRetention(t *testing.T) {
 }
 
 // 10,000 finished transfers: loading under a second, a page and a filtered
-// page under 50 ms each.
+// page under 50 ms each (ten times that under the race detector).
 func TestHistoryAtScale(t *testing.T) {
 	base := t.TempDir()
 	now := time.Now()
@@ -227,7 +227,7 @@ func TestHistoryAtScale(t *testing.T) {
 		t.Fatal("matched something")
 	}
 	t.Logf("load %v, page %v, filtered page %v, no match %v", load, page, filtered, none)
-	if load > time.Second || page > 50*time.Millisecond || filtered > 50*time.Millisecond || none > 50*time.Millisecond {
+	if second, ms50 := slowdown*time.Second, slowdown*50*time.Millisecond; load > second || page > ms50 || filtered > ms50 || none > ms50 {
 		t.Fatalf("too slow: load %v, page %v, filtered %v", load, page, filtered)
 	}
 }
