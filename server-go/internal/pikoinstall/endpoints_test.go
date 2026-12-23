@@ -879,3 +879,19 @@ func TestFollowWaitsForTheEndpointsChats(t *testing.T) {
 		t.Fatalf("over the limit: %q %v", b.m.FollowError(), b.list(t))
 	}
 }
+
+// piko's words for a key it cannot read, on both systems, are known; other
+// errors are not taken for it.
+func TestKeyUnread(t *testing.T) {
+	for text, want := range map[string]bool{
+		"2026-12-23T11:15:07Z [ERROR] trial: inference server credential is unavailable on the session host":   true,
+		"stream error: could not read the inference server token from the OS credential store on this host":    true,
+		"stream error: could not read the inference server credential file on this host":                       true,
+		"stream error: executing request: Post \"http://127.0.0.1:1/v1/chat/completions\": connection refused": false,
+		"API error 401 Unauthorized: {\"error\":{\"message\":\"bad token\"}}":                                  false,
+	} {
+		if KeyUnread(text) != want {
+			t.Errorf("%q: %v", text, !want)
+		}
+	}
+}

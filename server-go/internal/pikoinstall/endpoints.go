@@ -1021,12 +1021,14 @@ func listErrors(errs string, list []Endpoint) (said map[string]string, at string
 }
 
 // KeyUnread says whether piko's error is that it could not read an
-// endpoint's key (its Keychain item removed by hand, say): the list's
-// "credential is unavailable", a turn's "could not read the inference
-// server token", as pw v8.3.0 says them.
+// endpoint's key (its Keychain item or its key file removed by hand), as
+// pw v8.3.0 says it: the list's "credential is unavailable", a turn's
+// "could not read the inference server token from the OS credential store"
+// (macOS) or "… credential file" (Linux).
 func KeyUnread(text string) bool {
 	low := strings.ToLower(text)
-	return strings.Contains(low, "inference server credential is unavailable") || strings.Contains(low, "could not read the inference server token")
+	return strings.Contains(low, "inference server credential is unavailable") || strings.Contains(low, "could not read the inference server token") ||
+		strings.Contains(low, "could not read the inference server credential")
 }
 
 // NoKey says that piko cannot read the key of entry name now (its Keychain
