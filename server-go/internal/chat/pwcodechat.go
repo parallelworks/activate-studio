@@ -66,6 +66,10 @@ type pwState struct {
 
 	mu    sync.Mutex
 	avail map[string]pwAvail
+	// now is the clock the kept answers are timed by; nil is time.Now.
+	now func() time.Time
+	// checking is, by viewer, the check of avail running now.
+	checking map[string]*availFlight
 	// down is, by site, why pw code last could not reach the Studio's tools.
 	down map[string]pwAvail
 	// turns is the turns the Studio follows in each conversation that has
@@ -158,13 +162,17 @@ type pwAvail struct {
 	// down or failing, which the Studio assistant does not answer for.
 	barred bool
 	at     time.Time
-	// ttl is how long the answer holds: a minute, and longer when this
-	// host's pw code did not start, so a chat does not wait on it often.
+	// ttl is how long the answer holds for the page's own reads: a minute;
+	// a failed start 15 seconds, or 5 minutes on a machine reached over pw
+	// ssh (keepOfFailure). A person's press asks afresh what failed.
 	ttl time.Duration
 	// cli is whether this computer gave the Studio an ACTIVATE credential
 	// then (studioSignedIn): the pw CLI signed in or out at a terminal
 	// tells the Studio nothing, so a read that finds it changed asks again.
 	cli bool
+	// pw is where pw was then, and which file (pwStamp): a read that finds
+	// it changed asks again.
+	pw string
 }
 
 func (m *Module) pwSealer() *keycookie.Sealer {
@@ -286,23 +294,117 @@ func (m *Module) pwcodeUnavailable(ctx context.Context, r *http.Request) string 
 
 // pwcodeAvailability is pwcodeUnavailable's answer, and whether it bars
 // this viewer from pw code here (pwAvail.barred).
+//
+// A person's press (withPress) is not answered from a kept failure: it
+// asks afresh. Asks at once share one check.
 func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (string, bool) {
 	who := userID(r)
 	cli := m.studioSignedIn()
-	m.pw.mu.Lock()
-	if a, ok := m.pw.avail[who]; ok && time.Since(a.at) < a.ttl && a.cli == cli {
+	stamp := m.pwStamp()
+	press := pressed(ctx)
+	for {
+		m.pw.mu.Lock()
+		if a, ok := m.pw.avail[who]; ok && m.pwNowLocked().Sub(a.at) < a.ttl && a.cli == cli && a.pw == stamp && !(press && a.why != "") {
+			m.pw.mu.Unlock()
+			return a.why, a.barred
+		}
+		if f := m.pw.checking[who]; f != nil {
+			m.pw.mu.Unlock()
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return m.notAnswering(""), false
+			}
+			if f.learned {
+				return f.why, f.barred
+			}
+			// That ask learned nothing (its page went away): this one asks.
+			continue
+		}
+		f := &availFlight{done: make(chan struct{})}
+		if m.pw.checking == nil {
+			m.pw.checking = map[string]*availFlight{}
+		}
+		m.pw.checking[who] = f
 		m.pw.mu.Unlock()
-		return a.why, a.barred
+		why, barred, ttl := m.pwcodeCheck(ctx, r)
+		m.pw.mu.Lock()
+		if m.pw.avail == nil {
+			m.pw.avail = map[string]pwAvail{}
+		}
+		m.pw.avail[who] = pwAvail{why: why, barred: barred, at: m.pwNowLocked(), ttl: ttl, cli: cli, pw: stamp}
+		f.why, f.barred, f.learned = why, barred, ttl > 0
+		delete(m.pw.checking, who)
+		m.pw.mu.Unlock()
+		close(f.done)
+		return why, barred
 	}
-	m.pw.mu.Unlock()
-	why, barred, ttl := m.pwcodeCheck(ctx, r)
-	m.pw.mu.Lock()
-	if m.pw.avail == nil {
-		m.pw.avail = map[string]pwAvail{}
+}
+
+// availFlight is one check of whether piko answers a viewer, which the
+// asks that come while it runs wait for.
+type availFlight struct {
+	done    chan struct{}
+	why     string
+	barred  bool
+	learned bool
+}
+
+// pwNowLocked is the time by the clock the kept answers are timed by, with
+// m.pw.mu held.
+func (m *Module) pwNowLocked() time.Time {
+	if m.pw.now == nil {
+		return time.Now()
 	}
-	m.pw.avail[who] = pwAvail{why: why, barred: barred, at: time.Now(), ttl: ttl, cli: cli}
-	m.pw.mu.Unlock()
-	return why, barred
+	return m.pw.now()
+}
+
+type pressKey struct{}
+
+// withPress marks ctx as a person's press: Retry, a message, Check again,
+// opening the piko menu.
+func withPress(ctx context.Context) context.Context { return context.WithValue(ctx, pressKey{}, true) }
+
+// pressed reports whether ctx is a person's press (withPress).
+func pressed(ctx context.Context) bool { return ctx != nil && ctx.Value(pressKey{}) != nil }
+
+const (
+	// failKeep is how long what the page asks by itself keeps a failed
+	// start of piko on this computer: one that has piko again shows it
+	// within that time, and polling starts pw no more often.
+	failKeep = 15 * time.Second
+	// reachKeep is the same for a machine reached over pw ssh, where each
+	// ask costs a login.
+	reachKeep = 5 * time.Minute
+)
+
+// keepOfFailure is how long a failed start of piko is kept for the page's
+// own reads; a person's press asks afresh whatever it is.
+func keepOfFailure(err error) time.Duration {
+	if site, ok := unreached(err); ok && site != "" {
+		return reachKeep
+	}
+	return failKeep
+}
+
+// pwStamp is where this computer's pw is and which file it is, so a pw put
+// in place again (an install or update, by the Studio or by hand), gone,
+// or found at another place makes a kept answer stale. pw is looked for
+// afresh each time (FindCLI: a few stats), so one that is back at its
+// place is used again at once, not when a later look finds it.
+func (m *Module) pwStamp() string {
+	if m.pf == nil {
+		return ""
+	}
+	p, _ := m.pf.FindCLI()
+	if p == "" {
+		return "none"
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return "none " + p
+	}
+	return p + " " + strconv.FormatInt(st.Size(), 10) + " " + strconv.FormatInt(st.ModTime().UnixNano(), 10)
 }
 
 // studioSignedIn says whether this computer gives the Studio an ACTIVATE
@@ -380,12 +482,12 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 			if ctx.Err() != nil {
 				return m.notAnswering(""), false, 0
 			}
-			return m.notAnswering(""), false, 5 * time.Minute
+			return m.notAnswering(""), false, keepOfFailure(err)
 		}
-		return "piko did not start here: " + err.Error(), false, 5 * time.Minute
+		return "piko did not start here: " + err.Error(), false, keepOfFailure(err)
 	}
 	if why := pwcode.UnusableReason(st); why != "" {
-		return why, false, 5 * time.Minute
+		return why, false, failKeep
 	}
 	return "", false, time.Minute
 }
@@ -553,7 +655,8 @@ func (m *Module) engineFor(r *http.Request, asked, hint, convID string) (string,
 	}
 	var why string
 	if engine == enginePWCode || engine == "" {
-		v := m.engineState(r, c, hint)
+		// A message sent (a new chat's first, Retry) is a person's press.
+		v := m.engineState(r.WithContext(withPress(r.Context())), c, hint)
 		why = v.why
 		if engine == "" {
 			engine, note = v.current, v.fallback
@@ -1655,6 +1758,10 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			if v, err := m.visibleChat(r, id); err == nil {
 				c = v
 			}
+		}
+		// ask=1: the piko menu opened, a person's press.
+		if r.URL.Query().Get("ask") == "1" {
+			r = r.WithContext(withPress(r.Context()))
 		}
 		v := m.engineState(r, c, r.URL.Query().Get("last"))
 		def, current, why, down := v.newChat, v.current, v.why, v.toolsDown

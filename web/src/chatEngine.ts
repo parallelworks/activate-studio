@@ -139,11 +139,14 @@ function put(key: string, next: EngineEntry): void {
  * Asks the Studio what answers a conversation (null: a new chat, which
  * starts with the last choice made here), by the rule its next message is
  * sent by. One read for every part that asks while it is on its way.
+ * asked: a person's press (the piko menu opened), which the Studio answers
+ * afresh where piko failed, never from what it kept.
  */
-export function readEngine(conversationId: string | null): Promise<EngineInfo | null> {
+export function readEngine(conversationId: string | null, asked = false): Promise<EngineInfo | null> {
   const key = conversationId ?? ''
   const q = new URLSearchParams()
   if (conversationId) q.set('conversation', conversationId)
+  if (asked) q.set('ask', '1')
   const last = getLastEngine()
   if (last) q.set('last', last)
   const url = `/api/chat/engine?${q}`
