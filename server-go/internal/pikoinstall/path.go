@@ -2,11 +2,9 @@ package pikoinstall
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -178,12 +176,6 @@ func (p PathLine) Add() error {
 	if p.OnPath || p.Copy || p.path == "" {
 		return nil
 	}
-	if p.fish {
-		if err := os.MkdirAll(filepath.Dir(p.path), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(p.path, []byte(p.Line+"\n"), 0o644)
-	}
 	if fi, err := os.Lstat(p.path); err == nil && !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s is not a plain file, so it was left as it is", p.File)
 	}
@@ -293,9 +285,7 @@ func loginShell() string {
 		return ""
 	}
 	if runtime.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, "/usr/bin/dscl", ".", "-read", "/Users/"+u.Username, "UserShell").Output()
+		out, err := bounded(3*time.Second, "", "/usr/bin/dscl", ".", "-read", "/Users/"+u.Username, "UserShell")
 		if err == nil {
 			if _, s, ok := strings.Cut(strings.TrimSpace(string(out)), ":"); ok {
 				return strings.TrimSpace(s)

@@ -82,9 +82,11 @@ type Module struct {
 	// LoginPath is the PATH of the person's login shell; tests replace it.
 	LoginPath func() string
 
-	loginMu   sync.Mutex
-	loginAt   time.Time
-	loginSeen string
+	loginMu      sync.Mutex
+	loginAt      time.Time
+	loginSeen    string
+	loginReading bool
+	chosen       string
 
 	// sourceFor stands in for the platform in tests.
 	sourceFor func() (*Source, error)
@@ -172,7 +174,7 @@ func (m *Module) State(r *http.Request) Offer {
 		// One the person installed where only a login shell looks, as a
 		// line in ~/.profile puts it: the Studio uses it, as if chosen in
 		// Settings, Accounts, pw CLI, and offers no second one.
-		if f := m.loginShellPW(); f != "" && m.Choose != nil && m.Choose(f) == nil {
+		if f := m.loginShellPW(); f != "" && m.Choose != nil && m.chooseOnce(f) {
 			m.log("piko: using the pw a login shell finds", "pw", f)
 			found = m.FindPW()
 		}
@@ -206,24 +208,42 @@ func (m *Module) Offered(r *http.Request) bool {
 
 // loginShellPW is a pw on the login shell's PATH, read at most every five
 // minutes, and only while the Studio finds none.
+// While the shell runs, another read answers with what is known.
 func (m *Module) loginShellPW() string {
 	m.loginMu.Lock()
-	defer m.loginMu.Unlock()
-	if time.Since(m.loginAt) < 5*time.Minute {
+	if m.loginReading || time.Since(m.loginAt) < 5*time.Minute {
+		defer m.loginMu.Unlock()
 		return m.loginSeen
 	}
-	m.loginAt, m.loginSeen = time.Now(), ""
+	m.loginReading = true
+	m.loginMu.Unlock()
 	read := m.LoginPath
 	if read == nil {
 		read = func() string { return LoginShellPath(m.Getenv("SHELL"), m.Home) }
 	}
+	seen := ""
 	for _, d := range filepath.SplitList(read()) {
 		if f := filepath.Join(d, "pw"); d != "" && filepath.IsAbs(d) && runnable(f) {
-			m.loginSeen = f
+			seen = f
 			break
 		}
 	}
-	return m.loginSeen
+	m.loginMu.Lock()
+	defer m.loginMu.Unlock()
+	m.loginAt, m.loginSeen, m.loginReading = time.Now(), seen, false
+	return seen
+}
+
+// chooseOnce keeps f as the pw CLI, once for each f found.
+func (m *Module) chooseOnce(f string) bool {
+	m.loginMu.Lock()
+	if m.chosen == f {
+		m.loginMu.Unlock()
+		return false
+	}
+	m.chosen = f
+	m.loginMu.Unlock()
+	return m.Choose(f) == nil
 }
 
 // pathLine is the PATH line for the folder pw goes in.

@@ -491,6 +491,14 @@ jobs:
       - name: go test (piko's install)
         working-directory: server-go
         run: go test -v -race ./internal/pikoinstall ./internal/gettingstarted
+      # The real thing once: this Mac's pw from the platform's public
+      # manifest, checked with the release key, into a home of the test's
+      # own, then run. No sign-in is used or made.
+      - name: install from the real platform
+        working-directory: server-go
+        env:
+          PIKO_REAL_PLATFORM: activate.parallel.works
+        run: go test -v -count=1 -run '^TestRealPlatform$' ./internal/pikoinstall
 
   # The server on macOS: its build and its tests, with the Go helper and
   # rsync tests. The web client's suite runs in jsdom, whose results do not

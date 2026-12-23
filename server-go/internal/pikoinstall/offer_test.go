@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -29,6 +30,8 @@ func testModule(t *testing.T, env map[string]string) *Module {
 		return ""
 	}
 	m.Connected = func(*http.Request) bool { return false }
+	// No test reads the login shell of the person running it.
+	m.LoginPath = func() string { return "" }
 	return m
 }
 
@@ -413,5 +416,66 @@ func TestFailedManifestIsNotKept(t *testing.T) {
 	call(mux, "POST", "/api/piko/install", `{"install":true}`)
 	if p := wait(t, m); p.Phase != PhaseDone {
 		t.Errorf("once the platform is right: %+v", p)
+	}
+}
+
+// What a start file leaves running does not hold the Studio: the PATH is
+// read when the shell ends, and a shell that does not end is ended alone
+// at the limit.
+func TestLoginShellPathDoesNotWaitForWhatItLeaves(t *testing.T) {
+	skipWindows(t)
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	profile := filepath.Join(home, ".bash_profile")
+	os.WriteFile(profile, []byte("sleep 20 &\nexport PATH=\"$HOME/tools/bin:$PATH\"\n"), 0o644)
+	start := time.Now()
+	p := LoginShellPath(bash, home)
+	if took := time.Since(start); took > 5*time.Second || !strings.HasPrefix(p, filepath.Join(home, "tools", "bin")+":") {
+		t.Errorf("took %v, read %q", took, p)
+	}
+	os.WriteFile(profile, []byte("sleep 20\n"), 0o644)
+	start = time.Now()
+	if p := LoginShellPath(bash, home); p != "" || time.Since(start) > 5*time.Second {
+		t.Errorf("a start file that waits: %q after %v", p, time.Since(start))
+	}
+}
+
+// While the login shell is read, the offer answers with what is known; a
+// pw it finds is chosen once, even where choosing it fails.
+func TestLoginShellReadHoldsNoOne(t *testing.T) {
+	skipWindows(t)
+	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on"})
+	tools := filepath.Join(m.Home, "tools", "bin")
+	os.MkdirAll(tools, 0o755)
+	os.WriteFile(filepath.Join(tools, "pw"), []byte("#!/bin/sh\necho pw version v8.3.0\n"), 0o755)
+	release := make(chan struct{})
+	m.LoginPath = func() string { <-release; return tools }
+	var chose atomic.Int32
+	m.Choose = func(string) error { chose.Add(1); return os.ErrPermission }
+	r := httptest.NewRequest("GET", "/api/piko/offer", nil)
+	first := make(chan struct{})
+	go func() { m.State(r); close(first) }()
+	time.Sleep(50 * time.Millisecond)
+	done := make(chan Offer)
+	go func() { done <- m.State(r) }()
+	select {
+	case o := <-done:
+		if o.State != StateMissing {
+			t.Errorf("meanwhile: %+v", o)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a second read waited for the shell")
+	}
+	close(release)
+	<-first
+	for range 3 {
+		m.State(r)
+	}
+	if n := chose.Load(); n != 1 {
+		t.Errorf("Choose ran %d times", n)
 	}
 }

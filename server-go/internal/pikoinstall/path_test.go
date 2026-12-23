@@ -246,3 +246,38 @@ func TestPathLineLeavesLinksAndLockedFilesAlone(t *testing.T) {
 		t.Errorf("reading the offer wrote in the home folder: %v", es)
 	}
 }
+
+// fish's file is the person's too once they add to it: a second Add puts
+// the line back after their lines, and a link is left alone.
+func TestPathLineFishKeepsTheirLines(t *testing.T) {
+	skipNoShellFiles(t)
+	home := t.TempDir()
+	dir := filepath.Join(home, ".local", "bin")
+	p := PathFor(shells(home, "/usr/bin/fish"), dir)
+	file := filepath.Join(home, ".config", "fish", "conf.d", "activate-studio-piko.fish")
+	if err := p.Add(); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(file, append(mustRead(t, file), []byte("set -gx EDITOR vim\n")...), 0o644)
+	if err := p.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := p.Add(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b := string(mustRead(t, file)); b != "set -gx EDITOR vim\n"+p.Line+"\n" {
+		t.Errorf("after Remove and two Adds: %q", b)
+	}
+	real := filepath.Join(home, "dotfiles.fish")
+	os.WriteFile(real, []byte("# theirs\n"), 0o644)
+	os.Remove(file)
+	os.Symlink(real, file)
+	if err := PathFor(shells(home, "fish"), dir).Add(); err != nil {
+		t.Fatal(err)
+	}
+	if b := string(mustRead(t, real)); b != "# theirs\n" {
+		t.Errorf("the linked file became %q", b)
+	}
+}

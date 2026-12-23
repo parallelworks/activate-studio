@@ -2,6 +2,7 @@ package pikoinstall
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,12 +28,7 @@ func LoginShellPath(shell, home string) string {
 	default:
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, shell, args...)
-	cmd.Dir = home
-	cmd.Stdin = nil
-	out, err := cmd.Output()
+	out, err := bounded(3*time.Second, home, shell, args...)
 	if err != nil {
 		return ""
 	}
@@ -45,6 +41,28 @@ func LoginShellPath(shell, home string) string {
 func runnable(f string) bool {
 	fi, err := os.Stat(f)
 	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+}
+
+// WaitDelay is how long a program's output is waited for once it has
+// ended, or been ended at its limit: a start file may leave something
+// running (ssh-agent, gpg-agent) that holds the output open for good.
+const WaitDelay = time.Second
+
+// bounded runs name in a session of its own, ending it, and it alone, at
+// limit; what it printed by then counts. What it left running stays.
+func bounded(limit time.Duration, dir, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.WaitDelay = WaitDelay
+	ownSession(cmd)
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// It ended and printed; what it started holds the output.
+		err = nil
+	}
+	return out, err
 }
 
 var semverRe = regexp.MustCompile(`v?(\d+)\.(\d+)\.(\d+)`)
@@ -101,9 +119,7 @@ func versionOf(path string) string {
 			return s.v
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "--version").Output()
+	out, err := bounded(5*time.Second, "", path, "--version")
 	v := ""
 	if err == nil {
 		if m := semverRe.FindString(strings.TrimSpace(string(out))); m != "" {
