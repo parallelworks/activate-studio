@@ -763,7 +763,10 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		vecs = vecs || o.tables["gvec"]
 	}
 	sort.Strings(dbs)
-	n, derr := extdb.DropStudioTables(b.ctx, opts.GufiSqlite3, dbs, drop)
+	n, busy, derr := extdb.DropStudioTables(b.ctx, opts.GufiSqlite3, dbs, drop)
+	if len(busy) > 0 {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s (the first: %s)", b.libName(l.ID), extdb.BusyNote(len(busy)), orStr(extdb.IndexRel(l.Index, filepath.Dir(busy[0])), "its top folder")))
+	}
 	rec = b.extRecordOf(l.ID)
 	rec.ExtOnly = true
 	rec.Dropped += n
