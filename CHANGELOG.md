@@ -57,9 +57,11 @@ A search on another system that stopped reading, or answered out of turn, waited
 
 **A piko chat** and **Sign piko in on a machine** are pages of the guide of their own, right after Assistant. Their words are as they were.
 
-### Builds, tests and dependencies (#1211, #1267, #1272, #1277, #1278, #1281, #1283, #1284, #1287, #1293, #1296, #1300)
+### Builds, tests and dependencies (#1211, #1267, #1272, #1277, #1278, #1281, #1283, #1284, #1287, #1293, #1296, #1299, #1300)
 
 Dependencies with published advisories were raised to fixed versions, and several tests that failed by timing were fixed at their cause. The Go tests run with the race checks on main, and the races they found in the server are fixed. A count running in the background could be started twice by **Refresh**, and a map being made again could read as missing for a moment; neither happens now (#1267).
+
+Groundwork for installing piko from the Studio is in, off for now (#1299).
 
 ## v1.235 (2026-12-19)
 
