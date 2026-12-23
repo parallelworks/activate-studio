@@ -9,12 +9,11 @@ type Plugins = NonNullable<ComponentProps<typeof Streamdown>['rehypePlugins']>
  * An answer, a task's text or a library file is text the Studio did not
  * write, and an image in it is fetched as soon as it is drawn, by the
  * browser, signed in as the person. With an address of the Studio (written
- * out, or relative: /x, x, ./x, ../x, //host, \\host) that is a GET of any
- * of its routes, among them the one that passes a request on to a person's
- * running app. rehype-harden blocked a relative one until 1.1.12 (v1.235);
+ * out, or relative: /x, x, ./x, ../x, //host, \\host) that is a GET of the
+ * Studio signed in as the person, which the text's author chose. rehype-harden blocked a relative one until 1.1.12 (v1.235);
  * this blocks it again, wherever it comes from, and draws the same
- * "[Image blocked: …]" in its place. An image from another website is left
- * as it was, and data: images are rehype-harden's to judge.
+ * "[Image blocked: …]" in its place. Any other address, and data: images,
+ * are rehype-harden's to judge.
  *
  * Two kinds the Studio itself tells a model to write still show, told apart
  * by their address alone: /api/kb/raw?path= and /api/kb/pdf-page?path= (a
@@ -35,8 +34,10 @@ type HastNode = { type: string; tagName?: string; properties?: Record<string, un
 const BLOCKED_CLASS = 'inline-block bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 px-3 py-1 rounded text-sm'
 
 /** Whether the browser would ask this Studio for an address: one with no
- *  scheme (relative, or //host, \\host) or of its own origin. One it cannot
- *  read asks nothing, and is blocked as well. */
+ *  scheme (relative, or //host, \\host), or one it reads against the page as
+ *  of its own origin (written out, or its scheme with one slash or none, as
+ *  `http:/x` on an http page). One it cannot read asks nothing, and is
+ *  blocked as well. */
 export function asksTheStudio(raw: string): boolean {
   // As the URL parser reads it: leading and trailing spaces and controls
   // dropped, tabs and newlines anywhere.
@@ -44,7 +45,7 @@ export function asksTheStudio(raw: string): boolean {
   if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) return true
   const origin = typeof location === 'undefined' ? null : location.origin
   try {
-    return new URL(s).origin === origin
+    return new URL(s, typeof location === 'undefined' ? undefined : location.href).origin === origin
   } catch {
     return true
   }

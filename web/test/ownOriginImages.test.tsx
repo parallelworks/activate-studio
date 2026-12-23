@@ -7,12 +7,12 @@ import { Markdown, preloadMarkdown } from '@parallelworks/ui'
 import { CHAT_MARKDOWN } from '../src/chatMarkdown'
 import { MathMarkdown } from '../src/components/MathMarkdown'
 import { TaskMarkdown } from '../src/components/TaskMarkdown'
+import { asksTheStudio } from '../src/ownOriginImages'
 
 // An image in Markdown the Studio shows (an answer, a task's text, a file)
 // whose address is this Studio's, written out or relative, makes no request
 // and reads "[Image blocked: …]", as in v1.235: the browser would ask the
-// Studio for it signed in as the person, and among its GET routes is the
-// one that passes a request on to a person's running app.
+// Studio for it signed in as the person, at an address the text's author chose.
 const ADDRESSES = [
   '/api/whoami',
   'api/whoami',
@@ -21,7 +21,9 @@ const ADDRESSES = [
   '//host/x',
   '\\\\host\\x',
   `${location.origin}/api/whoami`,
-  '/api/session-proxy/h/x',
+  // Read as the Studio's own on a page of the same scheme.
+  `${location.protocol}/api/whoami`,
+  '/api/settings/x',
 ]
 
 /** Each address as Markdown and as raw HTML: <img>, <picture><source>, srcset. */
@@ -69,7 +71,7 @@ describe('an image with an address of the Studio itself', () => {
         await waitFor(() => expect(container.textContent).toContain('The end.'))
         expect(ownAddresses(container)).toEqual([])
         expect(container.textContent).toContain('[Image blocked: blocked one]')
-        // An image from another website is as it was.
+        // Another address is not this step's.
         expect(container.querySelector('img[src="https://example.org/pic.png"]')).not.toBeNull()
       })
     }
@@ -93,10 +95,17 @@ describe('what the Studio itself puts in an answer', () => {
     expect(container.querySelector('iframe[src^="/?embed=model&path=parts%2Fbracket.stl"]')).not.toBeNull()
   })
 
+  it('reads each address as the browser would, without rehype-harden behind it', () => {
+    for (const a of ADDRESSES) expect(asksTheStudio(a), a).toBe(true)
+    expect(asksTheStudio(`${location.protocol}/api/whoami`)).toBe(true)
+    expect(asksTheStudio(`${location.protocol}api/whoami`)).toBe(true)
+    expect(asksTheStudio('https://example.org/pic.png')).toBe(false)
+  })
+
   it('a look-alike that leaves those addresses is blocked', async () => {
     await preloadMarkdown()
     const md = [
-      '![a](/api/kb/raw/../session-proxy/h/x?path=a)',
+      '![a](/api/kb/raw/../settings?path=a)',
       '![b](/api/kb/rawx?path=a)',
       '![c](/api/kb/raw)',
       '![d](/x?embed=model)',

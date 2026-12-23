@@ -1255,10 +1255,10 @@ index 0000000000000000000000000000000000000000..12ae620640e9d37daec5c5d8a8d94d99
 +export { normalizeMath };
 diff --git a/dist/components/ownOriginImages.js b/dist/components/ownOriginImages.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b9ab2c3ac423599c84a8b5caffefd5bd8ea1350
+index 0000000000000000000000000000000000000000..102366e76e77375a7f26cf8c9ba78a8eb1ab822c
 --- /dev/null
 +++ b/dist/components/ownOriginImages.js
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,109 @@
 +// src/components/ownOriginImages.ts
 +/**
 +* Images in Markdown whose address is this Studio's own make no request.
@@ -1266,12 +1266,11 @@ index 0000000000000000000000000000000000000000..1b9ab2c3ac423599c84a8b5caffefd5b
 +* An answer, a task's text or a library file is text the Studio did not
 +* write, and an image in it is fetched as soon as it is drawn, by the
 +* browser, signed in as the person. With an address of the Studio (written
-+* out, or relative: /x, x, ./x, ../x, //host, \\host) that is a GET of any
-+* of its routes, among them the one that passes a request on to a person's
-+* running app. rehype-harden blocked a relative one until 1.1.12 (v1.235);
++* out, or relative: /x, x, ./x, ../x, //host, \\host) that is a GET of the
++* Studio signed in as the person, which the text's author chose. rehype-harden blocked a relative one until 1.1.12 (v1.235);
 +* this blocks it again, wherever it comes from, and draws the same
-+* "[Image blocked: …]" in its place. An image from another website is left
-+* as it was, and data: images are rehype-harden's to judge.
++* "[Image blocked: …]" in its place. Any other address, and data: images,
++* are rehype-harden's to judge.
 +*
 +* Two kinds the Studio itself tells a model to write still show, told apart
 +* by their address alone: /api/kb/raw?path= and /api/kb/pdf-page?path= (a
@@ -1288,14 +1287,16 @@ index 0000000000000000000000000000000000000000..1b9ab2c3ac423599c84a8b5caffefd5b
 +/** rehype-harden's own look for a blocked image (its DEFAULT_BLOCKED_IMAGE_CLASS). */
 +var BLOCKED_CLASS = "inline-block bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 px-3 py-1 rounded text-sm";
 +/** Whether the browser would ask this Studio for an address: one with no
-+*  scheme (relative, or //host, \\host) or of its own origin. One it cannot
-+*  read asks nothing, and is blocked as well. */
++*  scheme (relative, or //host, \\host), or one it reads against the page as
++*  of its own origin (written out, or its scheme with one slash or none, as
++*  `http:/x` on an http page). One it cannot read asks nothing, and is
++*  blocked as well. */
 +function asksTheStudio(raw) {
 +	const s = raw.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "").replace(/[\t\n\r]/g, "");
 +	if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) return true;
 +	const origin = typeof location === "undefined" ? null : location.origin;
 +	try {
-+		return new URL(s).origin === origin;
++		return new URL(s, typeof location === "undefined" ? void 0 : location.href).origin === origin;
 +	} catch {
 +		return true;
 +	}
