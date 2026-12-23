@@ -86,7 +86,9 @@ describe('a step after the install that failed', () => {
       }))
       const dialog = await opened()
       fireEvent.click(await screen.findByRole('button', { name: 'Install and use lab.example.org' }))
-      offer = offerWith(ENDPOINT, 'endpoint') // piko is here now
+      // piko is here now, and its list has the entry: the offer read again
+      // says ready, with no endpoint to give.
+      offer = { state: 'ready', signIn: 'endpoint' }
       await waitFor(() => expect(dialog).toHaveTextContent(`${step} failed`))
       const tryAgain = await screen.findByRole('button', { name: 'Try again' })
       const state = (id: string) => screen.getByTestId('piko-install-steps').querySelector(`[data-phase="${id}"]`)?.getAttribute('data-step-state')
@@ -99,7 +101,10 @@ describe('a step after the install that failed', () => {
       ]))
       await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument(), { timeout: 4000 })
       expect(state('download')).toBe('done')
+      expect(state('start')).toBe('done')
       expect(screen.getByTestId('piko-install-steps')).toHaveAttribute('aria-label', 'Installing piko')
+      expect(screen.getByRole('heading', { name: 'Install piko' })).toBeInTheDocument()
+      expect(dialog).toHaveTextContent('piko answers this chat next, with lab.example.org.')
     })
   }
 

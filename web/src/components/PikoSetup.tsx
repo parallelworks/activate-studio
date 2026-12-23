@@ -138,7 +138,9 @@ export function PikoSetupDialog() {
       setProgress(p)
       // piko is installed when a step after the install failed: the offer
       // is read again, so the next press does only what is left.
-      if (p.phase === 'failed' && (p.step === 'endpoint' || p.step === 'start')) void readPikoOffer(true).then(setOffer)
+      // piko's list may hold the entry by then, so the offer says ready with
+      // no endpoint: the one this dialog gives is kept.
+      if (p.phase === 'failed' && (p.step === 'endpoint' || p.step === 'start')) void readPikoOffer(true).then(o => setOffer(was => ({ ...o, endpoint: o.endpoint ?? was?.endpoint })))
       if (p.phase === 'done' || p.phase === 'failed') { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)); return }
       poll.current = setTimeout(follow, 400)
     }, () => setProgress(p => ({ phase: 'failed', step: p?.phase, error: 'The Studio stopped answering while piko was being installed, so what it left is not known.' })))
@@ -168,11 +170,11 @@ export function PikoSetupDialog() {
   const installing = offer.state === 'missing'
   // Steps of an install: this one's, or the one before a step tried again.
   const listsInstall = installing || ranInstall
-  const retry = progress?.phase === 'failed' && !installing && endpointHereOf(offer) && use === 'endpoint' && (progress.step === 'endpoint' || progress.step === 'start')
+  const retry = progress?.phase === 'failed' && offer.state !== 'missing' && endpointHereOf(offer) && use === 'endpoint' && (progress.step === 'endpoint' || progress.step === 'start')
   const endpointHere = !!offer.endpoint && offer.endpoint.carries
   const host = offer.endpoint?.host
   const running = !!progress && progress.phase !== 'done' && progress.phase !== 'failed'
-  const title = installing ? 'Install piko' : `Use ${host ?? 'your endpoint'} in piko`
+  const title = listsInstall ? 'Install piko' : `Use ${host ?? 'your endpoint'} in piko`
   const pathTick = !!offer.path && !offer.path.onPath && !offer.path.copy
   const pathStep = pathTick && usePath
   const steps = PHASES.filter(p => (p.id !== 'endpoint' || (endpointHere && useEndpoint)) && (p.id !== 'path' || pathStep) && (listsInstall || p.id === 'endpoint' || p.id === 'start') && (p.id !== 'start' || (endpointHere && useEndpoint)))
