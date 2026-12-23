@@ -834,7 +834,9 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			}
 		}
 		if t.endpointModel != "" {
-			// On its endpoint's model alone, billed to no allocation.
+			// On its endpoint's model alone, billed to no allocation, and
+			// with no remote control, which opens a tunnel to ACTIVATE.
+			req.Set("remoteControl", false)
 			req.Set("model", t.endpointModel)
 			req.Delete("allocation")
 			req.Delete("claudeAccount")

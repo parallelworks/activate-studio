@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,6 +28,8 @@ type endpointStand struct {
 	host   string
 	models map[string]string
 	asked  []string
+	// noState: a session's state names no model, its record does.
+	noState bool
 }
 
 func (d *endpointStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +54,8 @@ func (d *endpointStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, map[string]any{"id": id})
 		}
 		send(w, 200, rows)
+	case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/state") && d.noState:
+		send(w, 200, map[string]any{"id": id})
 	case r.Method == "GET" && d.models[id] != "":
 		send(w, 200, map[string]any{"id": id, "model": d.models[id]})
 	default:
@@ -290,6 +295,8 @@ func TestEndpointDaemonIsSentWhatIsListed(t *testing.T) {
 		{"POST", "/v1/sessions", endpointSession("platform/qwen-coder")},
 		{"POST", "/v1/sessions", endpointSession("inference-server/lab/coder").Set("allocation", "a1")},
 		{"POST", "/v1/sessions", endpointSession("inference-server/lab/coder").Set("claudeAccount", "work")},
+		{"POST", "/v1/sessions", endpointSession("inference-server/lab/coder").Set("remoteControl", true)},
+		{"PATCH", "/v1/sessions/e1/settings", jsonv.NewObject("remoteControl", true)},
 		{"POST", "/v1/sessions/e1/reauthenticate", nil},
 		{"POST", "/v1/sessions/e1/auth", jsonv.NewObject("credential", "x")},
 		{"GET", "/v1/sessions/e1/claude-code/accounts", nil},
@@ -387,3 +394,88 @@ func TestEndpointSessionsGoToTheirDaemonAlone(t *testing.T) {
 }
 
 func jsonString(v any) string { b, _ := jsonv.Marshal(v); return string(b) }
+
+// A session whose state names no model is read in its record; with no
+// model in either, nothing is sent.
+func TestEndpointSendNeedsAModel(t *testing.T) {
+	b := newEndpointBed(t, nil)
+	ctx := context.Background()
+	e := b.s.Endpoint()
+	if _, err := CreateSession(ctx, e, endpointSession("inference-server/lab/coder")); err != nil {
+		t.Fatal(err)
+	}
+	b.stand.mu.Lock()
+	b.stand.noState = true
+	b.stand.mu.Unlock()
+	if _, err := e.Call(ctx, "POST", "/v1/sessions/e1/messages", jsonv.NewObject("text", "hi"), 0); err != nil {
+		t.Fatalf("with the model in its record: %v", err)
+	}
+	b.stand.mu.Lock()
+	b.stand.models["e1"] = ""
+	b.stand.mu.Unlock()
+	b.stand.took()
+	if _, err := e.Call(ctx, "POST", "/v1/sessions/e1/messages", jsonv.NewObject("text", "secret"), 0); err == nil {
+		t.Fatal("sent with no model known")
+	}
+	for _, got := range b.stand.took() {
+		if strings.HasSuffix(got, "/messages") {
+			t.Errorf("sent %s", got)
+		}
+	}
+}
+
+// The platform check's switch, for the other two daemons, leaves this one
+// checked.
+func TestEndpointCheckHasNoSwitch(t *testing.T) {
+	b := newEndpointBed(t, nil)
+	b.s.checkPlatform = false // and the package's tests turn the switch off
+	b.s.processOf = func(daemonAt, int) (string, error) {
+		return strings.ReplaceAll(goodProcess, "%s", b.s.NoSignIn()) + "PW_API_KEY pwt_x\n", nil
+	}
+	var ee *EndpointDaemonError
+	if _, err := CreateSession(context.Background(), b.s.Endpoint(), endpointSession("inference-server/lab/coder")); !errors.As(err, &ee) {
+		t.Fatalf("taken with the switch off: %v", err)
+	}
+}
+
+// Started again, it waits for the one before to end: a process slow to end
+// is waited for, one that does not end leaves the folder as it was.
+func TestEndpointStartsAgainOnlyOnceTheOldOneEnds(t *testing.T) {
+	old := stopLimit
+	t.Cleanup(func() { stopLimit = old })
+	for _, ends := range []bool{true, false} {
+		b := newEndpointBed(t, nil)
+		ctx := context.Background()
+		if _, err := CreateSession(ctx, b.s.Endpoint(), endpointSession("inference-server/lab/coder")); err != nil {
+			t.Fatal(err)
+		}
+		slow := exec.Command("sleep", "30")
+		if err := slow.Start(); err != nil {
+			t.Skip(err)
+		}
+		gone := make(chan struct{})
+		go func() { slow.Wait(); close(gone) }()
+		t.Cleanup(func() { slow.Process.Kill() })
+		b.stand.mu.Lock()
+		b.stand.pid = slow.Process.Pid
+		b.stand.mu.Unlock()
+		stopLimit = 5 * time.Second
+		if !ends {
+			stopLimit = 400 * time.Millisecond
+		}
+		killed := time.Now().Add(700 * time.Millisecond)
+		if ends {
+			time.AfterFunc(700*time.Millisecond, func() { slow.Process.Kill() })
+		}
+		_, err := b.s.StartEndpointAgain(ctx)
+		left, _ := filepath.Glob(b.s.NoSignIn() + ".left-*")
+		if ends {
+			if err != nil || time.Now().Before(killed) || len(left) != 1 {
+				t.Errorf("slow to end: %v, %d set aside", err, len(left))
+			}
+			<-gone
+		} else if err == nil || !strings.Contains(err.Error(), "did not end") || len(left) != 0 {
+			t.Errorf("not ending: %v, %d set aside", err, len(left))
+		}
+	}
+}

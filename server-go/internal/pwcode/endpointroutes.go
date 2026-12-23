@@ -109,6 +109,11 @@ func (s *Service) endpointRefused(ctx context.Context, method, route string, bod
 				return apierr.New(http.StatusForbidden, "%s: not %s.", notEndpoint, k)
 			}
 		}
+		// Remote control opens piko's tunnel to ACTIVATE once a sign-in
+		// resolves: never for a session on an endpoint.
+		if v, _ := o.Get("remoteControl"); jsonv.Truthy(v) {
+			return apierr.New(http.StatusForbidden, "%s: not remote control.", notEndpoint)
+		}
 		if _, ok := EndpointModel(jsonv.String(jsonv.Path(o, "model"))); !ok {
 			return apierr.New(http.StatusForbidden, "%s: a session on %q is not on an endpoint.", notEndpoint, jsonv.String(jsonv.Path(o, "model")))
 		}
@@ -156,11 +161,21 @@ func (s *Service) endpointRefused(ctx context.Context, method, route string, bod
 		if err != nil {
 			return err
 		}
-		// A model changed in a terminal since: nothing more is sent.
-		if m := jsonv.String(jsonv.Path(d, "model")); m != "" {
-			if _, ok := EndpointModel(m); !ok {
-				return apierr.New(http.StatusConflict, "This chat's session is on %s now, which is not your endpoint, so the Studio sends it nothing more.", m)
+		m := jsonv.String(jsonv.Path(d, "model"))
+		if m == "" {
+			// Its state names none: its own record must.
+			if d, err = obj(s.endpoint.call(ctx, http.MethodGet, sid(id), nil, 0)); err != nil {
+				return err
 			}
+			m = jsonv.String(jsonv.Path(d, "model"))
+		}
+		// A model changed in a terminal since, or none known: nothing more
+		// is sent.
+		if m == "" {
+			return apierr.New(http.StatusConflict, "piko did not say which model this chat's session is on, so the Studio sends it nothing.")
+		}
+		if _, ok := EndpointModel(m); !ok {
+			return apierr.New(http.StatusConflict, "This chat's session is on %s now, which is not your endpoint, so the Studio sends it nothing more.", m)
 		}
 	}
 	return nil

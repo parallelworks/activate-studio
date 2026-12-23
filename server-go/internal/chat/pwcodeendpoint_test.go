@@ -13,6 +13,7 @@ import (
 func endpointModule(t *testing.T, f, e *fakePW) (*Module, string) {
 	t.Helper()
 	m, base := pwModule(t, f, map[string]string{"STUDIO_PIKO_SETUP": "on"})
+	e.status = map[string]any{"pid": 4242}
 	pwSites().Daemon.TestEndpointSocket(pwcodetest.Socket(t, e))
 	return m, base
 }
@@ -36,7 +37,7 @@ func TestAnEndpointChatStaysOnItsEndpoint(t *testing.T) {
 	if len(e.created) != 1 || len(f.created) != 0 || !strings.Contains(sse, `"content":"Hello"`) {
 		t.Fatalf("made %d on the endpoint's, %d on the account's\n%s", len(e.created), len(f.created), sse)
 	}
-	if e.created[0]["model"] != "inference-server/lab/coder" || !strings.Contains(e.created[0]["agentsJson"].(string), `"disallowedTools":["WebFetch"]`) {
+	if e.created[0]["model"] != "inference-server/lab/coder" || e.created[0]["remoteControl"] != false || !strings.Contains(e.created[0]["agentsJson"].(string), `"disallowedTools":["WebFetch"]`) {
 		t.Errorf("made %v", e.created[0])
 	}
 	if l := m.Conv.Get(c.ID).PWCode; l == nil || l.Endpoint != "lab" || l.Model != "inference-server/lab/coder" {

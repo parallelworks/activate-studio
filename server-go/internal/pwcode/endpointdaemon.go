@@ -185,6 +185,17 @@ func (s *Service) TestEndpointSocket(sock string) {
 		panic("pwcode: TestEndpointSocket outside a test")
 	}
 	s.endpointSock = sock
+	read := s.processOf
+	s.processOf = func(at daemonAt, pid int) (string, error) {
+		if at.endpoint {
+			return "uid 1\nme 1\nenv yes\nargs pw code daemon run\nfile " + s.NoSignIn() + "/.credentials\n", nil
+		}
+		if read == nil {
+			return "", errors.New("no process in this test")
+		}
+		return read(at, pid)
+	}
+	_ = s.emptySignIn()
 }
 
 func (s *Service) dialEndpoint(ctx context.Context) (net.Conn, error) {
@@ -281,10 +292,25 @@ func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
 // StartEndpointAgain stops the endpoint daemon and starts it with a new,
 // empty sign-in folder: the old one is set aside, never read.
 func (s *Service) StartEndpointAgain(ctx context.Context) (*jsonv.Object, error) {
+	// The old process may have read what was left in the folder: nothing
+	// starts until it is gone.
+	old := 0
+	if st := s.Status(ctx, s.endpoint); st != nil {
+		n, _ := jsonv.Num(jsonv.Path(st, "pid"))
+		old = int(n)
+	}
 	if _, err := s.endpoint.Call(ctx, http.MethodPost, "/v1/shutdown", nil, stopLimit); err != nil && !notRunning(err) {
 		var de *DaemonError
 		if !errors.As(err, &de) || !de.Unreached {
 			return nil, err
+		}
+	}
+	if old > 1 {
+		for until := time.Now().Add(stopLimit); processAlive(old); {
+			if time.Now().After(until) || ctx.Err() != nil {
+				return nil, &EndpointDaemonError{Why: fmt.Sprintf("the one before it (pid %d) did not end, so it was not started again", old)}
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 	if d := s.NoSignIn(); d != "" {
@@ -305,11 +331,10 @@ func (s *Service) StartEndpointAgain(ctx context.Context) (*jsonv.Object, error)
 // allowedEndpoint refuses an endpoint daemon that is not as the Studio
 // starts it. Its status is not taken for its platform: its process is read.
 func (s *Service) allowedEndpoint(ctx context.Context, st *jsonv.Object) error {
+	// No switch turns this check off (TestPlatformCheck is for the other
+	// two): without it there is no endpoint daemon.
 	if !s.EndpointsOn() {
 		return &EndpointDaemonError{Why: "this Studio runs none"}
-	}
-	if !s.checksPlatform() {
-		return nil
 	}
 	seen := s.platforms.at(daemonAt{endpoint: true}.id())
 	seen.mu.Lock()
