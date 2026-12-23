@@ -119,6 +119,7 @@ export async function moveChat(conversationId: string, model: string, to?: strin
 export type EndpointStop =
   | { kind: 'moved'; session?: string; name: string; wasName?: string; was: string; now: string; to: string; message: string }
   | { kind: 'signIn'; message: string }
+  | { kind: 'noKey'; name: string; ours: boolean; message: string }
 
 const stops = new Map<string, EndpointStop>()
 const stopListeners = new Set<() => void>()
@@ -181,6 +182,26 @@ export function EndpointStopNotice({ conversationId, sessionId }: { conversation
       after()
       clear()
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy(false) }
+  }
+  if (stop.kind === 'noKey') {
+    // piko could not read the endpoint's key (its Keychain item removed by
+    // hand): the Studio gives it again where it handed it over; an entry
+    // the person added is piko's own command's.
+    return (
+      <div className="cred-banner pwcode-notice" data-testid="pwcode-endpoint-nokey">
+        <Callout variant="bar" tone="warning" title={`piko has no key for ${stop.name}`}>
+          {stop.ours
+            ? <p>piko has no key for {stop.name} on this computer now.</p>
+            : <p>piko has no key for {stop.name} on this computer now. Run <code>pw piko inference-servers auth {stop.name}</code></p>}
+          <span className="pwcode-restart">
+            {stop.ours && <Button variant="secondary" size="sm" disabled={busy}
+              onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name }, () => {})}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}
+            <Button variant="ghost" size="sm" disabled={busy} onClick={clear}>Not now</Button>
+            {error && <span className="muted" role="alert">{error}</span>}
+          </span>
+        </Callout>
+      </div>
+    )
   }
   if (stop.kind === 'signIn') {
     return (

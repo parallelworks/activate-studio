@@ -737,7 +737,7 @@ func (m *Module) runPikoAll(ctx context.Context, limit time.Duration, stdin stri
 		if ctx.Err() != nil {
 			return "", "", fmt.Errorf("piko did not answer within %s: %s: %w", limit, strings.Join(args[:1], " "), context.DeadlineExceeded)
 		}
-		return "", "", fmt.Errorf("piko refused it: %s", lastLine(out.String()+errs.String(), err))
+		return out.String(), errs.String(), fmt.Errorf("piko refused it: %s", lastLine(out.String()+errs.String(), err))
 	}
 	return out.String(), errs.String(), nil
 }
@@ -923,11 +923,18 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 		hosts[e.Name] = e.Host
 	}
 	out, errs, err := m.runPikoAll(ctx, ListLimit, "", "list")
-	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+	// fixedOnly is the list's fixed models, and each other endpoint said in
+	// its own entry with why.
+	fixedOnly := func(why func(e Endpoint) string) ([]EndpointModel, []EndpointError, error) {
 		for _, e := range list {
-			if len(e.Models) == 0 {
-				failed = append(failed, EndpointError{e.Name, e.Host, e.Host + " did not list its models within " + ListLimit.String() + "."})
-				continue
+			if w := why(e); w != "" || len(e.Models) == 0 {
+				if w == "" {
+					w = e.Host + "'s models were not read."
+				}
+				failed = append(failed, EndpointError{e.Name, e.Host, w})
+				if len(e.Models) == 0 {
+					continue
+				}
 			}
 			for _, md := range e.Models {
 				models = append(models, EndpointModel{ID: "inference-server/" + e.Name + "/" + md, Model: md, Endpoint: e.Name, Host: e.Host})
@@ -935,8 +942,31 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 		}
 		return models, failed, nil
 	}
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return fixedOnly(func(e Endpoint) string {
+			if len(e.Models) > 0 {
+				return ""
+			}
+			return e.Host + " did not list its models within " + ListLimit.String() + "."
+		})
+	}
 	if err != nil {
-		return nil, nil, err
+		// piko's list stops whole at an endpoint it cannot use (one whose
+		// key is gone from the Keychain, say): that one is said, and the
+		// rest give their fixed models.
+		said, at := listErrors(errs+"\n"+out, list)
+		if len(said) == 0 {
+			return nil, nil, err
+		}
+		return fixedOnly(func(e Endpoint) string {
+			if w := said[e.Name]; w != "" {
+				return w
+			}
+			if len(e.Models) > 0 {
+				return ""
+			}
+			return "Not read, because piko stopped at " + at + "."
+		})
 	}
 	for _, line := range strings.Split(out, "\n") {
 		id := strings.TrimSpace(line)
@@ -950,17 +980,61 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 		}
 		models = append(models, EndpointModel{ID: id, Model: model, Endpoint: name, Host: hosts[name]})
 	}
-	// piko says "<name>: <why>" for each endpoint that did not answer.
+	said, _ := listErrors(errs, list)
+	for _, e := range list {
+		if w := said[e.Name]; w != "" {
+			failed = append(failed, EndpointError{e.Name, e.Host, w})
+		}
+	}
+	return models, failed, nil
+}
+
+// listErrors is what piko's list said of each endpoint it could not use
+// ("<name>: <why>" on its standard error), in words for the person, and the
+// first of them by name. A key piko cannot read now says how to put it
+// right: given again in Settings where the Studio gave it, piko's own
+// command for an entry the person added in a terminal.
+func listErrors(errs string, list []Endpoint) (said map[string]string, at string) {
+	said = map[string]string{}
+	hosts, ours := map[string]string{}, map[string]bool{}
+	for _, e := range list {
+		hosts[e.Name], ours[e.Name] = e.Host, e.Ours
+	}
 	for _, line := range strings.Split(errs, "\n") {
 		line = strings.TrimSpace(line)
 		if j := strings.Index(line, "] "); j >= 0 && strings.HasPrefix(line, "20") {
 			line = line[j+2:]
 		}
 		name, why, ok := strings.Cut(line, ": ")
-		if !ok || hosts[name] == "" || slices.ContainsFunc(failed, func(f EndpointError) bool { return f.Endpoint == name }) {
+		if !ok || hosts[name] == "" || said[name] != "" {
 			continue
 		}
-		failed = append(failed, EndpointError{name, hosts[name], hosts[name] + " did not list its models: " + why})
+		if at == "" {
+			at = name
+		}
+		said[name] = hosts[name] + " did not list its models: " + why
+		if KeyUnread(why) {
+			said[name] = NoKey(name, ours[name])
+		}
 	}
-	return models, failed, nil
+	return said, at
+}
+
+// KeyUnread says whether piko's error is that it could not read an
+// endpoint's key (its Keychain item removed by hand, say): the list's
+// "credential is unavailable", a turn's "could not read the inference
+// server token", as pw v8.3.0 says them.
+func KeyUnread(text string) bool {
+	low := strings.ToLower(text)
+	return strings.Contains(low, "inference server credential is unavailable") || strings.Contains(low, "could not read the inference server token")
+}
+
+// NoKey says that piko cannot read the key of entry name now (its Keychain
+// item removed by hand, say), and the way out: ours is an entry the Studio
+// handed over.
+func NoKey(name string, ours bool) string {
+	if ours {
+		return "piko has no key for " + name + " on this computer now. Give it the key again in Settings, piko."
+	}
+	return "piko has no key for " + name + " on this computer now. Run pw piko inference-servers auth " + name
 }

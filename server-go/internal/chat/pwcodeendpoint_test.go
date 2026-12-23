@@ -221,3 +221,27 @@ func TestANewChatStartsOnTheModelItShows(t *testing.T) {
 		}
 	}
 }
+
+// A turn piko could not run because it has no key for the chat's endpoint
+// (its Keychain item removed by hand) says so in words, with the way out:
+// for an entry the person added in a terminal, piko's own command; the raw
+// error goes behind the details, and the page is told for its button.
+func TestAnEndpointChatWithoutItsKeySaysSo(t *testing.T) {
+	noKey := []map[string]any{{"type": "error", "content": "stream error: could not read the inference server token from the OS credential store on this host"}}
+	f, e := &fakePW{script: helloTurn}, &fakePW{script: noKey, model: "inference-server/lab/coder"}
+	m, base := endpointModule(t, f, e)
+	c := m.Conv.Create(nil, "")
+	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/lab/coder",
+		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
+	got := replyOf(m, c.ID)
+	want := "piko has no key for lab on this computer now. Run pw piko inference-servers auth lab"
+	if body := deref(got.Content); body != want {
+		t.Fatalf("reply %q", body)
+	}
+	if !strings.Contains(got.Reasoning, "What piko said: stream error: could not read the inference server token") {
+		t.Errorf("details %q", got.Reasoning)
+	}
+	if !strings.Contains(sse, "event: pwcode_endpoint_key") || !strings.Contains(sse, `"ours":false`) {
+		t.Errorf("no event for the page:\n%s", sse)
+	}
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
+	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
@@ -1616,7 +1617,7 @@ func (t *pwTurn) finish() {
 			cancel()
 		}
 	}
-	raw := ""
+	raw, noKey := "", ""
 	if t.signIn != nil && t.failed != "" && strings.TrimSpace(content) == "" {
 		raw, t.failed = firstNonEmpty(t.said, t.failed), ""
 		content = t.signIn.Message
@@ -1632,6 +1633,14 @@ func (t *pwTurn) finish() {
 			content = "Stopped."
 			t.emit("content", reqbody.O("text", content))
 		}
+	}
+	if t.failed != "" && strings.TrimSpace(content) == "" && t.link.Endpoint != "" && pikoinstall.KeyUnread(t.failed) {
+		// piko has no key for the chat's endpoint now: said in words, and
+		// over the composer the way to give it again.
+		said, ours := m.pikoNoKey(t.link.Endpoint)
+		noKey, t.failed, content = t.failed, "", said
+		t.emit("content", reqbody.O("text", content))
+		t.emit("pwcode_endpoint_key", reqbody.O("conversationId", t.convID, "name", t.link.Endpoint, "ours", ours, "message", said))
 	}
 	if t.failed != "" && strings.TrimSpace(content) == "" {
 		content = "piko did not finish this reply: " + t.failed
@@ -1671,6 +1680,15 @@ func (t *pwTurn) finish() {
 		reasoning += strings.TrimPrefix(said, "\n\n")
 		t.emit("reasoning", reqbody.O("text", said))
 		m.A.Log.Warn("piko chat turn did not finish: piko there is not signed in to ACTIVATE", "session", t.link.Session, "machine", t.machine, "why", raw)
+	}
+	if noKey != "" {
+		said := "What piko said: " + noKey
+		if reasoning != "" {
+			said = "\n\n" + said
+		}
+		reasoning += said
+		t.emit("reasoning", reqbody.O("text", said))
+		m.A.Log.Warn("piko chat turn did not finish: piko has no key for the endpoint", "session", t.link.Session, "endpoint", t.link.Endpoint)
 	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),

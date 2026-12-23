@@ -54,6 +54,10 @@ elif cmd == "list":
     # is said on standard error, and the rest listed.
     for name, e in sorted(d.items()):
         if "slow" in e.get("url", ""): time.sleep(3)
+        if "nokey" in e.get("url", ""):
+            # As piko 0.9.0 with its Keychain item gone: the list stops.
+            print("2026-12-23T11:15:07Z [ERROR] %s: inference server credential is unavailable on the session host" % name, file=sys.stderr)
+            sys.exit(1)
         if not e.get("models") and "down" in e.get("url", ""):
             print("%s: model discovery request failed" % name, file=sys.stderr)
         for md in e.get("models", []) or [{"id": "found"}] * ("up" in e.get("url", "")):
@@ -755,6 +759,30 @@ func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
 	}
 	if len(got.Models) != 1 || got.Models[0].ID != "inference-server/pin/fixed" || len(got.Failed) != 1 || !strings.Contains(got.Failed[0].Error, "lab.slow.example did not list its models within 1s") {
 		t.Fatalf("slow: %+v", got)
+	}
+	// piko's list stops whole at an endpoint whose key it cannot read: that
+	// one says how to give it again (in Settings where the Studio gave it,
+	// piko's command where the person added it), the endpoints before it
+	// and those with fixed models are listed, and one it did not get to says
+	// so.
+	os.WriteFile(b.m.ListFile(), []byte(`{"a": {"url": "https://a.up.example/v1"}, "b": {"url": "https://b.nokey.example/v1"}, "c": {"url": "https://c.up.example/v1"}, "d": {"url": "https://d.example/v1", "models": [{"id": "fixed"}]}}`), 0o600)
+	got.Models, got.Failed = nil, nil
+	json.Unmarshal(call(mux, "GET", "/api/piko/models", "").Body.Bytes(), &got)
+	ids = ids[:0]
+	for _, x := range got.Models {
+		ids = append(ids, x.ID)
+	}
+	said := map[string]string{}
+	for _, f := range got.Failed {
+		said[f.Endpoint] = f.Error
+	}
+	if !slices.Equal(ids, []string{"inference-server/d/fixed"}) || len(said) != 3 ||
+		said["b"] != "piko has no key for b on this computer now. Run pw piko inference-servers auth b" ||
+		said["a"] != "Not read, because piko stopped at b." || said["c"] != "Not read, because piko stopped at b." {
+		t.Fatalf("no key: %+v", got)
+	}
+	if s := NoKey("lab", true); s != "piko has no key for lab on this computer now. Give it the key again in Settings, piko." {
+		t.Errorf("handed over: %q", s)
 	}
 	// The proxy and certificate settings reach piko's commands; the
 	// Studio's keys do not.

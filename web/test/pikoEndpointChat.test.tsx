@@ -116,6 +116,21 @@ describe('a stop on an endpoint', () => {
     await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-moved')).toBeNull())
     expect(calls).toEqual([])
   })
+
+  it('without its key gives it again where the Studio handed it over, and names piko\'s command where the person added it', async () => {
+    const calls = serve(() => ({ status: 201, body: {} }))
+    const { unmount } = render(<EndpointStopNotice conversationId="c1" />)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, message: '' }))
+    expect(await screen.findByTestId('pwcode-endpoint-nokey')).toHaveTextContent('piko has no key for lab on this computer now.')
+    fireEvent.click(screen.getByRole('button', { name: 'Give it the key again' }))
+    await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-nokey')).toBeNull())
+    expect(calls).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab"}'])
+    unmount()
+    render(<EndpointStopNotice conversationId="c1" />)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'mine', ours: false, message: '' }))
+    expect(await screen.findByTestId('pwcode-endpoint-nokey')).toHaveTextContent('Run pw piko inference-servers auth mine')
+    expect(screen.queryByRole('button', { name: 'Give it the key again' })).toBeNull()
+  })
 })
 
 function Picker({ current, pick }: { current: string; pick: (onPick: (m: string) => boolean) => void }) {
