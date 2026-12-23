@@ -685,12 +685,25 @@ type pending struct {
 	ch      chan pendingResult
 	timer   *time.Timer
 	sent    time.Time
+	// wrote is closed once the request is written to the session.
+	wrote chan struct{}
 }
+
+// answerSettle is how long an answer to a request waits for the request's
+// write to finish: an account that answers what it has not read yet is
+// dropped with its session, and a write that has passed into the pipe
+// has only to be noted.
+var answerSettle = time.Second
 
 // stopAfter is how long a command runs before giving up on it ends its
 // session, which stops it on the host. One given up on sooner finishes
 // there and its answer is dropped, which costs less than a new session.
 var stopAfter = time.Second
+
+// writeGrace is how long a request given up on may still take to be
+// written before its session is dropped, as a system that stopped reading
+// holds the write.
+var writeGrace = 5 * time.Second
 
 type pendingResult struct {
 	r   Result
@@ -709,9 +722,10 @@ func deliver(pd *pending, r pendingResult) {
 type channel struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
-	// writeMu keeps the queue's order and the order requests are written
-	// in the same: answers are matched to the queue first in, first out.
-	writeMu sync.Mutex
+	// wlock, held by whoever writes, keeps the queue's order and the order
+	// requests are written in the same: answers are matched to the queue
+	// first in, first out. Its wait can be given up on (lockWrite).
+	wlock chan struct{}
 
 	mu    sync.Mutex
 	queue []*pending
@@ -733,6 +747,19 @@ type channel struct {
 }
 
 func (c *channel) markReady() { c.readyOnce.Do(func() { close(c.ready) }) }
+
+// lockWrite takes the session's write lock, or gives up when stop is
+// closed first.
+func (c *channel) lockWrite(stop <-chan struct{}) bool {
+	select {
+	case c.wlock <- struct{}{}:
+		return true
+	case <-stop:
+		return false
+	}
+}
+
+func (c *channel) unlockWrite() { <-c.wlock }
 
 // kill ends the session. Its input is closed first, which the loop on
 // the host reads as the end: it stops the command it runs and exits.
@@ -772,7 +799,7 @@ func (p *Pool) open(id, site, key string) (*channel, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
-	ch := &channel{cmd: cmd, stdin: stdin, last: time.Now(), ready: make(chan struct{})}
+	ch := &channel{cmd: cmd, stdin: stdin, last: time.Now(), ready: make(chan struct{}), wlock: make(chan struct{}, 1)}
 	errDone := make(chan struct{})
 	go func() {
 		defer close(errDone)
@@ -835,6 +862,24 @@ func (p *Pool) answer(ch *channel, line string) {
 		return
 	}
 	pd := ch.queue[0]
+	ch.mu.Unlock()
+	select {
+	case <-pd.wrote:
+	case <-time.After(answerSettle):
+		// An answer to what it has not read: the session's answers can no
+		// longer be matched to its requests, and its write holds the
+		// session. Dropped, which ends the write.
+		ch.mu.Lock()
+		ch.killed = true
+		ch.mu.Unlock()
+		ch.kill()
+		return
+	}
+	ch.mu.Lock()
+	if len(ch.queue) == 0 || ch.queue[0] != pd {
+		ch.mu.Unlock()
+		return
+	}
 	ch.queue = ch.queue[1:]
 	ch.mu.Unlock()
 	pd.timer.Stop()
@@ -914,13 +959,21 @@ func (p *Pool) Live(site, key string) bool {
 
 // pick is a session for the next request: an idle one, else a new one
 // while the host has fewer than the pool's most, else the shortest queue.
-func (p *Pool) pick(id, site, key string) (*channel, error) {
+func (p *Pool) pick(ctx context.Context, id, site, key string, limit <-chan time.Time) (*channel, error) {
 	for {
 		c, wait, err := p.pickNow(id, site, key)
 		if wait == nil {
 			return c, err
 		}
-		<-wait
+		// A request waits for a session still opening no longer than it
+		// is asked for, or its time limit.
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-limit:
+			return nil, errLimit
+		}
 		if p.IsDirect(site, key) {
 			return nil, errNowDirect
 		}
@@ -931,6 +984,9 @@ func (p *Pool) pick(id, site, key string) (*channel, error) {
 // which its login refused: Run sends it again as on a host known to run
 // only gufi_query.
 var errNowDirect = errors.New("the login runs only gufi_query")
+
+// errLimit is a request's time limit reached before it was sent.
+var errLimit = errors.New("the time limit was reached")
 
 // pickNow is pick's choice, or a session still opening to wait for: until
 // one session to a host has said it runs, no other is opened, so a login
@@ -1007,28 +1063,62 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		return Result{}, apierr.New(409, "%s", NoShell(site))
 	}
 	id := channelID(site, key)
-	c, err := p.pick(id, site, key)
+	// Every wait before the request is sent (a session opening, the
+	// session's write lock) ends with the request's limit and its caller.
+	start := time.Now()
+	limit := time.NewTimer(timeout)
+	defer limit.Stop()
+	timedOut := func() error {
+		return apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))
+	}
+	c, err := p.pick(ctx, id, site, key, limit.C)
 	if err == errNowDirect {
 		return p.Run(ctx, site, key, argv, timeout)
+	}
+	if err == errLimit {
+		return Result{}, timedOut()
 	}
 	if err != nil {
 		return Result{}, err
 	}
-	pd := &pending{argv: argv, timeout: timeout, ch: make(chan pendingResult, 1)}
+	pd := &pending{argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), wrote: make(chan struct{})}
 	enc := make([]string, len(argv))
 	for i, a := range argv {
 		enc[i] = "x" + base64.StdEncoding.EncodeToString([]byte(a))
 	}
-	c.writeMu.Lock()
+	stop := make(chan struct{})
+	ended := sync.OnceFunc(func() { close(stop) })
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-limit.C:
+		case <-stop:
+		}
+		ended()
+	}()
+	locked := c.lockWrite(stop)
+	ended()
 	c.mu.Lock()
 	c.picked--
+	if !locked {
+		c.mu.Unlock()
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		return Result{}, timedOut()
+	}
 	c.last = time.Now()
 	if c.dead || c.killed {
 		c.mu.Unlock()
-		c.writeMu.Unlock()
-		return p.Run(ctx, site, key, argv, timeout)
+		c.unlockWrite()
+		left := timeout - time.Since(start)
+		if left <= 0 {
+			return Result{}, timedOut()
+		}
+		return p.Run(ctx, site, key, argv, left)
 	}
-	pd.timer = time.AfterFunc(timeout, func() {
+	grace := writeGrace
+	drop := func() {
 		// A command that hangs leaves the loop busy: drop the session, and
 		// every request behind it with it.
 		c.mu.Lock()
@@ -1042,12 +1132,20 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		c.mu.Unlock()
 		deliver(pd, pendingResult{err: apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))})
 		c.kill()
-	})
+	}
+	pd.timer = time.AfterFunc(max(timeout-time.Since(start), 0), drop)
 	pd.sent = time.Now()
 	c.queue = append(c.queue, pd)
 	c.mu.Unlock()
-	c.stdin.Write([]byte(strings.Join(enc, " ") + "\n"))
-	c.writeMu.Unlock()
+	// Written beside the wait: a system that stops reading holds the
+	// write, never the caller past its time limit or giving up.
+	line := []byte(strings.Join(enc, " ") + "\n")
+	wrote := pd.wrote
+	go func() {
+		defer close(wrote)
+		defer c.unlockWrite()
+		c.stdin.Write(line)
+	}()
 	select {
 	case r := <-pd.ch:
 		return r.r, r.err
@@ -1057,6 +1155,21 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		// session ends, the loop stops what it runs when its input closes,
 		// and any request behind it fails as after a timeout. Otherwise the
 		// answer still comes and is dropped, and the session stays.
+		select {
+		case <-wrote:
+		default:
+			// Still being written, which may be only that the write has
+			// not run yet: the caller goes now, and the session is dropped
+			// only where the request is not written within the grace.
+			go func() {
+				select {
+				case <-wrote:
+				case <-time.After(grace):
+					drop()
+				}
+			}()
+			return Result{}, ctx.Err()
+		}
 		c.mu.Lock()
 		stop := len(c.queue) > 0 && c.queue[0] == pd && !c.killed && time.Since(pd.sent) >= stopAfter
 		if stop {
