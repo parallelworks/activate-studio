@@ -84,6 +84,26 @@ func (b *endpointBed) calls(t *testing.T) []string {
 	return strings.Split(strings.TrimSpace(string(d)), "\n")
 }
 
+// heldToken is the token piko holds for entry name: its file's, or on the
+// Keychain's way (every Mac) the last one given piko on its standard input.
+func (b *endpointBed) heldToken(t *testing.T, name string) string {
+	t.Helper()
+	h := b.m.readHanded()[name]
+	if h.Token != "keychain" {
+		tok, _ := os.ReadFile(h.File)
+		return strings.TrimSpace(string(tok))
+	}
+	d, _ := os.ReadFile(b.ran)
+	held := ""
+	for _, line := range strings.Split(string(d), "\n") {
+		args, rest, _ := strings.Cut(line, "|")
+		if f := strings.Fields(args); len(f) > 2 && (f[2] == "add" || f[2] == "auth") && f[len(f)-1] == name {
+			held, _, _ = strings.Cut(rest, "|")
+		}
+	}
+	return strings.TrimSpace(held)
+}
+
 func (b *endpointBed) list(t *testing.T) map[string]map[string]any {
 	t.Helper()
 	d, err := os.ReadFile(b.m.ListFile())
@@ -586,7 +606,7 @@ func TestARemovalIsNotLost(t *testing.T) {
 		if !b.m.Settled(10*time.Second) || name == "" || b.m.readHanded()[name].Remove {
 			t.Fatalf("the endpoint saved after the removal: %q %+v", name, b.m.readHanded())
 		}
-		if tok, _ := os.ReadFile(b.m.readHanded()[name].File); strings.TrimSpace(string(tok)) != "tok-saved-after" {
+		if tok := b.heldToken(t, name); tok != "tok-saved-after" {
 			t.Fatalf("token %q", tok)
 		}
 	})
