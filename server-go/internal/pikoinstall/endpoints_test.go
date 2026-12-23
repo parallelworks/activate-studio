@@ -48,8 +48,14 @@ elif cmd == "remove":
 elif cmd == "auth":
     pass
 elif cmd == "list":
+    import time
+    # As piko: fixed models, else the endpoint's; one that does not answer
+    # is said on standard error, and the rest listed.
     for name, e in sorted(d.items()):
-        for md in e.get("models", []):
+        if "slow" in e.get("url", ""): time.sleep(3)
+        if not e.get("models") and "down" in e.get("url", ""):
+            print("%s: model discovery request failed" % name, file=sys.stderr)
+        for md in e.get("models", []) or [{"id": "found"}] * ("up" in e.get("url", "")):
             print("inference-server/%s/%s" % (name, md["id"]))
     sys.exit(0)
 json.dump(d, open(f, "w"), indent=2)
@@ -709,5 +715,52 @@ func TestEndpointModelsForThePicker(t *testing.T) {
 	b.m.FindPW = func() string { return "" }
 	if w := call(mux, "GET", "/api/piko/models", ""); !strings.Contains(w.Body.String(), `"models":[]`) {
 		t.Fatalf("without piko: %s", w.Body)
+	}
+}
+
+// One endpoint that does not answer hides no other's models, and is said
+// in its own entry; piko slower than the limit gives the fixed models and
+// says the rest did not answer, within the limit; and piko's commands are
+// given the person's proxy and certificate settings, as the endpoint
+// daemon is.
+func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
+	skipWindows(t)
+	b := newEndpointBed(t, "")
+	mux := b.routed(t, nil)
+	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
+	os.WriteFile(b.m.ListFile(), []byte(`{"lab": {"url": "https://lab.up.example/v1"}, "box": {"url": "https://box.down.example/v1"}, "pin": {"url": "https://pin.example/v1", "models": [{"id": "fixed"}]}}`), 0o600)
+	var got struct {
+		Models []EndpointModel
+		Failed []EndpointError
+	}
+	json.Unmarshal(call(mux, "GET", "/api/piko/models", "").Body.Bytes(), &got)
+	ids := []string{}
+	for _, x := range got.Models {
+		ids = append(ids, x.ID)
+	}
+	if !slices.Equal(ids, []string{"inference-server/lab/found", "inference-server/pin/fixed"}) ||
+		len(got.Failed) != 1 || got.Failed[0].Endpoint != "box" || got.Failed[0].Error != "box.down.example did not list its models: model discovery request failed" {
+		t.Fatalf("%+v", got)
+	}
+	was := ListLimit
+	ListLimit = time.Second
+	t.Cleanup(func() { ListLimit = was })
+	os.WriteFile(b.m.ListFile(), []byte(`{"lab": {"url": "https://lab.slow.example/v1"}, "pin": {"url": "https://pin.example/v1", "models": [{"id": "fixed"}]}}`), 0o600)
+	start := time.Now()
+	got.Models, got.Failed = nil, nil
+	json.Unmarshal(call(mux, "GET", "/api/piko/models", "").Body.Bytes(), &got)
+	if time.Since(start) > 2500*time.Millisecond {
+		t.Fatalf("waited %s", time.Since(start))
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "inference-server/pin/fixed" || len(got.Failed) != 1 || !strings.Contains(got.Failed[0].Error, "lab.slow.example did not list its models within 1s") {
+		t.Fatalf("slow: %+v", got)
+	}
+	// The proxy and certificate settings reach piko's commands; the
+	// Studio's keys do not.
+	env := map[string]string{"HOME": b.home, "PATH": "/usr/bin:/bin", "HTTPS_PROXY": "http://proxy.example:3128", "SSL_CERT_FILE": "/etc/ca.pem", "PW_API_KEY": "pwt_studio"}
+	b.m.Getenv = func(k string) string { return env[k] }
+	got2 := strings.Join(b.m.commandEnv(), "\n")
+	if !strings.Contains(got2, "HTTPS_PROXY=http://proxy.example:3128") || !strings.Contains(got2, "SSL_CERT_FILE=/etc/ca.pem") || strings.Contains(got2, "PW_API_KEY") {
+		t.Fatalf("%s", got2)
 	}
 }

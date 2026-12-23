@@ -2,6 +2,7 @@ package chat
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
@@ -30,6 +31,7 @@ func (m *Module) endpointTarget(link *conversations.PWCodeLink, folder, model st
 	if !s.Daemon.EndpointsOn() {
 		return nil, pwErr(409, "This chat is on your endpoint "+server+", and this Studio does not run piko for endpoints now, so it is sent nothing.")
 	}
+	s.Daemon.SetLinkedEndpointURL(m.linkedEndpointURL)
 	t := &pwTarget{client: s.Daemon.Endpoint(), site: agentsites.Local, workspace: m.A.Cfg.KBRoot, endpoint: server, endpointModel: model}
 	switch {
 	case link != nil && link.Workspace != "":
@@ -91,13 +93,25 @@ func (m *Module) pwcodeEndpointRoutes(h func(pattern string, fn func(http.Respon
 		if c.PWCode.Endpoint == "" {
 			return pwErr(409, "This chat is not on an endpoint of piko's.")
 		}
-		now, err := pwSites().Daemon.AcceptEndpointURL(r.Context(), c.PWCode.Session)
+		// The address the person was shown: only that one is gone on at.
+		b, err := reqbody.Read(r)
+		if err != nil {
+			return pwErr(400, apiMessage(err))
+		}
+		to, _ := b.M()["to"].(string)
+		if to == "" {
+			return pwErr(400, "Which address? Send {\"to\": ...}, the address the person was shown.")
+		}
+		name, now, err := pwSites().Daemon.AcceptEndpointURL(r.Context(), c.PWCode.Session, to)
+		if mv := pwcode.EndpointMoved(err); mv != nil {
+			return writeProblemWith(w, http.StatusConflict, mv.Error(), "endpoint", mv.JSON())
+		}
 		if err != nil {
 			return pwErr(409, err.Error())
 		}
-		m.Conv.UpdatePWCode(c.ID, c.PWCode.Session, func(l *conversations.PWCodeLink) { l.EndpointURL = now })
-		m.A.Log.Info("piko chat: goes on at its endpoint's new address", "conversation", c.ID, "endpoint", c.PWCode.Endpoint, "host", hostOf(now))
-		return reqbody.OK(w, reqbody.O("endpoint", c.PWCode.Endpoint, "host", hostOf(now)))
+		m.Conv.UpdatePWCode(c.ID, c.PWCode.Session, func(l *conversations.PWCodeLink) { l.Endpoint, l.EndpointURL = name, now })
+		m.A.Log.Info("piko chat: goes on at its endpoint's new address", "conversation", c.ID, "endpoint", name, "host", hostOf(now))
+		return reqbody.OK(w, reqbody.O("endpoint", name, "host", hostOf(now)))
 	})
 	h("POST /api/chat/pwcode/{id}/move", m.pwcodeMove)
 	h("POST /api/chat/pwcode/endpoint/start-again", func(w http.ResponseWriter, r *http.Request) error {
@@ -149,7 +163,7 @@ func (m *Module) pwcodeMove(w http.ResponseWriter, r *http.Request) error {
 		return pwErr(409, "This chat is there already: pick the model in its menu.")
 	}
 	s := pwSites()
-	host := "ACTIVATE"
+	host, where := "ACTIVATE", "ACTIVATE"
 	if onEndpoint {
 		if s == nil || !s.Daemon.EndpointsOn() {
 			return pwErr(409, "This Studio runs no piko for endpoints.")
@@ -158,11 +172,14 @@ func (m *Module) pwcodeMove(w http.ResponseWriter, r *http.Request) error {
 		if u == "" {
 			return pwErr(409, "piko's list has no endpoint "+to+".")
 		}
-		host = hostOf(u)
+		host, where = hostOf(u), withoutUser(u)
 	}
 	said := MoveSentence(host)
-	if confirmed, _ := asked["confirmed"].(bool); !confirmed {
-		return reqbody.JSON(w, http.StatusConflict, reqbody.O("error", said, "move", reqbody.O("to", host, "sentence", said)))
+	// Moved only to where the sentence the person read said: "where" is
+	// that address, which the confirmation sends back.
+	shown, _ := asked["to"].(string)
+	if confirmed, _ := asked["confirmed"].(bool); !confirmed || shown != where {
+		return reqbody.JSON(w, http.StatusConflict, reqbody.O("error", said, "move", reqbody.O("to", where, "host", host, "sentence", said)))
 	}
 	m.Conv.UpdatePWCode(c.ID, c.PWCode.Session, func(l *conversations.PWCodeLink) {
 		l.Session, l.LastMessage, l.Owed, l.URL = "", "", nil, ""
@@ -170,4 +187,14 @@ func (m *Module) pwcodeMove(w http.ResponseWriter, r *http.Request) error {
 	})
 	m.A.Log.Info("piko chat: moved to another model's owner; its next message carries the chat so far", "conversation", c.ID, "from", firstNonEmpty(from, "ACTIVATE"), "to", firstNonEmpty(to, "ACTIVATE"), "host", host)
 	return reqbody.OK(w, reqbody.O("moved", true, "to", host, "model", model))
+}
+
+// withoutUser is u without a name and password.
+func withoutUser(u string) string {
+	p, err := url.Parse(u)
+	if err != nil || p.User == nil {
+		return u
+	}
+	p.User = nil
+	return p.String()
 }

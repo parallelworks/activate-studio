@@ -92,7 +92,7 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 			apierr.JSON(w, http.StatusOK, map[string]any{"models": []EndpointModel{}})
 			return
 		}
-		models, err := m.Models(r.Context())
+		models, failed, err := m.Models(r.Context())
 		if err != nil {
 			apierr.JSON(w, http.StatusOK, map[string]any{"models": []EndpointModel{}, "error": err.Error()})
 			return
@@ -100,7 +100,9 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 		if models == nil {
 			models = []EndpointModel{}
 		}
-		apierr.JSON(w, http.StatusOK, map[string]any{"models": models})
+		// failed: each endpoint that did not list its models, said in its
+		// own group of the picker.
+		apierr.JSON(w, http.StatusOK, map[string]any{"models": models, "failed": failed})
 	})
 	mux.HandleFunc("POST /api/piko/endpoints", func(w http.ResponseWriter, r *http.Request) {
 		if m.otherSite(r) {

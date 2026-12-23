@@ -3,7 +3,7 @@ import { Combobox } from '@parallelworks/ui'
 import { AllocationSelector, type BoundSetting, EffortPicker, useChat, useChatConfig } from '@parallelworks/ui/ai'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { describeError } from '../pwcode/describeError'
-import { type EndpointModel, endpointGroups, endpointLabel } from '../pwcode/endpoints'
+import { type EndpointModels, endpointGroups, endpointLabel } from '../pwcode/endpoints'
 import { useSavedPreference } from './parts'
 
 /** The model last chosen for a new session, kept in this browser. */
@@ -63,7 +63,7 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   onAccounts?: () => void
   /** The models of piko's own list of endpoints, listed under each
    *  endpoint's host, below ACTIVATE's. */
-  endpoints?: readonly EndpointModel[] | undefined
+  endpoints?: EndpointModels | undefined
   /** Takes a pick first; true where it did, so the picker does nothing
    *  more (a chat that moves to another model's owner says so first). */
   onPick?: ((value: string) => boolean) | undefined
@@ -94,10 +94,10 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   // The endpoints' groups go below ACTIVATE's, before the choice that reads
   // the lists again.
   const named = claudeNamed(picker.entries, machineName, !!onAccounts)
-  const groups = endpointGroups(endpoints ?? [])
+  const groups = endpointGroups(endpoints?.models ?? [], endpoints?.failed)
   const last = named.at(-1)
   const items = !groups.length ? named : last && !('items' in last) ? [...named.slice(0, -1), ...groups, last] : [...named, ...groups]
-  const label = (model.value && endpointLabel(endpoints ?? [], model.value)) || picker.label
+  const label = (model.value && endpointLabel(endpoints?.models ?? [], model.value)) || picker.label
   return (
     <>
       <Combobox

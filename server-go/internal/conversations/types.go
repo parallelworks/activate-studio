@@ -519,7 +519,7 @@ type PWCodeLink struct {
 	// Relay: the session runs on another of the person's machines and
 	// the chat drives it through the platform's relay as them, so it
 	// stays where it is (Site is then pwcode.RelaySite(Machine)).
-	Relay       bool   `json:"relay,omitempty"`
+	Relay bool `json:"relay,omitempty"`
 	// Endpoint is the endpoint of piko's list the session is on, by name,
 	// where the Studio's endpoint daemon holds it: the chat stays there,
 	// whatever the Studio's sign-in becomes, until the person picks

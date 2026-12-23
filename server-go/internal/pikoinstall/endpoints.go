@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
 // Endpoint is one entry of piko's own list (pw's
@@ -639,14 +640,22 @@ func (m *Module) inferenceOutput(ctx context.Context, args ...string) (string, e
 }
 
 func (m *Module) runPiko(ctx context.Context, stdin string, args ...string) (string, error) {
+	out, _, err := m.runPikoAll(ctx, 30*time.Second, stdin, args...)
+	return out, err
+}
+
+// runPikoAll is runPiko with a limit of its own, giving what piko wrote on
+// its standard error too. A command that took longer is an error that is
+// context.DeadlineExceeded.
+func (m *Module) runPikoAll(ctx context.Context, limit time.Duration, stdin string, args ...string) (string, string, error) {
 	pw := ""
 	if m.FindPW != nil {
 		pw = m.FindPW()
 	}
 	if pw == "" {
-		return "", errors.New("piko is not on this computer")
+		return "", "", errors.New("piko is not on this computer")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, pw, append([]string{"piko", "inference-servers"}, args...)...)
 	cmd.Env = m.commandEnv()
@@ -657,18 +666,20 @@ func (m *Module) runPiko(ctx context.Context, stdin string, args ...string) (str
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if ctx.Err() != nil {
-			return "", fmt.Errorf("piko did not answer within 30 s: %s", strings.Join(args[:1], " "))
+			return "", "", fmt.Errorf("piko did not answer within %s: %s: %w", limit, strings.Join(args[:1], " "), context.DeadlineExceeded)
 		}
-		return "", fmt.Errorf("piko refused it: %s", lastLine(out.String()+errs.String(), err))
+		return "", "", fmt.Errorf("piko refused it: %s", lastLine(out.String()+errs.String(), err))
 	}
-	return out.String(), nil
+	return out.String(), errs.String(), nil
 }
 
-// commandEnv is what a piko command the Studio runs is given.
+// commandEnv is what a piko command the Studio runs is given: what the
+// endpoint daemon is given (pwcode.EndpointEnvKeys), with the person's
+// proxy and certificate settings, since piko's list asks the endpoints;
+// and the session bus a Linux credential store is reached by.
 func (m *Module) commandEnv() []string {
 	var env []string
-	for _, k := range []string{"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR",
-		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+	for _, k := range append(slices.Clone(pwcode.EndpointEnvKeys), "DBUS_SESSION_BUS_ADDRESS") {
 		if v := m.Getenv(k); v != "" {
 			env = append(env, k+"="+v)
 		}
@@ -816,22 +827,48 @@ type EndpointModel struct {
 	Host     string `json:"host"`
 }
 
+// ListLimit is how long the picker's list waits for piko: its list asks
+// every endpoint without fixed models for them.
+var ListLimit = 10 * time.Second
+
+// EndpointError is an endpoint of piko's list that did not list its models.
+type EndpointError struct {
+	Endpoint string `json:"endpoint"`
+	Host     string `json:"host"`
+	Error    string `json:"error"`
+}
+
 // Models is every model of piko's list, as `pw piko inference-servers
-// list` gives them: an entry's fixed models, or the ones it last found.
-func (m *Module) Models(ctx context.Context) ([]EndpointModel, error) {
+// list` gives them: an entry's fixed models, or the ones its endpoint
+// lists, which piko asks it for each time. An endpoint that did not answer
+// is in failed, with what piko said, and hides no other's models; where
+// piko takes longer than ListLimit, the fixed models are given and every
+// other endpoint is said not to have answered.
+func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []EndpointError, err error) {
 	list, err := m.Endpoints()
 	if err != nil || len(list) == 0 {
-		return nil, err
+		return nil, nil, err
 	}
 	hosts := map[string]string{}
 	for _, e := range list {
 		hosts[e.Name] = e.Host
 	}
-	out, err := m.inferenceOutput(ctx, "list")
-	if err != nil {
-		return nil, err
+	out, errs, err := m.runPikoAll(ctx, ListLimit, "", "list")
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		for _, e := range list {
+			if len(e.Models) == 0 {
+				failed = append(failed, EndpointError{e.Name, e.Host, e.Host + " did not list its models within " + ListLimit.String() + "."})
+				continue
+			}
+			for _, md := range e.Models {
+				models = append(models, EndpointModel{ID: "inference-server/" + e.Name + "/" + md, Model: md, Endpoint: e.Name, Host: e.Host})
+			}
+		}
+		return models, failed, nil
 	}
-	var models []EndpointModel
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, line := range strings.Split(out, "\n") {
 		id := strings.TrimSpace(line)
 		rest, ok := strings.CutPrefix(id, "inference-server/")
@@ -844,5 +881,17 @@ func (m *Module) Models(ctx context.Context) ([]EndpointModel, error) {
 		}
 		models = append(models, EndpointModel{ID: id, Model: model, Endpoint: name, Host: hosts[name]})
 	}
-	return models, nil
+	// piko says "<name>: <why>" for each endpoint that did not answer.
+	for _, line := range strings.Split(errs, "\n") {
+		line = strings.TrimSpace(line)
+		if j := strings.Index(line, "] "); j >= 0 && strings.HasPrefix(line, "20") {
+			line = line[j+2:]
+		}
+		name, why, ok := strings.Cut(line, ": ")
+		if !ok || hosts[name] == "" || slices.ContainsFunc(failed, func(f EndpointError) bool { return f.Endpoint == name }) {
+			continue
+		}
+		failed = append(failed, EndpointError{name, hosts[name], hosts[name] + " did not list its models: " + why})
+	}
+	return models, failed, nil
 }

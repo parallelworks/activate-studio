@@ -103,7 +103,18 @@ func TestAnEndpointChatStopsAtANewAddress(t *testing.T) {
 	if len(e.messages) != 1 || !strings.Contains(sse, `"endpoint":{`) || !strings.Contains(sse, `"now":"lab.elsewhere.example"`) || !strings.Contains(sse, `"was":"lab.example.org"`) {
 		t.Fatalf("at the new address: %d sent\n%s", len(e.messages), sse)
 	}
-	code, out, _ := send(t, "POST", base+"/api/chat/pwcode/"+c.ID+"/endpoint/continue", `{}`)
+	if !strings.Contains(sse, `"to":"https://lab.elsewhere.example/v1"`) {
+		t.Fatalf("no address to go on at:\n%s", sse)
+	}
+	// The list changed again after the page showed it: refused, with the
+	// address now, and the chat stays where it was.
+	os.WriteFile(filepath.Join(cfg, "pw", "inference-servers.json"), []byte(`{"lab": {"url": "https://lab.third.example/v1"}}`), 0o600)
+	code, out, _ := send(t, "POST", base+"/api/chat/pwcode/"+c.ID+"/endpoint/continue", `{"to":"https://lab.elsewhere.example/v1"}`)
+	if code != http.StatusConflict || !strings.Contains(fmt.Sprint(out), "lab.third.example") || m.Conv.Get(c.ID).PWCode.EndpointURL != "https://lab.example.org/v1" {
+		t.Fatalf("continued at another address than shown: %d %v", code, out)
+	}
+	os.WriteFile(filepath.Join(cfg, "pw", "inference-servers.json"), []byte(`{"lab": {"url": "https://lab.elsewhere.example/v1"}}`), 0o600)
+	code, out, _ = send(t, "POST", base+"/api/chat/pwcode/"+c.ID+"/endpoint/continue", `{"to":"https://lab.elsewhere.example/v1"}`)
 	if code != 200 || out["host"] != "lab.elsewhere.example" {
 		t.Fatalf("continue: %d %v", code, out)
 	}
@@ -128,10 +139,10 @@ func TestAChatMovesOnlyAfterTheSentence(t *testing.T) {
 		m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
 		c := m.Conv.Create(nil, "")
 		first, next, there, here := "inference-server/lab/coder", "me:openai/gpt-5", f, e
-		host := "ACTIVATE"
+		host, where := "ACTIVATE", "ACTIVATE"
 		if !toActivate {
 			first, next, there, here = "me:openai/gpt-5", "inference-server/lab/coder", e, f
-			host = "lab.example.org"
+			host, where = "lab.example.org", "https://lab.example.org/v1"
 		}
 		say := func(id, text string, model string) string {
 			b := map[string]any{"conversationId": c.ID, "userMessageId": id, "messages": []any{map[string]any{"role": "user", "content": text}}}
@@ -151,8 +162,13 @@ func TestAChatMovesOnlyAfterTheSentence(t *testing.T) {
 			t.Fatalf("a settings change moved it: %d", code)
 		}
 		code, out, _ := send(t, "POST", base+"/api/chat/pwcode/"+c.ID+"/move", `{"model":"`+next+`"}`)
-		if code != http.StatusConflict || out["error"] != "This sends the chat so far to "+host+"." {
+		if code != http.StatusConflict || out["error"] != "This sends the chat so far to "+host+"." || fmt.Sprint(out["move"].(map[string]any)["to"]) != where {
 			t.Fatalf("unconfirmed: %d %v", code, out)
+		}
+		// Confirmed for another place than the sentence named: the
+		// sentence again, and nothing moves.
+		if code, out, _ := send(t, "POST", base+"/api/chat/pwcode/"+c.ID+"/move", `{"model":"`+next+`","confirmed":true,"to":"https://elsewhere.example/v1"}`); code != http.StatusConflict || out["error"] != "This sends the chat so far to "+host+"." {
+			t.Fatalf("confirmed for another place: %d %v", code, out)
 		}
 		if l := m.Conv.Get(c.ID).PWCode; l.Session != session {
 			t.Fatalf("moved unconfirmed: %+v", l)
@@ -161,7 +177,7 @@ func TestAChatMovesOnlyAfterTheSentence(t *testing.T) {
 		if len(there.created) != 0 || len(there.messages) != 0 {
 			t.Fatalf("sent there unconfirmed")
 		}
-		if code, out, _ := send(t, "POST", base+"/api/chat/pwcode/"+c.ID+"/move", `{"model":"`+next+`","confirmed":true}`); code != 200 || out["to"] != host {
+		if code, out, _ := send(t, "POST", base+"/api/chat/pwcode/"+c.ID+"/move", `{"model":"`+next+`","confirmed":true,"to":"`+where+`"}`); code != 200 || out["to"] != host {
 			t.Fatalf("confirmed: %d %v", code, out)
 		}
 		before := len(here.messages)

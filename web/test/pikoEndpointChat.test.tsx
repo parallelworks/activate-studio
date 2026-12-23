@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PIKO_OFFER_EVENT } from '../src/pwcode/pikoOffer'
 import {
-  clearEndpointStop, endpointGroups, endpointOf, endpointStopOf, EndpointStopNotice, sessionKey, setEndpointStop, useMovePick,
+  clearEndpointStop, forgetEndpointModels, useEndpointModels, endpointGroups, endpointOf, endpointStopOf, EndpointStopNotice, sessionKey, setEndpointStop, useMovePick,
 } from '../src/pwcode/endpoints'
 
 afterEach(() => { vi.unstubAllGlobals(); clearEndpointStop('c1'); clearEndpointStop(sessionKey('s1')) })
@@ -34,10 +35,36 @@ describe('the models of piko\'s list', () => {
   })
 })
 
+describe('the picker\'s list of them', () => {
+  it('says an endpoint that did not answer in its own group, and hides no other', () => {
+    const groups = endpointGroups(
+      [{ id: 'inference-server/lab/coder', model: 'coder', endpoint: 'lab', host: 'lab.example.org' }],
+      [{ endpoint: 'box', host: 'box.example', error: 'box.example did not list its models: model discovery request failed' }],
+    )
+    expect(groups.map(g => [g.label, g.description, g.items.map(i => [i.label, !!i.disabled])])).toEqual([
+      ['lab.example.org', 'Your endpoint lab', [['coder', false]]],
+      ['box.example', 'box.example did not list its models: model discovery request failed', [['No models listed', true]]],
+    ])
+  })
+
+  it('is kept a minute: back in front asks nothing, an endpoint handed over asks again', async () => {
+    forgetEndpointModels()
+    const calls = serve(() => ({ status: 200, body: { models: [{ id: 'inference-server/lab/coder', model: 'coder', endpoint: 'lab', host: 'lab.example.org' }], failed: [] } }))
+    function Shown() { const e = useEndpointModels(); return <span data-testid="n">{e.models.length}</span> }
+    render(<Shown />)
+    await waitFor(() => expect(screen.getByTestId('n')).toHaveTextContent('1'))
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(calls).toEqual(['GET /api/piko/models'])
+    act(() => { window.dispatchEvent(new Event(PIKO_OFFER_EVENT)) })
+    await waitFor(() => expect(calls).toHaveLength(2))
+  })
+})
+
 describe('a stop on an endpoint', () => {
   it('is read from a stream\'s error and a session route\'s 409', () => {
-    expect(endpointStopOf({ message: 'moved', endpoint: { session: 's1', name: 'lab', was: 'a.example', now: 'b.example' } }))
-      .toEqual({ kind: 'moved', session: 's1', name: 'lab', was: 'a.example', now: 'b.example', message: 'moved' })
+    expect(endpointStopOf({ message: 'moved', endpoint: { session: 's1', name: 'lab', was: 'a.example', now: 'b.example', to: 'https://b.example/v1' } }))
+      .toEqual({ kind: 'moved', session: 's1', name: 'lab', was: 'a.example', now: 'b.example', to: 'https://b.example/v1', message: 'moved' })
+    expect(endpointStopOf({ endpoint: { name: 'home', wasName: 'lab', was: 'a.example', now: 'b.example' } })).toMatchObject({ name: 'home', wasName: 'lab' })
     expect(endpointStopOf({ error: 'gone', endpoint: { name: 'lab' } })).toMatchObject({ kind: 'moved', name: 'lab', now: '' })
     expect(endpointStopOf({ message: 'signed in', endpointDaemon: { signIn: true } })).toEqual({ kind: 'signIn', message: 'signed in' })
     expect(endpointStopOf({ message: 'other' })).toBeUndefined()
@@ -46,20 +73,43 @@ describe('a stop on an endpoint', () => {
   it('names both hosts, and goes on at the new one only when the person says', async () => {
     const calls = serve(() => ({ status: 200, body: { ok: true } }))
     render(<EndpointStopNotice conversationId="c1" />)
-    act(() => setEndpointStop('c1', { kind: 'moved', name: 'lab', was: 'a.example', now: 'b.example', message: '' }))
+    act(() => setEndpointStop('c1', { kind: 'moved', name: 'lab', was: 'a.example', now: 'b.example', to: 'https://b.example/v1', message: '' }))
     const notice = await screen.findByTestId('pwcode-endpoint-moved')
     expect(notice).toHaveTextContent('This chat was sent to a.example')
     expect(notice).toHaveTextContent('b.example: nothing was sent there')
     expect(calls).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Continue on b.example' }))
     await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-moved')).toBeNull())
-    expect(calls).toEqual(['POST /api/chat/pwcode/c1/endpoint/continue'])
+    expect(calls).toEqual(['POST /api/chat/pwcode/c1/endpoint/continue {"to":"https://b.example/v1"}'])
+  })
+
+  it('at another address by the time the person goes on, says that one and asks again', async () => {
+    let n = 0
+    const calls = serve(() => (n++ === 0
+      ? { status: 409, body: { error: 'moved again', endpoint: { name: 'lab', was: 'a.example', now: 'c.example', to: 'https://c.example/v1' } } }
+      : { status: 200, body: {} }))
+    render(<EndpointStopNotice conversationId="c1" />)
+    act(() => setEndpointStop('c1', { kind: 'moved', name: 'lab', was: 'a.example', now: 'b.example', to: 'https://b.example/v1', message: '' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue on b.example' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue on c.example' }))
+    await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-moved')).toBeNull())
+    expect(calls).toEqual([
+      'POST /api/chat/pwcode/c1/endpoint/continue {"to":"https://b.example/v1"}',
+      'POST /api/chat/pwcode/c1/endpoint/continue {"to":"https://c.example/v1"}',
+    ])
+  })
+
+  it('of a session moved to another endpoint names both', async () => {
+    serve(() => ({ status: 200, body: {} }))
+    render(<EndpointStopNotice conversationId="c1" />)
+    act(() => setEndpointStop('c1', { kind: 'moved', name: 'home', wasName: 'lab', was: 'a.example', now: 'b.example', to: 'https://b.example/v1', message: '' }))
+    expect(await screen.findByTestId('pwcode-endpoint-moved')).toHaveTextContent('This chat was on your endpoint lab (a.example). Its session is on home at b.example now')
   })
 
   it('met by a session\'s own view shows in its chat, and Not now sends nothing', async () => {
     const calls = serve(() => ({ status: 200, body: {} }))
     render(<EndpointStopNotice conversationId="c1" sessionId="s1" />)
-    act(() => setEndpointStop(sessionKey('s1'), { kind: 'moved', name: 'lab', was: 'a.example', now: '', message: '' }))
+    act(() => setEndpointStop(sessionKey('s1'), { kind: 'moved', name: 'lab', was: 'a.example', now: '', to: '', message: '' }))
     expect(await screen.findByTestId('pwcode-endpoint-moved')).toHaveTextContent("piko's list has no endpoint lab")
     expect(screen.queryByRole('button', { name: /Continue/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
@@ -75,7 +125,7 @@ function Picker({ current, pick }: { current: string; pick: (onPick: (m: string)
 
 describe('a pick that crosses to another model\'s owner', () => {
   it('says what it sends first, and moves the chat only on the person\'s word', async () => {
-    const calls = serve((_, b) => (b.confirmed ? { status: 200, body: { moved: true } } : { status: 409, body: { error: SENTENCE, move: { to: 'lab.example.org', sentence: SENTENCE } } }))
+    const calls = serve((_, b) => (b.confirmed ? { status: 200, body: { moved: true } } : { status: 409, body: { error: SENTENCE, move: { to: 'https://lab.example.org/v1', sentence: SENTENCE } } }))
     const moved = vi.fn()
     window.addEventListener('ade:chat-answered', moved)
     let taken: boolean | undefined
@@ -89,7 +139,30 @@ describe('a pick that crosses to another model\'s owner', () => {
     expect(screen.queryByTestId('pwcode-move')).toBeNull()
     expect(calls).toEqual([
       'POST /api/chat/pwcode/c1/move {"model":"inference-server/lab/coder","confirmed":false}',
-      'POST /api/chat/pwcode/c1/move {"model":"inference-server/lab/coder","confirmed":true}',
+      'POST /api/chat/pwcode/c1/move {"model":"inference-server/lab/coder","confirmed":true,"to":"https://lab.example.org/v1"}',
+    ])
+    window.removeEventListener('ade:chat-answered', moved)
+  })
+
+  it('to a place that changed after the sentence says the new one, and moves nothing', async () => {
+    const OTHER = 'This sends the chat so far to lab2.example.org.'
+    let n = 0
+    const calls = serve(() => (n++ < 2
+      ? { status: 409, body: { error: n === 1 ? SENTENCE : OTHER, move: n === 1 ? { to: 'https://lab.example.org/v1', sentence: SENTENCE } : { to: 'https://lab2.example.org/v1', sentence: OTHER } } }
+      : { status: 200, body: { moved: true } }))
+    const moved = vi.fn()
+    window.addEventListener('ade:chat-answered', moved)
+    render(<Picker current="gpt-oss-120b" pick={p => { p('inference-server/lab/coder') }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'pick' }))
+    expect(await screen.findByTestId('pwcode-move')).toHaveTextContent(SENTENCE)
+    fireEvent.click(screen.getByRole('button', { name: 'Move the chat' }))
+    await waitFor(() => expect(screen.getByTestId('pwcode-move')).toHaveTextContent(OTHER))
+    expect(moved).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Move the chat' }))
+    await waitFor(() => expect(moved).toHaveBeenCalled())
+    expect(calls.slice(1)).toEqual([
+      'POST /api/chat/pwcode/c1/move {"model":"inference-server/lab/coder","confirmed":true,"to":"https://lab.example.org/v1"}',
+      'POST /api/chat/pwcode/c1/move {"model":"inference-server/lab/coder","confirmed":true,"to":"https://lab2.example.org/v1"}',
     ])
     window.removeEventListener('ade:chat-answered', moved)
   })

@@ -22,27 +22,50 @@ export function endpointOf(model: string | null | undefined): string {
   return model.length > PREFIX.length + name.length + 1 ? name : ''
 }
 
-let models: EndpointModel[] = []
+/** An endpoint of piko's list that did not list its models. */
+export interface EndpointFailure { endpoint: string; host: string; error: string }
+
+/** What piko's list gave: its models, and the endpoints that did not answer. */
+export interface EndpointModels { models: EndpointModel[]; failed: EndpointFailure[] }
+
+const NONE: EndpointModels = { models: [], failed: [] }
+let known: EndpointModels = NONE
+let readAt = 0
 let reading: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
-function read(): Promise<void> {
-  reading ??= fetch('/api/piko/models')
-    .then(r => (r.ok ? r.json() : { models: [] }))
-    .then((d: { models?: EndpointModel[] }) => { models = d.models ?? []; for (const l of [...listeners]) l() })
+/** How long an answer is kept: piko's list asks every endpoint without
+ *  fixed models each time. */
+export const KEEP_MS = 60_000
+/** How long a read is waited for; the picker never waits for it. */
+const READ_MS = 12_000
+
+function read(force = false): Promise<void> {
+  if (!force && readAt && Date.now() - readAt < KEEP_MS) return Promise.resolve()
+  reading ??= fetch('/api/piko/models', { signal: AbortSignal.timeout(READ_MS) })
+    .then(r => (r.ok ? r.json() : NONE))
+    .then((d: Partial<EndpointModels>) => {
+      known = { models: d.models ?? [], failed: d.failed ?? [] }
+      readAt = Date.now()
+      for (const l of [...listeners]) l()
+    })
     .catch(() => {})
     .finally(() => { reading = null })
   return reading
 }
 
+/** Forgets the kept answer (tests). */
+export function forgetEndpointModels(): void { known = NONE; readAt = 0 }
+
 /** The models of piko's list, read again when piko's state may have
- *  changed (an endpoint handed over, removed) and when the page is back in
- *  front, as a terminal may have changed the list. */
-export function useEndpointModels(): readonly EndpointModel[] {
-  const list = useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l) } }, () => models)
+ *  changed (an endpoint handed over, removed), and when the page is back in
+ *  front once the kept answer is a minute old, as a terminal may have
+ *  changed the list. */
+export function useEndpointModels(): EndpointModels {
+  const list = useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l) } }, () => known)
   useEffect(() => {
     void read()
-    const again = () => { void read() }
+    const again = () => { void read(true) }
     const back = () => { if (document.visibilityState === 'visible') void read() }
     window.addEventListener(PIKO_OFFER_EVENT, again)
     document.addEventListener('visibilitychange', back)
@@ -51,13 +74,21 @@ export function useEndpointModels(): readonly EndpointModel[] {
   return list
 }
 
-/** The picker's groups of endpoint models: one per host, below ACTIVATE's. */
-export function endpointGroups(list: readonly EndpointModel[]): PwCodeModelGroup[] {
+/** The picker's groups of endpoint models: one per host, below ACTIVATE's.
+ *  An endpoint that did not list its models has its group too, which says
+ *  why, with nothing to pick in it. */
+export function endpointGroups(list: readonly EndpointModel[], failed: readonly EndpointFailure[] = []): PwCodeModelGroup[] {
   const byHost = new Map<string, PwCodeModelGroup>()
   for (const m of list) {
     const g = byHost.get(m.host) ?? { label: m.host, description: `Your endpoint ${m.endpoint}`, items: [] }
     g.items.push({ value: m.id, label: m.model })
     byHost.set(m.host, g)
+  }
+  for (const f of failed) {
+    const g = byHost.get(f.host) ?? { label: f.host, items: [] }
+    g.description = f.error
+    if (!g.items.length) g.items.push({ value: `inference-server/${f.endpoint}/`, label: 'No models listed', disabled: true })
+    byHost.set(f.host, g)
   }
   return [...byHost.values()]
 }
@@ -69,21 +100,24 @@ export function endpointLabel(list: readonly EndpointModel[], model: string): st
 }
 
 /** POST /api/chat/pwcode/{id}/move: unconfirmed, the sentence it would
- *  say; confirmed, the move. */
-export async function moveChat(conversationId: string, model: string, confirmed: boolean): Promise<{ sentence?: string; moved?: boolean; error?: string }> {
+ *  say and the place it names (to); confirmed for that place, the move. A
+ *  place that is another by then answers the new sentence, and nothing
+ *  moves. */
+export async function moveChat(conversationId: string, model: string, to?: string): Promise<{ sentence?: string; to?: string; moved?: boolean; error?: string }> {
   const r = await fetch(`/api/chat/pwcode/${encodeURIComponent(conversationId)}/move`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, confirmed }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(to === undefined ? { model, confirmed: false } : { model, confirmed: true, to }),
   })
-  const d = (await r.json().catch(() => ({}))) as { error?: string; move?: { sentence?: string }; moved?: boolean }
+  const d = (await r.json().catch(() => ({}))) as { error?: string; move?: { sentence?: string; to?: string }; moved?: boolean }
   if (r.ok) return { moved: !!d.moved }
-  if (r.status === 409 && d.move?.sentence) return { sentence: d.move.sentence }
+  if (r.status === 409 && d.move?.sentence) return { sentence: d.move.sentence, to: d.move.to ?? '' }
   return { error: d.error ?? `The Studio answered ${r.status}.` }
 }
 
 /** What a send on an endpoint stopped at: its address changed in piko's
  *  list (moved), or a sign-in left in the endpoint daemon's empty folder. */
 export type EndpointStop =
-  | { kind: 'moved'; session?: string; name: string; was: string; now: string; message: string }
+  | { kind: 'moved'; session?: string; name: string; wasName?: string; was: string; now: string; to: string; message: string }
   | { kind: 'signIn'; message: string }
 
 const stops = new Map<string, EndpointStop>()
@@ -111,11 +145,14 @@ export function useEndpointStop(conversationId: string | null | undefined, sessi
 
 /** The stop an answer from the Studio carries, if any: a stream's error
  *  event or a session route's 409. */
-export function endpointStopOf(payload: { message?: string; error?: string; endpoint?: { session?: string; name?: string; was?: string; now?: string }; endpointDaemon?: { signIn?: boolean } } | null | undefined): EndpointStop | undefined {
+export function endpointStopOf(payload: { message?: string; error?: string; endpoint?: { session?: string; name?: string; wasName?: string; was?: string; now?: string; to?: string }; endpointDaemon?: { signIn?: boolean } } | null | undefined): EndpointStop | undefined {
   const message = String(payload?.message ?? payload?.error ?? '')
   if (payload?.endpoint?.name) {
     const e = payload.endpoint
-    return { kind: 'moved', name: e.name ?? '', was: e.was ?? '', now: e.now ?? '', message, ...(e.session ? { session: e.session } : {}) }
+    return {
+      kind: 'moved', name: e.name ?? '', was: e.was ?? '', now: e.now ?? '', to: e.to ?? '', message,
+      ...(e.wasName && e.wasName !== e.name ? { wasName: e.wasName } : {}), ...(e.session ? { session: e.session } : {}),
+    }
   }
   if (payload?.endpointDaemon?.signIn) return { kind: 'signIn', message }
   return undefined
@@ -132,12 +169,15 @@ export function EndpointStopNotice({ conversationId, sessionId }: { conversation
   useEffect(() => { setError('') }, [stop])
   if (!stop || !conversationId) return null
   const clear = () => { clearEndpointStop(conversationId); if (sessionId) clearEndpointStop(sessionKey(sessionId)) }
-  const run = async (url: string, after: () => void) => {
+  const run = async (url: string, body: unknown, after: () => void) => {
     setBusy(true); setError('')
     try {
-      const r = await fetch(url, { method: 'POST' })
-      const d = (await r.json().catch(() => ({}))) as { error?: string }
-      if (!r.ok) throw new Error(d.error ?? `The Studio answered ${r.status}.`)
+      const r = await fetch(url, { method: 'POST', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
+      const d = (await r.json().catch(() => ({}))) as Parameters<typeof endpointStopOf>[0] & { error?: string }
+      // The list has another address by now: that one is said, and asked.
+      const again = r.status === 409 ? endpointStopOf(d) : undefined
+      if (again) { setEndpointStop(conversationId, again); return }
+      if (!r.ok) throw new Error(d?.error ?? `The Studio answered ${r.status}.`)
       after()
       clear()
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy(false) }
@@ -148,7 +188,7 @@ export function EndpointStopNotice({ conversationId, sessionId }: { conversation
         <Callout variant="bar" tone="warning" title="piko for your endpoint found a sign-in">
           <p>{stop.message} Starting it again sets that folder aside and gives piko a new, empty one; this chat&apos;s session is not in it.</p>
           <span className="pwcode-restart">
-            <Button variant="secondary" size="sm" disabled={busy} onClick={() => void run('/api/chat/pwcode/endpoint/start-again', () => {})}>{busy ? 'Starting…' : 'Start piko again'}</Button>
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => void run('/api/chat/pwcode/endpoint/start-again', null, () => {})}>{busy ? 'Starting…' : 'Start piko again'}</Button>
             {error && <span className="muted" role="alert">{error}</span>}
           </span>
         </Callout>
@@ -157,13 +197,17 @@ export function EndpointStopNotice({ conversationId, sessionId }: { conversation
   }
   return (
     <div className="cred-banner pwcode-notice" data-testid="pwcode-endpoint-moved">
-      <Callout variant="bar" tone="warning" title={stop.now ? `Your endpoint ${stop.name} has a new address` : `piko's list has no endpoint ${stop.name}`}>
-        <p>{stop.now
-          ? <>This chat was sent to {stop.was}. piko&apos;s list now sends {stop.name} to <strong>{stop.now}</strong>: nothing was sent there.</>
-          : <>Nothing was sent. Add {stop.name} to piko&apos;s list again, or pick another model for this chat.</>}</p>
+      <Callout variant="bar" tone="warning" title={!stop.now ? `piko's list has no endpoint ${stop.name}` : stop.wasName ? `This chat's session is on your endpoint ${stop.name} now` : `Your endpoint ${stop.name} has a new address`}>
+        <p>{!stop.now
+          ? <>Nothing was sent. Add {stop.name} to piko&apos;s list again, or pick another model for this chat.</>
+          : stop.wasName
+            ? <>This chat was on your endpoint {stop.wasName}{stop.was ? <> ({stop.was})</> : null}. Its session is on {stop.name} at <strong>{stop.now}</strong> now: nothing was sent there.</>
+            : stop.was
+              ? <>This chat was sent to {stop.was}. piko&apos;s list now sends {stop.name} to <strong>{stop.now}</strong>: nothing was sent there.</>
+              : <>The Studio does not know where this chat was sent before. piko&apos;s list sends {stop.name} to <strong>{stop.now}</strong>: nothing was sent there.</>}</p>
         <span className="pwcode-restart">
           {stop.now && <Button variant="secondary" size="sm" disabled={busy}
-            onClick={() => void run(`/api/chat/pwcode/${encodeURIComponent(conversationId)}/endpoint/continue`, () => {})}>{busy ? 'Continuing…' : `Continue on ${stop.now}`}</Button>}
+            onClick={() => void run(`/api/chat/pwcode/${encodeURIComponent(conversationId)}/endpoint/continue`, { to: stop.to }, () => {})}>{busy ? 'Continuing…' : `Continue on ${stop.now}`}</Button>}
           <Button variant="ghost" size="sm" disabled={busy} onClick={clear}>Not now</Button>
           {error && <span className="muted" role="alert">{error}</span>}
         </span>
@@ -182,14 +226,14 @@ export function chatMoved(conversationId: string): void {
  *  endpoint, or none) is the session's to take; one that
  *  crosses moves the chat, and says first what that sends. */
 export function useMovePick(conversationId: string | null | undefined, current: string | null | undefined) {
-  const [asked, setAsked] = useState<{ model: string; sentence: string } | null>(null)
+  const [asked, setAsked] = useState<{ model: string; sentence: string; to: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const onPick = (model: string): boolean => {
     if (!conversationId || !model || endpointOf(model) === endpointOf(current)) return false
     setError('')
-    void moveChat(conversationId, model, false).then(r => {
-      if (r.sentence) setAsked({ model, sentence: r.sentence })
+    void moveChat(conversationId, model).then(r => {
+      if (r.sentence) setAsked({ model, sentence: r.sentence, to: r.to ?? '' })
       else if (r.error) setError(r.error)
     })
     return true
@@ -197,7 +241,9 @@ export function useMovePick(conversationId: string | null | undefined, current: 
   const confirm = async () => {
     if (!conversationId || !asked) return
     setBusy(true); setError('')
-    const r = await moveChat(conversationId, asked.model, true).finally(() => setBusy(false))
+    const r = await moveChat(conversationId, asked.model, asked.to).finally(() => setBusy(false))
+    // Another place by now: its sentence is asked instead.
+    if (r.sentence) { setAsked({ model: asked.model, sentence: r.sentence, to: r.to ?? '' }); return }
     if (r.error) { setError(r.error); return }
     setAsked(null)
     chatMoved(conversationId)

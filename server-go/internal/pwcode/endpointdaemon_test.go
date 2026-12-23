@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -537,7 +538,7 @@ func TestEndpointSessionKeepsItsAddress(t *testing.T) {
 	if _, err := CreateSession(ctx, e, endpointSession("inference-server/lab/coder")); err != nil {
 		t.Fatal(err)
 	}
-	if name, u := b.s.EndpointURL("e1"); name != "lab" || u != "https://lab.example.org/v1" {
+	if name, u, err := b.s.EndpointURL("e1"); err != nil || name != "lab" || u != "https://lab.example.org/v1" {
 		t.Fatalf("kept %q %q", name, u)
 	}
 	send := func() error {
@@ -560,7 +561,10 @@ func TestEndpointSessionKeepsItsAddress(t *testing.T) {
 			t.Fatalf("sent at the new address: %s", got)
 		}
 	}
-	if now, err := b.s.AcceptEndpointURL(ctx, "e1"); err != nil || now != "https://lab.elsewhere.example/v1" {
+	if to := jsonv.String(jsonv.Path(mv.JSON(), "to")); to != "https://lab.elsewhere.example/v1" {
+		t.Fatalf("to: %q", to)
+	}
+	if _, now, err := b.s.AcceptEndpointURL(ctx, "e1", "https://lab.elsewhere.example/v1"); err != nil || now != "https://lab.elsewhere.example/v1" {
 		t.Fatalf("continue: %q %v", now, err)
 	}
 	if err := send(); err != nil {
@@ -570,7 +574,128 @@ func TestEndpointSessionKeepsItsAddress(t *testing.T) {
 	if mv := EndpointMoved(send()); mv == nil || mv.Now != "" || !strings.Contains(mv.Error(), "no endpoint lab") {
 		t.Fatalf("gone: %v", mv)
 	}
-	if _, err := b.s.AcceptEndpointURL(ctx, "e1"); EndpointMoved(err) == nil {
+	if _, _, err := b.s.AcceptEndpointURL(ctx, "e1", ""); EndpointMoved(err) == nil {
 		t.Fatalf("continued to nothing: %v", err)
+	}
+}
+
+// A session moved to another endpoint in a terminal is another owner: the
+// send stops, naming both endpoints, until the person goes on there.
+func TestEndpointSessionMovedToAnotherEndpointStops(t *testing.T) {
+	b := newEndpointBed(t, nil)
+	ctx := context.Background()
+	e := b.s.Endpoint()
+	cfg := b.env["XDG_CONFIG_HOME"]
+	writeEndpointList(t, cfg, map[string]string{"lab": "https://lab.example.org/v1", "home": "https://gpu.home.example/v1"})
+	if _, err := CreateSession(ctx, e, endpointSession("inference-server/lab/coder")); err != nil {
+		t.Fatal(err)
+	}
+	// In a terminal: the session's model is home's now.
+	b.stand.mu.Lock()
+	b.stand.models["e1"] = "inference-server/home/big"
+	b.stand.mu.Unlock()
+	b.stand.took()
+	_, err := e.Call(ctx, "POST", "/v1/sessions/e1/messages", jsonv.NewObject("text", "secret"), 0)
+	mv := EndpointMoved(err)
+	if mv == nil || mv.Name != "home" || mv.WasName != "lab" || !strings.Contains(mv.Error(), "on your endpoint lab (lab.example.org)") || !strings.Contains(mv.Error(), "on home (gpu.home.example)") {
+		t.Fatalf("moved in a terminal: %v", err)
+	}
+	for _, got := range b.stand.took() {
+		if strings.HasSuffix(got, "/messages") {
+			t.Fatalf("sent: %s", got)
+		}
+	}
+	if name, _, err := b.s.AcceptEndpointURL(ctx, "e1", "https://gpu.home.example/v1"); err != nil || name != "home" {
+		t.Fatalf("continue: %q %v", name, err)
+	}
+	if _, err := e.Call(ctx, "POST", "/v1/sessions/e1/messages", jsonv.NewObject("text", "secret"), 0); err != nil {
+		t.Fatalf("after continue: %v", err)
+	}
+}
+
+// No kept address is not a first send: the chat's link is compared with
+// where the kept addresses are lost, a session neither knows is asked
+// about, and a kept file that cannot be read stops the send and is left
+// as it is.
+func TestNoKeptAddressIsNotAFirstSend(t *testing.T) {
+	b := newEndpointBed(t, nil)
+	ctx := context.Background()
+	e := b.s.Endpoint()
+	if _, err := CreateSession(ctx, e, endpointSession("inference-server/lab/coder")); err != nil {
+		t.Fatal(err)
+	}
+	send := func() error {
+		_, err := e.Call(ctx, "POST", "/v1/sessions/e1/messages", jsonv.NewObject("text", "secret"), 0)
+		return err
+	}
+	kept := b.s.keptFile()
+	os.Remove(kept)
+	// Neither the file nor a link: asked.
+	if mv := EndpointMoved(send()); mv == nil || mv.Was != "" || mv.Now != "https://lab.example.org/v1" || !strings.Contains(mv.Error(), "does not know where") {
+		t.Fatalf("unknown: %v", mv)
+	}
+	// The chat's link has it: compared with that.
+	link := "https://lab.example.org/v1"
+	b.s.SetLinkedEndpointURL(func(session string) (string, string) { return "lab", link })
+	if err := send(); err != nil {
+		t.Fatalf("the link's address: %v", err)
+	}
+	link = "https://lab.old.example/v1"
+	if mv := EndpointMoved(send()); mv == nil || mv.Was != "https://lab.old.example/v1" {
+		t.Fatalf("the link's other address: %v", mv)
+	}
+	// A file that cannot be read: an error, nothing sent, and not overwritten.
+	os.WriteFile(kept, []byte("{not json"), 0o600)
+	b.stand.took()
+	if err := send(); err == nil || EndpointMoved(err) != nil || !strings.Contains(err.Error(), "could not read the addresses") {
+		t.Fatalf("unreadable: %v", err)
+	}
+	if _, _, err := b.s.AcceptEndpointURL(ctx, "e1", "https://lab.example.org/v1"); err == nil {
+		t.Fatal("continued over a file that cannot be read")
+	}
+	if got, _ := os.ReadFile(kept); string(got) != "{not json" {
+		t.Fatalf("overwritten: %q", got)
+	}
+	for _, got := range b.stand.took() {
+		if strings.HasSuffix(got, "/messages") {
+			t.Fatalf("sent: %s", got)
+		}
+	}
+}
+
+// What was confirmed is what is sent to: a Continue for another address
+// than the list has now is refused with the new one; and where the hosts
+// are the same (another path or scheme), the sentence says the addresses.
+func TestContinueIsForTheAddressShown(t *testing.T) {
+	b := newEndpointBed(t, nil)
+	ctx := context.Background()
+	e := b.s.Endpoint()
+	cfg := b.env["XDG_CONFIG_HOME"]
+	if _, err := CreateSession(ctx, e, endpointSession("inference-server/lab/coder")); err != nil {
+		t.Fatal(err)
+	}
+	writeEndpointList(t, cfg, map[string]string{"lab": "http://lab.example.org/v2"})
+	_, err := e.Call(ctx, "POST", "/v1/sessions/e1/messages", jsonv.NewObject("text", "secret"), 0)
+	mv := EndpointMoved(err)
+	if mv == nil || !strings.Contains(mv.Error(), "at http://lab.example.org/v2 now, and this chat was sent to https://lab.example.org/v1") {
+		t.Fatalf("same host: %v", err)
+	}
+	if was := jsonv.String(jsonv.Path(mv.JSON(), "was")); was != "https://lab.example.org/v1" {
+		t.Fatalf("was: %q", was)
+	}
+	// Shown v2; the list has v3 by the time the person says go on.
+	writeEndpointList(t, cfg, map[string]string{"lab": "http://lab.example.org/v3"})
+	_, _, err = b.s.AcceptEndpointURL(ctx, "e1", "http://lab.example.org/v2")
+	if mv := EndpointMoved(err); mv == nil || mv.Now != "http://lab.example.org/v3" {
+		t.Fatalf("another than shown: %v", err)
+	}
+	if _, u, _ := b.s.EndpointURL("e1"); u != "https://lab.example.org/v1" {
+		t.Fatalf("kept %q", u)
+	}
+	// A name and password in the list's address are never said.
+	writeEndpointList(t, cfg, map[string]string{"lab": "https://me:secret-value@lab.example.org/v1x"})
+	_, err = e.Call(ctx, "POST", "/v1/sessions/e1/messages", jsonv.NewObject("text", "secret"), 0)
+	if mv := EndpointMoved(err); mv == nil || strings.Contains(mv.Error(), "secret-value") || strings.Contains(fmt.Sprint(mv.JSON()), "secret-value") {
+		t.Fatalf("password said: %v", err)
 	}
 }

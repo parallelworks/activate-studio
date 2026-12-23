@@ -866,7 +866,7 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 		}
 		link := &conversations.PWCodeLink{Site: t.site, Session: id, Workspace: t.workspace, CreatedAt: m.Conv.Now(), MCPURL: url, Persona: t.persona, Picked: t.folderPicked, Endpoint: t.endpoint}
 		if t.endpoint != "" {
-			_, link.EndpointURL = pwSites().Daemon.EndpointURL(id)
+			_, link.EndpointURL, _ = pwSites().Daemon.EndpointURL(id)
 		}
 		if st, err := pwcode.SessionState(ctx, t.client, id); err == nil {
 			link.URL = jsonv.String(jsonv.Path(st, "remoteUrl"))

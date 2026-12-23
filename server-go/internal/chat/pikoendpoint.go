@@ -32,6 +32,18 @@ func (m *Module) followPikoEndpoint() {
 	pk.FollowLater(m.studioEndpointForPiko)
 }
 
+// linkedEndpointURL is the endpoint and address the chat whose session is
+// session keeps in its link: what the endpoint daemon's sends are compared
+// with where the addresses kept beside it are lost.
+func (m *Module) linkedEndpointURL(session string) (name, u string) {
+	for _, c := range m.Conv.List() {
+		if l := c.PWCode; l != nil && l.Session == session && l.Endpoint != "" {
+			return l.Endpoint, l.EndpointURL
+		}
+	}
+	return "", ""
+}
+
 // removePikoEndpoint takes away the entry the Studio gave piko, on the
 // person's own removal of the Studio's endpoint.
 func (m *Module) removePikoEndpoint() {
