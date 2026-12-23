@@ -7,6 +7,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"sync"
@@ -180,6 +181,14 @@ func New(a *app.App) *Module {
 	m.made = newRenderStore(a.Cfg.IndexBase)
 	m.Keys = modelkeys.New(a.Cfg.IndexBase, a.Cfg.AuthEnabled)
 	pikoinstall.Of(a).StudioEndpoint = m.studioEndpointForPiko
+	pikoinstall.Of(a).StartEndpoint = func(ctx context.Context) error {
+		s := pwSites()
+		if s == nil || !s.Daemon.EndpointsOn() {
+			return errors.New("this Studio runs no piko for endpoints")
+		}
+		_, err := s.Daemon.EnsureEndpoint(ctx)
+		return err
+	}
 	pikoinstall.Of(a).EndpointIdle = func(ctx context.Context) bool {
 		s := pwSites()
 		return s == nil || s.Daemon.EndpointSessionsIdle(ctx)

@@ -159,6 +159,10 @@ const (
 	PhaseVerify   = "verify"
 	PhaseInstall  = "install"
 	PhasePath     = "path"
+	// PhaseEndpoint gives piko the Studio's endpoint, and PhaseStart starts
+	// the daemon that answers chats on it (where Install and use was asked).
+	PhaseEndpoint = "endpoint"
+	PhaseStart    = "start"
 	PhaseDone     = "done"
 	PhaseFailed   = "failed"
 )

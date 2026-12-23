@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Button, Callout, Checkbox, CopyCodeBlock, Disclosure, ExternalLink, formatBytes, Modal, ProgressBar } from '@parallelworks/ui'
+import { Button, Callout, Checkbox, CopyCodeBlock, Disclosure, ExternalLink, formatBytes, Modal, ProgressBar, Radio, RadioGroup } from '@parallelworks/ui'
 import { CheckIcon } from '@parallelworks/ui/icons'
 import { accountsHref } from '../accounts'
 import { PIKO_WHAT,
@@ -8,6 +8,16 @@ import { PIKO_WHAT,
 } from '../pwcode/pikoOffer'
 
 const goAccounts = (row: 'endpoint' | 'activate') => { location.hash = accountsHref(row) }
+
+/** What the dialog says before piko is given the endpoint's key: piko keeps
+ *  it on this computer, where the Studio may hold it only in memory. */
+export function keyKeptLine(e: PikoOffer['endpoint']): string {
+  if (!e) return ''
+  const where = e.keeps === 'keychain' ? 'in the Keychain' : 'in a file only you can read'
+  return e.kept === false
+    ? `This Studio holds the key for ${e.host} only while it runs. piko keeps it on this computer, ${where}, until you remove the endpoint.`
+    : `piko keeps the key on this computer, ${where}.`
+}
 
 /**
  * The one next step for a state that is not ready: Install piko where it
@@ -99,14 +109,18 @@ const PHASES: { id: PikoInstallProgress['phase']; label: (o: PikoOffer, p?: Piko
 export function PikoSetupDialog() {
   const [open, setOpen] = useState(false)
   const [offer, setOffer] = useState<PikoOffer | null>(null)
-  const [useEndpoint, setUseEndpoint] = useState(true)
+  // How piko gets its model, chosen before the one press: the Studio's
+  // endpoint, given as a step of the install, or the ACTIVATE sign-in of
+  // Settings, Accounts, opened from the done page.
+  const [use, setUse] = useState<'endpoint' | 'activate'>('endpoint')
+  const useEndpoint = use === 'endpoint'
   const [usePath, setUsePath] = useState(true)
   const [progress, setProgress] = useState<PikoInstallProgress | null>(null)
   const poll = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
     const on = () => {
-      setProgress(null); setUseEndpoint(true); setOpen(true)
+      setProgress(null); setUse('endpoint'); setOpen(true)
       void readPikoOffer(true).then(setOffer)
     }
     window.addEventListener(PIKO_SETUP_EVENT, on)
@@ -175,6 +189,7 @@ export function PikoSetupDialog() {
         <p>{installing
           ? `${PIKO_WHAT} It answers in a chat here.`
           : `piko is on this computer. It answers chats here with the model your Studio already uses at ${host}.`}</p>
+        {!installing && endpointHere && <p className="muted" data-testid="piko-key-kept">{keyKeptLine(offer.endpoint)}</p>}
         {installing && offer.install && (
           <p className="piko-from">
             From {offer.install.from}: {offer.install.kind === 'pw' ? `pw ${offer.install.version}${offer.install.pikoVersion ? ` with piko ${offer.install.pikoVersion.replace(/^v/, '')}` : ', which carries piko'}` : `piko ${offer.install.version.replace(/^v/, '')}`}, {formatBytes(offer.install.size)}.
@@ -183,7 +198,13 @@ export function PikoSetupDialog() {
         {installing && offer.otherPiko && <Callout tone="warning">Another program called piko comes first in a terminal here: <code>{offer.otherPiko}</code>. The Studio uses its own; in a terminal, run it by its full path.</Callout>}
         {installing && pathTick && <label className="piko-endpoint-tick"><Checkbox checked={usePath} onCheckedChange={v => setUsePath(!!v)} /> Also use piko in a terminal</label>}
         {installing && (endpointHere
-          ? <label className="piko-endpoint-tick"><Checkbox checked={useEndpoint} onCheckedChange={v => setUseEndpoint(!!v)} /> Answer with {host}, the endpoint this Studio uses</label>
+          ? <>
+            <RadioGroup className="piko-model-choice" aria-label="piko's model" value={use} onValueChange={v => setUse(v === 'activate' ? 'activate' : 'endpoint')}>
+              <label className="piko-endpoint-tick"><Radio value="endpoint" aria-label="Use my endpoint" /> <span>Use my endpoint, {host}, the one this Studio uses</span></label>
+              <label className="piko-endpoint-tick"><Radio value="activate" aria-label="Sign in to ACTIVATE" /> <span>Sign in to ACTIVATE after the install</span></label>
+            </RadioGroup>
+            {useEndpoint && <p className="muted" data-testid="piko-key-kept">{keyKeptLine(offer.endpoint)}</p>}
+          </>
           : <p className="muted">{offer.endpoint && !offer.endpoint.carries
             ? `${host} cannot be given to piko: ${offer.endpoint.why} piko then needs another endpoint or an ACTIVATE sign-in.`
             : 'piko then needs a model: an endpoint of yours, or an ACTIVATE sign-in.'}</p>)}
@@ -236,6 +257,9 @@ export function PikoSetupDialog() {
       {progress?.phase === 'failed' && <Callout tone="error">{progress.error ?? 'piko was not installed.'}{progress.clean ? ' Nothing was left half installed.' : ''}</Callout>}
       {doneAll && (useEndpoint && endpointHere
         ? <p>piko answers this chat next, with {host}. What you were typing is still there.</p>
+        : use === 'activate' && endpointHere
+        ? <><p>piko is on this computer. Sign it in to ACTIVATE next, in Settings, Accounts.</p>
+          <span className="piko-done-next"><Button variant="primary" onClick={() => { setOpen(false); goAccounts('activate') }}>Sign in to ACTIVATE</Button></span></>
         : <><p>piko is on this computer. It needs a model next: an endpoint of yours, or an ACTIVATE sign-in.</p>
           <span className="piko-done-next" onClickCapture={() => setOpen(false)}><PikoNextStep offer={{ state: 'no-model' }} size="md" /></span></>)}
       {doneAll && path && pathLeft && <div className="piko-path-said" data-testid="piko-path-said"><p>{pathAddTo(path)}</p>{pathCopy}</div>}
