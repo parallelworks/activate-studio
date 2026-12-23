@@ -210,6 +210,11 @@ export function PikoSetupDialog() {
             : 'piko then needs a model: an endpoint of yours, or an ACTIVATE sign-in.'}</p>)}
         {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
         <Disclosure className="piko-by-hand" summary="Details">
+          {endpointHere && useEndpoint && <div data-testid="piko-endpoint-details">
+            <p>With this endpoint and no sign-in, piko sends your chats to {host} and nowhere else. Commands can still reach the network: piko asks before each one, except in the Auto and Bypass modes.</p>
+            {!!offer.endpoint?.mcp?.length && <p className="muted">Your own MCP servers connect too, when a session starts: {offer.endpoint.mcp.join(', ')}.</p>}
+            <p className="muted">Commands piko runs for these chats are not signed in to ACTIVATE, so <code>pw clusters ls</code> there says you are not signed in, even where you are.</p>
+          </div>}
           {installing && offer.install && <p>It goes in <code>{offer.install.to}</code>{offer.install.kind === 'pw' ? ', with piko beside it' : ''}.</p>}
           {installing && offer.path && !offer.path.onPath && (offer.path.copy
             ? <><p className="muted">{offer.path.file

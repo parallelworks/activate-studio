@@ -71,6 +71,27 @@ describe('Install and use', () => {
   })
 })
 
+describe('Details', () => {
+  it('says where chats go with the endpoint, names the person\'s own MCP servers, and that commands there are not signed in', async () => {
+    serve(offerWith({ ...ENDPOINT, mcp: ['docs', 'tracker'] }), [])
+    await opened()
+    fireEvent.click(await screen.findByText('Details'))
+    const d = await screen.findByTestId('piko-endpoint-details')
+    expect(d).toHaveTextContent('With this endpoint and no sign-in, piko sends your chats to lab.example.org and nowhere else.')
+    expect(d).toHaveTextContent('Your own MCP servers connect too, when a session starts: docs, tracker.')
+    expect(d).toHaveTextContent('pw clusters ls there says you are not signed in, even where you are.')
+    fireEvent.click(screen.getByRole('radio', { name: 'Sign in to ACTIVATE' }))
+    expect(screen.queryByTestId('piko-endpoint-details')).toBeNull()
+  })
+
+  it('names no MCP servers where the person has none', async () => {
+    serve(offerWith(ENDPOINT), [])
+    await opened()
+    fireEvent.click(await screen.findByText('Details'))
+    expect(await screen.findByTestId('piko-endpoint-details')).not.toHaveTextContent('MCP')
+  })
+})
+
 describe('the key sentence', () => {
   it('says piko keeps a key the Studio holds only while it runs', () => {
     expect(keyKeptLine({ host: 'lab', carries: true, keeps: 'keychain', kept: false }))

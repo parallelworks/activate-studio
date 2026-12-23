@@ -109,3 +109,24 @@ func TestInstallAndUseRefusesFirst(t *testing.T) {
 		t.Errorf("downloaded %d; folder %v", s.binHits.Load(), fileExists(m.Dir()))
 	}
 }
+
+// The offer names the person's own MCP servers, which piko connects when a
+// session starts, for the dialog to list below its sentence; none where
+// pw's settings file is not there or cannot be read.
+func TestTheOfferNamesThePersonsOwnMCPServers(t *testing.T) {
+	b := newEndpointBed(t, "")
+	b.m.StudioEndpoint = func() *StudioEndpoint { return &StudioEndpoint{URL: "https://lab.example.org/v1", Token: "t"} }
+	if o := b.m.studioOffered(); o == nil || o.MCP != nil {
+		t.Fatalf("no file: %+v", o)
+	}
+	f := filepath.Join(b.home, ".config", "pw", "code.json")
+	os.MkdirAll(filepath.Dir(f), 0o700)
+	os.WriteFile(f, []byte(`{"model": "x", "mcpServers": {"tracker": {"command": "t"}, "docs": {"url": "https://docs.example/mcp"}}}`), 0o600)
+	if o := b.m.studioOffered(); strings.Join(o.MCP, ",") != "docs,tracker" {
+		t.Errorf("named %q", o.MCP)
+	}
+	os.WriteFile(f, []byte(`{"mcpServers": `), 0o600)
+	if o := b.m.studioOffered(); o.MCP != nil {
+		t.Errorf("unreadable: %q", o.MCP)
+	}
+}

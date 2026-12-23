@@ -31,6 +31,8 @@ export interface PikoOffer {
     /** Where piko keeps the key it is given ('keychain' on a Mac, else
      *  'file'), and whether the Studio itself keeps it on this computer. */
     keeps?: 'keychain' | 'file'; kept?: boolean
+    /** The person's own MCP servers by name, which piko connects too. */
+    mcp?: string[]
   } | null
   /** The piko here: pw's (pw piko) or a standalone one. */
   installed?: { version: string; pikoVersion?: string; path: string; kind: 'pw' | 'piko' } | null
