@@ -2,6 +2,7 @@ package chat
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
@@ -43,7 +44,9 @@ func (m *Module) endpointTarget(link *conversations.PWCodeLink, folder, model st
 // on, "" where it starts as before: a chat with a session keeps its daemon,
 // one on another machine is that machine's, and only with the endpoint
 // daemon on.
-func (m *Module) newEndpointModel(prior *conversations.PWCodeLink, machine, picked string) string {
+// The model is the one the page shows before the first message: the pick,
+// else the person's last, else Settings' default.
+func (m *Module) newEndpointModel(prior *conversations.PWCodeLink, machine, picked, last string) string {
 	if prior != nil && prior.Session != "" || machine != "" && machine != directMachine {
 		return ""
 	}
@@ -52,6 +55,13 @@ func (m *Module) newEndpointModel(prior *conversations.PWCodeLink, machine, pick
 		return ""
 	}
 	model := picked
+	if model == "" && prior != nil {
+		// A chat moved to an endpoint: the model it was moved to.
+		model = prior.Model
+	}
+	if model == "" {
+		model = last
+	}
 	if model == "" {
 		model = m.eff().PWCodeModel
 	}
@@ -89,6 +99,7 @@ func (m *Module) pwcodeEndpointRoutes(h func(pattern string, fn func(http.Respon
 		m.A.Log.Info("piko chat: goes on at its endpoint's new address", "conversation", c.ID, "endpoint", c.PWCode.Endpoint, "host", hostOf(now))
 		return reqbody.OK(w, reqbody.O("endpoint", c.PWCode.Endpoint, "host", hostOf(now)))
 	})
+	h("POST /api/chat/pwcode/{id}/move", m.pwcodeMove)
 	h("POST /api/chat/pwcode/endpoint/start-again", func(w http.ResponseWriter, r *http.Request) error {
 		if m.A.Cfg.AuthEnabled() {
 			return pwErr(404, "Not on a Studio several people use.")
@@ -103,4 +114,60 @@ func (m *Module) pwcodeEndpointRoutes(h func(pattern string, fn func(http.Respon
 		m.A.Log.Info("piko: the endpoint daemon was started again with a new, empty sign-in folder")
 		return reqbody.OK(w, reqbody.O("started", true))
 	})
+}
+
+// MoveSentence is what a move sends, said before it: the chat so far goes
+// to host.
+func MoveSentence(host string) string { return "This sends the chat so far to " + host + "." }
+
+// pwcodeMove moves a chat to a model of another owner: from its endpoint to
+// ACTIVATE or another endpoint, or from ACTIVATE to an endpoint. Only once
+// the person has been told what it sends (confirmed): without, it answers
+// the sentence and moves nothing. The chat's session is left as it is; the
+// next message makes one where the model is, and gives it the chat so far.
+func (m *Module) pwcodeMove(w http.ResponseWriter, r *http.Request) error {
+	c, _, err := m.ownPWCode(r)
+	if err != nil {
+		return err
+	}
+	b, err := reqbody.Read(r)
+	if err != nil {
+		return pwErr(400, apiMessage(err))
+	}
+	asked := b.M()
+	model, _ := asked["model"].(string)
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return pwErr(400, "Which model? Send {\"model\": ..., \"confirmed\": true}.")
+	}
+	if m.Conv.Answering(c.ID) || m.following(c.ID) {
+		return pwErr(409, "A reply is being written in this chat; move it when it ends.")
+	}
+	to, onEndpoint := pwcode.EndpointModel(model)
+	from := c.PWCode.Endpoint
+	if to == from {
+		return pwErr(409, "This chat is there already: pick the model in its menu.")
+	}
+	s := pwSites()
+	host := "ACTIVATE"
+	if onEndpoint {
+		if s == nil || !s.Daemon.EndpointsOn() {
+			return pwErr(409, "This Studio runs no piko for endpoints.")
+		}
+		u := s.Daemon.EndpointURLNow(to)
+		if u == "" {
+			return pwErr(409, "piko's list has no endpoint "+to+".")
+		}
+		host = hostOf(u)
+	}
+	said := MoveSentence(host)
+	if confirmed, _ := asked["confirmed"].(bool); !confirmed {
+		return reqbody.JSON(w, http.StatusConflict, reqbody.O("error", said, "move", reqbody.O("to", host, "sentence", said)))
+	}
+	m.Conv.UpdatePWCode(c.ID, c.PWCode.Session, func(l *conversations.PWCodeLink) {
+		l.Session, l.LastMessage, l.Owed, l.URL = "", "", nil, ""
+		l.Endpoint, l.EndpointURL, l.Model, l.ModelNote = to, "", model, ""
+	})
+	m.A.Log.Info("piko chat: moved to another model's owner; its next message carries the chat so far", "conversation", c.ID, "from", firstNonEmpty(from, "ACTIVATE"), "to", firstNonEmpty(to, "ACTIVATE"), "host", host)
+	return reqbody.OK(w, reqbody.O("moved", true, "to", host, "model", model))
 }

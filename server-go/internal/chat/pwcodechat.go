@@ -1129,7 +1129,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		}
 	}
 	var t *pwTarget
-	if em := m.newEndpointModel(prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel))); em != "" {
+	if em := m.newEndpointModel(prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel)), m.startModel(r).Model); em != "" {
 		t, err = m.endpointTarget(prior, start.folder, em)
 	} else {
 		t, err = m.pwcodeTargetIn(ctx, r, prior, start.folder)
@@ -1142,6 +1142,10 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// already keeps its own model.
 	if prior == nil || prior.Session == "" {
 		t.picked, t.pickedAlloc = strings.TrimSpace(deref(body.PWCodeModel)), body.PWCodeAllocation
+		if t.picked == "" && prior != nil && prior.Model != "" {
+			// A chat moved to another model's owner: the model it moved to.
+			t.picked = prior.Model
+		}
 		t.start.effort = pwcodeEffort(body.PWCodeEffort)
 		t.last = m.startModel(r)
 		// The mode chosen for the Studio's own machine (startFor); another

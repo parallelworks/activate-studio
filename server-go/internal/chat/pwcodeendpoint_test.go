@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,18 +13,22 @@ import (
 
 // endpointModule is a Studio of one with piko's install on: its
 // account's daemon is f, its endpoint daemon e.
-func endpointModule(t *testing.T, f, e *fakePW) (*Module, string) {
-	m, base, _ := endpointModuleAt(t, f, e)
+func endpointModule(t *testing.T, f, e *fakePW, more ...string) (*Module, string) {
+	m, base, _ := endpointModuleAt(t, f, e, more...)
 	return m, base
 }
 
 // endpointModuleAt is endpointModule and its piko list's config folder.
-func endpointModuleAt(t *testing.T, f, e *fakePW) (*Module, string, string) {
+func endpointModuleAt(t *testing.T, f, e *fakePW, more ...string) (*Module, string, string) {
 	t.Helper()
 	cfg := t.TempDir()
 	os.MkdirAll(filepath.Join(cfg, "pw"), 0o700)
 	os.WriteFile(filepath.Join(cfg, "pw", "inference-servers.json"), []byte(`{"lab": {"url": "https://lab.example.org/v1"}}`), 0o600)
-	m, base := pwModule(t, f, map[string]string{"STUDIO_PIKO_SETUP": "on", "XDG_CONFIG_HOME": cfg})
+	env := map[string]string{"STUDIO_PIKO_SETUP": "on", "XDG_CONFIG_HOME": cfg}
+	for i := 0; i+1 < len(more); i += 2 {
+		env[more[i]] = more[i+1]
+	}
+	m, base := pwModule(t, f, env)
 	e.status = map[string]any{"pid": 4242}
 	pwSites().Daemon.TestEndpointSocket(pwcodetest.Socket(t, e))
 	return m, base, cfg
@@ -108,5 +113,93 @@ func TestAnEndpointChatStopsAtANewAddress(t *testing.T) {
 	say("u3", "Go on")
 	if len(e.messages) != 2 || len(f.messages) != 0 {
 		t.Fatalf("after continue: %d sent", len(e.messages))
+	}
+}
+
+// A chat moves to another model's owner only after the sentence: a settings
+// change does not take it, a move without the person's go-ahead answers the
+// sentence and moves nothing, and once confirmed the next message makes a
+// session there with the chat so far. Both ways: from the endpoint to
+// ACTIVATE, and from ACTIVATE to the endpoint.
+func TestAChatMovesOnlyAfterTheSentence(t *testing.T) {
+	for _, toActivate := range []bool{true, false} {
+		f, e := &fakePW{script: helloTurn}, &fakePW{script: helloTurn, model: "inference-server/lab/coder"}
+		m, base := endpointModule(t, f, e)
+		m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
+		c := m.Conv.Create(nil, "")
+		first, next, there, here := "inference-server/lab/coder", "me:openai/gpt-5", f, e
+		host := "ACTIVATE"
+		if !toActivate {
+			first, next, there, here = "me:openai/gpt-5", "inference-server/lab/coder", e, f
+			host = "lab.example.org"
+		}
+		say := func(id, text string, model string) string {
+			b := map[string]any{"conversationId": c.ID, "userMessageId": id, "messages": []any{map[string]any{"role": "user", "content": text}}}
+			if model != "" {
+				b["pwcodeModel"] = model
+			}
+			return post(t, base, b)
+		}
+		say("u1", "The first words of this chat", first)
+		if len(here.created) != 1 || len(there.created) != 0 {
+			t.Fatalf("start: %d here, %d there", len(here.created), len(there.created))
+		}
+		session := m.Conv.Get(c.ID).PWCode.Session
+		// The settings change of the chat's session: refused, nothing moves.
+		code, _, _ := send(t, "PATCH", base+"/api/code/machines/local/sessions/"+session+"/settings", `{"model":"`+next+`"}`)
+		if code/100 == 2 || len(there.created) != 0 || m.Conv.Get(c.ID).PWCode.Session != session {
+			t.Fatalf("a settings change moved it: %d", code)
+		}
+		code, out, _ := send(t, "POST", base+"/api/chat/pwcode/"+c.ID+"/move", `{"model":"`+next+`"}`)
+		if code != http.StatusConflict || out["error"] != "This sends the chat so far to "+host+"." {
+			t.Fatalf("unconfirmed: %d %v", code, out)
+		}
+		if l := m.Conv.Get(c.ID).PWCode; l.Session != session {
+			t.Fatalf("moved unconfirmed: %+v", l)
+		}
+		say("u2", "Still here", "")
+		if len(there.created) != 0 || len(there.messages) != 0 {
+			t.Fatalf("sent there unconfirmed")
+		}
+		if code, out, _ := send(t, "POST", base+"/api/chat/pwcode/"+c.ID+"/move", `{"model":"`+next+`","confirmed":true}`); code != 200 || out["to"] != host {
+			t.Fatalf("confirmed: %d %v", code, out)
+		}
+		before := len(here.messages)
+		say("u3", "Now there", "")
+		if len(there.created) != 1 || len(here.messages) != before {
+			t.Fatalf("after the move: %d made there, %d sent here", len(there.created), len(here.messages)-before)
+		}
+		got := fmt.Sprint(there.created[0]["prompt"]) + strings.Join(there.messages, "\n")
+		if !strings.Contains(got, "The first words of this chat") || !strings.Contains(got, "Now there") || there.created[0]["model"] != next {
+			t.Fatalf("the new session was not given the chat so far: %v %q", there.created[0], there.messages)
+		}
+		l := m.Conv.Get(c.ID).PWCode
+		if toActivate && l.Endpoint != "" || !toActivate && (l.Endpoint != "lab" || l.EndpointURL != "https://lab.example.org/v1") {
+			t.Fatalf("link after the move %+v", l)
+		}
+	}
+}
+
+// A first message with nothing picked starts where the page shows it
+// would: the person's last model, else Settings' default; on an endpoint,
+// in the endpoint daemon.
+func TestANewChatStartsOnTheModelItShows(t *testing.T) {
+	for _, from := range []string{"last", "settings"} {
+		f, e := &fakePW{script: helloTurn}, &fakePW{script: helloTurn, model: "inference-server/lab/coder"}
+		var more []string
+		if from == "settings" {
+			more = []string{"PWCODE_MODEL", "inference-server/lab/coder"}
+		}
+		m, base := endpointModule(t, f, e, more...)
+		if from == "last" {
+			if code, out, _ := send(t, "PUT", base+"/api/chat/pwcode/model", `{"model":"inference-server/lab/coder"}`); code != 200 {
+				t.Fatalf("keep the last: %d %v", code, out)
+			}
+		}
+		c := m.Conv.Create(nil, "")
+		post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
+		if len(e.created) != 1 || len(f.created) != 0 || e.created[0]["model"] != "inference-server/lab/coder" {
+			t.Fatalf("%s: %d on the endpoint's, %d on the account's", from, len(e.created), len(f.created))
+		}
 	}
 }
