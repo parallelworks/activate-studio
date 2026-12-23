@@ -14,6 +14,127 @@ index 10330c71c249881f6b317ff5956532e6edd86345..ad645a24d57c0e1f1236e2a594d3f683
  	const handleSuggestedPrompt = useCallback((prompt) => {
  		handleSendMessage(prompt);
  	}, [handleSendMessage]);
+diff --git a/dist/ai/components/ChatInput.js b/dist/ai/components/ChatInput.js
+index 55a142eb97c5edc624b8605058abe30caf98133c..5b4739880d2a1d8c5c42d0467512ad9e539b632c 100644
+--- a/dist/ai/components/ChatInput.js
++++ b/dist/ai/components/ChatInput.js
+@@ -94,7 +94,18 @@ function fitToContent(el, fittedText) {
+ }
+ var draftsSwept = false;
+ function ChatInput({ onSend, history, recall, disabled = false, placeholder, conversationId, onEditLastMessage, allowEmpty = false, attachments: attachmentsWanted = true, files, requireModel = true, inputLabel, sendLabel, sendTestId, slash, shell = false, notices, activity, context, reserveContext = false, settingsLeft, settingsRight = /* @__PURE__ */ jsx(ComposerControls, {}), hint, turn, tools: toolsAllowed = true, pastes, ref }) {
+-	const [input, setInput] = useState(() => readDraft(conversationId));
++	const [input, setInputState] = useState(() => readDraft(conversationId));
++	// The text the box is to hold, as last set (queued) and as last drawn
++	// (drawn): they differ while text the page set is on its way to the box.
++	const queuedInput = useRef(input);
++	const drawnInput = useRef(input);
++	const setInput = useCallback((value) => {
++		queuedInput.current = typeof value === "function" ? value(queuedInput.current) : value;
++		setInputState(value);
++	}, []);
++	useLayoutEffect(() => {
++		drawnInput.current = input;
++	});
+ 	const [caret, setCaret] = useState(null);
+ 	const forgets = (value) => {
+ 		const skip = history?.skip;
+@@ -174,7 +185,30 @@ function ChatInput({ onSend, history, recall, disabled = false, placeholder, con
+ 		}
+ 	}), [handleFilesDropped, takeBack]);
+ 	useEffect(() => {
+-		if (!disabled && consumeInputFocus(conversationId)) textareaRef.current?.focus();
++		if (!disabled && consumeInputFocus(conversationId)) {
++			textareaRef.current?.focus();
++			// The chat was made from the start screen's composer: what was
++			// typed there after Send, before this one took its place, comes
++			// here.
++			// It goes in as the browser's own edit, so that undo takes it
++			// back, and the box's input event hands it on as typing: after
++			// this effect, where React would put the old text back first,
++			// and before the next key.
++			const typed = readDraft(void 0);
++			if (typed) {
++				clearDraft(void 0);
++				queueMicrotask(() => {
++					const el = textareaRef.current;
++					const focused = !!el && el.ownerDocument.activeElement === el;
++					if (focused) el.setSelectionRange(el.value.length, el.value.length);
++					if (!(focused && el.ownerDocument.execCommand?.("insertText", false, typed))) {
++						const value = queuedInput.current ? `${queuedInput.current}${typed}` : typed;
++						setInput(value);
++						saveDraft(value);
++					}
++				});
++			}
++		}
+ 	}, [
+ 		disabled,
+ 		conversationId,
+@@ -257,6 +291,7 @@ function ChatInput({ onSend, history, recall, disabled = false, placeholder, con
+ 	};
+ 	const handleChange = (e) => {
+ 		const el = e.currentTarget;
++		if (e.nativeEvent === typedEarly.current) return;
+ 		if (shell && (shellMode || isShellLine(el.value))) {
+ 			setInputAndPersist(shellMode ? `!${el.value}` : enterShell(el));
+ 			readCaret(el);
+@@ -267,6 +302,56 @@ function ChatInput({ onSend, history, recall, disabled = false, placeholder, con
+ 		readCaret(el);
+ 		setInputAndPersist(el.value);
+ 	};
++	// A letter typed is taken from its input event before React's own
++	// listeners run. React may first draw a render that was waiting (the
++	// chat drawn anew as it is made, read again, or as a reply ends), and
++	// that render put the text before the letter back in the box: React then
++	// saw no change and the letter was lost. Text the page set itself and
++	// has not drawn yet still wins.
++	const typedEarly = useRef(null);
++	const handleChangeNow = useRef(handleChange);
++	handleChangeNow.current = handleChange;
++	useEffect(() => {
++		const early = (e) => {
++			const el = textareaRef.current;
++			if (!el || e.target !== el || queuedInput.current !== drawnInput.current) return;
++			handleChangeNow.current({
++				currentTarget: el,
++				nativeEvent: e
++			});
++			typedEarly.current = e;
++		};
++		window.addEventListener("input", early, true);
++		return () => window.removeEventListener("input", early, true);
++	}, []);
++	// A box taken away in the middle of an input method's composition (the
++	// start screen's, as the chat is made) keeps as its draft only what was
++	// committed: the input method commits the rest into the box that takes
++	// the focus.
++	const composing = useRef(null);
++	const conversationNow = useRef(conversationId);
++	conversationNow.current = conversationId;
++	useEffect(() => {
++		const el = textareaRef.current;
++		if (!el) return;
++		const start = () => {
++			composing.current = el.selectionStart;
++		};
++		const end = () => {
++			composing.current = null;
++		};
++		el.addEventListener("compositionstart", start);
++		el.addEventListener("compositionend", end);
++		return () => {
++			el.removeEventListener("compositionstart", start);
++			el.removeEventListener("compositionend", end);
++			const from = composing.current;
++			if (from === null || from > el.value.length) return;
++			const committed = el.value.slice(0, from) + el.value.slice(Math.max(from, el.selectionEnd));
++			if (committed) storeDraft(conversationNow.current, committed);
++			else clearDraft(conversationNow.current);
++		};
++	}, []);
+ 	const composerHistory = useComposerHistory(history, input, setInput, shell);
+ 	const box = useRef({
+ 		conversationId,
 diff --git a/dist/ai/components/ChatMessageList.js b/dist/ai/components/ChatMessageList.js
 index 0a9bb4864a6f04d5ce72e7b5140334b371f5eaaf..ac6e5ed53c33b7bd8952a8ab032a11956e865c1f 100644
 --- a/dist/ai/components/ChatMessageList.js
