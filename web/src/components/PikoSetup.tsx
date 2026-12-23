@@ -73,8 +73,8 @@ export function PikoOfferRow({ offer, onStep }: { offer: PikoOffer; onStep?: () 
   )
 }
 
-const PHASES: { id: PikoInstallProgress['phase']; label: (o: PikoOffer) => string }[] = [
-  { id: 'download', label: o => `Download ${o.install?.kind === 'piko' ? 'piko' : 'pw'} ${o.install?.version ?? ''}`.trim() },
+const PHASES: { id: PikoInstallProgress['phase']; label: (o: PikoOffer, p?: PikoInstallProgress | null) => string }[] = [
+  { id: 'download', label: (o, p) => `Download ${o.install?.kind === 'piko' ? 'piko' : 'pw'} ${p?.version ?? o.install?.version ?? ''}`.trim() },
   { id: 'verify', label: o => (o.install?.kind === 'piko' ? 'Check its SHA-256 against the one this Studio holds' : "Check it against the platform's signed list") },
   { id: 'install', label: o => `Put it in ${o.install?.to ?? 'your folder'}${o.install?.kind === 'pw' ? ', with piko beside it' : ''}` },
   { id: 'path', label: o => `Add piko to ${o.path?.file ?? 'your shell'}` },
@@ -111,7 +111,7 @@ export function PikoSetupDialog() {
       setProgress(p)
       if (p.phase === 'done' || p.phase === 'failed') { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)); return }
       poll.current = setTimeout(follow, 400)
-    }, () => setProgress({ phase: 'failed', error: 'The Studio stopped answering while piko was being installed.' }))
+    }, () => setProgress(p => ({ phase: 'failed', step: p?.phase, error: 'The Studio stopped answering while piko was being installed, so what it left is not known.' })))
   }
   const start = async () => {
     if (!offer) return
@@ -128,6 +128,9 @@ export function PikoSetupDialog() {
   }
 
   const close = () => { if (!progress || progress.phase === 'done' || progress.phase === 'failed') setOpen(false) }
+  // Until pw is put in place, Cancel stops the install; nothing is kept.
+  const stoppable = progress?.phase === 'download' || progress?.phase === 'verify'
+  const stop = () => { void fetch('/api/piko/install/stop', { method: 'POST' }) }
   if (!offer) return <Modal open={open} onClose={close} title="piko" size="md"><p className="muted">Reading what this computer has…</p></Modal>
 
   const installing = offer.state === 'missing'
@@ -138,13 +141,14 @@ export function PikoSetupDialog() {
   const pathTick = !!offer.path && !offer.path.onPath && !offer.path.copy
   const pathStep = pathTick && usePath
   const steps = PHASES.filter(p => (p.id !== 'endpoint' || (endpointHere && useEndpoint)) && (p.id !== 'path' || pathStep) && (installing || p.id === 'endpoint' || p.id === 'start') && (p.id !== 'start' || (endpointHere && useEndpoint)))
-  const at = progress ? steps.findIndex(s => s.id === progress.phase) : -1
+  const at = progress ? steps.findIndex(s => s.id === (progress.phase === 'failed' ? progress.step : progress.phase)) : -1
+  const noted = (id: string) => progress?.notes?.find(n => n.phase === id)
   const doneAll = progress?.phase === 'done'
 
   const footer = doneAll
     ? <Button variant="primary" onClick={() => setOpen(false)}>Done</Button>
     : <>
-      <Button variant="ghost" disabled={running} onClick={close}>Cancel</Button>
+      <Button variant="ghost" disabled={running && !stoppable} onClick={running ? stop : close}>Cancel</Button>
       <Button variant="primary" disabled={running || !!offer.reason} onClick={() => void start()}>
         {running ? 'Installing…' : installing ? (endpointHere && useEndpoint ? `Install and use ${host}` : 'Install') : 'Use this endpoint'}
       </Button>
@@ -172,9 +176,11 @@ export function PikoSetupDialog() {
         <Disclosure className="piko-by-hand" summary="Details">
           {installing && offer.install && <p>It goes in <code>{offer.install.to}</code>{offer.install.kind === 'pw' ? ', with piko beside it' : ''}.</p>}
           {installing && offer.path && !offer.path.onPath && (offer.path.copy
-            ? <><p className="muted">To use piko in a terminal too, add this line to {offer.path.file} yourself (the Studio leaves that file alone):</p>
+            ? <><p className="muted">{offer.path.file
+                ? <>To use piko in a new terminal too, add this line to <code>{offer.path.file}</code> yourself: the Studio leaves that file as it is.</>
+                : <>To use piko in a new terminal too, add this line to your shell&apos;s start file{offer.path.shell ? <> ({offer.path.shell})</> : null} yourself, so it finds <code>{offer.install?.to ?? '~/.local/bin'}</code>.</>}</p>
                 <CopyCodeBlock text={offer.path.line} label="PATH line">{offer.path.line}</CopyCodeBlock></>
-            : <><p className="muted">"Also use piko in a terminal" adds this line to <code>{offer.path.file}</code>. Remove takes it out again.</p>
+            : <><p className="muted">&quot;Also use piko in a terminal&quot; adds this line to <code>{offer.path.file}</code>. Remove takes it out again.</p>
                 <pre className="piko-path-line">{offer.path.line}</pre></>)}
           {installing && offer.install?.sha256 && (
             <dl className="piko-facts">
@@ -194,25 +200,29 @@ export function PikoSetupDialog() {
       {progress && (
         <ol className="piko-steps" aria-live="polite" aria-label="Installing piko" data-testid="piko-install-steps">
           {steps.map((s, i) => {
-            const state = doneAll || i < at ? 'done' : i === at ? (progress.phase === 'failed' ? 'failed' : 'now') : 'later'
+            const failed = progress.phase === 'failed'
+            const state = noted(s.id) ? 'noted'
+              : doneAll || i < at ? 'done'
+              : i === at ? (failed ? 'failed' : 'now') : 'later'
             return (
               <li key={s.id} className={`piko-step ${state}`} data-phase={s.id} data-step-state={state}>
-                <span className="piko-step-mark" aria-hidden="true">{state === 'done' ? <CheckIcon /> : i + 1}</span>
-                <span>{s.label(offer)}<span className="sr-only">{state === 'done' ? ': done' : state === 'now' ? ': now' : ''}</span></span>
+                <span className="piko-step-mark" aria-hidden="true">{state === 'done' ? <CheckIcon /> : state === 'noted' ? '!' : state === 'failed' ? '×' : i + 1}</span>
+                <span>{s.label(offer, progress)}<span className="sr-only">{state === 'done' ? ': done' : state === 'now' ? ': now' : state === 'failed' ? ': failed' : state === 'noted' ? ': not done' : ''}</span></span>
                 {state === 'now' && s.id === 'download' && progress.total
                   ? <span className="piko-step-bar"><ProgressBar value={progress.done ?? 0} max={progress.total} size="sm" aria-label="Downloaded" />
                     <span className="muted">{formatBytes(progress.done ?? 0)} of {formatBytes(progress.total)}</span></span>
                   : null}
+                {noted(s.id) && <span className="piko-step-note">{noted(s.id)!.text}</span>}
               </li>
             )
           })}
         </ol>
       )}
-      {progress?.phase === 'failed' && <Callout tone="error">{progress.error ?? 'piko was not installed.'} Nothing was left half installed.</Callout>}
+      {progress?.phase === 'failed' && <Callout tone="error">{progress.error ?? 'piko was not installed.'}{progress.clean ? ' Nothing was left half installed.' : ''}</Callout>}
       {doneAll && (useEndpoint && endpointHere
         ? <p>piko answers this chat next, with {host}. What you were typing is still there.</p>
         : <><p>piko is on this computer. It needs a model next: an endpoint of yours, or an ACTIVATE sign-in.</p>
-          <span onClickCapture={() => setOpen(false)}><PikoNextStep offer={{ state: 'no-model' }} size="md" /></span></>)}
+          <span className="piko-done-next" onClickCapture={() => setOpen(false)}><PikoNextStep offer={{ state: 'no-model' }} size="md" /></span></>)}
     </Modal>
   )
 }

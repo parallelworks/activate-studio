@@ -118,12 +118,79 @@ describe('The install dialog', () => {
     await waitFor(() => expect(calls).toContain('POST /api/piko/install {"install":true,"useEndpoint":false,"addPath":false}'))
   })
 
-  it('says why it failed, and that nothing was left half installed', async () => {
-    serve(MISSING, {}, [{ phase: 'failed', error: 'pw-darwin-arm64 does not match the digest in the signed manifest: it was not kept' }])
+  it('marks the step it failed in, and says nothing was left only where the server says so', async () => {
+    serve(MISSING, {}, [{ phase: 'failed', step: 'verify', clean: true, error: 'pw-darwin-arm64 does not match the digest in the signed manifest: it was not kept' }])
     render(<PikoSetupDialog />)
     act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
     await waitFor(() => expect(screen.getByTestId('piko-setup-dialog')).toHaveTextContent('32.93 MB'))
     fireEvent.click(screen.getByRole('button', { name: 'Install' }))
     expect(await screen.findByText(/does not match the digest in the signed manifest: it was not kept Nothing was left half installed\./, {}, { timeout: 4000 })).toBeInTheDocument()
+    const state = (phase: string) => screen.getByTestId('piko-install-steps').querySelector(`[data-phase=${phase}]`)?.getAttribute('data-step-state')
+    expect([state('download'), state('verify'), state('install')]).toEqual(['done', 'failed', 'later'])
   })
+
+  it('does not say nothing was left when the Studio stopped answering', async () => {
+    serve(MISSING)
+    vi.mocked(globalThis.fetch).mockImplementation(async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url)
+      if (u === '/api/piko/install' && !init?.method) throw new TypeError('Failed to fetch')
+      const body = u === '/api/piko/offer?install=1' ? { ...MISSING, install: INSTALL } : u === '/api/piko/install' ? { phase: 'download' } : MISSING
+      return new Response(JSON.stringify(body), { status: u === '/api/piko/install' ? 202 : 200 })
+    })
+    render(<PikoSetupDialog />)
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
+    await waitFor(() => expect(screen.getByTestId('piko-setup-dialog')).toHaveTextContent('32.93 MB'))
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+    const said = await screen.findByText(/stopped answering/, {}, { timeout: 4000 })
+    expect(said.textContent).not.toMatch(/Nothing was left/)
+  })
+
+  it('says on the done page what did not happen, and names the release installed', async () => {
+    serve(MISSING, {}, [
+      { phase: 'download', done: 10, total: INSTALL.size, version: 'v8.5.0' },
+      { phase: 'done', version: 'v8.5.0', notes: [{ phase: 'path', text: 'The line was not added to ~/.zshrc (it is not a plain file). Add it yourself: export PATH=x' }] },
+    ])
+    render(<PikoSetupDialog />)
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
+    await waitFor(() => expect(screen.getByTestId('piko-setup-dialog')).toHaveTextContent('32.93 MB'))
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+    await screen.findByRole('button', { name: 'Done' }, { timeout: 4000 })
+    const steps = screen.getByTestId('piko-install-steps')
+    expect(steps.querySelector('[data-phase=path]')).toHaveAttribute('data-step-state', 'noted')
+    expect(steps).toHaveTextContent('Download pw v8.5.0')
+    expect(steps).toHaveTextContent('Add it yourself: export PATH=x')
+  })
+
+  it('stops the download with Cancel', async () => {
+    const calls = serve(MISSING, {}, Array(50).fill({ phase: 'download', done: 10, total: INSTALL.size }))
+    render(<PikoSetupDialog />)
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
+    await waitFor(() => expect(screen.getByTestId('piko-setup-dialog')).toHaveTextContent('32.93 MB'))
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+    await screen.findByText('Downloaded', { exact: false }).catch(() => null)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(calls).toContain('POST /api/piko/install/stop'))
+  })
+
+  it('gives the line to copy for a shell whose file the Studio does not write', async () => {
+    serve({ ...MISSING, path: { line: "set path = ( ~/'.local/bin' $path )  # added by ACTIVATE Studio for piko", file: '', shell: 'tcsh', onPath: false, copy: true } })
+    render(<PikoSetupDialog />)
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
+    await waitFor(() => expect(screen.getByTestId('piko-setup-dialog')).toHaveTextContent('32.93 MB'))
+    expect(screen.queryByRole('checkbox', { name: 'Also use piko in a terminal' })).toBeNull()
+    fireEvent.click(screen.getByText('Details', { exact: true }))
+    expect(screen.getByTestId('piko-setup-dialog')).toHaveTextContent("add this line to your shell's start file (tcsh) yourself, so it finds ~/.local/bin")
+  })
+})
+
+describe('The offer', () => {
+  it('is read again when the window comes back to the front', async () => {
+    const calls = serve(MISSING)
+    render(<PWCodeEngine conversationId="c1" />)
+    await waitFor(() => expect(calls.filter(c => c === 'GET /api/piko/offer')).toHaveLength(1))
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(calls.filter(c => c === 'GET /api/piko/offer')).toHaveLength(2))
+  })
+
 })

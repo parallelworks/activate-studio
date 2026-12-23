@@ -16,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
 // Oldest is the oldest release that piko in a Studio chat works with: pw
@@ -75,7 +76,15 @@ type Module struct {
 	Shown     func(r *http.Request) bool
 	FindPW    func() string
 	Connected func(r *http.Request) bool
-	Log       func(msg string, args ...any)
+	// Choose keeps where the pw CLI is, as Settings, Accounts, pw CLI does.
+	Choose func(path string) error
+	Log    func(msg string, args ...any)
+	// LoginPath is the PATH of the person's login shell; tests replace it.
+	LoginPath func() string
+
+	loginMu   sync.Mutex
+	loginAt   time.Time
+	loginSeen string
 
 	// sourceFor stands in for the platform in tests.
 	sourceFor func() (*Source, error)
@@ -117,6 +126,7 @@ func Of(a *app.App) *Module {
 			(a.Providers.LocalCode != nil && a.Providers.LocalCode(r))
 	}
 	m.Log = a.Log.Info
+	m.Choose = func(path string) error { _, _, err := platform.Of(a).ChooseCLI(path); return err }
 	inst[a] = m
 	return m
 }
@@ -159,8 +169,17 @@ func (m *Module) State(r *http.Request) Offer {
 	}
 	found := m.FindPW()
 	if found == "" {
+		// One the person installed where only a login shell looks, as a
+		// line in ~/.profile puts it: the Studio uses it, as if chosen in
+		// Settings, Accounts, pw CLI, and offers no second one.
+		if f := m.loginShellPW(); f != "" && m.Choose != nil && m.Choose(f) == nil {
+			m.log("piko: using the pw a login shell finds", "pw", f)
+			found = m.FindPW()
+		}
+	}
+	if found == "" {
 		o := Offer{State: StateMissing}
-		pl := PathFor(m.Home, m.Dir(), "", m.Getenv("PATH"))
+		pl := m.pathLine()
 		o.Path = &pl
 		o.ByHand = &ByHand{Command: "curl -fsSL https://" + m.Host() + "/cli/install.sh | bash"}
 		return o
@@ -185,26 +204,53 @@ func (m *Module) Offered(r *http.Request) bool {
 	return s == StateMissing || s == StateNoModel
 }
 
+// loginShellPW is a pw on the login shell's PATH, read at most every five
+// minutes, and only while the Studio finds none.
+func (m *Module) loginShellPW() string {
+	m.loginMu.Lock()
+	defer m.loginMu.Unlock()
+	if time.Since(m.loginAt) < 5*time.Minute {
+		return m.loginSeen
+	}
+	m.loginAt, m.loginSeen = time.Now(), ""
+	read := m.LoginPath
+	if read == nil {
+		read = func() string { return LoginShellPath(m.Getenv("SHELL"), m.Home) }
+	}
+	for _, d := range filepath.SplitList(read()) {
+		if f := filepath.Join(d, "pw"); d != "" && filepath.IsAbs(d) && runnable(f) {
+			m.loginSeen = f
+			break
+		}
+	}
+	return m.loginSeen
+}
+
+// pathLine is the PATH line for the folder pw goes in.
+func (m *Module) pathLine() PathLine {
+	return PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH")}, m.Dir())
+}
+
 // withRelease adds what Install would put here, from the platform's
-// verified manifest, read at most once an hour.
-func (m *Module) withRelease(ctx context.Context, o *Offer) {
+// verified manifest: kept an hour for the dialog, read again where fresh.
+func (m *Module) withRelease(ctx context.Context, o *Offer, fresh bool) *Manifest {
 	if o.State != StateMissing {
-		return
+		return nil
 	}
 	host := m.Host()
 	m.mu.Lock()
 	c := m.release
 	m.mu.Unlock()
-	if c == nil || c.host != host || time.Since(c.at) > time.Hour {
+	if fresh || c == nil || c.host != host || time.Since(c.at) > time.Hour {
 		src, err := m.source()
 		if err != nil {
 			o.Reason = err.Error()
-			return
+			return nil
 		}
 		man, err := src.Manifest(ctx)
 		if err != nil {
 			o.Reason = "pw could not be read from " + host + ": " + err.Error()
-			return
+			return nil
 		}
 		c = &cachedRelease{at: time.Now(), host: host, m: man, wire: src.WireSize(ctx, BinaryName(runtime.GOOS, runtime.GOARCH))}
 		m.mu.Lock()
@@ -214,13 +260,18 @@ func (m *Module) withRelease(ctx context.Context, o *Offer) {
 	b, err := c.m.For(BinaryName(runtime.GOOS, runtime.GOARCH))
 	if err != nil {
 		o.Reason = err.Error()
-		return
+		return nil
+	}
+	if OlderThan(c.m.ReleaseVersion, Oldest.PW) {
+		o.Reason = host + " has pw " + c.m.ReleaseVersion + ", and piko in this Studio needs pw " + Oldest.PW + " or newer."
+		return nil
 	}
 	size := c.wire
 	if size <= 0 {
 		size = b.Size
 	}
 	o.Install = &Release{Version: c.m.ReleaseVersion, Size: size, From: host, To: tilde(m.Home, m.Dir()), Kind: "pw", SHA256: b.SHA256}
+	return c.m
 }
 
 func (m *Module) source() (*Source, error) {
@@ -254,14 +305,12 @@ type installBody struct {
 var ErrBusy = errors.New("piko is being installed already")
 
 // Start begins an install in the background: the person pressed Install.
+// The manifest is read again then, so a release made since the dialog
+// opened is the one installed.
 func (m *Module) Start(r *http.Request, addPath bool) error {
 	o := m.State(r)
 	if o.State != StateMissing {
 		return errors.New("piko is on this computer already")
-	}
-	m.withRelease(r.Context(), &o)
-	if o.Reason != "" || o.Install == nil {
-		return errors.New(firstNonEmpty(o.Reason, "pw could not be read from the platform"))
 	}
 	m.mu.Lock()
 	if m.cancel != nil {
@@ -270,53 +319,88 @@ func (m *Module) Start(r *http.Request, addPath bool) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	m.cancel = cancel
-	m.progress = Progress{Phase: PhaseDownload, Total: o.Install.Size}
-	man := m.release.m
+	m.progress = Progress{Phase: PhaseDownload}
 	m.mu.Unlock()
+	man := m.withRelease(r.Context(), &o, true)
+	if man == nil {
+		m.mu.Lock()
+		m.cancel, m.progress = nil, Progress{Phase: "idle"}
+		m.mu.Unlock()
+		cancel()
+		return errors.New(firstNonEmpty(o.Reason, "pw could not be read from the platform"))
+	}
+	m.mu.Lock()
+	m.progress = Progress{Phase: PhaseDownload, Total: o.Install.Size, Version: man.ReleaseVersion}
+	m.mu.Unlock()
+	var pl *PathLine
+	if addPath && o.Path != nil && !o.Path.OnPath && !o.Path.Copy {
+		pl = o.Path
+	}
 	go func() {
 		defer cancel()
-		err := m.run(ctx, man, addPath && o.Path != nil && !o.Path.OnPath && !o.Path.Copy, o.Path)
+		notes, err := m.run(ctx, man, pl)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.cancel = nil
 		if err != nil {
-			m.progress = Progress{Phase: PhaseFailed, Error: err.Error()}
+			// Install keeps nothing that failed; only a pw in place stays.
+			m.progress = Progress{Phase: PhaseFailed, Error: err.Error(), Step: m.progress.Phase, Clean: true, Version: man.ReleaseVersion}
+			// A manifest an install failed on is not kept: the next one reads
+			// the platform again.
+			m.release = nil
 			m.log("piko: the install failed", "err", err.Error())
 			return
 		}
-		m.progress = Progress{Phase: PhaseDone}
+		m.progress = Progress{Phase: PhaseDone, Version: man.ReleaseVersion, Notes: notes}
 	}()
 	return nil
 }
 
-func (m *Module) run(ctx context.Context, man *Manifest, addPath bool, pl *PathLine) error {
+// Stop ends a running install, until its file is put in place.
+func (m *Module) Stop() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cancel == nil || (m.progress.Phase != PhaseDownload && m.progress.Phase != PhaseVerify) {
+		return false
+	}
+	m.cancel()
+	return true
+}
+
+func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, error) {
 	src, err := m.source()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	report := func(p Progress) {
 		m.mu.Lock()
+		p.Version = man.ReleaseVersion
 		m.progress = p
 		m.mu.Unlock()
 	}
 	in, err := Install(ctx, src, man, m.Dir(), report)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	m.log("piko: installed", "pw", in.PW, "version", in.Version, "piko", in.Piko)
 	if m.FindPW != nil {
 		// The Studio looks again, so it uses this pw with no restart.
 		m.FindPW()
 	}
-	if addPath {
+	var notes []Note
+	if in.PikoNote != "" {
+		notes = append(notes, Note{Phase: PhaseInstall, Text: in.PikoNote})
+	}
+	if pl != nil {
 		report(Progress{Phase: PhasePath})
 		if err := pl.Add(); err != nil {
 			// pw is in place: a PATH line that could not be added does not
-			// undo it.
+			// undo it, and the dialog says so.
 			m.log("piko: the PATH line was not added", "file", pl.File, "err", err.Error())
+			notes = append(notes, Note{Phase: PhasePath, Text: "The line was not added to " + pl.File + " (" + err.Error() + "). Add it yourself: " + pl.Line})
 		}
 	}
-	return nil
+	return notes, nil
 }
 
 // Progress is the install's progress.
@@ -341,22 +425,50 @@ func firstNonEmpty(s ...string) string {
 	return ""
 }
 
-// Register serves GET /api/piko/offer and POST and GET /api/piko/install.
+// otherSite is whether a page of another site sent r: it may not start an
+// install, nor make the Studio ask the platform.
+func (m *Module) otherSite(r *http.Request) bool {
+	redirect := ""
+	if m.A != nil {
+		redirect = m.A.Cfg.OIDC.RedirectURI
+	}
+	return sessions.OtherSite(r, m.Getenv("STUDIO_SELF_URL"), redirect)
+}
+
+func refuseOtherSite(w http.ResponseWriter) {
+	apierr.JSON(w, http.StatusForbidden, map[string]string{"error": "A page of another site cannot install piko." + sessions.OtherSiteRemedy})
+}
+
+// Register serves GET /api/piko/offer, POST and GET /api/piko/install, and
+// POST /api/piko/install/stop.
 func Register(mux *http.ServeMux, a *app.App) {
 	m := Of(a)
+	m.Routes(mux)
+}
+
+// Routes serves m's routes on mux.
+func (m *Module) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/piko/offer", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		o := m.State(r)
 		// The platform is asked only for the dialog, after a person's click.
 		if r.URL.Query().Get("install") == "1" {
-			m.withRelease(r.Context(), &o)
+			if m.otherSite(r) {
+				refuseOtherSite(w)
+				return
+			}
+			m.withRelease(r.Context(), &o, false)
 		}
 		apierr.JSON(w, http.StatusOK, o)
 	})
 	mux.HandleFunc("POST /api/piko/install", func(w http.ResponseWriter, r *http.Request) {
+		if m.otherSite(r) {
+			refuseOtherSite(w)
+			return
+		}
 		var b installBody
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&b); err != nil {
-			apierr.JSON(w, http.StatusBadRequest, map[string]string{"error": "The request could not be read."})
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&b); err != nil || !b.Install {
+			apierr.JSON(w, http.StatusBadRequest, map[string]string{"error": `Nothing was asked for: send {"install": true}.`})
 			return
 		}
 		if m.State(r).State == StateHidden {
@@ -369,6 +481,17 @@ func Register(mux *http.ServeMux, a *app.App) {
 				status = http.StatusUnprocessableEntity
 			}
 			apierr.JSON(w, status, map[string]any{"error": err.Error(), "phase": m.Progress().Phase})
+			return
+		}
+		apierr.JSON(w, http.StatusAccepted, m.Progress())
+	})
+	mux.HandleFunc("POST /api/piko/install/stop", func(w http.ResponseWriter, r *http.Request) {
+		if m.otherSite(r) {
+			refuseOtherSite(w)
+			return
+		}
+		if !m.Stop() {
+			apierr.JSON(w, http.StatusConflict, map[string]any{"error": "Nothing is being downloaded now.", "phase": m.Progress().Phase})
 			return
 		}
 		apierr.JSON(w, http.StatusAccepted, m.Progress())

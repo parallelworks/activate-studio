@@ -4363,5 +4363,8 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .piko-path-line { margin: 4px 0 0 28px; padding: 6px 8px; font-size: 12px; border-radius: 6px; background: var(--theme-muted-panel-bg); overflow-x: auto; }
   border: 1px solid var(--theme-border); border-radius: 8px; }
 .piko-path-line { white-space: pre-wrap; overflow-wrap: anywhere; }
-.piko-by-hand pre.piko-path-line { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+.piko-by-hand pre.piko-path-line { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.piko-done-next { display: block; margin-top: 10px; }
+.piko-step.noted .piko-step-mark { border-color: var(--theme-warning-text, #b54708); color: var(--theme-warning-text, #b54708); }
+.piko-step-note { grid-column: 2; font-size: 12px; color: var(--theme-muted-text-color); overflow-wrap: anywhere; }
 .piko-by-hand-head { margin: 12px 0 4px; font-weight: 600; }

@@ -128,7 +128,26 @@ type Progress struct {
 	Done  int64  `json:"done,omitempty"`
 	Total int64  `json:"total,omitempty"`
 	Error string `json:"error,omitempty"`
+	// Step is the phase a failed install failed in.
+	Step string `json:"step,omitempty"`
+	// Clean: a failed install left nothing behind.
+	Clean bool `json:"clean,omitempty"`
+	// Version is the release being installed, which may be newer than the
+	// one the dialog showed.
+	Version string `json:"version,omitempty"`
+	// Notes say what did not happen as asked, each by its phase: a PATH
+	// line not added, or a piko link not made beside pw.
+	Notes []Note `json:"notes,omitempty"`
 }
+
+// Note is one thing an install did not do, and why.
+type Note struct {
+	Phase string `json:"phase"`
+	Text  string `json:"text"`
+}
+
+// StallAfter ends a download that receives nothing for this long.
+var StallAfter = 60 * time.Second
 
 // Install phases, as the dialog lists them.
 const (
@@ -173,6 +192,7 @@ func Install(ctx context.Context, s *Source, m *Manifest, dir string, report fun
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("could not make %s: %w", dir, err)
 	}
+	sweepDownloads(dir)
 	tmp, err := os.CreateTemp(dir, ".pw.download-*")
 	if err != nil {
 		return nil, fmt.Errorf("could not write in %s: %w", dir, err)
@@ -188,6 +208,9 @@ func Install(ctx context.Context, s *Source, m *Manifest, dir string, report fun
 		return nil, err
 	}
 	report(Progress{Phase: PhaseInstall})
+	if ctx.Err() != nil {
+		return nil, errors.New("the install was stopped")
+	}
 	if err := tmp.Chmod(0o755); err != nil {
 		return nil, err
 	}
@@ -225,6 +248,12 @@ func renameNoReplace(from, to string) error {
 // download writes name into f, counting what crosses the wire, and checks
 // it against b. A file that does not match is never kept.
 func download(ctx context.Context, s *Source, name string, b Binary, f *os.File, report func(Progress)) error {
+	// No byte for StallAfter ends it, as Cancel does.
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	stalled := errors.New("the download stalled: nothing arrived for a minute")
+	watch := time.AfterFunc(StallAfter, func() { stop(stalled) })
+	defer watch.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Base+"/"+name, nil)
 	if err != nil {
 		return err
@@ -232,6 +261,12 @@ func download(ctx context.Context, s *Source, name string, b Binary, f *os.File,
 	req.Header.Set("Accept-Encoding", "gzip")
 	resp, err := s.Client.Do(req)
 	if err != nil {
+		if errors.Is(context.Cause(ctx), stalled) {
+			return stalled
+		}
+		if ctx.Err() != nil {
+			return errors.New("the install was stopped")
+		}
 		return fmt.Errorf("the download did not start: %w", plainNetError(err))
 	}
 	defer resp.Body.Close()
@@ -243,7 +278,7 @@ func download(ctx context.Context, s *Source, name string, b Binary, f *os.File,
 	if total <= 0 && !gz {
 		total = b.Size
 	}
-	wire := &counter{r: resp.Body, every: 1 << 20, report: func(n int64) { report(Progress{Phase: PhaseDownload, Done: n, Total: total}) }}
+	wire := &counter{r: resp.Body, every: 1 << 20, seen: func() { watch.Reset(StallAfter) }, report: func(n int64) { report(Progress{Phase: PhaseDownload, Done: n, Total: total}) }}
 	report(Progress{Phase: PhaseDownload, Total: total})
 	var body io.Reader = wire
 	if gz {
@@ -257,6 +292,9 @@ func download(ctx context.Context, s *Source, name string, b Binary, f *os.File,
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, b.Size+1))
 	if err != nil {
+		if errors.Is(context.Cause(ctx), stalled) {
+			return stalled
+		}
 		if ctx.Err() != nil {
 			return errors.New("the install was stopped")
 		}
@@ -277,17 +315,38 @@ type counter struct {
 	n      int64
 	last   int64
 	every  int64
+	seen   func()
 	report func(int64)
 }
 
 func (c *counter) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
+	if n > 0 && c.seen != nil {
+		c.seen()
+	}
 	c.n += int64(n)
 	if c.n-c.last >= c.every || (err == io.EOF && c.n != c.last) {
 		c.last = c.n
 		c.report(c.n)
 	}
 	return n, err
+}
+
+// sweepDownloads takes away downloads of ours a Studio stopped in, more
+// than a day old.
+func sweepDownloads(dir string) {
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range es {
+		if !strings.HasPrefix(e.Name(), ".pw.download-") || !e.Type().IsRegular() {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > 24*time.Hour {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // linkPiko adds dir/piko -> pw where nothing is there or a link to pw is,

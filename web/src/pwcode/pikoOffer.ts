@@ -34,7 +34,9 @@ export interface PikoOffer {
   /** Making piko work in a new terminal: the line, the file it goes in,
    *  and whether the folder is on the login shell's PATH already. Where
    *  the file is a link or not writable, copy is the line to give. */
-  path?: { line: string; file: string; onPath: boolean; copy?: boolean } | null
+  /** The PATH line: file is "" for a shell whose start file the Studio
+   *  does not write, and copy is set wherever it writes none. */
+  path?: { line: string; file?: string; shell?: string; onPath: boolean; copy?: boolean } | null
   /** A newer pw on this Studio's platform (`pw upgrade`), looked for at most
    *  every six hours; why is set where this pw is not ours to update. */
   update?: { version: string; pikoVersion?: string; notes?: string; why?: string } | null
@@ -53,6 +55,14 @@ export interface PikoInstallProgress {
   done?: number
   total?: number
   error?: string
+  /** The phase a failed install failed in. */
+  step?: string
+  /** A failed install left nothing behind. */
+  clean?: boolean
+  /** The release being installed: the platform's when Install was pressed. */
+  version?: string
+  /** What did not happen as asked, by phase. */
+  notes?: { phase: string; text: string }[]
 }
 
 /** Sent when the state may have changed: an install, an endpoint saved. */
@@ -75,10 +85,19 @@ export function usePikoOffer(): PikoOffer | null {
   useEffect(() => {
     let gone = false
     const read = () => { void readPikoOffer().then(o => { if (!gone) setOffer(o) }) }
+    // Back in front, the Studio looks again: piko may have been installed
+    // in a terminal meanwhile.
+    const back = () => { if (document.visibilityState === 'visible') read() }
     read()
     window.addEventListener(PIKO_OFFER_EVENT, read)
     window.addEventListener('ade:model-access-changed', read)
-    return () => { gone = true; window.removeEventListener(PIKO_OFFER_EVENT, read); window.removeEventListener('ade:model-access-changed', read) }
+    window.addEventListener('focus', read)
+    document.addEventListener('visibilitychange', back)
+    return () => {
+      gone = true
+      window.removeEventListener(PIKO_OFFER_EVENT, read); window.removeEventListener('ade:model-access-changed', read)
+      window.removeEventListener('focus', read); document.removeEventListener('visibilitychange', back)
+    }
   }, [])
   return offer
 }

@@ -103,6 +103,8 @@ func TestTrustedKeysIgnoreTheEnvironment(t *testing.T) {
 
 // stand is a stand-in platform over TLS serving one signed release.
 type stand struct {
+	priv    ed25519.PrivateKey
+	binHits atomic.Int32
 	srv     *httptest.Server
 	src     *Source
 	file    []byte
@@ -113,7 +115,8 @@ type stand struct {
 
 func newStand(t *testing.T, file []byte) *stand {
 	t.Helper()
-	s := &stand{file: file}
+	_, priv := newKey(t)
+	s := &stand{file: file, priv: priv}
 	m := manifestFor(file)
 	s.man = &m
 	s.serve = func(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +135,14 @@ func newStand(t *testing.T, file []byte) *stand {
 	}
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/cli/"+BinaryName(runtime.GOOS, runtime.GOARCH) {
+			if r.Method == http.MethodGet {
+				s.binHits.Add(1)
+			}
 			s.serve(w, r)
+			return
+		}
+		if r.URL.Path == "/cli/manifest.json" {
+			w.Write(signed(t, s.priv, s.man))
 			return
 		}
 		http.NotFound(w, r)
@@ -146,6 +156,21 @@ func newStand(t *testing.T, file []byte) *stand {
 	src.Client.Transport.(*http.Transport).TLSClientConfig = s.srv.Client().Transport.(*http.Transport).TLSClientConfig
 	s.src = src
 	return s
+}
+
+// trust makes this test's build trust s's key alone, as a bed's does.
+func (s *stand) trust(t *testing.T) {
+	t.Helper()
+	old := trustedKeys
+	t.Cleanup(func() { trustedKeys = old })
+	trustedKeys = base64.StdEncoding.EncodeToString(s.priv.Public().(ed25519.PublicKey))
+}
+
+// release makes s serve file as version v.
+func (s *stand) release(file []byte, v string) {
+	m := manifestFor(file)
+	m.ReleaseVersion, m.BuildVersion = v, v
+	s.file, s.man = file, &m
 }
 
 // left is what a failed install left in dir.
