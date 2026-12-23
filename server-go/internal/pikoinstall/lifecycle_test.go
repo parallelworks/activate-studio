@@ -270,3 +270,69 @@ func TestPikoVersionOfARealPW(t *testing.T) {
 		t.Fatalf("%s carries piko %q, want %q", real, v, want)
 	}
 }
+
+// A daemon gone silent after the update is most likely its own restart onto
+// the new pw: the update waits for it to answer, starts it where it does
+// not come back, and is done only once the one that answers is the new one.
+func TestUpdateWaitsForAPikoGoneSilent(t *testing.T) {
+	// Silent a moment, then back on the new pw: the Studio starts nothing.
+	m, _, _, _ := updating(t, "v8.3.0")
+	d := &fakeDaemon{up: true, version: "v8.3.0", pid: 10}
+	m.Daemons = daemonsOf(d)
+	m.Upgrade = func(_ context.Context, pw, _ string) (string, error) {
+		fakePW(t, pw, "v8.5.0")
+		d.set(func(f *fakeDaemon) { f.up = false })
+		go func() {
+			time.Sleep(15 * time.Millisecond)
+			d.set(func(f *fakeDaemon) { f.up, f.version, f.pid = true, "v8.5.0", 11 })
+		}()
+		return "", nil
+	}
+	if p := pressUpdate(t, m); p.Phase != UpdateDone || d.starts != 0 || d.version != "v8.5.0" {
+		t.Fatalf("back by itself: %+v, %d starts, %s", p, d.starts, d.version)
+	}
+
+	// Silent and staying so: started from the new file, then done.
+	m, _, _, _ = updating(t, "v8.3.0")
+	pw := filepath.Join(m.Dir(), "pw")
+	d = &fakeDaemon{up: true, version: "v8.3.0", pid: 10, startAs: func() string { return versionOf(pw) }}
+	m.Daemons = daemonsOf(d)
+	m.Upgrade = func(_ context.Context, pw, _ string) (string, error) {
+		fakePW(t, pw, "v8.5.0")
+		d.set(func(f *fakeDaemon) { f.up = false })
+		return "", nil
+	}
+	if p := pressUpdate(t, m); p.Phase != UpdateDone || d.starts != 1 || d.version != "v8.5.0" {
+		t.Fatalf("started by the Studio: %+v, %d starts, %s", p, d.starts, d.version)
+	}
+
+	// Silent, and it does not start: said, not done.
+	m, _, _, _ = updating(t, "v8.3.0")
+	d = &fakeDaemon{up: true, version: "v8.3.0", pid: 10}
+	m.Daemons = daemonsOf(d)
+	m.Upgrade = func(_ context.Context, pw, _ string) (string, error) {
+		fakePW(t, pw, "v8.5.0")
+		d.set(func(f *fakeDaemon) { f.up = false })
+		return "", nil
+	}
+	if p := pressUpdate(t, m); p.Phase != UpdateFailed || p.Error != "pw is now v8.5.0, but piko stopped and did not start again" {
+		t.Fatalf("not started: %+v", p)
+	}
+}
+
+// pw upgrade puts the new pw in place by a rename: read again even where
+// the new file has the old one's size and time.
+func TestVersionOfAPWReplacedInOneTick(t *testing.T) {
+	skipWindows(t)
+	pw := filepath.Join(t.TempDir(), "pw")
+	fakePW(t, pw, "v8.3.0")
+	if v := versionOf(pw); v != "v8.3.0" {
+		t.Fatalf("before: %s", v)
+	}
+	fi, _ := os.Stat(pw)
+	fakePW(t, pw, "v8.5.0")
+	os.Chtimes(pw, fi.ModTime(), fi.ModTime())
+	if v := versionOf(pw); v != "v8.5.0" {
+		t.Fatalf("after: %s", v)
+	}
+}

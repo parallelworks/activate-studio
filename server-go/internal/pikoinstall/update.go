@@ -277,6 +277,14 @@ func (m *Module) runUpdate(ctx context.Context, pw, host string) error {
 	m.upd.Phase, m.upd.Running = UpdateUpdating, 0
 	m.updMu.Unlock()
 	before := versionOf(pw)
+	// The daemons that answer now are the ones to see onto the new pw.
+	var answered []Daemon
+	var was []string
+	for _, d := range m.daemons() {
+		if st := d.State(ctx); st != nil {
+			answered, was = append(answered, d), append(was, st.Version)
+		}
+	}
 	out, err := m.upgrade(ctx, pw, host)
 	if err != nil {
 		// pw replaces itself only once the new one is checked, so the old
@@ -298,38 +306,43 @@ func (m *Module) runUpdate(ctx context.Context, pw, host string) error {
 		m.log("piko: pw upgrade left the version as it was", "version", after)
 		return nil
 	}
-	return m.moveDaemons(context.WithoutCancel(ctx), after)
+	return m.moveDaemons(context.WithoutCancel(ctx), after, answered, was)
 }
 
-// moveDaemons sees each daemon that answers onto the new pw (version
+// moveDaemons sees each daemon that answered before onto the new pw (version
 // want): pw's own daemon moves there by itself, between turns, so it is
 // given that time; one that has not moved once idle is stopped and started
 // again from the new file, its sessions kept. Done only once the daemon
 // that answers is the new one.
-func (m *Module) moveDaemons(ctx context.Context, want string) error {
-	for _, d := range m.daemons() {
-		if err := m.moveDaemon(ctx, d, want); err != nil {
+func (m *Module) moveDaemons(ctx context.Context, want string, ds []Daemon, was []string) error {
+	for i, d := range ds {
+		if was[i] == want {
+			continue
+		}
+		if err := m.moveDaemon(ctx, d, want, was[i]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (m *Module) moveDaemon(ctx context.Context, d Daemon, want string) error {
-	st := d.State(ctx)
-	if st == nil || st.Version == want {
-		return nil
-	}
+// moveDaemon sees d, which answered before the update on version old, onto
+// want.
+func (m *Module) moveDaemon(ctx context.Context, d Daemon, want, old string) error {
+	var st *DaemonState
 	stillOld := func(why string) error {
-		return fmt.Errorf("pw is now %s, but %s still runs %s: %s", want, d.Name, st.Version, why)
+		return fmt.Errorf("pw is now %s, but %s still runs %s: %s", want, d.Name, old, why)
 	}
 	until := time.Now().Add(waitLimit)
 	idleSince := time.Time{}
 	for {
-		st = d.State(ctx)
-		if st == nil || st.Version == want {
+		if st = m.answering(ctx, d, want); st == nil {
+			return fmt.Errorf("pw is now %s, but %s stopped and did not start again", want, d.Name)
+		}
+		if st.Version == want {
 			return nil
 		}
+		old = st.Version
 		n, err := d.Turns(ctx)
 		if err != nil {
 			return stillOld(err.Error())
@@ -352,7 +365,7 @@ func (m *Module) moveDaemon(ctx context.Context, d Daemon, want string) error {
 	// Idle, and not moved: stopped and started from the new file. A turn
 	// begun just now is left to end first.
 	if n, err := d.Turns(ctx); err != nil || n > 0 {
-		return m.moveDaemon(ctx, d, want)
+		return m.moveDaemon(ctx, d, want, old)
 	}
 	if err := d.Stop(ctx); err != nil {
 		return stillOld("it did not stop (" + err.Error() + ")")
@@ -368,6 +381,26 @@ func (m *Module) moveDaemon(ctx context.Context, d Daemon, want string) error {
 		return fmt.Errorf("pw is now %s, but %s started again with %s", want, d.Name, got)
 	}
 	return nil
+}
+
+// answering is what d says now. d answered before, so silence is most
+// likely its own restart onto the new pw: it is given handOverWait to come
+// back, then started by the Studio; nil where it does not answer even so.
+func (m *Module) answering(ctx context.Context, d Daemon, want string) *DaemonState {
+	if st := d.State(ctx); st != nil {
+		return st
+	}
+	for until := time.Now().Add(handOverWait); time.Now().Before(until); {
+		time.Sleep(waitEvery / 5)
+		if st := d.State(ctx); st != nil {
+			return st
+		}
+	}
+	if err := d.Start(ctx); err != nil {
+		m.log("piko: the daemon did not start again after the update", "daemon", d.Name, "err", err.Error())
+		return nil
+	}
+	return d.State(ctx)
 }
 
 // StopUpdate calls off an update that waits for turns to end.

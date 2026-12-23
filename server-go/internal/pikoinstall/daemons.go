@@ -48,8 +48,13 @@ func (m *Module) daemons() []Daemon {
 		return nil
 	}
 	svc := sites.Daemon
-	// This host's: the Studio's own daemon and the account's, as the
-	// Studio routes to them.
+	// One for now: Local(), this host's daemon as the Studio routes to it.
+	// Its session list is both of this host's (the account's and the
+	// Studio's own), so the turns counted are both's; its status and stop
+	// go to the account's where that one runs on the Studio's platform, and
+	// to the Studio's own only where it does not. The Studio's own, where
+	// both run, and the endpoints' daemon (#1303) join this list as pwcode
+	// gives a client for each.
 	c := svc.Local()
 	state := func(ctx context.Context) *DaemonState {
 		st := svc.Status(ctx, c)
@@ -163,8 +168,8 @@ func pikoVersionOf(path string) string {
 		return ""
 	}
 	if s, ok := pikoVersions.Load(path); ok {
-		if s := s.(versionSeen); s.mod.Equal(fi.ModTime()) && s.size == fi.Size() {
-			return s.v
+		if s.(versionSeen).same(fi) {
+			return s.(versionSeen).v
 		}
 	}
 	v := ""
@@ -184,7 +189,7 @@ func pikoVersionOf(path string) string {
 	if v == "(devel)" {
 		v = ""
 	}
-	pikoVersions.Store(path, versionSeen{mod: fi.ModTime(), size: fi.Size(), v: v})
+	pikoVersions.Store(path, versionSeen{fi: fi, mod: fi.ModTime(), size: fi.Size(), v: v})
 	return v
 }
 
