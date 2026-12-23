@@ -65,6 +65,9 @@ type fakePW struct {
 	// rest, for a test's own routes; asked records the requests it took.
 	routes map[string]http.HandlerFunc
 	asked  []string
+	// before runs as each request comes, before it is answered ("POST
+	// /v1/sessions"), outside mu: a test holds the daemon there.
+	before func(route string)
 }
 
 func (f *fakePW) add(ev map[string]any) {
@@ -100,6 +103,12 @@ func (f *fakePW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(v)
 	}
 	p := r.URL.Path
+	f.mu.Lock()
+	hold := f.before
+	f.mu.Unlock()
+	if hold != nil {
+		hold(r.Method + " " + p)
+	}
 	f.mu.Lock()
 	f.calls++
 	h := f.routes[r.Method+" "+p]
