@@ -171,6 +171,19 @@ type ShardOptions struct {
 	Only func(dir string) bool
 }
 
+// hasShard says whether a folder holds a shard of the prefix GUFI's
+// format names.
+func hasShard(dir string) bool {
+	pat := ShardPattern(Prefix)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if pat.MatchString(e.Name()) {
+			return true
+		}
+	}
+	return false
+}
+
 type indexFile struct {
 	inode                 uint64
 	mtime, uid, gid, mode int64
@@ -268,19 +281,17 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 			return nil
 		}
 		if o.Only != nil && !o.Only(dir) {
-			// Kept as they are, and counted, so the stats are the tree's.
-			entries, _ := os.ReadDir(dir)
-			for _, e := range entries {
-				if mine.MatchString(e.Name()) {
-					files, vecs := shardHolds(filepath.Join(dir, e.Name()))
-					st.Shards++
-					st.Files += files
-					if vecs {
-						st.Vectors++
-					}
-				}
+			// Kept as they are, and counted, so the stats are the tree's,
+			// unless a write would give them otherwise.
+			hasText := func(f indexFile) bool {
+				src := spread(f.inode)
+				var n int
+				return src != nil && src.QueryRow("SELECT count(*) FROM ext_assets WHERE inode = ? AND mtime = ? AND extra_info IS ?", InodeArg(f.inode), f.mtime, extraInfo).Scan(&n) == nil && n > 0
 			}
-			return nil
+			if kept, ok := shardsCurrent(dir, dbFile, s.Prefix, mine, hasText); ok {
+				st.Shards, st.Files, st.Vectors = st.Shards+kept.Shards, st.Files+kept.Files, st.Vectors+kept.Vectors
+				return nil
+			}
 		}
 		st.Dirs++
 		files, duid, dgid, err := readDir(dbFile)
@@ -371,18 +382,159 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 	return st, err
 }
 
-// shardHolds is how many files a shard holds, and whether it has
-// ext_vectors.
-func shardHolds(file string) (files int, vectors bool) {
+// shardsCurrent says whether a folder's shards are as a write would give
+// them from its db.db as it is, reading the spread tree only for files no
+// shard holds: each reads, holds its files' text (and vectors, where it has ext_vectors), and
+// each of its records is of a file db.db lists, with the same mtime, that
+// the file's mode and owner put in that shard; and the shard has the mode,
+// and where this account could give it them the owner and group, a write
+// would; and a file db.db lists that none of them holds has no text in the
+// spread tree (hasText). A file whose text changed, or that went, or whose
+// mode, owner or group (or the folder's) changed, or a shard or record of
+// one gone, fails it. Its counts are the shards'.
+func shardsCurrent(dir, dbFile, prefix string, mine *regexp.Regexp, hasText func(indexFile) bool) (ShardStats, bool) {
+	var kept ShardStats
+	files, duid, dgid, err := readDir(dbFile)
+	if err != nil {
+		return kept, false
+	}
+	byInode := make(map[uint64]indexFile, len(files))
+	order := make(map[uint64]int, len(files))
+	for i, f := range files {
+		byInode[f.inode] = f
+		order[f.inode] = i
+	}
+	held := make(map[uint64]bool, len(files))
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !mine.MatchString(e.Name()) {
+			continue
+		}
+		file := filepath.Join(dir, e.Name())
+		n, vecs, ok := shardReads(file)
+		if !ok {
+			return kept, false
+		}
+		db, err := sql.Open("sqlite", sqliteuri.File(file, "mode=ro&_pragma=busy_timeout(30000)"))
+		if err != nil {
+			return kept, false
+		}
+		rows, err := db.Query("SELECT inode, mtime FROM ext_assets")
+		if err != nil {
+			db.Close()
+			return kept, false
+		}
+		var class string
+		var mode int64
+		first, firstAt, seen := indexFile{}, -1, 0
+		good := true
+		for good && rows.Next() {
+			var v any
+			var mtime int64
+			if rows.Scan(&v, &mtime) != nil {
+				good = false
+				break
+			}
+			inode, ok := InodeOf(v)
+			f, listed := byInode[inode]
+			if !ok || !listed || f.mtime != mtime {
+				good = false
+				break
+			}
+			name, c := shardOf(prefix, f.mode, f.uid, f.gid, duid, dgid)
+			if name != e.Name() {
+				good = false
+				break
+			}
+			if seen == 0 {
+				mode = f.mode
+			}
+			class, mode = c, mode&f.mode
+			if at := order[inode]; firstAt < 0 || at < firstAt {
+				first, firstAt = f, at
+			}
+			held[inode] = true
+			seen++
+		}
+		good = good && rows.Err() == nil
+		rows.Close()
+		db.Close()
+		if !good || seen == 0 {
+			return kept, false
+		}
+		fi, err := os.Stat(file)
+		if err != nil || fi.Mode().Perm() != modeOf(prefix, class, mode).Perm() {
+			return kept, false
+		}
+		if uid, gid, ok := ownerOf(fi); ok && (uid != first.uid || gid != first.gid) && canChown(first.uid, first.gid) {
+			return kept, false
+		}
+		kept.Shards++
+		kept.Files += n
+		if vecs {
+			kept.Vectors++
+		}
+	}
+	if kept.Shards == 0 {
+		return kept, false
+	}
+	for _, f := range files {
+		if !held[f.inode] && hasText(f) {
+			return kept, false
+		}
+	}
+	return kept, true
+}
+
+// canChown says whether this account may give a file this owner and
+// group, as a write of its shard tries to.
+func canChown(uid, gid int64) bool {
+	if os.Geteuid() == 0 {
+		return true
+	}
+	if uid != int64(os.Geteuid()) {
+		return false
+	}
+	if gid == int64(os.Getegid()) {
+		return true
+	}
+	groups, _ := os.Getgroups()
+	for _, g := range groups {
+		if int64(g) == gid {
+			return true
+		}
+	}
+	return false
+}
+
+// shardReads is how many files a shard holds, whether it has ext_vectors,
+// and whether it reads at all.
+func shardReads(file string) (files int, vectors bool, ok bool) {
 	db, err := sql.Open("sqlite", sqliteuri.File(file, "mode=ro&_pragma=busy_timeout(30000)"))
 	if err != nil {
-		return 0, false
+		return 0, false, false
 	}
 	defer db.Close()
-	db.QueryRow("SELECT count(*) FROM ext_assets").Scan(&files)
+	if err := db.QueryRow("SELECT count(*) FROM ext_assets").Scan(&files); err != nil {
+		return 0, false, false
+	}
+	// Its files' text, which search by words reads.
+	var text int
+	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM ext_bm25)").Scan(&text); err != nil || (files > 0 && text == 0) {
+		return files, false, false
+	}
 	var n int
-	db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_vectors'").Scan(&n)
-	return files, n > 0
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_vectors'").Scan(&n); err != nil {
+		return 0, false, false
+	}
+	// And its vectors' rows, which vec0 keeps in a table of its own.
+	if n > 0 {
+		var rows int
+		if err := db.QueryRow("SELECT count(*) FROM ext_vectors_rowids").Scan(&rows); err != nil {
+			return files, true, false
+		}
+	}
+	return files, n > 0, true
 }
 
 // ShardFiles counts the files a folder's shards in GUFI's format hold.
