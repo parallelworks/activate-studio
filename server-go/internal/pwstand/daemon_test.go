@@ -127,7 +127,7 @@ func ofType(evs []event, typ string) []string {
 
 func TestUnsignedTurnSaysWhatPwCodeSays(t *testing.T) {
 	_, env := home(t)
-	d := newDaemon(env)
+	d := newTestDaemon(t, env)
 	evs := turn(t, d, session(t, d), "hello")
 	notices := ofType(evs, "notice")
 	if len(notices) != 10 || notices[0] != unsignedNotice {
@@ -147,7 +147,7 @@ func TestExpiredSignInSaysWhatPwCodeSays(t *testing.T) {
 	if err := WriteIdentity(env, "stand", Identity{Server: p.URL, Token: SignInToken("ada", time.Now().Add(-time.Hour))}); err != nil {
 		t.Fatal(err)
 	}
-	d := newDaemon(env)
+	d := newTestDaemon(t, env)
 	evs := turn(t, d, session(t, d), "hello")
 	if n := ofType(evs, "notice"); len(n) != 1 || n[0] != expiredNotice {
 		t.Errorf("notice: %q", n)
@@ -161,7 +161,7 @@ func TestExpiredSignInSaysWhatPwCodeSays(t *testing.T) {
 // gives its sessions the machine's sign-in then, as pw code does.
 func TestSessionKeepsItsSignInUntilTheDaemonStartsAgain(t *testing.T) {
 	_, env := home(t)
-	d := newDaemon(env)
+	d := newTestDaemon(t, env)
 	old := session(t, d)
 	p := platformFor(t, "ada", "key-ada")
 	if err := WriteIdentity(env, "stand", Identity{Server: p.URL, APIKey: "key-ada"}); err != nil {
@@ -173,7 +173,7 @@ func TestSessionKeepsItsSignInUntilTheDaemonStartsAgain(t *testing.T) {
 	if got := strings.Join(ofType(turn(t, d, session(t, d), "two"), "chunk"), ""); !strings.Contains(got, "answers ada") {
 		t.Errorf("a new session: %q", got)
 	}
-	again := newDaemon(env)
+	again := newTestDaemon(t, env)
 	if got := strings.Join(ofType(turn(t, again, old, "three"), "chunk"), ""); !strings.Contains(got, "answers ada") {
 		t.Errorf("the old session after the daemon started again: %q", got)
 	}
@@ -181,7 +181,7 @@ func TestSessionKeepsItsSignInUntilTheDaemonStartsAgain(t *testing.T) {
 
 func TestCreateNeedsAModel(t *testing.T) {
 	_, env := home(t)
-	code, out := do(t, newDaemon(env), "POST", "/v1/sessions", `{"workspace":"~"}`)
+	code, out := do(t, newTestDaemon(t, env), "POST", "/v1/sessions", `{"workspace":"~"}`)
 	if code != 422 || out["detail"] != noModel {
 		t.Errorf("%d %v", code, out)
 	}
@@ -191,8 +191,8 @@ func TestCreateNeedsAModel(t *testing.T) {
 // MCP servers are not running, and pw code says so.
 func TestLoadedSessionIsNotLive(t *testing.T) {
 	_, env := home(t)
-	id := session(t, newDaemon(env))
-	d := newDaemon(env)
+	id := session(t, newTestDaemon(t, env))
+	d := newTestDaemon(t, env)
 	code, out := do(t, d, "GET", "/v1/sessions/"+id+"/mcp", "")
 	if code != 404 || out["detail"] != notLive {
 		t.Errorf("before: %d %v", code, out)
@@ -242,6 +242,40 @@ func firstOr(s []string) string {
 	return s[0]
 }
 
+// newTestDaemon is newDaemon for a test: a turn's end saves its session in
+// the test's folder, so what is still running as the test ends is stopped,
+// nothing queued starts, and the folder goes once every session is idle
+// (end saves under the lock it sets idle under). Its cleanup is registered
+// after the folder's, so it runs first.
+func newTestDaemon(t *testing.T, env func(string) string) *daemon {
+	t.Helper()
+	d := newDaemon(env)
+	t.Cleanup(func() {
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			d.mu.Lock()
+			running := 0
+			for _, s := range d.sessions {
+				s.queue, s.notes = nil, nil
+				if s.status == "running" {
+					running++
+					if s.cancel != nil {
+						s.cancel()
+					}
+				}
+			}
+			d.mu.Unlock()
+			if running == 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("%d turns still running as the test's folder goes", running)
+				return
+			}
+		}
+	})
+	return d
+}
+
 // signedIn is a daemon whose sessions take ada's sign-in.
 func signedIn(t *testing.T) *daemon {
 	t.Helper()
@@ -250,7 +284,7 @@ func signedIn(t *testing.T) *daemon {
 	if err := WriteIdentity(env, "stand", Identity{Server: p.URL, APIKey: "key-ada"}); err != nil {
 		t.Fatal(err)
 	}
-	return newDaemon(env)
+	return newTestDaemon(t, env)
 }
 
 // waitFor waits until the session has an event ok takes, and returns it.
@@ -362,7 +396,7 @@ func TestAnOlderDaemonLacksWhatItNames(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".pw-code-lacks"), []byte("direction-now turn-started\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d := newDaemon(env)
+	d := newTestDaemon(t, env)
 	id := session(t, d)
 	base := "/v1/sessions/" + id
 	do(t, d, "POST", base+"/messages", `{"text":"take 2s to look"}`)
