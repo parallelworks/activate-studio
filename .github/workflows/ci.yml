@@ -560,6 +560,37 @@ jobs:
           PIKO_REAL_PLATFORM: activate.parallel.works
         run: go test -v -count=1 -run '^TestRealEndpointDaemon$' ./internal/pwcode
 
+  # What piko itself reaches with an endpoint and no sign-in, the dialog's
+  # sentence held to it: pw as the Studio installs it from the platform's
+  # public manifest, and piko 0.14.0 from its release by its SHA-256, each
+  # traced (strace) in a network of its own with a stand-in endpoint. No
+  # sign-in is used or made.
+  piko-trace:
+    needs: piko-changes
+    if: needs.piko-changes.outputs.piko == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      # The test makes its network with unshare, which Ubuntu 24.04 allows
+      # an unprivileged user only with this set.
+      - name: let the test make a network of its own
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          command -v strace || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
+      - name: trace piko with an endpoint
+        working-directory: server-go
+        env:
+          PIKO_TRACE: fetch
+          PIKO_REAL_PLATFORM: activate.parallel.works
+        run: go test -v -count=1 -run '^TestAnEndpointsChatsGoNowhereElse$' ./internal/pikoinstall
+
   # The server on macOS: its build and its tests, with the Go helper and
   # rsync tests. The web client's suite runs in jsdom, whose results do not
   # depend on the host, so it runs on Linux only (build-and-test); its build
