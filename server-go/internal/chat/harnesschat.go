@@ -287,15 +287,21 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	before, _ := s.Files(ctx)
 	turn, err := s.Send(ctx, harness.Message{Text: text, Agent: agent.ID})
 	if err == nil {
-		halt := context.AfterFunc(ctx, func() {
+		tell := func() {
 			cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if err := s.Cancel(cctx, turn); err != nil {
 				m.A.Log.Warn("an outside harness's turn could not be stopped", "harness", in.ID, "err", err.Error())
 			}
-		})
+		}
+		halt := context.AfterFunc(ctx, tell)
 		err = s.Follow(ctx, turn, t.handle)
-		halt()
+		// Follow may see the Stop and return before ctx starts tell, and
+		// halt then keeps it from starting: the harness is told here, or
+		// its turn would run on.
+		if halt() && ctx.Err() != nil {
+			go tell()
+		}
 	}
 	if err != nil {
 		t.failed(ctx, err.Error())
