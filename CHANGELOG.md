@@ -4,12 +4,13 @@ Every version, newest first. Each entry is the description of the pull request t
 
 ## v1.236 (2026-12-23)
 
-### Libraries in GUFI's format are written faster, and a stopped write is finished (#1282, #1274)
+### Libraries in GUFI's format are written faster, and a stopped write is finished (#1282, #1274, #1288)
 
 Writing a library in GUFI's common format is much faster: 29,000 small files took about 23 minutes and now take about 5. A write stopped partway, by a restart, a crash or **Stop**, is finished by the next one. Before, the library stayed half converted, and the files that write had not reached stayed out of search until they changed again.
 
 - The first write of each converted library after the update takes longer, once: about 3 minutes for 29,000 files. Where the disk has room, it needs a second copy of the library's spread tree for that time, up to about 1.7 GB for 29,000 files. Where it has not, it takes longer still.
 - A folder that cannot be read for a moment during a write keeps its text, and the next write moves it. It lost its words in search before (#1274).
+- **Write now** on a library converted on a cluster or another computer writes again only the folders whose files changed since, so with little to write it takes seconds where it took minutes: about 21 seconds against about 28 minutes for 100,000 files in 20,000 folders. The Studio's own write on this computer is unchanged (#1288).
 
 ### GUFI's format follows GUFI's published schema (#1187, #1275, #1285, #1289)
 
@@ -27,21 +28,23 @@ Libraries in GUFI's format keep inodes as text, as GUFI's schema has them, and t
 - An approval shows characters its command hides, such as zero-width characters, as marks, and says how many there are (#1273).
 - Answers without math show sooner, and the transcript holds its place as it moves to the latest message (#1273).
 
-### Chat fixes (#1212, #1266, #1268, #1286)
+### Chat fixes (#1212, #1266, #1268, #1286, #1294)
 
 - The Assistant lists the models an organization shares with a person, as the Code page does, with the person's allocations to bill them to (#1268).
-- A message sent while a new chat is being made waits and is sent after the first reply. It was lost before (#1266).
+- A second message sent while a new chat is being made waits and is sent after the first reply. It was lost before. With three or more, those between the first and the last are still lost (#1266).
 - **Retry** stays under a message while no model is chosen, and sends it once one is. The message had to be written again before (#1212).
 - **Stop** on a chat run by an outside harness always stops the harness too. Now and then its turn ran on (#1286).
+- **Set up for me** says that a client certificate may be missing also where the machine's curl met the Studio's refusal while sending its request. It said only that curl could not reach the Studio before (#1294).
 
 ### A search stopped on a system that stopped answering ends at once (#1290)
 
 A search on another system that stopped reading, or answered out of turn, waited for its time limit before it ended, and at times did not end at all. It ends at once when it is stopped, and the requests after it on that system are no longer held up.
 
-### Search, index and window fixes (#1264, #1265, #1269, #1270, #1276)
+### Search, index and window fixes (#1264, #1265, #1269, #1270, #1276, #1295)
 
 - The mark that OCR adds to each page it reads no longer shows in snippets. A library indexed again leaves it out of its words and passages (#1264).
 - A file replaced while the index read its folder no longer gets the text of the file it replaced (#1270).
+- A label being written as the Studio stopped can no longer leave its folder unreadable in the index (#1295).
 - A picker's search ignores case in the Linux app where the system's locale is C or POSIX, as on many cluster nodes and containers (#1276).
 - On Linux, the window maximizes to the screen it is on, also after a larger monitor takes the place of the first (#1269).
 - **Stats**, **Corpus topology** says when a library has no folders to draw, and **Settings**, **Assistant**, **Assistant tools** no longer scrolls sideways (#1265).
@@ -50,7 +53,7 @@ A search on another system that stopped reading, or answered out of turn, waited
 
 **A piko chat** and **Sign piko in on a machine** are pages of the guide of their own, right after Assistant. Their words are as they were.
 
-### Builds, tests and dependencies (#1211, #1267, #1272, #1277, #1278, #1281, #1283, #1284, #1287)
+### Builds, tests and dependencies (#1211, #1267, #1272, #1277, #1278, #1281, #1283, #1284, #1287, #1293, #1296)
 
 Dependencies with published advisories were raised to fixed versions, and several tests that failed by timing were fixed at their cause. The Go tests run with the race checks on main, and the races they found in the server are fixed. A count running in the background could be started twice by **Refresh**, and a map being made again could read as missing for a moment; neither happens now (#1267).
 
