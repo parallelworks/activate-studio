@@ -64,6 +64,7 @@ import { NeedsActivate } from '../components/NeedsActivate'
 import { announceModel } from './liveModel'
 import { announceName } from './chatNames'
 import { PlanAnswer, openPlan } from './session/PlanAnswer'
+import { useCarriedComposer } from './session/carryComposer'
 import { focusComposer, focusWaiting } from './session/focusAnswer'
 import { useSendNowProps } from './session/sendNow'
 import { noteMachineName } from './session/sendNowSupport'
@@ -400,6 +401,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // thread goes to it, as it would while following the turn, even when a
   // note over the composer moved the thread off its end meanwhile.
   const pane = useRef<HTMLDivElement>(null)
+  // A chat that just became this session's: its box's text and focus come here.
+  useCarriedComposer(conversationId, pane)
   // What the session has spent, for the status panel and the phone's chip:
   // its stored totals until a state frame on its feed brings the latest.
   const tokens = useMemo(() => sessionTokens({ live: liveState, stored: [listed, detail], subagents: conversation.subagents, context: conversation.context }),

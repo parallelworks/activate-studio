@@ -4,7 +4,9 @@
 // and Chromium, light and dark, 1440 and 390 px wide (run.sh WALK=1).
 // Then, signed in again, cy presses Stop midway through a piko turn, in
 // each engine (light, 1440): the turn ends, says so, and no answer of it
-// comes later.
+// comes later. And cy types on at once after a new chat's first message, as
+// the chat becomes a piko chat: what is typed reaches the session's box,
+// which has the keyboard.
 //
 // Each check is reported as scenarios.py reports its own: PASS, FAIL, and
 // for what main does not show yet, XFAIL (XPASS, which fails the walk, once
@@ -200,6 +202,57 @@ for (const engineName of engines) {
   } catch (e) {
     check(where, 'ran to the end', false, e.message)
     await page.screenshot({ path: path.join(out, `${engineName}-stop-error.png`) }).catch(() => {})
+  }
+  await browser.close()
+}
+// Typing on after a new chat's first message: the Studio's box goes as the
+// session's view takes its place, and the letters typed meanwhile used to go
+// nowhere, the keyboard left on the page.
+for (const engineName of engines) {
+  const engine = engineName === 'webkit' ? webkit : chromium
+  const where = `${engineName} typing on after the first message`
+  const browser = await engine.launch()
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 950 }, extraHTTPHeaders: { 'x-pw-user-token': token } })
+  await ctx.addInitScript(u => {
+    try { for (const k of [u, `user:${u}`]) localStorage.setItem(`ade-first-visit:${k}`, '1') } catch { /* a fresh profile */ }
+  }, who)
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  const word = 'halie three'
+  const runs = []
+  try {
+    await page.goto(`${base}/#view=chat`, { waitUntil: 'load' })
+    await page.waitForTimeout(2500)
+    for (let i = 0; i < 3; i++) {
+      await page.getByText('New chat', { exact: true }).first().click({ timeout: 5000 }).catch(() => {})
+      await page.waitForTimeout(1000)
+      await page.getByText('stand/model-a').first().waitFor({ timeout: 15000 }).catch(() => {})
+      await page.locator('.chat-canvas textarea').filter({ visible: true }).last().fill(`first ${i} (${engineName})`)
+      await page.keyboard.press('Enter')
+      await page.keyboard.type(word, { delay: 120 })
+      await page.waitForTimeout(4000)
+      const run = await page.evaluate(() => {
+        const box = document.querySelector('textarea[aria-label="Message to this session"]')
+        return { text: box ? box.value : null, focused: !!box && document.activeElement === box }
+      })
+      // The second message, sent from there: both reach the session, once
+      // each and in order.
+      await page.keyboard.press('Enter')
+      await page.getByText(`The model answers ${who}: ${word}`).first().waitFor({ timeout: 30000 }).catch(() => {})
+      await page.waitForTimeout(1000)
+      run.sent = await page.evaluate(() => [...document.querySelectorAll('.pwcode-session .flex-row-reverse')]
+        .filter(e => e.checkVisibility()).map(e => e.innerText.trim().split('\n')[0]))
+      run.want = [`first ${i} (${engineName})`, word]
+      runs.push(run)
+    }
+    check(where, 'what is typed reaches the session\'s box', runs.every(r => r.text === word), JSON.stringify(runs))
+    check(where, 'the session\'s box has the keyboard', runs.every(r => r.focused), JSON.stringify(runs))
+    check(where, 'both messages reach the session, once each, in order', runs.every(r => JSON.stringify(r.sent) === JSON.stringify(r.want)), JSON.stringify(runs))
+    check(where, 'no page errors', errors.length === 0, errors.join(' | '))
+  } catch (e) {
+    check(where, 'ran to the end', false, e.message)
+    await page.screenshot({ path: path.join(out, `${engineName}-typing-error.png`) }).catch(() => {})
   }
   await browser.close()
 }
