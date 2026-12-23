@@ -97,9 +97,11 @@ type pwState struct {
 	waitCheck time.Duration
 	// bg is what writes to the chats past the request that began it.
 	bg sync.WaitGroup
-	// starts is the message on its way to its session, by conversation
-	// (pwcodestarting.go).
-	starts map[string]*pwStart
+	// starts is the messages on their way to their session, by
+	// conversation, in their order (pwcodestarting.go); order keeps a
+	// chat's messages and their starts in one order.
+	starts map[string][]*pwStart
+	order  sync.Mutex
 }
 
 // following: the Studio still follows a turn in the conversation.
@@ -980,16 +982,31 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// they attached in the chat's composer (pwcodeattach.go): those sent
 	// while a new chat was made or a reply was written, and those not sent
 	// before. turnIDs is their ids, the turn's own last.
-	own, kept := m.recordTurn(r, convID, body, owner)
-	// The message is the Studio's to send from here, past the request
-	// (pwcodestarting.go); page is the request's own, for what is the
-	// page's alone.
+	// A Retry of a message on its way, or answered now, is a new message
+	// with its parent: it is not sent again.
+	parent := deref(body.ParentMessageID)
+	if m.onItsWay(convID, parent) {
+		res.event("error", reqbody.O("message", "This message is on its way to piko already; its reply shows in this chat.", "kind", "pwcode"))
+		return nil
+	}
+	// The message is the Studio's to send from the moment it is recorded,
+	// past the request (pwcodestarting.go), after any of the chat's before
+	// it; page is the request's own, for what is the page's alone.
 	page := ctx
 	sctx, scancel := context.WithTimeout(context.WithoutCancel(page), pwcodeStartLimit)
 	defer scancel()
-	st := m.beginStart(convID, userID(r), scancel)
+	var own sentMessage
+	var kept []string
+	st := m.recordStart(func() { own, kept = m.recordTurn(r, convID, body, owner) }, convID, userID(r), msgID, parent, scancel)
 	defer m.endStart(convID, st)
 	ctx, r = sctx, r.WithContext(sctx)
+	if err := waitAhead(ctx, st); err != nil {
+		for _, id := range append(slices.Clone(kept), msgID) {
+			m.Conv.MarkUnsentIn(convID, id, msgID)
+		}
+		res.event("error", reqbody.O("message", pwSaid("the message before it is still on its way"), "kind", "pwcode"))
+		return nil
+	}
 	content, attached, with := m.together(convID, msgID, own, kept)
 	turnIDs := append(with, msgID)
 	m.Conv.SentAgain(convID, with)
@@ -1132,7 +1149,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		return fail(pwErr(409, "This chat went on in another session as the message was sent. Send it again."))
 	}
 	link = c.PWCode
-	carried := pwcodeContext(c, fresh, turnIDs...)
+	carried := startContext(c, fresh, st, msgID, turnIDs...)
 	// The page takes the message from here, once the session is there; one
 	// with attachments is sent from here, which has them.
 	takes := body.OpensSession && carried == "" && len(attached) == 0
@@ -1206,7 +1223,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// The turn runs on past the request, so its reply is recorded when the
 	// person has left; the request writes its events while it lasts.
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pwcodeTurnLimit)
-	turn := &pwTurn{m: m, res: res, convID: convID, link: link, parent: body.UserMessageID, started: time.Now(), done: make(chan struct{}), spaceChanged: m.workspaceSpace(r, link),
+	turn := &pwTurn{m: m, res: res, convID: convID, link: link, parent: body.UserMessageID, asked: "p:" + parent, started: time.Now(), done: make(chan struct{}), spaceChanged: m.workspaceSpace(r, link),
 		client: t.client, key: m.viewerPlatformKey(r), machine: firstNonEmpty(relayName(link), agentSiteName(t.site))}
 	if !t.relay {
 		turn.cluster = m.clusterOfTarget(t)
@@ -1248,6 +1265,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		m.nameTold(r, c, t, content)
 	}
 	turn.id = jsonv.String(jsonv.Path(sent, "turnId"))
+	st.sent = msgID
 	m.giveWaitingName(r, c, t)
 	m.follow(turn)
 	// A Stop from here finds the turn (stopStart).
@@ -1270,8 +1288,11 @@ type pwTurn struct {
 	convID string
 	// link is the chat's as the turn started, the turn's own copy: what
 	// the chat keeps may have changed since.
-	link    *conversations.PWCodeLink
-	parent  *string
+	link   *conversations.PWCodeLink
+	parent *string
+	// asked is "p:" and the parent of the person's message it answers,
+	// for a turn a chat's message started ("" for another).
+	asked   string
 	id      string
 	started time.Time
 	done    chan struct{}

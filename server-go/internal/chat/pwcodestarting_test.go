@@ -49,10 +49,10 @@ func holdAt(f *fakePW, stage string) (reached, release chan struct{}) {
 
 // streamFor posts a new chat's first message as the page does, and
 // returns the cancel of the page's request and its end.
-func streamFor(t *testing.T, base, convID, text string) (context.CancelFunc, chan struct{}) {
+func streamFor(t *testing.T, base, convID, text string, more ...any) (context.CancelFunc, chan struct{}) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	b, _ := json.Marshal(first(convID, text, true))
+	b, _ := json.Marshal(first(convID, text, true, more...))
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -200,5 +200,132 @@ func TestACommandWhosePageHasGoneIsKept(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.messages) != 0 {
 		t.Errorf("sent %q", f.messages)
+	}
+}
+
+// A second message sent while the first one's start runs on waits for it,
+// then goes to the session it made: one session, both messages, in their
+// order, once each.
+func TestASecondMessageWaitsForTheFirstsStart(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	reached, release := holdAt(f, "POST /v1/sessions")
+	cancel, ended := streamFor(t, base, c.ID, "take the tide")
+	awaitClose(t, reached, "the session being made")
+	cancel()
+	awaitClose(t, ended, "end of the first page's request")
+	_, ended2 := streamFor(t, base, c.ID, "and the moon", "userMessageId", "u2", "parentMessageId", "u1",
+		"messages", []any{map[string]any{"role": "user", "content": "take the tide"}, map[string]any{"role": "user", "content": "and the moon"}})
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+	awaitClose(t, ended2, "end of the second request")
+	until(t, "both turns to end", func() bool {
+		f.mu.Lock()
+		n := len(f.messages)
+		f.mu.Unlock()
+		return n >= 2 && !m.following(c.ID)
+	})
+	time.Sleep(100 * time.Millisecond)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.created) != 1 || len(f.messages) != 2 || f.messages[0] != "take the tide" || f.messages[1] != "and the moon" {
+		t.Fatalf("sessions %d, sent %q", len(f.created), f.messages)
+	}
+	for _, id := range []string{"u1", "u2"} {
+		if u := userMessage(m.Conv.Get(c.ID), id); u == nil || u.Unsent {
+			t.Errorf("%s: %+v", id, u)
+		}
+	}
+}
+
+// Stop on the first message as it starts, then a second: the first does
+// not reach piko, and the second goes once, to the one session.
+func TestASecondMessageAfterStopOnTheFirst(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	reached, release := holdAt(f, "GET /v1/status#2")
+	cancel, ended := streamFor(t, base, c.ID, "take the tide")
+	awaitClose(t, reached, "the target")
+	cancel()
+	awaitClose(t, ended, "end of the first page's request")
+	stopped := make(chan int, 1)
+	go func() {
+		code, _, _ := send(t, http.MethodPost, base+"/api/chat/conversations/"+c.ID+"/stop", "")
+		stopped <- code
+	}()
+	if code := <-stopped; code != 200 {
+		t.Fatalf("stop: %d", code)
+	}
+	close(release)
+	_, ended2 := streamFor(t, base, c.ID, "and the moon", "userMessageId", "u2", "parentMessageId", "u1",
+		"messages", []any{map[string]any{"role": "user", "content": "take the tide"}, map[string]any{"role": "user", "content": "and the moon"}})
+	awaitClose(t, ended2, "end of the second request")
+	until(t, "its turn to end", func() bool { return !m.following(c.ID) })
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.created) != 1 || len(f.messages) != 1 || !strings.Contains(f.messages[0], "and the moon") {
+		t.Fatalf("sessions %d, sent %q", len(f.created), f.messages)
+	}
+}
+
+// A Retry of a message on its way is a new message with its parent: it is
+// refused, and the message goes once.
+func TestARetryOfAMessageOnItsWayIsRefused(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	reached, release := holdAt(f, "POST /v1/sessions")
+	cancel, ended := streamFor(t, base, c.ID, "take the tide")
+	awaitClose(t, reached, "the session being made")
+	cancel()
+	awaitClose(t, ended, "end of the page's request")
+	out := post(t, base, first(c.ID, "take the tide", true, "userMessageId", "u9"))
+	close(release)
+	if !strings.Contains(out, "on its way to piko already") {
+		t.Fatalf("retry: %s", out)
+	}
+	until(t, "the turn to end", func() bool {
+		f.mu.Lock()
+		n := len(f.messages)
+		f.mu.Unlock()
+		return n > 0 && !m.following(c.ID)
+	})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.messages) != 1 {
+		t.Fatalf("sent %q", f.messages)
+	}
+	if userMessage(m.Conv.Get(c.ID), "u9") != nil {
+		t.Errorf("the retry was recorded")
+	}
+}
+
+// While a piko message is on its way, and while its turn runs, the chat
+// says piko is at work, for a page whose connection dropped.
+func TestGeneratingSaysPikoIsAtWork(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	reached, release := holdAt(f, "POST /v1/sessions")
+	cancel, ended := streamFor(t, base, c.ID, "take the tide")
+	defer cancel()
+	awaitClose(t, reached, "the session being made")
+	var g map[string]any
+	res, err := http.Get(base + "/api/chat/conversations/" + c.ID + "/generating")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.NewDecoder(res.Body).Decode(&g)
+	res.Body.Close()
+	close(release)
+	if g["piko"] != true || g["messageId"] != "piko-u1" || g["content"] != "" {
+		t.Fatalf("generating: %v", g)
+	}
+	awaitClose(t, ended, "end of the request")
+	until(t, "the turn to end", func() bool { return !m.following(c.ID) })
+	if out := get(t, base+"/api/chat/conversations/"+c.ID+"/generating"); out != nil {
+		t.Errorf("after: %v", out)
 	}
 }

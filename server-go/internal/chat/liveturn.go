@@ -140,7 +140,7 @@ func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, 
 		if t := m.live.get(c.ID); t != nil {
 			return reqbody.OK(w, t.generating())
 		}
-		return reqbody.OK(w, nil)
+		return reqbody.OK(w, m.pikoAtWork(c.ID))
 	})
 	h("POST /api/chat/conversations/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		c, err := m.ownChat(r, r.PathValue("id"))
