@@ -12,6 +12,7 @@ import { pikoReply } from '../pwcode/pikoReply'
 import { RestartPWCode } from '../pwcode/platform'
 import { cachedChat, readChat, takeReadAhead, type ChatRecord } from '../chatRecord'
 import { offered, usePikoOffer, type PikoOffer } from '../pwcode/pikoOffer'
+import { endpointOf } from '../pwcode/endpoints'
 import { PikoOfferRow } from './PikoSetup'
 
 /** How the Studio's tools stand in the conversation's pw code session. */
@@ -276,7 +277,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
           {session.continued && 'This chat continues a piko session. '}<a href={codeHref}>Open in Code</a>
         </p>
       )}
-      {session.url && (
+      {session.url && !endpointOf(session.model) && (
         <p className="engine-web">
           <ExternalLink href={session.url}>Open this chat in piko on the web</ExternalLink>
         </p>

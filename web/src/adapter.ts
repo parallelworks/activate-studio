@@ -19,6 +19,7 @@ import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ow
 import { firstMessageStart } from './pwcode/newChatStart'
 import { askedAgent, askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
+import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
@@ -267,6 +268,12 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
           // the composer; the error says it in a line.
           errorMessage = String(payload.message ?? '').split(/\n\s*\n/)[0] || errorMessage
           window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: req.conversationId, signIn: payload.signIn } }))
+        }
+        {
+          // Not sent: the chat's endpoint moved in piko's list, or its
+          // daemon found a sign-in (EndpointStopNotice).
+          const stop = endpointStopOf(payload)
+          if (stop) setEndpointStop(req.conversationId, stop)
         }
         if (payload.platform) {
           // Not sent: pw code there is not on this Studio's platform. The

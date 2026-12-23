@@ -4,10 +4,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
 // A chat on an endpoint of piko's list is the Studio's endpoint daemon's

@@ -6,6 +6,7 @@ import { useStartEffort } from '../code/parts'
 import { EffortPicker } from '../components/EffortPicker'
 import { HarnessAgentPicker } from '../components/HarnessAgentPicker'
 import { pwCode } from './api'
+import { useEndpointModels } from './endpoints'
 import { engineInfo, readEngine, useEngine } from '../chatEngine'
 import { type NewChatPick, pickModel, pickedModel, rememberPick } from './newChatPick'
 import { limitsOf, type MachineFacts, modeOf, onStart, setMode, startOf, STUDIO_MACHINE } from './newChatStart'
@@ -40,6 +41,7 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   }, [conversationId])
   const { model: shown, pick } = useNewChatModel(conversationId)
   const platform = usePlatformModels()
+  const endpoints = useEndpointModels()
   // The machine the chat is set to start on, whose models these are.
   const chosen = useSyncExternalStore(onStart, () => startOf(conversationId)).machine
   const mode = useSyncExternalStore(onStart, () => modeOf(conversationId))
@@ -66,7 +68,7 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
     <span className="pwcode-new-model" data-testid="pwcode-new-model">
       <AgentModelControls key={chosen?.id ?? STUDIO_MACHINE} api={pwCode} platform={platform} machine={chosen?.id ?? STUDIO_MACHINE} machineName={on.name}
         claudeReady={claudeReady} canStart
-        model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} panel={panel} onPanelChange={open => setPanel(open ? 'models' : null)} />
+        model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} endpoints={endpoints} panel={panel} onPanelChange={open => setPanel(open ? 'models' : null)} />
       {limits && (
         <span className="pwcode-new-mode" data-testid="pwcode-new-mode">
           <PermissionPicker mode={mode} ceiling={limits.ceiling} accepted={limits.accepted} onPick={m => setMode(conversationId, m)} />
