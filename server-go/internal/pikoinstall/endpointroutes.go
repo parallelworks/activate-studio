@@ -84,6 +84,24 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 			view(w, http.StatusOK)
 		}
 	})
+	// The models of piko's list, for a new chat's picker: under each
+	// endpoint's host.
+	mux.HandleFunc("GET /api/piko/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if s := m.State(r).State; s == StateHidden || s == StateMissing {
+			apierr.JSON(w, http.StatusOK, map[string]any{"models": []EndpointModel{}})
+			return
+		}
+		models, err := m.Models(r.Context())
+		if err != nil {
+			apierr.JSON(w, http.StatusOK, map[string]any{"models": []EndpointModel{}, "error": err.Error()})
+			return
+		}
+		if models == nil {
+			models = []EndpointModel{}
+		}
+		apierr.JSON(w, http.StatusOK, map[string]any{"models": models})
+	})
 	mux.HandleFunc("POST /api/piko/endpoints", func(w http.ResponseWriter, r *http.Request) {
 		if m.otherSite(r) {
 			apierr.JSON(w, http.StatusForbidden, map[string]string{"error": "A page of another site cannot change piko's endpoints." + sessions.OtherSiteRemedy})

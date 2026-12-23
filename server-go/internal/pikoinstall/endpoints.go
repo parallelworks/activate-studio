@@ -629,12 +629,22 @@ func writeFileAtomic(f string, b []byte, dirMode, mode os.FileMode) error {
 // input, with none of the Studio's keys or platform variables in its
 // environment: what it is given is the whole of what it learns.
 func (m *Module) inference(ctx context.Context, stdin string, args ...string) error {
+	_, err := m.runPiko(ctx, stdin, args...)
+	return err
+}
+
+// inferenceOutput is inference's standard output.
+func (m *Module) inferenceOutput(ctx context.Context, args ...string) (string, error) {
+	return m.runPiko(ctx, "", args...)
+}
+
+func (m *Module) runPiko(ctx context.Context, stdin string, args ...string) (string, error) {
 	pw := ""
 	if m.FindPW != nil {
 		pw = m.FindPW()
 	}
 	if pw == "" {
-		return errors.New("piko is not on this computer")
+		return "", errors.New("piko is not on this computer")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -643,15 +653,15 @@ func (m *Module) inference(ctx context.Context, stdin string, args ...string) er
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.WaitDelay = WaitDelay
 	ownSession(cmd)
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
+	var out, errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errs
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if ctx.Err() != nil {
-			return fmt.Errorf("piko did not answer within 30 s: %s", strings.Join(args[:1], " "))
+			return "", fmt.Errorf("piko did not answer within 30 s: %s", strings.Join(args[:1], " "))
 		}
-		return fmt.Errorf("piko refused it: %s", lastLine(out.String(), err))
+		return "", fmt.Errorf("piko refused it: %s", lastLine(out.String()+errs.String(), err))
 	}
-	return nil
+	return out.String(), nil
 }
 
 // commandEnv is what a piko command the Studio runs is given.
@@ -794,4 +804,45 @@ func onHosts(host string, hosts []string) bool {
 		}
 	}
 	return false
+}
+
+// EndpointModel is one model of an entry of piko's list, as a picker
+// shows it: under its endpoint's host.
+type EndpointModel struct {
+	// ID is the model as piko names it: inference-server/<name>/<model>.
+	ID       string `json:"id"`
+	Model    string `json:"model"`
+	Endpoint string `json:"endpoint"`
+	Host     string `json:"host"`
+}
+
+// Models is every model of piko's list, as `pw piko inference-servers
+// list` gives them: an entry's fixed models, or the ones it last found.
+func (m *Module) Models(ctx context.Context) ([]EndpointModel, error) {
+	list, err := m.Endpoints()
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	hosts := map[string]string{}
+	for _, e := range list {
+		hosts[e.Name] = e.Host
+	}
+	out, err := m.inferenceOutput(ctx, "list")
+	if err != nil {
+		return nil, err
+	}
+	var models []EndpointModel
+	for _, line := range strings.Split(out, "\n") {
+		id := strings.TrimSpace(line)
+		rest, ok := strings.CutPrefix(id, "inference-server/")
+		if !ok {
+			continue
+		}
+		name, model, ok := strings.Cut(rest, "/")
+		if !ok || model == "" || hosts[name] == "" {
+			continue
+		}
+		models = append(models, EndpointModel{ID: id, Model: model, Endpoint: name, Host: hosts[name]})
+	}
+	return models, nil
 }

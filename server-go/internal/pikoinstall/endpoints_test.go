@@ -47,6 +47,11 @@ elif cmd == "remove":
     del d[args[0]]
 elif cmd == "auth":
     pass
+elif cmd == "list":
+    for name, e in sorted(d.items()):
+        for md in e.get("models", []):
+            print("inference-server/%s/%s" % (name, md["id"]))
+    sys.exit(0)
 json.dump(d, open(f, "w"), indent=2)
 PY
 `
@@ -679,5 +684,30 @@ func TestHandingOverAgainGivesTheKeyAgain(t *testing.T) {
 	tok, _ := os.ReadFile(b.m.readHanded()["lab"].File)
 	if !strings.Contains(calls, "auth lab|tok-secret-1|") && strings.TrimSpace(string(tok)) != "tok-secret-1" {
 		t.Fatalf("the key was not given again: %q", calls)
+	}
+}
+
+// The models of piko's list, under each endpoint's host, as piko lists
+// them; none where piko is not here.
+func TestEndpointModelsForThePicker(t *testing.T) {
+	skipWindows(t)
+	b := newEndpointBed(t, "")
+	mux := b.routed(t, nil)
+	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
+	os.WriteFile(b.m.ListFile(), []byte(`{"lab": {"url": "https://lab.example.org/v1", "models": [{"id": "coder"}, {"id": "Qwen/Qwen3-Coder"}]}, "box": {"url": "http://10.0.0.5:8000/v1", "models": [{"id": "fast"}]}}`), 0o600)
+	w := call(mux, "GET", "/api/piko/models", "")
+	var got struct{ Models []EndpointModel }
+	json.Unmarshal(w.Body.Bytes(), &got)
+	want := []EndpointModel{
+		{ID: "inference-server/box/fast", Model: "fast", Endpoint: "box", Host: "10.0.0.5:8000"},
+		{ID: "inference-server/lab/coder", Model: "coder", Endpoint: "lab", Host: "lab.example.org"},
+		{ID: "inference-server/lab/Qwen/Qwen3-Coder", Model: "Qwen/Qwen3-Coder", Endpoint: "lab", Host: "lab.example.org"},
+	}
+	if !slices.Equal(got.Models, want) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	b.m.FindPW = func() string { return "" }
+	if w := call(mux, "GET", "/api/piko/models", ""); !strings.Contains(w.Body.String(), `"models":[]`) {
+		t.Fatalf("without piko: %s", w.Body)
 	}
 }
