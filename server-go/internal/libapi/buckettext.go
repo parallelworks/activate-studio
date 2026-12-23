@@ -144,15 +144,26 @@ func (b *builds) foldBucketEarlier(id, prefix, tree string) (extdb.FoldStats, er
 // loadFolded loads into a bucket library's spread tree what an earlier
 // artifact's fold gave, and what the tree may lack of the artifact (a pass
 // or refill stopped partway); a load with nothing to put writes nothing.
-func loadFolded(spread extdb.Spread, artifact string, fold extdb.FoldStats) (extdb.SpreadStats, error) {
+func (b *builds) loadFolded(id string, spread extdb.Spread, artifact string, fold extdb.FoldStats) error {
 	if fold.Load > 0 {
-		return extdb.LoadSpreadSince(spread, artifact, fold.Since)
+		return b.noteLoad(id)(extdb.LoadSpreadSince(spread, artifact, fold.Since))
 	}
 	// A library not given its fsid yet has no tree to load.
 	if spread.Fsid == "" {
-		return extdb.SpreadStats{}, nil
+		return nil
 	}
-	return extdb.LoadSpreadPending(spread, artifact)
+	return b.noteLoad(id)(extdb.LoadSpreadPending(spread, artifact))
+}
+
+// noteLoad logs how a load into library id's spread tree went, where it
+// says (written in place, for want of room), and gives its error.
+func (b *builds) noteLoad(id string) func(extdb.SpreadStats, error) error {
+	return func(st extdb.SpreadStats, err error) error {
+		if st.Note != "" {
+			b.logLib(id, fmt.Sprintf("library %s: %s", b.libName(id), st.Note))
+		}
+		return err
+	}
 }
 
 // bucketSpread is a bucket library's spread tree for a prefix, naming its
@@ -190,7 +201,7 @@ func (b *builds) refillShards(id string, bc *libraries.BucketOf, tree string) (e
 		if err != nil {
 			return extdb.ShardStats{}, err
 		}
-		if _, err := loadFolded(spread, artifact, fold); err != nil {
+		if err := b.loadFolded(id, spread, artifact, fold); err != nil {
 			return extdb.ShardStats{}, err
 		}
 		sh, err := extdb.FillShards(spread, tree, "")
@@ -205,7 +216,7 @@ func (b *builds) refillShards(id string, bc *libraries.BucketOf, tree string) (e
 		return extdb.ShardStats{}, err
 	}
 	b.migrateText(id, spread)
-	if _, err := loadFolded(spread, artifact, fold); err != nil {
+	if err := b.loadFolded(id, spread, artifact, fold); err != nil {
 		return extdb.ShardStats{}, err
 	}
 	b.embedArtifact(b.ctx, id)
@@ -290,7 +301,7 @@ func (b *builds) embedArtifact(ctx context.Context, id string) {
 	}
 	// The vectors go into the spread tree with their files.
 	if spread.Fsid != "" {
-		if _, err := extdb.LoadSpreadSince(spread, artifact, since); err != nil {
+		if err := b.noteLoad(id)(extdb.LoadSpreadSince(spread, artifact, since)); err != nil {
 			b.logLib(id, fmt.Sprintf("library %s: vectors into its spread tree: %s", id, err))
 		}
 	}
@@ -489,11 +500,11 @@ func (b *builds) bucketText(id string, bc *libraries.BucketOf, bk bucketStore, t
 			return
 		}
 		progress("Adding the text to the index", 0, nil)
-		if _, err := extdb.LoadSpreadSince(spread, artifact, since); err != nil {
+		if err := b.noteLoad(id)(extdb.LoadSpreadSince(spread, artifact, since)); err != nil {
 			record(err)
 			return
 		}
-	} else if _, err := loadFolded(spread, artifact, fold); err != nil {
+	} else if err := b.loadFolded(id, spread, artifact, fold); err != nil {
 		record(err)
 		return
 	}

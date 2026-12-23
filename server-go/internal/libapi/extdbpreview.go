@@ -662,7 +662,11 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	}
 	// Loaded always: the tree records what it may lack (a write stopped
 	// partway), and a load with nothing to put writes nothing.
-	if _, err := extdb.LoadSpreadSince(spread, artifact, since); err != nil {
+	ls, err := extdb.LoadSpreadSince(spread, artifact, since)
+	if ls.Note != "" {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s", b.libName(l.ID), ls.Note))
+	}
+	if err != nil {
 		return err
 	}
 	// Before the shards are written, so the folders they are written from

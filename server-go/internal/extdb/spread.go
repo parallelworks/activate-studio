@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -185,6 +186,8 @@ type SpreadStats struct {
 	Chunks  int `json:"chunks"`
 	Vectors int `json:"vectors"`
 	DBs     int `json:"dbs"`
+	// Note says how a load that wrote the folder again went otherwise.
+	Note string `json:"note,omitempty"`
 }
 
 const bm25Cols = "inode, mtime, extra_info, outer_file_uuid, asset_id, chunk_sequence, start_position, end_position, page_start, page_end, audio_start_sec, video_start_sec, video_end_sec, content"
@@ -241,15 +244,11 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	stateFile := s.stateFile(artifact)
 	prev := readState(stateFile)
 	folder := filepath.Join(s.Top, s.Prefix, s.Fsid)
-	if s.Alone && !prev.known {
-		// A load that was writing the folder again and stopped left the
-		// one it set aside, whole: it is put back first.
-		if err := restoreSetAside(folder); err != nil {
+	if s.Alone {
+		// What a load writing the folder again left when it stopped.
+		if err := mendFolder(folder); err != nil {
 			return st, err
 		}
-	} else if s.Alone {
-		// One that stopped after recording its load left it only to go.
-		removeSetAside(folder)
 	}
 	if !prev.known {
 		since = 0
@@ -351,20 +350,6 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	if err := writeState(stateFile, loadState{through: prev.through, known: prev.known, token: token}); err != nil {
 		return st, err
 	}
-	// Starting again: the folder goes aside, and goes once this load has
-	// ended; a load that fails puts it back, and so does the next load
-	// after a stop. Both are on the disk meanwhile, so where the disk has
-	// not the room for another of it, every record is loaded into the
-	// dbs the folder holds instead.
-	aside := ""
-	if s.Alone && !prev.known {
-		if size, err := dirSize(folder); err == nil && roomFor(s.Top, size) {
-			aside = folder + setAside + token
-			if err := os.Rename(folder, aside); err != nil {
-				return st, err
-			}
-		}
-	}
 	files := map[[3]any]bool{}
 	// write puts the records of db p into file: p itself, under its write
 	// lock and journal, or a new file beside it, with neither.
@@ -413,6 +398,52 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 		}
 		return chunks, vectors, tx.Commit()
 	}
+	// A tree with no record of the artifact (one an earlier Studio wrote)
+	// takes every record of it. Into the dbs it holds that is a journaled,
+	// synced write each, many minutes for a large library; so where the
+	// tree holds one library's records, the folder is written again beside
+	// itself with no journal, synced once, and swapped in whole. Until the
+	// swap every version finds the old folder whole, and a stop leaves only
+	// the new one to remove. A db the artifact has nothing for is taken
+	// over as it is, and one it has records for is copied and the records
+	// put into the copy, so the folder holds what loading into it in place
+	// gives. Where the disk has not the room for both, or writing it again
+	// fails (a quota statfs does not show, say), the records are loaded
+	// into the dbs in place.
+	if s.Alone && !prev.known {
+		if size, err := dirSize(folder); err == nil && size > 0 {
+			if !roomFor(s.Top, size) {
+				st.Note = fmt.Sprintf("%s: loaded in place, as the disk has not the room for a second copy of it (%d MB)", folder, size>>20)
+			} else {
+				again := folder + newFolder + token
+				err := writeAgain(folder, again, paths, func(p, f string) error {
+					if err := beforeWriteAgain("db", f); err != nil {
+						return err
+					}
+					c, v, err := write(p, f, true)
+					st.Chunks, st.Vectors, st.DBs = st.Chunks+c, st.Vectors+v, st.DBs+1
+					return err
+				})
+				if err == nil {
+					err = swapIn(again, folder, token)
+				}
+				if errors.Is(err, errFolderAside) {
+					return st, err
+				}
+				if err == nil {
+					syncDir(filepath.Dir(folder))
+					if err := writeState(stateFile, loadState{through: max(through, prev.through), known: true}); err != nil {
+						return st, err
+					}
+					mendFolder(folder)
+					return st, nil
+				}
+				os.RemoveAll(again)
+				st = SpreadStats{Note: fmt.Sprintf("writing %s again: %v; loaded in place instead", folder, err)}
+				files = map[[3]any]bool{}
+			}
+		}
+	}
 	// A db the tree holds is written in place, journaled and synced, as
 	// another load may write it too. A new one (most of them, as each holds
 	// the files of one inode suffix) is written beside its place with no
@@ -424,12 +455,6 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	fail := func(err error) (SpreadStats, error) {
 		for _, n := range pending {
 			os.Remove(n.tmp)
-		}
-		if aside != "" {
-			if rerr := restoreSetAside(folder); rerr != nil {
-				return st, fmt.Errorf("writing %s again: %w; putting back the folder it set aside: %v", folder, err, rerr)
-			}
-			return st, fmt.Errorf("writing %s again: %w; it is as it was", folder, err)
 		}
 		return st, err
 	}
@@ -501,46 +526,183 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	if err := writeState(stateFile, loadState{through: max(through, prev.through), known: true}); err != nil {
 		return st, err
 	}
-	if aside != "" {
-		os.RemoveAll(aside)
-	}
 	return st, nil
 }
 
-// setAside marks a tree's fsid folder a load set aside to write it again.
-const setAside = ".set-aside-"
+// setAside and newFolder mark the folders beside a tree's fsid folder
+// that a load writing it again makes: the old one, between two renames
+// where the system cannot exchange them, and the one it writes.
+const (
+	setAside  = ".set-aside-"
+	newFolder = ".new-"
+)
 
-// removeSetAside removes the fsid folders loads set aside beside folder.
-func removeSetAside(folder string) {
-	dir, base := filepath.Split(folder)
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), base+setAside) {
-			os.RemoveAll(filepath.Join(dir, e.Name()))
-		}
-	}
-}
+// errFolderAside is a swap that left the fsid folder aside: the next load
+// puts it back.
+var errFolderAside = errors.New("the folder is set aside")
 
-// restoreSetAside puts back the fsid folder a load set aside, in place of
-// what it was writing there. A load sets one aside at a time, after
-// putting back any it finds.
-func restoreSetAside(folder string) error {
+// mendFolder finishes what a load writing folder again left: where it
+// stopped between its two renames, the old folder is put back; the folder
+// it was writing, or the old one after the swap, goes.
+func mendFolder(folder string) error {
 	dir, base := filepath.Split(folder)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
+	if _, err := os.Stat(folder); errors.Is(err, fs.ErrNotExist) {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), base+setAside) {
+				if err := os.Rename(filepath.Join(dir, e.Name()), folder); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), base+setAside) {
-			continue
+		if n := e.Name(); strings.HasPrefix(n, base+setAside) || strings.HasPrefix(n, base+newFolder) {
+			os.RemoveAll(filepath.Join(dir, n))
 		}
-		if err := os.RemoveAll(folder); err != nil {
-			return err
-		}
-		return os.Rename(filepath.Join(dir, e.Name()), folder)
 	}
 	return nil
 }
+
+// writeAgain writes folder again as again: put writes the records of each
+// db of paths into its new file, a copy of the db where folder holds it;
+// the other dbs of folder are linked in as they are. All of it is on the
+// disk when it returns.
+func writeAgain(folder, again string, paths []string, put func(p, f string) error) error {
+	made := []string{}
+	ours := map[string]bool{}
+	for _, p := range paths {
+		rel, err := filepath.Rel(folder, p)
+		if err != nil {
+			return err
+		}
+		ours[rel] = true
+		f := filepath.Join(again, rel)
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			return err
+		}
+		if _, err := os.Stat(p); err == nil {
+			if err := copyDB(p, f); err != nil {
+				return err
+			}
+		}
+		if err := put(p, f); err != nil {
+			return err
+		}
+		made = append(made, f)
+	}
+	err := filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(folder, p)
+		if d.IsDir() || !strings.HasSuffix(p, ".db") || ours[rel] {
+			return nil
+		}
+		f := filepath.Join(again, rel)
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			return err
+		}
+		if journaled(p) || os.Link(p, f) != nil {
+			if err := copyDB(p, f); err != nil {
+				return err
+			}
+			made = append(made, f)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	dirs := []string{}
+	filepath.WalkDir(again, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	if err := syncAll(made, false); err != nil {
+		return err
+	}
+	syncAll(dirs, true)
+	return beforeWriteAgain("swap", again)
+}
+
+// journaled says whether a db has a journal beside it, which a copy of its
+// file alone would lack.
+func journaled(p string) bool {
+	for _, j := range []string{"-journal", "-wal"} {
+		if _, err := os.Stat(p + j); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// copyDB copies the db src to the new file dst: its file as it is, or,
+// with a journal beside it, what SQLite reads of it.
+func copyDB(src, dst string) error {
+	if journaled(src) {
+		db, err := sql.Open("sqlite", sqliteuri.File(src, "_pragma=busy_timeout(60000)"))
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		_, err = db.Exec("VACUUM INTO ?", dst)
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// exchange swaps two folders' names in one step, where the system can.
+var exchange = exchangeDirs
+
+// swapIn puts again in folder's place: one exchange where the system has
+// it, two renames otherwise. Unless it returns errFolderAside, folder is
+// whole when it returns, the new one with no error and the old one with
+// one.
+func swapIn(again, folder, token string) error {
+	if exchange(again, folder) == nil {
+		return nil
+	}
+	aside := folder + setAside + token
+	if err := os.Rename(folder, aside); err != nil {
+		return err
+	}
+	err := beforeWriteAgain("renamed", folder)
+	if err == nil {
+		err = os.Rename(again, folder)
+	}
+	if err != nil {
+		if rerr := os.Rename(aside, folder); rerr != nil {
+			return fmt.Errorf("writing %s again: %v; putting it back from %s: %v; the next write puts it back: %w", folder, err, aside, rerr, errFolderAside)
+		}
+		return err
+	}
+	return nil
+}
+
+// beforeWriteAgain is called as a load writing the folder again passes a
+// step: "db" before each db it writes, "swap" before the swap, "renamed"
+// between the two renames. Tests stop or fail it there.
+var beforeWriteAgain = func(step, p string) error { return nil }
 
 // dirSize is what the files below dir hold.
 func dirSize(dir string) (int64, error) {
@@ -561,7 +723,7 @@ func dirSize(dir string) (int64, error) {
 
 // roomFor says whether the disk at top has the room for another folder of
 // size bytes, with a tenth and 64 MiB more; where it cannot tell, yes (a
-// load that runs out puts the folder back).
+// load that runs out loads in place).
 var roomFor = func(top string, size int64) bool {
 	free, ok := freeBytes(top)
 	return !ok || free >= size+size/10+64<<20

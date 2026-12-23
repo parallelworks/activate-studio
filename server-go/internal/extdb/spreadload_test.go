@@ -3,6 +3,7 @@ package extdb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -164,6 +165,50 @@ func TestConvertTreeAfterAStoppedExportLoadsEveryFile(t *testing.T) {
 // New dbs are written beside their place and put there whole; nothing of
 // the load is left, and its mark goes. A load of another artifact is not
 // marked by it.
+// A library an earlier Studio converted, whose artifact lacks files its
+// spread tree holds (begun again, say): the first write of this version
+// writes the folder again, and no file leaves the shards.
+func TestConvertTreeKeepsWhatTheArtifactLacks(t *testing.T) {
+	bin := convertBin(t)
+	files := map[string]string{"heron.txt": "the heron colony", "kestrel.txt": "kestrel survey", "osprey.txt": "osprey nest count", "plover.txt": "plover chicks"}
+	src, tree := studioTree(t, bin, files, nil, nil)
+	lib := filepath.Join(t.TempDir(), ".extdb")
+	o := ConvertOptions{Dir: lib, Source: src, Fsid: "test:/", GufiBin: bin}
+	if rep, err := ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 4 {
+		t.Fatalf("the conversion: %+v %v", rep, err)
+	}
+	entries, _, _, _ := readEntries(filepath.Join(tree, "db.db"))
+	db, err := sql.Open("sqlite", filepath.Join(lib, ArtifactFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries[:2] {
+		for _, q := range []string{
+			"DELETE FROM ext_bm25 WHERE asset_id IN (SELECT asset_id FROM ext_assets WHERE inode = ?)",
+			"DELETE FROM studio_vectors WHERE asset_id IN (SELECT asset_id FROM ext_assets WHERE inode = ?)",
+			"DELETE FROM ext_assets WHERE inode = ?",
+			"DELETE FROM studio_extract_files WHERE inode = ?",
+		} {
+			if _, err := db.Exec(q, InodeArg(e.Inode)); err != nil && !strings.Contains(err.Error(), "no such table") {
+				t.Fatal(err)
+			}
+		}
+	}
+	db.Close()
+	s := Spread{Top: filepath.Join(lib, "spread"), Prefix: Prefix, Fsid: FsidFolder("test:/")}
+	os.Remove(s.stateFile(filepath.Join(lib, ArtifactFile)))
+
+	rep, err := ConvertTree(context.Background(), tree, o)
+	if err != nil || rep.Files != 4 || rep.Error != "" {
+		t.Fatalf("the next write: %+v %v", rep, err)
+	}
+	for _, e := range entries {
+		if n := inSpread(t, s, e.Inode); n != 1 {
+			t.Errorf("%s: %d records in the spread tree", e.Name, n)
+		}
+	}
+}
+
 func TestLoadSpreadLeavesNothingBehind(t *testing.T) {
 	art := artifactWith(t, map[Key]string{
 		{Inode: 101, Mtime: 10, ExtraInfo: "fs1"}:    "heron colony",
@@ -392,13 +437,19 @@ func TestLoadSpreadTwoAtOnce(t *testing.T) {
 // partway through that leaves the old folder set aside, and the next one
 // removes it and writes the tree again. Without Alone, every record is
 // loaded into the dbs the tree holds, and they keep what else they held.
-func TestLoadSpreadAloneStartsAgain(t *testing.T) {
-	recs := map[Key]string{}
+func TestLoadSpreadAloneWritesTheFolderAgain(t *testing.T) {
+	recs, half := map[Key]string{}, map[Key]string{}
 	for i := uint64(0); i < 50; i++ {
-		recs[Key{Inode: 5_000_000 + i, Mtime: 10, ExtraInfo: "fs1"}] = fmt.Sprintf("plover %d", i)
+		k := Key{Inode: 5_000_000 + i, Mtime: 10, ExtraInfo: "fs1"}
+		recs[k] = fmt.Sprintf("plover %d", i)
+		if i%2 == 0 {
+			half[k] = fmt.Sprintf("plover %d", i)
+		}
 	}
 	art := artifactWith(t, recs)
 	gone := artifactWith(t, map[Key]string{{Inode: 6_000_007, Mtime: 5, ExtraInfo: "fs1"}: "an old version"})
+	// earlier is a tree an earlier Studio loaded: both artifacts' records,
+	// and no record of either.
 	earlier := func(alone bool) Spread {
 		s := Spread{Top: filepath.Join(t.TempDir(), "spread"), Prefix: Prefix, Fsid: "fs1"}
 		for _, a := range []string{gone, art} {
@@ -410,89 +461,203 @@ func TestLoadSpreadAloneStartsAgain(t *testing.T) {
 		s.Alone = alone
 		return s
 	}
-
-	s := earlier(true)
-	stop := 0
-	beforeLink = func(string) error {
-		if stop++; stop == 20 {
-			panic("stopped")
+	// whole says the tree holds every record it held, each once.
+	whole := func(s Spread, what string) {
+		t.Helper()
+		for k := range recs {
+			if n := inSpread(t, s, k.Inode); n != 1 {
+				t.Fatalf("%s: %d: %d records", what, k.Inode, n)
+			}
 		}
-		return nil
+		if inSpread(t, s, 6_000_007) != 1 {
+			t.Fatalf("%s: the tree lost a record the artifact does not hold", what)
+		}
 	}
-	func() {
-		defer func() { recover() }()
+	// beside lists what is beside the fsid folder.
+	beside := func(s Spread) []string {
+		entries, _ := os.ReadDir(filepath.Join(s.Top, s.Prefix))
+		var out []string
+		for _, e := range entries {
+			if e.Name() != s.Fsid {
+				out = append(out, e.Name())
+			}
+		}
+		return out
+	}
+	stopAt := func(step string, nth int) {
+		n := 0
+		beforeWriteAgain = func(st, p string) error {
+			if st == step {
+				if n++; n == nth {
+					panic("stopped")
+				}
+			}
+			return nil
+		}
+	}
+	defer func() { beforeWriteAgain = func(string, string) error { return nil } }()
+	load := func(s Spread, a string) SpreadStats {
+		t.Helper()
+		st, err := LoadSpreadPending(s, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	stopped := func(s Spread) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the load did not stop")
+			}
+		}()
 		LoadSpreadPending(s, art)
-	}()
-	beforeLink = func(string) error { return nil }
-	if inSpread(t, s, 5_000_000) != 0 && inSpread(t, s, 5_000_049) != 0 {
-		t.Fatal("the stopped load did not start the tree again")
 	}
-	if asides(t, s) != 1 {
-		t.Fatal("the stopped load set nothing aside")
+
+	// Written again whole, swapped in: what loading in place would give,
+	// and nothing left beside.
+	s := earlier(true)
+	if st := load(s, art); st.Files != 50 || st.Note != "" {
+		t.Fatalf("written again: %+v", st)
 	}
-	st, err := LoadSpreadPending(s, art)
-	if err != nil || st.Files != 50 {
-		t.Fatalf("after the stop: %+v %v", st, err)
-	}
-	for k := range recs {
-		if n := inSpread(t, s, k.Inode); n != 1 {
-			t.Fatalf("%d: %d records", k.Inode, n)
-		}
-	}
-	if n := inSpread(t, s, 6_000_007); n != 0 {
-		t.Errorf("the tree kept a record the artifact does not hold")
-	}
-	entries, _ := os.ReadDir(filepath.Join(s.Top, s.Prefix))
-	if len(entries) != 1 {
-		t.Errorf("beside the fsid folder: %v", entries)
+	whole(s, "written again")
+	if b := beside(s); len(b) != 0 {
+		t.Errorf("beside the fsid folder: %v", b)
 	}
 	if left := leftIn(t, s.Top); len(left) != 0 {
 		t.Errorf("left in the spread tree: %v", left)
 	}
 
-	s = earlier(false)
-	if st, err := LoadSpreadPending(s, art); err != nil || st.Files != 50 {
-		t.Fatalf("not alone: %+v %v", st, err)
-	}
-	if n := inSpread(t, s, 6_000_007); n != 1 {
-		t.Errorf("not alone, the tree lost a record it held")
+	// Stopped while it writes the new folder, or before the swap: every
+	// version finds the old folder whole, and the next load finishes.
+	for _, step := range []string{"db", "swap"} {
+		s = earlier(true)
+		stopAt(step, map[string]int{"db": 20, "swap": 1}[step])
+		stopped(s)
+		beforeWriteAgain = func(string, string) error { return nil }
+		whole(s, "stopped at "+step)
+		if b := beside(s); len(b) != 1 || !strings.Contains(b[0], newFolder) {
+			t.Fatalf("stopped at %s, beside: %v", step, b)
+		}
+		if st := load(s, art); st.Files != 50 {
+			t.Fatalf("after a stop at %s: %+v", step, st)
+		}
+		whole(s, "after a stop at "+step)
+		if b := beside(s); len(b) != 0 {
+			t.Errorf("after a stop at %s, beside: %v", step, b)
+		}
 	}
 
-	// Where the disk has not the room for the folder twice, the records
-	// are loaded into the dbs it holds, as without Alone.
+	// Where the folders cannot be exchanged, two renames; stopped between
+	// them, the next load puts the old folder back and finishes.
+	exchange = func(a, b string) error { return errors.ErrUnsupported }
+	s = earlier(true)
+	if st := load(s, art); st.Files != 50 {
+		t.Fatalf("two renames: %+v", st)
+	}
+	whole(s, "two renames")
+	s = earlier(true)
+	stopAt("renamed", 1)
+	stopped(s)
+	beforeWriteAgain = func(string, string) error { return nil }
+	if _, err := os.Stat(filepath.Join(s.Top, s.Prefix, s.Fsid)); err == nil {
+		t.Fatal("stopped between the renames, the folder is there")
+	}
+	if st := load(s, art); st.Files != 50 {
+		t.Fatalf("after a stop between the renames: %+v", st)
+	}
+	whole(s, "after a stop between the renames")
+	if b := beside(s); len(b) != 0 {
+		t.Errorf("after a stop between the renames, beside: %v", b)
+	}
+	exchange = exchangeDirs
+
+	// Out of room or over a quota while it writes the new folder: the same
+	// load goes on in place, and says so.
+	for _, e := range []error{syscall.ENOSPC, syscall.EDQUOT} {
+		s = earlier(true)
+		n := 0
+		beforeWriteAgain = func(st, p string) error {
+			if st == "db" {
+				if n++; n == 20 {
+					return &fs.PathError{Op: "write", Path: p, Err: e}
+				}
+			}
+			return nil
+		}
+		st, err := LoadSpreadPending(s, art)
+		beforeWriteAgain = func(string, string) error { return nil }
+		if err != nil || st.Files != 50 || !strings.Contains(st.Note, "loaded in place instead") || !strings.Contains(st.Note, e.Error()) {
+			t.Fatalf("%v: %+v %v", e, st, err)
+		}
+		whole(s, e.Error())
+		if b := beside(s); len(b) != 0 {
+			t.Errorf("%v, beside: %v", e, b)
+		}
+		if st := load(s, art); st.Files != 0 {
+			t.Errorf("%v, the next load: %+v", e, st)
+		}
+	}
+
+	// Without the room for a second copy: in place, and it says so.
 	s = earlier(true)
 	roomFor = func(string, int64) bool { return false }
-	st, err = LoadSpreadPending(s, art)
+	st := load(s, art)
 	roomFor = func(string, int64) bool { return true }
-	if err != nil || st.Files != 50 || inSpread(t, s, 6_000_007) != 1 || asides(t, s) != 0 {
-		t.Fatalf("no room: %+v %v", st, err)
+	if st.Files != 50 || !strings.Contains(st.Note, "room") {
+		t.Fatalf("no room: %+v", st)
 	}
+	whole(s, "no room")
 
-	// A load that fails while it writes the folder again (here, out of
-	// room) puts the folder back as it was, and says so; the next one
-	// writes it.
+	// Not alone: into the dbs in place.
+	s = earlier(false)
+	if st := load(s, art); st.Files != 50 {
+		t.Fatalf("not alone: %+v", st)
+	}
+	whole(s, "not alone")
+
+	// An artifact that lacks half the files the tree holds (begun again,
+	// say): nothing leaves the tree.
 	s = earlier(true)
-	beforeLink = func(string) error { return syscall.ENOSPC }
-	_, err = LoadSpreadPending(s, art)
-	beforeLink = func(string) error { return nil }
-	if err == nil || !strings.Contains(err.Error(), "it is as it was") {
-		t.Fatalf("a failed rewrite: %v", err)
+	partial := artifactWith(t, half)
+	if st := load(s, partial); st.Files != 25 {
+		t.Fatalf("half: %+v", st)
 	}
-	if inSpread(t, s, 6_000_007) != 1 || inSpread(t, s, 5_000_003) != 1 || asides(t, s) != 0 {
-		t.Fatal("a failed rewrite did not put the folder back")
-	}
-	if st, err := LoadSpreadPending(s, art); err != nil || st.Files != 50 || inSpread(t, s, 6_000_007) != 0 {
-		t.Fatalf("after a failed rewrite: %+v %v", st, err)
-	}
+	whole(s, "half")
 
-	// A load that stopped after recording its load, with the old folder
-	// not removed yet: the next one removes it and keeps the tree.
-	aside := filepath.Join(s.Top, s.Prefix, s.Fsid) + setAside + "1-2"
-	if err := os.MkdirAll(filepath.Join(aside, "00"), 0o755); err != nil {
+	// A db with a journal beside it is copied by what SQLite reads of it.
+	s = earlier(true)
+	j := s.Path(6_000_007) + "-journal"
+	if err := os.WriteFile(j, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := LoadSpreadPending(s, art); err != nil || st.Files != 0 || asides(t, s) != 0 || inSpread(t, s, 5_000_003) != 1 {
-		t.Fatalf("a recorded load's leftover: %+v %v", st, err)
+	if st := load(s, art); st.Files != 50 {
+		t.Fatalf("journal beside: %+v", st)
+	}
+	whole(s, "journal beside")
+
+	// Stopped after the swap, before the record (the old folder beside):
+	// the next load removes it and writes the folder again from the new.
+	os.Remove(s.stateFile(art))
+	if err := os.MkdirAll(filepath.Join(s.Top, s.Prefix, s.Fsid)+newFolder+"1-2", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if st := load(s, art); st.Files != 50 {
+		t.Fatalf("after the swap: %+v", st)
+	}
+	whole(s, "after the swap")
+	// Stopped after the record: what is beside only goes.
+	for _, b := range []string{newFolder, setAside} {
+		if err := os.MkdirAll(filepath.Join(s.Top, s.Prefix, s.Fsid)+b+"1-2", 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := load(s, art); st.Files != 0 {
+		t.Fatalf("after the record: %+v", st)
+	}
+	whole(s, "after the record")
+	if b := beside(s); len(b) != 0 {
+		t.Errorf("after the record, beside: %v", b)
 	}
 }
 

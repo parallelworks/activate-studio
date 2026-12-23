@@ -161,6 +161,9 @@ type ConvertReport struct {
 	Left      int        `json:"left,omitempty"`
 	Kept      []LeftFile `json:"kept,omitempty"`
 	WrittenAt string     `json:"writtenAt,omitempty"`
+	// Note says how its load into the spread tree went otherwise
+	// (written in place, for want of room).
+	Note string `json:"note,omitempty"`
 	// Error is a failure after the shards were read back (dropping the
 	// Studio's tables): the tree is in GUFI's format, with some of the
 	// Studio's tables left, which the next conversion drops.
@@ -341,7 +344,9 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	// Loaded always: the tree records what it may lack (a write stopped
 	// partway), and a load with nothing to put writes nothing.
-	if _, err := LoadSpreadSince(spread, artifact, since); err != nil {
+	ls, err := LoadSpreadSince(spread, artifact, since)
+	rep.Note = ls.Note
+	if err != nil {
 		return fail(err)
 	}
 	if stale {
