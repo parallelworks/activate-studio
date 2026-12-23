@@ -377,6 +377,7 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 		return st, err
 	}
 	if len(parts) == 0 {
+		a.db.QueryRow("SELECT count(*) FROM studio_vectors WHERE vector_model_name = ?", e.ModelName).Scan(&st.Chunks)
 		a.Close()
 		return st, nil
 	}
