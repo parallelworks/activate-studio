@@ -220,6 +220,8 @@ func TestLoadSpreadLeavesNothingBehind(t *testing.T) {
 	// file beside a db that was never put in place.
 	os.MkdirAll(filepath.Dir(s.Path(202)), 0o755)
 	os.WriteFile(s.Path(202)+".1-2.tmp", []byte("half written"), 0o644)
+	// And the db its new ones were copied from.
+	os.WriteFile(filepath.Join(s.Top, s.Prefix, s.Fsid, "template.1-2.tmp"), []byte("half written"), 0o644)
 	if err := writeState(s.stateFile(art), loadState{token: "1-2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -672,4 +674,65 @@ func asides(t *testing.T, s Spread) int {
 		}
 	}
 	return n
+}
+
+// A new db of the spread tree, copied from one made once, holds the
+// tables begin makes in an empty db, the same to the letter, and the
+// records put into it; the one it was copied from is not left.
+func TestLoadSpreadNewDBsHoldBeginsSchema(t *testing.T) {
+	art := artifactWith(t, map[Key]string{
+		{Inode: 101, Mtime: 10, ExtraInfo: "fs1"}: "heron colony",
+		{Inode: 202, Mtime: 20, ExtraInfo: "fs1"}: "kestrel survey",
+	})
+	s := Spread{Top: filepath.Join(t.TempDir(), "spread"), Prefix: Prefix, Fsid: "fs1"}
+	if st, err := LoadSpread(s, art); err != nil || st.DBs != 2 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	schema := func(p string) string {
+		t.Helper()
+		db, err := sql.Open("sqlite", sqliteuri.File(p, "mode=ro"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		rows, err := db.Query("SELECT type, name, coalesce(sql, '') FROM sqlite_master ORDER BY name")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var b strings.Builder
+		for rows.Next() {
+			var ty, name, q string
+			rows.Scan(&ty, &name, &q)
+			fmt.Fprintf(&b, "%s %s %s\n", ty, name, q)
+		}
+		return b.String()
+	}
+	want := filepath.Join(t.TempDir(), "begin.db")
+	db, err := openShard(want, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := begin(db, want, Prefix, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	for _, ino := range []uint64{101, 202} {
+		if got := schema(s.Path(ino)); got != schema(want) {
+			t.Errorf("%d: the schema of its db\n%s\nwant\n%s", ino, got, schema(want))
+		}
+		if n := inSpread(t, s, ino); n != 1 {
+			t.Errorf("%d: %d records", ino, n)
+		}
+	}
+	filepath.WalkDir(s.Top, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && strings.HasPrefix(d.Name(), "template.") {
+			t.Errorf("left: %s", p)
+		}
+		return nil
+	})
 }

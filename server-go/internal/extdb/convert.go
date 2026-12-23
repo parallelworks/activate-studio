@@ -355,7 +355,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		}
 	}
 	// A folder it keeps is checked against its db.db (shardsCurrent).
-	opts := ShardOptions{Ctx: ctx, Artifact: artifact, Check: true}
+	opts := ShardOptions{Ctx: ctx, Artifact: artifact, Check: true, Threads: o.Threads}
 	if moveVecs {
 		opts.GufiSqlite3 = sqlite3
 	}
@@ -463,7 +463,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if len(unread) > 0 {
 		note = strings.TrimPrefix(note+"; "+UnreadNote(len(unread)), "; ")
 	}
-	n, derr := dropTables(ctx, sqlite3, dbs, drop)
+	n, derr := dropTables(ctx, sqlite3, dbs, drop, dropJobs(o.Threads))
 	rep.Dropped = n
 	if derr != nil {
 		rep.Error = oneLine("dropping the Studio's own tables: " + derr.Error())
@@ -537,9 +537,10 @@ func ReadBack(ctx context.Context, gufiQuery, tree string, threads int, vecs boo
 
 // DropStudioTables drops tables from each db.db and gives their pages
 // back, with gufi_sqlite3 where it is there (it alone drops gvec, a vec0
-// table), else here; it returns how many it did.
+// table), else here, a few batches side by side (dropTables); it returns
+// how many it did, and says those it could not do.
 func DropStudioTables(ctx context.Context, gufiSqlite3 string, dbs, tables []string) (int, error) {
-	return dropTables(ctx, gufiSqlite3, dbs, tables)
+	return dropTables(ctx, gufiSqlite3, dbs, tables, dropJobs(0))
 }
 
 // shardsPattern is the --external-copy pattern of the shards alone.
@@ -590,48 +591,4 @@ func readBack(ctx context.Context, query, tree string, threads int, vecs bool) (
 func lastLine(s string) string {
 	ls := strings.Split(strings.TrimSpace(s), "\n")
 	return strings.TrimSpace(ls[len(ls)-1])
-}
-
-// dropTables drops tables from each db.db and gives their pages back:
-// with gufi_sqlite3 (which carries sqlite-vec, for gvec) where it is
-// there, 50 files to a process, else here.
-func dropTables(ctx context.Context, sqlite3 string, dbs, tables []string) (int, error) {
-	stmts := func(prefix string) string {
-		var b strings.Builder
-		for _, t := range tables {
-			fmt.Fprintf(&b, "DROP TABLE IF EXISTS %s%s; ", prefix, t)
-		}
-		return b.String()
-	}
-	done := 0
-	if executable(sqlite3) {
-		for i := 0; i < len(dbs); i += 50 {
-			part := dbs[i:min(i+50, len(dbs))]
-			var lines []string
-			for _, f := range part {
-				lines = append(lines, "ATTACH "+quote(f)+" AS d;", "BEGIN; "+stmts("d.")+"COMMIT;", "VACUUM d;", "DETACH d;")
-			}
-			if err := runSqlite3(ctx, sqlite3, ":memory:", lines...); err != nil {
-				return done, err
-			}
-			done += len(part)
-		}
-		return done, nil
-	}
-	for _, f := range dbs {
-		db, err := sql.Open("sqlite", sqliteuri.File(f, "_pragma=busy_timeout(60000)"))
-		if err != nil {
-			return done, err
-		}
-		_, err = db.Exec("BEGIN; " + stmts("") + "COMMIT;")
-		if err == nil {
-			_, err = db.Exec("VACUUM")
-		}
-		db.Close()
-		if err != nil {
-			return done, fmt.Errorf("%s: %w", f, err)
-		}
-		done++
-	}
-	return done, nil
 }
