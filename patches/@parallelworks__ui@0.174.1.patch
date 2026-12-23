@@ -269,7 +269,7 @@ index 6219a1bf75535c7f7d179f57e0119ea0c4072a46..62736188e1dc49bba780b3a4786ce378
  				run();
  			}, 200);
 diff --git a/dist/ai/core/ChatProvider.js b/dist/ai/core/ChatProvider.js
-index 577f8398545104496039fc247f3dc3099a61cb82..d88dacddbb5c56f560d8d67882c859c2853bf214 100644
+index 577f8398545104496039fc247f3dc3099a61cb82..a7d545310c199b9f68a87d6a4b640a04cdf547bd 100644
 --- a/dist/ai/core/ChatProvider.js
 +++ b/dist/ai/core/ChatProvider.js
 @@ -70,6 +70,7 @@ function historyMessages(messages, selectedProvider) {
@@ -726,7 +726,20 @@ index 577f8398545104496039fc247f3dc3099a61cb82..d88dacddbb5c56f560d8d67882c859c2
  			inputFocusPendingRef.current = newId;
  			navigation.toConversation(newId);
  			if (generatedTitle) adapter.conversations.rename(newId, generatedTitle).then(() => {
-@@ -795,16 +874,8 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -740,7 +819,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 				message: pmMessage,
+ 				conversationId: targetConversationId
+ 			});
++			// With the id the page shows it with and the message it follows, so
++			// the server keeps it there and the turn's message, whose parent is
++			// the last of them, hangs where the page drew it.
+ 			precedingApiMessages.push({
++				id: pmId,
++				parent_id: lastBranchId,
+ 				role: "user",
+ 				content: pm.content,
+ 				attachment_ids: pm.attachmentIds.length ? pm.attachmentIds : void 0
+@@ -795,16 +879,8 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  			if (outcome === "sent" && isNewConversation) loadConversations();
  			return outcome === "sent";
  		} finally {
@@ -745,7 +758,7 @@ index 577f8398545104496039fc247f3dc3099a61cb82..d88dacddbb5c56f560d8d67882c859c2
  		}
  	}, [
  		adapter,
-@@ -820,8 +891,11 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -820,8 +896,11 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		createConversation,
  		loadConversations,
  		navigation,
@@ -758,7 +771,7 @@ index 577f8398545104496039fc247f3dc3099a61cb82..d88dacddbb5c56f560d8d67882c859c2
  	]);
  	useEffect(() => {
  		sendMessageRef.current = sendMessage;
-@@ -829,12 +903,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -829,12 +908,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  	const answerToolApproval = useCallback(async (approvalId, answer) => {
  		const conversation = state.currentConversation;
  		const modelString = state.selectedProvider;
@@ -773,7 +786,7 @@ index 577f8398545104496039fc247f3dc3099a61cb82..d88dacddbb5c56f560d8d67882c859c2
  		const t = resolvedConfig.strings.agentTranscript;
  		const askedParts = paused.parts ?? [];
  		let pausedParts = askedParts;
-@@ -907,7 +981,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -907,7 +986,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  				updatePaused({ parts: askedParts });
  			}
  		} finally {
@@ -782,7 +795,7 @@ index 577f8398545104496039fc247f3dc3099a61cb82..d88dacddbb5c56f560d8d67882c859c2
  		}
  	}, [
  		resolvedConfig,
-@@ -965,6 +1039,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -965,6 +1044,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		const messages = state.currentConversation?.messages || [];
  		const failedMessage = messages.find((m) => m.id === messageId);
  		if (!failedMessage?.error || !currentConvId) return false;
@@ -795,7 +808,7 @@ index 577f8398545104496039fc247f3dc3099a61cb82..d88dacddbb5c56f560d8d67882c859c2
  		if (failedMessage.role === "user") {
  			dispatch({
  				type: "UPDATE_MESSAGE",
-@@ -990,6 +1070,9 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -990,6 +1075,9 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  	}, [
  		state.currentConversation?.messages,
  		state.currentConversation?.id,
@@ -805,7 +818,7 @@ index 577f8398545104496039fc247f3dc3099a61cb82..d88dacddbb5c56f560d8d67882c859c2
  		sendMessage
  	]);
  	const stopStreaming = useCallback(() => {
-@@ -998,17 +1081,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -998,17 +1086,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		if (bgStream) bgStream.follower = null;
  		if (bgStream && followingRef.current === bgStream) {
  			followingRef.current = null;
@@ -828,7 +841,7 @@ index 577f8398545104496039fc247f3dc3099a61cb82..d88dacddbb5c56f560d8d67882c859c2
  		}
  		const stoppedContent = bgStream?.content || watched?.reply.content || "";
  		const stoppedReasoning = bgStream?.reasoning || watched?.reply.reasoning || "";
-@@ -1092,28 +1175,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -1092,28 +1180,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		});
  	}, [state.currentConversation]);
  	const removeQueuedMessage = useCallback((id) => {

@@ -186,6 +186,26 @@ describe('a message sent while a new chat is being made', () => {
     expect(streams.get(ID(1))!.body.messages.map(m => m.content).slice(-2)).toEqual(['second', 'third'])
   })
 
+  // The server keeps a held message under the id the page shows it with, and
+  // after the message it follows, so the turn's own message, whose parent is
+  // the last held one, hangs where the page drew it.
+  it('goes with the id it is shown with and its parent’s', async () => {
+    await show()
+    const made = hold()
+    await ask('first')
+    await ask('second')
+    await ask('third')
+    await made('make')
+    await waitFor(() => expect(streams.has(ID(1))).toBe(true), { timeout: 5000 })
+    await finish(1, 'one')
+    await waitFor(() => expect(posts.map(p => p.text)).toEqual(['first', 'third']), { timeout: 5000 })
+    const body = streams.get(ID(1))!.body as { messages: { role: string, content: string, id?: string, parent_id?: string | null }[], parentMessageId?: string | null }
+    const second = body.messages.find(m => m.content === 'second')!
+    expect(second.id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(second.parent_id).toBeTruthy()
+    expect(body.parentMessageId).toBe(second.id)
+  })
+
   it('stays when the first one’s reply fails, and goes with the next', async () => {
     await show()
     const made = hold()

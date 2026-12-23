@@ -51,6 +51,8 @@ Ask in plain language. The assistant searches your libraries, reads the files th
 
 Equations in an answer are typeset, whether the model writes them as `\( \)` and `\[ \]`, `$$ $$`, or single dollars such as `$x^2$`. Prices such as $5 and $10, shell variables such as `$HOME`, and code are left as written. A formula that cannot be read shows its source, dimmed; hold the pointer over it for the reason. A saved chat, and any Markdown file in the Library, shows its equations too.
 
+An image in an answer, a task's text or a Markdown file whose address is the Studio's own, written out or relative (`/api/…`, `pic.png`), reads **[Image blocked: …]** and is not asked for, whether the Studio or piko answers. A picture or page of a library file the assistant shows, and a live viewer such as a 3D model, still show. An image from another website shows as before.
+
 ### Start a chat
 
 **New chat** opens an empty one; the starters under the box are examples to click.
