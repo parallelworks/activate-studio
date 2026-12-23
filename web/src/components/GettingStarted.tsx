@@ -6,6 +6,8 @@ import { accountsHref } from '../accounts'
 import { reloadAppConfig, useAppConfig } from '../config'
 import { setNewChatEngine } from '../chatEngine'
 import { chatHere, CHAT_HERE_EVENT } from '../pwcode/chatHere'
+import { offered, usePikoOffer } from '../pwcode/pikoOffer'
+import { PikoNextStep, pikoOfferText } from './PikoSetup'
 import {
   fetchChecklist, libraryForChat, libraryForFiles, progress, requestLibraryAction, setShownFor, shownFor, SHOWN_EVENT,
   type Checklist, type ChecklistStep, type Shown, type StepId,
@@ -47,6 +49,8 @@ export function checklistUser(cfg: { signIn?: boolean; signedOut?: boolean; user
 export function GettingStarted() {
   const cfg = useAppConfig()
   const user = checklistUser(cfg)
+  // piko where it cannot answer yet: its step says the one next step.
+  const piko = usePikoOffer()
   const [list, setList] = useState<Checklist | null>(null)
   const [shown, setShown] = useState<Shown>(() => shownFor(user))
   const framed = typeof window !== 'undefined' && (window.parent !== window || new URLSearchParams(location.search).has('embed'))
@@ -151,7 +155,7 @@ export function GettingStarted() {
     switch (s.id) {
       case 'signin':
         return list.single
-          ? 'Optional here. It adds piko, clusters and buckets.'
+          ? "Optional here. It adds ACTIVATE's models, clusters and buckets."
           : 'The Studio then reaches your clusters, buckets and piko as you.'
       case 'data':
         return <>Add files to {filesLib ? <strong>{filesLib.label}</strong> : 'a library'}, or bring them from a cluster with{' '}
@@ -161,6 +165,7 @@ export function GettingStarted() {
           ? 'Index another folder, on this computer or a cluster, or an ACTIVATE bucket, so it is searched with the rest.'
           : 'Index a folder on a cluster or host, or an ACTIVATE bucket, so it is searched with the rest.'
       case 'pwcode':
+        if (offered(piko)) return pikoOfferText(piko)
         return chatLib ? <>Start a chat that piko answers, in <strong>{chatLib.label}</strong>.</> : 'Start a chat that piko answers.'
     }
   }
@@ -177,6 +182,7 @@ export function GettingStarted() {
       case 'index':
         return <Button size="sm" variant="secondary" disabled={waits} onClick={() => void goLibrary('add-library')}>Add a library</Button>
       case 'pwcode':
+        if (offered(piko)) return <PikoNextStep offer={piko} />
         return <Button size="sm" variant="secondary" disabled={waits} onClick={() => void pwChat()}>New piko chat</Button>
     }
   }

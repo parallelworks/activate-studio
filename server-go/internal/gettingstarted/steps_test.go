@@ -88,6 +88,12 @@ func TestAStudioOfOne(t *testing.T) {
 			"signin=done(optional) data=done index=todo pwcode=todo", false},
 		{"all of it", Facts{Single: true, Platform: true, Activate: true, MainFiles: true, Libraries: 2, PWCodeChats: 1},
 			"signin=done(optional) data=done index=done pwcode=done", true},
+		// The Studio offers to install piko or give it a model: Use piko is
+		// a step to do, and the checklist is not finished without it.
+		{"piko offered, no ACTIVATE", Facts{Single: true, MainFiles: true, Libraries: 1, PikoOffered: true},
+			"signin=todo(optional) data=done index=done pwcode=todo", false},
+		{"piko offered, turned off for chats", Facts{Single: true, PikoOffered: true, PWCodeOff: true},
+			"signin=todo(optional) data=todo index=todo pwcode=unavailable:" + WhyPWCodeOff, false},
 	}
 	for _, c := range cases {
 		got := Decide(c.f)

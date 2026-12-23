@@ -39,6 +39,9 @@ type Facts struct {
 	// PWCodeOff: the Studio is set to answer chats itself (chatEngine
 	// "studio"), so it starts no pw code chat.
 	PWCodeOff bool
+	// PikoOffered: the Studio offers to install piko or give it a model
+	// (internal/pikoinstall), so Use piko is a step to do.
+	PikoOffered bool
 	// AddedFile is when the person first put a file into a library by
 	// upload, URL or copy, "" for never.
 	AddedFile string
@@ -127,6 +130,8 @@ func Decide(f Facts) Checklist {
 		switch {
 		case f.PWCodeOff:
 			pw.State, pw.Why = Unavailable, WhyPWCodeOff
+		case f.PikoOffered:
+			// The Studio installs piko or gives it a model: a step to do.
 		case !f.Platform && (f.Single || f.SignedIn):
 			// Signed out on a sign-in Studio, the platform is not asked yet.
 			pw.State, pw.Why = Unavailable, WhyNoPWCode

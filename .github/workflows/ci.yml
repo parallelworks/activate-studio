@@ -469,6 +469,29 @@ jobs:
         working-directory: server-go
         run: sh scripts/crossvet.sh
 
+  # Installing piko on both kinds of Mac (internal/pikoinstall): the signed
+  # manifest checked, a download that does not match kept nowhere, a real
+  # program built here installed from a stand-in platform and run at once,
+  # with no quarantine on it, and the PATH line for each shell.
+  piko-install-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      - name: go test (piko's install)
+        working-directory: server-go
+        run: go test -v -race ./internal/pikoinstall ./internal/gettingstarted
+
   # The server on macOS: its build and its tests, with the Go helper and
   # rsync tests. The web client's suite runs in jsdom, whose results do not
   # depend on the host, so it runs on Linux only (build-and-test); its build

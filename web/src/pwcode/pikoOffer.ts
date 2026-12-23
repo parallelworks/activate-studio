@@ -1,0 +1,116 @@
+import { useEffect, useState } from 'react'
+
+/**
+ * Whether piko can answer here, and the one next step where it cannot,
+ * as the server reads it (GET /api/piko/offer). Every place that offers
+ * piko (the chat's menu of what answers, Settings' piko part, the
+ * checklist's step) shows this one state, so they never disagree. It holds
+ * no secret: an endpoint is named by its host only.
+ *
+ *  - hidden: nothing is offered (AI features off, the offer turned off, or
+ *    a Studio several people use, for anyone not an administrator).
+ *  - missing: piko is not on this computer.
+ *  - endpoint: piko is here, nothing answers it yet, and the Studio has an
+ *    endpoint piko can use.
+ *  - no-model: piko is here and nothing answers it.
+ *  - ready: piko answers, as it does today.
+ */
+export type PikoState = 'hidden' | 'missing' | 'endpoint' | 'no-model' | 'ready'
+
+/** How piko answers once ready: the pw CLI's ACTIVATE sign-in, or an
+ *  endpoint handed to piko. One field, so another way can join them. */
+export type PikoSignIn = 'pw' | 'endpoint'
+
+export interface PikoOffer {
+  state: PikoState
+  signIn?: PikoSignIn | null
+  /** The Studio's endpoint, by host. carries is false where it uses a
+   *  setting piko cannot take, and why says which. */
+  endpoint?: { host: string; carries: boolean; why?: string } | null
+  /** The piko here: pw's (pw piko) or a standalone one. */
+  installed?: { version: string; pikoVersion?: string; path: string; kind: 'pw' | 'piko' } | null
+  /** What Install puts here, from where, to where. */
+  install?: { version: string; pikoVersion?: string; size: number; from: string; to: string; kind: 'pw' | 'piko'; note?: string; sha256?: string; signedBy?: string } | null
+  /** Making piko work in a new terminal: the line, the file it goes in,
+   *  and whether the folder is on the login shell's PATH already. Where
+   *  the file is a link or not writable, copy is the line to give. */
+  path?: { line: string; file: string; onPath: boolean; copy?: boolean } | null
+  /** A newer pw on this Studio's platform (`pw upgrade`), looked for at most
+   *  every six hours; why is set where this pw is not ours to update. */
+  update?: { version: string; pikoVersion?: string; notes?: string; why?: string } | null
+  /** Another program called piko that comes first on the PATH. */
+  otherPiko?: string | null
+  /** Installing by hand on this computer's system: the one command, and
+   *  the release page. */
+  byHand?: { command: string; page?: string } | null
+  /** Why Install cannot run here, where it cannot. */
+  reason?: string
+}
+
+/** Where an install has got to (GET /api/piko/install). */
+export interface PikoInstallProgress {
+  phase: 'idle' | 'download' | 'verify' | 'install' | 'path' | 'endpoint' | 'start' | 'done' | 'failed'
+  done?: number
+  total?: number
+  error?: string
+}
+
+/** Sent when the state may have changed: an install, an endpoint saved. */
+export const PIKO_OFFER_EVENT = 'ade:piko-offer-changed'
+
+export async function readPikoOffer(withInstall = false): Promise<PikoOffer> {
+  try {
+    // The platform is asked what it would install only for the dialog.
+    const r = await fetch(withInstall ? '/api/piko/offer?install=1' : '/api/piko/offer')
+    if (!r.ok) return { state: 'hidden' }
+    return await r.json() as PikoOffer
+  } catch {
+    return { state: 'hidden' }
+  }
+}
+
+/** The state, read when mounted and again whenever it may have changed. */
+export function usePikoOffer(): PikoOffer | null {
+  const [offer, setOffer] = useState<PikoOffer | null>(null)
+  useEffect(() => {
+    let gone = false
+    const read = () => { void readPikoOffer().then(o => { if (!gone) setOffer(o) }) }
+    read()
+    window.addEventListener(PIKO_OFFER_EVENT, read)
+    window.addEventListener('ade:model-access-changed', read)
+    return () => { gone = true; window.removeEventListener(PIKO_OFFER_EVENT, read); window.removeEventListener('ade:model-access-changed', read) }
+  }, [])
+  return offer
+}
+
+/** What piko is, in the same words everywhere it is offered. */
+export const PIKO_WHAT = 'An agent that reads and edits your files and runs the commands you approve.'
+
+/** What the greyed row says for a state that is not ready. */
+export function offerLine(o: PikoOffer): string {
+  switch (o.state) {
+    case 'missing': return PIKO_WHAT
+    case 'endpoint': return `Ready to use with ${o.endpoint?.host ?? 'your endpoint'}.`
+    case 'no-model': return 'Needs a model.'
+    default: return ''
+  }
+}
+
+/** Whether piko is offered but cannot answer yet. */
+export function offered(o: PikoOffer | null): o is PikoOffer {
+  return !!o && (o.state === 'missing' || o.state === 'endpoint' || o.state === 'no-model')
+}
+
+/** piko's repository, and its documentation and release notes at a
+ *  version ("0.14.0"). */
+export const PIKO_REPO = 'https://github.com/parallelworks/piko'
+export function pikoLinks(version?: string): { docs: string; release?: string } {
+  const tag = version ? `v${version.replace(/^v/, '')}` : ''
+  return tag
+    ? { docs: `${PIKO_REPO}/tree/${tag}/docs`, release: `${PIKO_REPO}/releases/tag/${tag}` }
+    : { docs: `${PIKO_REPO}/tree/main/docs` }
+}
+
+/** Opens the setup dialog wherever the page mounts it. */
+export const PIKO_SETUP_EVENT = 'ade:piko-setup'
+export function openPikoSetup(): void { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) }

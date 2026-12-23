@@ -1,0 +1,380 @@
+package pikoinstall
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+)
+
+// Oldest is the oldest release that piko in a Studio chat works with: pw
+// v8.3.0 carries piko 0.9.0, which a chat from an endpoint, the Studio's
+// tools, approvals, Stop and Send now were run against.
+var Oldest = struct{ PW, Piko string }{PW: "v8.3.0", Piko: "0.9.0"}
+
+// Offer states, the same in every place that shows piko.
+const (
+	StateHidden  = "hidden"
+	StateMissing = "missing"
+	StateNoModel = "no-model"
+	StateReady   = "ready"
+)
+
+// Offer is GET /api/piko/offer: whether piko is here, and its next step.
+type Offer struct {
+	State     string    `json:"state"`
+	Installed *Found    `json:"installed,omitempty"`
+	Install   *Release  `json:"install,omitempty"`
+	ByHand    *ByHand   `json:"byHand,omitempty"`
+	Path      *PathLine `json:"path,omitempty"`
+	OtherPiko string    `json:"otherPiko,omitempty"`
+	Reason    string    `json:"reason,omitempty"`
+}
+
+// Found is a pw the Studio uses.
+type Found struct {
+	Path    string `json:"path"`
+	Kind    string `json:"kind"`
+	Version string `json:"version,omitempty"`
+}
+
+// Release is what Install would put here.
+type Release struct {
+	Version string `json:"version"`
+	Size    int64  `json:"size"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Kind    string `json:"kind"`
+	SHA256  string `json:"sha256"`
+}
+
+// ByHand is the one command to install it in a terminal instead.
+type ByHand struct {
+	Command string `json:"command"`
+}
+
+// Module is the offer of one Studio.
+type Module struct {
+	A *app.App
+	// Home and Getenv stand in for the account's in tests.
+	Home   string
+	Getenv func(string) string
+
+	// Shown, FindPW and Connected read the Studio; tests replace them.
+	Shown     func(r *http.Request) bool
+	FindPW    func() string
+	Connected func(r *http.Request) bool
+	Log       func(msg string, args ...any)
+
+	// sourceFor stands in for the platform in tests.
+	sourceFor func() (*Source, error)
+
+	mu       sync.Mutex
+	progress Progress
+	cancel   context.CancelFunc
+	release  *cachedRelease
+}
+
+type cachedRelease struct {
+	at   time.Time
+	host string
+	m    *Manifest
+	wire int64
+}
+
+var (
+	instMu sync.Mutex
+	inst   = map[*app.App]*Module{}
+)
+
+// Of is a's module.
+func Of(a *app.App) *Module {
+	instMu.Lock()
+	defer instMu.Unlock()
+	if m := inst[a]; m != nil {
+		return m
+	}
+	home, _ := os.UserHomeDir()
+	m := &Module{A: a, Home: home, Getenv: os.Getenv, progress: Progress{Phase: "idle"}}
+	m.Shown = func(*http.Request) bool {
+		e := a.Settings.Effective()
+		return !a.Cfg.AuthEnabled() && e.AiEnabled && e.ChatEngine != "studio"
+	}
+	m.FindPW = func() string { f, _ := platform.Of(a).FindCLI(); return f }
+	m.Connected = func(r *http.Request) bool {
+		return (a.Providers.PlatformAvailable != nil && a.Providers.PlatformAvailable(r, "")) ||
+			(a.Providers.LocalCode != nil && a.Providers.LocalCode(r))
+	}
+	m.Log = a.Log.Info
+	inst[a] = m
+	return m
+}
+
+// On is whether the install offer is built in: off until it is complete
+// (STUDIO_PIKO_SETUP=on), and never where an administrator turned it off
+// (STUDIO_PIKO_OFFER=off).
+func (m *Module) On() bool {
+	return m.Getenv("STUDIO_PIKO_SETUP") == "on" && m.Getenv("STUDIO_PIKO_OFFER") != "off"
+}
+
+// Dir is where the Studio puts pw: $XDG_BIN_HOME, else ~/.local/bin, as
+// install.sh does.
+func (m *Module) Dir() string {
+	if d := m.Getenv("XDG_BIN_HOME"); filepath.IsAbs(d) {
+		return d
+	}
+	return filepath.Join(m.Home, ".local", "bin")
+}
+
+// Host is the platform pw comes from: this Studio's, else ACTIVATE's own.
+func (m *Module) Host() string {
+	if u := m.Getenv("STUDIO_PIKO_PLATFORM_URL"); u != "" {
+		if p, err := url.Parse(u); err == nil && p.Scheme == "https" && p.Host != "" {
+			return p.Host
+		}
+	}
+	if m.A != nil {
+		if h := platform.Of(m.A).StudioHost(); h != "" {
+			return h
+		}
+	}
+	return DefaultPlatform
+}
+
+// State is the offer for r without asking the platform anything.
+func (m *Module) State(r *http.Request) Offer {
+	if !m.On() || runtime.GOOS == "windows" || m.Shown == nil || !m.Shown(r) {
+		return Offer{State: StateHidden}
+	}
+	found := m.FindPW()
+	if found == "" {
+		o := Offer{State: StateMissing}
+		pl := PathFor(m.Home, m.Dir(), "", m.Getenv("PATH"))
+		o.Path = &pl
+		o.ByHand = &ByHand{Command: "curl -fsSL https://" + m.Host() + "/cli/install.sh | bash"}
+		return o
+	}
+	o := Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: versionOf(found)}}
+	if m.Connected(r) {
+		// Signed in as today: the Studio's chat is piko's, and nothing here
+		// changes it.
+		o.State = StateReady
+		return o
+	}
+	if v := o.Installed.Version; v != "" && OlderThan(v, Oldest.PW) {
+		o.Reason = "This Studio needs pw " + Oldest.PW + " or newer for piko; " + found + " is " + v + "."
+	}
+	return o
+}
+
+// Offered is whether r is shown piko's next step: the offer is on and piko
+// cannot answer yet.
+func (m *Module) Offered(r *http.Request) bool {
+	s := m.State(r).State
+	return s == StateMissing || s == StateNoModel
+}
+
+// withRelease adds what Install would put here, from the platform's
+// verified manifest, read at most once an hour.
+func (m *Module) withRelease(ctx context.Context, o *Offer) {
+	if o.State != StateMissing {
+		return
+	}
+	host := m.Host()
+	m.mu.Lock()
+	c := m.release
+	m.mu.Unlock()
+	if c == nil || c.host != host || time.Since(c.at) > time.Hour {
+		src, err := m.source()
+		if err != nil {
+			o.Reason = err.Error()
+			return
+		}
+		man, err := src.Manifest(ctx)
+		if err != nil {
+			o.Reason = "pw could not be read from " + host + ": " + err.Error()
+			return
+		}
+		c = &cachedRelease{at: time.Now(), host: host, m: man, wire: src.WireSize(ctx, BinaryName(runtime.GOOS, runtime.GOARCH))}
+		m.mu.Lock()
+		m.release = c
+		m.mu.Unlock()
+	}
+	b, err := c.m.For(BinaryName(runtime.GOOS, runtime.GOARCH))
+	if err != nil {
+		o.Reason = err.Error()
+		return
+	}
+	size := c.wire
+	if size <= 0 {
+		size = b.Size
+	}
+	o.Install = &Release{Version: c.m.ReleaseVersion, Size: size, From: host, To: tilde(m.Home, m.Dir()), Kind: "pw", SHA256: b.SHA256}
+}
+
+func (m *Module) source() (*Source, error) {
+	if m.sourceFor != nil {
+		return m.sourceFor()
+	}
+	if u := m.Getenv("STUDIO_PIKO_PLATFORM_URL"); u != "" {
+		p, err := url.Parse(u)
+		if err != nil || p.Scheme != "https" || p.Host == "" {
+			return nil, errors.New("STUDIO_PIKO_PLATFORM_URL must be an https address")
+		}
+		return PlatformSource(p.Host)
+	}
+	return PlatformSource(m.Host())
+}
+
+func tilde(home, p string) string {
+	if r, err := filepath.Rel(home, p); err == nil && !strings.HasPrefix(r, "..") {
+		return "~/" + filepath.ToSlash(r)
+	}
+	return p
+}
+
+// installBody is POST /api/piko/install's.
+type installBody struct {
+	Install bool `json:"install"`
+	AddPath bool `json:"addPath"`
+}
+
+// ErrBusy is a second install while one runs.
+var ErrBusy = errors.New("piko is being installed already")
+
+// Start begins an install in the background: the person pressed Install.
+func (m *Module) Start(r *http.Request, addPath bool) error {
+	o := m.State(r)
+	if o.State != StateMissing {
+		return errors.New("piko is on this computer already")
+	}
+	m.withRelease(r.Context(), &o)
+	if o.Reason != "" || o.Install == nil {
+		return errors.New(firstNonEmpty(o.Reason, "pw could not be read from the platform"))
+	}
+	m.mu.Lock()
+	if m.cancel != nil {
+		m.mu.Unlock()
+		return ErrBusy
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	m.cancel = cancel
+	m.progress = Progress{Phase: PhaseDownload, Total: o.Install.Size}
+	man := m.release.m
+	m.mu.Unlock()
+	go func() {
+		defer cancel()
+		err := m.run(ctx, man, addPath && o.Path != nil && !o.Path.OnPath && !o.Path.Copy, o.Path)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.cancel = nil
+		if err != nil {
+			m.progress = Progress{Phase: PhaseFailed, Error: err.Error()}
+			m.log("piko: the install failed", "err", err.Error())
+			return
+		}
+		m.progress = Progress{Phase: PhaseDone}
+	}()
+	return nil
+}
+
+func (m *Module) run(ctx context.Context, man *Manifest, addPath bool, pl *PathLine) error {
+	src, err := m.source()
+	if err != nil {
+		return err
+	}
+	report := func(p Progress) {
+		m.mu.Lock()
+		m.progress = p
+		m.mu.Unlock()
+	}
+	in, err := Install(ctx, src, man, m.Dir(), report)
+	if err != nil {
+		return err
+	}
+	m.log("piko: installed", "pw", in.PW, "version", in.Version, "piko", in.Piko)
+	if m.FindPW != nil {
+		// The Studio looks again, so it uses this pw with no restart.
+		m.FindPW()
+	}
+	if addPath {
+		report(Progress{Phase: PhasePath})
+		if err := pl.Add(); err != nil {
+			// pw is in place: a PATH line that could not be added does not
+			// undo it.
+			m.log("piko: the PATH line was not added", "file", pl.File, "err", err.Error())
+		}
+	}
+	return nil
+}
+
+// Progress is the install's progress.
+func (m *Module) Progress() Progress {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.progress
+}
+
+func (m *Module) log(msg string, args ...any) {
+	if m.Log != nil {
+		m.Log(msg, args...)
+	}
+}
+
+func firstNonEmpty(s ...string) string {
+	for _, v := range s {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// Register serves GET /api/piko/offer and POST and GET /api/piko/install.
+func Register(mux *http.ServeMux, a *app.App) {
+	m := Of(a)
+	mux.HandleFunc("GET /api/piko/offer", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		o := m.State(r)
+		// The platform is asked only for the dialog, after a person's click.
+		if r.URL.Query().Get("install") == "1" {
+			m.withRelease(r.Context(), &o)
+		}
+		apierr.JSON(w, http.StatusOK, o)
+	})
+	mux.HandleFunc("POST /api/piko/install", func(w http.ResponseWriter, r *http.Request) {
+		var b installBody
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&b); err != nil {
+			apierr.JSON(w, http.StatusBadRequest, map[string]string{"error": "The request could not be read."})
+			return
+		}
+		if m.State(r).State == StateHidden {
+			apierr.JSON(w, http.StatusNotFound, map[string]string{"error": "piko is not offered on this Studio."})
+			return
+		}
+		if err := m.Start(r, b.AddPath); err != nil {
+			status := http.StatusConflict
+			if !errors.Is(err, ErrBusy) {
+				status = http.StatusUnprocessableEntity
+			}
+			apierr.JSON(w, status, map[string]any{"error": err.Error(), "phase": m.Progress().Phase})
+			return
+		}
+		apierr.JSON(w, http.StatusAccepted, m.Progress())
+	})
+	mux.HandleFunc("GET /api/piko/install", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		apierr.JSON(w, http.StatusOK, m.Progress())
+	})
+}

@@ -239,7 +239,7 @@ describe('the getting-started checklist', () => {
     config = { appName: 'Studio', kbLabel: 'My library', libraries: [lib('kb', 'My library')] }
     checklist = { single: true, finished: false, steps: [{ id: 'signin', state: 'todo', optional: true }, ...steps(['data', 'done'], ['index', 'todo'], ['pwcode', 'unavailable', 'piko runs under ACTIVATE, and this Studio is not connected to it.'])] }
     await draw()
-    expect(step('signin')).toHaveTextContent('Optional here. It adds piko, clusters and buckets.')
+    expect(step('signin')).toHaveTextContent("Optional here. It adds ACTIVATE's models, clusters and buckets.")
     expect(step('index')).toHaveTextContent('Index another folder, on this computer or a cluster, or an ACTIVATE bucket')
     expect(screen.getByRole('region', { name: 'Getting started' })).toHaveTextContent('1 of 2 done')
   })

@@ -11,6 +11,8 @@ import { announceModel, liveModel, onModel } from '../pwcode/liveModel'
 import { pikoReply } from '../pwcode/pikoReply'
 import { RestartPWCode } from '../pwcode/platform'
 import { cachedChat, readChat, takeReadAhead, type ChatRecord } from '../chatRecord'
+import { offered, usePikoOffer, type PikoOffer } from '../pwcode/pikoOffer'
+import { PikoOfferRow } from './PikoSetup'
 
 /** How the Studio's tools stand in the conversation's pw code session. */
 interface ToolsState { connected: boolean; count: number; error?: string; relay?: boolean; has?: boolean; machineHas?: boolean }
@@ -151,7 +153,10 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   useEffect(() => { if (late) reloadAppConfig() }, [late])
   const harnesses = info?.harnesses ?? []
   const pwcode = !!info && !none && (info.pwcode || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url || info.current === 'pwcode')
-  const shown = pwcode || harnesses.length > 0
+  // piko where it cannot answer yet, greyed with its next step (pikoOffer.ts).
+  const offer = usePikoOffer()
+  const offerRow = !pwcode && offered(offer) ? offer : null
+  const shown = pwcode || harnesses.length > 0 || !!offerRow
   const current: Exclude<Engine, ''> = answersNow(engine)
   const codeHref = useChatSessionHref()(conversationId, session)
   if (!shown || !info) return null
@@ -162,7 +167,7 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
           <CodeIcon width={13} height={13} aria-hidden /><span className="persona-label">Open in Code</span>
         </a>
       )}
-      <EngineMenu {...{ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running: isStreaming, reread: read }} />
+      <EngineMenu {...{ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running: isStreaming, reread: read, offer: offerRow }} />
     </>
   )
 }
@@ -178,9 +183,9 @@ function ModelNote({ session }: { session: SessionInfo }) {
 }
 
 /** The chat bar's engine button and its menu. */
-function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running, reread }: {
+function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running, reread, offer }: {
   info: EngineInfo; current: Exclude<Engine, ''>; pwcode: boolean; session: SessionInfo; codeHref?: string; tools: ToolsState | null; open: boolean
-  setOpen: (v: boolean) => void; conversationId: string | null; running: boolean; reread: () => void
+  setOpen: (v: boolean) => void; conversationId: string | null; running: boolean; reread: () => void; offer: PikoOffer | null
 }) {
   // The canvas says what answers, so the composer's model picker, which
   // sets the Studio's model (and an outside harness's) only, is hidden
@@ -220,7 +225,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
   const harness = harnesses.find(h => h.id === current)
   const label = current === 'pwcode' ? (session.model ? `piko · ${shortModel(session.model)}` : 'piko')
     : harness ? harness.name : 'Studio'
-  const named = [...(pwcode ? ['piko'] : []), ...harnesses.map(h => h.name), 'the Studio']
+  const named = [...(pwcode || offer ? ['piko'] : []), ...harnesses.map(h => h.name), 'the Studio']
   const choices = `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`
   return (
     <Popover
@@ -252,6 +257,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
           <span className="muted">{h.reason ?? h.hint}</span>
         </button>
       ))}
+      {offer && <PikoOfferRow offer={offer} onStep={close} />}
       {pwcode && info.platform && <p className="engine-tools engine-tools-off"><RestartPWCode platform={info.platform} conversationId={conversationId} /></p>}
       {running && <p className="engine-tools engine-tools-off">{REPLY_RUNNING}</p>}
       {error && <p className="engine-tools engine-tools-off" role="alert">{error}</p>}
