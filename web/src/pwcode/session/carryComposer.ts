@@ -14,6 +14,11 @@ import { catchPageKeys, onThePage, putInBox, type PageKeys } from '../../chat/ke
  *  turns disabled for a moment, which drops focus to the page. */
 const CARRY_MS = 10000
 
+/** Where ui's ChatInput keeps a box's unsent text: the start screen's under
+ *  "new", a chat thread's under its id (its chatDraft; only readDraft is
+ *  exported). */
+const draftOf = (box: string | null) => `aiChatDraft:${box ?? 'new'}`
+
 interface Carry {
   conversationId: string
   /** The Studio box's text, not yet in the session's box. */
@@ -23,6 +28,10 @@ interface Carry {
   focused: boolean
   /** What is typed on the page, where it reaches nothing. */
   keys: PageKeys
+  /** The boxes the text came from (null: the start screen's), whose stored
+   *  drafts go once it has landed, so that a New chat, or the thread shown
+   *  again, does not open with it. A carry that runs out leaves them. */
+  from: Set<string | null>
   until: number
   timer: ReturnType<typeof setTimeout>
 }
@@ -41,7 +50,7 @@ function drop() {
  *  view, and what is typed on the page until that view's box has it. The
  *  start screen and then the chat's thread may each go: the second adds to
  *  the first, and keeps its keyboard where the thread's box is gone already. */
-export function carryFromStudioBox(conversationId: string, canvas: ParentNode = document): void {
+export function carryFromStudioBox(conversationId: string, from: string | null = conversationId, canvas: ParentNode = document): void {
   // The box with the keyboard, else the last drawn: a canvas can hold more than one.
   const a = document.activeElement
   const boxes = [...canvas.querySelectorAll<HTMLTextAreaElement>('.chat-canvas textarea')]
@@ -54,6 +63,7 @@ export function carryFromStudioBox(conversationId: string, canvas: ParentNode = 
     const v = box?.value ?? ''
     had.text = v.startsWith(had.text) ? v : had.text + v
     had.focused = had.focused && (box ? a === box || onThePage() : onThePage())
+    had.from.add(from)
     return
   }
   drop()
@@ -64,6 +74,7 @@ export function carryFromStudioBox(conversationId: string, canvas: ParentNode = 
     // The Studio's own boxes for the chat, and the session's, are the swap's,
     // not the person's choice.
     keys: catchPageKeys({ ours: el => !!el.closest('.pwcode-session') || el.matches('.chat-canvas textarea') }),
+    from: new Set([from]),
     until: Date.now() + CARRY_MS,
     timer: setTimeout(drop, CARRY_MS),
   }
@@ -85,6 +96,10 @@ export function landCarry(conversationId: string | undefined, pane: HTMLElement 
   if (c.focused && !c.keys.moved && onThePage()) box.focus()
   putInBox(box, c.text + c.keys.take())
   c.text = ''
+  for (const f of c.from) {
+    try { localStorage.removeItem(draftOf(f)) } catch { /* no storage */ }
+  }
+  c.from.clear()
   return false
 }
 
@@ -109,7 +124,7 @@ export function useCarriedComposer(conversationId: string | undefined, pane: { c
 export function CarryOnLeave({ conversationId, open }: { conversationId: string | null; open: () => string | null }): null {
   useLayoutEffect(() => () => {
     const now = open()
-    if (now && (conversationId === null || now === conversationId)) carryFromStudioBox(now)
+    if (now && (conversationId === null || now === conversationId)) carryFromStudioBox(now, conversationId)
   }, [conversationId, open])
   return null
 }

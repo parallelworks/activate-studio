@@ -244,11 +244,14 @@ for (const engineName of engines) {
       run.sent = await page.evaluate(() => [...document.querySelectorAll('.pwcode-session .flex-row-reverse')]
         .filter(e => e.checkVisibility()).map(e => e.innerText.trim().split('\n')[0]))
       run.want = [`first ${i} (${engineName})`, word]
+      // The Studio's own boxes keep no draft of what went to the session.
+      run.left = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('aiChatDraft:') && !k.startsWith('aiChatDraft:agents:')))
       runs.push(run)
     }
     check(where, 'what is typed reaches the session\'s box', runs.every(r => r.text === word), JSON.stringify(runs))
     check(where, 'the session\'s box has the keyboard', runs.every(r => r.focused), JSON.stringify(runs))
     check(where, 'both messages reach the session, once each, in order', runs.every(r => JSON.stringify(r.sent) === JSON.stringify(r.want)), JSON.stringify(runs))
+    check(where, "no draft left in the Studio's boxes", runs.every(r => r.left.length === 0), JSON.stringify(runs))
     check(where, 'no page errors', errors.length === 0, errors.join(' | '))
   } catch (e) {
     check(where, 'ran to the end', false, e.message)

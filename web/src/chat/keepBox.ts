@@ -30,7 +30,8 @@ export interface CatchOptions {
 
 /** Catches the letters typed while the keyboard is on the page: printable
  *  keys, and Backspace for one of them; none with Ctrl, Meta or Alt, or while
- *  composing. Keys that reach a field are that field's. Until stop(). */
+ *  composing, and never Enter (see below). Keys that reach a field are that
+ *  field's. Until stop(). */
 export function catchPageKeys({ ours }: CatchOptions = {}): PageKeys {
   let typed = ''
   let moved = false
@@ -38,6 +39,9 @@ export function catchPageKeys({ ours }: CatchOptions = {}): PageKeys {
     if (!onThePage() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
     if (e.key.length === 1) typed += e.key
     else if (e.key === 'Backspace') typed = typed.slice(0, -1)
+    // Enter is left out on purpose: no box shows the text while the keyboard
+    // is on the page, so nothing is sent unseen; the text waits in the box,
+    // and the person sends it from there.
   }
   const focus = (e: FocusEvent) => {
     const t = e.target
