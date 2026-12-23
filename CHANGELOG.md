@@ -20,13 +20,14 @@ Libraries in GUFI's format keep inodes as text, as GUFI's schema has them, and t
 - A library built on a cluster keeps search by meaning when it is written by v1.235 or earlier without a rebuild. Its shards lost their vectors before, until a newer version wrote it again (#1285).
 - A site that writes its own databases with `index-extract` should use one version of it for every step. `index-extract vectors` run again with nothing new to embed reports the vectors it holds, not 0 (#1289).
 
-### piko 0.13.0: Send now, and Plan in the permission picker (#1273, #1279, #1280)
+### piko 0.13.0: Send now, and Plan in the permission picker (#1273, #1279, #1280, #1298)
 
 - **Send now.** A message sent while a piko chat's turn runs waits over the message box until the agent's current step ends. It now has **Send now**, which has piko read it at once, as Ctrl+Enter does in piko in a terminal. The same is in a subagent's view. Where a machine's piko is too old for it, the Studio says so in a sentence and the message is read after the current step, as before (#1279, #1280).
 - **/accounts** is first in a piko chat's "/" list and opens the Studio's AI accounts panel (#1279).
 - **Plan** is in a piko chat's permission picker, beside Read only, Accept edits, Auto and Bypass permissions. Where the machine rules it out, it shows the reason (#1273).
 - An approval shows characters its command hides, such as zero-width characters, as marks, and says how many there are (#1273).
 - Answers without math show sooner, and the transcript holds its place as it moves to the latest message (#1273).
+- Menus and lists stay beside their button while the page behind them scrolls. **Escape** on a chat's menu no longer closes the chat list. An image in an answer whose address is the Studio's own is blocked again (#1298).
 
 ### Chat fixes (#1212, #1266, #1268, #1286, #1294)
 
@@ -53,7 +54,7 @@ A search on another system that stopped reading, or answered out of turn, waited
 
 **A piko chat** and **Sign piko in on a machine** are pages of the guide of their own, right after Assistant. Their words are as they were.
 
-### Builds, tests and dependencies (#1211, #1267, #1272, #1277, #1278, #1281, #1283, #1284, #1287, #1293, #1296)
+### Builds, tests and dependencies (#1211, #1267, #1272, #1277, #1278, #1281, #1283, #1284, #1287, #1293, #1296, #1300)
 
 Dependencies with published advisories were raised to fixed versions, and several tests that failed by timing were fixed at their cause. The Go tests run with the race checks on main, and the races they found in the server are fixed. A count running in the background could be started twice by **Refresh**, and a map being made again could read as missing for a moment; neither happens now (#1267).
 
