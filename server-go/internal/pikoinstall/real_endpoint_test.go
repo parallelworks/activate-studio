@@ -128,10 +128,13 @@ func endpointTrial(t *testing.T, m *Module, pw string, keychain bool) {
 			t.Errorf("not one item of %s: %q", TokenService, items)
 		}
 		// Who reads it for piko: a program the item's access list trusts
-		// reads it without asking. If that is /usr/bin/security (Apple's,
-		// run by piko), and not pw itself, a re-signed pw reads it for
-		// that reason only, and a later piko that read it in another way
-		// would ask the person.
+		// reads it without asking. Measured with pw v8.3.0 on both kinds
+		// of Mac: pw names /usr/bin/security, and the item trusts that one
+		// program alone ("applications (1): 0: /usr/bin/security"). piko
+		// runs Apple's tool to read and write it, so a pw re-signed by an
+		// update reads it for that reason only: a later piko that read the
+		// Keychain in another way (its own process) would ask the person,
+		// and the reads below would hang.
 		bin, _ := os.ReadFile(pw)
 		t.Logf("pw names /usr/bin/security: %v", bytes.Contains(bin, []byte("/usr/bin/security")))
 		t.Logf("the item's access: %s", keychainAccess())
