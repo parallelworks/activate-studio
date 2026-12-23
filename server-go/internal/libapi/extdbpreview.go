@@ -602,7 +602,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	}
 	extWriteStep("listed")
 	artifact := filepath.Join(dir, extdb.ArtifactFile)
-	spread := extdb.Spread{Top: filepath.Join(dir, "spread"), Prefix: extdb.Prefix, Fsid: fsidFolder(fsid)}
+	spread := extdb.Spread{Top: filepath.Join(dir, "spread"), Prefix: extdb.Prefix, Fsid: fsidFolder(fsid), Alone: true}
 	// The artifact an earlier Studio wrote (an update, or a step back to
 	// one and forward again) is folded into this one first.
 	earlier := filepath.Join(dir, extdb.EarlierArtifactFile)
@@ -660,10 +660,10 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	if fold.Load > 0 {
 		since = min(since, fold.Since)
 	}
-	if ex.Put > 0 || fold.Load > 0 || wantModel != "" {
-		if _, err := extdb.LoadSpreadSince(spread, artifact, since); err != nil {
-			return err
-		}
+	// Loaded always: the tree records what it may lack (a write stopped
+	// partway), and a load with nothing to put writes nothing.
+	if _, err := extdb.LoadSpreadSince(spread, artifact, since); err != nil {
+		return err
 	}
 	// Before the shards are written, so the folders they are written from
 	// no longer hold the old model's rows.

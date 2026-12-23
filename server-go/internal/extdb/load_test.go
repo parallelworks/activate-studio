@@ -215,6 +215,10 @@ func TestLoadSpreadSinceAndWalkIndex(t *testing.T) {
 	}
 	a.Put(File{Key: Key{Inode: 1, Mtime: 1}, State: StateText, Chunks: Split("one", 100)})
 	a.Close()
+	// The tree has every record put before 1<<40.
+	if err := writeState(s.stateFile(p), loadState{through: 1 << 40, known: true}); err != nil {
+		t.Fatal(err)
+	}
 	if st, err := LoadSpreadSince(s, p, 1<<40); err != nil || st.Files != 0 {
 		t.Fatalf("nothing is that new: %+v %v", st, err)
 	}

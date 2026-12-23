@@ -362,12 +362,22 @@ func (a *Artifact) Put(f File) error {
 	tx := a.tx
 	id := f.FileUUID()
 	// A key put before (a retry) loses its old rows first. ext_bm25 is
-	// matched by its asset, which the key alone decides.
-	if _, err := tx.Exec("DELETE FROM ext_bm25 WHERE asset_id = ?", id); err != nil {
+	// matched by its asset, which the key alone decides. Its asset_id is
+	// an fts5 column with no index, so each delete reads the whole table:
+	// done for every file, an export took time with the square of the
+	// files. A file's chunks are put only with its asset, and go with or
+	// before it, so a file ext_assets does not hold has none to delete.
+	var held int
+	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM ext_assets WHERE asset_id = ?)", id).Scan(&held); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("DELETE FROM ext_assets WHERE asset_id = ?", id); err != nil {
-		return err
+	if held == 1 {
+		if _, err := tx.Exec("DELETE FROM ext_bm25 WHERE asset_id = ?", id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM ext_assets WHERE asset_id = ?", id); err != nil {
+			return err
+		}
 	}
 	if !a.legacy {
 		if _, err := tx.Exec("DELETE FROM studio_vectors WHERE asset_id = ?", id); err != nil {

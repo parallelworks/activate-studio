@@ -1,13 +1,19 @@
 package extdb
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
@@ -23,6 +29,12 @@ import (
 // (Schema).
 type Spread struct {
 	Top, Prefix, Fsid string
+	// Alone says only one artifact is loaded into the tree's fsid folder
+	// (a library's), so a load that finds no record of it there (the
+	// tree an earlier Studio wrote, or a load stopped partway) writes the
+	// folder again from the artifact, as new dbs, in place of loading
+	// every record into the dbs it holds.
+	Alone bool
 }
 
 // spreadDigits are the digits of each level: level 1, level 2, and the db
@@ -186,6 +198,16 @@ func LoadSpread(s Spread, artifact string) (SpreadStats, error) {
 	return LoadSpreadSince(s, artifact, 0)
 }
 
+// LoadSpreadPending is LoadSpreadSince of nothing new: only what the tree
+// may lack of the artifact, by what it recorded at its last load (all of
+// it when it recorded nothing).
+func LoadSpreadPending(s Spread, artifact string) (SpreadStats, error) {
+	if _, err := os.Stat(artifact); errors.Is(err, fs.ErrNotExist) {
+		return SpreadStats{}, nil
+	}
+	return LoadSpreadSince(s, artifact, math.MaxInt64)
+}
+
 // LoadSpreadSince is LoadSpread of only the files the artifact recorded at
 // or after since (Unix seconds): what one run added to an artifact that
 // runs keep adding to.
@@ -203,17 +225,49 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	}
 	defer art.Close()
 	art.SetMaxOpenConns(1)
-	// ext_bm25 is found by asset only through a scan; one scan here
-	// gives every chunk's rowid by asset.
-	if _, err := art.Exec("CREATE TEMP TABLE chunks AS SELECT asset_id AS a, rowid AS r FROM ext_bm25; CREATE INDEX temp.chunks_a ON chunks(a)"); err != nil {
-		return st, fmt.Errorf("%s: %w", artifact, err)
-	}
 	// An artifact of an earlier index-extract has no vectors.
 	// LegacyPrefix carries none.
 	var hasVecs int
 	art.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'studio_vectors'").Scan(&hasVecs)
 	if Legacy(s.Prefix) {
 		hasVecs = 0
+	}
+	// The tree records the time from which the artifact's records may not
+	// be in it: they are loaded too, whatever since says. A write that
+	// stopped partway (in its export, here, or before its shards) left
+	// records put but never loaded, which the next write's export passes
+	// by; a time alone missed them. With nothing recorded (a new tree, or
+	// one an earlier Studio loaded), every record is loaded.
+	stateFile := s.stateFile(artifact)
+	prev := readState(stateFile)
+	folder := filepath.Join(s.Top, s.Prefix, s.Fsid)
+	if s.Alone && !prev.known {
+		// A load that was writing the folder again and stopped left the
+		// one it set aside, whole: it is put back first.
+		if err := restoreSetAside(folder); err != nil {
+			return st, err
+		}
+	} else if s.Alone {
+		// One that stopped after recording its load left it only to go.
+		removeSetAside(folder)
+	}
+	if !prev.known {
+		since = 0
+	} else if prev.through < since {
+		since = prev.through
+	}
+	// Everything put before now is in the tree once this load ends: the
+	// write that put it has closed the artifact before loading it.
+	// Puts are timed to the second, so one made in this second before the
+	// query and one made after it would share a time: with any in this
+	// second, the query waits for the next, and the record starts there,
+	// so the next load does not put those again.
+	through := time.Now().Unix()
+	var recent int
+	art.QueryRow("SELECT EXISTS (SELECT 1 FROM studio_extract_files WHERE at >= ?)", through).Scan(&recent)
+	if recent == 1 {
+		time.Sleep(time.Until(time.Unix(through+1, 0)))
+		through++
 	}
 	type asset struct {
 		inode uint64
@@ -270,58 +324,376 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	files := map[[3]any]bool{}
-	for _, p := range paths {
-		db, err := openShard(p, true, false)
-		if err != nil {
-			return st, err
+	if len(paths) == 0 {
+		// Nothing to load, so nothing written, but what the tree holds.
+		if !prev.known || prev.token != "" {
+			if err := writeState(stateFile, loadState{through: max(through, prev.through), known: true}); err != nil {
+				return st, err
+			}
 		}
+		return st, nil
+	}
+	// ext_bm25 is found by asset only through a scan; one scan here
+	// gives every chunk's rowid by asset.
+	if _, err := art.Exec("CREATE TEMP TABLE chunks AS SELECT asset_id AS a, rowid AS r FROM ext_bm25; CREATE INDEX temp.chunks_a ON chunks(a)"); err != nil {
+		return st, fmt.Errorf("%s: %w", artifact, err)
+	}
+	// What a stopped load left beside the dbs goes.
+	if prev.token != "" {
+		removeStale(folder, prev.token)
+	}
+	// The token names this load's new dbs while they are written beside
+	// their place, so loads of other artifacts into the tree at the same
+	// time keep to their own. The state keeps the time recorded before
+	// until this load ends: a stop leaves it, and the next load starts
+	// there again.
+	token := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	if err := writeState(stateFile, loadState{through: prev.through, known: prev.known, token: token}); err != nil {
+		return st, err
+	}
+	// Starting again: the folder goes aside, and goes once this load has
+	// ended; a load that fails puts it back, and so does the next load
+	// after a stop. Both are on the disk meanwhile, so where the disk has
+	// not the room for another of it, every record is loaded into the
+	// dbs the folder holds instead.
+	aside := ""
+	if s.Alone && !prev.known {
+		if size, err := dirSize(folder); err == nil && roomFor(s.Top, size) {
+			aside = folder + setAside + token
+			if err := os.Rename(folder, aside); err != nil {
+				return st, err
+			}
+		}
+	}
+	files := map[[3]any]bool{}
+	// write puts the records of db p into file: p itself, under its write
+	// lock and journal, or a new file beside it, with neither.
+	write := func(p, file string, temp bool) (chunks, vectors int, err error) {
+		db, err := openShard(file, true, temp)
+		if err != nil {
+			return 0, 0, err
+		}
+		defer db.Close()
 		tx, err := begin(db, p, s.Prefix, true)
 		if err != nil {
-			db.Close()
-			return st, err
+			return 0, 0, err
 		}
+		seen := map[[3]any]bool{}
 		for _, a := range byDB[p] {
 			key := [3]any{a.vals[0], a.vals[1], a.vals[2]}
-			if !files[key] {
-				files[key] = true
-				st.Files++
+			if !seen[key] {
+				seen[key] = true
+				if !files[key] {
+					files[key] = true
+					st.Files++
+				}
 				if err := deleteKey(tx, a.vals[0], a.vals[1], a.vals[2], !Legacy(s.Prefix)); err != nil {
 					tx.Rollback()
-					db.Close()
-					return st, err
+					return 0, 0, err
 				}
 			}
 			if _, err := tx.Exec("INSERT INTO ext_assets ("+assetCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", a.vals...); err != nil {
 				tx.Rollback()
-				db.Close()
-				return st, fmt.Errorf("%s: %w", p, err)
+				return 0, 0, fmt.Errorf("%s: %w", p, err)
 			}
 			n, err := copyChunks(art, tx, a.vals[4])
 			if err != nil {
 				tx.Rollback()
-				db.Close()
-				return st, fmt.Errorf("%s: %w", p, err)
+				return 0, 0, fmt.Errorf("%s: %w", p, err)
 			}
-			st.Chunks += n
+			chunks += n
 			if hasVecs > 0 {
 				n, err := copyVecRows(art, tx, a.vals[4])
 				if err != nil {
 					tx.Rollback()
-					db.Close()
-					return st, fmt.Errorf("%s: %w", p, err)
+					return 0, 0, fmt.Errorf("%s: %w", p, err)
 				}
-				st.Vectors += n
+				vectors += n
 			}
 		}
-		if err := tx.Commit(); err != nil {
-			db.Close()
-			return st, err
+		return chunks, vectors, tx.Commit()
+	}
+	// A db the tree holds is written in place, journaled and synced, as
+	// another load may write it too. A new one (most of them, as each holds
+	// the files of one inode suffix) is written beside its place with no
+	// journal or syncs: waiting on the disk for each took most of a load.
+	// The new ones are synced together after, and only then put in place,
+	// so a crash leaves none half written where a later load would trust
+	// it.
+	var pending []newSpreadDB
+	fail := func(err error) (SpreadStats, error) {
+		for _, n := range pending {
+			os.Remove(n.tmp)
 		}
-		db.Close()
-		st.DBs++
+		if aside != "" {
+			if rerr := restoreSetAside(folder); rerr != nil {
+				return st, fmt.Errorf("writing %s again: %w; putting back the folder it set aside: %v", folder, err, rerr)
+			}
+			return st, fmt.Errorf("writing %s again: %w; it is as it was", folder, err)
+		}
+		return st, err
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(p); err == nil {
+			c, v, err := write(p, p, false)
+			if err != nil {
+				return fail(err)
+			}
+			st.Chunks, st.Vectors, st.DBs = st.Chunks+c, st.Vectors+v, st.DBs+1
+			continue
+		}
+		n := newSpreadDB{p: p, tmp: p + "." + token + ".tmp", dirs: []string{filepath.Dir(p)}}
+		// The folders this load makes for it: each one's own folder holds
+		// its name.
+		for d := filepath.Dir(p); len(d) > len(s.Top); d = filepath.Dir(d) {
+			if _, err := os.Stat(d); err == nil {
+				break
+			}
+			n.dirs = append(n.dirs, filepath.Dir(d))
+		}
+		os.Remove(n.tmp)
+		pending = append(pending, n)
+		c, v, err := write(p, n.tmp, true)
+		if err != nil {
+			return fail(err)
+		}
+		pending[len(pending)-1].chunks, pending[len(pending)-1].vectors = c, v
+	}
+	tmps := make([]string, len(pending))
+	for i, n := range pending {
+		tmps[i] = n.tmp
+	}
+	if err := syncAll(tmps, false); err != nil {
+		return fail(err)
+	}
+	dirs := map[string]bool{}
+	for i, n := range pending {
+		// A link does not replace a db another load made meanwhile, as a
+		// rename would; there, or where the file system has no links, the
+		// records are written into the db in place.
+		if err := beforeLink(n.p); err != nil {
+			return fail(err)
+		}
+		if err := os.Link(n.tmp, n.p); err == nil {
+			os.Remove(n.tmp)
+			for _, d := range n.dirs {
+				dirs[d] = true
+			}
+		} else {
+			os.Remove(n.tmp)
+			if n.chunks, n.vectors, err = write(n.p, n.p, false); err != nil {
+				return fail(err)
+			}
+		}
+		pending[i].tmp = ""
+		st.Chunks, st.Vectors, st.DBs = st.Chunks+n.chunks, st.Vectors+n.vectors, st.DBs+1
+	}
+	// Each new db's name, and each new folder's, is on the disk before the
+	// state says the records are in the tree. Most new dbs have a folder
+	// of their own (the tree's folders are named by an inode's last
+	// digits), so these are as many. The state itself is not waited for:
+	// lost in a crash, the next load starts from the time before.
+	folders := make([]string, 0, len(dirs))
+	for d := range dirs {
+		folders = append(folders, d)
+	}
+	syncAll(folders, true)
+	if err := writeState(stateFile, loadState{through: max(through, prev.through), known: true}); err != nil {
+		return st, err
+	}
+	if aside != "" {
+		os.RemoveAll(aside)
 	}
 	return st, nil
+}
+
+// setAside marks a tree's fsid folder a load set aside to write it again.
+const setAside = ".set-aside-"
+
+// removeSetAside removes the fsid folders loads set aside beside folder.
+func removeSetAside(folder string) {
+	dir, base := filepath.Split(folder)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), base+setAside) {
+			os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// restoreSetAside puts back the fsid folder a load set aside, in place of
+// what it was writing there. A load sets one aside at a time, after
+// putting back any it finds.
+func restoreSetAside(folder string) error {
+	dir, base := filepath.Split(folder)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), base+setAside) {
+			continue
+		}
+		if err := os.RemoveAll(folder); err != nil {
+			return err
+		}
+		return os.Rename(filepath.Join(dir, e.Name()), folder)
+	}
+	return nil
+}
+
+// dirSize is what the files below dir hold.
+func dirSize(dir string) (int64, error) {
+	var n int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			if fi, err := d.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n, err
+}
+
+// roomFor says whether the disk at top has the room for another folder of
+// size bytes, with a tenth and 64 MiB more; where it cannot tell, yes (a
+// load that runs out puts the folder back).
+var roomFor = func(top string, size int64) bool {
+	free, ok := freeBytes(top)
+	return !ok || free >= size+size/10+64<<20
+}
+
+// beforeLink is called before a new db is put in place. Tests make the db
+// there first, as another load would, or fail the load there.
+var beforeLink = func(p string) error { return nil }
+
+// newSpreadDB is a db a load writes beside its place, p, before it is
+// synced and put there.
+type newSpreadDB struct {
+	p, tmp          string
+	chunks, vectors int
+	// dirs are the folders whose entries name it, or a folder made for it.
+	dirs []string
+}
+
+// syncAll syncs files or folders, several at a time: the disk takes them
+// together, where one after another each waits on it. With folders, one a
+// file system cannot sync is left to write its entries when it does.
+func syncAll(paths []string, folders bool) error {
+	jobs := make(chan string)
+	errs := make(chan error, len(paths))
+	var wg sync.WaitGroup
+	for w := 0; w < min(16, len(paths)); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for p := range jobs {
+				// A file is opened for writing: Windows syncs no other.
+				f, err := os.OpenFile(p, os.O_RDWR, 0)
+				if folders {
+					f, err = os.Open(p)
+				}
+				if err == nil {
+					err = f.Sync()
+					f.Close()
+				}
+				if err != nil && !folders {
+					errs <- fmt.Errorf("syncing %s: %w", p, err)
+				}
+			}
+		}()
+	}
+	for _, p := range paths {
+		jobs <- p
+	}
+	close(jobs)
+	wg.Wait()
+	close(errs)
+	return <-errs
+}
+
+// syncDir syncs a folder's entries. A file system that cannot sync a
+// folder is left to write them when it does.
+func syncDir(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		f.Sync()
+		f.Close()
+	}
+}
+
+// loadState is what a spread tree records of loading one artifact into
+// it: through, the time (Unix seconds) from which the artifact's records
+// may not be in the tree, when known; and the token of a load that began
+// and has not ended.
+type loadState struct {
+	through int64
+	known   bool
+	token   string
+}
+
+// stateFile is the file in the spread tree's top folder that keeps its
+// loadState for artifact.
+func (s Spread) stateFile(artifact string) string {
+	abs, err := filepath.Abs(artifact)
+	if err != nil {
+		abs = artifact
+	}
+	h := sha256.Sum256([]byte(abs))
+	return filepath.Join(s.Top, fmt.Sprintf(".load-%s-%s-%x", s.Prefix, s.Fsid, h[:6]))
+}
+
+// readState reads a loadState: "<through or -> <token or ->".
+func readState(file string) loadState {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return loadState{}
+	}
+	f := strings.Fields(string(b))
+	var st loadState
+	if len(f) > 0 {
+		if n, err := strconv.ParseInt(f[0], 10, 64); err == nil {
+			st.through, st.known = n, true
+		}
+	}
+	if len(f) > 1 && f[1] != "-" {
+		st.token = f[1]
+	}
+	return st
+}
+
+// writeState replaces a loadState whole.
+func writeState(file string, st loadState) error {
+	through, token := "-", "-"
+	if st.known {
+		through = strconv.FormatInt(st.through, 10)
+	}
+	if st.token != "" {
+		token = st.token
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	tmp := file + ".new"
+	if err := os.WriteFile(tmp, []byte(through+" "+token+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, file)
+}
+
+// removeStale removes the files a stopped load left beside the dbs below
+// top, named with its token.
+func removeStale(top, token string) {
+	suffix := "." + token + ".tmp"
+	filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, suffix) {
+			os.Remove(p)
+		}
+		return nil
+	})
 }
 
 const vecRowCols = "asset_id, outer_file_uuid, chunk_id, passage, vector_mechanism, vector_model_name, vector_native_dimensions, embedding, chunk_content"
