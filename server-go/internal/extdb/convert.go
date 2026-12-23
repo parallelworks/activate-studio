@@ -161,6 +161,9 @@ type ConvertReport struct {
 	Left      int        `json:"left,omitempty"`
 	Kept      []LeftFile `json:"kept,omitempty"`
 	WrittenAt string     `json:"writtenAt,omitempty"`
+	// Note says how its load into the spread tree went otherwise
+	// (written in place, for want of room).
+	Note string `json:"note,omitempty"`
 	// Error is a failure after the shards were read back (dropping the
 	// Studio's tables): the tree is in GUFI's format, with some of the
 	// Studio's tables left, which the next conversion drops.
@@ -285,7 +288,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		return fail(err)
 	}
 	artifact := filepath.Join(o.Dir, ArtifactFile)
-	spread := Spread{Top: filepath.Join(o.Dir, "spread"), Prefix: Prefix, Fsid: FsidFolder(fsid)}
+	spread := Spread{Top: filepath.Join(o.Dir, "spread"), Prefix: Prefix, Fsid: FsidFolder(fsid), Alone: true}
 	// The artifact an earlier Studio wrote, before anything reads this one.
 	earlier := filepath.Join(o.Dir, EarlierArtifactFile)
 	fold, err := FoldEarlier(artifact, earlier, Prefix, tree)
@@ -339,10 +342,12 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if fold.Load > 0 {
 		since = min(since, fold.Since)
 	}
-	if ex.Put > 0 || fold.Load > 0 || (moveVecs && endpointing) {
-		if _, err := LoadSpreadSince(spread, artifact, since); err != nil {
-			return fail(err)
-		}
+	// Loaded always: the tree records what it may lack (a write stopped
+	// partway), and a load with nothing to put writes nothing.
+	ls, err := LoadSpreadSince(spread, artifact, since)
+	rep.Note = ls.Note
+	if err != nil {
+		return fail(err)
 	}
 	if stale {
 		if _, err := DropModelVectors(ctx, artifact, spread, prev); err != nil {

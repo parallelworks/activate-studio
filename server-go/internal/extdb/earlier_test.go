@@ -164,7 +164,11 @@ func TestFoldEarlierKeepsWhatTheIndexListsNow(t *testing.T) {
 	}
 
 	// The write loads what was taken into the spread tree.
+	// (A tree that holds every record put before the fold.)
 	spread := Spread{Top: filepath.Join(dir, "spread"), Prefix: Prefix, Fsid: "host"}
+	if err := writeState(spread.stateFile(artifact), loadState{through: st.Since, known: true}); err != nil {
+		t.Fatal(err)
+	}
 	ld, err := LoadSpreadSince(spread, artifact, st.Since)
 	if err != nil || ld.Files != 4 {
 		t.Fatalf("spread: %+v %v", ld, err)
