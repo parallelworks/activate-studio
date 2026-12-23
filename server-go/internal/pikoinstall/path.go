@@ -20,8 +20,9 @@ const PathMark = "# added by ACTIVATE Studio for piko"
 // login shell takes which line, and whether the folder is there already.
 type PathLine struct {
 	Line string `json:"line"`
-	// File is the start file the line goes in, with ~ for the home folder;
-	// "" for a shell whose file the Studio does not write.
+	// File is the start file the line goes in, with ~ for the home folder.
+	// Where Copy is set it is the file to add the line to by hand, and ""
+	// where which file the shell reads is not certain (ksh, sh and the rest).
 	File string `json:"file,omitempty"`
 	// Shell is the login shell's name.
 	Shell string `json:"shell,omitempty"`
@@ -90,6 +91,16 @@ func PathFor(s Shells, dir string) PathLine {
 	case "tcsh", "csh":
 		p.Line = "set path = ( " + cshWord(home, dir) + " $path )  " + PathMark
 		p.Copy = true
+		// tcsh reads ~/.tcshrc, or ~/.cshrc where there is no ~/.tcshrc;
+		// csh reads ~/.cshrc. The Studio writes neither.
+		p.File = "~/.cshrc"
+		if p.Shell == "tcsh" {
+			if _, err := os.Lstat(filepath.Join(home, ".tcshrc")); err == nil {
+				p.File = "~/.tcshrc"
+			} else if _, err := os.Lstat(filepath.Join(home, ".cshrc")); err != nil {
+				p.File = "~/.tcshrc"
+			}
+		}
 	default:
 		// sh, ksh, dash and the rest: the line works, but which file each
 		// reads is not the Studio's to guess.
@@ -103,6 +114,11 @@ func PathFor(s Shells, dir string) PathLine {
 		}
 		if !p.Copy {
 			p.Copy = !writableFile(p.path)
+		}
+		if p.Copy && p.fish {
+			// conf.d cannot take the Studio's file: fish reads config.fish
+			// too, where the person adds the line.
+			p.File, p.path = "~/.config/fish/config.fish", ""
 		}
 	}
 	return p

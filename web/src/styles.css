@@ -4368,3 +4368,5 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .piko-step.noted .piko-step-mark { border-color: var(--theme-warning-text, #b54708); color: var(--theme-warning-text, #b54708); }
 .piko-step-note { grid-column: 2; font-size: 12px; color: var(--theme-muted-text-color); overflow-wrap: anywhere; }
 .piko-by-hand-head { margin: 12px 0 4px; font-weight: 600; }
+.piko-path-said { margin-top: 12px; }
+.piko-path-said p { margin: 0 0 6px; }

@@ -73,6 +73,14 @@ export function PikoOfferRow({ offer, onStep }: { offer: PikoOffer; onStep?: () 
   )
 }
 
+/** The sentence that gives the PATH line to add, naming the file only
+ *  where the Studio knows which one the shell reads. */
+export function pathAddTo(path: NonNullable<PikoOffer['path']>): string {
+  return path.file
+    ? `To use piko in a new terminal, add this line to ${path.file}.`
+    : `To use piko in a new terminal, add this line to your shell's start file${path.shell ? ` (${path.shell})` : ''}.`
+}
+
 const PHASES: { id: PikoInstallProgress['phase']; label: (o: PikoOffer, p?: PikoInstallProgress | null) => string }[] = [
   { id: 'download', label: (o, p) => `Download ${o.install?.kind === 'piko' ? 'piko' : 'pw'} ${p?.version ?? o.install?.version ?? ''}`.trim() },
   { id: 'verify', label: o => (o.install?.kind === 'piko' ? 'Check its SHA-256 against the one this Studio holds' : "Check it against the platform's signed list") },
@@ -144,6 +152,13 @@ export function PikoSetupDialog() {
   const at = progress ? steps.findIndex(s => s.id === (progress.phase === 'failed' ? progress.step : progress.phase)) : -1
   const noted = (id: string) => progress?.notes?.find(n => n.phase === id)
   const doneAll = progress?.phase === 'done'
+  // Where the Studio did not put piko on a new terminal's PATH, the done
+  // page gives the line: in its text where the Studio could not, under
+  // Details where the person took the tick off.
+  const path = installing && offer.path && !offer.path.onPath ? offer.path : null
+  const pathLeft = !!path && (!!path.copy || !!noted('path'))
+  const pathByChoice = !!path && pathTick && !usePath
+  const pathCopy = path && <CopyCodeBlock text={path.line} label="PATH line">{path.line}</CopyCodeBlock>
 
   const footer = doneAll
     ? <Button variant="primary" onClick={() => setOpen(false)}>Done</Button>
@@ -223,6 +238,11 @@ export function PikoSetupDialog() {
         ? <p>piko answers this chat next, with {host}. What you were typing is still there.</p>
         : <><p>piko is on this computer. It needs a model next: an endpoint of yours, or an ACTIVATE sign-in.</p>
           <span className="piko-done-next" onClickCapture={() => setOpen(false)}><PikoNextStep offer={{ state: 'no-model' }} size="md" /></span></>)}
+      {doneAll && path && pathLeft && <div className="piko-path-said" data-testid="piko-path-said"><p>{pathAddTo(path)}</p>{pathCopy}</div>}
+      {doneAll && path && !pathLeft && pathStep && progress?.loginFile && <div className="piko-path-said" data-testid="piko-path-said">
+        <p>A login shell, such as over ssh, reads {progress.loginFile} and not {path.file}. Add the line there too.</p>{pathCopy}
+      </div>}
+      {doneAll && path && pathByChoice && <Disclosure className="piko-by-hand" summary="Details"><p className="muted">{pathAddTo(path)}</p>{pathCopy}</Disclosure>}
     </Modal>
   )
 }
