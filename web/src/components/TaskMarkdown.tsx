@@ -1,6 +1,7 @@
 import { createContext, type ComponentProps, useContext, useMemo, useRef, useState } from 'react'
 import { defaultRehypePlugins } from 'streamdown'
 import { MathMarkdown } from './MathMarkdown'
+import { withOwnOriginImages } from '../ownOriginImages'
 
 /** Where a task list item starts in the Markdown source, from 1. */
 export interface TaskAt { line: number; column: number }
@@ -27,7 +28,8 @@ function rehypeItemStarts() {
     walk(tree)
   }
 }
-const rehypePlugins = Object.entries(defaultRehypePlugins).flatMap(([name, plugin]) => name === 'harden' ? [rehypeItemStarts, plugin] : [plugin])
+// With the step that blocks an image of the Studio's own address (ownOriginImages).
+const rehypePlugins = withOwnOriginImages(defaultRehypePlugins, [rehypeItemStarts])
 
 /** Where an item starts: from its node, or the property rehypeItemStarts put on it. */
 function startOf(node: Node | undefined, itemAt: unknown): TaskAt | undefined {

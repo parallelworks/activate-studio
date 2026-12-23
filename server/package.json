@@ -14,7 +14,7 @@
     "@fastify/multipart": "^10.1.9",
     "@fastify/static": "^10.1.5",
     "@giraffesyo/downmark": "0.10.0",
-    "@parallelworks/workflow-parser": "^0.9.0",
+    "@parallelworks/workflow-parser": "^0.9.1",
     "ajv": "^8.20.0",
     "fastify": "^5.12.6",
     "jose": "^6.3.1",

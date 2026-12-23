@@ -1,6 +1,7 @@
 import { type ComponentProps, useEffect, useMemo, useState } from 'react'
 import { type PluginConfig, Streamdown } from 'streamdown'
 import { normalizeMath } from '../mathDelimiters'
+import { markdownRehypePlugins } from '../ownOriginImages'
 
 // KaTeX and its stylesheet load only once a file holds math, so the viewer
 // costs nothing more for the rest. A failed load is forgotten, so the next
@@ -37,5 +38,5 @@ export function MathMarkdown({ children, ...props }: Omit<ComponentProps<typeof 
   const ready = wantsMath && !!mathPlugins
   const text = useMemo(() => (ready ? normalizeMath(children, { keepLines: true }) : children), [ready, children])
   // Streamdown keeps what it first drew, so the math is a new one.
-  return <Streamdown key={ready ? 'math' : 'text'} {...props} {...(ready ? { plugins: mathPlugins } : {})}>{text}</Streamdown>
+  return <Streamdown key={ready ? 'math' : 'text'} rehypePlugins={markdownRehypePlugins} {...props} {...(ready ? { plugins: mathPlugins } : {})}>{text}</Streamdown>
 }

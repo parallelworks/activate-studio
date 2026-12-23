@@ -2,6 +2,9 @@
 // signed in: cy sends a pw code chat turn, then opens the status panel and
 // its Details and Connections cards. In WebKit (the Mac window's engine)
 // and Chromium, light and dark, 1440 and 390 px wide (run.sh WALK=1).
+// Then, signed in again, cy presses Stop midway through a piko turn, in
+// each engine (light, 1440): the turn ends, says so, and no answer of it
+// comes later.
 //
 // Each check is reported as scenarios.py reports its own: PASS, FAIL, and
 // for what main does not show yet, XFAIL (XPASS, which fails the walk, once
@@ -140,6 +143,66 @@ for (const engineName of engines) {
 }
 
 on(`pw code daemon stop; echo key-${who}-2004 | pw auth --with-api-key`)
+
+// Stop midway. The texts looked for, by where each comes from:
+const STOP = {
+  // @parallelworks/ui, ai/strings.js: the composer's button while a turn runs.
+  button: /^Stop generating/,
+  // @parallelworks/ui, ai/agent/transcript.js: a piko turn that was stopped.
+  stopped: 'Request interrupted by the user',
+  // The stand-in's model (pwstand), for a message "take 20s ...".
+  late: 'The model answers cy: take 20s',
+}
+// The daemon started again with the sign-in, as at the start.
+const settled = JSON.parse((await api('POST', '/api/chat/conversations', { title: 'walk settle, signed in' })).text).id
+await api('POST', '/api/chat/stream', { conversationId: settled, userMessageId: `settle-${Date.now()}`, engine: 'pwcode', pwcodeModel: 'stand/model-a', messages: [{ role: 'user', content: 'settle' }] }, 30000).catch(() => {})
+for (const engineName of engines) {
+  const engine = engineName === 'webkit' ? webkit : chromium
+  const where = `${engineName} stop midway`
+  const browser = await engine.launch()
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 950 }, extraHTTPHeaders: { 'x-pw-user-token': token } })
+  await ctx.addInitScript(u => {
+    try { for (const k of [u, `user:${u}`]) localStorage.setItem(`ade-first-visit:${k}`, '1') } catch { /* a fresh profile */ }
+  }, who)
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  try {
+    await page.goto(`${base}/#view=chat`, { waitUntil: 'load' })
+    await page.waitForTimeout(2500)
+    await page.getByText('New chat', { exact: true }).first().click({ timeout: 5000 }).catch(() => {})
+    await page.waitForTimeout(1000)
+    const composer = () => page.locator('.chat-composer textarea, textarea').filter({ visible: true }).last()
+    // The model piko answers with is chosen before the message goes.
+    await page.getByText('stand/model-a').first().waitFor({ timeout: 15000 }).catch(() => {})
+    await composer().fill(`take 20s, then answer (${engineName})`)
+    await page.keyboard.press('Enter')
+    const stop = page.getByRole('button', { name: STOP.button }).last()
+    const running = await stop.waitFor({ timeout: 30000 }).then(() => true, () => false)
+    check(where, 'Stop is offered while the turn runs', running)
+    await page.waitForTimeout(2000)
+    const pressed = Date.now()
+    if (running) await stop.click()
+    const ended = await stop.waitFor({ state: 'hidden', timeout: 10000 }).then(() => true, () => false)
+    check(where, 'the turn ends within 10 s of Stop', ended, `${Date.now() - pressed} ms`)
+    await page.waitForTimeout(25000)
+    await page.screenshot({ path: path.join(out, `${engineName}-stop.png`) })
+    // The chat's own column (the page has an outer main around it).
+    const text = await page.locator('main main').first().innerText().catch(() => page.locator('body').innerText()).catch(() => '')
+    check(where, 'the chat says the turn was stopped', text.includes(STOP.stopped), text.slice(-300))
+    check(where, 'no answer of the stopped turn comes later', !text.includes(STOP.late), text.slice(-300))
+    check(where, 'no raw stream error in the chat', !RAW.some(r => text.includes(r)), text.slice(-300))
+    await composer().fill('after the stop')
+    await page.keyboard.press('Enter')
+    const next = await page.getByText('The model answers cy: after the stop').first().waitFor({ timeout: 60000 }).then(() => true, () => false)
+    check(where, 'the next message is answered', next, (await page.locator('main main').first().innerText().catch(() => '')).slice(-300))
+    check(where, 'no page errors', errors.length === 0, errors.join(' | '))
+  } catch (e) {
+    check(where, 'ran to the end', false, e.message)
+    await page.screenshot({ path: path.join(out, `${engineName}-stop-error.png`) }).catch(() => {})
+  }
+  await browser.close()
+}
 const n = s => results.filter(r => r.state === s).length
 console.log(`== walk: ${n('PASS')} passed, ${n('FAIL')} failed, ${n('XFAIL')} expected to fail (pending), ${n('XPASS')} pass now and need their mark removed; screenshots in ${out}`)
 process.exit(failed ? 1 : 0)

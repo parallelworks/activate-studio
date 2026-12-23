@@ -354,11 +354,26 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 			return fail(fmt.Errorf("removing the vectors of %s: %w", prev, err))
 		}
 	}
-	// Shards are written only in the folders that still hold the Studio's
-	// tables, where the text is: a folder converted before keeps its own.
-	opts := ShardOptions{Ctx: ctx}
+	// A folder it keeps is checked against its db.db (shardsCurrent).
+	opts := ShardOptions{Ctx: ctx, Artifact: artifact, Check: true}
 	if moveVecs {
 		opts.GufiSqlite3 = sqlite3
+	}
+	// A library converted before has its shards written again only in the
+	// folders an index pass wrote the Studio's tables into since, where the
+	// text changed, and in those with none yet, as the Studio's own write
+	// does: a folder converted before keeps its own. Writing every folder's
+	// took nearly all of a write that changed little (404 folders of 29,000
+	// files: two minutes and more with nothing changed). Every folder is
+	// written where the spread tree may hold what the folder's shards lack
+	// outside those: a new model, an endpoint's vectors, the records of an
+	// earlier Studio folded in.
+	if rec.Format == Prefix && !stale && !endpointing && fold.Load == 0 {
+		mine := map[string]bool{}
+		for _, w := range owns {
+			mine[w.dir] = true
+		}
+		opts.Only = func(dir string) bool { return mine[dir] || !hasShard(dir) }
 	}
 	undo := func() {
 		pat := ShardPattern(Prefix)
@@ -371,24 +386,37 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 			}
 		}
 	}
-	sh, err := FillShardsWith(spread, tree, fsid, opts)
-	if err != nil {
-		undo()
-		return fail(err)
-	}
-	if moveVecs && sh.VectorError != "" {
-		undo()
-		return fail(fmt.Errorf("gufi_sqlite3 in %s could not write GUFI's vector tables: %s", o.GufiBin, oneLine(sh.VectorError)))
-	}
-	// gufi_query there must read what search will ask of it.
-	got, err := readBack(ctx, query, tree, o.Threads, sh.Vectors > 0)
-	if err != nil {
-		undo()
-		return fail(fmt.Errorf("gufi_query in %s cannot read GUFI's common external databases: %s", o.GufiBin, oneLine(err.Error())))
-	}
-	if got.files != sh.Files || (sh.Files > 0 && got.chunks == 0) || (sh.Vectors > 0 && got.vectors == 0) {
-		undo()
-		return fail(fmt.Errorf("gufi_query in %s read %d of the %d files written in GUFI's format", o.GufiBin, got.files, sh.Files))
+	var sh ShardStats
+	var got readBackCounts
+	for {
+		sh, err = FillShardsWith(spread, tree, fsid, opts)
+		if err != nil {
+			undo()
+			return fail(err)
+		}
+		if moveVecs && sh.VectorError != "" {
+			undo()
+			return fail(fmt.Errorf("gufi_sqlite3 in %s could not write GUFI's vector tables: %s", o.GufiBin, oneLine(sh.VectorError)))
+		}
+		// gufi_query there must read what search will ask of it.
+		got, err = readBack(ctx, query, tree, o.Threads, sh.Vectors > 0)
+		short := err == nil && (got.files != sh.Files || (sh.Files > 0 && got.chunks == 0) || (sh.Vectors > 0 && got.vectors == 0))
+		if (err != nil || short) && opts.Only != nil {
+			// A shard kept as it was may be what cannot be read (cut short,
+			// or written by a GUFI this one cannot read): every folder's
+			// are written again, as before shards were kept.
+			opts.Only = nil
+			continue
+		}
+		if err != nil {
+			undo()
+			return fail(fmt.Errorf("gufi_query in %s cannot read GUFI's common external databases: %s", o.GufiBin, oneLine(err.Error())))
+		}
+		if short {
+			undo()
+			return fail(fmt.Errorf("gufi_query in %s read %d of the %d files written in GUFI's format", o.GufiBin, got.files, sh.Files))
+		}
+		break
 	}
 	// Its records are in the artifact and the spread tree now.
 	if err := RemoveEarlier(earlier); err != nil {
