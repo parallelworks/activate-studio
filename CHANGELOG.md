@@ -20,22 +20,25 @@ Libraries in GUFI's format keep inodes as text, as GUFI's schema has them, and t
 - A library built on a cluster keeps search by meaning when it is written by v1.235 or earlier without a rebuild. Its shards lost their vectors before, until a newer version wrote it again (#1285).
 - A site that writes its own databases with `index-extract` should use one version of it for every step. `index-extract vectors` run again with nothing new to embed reports the vectors it holds, not 0 (#1289).
 
-### piko 0.13.0: Send now, and Plan in the permission picker (#1273, #1279, #1280, #1298)
+### piko 0.14.0: Send now, and Plan in the permission picker (#1273, #1279, #1280, #1298, #1301)
 
 - **Send now.** A message sent while a piko chat's turn runs waits over the message box until the agent's current step ends. It now has **Send now**, which has piko read it at once, as Ctrl+Enter does in piko in a terminal. The same is in a subagent's view. Where a machine's piko is too old for it, the Studio says so in a sentence and the message is read after the current step, as before (#1279, #1280).
 - **/accounts** is first in a piko chat's "/" list and opens the Studio's AI accounts panel (#1279).
 - **Plan** is in a piko chat's permission picker, beside Read only, Accept edits, Auto and Bypass permissions. Where the machine rules it out, it shows the reason (#1273).
 - An approval shows characters its command hides, such as zero-width characters, as marks, and says how many there are (#1273).
 - Answers without math show sooner, and the transcript holds its place as it moves to the latest message (#1273).
+- A piko session that is idle shows the context it uses at once, where the machine's piko is 0.14.0. Before, it showed after the next reply (#1301).
+- A session on Claude Code's default model reads **Default (recommended)** in the model picker and in a subagent's line, in place of its id (#1301).
 - Menus and lists stay beside their button while the page behind them scrolls. **Escape** on a chat's menu no longer closes the chat list. An image in an answer whose address is the Studio's own is blocked again (#1298).
 
-### Chat fixes (#1212, #1266, #1268, #1286, #1294)
+### Chat fixes (#1212, #1266, #1268, #1286, #1294, #1302)
 
 - The Assistant lists the models an organization shares with a person, as the Code page does, with the person's allocations to bill them to (#1268).
-- A second message sent while a new chat is being made waits and is sent after the first reply. It was lost before. With three or more, those between the first and the last are still lost (#1266).
+- Every message sent while a new chat is being made, or while a reply is written, is kept in the chat in the order it was sent, with its attachments, also after a reload, and piko or an outside harness is sent all of them. In v1.235 a message sent while a new chat was being made was lost, and messages sent while a reply was being written could be missing from the saved chat (#1266, #1302).
 - **Retry** stays under a message while no model is chosen, and sends it once one is. The message had to be written again before (#1212).
 - **Stop** on a chat run by an outside harness always stops the harness too. Now and then its turn ran on (#1286).
 - **Set up for me** says that a client certificate may be missing also where the machine's curl met the Studio's refusal while sending its request. It said only that curl could not reach the Studio before (#1294).
+- Known in this version: in the Mac and Linux apps, a letter typed in the moment a reply ends can be missed.
 
 ### A search stopped on a system that stopped answering ends at once (#1290)
 
