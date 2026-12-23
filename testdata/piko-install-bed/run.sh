@@ -14,9 +14,13 @@
 #            looks (default
 #            all); pw-there:3b runs one variant
 # Environment:
-#   PW_CACHE=DIR   holds manifest.json and pw-linux-amd64 as the platform
-#                  served them on 23 Dec 2026 (v8.3.0); fetched there once,
-#                  from https://activate.parallel.works/cli/, if missing
+#   PW_CACHE=DIR   a folder for each release the platform served,
+#                  VERSION/manifest.json and VERSION/pw-linux-amd64, as it
+#                  served them; fetched from https://activate.parallel.works/cli/
+#                  where the cache has none, and never replaced
+#   PW_FETCH=1     fetch what the platform serves now, into its own folder
+#   PW_VERSION=V   the cached release to run with (default the newest); the
+#                  stand-in newer and older releases are made from it
 #   SERVER=FILE    a studio-server to run in place of the payload's, as it
 #                  was built: the release-key case runs it as it is
 #   TRUST_X=NAME   the package value that holds the keys piko's releases
@@ -28,6 +32,7 @@
 #   WEB=DIR        a web build (web/dist) to serve in place of the payload's
 #   ENGINES        chromium,webkit (default both)
 #   JOBS           cases at a time (default 2)
+#   CPUSET=LIST    the processors the containers may use (docker --cpuset-cpus)
 #   PLAYWRIGHT_DIR a folder whose node_modules holds playwright 1.62.1
 #   EXPECT=main    exit 0 when every main check passes, whatever the new
 #                  ones do (a run against main); otherwise every check
@@ -64,17 +69,37 @@ fi
 payload="$(cd "$1" && pwd)"; shift
 [ -n "${PLAYWRIGHT_DIR:-}" ] && [ -d "$PLAYWRIGHT_DIR/node_modules/playwright" ] || { echo "PLAYWRIGHT_DIR must name a folder whose node_modules holds playwright" >&2; exit 2; }
 
-echo "== pw v8.3.0 as the platform serves it"
-cache="${PW_CACHE:-$HOME/.cache/piko-install-bed}"
-mkdir -p "$cache"
-[ -s "$cache/manifest.json" ] || curl -fsS -o "$cache/manifest.json" https://activate.parallel.works/cli/manifest.json
-[ -s "$cache/pw-linux-amd64" ] || { curl -fsS --compressed -o "$cache/pw-linux-amd64.part" https://activate.parallel.works/cli/pw-linux-amd64 && mv "$cache/pw-linux-amd64.part" "$cache/pw-linux-amd64"; }
+pwcache="${PW_CACHE:-$HOME/.cache/piko-install-bed}"
+mkdir -p "$pwcache"
+# A cache of one release, as the bed kept it before, moves into that
+# release's folder: it is kept, as every release fetched is.
+if [ -s "$pwcache/manifest.json" ]; then
+  v=$(python3 -I "$here/versions.py" "$pwcache/manifest.json" | sed -n 's/^PW_BASE=//p')
+  mkdir -p "$pwcache/$v"
+  for f in manifest.json pw-linux-amd64 pw-linux-amd64.gz; do [ -e "$pwcache/$f" ] && mv -n "$pwcache/$f" "$pwcache/$v/"; done
+fi
+if [ "${PW_FETCH:-0}" = 1 ] || ! ls -d "$pwcache"/v*/ >/dev/null 2>&1; then
+  echo "== pw as the platform serves it now"
+  f="$pwcache/.fetch"; rm -rf "$f"; mkdir -p "$f"
+  curl -fsS -o "$f/manifest.json" https://activate.parallel.works/cli/manifest.json
+  v=$(python3 -I "$here/versions.py" "$f/manifest.json" | sed -n 's/^PW_BASE=//p')
+  if [ -d "$pwcache/$v" ]; then echo "   $v is in the cache already"; rm -rf "$f"
+  else curl -fsS --compressed -o "$f/pw-linux-amd64" https://activate.parallel.works/cli/pw-linux-amd64 && mv "$f" "$pwcache/$v"; fi
+fi
+pwv="${PW_VERSION:-$(ls -d "$pwcache"/v*/ | xargs -n1 basename | sort -V | tail -1)}"
+cache="$pwcache/$pwv"
+[ -s "$cache/manifest.json" ] && [ -s "$cache/pw-linux-amd64" ] || { echo "no release $pwv in $pwcache" >&2; exit 2; }
+# The releases follow what the platform served: the stand-ins are the next
+# two minor versions and one below the least the Studio takes.
+eval "$(python3 -I "$here/versions.py" "$cache/manifest.json" "${SRC:-$root}/server-go/internal/pikoinstall/offer.go")"
+export PW_BASE PW_NEXT PW_AFTER PW_OLD
+echo "== pw $PW_BASE as the platform served it; stand-ins $PW_NEXT, $PW_AFTER and $PW_OLD"
 
 echo "== the releases, keys and certificates, made for this run"
 mkdir -p "$work/run" "$work/bed" "$work/units"
 python3 -I "$here/mkreleases.py" "$cache" "$work"
 (cd "$root/server-go" && CGO_ENABLED=0 go build -trimpath -o "$work/bed/pw-stand" ./cmd/pw-stand)
-cp "$here/platform.py" "$here/endpoint.py" "$here/proxy.py" "$here/pw-upgrade.py" "$here/oidc.json" "$here/start" "$work/trust.pem" "$work/bed/"
+cp "$here/platform.py" "$here/versions.py" "$here/endpoint.py" "$here/proxy.py" "$here/pw-upgrade.py" "$here/oidc.json" "$here/start" "$work/trust.pem" "$work/bed/"
 chmod 755 "$work/bed/start"
 (
   cd "$work/run"
@@ -150,7 +175,7 @@ unit() {  # case variant engine
   local server="$bedserver"
   [ "$case" = release-key ] && server="$plain"
   CASE=$case STUDIO=x CONTAINER=x RUN="$d" python3 -I "$here/scenarios.py" setup "$variant" "$runner"
-  docker run -d --name "$name" --hostname "${case}-box" --network "$BED-net" \
+  docker run -d --name "$name" --hostname "${case}-box" --network "$BED-net" ${CPUSET:+--cpuset-cpus "$CPUSET"} \
     -v "$payload:/opt/studio:ro" -v "$server:/opt/studio/app/bin/studio-server:ro" "${web_mount[@]}" "${web_env[@]}" \
     -v "$work/bed:/opt/bed:ro" -v "$cache/pw-linux-amd64:/opt/pw-real:ro" -v "$work/releases:/opt/releases:ro" -v "$d:/run/bed" \
     -e ACCOUNTS="$accounts" -e RUNNER="$runner" -e SHARED="$shared" -e PROXY="$proxy" \

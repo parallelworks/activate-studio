@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`pw upgrade` of the bed's stand-in pw (see mkreleases.py).
 
-It does what pw v8.3.0's upgrade does, as seen from the platform: the
+It does what the real pw's upgrade does, as seen from the platform: the
 version from /api/settings and /api/platform/deployment, then the signed
 manifest from /cli/manifest.json, checked against the key the stand-in
 trusts (the run's, as the real pw trusts the release key), then the file,

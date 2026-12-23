@@ -15,7 +15,8 @@ and update pw with piko, and to sign pw in with a code:
 
 Which release it serves, and what goes wrong, is the file MODE_FILE, read at
 each request: "<release> [fault]", such as "v8.3.0" or "v8.4.0 half". The
-releases are folders of RELEASES (v8.3.0, v8.4.0, v8.5.0), each with
+releases are folders of RELEASES (the one served, named in RELEASES/served,
+and the stand-ins made from it: see versions.py), each with
 manifest.json, pw-linux-amd64 and, for the bed's own, manifest-*.json
 variants made by mkreleases.py. Faults:
 
@@ -44,6 +45,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ADDR, CERT, KEY, RELEASES, MODE_FILE, LOG = sys.argv[1:7]
 REDIRECT_PORT = int(sys.argv[7]) if len(sys.argv) > 7 else 8444
+SERVED = open(os.path.join(RELEASES, "served")).read().strip()
 SLOW = int(os.environ.get("SLOW", "400"))
 lock = threading.Lock()
 
@@ -53,7 +55,7 @@ def mode():
         parts = open(MODE_FILE).read().split()
     except OSError:
         parts = []
-    return (parts[0] if parts else "v8.3.0"), (parts[1] if len(parts) > 1 else "")
+    return (parts[0] if parts else SERVED), (parts[1] if len(parts) > 1 else "")
 
 
 def log(rec):

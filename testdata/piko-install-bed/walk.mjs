@@ -215,7 +215,7 @@ const steps = {
       await page.goto(`${base}/#view=settings:piko`, { waitUntil: 'domcontentloaded' })
       await page.waitForTimeout(3000)
       const t = await page.locator('main, body').first().innerText()
-      check(`Settings, piko names the pw found (${process.env.WHERE}) and v8.3.0`, t.includes(process.env.WHERE) && /8\.3\.0/.test(t), t.slice(0, 300))
+      check(`Settings, piko names the pw found (${process.env.WHERE}) and ${process.env.PW_BASE}`, t.includes(process.env.WHERE) && t.includes(process.env.PW_BASE.replace(/^v/, '')), t.slice(0, 300))
       await shot(page, 'settings-found')
     } finally { await browser.close() }
   },

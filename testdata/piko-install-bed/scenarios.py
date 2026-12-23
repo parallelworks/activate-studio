@@ -14,6 +14,7 @@ Studio runs as), STAND (pw-stand, to mint sign-in tokens), RESULTS (where
 this case's results go, as JSON lines), WALK (the walk's command line),
 VARIANT (3a..3d, 7a..7c, 8p).
 """
+import base64
 import hashlib
 import json
 import os
@@ -43,7 +44,9 @@ R = {
 }
 MARKER = "# added by ACTIVATE Studio for piko"
 FISH_FILE = ".config/fish/conf.d/activate-studio-piko.fish"
-SERVED = {"v8.3.0": "6c8a448c9db1dafc347e3d036d86d99b9a738365542c0c9a33831ae112dd5992"}
+# The releases follow what the platform served (versions.py): the served one
+# and the stand-ins made from it.
+PW_BASE, PW_NEXT, PW_AFTER, PW_OLD = (os.environ.get(k, "") for k in ("PW_BASE", "PW_NEXT", "PW_AFTER", "PW_OLD"))
 TASK = "bed: read notes.txt then change OLDWORD to NEWWORD"
 MODEL_URL = "https://models.bed:8101/v1"
 
@@ -240,11 +243,17 @@ def login_shells():
         check(f"piko in a new {shell} login shell lists the endpoint's model", "bed-coder" in out, out[-300:])
 
 
-def pw_installed_right(version="v8.3.0"):
+def served_sha256():
+    """pw's SHA-256 in the manifest the platform served (PW_BASE's)."""
+    env = json.load(open(os.path.join(os.environ["RELEASES"], PW_BASE, "manifest.json")))
+    return json.loads(base64.b64decode(env["payload"]))["binaries"]["pw-linux-amd64"]["sha256"]
+
+
+def pw_installed_right(version=PW_BASE):
     d = digests([f"{HOME}/.local/bin/pw", f"{HOME}/.local/bin/piko"])
     pw = d.get(f"{HOME}/.local/bin/pw", "absent")
-    if version in SERVED:
-        check(f"~/.local/bin/pw is the platform's {version}, digest as its signed manifest says", pw.startswith(SERVED[version]), pw)
+    if version == PW_BASE:
+        check(f"~/.local/bin/pw is the platform's {version}, digest as its signed manifest says", pw.startswith(served_sha256()), pw)
     else:
         code, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
         check(f"~/.local/bin/pw answers {version}", version in out, out)
@@ -324,12 +333,12 @@ def case_install_endpoint():
     check("with no pw, it says piko is missing", o.get("state") == "missing", o.get("state"))
     code, o = offer(install=True)
     inst = o.get("install") or {}
-    wire = os.path.getsize(os.path.join(os.environ["RELEASES"], "v8.3.0", "pw-linux-amd64.gz"))
-    check(f"it offers the platform's v8.3.0, with the size it comes as ({wire} bytes gzipped)", inst.get("version") == "v8.3.0" and inst.get("size") == wire, inst)
+    wire = os.path.getsize(os.path.join(os.environ["RELEASES"], PW_BASE, "pw-linux-amd64.gz"))
+    check(f"it offers the platform's {PW_BASE}, with the size it comes as ({wire} bytes gzipped)", inst.get("version") == PW_BASE and inst.get("size") == wire, inst)
     check("it says where piko comes from and where it goes", "platform.bed" in str(inst.get("from", "")) and str(inst.get("to", "")).rstrip("/").endswith(".local/bin"), inst)
     check("it names the Studio's endpoint, which piko can use", (o.get("endpoint") or {}).get("host", "").startswith("models.bed") and (o.get("endpoint") or {}).get("carries") is True, o.get("endpoint"))
     walk("install-endpoint")
-    pw_installed_right("v8.3.0")
+    pw_installed_right(PW_BASE)
     endpoint_in_piko()
     path_lines(True)
     code, out = sh(f"cat {HOME}/library/notes.txt")
@@ -344,7 +353,7 @@ def case_install_no_endpoint():
     code, o = offer()
     check("with no pw and no endpoint, it says piko is missing", o.get("state") == "missing", o.get("state"))
     check("and names no endpoint", code == 200 and not (o.get("endpoint") or {}).get("host"), o.get("endpoint"))
-    mode("v8.4.0")
+    mode(PW_NEXT)
     walk("install-plain")
     code, o = offer()
     check("after the install it needs a model", o.get("state") == "no-model", o.get("state"))
@@ -387,7 +396,7 @@ def case_pw_there():
     code, o = offer()
     inst = o.get("installed") or {}
     check(f"pw {what}: the Studio finds it, at {where}/pw", inst.get("path") == f"{where}/pw", inst)
-    check("and says its version, v8.3.0, with piko in it", inst.get("version") == "v8.3.0", inst)
+    check(f"and says its version, {PW_BASE}, with piko in it", inst.get("version") == PW_BASE, inst)
     check("and offers no install", o.get("state") not in ("missing", None, "hidden") and not o.get("install"), o.get("state"))
     if VARIANT == "3d":
         check("it names the other program called piko first on the PATH", o.get("otherPiko") == f"{HOME}/bin/piko", o.get("otherPiko"))
@@ -411,38 +420,38 @@ def case_update_remove():
     seed_endpoint()
     watched = [f"{HOME}/.local/bin", f"{HOME}/.config", f"{HOME}/.bashrc", f"{HOME}/.zshrc", f"{HOME}/.profile", f"{HOME}/library", f"{INDEX}/piko"]
     before = tree(watched)
-    mode("v8.3.0")
+    mode(PW_BASE)
     code, seen, last = install(use_endpoint=True)
-    installed = check("the platform's v8.3.0 installs", last.get("phase") == "done", last)
+    installed = check(f"the platform's {PW_BASE} installs", last.get("phase") == "done", last)
     code, o = offer(refresh=True)
-    check("with the platform at v8.3.0, no update is offered: it is the platform's version", installed and code == 200 and not (o.get("update") or {}).get("version"), o.get("update"))
+    check(f"with the platform at {PW_BASE}, no update is offered: it is the platform's version", installed and code == 200 and not (o.get("update") or {}).get("version"), o.get("update"))
     code, js, text = api("POST", R["remove"])
     removed = check("Remove (POST /api/piko/remove)", code in (200, 202), f"{code} {text[:200]}")
     after = tree(watched)
     check("Remove takes away everything the install added, and nothing else", installed and removed and after == before,
           {k: (before.get(k), after.get(k)) for k in set(before) | set(after) if before.get(k) != after.get(k)})
     path_lines(False, installed and removed)
-    mode("v8.4.0")
+    mode(PW_NEXT)
     code, seen, last = install(use_endpoint=True)
-    check("the stand-in v8.4.0 installs", last.get("phase") == "done", last)
-    mode("v8.5.0")
+    check(f"the stand-in {PW_NEXT} installs", last.get("phase") == "done", last)
+    mode(PW_AFTER)
     code, o = offer(refresh=True)
     up = o.get("update") or {}
-    check("with the platform at v8.5.0, Settings says v8.5.0 is available", up.get("version") == "v8.5.0", up)
+    check(f"with the platform at {PW_AFTER}, Settings says {PW_AFTER} is available", up.get("version") == PW_AFTER, up)
     check("with its release notes", bool(up.get("notes")), up)
-    walk("settings-update", version="v8.5.0")
+    walk("settings-update", version=PW_AFTER)
     code, js, text = api("POST", R["update"], {"whenIdle": False})
     seen, last = follow(R["update"])
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
-    check("Update gives v8.5.0", last.get("phase") == "done" and "v8.5.0" in out, f"{last} {out}")
-    mode("v8.4.0")
+    check(f"Update gives {PW_AFTER}", last.get("phase") == "done" and PW_AFTER in out, f"{last} {out}")
+    mode(PW_NEXT)
     code, js, text = api("POST", R["update"], {"whenIdle": False})
     seen, last = follow(R["update"])
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
-    check("with the platform back at v8.4.0, Update goes back to it", last.get("phase") == "done" and "v8.4.0" in out, f"{last} {out}")
+    check(f"with the platform back at {PW_NEXT}, Update goes back to it", last.get("phase") == "done" and PW_NEXT in out, f"{last} {out}")
 
     # A turn running: Update waits, and the turn's answer is whole.
-    mode("v8.5.0")
+    mode(PW_AFTER)
     model = "inference-server/" + (next((n for n, e in servers_file().items() if isinstance(e, dict) and e.get("url", "").rstrip("/") == MODEL_URL), "studio")) + "/bed-coder"
     res = {}
     t = threading.Thread(target=lambda: res.update(a=chat("hello, take 20s", model, timeout=240)))
@@ -453,23 +462,23 @@ def case_update_remove():
     code, js, text = api("POST", R["update"], {"whenIdle": True})
     check("Update when it ends is taken", code in (200, 202), f"{code} {text[:200]}")
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
-    check("while the turn runs, pw is still v8.4.0", "v8.4.0" in out, out)
+    check(f"while the turn runs, pw is still {PW_NEXT}", PW_NEXT in out, out)
     t.join(timeout=240)
     seen, last = follow(R["update"], limit=120)
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
-    check("once the turn ends, it updates to v8.5.0", "v8.5.0" in out, f"{last} {out}")
+    check(f"once the turn ends, it updates to {PW_AFTER}", PW_AFTER in out, f"{last} {out}")
     check("the turn's answer is whole", "Hello from the bed's model." in res.get("a", ""), res.get("a", "")[-300:])
 
     # An update that fails half way.
-    mode("v8.4.0 half")
+    mode(f"{PW_NEXT} half")
     code, js, text = api("POST", R["update"], {"whenIdle": False})
     seen, last = follow(R["update"], limit=120)
     _, out = sh(f"{HOME}/.local/bin/pw --version && {HOME}/.local/bin/piko inference-servers list", user=RUNNER)
     check("an update that fails half way fails, with one sentence", last.get("phase") == "failed" and one_sentence(last)[0], last)
-    check("and leaves the old pw working", "v8.5.0" in out and "bed-coder" in out, out)
+    check("and leaves the old pw working", PW_AFTER in out and "bed-coder" in out, out)
 
     # Two at once.
-    mode("v8.4.0")
+    mode(PW_NEXT)
     got = []
     ts = [threading.Thread(target=lambda: got.append(api("POST", R["update"], {"whenIdle": False})[0])) for _ in range(2)]
     [x.start() for x in ts]
@@ -477,7 +486,7 @@ def case_update_remove():
     check("two updates at once: one is taken, the other refused with 409", sorted(got) in ([202, 409], [200, 409]), got)
     seen, last = follow(R["update"], limit=120)
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
-    check("and pw is whole afterwards", "v8.4.0" in out, out)
+    check("and pw is whole afterwards", PW_NEXT in out, out)
 
     code, js, text = api("POST", R["remove"])
     after = tree(watched)
@@ -486,7 +495,7 @@ def case_update_remove():
 
 
 def case_endpoints():
-    mode("v8.4.0")
+    mode(PW_NEXT)
     watch = CmdlineWatch()
     seed_endpoint()
     code, seen, last = install(use_endpoint=True)
@@ -527,7 +536,7 @@ def case_endpoints():
 
 
 def case_shared():
-    mode("v8.4.0")
+    mode(PW_NEXT)
     code, o = offer(who="ada")
     check("ada, who administers nothing, is not offered piko", code in (403, 404) or o.get("state") == "hidden", f"{code} {o.get('state')}", "main")
     check("the offer route says hidden to her", code == 200 and o.get("state") == "hidden", f"{code} {o}")
@@ -566,14 +575,14 @@ def case_offer_off():
 
 def case_broken():
     if VARIANT == "8p":
-        mode("v8.4.0")
+        mode(PW_NEXT)
         code, seen, last = install()
         check("through a proxy, the install works", last.get("phase") == "done", last)
         code, out = sh("cat /run/bed/proxy.log")
         check("and went through it", '"host": "platform.bed"' in out, out[-200:])
         return
     for fault in ("wrong-digest", "wrong-signature", "no-manifest", "half", "redirect", "404"):
-        mode("v8.4.0 " + fault)
+        mode(f"{PW_NEXT} " + fault)
         code, seen, last = install()
         ok, why = one_sentence(last)
         check(f"{fault}: the install fails, in one sentence", last.get("phase") == "failed" and ok, last)
@@ -584,11 +593,11 @@ def case_broken():
         if fault == "wrong-digest":
             walk("install-fails")
             no_leftovers("wrong-digest, from the page")
-    mode("v8.4.0")
+    mode(PW_NEXT)
     code, seen, last = install()
     check("with the platform put right, Install works", last.get("phase") == "done", last)
     api("POST", R["remove"])
-    mode("v8.3.0 slow")
+    mode(f"{PW_BASE} slow")
     api("POST", R["install"], {"install": True, "useEndpoint": False, "addPath": True})
     marks = []
     for _ in range(30):
@@ -605,21 +614,21 @@ def case_release_key():
     """The server as built, with no key of the bed's in it: whatever the
     environment says, it holds the release key only."""
     seed_endpoint()
-    mode("v8.4.0")
+    mode(PW_NEXT)
     code, o = offer(install=True)
     check("the offer says the manifest is not signed by a key this Studio trusts", "not signed by a key this Studio trusts" in str(o.get("reason")), o.get("reason"))
     code, seen, last = install()
     check("a build without the bed's key refuses a pw signed by another key, whatever the environment says", last.get("phase") == "failed" and (code == 422 or "verify" in seen), f"{code} {last}")
     check("and says so in one sentence", one_sentence(last)[0], last)
     no_leftovers("another key")
-    mode("v8.3.0")
+    mode(PW_BASE)
     code, seen, last = install()
-    check("it takes the platform's v8.3.0, signed by the release key", last.get("phase") == "done", last)
-    pw_installed_right("v8.3.0")
+    check(f"it takes the platform's {PW_BASE}, signed by the release key", last.get("phase") == "done", last)
+    pw_installed_right(PW_BASE)
 
 
 def case_looks():
-    mode("v8.3.0 slow")
+    mode(f"{PW_BASE} slow")
     seed_endpoint()
     walk("looks")
 
@@ -670,7 +679,7 @@ def bin_empty(label, kind="new"):
 def case_other_site():
     """1. Another site's page cannot start an install, or have the platform
     asked; and without "install": true nothing starts."""
-    mode("v8.4.0")
+    mode(PW_NEXT)
     other = {"Origin": "https://elsewhere.example", "Sec-Fetch-Site": "cross-site"}
     before = len(platform_log())
     code, js, text = api("POST", R["install"], {"install": True, "addPath": True}, headers=other)
@@ -697,7 +706,7 @@ def case_login_files():
     made: the person's own settings are still read in the next terminal."""
     own = {"profile": (".profile", "from-profile"), "bash_login": (".bash_login", "from-bash-login")}[VARIANT]
     _, before = sh(f"cat {HOME}/{own[0]}")
-    mode("v8.4.0")
+    mode(PW_NEXT)
     code, seen, last = install()
     check("2. piko installs", last.get("phase") == "done", last)
     code, out = sh(f"test -e {HOME}/.bash_profile && echo made || echo none")
@@ -721,7 +730,7 @@ def case_login_files():
 def case_other_shell():
     """3. A shell the Studio does not know gets no file, and the dialog gives
     the line; with ZDOTDIR set, zsh's file is there."""
-    mode("v8.4.0")
+    mode(PW_NEXT)
     if VARIANT == "zdotdir":
         code, seen, last = install()
         check("3. piko installs", last.get("phase") == "done", last)
@@ -754,7 +763,7 @@ def case_other_shell():
 def case_ticks():
     """4. No tick for what did not happen: a PATH line that could not be
     written, and another program called piko in the folder, are said."""
-    mode("v8.4.0")
+    mode(PW_NEXT)
     if VARIANT == "pathfail":
         code, o = offer(install=True)
         p = o.get("path") or {}
@@ -775,25 +784,25 @@ def case_ticks():
 def case_new_release():
     """5. A release made while the dialog is open: Install reads the manifest
     again and installs the newer one, and says so."""
-    mode("v8.4.0")
-    walk("install-newer", **{"from": "8.4.0", "to": "8.5.0"})
+    mode(PW_NEXT)
+    walk("install-newer", **{"from": PW_NEXT[1:], "to": PW_AFTER[1:]})
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
-    check("5. the newer release, v8.5.0, is what was put in place", "v8.5.0" in out, out)
+    check(f"5. the newer release, {PW_AFTER}, is what was put in place", PW_AFTER in out, out)
     _, js, text = api("GET", R["install"])
-    check("5. the install's progress names v8.5.0", "8.5.0" in text, text[:300])
+    check(f"5. the install's progress names {PW_AFTER}", PW_AFTER[1:] in text, text[:300])
 
 
 def case_too_old():
     """6. A platform that serves a pw older than the Studio takes: refused
     before the download, naming both versions."""
-    mode("v7.0.0")
+    mode(PW_OLD)
     code, o = offer(install=True)
     vs = re.findall(r"v?\d+\.\d+\.\d+", str(o.get("reason")))
-    check("6. the offer says v7.0.0 is older than the Studio takes, naming the oldest", "7.0.0" in str(o.get("reason")) and len(set(v.lstrip("v") for v in vs)) >= 2, o.get("reason"))
+    check(f"6. the offer says {PW_OLD} is older than the Studio takes, naming the oldest", PW_OLD[1:] in str(o.get("reason")) and len(set(v.lstrip("v") for v in vs)) >= 2, o.get("reason"))
     code, js, text = api("POST", R["install"], {"install": True, "addPath": True})
     e = str((js or {}).get("error")) if isinstance(js, dict) else text
     check("6. Install is refused before anything is downloaded (422)", code == 422, f"{code} {text[:200]}")
-    check("6. naming both versions", "7.0.0" in e and len(set(v.lstrip("v") for v in re.findall(r"v?\d+\.\d+\.\d+", e))) >= 2, e)
+    check("6. naming both versions", PW_OLD[1:] in e and len(set(v.lstrip("v") for v in re.findall(r"v?\d+\.\d+\.\d+", e))) >= 2, e)
     time.sleep(2)
     check("6. the platform was asked for no file", file_gets(platform_log()) == [], file_gets(platform_log())[:2])
     bin_empty("6")
@@ -802,7 +811,7 @@ def case_too_old():
 def case_stall():
     """7. A download that stalls ends by itself, and Cancel works while it
     runs."""
-    mode("v8.3.0 stall")
+    mode(f"{PW_BASE} stall")
     t0 = time.time()
     code, js, text = api("POST", R["install"], {"install": True, "addPath": True})
     seen, last = follow(limit=240)
@@ -812,7 +821,7 @@ def case_stall():
     no_leftovers("7. a stalled download", "new")
     code, js, text = api("POST", R["stop"])
     check("7. Stop with nothing downloading answers 409", code == 409, f"{code} {text[:200]}")
-    mode("v8.3.0 slow")
+    mode(f"{PW_BASE} slow")
     api("POST", R["install"], {"install": True, "addPath": True})
     for _ in range(40):
         _, js, _ = api("GET", R["install"])

@@ -4,7 +4,13 @@ The test bed for installing piko from the Studio (#1299, off by default). It che
 
 ## What it needs
 
-Docker, Python 3 with `cryptography`, Go (to build `pw-stand` from `server-go/cmd/pw-stand`), Node, and a folder whose `node_modules` holds Playwright with its Chromium and WebKit (`PLAYWRIGHT_DIR`). Once, it fetches pw v8.3.0 and its signed manifest from the platform into `PW_CACHE`. After that, nothing reaches outside the host: each case runs on a Docker network with no route out.
+Docker, Python 3 with `cryptography`, Go (to build `pw-stand` from `server-go/cmd/pw-stand`), Node, and a folder whose `node_modules` holds Playwright with its Chromium and WebKit (`PLAYWRIGHT_DIR`). Once, it fetches pw and its signed manifest from the platform into `PW_CACHE`. After that, nothing reaches outside the host: each case runs on a Docker network with no route out.
+
+## The releases follow what the platform serves
+
+The bed serves the pw the platform served, and makes its stand-in releases from that version (`versions.py`): the next minor version and the one after it as newer releases, and one below the least the Studio takes (`pikoinstall.Oldest`) as a release too old. When the platform serves v8.5.0, the stand-ins are v8.6.0, v8.7.0 and, with v8.3.0 as the least, v8.2.0.
+
+`PW_CACHE` keeps a folder for each release fetched (`v8.3.0/manifest.json`, `v8.3.0/pw-linux-amd64`) and never replaces one. A run uses the newest there, or `PW_VERSION=v8.3.0`. `PW_FETCH=1` fetches what the platform serves now, into a folder of its own. A release the platform no longer serves stays only in the cache, so keep it: an update from an older pw to the platform's own can be tried only from there.
 
 ## Running it
 
@@ -12,7 +18,7 @@ Docker, Python 3 with `cryptography`, Go (to build `pw-stand` from `server-go/cm
 testdata/piko-install-bed/run.sh PAYLOAD|RELEASE [CASE[:VARIANT] ...]
 ```
 
-PAYLOAD is an unpacked Linux build (the `activate-studio` folder), or RELEASE is a tag whose Linux build is downloaded and checked against its `.sha256`. `SERVER=` and `WEB=` put a `studio-server` and a `web/dist` of your own in place of the build's. With no CASE, every case runs in Chromium and WebKit, two containers at a time (`JOBS`).
+PAYLOAD is an unpacked Linux build (the `activate-studio` folder), or RELEASE is a tag whose Linux build is downloaded and checked against its `.sha256`. `SERVER=` and `WEB=` put a `studio-server` and a `web/dist` of your own in place of the build's. With no CASE, every case runs in Chromium and WebKit, two containers at a time (`JOBS`). `CPUSET=0-3` keeps the containers on those processors; run the script under `taskset` for the browsers too.
 
 Each check prints `PASS` or `FAIL` and is marked **new** (what installing piko from the Studio adds) or **main** (what must stay as main is). With `EXPECT=main`, the exit status counts only the **main** checks, as for a run against main. Without it, every check counts. Results go to `OUT` (default `.piko-bed-out`): `results.jsonl` and the screenshots.
 
@@ -23,8 +29,9 @@ Each check prints `PASS` or `FAIL` and is marked **new** (what installing piko f
 | `run.sh` | Makes the run's CA, certificates, model token, sign-in keys and releases. Builds the image and the network, then runs each case in a container of its own. |
 | `Dockerfile`, `start` | ubuntu:24.04 with bash, zsh and fish. `start` makes the accounts, trusts the run's CA, starts the stand-ins as the user `stand`, and runs the Studio as the case's person on port 7700. |
 | `platform.py` | The stand-in platform at `https://platform.bed:8443`: settings, deployment, the CLI manifest and file, OpenID discovery (`oidc.json`) and a device-code issuer. Its mode is read from `/run/bed/platform-mode` on each request: a release, and a fault of wrong-digest, wrong-signature, no-manifest, half, slow, redirect, 404 or down. |
-| `mkreleases.py` | v8.3.0 as the platform serves it, checked against the release key, and the stand-in v8.4.0 and v8.5.0, signed by a key made for the run. |
-| `pw-upgrade.py` | `pw upgrade` for the stand-in releases. It checks manifests against the run's key, as the real pw checks them against the release key. Every other command runs the real v8.3.0. |
+| `versions.py` | The release served and the stand-ins' versions, from the platform's manifest and `pikoinstall.Oldest`. |
+| `mkreleases.py` | The release as the platform served it, checked against the release key, and the stand-ins, signed by a key made for the run. |
+| `pw-upgrade.py` | `pw upgrade` for the stand-in releases. It checks manifests against the run's key, as the real pw checks them against the release key. Every other command runs the real pw the platform served. |
 | `endpoint.py` | OpenAI-style model endpoints: tools, notools, wrongtoken, owncert and redirect. The tools model reads and edits a file through piko's own tools. |
 | `proxy.py` | A CONNECT proxy that logs the hosts it was asked for. |
 | `scenarios.py` | The cases: routes, disk, login shells, and the token looked for everywhere it must not be. |
