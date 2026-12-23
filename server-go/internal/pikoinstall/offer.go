@@ -250,7 +250,7 @@ func (m *Module) chooseOnce(f string) bool {
 
 // pathLine is the PATH line for the folder pw goes in.
 func (m *Module) pathLine() PathLine {
-	return PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH")}, m.Dir())
+	return PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH"), GOOS: m.GOOS}, m.Dir())
 }
 
 // withRelease adds what Install would put here, from the platform's

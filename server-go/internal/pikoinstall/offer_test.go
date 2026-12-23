@@ -527,10 +527,21 @@ func TestDoneNamesTheLoginFileThatMisses(t *testing.T) {
 			if c.shell == "/bin/bash" && c.goos == "linux" && asked != 1 {
 				t.Errorf("the login shell was asked %d times", asked)
 			}
+			if c.goos == "darwin" {
+				// A Terminal window on a Mac starts a login bash: the line goes
+				// in its login file, and no shell is asked.
+				if b := string(mustRead(t, filepath.Join(m.Home, ".bash_profile"))); !strings.Contains(b, PathMark) {
+					t.Errorf(".bash_profile: %q", b)
+				}
+				return
+			}
 			for _, f := range []string{".bash_profile", ".bash_login", ".profile"} {
 				if b, err := os.ReadFile(filepath.Join(m.Home, f)); err == nil && string(b) != "# theirs\n" {
 					t.Errorf("%s was written: %q", f, b)
 				}
+			}
+			if c.shell == "/bin/bash" && !strings.Contains(string(mustRead(t, filepath.Join(m.Home, ".bashrc"))), PathMark) {
+				t.Error("the line is not in ~/.bashrc")
 			}
 		})
 	}
