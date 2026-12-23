@@ -107,6 +107,9 @@ type pwState struct {
 	// chat's messages and their starts in one order.
 	starts map[string][]*pwStart
 	order  sync.Mutex
+	// filled is when each chat was last filled from its session as it was
+	// opened (fillOnOpen), by chat and session.
+	filled map[string]time.Time
 }
 
 // following: the Studio still follows a turn in the conversation.
@@ -1468,6 +1471,9 @@ type pwTurn struct {
 	// whose answers about the machine's sign-in are kept.
 	client                pwcode.Client
 	cluster, machine, key string
+	// reads reaches the session to read its history, for a turn whose
+	// client is not set (one begun from the session's view).
+	reads pwcode.Client
 	// signIn is set when the turn showed that pw code there is not signed
 	// in to ACTIVATE; told: the turn was stopped for it.
 	signIn *pwcode.SignIn
@@ -1807,8 +1813,14 @@ func (t *pwTurn) finish() {
 		t.emit("reasoning", reqbody.O("text", said))
 		m.A.Log.Warn("piko chat turn did not finish: piko has no key for the endpoint", "session", t.link.Session, "endpoint", t.link.Endpoint)
 	}
+	// The messages the turn took after its first follow it, as the
+	// session's history has them, and the reply follows them.
+	parent := t.parent
+	if last := m.fillOwnTurn(t); last != nil {
+		parent = last
+	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
-		ID: messageID, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),
+		ID: messageID, Role: "assistant", Content: sp(content), ParentID: parent, Timestamp: nowISO(),
 		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: "stop",
 	})
 	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) { l.LastMessage = messageID })

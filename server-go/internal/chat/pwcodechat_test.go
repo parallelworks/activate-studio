@@ -273,7 +273,12 @@ func pwModule(t *testing.T, f *fakePW, env map[string]string) (*Module, string) 
 
 // pwModuleGW is pwModule with the Studio's gateway, to set what it lists.
 func pwModuleGW(t *testing.T, f *fakePW, env map[string]string) (*Module, string, *fakeGateway) {
-	sock := pwcodetest.Socket(t, f)
+	return pwModuleOn(t, f, env)
+}
+
+// pwModuleOn is pwModuleGW with h as the machine's pw code daemon.
+func pwModuleOn(t *testing.T, h http.Handler, env map[string]string) (*Module, string, *fakeGateway) {
+	sock := pwcodetest.Socket(t, h)
 	e := map[string]string{"PW_CODE_SOCKET": sock}
 	for k, v := range env {
 		e[k] = v

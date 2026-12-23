@@ -304,12 +304,16 @@ type Message struct {
 	// Attachments are the files a message of the person's came with, as
 	// the page shows them: [{id, filename, contentType, size, uploadedAt}].
 	Attachments json.RawMessage
+	// PikoTurn is the piko turn a message of the person's began or was
+	// part of, by piko's id for it: what the session's history is read
+	// against (FillPikoTurn).
+	PikoTurn string
 
 	// Extra is the stored message's other fields and key order.
 	Extra Extra
 }
 
-var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "attachments")
+var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "attachments", "pikoTurn")
 
 // Text is the content, ” for null.
 func (m *Message) Text() string {
@@ -369,6 +373,9 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	if len(m.Attachments) > 0 {
 		o.Set("attachments", m.Attachments)
 	}
+	if m.PikoTurn != "" {
+		_ = o.SetValue("pikoTurn", m.PikoTurn)
+	}
 	return jsonobj.Marshal(m.Extra.apply(o))
 }
 
@@ -393,12 +400,13 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		Unsent            bool            `json:"unsent"`
 		UnsentIn          string          `json:"unsentIn"`
 		Attachments       json.RawMessage `json:"attachments"`
+		PikoTurn          string          `json:"pikoTurn"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	*m = Message{ID: raw.ID, Role: raw.Role, Content: raw.Content, ParentID: raw.ParentID, Timestamp: raw.Timestamp, Model: raw.Model, HasModel: o.Has("model"),
-		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn}
+		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, PikoTurn: raw.PikoTurn}
 	if t := bytes.TrimSpace(raw.TokensUsed); len(t) > 0 && string(t) != "null" {
 		m.TokensUsed = append(json.RawMessage(nil), t...)
 	}

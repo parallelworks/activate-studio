@@ -37,7 +37,7 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 	m.Conv.RecordUserTurn(c.ID, msgID, text, openAt(m.Conv.Get(c.ID)), owner)
 	link := *c.PWCode
 	tctx, cancel := context.WithTimeout(context.Background(), pwcodeTurnLimit)
-	turn := &pwTurn{m: m, convID: c.ID, link: &link, parent: &msgID, started: time.Now(), done: make(chan struct{}),
+	turn := &pwTurn{m: m, convID: c.ID, link: &link, parent: &msgID, started: time.Now(), done: make(chan struct{}), reads: t.client,
 		id: jsonv.String(jsonv.Path(sent, "turnId")), waits: jsonv.Truthy(jsonv.Path(sent, "queued")), cancel: cancel}
 	m.follow(turn)
 	events := make(chan *jsonv.Object, 256)

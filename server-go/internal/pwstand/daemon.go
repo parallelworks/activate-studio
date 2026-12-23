@@ -174,6 +174,15 @@ func RunDaemon(getenv func(string) string) error {
 	return http.Serve(l, d)
 }
 
+// Handler is the daemon's routes, for a test to serve on a socket of its
+// own: the state under getenv's HOME, as RunDaemon keeps it, and nothing
+// logged.
+func Handler(getenv func(string) string) http.Handler {
+	d := newDaemon(getenv)
+	d.log = func(string, ...any) {}
+	return d
+}
+
 // ceiling is the remote permission ceiling the daemon says it holds:
 // pw code's own, accept-edits, unless ~/.pw-remote-ceiling names another
 // (a bed scenario sets it).
@@ -723,7 +732,7 @@ func (d *daemon) start(s *dsession, tid, text string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.status, s.turnID, s.cancel, s.turnAt = "running", tid, cancel, now()
 	d.add(s, event{"type": "user_message", "content": text, "turnId": tid})
-	s.History = append(s.History, map[string]any{"kind": "user", "text": text, "turnId": tid})
+	s.History = append(s.History, map[string]any{"kind": "user", "text": text, "turnId": tid, "messageId": "msg-" + randomHex(8)})
 	// The first step's, so Send now finds it from the start.
 	stepCtx, cut := context.WithCancel(ctx)
 	s.step = cut
@@ -798,7 +807,7 @@ func (d *daemon) run(ctx, stepCtx context.Context, cut context.CancelFunc, s *ds
 		said := []string{}
 		for _, n := range notes {
 			d.add(s, event{"type": "user_note", "content": n.text, "noteId": n.id, "turnId": tid})
-			s.History = append(s.History, map[string]any{"kind": "user", "text": n.text, "turnId": tid})
+			s.History = append(s.History, map[string]any{"kind": "user", "text": n.text, "turnId": tid, "messageId": "msg-" + randomHex(8)})
 			said = append(said, n.text)
 		}
 		text = strings.Join(said, "\n")
