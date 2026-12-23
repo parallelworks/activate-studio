@@ -131,12 +131,18 @@ func (f *buildFixture) library(id string) map[string]any {
 	return nil
 }
 
+// waitReady gives a library once its build has ended: the job is asked
+// before the library is read, as in signInFixture.wait.
 func (f *buildFixture) waitReady(id string) map[string]any {
 	f.t.Helper()
 	end := time.Now().Add(60 * time.Second)
 	for time.Now().Before(end) {
+		if f.s.builds.jobOf(id) != nil {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
 		if l := f.library(id); l != nil {
-			if b, ok := l["build"].(map[string]any); ok && (b["state"] == "ready" || b["state"] == "failed") && b["progress"] == nil && f.s.builds.jobOf(id) == nil {
+			if b, ok := l["build"].(map[string]any); ok && (b["state"] == "ready" || b["state"] == "failed") && b["progress"] == nil {
 				return l
 			}
 		}
