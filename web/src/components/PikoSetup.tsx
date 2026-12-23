@@ -7,6 +7,8 @@ import { PIKO_WHAT,
   type PikoInstallProgress, type PikoOffer,
 } from '../pwcode/pikoOffer'
 
+const endpointHereOf = (o: PikoOffer) => !!o.endpoint && o.endpoint.carries
+
 const goAccounts = (row: 'endpoint' | 'activate') => { location.hash = accountsHref(row) }
 
 /** What the dialog says before piko is given the endpoint's key: piko keeps
@@ -116,11 +118,14 @@ export function PikoSetupDialog() {
   const useEndpoint = use === 'endpoint'
   const [usePath, setUsePath] = useState(true)
   const [progress, setProgress] = useState<PikoInstallProgress | null>(null)
+  // This dialog installed piko: its steps stay listed (and ticked) when a
+  // later step is tried again.
+  const [ranInstall, setRanInstall] = useState(false)
   const poll = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
     const on = () => {
-      setProgress(null); setUse('endpoint'); setOpen(true)
+      setProgress(null); setUse('endpoint'); setRanInstall(false); setOpen(true)
       void readPikoOffer(true).then(setOffer)
     }
     window.addEventListener(PIKO_SETUP_EVENT, on)
@@ -131,16 +136,21 @@ export function PikoSetupDialog() {
     clearTimeout(poll.current)
     void fetch('/api/piko/install').then(r => r.json() as Promise<PikoInstallProgress>).then(p => {
       setProgress(p)
+      // piko is installed when a step after the install failed: the offer
+      // is read again, so the next press does only what is left.
+      if (p.phase === 'failed' && (p.step === 'endpoint' || p.step === 'start')) void readPikoOffer(true).then(setOffer)
       if (p.phase === 'done' || p.phase === 'failed') { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)); return }
       poll.current = setTimeout(follow, 400)
     }, () => setProgress(p => ({ phase: 'failed', step: p?.phase, error: 'The Studio stopped answering while piko was being installed, so what it left is not known.' })))
   }
   const start = async () => {
     if (!offer) return
-    setProgress({ phase: 'download', done: 0, total: offer.install?.size })
+    const install = offer.state === 'missing'
+    if (install) setRanInstall(true)
+    setProgress(install ? { phase: 'download', done: 0, total: offer.install?.size } : { phase: 'endpoint' })
     const r = await fetch('/api/piko/install', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ install: offer.state === 'missing', useEndpoint: endpointHere && useEndpoint, addPath: !!offer.path && !offer.path.onPath && !offer.path.copy && usePath }),
+      body: JSON.stringify({ install, useEndpoint: endpointHere && useEndpoint, addPath: !!offer.path && !offer.path.onPath && !offer.path.copy && usePath }),
     }).catch(() => null)
     if (!r || !r.ok) {
       const d = r ? await r.json().catch(() => ({})) as { error?: string } : {}
@@ -156,13 +166,16 @@ export function PikoSetupDialog() {
   if (!offer) return <Modal open={open} onClose={close} title="piko" size="md"><p className="muted">Reading what this computer has…</p></Modal>
 
   const installing = offer.state === 'missing'
+  // Steps of an install: this one's, or the one before a step tried again.
+  const listsInstall = installing || ranInstall
+  const retry = progress?.phase === 'failed' && !installing && endpointHereOf(offer) && use === 'endpoint' && (progress.step === 'endpoint' || progress.step === 'start')
   const endpointHere = !!offer.endpoint && offer.endpoint.carries
   const host = offer.endpoint?.host
   const running = !!progress && progress.phase !== 'done' && progress.phase !== 'failed'
   const title = installing ? 'Install piko' : `Use ${host ?? 'your endpoint'} in piko`
   const pathTick = !!offer.path && !offer.path.onPath && !offer.path.copy
   const pathStep = pathTick && usePath
-  const steps = PHASES.filter(p => (p.id !== 'endpoint' || (endpointHere && useEndpoint)) && (p.id !== 'path' || pathStep) && (installing || p.id === 'endpoint' || p.id === 'start') && (p.id !== 'start' || (endpointHere && useEndpoint)))
+  const steps = PHASES.filter(p => (p.id !== 'endpoint' || (endpointHere && useEndpoint)) && (p.id !== 'path' || pathStep) && (listsInstall || p.id === 'endpoint' || p.id === 'start') && (p.id !== 'start' || (endpointHere && useEndpoint)))
   const at = progress ? steps.findIndex(s => s.id === (progress.phase === 'failed' ? progress.step : progress.phase)) : -1
   const noted = (id: string) => progress?.notes?.find(n => n.phase === id)
   const doneAll = progress?.phase === 'done'
@@ -179,7 +192,7 @@ export function PikoSetupDialog() {
     : <>
       <Button variant="ghost" disabled={running && !stoppable} onClick={running ? stop : close}>Cancel</Button>
       <Button variant="primary" disabled={running || !!offer.reason} onClick={() => void start()}>
-        {running ? 'Installing…' : installing ? (endpointHere && useEndpoint ? `Install and use ${host}` : 'Install') : 'Use this endpoint'}
+        {running ? (listsInstall ? 'Installing…' : 'Working…') : retry ? 'Try again' : installing ? (endpointHere && useEndpoint ? `Install and use ${host}` : 'Install') : 'Use this endpoint'}
       </Button>
     </>
 
@@ -211,7 +224,7 @@ export function PikoSetupDialog() {
         {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
         <Disclosure className="piko-by-hand" summary="Details">
           {endpointHere && useEndpoint && <div data-testid="piko-endpoint-details">
-            <p>With this endpoint and no sign-in, piko sends your chats to {host} and nowhere else. Commands can still reach the network: piko asks before each one, except in the Auto and Bypass modes.</p>
+            <p>With this endpoint and no sign-in, piko sends your chats to {host} and nowhere else. Commands can still reach the network: piko asks before each one, except in the Auto and Bypass modes. In a terminal, piko can also read web pages, without asking.</p>
             {!!offer.endpoint?.mcp?.length && <p className="muted">Your own MCP servers connect too, when a session starts: {offer.endpoint.mcp.join(', ')}.</p>}
             <p className="muted">Commands piko runs for these chats are not signed in to ACTIVATE, so <code>pw clusters ls</code> there says you are not signed in, even where you are.</p>
           </div>}
@@ -239,7 +252,7 @@ export function PikoSetupDialog() {
         </Disclosure>
       </>}
       {progress && (
-        <ol className="piko-steps" aria-live="polite" aria-label="Installing piko" data-testid="piko-install-steps">
+        <ol className="piko-steps" aria-live="polite" aria-label={listsInstall ? 'Installing piko' : 'Setting up piko'} data-testid="piko-install-steps">
           {steps.map((s, i) => {
             const failed = progress.phase === 'failed'
             const state = noted(s.id) ? 'noted'

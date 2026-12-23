@@ -381,6 +381,13 @@ func (m *Module) Start(r *http.Request, addPath bool) error {
 // StartWith is Start, with the Studio's endpoint given to piko after it
 // (useEndpoint), or that alone where piko is here (install false).
 func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) error {
+	// One that runs is said first, whatever it has done so far.
+	m.mu.Lock()
+	busy := m.cancel != nil
+	m.mu.Unlock()
+	if busy {
+		return ErrBusy
+	}
 	o := m.State(r)
 	if install && o.State != StateMissing {
 		return errors.New("piko is on this computer already")
@@ -401,7 +408,7 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 		}
 	}
 	if !install {
-		return m.startEndpointOnly(*e)
+		return m.startEndpointOnly()
 	}
 	m.mu.Lock()
 	if m.cancel != nil {
@@ -432,8 +439,9 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 		defer cancel()
 		notes, login, err := m.run(ctx, man, pl)
 		m.mu.Lock()
-		defer m.mu.Unlock()
-		m.cancel = nil
+		// The install is not over until the endpoint's steps are: a second
+		// press meanwhile is told so.
+		defer func() { m.cancel = nil; m.mu.Unlock() }()
 		if err != nil {
 			// Install keeps nothing that failed; only a pw in place stays.
 			m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: m.progress.Phase, Clean: true, Version: man.ReleaseVersion})
@@ -443,10 +451,10 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 			m.log("piko: the install failed", "err", err.Error())
 			return
 		}
-		if e != nil {
+		if useEndpoint {
 			m.setProgress(Progress{Phase: PhaseEndpoint, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
 			m.mu.Unlock()
-			step, err := m.useEndpoint(ctx, *e)
+			step, err := m.useEndpoint(ctx)
 			m.mu.Lock()
 			if err != nil {
 				// piko stays installed: what failed is said, by its step.
@@ -462,7 +470,7 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 
 // startEndpointOnly gives piko, which is here, the Studio's endpoint, in the
 // background as an install runs.
-func (m *Module) startEndpointOnly(e StudioEndpoint) error {
+func (m *Module) startEndpointOnly() error {
 	m.mu.Lock()
 	if m.cancel != nil {
 		m.mu.Unlock()
@@ -474,7 +482,7 @@ func (m *Module) startEndpointOnly(e StudioEndpoint) error {
 	m.mu.Unlock()
 	go func() {
 		defer cancel()
-		step, err := m.useEndpoint(ctx, e)
+		step, err := m.useEndpoint(ctx)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.cancel = nil
@@ -487,10 +495,22 @@ func (m *Module) startEndpointOnly(e StudioEndpoint) error {
 	return nil
 }
 
-// useEndpoint hands e to piko, then starts what answers chats on it; the
-// step it failed in, and why.
-func (m *Module) useEndpoint(ctx context.Context, e StudioEndpoint) (string, error) {
-	if _, err := m.Hand(ctx, e, ""); err != nil {
+// useEndpoint hands the Studio's endpoint to piko, then starts what
+// answers chats on it; the step it failed in, and why. The endpoint is
+// read when its step comes, not at the press: a key changed in Settings
+// during the download is the one piko gets.
+func (m *Module) useEndpoint(ctx context.Context) (string, error) {
+	var e *StudioEndpoint
+	if m.StudioEndpoint != nil {
+		e = m.StudioEndpoint()
+	}
+	switch {
+	case e == nil:
+		return PhaseEndpoint, errors.New("this Studio has no endpoint to give piko now")
+	case e.Why != "":
+		return PhaseEndpoint, fmt.Errorf("piko cannot take this endpoint: %s", e.Why)
+	}
+	if _, err := m.Hand(ctx, *e, ""); err != nil {
 		return PhaseEndpoint, err
 	}
 	m.mu.Lock()

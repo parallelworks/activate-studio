@@ -71,6 +71,47 @@ describe('Install and use', () => {
   })
 })
 
+describe('a step after the install that failed', () => {
+  for (const step of ['endpoint', 'start'] as const) {
+    it(`(${step}) is tried again alone, with the steps done still ticked`, async () => {
+      const progress = [{ phase: 'failed', step, error: `${step} failed` }, { phase: 'done' }]
+      let offer: Record<string, unknown> = offerWith(ENDPOINT)
+      const calls: string[] = []
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ' ' + String(init.body) : ''}`)
+        const body = url.startsWith('/api/piko/offer') ? { ...offer, ...(offer.state === 'missing' && url.includes('install=1') ? { install: INSTALL } : {}) }
+          : url === '/api/piko/install' && init?.method === 'POST' ? { phase: 'endpoint' }
+          : url === '/api/piko/install' ? (progress.shift() ?? { phase: 'done' }) : {}
+        return new Response(JSON.stringify(body), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
+      }))
+      const dialog = await opened()
+      fireEvent.click(await screen.findByRole('button', { name: 'Install and use lab.example.org' }))
+      offer = offerWith(ENDPOINT, 'endpoint') // piko is here now
+      await waitFor(() => expect(dialog).toHaveTextContent(`${step} failed`))
+      const tryAgain = await screen.findByRole('button', { name: 'Try again' })
+      const state = (id: string) => screen.getByTestId('piko-install-steps').querySelector(`[data-phase="${id}"]`)?.getAttribute('data-step-state')
+      expect(state('install')).toBe('done')
+      expect(state(step)).toBe('failed')
+      fireEvent.click(tryAgain)
+      await waitFor(() => expect(calls.filter(c => c.startsWith('POST /api/piko/install'))).toEqual([
+        'POST /api/piko/install {"install":true,"useEndpoint":true,"addPath":false}',
+        'POST /api/piko/install {"install":false,"useEndpoint":true,"addPath":false}',
+      ]))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument(), { timeout: 4000 })
+      expect(state('download')).toBe('done')
+      expect(screen.getByTestId('piko-install-steps')).toHaveAttribute('aria-label', 'Installing piko')
+    })
+  }
+
+  it('where only the endpoint is given, says it sets piko up', async () => {
+    serve(offerWith(ENDPOINT, 'endpoint'), [{ phase: 'start' }, { phase: 'start' }, { phase: 'done' }])
+    await opened()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this endpoint' }))
+    expect(await screen.findByRole('button', { name: 'Working…' })).toBeDisabled()
+    expect(screen.getByTestId('piko-install-steps')).toHaveAttribute('aria-label', 'Setting up piko')
+  })
+})
+
 describe('Details', () => {
   it('says where chats go with the endpoint, names the person\'s own MCP servers, and that commands there are not signed in', async () => {
     serve(offerWith({ ...ENDPOINT, mcp: ['docs', 'tracker'] }), [])
@@ -78,6 +119,7 @@ describe('Details', () => {
     fireEvent.click(await screen.findByText('Details'))
     const d = await screen.findByTestId('piko-endpoint-details')
     expect(d).toHaveTextContent('With this endpoint and no sign-in, piko sends your chats to lab.example.org and nowhere else.')
+    expect(d).toHaveTextContent('In a terminal, piko can also read web pages, without asking.')
     expect(d).toHaveTextContent('Your own MCP servers connect too, when a session starts: docs, tracker.')
     expect(d).toHaveTextContent('pw clusters ls there says you are not signed in, even where you are.')
     fireEvent.click(screen.getByRole('radio', { name: 'Sign in to ACTIVATE' }))

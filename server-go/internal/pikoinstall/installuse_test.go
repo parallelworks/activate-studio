@@ -130,3 +130,89 @@ func TestTheOfferNamesThePersonsOwnMCPServers(t *testing.T) {
 		t.Errorf("unreadable: %q", o.MCP)
 	}
 }
+
+// installUseBed is a module on a stand-in release whose pw is the stand
+// pw, with the Studio's endpoint e.
+func installUseBed(t *testing.T) (*Module, *http.ServeMux, **StudioEndpoint) {
+	t.Helper()
+	pw := []byte(strings.Replace(standPW, "#!/bin/sh\n", "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'pw version v8.4.0'; exit 0; }\n", 1))
+	s := newStand(t, pw)
+	s.release(pw, "v8.4.0")
+	m, mux := installing(t, s)
+	m.Base = t.TempDir()
+	e := &StudioEndpoint{URL: "https://lab.example.org/v1", Token: "tok-studio", Models: []string{"coder"}}
+	m.StudioEndpoint = func() *StudioEndpoint { return e }
+	return m, mux, &e
+}
+
+// A second press while the endpoint is given or piko started (another
+// window) is told the install runs, and hands nothing over beside it.
+func TestInstallAndUseIsOnePressToItsEnd(t *testing.T) {
+	skipWindows(t)
+	m, mux, _ := installUseBed(t)
+	held, release := make(chan struct{}), make(chan struct{})
+	m.StartEndpoint = func(context.Context) error { close(held); <-release; return nil }
+	call(mux, "POST", "/api/piko/install", `{"install":true,"useEndpoint":true}`)
+	<-held
+	for _, body := range []string{`{"useEndpoint":true}`, `{"install":true,"useEndpoint":true}`} {
+		if w := call(mux, "POST", "/api/piko/install", body); w.Code != http.StatusConflict {
+			t.Errorf("%s during the start: %d %s", body, w.Code, w.Body)
+		}
+	}
+	close(release)
+	if p := wait(t, m); p.Phase != PhaseDone {
+		t.Fatalf("%+v", p)
+	}
+	if ran, _ := os.ReadFile(filepath.Join(m.Dir(), "ran")); strings.Count(string(ran), "inference-servers add") != 1 {
+		t.Errorf("handed over: %q", ran)
+	}
+}
+
+// The endpoint is read when its step comes: a key changed in Settings
+// during the download is the one piko gets.
+func TestInstallAndUseGivesTheKeyOfItsStep(t *testing.T) {
+	skipWindows(t)
+	m, mux, e := installUseBed(t)
+	m.StartEndpoint = func(context.Context) error { return nil }
+	m.onProgress = func(p Progress) {
+		if p.Phase == PhaseInstall {
+			*e = &StudioEndpoint{URL: "https://lab.example.org/v1", Token: "tok-changed", Models: []string{"coder"}}
+		}
+	}
+	call(mux, "POST", "/api/piko/install", `{"install":true,"useEndpoint":true}`)
+	if p := wait(t, m); p.Phase != PhaseDone {
+		t.Fatalf("%+v", p)
+	}
+	ran, _ := os.ReadFile(filepath.Join(m.Dir(), "ran"))
+	held := strings.Contains(string(ran), "|tok-changed|")
+	if h := m.readHanded()["lab"]; h.File != "" {
+		b, _ := os.ReadFile(h.File)
+		held = held || strings.TrimSpace(string(b)) == "tok-changed"
+	}
+	if !held {
+		t.Errorf("piko was given %q", ran)
+	}
+}
+
+// After a start that failed, piko is installed: the second press gives
+// what is left, and finishes.
+func TestInstallAndUseTriedAgain(t *testing.T) {
+	skipWindows(t)
+	m, mux, _ := installUseBed(t)
+	startErr, started := errors.New("the socket did not answer"), 0
+	m.StartEndpoint = func(context.Context) error { started++; return startErr }
+	call(mux, "POST", "/api/piko/install", `{"install":true,"useEndpoint":true}`)
+	if p := wait(t, m); p.Phase != PhaseFailed || p.Step != PhaseStart {
+		t.Fatalf("%+v", p)
+	}
+	startErr = nil
+	if w := call(mux, "POST", "/api/piko/install", `{"install":true,"useEndpoint":true}`); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("installed again: %d %s", w.Code, w.Body)
+	}
+	if w := call(mux, "POST", "/api/piko/install", `{"useEndpoint":true}`); w.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if p := wait(t, m); p.Phase != PhaseDone || started != 2 {
+		t.Fatalf("%+v, started %d times", p, started)
+	}
+}

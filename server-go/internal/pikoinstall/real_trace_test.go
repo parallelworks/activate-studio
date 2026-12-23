@@ -100,7 +100,10 @@ func fetchPW(t *testing.T) string {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return filepath.Join(m.Dir(), "pw")
+	pw := filepath.Join(m.Dir(), "pw")
+	out, err := exec.Command(pw, "--version").CombinedOutput()
+	t.Logf("pw from %s, by its manifest's SHA-256 and signature: %s %v", host, strings.TrimSpace(string(out)), err)
+	return pw
 }
 
 // piko014 is piko 0.14.0's Linux release, by its published SHA-256.
