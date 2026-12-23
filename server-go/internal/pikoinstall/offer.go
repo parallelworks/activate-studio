@@ -91,9 +91,9 @@ type Module struct {
 	followNext func(context.Context) error
 	// followRemoving: the change waiting is the person's removal.
 	followRemoving bool
-	followIdle chan struct{}
-	followErr  string
-	sums       map[string]string
+	followIdle     chan struct{}
+	followErr      string
+	sums           map[string]string
 
 	// Shown, FindPW and Connected read the Studio; tests replace them.
 	Shown     func(r *http.Request) bool
