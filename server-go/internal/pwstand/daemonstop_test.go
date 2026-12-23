@@ -68,10 +68,12 @@ func TestStopEndsTheTurnAndPausesTheGoal(t *testing.T) {
 	if _, g := do(t, d, "POST", base+"/goal", `{"args":"resume"}`); g["status"].(map[string]any)["active"] != true {
 		t.Errorf("resume: %v", g)
 	}
-	waitFor(t, d, id, func(e event) bool {
+	again := waitFor(t, d, id, func(e event) bool {
 		return e["type"] == "user_message" && e["turnId"] != run["turnId"] && e["content"] == "take 30s toward the goal"
 	})
 	do(t, d, "POST", base+"/stop", "")
+	// The stopped turn saves the session as it ends: waited for, as above.
+	waitFor(t, d, id, func(e event) bool { return e["turnId"] == again["turnId"] && e["turnEnd"] != nil })
 	if _, g := do(t, d, "POST", base+"/goal", `{"args":"clear"}`); g["output"] != "Goal cleared." || g["status"] != nil {
 		t.Errorf("clear: %v", g)
 	}
