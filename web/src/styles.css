@@ -4370,3 +4370,4 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .piko-by-hand-head { margin: 12px 0 4px; font-weight: 600; }
 .piko-path-said { margin-top: 12px; }
 .piko-path-said p { margin: 0 0 6px; }
+.piko-endpoint-details { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--pw-border); }

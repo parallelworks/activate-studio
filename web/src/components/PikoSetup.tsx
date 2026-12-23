@@ -225,7 +225,7 @@ export function PikoSetupDialog() {
             : 'piko then needs a model: an endpoint of yours, or an ACTIVATE sign-in.'}</p>)}
         {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
         <Disclosure className="piko-by-hand" summary="Details">
-          {endpointHere && useEndpoint && <div data-testid="piko-endpoint-details">
+          {endpointHere && useEndpoint && <div className="piko-endpoint-details" data-testid="piko-endpoint-details">
             <p>With this endpoint and no sign-in, piko sends your chats to {host} and nowhere else. Commands can still reach the network: piko asks before each one, except in the Auto and Bypass modes. In a terminal, piko can also read web pages, without asking.</p>
             {!!offer.endpoint?.mcp?.length && <p className="muted">Your own MCP servers connect too, when a session starts: {offer.endpoint.mcp.join(', ')}.</p>}
             <p className="muted">Commands piko runs for these chats are not signed in to ACTIVATE, so <code>pw clusters ls</code> there says you are not signed in, even where you are.</p>
