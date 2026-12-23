@@ -394,6 +394,13 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if err := RemoveEarlier(earlier); err != nil {
 		return fail(err)
 	}
+	// Where its shards have vectors, a Studio before this one that writes it
+	// next keeps them.
+	if sh.Vectors > 0 {
+		if err := keepVectorsForEarlier(earlier); err != nil {
+			note = strings.TrimPrefix(note+"; going back to v1.235 or earlier would write its shards without vectors: "+oneLine(err.Error()), "; ")
+		}
+	}
 	rep.Format, rep.Files, rep.Shards, rep.Vectors, rep.Chunks = Prefix, sh.Files, sh.Shards, sh.Vectors, got.vectors
 	rep.VectorsKept = gvec && !moveVecs
 	rep.WrittenAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
