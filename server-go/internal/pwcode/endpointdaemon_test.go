@@ -342,6 +342,15 @@ func TestEndpointDaemonIsSentWhatIsListed(t *testing.T) {
 			t.Errorf("%s %s: %v", c.method, c.route, err)
 		}
 	}
+	// Another endpoint is another owner's: a settings change does not take
+	// the session there, and it is only read.
+	b.stand.took()
+	if _, err := e.Call(ctx, "PATCH", "/v1/sessions/e1/settings", jsonv.NewObject("model", "inference-server/other/coder"), 0); err == nil || !strings.Contains(err.Error(), "only moving the chat") {
+		t.Errorf("to another endpoint: %v", err)
+	}
+	if got := b.stand.took(); !slices.Equal(got, []string{"GET /v1/sessions/e1/state"}) {
+		t.Errorf("to another endpoint, the daemon was sent %v", got)
+	}
 	// The model changed in a terminal: nothing more is sent.
 	b.stand.mu.Lock()
 	b.stand.models["e1"] = "platform/gpt-5"
