@@ -316,6 +316,10 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			if !errors.As(err, &down) {
 				return err
 			}
+			if c := m.Conv.Get(convID); c != nil && c.PWCode != nil && c.PWCode.Endpoint != "" {
+				// A chat on an endpoint is answered there or not at all.
+				return pwErr(409, down.Error()+", so this chat on your endpoint "+c.PWCode.Endpoint+" was not answered. Try again.")
+			}
 			// pw code could not reach the Studio's tools: the Studio
 			// assistant answers this message with them, and says why.
 			m.A.Log.Warn("piko chat: the Studio answers in piko's place", "conversation", convID, "detail", down.detail)

@@ -234,6 +234,9 @@ type pwTarget struct {
 	client    pwcode.Client
 	site      string
 	workspace string
+	// endpoint and endpointModel: a chat on an endpoint of piko's list, in
+	// the Studio's endpoint daemon, on that model alone.
+	endpoint, endpointModel string
 	// inSpace: workspace is the top of the person's own library.
 	inSpace bool
 	// folderPicked: workspace is a folder the person chose, which the
@@ -415,6 +418,11 @@ func conversationEngine(c *conversations.Conversation) string {
 // and the viewer's own ACTIVATE credential make, any other this Studio's
 // own pw code.
 func (m *Module) pwcodeWhyFor(r *http.Request, c *conversations.Conversation) (string, bool) {
+	if c != nil && c.PWCode != nil && c.PWCode.Endpoint != "" {
+		// Never barred, so never answered in piko's place: a chat on an
+		// endpoint goes nowhere else.
+		return endpointWhy(c.PWCode), false
+	}
 	if c != nil && c.PWCode != nil && c.PWCode.Relay {
 		why := m.relayUnavailable(r)
 		if why == "" {
@@ -593,6 +601,9 @@ func (m *Module) pwcodeTarget(ctx context.Context, r *http.Request, link *conver
 func (m *Module) pwcodeTargetIn(ctx context.Context, r *http.Request, link *conversations.PWCodeLink, folder string) (*pwTarget, error) {
 	if link != nil && link.Relay {
 		return m.relayTarget(r, link)
+	}
+	if link != nil && link.Endpoint != "" {
+		return m.endpointTarget(link, folder, link.Model)
 	}
 	s := pwSites()
 	if s == nil {
@@ -774,6 +785,9 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	if t.picked != "" {
 		model = t.picked
 	}
+	if t.endpointModel != "" {
+		model = t.endpointModel
+	}
 	_, onEndpoint := pwcode.EndpointModel(model)
 	var tried []string
 	for _, url := range m.mcpURLs(t.site != agentsites.Local) {
@@ -819,6 +833,12 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 				req.Set("allocation", *t.pickedAlloc)
 			}
 		}
+		if t.endpointModel != "" {
+			// On its endpoint's model alone, billed to no allocation.
+			req.Set("model", t.endpointModel)
+			req.Delete("allocation")
+			req.Delete("claudeAccount")
+		}
 		last := t.last
 		if t.picked != "" {
 			last = lastModel{}
@@ -837,10 +857,13 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			_, _ = pwcode.ArchiveSession(ctx, t.client, id)
 			continue
 		}
-		link := &conversations.PWCodeLink{Site: t.site, Session: id, Workspace: t.workspace, CreatedAt: m.Conv.Now(), MCPURL: url, Persona: t.persona, Picked: t.folderPicked}
+		link := &conversations.PWCodeLink{Site: t.site, Session: id, Workspace: t.workspace, CreatedAt: m.Conv.Now(), MCPURL: url, Persona: t.persona, Picked: t.folderPicked, Endpoint: t.endpoint}
 		if st, err := pwcode.SessionState(ctx, t.client, id); err == nil {
 			link.URL = jsonv.String(jsonv.Path(st, "remoteUrl"))
 			link.Model = jsonv.String(jsonv.Path(st, "model"))
+		}
+		if t.endpoint != "" {
+			link.Model = t.endpointModel
 		}
 		m.pwcodeModel(ctx, r, t, link)
 		m.Conv.SetPWCode(c.ID, link)
@@ -1047,7 +1070,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			return fail(err)
 		}
 	}
-	t, err := m.pwcodeTargetIn(ctx, r, prior, start.folder)
+	var t *pwTarget
+	if em := m.newEndpointModel(prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel))); em != "" {
+		t, err = m.endpointTarget(prior, start.folder, em)
+	} else {
+		t, err = m.pwcodeTargetIn(ctx, r, prior, start.folder)
+	}
 	if err != nil {
 		return fail(err)
 	}
