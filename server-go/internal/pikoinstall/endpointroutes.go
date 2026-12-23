@@ -23,6 +23,14 @@ type studioOffered struct {
 	Carries bool   `json:"carries"`
 	Why     string `json:"why,omitempty"`
 	Handed  string `json:"handed,omitempty"`
+	// Keeps is where piko keeps the key: "keychain" or "file"; Kept, that
+	// the Studio keeps it itself too, so handing it over keeps nothing new
+	// on this computer.
+	Keeps string `json:"keeps,omitempty"`
+	Kept  bool   `json:"kept"`
+	// Failed is the last change to piko's entry that did not work, which
+	// handing it over again tries afresh.
+	Failed string `json:"failed,omitempty"`
 }
 
 func (m *Module) studioOffered() *studioOffered {
@@ -33,7 +41,14 @@ func (m *Module) studioOffered() *studioOffered {
 	if e == nil || e.Host() == "" {
 		return nil
 	}
-	return &studioOffered{Host: e.Host(), Carries: e.Why == "", Why: e.Why, Handed: m.Handed()}
+	keeps := ""
+	if e.Token != "" {
+		keeps = "file"
+		if m.keychain() {
+			keeps = "keychain"
+		}
+	}
+	return &studioOffered{Host: e.Host(), Carries: e.Why == "", Why: e.Why, Handed: m.Handed(), Keeps: keeps, Kept: e.Kept, Failed: m.FollowError()}
 }
 
 type handBody struct {

@@ -1,10 +1,9 @@
 package chat
 
 import (
-	"context"
-
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
 
 // studioEndpointForPiko is the Studio's own endpoint as piko can take it,
@@ -13,17 +12,32 @@ func (m *Module) studioEndpointForPiko() *pikoinstall.StudioEndpoint {
 	if m.A.Cfg.AuthEnabled() || m.Keys == nil {
 		return nil
 	}
-	return pikoinstall.FromCred(m.Keys.ResolveEndpoint(modelkeys.SingleOwner))
+	p := platform.Of(m.A)
+	e := pikoinstall.FromCred(m.Keys.ResolveEndpoint(modelkeys.SingleOwner), p.StudioHost(), hostOf(p.GatewayBase()))
+	if e != nil {
+		e.Kept = m.Keys.KeepsOnDisk(modelkeys.SingleOwner)
+	}
+	return e
 }
 
 // followPikoEndpoint makes the entry the Studio gave piko what the Studio's
-// endpoint is now: a key changed here is changed for piko too.
+// endpoint is now, after the change and in the background: a key changed
+// here is changed for piko too. An endpoint the Studio cannot read now is
+// left as piko has it.
 func (m *Module) followPikoEndpoint() {
 	pk := pikoinstall.Of(m.A)
 	if m.A.Cfg.AuthEnabled() || !pk.On() || pk.Handed() == "" {
 		return
 	}
-	if err := pk.Follow(context.Background(), m.studioEndpointForPiko()); err != nil {
-		m.A.Log.Warn("piko: its entry of the Studio's endpoint did not follow it", "error", err)
+	pk.FollowLater(m.studioEndpointForPiko)
+}
+
+// removePikoEndpoint takes away the entry the Studio gave piko, on the
+// person's own removal of the Studio's endpoint.
+func (m *Module) removePikoEndpoint() {
+	pk := pikoinstall.Of(m.A)
+	if m.A.Cfg.AuthEnabled() || !pk.On() || pk.Handed() == "" {
+		return
 	}
+	pk.RemoveHandedLater()
 }

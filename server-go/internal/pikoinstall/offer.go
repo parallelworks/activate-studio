@@ -85,6 +85,14 @@ type Module struct {
 	// keychainHere: tests take the macOS way on any system.
 	keychainHere bool
 
+	// The background changes to piko's entry of the Studio's endpoint.
+	followMu   sync.Mutex
+	following  bool
+	followNext func(context.Context) error
+	followIdle chan struct{}
+	followErr  string
+	sums       map[string]string
+
 	// Shown, FindPW and Connected read the Studio; tests replace them.
 	Shown     func(r *http.Request) bool
 	FindPW    func() string

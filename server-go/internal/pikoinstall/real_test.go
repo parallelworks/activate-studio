@@ -114,6 +114,21 @@ func TestRealPlatform(t *testing.T) {
 	if os.Getenv("PIKO_REAL_KEYCHAIN") == "1" {
 		m.Base = t.TempDir()
 		m.FindPW = func() string { return pw }
+		if runtime.GOOS == "darwin" {
+			// The Keychain is the account's: macOS finds it under the real
+			// home (~/Library/Keychains), as a person's Studio runs. The
+			// runner's account has no sign-in or daemon; piko's settings,
+			// state and cache stay in folders of the test's own.
+			get, home := m.Getenv, os.Getenv("HOME")
+			own := map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(m.Home, ".config"),
+				"XDG_DATA_HOME": filepath.Join(m.Home, ".local", "share"), "XDG_CACHE_HOME": filepath.Join(m.Home, ".cache")}
+			m.Getenv = func(k string) string {
+				if v, ok := own[k]; ok {
+					return v
+				}
+				return get(k)
+			}
+		}
 		endpointTrial(t, m, pw, runtime.GOOS == "darwin")
 	}
 }

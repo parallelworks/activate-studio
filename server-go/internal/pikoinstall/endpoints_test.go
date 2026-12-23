@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 )
@@ -246,7 +248,12 @@ func TestTheEntryFollowsTheStudiosEndpoint(t *testing.T) {
 		if l := b.list(t); len(l) != 1 || l["lab"]["url"] != e.URL {
 			t.Errorf("moved: %v", l)
 		}
-		if err := b.m.Follow(ctx, nil); err != nil {
+		// Not readable now is not removed: the entry stays.
+		if err := b.m.Follow(ctx, nil); err != nil || len(b.list(t)) != 1 || b.m.Handed() == "" {
+			t.Errorf("unreadable: %v %v", err, b.list(t))
+		}
+		// The person's removal takes it.
+		if err := b.m.RemoveHanded(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if l := b.list(t); len(l) != 0 || b.m.Handed() != "" {
@@ -381,7 +388,7 @@ func TestFromCred(t *testing.T) {
 		"none":      {&modelkeys.Endpoint{Auth: "none"}, "", ""},
 		"x-api-key": {&modelkeys.Endpoint{Auth: "x-api-key"}, "x-api-key header", "k"},
 		"headers":   {&modelkeys.Endpoint{Headers: []modelkeys.Header{{Name: "X-Team", Value: "secret-value"}}}, "X-Team", "k"},
-		"query":     {&modelkeys.Endpoint{Query: "api-version=1"}, "api-version=1", "k"},
+		"query":     {&modelkeys.Endpoint{Query: "api-version=1&code=secret-value"}, "(api-version, code)", "k"},
 		"anthropic": {&modelkeys.Endpoint{Protocol: "anthropic"}, "Messages API", "k"},
 	} {
 		e := FromCred(&modelkeys.Cred{Key: "k", BaseURL: &base, Endpoint: c.o})
@@ -394,5 +401,132 @@ func TestFromCred(t *testing.T) {
 	}
 	if FromCred(&modelkeys.Cred{Key: "k"}) != nil || FromCred(nil) != nil {
 		t.Error("no address, no endpoint")
+	}
+	// A name and password in the address: said without the password,
+	// before anything runs.
+	withUser := "https://me:secret-value@lab.example.org/v1"
+	e := FromCred(&modelkeys.Cred{Key: "k", BaseURL: &withUser})
+	if e == nil || !strings.Contains(e.Why, "name and password") || strings.Contains(e.Why, "secret-value") || strings.Contains(e.Why, "me:") {
+		t.Errorf("user: %+v", e)
+	}
+	// ACTIVATE's own address is ACTIVATE, not an endpoint.
+	gw := "https://activate.example.org/api/openai/v1"
+	if e := FromCred(&modelkeys.Cred{Key: "pwt_x", BaseURL: &gw}, "activate.example.org:443", ""); e == nil || !strings.Contains(e.Why, "ACTIVATE itself") {
+		t.Errorf("ACTIVATE: %+v", e)
+	}
+	if e := FromCred(&modelkeys.Cred{Key: "k", BaseURL: &base}, "activate.example.org"); e == nil || e.Why != "" {
+		t.Errorf("another host taken for ACTIVATE: %+v", e)
+	}
+}
+
+// An entry made elsewhere with a name and password in its address is
+// listed without them.
+func TestEndpointsListNoPassword(t *testing.T) {
+	b := newEndpointBed(t, "")
+	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
+	os.WriteFile(b.m.ListFile(), []byte(`{"lab": {"url": "https://me:secret-value@lab.example.org/v1"}}`), 0o600)
+	got, _ := b.m.Endpoints()
+	if len(got) != 1 || got[0].URL != "https://lab.example.org/v1" || got[0].Host != "lab.example.org" {
+		t.Fatalf("%+v", got)
+	}
+	d, _ := json.Marshal(got)
+	if strings.Contains(string(d), "secret-value") {
+		t.Fatalf("%s", d)
+	}
+	e := lab
+	e.URL = "https://me:secret-value@lab.example.org/v1"
+	if _, err := b.m.Hand(context.Background(), e, "other"); err == nil {
+		t.Fatal("handed an address with a password")
+	}
+	if _, err := os.Stat(b.ran); !os.IsNotExist(err) {
+		t.Error("piko was run with it")
+	}
+}
+
+// The same endpoint again runs nothing; changes run after the save, in the
+// background, one at a time, and the newest wins.
+func TestFollowRunsLaterAndTheNewestWins(t *testing.T) {
+	b := newEndpointBed(t, "")
+	b.m.keychainHere = true
+	ctx := context.Background()
+	b.m.Hand(ctx, lab, "")
+	b.calls(t)
+	same := lab
+	b.m.FollowLater(func() *StudioEndpoint { return &same })
+	if !b.m.Settled(10 * time.Second) {
+		t.Fatal("not settled")
+	}
+	if calls := b.calls(t); calls[0] != "" {
+		t.Fatalf("the same endpoint ran %q", calls)
+	}
+	// A slow piko: FollowLater returns at once, and of three changes made
+	// while one runs, the last is what piko ends with.
+	slow := filepath.Join(filepath.Dir(b.ran), "slow")
+	os.WriteFile(slow, nil, 0o600)
+	pw := b.m.FindPW()
+	b.m.FindPW = func() string { return pw }
+	os.WriteFile(pw+".real", mustRead(t, pw), 0o755)
+	os.WriteFile(pw, []byte("#!/bin/sh\nsleep 1\nexec \"$0.real\" \"$@\"\n"), 0o755)
+	var cur StudioEndpoint
+	var mu sync.Mutex
+	set := func(tok string) {
+		mu.Lock()
+		cur = lab
+		cur.Token = tok
+		mu.Unlock()
+		b.m.FollowLater(func() *StudioEndpoint { mu.Lock(); defer mu.Unlock(); c := cur; return &c })
+	}
+	start := time.Now()
+	set("tok-2")
+	set("tok-3")
+	set("tok-4")
+	if time.Since(start) > 500*time.Millisecond {
+		t.Fatalf("a save waited %s", time.Since(start))
+	}
+	if !b.m.Settled(20 * time.Second) {
+		t.Fatal("not settled")
+	}
+	os.WriteFile(pw, mustRead(t, pw+".real"), 0o755)
+	calls := b.calls(t)
+	if len(calls) > 2 || !strings.HasPrefix(calls[len(calls)-1], "piko inference-servers auth lab|tok-4|") {
+		t.Fatalf("%q", calls)
+	}
+}
+
+// A change that did not work is said where the Studio's endpoint is shown,
+// and handing it over again does it afresh.
+func TestAFailedFollowIsSaidAndDoneAgain(t *testing.T) {
+	b := newEndpointBed(t, "")
+	b.m.keychainHere = true
+	mux := b.routed(t, nil)
+	e := lab
+	b.m.StudioEndpoint = func() *StudioEndpoint { return &e }
+	b.m.Getenv = withEnv(b.m.Getenv, "STUDIO_PIKO_TOKEN", "")
+	ctx := context.Background()
+	if _, err := b.m.Hand(ctx, e, ""); err != nil {
+		t.Fatal(err)
+	}
+	pw := b.m.FindPW()
+	good := mustRead(t, pw)
+	os.WriteFile(pw, []byte("#!/bin/sh\necho '2026-12-23T00:00:00Z [ERROR] could not save the inference server token in the OS credential store'\nexit 1\n"), 0o755)
+	e.Token = "tok-new"
+	b.m.FollowLater(func() *StudioEndpoint { c := e; return &c })
+	b.m.Settled(10 * time.Second)
+	var v endpointsView
+	json.Unmarshal(call(mux, "GET", "/api/piko/endpoints", "").Body.Bytes(), &v)
+	if v.Studio == nil || !strings.Contains(v.Studio.Failed, "piko still has the key from before") || !strings.Contains(v.Studio.Failed, "credential store") || strings.Contains(v.Studio.Failed, "tok-new") {
+		t.Fatalf("%+v", v.Studio)
+	}
+	os.WriteFile(pw, good, 0o755)
+	if w := call(mux, "POST", "/api/piko/endpoints", `{"use":"studio"}`); w.Code != http.StatusCreated {
+		t.Fatalf("again: %d %s", w.Code, w.Body)
+	}
+	v = endpointsView{}
+	json.Unmarshal(call(mux, "GET", "/api/piko/endpoints", "").Body.Bytes(), &v)
+	if v.Studio.Failed != "" || v.Studio.Keeps != "keychain" {
+		t.Fatalf("after: %+v", v.Studio)
+	}
+	if calls := b.calls(t); !strings.Contains(strings.Join(calls, "\n"), "auth lab|tok-new|") {
+		t.Fatalf("not done again: %q", calls)
 	}
 }
