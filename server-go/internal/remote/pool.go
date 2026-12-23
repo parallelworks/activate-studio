@@ -692,6 +692,11 @@ type pending struct {
 // there and its answer is dropped, which costs less than a new session.
 var stopAfter = time.Second
 
+// writeGrace is how long a request given up on may still take to be
+// written before its session is dropped, as a system that stopped reading
+// holds the write.
+var writeGrace = 5 * time.Second
+
 type pendingResult struct {
 	r   Result
 	err error
@@ -1028,7 +1033,8 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		c.writeMu.Unlock()
 		return p.Run(ctx, site, key, argv, timeout)
 	}
-	pd.timer = time.AfterFunc(timeout, func() {
+	grace := writeGrace
+	drop := func() {
 		// A command that hangs leaves the loop busy: drop the session, and
 		// every request behind it with it.
 		c.mu.Lock()
@@ -1042,12 +1048,20 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		c.mu.Unlock()
 		deliver(pd, pendingResult{err: apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))})
 		c.kill()
-	})
+	}
+	pd.timer = time.AfterFunc(timeout, drop)
 	pd.sent = time.Now()
 	c.queue = append(c.queue, pd)
 	c.mu.Unlock()
-	c.stdin.Write([]byte(strings.Join(enc, " ") + "\n"))
-	c.writeMu.Unlock()
+	// Written beside the wait: a system that stops reading holds the
+	// write, never the caller past its time limit or giving up.
+	line := []byte(strings.Join(enc, " ") + "\n")
+	wrote := make(chan struct{})
+	go func() {
+		defer close(wrote)
+		defer c.writeMu.Unlock()
+		c.stdin.Write(line)
+	}()
 	select {
 	case r := <-pd.ch:
 		return r.r, r.err
@@ -1057,6 +1071,21 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		// session ends, the loop stops what it runs when its input closes,
 		// and any request behind it fails as after a timeout. Otherwise the
 		// answer still comes and is dropped, and the session stays.
+		select {
+		case <-wrote:
+		default:
+			// Still being written, which may be only that the write has
+			// not run yet: the caller goes now, and the session is dropped
+			// only where the request is not written within the grace.
+			go func() {
+				select {
+				case <-wrote:
+				case <-time.After(grace):
+					drop()
+				}
+			}()
+			return Result{}, ctx.Err()
+		}
 		c.mu.Lock()
 		stop := len(c.queue) > 0 && c.queue[0] == pd && !c.killed && time.Since(pd.sent) >= stopAfter
 		if stop {
