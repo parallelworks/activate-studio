@@ -770,15 +770,24 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	if !t.relay && t.start.mode == "" && !planning {
 		mode = m.ownStartMode(ctx, r, mode)
 	}
+	model := e.PWCodeModel
+	if t.picked != "" {
+		model = t.picked
+	}
+	_, onEndpoint := pwcode.EndpointModel(model)
 	var tried []string
 	for _, url := range m.mcpURLs(t.site != agentsites.Local) {
-		agents := jsonv.NewObject("studio", jsonv.NewObject(
+		studio := jsonv.NewObject(
 			"description", "ACTIVATE Studio chat",
 			"prompt", prompt,
 			"mcpServers", []any{jsonv.NewObject(studioMCPName, jsonv.NewObject(
 				"type", "http", "url", url,
 				"headers", jsonv.NewObject("Authorization", "Bearer "+token)))},
-		))
+		)
+		if onEndpoint {
+			studio.Set("disallowedTools", pwcode.NoWebFetch)
+		}
+		agents := jsonv.NewObject("studio", studio)
 		agentsJSON, err := jsonv.Marshal(agents)
 		if err != nil {
 			return nil, false, err
