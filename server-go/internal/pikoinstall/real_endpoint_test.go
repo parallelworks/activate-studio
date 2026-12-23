@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -125,6 +127,17 @@ func endpointTrial(t *testing.T, m *Module, pw string, keychain bool) {
 		if len(items) != 1 || !strings.HasPrefix(items[0], TokenService+"|") {
 			t.Errorf("not one item of %s: %q", TokenService, items)
 		}
+		// Who reads it for piko: a program the item's access list trusts
+		// reads it without asking. If that is /usr/bin/security (Apple's,
+		// run by piko), and not pw itself, a re-signed pw reads it for
+		// that reason only, and a later piko that read it in another way
+		// would ask the person.
+		bin, _ := os.ReadFile(pw)
+		t.Logf("pw names /usr/bin/security: %v", bytes.Contains(bin, []byte("/usr/bin/security")))
+		t.Logf("the item's access: %s", keychainAccess())
+		if b, err := os.ReadFile(filepath.Join(m.configHome(), "pw", "inference-servers.json")); err == nil {
+			t.Logf("piko's list: %.600s", b)
+		}
 	}
 	env := append(m.commandEnv(), "XDG_CONFIG_HOME="+m.configHome())
 	read := func(token string) {
@@ -169,6 +182,28 @@ func endpointTrial(t *testing.T, m *Module, pw string, keychain bool) {
 		}
 	}
 	read("tok-trial-2")
+	if keychain {
+		// The item removed by hand, as in Keychain Access: what piko's
+		// list, the Studio's list and a chat say, and a new hand-over puts
+		// it right.
+		items := keychainItems(name)
+		if len(items) == 1 {
+			_, acct, _ := strings.Cut(items[0], "|")
+			if out, err := exec.Command("/usr/bin/security", "delete-generic-password", "-s", TokenService, "-a", acct).CombinedOutput(); err != nil {
+				t.Fatalf("delete the item: %v %s", err, out)
+			}
+		}
+		out, err := run(env, 60*time.Second, pw, "piko", "inference-servers", "list", "--refresh")
+		t.Logf("item gone, piko's list: %v %.600s", err, out)
+		list, err := m.Endpoints()
+		t.Logf("item gone, the Studio's list: %+v %v", list, err)
+		t.Logf("item gone, a chat: %s", daemonSays(t, env, pw, name))
+		step("hand over again", func() error { _, err := m.Hand(ctx, e, ""); return err })
+		if now := keychainItems(name); len(now) != 1 {
+			t.Errorf("after the hand-over: %q", now)
+		}
+		read("tok-trial-2")
+	}
 	step("remove", func() error { return m.Remove(ctx, name) })
 	if got, _ := m.Endpoints(); len(got) != 0 {
 		t.Errorf("left in the list: %+v", got)
@@ -211,31 +246,11 @@ func keychainItems(name string) []string {
 // daemon starts, and makes a session on the endpoint with a first message:
 // the endpoint must see it with token.
 func daemonTurn(t *testing.T, env []string, pw, name string, stand *endpointStand, token string) error {
-	state, err := os.MkdirTemp("", "pwk")
+	c, stop, err := endpointDaemon(env, pw)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(state)
-	signIn := filepath.Join(state, "no-sign-in")
-	os.Mkdir(signIn, 0o500)
-	denv := append(append([]string{}, env...), "XDG_STATE_HOME="+state, "PW_CREDENTIALS_DIR="+signIn)
-	if out, err := run(denv, 60*time.Second, pw, "code", "daemon", "start"); err != nil {
-		return fmt.Errorf("daemon start: %v %s", err, out)
-	}
-	defer run(denv, 30*time.Second, pw, "code", "daemon", "stop")
-	var sock string
-	for i := 0; i < 100 && sock == ""; i++ {
-		if s, _ := filepath.Glob(filepath.Join(state, "pw", "code-*.sock")); len(s) > 0 {
-			sock = s[0]
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if sock == "" {
-		return fmt.Errorf("no daemon socket in %s", state)
-	}
-	c := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-	}}}
+	defer stop()
 	work := t.TempDir()
 	body, _ := json.Marshal(map[string]any{"workspace": work, "model": "inference-server/" + name + "/coder", "prompt": "Say read.", "remoteControl": false})
 	r, err := c.Post("http://daemon/v1/sessions", "application/json", bytes.NewReader(body))
@@ -268,4 +283,101 @@ func run(env []string, limit time.Duration, name string, args ...string) (string
 		err = fmt.Errorf("no answer in %s", limit)
 	}
 	return string(out), err
+}
+
+// endpointDaemon starts pw's daemon as the Studio's endpoint daemon starts
+// (no sign-in, a state folder of its own), and gives a client of its
+// socket and what stops it.
+func endpointDaemon(env []string, pw string) (*http.Client, func(), error) {
+	state, err := os.MkdirTemp("", "pwk")
+	if err != nil {
+		return nil, nil, err
+	}
+	signIn := filepath.Join(state, "no-sign-in")
+	os.Mkdir(signIn, 0o500)
+	denv := append(append([]string{}, env...), "XDG_STATE_HOME="+state, "PW_CREDENTIALS_DIR="+signIn)
+	stop := func() {
+		run(denv, 30*time.Second, pw, "code", "daemon", "stop")
+		os.RemoveAll(state)
+	}
+	if out, err := run(denv, 60*time.Second, pw, "code", "daemon", "start"); err != nil {
+		stop()
+		return nil, nil, fmt.Errorf("daemon start: %v %s", err, out)
+	}
+	var sock string
+	for i := 0; i < 100 && sock == ""; i++ {
+		if s, _ := filepath.Glob(filepath.Join(state, "pw", "code-*.sock")); len(s) > 0 {
+			sock = s[0]
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if sock == "" {
+		stop()
+		return nil, nil, fmt.Errorf("no daemon socket in %s", state)
+	}
+	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}, stop, nil
+}
+
+// daemonSays is what a chat on endpoint name is told by the endpoint
+// daemon: the session's record once its first turn ends, or what refused
+// it.
+func daemonSays(t *testing.T, env []string, pw, name string) string {
+	c, stop, err := endpointDaemon(env, pw)
+	if err != nil {
+		return err.Error()
+	}
+	defer stop()
+	body, _ := json.Marshal(map[string]any{"workspace": t.TempDir(), "model": "inference-server/" + name + "/coder", "prompt": "Say read.", "remoteControl": false})
+	r, err := c.Post("http://d/v1/sessions", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err.Error()
+	}
+	b, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if r.StatusCode/100 != 2 {
+		return fmt.Sprintf("session: %d %.600s", r.StatusCode, b)
+	}
+	var made struct{ ID string }
+	json.Unmarshal(b, &made)
+	for i := 0; i < 150; i++ {
+		time.Sleep(200 * time.Millisecond)
+		r, err := c.Get("http://d/v1/sessions")
+		if err != nil {
+			continue
+		}
+		var list []struct{ ID, Status string }
+		json.NewDecoder(r.Body).Decode(&list)
+		r.Body.Close()
+		if i > 5 && !slices.ContainsFunc(list, func(x struct{ ID, Status string }) bool { return x.ID == made.ID && x.Status == "running" }) {
+			break
+		}
+	}
+	r, err = c.Get("http://d/v1/sessions/" + made.ID)
+	if err != nil {
+		return err.Error()
+	}
+	b, _ = io.ReadAll(r.Body)
+	r.Body.Close()
+	return fmt.Sprintf("%.1500s", b)
+}
+
+// keychainAccess is the access lists of piko's items in the login keychain
+// (`security dump-keychain -a`, which reads no secret), shortened.
+func keychainAccess() string {
+	out, _ := exec.Command("/usr/bin/security", "dump-keychain", "-a").Output()
+	var b strings.Builder
+	for _, rec := range strings.Split(string(out), "keychain: ") {
+		if !strings.Contains(rec, TokenService) {
+			continue
+		}
+		for _, line := range strings.Split(rec, "\n") {
+			l := strings.TrimSpace(line)
+			if strings.Contains(l, "applications") || strings.HasPrefix(l, "0:") || strings.HasPrefix(l, "1:") || strings.HasPrefix(l, "2:") || strings.Contains(l, "description") || strings.HasPrefix(l, "/") {
+				b.WriteString(l + "; ")
+			}
+		}
+	}
+	return fmt.Sprintf("%.1500s", b.String())
 }

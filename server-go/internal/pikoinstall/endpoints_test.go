@@ -636,3 +636,28 @@ func TestARemovalIsNotLost(t *testing.T) {
 		}
 	})
 }
+
+// Handed over again, the key is given again even where piko is thought to
+// hold it already: its Keychain item may have been removed by hand.
+func TestHandingOverAgainGivesTheKeyAgain(t *testing.T) {
+	b := newEndpointBed(t, "")
+	b.m.keychainHere = true
+	b.m.Getenv = withEnv(b.m.Getenv, "STUDIO_PIKO_TOKEN", "")
+	ctx := context.Background()
+	if _, err := b.m.Hand(ctx, lab, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.calls(t)
+	// What piko held is gone: the token file, as an item removed by hand.
+	if f := b.m.readHanded()["lab"].File; f != "" {
+		os.Remove(f)
+	}
+	if _, err := b.m.Hand(ctx, lab, ""); err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Join(b.calls(t), "\n")
+	tok, _ := os.ReadFile(b.m.readHanded()["lab"].File)
+	if !strings.Contains(calls, "auth lab|tok-secret-1|") && strings.TrimSpace(string(tok)) != "tok-secret-1" {
+		t.Fatalf("the key was not given again: %q", calls)
+	}
+}

@@ -224,6 +224,9 @@ func (m *Module) Hand(ctx context.Context, e StudioEndpoint, name string) (strin
 			m.followNext, m.followRemoving = nil, false
 		}
 		m.followMu.Unlock()
+		// Handed again, the key is given again whatever piko is thought to
+		// hold: an item removed by hand in Keychain Access, say.
+		m.setSum(have, "")
 		if all := m.readHanded(); all[have].Remove {
 			h := all[have]
 			h.Remove = false
