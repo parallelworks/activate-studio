@@ -1564,6 +1564,10 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if c.whole {
 		previous = ""
 	} else {
+		// A write a stop left in the middle of the folder's database is
+		// finished first, so that what it keeps is copied whole; where it
+		// cannot be, the copy is refused and the folder read again.
+		settleJournal(filepath.Join(previous, "db.db"))
 		clones = c.startClones(built, previous, true)
 	}
 	defer clones.discard()
@@ -1587,12 +1591,13 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db")); err != nil {
-		return err
+	placed := placeDatabase(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db"))
+	if placed != nil && exists(filepath.Join(built, "db.db")) {
+		return placed
 	}
 	c.searchable()
 	ix.afterChange(rel)
-	return nil
+	return placed
 }
 
 // cleanRel is a path below the main folder, its slashes trimmed; an error
