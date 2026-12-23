@@ -327,18 +327,32 @@ func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (strin
 		}
 		m.pw.checking[who] = f
 		m.pw.mu.Unlock()
-		why, barred, ttl := m.pwcodeCheck(ctx, r)
+		return m.checkFor(ctx, r, who, f, cli, stamp)
+	}
+}
+
+// checkFor runs f, the check of whether piko answers who, and keeps its
+// answer. However it ends, a panic included, f is taken out and those who
+// wait for it are let go; one that learned nothing (learned false) leaves
+// the next to ask itself.
+func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *availFlight, cli bool, stamp string) (string, bool) {
+	defer func() {
 		m.pw.mu.Lock()
-		if m.pw.avail == nil {
-			m.pw.avail = map[string]pwAvail{}
+		if m.pw.checking[who] == f {
+			delete(m.pw.checking, who)
 		}
-		m.pw.avail[who] = pwAvail{why: why, barred: barred, at: m.pwNowLocked(), ttl: ttl, cli: cli, pw: stamp}
-		f.why, f.barred, f.learned = why, barred, ttl > 0
-		delete(m.pw.checking, who)
 		m.pw.mu.Unlock()
 		close(f.done)
-		return why, barred
+	}()
+	why, barred, ttl := m.pwcodeCheck(ctx, r)
+	m.pw.mu.Lock()
+	if m.pw.avail == nil {
+		m.pw.avail = map[string]pwAvail{}
 	}
+	m.pw.avail[who] = pwAvail{why: why, barred: barred, at: m.pwNowLocked(), ttl: ttl, cli: cli, pw: stamp}
+	f.why, f.barred, f.learned = why, barred, ttl > 0
+	m.pw.mu.Unlock()
+	return why, barred
 }
 
 // availFlight is one check of whether piko answers a viewer, which the

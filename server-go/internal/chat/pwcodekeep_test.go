@@ -320,3 +320,27 @@ func TestAnAskWhosePageWentDoesNotWait(t *testing.T) {
 		t.Errorf("pw started %d times", n)
 	}
 }
+
+// A check that panics (net/http recovers it) leaves no check behind for the
+// next ask to wait on: that one asks itself.
+func TestACheckThatPanicsLeavesNoneToWaitOn(t *testing.T) {
+	b := newOutageBed(t)
+	b.back()
+	sites := pwSites
+	pwSites = func() *agentsites.Sites { panic("a check that fails") }
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the check did not panic")
+			}
+		}()
+		b.ask(true)
+	}()
+	pwSites = sites
+	r := httptest.NewRequest(http.MethodGet, "/api/chat/engine", nil)
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if why, _ := b.m.pwcodeAvailability(ctx, r.WithContext(ctx)); why != "" || ctx.Err() != nil {
+		t.Errorf("the next ask: %q, %v", why, ctx.Err())
+	}
+}
