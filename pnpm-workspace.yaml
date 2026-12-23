@@ -33,7 +33,7 @@ overrides:
   katex@<0.18.2: ^0.18.2
 # parallelworks/foundation#842: in WebKit a transcript at its latest turn keeps
 # following through a send and an answered approval. No release has it yet
-# (0.173.1 included); drop that part on the release that has it.
+# (0.174.1 included); drop that part on the release that has it.
 # Streams kept by chat: in ChatProvider, useSSEStream and ChatMessageList, a
 # reply, its Stop and its queued messages belong to the chat they were sent in,
 # and a host's own session is not drawn with the provider's stream. No release
@@ -54,5 +54,11 @@ overrides:
 # under the C locale (WebKitGTK with LANG=C.UTF-8) the default collator is in
 # code-point order, where case counts, so every picker searches with English
 # rules there. No release has it yet (test/pickerSearchPosix.test.tsx).
+# Images of the Studio's own address (ownOriginImages.js, in MarkdownImpl's
+# plugins just before rehype-harden): an image in an answer whose address is
+# relative or the Studio's makes no request and reads "[Image blocked: …]",
+# as rehype-harden did before 1.1.12. web/src/ownOriginImages.ts is the same
+# code, for the Markdown the Studio draws itself. Studio's own; keep it while
+# the package lets such an image through (test/ownOriginImages.test.tsx).
 patchedDependencies:
-  '@parallelworks/ui@0.173.1': patches/@parallelworks__ui@0.173.1.patch
+  '@parallelworks/ui@0.174.1': patches/@parallelworks__ui@0.174.1.patch
