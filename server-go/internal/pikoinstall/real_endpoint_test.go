@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -163,8 +162,10 @@ func endpointTrial(t *testing.T, m *Module, pw string, keychain bool) {
 	e.Token = "tok-trial-2"
 	step("a new key", func() error { return m.Follow(ctx, &e) })
 	if keychain {
-		if now := keychainItems(name); !slices.Equal(now, items) {
-			t.Errorf("the new key is not in the same item: %q, then %q", items, now)
+		// piko's auth puts the new key in a new item and takes the old one
+		// away: one item still.
+		if now := keychainItems(name); len(now) != 1 || !strings.HasPrefix(now[0], TokenService+"|") {
+			t.Errorf("not one item after a new key: %q, then %q", items, now)
 		}
 	}
 	read("tok-trial-2")

@@ -180,6 +180,10 @@ func New(a *app.App) *Module {
 	m.made = newRenderStore(a.Cfg.IndexBase)
 	m.Keys = modelkeys.New(a.Cfg.IndexBase, a.Cfg.AuthEnabled)
 	pikoinstall.Of(a).StudioEndpoint = m.studioEndpointForPiko
+	// A removal of piko's entry that a stop came before is done now.
+	if pk := pikoinstall.Of(a); pk.On() && !a.Cfg.AuthEnabled() {
+		pk.RemoveNoted()
+	}
 	m.Keys.SignIn = func(sub string) string {
 		if f := a.Providers.SignInKey; f != nil {
 			return f(sub)

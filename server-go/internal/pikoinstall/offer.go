@@ -89,6 +89,8 @@ type Module struct {
 	followMu   sync.Mutex
 	following  bool
 	followNext func(context.Context) error
+	// followRemoving: the change waiting is the person's removal.
+	followRemoving bool
 	followIdle chan struct{}
 	followErr  string
 	sums       map[string]string

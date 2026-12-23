@@ -66,6 +66,9 @@ type handed struct {
 	// Studio: it is the Studio's own endpoint, which changes with it.
 	Studio bool      `json:"studio,omitempty"`
 	At     time.Time `json:"at"`
+	// Remove: the person removed the Studio's endpoint and piko's entry is
+	// still to go, which the next start does if this one did not.
+	Remove bool `json:"remove,omitempty"`
 }
 
 // TokenService is the credential-store service piko keeps an endpoint's
@@ -214,7 +217,19 @@ func (m *Module) Hand(ctx context.Context, e StudioEndpoint, name string) (strin
 	listMu.Lock()
 	defer listMu.Unlock()
 	if have := m.Handed(); have != "" {
-		// Handed again: what piko has is made what the endpoint is now.
+		// Handed again: what piko has is made what the endpoint is now, and
+		// a removal still waiting is replaced by it.
+		m.followMu.Lock()
+		if m.followRemoving {
+			m.followNext, m.followRemoving = nil, false
+		}
+		m.followMu.Unlock()
+		if all := m.readHanded(); all[have].Remove {
+			h := all[have]
+			h.Remove = false
+			all[have] = h
+			m.writeHanded(all)
+		}
 		err := m.follow(ctx, &e)
 		m.followed(err, "piko still has this endpoint as it was before")
 		return have, err
@@ -386,19 +401,84 @@ func (m *Module) RemoveHanded(ctx context.Context) error {
 // FollowLater is Follow after the change that calls it, in the background:
 // one at a time, each reading the endpoint as it is when it runs, so the
 // newest state wins and a save waits for no piko command.
+//
+// A removal still waiting is replaced only by an endpoint there to follow
+// (one saved after it), never by the change that the removal itself
+// brings, which finds none.
 func (m *Module) FollowLater(get func() *StudioEndpoint) {
-	m.later(func(ctx context.Context) error { return m.Follow(ctx, get()) })
+	there := get() != nil
+	m.followMu.Lock()
+	removing := m.followRemoving
+	m.followMu.Unlock()
+	if removing && !there {
+		return
+	}
+	m.later(false, func(ctx context.Context) error {
+		e := get()
+		if removing && e != nil {
+			m.noteRemove(false)
+		}
+		return m.Follow(ctx, e)
+	})
 }
 
-// RemoveHandedLater is RemoveHanded in the background, as FollowLater.
+// RemoveHandedLater is RemoveHanded in the background, as FollowLater. It
+// is noted beside the receipt first, so a Studio stopped before it ran
+// does it at its next start (RemoveNoted).
 func (m *Module) RemoveHandedLater() {
-	m.later(m.RemoveHanded)
+	m.noteRemove(true)
+	m.later(true, m.removeIfNoted)
 }
 
-func (m *Module) later(op func(context.Context) error) {
+// removeIfNoted is the removal in the background: only while it is still
+// noted, so a hand-over made since keeps its entry.
+func (m *Module) removeIfNoted(ctx context.Context) error {
+	listMu.Lock()
+	defer listMu.Unlock()
+	name := m.Handed()
+	if name == "" || !m.readHanded()[name].Remove {
+		return nil
+	}
+	if err := m.remove(ctx, name); err != nil {
+		return fmt.Errorf("piko still has this endpoint: %w", err)
+	}
+	return nil
+}
+
+// RemoveNoted does a removal a Studio stopped before it was done.
+func (m *Module) RemoveNoted() {
+	for _, h := range m.readHanded() {
+		if h.Studio && h.Remove {
+			m.later(true, m.removeIfNoted)
+			return
+		}
+	}
+}
+
+// noteRemove marks the Studio's entry as to be removed, or not.
+func (m *Module) noteRemove(on bool) {
+	listMu.Lock()
+	defer listMu.Unlock()
+	all := m.readHanded()
+	for name, h := range all {
+		if h.Studio && h.Remove != on {
+			h.Remove = on
+			all[name] = h
+			if err := m.writeHanded(all); err != nil {
+				m.log("piko: the removal of its entry could not be noted", "error", err)
+			}
+			return
+		}
+	}
+}
+
+// holdFollow, in tests, holds each background change at its start.
+var holdFollow func()
+
+func (m *Module) later(removing bool, op func(context.Context) error) {
 	m.followMu.Lock()
 	defer m.followMu.Unlock()
-	m.followNext = op
+	m.followNext, m.followRemoving = op, removing
 	if m.following {
 		return
 	}
@@ -408,7 +488,7 @@ func (m *Module) later(op func(context.Context) error) {
 		for {
 			m.followMu.Lock()
 			op := m.followNext
-			m.followNext = nil
+			m.followNext, m.followRemoving = nil, false
 			if op == nil {
 				m.following = false
 				close(m.followIdle)
@@ -416,6 +496,9 @@ func (m *Module) later(op func(context.Context) error) {
 				return
 			}
 			m.followMu.Unlock()
+			if holdFollow != nil {
+				holdFollow()
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			err := op(ctx)
 			cancel()

@@ -530,3 +530,109 @@ func TestAFailedFollowIsSaidAndDoneAgain(t *testing.T) {
 		t.Fatalf("not done again: %q", calls)
 	}
 }
+
+// hold holds the background changes at their start until the returned
+// release is called.
+func hold(t *testing.T) (release func()) {
+	gate := make(chan struct{})
+	holdFollow = func() { <-gate }
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(func() { release(); holdFollow = nil })
+	return release
+}
+
+// A removal is not lost to the change the removal itself brings a moment
+// after it (the endpoint gone, so nothing to follow), nor to a hand-over
+// made before the worker took it; an endpoint saved after it does replace
+// it, and a removal a stop came before is done at the next start.
+func TestARemovalIsNotLost(t *testing.T) {
+	ctx := context.Background()
+	none := func() *StudioEndpoint { return nil }
+	handed := func(t *testing.T) *endpointBed {
+		b := newEndpointBed(t, "")
+		if _, err := b.m.Hand(ctx, lab, ""); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	busy := func(b *endpointBed) {
+		// A change that keeps the worker at its start.
+		other := lab
+		other.Token = "tok-before"
+		b.m.FollowLater(func() *StudioEndpoint { c := other; return &c })
+	}
+	t.Run("the follow after it", func(t *testing.T) {
+		b := handed(t)
+		release := hold(t)
+		busy(b)
+		b.m.RemoveHandedLater()
+		b.m.FollowLater(none)
+		release()
+		if !b.m.Settled(10*time.Second) || b.m.Handed() != "" || len(b.list(t)) != 0 {
+			t.Fatalf("piko keeps the endpoint the person removed: %v", b.list(t))
+		}
+	})
+	t.Run("an endpoint saved after it", func(t *testing.T) {
+		b := handed(t)
+		release := hold(t)
+		busy(b)
+		b.m.RemoveHandedLater()
+		saved := lab
+		saved.Token = "tok-saved-after"
+		b.m.FollowLater(func() *StudioEndpoint { c := saved; return &c })
+		release()
+		name := b.m.Handed()
+		if !b.m.Settled(10*time.Second) || name == "" || b.m.readHanded()[name].Remove {
+			t.Fatalf("the endpoint saved after the removal: %q %+v", name, b.m.readHanded())
+		}
+		if tok, _ := os.ReadFile(b.m.readHanded()[name].File); strings.TrimSpace(string(tok)) != "tok-saved-after" {
+			t.Fatalf("token %q", tok)
+		}
+	})
+	t.Run("a hand-over after it", func(t *testing.T) {
+		b := handed(t)
+		release := hold(t)
+		busy(b)
+		b.m.RemoveHandedLater()
+		if _, err := b.m.Hand(ctx, lab, ""); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		if !b.m.Settled(10*time.Second) || b.m.Handed() == "" {
+			t.Fatal("the hand-over made after the removal is gone")
+		}
+	})
+	t.Run("a removal already running when it is handed again", func(t *testing.T) {
+		b := handed(t)
+		release := hold(t)
+		b.m.RemoveHandedLater() // taken by the worker, held at its start
+		if _, err := b.m.Hand(ctx, lab, ""); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		if !b.m.Settled(10*time.Second) || b.m.Handed() == "" {
+			t.Fatal("the running removal took the entry handed again")
+		}
+	})
+	t.Run("a stop between the two", func(t *testing.T) {
+		b := handed(t)
+		// The removal noted, and the Studio stopped before it ran.
+		b.m.noteRemove(true)
+		if b.m.Handed() == "" {
+			t.Fatal("removed already")
+		}
+		next := &Module{Home: b.m.Home, Base: b.m.Base, Getenv: b.m.Getenv, FindPW: b.m.FindPW}
+		next.RemoveNoted()
+		if !next.Settled(10*time.Second) || next.Handed() != "" || len(b.list(t)) != 0 {
+			t.Fatalf("the noted removal was not done at the next start: %v", b.list(t))
+		}
+		// Nothing noted: the next start runs nothing.
+		os.Remove(b.ran)
+		next.RemoveNoted()
+		next.Settled(10 * time.Second)
+		if calls := b.calls(t); calls[0] != "" {
+			t.Fatalf("ran %q", calls)
+		}
+	})
+}
