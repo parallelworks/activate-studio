@@ -1,6 +1,7 @@
 package extdb
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -331,5 +332,65 @@ func TestFoldEarlierStopsOnAnIndexItCannotRead(t *testing.T) {
 				t.Fatalf("after the repair: %v (all text: %v)", got, text)
 			}
 		})
+	}
+}
+
+// A library converted here with vectors leaves, at the artifact name a
+// Studio before this one knows, the one vector row it counts before it
+// writes the shards with vectors: going back keeps them. The next write
+// here takes nothing from it, and keeps it.
+func TestConvertTreeKeepsVectorsForAnEarlierStudio(t *testing.T) {
+	bin := convertBin(t)
+	files := map[string]string{"heron.txt": "the heron colony nests by the river", "kestrel.txt": "kestrel survey of the moor"}
+	src, tree := studioTree(t, bin, files, nil, map[string]int{"heron.txt": 3})
+	lib := filepath.Join(t.TempDir(), ".extdb")
+	o := ConvertOptions{Dir: lib, Source: src, GufiBin: bin, Vectors: true}
+	rep, err := ConvertTree(context.Background(), tree, o)
+	if err != nil || rep.Vectors != 1 || rep.Error != "" {
+		t.Fatalf("%v (%+v)", err, rep)
+	}
+	earlier := filepath.Join(lib, EarlierArtifactFile)
+	// What v1.235's artifactVectors asks of it.
+	counted := func() int {
+		t.Helper()
+		db, err := sql.Open("sqlite", sqliteuri.File(earlier, "mode=ro"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		n := -1
+		db.QueryRow("SELECT count(*) FROM studio_vectors").Scan(&n)
+		return n
+	}
+	if n := counted(); n != 1 {
+		t.Fatalf("%s counts %d vectors, want 1", EarlierArtifactFile, n)
+	}
+	if holdsFiles(earlier) {
+		t.Error("the mark records a file")
+	}
+	again, err := ConvertTree(context.Background(), tree, o)
+	if err != nil || again.Files != 2 || again.Vectors != 1 || again.Error != "" {
+		t.Fatalf("the next write: %v (%+v)", err, again)
+	}
+	if n := counted(); n != 1 {
+		t.Errorf("after the next write, %s counts %d vectors", EarlierArtifactFile, n)
+	}
+	// With no artifact, the mark does not become it.
+	none := filepath.Join(t.TempDir(), ArtifactFile)
+	if st, err := FoldEarlier(none, earlier, Prefix, tree); err != nil || st.Moved {
+		t.Fatalf("fold of the mark: %+v %v", st, err)
+	}
+	if _, err := os.Stat(none); err == nil {
+		t.Error("the mark became the artifact")
+	}
+
+	// A library with no vectors gets none.
+	src2, tree2 := studioTree(t, bin, files, nil, nil)
+	lib2 := filepath.Join(t.TempDir(), ".extdb")
+	if _, err := ConvertTree(context.Background(), tree2, ConvertOptions{Dir: lib2, Source: src2, GufiBin: bin, Vectors: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(lib2, EarlierArtifactFile)); err == nil {
+		t.Error("a library with no vectors got the mark")
 	}
 }

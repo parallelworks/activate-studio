@@ -78,6 +78,12 @@ func FoldEarlier(artifact, earlier, prefix, tree string) (FoldStats, error) {
 	} else if err != nil {
 		return st, err
 	}
+	// One that holds no file (the mark keepVectorsForEarlier leaves, which
+	// an earlier Studio may have written nothing into) has nothing to
+	// fold, and it is not an artifact to become this one.
+	if !holdsFiles(earlier) {
+		return st, nil
+	}
 	if _, err := os.Stat(artifact); errors.Is(err, fs.ErrNotExist) {
 		// A journal left by a stop is played back by an open, before the
 		// file moves without it.
@@ -256,6 +262,55 @@ func FoldEarlier(artifact, earlier, prefix, tree string) (FoldStats, error) {
 	}
 	st.Taken, st.Load = len(take), len(load)
 	return st, nil
+}
+
+// earlierVectorsMark is the one vector row keepVectorsForEarlier leaves:
+// its asset and file are no file's.
+const earlierVectorsMark = "studio-keeps-vectors"
+
+// keepVectorsForEarlier leaves at earlier, the artifact a Studio before
+// ArtifactFile writes a library converted elsewhere to (EarlierArtifactFile),
+// a db holding one vector row and nothing else, where there is none. v1.235
+// and before write that library's shards with vectors only where the
+// index's own tables or that artifact hold some, and after a conversion
+// here neither does: going back, every shard lost its vectors at the first
+// write there, with no word, until this version wrote it again. The row
+// matches no file, so that Studio passes it over everywhere else, and
+// FoldEarlier here takes nothing from it.
+func keepVectorsForEarlier(earlier string) error {
+	if _, err := os.Stat(earlier); err == nil {
+		return nil
+	}
+	db, err := sql.Open("sqlite", sqliteuri.File(earlier, "_pragma=busy_timeout(60000)"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.Exec(vecRowsTable+"\nINSERT OR IGNORE INTO studio_vectors ("+vecRowCols+") VALUES (?, ?, 0, 0, ?, ?, 1, zeroblob(4), NULL)",
+		earlierVectorsMark, earlierVectorsMark, earlierVectorsMark, earlierVectorsMark)
+	return err
+}
+
+// holdsFiles says whether an artifact records any file. One that cannot
+// be read is taken to, so the fold that follows says why.
+func holdsFiles(artifact string) bool {
+	db, err := sql.Open("sqlite", sqliteuri.File(artifact, "mode=ro&_pragma=busy_timeout(60000)"))
+	if err != nil {
+		return true
+	}
+	defer db.Close()
+	var tables int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'studio_extract_files'").Scan(&tables); err != nil {
+		return true
+	}
+	if tables == 0 {
+		return false
+	}
+	var any int
+	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM studio_extract_files)").Scan(&any); err != nil {
+		return true
+	}
+	return any == 1
 }
 
 // RemoveEarlier removes the artifact an earlier Studio wrote, once a write
