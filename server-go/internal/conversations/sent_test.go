@@ -3,6 +3,7 @@ package conversations
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -48,4 +49,27 @@ func compact(b []byte) string {
 	var out bytes.Buffer
 	_ = json.Compact(&out, b)
 	return out.String()
+}
+
+// An unsent message keeps the turn it was in, after a reload too, and
+// loses it when it is sent again.
+func TestAnUnsentMessageKeepsItsTurn(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, dir, Hooks{})
+	c := s.Create(nil, "")
+	s.RecordUserTurn(c.ID, "u2", "two", nil, "")
+	s.RecordUserTurn(c.ID, "u3", "three", strp("u2"), "")
+	s.MarkUnsentIn(c.ID, "u2", "u3")
+	s.MarkUnsent(c.ID, "u3")
+	got := map[string]string{}
+	for _, m := range New(dir, dir, Hooks{}).Get(c.ID).Messages {
+		got[m.ID] = fmt.Sprint(m.Unsent, " ", m.UnsentIn)
+	}
+	if got["u2"] != "true u3" || got["u3"] != "true u3" {
+		t.Fatalf("%v", got)
+	}
+	s.SentAgain(c.ID, []string{"u2"})
+	if m := s.Get(c.ID).Messages[0]; m.Unsent || m.UnsentIn != "" {
+		t.Errorf("%+v", m)
+	}
 }

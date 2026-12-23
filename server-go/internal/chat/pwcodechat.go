@@ -955,7 +955,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	fail := func(err error) error {
 		if !may {
 			for _, id := range turnIDs {
-				m.Conv.MarkUnsent(convID, id)
+				m.Conv.MarkUnsentIn(convID, id, msgID)
 			}
 		}
 		// pw code where it would go is not signed in: what to do, and the

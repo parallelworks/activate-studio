@@ -63,6 +63,8 @@ type Store struct {
 type Steer struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
+	// At is when it came.
+	At time.Time `json:"-"`
 }
 
 // New is the store of indexBase's conversations.json.
@@ -234,7 +236,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 			if m := &c.Messages[i]; m.ID == userMessageID {
 				// Sent again: it may get there now.
 				if m.Unsent {
-					m.Unsent = false
+					m.Unsent, m.UnsentIn = false, ""
 					s.persist()
 				}
 				return
@@ -257,14 +259,20 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 // MarkUnsent keeps that a message of the person's did not reach the pw
 // code it was for. It stays in the chat, to be sent again.
 func (s *Store) MarkUnsent(conversationID, messageID string) {
+	s.MarkUnsentIn(conversationID, messageID, messageID)
+}
+
+// MarkUnsentIn is MarkUnsent for a message that went with the turn whose
+// own message is turn.
+func (s *Store) MarkUnsentIn(conversationID, messageID, turn string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.find(conversationID)
 	if c == nil || messageID == "" {
 		return
 	}
-	if i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" }); i >= 0 && !c.Messages[i].Unsent {
-		c.Messages[i].Unsent = true
+	if i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" }); i >= 0 && (!c.Messages[i].Unsent || c.Messages[i].UnsentIn != turn) {
+		c.Messages[i].Unsent, c.Messages[i].UnsentIn = true, turn
 		s.persist()
 	}
 }
@@ -544,7 +552,7 @@ func (s *Store) QueueSteer(conversationID, id, text string) bool {
 			return true
 		}
 	}
-	s.steers[conversationID] = append(list, Steer{id, text})
+	s.steers[conversationID] = append(list, Steer{ID: id, Text: text, At: s.now()})
 	return true
 }
 

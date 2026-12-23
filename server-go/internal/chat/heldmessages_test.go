@@ -5,8 +5,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/harness"
@@ -300,9 +304,9 @@ func TestRetrySendsAllTheHeldMessagesToPikoAgain(t *testing.T) {
 	}
 }
 
-// A first reply that failed: its message goes with the held ones, as
-// piko never had it.
-func TestHeldMessagesAfterAFirstReplyThatFailedGoWithIt(t *testing.T) {
+// A first reply that failed: the held ones go with the next message, and
+// the failed first one does not come with them; only Retry sends it.
+func TestHeldMessagesAfterAFirstReplyThatFailedGoWithoutIt(t *testing.T) {
 	f := &fakePW{script: helloTurn}
 	m, base := pwModule(t, f, nil)
 	c := m.Conv.Create(nil, "")
@@ -324,7 +328,133 @@ func TestHeldMessagesAfterAFirstReplyThatFailedGoWithIt(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("sent %q", sent)
 	}
-	inOrder(t, sent[0], 1, 4)
+	inOrder(t, sent[0], 2, 4)
+	if strings.Contains(sent[0], "message 1") {
+		t.Errorf("the failed one went too: %q", sent[0])
+	}
+}
+
+// failPW makes piko's session refuse the messages sent to it, or take
+// them again.
+func failPW(f *fakePW, fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.routes = nil
+	if fail {
+		f.routes = map[string]http.HandlerFunc{"POST /v1/sessions/s1/messages": func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, `{"error":"busy"}`, http.StatusBadRequest)
+		}}
+	}
+}
+
+// pikoGot is the last message piko was sent, and how many it was sent.
+func pikoGot(f *fakePW) (string, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.messages) == 0 {
+		return "", 0
+	}
+	return f.messages[len(f.messages)-1], len(f.messages)
+}
+
+// A message the person types after one that failed goes alone: they saw
+// the first fail and may have written the second in its place.
+func TestAMessageAfterOneThatFailedGoesAlone(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "messages": []any{map[string]any{"role": "user", "content": "message 1"}}})
+	reply := lastReplyID(t, m, c.ID)
+	first := []any{map[string]any{"role": "user", "content": "message 1"}, map[string]any{"role": "assistant", "content": "the first reply"}}
+	failPW(f, true)
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "uA", "parentMessageId": reply,
+		"messages": append(first[:2:2], map[string]any{"role": "user", "content": "delete the old logs"})})
+	failPW(f, false)
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "uB", "parentMessageId": "uA",
+		"messages": append(first[:2:2], map[string]any{"role": "user", "content": "delete the old logs"}, map[string]any{"role": "user", "content": "only list the old logs"})})
+	got, n := pikoGot(f)
+	if n != 2 || !strings.Contains(got, "only list the old logs") || strings.Contains(got, "delete the old logs") {
+		t.Fatalf("sent %d, the last %q", n, got)
+	}
+}
+
+// Retry of a turn sends again what that turn carried, no more: not an
+// older failed message above it.
+func TestRetrySendsOnlyTheTurnItRetries(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "messages": []any{map[string]any{"role": "user", "content": "message 1"}}})
+	reply := lastReplyID(t, m, c.ID)
+	first := []any{map[string]any{"role": "user", "content": "message 1"}, map[string]any{"role": "assistant", "content": "the first reply"}}
+	a := map[string]any{"role": "user", "content": "message A"}
+	b := map[string]any{"role": "user", "content": "message B"}
+	failPW(f, true)
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "uA", "parentMessageId": reply, "messages": append(first[:2:2], a)})
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "uB", "parentMessageId": "uA", "messages": append(first[:2:2], a, b)})
+	failPW(f, false)
+	// Retry on B: B again as a new message, after what B followed.
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "uBr", "parentMessageId": "uA", "messages": append(first[:2:2], a, b, b)})
+	got, n := pikoGot(f)
+	if n != 2 || got != "message B" && !strings.HasSuffix(got, "\nmessage B") || strings.Contains(got, "message A") {
+		t.Fatalf("sent %d, the last %q", n, got)
+	}
+	for _, mm := range m.Conv.Get(c.ID).Messages {
+		if mm.ID == "uA" && !mm.Unsent {
+			t.Errorf("A is marked sent")
+		}
+	}
+}
+
+// A steer with the words of a message the turn carries is that message
+// only once, and only near the turn's start: "continue" sent again later
+// is a message of its own.
+func TestASteerWithTheWordsOfACarriedMessageIsTakenOnce(t *testing.T) {
+	m, srv, gw, _ := newTestModule(t, nil)
+	gw.load([]reply{text("the first reply"), text("Done.")})
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{map[string]any{"role": "user", "content": "message 1"}}})
+	end := m.Conv.BeginAnswer("c1")
+	m.Conv.QueueSteer("c1", "q3", "message 3")
+	m.Conv.QueueSteer("c1", "q3b", "message 3")
+	sse := post(t, srv.URL, heldTurn("c1", 4, true, lastReplyID(t, m, "c1"), "", map[string]any{"model": "test-model"}))
+	end()
+	if strings.Count(sse, `*You added:* message 3\n\n"}`) != 1 {
+		t.Errorf("want the second taken in once: %s", sse)
+	}
+	now := time.Now()
+	for _, c := range []struct {
+		at   time.Time
+		want bool
+	}{{now, true}, {now.Add(9 * time.Second), true}, {now.Add(-9 * time.Second), true}, {now.Add(11 * time.Second), false}, {now.Add(time.Minute), false}, {time.Time{}, false}} {
+		if got := carriedSteer(now, c.at); got != c.want {
+			t.Errorf("a steer %v after the turn's start: %v", c.at.Sub(now), got)
+		}
+	}
+}
+
+// Only a file of the chat's attachments folder is kept with its size and
+// time; an id naming another file of the library is not taken.
+func TestAttachmentsKeptAreTheAttachmentsFolders(t *testing.T) {
+	m, _, _, _ := newTestModule(t, nil)
+	att := attach(t, m, "notes.txt", []byte("notes"))
+	deep := filepath.Join(m.A.Cfg.KBRoot, attachDir, "deep")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deep, "plan.txt"), []byte("plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.A.Cfg.KBRoot, "plan.txt"), []byte("plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refs := m.attachmentRefs(httptest.NewRequest("GET", "/", nil), []string{att, encodeAttachID(attachDir + "/deep/plan.txt"), encodeAttachID("plan.txt"), encodeAttachID(attachDir + "/../plan.txt")})
+	var got []map[string]any
+	if err := json.Unmarshal(refs, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0]["size"] != float64(5) || got[0]["uploadedAt"] == nil || got[1]["size"] != float64(0) || got[1]["uploadedAt"] != nil {
+		t.Errorf("kept %s", refs)
+	}
 }
 
 // A message edited, or another branch, is no held message: what the

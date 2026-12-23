@@ -132,8 +132,10 @@ func (m *Module) attachmentRefs(r *http.Request, ids []string) json.RawMessage {
 		if err != nil {
 			continue
 		}
+		// The size and time only of a file the chat's attachments folder
+		// holds itself.
 		var ref *attachRef
-		if lib == "" {
+		if lib == "" && path.Dir(path.Clean(rel)) == attachDir {
 			ref = m.refFor(rel)
 		}
 		if ref != nil {

@@ -163,8 +163,12 @@ func sentID(conversationID, own string, i int) string {
 
 // GoesWith is the person's messages that go with the turn's own message
 // own to an engine that is sent one message a turn: from the message it
-// follows back, each kept with this turn (kept) or not sent before
-// (Unsent), up to the first that is neither. Oldest first.
+// follows back, each kept with this turn (kept), up to the first that is
+// not. A message that did not reach the engine goes again only with a
+// Retry of the turn it was in: the turn's own is then a copy of that
+// turn's failed own message, after the same message, and the messages
+// that turn carried go with it. A message typed after a failed one follows
+// it, and goes alone. Oldest first.
 func (s *Store) GoesWith(conversationID, own string, kept []string) []Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -177,20 +181,36 @@ func (s *Store) GoesWith(conversationID, own string, kept []string) []Message {
 	if i < 0 {
 		return nil
 	}
+	mine := c.Messages[i]
+	retried := ""
+	for _, m := range c.Messages {
+		if m.Role == "user" && m.Unsent && m.ID != own && deref(m.ParentID) == deref(mine.ParentID) && unsentIn(m) == m.ID && m.Text() == mine.Text() {
+			retried = m.ID
+		}
+	}
 	var out []Message
-	for p, n := deref(c.Messages[i].ParentID), 0; p != "" && n <= len(c.Messages); n++ {
+	for p, n := deref(mine.ParentID), 0; p != "" && n <= len(c.Messages); n++ {
 		j := at(p)
 		if j < 0 {
 			break
 		}
 		m := c.Messages[j]
-		if m.Role != "user" || !(m.Unsent || slices.Contains(kept, m.ID)) {
+		if m.Role != "user" || !(slices.Contains(kept, m.ID) || retried != "" && m.Unsent && unsentIn(m) == retried) {
 			break
 		}
 		out = append([]Message{m}, out...)
 		p = deref(m.ParentID)
 	}
 	return out
+}
+
+// unsentIn is the turn an Unsent message was in: its own id when that was
+// not kept (a message marked before the turn was).
+func unsentIn(m Message) string {
+	if m.UnsentIn != "" {
+		return m.UnsentIn
+	}
+	return m.ID
 }
 
 func deref(p *string) string {
@@ -230,7 +250,7 @@ func (s *Store) SentAgain(conversationID string, ids []string) {
 	changed := false
 	for i := range c.Messages {
 		if m := &c.Messages[i]; m.Unsent && slices.Contains(ids, m.ID) {
-			m.Unsent, changed = false, true
+			m.Unsent, m.UnsentIn, changed = false, "", true
 		}
 	}
 	if changed {

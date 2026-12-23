@@ -668,7 +668,7 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		markThinking: markThinking, flushCites: flushCites, finish: finish, resume: resume, resumedFrom: &resumedFrom,
 		viewer: viewer, changes: changes, kbChanges: kbChanges, changeKey: changeKey, platform: platform, meta: meta, readerTools: readerTools, hasReader: hasReader,
 		activeGroups: activeGroups, groupsMu: &groupsMu, groupList: groupList, labelScope: labelScope, library: library, pwToolKey: pwToolKey,
-		convID: convID, lastUser: lastUserMsg(messages), carried: carried, effort: effortOf(body.Effort),
+		convID: convID, lastUser: lastUserMsg(messages), carried: carried, carriedAt: time.Now(), effort: effortOf(body.Effort),
 		timing: func(kind string, ms int64, extra string) {
 			switch kind {
 			case "round":
