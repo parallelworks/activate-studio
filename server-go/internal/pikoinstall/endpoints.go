@@ -69,7 +69,8 @@ type handed struct {
 }
 
 // TokenService is the credential-store service piko keeps an endpoint's
-// token under; its account is the entry's name.
+// token under, each under an account of piko's own choosing (an id, not the
+// entry's name). piko's own commands read, rotate and remove it.
 const TokenService = "pw-code-inference"
 
 var (
@@ -305,9 +306,8 @@ func (m *Module) remove(ctx context.Context, name string) error {
 			return err
 		}
 	}
-	if h.Token == "keychain" {
-		m.forgetKeychain(ctx, name)
-	}
+	// A token in the Keychain is piko's own item, which its remove takes
+	// away with the entry.
 	if h.File != "" && filepath.Dir(h.File) == m.tokenDir() {
 		if err := os.Remove(h.File); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -537,19 +537,6 @@ func writeFileAtomic(f string, b []byte, dirMode, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), f)
-}
-
-// forgetKeychain takes the token of entry name out of the macOS Keychain,
-// where piko's remove left it.
-func (m *Module) forgetKeychain(ctx context.Context, name string) {
-	if runtime.GOOS != "darwin" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", TokenService, "-a", name).Run() == nil {
-		_ = exec.CommandContext(ctx, "/usr/bin/security", "delete-generic-password", "-s", TokenService, "-a", name).Run()
-	}
 }
 
 // inference runs `pw piko inference-servers <args>`, stdin its standard

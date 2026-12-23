@@ -123,11 +123,8 @@ func endpointTrial(t *testing.T, m *Module, pw string, keychain bool) {
 		// (attributes only, never a secret).
 		items = keychainItems(name)
 		t.Logf("the Keychain items of %s: %q", name, items)
-		if len(items) == 0 {
-			t.Errorf("no Keychain item names %s", name)
-		}
-		if !slices.Contains(items, TokenService+"|"+name) {
-			t.Errorf("the token is not where the Studio looks for it (%s, %s): %q", TokenService, name, items)
+		if len(items) != 1 || !strings.HasPrefix(items[0], TokenService+"|") {
+			t.Errorf("not one item of %s: %q", TokenService, items)
 		}
 	}
 	env := append(m.commandEnv(), "XDG_CONFIG_HOME="+m.configHome())
@@ -165,6 +162,11 @@ func endpointTrial(t *testing.T, m *Module, pw string, keychain bool) {
 	}
 	e.Token = "tok-trial-2"
 	step("a new key", func() error { return m.Follow(ctx, &e) })
+	if keychain {
+		if now := keychainItems(name); !slices.Equal(now, items) {
+			t.Errorf("the new key is not in the same item: %q, then %q", items, now)
+		}
+	}
 	read("tok-trial-2")
 	step("remove", func() error { return m.Remove(ctx, name) })
 	if got, _ := m.Endpoints(); len(got) != 0 {
