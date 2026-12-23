@@ -249,6 +249,10 @@ func (s *Service) sharesStart() bool {
 // tried again.
 const ownRetry = time.Minute
 
+// EnsureOwn is the status of the Studio's own daemon, started if need be,
+// whatever the account's daemon is.
+func (s *Service) EnsureOwn(ctx context.Context) (*jsonv.Object, error) { return s.ensureOwn(ctx) }
+
 // ensureOwn is the status of the Studio's own daemon, started if need be.
 func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 	s.ownStart.Lock()
