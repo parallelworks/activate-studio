@@ -55,6 +55,8 @@ type Offer struct {
 	// Ours: the pw in use is the one the Studio installed, which Remove may
 	// take away.
 	Ours bool `json:"ours,omitempty"`
+	// Removal is what Remove would take with it (?look=1, ours only).
+	Removal *Removal `json:"removal,omitempty"`
 	// Update is a newer pw on this Studio's platform, looked for only where
 	// asked (?look=1: Settings' piko page or the chat's menu is open).
 	Update *Update `json:"update,omitempty"`
@@ -65,6 +67,8 @@ type Found struct {
 	Path    string `json:"path"`
 	Kind    string `json:"kind"`
 	Version string `json:"version,omitempty"`
+	// PikoVersion is the piko it carries, where its program says.
+	PikoVersion string `json:"pikoVersion,omitempty"`
 }
 
 // Release is what Install would put here.
@@ -124,13 +128,21 @@ type Module struct {
 	LoginPath func() string
 	// GOOS stands in for runtime.GOOS in tests.
 	GOOS string
-	// ReceiptFile, Running, Upgrade and StopDaemon stand in for the
-	// install's record, the turns the daemon runs, `pw upgrade` and the
-	// daemon's stop in tests.
+	// ReceiptFile, Daemons, Upgrade and Processes stand in for the
+	// install's record, the piko daemons the Studio runs turns in, `pw
+	// upgrade` and the programs running, in tests.
 	ReceiptFile string
-	Running     func(ctx context.Context) (int, error)
+	Daemons     func() []Daemon
 	Upgrade     func(ctx context.Context, pw, host string) (string, error)
-	StopDaemon  func()
+	Processes   func() []Proc
+	// StudioCLI is the pw this Studio runs for clusters and its sign-in.
+	StudioCLI func() string
+	// HandedName and ForgetHanded are the endpoint the Studio handed to
+	// piko: the name of its entry in piko's list, and its removal (the
+	// entry and its key, in the Keychain or a file), which says where the
+	// key is left where it fails. Set where the Studio hands one over.
+	HandedName   func() string
+	ForgetHanded func(ctx context.Context) (left string, err error)
 
 	loginMu      sync.Mutex
 	loginAt      time.Time
@@ -196,6 +208,7 @@ func Of(a *app.App) *Module {
 			(a.Providers.LocalCode != nil && a.Providers.LocalCode(r))
 	}
 	m.Log = a.Log.Info
+	m.StudioCLI = func() string { return platform.Of(a).CLI() }
 	m.Choose = func(path string) error { _, _, err := platform.Of(a).ChooseCLI(path); return err }
 	inst[a] = m
 	return m
@@ -749,6 +762,12 @@ func (m *Module) Routes(mux *http.ServeMux) {
 		if look {
 			m.withUpdate(r.Context(), &o, fresh)
 			m.withLoginPath(&o)
+			if o.Installed != nil {
+				o.Installed.PikoVersion = pikoVersionOf(o.Installed.Path)
+				if o.Ours {
+					o.Removal = m.removal(o.Installed.Path)
+				}
+			}
 		}
 		apierr.JSON(w, http.StatusOK, o)
 	})

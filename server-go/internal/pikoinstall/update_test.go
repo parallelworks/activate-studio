@@ -40,8 +40,8 @@ func updating(t *testing.T, have string) (*Module, *http.ServeMux, *atomic.Int32
 	m.ReceiptFile = filepath.Join(t.TempDir(), "piko-install.json")
 	looks := &atomic.Int32{}
 	m.sourceFor = func() (*Source, error) { looks.Add(1); return s.src, nil }
-	m.Running = func(context.Context) (int, error) { return 0, nil }
-	m.StopDaemon = func() {}
+	m.Daemons = daemonsOf()
+	quick(t)
 	fakePW(t, filepath.Join(m.Dir(), "pw"), have)
 	mux := http.NewServeMux()
 	m.Routes(mux)
@@ -173,7 +173,8 @@ func TestUpdateWaitsForTheTurn(t *testing.T) {
 	t.Cleanup(func() { waitEvery = old })
 	var running atomic.Int32
 	running.Store(1)
-	m.Running = func(context.Context) (int, error) { return int(running.Load()), nil }
+	d := &fakeDaemon{up: true, version: "v8.3.0", pid: 10, onTurns: func(int) int { return int(running.Load()) }, startAs: func() string { return "v8.5.0" }}
+	m.Daemons = daemonsOf(d)
 	var upgrades atomic.Int32
 	m.Upgrade = func(_ context.Context, pw, _ string) (string, error) {
 		upgrades.Add(1)
@@ -213,7 +214,12 @@ func TestUpdateWaitsForTheTurn(t *testing.T) {
 	if w := call(mux, "POST", "/api/piko/update/stop", "", "Sec-Fetch-Site", "same-origin"); w.Code != http.StatusAccepted {
 		t.Fatalf("stop: %d %s", w.Code, w.Body)
 	}
-	if p := waitUpdate(t, m); p.Phase != UpdateFailed || !strings.Contains(p.Error, "called off") || upgrades.Load() != 1 {
+	// The person's own press is no failure: back to the update line.
+	deadline := time.Now().Add(5 * time.Second)
+	for m.UpdateState().Phase != UpdateIdle && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if p := m.UpdateState(); p.Phase != UpdateIdle || p.Error != "" || upgrades.Load() != 1 {
 		t.Fatalf("called off: %+v, %d upgrades", p, upgrades.Load())
 	}
 }

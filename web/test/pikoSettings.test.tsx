@@ -23,7 +23,8 @@ function serve(offer: Record<string, unknown>, posts: Record<string, Answer[]> =
     let a: Answer = { body: {} }
     if (method === 'POST') a = posts[url]?.shift() ?? { status: 500, body: { error: 'unexpected' } }
     else if (url.startsWith('/api/piko/offer')) a = { body: offer }
-    else if (url === '/api/piko/update') a = { body: progress.shift() ?? { phase: 'idle' } }
+    // The last answer stays, as the server's does.
+    else if (url === '/api/piko/update') a = { body: (progress.length > 1 ? progress.shift() : progress[0]) ?? { phase: 'idle' } }
     return new Response(JSON.stringify(a.body), { status: a.status ?? 200, headers: { 'Content-Type': 'application/json' } })
   }))
   return calls
@@ -60,7 +61,7 @@ describe('Settings, piko', () => {
     render(<PikoSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Update' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Update when it ends' }))
-    expect(await screen.findByText('piko is running a turn. pw v8.5.0 goes in when it ends.')).toBeInTheDocument()
+    expect(await screen.findByText('piko is running a turn. pw v8.5.0 goes in when it ends, while the Studio is open.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Call it off' }))
     await waitFor(() => expect(calls).toContain('POST /api/piko/update/stop'))
     expect(calls.filter(c => c.startsWith('POST /api/piko/update '))).toEqual([
@@ -80,12 +81,30 @@ describe('Settings, piko', () => {
     expect(screen.queryByRole('button', { name: 'Remove piko' })).toBeNull()
   })
 
-  it('says so where the platform went back to an older pw, which Update goes to', async () => {
+  it('offers no older pw: it says this one is newer, with nothing to press', async () => {
     serve({ ...OURS, update: { version: 'v8.4.0', older: true } })
     render(<PikoSection />)
     const line = await screen.findByTestId('piko-update')
-    expect(line).toHaveTextContent("This Studio's platform has an older pw, v8.4.0")
-    expect(within(line).getByRole('button', { name: 'Update' })).toBeInTheDocument()
+    expect(line).toHaveTextContent('Your pw is newer than the one this platform serves.')
+    expect(within(line).queryByRole('button')).toBeNull()
+  })
+
+  it("says the piko pw carries, and once updated, the new one's", async () => {
+    serve({ ...OURS, installed: { ...OURS.installed, pikoVersion: 'v0.9.0' } }, { '/api/piko/update': [{ status: 202, body: { phase: 'updating', version: 'v8.5.0' } }] },
+      [{ phase: 'idle' }, { phase: 'moving', running: 1 }, { phase: 'moving', running: 1 }, { phase: 'done', version: 'v8.5.0', pikoVersion: 'v0.13.0' }])
+    render(<PikoSection />)
+    expect(await screen.findByTestId('piko-installed')).toHaveTextContent('pw v8.3.0, with piko 0.9.0, at /home/ada/.local/bin/pw')
+    fireEvent.click(await screen.findByRole('button', { name: 'Update' }))
+    expect(await screen.findByText('pw is updated. piko is running a turn, and moves to the new pw when it ends.')).toBeInTheDocument()
+    expect(await screen.findByText('pw is now v8.5.0, with piko 0.13.0.', {}, { timeout: 4000 })).toBeInTheDocument()
+  })
+
+  it('goes back to the update line once called off, with no error', async () => {
+    serve(OURS, {}, [{ phase: 'idle' }])
+    render(<PikoSection />)
+    const line = await screen.findByTestId('piko-update')
+    expect(line).toHaveTextContent('A newer version is available: pw v8.5.0')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('gives the line where a new terminal does not find piko', async () => {
@@ -99,11 +118,36 @@ describe('Settings, piko', () => {
     render(<PikoSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Remove piko' }))
     const dialog = await screen.findByRole('alertdialog')
-    expect(dialog).toHaveTextContent('pw v8.3.0 at /home/ada/.local/bin/pw goes, with the piko beside it and the line in ~/.zshrc.')
+    expect(dialog).toHaveTextContent('pw v8.3.0 at /home/ada/.local/bin/pw goes, with the piko beside it and the line in ~/.zshrc. piko stops first;')
     expect(calls.some(c => c.startsWith('POST /api/piko/remove'))).toBe(false)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove piko' }))
     expect(await screen.findByText(/Removed ~\/.local\/bin\/piko, ~\/.local\/bin\/pw, the PATH line in ~\/.zshrc\./)).toBeInTheDocument()
-    expect(calls.filter(c => c.startsWith('POST /api/piko/remove'))).toEqual(['POST /api/piko/remove {"remove":true}'])
+    expect(calls.filter(c => c.startsWith('POST /api/piko/remove'))).toEqual(['POST /api/piko/remove {"remove":true,"inUse":false}'])
+  })
+
+  it('names what else stops working, and what stays, and waits for a second word while the Studio uses that pw', async () => {
+    const removal = { studio: true, kept: 2, inUse: [{ what: "this Studio's connection to a cluster", studio: true }, { what: 'pw buckets ls, in a terminal or another program' }] }
+    const calls = serve({ ...OURS, removal }, {
+      '/api/piko/remove': [
+        { status: 409, body: { error: 'pw is in use.', inUse: [removal.inUse[0]] } },
+        { body: { removed: ['~/.local/bin/pw'] } },
+      ],
+    })
+    render(<PikoSection />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove piko' }))
+    const ask = await screen.findByRole('alertdialog')
+    expect(ask).toHaveTextContent('This Studio reaches clusters and signs in to ACTIVATE through this pw: both stop working here until piko is installed again.')
+    expect(ask).toHaveTextContent('It ends what runs it now: pw buckets ls, in a terminal or another program.')
+    expect(ask).toHaveTextContent("Endpoints you added yourself stay in piko's list for the next install.")
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove piko' }))
+    const second = await screen.findByRole('alertdialog', { name: 'pw is in use' })
+    expect(second).toHaveTextContent("this Studio's connection to a cluster runs through it now. Removing pw ends that.")
+    fireEvent.click(within(second).getByRole('button', { name: 'Remove anyway' }))
+    expect(await screen.findByText(/Removed ~\/.local\/bin\/pw\./)).toBeInTheDocument()
+    expect(calls.filter(c => c.startsWith('POST /api/piko/remove'))).toEqual([
+      'POST /api/piko/remove {"remove":true,"inUse":false}',
+      'POST /api/piko/remove {"remove":true,"inUse":true}',
+    ])
   })
 
   it('offers Install where piko is not here', async () => {

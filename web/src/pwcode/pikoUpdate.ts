@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PIKO_OFFER_EVENT, readPikoOffer, type PikoOffer } from './pikoOffer'
+import { PIKO_OFFER_EVENT, readPikoOffer, type PikoOffer, type PikoUse } from './pikoOffer'
 
 /**
  * Updating the pw piko runs from on this computer, and removing the one the
@@ -11,11 +11,15 @@ import { PIKO_OFFER_EVENT, readPikoOffer, type PikoOffer } from './pikoOffer'
  */
 
 export interface PikoUpdateProgress {
-  phase: 'idle' | 'waiting' | 'updating' | 'done' | 'failed'
-  /** How many turns a waiting update waits for. */
+  /** moving: pw is updated, and piko's daemon moves to it, after the turn
+   *  it runs (running). */
+  phase: 'idle' | 'waiting' | 'updating' | 'moving' | 'done' | 'failed'
+  /** How many turns a waiting update, or a moving daemon, waits for. */
   running?: number
-  /** The release asked for; once done, the version pw says. */
+  /** The release asked for; once done, the version pw says, and the piko
+   *  it carries. */
   version?: string
+  pikoVersion?: string
   error?: string
 }
 
@@ -59,18 +63,27 @@ export async function readPikoUpdate(): Promise<PikoUpdateProgress> {
   }
 }
 
-export async function removePiko(): Promise<{ ok: true; removed: PikoRemoved } | { ok: false; running?: number; error: string }> {
+/** Removes the Studio's pw; inUse is the person's second word, where a
+ *  program of this Studio's runs it (the answer then lists them). */
+export async function removePiko(inUse = false): Promise<{ ok: true; removed: PikoRemoved } | { ok: false; running?: number; inUse?: PikoUse[]; error: string }> {
   try {
-    const { status, data } = await post('/api/piko/remove', { remove: true })
+    const { status, data } = await post('/api/piko/remove', { remove: true, inUse })
     if (status === 200) return { ok: true, removed: data as unknown as PikoRemoved }
-    return { ok: false, error: errorOf(data, status), ...(typeof data.running === 'number' ? { running: data.running } : {}) }
+    return {
+      ok: false, error: errorOf(data, status),
+      ...(typeof data.running === 'number' ? { running: data.running } : {}),
+      ...(Array.isArray(data.inUse) ? { inUse: data.inUse as PikoUse[] } : {}),
+    }
   } catch (e) {
     return { ok: false, error: String((e as Error)?.message ?? e) }
   }
 }
 
 /** Whether an update is under way: waiting for turns, or running. */
-export const updating = (p: PikoUpdateProgress | null): boolean => p?.phase === 'waiting' || p?.phase === 'updating'
+export const updating = (p: PikoUpdateProgress | null): boolean => p?.phase === 'waiting' || p?.phase === 'updating' || p?.phase === 'moving'
+
+/** A piko version as people say it: 0.13.0. */
+export const pikoSaid = (v?: string) => (v ?? '').replace(/^v/, '')
 
 /**
  * The offer with a newer pw looked for, and the update's progress, while
@@ -116,12 +129,14 @@ export function usePikoUpdate(active: boolean): {
     // An update pressed in another place (the menu, the page) shows here too.
     follow()
     const back = () => { if (document.visibilityState === 'visible') reread() }
-    window.addEventListener(PIKO_OFFER_EVENT, reread)
+    // pw changed (installed, updated, removed): the offer and the progress.
+    const changed = () => { reread(); follow() }
+    window.addEventListener(PIKO_OFFER_EVENT, changed)
     document.addEventListener('visibilitychange', back)
     return () => {
       gone.current = true
       clearTimeout(timer.current)
-      window.removeEventListener(PIKO_OFFER_EVENT, reread)
+      window.removeEventListener(PIKO_OFFER_EVENT, changed)
       document.removeEventListener('visibilitychange', back)
     }
   }, [active, reread, follow])

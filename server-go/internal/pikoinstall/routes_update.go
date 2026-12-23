@@ -15,6 +15,9 @@ type updateBody struct {
 
 type removeBody struct {
 	Remove bool `json:"remove"`
+	// InUse is the person's second word: remove it although a program of
+	// this Studio's runs it.
+	InUse bool `json:"inUse"`
 }
 
 // updateRoutes serves POST and GET /api/piko/update, POST
@@ -78,12 +81,18 @@ func (m *Module) updateRoutes(mux *http.ServeMux) {
 			apierr.JSON(w, http.StatusNotFound, map[string]string{"error": "piko is not offered on this Studio."})
 			return
 		}
-		out, err := m.RemovePW(r)
+		out, err := m.RemovePW(r, b.InUse)
 		if err != nil {
 			var turns *TurnsRunning
+			var used *InUse
+			var stuck *notStopped
 			switch {
 			case errors.As(err, &turns):
 				apierr.JSON(w, http.StatusConflict, map[string]any{"error": err.Error() + " Remove it when that ends.", "running": turns.N})
+			case errors.As(err, &used):
+				apierr.JSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "inUse": used.Uses})
+			case errors.As(err, &stuck):
+				apierr.JSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			case errors.Is(err, ErrNotOurs):
 				apierr.JSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			default:

@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Button, Callout, ConfirmModal, CopyCodeBlock } from '@parallelworks/ui'
 import { accountsHref } from '../accounts'
-import { PIKO_OFFER_EVENT, PIKO_WHAT, type PikoOffer } from '../pwcode/pikoOffer'
-import { removePiko, updating, usePikoUpdate, type PikoRemoved } from '../pwcode/pikoUpdate'
+import { PIKO_OFFER_EVENT, PIKO_WHAT, type PikoOffer, type PikoUse } from '../pwcode/pikoOffer'
+import { pikoSaid, removePiko, updating, usePikoUpdate, type PikoRemoved } from '../pwcode/pikoUpdate'
 import { PikoEndpoints } from './PikoEndpoints'
 import { PikoLinks, PikoNextStep } from './PikoSetup'
 import { PikoUpdateLine } from './PikoUpdate'
@@ -24,6 +24,19 @@ function PathState({ offer }: { offer: PikoOffer }) {
   )
 }
 
+/** What else stops working, and what stays, as the question says it. */
+function RemovalSays({ offer }: { offer: PikoOffer }) {
+  const r = offer.removal
+  const others = (r?.inUse ?? []).filter(u => !u.studio)
+  return (
+    <>
+      {r?.studio && <p>This Studio reaches clusters and signs in to ACTIVATE through this pw: both stop working here until piko is installed again.</p>}
+      {others.length > 0 && <p>It ends what runs it now: {others.map(u => u.what).join('; ')}.</p>}
+      {(r?.kept ?? 0) > 0 && <p>Endpoints you added yourself stay in piko&apos;s list for the next install.</p>}
+    </>
+  )
+}
+
 /**
  * Settings, piko: the pw piko runs from on this computer (where it is, its
  * version; Install where there is none), its update, whether a new
@@ -36,15 +49,21 @@ export function PikoSection() {
   const [asking, setAsking] = useState(false)
   const [removed, setRemoved] = useState<PikoRemoved | null>(null)
   const [removeError, setRemoveError] = useState('')
+  // This Studio's own programs that run that pw: a second word removes it.
+  const [inUse, setInUse] = useState<PikoUse[] | null>(null)
 
-  const remove = async () => {
+  const remove = async (anyway = false) => {
     setRemoveError('')
-    const r = await removePiko()
+    const r = await removePiko(anyway)
     if (r.ok) {
+      setInUse(null)
       setRemoved(r.removed)
       window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT))
+    } else if (r.inUse?.length && !anyway) {
+      setInUse(r.inUse)
     } else {
-      setRemoveError(r.running ? `${r.error}` : r.error)
+      setInUse(null)
+      setRemoveError(r.error)
     }
   }
 
@@ -67,7 +86,7 @@ export function PikoSection() {
       {pw ? (
         <>
           <p data-testid="piko-installed">
-            pw {pw.version || '(its version could not be read)'}, at <code>{pw.path}</code>{offer.ours ? ', installed by the Studio' : ''}.
+            pw {pw.version || '(its version could not be read)'}{pw.pikoVersion ? `, with piko ${pikoSaid(pw.pikoVersion)}` : ''}, at <code>{pw.path}</code>{offer.ours ? ', installed by the Studio' : ''}.
           </p>
           <PikoUpdateLine offer={offer} progress={progress} update={update} stop={stop} />
           <PathState offer={offer} />
@@ -101,10 +120,22 @@ export function PikoSection() {
             open={asking}
             onClose={() => setAsking(false)}
             title="Remove piko from this computer?"
-            description={`pw ${pw.version} at ${pw.path} goes, with the piko beside it${offer.path?.added ? ` and the line in ${offer.path.file}` : ''}. piko stops; your sessions stay saved, and Install puts it back.`}
+            description={<>
+              <p>pw {pw.version} at {pw.path} goes, with the piko beside it{offer.path?.added ? ` and the line in ${offer.path.file}` : ''}. piko stops first; your sessions stay saved, and Install puts it back.</p>
+              <RemovalSays offer={offer} />
+            </>}
             confirmLabel="Remove piko"
             destructive
-            onConfirm={remove}
+            onConfirm={() => remove(false)}
+          />
+          <ConfirmModal
+            open={!!inUse}
+            onClose={() => setInUse(null)}
+            title="pw is in use"
+            description={<p>{(inUse ?? []).map(u => u.what).join('; ')} runs through it now. Removing pw ends that.</p>}
+            confirmLabel="Remove anyway"
+            destructive
+            onConfirm={() => remove(true)}
           />
         </>
       )}

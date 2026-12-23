@@ -12,16 +12,17 @@ import (
 
 // installed is a module that installed pw from s with the PATH line in
 // ~/.zshrc, the person's own lines around it.
-func installed(t *testing.T) (*Module, *http.ServeMux, *int) {
+func installed(t *testing.T) (*Module, *http.ServeMux, *fakeDaemon) {
 	t.Helper()
 	skipWindows(t)
 	s := newStand(t, []byte("#!/bin/sh\necho 'pw version v8.3.0'\n"))
 	s.release(s.file, "v8.3.0")
 	m, mux := installing(t, s)
 	m.ReceiptFile = filepath.Join(t.TempDir(), "piko-install.json")
-	stops := 0
-	m.StopDaemon = func() { stops++ }
-	m.Running = func(context.Context) (int, error) { return 0, nil }
+	quick(t)
+	d := &fakeDaemon{up: true, version: "v8.3.0", pid: 10, startAs: func() string { return versionOf(filepath.Join(m.Dir(), "pw")) }}
+	m.Daemons = daemonsOf(d)
+	m.Processes = func() []Proc { return nil }
 	os.WriteFile(filepath.Join(m.Home, ".zshrc"), []byte("# theirs\nalias ll='ls -l'\n"), 0o644)
 	if w := call(mux, "POST", "/api/piko/install", `{"install":true,"addPath":true}`, "Sec-Fetch-Site", "same-origin"); w.Code != http.StatusAccepted {
 		t.Fatalf("install: %d %s", w.Code, w.Body)
@@ -29,7 +30,7 @@ func installed(t *testing.T) (*Module, *http.ServeMux, *int) {
 	if p := wait(t, m); p.Phase != PhaseDone {
 		t.Fatalf("install: %+v", p)
 	}
-	return m, mux, &stops
+	return m, mux, d
 }
 
 func removeCall(mux *http.ServeMux) (int, Removed, string) {
@@ -42,7 +43,7 @@ func removeCall(mux *http.ServeMux) (int, Removed, string) {
 // Remove takes away what the Studio put there, pw, its piko link and its
 // PATH line, and nothing else of the person's.
 func TestRemoveTakesWhatTheStudioPut(t *testing.T) {
-	m, mux, stops := installed(t)
+	m, mux, d := installed(t)
 	if o := offerOf(t, mux, ""); !o.Ours || o.Installed == nil {
 		t.Fatalf("after the install: %+v", o)
 	}
@@ -62,8 +63,8 @@ func TestRemoveTakesWhatTheStudioPut(t *testing.T) {
 	if b, _ := os.ReadFile(rc); string(b) != "# theirs\nalias ll='ls -l'\n" {
 		t.Errorf("~/.zshrc after: %q", b)
 	}
-	if m.receipt() != nil || *stops != 1 {
-		t.Errorf("the record: %+v; the daemon stopped %d times", m.receipt(), *stops)
+	if m.receipt() != nil || d.stops != 1 {
+		t.Errorf("the record: %+v; the daemon stopped %d times", m.receipt(), d.stops)
 	}
 	if o := offerOf(t, mux, ""); o.State != StateMissing || o.Ours {
 		t.Errorf("after: %+v", o)
@@ -132,16 +133,20 @@ func TestUpdatedPWIsStillTheStudios(t *testing.T) {
 	if code, _, body := removeCall(mux); code != http.StatusOK {
 		t.Fatalf("%d %s", code, body)
 	}
+	// The update done was of the pw now gone.
+	if p := m.UpdateState(); p.Phase != UpdateIdle {
+		t.Fatalf("after the removal: %+v", p)
+	}
 }
 
 // Never while a turn runs.
 func TestRemoveWaitsForTheTurn(t *testing.T) {
-	m, mux, stops := installed(t)
-	m.Running = func(context.Context) (int, error) { return 1, nil }
+	m, mux, d := installed(t)
+	d.turns = 1
 	if code, _, body := removeCall(mux); code != http.StatusConflict || !strings.Contains(body, "Remove it when that ends") {
 		t.Fatalf("%d %s", code, body)
 	}
-	if !fileExists(filepath.Join(m.Dir(), "pw")) || *stops != 0 {
+	if !fileExists(filepath.Join(m.Dir(), "pw")) || d.stops != 0 {
 		t.Fatal("removed while a turn ran")
 	}
 }

@@ -1,14 +1,13 @@
 package pikoinstall
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 )
 
 // Removed is what RemovePW took away, and what it left, with why.
@@ -20,11 +19,25 @@ type Removed struct {
 // ErrNotOurs is a pw the Studio did not install: it is never removed.
 var ErrNotOurs = errors.New("This pw was not installed by the Studio, so the Studio leaves it as it is.")
 
+// InUse is a removal asked while a program of this Studio's runs that pw:
+// it waits for the person's second word.
+type InUse struct{ Uses []Use }
+
+func (e *InUse) Error() string {
+	what := make([]string, 0, len(e.Uses))
+	for _, u := range e.Uses {
+		what = append(what, u.What)
+	}
+	return "pw is in use: " + strings.Join(what, "; ") + ". Removing it now ends that."
+}
+
 // RemovePW takes away the pw the Studio installed, the piko link it made
 // beside it and its PATH line; nothing else. Never while a turn runs, an
-// install or an update. The daemon of that pw is stopped, its sessions
-// kept to resume, since its program is gone.
-func (m *Module) RemovePW(r *http.Request) (*Removed, error) {
+// install or an update, and while a program of this Studio's runs that pw
+// only on the person's second word (inUseOK). The daemons go first: where
+// one does not stop, nothing is removed. Then the endpoint the Studio
+// handed to piko, while pw is still there to take it away, then the files.
+func (m *Module) RemovePW(r *http.Request, inUseOK bool) (*Removed, error) {
 	o := m.State(r)
 	if o.Installed == nil {
 		return nil, errors.New("There is no pw here to remove.")
@@ -42,14 +55,42 @@ func (m *Module) RemovePW(r *http.Request) (*Removed, error) {
 	if installing || updating {
 		return nil, errors.New("piko is being installed or updated; remove it once that is done.")
 	}
-	n, err := m.turnsRunning(r.Context())
+	if !inUseOK {
+		var studio []Use
+		for _, u := range m.inUse(rec.PW) {
+			if u.Studio {
+				studio = append(studio, u)
+			}
+		}
+		if len(studio) > 0 {
+			return nil, &InUse{Uses: studio}
+		}
+	}
+	ctx := r.Context()
+	n, err := m.turnsRunning(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if n > 0 {
 		return nil, &TurnsRunning{N: n}
 	}
+	if err := m.stopDaemons(ctx); err != nil {
+		var turns *TurnsRunning
+		if errors.As(err, &turns) {
+			return nil, err
+		}
+		return nil, &notStopped{name: "piko", err: errors.New(strings.TrimPrefix(err.Error(), "piko did not stop: ") + "; nothing was removed")}
+	}
 	out := &Removed{Removed: []string{}}
+	if m.ForgetHanded != nil {
+		if left, err := m.ForgetHanded(ctx); err != nil {
+			note := "The key the Studio gave piko for its endpoint was not removed"
+			if left != "" {
+				note += "; it is still in " + left
+			}
+			out.Notes = append(out.Notes, note+": "+err.Error())
+		}
+	}
 	// The link first: it is ours only while it still leads to pw.
 	if rec.Piko != "" {
 		if t, err := os.Readlink(rec.Piko); err == nil && (t == "pw" || t == rec.PW) {
@@ -75,29 +116,31 @@ func (m *Module) RemovePW(r *http.Request) (*Removed, error) {
 		}
 	}
 	m.forgetReceipt()
-	m.stopDaemon(r)
+	// An update done says nothing of the pw found after.
+	m.updMu.Lock()
+	m.upd = UpdateProgress{}
+	m.updMu.Unlock()
+	// One started again meanwhile, from the pw now gone, is stopped too.
+	gone := map[int]bool{}
+	for _, p := range m.processes() {
+		if samePath(p.Exe, rec.PW) && isDaemon(p.Args) {
+			gone[p.PID] = true
+		}
+	}
+	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*daemonStopLimit)
+	defer cancel()
+	for _, d := range m.daemons() {
+		if st := d.State(stop); st != nil && gone[st.PID] {
+			if err := d.Stop(stop); err != nil {
+				out.Notes = append(out.Notes, d.Name+" started again from the pw removed, and did not stop: "+err.Error())
+			}
+		}
+	}
 	if m.FindPW != nil {
 		m.FindPW()
 	}
 	m.log("piko: removed", "removed", strings.Join(out.Removed, ", "))
 	return out, nil
-}
-
-// stopDaemon asks the daemon the Studio uses to stop, its program gone.
-func (m *Module) stopDaemon(r *http.Request) {
-	if m.StopDaemon != nil {
-		m.StopDaemon()
-		return
-	}
-	sites := agentsites.Current()
-	if sites == nil || sites.Daemon == nil {
-		return
-	}
-	c := sites.Daemon.Local()
-	if sites.Daemon.Status(r.Context(), c) == nil {
-		return
-	}
-	_, _ = c.Call(r.Context(), http.MethodPost, "/v1/shutdown", nil, 30*time.Second)
 }
 
 // keepInstall records what run installed, for Remove.

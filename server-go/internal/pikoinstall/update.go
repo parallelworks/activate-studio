@@ -10,9 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
-	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 )
 
 // Updating pw is `pw upgrade`'s, by the Studio's button: it takes this
@@ -38,8 +35,9 @@ var waitEvery = 5 * time.Second
 var waitLimit = 12 * time.Hour
 
 // Update is another pw on this Studio's platform than the one here: a
-// newer one, or an older one (Older) where the platform went back, which
-// pw upgrade goes to all the same.
+// newer one, or an older one (Older) where the platform went back. An
+// older one is said, and never offered: it would take piko back to one with
+// fewer features, which may not open the sessions a newer piko wrote.
 type Update struct {
 	Version string `json:"version"`
 	Older   bool   `json:"older,omitempty"`
@@ -54,8 +52,11 @@ const (
 	UpdateIdle     = "idle"
 	UpdateWaiting  = "waiting"
 	UpdateUpdating = "updating"
-	UpdateDone     = "done"
-	UpdateFailed   = "failed"
+	// UpdateMoving: pw is updated, and piko's daemon moves to it, once the
+	// turn it runs ends (Running).
+	UpdateMoving = "moving"
+	UpdateDone   = "done"
+	UpdateFailed = "failed"
 )
 
 // UpdateProgress is GET /api/piko/update.
@@ -63,9 +64,11 @@ type UpdateProgress struct {
 	Phase string `json:"phase"`
 	// Running is how many turns an update waits for.
 	Running int `json:"running,omitempty"`
-	// Version is the release asked for; once done, the version pw says.
-	Version string `json:"version,omitempty"`
-	Error   string `json:"error,omitempty"`
+	// Version is the release asked for; once done, the version pw says,
+	// and PikoVersion the piko it carries.
+	Version     string `json:"version,omitempty"`
+	PikoVersion string `json:"pikoVersion,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 // TurnsRunning is an update or a removal refused while turns run.
@@ -122,7 +125,9 @@ func (m *Module) withUpdate(ctx context.Context, o *Offer, fresh bool) {
 		return
 	}
 	u := &Update{Version: v, Older: OlderThan(v, have)}
-	u.Why, u.Command = m.notOurs(o.Installed.Path)
+	if !u.Older {
+		u.Why, u.Command = m.notOurs(o.Installed.Path)
+	}
 	o.Update = u
 }
 
@@ -142,34 +147,6 @@ func (m *Module) notOurs(path string) (string, string) {
 		return "This account cannot change " + real + ". Run this as whoever can, or ask whoever manages this computer.", cmd
 	}
 	return "", ""
-}
-
-// turnsRunning is how many turns run in the daemon the Studio uses, waiting
-// on an approval included; none where no daemon answers.
-func (m *Module) turnsRunning(ctx context.Context) (int, error) {
-	if m.Running != nil {
-		return m.Running(ctx)
-	}
-	sites := agentsites.Current()
-	if sites == nil || sites.Daemon == nil {
-		return 0, nil
-	}
-	c := sites.Daemon.Local()
-	if sites.Daemon.Status(ctx, c) == nil {
-		return 0, nil
-	}
-	v, err := c.Call(ctx, http.MethodGet, "/v1/sessions", nil, 10*time.Second)
-	if err != nil {
-		return 0, errors.New("piko did not say what it is running: " + err.Error())
-	}
-	n := 0
-	for _, s := range jsonv.Arr(v) {
-		switch jsonv.Str(jsonv.Path(jsonv.Obj(s), "status")) {
-		case "running", "awaiting_approval":
-			n++
-		}
-	}
-	return n, nil
 }
 
 // upgrade runs `pw upgrade` for pw with this Studio's platform named.
@@ -219,7 +196,11 @@ func (m *Module) StartUpdate(r *http.Request, whenIdle bool) error {
 		m.updMu.Unlock()
 		return ErrUpdating
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), waitLimit+UpdateLimit)
+	if v := m.looked.version; v != "" && OlderThan(v, o.Installed.Version) {
+		m.updMu.Unlock()
+		return ErrNewerHere
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*waitLimit+UpdateLimit)
 	m.updCancel = cancel
 	want := ""
 	if o.Update != nil {
@@ -239,13 +220,19 @@ func (m *Module) StartUpdate(r *http.Request, whenIdle bool) error {
 		m.updMu.Lock()
 		defer m.updMu.Unlock()
 		m.updCancel = nil
+		if errors.Is(err, errCalledOff) {
+			// The person's own press: back to where it was, nothing more.
+			m.upd = UpdateProgress{Phase: UpdateIdle}
+			m.log("piko: the update was called off", "pw", pw)
+			return
+		}
 		if err != nil {
 			m.upd = UpdateProgress{Phase: UpdateFailed, Version: m.upd.Version, Error: err.Error()}
 			m.log("piko: the update failed", "pw", pw, "err", err.Error())
 			return
 		}
 		v := versionOf(pw)
-		m.upd = UpdateProgress{Phase: UpdateDone, Version: v}
+		m.upd = UpdateProgress{Phase: UpdateDone, Version: v, PikoVersion: pikoVersionOf(pw)}
 		m.log("piko: pw updated", "pw", pw, "version", v)
 	}()
 	return nil
@@ -253,6 +240,16 @@ func (m *Module) StartUpdate(r *http.Request, whenIdle bool) error {
 
 // ErrUpdating is a second update while one runs or waits.
 var ErrUpdating = errors.New("pw is being updated already")
+
+// ErrNewerHere is an update asked where the platform's pw is older.
+var ErrNewerHere = errors.New("Your pw is newer than the one this platform serves.")
+
+// errCalledOff is the person's Call it off, which is no failure.
+var errCalledOff = errors.New("called off")
+
+// handOverWait is how long pw's own daemon is given to move to the new pw
+// once idle (it looks every few seconds) before the Studio restarts it.
+var handOverWait = 30 * time.Second
 
 func (m *Module) runUpdate(ctx context.Context, pw, host string) error {
 	until := time.Now().Add(waitLimit)
@@ -272,7 +269,7 @@ func (m *Module) runUpdate(ctx context.Context, pw, host string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("The update was called off; pw is as it was.")
+			return errCalledOff
 		case <-time.After(waitEvery):
 		}
 	}
@@ -296,8 +293,79 @@ func (m *Module) runUpdate(ctx context.Context, pw, host string) error {
 			m.log("piko: the install's record was not updated", "err", err.Error())
 		}
 	}
-	if after := versionOf(pw); after == before && before != "" {
+	after := versionOf(pw)
+	if after == before && before != "" {
 		m.log("piko: pw upgrade left the version as it was", "version", after)
+		return nil
+	}
+	return m.moveDaemons(context.WithoutCancel(ctx), after)
+}
+
+// moveDaemons sees each daemon that answers onto the new pw (version
+// want): pw's own daemon moves there by itself, between turns, so it is
+// given that time; one that has not moved once idle is stopped and started
+// again from the new file, its sessions kept. Done only once the daemon
+// that answers is the new one.
+func (m *Module) moveDaemons(ctx context.Context, want string) error {
+	for _, d := range m.daemons() {
+		if err := m.moveDaemon(ctx, d, want); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Module) moveDaemon(ctx context.Context, d Daemon, want string) error {
+	st := d.State(ctx)
+	if st == nil || st.Version == want {
+		return nil
+	}
+	stillOld := func(why string) error {
+		return fmt.Errorf("pw is now %s, but %s still runs %s: %s", want, d.Name, st.Version, why)
+	}
+	until := time.Now().Add(waitLimit)
+	idleSince := time.Time{}
+	for {
+		st = d.State(ctx)
+		if st == nil || st.Version == want {
+			return nil
+		}
+		n, err := d.Turns(ctx)
+		if err != nil {
+			return stillOld(err.Error())
+		}
+		m.updMu.Lock()
+		m.upd.Phase, m.upd.Running = UpdateMoving, n
+		m.updMu.Unlock()
+		if n > 0 {
+			idleSince = time.Time{}
+		} else if idleSince.IsZero() {
+			idleSince = time.Now()
+		} else if time.Since(idleSince) >= handOverWait {
+			break
+		}
+		if time.Now().After(until) {
+			return stillOld("its turns did not end within 12 hours. It moves once they do, or when it is started again.")
+		}
+		time.Sleep(waitEvery / 5)
+	}
+	// Idle, and not moved: stopped and started from the new file. A turn
+	// begun just now is left to end first.
+	if n, err := d.Turns(ctx); err != nil || n > 0 {
+		return m.moveDaemon(ctx, d, want)
+	}
+	if err := d.Stop(ctx); err != nil {
+		return stillOld("it did not stop (" + err.Error() + ")")
+	}
+	if err := d.Start(ctx); err != nil {
+		return stillOld("it did not start again (" + err.Error() + ")")
+	}
+	if now := d.State(ctx); now == nil || now.Version != want {
+		got := "nothing"
+		if now != nil {
+			got = now.Version
+		}
+		return fmt.Errorf("pw is now %s, but %s started again with %s", want, d.Name, got)
 	}
 	return nil
 }

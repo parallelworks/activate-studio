@@ -109,6 +109,8 @@ func parts(v string) ([3]int, bool) {
 
 var versions sync.Map // path -> versionSeen
 
+var pikoVersions sync.Map // path -> versionSeen, of the piko a pw carries
+
 type versionSeen struct {
 	mod  time.Time
 	size int64

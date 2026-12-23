@@ -21,6 +21,9 @@ export type PikoState = 'hidden' | 'missing' | 'endpoint' | 'no-model' | 'ready'
  *  endpoint handed to piko. One field, so another way can join them. */
 export type PikoSignIn = 'pw' | 'endpoint'
 
+/** A program running the pw Remove would take; studio: this Studio's own. */
+export interface PikoUse { what: string; studio?: boolean }
+
 export interface PikoOffer {
   state: PikoState
   signIn?: PikoSignIn | null
@@ -51,6 +54,10 @@ export interface PikoOffer {
   update?: { version: string; pikoVersion?: string; notes?: string; why?: string; command?: string; older?: boolean } | null
   /** The pw in use is the one the Studio installed, which it may remove. */
   ours?: boolean
+  /** What Remove would take with it (read with the page's look): this
+   *  Studio's way to clusters and its sign-in (studio), the endpoints the
+   *  person added, which stay (kept), and the programs running that pw. */
+  removal?: { studio?: boolean; kept?: number; inUse?: PikoUse[] } | null
   /** Another program called piko that comes first on the PATH. */
   otherPiko?: string | null
   /** Installing by hand on this computer's system: the one command, and
