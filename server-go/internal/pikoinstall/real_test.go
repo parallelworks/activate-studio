@@ -108,4 +108,12 @@ func TestRealPlatform(t *testing.T) {
 			t.Logf("spctl (pw is not signed by a developer certificate yet): %s", strings.TrimSpace(string(out)))
 		}
 	}
+	// An endpoint handed to this pw, its token in the Keychain on macOS:
+	// read by piko and its daemon, again after pw is replaced, then
+	// removed.
+	if os.Getenv("PIKO_REAL_KEYCHAIN") == "1" {
+		m.Base = t.TempDir()
+		m.FindPW = func() string { return pw }
+		endpointTrial(t, m, pw, runtime.GOOS == "darwin")
+	}
 }
