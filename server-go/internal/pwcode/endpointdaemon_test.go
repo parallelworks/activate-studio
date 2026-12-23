@@ -98,7 +98,7 @@ func newEndpointBed(t *testing.T, more map[string]string) *endpointBed {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
-	b := &endpointBed{stand: &endpointStand{pid: 5151, host: "activate.parallel.works", models: map[string]string{}}, ran: filepath.Join(dir, "ran")}
+	b := &endpointBed{stand: &endpointStand{pid: endedPid(t), host: "activate.parallel.works", models: map[string]string{}}, ran: filepath.Join(dir, "ran")}
 	pw := filepath.Join(dir, "pw")
 	os.WriteFile(pw, []byte("#!/bin/sh\n{ echo \"args $*\"; env; } > "+b.ran+"\nmkdir -p \"$XDG_STATE_HOME/pw/code-sessions\" && touch \"$XDG_STATE_HOME/pw/asked\"\n"), 0o755)
 	b.env = map[string]string{"STUDIO_PIKO_SETUP": "on", "PW_CLI": pw, "PATH": "/usr/bin:/bin", "HOME": "/home/me", "LANG": "C.UTF-8",
@@ -478,4 +478,16 @@ func TestEndpointStartsAgainOnlyOnceTheOldOneEnds(t *testing.T) {
 			t.Errorf("not ending: %v, %d set aside", err, len(left))
 		}
 	}
+}
+
+// endedPid is the pid of a process this test started and waited for: one
+// that is surely not running, as the stand's daemon is not, where a fixed
+// number may be another process's on the computer the tests run on.
+func endedPid(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
 }
