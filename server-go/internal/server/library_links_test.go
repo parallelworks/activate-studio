@@ -120,6 +120,14 @@ func newLinkBed(t *testing.T, signIn bool, more map[string]string) *linkBed {
 	}
 	b.a = app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 	b.s = NewWithApp(cfg, slog.New(slog.DiscardHandler), b.a, nil, nil)
+	// What a request began may still be writing as the test ends: it is
+	// stopped, and the folder goes once nothing writes in it.
+	t.Cleanup(func() {
+		b.a.Drain("the test is over", time.Second)
+		for end := time.Now().Add(10 * time.Second); os.RemoveAll(dir) != nil && time.Now().Before(end); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	return b
 }
 
