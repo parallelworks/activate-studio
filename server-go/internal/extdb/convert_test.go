@@ -682,6 +682,31 @@ func TestConvertTreeWritesOnlyTheFoldersThatChanged(t *testing.T) {
 	if n != 1 {
 		t.Error("the shard with no text was not written again")
 	}
+	// One whose fts table is gone though the table of its chunks is there:
+	// search by words cannot read it, so it is written again.
+	db, _ = sql.Open("sqlite", sqliteuri.File(cut, ""))
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'ext_bm25'; PRAGMA writable_schema = OFF;"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, _ = sql.Open("sqlite", sqliteuri.File(cut, "mode=ro"))
+	var content int
+	db.QueryRow("SELECT count(*) FROM ext_bm25_content").Scan(&content)
+	db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_bm25'").Scan(&n)
+	db.Close()
+	if content == 0 || n != 0 {
+		t.Fatalf("the shard was not left with chunks (%d) and no fts table (%d)", content, n)
+	}
+	if rep, err = ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 4 || rep.Error != "" {
+		t.Fatalf("a shard without its fts table: %v (%+v)", err, rep)
+	}
+	db, _ = sql.Open("sqlite", sqliteuri.File(cut, "mode=ro"))
+	db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_bm25'").Scan(&n)
+	db.Close()
+	if n != 1 {
+		t.Error("the shard without its fts table was not written again")
+	}
 	// One whose vectors do not read: written again.
 	var vecShard string
 	for _, d := range []string{tree, sub} {

@@ -175,6 +175,22 @@ type ShardOptions struct {
 	// vectors of that shard's files (v1.235 wrote the shards without them,
 	// say). A library with no vectors makes no such lookup.
 	Artifact string
+	// Check, with Only, keeps a folder Only passes by only where its shards
+	// are as a write would give them from its db.db (shardsCurrent), and
+	// writes it otherwise; the converter asks for it. Without it such a
+	// folder keeps its shards and is counted, as the Studio's own write
+	// keeps them: a shard changed outside an index pass stays as it is.
+	Check bool
+}
+
+// OpenedForTest, when set, is called with each database a fill opens to
+// read a folder's db.db or shards, so tests can count them.
+var OpenedForTest func(path string)
+
+func openedForTest(path string) {
+	if OpenedForTest != nil {
+		OpenedForTest(path)
+	}
 }
 
 // hasShard says whether a folder holds a shard of the prefix GUFI's
@@ -262,7 +278,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 	vec := o.GufiSqlite3 != "" && !legacy
 	mine := ShardPattern(s.Prefix)
 	// Asked once: whether a kept shard without vectors may be missing some.
-	askVecs := vec && o.Only != nil && o.Artifact != "" && artifactVectors(o.Artifact) > 0
+	askVecs := vec && o.Only != nil && o.Check && o.Artifact != "" && artifactVectors(o.Artifact) > 0
 	spreads := map[string]*sql.DB{}
 	defer func() {
 		for _, db := range spreads {
@@ -286,6 +302,21 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 		}
 		dbFile := filepath.Join(dir, "db.db")
 		if _, err := os.Stat(dbFile); err != nil {
+			return nil
+		}
+		if o.Only != nil && !o.Only(dir) && !o.Check {
+			// Kept as they are, and counted, so the stats are the tree's.
+			entries, _ := os.ReadDir(dir)
+			for _, e := range entries {
+				if mine.MatchString(e.Name()) {
+					files, vecs := shardHolds(filepath.Join(dir, e.Name()))
+					st.Shards++
+					st.Files += files
+					if vecs {
+						st.Vectors++
+					}
+				}
+			}
 			return nil
 		}
 		if o.Only != nil && !o.Only(dir) {
@@ -398,6 +429,21 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 	return st, err
 }
 
+// shardHolds is how many files a shard holds, and whether it has
+// ext_vectors.
+func shardHolds(file string) (files int, vectors bool) {
+	openedForTest(file)
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "mode=ro&_pragma=busy_timeout(30000)"))
+	if err != nil {
+		return 0, false
+	}
+	defer db.Close()
+	db.QueryRow("SELECT count(*) FROM ext_assets").Scan(&files)
+	var n int
+	db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_vectors'").Scan(&n)
+	return files, n > 0
+}
+
 // shardsCurrent says whether a folder's shards are as a write would give
 // them from its db.db as it is, reading the spread tree only for files no
 // shard holds: each reads, holds its files' text (and vectors, where it has ext_vectors), and
@@ -429,12 +475,17 @@ func shardsCurrent(dir, dbFile, prefix string, mine *regexp.Regexp, hasText, has
 			continue
 		}
 		file := filepath.Join(dir, e.Name())
-		n, vecs, ok := shardReads(file)
-		if !ok {
-			return kept, false
-		}
+		// One open for all it asks: each open reads the schema again,
+		// which is most of what a kept folder costs.
+		openedForTest(file)
 		db, err := sql.Open("sqlite", sqliteuri.File(file, "mode=ro&_pragma=busy_timeout(30000)"))
 		if err != nil {
+			return kept, false
+		}
+		db.SetMaxOpenConns(1)
+		n, vecs, ok := shardReadsDB(db)
+		if !ok {
+			db.Close()
 			return kept, false
 		}
 		rows, err := db.Query("SELECT inode, mtime FROM ext_assets")
@@ -537,12 +588,19 @@ func shardReads(file string) (files int, vectors bool, ok bool) {
 		return 0, false, false
 	}
 	defer db.Close()
+	return shardReadsDB(db)
+}
+
+// shardReadsDB is shardReads on a shard open.
+func shardReadsDB(db *sql.DB) (files int, vectors bool, ok bool) {
 	if err := db.QueryRow("SELECT count(*) FROM ext_assets").Scan(&files); err != nil {
 		return 0, false, false
 	}
-	// Its files' text, which search by words reads.
+	// Its files' text, which search by words reads: asked of the table that
+	// holds the chunks, which needs no fts5 set up as ext_bm25 does, and
+	// of the schema, that ext_bm25 itself is there.
 	var text int
-	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM ext_bm25)").Scan(&text); err != nil || (files > 0 && text == 0) {
+	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM ext_bm25_content) AND EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'ext_bm25')").Scan(&text); err != nil || (files > 0 && text == 0) {
 		return files, false, false
 	}
 	var n int
@@ -599,6 +657,7 @@ func ShardInodes(dir string) []uint64 {
 
 // readDir is a folder's files from its db.db, and the folder's owner.
 func readDir(dbFile string) ([]indexFile, int64, int64, error) {
+	openedForTest(dbFile)
 	es, duid, dgid, err := readEntries(dbFile)
 	out := make([]indexFile, len(es))
 	for i, e := range es {

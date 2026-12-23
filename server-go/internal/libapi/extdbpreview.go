@@ -684,7 +684,6 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 			_, own := owns[d]
 			return own || !hasShard(d)
 		}
-		opts.Artifact = artifact
 	}
 	sh, err := extdb.FillShardsWith(spread, l.Index, fsid, opts)
 	if err != nil {
