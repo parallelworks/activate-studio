@@ -674,8 +674,16 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if err != nil && isNotLive(err) {
+			if key == "POST /stop" {
+				// Not taken up: no reply of it runs to stop.
+				w.WriteHeader(http.StatusNoContent)
+				return nil
+			}
 			return writeProblem(w, http.StatusConflict, notLiveYet)
 		}
+	}
+	if err != nil && stopped(key) != "" {
+		return m.stopRefused(w, r, c, t, key, err)
 	}
 	if err != nil {
 		return m.proxyErr(w, r, c, t, err)
@@ -1293,3 +1301,59 @@ func (b *bodyRecorder) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (b *bodyRecorder) WriteHeader(s int) { b.status = s }
+
+// stopped is what a Stop the page sends a session stops ("" for another
+// request): its reply, one subagent, or all of them.
+func stopped(key string) string {
+	switch key {
+	case "POST /stop":
+		return "The reply"
+	case "POST /subagents/{sub}/stop":
+		return "The subagent"
+	case "POST /subagents/stop-all":
+		return "The subagents"
+	}
+	return ""
+}
+
+// stopRefused answers a Stop the session did not take. A reply that had
+// just ended needed none, and that is no error. Otherwise it says that
+// what was to stop was not stopped and may still run, to press its Stop
+// again, and then what piko said, or that it was not reached.
+func (m *Module) stopRefused(w http.ResponseWriter, r *http.Request, c *conversations.Conversation, t *pwTarget, key string, err error) error {
+	d, gerr := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session)
+	if pwcode.NotStored(gerr) {
+		// The session is gone, as proxyErr then tells the page.
+		return m.proxyErr(w, r, c, t, err)
+	}
+	if st := jsonv.String(jsonv.Path(d, "status")); key == "POST /stop" && gerr == nil && st != "" && st != "running" && st != "awaiting_approval" {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	what, again := stopped(key), "Press Stop again."
+	switch key {
+	case "POST /subagents/{sub}/stop":
+		again = "Press its Stop again."
+	case "POST /subagents/stop-all":
+		again = "Press Stop all again."
+	}
+	who := "piko"
+	var de *pwcode.DaemonError
+	if errors.As(err, &de) && de.Site != "" {
+		who += " on " + de.Site
+	}
+	var why string
+	switch {
+	case errors.As(err, &de) && de.Unreached:
+		why = who + " could not be reached or did not answer in time."
+	case errors.As(err, &de):
+		why = refusedBy(who, errors.New(strings.TrimPrefix(de.Message, "piko daemon: ")))
+	default:
+		why = refusedBy(who, err)
+	}
+	verb := "was"
+	if key == "POST /subagents/stop-all" {
+		verb = "were"
+	}
+	return writeProblem(w, http.StatusBadGateway, what+" "+verb+" not stopped and may still be running. "+again+" "+why)
+}

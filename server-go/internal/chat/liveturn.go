@@ -33,7 +33,22 @@ type liveTurn struct {
 	mu        sync.Mutex
 	content   strings.Builder
 	reasoning strings.Builder
+	// stopper asks what writes the reply to stop it (an outside harness's
+	// turn), before the Studio stops following it: nil when ending the
+	// request stops it. Its error is what the harness said.
+	stopper func(context.Context) error
 }
+
+// setStopper is setStopper on t.
+func (t *liveTurn) setStopper(f func(context.Context) error) {
+	t.mu.Lock()
+	t.stopper = f
+	t.mu.Unlock()
+}
+
+// stopFailed opens what a Stop that did not stop a reply says: the reply
+// runs on, and a second Stop may end it. What refused follows.
+const stopFailed = "The reply was not stopped and may still be running. Press Stop again."
 
 // record keeps what the reply has shown, from its stream's events.
 func (t *liveTurn) record(name string, data []byte) {
@@ -173,6 +188,23 @@ func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, 
 		}
 		if t.who != "" && t.who != userID(r) {
 			return errNotYourReply
+		}
+		t.mu.Lock()
+		stop := t.stopper
+		t.mu.Unlock()
+		if stop != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			err := stop(ctx)
+			cancel()
+			if err != nil {
+				// The reply that had just ended needed no Stop.
+				select {
+				case <-t.done:
+					return reqbody.OK(w, reqbody.O("stopped", false))
+				case <-time.After(time.Second):
+				}
+				return apierr.New(502, "%s %s", stopFailed, err.Error())
+			}
 		}
 		t.cancel()
 		select {

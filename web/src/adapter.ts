@@ -434,10 +434,32 @@ export async function replyRunning(id: string): Promise<(GeneratingReply & { pik
   return json<(GeneratingReply & { piko?: boolean }) | null>(res)
 }
 
+/** What a Stop that did not stop a reply says first (server-go chat
+ *  stopFailed): the reply runs on, and Stop may be pressed again. */
+export const STOP_FAILED = 'The reply was not stopped and may still be running. Press Stop again.'
+
 /** Stops the reply running in a conversation: the only way it ends early,
- *  as closing the page leaves it running. */
+ *  as closing the page leaves it running. A Stop that fails says so, and
+ *  why; the chat then reads the reply again, which still runs with its
+ *  Stop. A reply that had ended needed no Stop, and that is no error. */
 async function stopReply(id: string): Promise<void> {
-  await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/stop`, { method: 'POST' }).then(r => json(r))
+  let res: Response
+  try {
+    res = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/stop`, { method: 'POST' })
+  } catch {
+    toast.error(`${STOP_FAILED} The Studio did not answer.`)
+    throw new Error('The Studio did not answer.')
+  }
+  if (res.ok) return
+  const text = await res.text().catch(() => '')
+  let said = text.trim()
+  try {
+    const body = JSON.parse(text) as { error?: unknown; message?: unknown; detail?: unknown }
+    for (const v of [body.error, body.detail, body.message]) if (typeof v === 'string' && v) { said = v; break }
+  } catch { /* not JSON: its text */ }
+  if (!said) said = `${res.status} ${res.statusText}`.trim()
+  toast.error(said.startsWith(STOP_FAILED) ? said : `${STOP_FAILED} The Studio said: ${said}`)
+  throw new Error(said)
 }
 
 /** Why an allocation cannot bill new usage, as the picker says it. */

@@ -63,9 +63,10 @@ import (
 // its model call, so a test can steer a turn while it runs.
 //
 // ~/.pw-code-lacks makes it an older pw code's, without what it names:
-// direction-now (no such route, 404) and turn-started (the detail of a
+// direction-now (no such route, 404), turn-started (the detail of a
 // running session does not say when its turn began, so piko's page queues
-// what is typed in place of steering it).
+// what is typed in place of steering it) and stop (no such route, 404, so a
+// Stop does not reach it).
 //
 // Stop is piko's (/stop): the running turn ends as interrupt ends it, and
 // the session's goal, if one stands, is paused, so the goal starts no turn
@@ -461,7 +462,7 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		}
 		d.mu.Unlock()
 		w.WriteHeader(204)
-	case rest == "stop" && r.Method == http.MethodPost:
+	case rest == "stop" && r.Method == http.MethodPost && !d.lacks("stop"):
 		d.mu.Lock()
 		if s.cancel != nil {
 			s.cancel()
