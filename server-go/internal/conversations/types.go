@@ -297,12 +297,19 @@ type Message struct {
 	// Unsent is a message of the person's that did not reach the pw code
 	// it was for: no session is told of it as a turn it missed.
 	Unsent bool
+	// UnsentIn is the turn an Unsent message was in: the id of that turn's
+	// own message (its own id for that message). Only a Retry of that turn
+	// sends it again.
+	UnsentIn string
+	// Attachments are the files a message of the person's came with, as
+	// the page shows them: [{id, filename, contentType, size, uploadedAt}].
+	Attachments json.RawMessage
 
 	// Extra is the stored message's other fields and key order.
 	Extra Extra
 }
 
-var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent")
+var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "attachments")
 
 // Text is the content, ” for null.
 func (m *Message) Text() string {
@@ -355,6 +362,12 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	}
 	if m.Unsent {
 		_ = o.SetValue("unsent", true)
+		if m.UnsentIn != "" {
+			_ = o.SetValue("unsentIn", m.UnsentIn)
+		}
+	}
+	if len(m.Attachments) > 0 {
+		o.Set("attachments", m.Attachments)
 	}
 	return jsonobj.Marshal(m.Extra.apply(o))
 }
@@ -378,14 +391,19 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		Parts             []Part          `json:"parts"`
 		FinishReason      string          `json:"finishReason"`
 		Unsent            bool            `json:"unsent"`
+		UnsentIn          string          `json:"unsentIn"`
+		Attachments       json.RawMessage `json:"attachments"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	*m = Message{ID: raw.ID, Role: raw.Role, Content: raw.Content, ParentID: raw.ParentID, Timestamp: raw.Timestamp, Model: raw.Model, HasModel: o.Has("model"),
-		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent}
+		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn}
 	if t := bytes.TrimSpace(raw.TokensUsed); len(t) > 0 && string(t) != "null" {
 		m.TokensUsed = append(json.RawMessage(nil), t...)
+	}
+	if a := bytes.TrimSpace(raw.Attachments); len(a) > 0 && string(a) != "null" {
+		m.Attachments = append(json.RawMessage(nil), a...)
 	}
 	if m.Model != nil {
 		// What answered, by its name since the rename.

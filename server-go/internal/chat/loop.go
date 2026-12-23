@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/docwrite"
@@ -65,8 +67,12 @@ type loopState struct {
 	pwToolKey      *string
 	convID         string
 	lastUser       *llm.Message
-	effort         string
-	timing         func(kind string, ms int64, extra string)
+	// carried is the texts of the person's messages this turn carries.
+	carried []string
+	// carriedAt is when the turn began.
+	carriedAt time.Time
+	effort    string
+	timing    func(kind string, ms int64, extra string)
 }
 
 func (st *loopState) readerAllows(name string, names *Names) bool {
@@ -519,6 +525,15 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 	for iter := 0; iter < maxRounds; iter++ {
 		*st.turnBreak = true
 		for _, s := range m.Conv.TakeSteers(st.convID) {
+			// One this turn carries as a message already: the page posted it
+			// to the reply before, which ended before it got there.
+			if i := slices.IndexFunc(st.carried, func(c string) bool { return sameSteer(c, s.Text) }); i >= 0 && carriedSteer(st.carriedAt, s.At) {
+				// The page posted it to the reply and sent it with this
+				// turn too: each message it carries takes one such away.
+				st.carried = slices.Delete(st.carried, i, i+1)
+				res.event("steer", reqbody.O("id", s.ID))
+				continue
+			}
 			push(llm.Message{Role: "user", Content: sp("I am adding this while you work; take it into account from here on: " + s.Text)})
 			note := "\n\n*You added:* " + spaceRunRe.ReplaceAllString(s.Text, " ") + "\n\n"
 			*st.finalContent += note
@@ -1491,4 +1506,23 @@ func orInt(n, or int) int {
 		return n
 	}
 	return or
+}
+
+// steerWithin is how long the page waits for a steer's post before it
+// sends the message with the next turn instead (STEER_WITHIN_MS).
+const steerWithin = 10 * time.Second
+
+// carriedSteer is whether a steer that came at at, with the words of a
+// message the turn that began at began carries, is that message: it came
+// within the time the page waits for a post of the turn's start.
+func carriedSteer(began, at time.Time) bool {
+	d := at.Sub(began)
+	return !at.IsZero() && d < steerWithin && d > -steerWithin
+}
+
+// sameSteer is whether a steer's text is the message text: the steer is
+// the message trimmed, cut at 4000 characters.
+func sameSteer(text, steer string) bool {
+	t := strings.TrimSpace(text)
+	return t == steer || utf8.RuneCountInString(steer) == 4000 && strings.HasPrefix(t, steer)
 }
