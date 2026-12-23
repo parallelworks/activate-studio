@@ -152,6 +152,12 @@ func (m *Module) makeLink(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	st, how, err := m.look(r, lib, rel)
+	var unreached *LinkUnreached
+	if errors.As(err, &unreached) {
+		// As opening one says it: words that name nothing in the library.
+		m.logLink("made", "", name, "unreachable")
+		return Error(502, "%s", unreached.Message)
+	}
 	if err != nil {
 		return m.handled(w, r, err)
 	}
