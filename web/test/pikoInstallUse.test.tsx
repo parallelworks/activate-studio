@@ -42,7 +42,7 @@ describe('Install and use', () => {
     const dialog = await opened()
     expect(await screen.findByRole('radio', { name: 'Use my endpoint' })).toBeChecked()
     expect(screen.getByTestId('piko-key-kept')).toHaveTextContent('piko keeps the key on this computer, in a file only you can read.')
-    fireEvent.click(await screen.findByRole('button', { name: 'Install and use lab.example.org' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and use my endpoint' }))
     await waitFor(() => expect(calls).toContain('POST /api/piko/install {"install":true,"useEndpoint":true,"addPath":false}'))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument(), { timeout: 4000 })
     expect([...screen.getByTestId('piko-install-steps').querySelectorAll('li')].map(li => li.getAttribute('data-phase'))).toEqual(['download', 'verify', 'install', 'endpoint', 'start'])
@@ -53,7 +53,10 @@ describe('Install and use', () => {
     const calls = serve(offerWith(ENDPOINT), [{ phase: 'done' }])
     await opened()
     fireEvent.click(await screen.findByRole('radio', { name: 'Sign in to ACTIVATE' }))
-    expect(screen.queryByTestId('piko-key-kept')).toBeNull()
+    // Each choice says its own line, under it.
+    expect(screen.getByRole('radio', { name: 'Use my endpoint' }).closest('label')).toHaveTextContent('piko keeps the key on this computer')
+    expect(screen.getByRole('radio', { name: 'Sign in to ACTIVATE' }).closest('label')).toHaveTextContent('Opens Settings, Accounts after the install.')
+    expect(screen.getByRole('radiogroup', { name: 'Model' })).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Install' }))
     await waitFor(() => expect(calls).toContain('POST /api/piko/install {"install":true,"useEndpoint":false,"addPath":false}'))
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in to ACTIVATE' }, { timeout: 4000 }))
@@ -85,7 +88,7 @@ describe('a step after the install that failed', () => {
         return new Response(JSON.stringify(body), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
       }))
       const dialog = await opened()
-      fireEvent.click(await screen.findByRole('button', { name: 'Install and use lab.example.org' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Install and use my endpoint' }))
       // piko is here now, and its list has the entry: the offer read again
       // says ready, with no endpoint to give.
       offer = { state: 'ready', signIn: 'endpoint' }
@@ -125,6 +128,9 @@ describe('Details', () => {
     const d = await screen.findByTestId('piko-endpoint-details')
     expect(d).toHaveTextContent('With this endpoint and no sign-in, piko sends your chats to lab.example.org and nowhere else.')
     expect(d).toHaveTextContent('In a terminal, piko can also read web pages, without asking.')
+    // Details is in parts, each with its heading.
+    expect(d).toHaveTextContent(/^Where your chats go/)
+    expect(screen.getByText('What it installs')).toBeInTheDocument()
     expect(d).toHaveTextContent('Your own MCP servers connect too, when a session starts: docs, tracker.')
     expect(d).toHaveTextContent('pw clusters ls there says you are not signed in, even where you are.')
     fireEvent.click(screen.getByRole('radio', { name: 'Sign in to ACTIVATE' }))

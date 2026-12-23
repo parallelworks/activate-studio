@@ -121,6 +121,7 @@ export function PikoSetupDialog() {
   // This dialog installed piko: its steps stay listed (and ticked) when a
   // later step is tried again.
   const [ranInstall, setRanInstall] = useState(false)
+  const modelHead = useId()
   const poll = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
@@ -194,7 +195,7 @@ export function PikoSetupDialog() {
     : <>
       <Button variant="ghost" disabled={running && !stoppable} onClick={running ? stop : close}>Cancel</Button>
       <Button variant="primary" disabled={running || !!offer.reason} onClick={() => void start()}>
-        {running ? (listsInstall ? 'Installing…' : 'Working…') : retry ? 'Try again' : installing ? (endpointHere && useEndpoint ? `Install and use ${host}` : 'Install') : 'Use this endpoint'}
+        {running ? (listsInstall ? 'Installing…' : 'Working…') : retry ? 'Try again' : installing ? (endpointHere && useEndpoint ? 'Install and use my endpoint' : 'Install') : 'Use this endpoint'}
       </Button>
     </>
 
@@ -211,46 +212,55 @@ export function PikoSetupDialog() {
           </p>
         )}
         {installing && offer.otherPiko && <Callout tone="warning">Another program called piko comes first in a terminal here: <code>{offer.otherPiko}</code>. The Studio uses its own; in a terminal, run it by its full path.</Callout>}
-        {installing && pathTick && <label className="piko-endpoint-tick"><Checkbox checked={usePath} onCheckedChange={v => setUsePath(!!v)} /> Also use piko in a terminal</label>}
         {installing && (endpointHere
-          ? <>
-            <RadioGroup className="piko-model-choice" aria-label="piko's model" value={use} onValueChange={v => setUse(v === 'activate' ? 'activate' : 'endpoint')}>
-              <label className="piko-endpoint-tick"><Radio value="endpoint" aria-label="Use my endpoint" /> <span>Use my endpoint, {host}, the one this Studio uses</span></label>
-              <label className="piko-endpoint-tick"><Radio value="activate" aria-label="Sign in to ACTIVATE" /> <span>Sign in to ACTIVATE after the install</span></label>
+          ? <div className="piko-model-choice">
+            <p className="piko-section-head" id={modelHead}>Model</p>
+            <RadioGroup aria-labelledby={modelHead} value={use} onValueChange={v => setUse(v === 'activate' ? 'activate' : 'endpoint')}>
+              <label className="piko-choice"><Radio value="endpoint" aria-label="Use my endpoint" />
+                <span className="piko-choice-text"><span>Use my endpoint, {host}, the one this Studio uses</span>
+                  <span className="piko-choice-note muted" data-testid="piko-key-kept">{keyKeptLine(offer.endpoint)}</span></span></label>
+              <label className="piko-choice"><Radio value="activate" aria-label="Sign in to ACTIVATE" />
+                <span className="piko-choice-text"><span>Sign in to ACTIVATE</span>
+                  <span className="piko-choice-note muted">Opens Settings, Accounts after the install.</span></span></label>
             </RadioGroup>
-            {useEndpoint && <p className="muted" data-testid="piko-key-kept">{keyKeptLine(offer.endpoint)}</p>}
-          </>
+          </div>
           : <p className="muted">{offer.endpoint && !offer.endpoint.carries
             ? `${host} cannot be given to piko: ${offer.endpoint.why} piko then needs another endpoint or an ACTIVATE sign-in.`
             : 'piko then needs a model: an endpoint of yours, or an ACTIVATE sign-in.'}</p>)}
+        {installing && pathTick && <label className="piko-endpoint-tick"><Checkbox checked={usePath} onCheckedChange={v => setUsePath(!!v)} /> Also use piko in a terminal</label>}
         {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
         <Disclosure className="piko-by-hand" summary="Details">
-          {endpointHere && useEndpoint && <div className="piko-endpoint-details" data-testid="piko-endpoint-details">
+          {endpointHere && useEndpoint && <section className="piko-details-part" data-testid="piko-endpoint-details">
+            <p className="piko-by-hand-head">Where your chats go</p>
             <p>With this endpoint and no sign-in, piko sends your chats to {host} and nowhere else. Commands can still reach the network: piko asks before each one, except in the Auto and Bypass modes. In a terminal, piko can also read web pages, without asking.</p>
             {!!offer.endpoint?.mcp?.length && <p className="muted">Your own MCP servers connect too, when a session starts: {offer.endpoint.mcp.join(', ')}.</p>}
             <p className="muted">Commands piko runs for these chats are not signed in to ACTIVATE, so <code>pw clusters ls</code> there says you are not signed in, even where you are.</p>
-          </div>}
-          {installing && offer.install && <p>It goes in <code>{offer.install.to}</code>{offer.install.kind === 'pw' ? ', with piko beside it' : ''}.</p>}
-          {installing && offer.path && !offer.path.onPath && (offer.path.copy
+          </section>}
+          {installing && offer.install && <section className="piko-details-part">
+          <p className="piko-by-hand-head">What it installs</p>
+          <p>It goes in <code>{offer.install.to}</code>{offer.install.kind === 'pw' ? ', with piko beside it' : ''}.</p>
+          {offer.path && !offer.path.onPath && (offer.path.copy
             ? <><p className="muted">{offer.path.file
                 ? <>To use piko in a new terminal too, add this line to <code>{offer.path.file}</code> yourself: the Studio leaves that file as it is.</>
                 : <>To use piko in a new terminal too, add this line to your shell&apos;s start file{offer.path.shell ? <> ({offer.path.shell})</> : null} yourself, so it finds <code>{offer.install?.to ?? '~/.local/bin'}</code>.</>}</p>
                 <CopyCodeBlock text={offer.path.line} label="PATH line">{offer.path.line}</CopyCodeBlock></>
             : <><p className="muted">&quot;Also use piko in a terminal&quot; adds this line to <code>{offer.path.file}</code>. Remove takes it out again.</p>
                 <pre className="piko-path-line">{offer.path.line}</pre></>)}
-          {installing && offer.install?.sha256 && (
+          {offer.install.sha256 && (
             <dl className="piko-facts">
               <dt>SHA-256</dt><dd><code>{offer.install.sha256}</code></dd>
               <dt>Signed</dt><dd>{offer.install.signedBy ?? (offer.install.kind === 'pw' ? "Not signed by a developer certificate yet. The Studio checks it against the platform's signed list before it runs anything." : 'Not signed by a developer certificate yet. The Studio checks the SHA-256 above before it runs anything.')}</dd>
             </dl>
           )}
-          {installing && offer.install?.note && <p className="muted">{offer.install.note}</p>}
-          <PikoLinks version={offer.install?.pikoVersion ?? offer.installed?.pikoVersion} />
-          {installing && offer.byHand && <>
+          {offer.install.note && <p className="muted">{offer.install.note}</p>}
+          <PikoLinks version={offer.install.pikoVersion} />
+          </section>}
+          {!installing && <PikoLinks version={offer.installed?.pikoVersion} />}
+          {installing && offer.byHand && <section className="piko-details-part">
             <p className="piko-by-hand-head">Install it yourself</p>
             <CopyCodeBlock text={offer.byHand.command} label="Install command">{offer.byHand.command}</CopyCodeBlock>
             <p className="muted">{offer.byHand.page ? <>Or download it from <ExternalLink href={offer.byHand.page}>the release page</ExternalLink>. </> : null}The Studio finds piko once it is there, when you come back to this window.</p>
-          </>}
+          </section>}
         </Disclosure>
       </>}
       {progress && (

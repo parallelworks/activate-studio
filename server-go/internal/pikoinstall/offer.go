@@ -17,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
@@ -253,6 +254,13 @@ func (m *Module) State(r *http.Request) Offer {
 func (m *Module) Offered(r *http.Request) bool {
 	s := m.State(r).State
 	return s == StateMissing || s == StateNoModel || s == StateEndpoint
+}
+
+// ReadyHere reports whether piko answers here with an endpoint of its own
+// list, signed in to nothing.
+func (m *Module) ReadyHere(r *http.Request) bool {
+	o := m.State(r)
+	return o.State == StateReady && o.SignIn == "endpoint"
 }
 
 // loginShellPW is a pw on the login shell's PATH, read at most every five
@@ -525,6 +533,11 @@ func (m *Module) useEndpoint(ctx context.Context) (string, error) {
 	m.mu.Unlock()
 	if m.StartEndpoint != nil {
 		if err := m.StartEndpoint(ctx); err != nil {
+			// A folder with too long a path is said as it is: the start
+			// had nothing to try.
+			if pe := (*pwcode.EndpointPathError)(nil); errors.As(err, &pe) {
+				return PhaseStart, err
+			}
 			return PhaseStart, fmt.Errorf("piko has your endpoint, and did not start: %w", err)
 		}
 	}

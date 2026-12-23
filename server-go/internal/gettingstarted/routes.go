@@ -101,7 +101,7 @@ func (m *Module) FactsOf(r *http.Request) Facts {
 	owner := m.owner(r)
 	p := platform.Of(a)
 	f.PWCodeOff = a.Settings.Effective().ChatEngine == "studio"
-	f.PikoOffered = pikoinstall.Of(a).Offered(r)
+	f.PikoOffered, f.PikoReady = pikoinstall.Of(a).Offered(r), pikoinstall.Of(a).ReadyHere(r)
 	localCode := a.Providers.LocalCode != nil && a.Providers.LocalCode(r)
 	if f.Single {
 		f.Platform = (a.Providers.PlatformAvailable != nil && a.Providers.PlatformAvailable(r, "")) || localCode

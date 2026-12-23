@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
 // Install and use: one press installs pw, gives piko the Studio's endpoint
@@ -229,5 +231,16 @@ func TestTheMissingOfferHasTheStudiosEndpoint(t *testing.T) {
 	m.StudioEndpoint = func() *StudioEndpoint { return &StudioEndpoint{URL: "https://llm.northwind.example/v1", Token: "t"} }
 	if o := m.State(r); o.State != StateMissing || o.Endpoint == nil || o.Endpoint.Host != "llm.northwind.example" || !o.Endpoint.Carries {
 		t.Fatalf("with one: %+v", o)
+	}
+}
+
+// A start with no folder short enough for its socket says that, as it is.
+func TestInstallAndUseSaysAFolderTooLong(t *testing.T) {
+	skipWindows(t)
+	m, mux, _ := installUseBed(t)
+	m.StartEndpoint = func(context.Context) error { return &pwcode.EndpointPathError{N: 121, Max: 70} }
+	call(mux, "POST", "/api/piko/install", `{"install":true,"useEndpoint":true}`)
+	if p := wait(t, m); p.Phase != PhaseFailed || p.Step != PhaseStart || p.Error != "piko could not start: this Studio's folder has too long a path (121 characters, 70 at most)." {
+		t.Fatalf("%+v", p)
 	}
 }
