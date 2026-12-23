@@ -34,7 +34,7 @@ Libraries in GUFI's format keep inodes as text, as GUFI's schema has them, and t
 ### Chat fixes (#1212, #1266, #1268, #1286, #1294, #1302)
 
 - The Assistant lists the models an organization shares with a person, as the Code page does, with the person's allocations to bill them to (#1268).
-- Every message sent while a new chat is being made, or while a reply is written, is kept in the chat in the order it was sent, with its attachments, also after a reload, and piko or an outside harness is sent all of them. In v1.235 a message sent while a new chat was being made was lost, and messages sent while a reply was being written could be missing from the saved chat (#1266, #1302).
+- Every message sent while a new chat is being made, or while a reply is written, is kept in the chat in the order it was sent, with its attachments, also after a reload, and piko or an outside harness is sent all of them. A message that failed goes again only with **Retry** of its turn. In v1.235 a message sent while a new chat was being made was lost, and messages sent while a reply was being written could be missing from the saved chat (#1266, #1302).
 - **Retry** stays under a message while no model is chosen, and sends it once one is. The message had to be written again before (#1212).
 - **Stop** on a chat run by an outside harness always stops the harness too. Now and then its turn ran on (#1286).
 - **Set up for me** says that a client certificate may be missing also where the machine's curl met the Studio's refusal while sending its request. It said only that curl could not reach the Studio before (#1294).
