@@ -1,6 +1,7 @@
 import { ReactElement, useEffect, useState } from 'react'
 import { Button, Disclosure } from '@parallelworks/ui'
 import { Streamdown } from 'streamdown'
+import { markdownRehypePlugins } from '../ownOriginImages'
 import { api, IndexStatus, onAbout, onWhatsNew } from '../api'
 import { aiOn, useAppConfig } from '../config'
 import { transfersPresent } from '../transferApi'
@@ -203,13 +204,13 @@ export function HelpView() {
           ) : current === null ? (
             <>
               <h1>{cfg.appName}</h1>
-              <div className="md-body"><Streamdown>{intro}</Streamdown></div>
+              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{intro}</Streamdown></div>
               <p className="muted help-hint">Each section in the left rail covers one part of the application.{aiEnabled && ' The assistant reads this same guide, so asking it "how do I…" works too.'}</p>
             </>
           ) : (
             <>
               <h1>{current.title}</h1>
-              <div className="md-body"><Streamdown>{current.body}</Streamdown></div>
+              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{current.body}</Streamdown></div>
               {current.title === GETTING_STARTED_PAGE && <ShowChecklist />}
               {current.title.toLowerCase().includes('index') && (
                 <div className="help-stats">

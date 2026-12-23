@@ -899,18 +899,31 @@ index d53aa5cca238d66203867a0711dafe73003c9d43..0c5710fcf67a7864d91c59bbee0f0ee2
  		streamingConversationIdRef,
  		backgroundStreamsRef,
 diff --git a/dist/components/MarkdownImpl.js b/dist/components/MarkdownImpl.js
-index 54a056d4382be08b7f94f310c9cd7212d56e07f2..718176d7168da1b34407ce380311768aa9dee7bc 100644
+index 54a056d4382be08b7f94f310c9cd7212d56e07f2..f757616ced961772eed8bbc4e589555742474e90 100644
 --- a/dist/components/MarkdownImpl.js
 +++ b/dist/components/MarkdownImpl.js
-@@ -9,6 +9,7 @@ import { CachedBlock, processorFor, wholeDocument } from "./markdownCache.js";
+@@ -9,6 +9,8 @@ import { CachedBlock, processorFor, wholeDocument } from "./markdownCache.js";
  import { rehypeCodeBreaks } from "./markdownCodeBreaks.js";
  import { openFence } from "./markdownFence.js";
  import { hasMath, loadedKatex, mightHaveMath, useKatex, withKatex, withMathSyntax } from "./markdownMath.js";
 +import { normalizeMath } from "./mathDelimiters.js";
++import { rehypeOwnOriginImages } from "./ownOriginImages.js";
  import { readIsDark } from "./useCssIsDark.js";
  import { jsx } from "react/jsx-runtime";
  // src/components/MarkdownImpl.tsx
-@@ -195,6 +196,7 @@ function MarkdownImpl({ children, isStreaming, controls, components, httpsImages
+@@ -33,9 +35,9 @@ function loadMermaid() {
+ 	});
+ 	return mermaidLoad;
+ }
+-var rehypePlugins = [...Object.values(defaultRehypePlugins), rehypeCodeBreaks];
++var rehypePlugins = [...Object.entries(defaultRehypePlugins).flatMap(([name, plugin]) => name === "harden" ? [rehypeOwnOriginImages, plugin] : [plugin]), rehypeCodeBreaks];
+ var remarkPlugins = Object.entries(defaultRemarkPlugins).map(([name, plugin]) => name === "gfm" ? [Array.isArray(plugin) ? plugin[0] : plugin, { singleTilde: false }] : plugin);
+-var httpsImagesRehypePlugins = [...Object.entries(defaultRehypePlugins).flatMap(([name, plugin]) => name === "harden" ? [rehypeHttpsImagesOnly, plugin] : [plugin]), rehypeCodeBreaks];
++var httpsImagesRehypePlugins = [...Object.entries(defaultRehypePlugins).flatMap(([name, plugin]) => name === "harden" ? [rehypeHttpsImagesOnly, rehypeOwnOriginImages, plugin] : [plugin]), rehypeCodeBreaks];
+ var CodeContext = createContext({
+ 	copy: true,
+ 	download: "file",
+@@ -195,6 +197,7 @@ function MarkdownImpl({ children, isStreaming, controls, components, httpsImages
  		a: MarkdownLink,
  		...components
  	}), [components]);
@@ -918,7 +931,7 @@ index 54a056d4382be08b7f94f310c9cd7212d56e07f2..718176d7168da1b34407ce380311768a
  	return /* @__PURE__ */ jsx(CodeContext, {
  		value: codeConfig,
  		children: /* @__PURE__ */ jsx("div", {
-@@ -217,7 +219,7 @@ function MarkdownImpl({ children, isStreaming, controls, components, httpsImages
+@@ -217,7 +220,7 @@ function MarkdownImpl({ children, isStreaming, controls, components, httpsImages
  				rehypePlugins: httpsImagesOnly ? httpsImagesRehypePlugins : rehypePlugins,
  				shikiTheme: CODE_THEMES,
  				components: renderers,
@@ -1227,6 +1240,120 @@ index 0000000000000000000000000000000000000000..12ae620640e9d37daec5c5d8a8d94d99
 +	} : null;
 +}
 +export { normalizeMath };
+diff --git a/dist/components/ownOriginImages.js b/dist/components/ownOriginImages.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b9ab2c3ac423599c84a8b5caffefd5bd8ea1350
+--- /dev/null
++++ b/dist/components/ownOriginImages.js
+@@ -0,0 +1,108 @@
++// src/components/ownOriginImages.ts
++/**
++* Images in Markdown whose address is this Studio's own make no request.
++*
++* An answer, a task's text or a library file is text the Studio did not
++* write, and an image in it is fetched as soon as it is drawn, by the
++* browser, signed in as the person. With an address of the Studio (written
++* out, or relative: /x, x, ./x, ../x, //host, \\host) that is a GET of any
++* of its routes, among them the one that passes a request on to a person's
++* running app. rehype-harden blocked a relative one until 1.1.12 (v1.235);
++* this blocks it again, wherever it comes from, and draws the same
++* "[Image blocked: …]" in its place. An image from another website is left
++* as it was, and data: images are rehype-harden's to judge.
++*
++* Two kinds the Studio itself tells a model to write still show, told apart
++* by their address alone: /api/kb/raw?path= and /api/kb/pdf-page?path= (a
++* library file, or a page of one, read and drawn by LibraryImage) and
++* /?embed= (a live viewer, drawn by EmbedFrame in a frame of its own; its
++* address names what to show, the Studio's page loads it).
++*
++* This is the Studio's patch; web/src/ownOriginImages.ts is the same code,
++* for the Markdown the Studio draws itself. Here it is for the package's
++* Markdown: the chat's answers, piko's, approvals and file previews. It
++* runs after rehype-raw and rehype-sanitize, so it sees raw HTML as the
++* page would, and just before rehype-harden.
++*/
++/** rehype-harden's own look for a blocked image (its DEFAULT_BLOCKED_IMAGE_CLASS). */
++var BLOCKED_CLASS = "inline-block bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 px-3 py-1 rounded text-sm";
++/** Whether the browser would ask this Studio for an address: one with no
++*  scheme (relative, or //host, \\host) or of its own origin. One it cannot
++*  read asks nothing, and is blocked as well. */
++function asksTheStudio(raw) {
++	const s = raw.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "").replace(/[\t\n\r]/g, "");
++	if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) return true;
++	const origin = typeof location === "undefined" ? null : location.origin;
++	try {
++		return new URL(s).origin === origin;
++	} catch {
++		return true;
++	}
++}
++/** A library file, a page of one, or a live viewer: the Studio's own. */
++function studiosOwnImage(raw) {
++	if (typeof location === "undefined") return false;
++	let u;
++	try {
++		u = new URL(raw, location.href);
++	} catch {
++		return false;
++	}
++	if (u.origin !== location.origin) return false;
++	if (u.pathname === "/api/kb/raw" || u.pathname === "/api/kb/pdf-page") return u.searchParams.has("path");
++	return u.pathname === "/" && u.searchParams.has("embed");
++}
++function blocked(raw) {
++	return typeof raw === "string" && asksTheStudio(raw) && !studiosOwnImage(raw);
++}
++/** The addresses in a srcset, as hast keeps it (a list) or as written. */
++function srcSetUrls(v) {
++	return (Array.isArray(v) ? v.map(String) : typeof v === "string" ? v.split(",") : []).map((c) => c.trim().split(/\s+/)[0]).filter(Boolean);
++}
++/** The properties that load an address when the element is drawn. */
++var LOADS = {
++	img: ["src"],
++	source: ["src"],
++	video: ["src", "poster"],
++	audio: ["src"],
++	track: ["src"],
++	input: ["src"],
++	embed: ["src"],
++	iframe: ["src"],
++	object: ["data"],
++	image: ["href", "xLinkHref"],
++	feImage: ["href", "xLinkHref"]
++};
++function walk(node) {
++	const kids = node.children;
++	if (!kids) return;
++	for (let i = 0; i < kids.length; i++) {
++		const n = kids[i];
++		if (n.type === "element" && n.tagName && n.properties) {
++			const p = n.properties;
++			const srcSetBlocked = "srcSet" in p && srcSetUrls(p.srcSet).some(blocked);
++			if (n.tagName === "img" && (blocked(p.src) || srcSetBlocked && typeof p.src !== "string")) {
++				const alt = typeof p.alt === "string" && p.alt ? p.alt : "No description";
++				kids[i] = {
++					type: "element",
++					tagName: "span",
++					properties: { className: BLOCKED_CLASS.split(" ") },
++					children: [{
++						type: "text",
++						value: `[Image blocked: ${alt}]`
++					}]
++				};
++				continue;
++			}
++			for (const key of LOADS[n.tagName] ?? []) if (blocked(p[key])) delete p[key];
++			if ((n.tagName === "img" || n.tagName === "source") && srcSetBlocked) delete p.srcSet;
++		}
++		walk(n);
++	}
++}
++function rehypeOwnOriginImages() {
++	return (tree) => {
++		walk(tree);
++	};
++}
++export { asksTheStudio, rehypeOwnOriginImages, studiosOwnImage };
 diff --git a/dist/components/search.js b/dist/components/search.js
 index 3360d95ee901a391d9b4c37de1a08f68c3afba93..f42608a971dea919a021c0199d80558ca3749964 100644
 --- a/dist/components/search.js

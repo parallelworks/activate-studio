@@ -21,7 +21,7 @@ overrides:
   katex@<0.18.2: ^0.18.2
 
 patchedDependencies:
-  '@parallelworks/ui@0.173.1': f375f8e0f89dec092736430f3471e15548d79ff5d60a9a58a95262c4de2bd6ab
+  '@parallelworks/ui@0.174.1': facf0bb5d57a3112cd5d89adc9aaae625f34a899154d204c7c4d616656355f2d
 
 importers:
 
@@ -39,8 +39,8 @@ importers:
         specifier: 0.10.0
         version: 0.10.0
       '@parallelworks/workflow-parser':
-        specifier: ^0.9.0
-        version: 0.9.0
+        specifier: ^0.9.1
+        version: 0.9.1
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
@@ -122,16 +122,16 @@ importers:
         version: 1.7.0
       '@parallelworks/piko':
         specifier: 0.13.0
-        version: 0.13.0(@parallelworks/problem@0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1)))(@parallelworks/ui@0.173.1(patch_hash=f375f8e0f89dec092736430f3471e15548d79ff5d60a9a58a95262c4de2bd6ab)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1))(openapi-fetch@0.17.0)(react@19.3.1)(swr@2.5.1(react@19.3.1))(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))
+        version: 0.13.0(@parallelworks/problem@0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1)))(@parallelworks/ui@0.174.1(patch_hash=facf0bb5d57a3112cd5d89adc9aaae625f34a899154d204c7c4d616656355f2d)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1))(openapi-fetch@0.17.0)(react@19.3.1)(swr@2.5.1(react@19.3.1))(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))
       '@parallelworks/problem':
         specifier: ^0.7.0
         version: 0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))
       '@parallelworks/ui':
-        specifier: 0.173.1
-        version: 0.173.1(patch_hash=f375f8e0f89dec092736430f3471e15548d79ff5d60a9a58a95262c4de2bd6ab)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
+        specifier: 0.174.1
+        version: 0.174.1(patch_hash=facf0bb5d57a3112cd5d89adc9aaae625f34a899154d204c7c4d616656355f2d)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
       '@parallelworks/workflow-parser':
-        specifier: ^0.9.0
-        version: 0.9.0
+        specifier: ^0.9.1
+        version: 0.9.1
       '@streamdown/math':
         specifier: ^1.1.0
         version: 1.1.0(react@19.3.1)
@@ -328,9 +328,8 @@ packages:
     resolution: {integrity: sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg==}
     engines: {node: '>=6.9.0'}
 
-  '@base-ui/react@1.9.0':
-    resolution: {integrity: sha512-S8CSYosASBKtpL8SWUfS78rFElfLijiCgA7oHOK22jCJ95FULsYyKwBNFOgudt0RA+/7yNc7F81bOvQnRgbBiQ==}
-    engines: {node: '>=14.0.0'}
+  '@base-ui/react@1.10.0':
+    resolution: {integrity: sha512-2Q9d8oJc8kLosXENpQrEknEKWq21CRn/Ow9IPR1JeCWryZAse3mnfzLnKIhH4qbePSenfFP8rUuSG8lhCknBBg==}
     peerDependencies:
       '@date-fns/tz': ^1.2.0
       '@types/react': ^17 || ^18 || ^19
@@ -345,8 +344,8 @@ packages:
       date-fns:
         optional: true
 
-  '@base-ui/utils@0.5.0':
-    resolution: {integrity: sha512-dYGGcEttjkYiMoa5nHm8vLaJ2UcuTWxo3BFAwOYXeRg/q7UVVvA6cacEIXEs3FgBfK1CGtW1ptElqs7wsx+t9A==}
+  '@base-ui/utils@0.6.0':
+    resolution: {integrity: sha512-zLmpsv3so/UFg9AwCFWKUHKQFwltkotaozIlfOYgSqlyIwTyaMwHijpcLZicXcuxiz5hxeeIVBA4IGjoRQ/vhQ==}
     peerDependencies:
       '@types/react': ^17 || ^18 || ^19
       react: ^17 || ^18 || ^19
@@ -1041,8 +1040,8 @@ packages:
       use-intl:
         optional: true
 
-  '@parallelworks/ui@0.173.1':
-    resolution: {integrity: sha512-Vfx5e/y4E1wJbUI9mhDxqOr79B5xltgukkhBSnFW7vJWBDtLaHL8Ov5u8bimgMqnDJZKZmtlrYrW/bliRm6w7w==}
+  '@parallelworks/ui@0.174.1':
+    resolution: {integrity: sha512-pL7ip2w5StIjkNHzfbZ7fZBcKtxmrV8u7IL1g1fZe9Mzak2xfGcuEsBjKVSa2rop82mbwNBo8WWhflwb9f0WKw==}
     peerDependencies:
       '@streamdown/math': ^1.0.4
       '@streamdown/mermaid': ^1.0.4
@@ -1061,8 +1060,8 @@ packages:
       monaco-editor:
         optional: true
 
-  '@parallelworks/workflow-parser@0.9.0':
-    resolution: {integrity: sha512-XJHqVfwEbgfHpmkZM6k8kMayGPCOKyX/3ql+9FifaV9aSKwdM+tZe5IjrwMisjUWQvGJeUBARoq+N+TwsE8xPQ==}
+  '@parallelworks/workflow-parser@0.9.1':
+    resolution: {integrity: sha512-PhxbHKm/HoB/8OeVqHutHxxAMfGD5EKA+6u7ePqRhg8WJM0T0ET4lRNGHEqQz9rafRE07D8wYct67YX5oGvsJQ==}
 
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
@@ -2424,8 +2423,8 @@ packages:
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
 
-  js-yaml@5.6.0:
-    resolution: {integrity: sha512-fF1WnlbTX3gxmLf3gjj8qXnXFVMA1E7UcYQeUhI+FwyvAVE5kxaGqJWBIqBVyyxItIGfo3wU3xRzBJxR6iSG1g==}
+  js-yaml@5.6.1:
+    resolution: {integrity: sha512-4JvNA7WykflevZVCbqF7eXF6rlAf6MJnjaHtglP4ZL5IILblKtqDvlrQPoGZ9UayRXn+C8SRMCMj7YV7YJlPrw==}
     hasBin: true
 
   jsdom@26.1.0:
@@ -3477,10 +3476,10 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@base-ui/react@1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@base-ui/react@1.10.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@babel/runtime': 8.0.7
-      '@base-ui/utils': 0.5.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@base-ui/utils': 0.6.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@floating-ui/react-dom': 2.1.9(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@floating-ui/utils': 0.2.12
       react: 19.3.1
@@ -3491,7 +3490,7 @@ snapshots:
       '@types/react': 19.3.3
       date-fns: 4.4.0
 
-  '@base-ui/utils@0.5.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@base-ui/utils@0.6.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@babel/runtime': 8.0.7
       '@floating-ui/utils': 0.2.12
@@ -4086,10 +4085,10 @@ snapshots:
 
   '@novnc/novnc@1.7.0': {}
 
-  '@parallelworks/piko@0.13.0(@parallelworks/problem@0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1)))(@parallelworks/ui@0.173.1(patch_hash=f375f8e0f89dec092736430f3471e15548d79ff5d60a9a58a95262c4de2bd6ab)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1))(openapi-fetch@0.17.0)(react@19.3.1)(swr@2.5.1(react@19.3.1))(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))':
+  '@parallelworks/piko@0.13.0(@parallelworks/problem@0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1)))(@parallelworks/ui@0.174.1(patch_hash=facf0bb5d57a3112cd5d89adc9aaae625f34a899154d204c7c4d616656355f2d)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1))(openapi-fetch@0.17.0)(react@19.3.1)(swr@2.5.1(react@19.3.1))(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))':
     dependencies:
       '@parallelworks/problem': 0.7.0(react@19.3.1)(use-intl@4.16.2(@types/react@19.3.3)(react@19.3.1))
-      '@parallelworks/ui': 0.173.1(patch_hash=f375f8e0f89dec092736430f3471e15548d79ff5d60a9a58a95262c4de2bd6ab)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
+      '@parallelworks/ui': 0.174.1(patch_hash=facf0bb5d57a3112cd5d89adc9aaae625f34a899154d204c7c4d616656355f2d)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
       '@types/luxon': 3.7.6
       luxon: 3.7.2
       openapi-fetch: 0.17.0
@@ -4102,9 +4101,9 @@ snapshots:
       react: 19.3.1
       use-intl: 4.16.2(@types/react@19.3.3)(react@19.3.1)
 
-  '@parallelworks/ui@0.173.1(patch_hash=f375f8e0f89dec092736430f3471e15548d79ff5d60a9a58a95262c4de2bd6ab)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)':
+  '@parallelworks/ui@0.174.1(patch_hash=facf0bb5d57a3112cd5d89adc9aaae625f34a899154d204c7c4d616656355f2d)(@date-fns/tz@1.5.0)(@streamdown/math@1.1.0(react@19.3.1))(@streamdown/mermaid@1.0.4(react@19.3.1))(@types/react@19.3.3)(date-fns@4.4.0)(katex@0.19.1)(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react-hook-form@7.93.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@base-ui/react': 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@base-ui/react': 1.10.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@daypicker/react': 10.0.3(@types/react@19.3.3)(react@19.3.1)
       '@tanstack/react-virtual': 3.15.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/luxon': 3.7.6
@@ -4137,9 +4136,9 @@ snapshots:
       - date-fns
       - supports-color
 
-  '@parallelworks/workflow-parser@0.9.0':
+  '@parallelworks/workflow-parser@0.9.1':
     dependencies:
-      js-yaml: 5.6.0
+      js-yaml: 5.6.1
       luxon: 3.7.2
       yaml: 2.9.1
 
@@ -5607,7 +5606,7 @@ snapshots:
 
   js-tokens@4.0.0: {}
 
-  js-yaml@5.6.0:
+  js-yaml@5.6.1:
     dependencies:
       argparse: 3.0.4
 

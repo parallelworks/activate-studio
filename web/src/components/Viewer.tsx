@@ -2,6 +2,7 @@ import { ReactElement, Suspense, lazy, useCallback, useEffect, useMemo, useRef, 
 import { Button, Callout, ConfirmModal, EmptyState, IconButton, Loader, TabPanel, Tabs } from '@parallelworks/ui'
 import { RefreshIcon, ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
 import { Streamdown } from 'streamdown'
+import { markdownRehypePlugins } from '../ownOriginImages'
 import { statusOf } from '../requestErrors'
 import { api, FOLLOW_MS, itemOf, statPath, withLibrary, FileContent, type FileStat, type OfficeBlock, type OfficeOutline, type TextSaved } from '../api'
 import { useWatch } from '../live'
@@ -169,7 +170,7 @@ function PagedPreview({ path, version, office, noOutline, markdown, recheck, onU
       <div className="pad">
         <p className="muted">Page images cannot be made here ({error}), so this is the document's extracted text.</p>
         {markdown
-          ? <div className="md-body"><Streamdown>{fallbackText}</Streamdown></div>
+          ? <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{fallbackText}</Streamdown></div>
           : <pre className="extracted-fallback">{fallbackText}</pre>}
       </div>
     )
