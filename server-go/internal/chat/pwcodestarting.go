@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -29,9 +30,8 @@ type pwStart struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	ahead  *pwStart
-	// msgID is its message, and parent that message's parent: a Retry of
-	// it is a new message with the same parent.
-	msgID, parent string
+	// msgID is its message; again is what a Retry of it is (retryOf).
+	msgID, again string
 	// sent is msgID once it went to the session: the next start's message
 	// goes after it, and need not tell the session of it.
 	sent string
@@ -42,11 +42,11 @@ type pwStart struct {
 
 // recordStart records the person's message and its start together, so
 // that a chat's starts are in the order of its messages.
-func (m *Module) recordStart(record func(), convID, who, msgID, parent string, cancel context.CancelFunc) *pwStart {
+func (m *Module) recordStart(record func(), convID, who, msgID, again string, cancel context.CancelFunc) *pwStart {
 	m.pw.order.Lock()
 	defer m.pw.order.Unlock()
 	record()
-	s := &pwStart{who: who, cancel: cancel, done: make(chan struct{}), msgID: msgID, parent: parent}
+	s := &pwStart{who: who, cancel: cancel, done: make(chan struct{}), msgID: msgID, again: again}
 	m.pw.mu.Lock()
 	if m.pw.starts == nil {
 		m.pw.starts = map[string][]*pwStart{}
@@ -101,23 +101,38 @@ func (m *Module) startSends(s *pwStart) (stopped bool) {
 	return s.stopped
 }
 
-// onItsWay reports whether a message of the chat whose parent is parent is
-// on its way to its session or answered there now: a Retry of it, a new
-// message with the same parent, would send it again.
-func (m *Module) onItsWay(convID, parent string) bool {
+// retryOf is what makes a message a Retry of another: a new message (the
+// ui's Retry sends one) with the same parent, words and attachments.
+// Another with the same parent is a message of its own: one from a
+// second window on the chat, or an edit.
+func retryOf(own sentMessage, parent string) string {
+	return parent + "\x00" + own.content + "\x00" + strings.Join(own.attached, "\x00")
+}
+
+// onItsWay reports whether the message again names (retryOf) is on its
+// way to its session or answered there now: a Retry of it would send it
+// again.
+func (m *Module) onItsWay(convID, again string) bool {
 	m.pw.mu.Lock()
 	defer m.pw.mu.Unlock()
 	for _, s := range m.pw.starts[convID] {
-		if s.parent == parent {
+		if s.again == again {
 			return true
 		}
 	}
 	for _, t := range m.pw.turns[convID] {
-		if t.asked == "p:"+parent {
+		if t.again == again {
 			return true
 		}
 	}
 	return false
+}
+
+// stoppedStart reports whether the person stopped s.
+func (m *Module) stoppedStart(s *pwStart) bool {
+	m.pw.mu.Lock()
+	defer m.pw.mu.Unlock()
+	return s.stopped
 }
 
 // pikoAtWork is what /generating says of a piko message on its way or a

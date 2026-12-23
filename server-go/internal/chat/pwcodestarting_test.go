@@ -329,3 +329,65 @@ func TestGeneratingSaysPikoIsAtWork(t *testing.T) {
 		t.Errorf("after: %v", out)
 	}
 }
+
+// Two windows on one chat, each sending its own first message while the
+// other's starts: the same parent, other words. Neither is a Retry of the
+// other: both go, in their order, once each, to one session.
+func TestTwoWindowsSendingAtOnce(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	reached, release := holdAt(f, "POST /v1/sessions")
+	_, ended := streamFor(t, base, c.ID, "take the tide")
+	awaitClose(t, reached, "the session being made")
+	out := make(chan string, 1)
+	go func() { out <- post(t, base, first(c.ID, "and the moon", true, "userMessageId", "u2")) }()
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+	awaitClose(t, ended, "end of the first window's request")
+	if second := <-out; strings.Contains(second, "event: error") {
+		t.Fatalf("the second window's message: %s", second)
+	}
+	until(t, "both turns to end", func() bool {
+		f.mu.Lock()
+		n := len(f.messages)
+		f.mu.Unlock()
+		return n >= 2 && !m.following(c.ID)
+	})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.created) != 1 || len(f.messages) != 2 || f.messages[0] != "take the tide" || !strings.Contains(f.messages[1], "and the moon") {
+		t.Fatalf("sessions %d, sent %q", len(f.created), f.messages)
+	}
+}
+
+// A message that waits for the one before it, stopped by the person, ends
+// with no error: after their own Stop nothing more is to be said.
+func TestAWaitingMessageStoppedSaysNothing(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	reached, release := holdAt(f, "POST /v1/sessions")
+	defer close(release)
+	_, _ = streamFor(t, base, c.ID, "take the tide")
+	awaitClose(t, reached, "the session being made")
+	out := make(chan string, 1)
+	go func() {
+		out <- post(t, base, first(c.ID, "and the moon", true, "userMessageId", "u2", "parentMessageId", "u1",
+			"messages", []any{map[string]any{"role": "user", "content": "take the tide"}, map[string]any{"role": "user", "content": "and the moon"}}))
+	}()
+	until(t, "the second to wait", func() bool {
+		m.pw.mu.Lock()
+		defer m.pw.mu.Unlock()
+		return len(m.pw.starts[c.ID]) == 2
+	})
+	go func() {
+		if res, err := http.Post(base+"/api/chat/conversations/"+c.ID+"/stop", "application/json", nil); err == nil {
+			res.Body.Close()
+		}
+	}()
+	second := <-out
+	if strings.Contains(second, "event: error") || !strings.Contains(second, `"finishReason":"stopped"`) {
+		t.Fatalf("the stopped message said: %s", second)
+	}
+}

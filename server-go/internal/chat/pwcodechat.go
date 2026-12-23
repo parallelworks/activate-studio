@@ -983,9 +983,10 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// while a new chat was made or a reply was written, and those not sent
 	// before. turnIDs is their ids, the turn's own last.
 	// A Retry of a message on its way, or answered now, is a new message
-	// with its parent: it is not sent again.
-	parent := deref(body.ParentMessageID)
-	if m.onItsWay(convID, parent) {
+	// with its parent, words and attachments: it is not sent again.
+	_, retried, _ := sentWith(body.Messages)
+	again := retryOf(retried, deref(body.ParentMessageID))
+	if m.onItsWay(convID, again) {
 		res.event("error", reqbody.O("message", "This message is on its way to piko already; its reply shows in this chat.", "kind", "pwcode"))
 		return nil
 	}
@@ -997,12 +998,17 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	defer scancel()
 	var own sentMessage
 	var kept []string
-	st := m.recordStart(func() { own, kept = m.recordTurn(r, convID, body, owner) }, convID, userID(r), msgID, parent, scancel)
+	st := m.recordStart(func() { own, kept = m.recordTurn(r, convID, body, owner) }, convID, userID(r), msgID, again, scancel)
 	defer m.endStart(convID, st)
 	ctx, r = sctx, r.WithContext(sctx)
 	if err := waitAhead(ctx, st); err != nil {
 		for _, id := range append(slices.Clone(kept), msgID) {
 			m.Conv.MarkUnsentIn(convID, id, msgID)
+		}
+		// After the person's own Stop, nothing more is to be said.
+		if m.stoppedStart(st) {
+			res.event("done", reqbody.O("finishReason", "stopped", "model", nil))
+			return nil
 		}
 		res.event("error", reqbody.O("message", pwSaid("the message before it is still on its way"), "kind", "pwcode"))
 		return nil
@@ -1020,6 +1026,11 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			for _, id := range turnIDs {
 				m.Conv.MarkUnsentIn(convID, id, msgID)
 			}
+		}
+		// Stopped by the person before it went: nothing more is to be said.
+		if m.stoppedStart(st) {
+			res.event("done", reqbody.O("finishReason", "stopped", "model", nil))
+			return nil
 		}
 		// pw code where it would go is not signed in: what to do, and the
 		// machine, which Check again asks afresh.
@@ -1223,7 +1234,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// The turn runs on past the request, so its reply is recorded when the
 	// person has left; the request writes its events while it lasts.
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pwcodeTurnLimit)
-	turn := &pwTurn{m: m, res: res, convID: convID, link: link, parent: body.UserMessageID, asked: "p:" + parent, started: time.Now(), done: make(chan struct{}), spaceChanged: m.workspaceSpace(r, link),
+	turn := &pwTurn{m: m, res: res, convID: convID, link: link, parent: body.UserMessageID, again: again, started: time.Now(), done: make(chan struct{}), spaceChanged: m.workspaceSpace(r, link),
 		client: t.client, key: m.viewerPlatformKey(r), machine: firstNonEmpty(relayName(link), agentSiteName(t.site))}
 	if !t.relay {
 		turn.cluster = m.clusterOfTarget(t)
@@ -1290,9 +1301,9 @@ type pwTurn struct {
 	// the chat keeps may have changed since.
 	link   *conversations.PWCodeLink
 	parent *string
-	// asked is "p:" and the parent of the person's message it answers,
-	// for a turn a chat's message started ("" for another).
-	asked   string
+	// again is what a Retry of the message it answers is (retryOf), for
+	// a turn a chat's message started ("" for another).
+	again   string
 	id      string
 	started time.Time
 	done    chan struct{}
