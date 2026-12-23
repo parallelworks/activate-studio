@@ -38,7 +38,8 @@ Libraries in GUFI's format keep inodes as text, as GUFI's schema has them, and t
 - **Retry** stays under a message while no model is chosen, and sends it once one is. The message had to be written again before (#1212).
 - **Stop** on a chat run by an outside harness always stops the harness too. Now and then its turn ran on (#1286).
 - **Set up for me** says that a client certificate may be missing also where the machine's curl met the Studio's refusal while sending its request. It said only that curl could not reach the Studio before (#1294).
-- Known in this version: in the Mac and Linux apps, a letter typed in the moment a reply ends can be missed.
+- Known in this version: a letter typed at the moment a reply ends, or as a new chat opens, can be missed.
+- Known in this version: in a new piko chat, click the message box before you type the second message.
 
 ### A search stopped on a system that stopped answering ends at once (#1290)
 
