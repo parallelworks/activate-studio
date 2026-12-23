@@ -865,6 +865,9 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			continue
 		}
 		link := &conversations.PWCodeLink{Site: t.site, Session: id, Workspace: t.workspace, CreatedAt: m.Conv.Now(), MCPURL: url, Persona: t.persona, Picked: t.folderPicked, Endpoint: t.endpoint}
+		if t.endpoint != "" {
+			_, link.EndpointURL = pwSites().Daemon.EndpointURL(id)
+		}
 		if st, err := pwcode.SessionState(ctx, t.client, id); err == nil {
 			link.URL = jsonv.String(jsonv.Path(st, "remoteUrl"))
 			link.Model = jsonv.String(jsonv.Path(st, "model"))
@@ -1037,6 +1040,19 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		var signIn *signInError
 		if errors.As(err, &signIn) {
 			res.event("error", reqbody.O("message", signIn.si.Message, "kind", "pwcode", "signIn", signIn.si))
+			return nil
+		}
+		// The chat's endpoint has another address now, or is gone from
+		// piko's list: nothing went, and the page offers to go on there.
+		if mv := pwcode.EndpointMoved(err); mv != nil {
+			res.event("error", reqbody.O("message", mv.Error(), "kind", "pwcode", "endpoint", mv.JSON()))
+			return nil
+		}
+		// The endpoint daemon found a sign-in in its empty folder: the page
+		// offers to start it again with a new one.
+		var ed *pwcode.EndpointDaemonError
+		if errors.As(err, &ed) {
+			res.event("error", reqbody.O("message", ed.Error(), "kind", "pwcode", "endpointDaemon", reqbody.O("signIn", ed.SignIn)))
 			return nil
 		}
 		// pw code there runs on another ACTIVATE platform: nothing went.

@@ -1,6 +1,9 @@
 package chat
 
 import (
+	"net/http"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
@@ -65,4 +68,39 @@ func endpointWhy(l *conversations.PWCodeLink) string {
 		return "This chat is on your endpoint " + l.Endpoint + ", and this Studio does not run piko for endpoints now, so it is sent nothing."
 	}
 	return ""
+}
+
+// pwcodeEndpointRoutes: going on at an endpoint's new address, and starting
+// the endpoint daemon again where a sign-in was left in its empty folder.
+func (m *Module) pwcodeEndpointRoutes(h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
+	h("POST /api/chat/pwcode/{id}/endpoint/continue", func(w http.ResponseWriter, r *http.Request) error {
+		c, _, err := m.ownPWCode(r)
+		if err != nil {
+			return err
+		}
+		if c.PWCode.Endpoint == "" {
+			return pwErr(409, "This chat is not on an endpoint of piko's.")
+		}
+		now, err := pwSites().Daemon.AcceptEndpointURL(r.Context(), c.PWCode.Session)
+		if err != nil {
+			return pwErr(409, err.Error())
+		}
+		m.Conv.UpdatePWCode(c.ID, c.PWCode.Session, func(l *conversations.PWCodeLink) { l.EndpointURL = now })
+		m.A.Log.Info("piko chat: goes on at its endpoint's new address", "conversation", c.ID, "endpoint", c.PWCode.Endpoint, "host", hostOf(now))
+		return reqbody.OK(w, reqbody.O("endpoint", c.PWCode.Endpoint, "host", hostOf(now)))
+	})
+	h("POST /api/chat/pwcode/endpoint/start-again", func(w http.ResponseWriter, r *http.Request) error {
+		if m.A.Cfg.AuthEnabled() {
+			return pwErr(404, "Not on a Studio several people use.")
+		}
+		s := pwSites()
+		if s == nil || !s.Daemon.EndpointsOn() {
+			return pwErr(409, "This Studio runs no piko for endpoints.")
+		}
+		if _, err := s.Daemon.StartEndpointAgain(r.Context()); err != nil {
+			return pwErr(409, err.Error())
+		}
+		m.A.Log.Info("piko: the endpoint daemon was started again with a new, empty sign-in folder")
+		return reqbody.OK(w, reqbody.O("started", true))
+	})
 }

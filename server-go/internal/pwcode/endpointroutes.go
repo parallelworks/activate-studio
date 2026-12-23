@@ -165,8 +165,13 @@ func (s *Service) endpointRefused(ctx context.Context, method, route string, bod
 	}
 	if sends[key] {
 		// A model changed in a terminal since, or none known: nothing more
-		// is sent.
-		if _, err := s.endpointOf(ctx, rawID); err != nil {
+		// is sent; nor at another address than the chat was sent to.
+		server, err := s.endpointOf(ctx, rawID)
+		if err != nil {
+			return err
+		}
+		id, _ := url.PathUnescape(rawID)
+		if err := s.checkURL(id, server); err != nil {
 			return err
 		}
 	}

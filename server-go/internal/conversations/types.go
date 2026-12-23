@@ -525,6 +525,9 @@ type PWCodeLink struct {
 	// whatever the Studio's sign-in becomes, until the person picks
 	// another model in it.
 	Endpoint string `json:"endpoint,omitempty"`
+	// EndpointURL is the endpoint's address the chat is sent to: where its
+	// session was made, or where the person said to go on.
+	EndpointURL string `json:"endpointUrl,omitempty"`
 	Machine     string `json:"machine,omitempty"`
 	MachineName string `json:"machineName,omitempty"`
 	// HostOf is the machine a relayed chat started on, a resource, when the

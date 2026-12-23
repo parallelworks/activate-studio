@@ -1134,6 +1134,9 @@ func writeErr(w http.ResponseWriter, err error) error {
 	if pe := pwcode.OnAnotherPlatform(err); pe != nil {
 		return writeProblemWith(w, status, msg, "platform", pe.JSON())
 	}
+	if mv := pwcode.EndpointMoved(err); mv != nil {
+		return writeProblemWith(w, http.StatusConflict, mv.Error(), "endpoint", mv.JSON())
+	}
 	return writeProblem(w, status, msg)
 }
 
