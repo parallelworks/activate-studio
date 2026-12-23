@@ -196,14 +196,9 @@ func UUID() string {
 
 func strp(s string) *string { return &s }
 
-// RecordUserTurn is recordUserTurn.
-func (s *Store) RecordUserTurn(conversationID, userMessageID, content string, parentID *string, owner string) {
-	if conversationID == "" {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := iso(s.now())
+// ownedChat is the conversation, made when there is none, with owner as
+// its owner where it has none.
+func (s *Store) ownedChat(conversationID, owner, now string) *Conversation {
 	c := s.find(conversationID)
 	if c == nil {
 		var o *string
@@ -216,6 +211,24 @@ func (s *Store) RecordUserTurn(conversationID, userMessageID, content string, pa
 	if owner != "" && c.OwnerName() == "" {
 		c.Owner = strp(owner)
 	}
+	return c
+}
+
+// RecordUserTurn is recordUserTurn.
+func (s *Store) RecordUserTurn(conversationID, userMessageID, content string, parentID *string, owner string) {
+	s.RecordUserTurnWith(conversationID, userMessageID, content, parentID, owner, nil)
+}
+
+// RecordUserTurnWith is RecordUserTurn for a message with attachments, in
+// the form the page shows them.
+func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string, parentID *string, owner string, attachments json.RawMessage) {
+	if conversationID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := iso(s.now())
+	c := s.ownedChat(conversationID, owner, now)
 	if userMessageID != "" {
 		for i := range c.Messages {
 			if m := &c.Messages[i]; m.ID == userMessageID {
@@ -233,7 +246,7 @@ func (s *Store) RecordUserTurn(conversationID, userMessageID, content string, pa
 		id = UUID()
 	}
 	parentID = afterNotes(c, parentID)
-	c.Messages = append(c.Messages, Message{ID: id, Role: "user", Content: strp(content), ParentID: parentID, Timestamp: now})
+	c.Messages = append(c.Messages, Message{ID: id, Role: "user", Content: strp(content), ParentID: parentID, Timestamp: now, Attachments: attachments})
 	if userMessageID != "" {
 		c.ActiveBranchID = strp(userMessageID)
 	}
@@ -503,6 +516,19 @@ func (s *Store) BeginAnswer(conversationID string) func() {
 			}
 		})
 	}
+}
+
+// WithdrawSteer takes back a steer the reply has not taken in.
+func (s *Store) WithdrawSteer(conversationID, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.steers[conversationID]
+	i := slices.IndexFunc(list, func(x Steer) bool { return x.ID == id })
+	if i < 0 {
+		return false
+	}
+	s.steers[conversationID] = slices.Delete(slices.Clone(list), i, i+1)
+	return true
 }
 
 // QueueSteer is queueSteer.
