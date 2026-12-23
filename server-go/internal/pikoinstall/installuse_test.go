@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,5 +215,19 @@ func TestInstallAndUseTriedAgain(t *testing.T) {
 	}
 	if p := wait(t, m); p.Phase != PhaseDone || started != 2 {
 		t.Fatalf("%+v, started %d times", p, started)
+	}
+}
+
+// Where piko is missing, the offer has the Studio's endpoint by host for
+// Install and use; without one, none.
+func TestTheMissingOfferHasTheStudiosEndpoint(t *testing.T) {
+	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on"})
+	r := httptest.NewRequest("GET", "/api/piko/offer", nil)
+	if o := m.State(r); o.State != StateMissing || o.Endpoint != nil {
+		t.Fatalf("no endpoint: %+v", o)
+	}
+	m.StudioEndpoint = func() *StudioEndpoint { return &StudioEndpoint{URL: "https://llm.northwind.example/v1", Token: "t"} }
+	if o := m.State(r); o.State != StateMissing || o.Endpoint == nil || o.Endpoint.Host != "llm.northwind.example" || !o.Endpoint.Carries {
+		t.Fatalf("with one: %+v", o)
 	}
 }

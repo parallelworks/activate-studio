@@ -222,6 +222,11 @@ func (m *Module) State(r *http.Request) Offer {
 		pl := m.pathLine()
 		o.Path = &pl
 		o.ByHand = &ByHand{Command: "curl -fsSL https://" + m.Host() + "/cli/install.sh | bash"}
+		// The Studio's endpoint, for Install and use: where chats on an
+		// endpoint have a piko of their own (not on Windows).
+		if runtime.GOOS != "windows" {
+			o.Endpoint = m.studioOffered()
+		}
 		return o
 	}
 	o := Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: versionOf(found)}}
