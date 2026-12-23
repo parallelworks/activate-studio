@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -116,9 +117,18 @@ func endpointTrial(t *testing.T, m *Module, pw string, keychain bool) {
 	if got, _ := m.Endpoints(); len(got) != 1 || (keychain && got[0].Token != "keychain") || (!keychain && got[0].Token != "file") {
 		t.Fatalf("the list: %+v", got)
 	}
+	var items []string
 	if keychain {
-		out, err := exec.Command("/usr/bin/security", "find-generic-password", "-s", TokenService, "-a", name).CombinedOutput()
-		t.Logf("the Keychain item (%s, %s): %v %.300s", TokenService, name, err, out)
+		// Where piko keeps it: the items whose attributes name the entry
+		// (attributes only, never a secret).
+		items = keychainItems(name)
+		t.Logf("the Keychain items of %s: %q", name, items)
+		if len(items) == 0 {
+			t.Errorf("no Keychain item names %s", name)
+		}
+		if !slices.Contains(items, TokenService+"|"+name) {
+			t.Errorf("the token is not where the Studio looks for it (%s, %s): %q", TokenService, name, items)
+		}
 	}
 	env := append(m.commandEnv(), "XDG_CONFIG_HOME="+m.configHome())
 	read := func(token string) {
@@ -161,10 +171,37 @@ func endpointTrial(t *testing.T, m *Module, pw string, keychain bool) {
 		t.Errorf("left in the list: %+v", got)
 	}
 	if keychain {
-		if out, err := exec.Command("/usr/bin/security", "find-generic-password", "-s", TokenService, "-a", name).CombinedOutput(); err == nil {
-			t.Errorf("left in the Keychain: %s", out)
+		if left := keychainItems(name); len(left) > 0 {
+			t.Errorf("left in the Keychain: %q", left)
 		}
 	}
+}
+
+// keychainItems is the generic passwords of the login keychain whose
+// service or account names name, as "service|account": from the
+// keychain's attributes, which `security dump-keychain` gives without -d,
+// so no secret is read.
+func keychainItems(name string) []string {
+	out, _ := exec.Command("/usr/bin/security", "dump-keychain").Output()
+	var items []string
+	for _, rec := range strings.Split(string(out), "keychain: ") {
+		if !strings.Contains(rec, `class: "genp"`) {
+			continue
+		}
+		attr := func(k string) string {
+			i := strings.Index(rec, `"`+k+`"<blob>="`)
+			if i < 0 {
+				return ""
+			}
+			v := rec[i+len(k)+len(`""<blob>="`):]
+			return v[:max(strings.Index(v, `"`), 0)]
+		}
+		svce, acct := attr("svce"), attr("acct")
+		if strings.Contains(svce, name) || strings.Contains(acct, name) || strings.Contains(svce, "inference") {
+			items = append(items, svce+"|"+acct)
+		}
+	}
+	return items
 }
 
 // daemonTurn starts pw's daemon with no sign-in, as the Studio's endpoint
