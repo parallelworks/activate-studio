@@ -2,6 +2,58 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.236 (2026-12-23)
+
+### Libraries in GUFI's format are written faster, and a stopped write is finished (#1282, #1274)
+
+Writing a library in GUFI's common format is much faster: 29,000 small files took about 23 minutes and now take about 5. A write stopped partway, by a restart, a crash or **Stop**, is finished by the next one. Before, the library stayed half converted, and the files that write had not reached stayed out of search until they changed again.
+
+- The first write of each converted library after the update takes longer, once: about 3 minutes for 29,000 files. Where the disk has room, it needs a second copy of the library's spread tree for that time, up to about 1.7 GB for 29,000 files. Where it has not, it takes longer still.
+- A folder that cannot be read for a moment during a write keeps its text, and the next write moves it. It lost its words in search before (#1274).
+
+### GUFI's format follows GUFI's published schema (#1187, #1275, #1285, #1289)
+
+Libraries in GUFI's format keep inodes as text, as GUFI's schema has them, and their shards declare vectors with `distance_metric=L2` as the schema does. Shards written before stay as they are and are searched with the new ones, with the same results.
+
+- Going back to v1.235 or earlier is safe for such a library. After going back, press **Rebuild** on it before changing its embedding model (#1187).
+- A library built on a cluster keeps search by meaning when it is written by v1.235 or earlier without a rebuild. Its shards lost their vectors before, until a newer version wrote it again (#1285).
+- A site that writes its own databases with `index-extract` should use one version of it for every step. `index-extract vectors` run again with nothing new to embed reports the vectors it holds, not 0 (#1289).
+
+### piko 0.13.0: Send now, and Plan in the permission picker (#1273, #1279, #1280)
+
+- **Send now.** A message sent while a piko chat's turn runs waits over the message box until the agent's current step ends. It now has **Send now**, which has piko read it at once, as Ctrl+Enter does in piko in a terminal. The same is in a subagent's view. Where a machine's piko is too old for it, the Studio says so in a sentence and the message is read after the current step, as before (#1279, #1280).
+- **/accounts** is first in a piko chat's "/" list and opens the Studio's AI accounts panel (#1279).
+- **Plan** is in a piko chat's permission picker, beside Read only, Accept edits, Auto and Bypass permissions. Where the machine rules it out, it shows the reason (#1273).
+- An approval shows characters its command hides, such as zero-width characters, as marks, and says how many there are (#1273).
+- Answers without math show sooner, and the transcript holds its place as it moves to the latest message (#1273).
+
+### Chat fixes (#1212, #1266, #1268, #1286)
+
+- The Assistant lists the models an organization shares with a person, as the Code page does, with the person's allocations to bill them to (#1268).
+- A message sent while a new chat is being made waits and is sent after the first reply. It was lost before (#1266).
+- **Retry** stays under a message while no model is chosen, and sends it once one is. The message had to be written again before (#1212).
+- **Stop** on a chat run by an outside harness always stops the harness too. Now and then its turn ran on (#1286).
+
+### A search stopped on a system that stopped answering ends at once (#1290)
+
+A search on another system that stopped reading, or answered out of turn, waited for its time limit before it ended, and at times did not end at all. It ends at once when it is stopped, and the requests after it on that system are no longer held up.
+
+### Search, index and window fixes (#1264, #1265, #1269, #1270, #1276)
+
+- The mark that OCR adds to each page it reads no longer shows in snippets. A library indexed again leaves it out of its words and passages (#1264).
+- A file replaced while the index read its folder no longer gets the text of the file it replaced (#1270).
+- A picker's search ignores case in the Linux app where the system's locale is C or POSIX, as on many cluster nodes and containers (#1276).
+- On Linux, the window maximizes to the screen it is on, also after a larger monitor takes the place of the first (#1269).
+- **Stats**, **Corpus topology** says when a library has no folders to draw, and **Settings**, **Assistant**, **Assistant tools** no longer scrolls sideways (#1265).
+
+### The guide has pages for a piko chat and piko's sign-in (#1271)
+
+**A piko chat** and **Sign piko in on a machine** are pages of the guide of their own, right after Assistant. Their words are as they were.
+
+### Builds, tests and dependencies (#1211, #1267, #1272, #1277, #1278, #1281, #1283, #1284, #1287)
+
+Dependencies with published advisories were raised to fixed versions, and several tests that failed by timing were fixed at their cause. The Go tests run with the race checks on main, and the races they found in the server are fixed. A count running in the background could be started twice by **Refresh**, and a map being made again could read as missing for a moment; neither happens now (#1267).
+
 ## v1.235 (2026-12-19)
 
 ### Faster searches in large libraries (#1234, #1235, #1238, #1241)
