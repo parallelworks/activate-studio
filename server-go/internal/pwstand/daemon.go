@@ -67,6 +67,13 @@ import (
 // running session does not say when its turn began, so piko's page queues
 // what is typed in place of steering it).
 //
+// Stop is piko's (/stop): the running turn ends as interrupt ends it, and
+// the session's goal, if one stands, is paused, so the goal starts no turn
+// of its own; with nothing running it answers as stopped. A goal here is
+// set, read, paused, resumed and cleared as /goal does (setting or
+// resuming it starts a turn), but it does not go on to more turns by
+// itself, as piko's checks would.
+//
 // Steering is pw code's: text steered into a running turn is read at its
 // next step, with a user_note event, or at once when asked (direction/now,
 // which ctrl+enter is in piko), cutting the step short and asking again
@@ -102,6 +109,18 @@ type dsession struct {
 	mcp     map[string]*mcpConn
 	mcpDone chan struct{}
 	wake    chan struct{}
+	goal    *dgoal
+}
+
+// dgoal is a session's goal: what it asks for, and whether it is paused.
+type dgoal struct {
+	condition string
+	paused    bool
+	since     time.Time
+}
+
+func (g *dgoal) status() map[string]any {
+	return map[string]any{"active": !g.paused, "paused": g.paused, "checking": false, "elapsedMs": time.Since(g.since).Milliseconds()}
 }
 
 type dnote struct{ id, text string }
@@ -376,6 +395,9 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 			}
 			o["steered"], o["queued"] = steered, queued
 		}
+		if s.goal != nil {
+			o["goal"] = s.goal.status()
+		}
 		d.mu.Unlock()
 		send(w, o)
 	case rest == "" && r.Method == http.MethodDelete, rest == "archive":
@@ -439,6 +461,22 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		}
 		d.mu.Unlock()
 		w.WriteHeader(204)
+	case rest == "stop" && r.Method == http.MethodPost:
+		d.mu.Lock()
+		if s.cancel != nil {
+			s.cancel()
+		}
+		if s.goal != nil {
+			s.goal.paused = true
+		}
+		d.mu.Unlock()
+		w.WriteHeader(204)
+	case rest == "goal" && r.Method == http.MethodPost:
+		var q struct {
+			Args string `json:"args"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		send(w, d.setGoal(s, strings.TrimSpace(q.Args)))
 	case rest == "attach":
 		d.goLive(s)
 		send(w, d.summary(s))
@@ -625,6 +663,45 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// setGoal is /goal with args: a condition sets the goal and starts a turn
+// on it; "" reads it; pause, resume and clear do what they say.
+func (d *daemon) setGoal(s *dsession, args string) map[string]any {
+	d.mu.Lock()
+	g, out, start := s.goal, "", ""
+	switch {
+	case args == "" && g == nil, (args == "pause" || args == "resume" || args == "clear") && g == nil:
+		out = "No goal is set."
+	case args == "":
+		out = "Goal: " + g.condition
+		if g.paused {
+			out += " (paused; /goal resume to pick it back up)"
+		}
+	case args == "pause" && g.paused:
+		out = "The goal is already paused."
+	case args == "pause":
+		g.paused, out = true, "Goal paused; /goal resume to pick it back up."
+	case args == "resume" && !g.paused:
+		out = "This goal is still active: " + g.condition
+	case args == "resume":
+		g.paused, out, start = false, "Goal resumed: "+g.condition, g.condition
+	case args == "clear":
+		s.goal, out = nil, "Goal cleared."
+	default:
+		s.goal = &dgoal{condition: args, since: time.Now()}
+		out, start = "Goal set: "+args, args
+	}
+	res := map[string]any{"output": out}
+	if s.goal != nil {
+		res["condition"], res["status"] = s.goal.condition, s.goal.status()
+	}
+	d.mu.Unlock()
+	if start != "" {
+		d.goLive(s)
+		d.turn(s, start)
+	}
+	return res
 }
 
 // turn starts text as a turn, or queues it behind the one running.
