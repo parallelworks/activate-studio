@@ -186,7 +186,9 @@ func TestAChatMovesOnlyAfterTheSentence(t *testing.T) {
 			t.Fatalf("after the move: %d made there, %d sent here", len(there.created), len(here.messages)-before)
 		}
 		got := fmt.Sprint(there.created[0]["prompt"]) + strings.Join(there.messages, "\n")
-		if !strings.Contains(got, "The first words of this chat") || !strings.Contains(got, "Now there") || there.created[0]["model"] != next {
+		// Every turn goes with it, the one sent before the move included:
+		// nothing the person typed is dropped.
+		if !strings.Contains(got, "The first words of this chat") || !strings.Contains(got, "Still here") || !strings.Contains(got, "Now there") || there.created[0]["model"] != next {
 			t.Fatalf("the new session was not given the chat so far: %v %q", there.created[0], there.messages)
 		}
 		l := m.Conv.Get(c.ID).PWCode

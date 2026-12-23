@@ -181,6 +181,12 @@ func (m *Module) pwcodeMove(w http.ResponseWriter, r *http.Request) error {
 	if confirmed, _ := asked["confirmed"].(bool); !confirmed || shown != where {
 		return reqbody.JSON(w, http.StatusConflict, reqbody.O("error", said, "move", reqbody.O("to", where, "host", host, "sentence", said)))
 	}
+	// What goes is the link to the old session: its id, its page, and two
+	// bookmarks into the chat for it, the last message it saw (LastMessage)
+	// and the turns it was still owed (Owed: two message ids, no text).
+	// The chat's messages, all the person typed, stay in its record; the
+	// next message makes a session with none, which is given every one of
+	// them from the start.
 	m.Conv.UpdatePWCode(c.ID, c.PWCode.Session, func(l *conversations.PWCodeLink) {
 		l.Session, l.LastMessage, l.Owed, l.URL = "", "", nil, ""
 		l.Endpoint, l.EndpointURL, l.Model, l.ModelNote = to, "", model, ""

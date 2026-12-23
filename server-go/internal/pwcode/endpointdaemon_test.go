@@ -31,6 +31,8 @@ type endpointStand struct {
 	asked  []string
 	// noState: a session's state names no model, its record does.
 	noState bool
+	// running: the sessions in a turn, as the list's status says.
+	running map[string]bool
 }
 
 func (d *endpointStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +54,11 @@ func (d *endpointStand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/sessions":
 		rows := []any{}
 		for id := range d.models {
-			rows = append(rows, map[string]any{"id": id})
+			status := "idle"
+			if d.running[id] {
+				status = "running"
+			}
+			rows = append(rows, map[string]any{"id": id, "status": status})
 		}
 		send(w, 200, rows)
 	case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/state") && d.noState:
@@ -697,5 +703,28 @@ func TestContinueIsForTheAddressShown(t *testing.T) {
 	_, err = e.Call(ctx, "POST", "/v1/sessions/e1/messages", jsonv.NewObject("text", "secret"), 0)
 	if mv := EndpointMoved(err); mv == nil || strings.Contains(mv.Error(), "secret-value") || strings.Contains(fmt.Sprint(mv.JSON()), "secret-value") {
 		t.Fatalf("password said: %v", err)
+	}
+}
+
+// The endpoint daemon is idle where none of its sessions is in a turn, and
+// where it is not running at all.
+func TestEndpointSessionsIdle(t *testing.T) {
+	b := newEndpointBed(t, nil)
+	ctx := context.Background()
+	if _, err := CreateSession(ctx, b.s.Endpoint(), endpointSession("inference-server/lab/coder")); err != nil {
+		t.Fatal(err)
+	}
+	if !b.s.EndpointSessionsIdle(ctx) {
+		t.Fatal("idle, and said busy")
+	}
+	b.stand.mu.Lock()
+	b.stand.running = map[string]bool{"e1": true}
+	b.stand.mu.Unlock()
+	if b.s.EndpointSessionsIdle(ctx) {
+		t.Fatal("a turn running, and said idle")
+	}
+	none := &Service{}
+	if !none.EndpointSessionsIdle(ctx) {
+		t.Fatal("no daemon, and said busy")
 	}
 }

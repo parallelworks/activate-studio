@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -762,5 +763,91 @@ func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
 	got2 := strings.Join(b.m.commandEnv(), "\n")
 	if !strings.Contains(got2, "HTTPS_PROXY=http://proxy.example:3128") || !strings.Contains(got2, "SSL_CERT_FILE=/etc/ca.pem") || strings.Contains(got2, "PW_API_KEY") {
 		t.Fatalf("%s", got2)
+	}
+}
+
+// piko reads the address at each call to the model, so piko's entry
+// changes address or models only while no chat on the endpoint answers: a
+// change waits, said in the offer, and is made once they end; a newer one
+// goes instead; a new key alone does not wait; and a hand-over while one
+// answers is done after it.
+func TestFollowWaitsForTheEndpointsChats(t *testing.T) {
+	was, wasLimit := IdlePoll, IdleLimit
+	IdlePoll = 20 * time.Millisecond
+	t.Cleanup(func() { IdlePoll, IdleLimit = was, wasLimit })
+	b := newEndpointBed(t, "")
+	b.m.keychainHere = true
+	ctx := context.Background()
+	if _, err := b.m.Hand(ctx, lab, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.calls(t)
+	var busy atomic.Bool
+	busy.Store(true)
+	b.m.EndpointIdle = func(context.Context) bool { return !busy.Load() }
+	mux := b.routed(t, nil)
+	moved := lab
+	moved.URL = "https://lab2.example.org/v1"
+	b.m.StudioEndpoint = func() *StudioEndpoint { c := moved; return &c }
+	b.m.FollowLater(func() *StudioEndpoint { c := moved; return &c })
+	time.Sleep(200 * time.Millisecond)
+	if calls := b.calls(t); calls[0] != "" {
+		t.Fatalf("changed while a chat answers: %q", calls)
+	}
+	var v endpointsView
+	json.Unmarshal(call(mux, "GET", "/api/piko/endpoints", "").Body.Bytes(), &v)
+	if v.Studio == nil || !strings.Contains(v.Studio.Waiting, "when the chats on it finish") {
+		t.Fatalf("not said: %+v", v.Studio)
+	}
+	// A newer change while it waits goes instead.
+	newer := moved
+	newer.URL = "https://lab3.example.org/v1"
+	b.m.FollowLater(func() *StudioEndpoint { c := newer; return &c })
+	time.Sleep(100 * time.Millisecond)
+	busy.Store(false)
+	if !b.m.Settled(10 * time.Second) {
+		t.Fatal("not settled")
+	}
+	if l := b.list(t); l["lab"]["url"] != "https://lab3.example.org/v1" {
+		t.Fatalf("after the chats ended: %v", l)
+	}
+	v = endpointsView{}
+	json.Unmarshal(call(mux, "GET", "/api/piko/endpoints", "").Body.Bytes(), &v)
+	if v.Studio.Waiting != "" {
+		t.Fatalf("still said waiting: %+v", v.Studio)
+	}
+	b.calls(t)
+	// A new key alone changes no address: it does not wait.
+	busy.Store(true)
+	rekeyed := newer
+	rekeyed.Token = "tok-new"
+	b.m.FollowLater(func() *StudioEndpoint { c := rekeyed; return &c })
+	settled := b.m.Settled(10 * time.Second)
+	calls := strings.Join(b.calls(t), "\n")
+	tok, _ := os.ReadFile(b.m.readHanded()["lab"].File)
+	if !settled || !strings.Contains(calls, "auth lab|tok-new|") && strings.TrimSpace(string(tok)) != "tok-new" {
+		t.Fatalf("a new key waited: %q %q", calls, tok)
+	}
+	// A hand-over with a new address while a chat answers: done after.
+	other := rekeyed
+	other.URL = "https://lab4.example.org/v1"
+	if name, err := b.m.Hand(ctx, other, ""); err != nil || name != "lab" {
+		t.Fatalf("hand: %q %v", name, err)
+	}
+	if l := b.list(t); l["lab"]["url"] != "https://lab3.example.org/v1" {
+		t.Fatalf("changed while a chat answers: %v", l)
+	}
+	busy.Store(false)
+	if !b.m.Settled(10*time.Second) || b.list(t)["lab"]["url"] != "https://lab4.example.org/v1" {
+		t.Fatalf("after: %v", b.list(t))
+	}
+	// Chats that answer for longer than the limit: said, not done.
+	IdleLimit = 50 * time.Millisecond
+	busy.Store(true)
+	last := other
+	last.URL = "https://lab5.example.org/v1"
+	b.m.FollowLater(func() *StudioEndpoint { c := last; return &c })
+	if !b.m.Settled(10*time.Second) || !strings.Contains(b.m.FollowError(), "were answering for") || b.list(t)["lab"]["url"] != "https://lab4.example.org/v1" {
+		t.Fatalf("over the limit: %q %v", b.m.FollowError(), b.list(t))
 	}
 }

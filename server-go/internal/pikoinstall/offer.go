@@ -84,6 +84,9 @@ type Module struct {
 	Base string
 	// keychainHere: tests take the macOS way on any system.
 	keychainHere bool
+	// EndpointIdle is whether no session of the endpoint daemon is running,
+	// which the chat module gives: piko's entry changes address only then.
+	EndpointIdle func(ctx context.Context) bool
 
 	// The background changes to piko's entry of the Studio's endpoint.
 	followMu   sync.Mutex
@@ -93,6 +96,7 @@ type Module struct {
 	followRemoving bool
 	followIdle     chan struct{}
 	followErr      string
+	followWaiting  string
 	sums           map[string]string
 
 	// Shown, FindPW and Connected read the Studio; tests replace them.

@@ -245,3 +245,31 @@ func (s *Service) AcceptEndpointURL(ctx context.Context, session, to string) (na
 	}
 	return name, now, s.keepURL(session, name, now)
 }
+
+// EndpointSessionsIdle is whether no session of the endpoint daemon is in a
+// turn (its list's status other than idle): piko reads an endpoint's
+// address at each call to the model, so its list changes address only
+// then. A daemon that is not running has none.
+func (s *Service) EndpointSessionsIdle(ctx context.Context) bool {
+	if s.endpoint == nil {
+		return true
+	}
+	v, err := s.endpoint.call(ctx, http.MethodGet, "/v1/sessions", nil, 0)
+	if err != nil {
+		// No socket: no daemon, and no session running. Another failure
+		// says nothing of its sessions, so it is not idle.
+		sock := s.endpointSock
+		if sock == "" && s.endpointState() != "" {
+			sock = filepath.Join(s.endpointState(), "pw", "code-"+HostKey()+".sock")
+		}
+		_, serr := os.Stat(sock)
+		return sock == "" || errors.Is(serr, os.ErrNotExist)
+	}
+	list, _ := v.([]any)
+	for _, x := range list {
+		if st := jsonv.Str(jsonv.Path(x, "status")); st != "" && st != "idle" {
+			return false
+		}
+	}
+	return true
+}

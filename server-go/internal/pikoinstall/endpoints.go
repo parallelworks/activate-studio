@@ -235,6 +235,11 @@ func (m *Module) Hand(ctx context.Context, e StudioEndpoint, name string) (strin
 			m.writeHanded(all)
 		}
 		err := m.follow(ctx, &e)
+		if errors.Is(err, errEndpointBusy) {
+			// After the chats on it end, in the background.
+			m.FollowLater(func() *StudioEndpoint { c := e; return &c })
+			return have, nil
+		}
 		m.followed(err, "piko still has this endpoint as it was before")
 		return have, err
 	}
@@ -378,6 +383,13 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 		m.setSum(name, sumOf(*e))
 		return nil
 	}
+	// piko reads the address at each call to the model: a turn running on
+	// the endpoint would go on at the new one unasked, or find none while
+	// the entry is made again. So only with no session of the endpoint
+	// daemon running.
+	if m.EndpointIdle != nil && !m.EndpointIdle(ctx) {
+		return errEndpointBusy
+	}
 	if err := m.remove(ctx, name); err != nil {
 		return fmt.Errorf("piko still has this endpoint as it was before: %w", err)
 	}
@@ -422,8 +434,63 @@ func (m *Module) FollowLater(get func() *StudioEndpoint) {
 		if removing && e != nil {
 			m.noteRemove(false)
 		}
-		return m.Follow(ctx, e)
+		return m.followWhenIdle(ctx, func() *StudioEndpoint { return e })
 	})
+}
+
+// errEndpointBusy: a session of the endpoint daemon is running.
+var errEndpointBusy = errors.New("a chat on piko's endpoint is answering")
+
+// IdlePoll is how often a change waiting for the endpoint's chats looks
+// again; IdleLimit how long it waits before it says it did not happen.
+var (
+	IdlePoll  = 2 * time.Second
+	IdleLimit = 30 * time.Minute
+)
+
+// followWhenIdle is Follow, waiting while a chat on the endpoint answers
+// (said in the offer as waiting); a newer change, there meanwhile, goes
+// instead.
+func (m *Module) followWhenIdle(ctx context.Context, get func() *StudioEndpoint) error {
+	defer m.setWaiting("")
+	start := time.Now()
+	for {
+		step, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		err := m.Follow(step, get())
+		cancel()
+		if !errors.Is(err, errEndpointBusy) {
+			return err
+		}
+		m.setWaiting("piko's entry of your endpoint changes when the chats on it finish their turns.")
+		if time.Since(start) > IdleLimit {
+			return fmt.Errorf("piko still has this endpoint as it was before: chats on it were answering for %s; hand it over again to try once they end", IdleLimit)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(IdlePoll):
+		}
+		m.followMu.Lock()
+		newer := m.followNext != nil
+		m.followMu.Unlock()
+		if newer {
+			return nil
+		}
+	}
+}
+
+func (m *Module) setWaiting(s string) {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	m.followWaiting = s
+}
+
+// FollowWaiting is the change of piko's entry that waits for the chats on
+// the endpoint, "" for none.
+func (m *Module) FollowWaiting() string {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	return m.followWaiting
 }
 
 // RemoveHandedLater is RemoveHanded in the background, as FollowLater. It
@@ -437,6 +504,8 @@ func (m *Module) RemoveHandedLater() {
 // removeIfNoted is the removal in the background: only while it is still
 // noted, so a hand-over made since keeps its entry.
 func (m *Module) removeIfNoted(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	listMu.Lock()
 	defer listMu.Unlock()
 	name := m.Handed()
@@ -503,9 +572,9 @@ func (m *Module) later(removing bool, op func(context.Context) error) {
 			if holdFollow != nil {
 				holdFollow()
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			err := op(ctx)
-			cancel()
+			// Each change sets its own limits: one may wait for the
+			// endpoint's chats.
+			err := op(context.Background())
 			m.followed(err, "")
 			if err != nil {
 				m.log("piko: its entry of the Studio's endpoint did not follow it", "error", err)

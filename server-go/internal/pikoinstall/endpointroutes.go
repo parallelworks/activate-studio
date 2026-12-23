@@ -31,6 +31,9 @@ type studioOffered struct {
 	// Failed is the last change to piko's entry that did not work, which
 	// handing it over again tries afresh.
 	Failed string `json:"failed,omitempty"`
+	// Waiting is a change of piko's entry that waits for the chats on the
+	// endpoint to finish their turns.
+	Waiting string `json:"waiting,omitempty"`
 }
 
 func (m *Module) studioOffered() *studioOffered {
@@ -48,7 +51,7 @@ func (m *Module) studioOffered() *studioOffered {
 			keeps = "keychain"
 		}
 	}
-	return &studioOffered{Host: e.Host(), Carries: e.Why == "", Why: e.Why, Handed: m.Handed(), Keeps: keeps, Kept: e.Kept, Failed: m.FollowError()}
+	return &studioOffered{Host: e.Host(), Carries: e.Why == "", Why: e.Why, Handed: m.Handed(), Keeps: keeps, Kept: e.Kept, Failed: m.FollowError(), Waiting: m.FollowWaiting()}
 }
 
 type handBody struct {
