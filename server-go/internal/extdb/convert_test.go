@@ -718,6 +718,20 @@ func TestConvertTreeWritesOnlyTheFoldersThatChanged(t *testing.T) {
 	if rep, err = ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 4 || rep.Error != "" {
 		t.Fatalf("a record deleted from a shard: %v (%+v)", err, rep)
 	}
+	// One whose ext_vectors is gone whole, as v1.235 wrote shards without
+	// them: the spread tree has its files' vectors, so it gets them back.
+	if out, err := exec.Command(filepath.Join(bin, "gufi_sqlite3"), vecShard, "DROP VIEW IF EXISTS ext_vectors_v; DROP TABLE ext_vectors;").CombinedOutput(); err != nil || strings.Contains(string(out), "Error") {
+		t.Fatalf("dropping ext_vectors: %v %s", err, out)
+	}
+	if _, v, ok := shardReads(vecShard); v || !ok {
+		t.Fatalf("ext_vectors still there (%v) or the shard does not read (%v)", v, ok)
+	}
+	if rep, err = ConvertTree(context.Background(), tree, o); err != nil || rep.Vectors != 2 || rep.Error != "" {
+		t.Fatalf("a shard without ext_vectors: %v (%+v)", err, rep)
+	}
+	if _, v, _ := shardReads(vecShard); !v {
+		t.Error("the shard without ext_vectors did not get them back")
+	}
 	// db.db written again with no Studio tables (by GUFI alone, say): a
 	// mode that puts a file in another shard, an mtime that no longer
 	// matches its text, a file gone. The folder is written as db.db has it.
@@ -764,5 +778,70 @@ func TestConvertTreeWritesOnlyTheFoldersThatChanged(t *testing.T) {
 	db.Close()
 	if rep, err = ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 2 || rep.Error != "" {
 		t.Fatalf("a file gone from db.db: %v (%+v)", err, rep)
+	}
+}
+
+// As root, where each shard is given the owner and group of its files: a
+// library of files of two owners and two groups has its shards so owned,
+// and a second write with nothing changed writes none of them.
+func TestConvertTreeAsRootKeepsShardsOfManyOwners(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root, to give shards away")
+	}
+	bin := convertBin(t)
+	files := map[string]string{"a.txt": "heron colony", "b.txt": "kestrel survey", "c.txt": "plover chicks", "d.txt": "budget for the observatory", "e.txt": "tern nesting"}
+	src, tree := studioTree(t, bin, files, nil, map[string]int{"a.txt": 1, "c.txt": 2})
+	// Two owners and two groups, as a GUFI run as root records them:
+	// owner-only files of each, one the folder's group may read, one
+	// anyone may.
+	var dgid int64
+	idx := filepath.Join(tree, "db.db")
+	db, _ := sql.Open("sqlite", sqliteuri.File(idx, ""))
+	db.QueryRow("SELECT gid FROM summary WHERE isroot = 1").Scan(&dgid)
+	for _, q := range []string{
+		"UPDATE entries SET uid = 4101, gid = 4201, mode = 33152 WHERE name = 'a.txt'",
+		"UPDATE entries SET uid = 4102, gid = 4202, mode = 33152 WHERE name = 'b.txt'",
+		fmt.Sprintf("UPDATE entries SET uid = 4101, gid = %d, mode = 33184 WHERE name = 'c.txt'", dgid),
+		"UPDATE entries SET uid = 4102, gid = 4202, mode = 33188 WHERE name IN ('d.txt', 'e.txt')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	o := ConvertOptions{Dir: filepath.Join(t.TempDir(), ".extdb"), Source: src, GufiBin: bin, Vectors: true}
+	if rep, err := ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 5 || rep.Error != "" {
+		t.Fatalf("%v (%+v)", err, rep)
+	}
+	before := map[string]os.FileInfo{}
+	for _, s := range shardsIn(t, tree) {
+		fi, err := os.Stat(filepath.Join(tree, s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[s] = fi
+	}
+	want := map[string][2]int64{ShardName(Prefix, ReadNone, 4101, 4201): {4101, 4201}, ShardName(Prefix, ReadNone, 4102, 4202): {4102, 4202}, ShardName(Prefix, ReadGroup, 0, 0): {4101, dgid}, ShardName(Prefix, ReadOther, 0, 0): {4102, 4202}}
+	if len(before) != len(want) {
+		t.Fatalf("shards %v, want %v", before, want)
+	}
+	for s, ug := range want {
+		fi, ok := before[s]
+		if !ok {
+			t.Fatalf("no shard %s (%v)", s, before)
+		}
+		if uid, gid, _ := ownerOf(fi); uid != ug[0] || gid != ug[1] {
+			t.Errorf("%s is owned by %d:%d, want %d:%d", s, uid, gid, ug[0], ug[1])
+		}
+	}
+	rep, err := ConvertTree(context.Background(), tree, o)
+	if err != nil || rep.Files != 5 || rep.Shards != 4 || rep.Error != "" {
+		t.Fatalf("again: %v (%+v)", err, rep)
+	}
+	for s, fi := range before {
+		now, err := os.Stat(filepath.Join(tree, s))
+		if err != nil || !os.SameFile(now, fi) {
+			t.Errorf("nothing changed, yet %s was written again", s)
+		}
 	}
 }

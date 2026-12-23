@@ -169,6 +169,12 @@ type ShardOptions struct {
 	// text and vectors are in its shards alone has them written again only
 	// in the folders an index update wrote the Studio's tables into.
 	Only func(dir string) bool
+	// Artifact is the artifact the spread tree was loaded from. Where it
+	// holds vectors and GufiSqlite3 is set, a folder Only passes by that
+	// has a shard with no ext_vectors is written if the spread tree has
+	// vectors of that shard's files (v1.235 wrote the shards without them,
+	// say). A library with no vectors makes no such lookup.
+	Artifact string
 }
 
 // hasShard says whether a folder holds a shard of the prefix GUFI's
@@ -255,6 +261,8 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 	legacy := Legacy(s.Prefix)
 	vec := o.GufiSqlite3 != "" && !legacy
 	mine := ShardPattern(s.Prefix)
+	// Asked once: whether a kept shard without vectors may be missing some.
+	askVecs := vec && o.Only != nil && o.Artifact != "" && artifactVectors(o.Artifact) > 0
 	spreads := map[string]*sql.DB{}
 	defer func() {
 		for _, db := range spreads {
@@ -288,7 +296,15 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 				var n int
 				return src != nil && src.QueryRow("SELECT count(*) FROM ext_assets WHERE inode = ? AND mtime = ? AND extra_info IS ?", InodeArg(f.inode), f.mtime, extraInfo).Scan(&n) == nil && n > 0
 			}
-			if kept, ok := shardsCurrent(dir, dbFile, s.Prefix, mine, hasText); ok {
+			var hasVecs func(indexFile) bool
+			if askVecs {
+				hasVecs = func(f indexFile) bool {
+					src := spread(f.inode)
+					var n int
+					return src != nil && src.QueryRow("SELECT EXISTS (SELECT 1 FROM ext_assets a JOIN studio_vectors v ON v.asset_id = a.asset_id WHERE a.inode = ? AND a.mtime = ? AND a.extra_info IS ?)", InodeArg(f.inode), f.mtime, extraInfo).Scan(&n) == nil && n > 0
+				}
+			}
+			if kept, ok := shardsCurrent(dir, dbFile, s.Prefix, mine, hasText, hasVecs); ok {
 				st.Shards, st.Files, st.Vectors = st.Shards+kept.Shards, st.Files+kept.Files, st.Vectors+kept.Vectors
 				return nil
 			}
@@ -389,10 +405,12 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 // the file's mode and owner put in that shard; and the shard has the mode,
 // and where this account could give it them the owner and group, a write
 // would; and a file db.db lists that none of them holds has no text in the
-// spread tree (hasText). A file whose text changed, or that went, or whose
-// mode, owner or group (or the folder's) changed, or a shard or record of
-// one gone, fails it. Its counts are the shards'.
-func shardsCurrent(dir, dbFile, prefix string, mine *regexp.Regexp, hasText func(indexFile) bool) (ShardStats, bool) {
+// spread tree (hasText); and, where hasVecs is given, a shard with no
+// ext_vectors holds no file with vectors there. A file whose text changed,
+// or that went, or whose mode, owner or group (or the folder's) changed, or
+// a shard or record of one gone, or vectors a shard lacks, fails it. Its
+// counts are the shards'.
+func shardsCurrent(dir, dbFile, prefix string, mine *regexp.Regexp, hasText, hasVecs func(indexFile) bool) (ShardStats, bool) {
 	var kept ShardStats
 	files, duid, dgid, err := readDir(dbFile)
 	if err != nil {
@@ -454,6 +472,10 @@ func shardsCurrent(dir, dbFile, prefix string, mine *regexp.Regexp, hasText func
 				first, firstAt = f, at
 			}
 			held[inode] = true
+			if !vecs && hasVecs != nil && hasVecs(f) {
+				good = false
+				break
+			}
 			seen++
 		}
 		good = good && rows.Err() == nil

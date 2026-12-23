@@ -354,7 +354,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 			return fail(fmt.Errorf("removing the vectors of %s: %w", prev, err))
 		}
 	}
-	opts := ShardOptions{Ctx: ctx}
+	opts := ShardOptions{Ctx: ctx, Artifact: artifact}
 	if moveVecs {
 		opts.GufiSqlite3 = sqlite3
 	}
