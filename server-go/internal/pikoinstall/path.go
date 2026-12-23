@@ -32,9 +32,13 @@ type PathLine struct {
 	// Copy: the Studio writes no file (a link, a file it cannot write, or a
 	// shell other than zsh, bash and fish) and gives the line to copy.
 	Copy bool `json:"copy,omitempty"`
-	// path is File with the home folder spelled out.
+	// Added: the Studio's line is in File.
+	Added bool `json:"added,omitempty"`
+	// path is File with the home folder spelled out; dir is the folder the
+	// line puts on the PATH.
 	path string
 	fish bool
+	dir  string
 }
 
 // Shells is what PathFor needs to know of the account.
@@ -59,7 +63,7 @@ func PathFor(s Shells, dir string) PathLine {
 		s.GOOS = runtime.GOOS
 	}
 	home := s.Home
-	p := PathLine{OnPath: onPath(dir, s.PathEnv), Shell: filepath.Base(s.Shell)}
+	p := PathLine{OnPath: onPath(dir, s.PathEnv), Shell: filepath.Base(s.Shell), dir: dir}
 	posix := `export PATH=` + shellWord(home, dir, `\"$`+"`") + `:$PATH"  ` + PathMark
 	switch p.Shell {
 	case "fish":
@@ -185,6 +189,16 @@ func writableFile(f string) bool {
 		return false
 	}
 	return canWrite(f)
+}
+
+// has is whether the Studio's line for this folder is in the file: its
+// line for another folder is not.
+func (p PathLine) has() bool {
+	if p.path == "" || p.Line == "" {
+		return false
+	}
+	b, err := os.ReadFile(p.path)
+	return err == nil && bytes.Contains(b, []byte(p.Line))
 }
 
 // Add puts the line in its file, once.

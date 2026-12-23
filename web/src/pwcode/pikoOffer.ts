@@ -43,10 +43,14 @@ export interface PikoOffer {
    *  the file is a link or not writable, copy is the line to give. */
   /** The PATH line: file is "" for a shell whose start file the Studio
    *  does not write, and copy is set wherever it writes none. */
-  path?: { line: string; file?: string; shell?: string; onPath: boolean; copy?: boolean } | null
-  /** A newer pw on this Studio's platform (`pw upgrade`), looked for at most
-   *  every six hours; why is set where this pw is not ours to update. */
-  update?: { version: string; pikoVersion?: string; notes?: string; why?: string } | null
+  path?: { line: string; file?: string; shell?: string; onPath: boolean; copy?: boolean; added?: boolean } | null
+  /** Another pw on this Studio's platform (`pw upgrade`), looked for at most
+   *  every six hours: a newer one, or an older one (older) where the
+   *  platform went back. why is set where this pw is not ours to update,
+   *  and command is then what to run, as whoever can. */
+  update?: { version: string; pikoVersion?: string; notes?: string; why?: string; command?: string; older?: boolean } | null
+  /** The pw in use is the one the Studio installed, which it may remove. */
+  ours?: boolean
   /** Another program called piko that comes first on the PATH. */
   otherPiko?: string | null
   /** Installing by hand on this computer's system: the one command, and
@@ -81,10 +85,12 @@ export interface PikoInstallProgress {
 /** Sent when the state may have changed: an install, an endpoint saved. */
 export const PIKO_OFFER_EVENT = 'ade:piko-offer-changed'
 
-export async function readPikoOffer(withInstall = false): Promise<PikoOffer> {
+export async function readPikoOffer(withInstall = false, look = false): Promise<PikoOffer> {
   try {
-    // The platform is asked what it would install only for the dialog.
-    const r = await fetch(withInstall ? '/api/piko/offer?install=1' : '/api/piko/offer')
+    // The platform is asked what it would install only for the dialog, and
+    // for a newer pw only while Settings' piko page or the menu is open.
+    const q = [withInstall && 'install=1', look && 'look=1'].filter(Boolean).join('&')
+    const r = await fetch(q ? `/api/piko/offer?${q}` : '/api/piko/offer')
     if (!r.ok) return { state: 'hidden' }
     return await r.json() as PikoOffer
   } catch {

@@ -15,6 +15,8 @@ import { offered, PIKO_USE_ENDPOINT_EVENT, type PikoUseEndpoint, usePikoOffer, t
 import { pickModel } from '../pwcode/newChatPick'
 import { endpointOf } from '../pwcode/endpoints'
 import { PikoOfferRow } from './PikoSetup'
+import { PikoUpdateLine } from './PikoUpdate'
+import { usePikoUpdate } from '../pwcode/pikoUpdate'
 
 /** How the Studio's tools stand in the conversation's pw code session. */
 interface ToolsState { connected: boolean; count: number; error?: string; relay?: boolean; has?: boolean; machineHas?: boolean }
@@ -219,6 +221,8 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
   const [error, setError] = useState('')
   useEffect(() => { if (!open) setError('') }, [open])
   const close = () => setOpen(false)
+  // A newer pw for this computer, looked for while the menu is open.
+  const pikoUpdate = usePikoUpdate(open)
   // pw code answers with its own model, which the composer's picker does
   // not set; the picker is hidden while pw code answers (styles.css).
   const pwModel = session.modelNote
@@ -279,6 +283,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
         </button>
       ))}
       {offer && <PikoOfferRow offer={offer} onStep={close} />}
+      <PikoUpdateLine compact {...pikoUpdate} />
       {pwcode && info.platform && <p className="engine-tools engine-tools-off"><RestartPWCode platform={info.platform} conversationId={conversationId} /></p>}
       {running && <p className="engine-tools engine-tools-off">{REPLY_RUNNING}</p>}
       {error && <p className="engine-tools engine-tools-off" role="alert">{error}</p>}

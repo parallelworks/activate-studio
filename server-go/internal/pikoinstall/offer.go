@@ -52,6 +52,12 @@ type Offer struct {
 	// Endpoint is the Studio's own endpoint, by its host, where piko could
 	// take it.
 	Endpoint *studioOffered `json:"endpoint,omitempty"`
+	// Ours: the pw in use is the one the Studio installed, which Remove may
+	// take away.
+	Ours bool `json:"ours,omitempty"`
+	// Update is a newer pw on this Studio's platform, looked for only where
+	// asked (?look=1: Settings' piko page or the chat's menu is open).
+	Update *Update `json:"update,omitempty"`
 }
 
 // Found is a pw the Studio uses.
@@ -118,6 +124,13 @@ type Module struct {
 	LoginPath func() string
 	// GOOS stands in for runtime.GOOS in tests.
 	GOOS string
+	// ReceiptFile, Running, Upgrade and StopDaemon stand in for the
+	// install's record, the turns the daemon runs, `pw upgrade` and the
+	// daemon's stop in tests.
+	ReceiptFile string
+	Running     func(ctx context.Context) (int, error)
+	Upgrade     func(ctx context.Context, pw, host string) (string, error)
+	StopDaemon  func()
 
 	loginMu      sync.Mutex
 	loginAt      time.Time
@@ -143,6 +156,13 @@ type Module struct {
 	onProgress func(Progress)
 	cancel     context.CancelFunc
 	release    *cachedRelease
+
+	updMu       sync.Mutex
+	looked      looked
+	upd         UpdateProgress
+	updCancel   context.CancelFunc
+	loginPath   string
+	loginPathAt time.Time
 }
 
 type cachedRelease struct {
@@ -241,6 +261,12 @@ func (m *Module) State(r *http.Request) Offer {
 		return o
 	}
 	o := Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: versionOf(found)}}
+	_, o.Ours = m.ours(found)
+	// Whether a new terminal finds it: the line for its folder, and whether
+	// the Studio's line is in that file already.
+	pl := PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH")}, filepath.Dir(found))
+	pl.Added = pl.has()
+	o.Path = &pl
 	if m.Connected(r) {
 		// Signed in as today: the Studio's chat is piko's, and nothing here
 		// changes it.
@@ -601,6 +627,7 @@ func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, 
 		notes = append(notes, Note{Phase: PhaseInstall, Text: in.PikoNote})
 	}
 	login := ""
+	added := pl
 	if pl != nil {
 		report(Progress{Phase: PhasePath})
 		if err := pl.Add(); err != nil {
@@ -608,10 +635,13 @@ func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, 
 			// undo it, and the dialog says so and gives the line.
 			m.log("piko: the PATH line was not added", "file", pl.File, "err", err.Error())
 			notes = append(notes, Note{Phase: PhasePath, Text: "The line was not added to " + pl.File + ": " + err.Error() + "."})
+			added = nil
 		} else {
 			login = m.loginMisses(pl)
 		}
 	}
+	// What was put where, so that Remove takes away that and nothing else.
+	m.keepInstall(in, added)
 	return notes, login, nil
 }
 
@@ -701,13 +731,24 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/piko/offer", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		o := m.State(r)
-		// The platform is asked only for the dialog, after a person's click.
-		if r.URL.Query().Get("install") == "1" {
+		// The platform is asked what it would install only for the dialog,
+		// after a person's click, and for a newer pw only while Settings'
+		// piko page or the chat's menu is open, at most every six hours.
+		q := r.URL.Query()
+		// refresh=1 looks again now, past the six hours.
+		look, fresh := q.Get("look") == "1" || q.Get("refresh") == "1", q.Get("refresh") == "1"
+		if q.Get("install") == "1" || look {
 			if m.otherSite(r) {
 				refuseOtherSite(w)
 				return
 			}
+		}
+		if q.Get("install") == "1" {
 			m.withRelease(r.Context(), &o, false)
+		}
+		if look {
+			m.withUpdate(r.Context(), &o, fresh)
+			m.withLoginPath(&o)
 		}
 		apierr.JSON(w, http.StatusOK, o)
 	})
@@ -753,4 +794,5 @@ func (m *Module) Routes(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "no-store")
 		apierr.JSON(w, http.StatusOK, m.Progress())
 	})
+	m.updateRoutes(mux)
 }
