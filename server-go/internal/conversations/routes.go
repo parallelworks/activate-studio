@@ -256,6 +256,15 @@ func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
 	conv := b.Get("conversationId")
 	id := b.Str("id")
 	text := jsTrim(b.Str("text"))
+	// The person took the message back from the queue: the reply leaves it,
+	// if it has not taken it in yet.
+	if reqbody.Truthy(b.Get("withdraw")) && reqbody.Truthy(conv) && id != "" {
+		cid := reqbody.JSString(conv)
+		if _, err := rt.FindOwn(cid, who); err != nil {
+			return err
+		}
+		return reqbody.OK(w, reqbody.O("withdrawn", rt.Store.WithdrawSteer(cid, id)))
+	}
 	if !reqbody.Truthy(conv) || id == "" || text == "" {
 		return apierr.New(400, "conversationId, id, and text are required")
 	}

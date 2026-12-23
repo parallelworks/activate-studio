@@ -370,20 +370,16 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 	if resume != nil && lastUserIdx >= 0 {
 		used = body.Messages[:lastUserIdx+1]
 	}
-	var lastUser *llm.Message
-	if lastUserIdx >= 0 {
-		lastUser = &raw[lastUserIdx]
-	}
+	// The messages this turn carries; a steer with the text of one of them
+	// is that message, which the page also posted to the reply before it.
+	var carried []string
 	if resume == nil {
-		content := ""
-		if lastUser != nil && lastUser.Content != nil && isJSONString(body.Messages[lastUserIdx], "content") {
-			content = *lastUser.Content
-		}
 		owner := ""
 		if u := user(r); u != nil {
 			owner = u.Username
 		}
-		m.Conv.RecordUserTurn(convID, deref(body.UserMessageID), content, body.ParentMessageID, owner)
+		own, kept := m.recordTurn(r, convID, &body, owner)
+		carried = append(m.Conv.Texts(convID, kept), own.content)
 	}
 
 	onSidecar := m.LLM.IsSidecarModel(model)
@@ -672,7 +668,7 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		markThinking: markThinking, flushCites: flushCites, finish: finish, resume: resume, resumedFrom: &resumedFrom,
 		viewer: viewer, changes: changes, kbChanges: kbChanges, changeKey: changeKey, platform: platform, meta: meta, readerTools: readerTools, hasReader: hasReader,
 		activeGroups: activeGroups, groupsMu: &groupsMu, groupList: groupList, labelScope: labelScope, library: library, pwToolKey: pwToolKey,
-		convID: convID, lastUser: lastUserMsg(messages), effort: effortOf(body.Effort),
+		convID: convID, lastUser: lastUserMsg(messages), carried: carried, carriedAt: time.Now(), effort: effortOf(body.Effort),
 		timing: func(kind string, ms int64, extra string) {
 			switch kind {
 			case "round":

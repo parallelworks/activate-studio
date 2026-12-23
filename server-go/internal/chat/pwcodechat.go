@@ -853,8 +853,8 @@ func pwFresh(created string) bool {
 // pwcodeContext is the conversation the session has not seen, before the
 // person's new message: every earlier turn for a new session, else those
 // after its last reply.
-func pwcodeContext(c *conversations.Conversation, fresh bool, current string) string {
-	return contextBetween(c, contextAfter(c, fresh), "", current)
+func pwcodeContext(c *conversations.Conversation, fresh bool, current ...string) string {
+	return contextBetween(c, contextAfter(c, fresh), "", current...)
 }
 
 // contextAfter is the id of the last message the session has seen, "" for
@@ -871,7 +871,7 @@ func contextAfter(c *conversations.Conversation, fresh bool) string {
 
 // contextBetween is pwcodeContext for the messages after one, up to
 // another ("" for all there are).
-func contextBetween(c *conversations.Conversation, after, upto, current string) string {
+func contextBetween(c *conversations.Conversation, after, upto string, current ...string) string {
 	msgs := c.Messages
 	at := func(id string) int {
 		return slices.IndexFunc(msgs, func(mm conversations.Message) bool { return mm.ID == id })
@@ -889,7 +889,7 @@ func contextBetween(c *conversations.Conversation, after, upto, current string) 
 	for _, mm := range msgs[start:end] {
 		// A fallback note (fallbackNote) is about pw code, not for it. A
 		// message that was not sent is no turn: sent again, it is there.
-		if mm.ID == current || mm.Unsent || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
+		if slices.Contains(current, mm.ID) || mm.Unsent || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
 			continue
 		}
 		who := "The person"
@@ -925,22 +925,7 @@ func contextBetween(c *conversations.Conversation, after, upto, current string) 
 // streamPWCode answers the message with the conversation's pw code session.
 func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody, convID string) error {
 	ctx := r.Context()
-	content, msgID := "", deref(body.UserMessageID)
-	// What the person attached in the chat's composer goes to the session
-	// with the message (pwcodeattach.go).
-	var attached []string
-	for i := len(body.Messages) - 1; i >= 0; i-- {
-		var mm struct {
-			Role          string   `json:"role"`
-			Content       any      `json:"content"`
-			AttachmentIDs []string `json:"attachment_ids"`
-		}
-		if json.Unmarshal(body.Messages[i], &mm) == nil && mm.Role == "user" {
-			content, _ = mm.Content.(string)
-			attached = mm.AttachmentIDs
-			break
-		}
-	}
+	msgID := deref(body.UserMessageID)
 	owner := ""
 	if u := user(r); u != nil {
 		owner = u.Username
@@ -953,7 +938,15 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			return nil
 		}
 	}
-	m.Conv.RecordUserTurn(convID, msgID, content, body.ParentMessageID, owner)
+	// The person's messages this turn brings are kept, and go to the
+	// session as one message, in their order a blank line apart, with what
+	// they attached in the chat's composer (pwcodeattach.go): those sent
+	// while a new chat was made or a reply was written, and those not sent
+	// before. turnIDs is their ids, the turn's own last.
+	own, kept := m.recordTurn(r, convID, body, owner)
+	content, attached, with := m.together(convID, msgID, own, kept)
+	turnIDs := append(with, msgID)
+	m.Conv.SentAgain(convID, with)
 	// machine is the one a first message was to start on, which the chat
 	// does not have yet.
 	machine := ""
@@ -961,7 +954,9 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	may := false
 	fail := func(err error) error {
 		if !may {
-			m.Conv.MarkUnsent(convID, msgID)
+			for _, id := range turnIDs {
+				m.Conv.MarkUnsentIn(convID, id, msgID)
+			}
 		}
 		// pw code where it would go is not signed in: what to do, and the
 		// machine, which Check again asks afresh.
@@ -1086,11 +1081,11 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		return fail(pwErr(409, "This chat went on in another session as the message was sent. Send it again."))
 	}
 	link = c.PWCode
-	carried := pwcodeContext(c, fresh, msgID)
+	carried := pwcodeContext(c, fresh, turnIDs...)
 	// The page takes the message from here, once the session is there; one
 	// with attachments is sent from here, which has them.
 	takes := body.OpensSession && carried == "" && len(attached) == 0
-	opens := body.OpensSession && len(attached) == 0 && slashLine.MatchString(strings.TrimSpace(content))
+	opens := body.OpensSession && len(attached) == 0 && len(with) == 0 && slashLine.MatchString(strings.TrimSpace(content))
 	if opens {
 		// A command takes no turns with it: they go with the first message
 		// sent from the view.

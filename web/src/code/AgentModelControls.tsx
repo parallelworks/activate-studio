@@ -36,7 +36,7 @@ export function claudeNamed(entries: ReturnType<typeof useModelPicker>['entries'
  */
 export function AgentModelControls({ api, platform, machine, machineName, sessionId, claudeReady, canStart, model, modelNames, effort, allocation, account, panel, onPanelChange, onAccounts }: {
   /** The client whose claude-code/models route the picker reads. */
-  api: Pick<PwCodeApi, 'useClaudeModels'>
+  api: Pick<PwCodeApi, 'useClaudeModels' | 'useAntigravityModels'>
   /** The platform models pw code can run, in place of the surrounding
    *  ChatProvider's: a chat's are the Studio's, which may
    *  be an OpenAI-compatible endpoint's that pw code cannot use. */
@@ -68,6 +68,10 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
     machine,
     sessionId,
     claudeReady,
+    // Antigravity is not offered: the Studio passes no Antigravity route on
+    // and does not start a session on one of its models, so the picker
+    // neither asks the machine for them nor lists them.
+    antigravityReady: false,
     canStart,
     account,
     open: panel === 'models',

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
-import type { PwCodeSubagentUsage } from '@parallelworks/piko'
+import type { PwCodeContextUsage, PwCodeSubagentUsage } from '@parallelworks/piko'
 
 /**
  * A pw code session's tokens, as the terminal's pw code counts them, for the
@@ -61,6 +61,9 @@ export interface SessionTokensInput {
   stored?: ReadonlyArray<Counted | null | undefined>
   /** The session's subagents as its machine lists them. */
   subagents?: ReadonlyArray<{ id: string; agentType?: string; description?: string; usage?: PwCodeSubagentUsage }>
+  /** The context in use as the session's record gives it (piko 0.14.0 and
+   *  later), so an idle session says it before its next reply. */
+  context?: PwCodeContextUsage | undefined
 }
 
 const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
@@ -84,11 +87,25 @@ export function parseContextLine(line: string | undefined | null): ContextUse | 
   return { used, limit: limit && limit > 0 ? limit : null, usedText: m[1]!, limitText: limit ? m[2]! : null }
 }
 
+/** An amount as pw code's status line writes it: 812, 30.5K, 1.0M, with
+ *  `~` when estimated. */
+function amountText(v: number, estimated: boolean | undefined): string {
+  const t = v >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}M` : v >= 1_000 ? `${(v / 1_000).toFixed(1)}K` : String(v)
+  return estimated ? `~${t}` : t
+}
+
+/** The record's context in use as the status line would say it; null without one. */
+export function recordContext(c: PwCodeContextUsage | undefined): ContextUse | null {
+  if (!c || !(c.tokens > 0)) return null
+  const limit = c.limit > 0 ? c.limit : null
+  return { used: c.tokens, limit, usedText: amountText(c.tokens, c.tokensEstimated), limitText: limit ? amountText(limit, c.limitEstimated) : null }
+}
+
 /** The session's tokens from what pw code has reported of them. Totals only
  *  grow within a session, so each is the larger of the live and the stored
  *  count: a state frame from before the record was last read, or a record
  *  read before the latest frame, does not take the count back. */
-export function sessionTokens({ live, stored = [], subagents = [] }: SessionTokensInput): SessionTokens {
+export function sessionTokens({ live, stored = [], subagents = [], context }: SessionTokensInput): SessionTokens {
   const counted = [live, ...stored]
   const total = {
     input: Math.max(0, ...counted.map(c => n(c?.inputTokens))),
@@ -120,7 +137,8 @@ export function sessionTokens({ live, stored = [], subagents = [] }: SessionToke
     total,
     main: { input: total.input - theirs.input, output: total.output - theirs.output },
     subagents: subs,
-    context: parseContextLine(live?.usageStatusLine),
+    // The status line when a frame brings one, the latest; else the record's.
+    context: parseContextLine(live?.usageStatusLine) ?? recordContext(context),
   }
 }
 

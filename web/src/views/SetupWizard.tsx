@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import { PIKO_WHAT, usePikoOffer } from '../pwcode/pikoOffer'
 import { type AccountRowId, accountsHref } from '../accounts'
 import { announceChange } from '../components/accessShared'
 import {
@@ -319,6 +320,7 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
   const [added, setAdded] = useState<{ id: string; label: string }[]>([])
   const [stepError, setStepError] = useState('')
   const [finishing, setFinishing] = useState(false)
+  const piko = usePikoOffer()
   const [name, setName] = useState<string | null>(null)
   const [accent, setAccent] = useState<string | null>(null)
   const [theme, setTheme] = useState<ThemeChoice | null>(null)
@@ -666,6 +668,11 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
             {aiOn && !endpoint && !connected && (
               <p className="muted" style={{ margin: 0 }}>
                 Assistant needs a model: sign in with ACTIVATE, or add an OpenAI-compatible endpoint, in <a href="#view=settings:accounts" onClick={e => { e.preventDefault(); void openAccess() }}>Settings, Accounts</a>.
+              </p>
+            )}
+            {aiOn && piko?.state === 'missing' && (
+              <p className="muted" style={{ margin: 0 }} data-testid="setup-piko">
+                piko, {PIKO_WHAT.charAt(0).toLowerCase() + PIKO_WHAT.slice(1, -1)}, is not on this computer yet: <strong>Install piko</strong> is in the chat&apos;s menu of what answers and in the checklist.
               </p>
             )}
           </>

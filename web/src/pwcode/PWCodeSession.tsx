@@ -402,8 +402,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const pane = useRef<HTMLDivElement>(null)
   // What the session has spent, for the status panel and the phone's chip:
   // its stored totals until a state frame on its feed brings the latest.
-  const tokens = useMemo(() => sessionTokens({ live: liveState, stored: [listed, detail], subagents: conversation.subagents }),
-    [liveState, listed, detail, conversation.subagents])
+  const tokens = useMemo(() => sessionTokens({ live: liveState, stored: [listed, detail], subagents: conversation.subagents, context: conversation.context }),
+    [liveState, listed, detail, conversation.subagents, conversation.context])
   const tokensKey = `${machine}/${sessionId}`
   useEffect(() => { showSessionTokens(tokensKey, tokens, () => pane.current) }, [tokensKey, tokens])
   useEffect(() => () => hideSessionTokens(tokensKey), [tokensKey])

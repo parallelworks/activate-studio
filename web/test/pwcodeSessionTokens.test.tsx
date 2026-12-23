@@ -39,6 +39,19 @@ describe("a piko session's tokens", () => {
     expect(older.total).toEqual({ input: 28690, output: 1856 })
   })
 
+  // piko 0.14.0 puts the context in use in the session's record, so an idle
+  // session says it before its next reply; an older piko's record has none.
+  it('takes the context in use from the record where no status line has said it', () => {
+    const idle = sessionTokens({ live: null, stored: [{ inputTokens: 28690, outputTokens: 1856 }], context: { tokens: 30500, limit: 200000, compactAt: 160000 } })
+    expect(idle.context).toEqual({ used: 30500, limit: 200000, usedText: '30.5K', limitText: '200.0K' })
+    const guessed = sessionTokens({ live: null, context: { tokens: 1200, tokensEstimated: true, limit: 1_000_000, limitEstimated: true, compactAt: 0 } })
+    expect(guessed.context).toEqual({ used: 1200, limit: 1_000_000, usedText: '~1.2K', limitText: '~1.0M' })
+    expect(sessionTokens({ live: null, context: { tokens: 812, limit: 0, compactAt: 0 } }).context).toEqual({ used: 812, limit: null, usedText: '812', limitText: null })
+    // The status line, when a frame brings one, is the latest.
+    expect(sessionTokens({ live, context: { tokens: 100, limit: 200000, compactAt: 0 } }).context).toMatchObject({ used: 30500 })
+    expect(sessionTokens({ live: null, stored: [{ inputTokens: 1 }] }).context).toBeNull()
+  })
+
   it('counts a subagent the listing does not have yet, and never puts the main conversation below zero', () => {
     const t = sessionTokens({ live: { subagentUsage: { 'task-9': { inputTokens: 900, outputTokens: 90 } } }, stored: [{ inputTokens: 500, outputTokens: 50 }] })
     expect(t.subagents).toEqual([{ id: 'task-9', name: 'task-9', input: 900, output: 90, context: 0 }])

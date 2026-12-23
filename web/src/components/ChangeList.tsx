@@ -1,4 +1,5 @@
 import { Streamdown } from 'streamdown'
+import { markdownRehypePlugins } from '../ownOriginImages'
 import { Disclosure, formatDateTime } from '@parallelworks/ui'
 import type { ChangeEntry, UpdateRelease } from '../api'
 
@@ -23,7 +24,7 @@ function Entry({ entry }: { entry: ChangeEntry }) {
       <Disclosure className="changes-entry" summaryClassName="changes-entry-title" panelClassName="changes-entry-body"
         summary={<span>{entry.title}</span>}>
         {entry.body
-          ? <div className="md-body changes-md"><Streamdown>{entry.body}</Streamdown></div>
+          ? <div className="md-body changes-md"><Streamdown rehypePlugins={markdownRehypePlugins}>{entry.body}</Streamdown></div>
           : <p className="muted">No description.</p>}
         {prs.length > 0 && (
           <p className="changes-pr">
