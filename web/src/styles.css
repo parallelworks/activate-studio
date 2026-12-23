@@ -4322,3 +4322,49 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
   border: 1px solid var(--pw-border); background: var(--theme-panel-hover); color: inherit;
 }
 @media (max-width: 760px) { .terminal-tablist { width: 160px; } }
+
+/* piko where it cannot answer yet (PikoSetup.tsx): the row greyed, its
+   next step a real button beside it; the setup dialog's facts and steps. */
+.persona-row.piko-offer-row { flex-direction: column; align-items: stretch; gap: 6px; cursor: default; }
+.persona-row.piko-offer-row:hover { background: transparent; }
+.piko-offer-name { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; flex: 1; min-width: 0;
+  text-align: left; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: default; }
+.piko-offer-name .persona-name { color: var(--theme-muted-text-color); }
+.piko-offer-name:focus-visible { outline: 2px solid var(--theme-focus, currentColor); outline-offset: 2px; border-radius: 4px; }
+.piko-offer-step { flex: none; align-self: flex-start; }
+.piko-next-pair { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.piko-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 12px 0; font-size: 13px; }
+.piko-facts dt { color: var(--theme-muted-text-color); }
+.piko-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.piko-endpoint-tick { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 13px; }
+.piko-from-file { margin: 10px 0 0; font-size: 12px; }
+.piko-steps { list-style: none; margin: 4px 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.piko-step { display: grid; grid-template-columns: 22px 1fr; align-items: center; column-gap: 8px; row-gap: 6px; }
+.piko-step.later { color: var(--theme-muted-text-color); }
+.piko-step-mark { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 999px;
+  border: 1px solid var(--theme-border); font-size: 11px; }
+.piko-step.done .piko-step-mark { border-color: transparent; background: var(--pw-active-pill); }
+.piko-step.done .piko-step-mark svg { width: 13px; height: 13px; }
+.piko-step.now .piko-step-mark { border-color: currentColor; font-weight: 600; }
+.piko-step.failed .piko-step-mark { border-color: var(--theme-error-text, #b42318); color: var(--theme-error-text, #b42318); }
+.piko-step-bar { grid-column: 2; display: flex; align-items: center; gap: 10px; }
+.piko-step-bar > :first-child { flex: 1; }
+@media (max-width: 600px) {
+  .persona-row.piko-offer-row { flex-direction: column; align-items: stretch; }
+  .piko-offer-step { align-self: flex-start; }
+}
+.piko-offer-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 0; }
+.piko-what { font-size: 12px; }
+.piko-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 12px 0 0; font-size: 12px; }
+.piko-by-hand { margin-top: 10px; font-size: 13px; }
+.piko-by-hand .muted { font-size: 12px; margin: 6px 0 0; }
+.piko-from { margin: 12px 0 4px; font-size: 13px; }
+.piko-path { margin: 8px 0 0; }
+.piko-path-line { margin: 4px 0 0 28px; padding: 6px 8px; font-size: 12px; border-radius: 6px; background: var(--theme-muted-panel-bg); overflow-x: auto; }
+  border: 1px solid var(--theme-border); border-radius: 8px; }
+.piko-path-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.piko-by-hand pre.piko-path-line { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.piko-done-next { display: block; margin-top: 10px; }
+.piko-step.noted .piko-step-mark { border-color: var(--theme-warning-text, #b54708); color: var(--theme-warning-text, #b54708); }
+.piko-step-note { grid-column: 2; font-size: 12px; color: var(--theme-muted-text-color); overflow-wrap: anywhere; }
+.piko-by-hand-head { margin: 12px 0 4px; font-weight: 600; }

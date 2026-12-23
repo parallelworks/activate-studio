@@ -32,6 +32,7 @@ import { TransfersView } from './views/TransfersView'
 import { TRANSFERS_SEEN, transferApi, transfersPresent, type TransferSummary } from './transferApi'
 import { SetupWizard } from './views/SetupWizard'
 import { GettingStarted } from './components/GettingStarted'
+import { PikoSetupDialog } from './components/PikoSetup'
 import { StatusFooter } from './components/StatusFooter'
 import { embedded, signInHref } from './signIn'
 import { ClassificationBanner, bannerInk, bannerShownColor } from './components/ClassificationBanner'
@@ -855,6 +856,7 @@ export default function App() {
           {view === 'help' && <PanelToggle className="panel-toggle-float" />}
         </div>
         <GettingStarted />
+        <PikoSetupDialog />
         </div>
         {terminalOn && <TerminalPanel />}
       </main>
