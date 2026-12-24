@@ -220,7 +220,7 @@ func TestTheHistoryReadAgainAddsNothingTwice(t *testing.T) {
 		t.Fatalf("read again: %+v", c)
 	}
 	for range 3 {
-		b.m.fillFromHistory(b.conv, b.session, b.history(t), "", "")
+		b.m.fillFromHistory(b.conv, b.session, b.history(t), "", nil)
 	}
 	for range 2 {
 		b.m.pw.mu.Lock()
@@ -338,5 +338,159 @@ func TestASteeredMessageAndOneSentBeforeTheSession(t *testing.T) {
 	want := "take 3s tide one | steered three | Answer to: steered three | and two | Answer to: and two"
 	if got, beside := thread(b.m, conv); got != want || beside != 0 {
 		t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
+	}
+}
+
+// The chat as the Studio reads it again at a restart.
+func (b *standBed) restart() {
+	b.m.Conv = conversations.New(b.m.A.Cfg.IndexBase, b.m.A.Cfg.KBRoot, conversations.Hooks{})
+	b.m.pw.mu.Lock()
+	b.m.pw.filled = nil
+	b.m.pw.mu.Unlock()
+}
+
+// opened is the chat opened in its session's view, and filled.
+func (b *standBed) opened(t *testing.T) {
+	t.Helper()
+	b.m.pw.mu.Lock()
+	b.m.pw.filled = nil
+	b.m.pw.mu.Unlock()
+	b.view(t, http.MethodGet, "", nil)
+	b.m.pw.bg.Wait()
+}
+
+// asV1236 makes the bed's chat one that v1.236 wrote, for a turn begun in
+// the session with text: its message marked with piko's turn id and no id
+// of piko's for the message, and the turn's last reply after it.
+func (b *standBed) asV1236(t *testing.T, text, turn string) {
+	t.Helper()
+	reply := ""
+	for _, x := range b.history(t) {
+		if o := jsonv.Obj(x); jsonv.String(jsonv.Path(o, "kind")) == "assistant" && jsonv.String(jsonv.Path(o, "turnId")) == "" {
+			reply = jsonv.String(jsonv.Path(o, "text"))
+		}
+	}
+	c := b.m.Conv.Get(b.conv)
+	b.m.Conv.Delete(map[string]bool{b.conv: true}, func(*conversations.Conversation) bool { return true })
+	b.conv = b.m.Conv.CreateWith(nil, "", []conversations.Message{
+		{ID: "pwu-1", Role: "user", Content: sp(text), Timestamp: nowISO(), PikoTurn: turn},
+		{ID: "pwc-1", Role: "assistant", Content: sp(reply), ParentID: sp("pwu-1"), Timestamp: nowISO()},
+	}, c.PWCode).ID
+}
+
+// A first message, one steered into its reply from the chat and one sent
+// as direction from the session's view, as piko's history has them (no turn
+// named on a message of the person's): the Studio's copy has the three in
+// order and the reply after them, and the same read again after a restart.
+func TestTheThreeMessagesOfATurnAsPikosHistoryHasThem(t *testing.T) {
+	b := newStandBed(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 2s alpha one"})
+	b.running(t)
+	b.steer(t, "bravo two")
+	b.steer(t, "charlie three")
+	b.ended(t)
+	check := func(when string) {
+		t.Helper()
+		got, beside := thread(b.m, b.conv)
+		if !strings.HasPrefix(got, "take 2s alpha one | bravo two | charlie three | ") || strings.Count(got, " | ") != 3 || beside != 0 {
+			t.Fatalf("%s: chat %q (%d beside it)", when, got, beside)
+		}
+		c := b.m.Conv.Get(b.conv)
+		if last := c.Messages[len(c.Messages)-1]; last.Role != "assistant" || len(c.Messages) != 4 {
+			t.Fatalf("%s: the reply is not after the three: %+v", when, c.Messages)
+		}
+	}
+	check("as the turn ended")
+	b.restart()
+	b.opened(t)
+	b.opened(t)
+	check("after a restart, opened twice")
+}
+
+// A chat v1.236 wrote, its turn marked with piko's turn id and no id of
+// piko's for its message, has the message steered into that turn when it
+// is opened, once.
+func TestAChatOfV1236IsFilledWhenOpened(t *testing.T) {
+	b := newStandBed(t)
+	out := b.direct(t, http.MethodPost, "/messages", map[string]any{"text": "take 2s alpha one"})
+	b.running(t)
+	b.direct(t, http.MethodPost, "/direction", map[string]any{"text": "bravo two"})
+	until(t, "the turn to end", func() bool { return b.status(t) == "idle" })
+	b.asV1236(t, "take 2s alpha one", jsonv.String(jsonv.Path(out, "turnId")))
+	want := "take 2s alpha one | bravo two | Answer to: bravo two"
+	b.opened(t)
+	b.opened(t)
+	if got, beside := thread(b.m, b.conv); got != want || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
+	}
+}
+
+// The same, the Studio started again before the chat is opened, and again
+// after: it is filled once.
+func TestAChatOfV1236IsFilledAfterARestart(t *testing.T) {
+	b := newStandBed(t)
+	out := b.direct(t, http.MethodPost, "/messages", map[string]any{"text": "take 2s alpha one"})
+	b.running(t)
+	b.direct(t, http.MethodPost, "/direction", map[string]any{"text": "bravo two"})
+	until(t, "the turn to end", func() bool { return b.status(t) == "idle" })
+	b.asV1236(t, "take 2s alpha one", jsonv.String(jsonv.Path(out, "turnId")))
+	want := "take 2s alpha one | bravo two | Answer to: bravo two"
+	b.restart()
+	b.opened(t)
+	if got, beside := thread(b.m, b.conv); got != want || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
+	}
+	b.restart()
+	b.opened(t)
+	if got, beside := thread(b.m, b.conv); got != want || beside != 0 || len(b.m.Conv.Get(b.conv).Messages) != 3 {
+		t.Fatalf("after another restart: %q (%d beside it)", got, beside)
+	}
+}
+
+// A turn stopped after its model read a message steered into it: the
+// steered message is in the chat, after the first, before the reply.
+func TestAStoppedTurnsSteeredMessageIsInTheChat(t *testing.T) {
+	b := newStandBed(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 1s one"})
+	b.running(t)
+	b.steer(t, "take 8s two")
+	until(t, "the steered message to be read", func() bool {
+		for _, x := range b.history(t) {
+			if jsonv.String(jsonv.Path(x, "text")) == "take 8s two" {
+				return true
+			}
+		}
+		return false
+	})
+	b.view(t, http.MethodPost, "/stop", map[string]any{})
+	b.ended(t)
+	got, beside := thread(b.m, b.conv)
+	if !strings.HasPrefix(got, "take 1s one | take 8s two | ") || strings.Count(got, " | ") != 2 || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it)", got, beside)
+	}
+	b.opened(t)
+	if again, _ := thread(b.m, b.conv); again != got {
+		t.Fatalf("opened again: %q, was %q", again, got)
+	}
+}
+
+// Two turns one after the other, only the second with a message steered
+// into it: that one is the second turn's, after its first message.
+func TestOnlyTheSecondTurnHadAMessageSteeredIn(t *testing.T) {
+	b := newStandBed(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "one"})
+	b.ended(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 2s two"})
+	b.running(t)
+	b.steer(t, "three")
+	b.ended(t)
+	got, beside := thread(b.m, b.conv)
+	if !strings.HasPrefix(got, "one | Answer to: one | take 2s two | three | ") || strings.Count(got, " | ") != 4 || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it)", got, beside)
+	}
+	b.restart()
+	b.opened(t)
+	if again, beside := thread(b.m, b.conv); again != got || beside != 0 {
+		t.Fatalf("after a restart: %q (%d beside it), was %q", again, beside, got)
 	}
 }

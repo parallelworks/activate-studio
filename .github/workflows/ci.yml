@@ -528,6 +528,8 @@ jobs:
               case "$f" in
                 server-go/internal/pikoinstall/*|server-go/internal/pwcode/endpoint*|server-go/internal/pwcode/peer_*|server-go/internal/pwcode/realendpoint_test.go|server-go/internal/pwcode/realendpointlong_test.go|.github/workflows/ci.yml|.github/workflows/piko-real-install.yml)
                   echo "piko's install changed: $f"; piko=true; break ;;
+                server-go/internal/chat/pwcodehistory*|server-go/internal/chat/realhistory_linux_test.go|server-go/internal/conversations/pikoturn*)
+                  echo "the read of piko's history changed: $f"; piko=true; break ;;
               esac
             done <<< "$files"
           fi
@@ -576,8 +578,9 @@ jobs:
   # What piko itself reaches with an endpoint and no sign-in, the dialog's
   # sentence held to it: pw as the Studio installs it from the platform's
   # public manifest, and piko 0.14.0 from its release by its SHA-256, each
-  # traced (strace) in a network of its own with a stand-in endpoint. No
-  # sign-in is used or made.
+  # traced (strace) in a network of its own with a stand-in endpoint; and
+  # that pw's piko's history of a turn read into the Studio's copy of the
+  # chat. No sign-in is used or made.
   piko-trace:
     needs: piko-changes
     if: needs.piko-changes.outputs.piko == 'true'
@@ -627,6 +630,16 @@ jobs:
           PIKO_REAL_PW: fetch
           PIKO_REAL_PLATFORM: activate.parallel.works
         run: go test -v -count=1 -run '^TestRealPikoListSaysAKeyRefused$' ./internal/pikoinstall
+      # A turn with a message steered into its reply and one sent as
+      # direction, as that pw's piko keeps them in the session's history,
+      # and the Studio's copy of the chat read from it, as the turn ends and
+      # after a restart.
+      - name: piko's history and the Studio's copy of a chat
+        working-directory: server-go
+        env:
+          PIKO_REAL_PW: fetch
+          PIKO_REAL_PLATFORM: activate.parallel.works
+        run: go test -v -count=1 -run '^TestRealPikoTurnIsInTheChat$' ./internal/chat
 
   # The server on macOS: its build and its tests, with the Go helper and
   # rsync tests. The web client's suite runs in jsdom, whose results do not

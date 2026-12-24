@@ -15,11 +15,11 @@ func TestFillPikoTurn(t *testing.T) {
 	s.RecordReply(c.ID, Message{ID: "pwc-1", Role: "assistant", Content: strp("Done."), ParentID: strp("pwu-1")})
 	add := []Message{{ID: "pwm-a", Content: strp("two")}, {ID: "pwm-b", Content: strp("two")}}
 	for range 2 {
-		if last, ok := s.FillPikoTurn(c.ID, "pwu-1", "tn-1", add); !ok || last != "pwm-b" {
+		if last, ok := s.FillPikoTurn(c.ID, "pwu-1", PikoMark{Turn: "tn-1"}, add); !ok || last != "pwm-b" {
 			t.Fatalf("filled to %q, %v", last, ok)
 		}
 	}
-	if _, ok := s.FillPikoTurn(c.ID, "pwu-1", "tn-2", []Message{{ID: "pwm-x", Content: strp("three")}}); ok {
+	if _, ok := s.FillPikoTurn(c.ID, "pwu-1", PikoMark{Turn: "tn-2"}, []Message{{ID: "pwm-x", Content: strp("three")}}); ok {
 		t.Error("filled at another turn's message")
 	}
 	got := s.Get(c.ID)
