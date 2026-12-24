@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, Callout, ConfirmModal, CopyCodeBlock } from '@parallelworks/ui'
 import { accountsHref } from '../accounts'
 import { useAppConfig } from '../config'
@@ -98,6 +98,15 @@ export function PikoSection() {
   const { offer, progress, update, stop } = usePikoUpdate(true)
   const [asking, setAsking] = useState(false)
   const [removed, setRemoved] = useState<PikoRemoved | null>(null)
+  // What Remove took is said until piko is here again: gone from the offer,
+  // then back in it (installed again on this page).
+  const has = !!offer?.installed
+  const goneSince = useRef(false)
+  useEffect(() => {
+    if (!removed) { goneSince.current = false; return }
+    if (!has) goneSince.current = true
+    else if (goneSince.current) setRemoved(null)
+  }, [has, removed])
   const [removeError, setRemoveError] = useState('')
   // This Studio's own programs that run that pw: a second word removes it.
   const [inUse, setInUse] = useState<PikoUse[] | null>(null)

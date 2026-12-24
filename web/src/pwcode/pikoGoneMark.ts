@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { lastPikoOffer, type PikoOffer } from './pikoOffer'
+import { lastPikoOffer, PIKO_OFFER_EVENT, pikoOfferReads, readPikoOfferAgain, type PikoOffer } from './pikoOffer'
 import { STUDIO_MACHINE } from './newChatStart'
 
 /**
@@ -14,27 +14,107 @@ import { STUDIO_MACHINE } from './newChatStart'
 export type PikoSaid = 'asking' | 'answers' | 'gone'
 
 const said = new Map<string, PikoSaid>()
+// The offer reads made before each chat was said gone: an offer read after
+// it may say pw is back, one read before may not (pikoGone.tsx).
+const goneAt = new Map<string, number>()
 const listeners = new Set<() => void>()
 function tell(): void { for (const l of [...listeners]) l() }
-function set(key: string, v: PikoSaid): void {
-  if (said.get(key) === v) return
+function set(key: string, v: PikoSaid): boolean {
+  if (said.get(key) === v) return false
   said.set(key, v)
+  if (v === 'gone') goneAt.set(key, pikoOfferReads())
+  else goneAt.delete(key)
   tell()
+  return true
 }
 const ofSession = (id: string) => `s:${id}`
 const ofChat = (id: string) => `c:${id}`
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 
-/** The server said piko is gone for this session or this chat. */
+/** The pw an offer names, by its path and version; '' where none. */
+const pwOf = (o: PikoOffer | null): string => (o?.installed ? `${o.installed.path}\n${o.installed.version}` : '')
+// The pw an offer named as it last took chats back from gone, and one the
+// server went on saying piko is gone for after that (a pw found that will
+// not start: its interpreter gone, say). An offer naming that pw takes no
+// chat back (pikoGone.tsx), so the two never take turns without end, until
+// another pw is named, the offer may have changed (Install, Remove), the
+// person asks again (a send, the chat opened again), or the page is loaded.
+let backBy = ''
+let doubted = ''
+/** The server went on saying piko is gone where this offer names pw. */
+export function pikoDoubted(o: PikoOffer | null): boolean { return !!doubted && pwOf(o) === doubted }
+function trustAgain(): void {
+  if (!backBy && !doubted) return
+  backBy = ''
+  doubted = ''
+  tell()
+}
+if (typeof window !== 'undefined') window.addEventListener(PIKO_OFFER_EVENT, trustAgain)
+
+/** The server said piko is gone for this session or this chat. Where the
+ *  page's offer still names pw here, it is read again, once, so the chat's
+ *  line offers Install piko; where that pw took chats back already, it is
+ *  doubted instead. */
 export function markPikoGone(at: { session?: string; conversation?: string }): void {
-  if (at.session) set(ofSession(at.session), 'gone')
-  if (at.conversation) set(ofChat(at.conversation), 'gone')
+  const bySession = !!at.session && set(ofSession(at.session), 'gone')
+  const byChat = !!at.conversation && set(ofChat(at.conversation), 'gone')
+  if (!(bySession || byChat)) return
+  const last = lastPikoOffer()
+  if (offerSaysGone(last)) return
+  const pw = pwOf(last)
+  if (pw && pw === backBy) {
+    if (doubted !== pw) { doubted = pw; tell() }
+  } else void readPikoOfferAgain()
 }
 
-/** pw is back: every chat here asks piko again. */
-export function forgetPikoGone(): void {
-  if (!said.size) return
-  said.clear()
-  tell()
+/** pw is back, as the offer of read `readAt` says (every read where left
+ *  out): every chat here asks piko again, but one the server said gone
+ *  after that read. */
+export function forgetPikoGone(readAt = Infinity, by: PikoOffer | null = null): void {
+  let changed = false
+  let back = false
+  for (const key of [...said.keys()]) {
+    const at = goneAt.get(key)
+    if (at !== undefined && at >= readAt) continue
+    back ||= said.get(key) === 'gone'
+    said.delete(key)
+    goneAt.delete(key)
+    changed = true
+  }
+  if (back && by) backBy = pwOf(by)
+  if (changed) tell()
+}
+
+/** The offer reads made before this chat was said gone, where it was. */
+export function pikoGoneAt(session: string, conversation?: string): number | undefined {
+  return (conversation !== undefined ? goneAt.get(ofChat(conversation)) : undefined) ?? goneAt.get(ofSession(session))
+}
+
+// Sends from a session's view still waiting for the server's answer.
+const sending = new Map<string, number>()
+/**
+ * Keeps the session's view while what it sent is answered: where the
+ * answer is piko gone, the view puts the words (and pictures) back in its
+ * box, and its draft, before the chat's line takes its place and reads the
+ * draft; so a message refused is never lost, whatever comes first of the
+ * refusal and the mark. Let go a task after the answer, once the box has
+ * them.
+ */
+export function whileSending<T>(session: string, send: Promise<T>): Promise<T> {
+  sending.set(session, (sending.get(session) ?? 0) + 1)
+  const done = () => {
+    setTimeout(() => {
+      const n = (sending.get(session) ?? 1) - 1
+      if (n > 0) sending.set(session, n)
+      else sending.delete(session)
+      tell()
+    }, 0)
+  }
+  send.then(done, done)
+  return send
+}
+export function usePikoSending(session: string): boolean {
+  return useSyncExternalStore(subscribe, () => sending.has(session))
 }
 
 /** What is known of a chat: gone where its session or the chat was said
@@ -45,7 +125,7 @@ export function pikoSaid(session: string, conversation?: string): PikoSaid | und
 }
 
 export function usePikoSaid(session: string, conversation?: string): PikoSaid | undefined {
-  return useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l) } }, () => pikoSaid(session, conversation))
+  return useSyncExternalStore(subscribe, () => pikoSaid(session, conversation))
 }
 
 /** Whether a problem's or stream error's members say piko is gone. */
@@ -83,7 +163,7 @@ export async function askPiko(session: string, conversation?: string, quiet = fa
     set(key, 'gone')
     return 'gone'
   }
-  if (conversation) said.delete(ofChat(conversation))
+  if (conversation && said.delete(ofChat(conversation))) { goneAt.delete(ofChat(conversation)); tell() }
   set(key, 'answers')
   return 'answers'
 }

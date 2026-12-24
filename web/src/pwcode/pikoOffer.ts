@@ -112,7 +112,27 @@ let last: PikoOffer | null = null
 /** The offer as last read on this page, or null before any read. */
 export const lastPikoOffer = (): PikoOffer | null => last
 
+// Each offer read, numbered as it is asked, so what the server says of a
+// chat after it (pikoGoneMark.ts) wins over an offer asked before.
+let reads = 0
+const readAt = new WeakMap<PikoOffer, number>()
+/** How many offer reads this page has begun. */
+export const pikoOfferReads = (): number => reads
+/** Which read gave this offer (0 for none). */
+export const pikoOfferReadAt = (o: PikoOffer | null): number => (o && readAt.get(o)) || 0
+
+// The offer read again for every place that shows it, once at a time.
+const told = new Set<(o: PikoOffer) => void>()
+let again: Promise<PikoOffer> | null = null
+/** Reads the offer again and gives it to every usePikoOffer: one read,
+ *  however often it is asked for while it runs. */
+export function readPikoOfferAgain(): Promise<PikoOffer> {
+  again ??= readPikoOffer().then(o => { again = null; for (const t of [...told]) t(o); return o })
+  return again
+}
+
 export async function readPikoOffer(withInstall = false, look = false): Promise<PikoOffer> {
+  const n = ++reads
   try {
     // The platform is asked what it would install only for the dialog, and
     // for a newer pw only while Settings' piko page or the menu is open.
@@ -121,6 +141,7 @@ export async function readPikoOffer(withInstall = false, look = false): Promise<
     if (!r.ok) return { state: 'hidden' }
     const o = await r.json() as PikoOffer
     last = o
+    readAt.set(o, n)
     return o
   } catch {
     return { state: 'hidden' }
@@ -136,13 +157,16 @@ export function usePikoOffer(): PikoOffer | null {
     // Back in front, the Studio looks again: piko may have been installed
     // in a terminal meanwhile.
     const back = () => { if (document.visibilityState === 'visible') read() }
+    const given = (o: PikoOffer) => { if (!gone) setOffer(o) }
     read()
+    told.add(given)
     window.addEventListener(PIKO_OFFER_EVENT, read)
     window.addEventListener('ade:model-access-changed', read)
     window.addEventListener('focus', read)
     document.addEventListener('visibilitychange', back)
     return () => {
       gone = true
+      told.delete(given)
       window.removeEventListener(PIKO_OFFER_EVENT, read); window.removeEventListener('ade:model-access-changed', read)
       window.removeEventListener('focus', read); document.removeEventListener('visibilitychange', back)
     }
@@ -189,6 +213,8 @@ export function pikoLinks(version?: string): { docs: string; release?: string } 
 /** Opens the setup dialog wherever the page mounts it. */
 export const PIKO_SETUP_EVENT = 'ade:piko-setup'
 export function openPikoSetup(): void { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) }
+/** Sent as the setup dialog closes, by Done, Escape or its X. */
+export const PIKO_SETUP_CLOSED_EVENT = 'ade:piko-setup-closed'
 
 /** Install and use is done: the open chat answers with piko, on model, the
  *  entry the Studio handed it. The first listener (the chat's engine
