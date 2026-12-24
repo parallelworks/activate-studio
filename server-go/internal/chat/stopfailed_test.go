@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -150,4 +151,39 @@ func TestAStopAsAHarnesssTurnEndsIsNoError(t *testing.T) {
 		t.Fatalf("stop: %d %v", st, out)
 	}
 	<-done
+}
+
+// A Stop as a new chat's first message is handed to piko, whose interrupt
+// piko refuses, says the reply was not stopped, as any Stop that fails does.
+func TestStopAsAFirstMessageIsSentThatFailsSaysSo(t *testing.T) {
+	f := &fakePW{script: helloTurn, refuseInterrupt: true}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	reached, release := holdAt(f, "POST /v1/sessions/s1/messages")
+	cancel, ended := streamFor(t, base, c.ID, "take the tide")
+	defer cancel()
+	awaitClose(t, reached, "the message being handed")
+	type answer struct {
+		code int
+		out  map[string]any
+	}
+	stopped := make(chan answer, 1)
+	go func() {
+		code, out, _ := send(t, http.MethodPost, base+"/api/chat/conversations/"+c.ID+"/stop", "")
+		stopped <- answer{code, out}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	var a answer
+	select {
+	case a = <-stopped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Stop did not answer")
+	}
+	if a.code != http.StatusBadGateway || !strings.Contains(fmt.Sprint(a.out), stopFailed) {
+		t.Fatalf("stop: %d %v", a.code, a.out)
+	}
+	cancel()
+	awaitClose(t, ended, "end of the page's request")
+	until(t, "the start to end", func() bool { return !m.following(c.ID) })
 }

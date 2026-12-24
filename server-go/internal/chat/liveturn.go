@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -166,8 +167,13 @@ func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, 
 		// A piko message on its way to its session: not sent, or its turn
 		// stopped.
 		if ok, err := m.stopStart(c.ID, userID(r)); ok {
-			if err != nil {
+			if errors.Is(err, errNotYourReply) {
 				return err
+			}
+			if err != nil {
+				// A message sent as it was stopped, whose turn piko did not
+				// interrupt: as any Stop that failed.
+				return apierr.New(502, "%s %s", stopFailed, err.Error())
 			}
 			return reqbody.OK(w, reqbody.O("stopped", true))
 		}
