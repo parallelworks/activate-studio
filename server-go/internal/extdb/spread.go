@@ -849,8 +849,6 @@ func writeState(file string, st loadState) error {
 	return os.Rename(tmp, file)
 }
 
-// removeStale removes the files a stopped load left beside the dbs below
-// top, named with its token.
 // loadClock is the clock a load's token is drawn from; tests change it.
 var loadClock = time.Now
 
@@ -868,6 +866,8 @@ func newLoadToken() string {
 	return fmt.Sprintf("%d-%d-%d-%s", os.Getpid(), loadClock().UnixNano(), loadSeq.Add(1), hex.EncodeToString(b))
 }
 
+// removeStale removes the files a stopped load left beside the dbs below
+// top, named with its token.
 func removeStale(top, token string) {
 	suffix := "." + token + ".tmp"
 	filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
