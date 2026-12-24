@@ -35,7 +35,9 @@ type Use struct {
 // in the question before anything goes.
 type Removal struct {
 	// Studio: this Studio reaches clusters and signs in to ACTIVATE through
-	// this pw, which stops here until piko is installed again.
+	// this pw, which stops here until piko is installed again: it is the
+	// Studio's pw, and the Studio is signed in to ACTIVATE or has a library
+	// on a cluster (ThroughPW).
 	Studio bool `json:"studio,omitempty"`
 	// Kept is how many endpoints the person added to piko's list
 	// themselves: they stay for the next install.
@@ -48,7 +50,7 @@ func (m *Module) removal(path string) *Removal {
 	r := &Removal{InUse: m.inUse(path), Kept: m.keptEndpoints()}
 	if m.StudioCLI != nil {
 		if cli := m.StudioCLI(); cli != "" && samePath(cli, path) {
-			r.Studio = true
+			r.Studio = m.ThroughPW == nil || m.ThroughPW()
 		}
 	}
 	return r

@@ -14,6 +14,7 @@ import { openInstallPW, PikoWindowsDialog } from '../src/components/PikoWindows'
 import { forgetEngines } from '../src/chatEngine'
 import { PIKO_SETUP_EVENT, PIKO_WHAT, WINDOWS, WINDOWS_NO_PW, windowsNotUsed } from '../src/pwcode/pikoOffer'
 import { pickedModel } from '../src/pwcode/newChatPick'
+import { PIKO_GONE } from '../src/pwcode/pikoGone'
 
 // A checkbox forwards its press to its hidden input as a PointerEvent, which
 // jsdom does not define.
@@ -35,7 +36,7 @@ const MISSING = {
 const flat = (s: string) => s.replace(/\s+/g, ' ')
 const INSTALL = { version: 'v8.3.0', size: 34532534, from: 'activate.parallel.works', to: '~/.local/bin', kind: 'pw', sha256: '717f80' }
 
-function serve(offer: Record<string, unknown>, more: Partial<typeof engine> = {}, progress: Record<string, unknown>[] = []) {
+function serve(offer: Record<string, unknown>, more: Partial<typeof engine> = {}, progress: Record<string, unknown>[] = [], chat: Record<string, unknown> = {}) {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ' ' + String(init.body) : ''}`)
@@ -45,7 +46,8 @@ function serve(offer: Record<string, unknown>, more: Partial<typeof engine> = {}
       : url === '/api/piko/offer?install=1' ? { ...offer, install: INSTALL }
       : url === '/api/piko/install' && init?.method === 'POST' ? { phase: 'download', total: INSTALL.size }
       : url === '/api/piko/install' ? (progress.shift() ?? { phase: 'done' })
-      : url === '/api/config' ? { platform: false } : {}
+      : url === '/api/config' ? { platform: false }
+      : url === '/api/chat/conversations/c1' ? chat : {}
     return new Response(JSON.stringify(body), { status: init?.method === 'POST' && url === '/api/piko/install' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
   }))
   return calls
@@ -80,6 +82,20 @@ describe('piko where it is missing', () => {
     const { container } = render(<PWCodeEngine conversationId="c1" />)
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith('/api/piko/offer'))
     expect(container.querySelector('.engine-btn')).toBeNull()
+  })
+
+  it('keeps the menu on a piko chat where piko cannot answer and is not offered, so the Studio can take it on', async () => {
+    const calls = serve({ state: 'hidden' }, { current: 'pwcode' as never, answered: true as never, reason: PIKO_GONE }, [],
+      { id: 'c1', messages: [], pwcode: { session: 's1', endpoint: 'llm' } })
+    render(<PWCodeEngine conversationId="c1" />)
+    fireEvent.click(await screen.findByTitle('What answers this conversation: piko or the Studio'))
+    const piko = (await screen.findAllByRole('button', { name: /^piko/ })).find(b => b.classList.contains('persona-row'))!
+    expect(piko).toBeDisabled()
+    expect(piko).toHaveTextContent(PIKO_GONE)
+    const studio = (await screen.findAllByRole('button', { name: /^Studio/ })).find(b => b.classList.contains('persona-row'))!
+    expect(studio).toBeEnabled()
+    fireEvent.click(studio)
+    await waitFor(() => expect(calls).toContain('PUT /api/chat/conversations/c1/engine {"engine":"studio"}'))
   })
 
   it('changes nothing where piko answers already under a sign-in', async () => {

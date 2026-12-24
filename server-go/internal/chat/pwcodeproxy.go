@@ -1146,6 +1146,11 @@ func writeErr(w http.ResponseWriter, err error) error {
 	if mv := pwcode.EndpointMoved(err); mv != nil {
 		return writeProblemWith(w, http.StatusConflict, mv.Error(), "endpoint", mv.JSON())
 	}
+	if pwcode.IsGone(err) {
+		// The chat says it in its own line, with Install piko, and asks
+		// piko nothing more until it is back (web pwcode/pikoGone.tsx).
+		return writeProblemWith(w, http.StatusServiceUnavailable, pwcode.PikoGone, "pikoGone", true)
+	}
 	return writeProblem(w, status, msg)
 }
 

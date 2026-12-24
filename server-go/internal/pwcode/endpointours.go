@@ -228,7 +228,10 @@ func endpointStarted(f process) string {
 // that is proved.
 func (s *Service) startAndProve(ctx context.Context) (*jsonv.Object, error) {
 	called, clockErr := s.startNow()
-	if _, err := s.p.Exec(ctx, []string{"code", "daemon", "start"}, endpointStartOptions(s)); err != nil {
+	if err := s.startCommand(ctx, []string{"code", "daemon", "start"}, endpointStartOptions(s)); err != nil {
+		if IsGone(err) {
+			return nil, err
+		}
 		return nil, &DaemonError{Message: "could not start piko for your endpoint: " + sliceRunes(trimJS(errText(err)), 300), Unreached: true}
 	}
 	var st *jsonv.Object

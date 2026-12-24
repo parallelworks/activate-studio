@@ -22,6 +22,7 @@ import { chatMade } from './pwcode/session/carryComposer'
 import { firstFromStart, forgetSoon, keptFromStart, madeFromStart } from './chat/startDraft'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
 import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
+import { markPikoGone, saysPikoGone } from './pwcode/pikoGoneMark'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
@@ -275,6 +276,8 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
         break
       case 'error':
         errorMessage = payload.message ?? 'stream error'
+        // piko gone from this computer: the chat's line says it (pikoGone.tsx).
+        if (saysPikoGone(payload)) markPikoGone({ conversation: req.conversationId })
         // What ssh said of a machine that took no connection.
         if (payload.detail) setUnsent(req.conversationId, String(payload.detail))
         if (payload.signIn) {

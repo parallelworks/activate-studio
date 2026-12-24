@@ -17,6 +17,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
@@ -161,6 +162,10 @@ type Module struct {
 	Processes   func() []Proc
 	// StudioCLI is the pw this Studio runs for clusters and its sign-in.
 	StudioCLI func() string
+	// ThroughPW is whether this Studio has something that goes through
+	// that pw: an ACTIVATE sign-in, or a library on a cluster. nil: taken
+	// as so.
+	ThroughPW func() bool
 	// HandedName and ForgetHanded stand in, in tests, for the endpoint the
 	// Studio handed to piko: the name of its entry in piko's list, and its
 	// removal (the entry and its key, in the Keychain or a file), which
@@ -238,6 +243,18 @@ func Of(a *app.App) *Module {
 	}
 	m.Log = a.Log.Info
 	m.StudioCLI = func() string { return platform.Of(a).CLI() }
+	m.ThroughPW = func() bool {
+		if platform.Of(a).HasActivate() {
+			return true
+		}
+		u := libraries.Of(a).Users()
+		for _, d := range u.Load(u.OwnerOf("")) {
+			if d.Site != "" {
+				return true
+			}
+		}
+		return false
+	}
 	m.Choose = func(path string) error { _, _, err := platform.Of(a).ChooseCLI(path); return err }
 	inst[a] = m
 	return m

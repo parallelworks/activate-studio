@@ -287,7 +287,7 @@ func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 	}
 	st, err := s.startOwn(ctx)
 	s.ownFailed, s.ownFailedAt = nil, time.Time{}
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && !IsGone(err) {
 		s.ownFailed, s.ownFailedAt = err, time.Now()
 		if s.ownLog != nil {
 			s.ownLog.Warn("piko: the Studio's own did not start", "err", err.Error())

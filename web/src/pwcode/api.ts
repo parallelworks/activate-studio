@@ -5,6 +5,8 @@ import type { PWCodePlatform } from './platform'
 import { clearRefused, ofMachine, setRefused } from './refused'
 import { endpointStopOf, sessionKey, setEndpointStop } from './endpoints'
 import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
+import { feedClosed, markPikoGone, saysPikoGone, sessionOfPath } from './pikoGoneMark'
+import { STUDIO_MACHINE } from './newChatStart'
 
 /**
  * pw code sessions over @parallelworks/piko, the client PW Code on the web
@@ -39,7 +41,17 @@ function tellPane(): void {
   feed.send(JSON.stringify({ open: openPane }))
 }
 function openSocket(path: string): WebSocket {
-  if (!path.startsWith('/ws/code/sessions')) return new WebSocket(feedURL(path))
+  if (!path.startsWith('/ws/code/sessions')) {
+    const ws = new WebSocket(feedURL(path))
+    // A session's feed on this computer that closes, having opened, may be
+    // piko gone from it: the session is asked once (pikoGoneMark.ts).
+    if (path.startsWith(`/ws/code/machines/${STUDIO_MACHINE}/`)) {
+      let opened = false
+      ws.addEventListener('open', () => { opened = true })
+      ws.addEventListener('close', () => { if (opened) feedClosed(path) })
+    }
+    return ws
+  }
   told = openPane
   const ws = feedSocket(feedURL(path) + (openPane ? `&open=${encodeURIComponent(openPane)}` : ''))
   feed = ws
@@ -79,6 +91,21 @@ pwClient.use({
     const moved = response.headers.get('X-Studio-Chat-Moved')
     const session = /\/sessions\/([^/]+)/.exec(new URL(request.url).pathname)?.[1]
     if (moved && session) window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: moved, session: decodeURIComponent(session) } }))
+    return undefined
+  },
+})
+
+// piko gone from this computer (server-go pwcode.PikoGone): its chats say
+// so in their own line and ask piko nothing more until pw is back
+// (pikoGone.tsx).
+pwClient.use({
+  async onResponse({ request, response }) {
+    if (response.status !== 503) return undefined
+    // Of the session it is said for: another daemon may answer its own.
+    const session = sessionOfPath(new URL(request.url, location.origin).pathname)
+    if (!session) return undefined
+    const p = await response.clone().json().catch(() => null)
+    if (saysPikoGone(p)) markPikoGone({ session })
     return undefined
   },
 })

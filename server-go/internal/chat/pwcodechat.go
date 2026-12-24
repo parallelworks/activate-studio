@@ -292,7 +292,21 @@ type pwTarget struct {
 	moved bool
 }
 
-func pwErr(status int, msg string) error { return &apierr.Error{Status: status, Message: msg} }
+func pwErr(status int, msg string) error {
+	kb := &apierr.Error{Status: status, Message: msg}
+	if msg == pwcode.PikoGone {
+		// A kept answer that piko is gone stays flagged so (pikoGone),
+		// and a route that returns it answers with its status still.
+		return goneErr{kb}
+	}
+	return kb
+}
+
+// goneErr is an API error that is also piko gone from this computer.
+type goneErr struct{ kb *apierr.Error }
+
+func (e goneErr) Error() string   { return e.kb.Message }
+func (e goneErr) Unwrap() []error { return []error{e.kb, pwcode.Gone()} }
 
 // pwSites is the agent sites service, or nil where agents are not set up
 // (a test seam).
@@ -511,6 +525,10 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 	if err != nil {
 		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
 			return pe.Error(), false, platformWhyTTL
+		}
+		if pwcode.IsGone(err) {
+			// Kept until pw is back (pwStamp), said as it is.
+			return pwcode.PikoGone, false, keepOfFailure(err)
 		}
 		if _, ok := unreached(err); ok || cctx.Err() != nil {
 			m.A.Log.Warn("piko chat: piko did not start here", "err", err.Error())
@@ -1214,6 +1232,9 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		out := reqbody.O("message", said, "kind", "pwcode")
 		if detail != "" {
 			out.SetValue("detail", detail)
+		}
+		if pwcode.IsGone(err) {
+			out.SetValue("pikoGone", true)
 		}
 		res.event("error", out)
 		return nil
@@ -2006,6 +2027,9 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			return err
 		}
 		d, err := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session)
+		if pwcode.IsGone(err) {
+			return pwErr(http.StatusServiceUnavailable, pwcode.PikoGone)
+		}
 		if err != nil {
 			return err
 		}
