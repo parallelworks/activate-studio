@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"maps"
 	"net/http"
 	"os"
 	"time"
@@ -169,22 +170,29 @@ func (s *heldStore) waiting(now time.Time) map[string][]ChatAsk {
 func (m *Module) LocalSessions(r *http.Request, ids map[string]bool) map[string]*jsonv.Object {
 	out := map[string]*jsonv.Object{}
 	s := pwSites()
-	if len(ids) == 0 || m.A.Cfg.AuthEnabled() || s == nil || m.localPWCodeRefused() != nil {
+	if len(ids) == 0 || m.A.Cfg.AuthEnabled() || s == nil {
 		return out
 	}
-	list, err := pwcode.ListSessions(r.Context(), s.Daemon.Local())
-	if err != nil {
-		return out
-	}
-	rows := jsonv.Arr(list)
-	if rows == nil {
-		rows = jsonv.Arr(jsonv.Path(list, "sessions"))
-	}
-	for _, x := range rows {
-		if o := jsonv.Obj(x); o != nil && ids[jsonv.String(jsonv.Path(o, "id"))] {
-			o.Set("machineId", directMachine)
-			out[jsonv.String(jsonv.Path(o, "id"))] = o
+	// A chat on an endpoint is the endpoint daemon's, with ACTIVATE or
+	// without (pwcodeendpointlist.go); the rest are the local daemon's.
+	onEndpoints := map[string]bool{}
+	for id, c := range m.ownChats(r) {
+		if ids[id] && onEndpoint(c) {
+			onEndpoints[id] = true
 		}
 	}
+	read := make(chan map[string]*jsonv.Object, 1)
+	go func() { read <- endpointRows(r.Context(), onEndpoints) }()
+	if m.localPWCodeRefused() == nil {
+		if list, err := pwcode.ListSessions(r.Context(), s.Daemon.Local()); err == nil {
+			for _, x := range sessionRows(list) {
+				if o := jsonv.Obj(x); o != nil && ids[jsonv.String(jsonv.Path(o, "id"))] {
+					o.Set("machineId", directMachine)
+					out[jsonv.String(jsonv.Path(o, "id"))] = o
+				}
+			}
+		}
+	}
+	maps.Copy(out, <-read)
 	return out
 }

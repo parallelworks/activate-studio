@@ -178,7 +178,7 @@ func (s *Service) dialAt(ctx context.Context, at place) (net.Conn, error) {
 func (s *Service) dialCheckedAt(ctx context.Context, at place) (net.Conn, error) {
 	conn, err := s.dialCheckedOnce(ctx, at)
 	var ee *EndpointDaemonError
-	if at == endpoints && errors.As(err, &ee) && ee.Why == whyUnread {
+	if at == endpoints && errors.As(err, &ee) && ee.Why == whyUnread && !noStart(ctx) {
 		// An endpoint daemon found running whose environment cannot be
 		// read is stopped and started again once (endpointours.go).
 		if _, err = s.EnsureEndpoint(ctx); err == nil {
@@ -190,7 +190,7 @@ func (s *Service) dialCheckedAt(ctx context.Context, at place) (net.Conn, error)
 
 func (s *Service) dialCheckedOnce(ctx context.Context, at place) (net.Conn, error) {
 	conn, err := s.dialAt(ctx, at)
-	if at == endpoints && notRunning(err) {
+	if at == endpoints && notRunning(err) && !noStart(ctx) {
 		if _, err = s.EnsureEndpoint(ctx); err == nil {
 			conn, err = s.dialAt(ctx, at)
 		}
