@@ -77,18 +77,32 @@ func TestRealEndpointDaemon(t *testing.T) {
 	if _, err := first.EnsureEndpoint(ctx); err != nil {
 		t.Fatalf("asked again: %v", err)
 	}
-	// Another Studio process, which did not start it: stopped, started
-	// again, used.
+	// The Studio started again, its proof kept: the same daemon, used as
+	// it is.
+	again := studio()
+	st2, err := again.EnsureEndpoint(ctx)
+	if err != nil {
+		t.Fatalf("started again: %v", err)
+	}
+	if pid2 := int(jsonNum(st2, "pid")); pid2 != pid {
+		t.Fatalf("started again, its proof kept: pid %d, now pid %d", pid, pid2)
+	}
+	t.Logf("started again, its proof kept: pid %d kept", pid)
+	// Another Studio process, which did not start it and keeps no proof of
+	// it: stopped, started again, used.
+	if err := os.Remove(filepath.Join(base, "ix", "piko", "endpoint-started.json")); err != nil && strings.HasPrefix(seen, "unread") {
+		t.Fatalf("no proof was kept: %v", err)
+	}
 	second := studio()
-	st2, err := second.EnsureEndpoint(ctx)
+	st3, err := second.EnsureEndpoint(ctx)
 	if err != nil {
 		t.Fatalf("found running: %v", err)
 	}
-	pid2 := int(jsonNum(st2, "pid"))
-	t.Logf("found running: pid %d, now pid %d, its environment: %s", pid, pid2, environOf(pid2))
+	pid3 := int(jsonNum(st3, "pid"))
+	t.Logf("found running, no proof kept: pid %d, now pid %d, its environment: %s", pid, pid3, environOf(pid3))
 	// Where its environment can be read, the check decides and it is used
 	// as it is; where it cannot, it is not the one found.
-	if strings.HasPrefix(seen, "unread") && pid2 == pid {
+	if strings.HasPrefix(seen, "unread") && pid3 == pid {
 		t.Fatalf("a daemon it did not start, whose environment cannot be read, was used: pid %d", pid)
 	}
 	t.Cleanup(func() {
