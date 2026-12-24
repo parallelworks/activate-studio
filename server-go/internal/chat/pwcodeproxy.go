@@ -351,6 +351,9 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 	if strings.ToLower(strings.TrimSpace(typ)) != "application/json" {
 		return writeProblem(w, http.StatusBadGateway, "The session's machine did not answer with a transcript.")
 	}
+	// The page opens a chat by its transcript: the chat is filled from its
+	// session, read past this answer.
+	m.fillOnTranscript(c, t.client)
 	writeStreamed(w, r, func(out io.Writer, flush func()) {
 		buf := make([]byte, 32<<10)
 		for {
@@ -391,6 +394,8 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	if o == nil {
 		return writeProblem(w, http.StatusBadGateway, "The session's machine did not answer with a transcript.")
 	}
+	// The chat opened is filled from what was read for it.
+	m.fillOnOpen(c, v)
 	if !t.relay {
 		o.Set("machineId", directMachine)
 	}
@@ -695,6 +700,9 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		}
 		m.sessionNamed(c, v)
 		m.fillOnOpen(c, v)
+	case "GET /transcript":
+		// Read whole where the machine does not stream it.
+		m.fillOnTranscript(c, t.client)
 	case "PATCH /settings":
 		if mode := jsonv.String(jsonv.Path(body, "permissionMode")); mode != "" {
 			m.logModeChange(r, c, t, mode, "settings")
