@@ -223,6 +223,7 @@ func (m *Module) State(r *http.Request) Offer {
 		pl := m.pathLine()
 		o.Path = &pl
 		o.ByHand = &ByHand{Command: "curl -fsSL https://" + m.Host() + "/cli/install.sh | bash"}
+		o.OtherPiko = tilde(m.Home, otherPikoFirst(m.Getenv("PATH"), m.Dir()))
 		// The Studio's endpoint, for Install and use: where chats on an
 		// endpoint have a piko of their own (not on Windows).
 		if runtime.GOOS != "windows" {

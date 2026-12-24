@@ -145,6 +145,15 @@ describe('Details', () => {
   })
 })
 
+describe('another piko first', () => {
+  it('says the program the server found first on the PATH, as install.sh does', async () => {
+    serve({ ...offerWith(ENDPOINT), otherPiko: '/opt/tools/bin/piko' }, [])
+    await opened()
+    expect(await screen.findByText('/opt/tools/bin/piko')).toBeInTheDocument()
+    expect(screen.getByText(/Another program called piko comes first in a terminal here/)).toBeInTheDocument()
+  })
+})
+
 describe('the key sentence', () => {
   it('says piko keeps a key the Studio holds only while it runs', () => {
     expect(keyKeptLine({ host: 'lab', carries: true, keeps: 'keychain', kept: false }))
