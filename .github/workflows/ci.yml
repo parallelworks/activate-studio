@@ -473,7 +473,59 @@ jobs:
   # manifest checked, a download that does not match kept nowhere, a real
   # program built here installed from a stand-in platform and run at once,
   # with no quarantine on it, and the PATH line for each shell.
+  # Whether piko's install changed, for piko-install-macos: it fetches pw
+  # from the real platform, so it runs only for a change to the install or
+  # its workflows (a skipped job counts as passing). piko-real-install.yml
+  # runs that install once a day besides.
+  piko-changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      piko: ${{ steps.files.outputs.piko }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          piko=true
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename') || files="" ;;
+            push)
+              if [ "${BEFORE//0/}" != "" ]; then
+                files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files=""
+              else
+                files=""
+              fi ;;
+            merge_group)
+              files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$QUEUE_BASE...$GITHUB_SHA" --jq '.files[].filename') || files="" ;;
+            *) files="" ;;   # a manual run: always
+          esac
+          if [ -n "$files" ]; then
+            piko=false
+            while read -r f; do
+              case "$f" in
+                server-go/internal/pikoinstall/*|.github/workflows/ci.yml|.github/workflows/piko-real-install.yml)
+                  echo "piko's install changed: $f"; piko=true; break ;;
+              esac
+            done <<< "$files"
+          fi
+          echo "piko=$piko" | tee -a "$GITHUB_OUTPUT"
+
   piko-install-macos:
+    needs: piko-changes
+    if: needs.piko-changes.outputs.piko == 'true'
     strategy:
       fail-fast: false
       matrix:

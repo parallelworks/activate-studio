@@ -54,6 +54,7 @@ import { SaveChatButton } from '../components/SaveChatButton'
 import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher } from '../components/PWCodeEngine'
 import { fitControls, watchNotices } from '../chatTop'
 import { PWCodeSession } from '../pwcode/PWCodeSession'
+import { CarryOnLeave } from '../pwcode/session/carryComposer'
 import { useNames } from '../pwcode/chatNames'
 import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
 import { BACKGROUND_TOOL } from '@parallelworks/piko'
@@ -592,6 +593,10 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const pwSignInFirst = useSignInFirst()
   const choose = held && heldCount !== 0
   const keptSessions = useKeptSessions(activeId, pw)
+  // The chat open now, read as a thread goes (session/carryComposer.ts).
+  const openRef = useRef(activeId)
+  openRef.current = activeId
+  const openChat = useCallback(() => openRef.current, [])
   // The libraries the chat searches are part of its scope, ticked in the
   // same menu as the labels: every library until the user narrows it. The
   // button names the choice when there is more than one library.
@@ -807,11 +812,16 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
                     notes={<PWCodeToolsNote conversationId={k.conversationId} link={k.link} />} />
                 </Activity>
               ))}
-              {!(pw.shown && pw.link?.session) && <StudioCited conversationId={activeId} scope={chatScope}><ChatThread conversationId={activeId} find={active} /></StudioCited>}
+              {!(pw.shown && pw.link?.session) && <>
+                {/* First, so that as the thread goes its box is still drawn. */}
+                <CarryOnLeave key={activeId} conversationId={activeId} open={openChat} />
+                <StudioCited conversationId={activeId} scope={chatScope}><ChatThread conversationId={activeId} find={active} /></StudioCited>
+              </>}
             </>) : (
               // Read live, so a theme toggle swaps a light and a dark icon.
               <EmptyChatBrand cfg={cfg} dark={effectiveTheme === 'dark'}>
                 <ChatEmptyState />
+                <CarryOnLeave conversationId={null} open={openChat} />
               </EmptyChatBrand>
             )}
           </StudioChatLayout>

@@ -138,6 +138,10 @@ type Progress struct {
 	// Notes say what did not happen as asked, each by its phase: a PATH
 	// line not added, or a piko link not made beside pw.
 	Notes []Note `json:"notes,omitempty"`
+	// LoginFile is the start file a login bash reads (~/.profile and the
+	// like) where, with the line in ~/.bashrc, a login shell still does not
+	// find the folder: the line belongs there too.
+	LoginFile string `json:"loginFile,omitempty"`
 }
 
 // Note is one thing an install did not do, and why.

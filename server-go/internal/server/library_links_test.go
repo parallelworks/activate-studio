@@ -127,6 +127,19 @@ func newLinkBed(t *testing.T, signIn bool, more map[string]string) *linkBed {
 		for end := time.Now().Add(10 * time.Second); os.RemoveAll(dir) != nil && time.Now().Before(end); {
 			time.Sleep(50 * time.Millisecond)
 		}
+		// Anything still writing there after all is named, with when it
+		// wrote, before the folder's own cleanup fails on it.
+		time.Sleep(100 * time.Millisecond)
+		var left []string
+		filepath.Walk(dir, func(p string, st os.FileInfo, err error) error {
+			if err == nil && p != dir {
+				left = append(left, strings.TrimPrefix(p, dir)+" "+st.ModTime().Format("15:04:05.000"))
+			}
+			return nil
+		})
+		if len(left) > 0 {
+			t.Logf("still written in the test's folder at %s, after it was removed: %q", time.Now().Format("15:04:05.000"), left)
+		}
 	})
 	return b
 }
@@ -378,6 +391,14 @@ var notTried = regexp.MustCompile(`updates|reveal|/login|restart|quit|shutdown|e
 // Every route of the Studio, as the source registers them, given a link out
 // of the library in every place a path could go.
 func TestNoRouteGoesThroughALinkOutOfTheLibrary(t *testing.T) {
+	// When it fails, for whatever reason, it says what each route
+	// answered, in the order asked; this runs after the bed's cleanup.
+	var answered []string
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("what each route answered, in order:\n%s", strings.Join(answered, "\n"))
+		}
+	})
 	b := newLinkBed(t, true, map[string]string{"PW_CLI": "/nonexistent/pw"})
 	routes := map[string]bool{}
 	re := regexp.MustCompile(`"((?:GET|POST|PUT|PATCH|DELETE) /[^"\s]+)"`)
@@ -440,8 +461,10 @@ func TestNoRouteGoesThroughALinkOutOfTheLibrary(t *testing.T) {
 			r.Header.Set("Content-Type", "application/json")
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			w := httptest.NewRecorder()
+			t0 := time.Now()
 			b.s.ServeHTTP(w, auth.WithUser(r.WithContext(ctx), &auth.User{ID: "boss", Username: "boss"}))
 			cancel()
+			answered = append(answered, fmt.Sprintf("%s of %s: %d after %s, %.100q", route, p, w.Code, time.Since(t0).Round(time.Millisecond), w.Body.String()))
 			if o := w.Body.String(); strings.Contains(o, farText) || strings.Contains(o, stateText) {
 				t.Errorf("%s of %s: %d %.200q", route, p, w.Code, o)
 			}

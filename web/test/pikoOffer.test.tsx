@@ -28,6 +28,8 @@ const MISSING = {
   path: { line: 'export PATH="$HOME/.local/bin:$PATH"  # added by ACTIVATE Studio for piko', file: '~/.zshrc', onPath: false },
   byHand: { command: 'curl -fsSL https://activate.parallel.works/cli/install.sh | bash' },
 }
+/** Text as toHaveTextContent reads it: runs of spaces as one. */
+const flat = (s: string) => s.replace(/\s+/g, ' ')
 const INSTALL = { version: 'v8.3.0', size: 34532534, from: 'activate.parallel.works', to: '~/.local/bin', kind: 'pw', sha256: '717f80' }
 
 function serve(offer: Record<string, unknown>, more: Partial<typeof engine> = {}, progress: Record<string, unknown>[] = []) {
@@ -148,7 +150,7 @@ describe('The install dialog', () => {
   it('says on the done page what did not happen, and names the release installed', async () => {
     serve(MISSING, {}, [
       { phase: 'download', done: 10, total: INSTALL.size, version: 'v8.5.0' },
-      { phase: 'done', version: 'v8.5.0', notes: [{ phase: 'path', text: 'The line was not added to ~/.zshrc (it is not a plain file). Add it yourself: export PATH=x' }] },
+      { phase: 'done', version: 'v8.5.0', notes: [{ phase: 'path', text: 'The line was not added to ~/.zshrc: ~/.zshrc is not a plain file, so it was left as it is.' }] },
     ])
     render(<PikoSetupDialog />)
     act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
@@ -158,7 +160,12 @@ describe('The install dialog', () => {
     const steps = screen.getByTestId('piko-install-steps')
     expect(steps.querySelector('[data-phase=path]')).toHaveAttribute('data-step-state', 'noted')
     expect(steps).toHaveTextContent('Download pw v8.5.0')
-    expect(steps).toHaveTextContent('Add it yourself: export PATH=x')
+    expect(steps).toHaveTextContent('The line was not added to ~/.zshrc')
+    // The line itself, with Copy, under the steps.
+    const said = screen.getByTestId('piko-path-said')
+    expect(said).toHaveTextContent('To use piko in a new terminal, add this line to ~/.zshrc.')
+    expect(said).toHaveTextContent(flat(MISSING.path.line))
+    expect(screen.getByRole('button', { name: /copy/i })).toBeInTheDocument()
   })
 
   it('stops the download with Cancel', async () => {
@@ -193,4 +200,63 @@ describe('The offer', () => {
     await waitFor(() => expect(calls.filter(c => c === 'GET /api/piko/offer')).toHaveLength(2))
   })
 
+})
+
+describe('The done page, where the Studio did not put piko on the PATH', () => {
+  async function installTo(offer: Record<string, unknown>, done: Record<string, unknown> = { phase: 'done' }, untick = false) {
+    serve(offer, {}, [done])
+    render(<PikoSetupDialog />)
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
+    await waitFor(() => expect(screen.getByTestId('piko-setup-dialog')).toHaveTextContent('32.93 MB'))
+    if (untick) fireEvent.click(screen.getByRole('checkbox', { name: 'Also use piko in a terminal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+    await screen.findByRole('button', { name: 'Done' }, { timeout: 4000 })
+    return screen.getByTestId('piko-install-steps')
+  }
+  const TCSH = { line: "set path = ( ~/'.local/bin' $path )  # added by ACTIVATE Studio for piko", file: '~/.tcshrc', shell: 'tcsh', onPath: false, copy: true }
+
+  it('gives the line and its file for tcsh, with no step for it', async () => {
+    const steps = await installTo({ ...MISSING, path: TCSH })
+    expect(steps.querySelector('[data-phase=path]')).toBeNull()
+    const said = screen.getByTestId('piko-path-said')
+    expect(said).toHaveTextContent('To use piko in a new terminal, add this line to ~/.tcshrc.')
+    expect(said).toHaveTextContent(flat(TCSH.line))
+  })
+
+  it('names no file where which one the shell reads is not certain (ksh)', async () => {
+    await installTo({ ...MISSING, path: { line: MISSING.path.line, file: '', shell: 'ksh', onPath: false, copy: true } })
+    expect(screen.getByTestId('piko-path-said')).toHaveTextContent("To use piko in a new terminal, add this line to your shell's start file (ksh).")
+  })
+
+  it("gives fish's line where conf.d cannot be written, for config.fish", async () => {
+    const line = 'fish_add_path -g "$HOME/.local/bin"  # added by ACTIVATE Studio for piko'
+    await installTo({ ...MISSING, path: { line, file: '~/.config/fish/config.fish', shell: 'fish', onPath: false, copy: true } })
+    const said = screen.getByTestId('piko-path-said')
+    expect(said).toHaveTextContent('add this line to ~/.config/fish/config.fish.')
+    expect(said).toHaveTextContent(flat(line))
+  })
+
+  it('says a login shell reads another file, where it does not find piko', async () => {
+    const bash = { ...MISSING.path, file: '~/.bashrc', shell: 'bash' }
+    const steps = await installTo({ ...MISSING, path: bash }, { phase: 'done', loginFile: '~/.profile' })
+    expect(steps.querySelector('[data-phase=path]')).toHaveAttribute('data-step-state', 'done')
+    const said = screen.getByTestId('piko-path-said')
+    expect(said).toHaveTextContent('A login shell, such as over ssh, reads ~/.profile and not ~/.bashrc. Add the line there too.')
+    expect(said).toHaveTextContent(flat(bash.line))
+  })
+
+  it('says nothing of a login shell that finds it', async () => {
+    await installTo({ ...MISSING, path: { ...MISSING.path, file: '~/.bashrc', shell: 'bash' } })
+    expect(screen.queryByTestId('piko-path-said')).toBeNull()
+  })
+
+  it('keeps the line under Details only, where the tick was taken off', async () => {
+    const steps = await installTo(MISSING, { phase: 'done' }, true)
+    expect(steps.querySelector('[data-phase=path]')).toBeNull()
+    expect(screen.queryByTestId('piko-path-said')).toBeNull()
+    const dialog = screen.getByTestId('piko-setup-dialog')
+    fireEvent.click(screen.getByText('Details', { exact: true }))
+    expect(dialog).toHaveTextContent('To use piko in a new terminal, add this line to ~/.zshrc.')
+    expect(dialog).toHaveTextContent(flat(MISSING.path.line))
+  })
 })

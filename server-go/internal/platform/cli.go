@@ -150,6 +150,9 @@ type ExecOptions struct {
 	MaxBuffer int
 	// Env is set over the environment Environ gives; "" removes a variable.
 	Env map[string]string
+	// Environ, where set, is the whole environment, in place of Env over
+	// EnvironFor's.
+	Environ []string
 	// Dir is the working directory.
 	Dir string
 	// Stdin, when set, is written to the CLI's standard input.
@@ -246,6 +249,9 @@ func (p *Platform) ExecFile(ctx context.Context, file string, args []string, o E
 	var killed atomic.Bool
 	cmd := exec.Command(file, args...)
 	cmd.Env = p.EnvironFor(o.Env, o.AsDeployment)
+	if o.Environ != nil {
+		cmd.Env = o.Environ
+	}
 	cmd.Dir = o.Dir
 	if o.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(o.Stdin)
