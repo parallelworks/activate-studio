@@ -100,7 +100,9 @@ type pwState struct {
 	stamped atomic.Int64
 	// waitCheck is watchWait's, for a test.
 	waitCheck time.Duration
-	// bg is what writes to the chats past the request that began it.
+	// bg is the work past the request that began it: what writes to the
+	// chats, and what asks piko (a turn's events, a rename, an interrupt,
+	// who a daemon is).
 	bg sync.WaitGroup
 	// starts is the messages on their way to their session, by
 	// conversation, in their order (pwcodestarting.go); order keeps a
@@ -1413,7 +1415,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	events := make(chan *jsonv.Object, 256)
 	followErr := make(chan error, 1)
-	go func() {
+	m.pw.bg.Go(func() {
 		followErr <- pwcode.Follow(tctx, t.client, link.Session, after, func(ev *jsonv.Object) bool {
 			select {
 			case events <- ev:
@@ -1423,7 +1425,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			}
 		})
 		close(events)
-	}()
+	})
 	if m.startSends(st) {
 		cancel()
 		return fail(context.Canceled)
@@ -1553,11 +1555,11 @@ func (t *pwTurn) sawSignIn(said string, expired, stop bool) {
 	if stop && !t.told && t.client != nil && t.link != nil {
 		t.told = true
 		client, session := t.client, t.link.Session
-		go func() {
+		t.m.pw.bg.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			_, _ = pwcode.InterruptSession(ctx, client, session)
-		}()
+		})
 	}
 }
 
