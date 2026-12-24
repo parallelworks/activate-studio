@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { clearEndpointStop, EndpointStopNotice, sessionKey, setEndpointStop, useMovePick } from '../src/pwcode/endpoints'
+import { clearEndpointStop, EndpointStopNotice, saidByStop, sessionKey, setEndpointStop, useMovePick } from '../src/pwcode/endpoints'
 
 // The Studio's own rules, as styles.css declares them: each selector with
 // the position it gives (jsdom computes no position from them).
@@ -65,6 +65,16 @@ describe('a notice in a session\'s composer', () => {
       act(() => screen.getByRole('button', { name: 'pick' }).click())
       inFlow(await screen.findByTestId('pwcode-move'))
     } finally { globalThis.fetch = fetch0 }
+  })
+
+  it('says a stopped send once: the session\'s own card is left to it', () => {
+    const said = 'Your endpoint llm is at b.example now, and this chat was sent to a.example: it is sent nothing there until you continue.'
+    const stop = { kind: 'moved' as const, name: 'llm', was: 'a.example', now: 'b.example', to: 'https://b.example/v1', message: said }
+    expect(saidByStop(said, stop)).toBe(true)
+    expect(saidByStop('Send failed: ' + said, stop)).toBe(true)
+    expect(saidByStop('piko stopped.', stop)).toBe(false)
+    expect(saidByStop(said, undefined)).toBe(false)
+    expect(saidByStop(said, { ...stop, message: '' })).toBe(false)
   })
 
   it('over the chat view outside a session is the banner at the top, as before', async () => {

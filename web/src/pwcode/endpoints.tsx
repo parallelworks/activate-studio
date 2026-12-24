@@ -145,6 +145,13 @@ export function useEndpointStop(conversationId: string | null | undefined, sessi
     () => (conversationId ? stops.get(conversationId) : undefined) ?? (sessionId ? stops.get(sessionKey(sessionId)) : undefined))
 }
 
+/** Whether a session's notice text is what the stop's notice says already
+ *  (the Studio's sentence for it): that notice says it once, with its way
+ *  out, and the session's own card is left out. */
+export function saidByStop(text: unknown, stop: EndpointStop | undefined): boolean {
+  return !!stop?.message && typeof text === 'string' && text.includes(stop.message)
+}
+
 /** The stop an answer from the Studio carries, if any: a stream's error
  *  event or a session route's 409. */
 export function endpointStopOf(payload: { message?: string; error?: string; endpoint?: { session?: string; name?: string; wasName?: string; was?: string; now?: string; to?: string }; endpointDaemon?: { signIn?: boolean } } | null | undefined): EndpointStop | undefined {

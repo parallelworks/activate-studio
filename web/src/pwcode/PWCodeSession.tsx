@@ -72,7 +72,7 @@ import { useSendNowProps } from './session/sendNow'
 import { noteMachineName } from './session/sendNowSupport'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
-import { endpointOf, EndpointStopNotice, sessionKey, useEndpointModels, useMovePick } from './endpoints'
+import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
 
 export { describeError }
@@ -421,7 +421,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   useEffect(() => { if (!stopNoticeHolds) dismissNotice() }, [stopNoticeHolds, dismissNotice])
   // A refusal for want of an ACTIVATE sign-in gets the one prompt every
   // feature shows, with Open Accounts.
-  const noticeCard = (notice || note) && (needsActivate(typeof noticeText === 'string' ? noticeText : '')
+  // A send the endpoint's notice speaks for is said there alone.
+  const endpointStop = useEndpointStop(conversationId, sessionId)
+  const noticeCard = (notice || note) && !saidByStop(noticeText, endpointStop) && (needsActivate(typeof noticeText === 'string' ? noticeText : '')
     ? <NeedsActivate>{noticeText}</NeedsActivate>
     : (
       <NoticeCard tone={notice?.warn ? 'warning' : 'neutral'} onDismiss={() => { dismissNotice(); setNote('') }}>
