@@ -34,13 +34,16 @@ let got: string[]
 /** How a direction is answered; a held one waits for `let go`. */
 let direction: 'taken' | 'hold'
 let held: { text: string; answer: (delivered: boolean) => void }[]
+/** Messages and direction waiting to be refused, where the test holds
+ *  them: text, and the refusal. */
+let refusing: { text: string; refuse: () => void }[] | null
 /** The first reply's stream, which ends when the test says. */
 let endFirst: () => void
 /** The session's list of commands, answered at once or when let go. */
 let palette: { held: boolean; release: () => void }
 
 function studio() {
-  got = []; direction = 'taken'; held = []
+  got = []; direction = 'taken'; held = []; refusing = null
   let answer = () => {}
   const listed = new Promise<void>(r => { answer = r })
   palette = { held: false, release: () => answer() }
@@ -49,6 +52,13 @@ function studio() {
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } })
     const path = new URL(req.url, 'http://studio.example').pathname
     const body = req.method === 'POST' ? await req.clone().json().catch(() => ({})) as Record<string, unknown> : {}
+    if (refusing && /\/sessions\/s1\/(messages|direction)$/.test(path)) {
+      const waiting = refusing
+      return new Promise<Response>(resolve => waiting.push({
+        text: String(body.text),
+        refuse: () => resolve(new Response(JSON.stringify({ title: 'Bad Gateway', status: 502, detail: 'piko did not answer.' }), { status: 502, headers: { 'Content-Type': 'application/problem+json' } })),
+      }))
+    }
     switch (path) {
       // The Studio holds a steer for a piko chat's reply, which never takes it.
       case '/api/chat/steer': return json(body.withdraw ? { withdrawn: false } : { queued: true })
@@ -248,6 +258,24 @@ describe('messages sent during a new piko chat’s first reply', () => {
     await firstReplyEnds()
     expect(got).toEqual(['/something plain', 'charlie three'])
   })
+
+  it('keep one the session refuses after another chat was opened: its words are in the box as the chat opens again', async () => {
+    const waiting: { text: string; refuse: () => void }[] = []
+    refusing = waiting
+    await firstReplyRunning()
+    await queue('bravo two')
+    await sessionView()
+    await waitFor(() => expect(waiting.map(w => w.text)).toEqual(['bravo two']), { timeout: 5000 })
+    // Another chat opened: the session's view closes before the answer.
+    show(false)
+    await settle()
+    refusing = null
+    await act(async () => { waiting[0].refuse(); await new Promise(r => setTimeout(r, 300)) })
+    expect(got).toEqual([])
+    await sessionView()
+    await waitFor(() => expect(box().value).toBe('bravo two'), { timeout: 5000 })
+    expect(screen.getByText(/did not reach piko, so it is back in the box/)).toBeInTheDocument()
+  }, 20000)
 
   it('go after the reply in order where the session view does not take over', async () => {
     await firstReplyRunning()
