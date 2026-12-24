@@ -70,6 +70,11 @@ type handed struct {
 	// Remove: the person removed the Studio's endpoint and piko's entry is
 	// still to go, which the next start does if this one did not.
 	Remove bool `json:"remove,omitempty"`
+	// Pending: a change of the Studio's endpoint (a save in Settings,
+	// Accounts) is still to reach piko's entry. No key and no sum: only
+	// that it is pending, so the next start gives it if this one did not
+	// (FollowAtStart), and a refused key is known as an older one.
+	Pending bool `json:"pending,omitempty"`
 	// Chat is the model the Studio's assistant uses, as Install and use
 	// said it (SetChatModel): HandedModel picks it where the entry has it,
 	// after a restart too.
@@ -431,7 +436,8 @@ func (m *Module) Hand(ctx context.Context, e StudioEndpoint, name string) (strin
 		err := m.follow(ctx, &e)
 		if errors.Is(err, errEndpointBusy) {
 			// After the chats on it end, in the background.
-			m.FollowLater(func() *StudioEndpoint { c := e; return &c })
+			m.markPending(true)
+			m.followLater(func() *StudioEndpoint { c := e; return &c })
 			return have, nil
 		}
 		m.followed(err, "piko still has this endpoint as it was before")
@@ -568,6 +574,7 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 		return nil
 	}
 	if m.sumOf(name) == sumOf(*e) {
+		m.markPending(false)
 		return nil
 	}
 	h := m.readHanded()[name]
@@ -582,6 +589,7 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 			return fmt.Errorf("piko still has the key from before: %w", err)
 		}
 		m.setSum(name, sumOf(*e))
+		m.markPending(false)
 		return nil
 	}
 	// piko reads the address at each call to the model: a turn running on
@@ -597,6 +605,7 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 	if err := m.add(ctx, name, *e, true); err != nil {
 		return fmt.Errorf("piko no longer has this endpoint: %w", err)
 	}
+	m.markPending(false)
 	return nil
 }
 
@@ -622,7 +631,26 @@ func (m *Module) RemoveHanded(ctx context.Context) error {
 // A removal still waiting is replaced only by an endpoint there to follow
 // (one saved after it), never by the change that the removal itself
 // brings, which finds none.
+//
+// The change is noted beside the receipt as pending until piko's entry
+// holds it, so a Studio stopped before then gives it at its next start.
 func (m *Module) FollowLater(get func() *StudioEndpoint) {
+	if m.removingLater(get) {
+		return
+	}
+	m.notePending(true)
+	m.followLater(get)
+}
+
+// removingLater: a removal waits, and get has no endpoint to replace it.
+func (m *Module) removingLater(get func() *StudioEndpoint) bool {
+	m.followMu.Lock()
+	removing := m.followRemoving
+	m.followMu.Unlock()
+	return removing && get() == nil
+}
+
+func (m *Module) followLater(get func() *StudioEndpoint) {
 	there := get() != nil
 	m.followMu.Lock()
 	removing := m.followRemoving
@@ -729,6 +757,29 @@ func (m *Module) RemoveNoted() {
 	}
 }
 
+// notePending marks a change of the Studio's endpoint as still to reach
+// piko's entry, or not.
+func (m *Module) notePending(on bool) {
+	listMu.Lock()
+	defer listMu.Unlock()
+	m.markPending(on)
+}
+
+// markPending is notePending with listMu held.
+func (m *Module) markPending(on bool) {
+	all := m.readHanded()
+	for name, h := range all {
+		if h.Studio && h.Pending != on {
+			h.Pending = on
+			all[name] = h
+			if err := m.writeHanded(all); err != nil {
+				m.log("piko: a change of its entry could not be noted", "error", err)
+			}
+			return
+		}
+	}
+}
+
 // noteRemove marks the Studio's entry as to be removed, or not.
 func (m *Module) noteRemove(on bool) {
 	listMu.Lock()
@@ -829,9 +880,11 @@ func (m *Module) Settled(d time.Duration) bool {
 
 // OlderKey is whether piko's entry name is the Studio's own and holds
 // another key (or address) than the endpoint saved in Settings, Accounts
-// now: a change not followed yet (it waits for the endpoint's chats), one
-// that failed, or one a stop came before. The sums are kept in memory
-// alone, so until the follow at start (FollowAtStart) has run, it is true.
+// now: a change noted as pending (not followed yet: it waits for the
+// endpoint's chats, it failed, or a stop came before it), or one whose
+// sums are both known and differ. The sums are kept in memory alone, and
+// an unknown one is not older: after a start with nothing pending, piko
+// is taken to hold the saved key.
 func (m *Module) OlderKey(name string) bool {
 	if name == "" || m.StudioEndpoint == nil || name != m.Handed() {
 		return false
@@ -840,18 +893,34 @@ func (m *Module) OlderKey(name string) bool {
 	if e == nil || e.Why != "" {
 		return false
 	}
-	return m.sumOf(name) != sumOf(*e)
+	if m.readHanded()[name].Pending {
+		return true
+	}
+	held := m.sumOf(name)
+	return held != "" && held != sumOf(*e)
 }
 
-// FollowAtStart gives piko's entry what the Studio's endpoint is, once as
-// the Studio starts, in the background: a key saved while a change could
-// not reach piko (the Studio stopped between the save and the change, say)
-// reaches it then, and OlderKey reads true no longer.
+// FollowAtStart gives piko's entry a change of the Studio's endpoint that
+// a stop came before, once as the Studio starts, in the background: only
+// where one is noted as pending, and only where the Studio can read its
+// endpoint now, with a key if piko's entry has one (a key the Studio does
+// not keep on disk is not there after a restart). Else piko's entry is
+// left as it is and the note kept. Nothing noted, it runs no piko command
+// and writes nothing.
 func (m *Module) FollowAtStart(get func() *StudioEndpoint) {
-	if m.Handed() == "" || get() == nil {
+	name := m.Handed()
+	if name == "" {
 		return
 	}
-	m.FollowLater(get)
+	h := m.readHanded()[name]
+	if !h.Pending || h.Remove {
+		return
+	}
+	e := get()
+	if e == nil || e.Why != "" || hostOf(e.URL) == "" || (h.Token != "" && e.Token == "") {
+		return
+	}
+	m.followLater(func() *StudioEndpoint { c := *e; return &c })
 }
 
 // sumOf is what an endpoint handed to piko is, for telling a change: kept

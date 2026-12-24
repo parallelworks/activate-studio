@@ -348,11 +348,32 @@ func TestEndpointRefusedKeySaysTheWayOutHere(t *testing.T) {
 		t.Errorf("piko said to hold an older key:\n%s", sse)
 	}
 
+	// Right after a start with no change noted as pending, what piko holds
+	// is not known in memory: an unknown key is not an older one, so the
+	// way out is Settings, Accounts.
+	es := &fakePW{script: refused, model: "inference-server/lab/coder"}
+	ms, bases, _, _ := endpointOnlyBed(t, &fakePW{script: helloTurn}, es, "", true)
+	pikoinstall.Of(ms.A).StudioEndpoint = func() *pikoinstall.StudioEndpoint {
+		return &pikoinstall.StudioEndpoint{URL: "https://lab.example.org/v1", Token: "tok-saved"}
+	}
+	cs := ms.Conv.Create(nil, "")
+	sses := post(t, bases, map[string]any{"conversationId": cs.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/lab/coder", "newChatEngine": "pwcode",
+		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
+	if body := deref(replyOf(ms, cs.ID).Content); body != "The endpoint refused the key. Put the right key in Settings, Accounts." {
+		t.Fatalf("after a start with nothing pending: %q", body)
+	}
+	if strings.Contains(sses, `"older":true`) {
+		t.Errorf("after a start with nothing pending, the event says older:\n%s", sses)
+	}
+
 	// piko holds an older key than the one saved in Settings, Accounts (a
-	// change that did not reach it): the line names the notice's button,
-	// which gives it again, and the event says older for the notice.
+	// change noted as pending that did not reach it): the line names the
+	// notice's button, which gives it again, and the event says older for
+	// the notice.
 	eo := &fakePW{script: refused, model: "inference-server/lab/coder"}
 	mo, baseo, _, _ := endpointOnlyBed(t, &fakePW{script: helloTurn}, eo, "", true)
+	os.WriteFile(filepath.Join(mo.A.Cfg.IndexBase, "piko", "endpoints.json"),
+		[]byte(`{"lab": {"url": "https://lab.example.org/v1", "token": "file", "file": "/k/lab", "studio": true, "pending": true, "at": "2026-12-01T00:00:00Z"}}`), 0o600)
 	pikoinstall.Of(mo.A).StudioEndpoint = func() *pikoinstall.StudioEndpoint {
 		return &pikoinstall.StudioEndpoint{URL: "https://lab.example.org/v1", Token: "tok-saved"}
 	}

@@ -585,12 +585,20 @@ func TestAFailedFollowIsSaidAndDoneAgain(t *testing.T) {
 // hold holds the background changes at their start until the returned
 // release is called.
 func hold(t *testing.T) (release func()) {
+	release, _ = holdTaken(t)
+	return release
+}
+
+// holdTaken is hold, with word each time the worker takes a change and is
+// held at its start.
+func holdTaken(t *testing.T) (release func(), taken <-chan struct{}) {
 	gate := make(chan struct{})
-	holdFollow = func() { <-gate }
+	took := make(chan struct{}, 16)
+	holdFollow = func() { took <- struct{}{}; <-gate }
 	var once sync.Once
 	release = func() { once.Do(func() { close(gate) }) }
 	t.Cleanup(func() { release(); holdFollow = nil })
-	return release
+	return release, took
 }
 
 // A removal is not lost to the change the removal itself brings a moment
@@ -607,16 +615,23 @@ func TestARemovalIsNotLost(t *testing.T) {
 		}
 		return b
 	}
-	busy := func(b *endpointBed) {
-		// A change that keeps the worker at its start.
+	busy := func(t *testing.T, b *endpointBed) (release func()) {
+		// A change that keeps the worker at its start: taken by it before
+		// the next is queued, so that one waits behind it.
+		release, taken := holdTaken(t)
 		other := lab
 		other.Token = "tok-before"
 		b.m.FollowLater(func() *StudioEndpoint { c := other; return &c })
+		select {
+		case <-taken:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the worker did not take the change")
+		}
+		return release
 	}
 	t.Run("the follow after it", func(t *testing.T) {
 		b := handed(t)
-		release := hold(t)
-		busy(b)
+		release := busy(t, b)
 		b.m.RemoveHandedLater()
 		b.m.FollowLater(none)
 		release()
@@ -626,8 +641,7 @@ func TestARemovalIsNotLost(t *testing.T) {
 	})
 	t.Run("an endpoint saved after it", func(t *testing.T) {
 		b := handed(t)
-		release := hold(t)
-		busy(b)
+		release := busy(t, b)
 		b.m.RemoveHandedLater()
 		saved := lab
 		saved.Token = "tok-saved-after"
@@ -643,8 +657,7 @@ func TestARemovalIsNotLost(t *testing.T) {
 	})
 	t.Run("a hand-over after it", func(t *testing.T) {
 		b := handed(t)
-		release := hold(t)
-		busy(b)
+		release := busy(t, b)
 		b.m.RemoveHandedLater()
 		if _, err := b.m.Hand(ctx, lab, ""); err != nil {
 			t.Fatal(err)
