@@ -174,7 +174,10 @@ type pwAvail struct {
 	// theirs, or none set up for this Studio), as against pw code being
 	// down or failing, which the Studio assistant does not answer for.
 	barred bool
-	at     time.Time
+	// stalled: piko did not answer in time, or did not start in time
+	// (pikoAnswer.stalled).
+	stalled bool
+	at      time.Time
 	// ttl is how long the answer holds for the page's own reads: a minute;
 	// a failed start 15 seconds, or 5 minutes on a machine reached over pw
 	// ssh (keepOfFailure). A person's press asks afresh what failed.
@@ -328,6 +331,23 @@ func (m *Module) pwcodeUnavailable(ctx context.Context, r *http.Request) string 
 // A person's press (withPress) is not answered from a kept failure: it
 // asks afresh. Asks at once share one check.
 func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (string, bool) {
+	a := m.pwcodeAnswer(ctx, r)
+	return a.why, a.barred
+}
+
+// pikoAnswer is whether piko answers a viewer here: why not ("" where it
+// does), whether that bars them (pwAvail.barred), and whether it is piko
+// that took a request and did not answer in time, or did not start in
+// time (stalled). A stall bars nobody: a chat of piko's waits for it, with
+// Retry, and the page asks again by itself. A pw that runs and fails to
+// start its daemon is not a stall: waiting does not mend it.
+type pikoAnswer struct {
+	why             string
+	barred, stalled bool
+}
+
+// pwcodeAnswer is pwcodeAvailability's answer, with whether it is a stall.
+func (m *Module) pwcodeAnswer(ctx context.Context, r *http.Request) pikoAnswer {
 	who := userID(r)
 	cli, ep := m.studioSignedIn(), m.endpointOnlyHere(r)
 	stamp := m.pwStamp()
@@ -336,17 +356,17 @@ func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (strin
 		m.pw.mu.Lock()
 		if a, ok := m.pw.avail[who]; ok && m.pwNowLocked().Sub(a.at) < a.ttl && a.cli == cli && a.ep == ep && a.pw == stamp && !(press && a.why != "") {
 			m.pw.mu.Unlock()
-			return a.why, a.barred
+			return pikoAnswer{why: a.why, barred: a.barred, stalled: a.stalled}
 		}
 		if f := m.pw.checking[who]; f != nil {
 			m.pw.mu.Unlock()
 			select {
 			case <-f.done:
 			case <-ctx.Done():
-				return m.notAnswering(""), false
+				return pikoAnswer{why: m.notAnswering("")}
 			}
 			if f.learned {
-				return f.why, f.barred
+				return f.answer
 			}
 			// That ask learned nothing (its page went away): this one asks.
 			continue
@@ -365,7 +385,7 @@ func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (strin
 // answer. However it ends, a panic included, f is taken out and those who
 // wait for it are let go; one that learned nothing (learned false) leaves
 // the next to ask itself.
-func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *availFlight, cli, ep bool, stamp string) (string, bool) {
+func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *availFlight, cli, ep bool, stamp string) pikoAnswer {
 	defer func() {
 		m.pw.mu.Lock()
 		if m.pw.checking[who] == f {
@@ -374,23 +394,22 @@ func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *a
 		m.pw.mu.Unlock()
 		close(f.done)
 	}()
-	why, barred, ttl := m.pwcodeCheck(ctx, r)
+	a, ttl := m.pwcodeCheck(ctx, r)
 	m.pw.mu.Lock()
 	if m.pw.avail == nil {
 		m.pw.avail = map[string]pwAvail{}
 	}
-	m.pw.avail[who] = pwAvail{why: why, barred: barred, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
-	f.why, f.barred, f.learned = why, barred, ttl > 0
+	m.pw.avail[who] = pwAvail{why: a.why, barred: a.barred, stalled: a.stalled, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
+	f.answer, f.learned = a, ttl > 0
 	m.pw.mu.Unlock()
-	return why, barred
+	return a
 }
 
 // availFlight is one check of whether piko answers a viewer, which the
 // asks that come while it runs wait for.
 type availFlight struct {
 	done    chan struct{}
-	why     string
-	barred  bool
+	answer  pikoAnswer
 	learned bool
 }
 
@@ -420,6 +439,11 @@ const (
 	// reachKeep is the same for a machine reached over pw ssh, where each
 	// ask costs a login.
 	reachKeep = 5 * time.Minute
+	// stallKeep is the same for piko on this computer that did not answer
+	// in time: the page asks again every few seconds while it stalls
+	// (web PWCodeEngine), and each ask waits at most the daemon's time to
+	// answer its status.
+	stallKeep = 2 * time.Second
 )
 
 // keepOfFailure is how long a failed start of piko is kept for the page's
@@ -427,6 +451,9 @@ const (
 func keepOfFailure(err error) time.Duration {
 	if site, ok := unreached(err); ok && site != "" {
 		return reachKeep
+	}
+	if pwcode.Stalled(err) || errors.Is(err, context.DeadlineExceeded) {
+		return stallKeep
 	}
 	return failKeep
 }
@@ -482,26 +509,29 @@ func (m *Module) chatSignedIn(r *http.Request) bool {
 // ACTIVATE: a Studio with no platform connected (one run on its own, with
 // any OpenAI-compatible endpoint) answers with the Studio assistant, and
 // asks nothing of pw code.
-func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool, time.Duration) {
+func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (pikoAnswer, time.Duration) {
+	no := func(why string, barred bool, ttl time.Duration) (pikoAnswer, time.Duration) {
+		return pikoAnswer{why: why, barred: barred}, ttl
+	}
 	s := pwSites()
 	if s == nil {
-		return "piko is not set up on this Studio.", true, time.Minute
+		return no("piko is not set up on this Studio.", true, time.Minute)
 	}
 	if m.A.Cfg.AuthEnabled() {
 		if user(r) == nil {
-			return "Sign in to use piko.", true, time.Minute
+			return no("Sign in to use piko.", true, time.Minute)
 		}
 		if m.viewerPlatformKey(r) == "" {
-			return "piko runs as you: sign in with ACTIVATE under Settings, Accounts.", true, time.Minute
+			return no("piko runs as you: sign in with ACTIVATE under Settings, Accounts.", true, time.Minute)
 		}
 		if userlibs.HomeCluster() == "" {
-			return "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your piko.", true, time.Minute
+			return no("This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your piko.", true, time.Minute)
 		}
 		// Its daemon is not asked; what it said last is kept.
 		if pe := s.Daemon.LastRefused(s.Daemon.Remote(m.pwSite(), m.viewerPlatformKey(r))); pe != nil {
-			return pe.Error(), false, platformWhyTTL
+			return no(pe.Error(), false, platformWhyTTL)
 		}
-		return "", false, time.Minute
+		return no("", false, time.Minute)
 	}
 	needs := "piko needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts."
 	signedIn := func() bool { return m.chatSignedIn(r) }
@@ -513,40 +543,54 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 	if !signedIn() {
 		// With no sign-in, piko answers only with an endpoint of its own,
 		// through the endpoint daemon (pwcodeendpointonly.go).
-		if why, ok := m.endpointOnlyCheck(ctx, r); ok {
-			return why, why != "", time.Minute
+		if a, ok := m.endpointOnlyCheck(ctx, r); ok {
+			switch {
+			case a.stalled && ctx.Err() != nil:
+				// Asked by a page that went away, nothing was learned.
+				return a, 0
+			case a.stalled:
+				return a, stallKeep
+			}
+			return a, time.Minute
 		}
-		return needs, true, time.Minute
+		return no(needs, true, time.Minute)
 	}
 	if err := m.localPWCodeRefused(); err != nil {
-		return apiMessage(err), true, time.Minute
+		return no(apiMessage(err), true, time.Minute)
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	st, err := s.Daemon.EnsureDaemon(cctx)
 	if err != nil {
 		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
-			return pe.Error(), false, platformWhyTTL
+			return no(pe.Error(), false, platformWhyTTL)
 		}
 		if pwcode.IsGone(err) {
 			// Kept until pw is back (pwStamp), said as it is.
-			return pwcode.PikoGone, false, keepOfFailure(err)
+			return no(pwcode.PikoGone, false, keepOfFailure(err))
 		}
 		if _, ok := unreached(err); ok || cctx.Err() != nil {
 			m.A.Log.Warn("piko chat: piko did not start here", "err", err.Error())
 			// Asked by a page that went away, nothing was learned: it is
 			// not kept for the next ask.
 			if ctx.Err() != nil {
-				return m.notAnswering(""), false, 0
+				return no(m.notAnswering(""), false, 0)
 			}
-			return m.notAnswering(""), false, keepOfFailure(err)
+			if pwcode.Stalled(err) || cctx.Err() != nil {
+				// It took the request and did not answer, or did not
+				// start in time: a stall.
+				return pikoAnswer{why: m.notAnswering(""), stalled: true}, stallKeep
+			}
+			// pw ran and its daemon did not start: said plainly, what pw
+			// said in the log.
+			return no(m.notStarted(), false, keepOfFailure(err))
 		}
-		return "piko did not start here: " + err.Error(), false, keepOfFailure(err)
+		return no("piko did not start here: "+err.Error(), false, keepOfFailure(err))
 	}
 	if why := pwcode.UnusableReason(st); why != "" {
-		return why, false, failKeep
+		return no(why, false, failKeep)
 	}
-	return "", false, time.Minute
+	return no("", false, time.Minute)
 }
 
 // viewerPlatformKey is the viewer's own ACTIVATE credential (their sign-in
@@ -577,24 +621,31 @@ func conversationEngine(c *conversations.Conversation) string {
 // and the viewer's own ACTIVATE credential make, any other this Studio's
 // own pw code.
 func (m *Module) pwcodeWhyFor(r *http.Request, c *conversations.Conversation) (string, bool) {
+	a := m.pwcodeAnswerFor(r, c)
+	return a.why, a.barred
+}
+
+// pwcodeAnswerFor is pwcodeWhyFor's answer, with whether it is a stall of
+// piko on this Studio's machine (pikoAnswer.stalled).
+func (m *Module) pwcodeAnswerFor(r *http.Request, c *conversations.Conversation) pikoAnswer {
 	if c != nil && c.PWCode != nil && c.PWCode.Endpoint != "" {
 		// Never barred, so never answered in piko's place: a chat on an
 		// endpoint goes nowhere else.
-		return endpointWhy(c.PWCode), false
+		return pikoAnswer{why: endpointWhy(c.PWCode)}
 	}
 	if c != nil && c.PWCode != nil && c.PWCode.Relay {
 		why := m.relayUnavailable(r)
 		if why == "" {
 			if pe := m.relayRefused(r, c.PWCode.Machine); pe != nil {
-				return pe.Error(), false
+				return pikoAnswer{why: pe.Error()}
 			}
 		}
-		return why, why != ""
+		return pikoAnswer{why: why, barred: why != ""}
 	}
 	if why := m.endpointOnlyWhyFor(r, c); why != "" {
-		return why, true
+		return pikoAnswer{why: why, barred: true}
 	}
-	return m.pwcodeAvailability(r.Context(), r)
+	return m.pwcodeAnswer(r.Context(), r)
 }
 
 // engineView is how a conversation stands for the chat bar and for its
@@ -603,8 +654,10 @@ type engineView struct {
 	// newChat is the engine a new chat starts with, current the one this
 	// conversation answers with when the message picks none.
 	newChat, current string
-	// why says why pw code cannot answer the conversation, "" when it can.
-	why string
+	// why says why pw code cannot answer the conversation, "" when it can;
+	// stalled, that it is piko not answering in time (pikoAnswer.stalled).
+	why     string
+	stalled bool
 	// toolsDown says why auto answers with the Studio assistant for now.
 	toolsDown string
 	// fallback is the note on a reply the Studio assistant gives in pw
@@ -653,14 +706,17 @@ const engineNoteMark = "note=engine"
 // no ACTIVATE sign-in of theirs, say), the Studio assistant answers
 // instead, with a note; where pw code is only down, it does not.
 func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hint string) engineView {
-	why, barred := m.pwcodeWhyFor(r, c)
-	v := engineView{why: why}
+	a := m.pwcodeAnswerFor(r, c)
+	why, barred := a.why, a.barred
+	v := engineView{why: why, stalled: a.stalled}
 	switch setting := m.eff().ChatEngine; {
 	case setting == engineStudio:
 		v.newChat = engineStudio
 	case setting == enginePWCode:
 		v.newChat = enginePWCode
-	case why != "":
+	case why != "" && !a.stalled:
+		// piko that only stalls is still what a new chat starts with: its
+		// first message waits for it, with Retry.
 		v.newChat = engineStudio
 	default:
 		v.newChat = enginePWCode
@@ -669,7 +725,7 @@ func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hin
 			v.newChat = engineStudio
 		}
 	}
-	if why == "" && m.endpointOnlyHere(r) {
+	if (why == "" || a.stalled) && m.endpointOnlyHere(r) {
 		// piko with an endpoint and no sign-in answers only a person who
 		// chose it: a new chat starts with the Studio assistant unless the
 		// last choice (hint) was piko.
@@ -908,6 +964,10 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	planning := false
 	if l := c.PWCode; l != nil && l.Site == t.site && l.Session != "" {
 		d, err := pwcode.GetSession(ctx, t.client, l.Session)
+		if _, ok := unreached(err); ok {
+			// piko did not answer: the chat waits for it, in its session.
+			return nil, false, err
+		}
 		if pwcode.NotStored(err) && !t.relay {
 			if err := m.sessionGone(ctx, r, t, l); err != nil {
 				return nil, false, err
@@ -917,6 +977,9 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 		planning = err == nil && jsonv.String(jsonv.Path(d, "permissionMode")) == pwcode.PlanMode
 		if err == nil && l.Persona == t.persona && pwFresh(l.CreatedAt) && jsonv.String(jsonv.Path(d, "archivedAt")) == "" {
 			ck := ensureStudioMCP(ctx, t.client, l.Session, want)
+			if ck.Stalled != nil {
+				return nil, false, ck.Stalled
+			}
 			if ck.OK {
 				m.setToolsDown(t.site, "")
 				m.pwcodeModel(ctx, r, t, l)
@@ -1025,7 +1088,16 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 		if id == "" {
 			return nil, false, errors.New("piko made no session")
 		}
-		if ck := ensureStudioMCP(ctx, t.client, id, want); !ck.OK {
+		if ck := ensureStudioMCP(ctx, t.client, id, want); ck.Stalled != nil {
+			// piko stalled as the session was made: nothing says the tools
+			// are out of its reach, so the Studio assistant does not take
+			// the message, and new chats stay piko's. The session is
+			// archived once piko answers again; the message waits, with
+			// Retry, and makes a session of its own then.
+			m.A.Log.Warn("piko chat: piko did not answer as the session was made", "session", id, "detail", ck.Detail)
+			m.archiveLater(t.client, id)
+			return nil, false, ck.Stalled
+		} else if !ck.OK {
 			m.A.Log.Warn("piko chat: the session could not reach the Studio's tools", "url", url, "detail", ck.Detail)
 			tried = append(tried, url+" ("+shortMCPError(ck.Detail)+")")
 			_, _ = pwcode.ArchiveSession(ctx, t.client, id)
@@ -1051,6 +1123,25 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	why := strings.Join(tried, " or ")
 	m.setToolsDown(t.site, why)
 	return nil, false, &studioToolsError{detail: why}
+}
+
+// archiveLater archives session id once its daemon answers, within a few
+// minutes: piko stalled as it was made, and nothing of the chat is in it.
+func (m *Module) archiveLater(c pwcode.Client, id string) {
+	m.pw.bg.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		for ctx.Err() == nil {
+			_, err := pwcode.ArchiveSession(ctx, c, id)
+			if _, ok := unreached(err); !ok {
+				return
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
 }
 
 // pwFresh: a session made at created still has a day of its token left.
@@ -1231,6 +1322,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			}
 			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", where))
 			return nil
+		}
+		if _, ok := unreached(err); ok {
+			// piko did not answer this message: what was kept of it
+			// answering a moment ago is not, so the page's next look
+			// finds it stalled and keeps asking until it answers.
+			m.forgetPWCodeAvailability(userID(r))
 		}
 		said, detail := m.failure(err)
 		out := reqbody.O("message", said, "kind", "pwcode")
@@ -1955,7 +2052,8 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 	// For a conversation (?conversation=), by the same rule its next
 	// message is sent by (engineState): default is what a new chat starts
 	// with, current what this one answers with, and pwcode whether pw
-	// code can answer it, with why not.
+	// code can answer it, with why not; stalled, that the reason is piko
+	// not answering now, which the page asks about again by itself.
 	h("GET /api/chat/engine", func(w http.ResponseWriter, r *http.Request) error {
 		var c *conversations.Conversation
 		if id := r.URL.Query().Get("conversation"); id != "" {
@@ -1968,7 +2066,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			r = r.WithContext(withPress(r.Context()))
 		}
 		v := m.engineState(r, c, r.URL.Query().Get("last"))
-		def, current, why, down := v.newChat, v.current, v.why, v.toolsDown
+		def, current, why, down, stalled := v.newChat, v.current, v.why, v.toolsDown, v.stalled
 		var reason, tools any
 		if why != "" {
 			reason = why
@@ -1986,7 +2084,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			agent = c.Harness.Agent
 		}
 		return reqbody.OK(w, reqbody.O("setting", m.eff().ChatEngine, "default", def, "current", current, "answered", conversationEngine(c) != "",
-			"pwcode", why == "", "reason", reason, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
+			"pwcode", why == "", "reason", reason, "stalled", stalled, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
 			"harnesses", m.harnessList(r), "harnessAgent", agent))
 	})
 	h("POST /api/chat/pwcode/restart", m.pwcodeRestart)

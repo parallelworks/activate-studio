@@ -421,8 +421,9 @@ func (s *Service) EnsureEndpoint(ctx context.Context) (*jsonv.Object, error) {
 		s.endpointSaid.Store(nil)
 	}
 	// pw not here started nothing, so it is looked for again at the next
-	// ask: one put back meanwhile starts at once.
-	if err != nil && ctx.Err() == nil && !IsGone(err) {
+	// ask: one put back meanwhile starts at once. One that stalled may
+	// answer in a moment, so it is asked again then too.
+	if err != nil && ctx.Err() == nil && !IsGone(err) && !Stalled(err) {
 		s.endpointFailed, s.endpointFailedAt = err, time.Now()
 		said := err.Error()
 		s.endpointSaid.Store(&said)
@@ -456,7 +457,12 @@ func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	if err := s.emptySignIn(); err != nil {
 		return nil, err
 	}
-	st := s.Status(ctx, s.endpoint)
+	st, serr := s.statusOf(ctx, s.endpoint)
+	if st == nil && Stalled(serr) {
+		// One runs and does not answer: pw would wait on it as well, and
+		// say so in its own words.
+		return nil, serr
+	}
 	if st == nil {
 		var err error
 		if st, err = s.startAndProve(ctx); err != nil {

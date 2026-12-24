@@ -49,6 +49,10 @@ export interface EngineInfo {
   answered?: boolean
   pwcode: boolean
   reason: string | null
+  /** The reason is piko not answering now (its daemon stalled): neither
+   *  gone, off nor refused. A chat of piko's stays with it, and the page
+   *  asks again by itself until it answers. */
+  stalled?: boolean
   /** Where the reason is that pw code runs on another ACTIVATE platform. */
   platform?: PWCodePlatform | null
   toolsDown?: string | null
@@ -203,9 +207,12 @@ export function setNewChatEngine(value: Engine): void {
 }
 
 /** A conversation was made for the new chat: one started from the Library
- *  takes where it starts and what answers it along. */
+ *  takes where it starts and what answers it along, and so does one the
+ *  chat bar showed piko for by default, so a stall of piko's as its first
+ *  message goes never hands it to the Studio. */
 export function newConversation(conversationId: string): void {
-  const value = entries.get('')?.current ?? ''
+  const had = entries.get('')
+  const value = had?.current || (had?.info && answersNow(had) === 'pwcode' ? 'pwcode' : '')
   bindLibraryStart(conversationId)
   if (!value) return
   setNewChatEngine('')
