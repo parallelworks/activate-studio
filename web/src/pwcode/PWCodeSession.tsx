@@ -77,8 +77,8 @@ import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
 import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
-import { PikoGoneLine, usePikoGone } from './pikoGone'
-import { askPiko } from './pikoGoneMark'
+import { PIKO_GONE, PikoGoneLine, usePikoGone } from './pikoGone'
+import { askPiko, usePikoSaid, whileSending } from './pikoGoneMark'
 import type { PikoOffer } from './pikoOffer'
 
 export { describeError }
@@ -118,7 +118,7 @@ function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offe
   const { record } = useChatMessages(conversationId)
   const messages = useMemo(() => withoutCarried(record ?? (first ? [{ id: 'pw-first', role: 'user' as const, content: first }] as ChatMessage[] : [])) ?? [], [record, first])
   return (
-    <div className="pwcode-session pwcode-session-gone">
+    <div className="pwcode-session pwcode-session-gone" data-session={sessionId} data-conversation={conversationId}>
       <div className="pwcode-main">
         <SessionView
           sessionKey={sessionDraftKey(sessionId, undefined)}
@@ -136,7 +136,7 @@ function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offe
             requireModel: false,
             inputLabel: 'Message to this session',
             sendLabel: 'Send',
-            notices: <>{!asking && <PikoGoneLine offer={offer} />}{notes}</>,
+            notices: <>{!asking && <PikoGoneLine offer={offer} session={sessionId} conversation={conversationId} />}{notes}</>,
             settingsLeft: <>{settingsExtra}</>,
           }}
         />
@@ -266,6 +266,10 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
   return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), reread }), [record, reread])
 }
 
+/** Pictures waiting in a session's box as piko went from this computer,
+ *  by session, until its view opens again. */
+const goneImages: KeptImages = new Map()
+
 /** What a command typed in the composer opens here in place of being sent. */
 const PANELS = ['models', 'claude'] as const
 
@@ -305,7 +309,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const imageNumbers = useRef(0)
   // A subagent's composer closes whenever another conversation is in view.
   const [keptImages] = useState<KeptImages>(() => new Map())
-  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, onError: notify })
+  // piko gone from this computer: the pictures waiting in the box, and
+  // those of a message refused, are kept while the chat shows its line, and
+  // come back with the session's view once piko is (pikoGone.tsx).
+  const said = usePikoSaid(sessionId, conversationId)
+  const keepGone = useRef(false)
+  keepGone.current ||= said === 'gone' || goneImages.has(sessionId)
+  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: keepGone.current ? { in: goneImages, as: sessionId } : undefined, onError: notify })
   const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, conversation.onEvent)
   const staleFor = useStaleFor(detail, connected)
   const page = usePwCodeComposer({
@@ -323,6 +333,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     onArchived: noop,
   })
   const { composer: state, background } = page
+  // What is sent keeps this view until it is answered, so what piko gone
+  // refuses comes back to this box before the chat's line takes its place.
+  const pageSend = page.send
+  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => whileSending(sessionId, pageSend(...a)), [sessionId, pageSend])
 
   // A subagent is shown in place of the main transcript, as PW Code on the
   // web shows one picked in its status row.
@@ -340,7 +354,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     view: sessionView,
     read: !!detail || !!read.error,
     open: !!detail && fresh && !!transcript && !state.disabled,
-    send: page.send,
+    send: sendHeld,
     recall: page.recall,
     notify,
   })
@@ -422,10 +436,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // one marked not sent since the record was read shows. It is read anew
   // after each, and as each turn ends.
   const send = useCallback(async (text: string) => {
-    const took = await page.send(text)
+    const took = await sendHeld(text)
     if (took) reread()
     return took
-  }, [page.send, reread])
+  }, [sendHeld, reread])
   // What the chat queued while its first reply runs goes first, in order
   // (queuedToSession.ts); then what is sent from here.
   const sendInOrder = useQueuedToSession({ conversationId, open: !!detail && !!transcript && !state.disabled && pending === undefined, send, putBack, holdsImages: composerImages.images.length > 0, notify })
@@ -501,7 +515,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // feature shows, with Open Accounts.
   // A send the endpoint's notice speaks for is said there alone.
   const endpointStop = useEndpointStop(conversationId, sessionId)
-  const noticeCard = (notice || note) && !saidByStop(noticeText, endpointStop) && (needsActivate(typeof noticeText === 'string' ? noticeText : '')
+  // piko gone is said by the chat's line alone.
+  const noticeCard = (notice || note) && !saidByStop(noticeText, endpointStop) && !(said === 'gone' && noticeText === PIKO_GONE) && (needsActivate(typeof noticeText === 'string' ? noticeText : '')
     ? <NeedsActivate>{noticeText}</NeedsActivate>
     : (
       <NoticeCard tone={notice?.warn ? 'warning' : 'neutral'} onDismiss={() => { dismissNotice(); setNote('') }}>
@@ -576,7 +591,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const plan = useMemo(() => openPlan(transcript ? pendingApprovals(transcript) : null), [transcript])
 
   return (
-    <div className="pwcode-session" ref={pane}>
+    <div className="pwcode-session" ref={pane} data-session={sessionId} data-conversation={conversationId}>
       <p className="sr-only" role="status">{screen.statusText}</p>
       <CitedPaths where={cited} busy={running} messages={transcript?.messages}>
         <BackgroundCommandsContext value={background}>

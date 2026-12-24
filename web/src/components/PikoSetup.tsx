@@ -5,7 +5,7 @@ import { accountsHref } from '../accounts'
 import { chatModel } from './accessShared'
 import { openInstallPW } from './PikoWindows'
 import { choosePikoEndpoint, PIKO_WHAT,
-  offerLine, openPikoSetup, PIKO_OFFER_EVENT, PIKO_REPO, PIKO_SETUP_EVENT, pikoLinks, readPikoOffer,
+  offerLine, openPikoSetup, PIKO_OFFER_EVENT, PIKO_REPO, PIKO_SETUP_CLOSED_EVENT, PIKO_SETUP_EVENT, pikoLinks, readPikoOffer,
   type PikoInstallProgress, type PikoOffer,
 } from '../pwcode/pikoOffer'
 
@@ -146,6 +146,12 @@ export function PikoSetupDialog() {
     window.addEventListener(PIKO_SETUP_EVENT, on)
     return () => { window.removeEventListener(PIKO_SETUP_EVENT, on); clearTimeout(poll.current) }
   }, [])
+  // Closed, however: where it was opened from may give the focus back.
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current && !open) window.dispatchEvent(new CustomEvent(PIKO_SETUP_CLOSED_EVENT))
+    wasOpen.current = open
+  }, [open])
 
   const follow = () => {
     clearTimeout(poll.current)

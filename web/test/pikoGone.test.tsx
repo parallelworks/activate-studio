@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
 import { PWCodeSession } from '../src/pwcode/PWCodeSession'
+import { PikoSetupDialog } from '../src/components/PikoSetup'
 import { forgetChat } from '../src/chatRecord'
 import { PIKO_OFFER_EVENT, PIKO_SETUP_EVENT, readPikoOffer } from '../src/pwcode/pikoOffer'
 import { forgetPikoGone, markPikoGone, saysPikoGone } from '../src/pwcode/pikoGoneMark'
@@ -31,6 +32,9 @@ const record = [
 /** A live feed that opens and stays open until closed (a daemon that
  *  answers), each kept to close as a dropped feed does. */
 const feeds: FakeSocket[] = []
+/** This computer's session feeds never open (the daemon stopped): each
+ *  closes unopened. */
+let refuse = false
 class FakeSocket extends EventTarget {
   static readonly CONNECTING = 0; static readonly OPEN = 1; static readonly CLOSING = 2; static readonly CLOSED = 3
   readyState = 0
@@ -43,7 +47,11 @@ class FakeSocket extends EventTarget {
     super()
     this.url = url
     feeds.push(this)
-    setTimeout(() => { if (this.readyState === 0) { this.readyState = 1; this.fire('open') } }, 5)
+    setTimeout(() => {
+      if (this.readyState !== 0) return
+      if (refuse && this.url.includes('/machines/studio/sessions/')) { this.readyState = 3; this.fire('close'); return }
+      this.readyState = 1; this.fire('open')
+    }, 5)
   }
   private fire(type: string) {
     const e = type === 'close' ? Object.assign(new Event('close'), { code: 1006, reason: '', wasClean: false }) : new Event(type)
@@ -61,7 +69,8 @@ function dropFeed() {
   f!.close()
 }
 
-function studio(state: { offer: Record<string, unknown>; reads: 'ok' | 'gone' }) {
+type State = { offer: Record<string, unknown>; reads: 'ok' | 'gone'; sends?: 'ok' | 'gone'; offerReads?: number }
+function studio(state: State) {
   const asked: string[] = []
   vi.stubGlobal('WebSocket', FakeSocket)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -69,10 +78,17 @@ function studio(state: { offer: Record<string, unknown>; reads: 'ok' | 'gone' })
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': status < 400 ? 'application/json' : 'application/problem+json' } })
     const url = new URL(req.url, 'http://studio.example')
     const path = url.pathname
-    if (path === '/api/piko/offer') return json(state.offer)
+    if (path === '/api/piko/offer') { state.offerReads = (state.offerReads ?? 0) + 1; return json(state.offer) }
+    if (path === '/api/piko/install') return json(req.method === 'POST' ? { phase: 'download' } : { phase: 'done', version: 'v8.5.0' })
     if (path === '/api/chat/conversations/c1') return json({ id: 'c1', title: 'notes chat', pwcode: { session: 's1' }, messages: record })
     if (path.startsWith('/api/code/') || path.startsWith('/api/chat/pwcode/')) {
       asked.push(`${req.method} ${path}`)
+      if (req.method === 'POST' && path === '/api/code/machines/studio/sessions/s1/messages') {
+        if ((state.sends ?? state.reads) === 'gone') return json({ title: 'Service Unavailable', status: 503, detail: GONE, pikoGone: true }, 503)
+        return json({ turnId: `t${asked.length}` })
+      }
+      // What only the session's view reads beside it says nothing of piko.
+      if (state.reads === 'gone' && /\/(subagents|shells)$/.test(path)) return json({ title: 'Service Unavailable', status: 503 }, 503)
       if (state.reads === 'gone') return json({ title: 'Service Unavailable', status: 503, detail: GONE, pikoGone: true }, 503)
       switch (path) {
         case '/api/code/sessions': return json({ machines: [machine], sessions: [listed] })
@@ -85,7 +101,7 @@ function studio(state: { offer: Record<string, unknown>; reads: 'ok' | 'gone' })
   return asked
 }
 
-beforeEach(() => { localStorage.clear(); forgetChat('c1'); forgetPikoGone(); feeds.length = 0 })
+beforeEach(() => { localStorage.clear(); forgetChat('c1'); forgetPikoGone(); feeds.length = 0; refuse = false })
 
 /** Whether "Reconnecting", or a raw error, ever showed while it ran. */
 function watchFlash() {
@@ -225,10 +241,149 @@ describe('a piko chat once piko is not on this computer', () => {
     expect(screen.queryByTestId('piko-gone')).toBeNull()
   }, 15000)
 
+  it("goes on at once where the chat's stream said piko is gone, and a send then finds it answers", async () => {
+    const asked = studio({ offer: MISSING, reads: 'ok' })
+    await readPikoOffer()
+    view()
+    await settled()
+    // The chat's stream said so (adapter.ts), with its session asked already.
+    act(() => { markPikoGone({ conversation: 'c1' }) })
+    expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toBeInTheDocument()
+    const before = asked.length
+    send('are you there?')
+    await waitFor(() => expect(asked.slice(before)).toContain('GET /api/code/machines/studio/sessions/s1'))
+    await waitFor(() => expect(screen.queryByTestId('piko-gone')).toBeNull(), { timeout: 2000 })
+  }, 15000)
+
   it('reads the flag from a problem or a stream error, and nothing else', () => {
     expect(saysPikoGone({ detail: GONE, pikoGone: true })).toBe(true)
     expect(saysPikoGone({ message: GONE, kind: 'pwcode', pikoGone: true })).toBe(true)
     expect(saysPikoGone({ message: GONE })).toBe(false)
     expect(saysPikoGone(null)).toBe(false)
   })
+})
+
+/** How often the words that piko is gone show on the page. */
+const goneSaid = () => (document.body.textContent ?? '').split(GONE).length - 1
+/** Types words in the session's box and sends them. */
+function send(words: string) {
+  const box = screen.getByRole('textbox', { name: 'Message to this session' })
+  fireEvent.change(box, { target: { value: words } })
+  fireEvent.keyDown(box, { key: 'Enter' })
+}
+
+describe('a piko chat in view as piko goes, with the offer the page read before', () => {
+  it('Remove piko with the chat open: its feed closes, the offer turns missing, and it shows the line with Install piko and no "Reconnecting"', async () => {
+    const state: State = { offer: INSTALLED, reads: 'ok' }
+    const asked = studio(state)
+    await readPikoOffer()
+    view()
+    await settled()
+    // Remove: piko stops, and its feed closes while the page's offer still
+    // says installed; the reconnects never open.
+    state.reads = 'gone'
+    refuse = true
+    act(() => { dropFeed() })
+    await act(async () => { await new Promise(r => setTimeout(r, 500)) })
+    // Settings reads the offer again: piko is not here.
+    state.offer = MISSING
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)) })
+    expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toHaveTextContent(GONE)
+    expect(screen.getByRole('button', { name: 'Install piko' })).toBeInTheDocument()
+    const flash = watchFlash()
+    await act(async () => { await new Promise(r => setTimeout(r, 1500)) })
+    expect(flash()).toBe('')
+    expect(document.body).not.toHaveTextContent(/Reconnecting/)
+    expect(screen.getByText('It says hello.')).toBeInTheDocument()
+  }, 20000)
+
+  it('pw deleted by hand and its daemon stopped: a send refused with pikoGone reads the offer once and shows the line with Install piko, the words kept, no other notice; and nothing is left once piko is back', async () => {
+    const state: State = { offer: INSTALLED, reads: 'ok' }
+    studio(state)
+    await readPikoOffer()
+    view()
+    await settled()
+    // pw goes by hand, then its daemon stops: the page is not told.
+    state.offer = MISSING
+    state.reads = 'gone'
+    refuse = true
+    act(() => { dropFeed() })
+    await act(async () => { await new Promise(r => setTimeout(r, 500)) })
+    const reads = state.offerReads ?? 0
+    send('And the shipment notes?')
+    expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toHaveTextContent(GONE)
+    expect(await screen.findByRole('button', { name: 'Install piko' }, { timeout: 5000 })).toBeInTheDocument()
+    const flash = watchFlash()
+    await act(async () => { await new Promise(r => setTimeout(r, 1500)) })
+    expect(state.offerReads).toBe(reads + 1)
+    expect(goneSaid()).toBe(1)
+    expect(screen.getByRole('textbox', { name: 'Message to this session' })).toHaveValue('And the shipment notes?')
+    expect(flash()).toBe('')
+    expect(document.body).not.toHaveTextContent(/Reconnecting/)
+    // Installed again: the line goes, nothing is left, and piko answers.
+    state.offer = INSTALLED
+    state.reads = 'ok'
+    refuse = false
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)) })
+    await waitFor(() => expect(screen.queryByTestId('piko-gone')).toBeNull(), { timeout: 5000 })
+    await settled()
+    send('Still there?')
+    await act(async () => { await new Promise(r => setTimeout(r, 800)) })
+    expect(goneSaid()).toBe(0)
+  }, 25000)
+
+  it('pw deleted by hand while its daemon answers: a send goes, and no line', async () => {
+    const state: State = { offer: INSTALLED, reads: 'ok' }
+    const asked = studio(state)
+    await readPikoOffer()
+    view()
+    await settled()
+    state.offer = MISSING
+    send('And the shipment notes?')
+    await waitFor(() => expect(asked).toContain('POST /api/code/machines/studio/sessions/s1/messages'))
+    await act(async () => { await new Promise(r => setTimeout(r, 1000)) })
+    expect(screen.queryByTestId('piko-gone')).toBeNull()
+    expect(goneSaid()).toBe(0)
+  }, 15000)
+})
+
+describe('Install piko from the line', () => {
+  const OFFERED = { ...MISSING, install: { version: 'v8.5.0', size: 1000, from: 'https://activate.example/cli/pw', to: '/home/alex/.local/bin/pw', kind: 'pw' } }
+  const page = () => render(
+    <ChatProvider adapter={adapter} currentUser={{ username: 'alex' }} navigation={navigation}>
+      <PWCodeSession conversationId="c1" machine="studio" sessionId="s1" username="alex" />
+      <PikoSetupDialog />
+    </ChatProvider>,
+  )
+  const box = () => screen.getByRole('textbox', { name: 'Message to this session' })
+
+  it("gives the chat's box the focus again once Done closes the dialog, with what was typed in it", async () => {
+    const state: State = { offer: OFFERED, reads: 'gone' }
+    studio(state)
+    await readPikoOffer()
+    page()
+    await screen.findByTestId('piko-gone', {}, { timeout: 5000 })
+    fireEvent.change(box(), { target: { value: 'still typed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Install piko' }))
+    const dialog = await screen.findByTestId('piko-setup-dialog', {}, { timeout: 5000 })
+    state.offer = INSTALLED
+    state.reads = 'ok'
+    fireEvent.click(await within(dialog).findByRole('button', { name: /^Install/ }, { timeout: 5000 }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }, { timeout: 5000 }))
+    await waitFor(() => expect(screen.queryByTestId('piko-gone')).toBeNull(), { timeout: 5000 })
+    await waitFor(() => expect(document.activeElement).toBe(box()), { timeout: 5000 })
+    expect(box()).toHaveValue('still typed')
+  }, 20000)
+
+  it("gives it back where the dialog is closed with Escape, piko still gone", async () => {
+    studio({ offer: OFFERED, reads: 'gone' })
+    await readPikoOffer()
+    page()
+    await screen.findByTestId('piko-gone', {}, { timeout: 5000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Install piko' }))
+    const dialog = await screen.findByTestId('piko-setup-dialog', {}, { timeout: 5000 })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('piko-setup-dialog')).toBeNull(), { timeout: 5000 })
+    await waitFor(() => expect(document.activeElement).toBe(box()), { timeout: 5000 })
+  }, 15000)
 })

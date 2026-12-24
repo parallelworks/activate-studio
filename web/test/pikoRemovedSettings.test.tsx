@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PikoSection } from '../src/components/PikoSection'
 import { forgetEndpointModels } from '../src/pwcode/endpoints'
+import { PIKO_OFFER_EVENT } from '../src/pwcode/pikoOffer'
 
 const LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by ACTIVATE Studio for piko'
 const OURS = {
@@ -67,6 +68,23 @@ describe('Settings, piko, with no ACTIVATE sign-in', () => {
     render(<PikoSection />)
     await screen.findByRole('button', { name: 'Remove piko' })
     expect(screen.getByText(/^Takes away the pw/)).toHaveTextContent('Takes away the pw the Studio installed at /home/ada/.local/bin/pw and the piko beside it. Your sessions stay saved.')
+  })
+
+  it('says what Remove took until piko is installed again on the same page', async () => {
+    const offer: Record<string, unknown> = { ...OURS }
+    serve(offer, { '/api/piko/remove': [{ body: { removed: ['/home/ada/.local/bin/pw'] } }] })
+    render(<PikoSection />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove piko' }))
+    for (const k of Object.keys(offer)) delete offer[k]
+    offer.state = 'missing'
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove piko' }))
+    expect(await screen.findByText(/^Removed \/home\/ada\/\.local\/bin\/pw\./)).toBeInTheDocument()
+    await screen.findByText(/^piko is not on this computer\./)
+    // Installed again (the setup dialog tells the page as it ends).
+    Object.assign(offer, OURS)
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)) })
+    await screen.findByTestId('piko-installed')
+    await waitFor(() => expect(screen.queryByText(/^Removed /)).toBeNull())
   })
 
   it('and lists the three where there is one', async () => {
