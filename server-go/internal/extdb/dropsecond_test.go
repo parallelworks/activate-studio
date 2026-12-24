@@ -203,7 +203,7 @@ func TestDropTablesHelperThatDoesNothing(t *testing.T) {
 	studioDB(t, p, 0o644)
 	ino := inodeOf(t, p)
 	n, busy, err := dropTables(context.Background(), w, []string{p}, []string{"words"}, 1)
-	if n != 0 || len(busy) != 0 || err == nil || !strings.Contains(err.Error(), "words") {
+	if n != 0 || len(busy) != 0 || err == nil || !strings.Contains(err.Error(), "gufi_sqlite3 left words in it") || strings.Contains(err.Error(), "<nil>") {
 		t.Errorf("done %d, left %v, %v", n, busy, err)
 	}
 	if words, _, _ := dbState(t, p); words != 1 || inodeOf(t, p) != ino {
