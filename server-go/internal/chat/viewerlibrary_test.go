@@ -251,6 +251,13 @@ func hostBed(t *testing.T, mainFiles []string, libs [][3]string) func(args strin
 	os.WriteFile(cli, []byte(strings.Replace(fakePwSSH, "  shift\n  HOME=", "  [ \"$1\" = downhost ] && { echo 'ssh: connect to host downhost: Connection refused' >&2; exit 255; }\n  [ \"$1\" = hanghost ] && exec sleep 30\n  shift\n  HOME=", 1)), 0o755)
 	t.Setenv("PW_CLI", cli)
 	t.Setenv("FAKE_REMOTE_HOME", host)
+	// A home and key of its own: never the pw sign-in or key of the account
+	// the test runs in.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("PW_API_KEY", "k-stand")
+	t.Setenv("OPENAI_API_KEY", "")
 	dir := t.TempDir()
 	kb, ix := filepath.Join(dir, "kb"), filepath.Join(dir, "ix")
 	os.MkdirAll(kb, 0o755)
@@ -277,7 +284,8 @@ func hostBed(t *testing.T, mainFiles []string, libs [][3]string) func(args strin
 		raw, _ = json.Marshal(buckets)
 		os.WriteFile(filepath.Join(ix, "libraries.json"), raw, 0o644)
 	}
-	env := map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "GUFI_BIN": bin, "STUDIO_NODE": "off"}
+	env := map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "GUFI_BIN": bin, "STUDIO_NODE": "off",
+		"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, ".config"), "PW_API_KEY": "k-stand"}
 	cfg, _ := config.Load(func(k string) string { return env[k] })
 	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 	mux := http.NewServeMux()
