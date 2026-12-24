@@ -202,6 +202,9 @@ func New(a *app.App) *Module {
 	// A removal of piko's entry that a stop came before is done now.
 	if pk := pikoinstall.Of(a); pk.On() && !a.Cfg.AuthEnabled() {
 		pk.RemoveNoted()
+		// A key saved while its change could not reach piko (a stop came
+		// before it) reaches piko now.
+		pk.FollowAtStart(m.studioEndpointForPiko)
 	}
 	m.Keys.SignIn = func(sub string) string {
 		if f := a.Providers.SignInKey; f != nil {

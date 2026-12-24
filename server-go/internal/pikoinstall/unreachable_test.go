@@ -4,8 +4,10 @@ package pikoinstall
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -59,6 +61,20 @@ func TestAnUnreachablePlatformIsSaidPlainlyAndLookedAtAgain(t *testing.T) {
 			t.Errorf("%s: install: %d %s", c.host, w.Code, w.Body)
 		}
 	}
+	// A proxy address with a name and password in it, as Go quotes a
+	// malformed HTTPS_PROXY whole: Details says it without them.
+	proxied, _ := PlatformSource(closed)
+	proxied.Client.Transport.(*http.Transport).Proxy = func(*http.Request) (*url.URL, error) {
+		return nil, errors.New(`invalid proxy address "me:s3cret@proxy.example:31 28": parse "http://me:s3cret@proxy.example:31 28": invalid port`)
+	}
+	m.sourceFor = func() (*Source, error) { return proxied, nil }
+	if o := look(); strings.Contains(o.Detail+o.Reason, "s3cret") || strings.Contains(o.Detail, "me:") || !strings.Contains(o.Detail, "proxy.example") {
+		t.Errorf("credentials said: %q / %q", o.Reason, o.Detail)
+	}
+	if got := withoutCredentials(`Get "https://a.example/x": proxyconnect tcp: dial http://u:p@h.example:3128 'v:w@k.example'`); got != `Get "https://a.example/x": proxyconnect tcp: dial http://h.example:3128 'k.example'` {
+		t.Errorf("%q", got)
+	}
+
 	m.sourceFor = func() (*Source, error) { return s.src, nil }
 	if o := look(); o.Reason != "" || o.Again || o.Detail != "" || o.Install == nil {
 		t.Errorf("the platform back: %+v", o)

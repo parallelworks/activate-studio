@@ -802,7 +802,7 @@ func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
 		said["a"] != "Not read, because piko stopped at b." || said["c"] != "Not read, because piko stopped at b." {
 		t.Fatalf("no key: %+v", got)
 	}
-	if s := NoKey("lab", true); s != "piko has no key for lab on this computer now. Give it the key again in Settings, piko." {
+	if s := NoKey("lab", true); s != "piko has no key for lab on this computer now. Press Give it the key again in the notice on this chat." {
 		t.Errorf("handed over: %q", s)
 	}
 	// The proxy and certificate settings reach piko's commands; the

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChatMessage } from '@parallelworks/ui/ai'
 import { historyToMessages } from '@parallelworks/piko'
 import real from './piko-key-history.json'
-import { keyStopOf, REFUSED, REFUSED_THEN, shownMessages, shownParts } from '../src/pwcode/turnFailure'
+import { keyStopOf, REFUSED, REFUSED_OLDER, REFUSED_THEN, shownMessages, shownParts } from '../src/pwcode/turnFailure'
 
 // As piko 0.14.0 writes them (pictures 8 to 10, a real pw v8.5.0).
 const REJECTED = "Inference server llm rejected its credential. Update its locally saved configuration on the session host with `pw piko inference-servers auth llm`, or update its configured environment variable or token file."
@@ -25,7 +25,7 @@ describe('a failed turn in the session view', () => {
 
   it('says a lost key as the stored reply does, in place of the raw stream error', () => {
     expect(shownParts([{ kind: 'error', text: UNREAD }], { name: 'llm', ours: true }))
-      .toEqual([{ kind: 'error', text: 'piko has no key for llm on this computer now. Give it the key again in Settings, piko.' }])
+      .toEqual([{ kind: 'error', text: 'piko has no key for llm on this computer now. Press Give it the key again in the notice on this chat.' }])
     expect(shownParts([{ kind: 'error', text: UNREAD }], { name: 'mine', ours: false }))
       .toEqual([{ kind: 'error', text: 'piko has no key for mine on this computer now. Run pw piko inference-servers auth mine' }])
   })
@@ -47,7 +47,7 @@ describe('a failed turn in the session view', () => {
     const list: ChatMessage[] = [asked('u1'), failedOn(REJECTED, 'a1'), asked('u2'), failedOn(UNREAD, 'a2'), asked('u3')]
     // No reply answered since: both still say it as an error.
     expect(shownMessages(list, owner).flatMap(m => m.parts ?? [])).toEqual([
-      { kind: 'error', text: REFUSED }, { kind: 'error', text: 'piko has no key for llm on this computer now. Give it the key again in Settings, piko.' },
+      { kind: 'error', text: REFUSED }, { kind: 'error', text: 'piko has no key for llm on this computer now. Press Give it the key again in the notice on this chat.' },
     ])
     const later = [...list, { ...reply([{ kind: 'text', text: 'fan.txt says: hello' }]), id: 'a3' }]
     expect(shownMessages(later, owner).flatMap(m => m.parts ?? [])).toEqual([
@@ -65,6 +65,12 @@ describe('a failed turn in the session view', () => {
     expect(keyStopOf([reply([{ kind: 'notice', text: REJECTED }, { kind: 'error', text: REJECTED }])], owner)?.stop).toMatchObject({ kind: 'noKey', refused: true, message: REFUSED })
     // The refused message's words, for Retry.
     expect(keyStopOf([{ id: 'u1', role: 'user', content: 'Read fan.txt' }, reply([{ kind: 'error', text: REJECTED }])], owner)?.stop).toMatchObject({ refused: true, retry: 'Read fan.txt' })
+    // piko holding an older key than the saved one: the line names the
+    // notice's button, and the stop says older, for Give it the key again.
+    const older = { name: 'llm', ours: true, older: true }
+    expect(keyStopOf([reply([{ kind: 'error', text: REJECTED }])], older)?.stop).toMatchObject({ refused: true, older: true, message: REFUSED_OLDER })
+    expect(shownParts([{ kind: 'error', text: REJECTED }], older)).toEqual([{ kind: 'error', text: REFUSED_OLDER }])
+    expect(keyStopOf([reply([{ kind: 'error', text: REJECTED }])], owner)?.stop).not.toHaveProperty('older')
     // The person's own entry: piko's advice says it, no button.
     expect(keyStopOf([reply([{ kind: 'error', text: REJECTED }])], { name: 'mine', ours: false })).toBeUndefined()
     // A later message: the failure is behind it.
@@ -92,7 +98,7 @@ describe('the real piko, as the session view reads it', () => {
 
   it('9: a lost key says what the stored reply says, with the way out, in place of the stream error', () => {
     const raw = read(real.lost)
-    expect(failures(shownMessages(raw, owner))).toEqual([{ kind: 'error', text: 'piko has no key for trial on this computer now. Give it the key again in Settings, piko.' }])
+    expect(failures(shownMessages(raw, owner))).toEqual([{ kind: 'error', text: 'piko has no key for trial on this computer now. Press Give it the key again in the notice on this chat.' }])
     expect(keyStopOf(raw, owner)?.stop).toMatchObject({ kind: 'noKey', name: 'trial', ours: true })
   })
 })

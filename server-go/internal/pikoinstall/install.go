@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -114,6 +115,21 @@ func (u *Unreachable) Error() string {
 }
 
 func (u *Unreachable) Unwrap() error { return u.Err }
+
+// withoutCredentials is text (an error as Go gives it) with any name and
+// password in an address taken out: a proxy address with them, such as a
+// malformed HTTPS_PROXY that Go quotes whole, says "user:pass@" no more.
+func withoutCredentials(text string) string {
+	text = schemeUser.ReplaceAllString(text, "$1")
+	return quotedUser.ReplaceAllString(text, "$1")
+}
+
+var (
+	// scheme://name:password@ (or scheme://name@)
+	schemeUser = regexp.MustCompile(`(://)[^\s"'/@]*@`)
+	// "name:password@host…, an address written without its scheme
+	quotedUser = regexp.MustCompile(`(["'\s])[^\s"'/@:]+:[^\s"'/@]*@`)
+)
 
 // host is the platform's name, as the Studio dials it.
 func (s *Source) host() string {

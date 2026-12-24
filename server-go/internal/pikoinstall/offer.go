@@ -482,9 +482,9 @@ func (m *Module) withRelease(ctx context.Context, o *Offer, fresh bool) *Manifes
 		if err != nil {
 			var u *Unreachable
 			if errors.As(err, &u) {
-				o.Reason, o.Detail = u.Error(), u.Err.Error()
+				o.Reason, o.Detail = u.Error(), withoutCredentials(u.Err.Error())
 			} else {
-				o.Reason = "pw could not be read from " + host + ": " + err.Error()
+				o.Reason = "pw could not be read from " + host + ": " + withoutCredentials(err.Error())
 			}
 			o.Again = true
 			return nil

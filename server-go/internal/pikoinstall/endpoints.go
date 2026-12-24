@@ -827,6 +827,33 @@ func (m *Module) Settled(d time.Duration) bool {
 	}
 }
 
+// OlderKey is whether piko's entry name is the Studio's own and holds
+// another key (or address) than the endpoint saved in Settings, Accounts
+// now: a change not followed yet (it waits for the endpoint's chats), one
+// that failed, or one a stop came before. The sums are kept in memory
+// alone, so until the follow at start (FollowAtStart) has run, it is true.
+func (m *Module) OlderKey(name string) bool {
+	if name == "" || m.StudioEndpoint == nil || name != m.Handed() {
+		return false
+	}
+	e := m.StudioEndpoint()
+	if e == nil || e.Why != "" {
+		return false
+	}
+	return m.sumOf(name) != sumOf(*e)
+}
+
+// FollowAtStart gives piko's entry what the Studio's endpoint is, once as
+// the Studio starts, in the background: a key saved while a change could
+// not reach piko (the Studio stopped between the save and the change, say)
+// reaches it then, and OlderKey reads true no longer.
+func (m *Module) FollowAtStart(get func() *StudioEndpoint) {
+	if m.Handed() == "" || get() == nil {
+		return
+	}
+	m.FollowLater(get)
+}
+
 // sumOf is what an endpoint handed to piko is, for telling a change: kept
 // in memory alone.
 func sumOf(e StudioEndpoint) string {
@@ -1100,6 +1127,10 @@ type EndpointModel struct {
 	// Ours: the entry is one the Studio made, so the Studio gives its key
 	// again (Refused, NoKey).
 	Ours bool `json:"ours,omitempty"`
+	// OlderKey: ours, and piko holds an older key than the one saved in
+	// Settings, Accounts (Module.OlderKey), so a refused key is mended by
+	// giving it again.
+	OlderKey bool `json:"olderKey,omitempty"`
 }
 
 // ListLimit is how long the picker's list waits for piko: its list asks
@@ -1111,6 +1142,9 @@ type EndpointError struct {
 	Endpoint string `json:"endpoint"`
 	Host     string `json:"host"`
 	Error    string `json:"error"`
+	// OlderKey: the Studio's own entry, holding an older key than the one
+	// saved in Settings, Accounts (Module.OlderKey), as EndpointModel's.
+	OlderKey bool `json:"olderKey,omitempty"`
 }
 
 // Models is every model of piko's list, as `pw piko inference-servers
@@ -1137,7 +1171,7 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 				if w == "" {
 					w = e.Host + "'s models were not read."
 				}
-				failed = append(failed, EndpointError{e.Name, e.Host, w})
+				failed = append(failed, EndpointError{Endpoint: e.Name, Host: e.Host, Error: w})
 				if len(e.Models) == 0 {
 					continue
 				}
@@ -1189,7 +1223,7 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 	said, _ := listErrors(errs, list)
 	for _, e := range list {
 		if w := said[e.Name]; w != "" {
-			failed = append(failed, EndpointError{e.Name, e.Host, w})
+			failed = append(failed, EndpointError{Endpoint: e.Name, Host: e.Host, Error: w})
 		}
 	}
 	return models, failed, nil
@@ -1251,12 +1285,18 @@ func KeyRefused(text string) bool {
 // notice beside the line says the same.
 const Refused = "The endpoint refused the key. Put the right key in Settings, Accounts."
 
+// RefusedOlder is what a chat says where the endpoint refused the key of
+// the entry the Studio handed piko and piko holds an older key than the one
+// saved in Settings, Accounts (OlderKey: a change not followed yet, or one
+// that failed): giving it again mends it, by the notice's button.
+const RefusedOlder = "The endpoint refused the key piko has, an older one than the key saved in Settings, Accounts. Press Give it the key again in the notice on this chat."
+
 // NoKey says that piko cannot read the key of entry name now (its Keychain
 // item removed by hand, say), and the way out: ours is an entry the Studio
-// handed over.
+// handed over, whose key the notice on the chat gives again.
 func NoKey(name string, ours bool) string {
 	if ours {
-		return "piko has no key for " + name + " on this computer now. Give it the key again in Settings, piko."
+		return "piko has no key for " + name + " on this computer now. Press Give it the key again in the notice on this chat."
 	}
 	return "piko has no key for " + name + " on this computer now. Run pw piko inference-servers auth " + name
 }
