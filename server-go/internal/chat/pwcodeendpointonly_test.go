@@ -186,7 +186,7 @@ func TestEndpointOnlyDoneMovesTheChatAndTheStudioStaysChoosable(t *testing.T) {
 		t.Fatalf("switch: %d %v", code, out)
 	}
 	last := replyOf(m, c.ID)
-	if !strings.HasPrefix(last.ID, "note-engine-") || deref(last.Content) != "piko answers this chat from here on, with your endpoint lab.example.org." {
+	if !strings.HasPrefix(last.ID, "note-engine-switch-") || deref(last.Content) != "piko answers this chat from here on, with your endpoint lab.example.org. [About switching](#view=help:chat?note=engine)" {
 		t.Fatalf("note %s %q", last.ID, deref(last.Content))
 	}
 	// Said once: a second press says nothing more.

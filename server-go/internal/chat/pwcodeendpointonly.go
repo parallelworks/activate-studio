@@ -81,11 +81,14 @@ func (m *Module) endpointOnlyWhyFor(r *http.Request, c *conversations.Conversati
 
 // endpointOnlyNote is the line in a chat that already has messages when
 // the person's Install and use moves it to piko.
+// It is drawn as the fallback note is, a quiet line (its link carries
+// engineNoteMark).
 func (m *Module) endpointOnlyNote() string {
+	about := " [About switching](#view=help:chat?" + engineNoteMark + ")"
 	if e, ok := pikoinstall.Of(m.A).HandedEntry(); ok && e.Host != "" {
-		return "piko answers this chat from here on, with your endpoint " + e.Host + "."
+		return "piko answers this chat from here on, with your endpoint " + e.Host + "." + about
 	}
-	return "piko answers this chat from here on."
+	return "piko answers this chat from here on." + about
 }
 
 // endpointOnlyModel is the model a new piko chat starts on where the person

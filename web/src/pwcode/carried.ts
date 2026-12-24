@@ -46,6 +46,9 @@ export function withoutCarried<L extends readonly ChatMessage[] | undefined>(mes
  *  them; styles.css marks those rows. */
 export const EARLIER = 'earlier-'
 export const EARLIER_STUDIO = 'earlier-studio-'
+/** The line a chat gets when Install and use gives it to piko (server-go
+ *  chat, endpointOnlyNote). */
+export const SWITCH_NOTE = 'note-engine-switch-'
 
 const textOf = (m: ChatMessage): string =>
   typeof m.content === 'string' && m.content ? m.content : (m.parts ?? []).flatMap(p => (p.kind === 'text' ? [p.text] : [])).join('')
@@ -95,7 +98,9 @@ export function withEarlier<L extends readonly ChatMessage[] | undefined>(messag
   let from = 0
   const draw = (turns: readonly ChatMessage[], all: boolean) => {
     for (const r of turns) {
-      if ((r.role === 'user' || r.role === 'assistant') && !r.id.startsWith('note-') && (all || !byPWCode(r))) {
+      // Of the notes, only the line that says who answers from here on
+      // (note-engine-switch-) is drawn; none is sent to the session.
+      if ((r.role === 'user' || r.role === 'assistant') && (!r.id.startsWith('note-') || r.id.startsWith(SWITCH_NOTE)) && (all || !byPWCode(r))) {
         out.push({ ...r, id: (r.role === 'assistant' && !byPWCode(r) ? EARLIER_STUDIO : EARLIER) + r.id })
       }
     }
