@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 )
 
-// showStartupError: elsewhere the message goes to stderr only (startupFailed).
-func showStartupError(string, string) {}
+// showStartupError: on Linux in a message box as well, for a launch from the
+// desktop (closing_linux.go); on macOS the message goes to stderr only
+// (startupFailed).
+func showStartupError(title, msg string) { startupDialog(title, msg) }
 
 // platformStarted: nothing more once the window is up (vcruntime_windows.go).
 func (a *App) platformStarted() {}
