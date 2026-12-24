@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libapi"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
@@ -107,7 +108,22 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 		kind = "workflow_dag"
 	}
 	target := argString(args, "target")
-	if kind == "file" {
+	// The library the file is in: named in the call (or at the front of the
+	// path, read as a library by the wrapper in where.go), else the one of
+	// the chat's that has it. Its addresses name it, so the picture, the
+	// viewer and the link all open that library's file.
+	var found viewerFound
+	if kind == "file" && m.Corpus != nil && m.Corpus.Reg != nil {
+		target = edgeSlashes.ReplaceAllString(target, "")
+		f, err := m.findForViewer(r, target, jsTrim(argString(args, "library")), ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !f.ok {
+			return &Outcome{Result: f.answer, Summary: f.summary}, nil
+		}
+		found = f
+	} else if kind == "file" {
 		if fc, err := readFileContent(m, target); err != nil || fc == nil {
 			if _, err := kb.ListDir(target, m.A.Cfg.KBRoot, false); err != nil {
 				return &Outcome{Result: "Not found in the knowledge base: " + target, Summary: "not found"}, nil
@@ -119,7 +135,16 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 			return nil, err
 		}
 	}
-	href := "#open=" + kind + ":" + encodeURIComponent(target)
+	// Each address names a library other than the main one: &lib= in the
+	// viewer's link and the 3D embed, &library= in the file routes.
+	lib, apiLib, of := "", "", ""
+	if found.ok {
+		lib, apiLib = libraryQuery(found.lib, "lib"), libraryQuery(found.lib, "library")
+		if lib != "" {
+			of = " in " + found.lib.Label
+		}
+	}
+	href := "#open=" + kind + ":" + encodeURIComponent(target) + lib
 	base := target[strings.LastIndex(target, "/")+1:]
 	label := "Open the " + target + " DAG in the Library"
 	if kind == "file" {
@@ -128,17 +153,25 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 	suffix := strings.ToLower(suffixRe.FindString(target))
 	link := "[" + label + "](" + href + ")"
 	in := func(list ...string) bool { return kind == "file" && contains(list, suffix) }
+	var o *Outcome
 	switch {
 	case kind == "workflow_dag":
 		return &Outcome{Result: "Show the interactive DAG inline in your reply with this markdown, then the link:\n![" + target + " DAG](/?embed=dag&workflow=" + encodeURIComponent(target) + ")\n" + link, Summary: "inline DAG + link for " + target}, nil
 	case in(".stl", ".step", ".stp"):
-		return &Outcome{Result: "Show the interactive 3D model inline in your reply with this markdown, then the link:\n![" + base + "](/?embed=model&path=" + encodeURIComponent(target) + ")\n" + link, Summary: "inline 3D viewer + link for " + target}, nil
+		o = &Outcome{Result: "Show the interactive 3D model inline in your reply with this markdown, then the link:\n![" + base + "](/?embed=model&path=" + encodeURIComponent(target) + lib + ")\n" + link, Summary: "inline 3D viewer + link for " + target + of}
 	case in(".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
-		return &Outcome{Result: "This is an image; show it inline in your reply with this markdown, then the link:\n![" + base + "](/api/kb/raw?path=" + encodeURIComponent(target) + ")\n" + link, Summary: "inline image + link for " + target}, nil
+		o = &Outcome{Result: "This is an image; show it inline in your reply with this markdown, then the link:\n![" + base + "](/api/kb/raw?path=" + encodeURIComponent(target) + apiLib + ")\n" + link, Summary: "inline image + link for " + target + of}
 	case in(".pdf", ".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".odt", ".odp", ".ods"):
-		return &Outcome{Result: "This document renders as page images; you can show its first page inline with this markdown, then the link:\n![" + base + " page 1](/api/kb/pdf-page?path=" + encodeURIComponent(target) + "&page=1)\n" + link, Summary: "inline page + link for " + target}, nil
+		o = &Outcome{Result: "This document renders as page images; you can show its first page inline with this markdown, then the link:\n![" + base + " page 1](/api/kb/pdf-page?path=" + encodeURIComponent(target) + "&page=1" + apiLib + ")\n" + link, Summary: "inline page + link for " + target + of}
+	default:
+		o, _ = m.showInViewerRest(kind, target, label, href)
+		o.Summary += of
 	}
-	return m.showInViewerRest(kind, target, label, href)
+	if found.ok && lib != "" {
+		// The chat worked with this file, in this library (where.go notes it).
+		o.Files = []conversations.File{fileIn(target, found.lib.ID)}
+	}
+	return o, nil
 }
 
 /* ---- the pw CLI for tools ---- */

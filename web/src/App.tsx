@@ -8,7 +8,7 @@ import { dropItem, itemInAddress, openItem, replacedText } from './itemLinks'
 import { LinkNotice, LinkToCopy, type LinkState } from './components/LinkNotice'
 import { leaveUnsaved, unsavedPath } from './unsaved'
 import { ChatView } from './views/ChatView'
-import { LibraryPageFrame } from './components/LibraryImage'
+import { LibraryPageFrame, useEmbedLibrary } from './components/LibraryImage'
 import { DagViewer } from './components/DagViewer'
 import { SessionView } from './components/SessionView'
 const ModelViewer = lazy(() => import('./components/ModelViewer').then(m => ({ default: m.ModelViewer })))
@@ -602,8 +602,9 @@ export default function App() {
     )
   }
   if (embedKind === 'model' && embedParams.get('path')) {
-    // The path is in the library the link names with &lib=, else the main one.
-    return <div className="embed-root"><Suspense fallback={null}><ModelViewer path={embedParams.get('path')!} library={embedParams.get('lib') || 'kb'} /></Suspense></div>
+    // The path is in the library the link names with &lib=, else the main
+    // one, else the one of the chat's libraries that has it.
+    return <div className="embed-root"><ModelEmbed path={embedParams.get('path')!} lib={embedParams.get('lib')} /></div>
   }
   // A run popped out of the chat's side view into a window of its own.
   if (embedKind === 'run' && embedParams.get('slug')) {
@@ -620,7 +621,7 @@ export default function App() {
     // network access.
     return (
       <div className="embed-root">
-        <LibraryPageFrame src={`/api/kb/html?path=${encodeURIComponent(embedParams.get('path')!)}`} />
+        <LibraryPageFrame src={`/api/kb/html?path=${encodeURIComponent(embedParams.get('path')!)}${embedParams.get('lib') ? `&library=${encodeURIComponent(embedParams.get('lib')!)}` : ''}`} />
       </div>
     )
   }
@@ -911,4 +912,13 @@ function UnknownEmbed({ kind }: { kind: string }) {
     if (window.parent !== window) window.parent.postMessage({ type: 'ade-embed-height', height: 44 }, window.location.origin)
   }, [])
   return <div className="embed-root embed-unknown"><p className="muted">This reply asked for a "{kind}" view, which the Studio does not have.</p></div>
+}
+
+/** A chat reply's 3D model, in the library its address names or the one
+ *  that has its path (useEmbedLibrary). */
+function ModelEmbed({ path, lib }: { path: string; lib: string | null }) {
+  const { library, note } = useEmbedLibrary(path, lib)
+  if (note) return <p className="library-image-gone muted pad">{note}</p>
+  if (!library) return null
+  return <Suspense fallback={null}><ModelViewer path={path} library={library} /></Suspense>
 }
