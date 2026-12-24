@@ -1847,7 +1847,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		// that already has messages says who answers from here on.
 		noted := false
 		if b.M()["say"] == true && engine == enginePWCode && was != enginePWCode && len(c.Messages) > 0 && m.endpointOnlyHere(r) {
-			noted = m.Conv.AppendNoteKind(c.ID, "engine-switch", m.endpointOnlyNote())
+			noted = m.Conv.AppendNoteKind(c.ID, "engine-switch", m.endpointOnlyNote(b.Str("model")))
 		}
 		return reqbody.OK(w, reqbody.O("engine", engine, "noted", noted))
 	})
