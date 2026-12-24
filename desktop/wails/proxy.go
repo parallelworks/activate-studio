@@ -20,6 +20,7 @@ import (
 	_ "embed"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -128,7 +129,28 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, proxyStudio bool) 
 		}
 		http.Error(w, "The Studio's server is starting", http.StatusServiceUnavailable)
 	default:
+		fullDuplex(w, r)
 		p.studio.ServeHTTP(w, r)
+	}
+}
+
+var fullDuplexOff sync.Once
+
+// fullDuplex keeps a request's body open after the answer starts. Go's
+// HTTP/1 server closes it once the handler writes the response header,
+// unless the handler asks for full duplex. The Studio answers a chat
+// message with its stream's headers as soon as it has read the body, and
+// the proxy's Transport reads the body once more after its last byte: when
+// that read came after the header was written, it failed, the Transport
+// dropped its connection to the Studio, and the page's stream ended before
+// its first word. A writer that cannot (HTTP/2, a test recorder) keeps the
+// default, logged once; the request goes on either way.
+func fullDuplex(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength == 0 {
+		return
+	}
+	if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+		fullDuplexOff.Do(func() { log.Printf("proxy: request bodies without full duplex: %v", err) })
 	}
 }
 

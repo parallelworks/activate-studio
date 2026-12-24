@@ -198,6 +198,62 @@ func TestForwarder(t *testing.T) {
 	}
 }
 
+// lateEOF holds back the read that finds the end of a request's body, as
+// when the forwarder's Transport is descheduled between the body's last
+// bytes and that read.
+type lateEOF struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *lateEOF) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		time.Sleep(30 * time.Millisecond)
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.left -= int64(n)
+	return n, err
+}
+
+// The Studio answers a chat completion with its stream's headers as soon as
+// it has the body. Go's HTTP/1 server closes a request's body once its
+// handler writes the response header, unless the handler asked for full
+// duplex; the forwarder's Transport reads the body once more after its last
+// byte, finds it closed, and drops the connection to the Studio, so the
+// answer ended before its first word.
+func TestForwarderStreamAnsweredBeforeTheBodysEndIsWhole(t *testing.T) {
+	studio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(": open\n\n"))
+		w.(http.Flusher).Flush()
+		time.Sleep(60 * time.Millisecond)
+		w.Write([]byte("data: done\n\n"))
+	}))
+	defer studio.Close()
+	fw := Forwarder(studio.URL[strings.LastIndex(studio.URL, ":")+1:], "inject")
+	fwd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &lateEOF{ReadCloser: r.Body, left: r.ContentLength}
+		fw.ServeHTTP(w, r)
+	}))
+	defer fwd.Close()
+	body := strings.Repeat("x", 1024)
+	for i := 0; i < 3; i++ {
+		tr := &http.Transport{}
+		res, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Post(fwd.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		got, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		tr.CloseIdleConnections()
+		if err != nil || !strings.Contains(string(got), "data: done") {
+			t.Fatalf("request %d: the stream was cut: %d %q, %v", i, res.StatusCode, got, err)
+		}
+	}
+}
+
 // TestNotRegisteredWhereSignInIs: where people sign in, /v1 answers only
 // people of this Studio with their own key, and the platform calls a
 // registered model with none, so the model is not registered there at all:
