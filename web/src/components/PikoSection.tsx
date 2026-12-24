@@ -1,0 +1,144 @@
+import { useState } from 'react'
+import { Button, Callout, ConfirmModal, CopyCodeBlock } from '@parallelworks/ui'
+import { accountsHref } from '../accounts'
+import { PIKO_OFFER_EVENT, PIKO_WHAT, type PikoOffer, type PikoUse } from '../pwcode/pikoOffer'
+import { pikoSaid, removePiko, updating, usePikoUpdate, type PikoRemoved } from '../pwcode/pikoUpdate'
+import { PikoEndpoints } from './PikoEndpoints'
+import { PikoLinks, PikoNextStep } from './PikoSetup'
+import { PikoUpdateLine } from './PikoUpdate'
+
+/** The folder a pw is in, as the line says it. */
+const folderOf = (p: string) => p.replace(/\/[^/]*$/, '') || '/'
+
+/** Whether a new terminal finds piko, and the line where it does not. */
+function PathState({ offer }: { offer: PikoOffer }) {
+  const p = offer.path
+  if (!p || !offer.installed) return null
+  if (p.added) return <p className="piko-path-state" data-testid="piko-path">A new terminal finds piko: the Studio added its line to <code>{p.file}</code>.</p>
+  if (p.onPath) return <p className="piko-path-state" data-testid="piko-path">A new terminal finds piko: <code>{folderOf(offer.installed.path)}</code> is on your PATH.</p>
+  return (
+    <div className="piko-path-state" data-testid="piko-path">
+      <p>A new terminal does not find piko yet. {p.file ? <>Add this line to <code>{p.file}</code>:</> : <>Add this line to your shell&apos;s start file:</>}</p>
+      <CopyCodeBlock text={p.line} label="PATH line">{p.line}</CopyCodeBlock>
+    </div>
+  )
+}
+
+/** What else stops working, and what stays, as the question says it. */
+function RemovalSays({ offer }: { offer: PikoOffer }) {
+  const r = offer.removal
+  const others = (r?.inUse ?? []).filter(u => !u.studio)
+  return (
+    <>
+      {r?.studio && <p>This Studio reaches clusters and signs in to ACTIVATE through this pw: both stop working here until piko is installed again.</p>}
+      {others.length > 0 && <p>It ends what runs it now: {others.map(u => u.what).join('; ')}.</p>}
+      {(r?.kept ?? 0) > 0 && <p>Endpoints you added yourself stay in piko&apos;s list for the next install.</p>}
+    </>
+  )
+}
+
+/**
+ * Settings, piko: the pw piko runs from on this computer (where it is, its
+ * version; Install where there is none), its update, whether a new
+ * terminal finds it, the models and sign-ins it answers with, and, for a pw
+ * the Studio installed, Remove piko at the end. Shown where the install
+ * offer is on (STUDIO_PIKO_SETUP), like the rest of it.
+ */
+export function PikoSection() {
+  const { offer, progress, update, stop } = usePikoUpdate(true)
+  const [asking, setAsking] = useState(false)
+  const [removed, setRemoved] = useState<PikoRemoved | null>(null)
+  const [removeError, setRemoveError] = useState('')
+  // This Studio's own programs that run that pw: a second word removes it.
+  const [inUse, setInUse] = useState<PikoUse[] | null>(null)
+
+  const remove = async (anyway = false) => {
+    setRemoveError('')
+    const r = await removePiko(anyway)
+    if (r.ok) {
+      setInUse(null)
+      setRemoved(r.removed)
+      window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT))
+    } else if (r.inUse?.length && !anyway) {
+      setInUse(r.inUse)
+    } else {
+      setInUse(null)
+      setRemoveError(r.error)
+    }
+  }
+
+  if (!offer) return <><h1>piko</h1><p className="muted view-sub">{PIKO_WHAT}</p></>
+  if (offer.state === 'hidden') {
+    return <><h1>piko</h1><p className="muted view-sub">piko is not offered on this Studio.</p></>
+  }
+  const pw = offer.installed
+  return (
+    <div className="piko-settings">
+      <h1>piko</h1>
+      <p className="muted view-sub">{PIKO_WHAT} It runs from pw, the ACTIVATE command line, on this computer.</p>
+
+      <h2>On this computer</h2>
+      {removed && (
+        <Callout tone="success">
+          Removed {removed.removed.join(', ')}.{removed.notes?.length ? ` ${removed.notes.join(' ')}` : ''} Your sessions stay saved.
+        </Callout>
+      )}
+      {pw ? (
+        <>
+          <p data-testid="piko-installed">
+            pw {pw.version || '(its version could not be read)'}{pw.pikoVersion ? `, with piko ${pikoSaid(pw.pikoVersion)}` : ''}, at <code>{pw.path}</code>{offer.ours ? ', installed by the Studio' : ''}.
+          </p>
+          <PikoUpdateLine offer={offer} progress={progress} update={update} stop={stop} />
+          <PathState offer={offer} />
+          {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
+        </>
+      ) : (
+        <>
+          <p>piko is not on this computer.{offer.reason ? ` ${offer.reason}` : ''}</p>
+          <PikoNextStep offer={offer} size="md" />
+        </>
+      )}
+      <PikoLinks />
+
+      <h2>Models and sign-ins</h2>
+      <p>
+        piko answers with ACTIVATE&apos;s models through your ACTIVATE sign-in, which is under{' '}
+        <a href={accountsHref('activate')}>Settings, Accounts</a>.
+      </p>
+      <PikoEndpoints offer={offer} />
+
+      {pw && offer.ours && (
+        <>
+          <h2>Remove piko</h2>
+          <p className="muted">
+            Takes away the pw the Studio installed at <code>{pw.path}</code>, the piko beside it
+            {offer.path?.added ? <> and the Studio&apos;s line in <code>{offer.path.file}</code></> : null}. Your sessions stay saved.
+          </p>
+          <Button variant="danger-outline" disabled={updating(progress)} onClick={() => setAsking(true)}>Remove piko</Button>
+          {removeError && <Callout tone="error">{removeError}</Callout>}
+          <ConfirmModal
+            open={asking}
+            onClose={() => setAsking(false)}
+            title="Remove piko from this computer?"
+            description={<>
+              <p>pw {pw.version} at {pw.path} goes, with the piko beside it{offer.path?.added ? ` and the line in ${offer.path.file}` : ''}. piko stops first; your sessions stay saved, and Install puts it back.</p>
+              <RemovalSays offer={offer} />
+            </>}
+            confirmLabel="Remove piko"
+            destructive
+            onConfirm={() => remove(false)}
+          />
+          <ConfirmModal
+            open={!!inUse}
+            onClose={() => setInUse(null)}
+            title="pw is in use"
+            description={<p>{(inUse ?? []).map(u => u.what).join('; ')} runs through it now. Removing pw ends that.</p>}
+            confirmLabel="Remove anyway"
+            destructive
+            onConfirm={() => remove(true)}
+          />
+        </>
+      )}
+    </div>
+  )
+}

@@ -4356,6 +4356,15 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .piko-offer-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 0; }
 .piko-what { font-size: 12px; }
 .piko-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 12px 0 0; font-size: 12px; }
+/* Settings, piko, and the chat menu's line: the newer pw and its Update. */
+.piko-settings h2 { margin: 24px 0 8px; font-size: 15px; }
+.piko-settings code, .piko-settings p { overflow-wrap: anywhere; }
+.piko-settings > p, .piko-path-state p { margin: 6px 0; }
+.piko-path-state { margin: 6px 0; }
+.piko-update { margin: 6px 0; }
+.piko-update p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; }
+.piko-update-compact { padding: 6px 10px; font-size: 12px; border-top: 1px solid var(--theme-border); }
+.piko-update-compact p { margin: 0; }
 .piko-by-hand { margin-top: 10px; font-size: 13px; }
 .piko-by-hand .muted { font-size: 12px; margin: 6px 0 0; }
 .piko-from { margin: 12px 0 4px; font-size: 13px; }

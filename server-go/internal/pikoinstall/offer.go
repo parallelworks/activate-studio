@@ -52,6 +52,14 @@ type Offer struct {
 	// Endpoint is the Studio's own endpoint, by its host, where piko could
 	// take it.
 	Endpoint *studioOffered `json:"endpoint,omitempty"`
+	// Ours: the pw in use is the one the Studio installed, which Remove may
+	// take away.
+	Ours bool `json:"ours,omitempty"`
+	// Removal is what Remove would take with it (?look=1, ours only).
+	Removal *Removal `json:"removal,omitempty"`
+	// Update is a newer pw on this Studio's platform, looked for only where
+	// asked (?look=1: Settings' piko page or the chat's menu is open).
+	Update *Update `json:"update,omitempty"`
 }
 
 // Found is a pw the Studio uses.
@@ -59,6 +67,8 @@ type Found struct {
 	Path    string `json:"path"`
 	Kind    string `json:"kind"`
 	Version string `json:"version,omitempty"`
+	// PikoVersion is the piko it carries, where its program says.
+	PikoVersion string `json:"pikoVersion,omitempty"`
 }
 
 // Release is what Install would put here.
@@ -118,6 +128,22 @@ type Module struct {
 	LoginPath func() string
 	// GOOS stands in for runtime.GOOS in tests.
 	GOOS string
+	// ReceiptFile, Daemons, Upgrade and Processes stand in for the
+	// install's record, the piko daemons the Studio runs turns in, `pw
+	// upgrade` and the programs running, in tests.
+	ReceiptFile string
+	Daemons     func() []Daemon
+	Upgrade     func(ctx context.Context, pw, host string) (string, error)
+	Processes   func() []Proc
+	// StudioCLI is the pw this Studio runs for clusters and its sign-in.
+	StudioCLI func() string
+	// HandedName and ForgetHanded stand in, in tests, for the endpoint the
+	// Studio handed to piko: the name of its entry in piko's list, and its
+	// removal (the entry and its key, in the Keychain or a file), which
+	// says where the key is left where it fails. Unset: Handed and
+	// RemoveHanded (endpoints.go).
+	HandedName   func() string
+	ForgetHanded func(ctx context.Context) (left string, err error)
 
 	loginMu      sync.Mutex
 	loginAt      time.Time
@@ -143,6 +169,16 @@ type Module struct {
 	onProgress func(Progress)
 	cancel     context.CancelFunc
 	release    *cachedRelease
+	// removing is a removal that runs (remove.go): an install, Use piko
+	// and an update wait for it.
+	removing bool
+
+	updMu       sync.Mutex
+	looked      looked
+	upd         UpdateProgress
+	updCancel   context.CancelFunc
+	loginPath   string
+	loginPathAt time.Time
 }
 
 type cachedRelease struct {
@@ -176,6 +212,7 @@ func Of(a *app.App) *Module {
 			(a.Providers.LocalCode != nil && a.Providers.LocalCode(r))
 	}
 	m.Log = a.Log.Info
+	m.StudioCLI = func() string { return platform.Of(a).CLI() }
 	m.Choose = func(path string) error { _, _, err := platform.Of(a).ChooseCLI(path); return err }
 	inst[a] = m
 	return m
@@ -241,6 +278,12 @@ func (m *Module) State(r *http.Request) Offer {
 		return o
 	}
 	o := Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: versionOf(found)}}
+	_, o.Ours = m.ours(found)
+	// Whether a new terminal finds it: the line for its folder, and whether
+	// the Studio's line is in that file already.
+	pl := PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH")}, filepath.Dir(found))
+	pl.Added = pl.has()
+	o.Path = &pl
 	if m.Connected(r) {
 		// Signed in as today: the Studio's chat is piko's, and nothing here
 		// changes it.
@@ -407,12 +450,11 @@ func (m *Module) Start(r *http.Request, addPath bool) error {
 // StartWith is Start, with the Studio's endpoint given to piko after it
 // (useEndpoint), or that alone where piko is here (install false).
 func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) error {
-	// One that runs is said first, whatever it has done so far.
-	m.mu.Lock()
-	busy := m.cancel != nil
-	m.mu.Unlock()
-	if busy {
-		return ErrBusy
+	// One that runs is said first, whatever it has done so far. An update
+	// replaces pw and starts its daemons again, and a removal takes it
+	// away: piko is not given the endpoint or started from that pw.
+	if err := m.otherRuns(); err != nil {
+		return err
 	}
 	o := m.State(r)
 	if install && o.State != StateMissing {
@@ -437,9 +479,9 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 		return m.startEndpointOnly()
 	}
 	m.mu.Lock()
-	if m.cancel != nil {
+	if err := m.otherRunsLocked(); err != nil {
 		m.mu.Unlock()
-		return ErrBusy
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	m.cancel = cancel
@@ -502,9 +544,9 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 // background as an install runs.
 func (m *Module) startEndpointOnly() error {
 	m.mu.Lock()
-	if m.cancel != nil {
+	if err := m.otherRunsLocked(); err != nil {
 		m.mu.Unlock()
-		return ErrBusy
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	m.cancel = cancel
@@ -601,6 +643,7 @@ func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, 
 		notes = append(notes, Note{Phase: PhaseInstall, Text: in.PikoNote})
 	}
 	login := ""
+	added := pl
 	if pl != nil {
 		report(Progress{Phase: PhasePath})
 		if err := pl.Add(); err != nil {
@@ -608,10 +651,13 @@ func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, 
 			// undo it, and the dialog says so and gives the line.
 			m.log("piko: the PATH line was not added", "file", pl.File, "err", err.Error())
 			notes = append(notes, Note{Phase: PhasePath, Text: "The line was not added to " + pl.File + ": " + err.Error() + "."})
+			added = nil
 		} else {
 			login = m.loginMisses(pl)
 		}
 	}
+	// What was put where, so that Remove takes away that and nothing else.
+	m.keepInstall(in, added)
 	return notes, login, nil
 }
 
@@ -701,13 +747,30 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/piko/offer", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		o := m.State(r)
-		// The platform is asked only for the dialog, after a person's click.
-		if r.URL.Query().Get("install") == "1" {
+		// The platform is asked what it would install only for the dialog,
+		// after a person's click, and for a newer pw only while Settings'
+		// piko page or the chat's menu is open, at most every six hours.
+		q := r.URL.Query()
+		// refresh=1 looks again now, past the six hours.
+		look, fresh := q.Get("look") == "1" || q.Get("refresh") == "1", q.Get("refresh") == "1"
+		if q.Get("install") == "1" || look {
 			if m.otherSite(r) {
 				refuseOtherSite(w)
 				return
 			}
+		}
+		if q.Get("install") == "1" {
 			m.withRelease(r.Context(), &o, false)
+		}
+		if look {
+			m.withUpdate(r.Context(), &o, fresh)
+			m.withLoginPath(&o)
+			if o.Installed != nil {
+				o.Installed.PikoVersion = pikoVersionOf(o.Installed.Path)
+				if o.Ours {
+					o.Removal = m.removal(o.Installed.Path)
+				}
+			}
 		}
 		apierr.JSON(w, http.StatusOK, o)
 	})
@@ -730,7 +793,7 @@ func (m *Module) Routes(mux *http.ServeMux) {
 		}
 		if err := m.StartWith(r, b.Install, b.AddPath, b.UseEndpoint); err != nil {
 			status := http.StatusConflict
-			if !errors.Is(err, ErrBusy) {
+			if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrUpdating) && !errors.Is(err, ErrRemoving) {
 				status = http.StatusUnprocessableEntity
 			}
 			apierr.JSON(w, status, map[string]any{"error": err.Error(), "phase": m.Progress().Phase})
@@ -753,4 +816,5 @@ func (m *Module) Routes(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "no-store")
 		apierr.JSON(w, http.StatusOK, m.Progress())
 	})
+	m.updateRoutes(mux)
 }

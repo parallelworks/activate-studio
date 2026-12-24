@@ -109,7 +109,12 @@ func parts(v string) ([3]int, bool) {
 
 var versions sync.Map // path -> versionSeen
 
+var pikoVersions sync.Map // path -> versionSeen, of the piko a pw carries
+
 type versionSeen struct {
+	// fi is the file it was read from: one put in its place by a rename,
+	// as pw upgrade does, is another file even within one clock tick.
+	fi   os.FileInfo
 	mod  time.Time
 	size int64
 	v    string
@@ -117,14 +122,18 @@ type versionSeen struct {
 
 // versionOf is what `pw --version` says, read again only when the file
 // changes.
+func (s versionSeen) same(fi os.FileInfo) bool {
+	return s.fi != nil && os.SameFile(s.fi, fi) && s.mod.Equal(fi.ModTime()) && s.size == fi.Size()
+}
+
 func versionOf(path string) string {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return ""
 	}
 	if s, ok := versions.Load(path); ok {
-		if s := s.(versionSeen); s.mod.Equal(fi.ModTime()) && s.size == fi.Size() {
-			return s.v
+		if s.(versionSeen).same(fi) {
+			return s.(versionSeen).v
 		}
 	}
 	out, err := bounded(5*time.Second, "", path, "--version")
@@ -134,6 +143,6 @@ func versionOf(path string) string {
 			v = "v" + strings.TrimPrefix(m, "v")
 		}
 	}
-	versions.Store(path, versionSeen{mod: fi.ModTime(), size: fi.Size(), v: v})
+	versions.Store(path, versionSeen{fi: fi, mod: fi.ModTime(), size: fi.Size(), v: v})
 	return v
 }
