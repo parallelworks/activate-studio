@@ -575,7 +575,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     <PwUpdateNotice notice={pwUpdate.notice} starting={pwUpdate.starting} onUpdate={pwUpdate.update} onDismiss={pwUpdate.dismiss} />
                   )}
                   {noticeCard}
-                  <EndpointStopNotice conversationId={conversationId} sessionId={sessionId} />
+                  <EndpointStopNotice conversationId={conversationId} sessionId={sessionId} inComposer />
                   {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
                   {detail && <NotSent messages={unsent} send={send} disabled={state.disabled} />}

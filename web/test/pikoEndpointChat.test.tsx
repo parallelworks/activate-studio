@@ -121,7 +121,10 @@ describe('a stop on an endpoint', () => {
     const calls = serve(() => ({ status: 201, body: {} }))
     const { unmount } = render(<EndpointStopNotice conversationId="c1" />)
     act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, message: '' }))
-    expect(await screen.findByTestId('pwcode-endpoint-nokey')).toHaveTextContent('piko has no key for lab on this computer now.')
+    const nokey = await screen.findByTestId('pwcode-endpoint-nokey')
+    // The title says it once: no line under it saying it again.
+    expect(nokey).toHaveTextContent('piko has no key for lab')
+    expect(nokey).not.toHaveTextContent('on this computer now')
     fireEvent.click(screen.getByRole('button', { name: 'Give it the key again' }))
     await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-nokey')).toBeNull())
     expect(calls).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab"}'])

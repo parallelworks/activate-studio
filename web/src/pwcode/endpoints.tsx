@@ -160,16 +160,23 @@ export function endpointStopOf(payload: { message?: string; error?: string; endp
   return undefined
 }
 
-/** Over the composer of a chat whose send on its endpoint stopped: at a new
- *  address, Continue goes on there and Not now leaves it; an endpoint gone
- *  from piko's list says so; a sign-in in the endpoint daemon's folder
- *  starts piko again with a new, empty one. */
-export function EndpointStopNotice({ conversationId, sessionId }: { conversationId: string | null | undefined; sessionId?: string }) {
+/** A notice in a session's composer stands in its flow, above the message
+ *  box and as wide as it, and pushes the messages up; over the chat view
+ *  it is a banner at the top, which the thread starts below. */
+const IN_COMPOSER = 'pwcode-notice pwcode-notice-flow'
+
+/** A chat whose send on its endpoint stopped: at a new address, Continue
+ *  goes on there and Not now leaves it; an endpoint gone from piko's list
+ *  says so; a sign-in in the endpoint daemon's folder starts piko again
+ *  with a new, empty one. In a session's view it is in the composer
+ *  (inComposer); in the chat view, over the thread. */
+export function EndpointStopNotice({ conversationId, sessionId, inComposer }: { conversationId: string | null | undefined; sessionId?: string; inComposer?: boolean }) {
   const stop = useEndpointStop(conversationId, sessionId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { setError('') }, [stop])
   if (!stop || !conversationId) return null
+  const box = inComposer ? IN_COMPOSER : 'cred-banner pwcode-notice'
   const clear = () => { clearEndpointStop(conversationId); if (sessionId) clearEndpointStop(sessionKey(sessionId)) }
   const run = async (url: string, body: unknown, after: () => void) => {
     setBusy(true); setError('')
@@ -189,14 +196,13 @@ export function EndpointStopNotice({ conversationId, sessionId }: { conversation
     // hand): the Studio gives it again where it handed it over; an entry
     // the person added is piko's own command's.
     return (
-      <div className="cred-banner pwcode-notice" data-testid="pwcode-endpoint-nokey">
+      <div className={box} data-testid="pwcode-endpoint-nokey">
         <Callout variant="bar" tone="warning" title={stop.refused ? `${stop.name} refused piko's key` : `piko has no key for ${stop.name}`}>
-          {stop.refused
-            // The reply above says it; here is only the way out.
+          {stop.refused || stop.ours
+            // The title and the reply above say it; here is only the way
+            // out, which for an entry of piko's own is its command.
             ? null
-            : stop.ours
-              ? <p>piko has no key for {stop.name} on this computer now.</p>
-              : <p>piko has no key for {stop.name} on this computer now. Run <code>pw piko inference-servers auth {stop.name}</code></p>}
+            : <p>piko has no key for {stop.name} on this computer now. Run <code>pw piko inference-servers auth {stop.name}</code></p>}
           <span className="pwcode-restart">
             {stop.ours && <Button variant="secondary" size="sm" disabled={busy}
               onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name }, () => {})}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}
@@ -209,7 +215,7 @@ export function EndpointStopNotice({ conversationId, sessionId }: { conversation
   }
   if (stop.kind === 'signIn') {
     return (
-      <div className="cred-banner pwcode-notice" data-testid="pwcode-endpoint-signin">
+      <div className={box} data-testid="pwcode-endpoint-signin">
         <Callout variant="bar" tone="warning" title="piko for your endpoint found a sign-in">
           <p>{stop.message} Starting it again sets that folder aside and gives piko a new, empty one; this chat&apos;s session is not in it.</p>
           <span className="pwcode-restart">
@@ -221,7 +227,7 @@ export function EndpointStopNotice({ conversationId, sessionId }: { conversation
     )
   }
   return (
-    <div className="cred-banner pwcode-notice" data-testid="pwcode-endpoint-moved">
+    <div className={box} data-testid="pwcode-endpoint-moved">
       <Callout variant="bar" tone="warning" title={!stop.now ? `piko's list has no endpoint ${stop.name}` : stop.wasName ? `This chat's session is on your endpoint ${stop.name} now` : `Your endpoint ${stop.name} has a new address`}>
         <p>{!stop.now
           ? <>Nothing was sent. Add {stop.name} to piko&apos;s list again, or pick another model for this chat.</>
@@ -247,7 +253,7 @@ export function chatMoved(conversationId: string): void {
   window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId } }))
 }
 
-/** A pick in a chat with a session: one on the same owner (the same
+/** A pick in a chat with a session (its notice in the composer): one on the same owner (the same
  *  endpoint, or none) is the session's to take; one that
  *  crosses moves the chat, and says first what that sends. */
 export function useMovePick(conversationId: string | null | undefined, current: string | null | undefined) {
@@ -274,7 +280,7 @@ export function useMovePick(conversationId: string | null | undefined, current: 
     chatMoved(conversationId)
   }
   const notice = (asked || error) ? (
-    <div className="cred-banner pwcode-notice" data-testid="pwcode-move">
+    <div className={IN_COMPOSER} data-testid="pwcode-move">
       <Callout variant="bar" tone={asked ? 'info' : 'warning'} title={asked ? 'Move this chat?' : 'The chat was not moved'}>
         <p>{asked ? asked.sentence : error}</p>
         {asked && (
