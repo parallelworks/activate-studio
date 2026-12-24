@@ -146,7 +146,10 @@ jobs:
           ASSET: ${{ steps.key.outputs.asset }}
         run: |
           set -euo pipefail
-          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$ASSET" -D "$RUNNER_TEMP/out"
+          # gh_download: tried again where GitHub fails for a moment; plain gh
+          # in a release from before it.
+          if [ -f deploy/common/download.sh ]; then . deploy/common/download.sh; else gh_download() { gh "$@"; }; fi
+          gh_download release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$ASSET" -D "$RUNNER_TEMP/out"
           cd "$RUNNER_TEMP/out"
           echo "$SUM  $ASSET" >"$ASSET.sha256"
           sha256sum -c "$ASSET.sha256"
@@ -594,7 +597,8 @@ jobs:
           FROM: ${{ matrix.from }}
         run: |
           set -euo pipefail
-          gh release download "$FROM" -R "$GITHUB_REPOSITORY" -p activate-studio-linux-x86_64.tar.gz \
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$FROM" -R "$GITHUB_REPOSITORY" -p activate-studio-linux-x86_64.tar.gz \
             -p activate-studio-linux-x86_64.tar.gz.sha256 -D "$RUNNER_TEMP/old"
           (cd "$RUNNER_TEMP/old" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
       - name: update to this payload
@@ -636,8 +640,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # gh_download: tried again where GitHub fails for a moment; plain gh
+          # in a release from before it.
+          if [ -f deploy/common/download.sh ]; then . deploy/common/download.sh; else gh_download() { gh "$@"; }; fi
           deb="singularity-ce_${SINGULARITY_VERSION}-noble_amd64.deb"
-          gh release download "v${SINGULARITY_VERSION}" --repo sylabs/singularity --pattern "$deb" --dir "$RUNNER_TEMP"
+          gh_download release download "v${SINGULARITY_VERSION}" --repo sylabs/singularity --pattern "$deb" --dir "$RUNNER_TEMP"
           echo "${SINGULARITY_DEB_SHA256}  $RUNNER_TEMP/$deb" | sha256sum -c -
           sudo apt-get update
           sudo apt-get install -y "$RUNNER_TEMP/$deb"
@@ -702,8 +709,12 @@ jobs:
           set -euo pipefail
           (cd "$RUNNER_TEMP/in" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
           # Through the release API (gh), which works when GitHub's download
-          # host does not; the hash below is the check either way.
-          timeout 300 gh release download "v${NFPM_VERSION}" --repo goreleaser/nfpm --pattern "nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" --output "$RUNNER_TEMP/nfpm.tgz"
+          # host does not; the hash below is the check either way. Each try
+          # has five minutes.
+          # gh_download: tried again where GitHub fails for a moment; plain gh
+          # in a release from before it.
+          if [ -f deploy/common/download.sh ]; then . deploy/common/download.sh; else gh_download() { gh "$@"; }; fi
+          GH_TRY_SECONDS=300 gh_download release download "v${NFPM_VERSION}" --repo goreleaser/nfpm --pattern "nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" --output "$RUNNER_TEMP/nfpm.tgz"
           echo "$NFPM_SHA256  $RUNNER_TEMP/nfpm.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/nfpm.tgz" -C "$RUNNER_TEMP" nfpm
           NFPM="$RUNNER_TEMP/nfpm" desktop/linux/build_packages.sh "$RUNNER_TEMP/in/activate-studio-linux-x86_64.tar.gz" "$RUNNER_TEMP/pkgs"

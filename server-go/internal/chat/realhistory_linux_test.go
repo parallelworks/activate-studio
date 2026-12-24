@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
+	"github.com/parallelworks/activate-studio/server-go/internal/tryagain"
 )
 
 // TestRealPikoTurnIsInTheChat: with the real pw's piko, a chat's first
@@ -49,14 +50,12 @@ func TestRealPikoTurnIsInTheChat(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		man, err := src.Manifest(context.Background())
-		if err != nil {
-			t.Fatalf("the manifest: %v", err)
-		}
-		in, err := pikoinstall.Install(context.Background(), src, man, t.TempDir(), func(pikoinstall.Progress) {})
-		if err != nil {
-			t.Fatalf("the install: %v", err)
-		}
+		// Each read tried again where the platform fails for a moment
+		// (internal/tryagain).
+		man := tryagain.Read(t, "the manifest", func() (*pikoinstall.Manifest, error) { return src.Manifest(context.Background()) })
+		in := tryagain.Read(t, "the install", func() (*pikoinstall.Installed, error) {
+			return pikoinstall.Install(context.Background(), src, man, t.TempDir(), func(pikoinstall.Progress) {})
+		})
 		cmd := exec.Command("unshare", "-rmnpf", "--mount-proc", "--", "sh", "-c", `ip link set lo up && exec "$0" -test.run='^TestRealPikoTurnIsInTheChat$' -test.v -test.count=1`, os.Args[0])
 		cmd.Env = append(os.Environ(), "PIKO_REAL_PW="+in.PW)
 		out, err := cmd.CombinedOutput()
