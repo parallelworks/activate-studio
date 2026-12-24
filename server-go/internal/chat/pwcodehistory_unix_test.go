@@ -1,0 +1,342 @@
+//go:build !windows
+
+package chat
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwstand"
+)
+
+// standBed is a chat whose session is on the platform stand-in's pw code
+// daemon (internal/pwstand), which steers as pw code does; its model
+// answers "Answer to: " and what it was asked.
+type standBed struct {
+	m             *Module
+	base, session string
+	conv          string
+	pw            pwcode.Client
+}
+
+func newStandBed(t *testing.T) *standBed { t.Helper(); return newStandBedOn(t, nil) }
+
+// newStandBedOn is newStandBed with wrap in front of the daemon.
+func newStandBedOn(t *testing.T, wrap func(http.Handler) http.Handler) *standBed {
+	t.Helper()
+	home := t.TempDir()
+	env := map[string]string{"HOME": home, "PWSTAND_RETRY_SCALE": "0"}
+	getenv := func(k string) string { return env[k] }
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		asked := ""
+		if n := len(q.Messages); n > 0 {
+			asked = q.Messages[n-1].Content
+		}
+		b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": "Answer to: " + asked}}}})
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
+	}))
+	t.Cleanup(model.Close)
+	if err := pwstand.WriteIdentity(getenv, "stand", pwstand.Identity{Server: model.URL, APIKey: "key-stand"}); err != nil {
+		t.Fatal(err)
+	}
+	var daemon http.Handler = pwstand.Handler(getenv)
+	if wrap != nil {
+		daemon = wrap(daemon)
+	}
+	m, base, _ := pwModuleOn(t, daemon, map[string]string{"PWCODE_MODEL": "stand/model-a"})
+	// The Studio's tools, which the session reaches, are this test's.
+	u, _ := url.Parse(base)
+	m.A.Cfg.Port, _ = strconv.Atoi(u.Port())
+	m.A.Cfg.Host = "127.0.0.1"
+	b := &standBed{m: m, base: base, pw: pwSites().Daemon.Local()}
+	v, err := b.pw.Call(context.Background(), http.MethodPost, "/v1/sessions", map[string]any{"workspace": "~", "model": "stand/model-a"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.session = jsonv.String(jsonv.Path(v, "id"))
+	b.conv = m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Site: "local", Session: b.session, Workspace: home, Model: "stand/model-a"}).ID
+	return b
+}
+
+// view is a request from the session's view in the chat.
+func (b *standBed) view(t *testing.T, method, rest string, body any) map[string]any {
+	t.Helper()
+	s := ""
+	if body != nil {
+		j, _ := json.Marshal(body)
+		s = string(j)
+	}
+	code, out, _ := send(t, method, b.base+"/api/code/machines/"+directMachine+"/sessions/"+b.session+rest, s)
+	if code >= 300 {
+		t.Fatalf("%s %s: %d %v", method, rest, code, out)
+	}
+	return out
+}
+
+// direct is a request to the session not through the Studio, as a terminal
+// on the machine makes it.
+func (b *standBed) direct(t *testing.T, method, rest string, body any) any {
+	t.Helper()
+	v, err := b.pw.Call(context.Background(), method, "/v1/sessions/"+b.session+rest, body, 0)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, rest, err)
+	}
+	return v
+}
+
+func (b *standBed) status(t *testing.T) string {
+	d, err := pwcode.GetSession(context.Background(), b.pw, b.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jsonv.String(jsonv.Path(d, "status"))
+}
+
+func (b *standBed) running(t *testing.T) {
+	t.Helper()
+	until(t, "the turn to run", func() bool { return b.status(t) == "running" })
+}
+
+// ended waits for the session to be idle and the chat to have every reply.
+func (b *standBed) ended(t *testing.T) {
+	t.Helper()
+	until(t, "the turns to end", func() bool { return b.status(t) == "idle" && !b.m.following(b.conv) })
+}
+
+func (b *standBed) steer(t *testing.T, text string) string {
+	t.Helper()
+	out := b.view(t, http.MethodPost, "/direction", map[string]any{"text": text})
+	if out["delivered"] != true {
+		t.Fatalf("%q not delivered: %v", text, out)
+	}
+	id, _ := out["id"].(string)
+	return id
+}
+
+func (b *standBed) history(t *testing.T) []any {
+	d, err := pwcode.GetSession(context.Background(), b.pw, b.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jsonv.Arr(jsonv.Path(d, "history"))
+}
+
+// Three messages in one turn, the last two steered into it from the
+// session's view and handed to it at once: the chat had only the first.
+func TestEveryMessageOfATurnIsInTheChat(t *testing.T) {
+	b := newStandBed(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 3s alpha one"})
+	b.running(t)
+	b.steer(t, "bravo two")
+	b.steer(t, "charlie three")
+	b.view(t, http.MethodPost, "/direction/now", map[string]any{})
+	b.ended(t)
+	want := "take 3s alpha one | bravo two | charlie three | Answer to: bravo two\ncharlie three"
+	if got, beside := thread(b.m, b.conv); got != want || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
+	}
+	c := b.m.Conv.Get(b.conv)
+	turn := c.Messages[0].PikoTurn
+	for _, msg := range c.Messages {
+		if msg.Role == "user" && (turn == "" || msg.PikoTurn != turn) {
+			t.Errorf("%q is marked with turn %q, the first with %q", msg.Text(), msg.PikoTurn, turn)
+		}
+	}
+	if last := c.Messages[len(c.Messages)-1]; last.Role != "assistant" || c.PWCode.LastMessage != last.ID {
+		t.Errorf("the reply is not last: %+v, last heard %q", last, c.PWCode.LastMessage)
+	}
+}
+
+// One steered while the model writes is read at its next step, after the
+// reply it was writing; it is named in the chat as it was written, its
+// pictures by their placeholders as a message sent from the view is.
+func TestAMessageReadAtTheNextStepIsInTheChat(t *testing.T) {
+	b := newStandBed(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 2s look"})
+	b.running(t)
+	b.steer(t, "and at [Image #1]")
+	b.ended(t)
+	got, beside := thread(b.m, b.conv)
+	if !strings.HasPrefix(got, "take 2s look | and at [Image #1] | Answer to: ") || strings.Count(got, " | ") != 2 || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it)", got, beside)
+	}
+}
+
+// Text taken back before the model read it is not in the chat.
+func TestWithdrawnTextIsNotInTheChat(t *testing.T) {
+	b := newStandBed(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 3s one"})
+	b.running(t)
+	id := b.steer(t, "two")
+	if out := b.view(t, http.MethodPost, "/direction/withdraw", map[string]any{"ids": []string{id}}); fmt.Sprint(out["withdrawn"]) != "["+id+"]" {
+		t.Fatalf("withdrawn: %v", out)
+	}
+	b.steer(t, "three")
+	b.view(t, http.MethodPost, "/direction/now", map[string]any{})
+	b.ended(t)
+	if got, beside := thread(b.m, b.conv); got != "take 3s one | three | Answer to: three" || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it)", got, beside)
+	}
+}
+
+// The history read again (the chat opened again, in two windows, after a
+// restart) adds nothing twice; two messages that say the same are two.
+func TestTheHistoryReadAgainAddsNothingTwice(t *testing.T) {
+	b := newStandBed(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 3s go"})
+	b.running(t)
+	b.steer(t, "continue")
+	b.steer(t, "continue")
+	b.view(t, http.MethodPost, "/direction/now", map[string]any{})
+	b.ended(t)
+	want := "take 3s go | continue | continue | Answer to: continue\ncontinue"
+	if got, _ := thread(b.m, b.conv); got != want {
+		t.Fatalf("chat: %q, want %q", got, want)
+	}
+	// The chat as the Studio reads it again at a restart, its turns marked.
+	b.m.Conv = conversations.New(b.m.A.Cfg.IndexBase, b.m.A.Cfg.KBRoot, conversations.Hooks{})
+	if c := b.m.Conv.Get(b.conv); c == nil || len(c.Messages) != 4 || c.Messages[2].PikoTurn == "" || c.Messages[2].PikoTurn != c.Messages[0].PikoTurn {
+		t.Fatalf("read again: %+v", c)
+	}
+	for range 3 {
+		b.m.fillFromHistory(b.conv, b.session, b.history(t), "", "")
+	}
+	for range 2 {
+		b.m.pw.mu.Lock()
+		b.m.pw.filled = nil
+		b.m.pw.mu.Unlock()
+		b.view(t, http.MethodGet, "", nil)
+		b.m.pw.bg.Wait()
+	}
+	if got, beside := thread(b.m, b.conv); got != want || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
+	}
+}
+
+// A message sent while a turn runs waits for its own turn, after what was
+// steered into the one running and that turn's reply.
+func TestAMessageBehindATurnFollowsWhatWasSteeredIntoIt(t *testing.T) {
+	b := newStandBed(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 3s one"})
+	b.running(t)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "two"})
+	b.steer(t, "three")
+	b.view(t, http.MethodPost, "/direction/now", map[string]any{})
+	b.ended(t)
+	if got, beside := thread(b.m, b.conv); got != "take 3s one | three | Answer to: three | two | Answer to: two" || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it)", got, beside)
+	}
+}
+
+// A message steered from the view into a turn the chat's page began.
+func TestAMessageSteeredIntoAPageTurnIsInTheChat(t *testing.T) {
+	b := newStandBed(t)
+	// The page's first message makes the chat's session, with the Studio's
+	// tools.
+	post(t, b.base, map[string]any{"conversationId": b.conv, "userMessageId": "u0",
+		"messages": []any{map[string]any{"role": "user", "content": "hello first"}}})
+	c := b.m.Conv.Get(b.conv)
+	b.session = c.PWCode.Session
+	last := c.Messages[len(c.Messages)-1].ID
+	done := make(chan string, 1)
+	go func() {
+		done <- post(t, b.base, map[string]any{"conversationId": b.conv, "userMessageId": "u1", "parentMessageId": last,
+			"messages": []any{map[string]any{"role": "user", "content": "hello first"}, map[string]any{"role": "assistant", "content": "Answer to: hello first"},
+				map[string]any{"role": "user", "content": "take 3s from the page"}}})
+	}()
+	b.running(t)
+	b.steer(t, "and this")
+	b.view(t, http.MethodPost, "/direction/now", map[string]any{})
+	<-done
+	b.ended(t)
+	if got, beside := thread(b.m, b.conv); got != "hello first | Answer to: hello first | take 3s from the page | and this | Answer to: and this" || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it)", got, beside)
+	}
+}
+
+// A chat written before turns were marked, with only the first message of
+// a turn that took more, has the rest when it is opened. A turn begun in a
+// terminal is not the chat's, as before.
+func TestAChatOfBeforeIsFilledWhenOpened(t *testing.T) {
+	b := newStandBed(t)
+	b.direct(t, http.MethodPost, "/messages", map[string]any{"text": "take 3s alpha one"})
+	b.running(t)
+	b.direct(t, http.MethodPost, "/direction", map[string]any{"text": "bravo two"})
+	b.direct(t, http.MethodPost, "/direction/now", map[string]any{})
+	until(t, "the turn to end", func() bool { return b.status(t) == "idle" })
+	b.direct(t, http.MethodPost, "/messages", map[string]any{"text": "from a terminal"})
+	until(t, "the terminal's turn to end", func() bool { return b.status(t) == "idle" })
+	// As the Studio wrote it then.
+	b.m.Conv.RecordUserTurn(b.conv, "pwu-1", "take 3s alpha one", nil, "")
+	b.m.Conv.RecordReply(b.conv, conversations.Message{ID: "pwc-1", Role: "assistant", Content: sp("Answer to: bravo two"), ParentID: sp("pwu-1"), Timestamp: nowISO()})
+	b.view(t, http.MethodGet, "", nil)
+	want := "take 3s alpha one | bravo two | Answer to: bravo two"
+	until(t, "the chat to be filled", func() bool { got, beside := thread(b.m, b.conv); return got == want && beside == 0 })
+	b.m.pw.bg.Wait()
+	if c := b.m.Conv.Get(b.conv); len(c.Messages) != 3 {
+		t.Errorf("%d messages", len(c.Messages))
+	}
+}
+
+// Two messages sent before a new chat's session is there wait for it in
+// their order (the second behind the first's start), and one is steered
+// into the first's turn: the steered one follows the first, the first's
+// reply follows it, and the second, a turn of its own, comes after.
+func TestASteeredMessageAndOneSentBeforeTheSession(t *testing.T) {
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var armed atomic.Bool
+	b := newStandBedOn(t, func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if armed.Load() && r.Method == http.MethodPost && r.URL.Path == "/v1/sessions" {
+				once.Do(func() { close(reached); <-release })
+			}
+			h.ServeHTTP(w, r)
+		})
+	})
+	// A new chat's session works in the library's folder.
+	if err := os.MkdirAll(b.m.A.Cfg.KBRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	conv := b.m.Conv.Create(nil, "").ID
+	_, ended1 := streamFor(t, b.base, conv, "take 3s tide one")
+	awaitClose(t, reached, "the session being made")
+	_, ended2 := streamFor(t, b.base, conv, "and two", "userMessageId", "u2", "parentMessageId", "u1",
+		"messages", []any{map[string]any{"role": "user", "content": "take 3s tide one"}, map[string]any{"role": "user", "content": "and two"}})
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+	until(t, "the chat's session", func() bool { c := b.m.Conv.Get(conv); return c.PWCode != nil && c.PWCode.Session != "" })
+	b.conv, b.session = conv, b.m.Conv.Get(conv).PWCode.Session
+	b.running(t)
+	b.steer(t, "steered three")
+	b.view(t, http.MethodPost, "/direction/now", map[string]any{})
+	awaitClose(t, ended1, "end of the first request")
+	awaitClose(t, ended2, "end of the second request")
+	b.ended(t)
+	want := "take 3s tide one | steered three | Answer to: steered three | and two | Answer to: and two"
+	if got, beside := thread(b.m, conv); got != want || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
+	}
+}

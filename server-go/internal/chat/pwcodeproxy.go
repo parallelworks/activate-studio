@@ -694,6 +694,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			o.Set("machineId", directMachine)
 		}
 		m.sessionNamed(c, v)
+		m.fillOnOpen(c, v)
 	case "PATCH /settings":
 		if mode := jsonv.String(jsonv.Path(body, "permissionMode")); mode != "" {
 			m.logModeChange(r, c, t, mode, "settings")
