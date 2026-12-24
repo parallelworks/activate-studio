@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const loadConversation = vi.hoisted(() => vi.fn(async (_id: string) => {}))
 vi.mock('@parallelworks/ui/ai', async original => ({
   ...(await original<typeof import('@parallelworks/ui/ai')>()),
-  useChat: () => ({ currentConversation: { id: 'c1', messages: [] }, isStreaming: false, loadConversation: vi.fn(async () => {}) }),
+  useChat: () => ({ currentConversation: { id: 'c1', messages: [] }, isStreaming: false, loadConversation }),
 }))
 vi.mock('../src/code/AgentModelControls', () => ({ AgentModelControls: () => null }))
 
@@ -11,6 +12,7 @@ import { PWCodeEngine } from '../src/components/PWCodeEngine'
 import { PikoSetupDialog } from '../src/components/PikoSetup'
 import { forgetEngines } from '../src/chatEngine'
 import { PIKO_SETUP_EVENT, PIKO_WHAT } from '../src/pwcode/pikoOffer'
+import { pickedModel } from '../src/pwcode/newChatPick'
 
 // A checkbox forwards its press to its hidden input as a PointerEvent, which
 // jsdom does not define.
@@ -37,6 +39,7 @@ function serve(offer: Record<string, unknown>, more: Partial<typeof engine> = {}
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ' ' + String(init.body) : ''}`)
     const body = url.startsWith('/api/chat/engine') ? { ...engine, ...more }
+      : url.endsWith('/engine') && init?.method === 'PUT' ? { engine: 'pwcode', noted: true }
       : url === '/api/piko/offer' ? offer
       : url === '/api/piko/offer?install=1' ? { ...offer, install: INSTALL }
       : url === '/api/piko/install' && init?.method === 'POST' ? { phase: 'download', total: INSTALL.size }
@@ -258,5 +261,35 @@ describe('The done page, where the Studio did not put piko on the PATH', () => {
     fireEvent.click(screen.getByText('Details', { exact: true }))
     expect(dialog).toHaveTextContent('To use piko in a new terminal, add this line to ~/.zshrc.')
     expect(dialog).toHaveTextContent(flat(MISSING.path.line))
+  })
+})
+
+describe("Install and use's Done", () => {
+  const WITH_ENDPOINT = { ...MISSING, endpoint: { host: 'lab.example.org', carries: true, keeps: 'file', kept: true } }
+
+  it('moves the open chat to piko on the model handed, once, reads the chat again for its line, and counts as choosing piko', async () => {
+    loadConversation.mockClear()
+    const calls = serve(WITH_ENDPOINT, {}, [{ phase: 'endpoint' }, { phase: 'start' }, { phase: 'done', model: 'inference-server/lab/coder' }])
+    // Two engine buttons listening: the chat moves once.
+    render(<><PWCodeEngine conversationId="c1" /><PWCodeEngine conversationId="c1" /><PikoSetupDialog /></>)
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and use my endpoint' }))
+    await waitFor(() => expect(calls).toContain('PUT /api/chat/conversations/c1/engine {"engine":"pwcode","say":true}'), { timeout: 4000 })
+    expect(calls.filter(c => c.startsWith('PUT /api/chat/conversations/c1/engine'))).toHaveLength(1)
+    expect(pickedModel('c1')?.model).toBe('inference-server/lab/coder')
+    await waitFor(() => expect(loadConversation).toHaveBeenCalledWith('c1'))
+    expect(localStorage.getItem('ade-chat-engine')).toBe('pwcode')
+  })
+
+  it('with Sign in to ACTIVATE moves nothing', async () => {
+    const calls = serve(WITH_ENDPOINT, {}, [{ phase: 'done' }])
+    render(<><PWCodeEngine conversationId="c2" /><PikoSetupDialog /></>)
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
+    fireEvent.click(await screen.findByRole('radio', { name: 'Sign in to ACTIVATE' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Install' }))
+    await screen.findByRole('button', { name: 'Done' }, { timeout: 4000 })
+    expect(calls.filter(c => c.includes('/engine') && c.startsWith('PUT'))).toHaveLength(0)
+    expect(pickedModel('c2')).toBeUndefined()
+    expect(localStorage.getItem('ade-chat-engine')).toBeNull()
   })
 })

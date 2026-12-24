@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Button, Callout, Checkbox, CopyCodeBlock, Disclosure, ExternalLink, formatBytes, Modal, ProgressBar, Radio, RadioGroup } from '@parallelworks/ui'
 import { CheckIcon } from '@parallelworks/ui/icons'
 import { accountsHref } from '../accounts'
-import { PIKO_WHAT,
+import { choosePikoEndpoint, PIKO_WHAT,
   offerLine, openPikoSetup, PIKO_OFFER_EVENT, PIKO_REPO, PIKO_SETUP_EVENT, pikoLinks, readPikoOffer,
   type PikoInstallProgress, type PikoOffer,
 } from '../pwcode/pikoOffer'
@@ -142,6 +142,9 @@ export function PikoSetupDialog() {
       // piko's list may hold the entry by then, so the offer says ready with
       // no endpoint: the one this dialog gives is kept.
       if (p.phase === 'failed' && (p.step === 'endpoint' || p.step === 'start')) void readPikoOffer(true).then(o => setOffer(was => ({ ...o, endpoint: o.endpoint ?? was?.endpoint })))
+      // Install and use: the open chat answers with piko on the endpoint
+      // given, as the done page says, and new chats start with piko.
+      if (p.phase === 'done' && endpointHere && useEndpoint && p.model) choosePikoEndpoint(p.model)
       if (p.phase === 'done' || p.phase === 'failed') { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)); return }
       poll.current = setTimeout(follow, 400)
     }, () => setProgress(p => ({ phase: 'failed', step: p?.phase, error: 'The Studio stopped answering while piko was being installed, so what it left is not known.' })))

@@ -537,6 +537,21 @@ func (m *Module) ownStartMode(ctx context.Context, r *http.Request, deployed str
 	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
 }
 
+// endpointStartMode is ownStartMode for a chat on an endpoint, from the
+// endpoint daemon's status.
+func endpointStartMode(ctx context.Context, t *pwTarget, deployed string) string {
+	s := pwSites()
+	if s == nil || t.client == nil {
+		return deployed
+	}
+	st := s.Daemon.Status(ctx, t.client)
+	if st == nil {
+		return deployed
+	}
+	ceiling, _ := remoteCeiling(st)
+	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
+}
+
 // takesMode says whether mach's pw code lists mode; one that lists none is
 // older than auto.
 func takesMode(mach *jsonv.Object, mode string) bool {
