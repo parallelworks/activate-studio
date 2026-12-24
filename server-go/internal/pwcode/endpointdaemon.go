@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,18 +67,27 @@ func (s *Service) endpointBase() string {
 	return filepath.Join(base, "piko")
 }
 
-// EndpointPathError is an endpoint daemon that cannot start because the
-// Studio's folder for it, and the home folder too, have too long a path
-// for its socket (a socket's path may have 103 bytes): a cluster's home
-// can be that long.
-type EndpointPathError struct{ N, Max int }
+// EndpointPathError is an endpoint daemon that cannot start because no
+// folder for its socket has a short enough path (a socket's path may have
+// 103 bytes): the Studio's, the home folder, and the short link
+// (shortState) all have too long a one, or the link's folder is not the
+// Studio's own.
+type EndpointPathError struct {
+	N, Max int
+	// Why the short link could not be made, where it was the reason.
+	Why string
+}
 
 func (e *EndpointPathError) Error() string {
+	if e.Why != "" {
+		return "piko could not start: this Studio's folder has too long a path, and " + e.Why + "."
+	}
 	return fmt.Sprintf("piko could not start: this Studio's folder has too long a path (%d characters, %d at most).", e.N, e.Max)
 }
 
 // endpointState is the endpoint daemon's state folder, where its socket has
-// room, else in the home folder; "" where there is none.
+// room: the Studio's folder, else one in the home folder, else the short
+// link to the Studio's folder (shortState); "" where there is none.
 func (s *Service) endpointState() string {
 	if !s.EndpointsOn() {
 		return ""
@@ -92,6 +102,93 @@ func (s *Service) endpointState() string {
 		if filepath.IsAbs(dir) && len(dir) <= maxOwnState() {
 			return dir
 		}
+	}
+	if l := s.shortState(); l != "" && len(l) <= maxOwnState() {
+		return l
+	}
+	return ""
+}
+
+// shortState is a short path that leads to the endpoint daemon's state
+// folder in the Studio's (INDEX_BASE/piko/endpoint), for a Studio whose
+// folder and home both have too long a path for a socket, as at a site
+// whose accounts have long names: a link, e<8 hex> of the Studio's folder
+// (two Studios of one account with different folders have two), in a folder only
+// this account can open, XDG_RUNTIME_DIR where it is one, else
+// /tmp/pws-<uid>. Both are short, for a host with a long name. pw binds its socket at the path it is given,
+// through the link, and the state itself stays in the Studio's folder, so
+// sessions outlive a logout, which takes XDG_RUNTIME_DIR away; the link is
+// made again at the next start (ensureShortState). The checks of whose
+// daemon it is read its process and its socket's peer, not this path.
+func (s *Service) shortState() string {
+	b := s.endpointBase()
+	if b == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(b))
+	return filepath.Join(s.shortDir(), "e"+hex.EncodeToString(sum[:4]))
+}
+
+// shortDir is the folder of the short link: XDG_RUNTIME_DIR where it is a
+// folder of this account's that no other can open, else
+// /tmp/pws-<uid>.
+func (s *Service) shortDir() string {
+	if d := s.p.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(d) && privateDir(d, false) == "" {
+		return filepath.Clean(d)
+	}
+	return filepath.Join(shortRoot, "pws-"+strconv.Itoa(os.Getuid()))
+}
+
+// shortRoot is where the short link's folder is made without
+// XDG_RUNTIME_DIR; a test's own folder in tests.
+var shortRoot = "/tmp"
+
+// ensureShortState makes the short link, or finds it as it must be: in a
+// folder of this account's that no other can open (one in /tmp made 0700
+// and found so on each start, never followed where it is a link), leading
+// to the state folder. Anything else there is replaced: no one else can
+// write in that folder.
+func (s *Service) ensureShortState(link string) string {
+	dir, target := filepath.Dir(link), filepath.Join(s.endpointBase(), "endpoint")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		return "its folder could not be made: " + err.Error()
+	}
+	exact := dir != filepath.Clean(s.p.Getenv("XDG_RUNTIME_DIR"))
+	if exact {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return dir + " could not be made: " + err.Error()
+		}
+	}
+	if why := privateDir(dir, exact); why != "" {
+		return why
+	}
+	if to, err := os.Readlink(link); err == nil && to == target {
+		return ""
+	}
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return link + " could not be replaced: " + err.Error()
+	}
+	if err := os.Symlink(target, link); err != nil {
+		return link + " could not be made: " + err.Error()
+	}
+	return ""
+}
+
+// privateDir is why d is not a folder of this account's that no other can
+// open (exactly 0700 where exact), "" where it is. A link is not followed.
+func privateDir(d string, exact bool) string {
+	fi, err := os.Lstat(d)
+	if err != nil {
+		return d + " is not there"
+	}
+	owner, ok := fileOwner(fi)
+	switch {
+	case !fi.IsDir():
+		return d + " is not a folder"
+	case !ok || owner != os.Geteuid():
+		return d + " is another account's"
+	case exact && fi.Mode().Perm() != 0o700, fi.Mode().Perm()&0o077 != 0:
+		return fmt.Sprintf("%s can be opened by other accounts (%04o)", d, fi.Mode().Perm())
 	}
 	return ""
 }
@@ -302,6 +399,11 @@ func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	}
 	if s.p.Stopped() {
 		return nil, errStopped()
+	}
+	if state == s.shortState() {
+		if why := s.ensureShortState(state); why != "" {
+			return nil, &EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState(), Why: why}
+		}
 	}
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, &EndpointDaemonError{Why: "its folder could not be made: " + err.Error()}
