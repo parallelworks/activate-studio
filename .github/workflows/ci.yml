@@ -619,6 +619,14 @@ jobs:
           PIKO_REAL_PW: fetch
           PIKO_REAL_PLATFORM: activate.parallel.works
         run: go test -v -count=1 -run '^TestRealPikoSaysAKeyRefusedOrLost$' ./internal/pikoinstall
+      # What that pw's piko lists for the entry the Studio handed it where
+      # the endpoint refuses the key, as the install reads it.
+      - name: piko's list with a refused key
+        working-directory: server-go
+        env:
+          PIKO_REAL_PW: fetch
+          PIKO_REAL_PLATFORM: activate.parallel.works
+        run: go test -v -count=1 -run '^TestRealPikoListSaysAKeyRefused$' ./internal/pikoinstall
 
   # The server on macOS: its build and its tests, with the Go helper and
   # rsync tests. The web client's suite runs in jsdom, whose results do not

@@ -29,7 +29,7 @@ list="${XDG_CONFIG_HOME:-$HOME/.config}/pw/inference-servers.json"
 in=$(cat)
 printf '%s|%s|env:%s\n' "$*" "$in" "$(env | grep -c -E '^(PW_|OPENAI|ANTHROPIC|STUDIO_)')" >> "$(dirname "$0")/ran"
 shift 2
-exec python3 -I - "$list" "$@" <<'PY'
+IN="$in" exec python3 -I - "$list" "$@" <<'PY'
 import json, os, sys
 f, cmd, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 os.makedirs(os.path.dirname(f), exist_ok=True)
@@ -41,7 +41,7 @@ if cmd == "add":
         if a == "--url": e["url"] = args[i+1]; i += 2
         elif a == "--model": ms.append({"id": args[i+1]}); i += 2
         elif a == "--api-key-file": e["apiKeyFile"] = args[i+1]; i += 2
-        elif a == "--api-key": i += 1
+        elif a == "--api-key": e["_key"] = os.environ.get("IN", ""); i += 1
         else: i += 1
     if ms: e["models"] = ms
     if name in d: print('2026-12-23T00:00:00Z [ERROR] inference server "%s" already exists; edit inference-servers.json or remove it first' % name); sys.exit(1)
@@ -50,7 +50,7 @@ elif cmd == "remove":
     if args[0] not in d: print('[ERROR] inference server "%s" is not configured on this host' % args[0]); sys.exit(1)
     del d[args[0]]
 elif cmd == "auth":
-    pass
+    if args and args[-1] in d: d[args[-1]]["_key"] = os.environ.get("IN", "")
 elif cmd == "list":
     import time
     # As piko: fixed models, else the endpoint's; one that does not answer
@@ -63,6 +63,15 @@ elif cmd == "list":
             sys.exit(1)
         if not e.get("models") and "down" in e.get("url", ""):
             print("%s: model discovery request failed" % name, file=sys.stderr)
+        if not e.get("models") and "refuses" in e.get("url", ""):
+            # An endpoint that takes only tok-right, as piko says it.
+            key = e.get("_key", "")
+            if not key and e.get("apiKeyFile") and os.path.exists(e["apiKeyFile"]): key = open(e["apiKeyFile"]).read().strip()
+            if key.strip() != "tok-right":
+                print("%s: model discovery failed (HTTP 401)" % name, file=sys.stderr)
+                continue
+            print("inference-server/%s/coder" % name)
+            continue
         url = e.get("url", "")
         # A gateway lists an embedding and a reranker first, by name.
         found = ["found"] if "up" in url else ["text-embedding-x", "bge-reranker-v2", "coder", "writer"] if "gw" in url else ["text-embedding-x", "bge-reranker-v2"] if "embeds" in url else []

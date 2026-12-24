@@ -3,7 +3,12 @@ import { Combobox } from '@parallelworks/ui'
 import { AllocationSelector, type BoundSetting, EffortPicker, useChat, useChatConfig } from '@parallelworks/ui/ai'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { describeError } from '../pwcode/describeError'
-import { type EndpointModels, endpointGroups, endpointLabel } from '../pwcode/endpoints'
+import { type EndpointModels, endpointGroups, endpointLabel, refreshEndpointModels } from '../pwcode/endpoints'
+
+/** The platform's models, whose refresh reads piko's list again too. */
+function withEndpoints<P extends { refresh: () => void }>(p: P): P {
+  return { ...p, refresh: () => { p.refresh(); void refreshEndpointModels() } }
+}
 import { useSavedPreference } from './parts'
 
 /** The model last chosen for a new session, kept in this browser. */
@@ -88,7 +93,9 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
     open: panel === 'models',
     model,
     allocation,
-    platform: platform ?? { models, providerIssues, isLoading: isLoadingModels, error: modelsError, refresh: refreshModels },
+    // Refresh models reads piko's list of endpoints again too, whose
+    // groups this picker shows below.
+    platform: withEndpoints(platform ?? { models, providerIssues, isLoading: isLoadingModels, error: modelsError, refresh: refreshModels }),
     reader: currentUser?.username ?? '',
     names: modelNames,
     errorMessage: describeError,

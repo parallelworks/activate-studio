@@ -54,10 +54,38 @@ describe('the picker\'s list of them', () => {
     render(<Shown />)
     await waitFor(() => expect(screen.getByTestId('n')).toHaveTextContent('1'))
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
-    expect(calls).toEqual(['GET /api/piko/models'])
+    const listed = () => calls.filter(c => c === 'GET /api/piko/models')
+    expect(listed()).toEqual(['GET /api/piko/models'])
     act(() => { window.dispatchEvent(new Event(PIKO_OFFER_EVENT)) })
-    await waitFor(() => expect(calls).toHaveLength(2))
+    await waitFor(() => expect(listed()).toHaveLength(2))
   })
+
+  // A key put right in Settings, Accounts, or through the API, reaches piko
+  // in the background; the count of the Studio's changes to piko's list
+  // moves then, and the list is read again (piko's offer and the chat's
+  // listing too, on the same event), with nothing restarted.
+  it('is read again when the Studio has changed piko\'s list, and when a key changes in Settings', async () => {
+    forgetEndpointModels()
+    let changes = 1
+    const calls = serve(url => (url === '/api/piko/changes'
+      ? { status: 200, body: { changes } }
+      : { status: 200, body: { models: changes > 1 ? [{ id: 'inference-server/lab/coder', model: 'coder', endpoint: 'lab', host: 'lab.example.org' }] : [], failed: [] } }))
+    const told = vi.fn()
+    window.addEventListener(PIKO_OFFER_EVENT, told)
+    function Shown() { const e = useEndpointModels(); return <span data-testid="n">{e.models.length}</span> }
+    render(<Shown />)
+    const listed = () => calls.filter(c => c === 'GET /api/piko/models').length
+    await waitFor(() => expect(calls).toContain('GET /api/piko/changes'))
+    await waitFor(() => expect(listed()).toBe(1))
+    expect(told).not.toHaveBeenCalled()
+    changes = 2
+    await waitFor(() => expect(screen.getByTestId('n')).toHaveTextContent('1'), { timeout: 9000 })
+    expect(told).toHaveBeenCalledTimes(1)
+    const before = listed()
+    act(() => { window.dispatchEvent(new Event('ade:model-access-changed')) })
+    await waitFor(() => expect(listed()).toBe(before + 1))
+    window.removeEventListener(PIKO_OFFER_EVENT, told)
+  }, 15_000)
 })
 
 describe('a stop on an endpoint', () => {

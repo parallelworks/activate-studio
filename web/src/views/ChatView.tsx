@@ -3,6 +3,7 @@ import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignIn
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
 import { PWCodePlatformNotice } from '../pwcode/platform'
 import { EndpointStopNotice, useEndpointDaemonFor } from '../pwcode/endpoints'
+import { PIKO_OFFER_EVENT } from '../pwcode/pikoOffer'
 import { useNewChatModel } from '../pwcode/useNewChatModel'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
 import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
@@ -393,6 +394,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     window.addEventListener('ade:model-access-changed', onAccessChange)
     return () => window.removeEventListener('ade:model-access-changed', onAccessChange)
   }, [])
+  // piko's list changed (a key the Studio gave piko put right, in Settings
+  // or through the API: pwcode/endpoints.tsx follows the count): the
+  // listing, which uses the same key, is read again.
+  useEffect(() => {
+    const onPiko = () => { forgetModels(); fetchModels({ refresh: true }).then(applyModels).catch(() => {}) }
+    window.addEventListener(PIKO_OFFER_EVENT, onPiko)
+    return () => window.removeEventListener(PIKO_OFFER_EVENT, onPiko)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // "Add to chat" from the Library hands a corpus path to the composer, the
   // way an editor drops a file reference into a prompt. The composer belongs
@@ -427,9 +437,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     }
     setCredNote(null)
   }
+  // The listing's own error, while it is the banner: a later listing that
+  // works takes it away (a key put right through the API, say), as no
+  // event comes for that.
+  const errorNote = useRef<string | null>(null)
   const applyModels = (d: ModelsResponse) => {
     setNoCredential(d.kind === 'credential')
-    if (d.error && !(d.models ?? []).length) { setCredNote(String(d.error)); return }
+    if (d.error && !(d.models ?? []).length) { errorNote.current = String(d.error); setCredNote(String(d.error)); return }
+    if (errorNote.current !== null && errorNote.current === credNoteRef.current) setCredNote(null)
+    errorNote.current = null
     const impaired = (d.impaired ?? []) as { id: string; locked: boolean; reason?: string }[]
     const marks = impaired.map(m => `${m.id}:${m.locked ? 'L' : 'U'}`).sort().join(',')
     if (impaired.length) {

@@ -111,6 +111,34 @@ describe('a step after the install that failed', () => {
     })
   }
 
+  // The endpoint refused the key the install gave piko: piko's list gives
+  // none of its models, so the dialog ends there, in one sentence, with
+  // Settings, Accounts as the way out, and does not tick its last steps or
+  // offer Try again, which would change nothing.
+  it('where the endpoint refused the key, ends there with the way to Settings, Accounts', async () => {
+    const REFUSED = 'lab.example.org refused the key. Put the right key in Settings, Accounts, then press Install again.'
+    let offer: Record<string, unknown> = offerWith(ENDPOINT)
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const body = url.startsWith('/api/piko/offer') ? { ...offer, ...(offer.state === 'missing' && url.includes('install=1') ? { install: INSTALL } : {}) }
+        : url === '/api/piko/install' && init?.method === 'POST' ? { phase: 'endpoint' }
+        : url === '/api/piko/install' ? { phase: 'failed', step: 'endpoint', accounts: true, error: REFUSED } : {}
+      return new Response(JSON.stringify(body), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const dialog = await opened()
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and use my endpoint' }))
+    offer = { state: 'ready', signIn: 'endpoint' }
+    await waitFor(() => expect(dialog).toHaveTextContent(REFUSED))
+    const state = (id: string) => screen.getByTestId('piko-install-steps').querySelector(`[data-phase="${id}"]`)?.getAttribute('data-step-state')
+    expect(state('install')).toBe('done')
+    expect(state('endpoint')).toBe('failed')
+    expect(state('start')).toBe('later')
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+    expect(dialog).not.toHaveTextContent('piko answers this chat next')
+    fireEvent.click(screen.getByRole('button', { name: 'Open Settings, Accounts' }))
+    expect(location.hash).toBe('#view=settings:accounts?open=endpoint')
+  })
+
   it('where only the endpoint is given, says it sets piko up', async () => {
     serve(offerWith(ENDPOINT, 'endpoint'), [{ phase: 'start' }, { phase: 'start' }, { phase: 'done' }])
     await opened()

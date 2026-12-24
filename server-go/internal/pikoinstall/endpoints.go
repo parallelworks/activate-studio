@@ -341,6 +341,14 @@ var handedKeep = 10 * time.Minute
 // handed it (piko's list, within ListLimit), keeps them, and returns
 // HandedModel's answer.
 func (m *Module) LearnHandedModel(ctx context.Context) string {
+	model, _ := m.learnHanded(ctx)
+	return model
+}
+
+// learnHanded is LearnHandedModel, with what piko's list said of the entry
+// where it gave none of its models (its key refused, say, or an endpoint
+// that lists none), nil where it gave one or the entry has fixed models.
+func (m *Module) learnHanded(ctx context.Context) (string, *EndpointError) {
 	defer func() {
 		m.handedMu.Lock()
 		m.handedReading = false
@@ -348,25 +356,34 @@ func (m *Module) LearnHandedModel(ctx context.Context) string {
 	}()
 	e, ok := m.HandedEntry()
 	if !ok {
-		return ""
+		return "", nil
 	}
 	want := m.readHanded()[e.Name].Chat
 	if len(e.Models) > 0 {
-		return handedID(e.Name, handedPick(e.Models, want))
+		return handedID(e.Name, handedPick(e.Models, want)), nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, ListLimit+5*time.Second)
 	defer cancel()
-	models, _, _ := m.Models(ctx)
+	models, failed, _ := m.Models(ctx)
 	var ids []string
 	for _, md := range models {
 		if md.Endpoint == e.Name {
 			ids = append(ids, md.Model)
 		}
 	}
+	var said *EndpointError
+	for i := range failed {
+		if failed[i].Endpoint == e.Name && len(ids) == 0 {
+			said = &failed[i]
+		}
+	}
+	if said == nil && len(ids) == 0 {
+		said = &EndpointError{Endpoint: e.Name, Host: e.Host, Error: e.Host + " lists no model"}
+	}
 	m.handedMu.Lock()
 	defer m.handedMu.Unlock()
 	m.handed = handedSeen{name: e.Name, url: e.raw, models: ids, at: time.Now()}
-	return handedID(e.Name, handedPick(ids, want))
+	return handedID(e.Name, handedPick(ids, want)), said
 }
 
 // keychain is whether a token goes in the credential store: on macOS,
@@ -532,7 +549,11 @@ func (m *Module) remove(ctx context.Context, name string) error {
 func (m *Module) Follow(ctx context.Context, e *StudioEndpoint) error {
 	listMu.Lock()
 	defer listMu.Unlock()
-	return m.follow(ctx, e)
+	err := m.follow(ctx, e)
+	if err == nil {
+		m.changed()
+	}
+	return err
 }
 
 func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
@@ -767,11 +788,13 @@ func (m *Module) later(removing bool, op func(context.Context) error) {
 // Studio's endpoint is shown until one works.
 func (m *Module) followed(err error, what string) {
 	m.followMu.Lock()
-	defer m.followMu.Unlock()
 	if err == nil {
 		m.followErr = ""
+		m.followMu.Unlock()
+		m.changed()
 		return
 	}
+	defer m.followMu.Unlock()
 	m.followErr = err.Error()
 	if what != "" && !strings.HasPrefix(m.followErr, "piko ") {
 		m.followErr = what + ": " + m.followErr
@@ -1234,4 +1257,31 @@ func NoKey(name string, ours bool) string {
 		return "piko has no key for " + name + " on this computer now. Give it the key again in Settings, piko."
 	}
 	return "piko has no key for " + name + " on this computer now. Run pw piko inference-servers auth " + name
+}
+
+// ListRefused is whether piko's list said of an endpoint that it refused
+// the key piko sent: "model discovery failed (HTTP 401)" (or 403), as pw
+// v8.3.0 and v8.5.0 say it (TestRealPikoListSaysAKeyRefused).
+func ListRefused(e EndpointError) bool {
+	return strings.Contains(e.Error, "(HTTP 401)") || strings.Contains(e.Error, "(HTTP 403)")
+}
+
+// RefusedAtInstall is what an install says where the endpoint refused the
+// key it gave piko: nothing answers until the key is put right.
+func RefusedAtInstall(host string) string {
+	return host + " refused the key. Put the right key in Settings, Accounts, then press Install again."
+}
+
+// Changes counts the changes to piko's list the Studio made (an entry given,
+// its key or address followed, one removed), so a page that shows what the
+// list gives reads it again when the count moves (GET /api/piko/changes).
+func (m *Module) Changes() int64 { return m.changes.Load() }
+
+// changed counts a change to piko's list, and forgets the models kept for
+// the Studio's entry, which may answer otherwise now (a key put right).
+func (m *Module) changed() {
+	m.handedMu.Lock()
+	m.handed = handedSeen{}
+	m.handedMu.Unlock()
+	m.changes.Add(1)
 }

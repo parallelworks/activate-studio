@@ -116,6 +116,19 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 			view(w, http.StatusOK)
 		}
 	})
+	// How many changes the Studio has made to piko's list (Changes): a page
+	// follows it (the live socket) and reads the list again when it moves,
+	// as when a key put right in Settings, Accounts or through the API
+	// reaches piko. Read every few seconds, it asks nothing of piko or the
+	// platform: only whether piko's install is offered here.
+	mux.HandleFunc("GET /api/piko/changes", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !m.On() || m.Shown == nil || !m.Shown(r) {
+			apierr.JSON(w, http.StatusNotFound, map[string]string{"error": "piko's install is not offered on this Studio."})
+			return
+		}
+		apierr.JSON(w, http.StatusOK, map[string]int64{"changes": m.Changes()})
+	})
 	// The models of piko's list, for a new chat's picker: under each
 	// endpoint's host.
 	mux.HandleFunc("GET /api/piko/models", func(w http.ResponseWriter, r *http.Request) {

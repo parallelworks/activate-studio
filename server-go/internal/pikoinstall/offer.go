@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -118,8 +119,10 @@ type Module struct {
 	followRemoving bool
 	followIdle     chan struct{}
 	followErr      string
-	followWaiting  string
-	sums           map[string]string
+	// changes counts the Studio's changes to piko's list (Changes).
+	changes       atomic.Int64
+	followWaiting string
+	sums          map[string]string
 
 	// Shown, FindPW and Connected read the Studio; tests replace them.
 	Shown  func(r *http.Request) bool
@@ -580,8 +583,9 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 			m.setProgress(Progress{Phase: PhaseEndpoint, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
 			m.mu.Unlock()
 			step, err := m.useEndpoint(ctx)
+			var said *EndpointError
 			if err == nil {
-				model = m.LearnHandedModel(ctx)
+				model, said = m.learnHanded(ctx)
 			}
 			m.mu.Lock()
 			if err != nil {
@@ -590,10 +594,29 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 				m.log("piko: installed, and the endpoint not given", "err", err.Error())
 				return
 			}
+			if why := noModel(said); why != "" {
+				m.setProgress(Progress{Phase: PhaseFailed, Error: why, Step: PhaseEndpoint, Accounts: true, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
+				m.log("piko: installed, and its endpoint answers with no model", "err", why)
+				return
+			}
 		}
 		m.setProgress(Progress{Phase: PhaseDone, Version: man.ReleaseVersion, Notes: notes, LoginFile: login, Model: model})
 	}()
 	return nil
+}
+
+// noModel is why an install that gave piko the Studio's endpoint does not
+// end as done: piko's list gave none of its models, and said (its words of
+// the entry) why; "" where it gave one, or the entry has fixed models.
+// The way out is the endpoint's settings, in Settings, Accounts.
+func noModel(said *EndpointError) string {
+	switch {
+	case said == nil:
+		return ""
+	case ListRefused(*said):
+		return RefusedAtInstall(said.Host)
+	}
+	return strings.TrimSuffix(said.Error, ".") + ". Check the endpoint in Settings, Accounts, then press Install again."
 }
 
 // startEndpointOnly gives piko, which is here, the Studio's endpoint, in the
@@ -612,14 +635,19 @@ func (m *Module) startEndpointOnly() error {
 		defer cancel()
 		step, err := m.useEndpoint(ctx)
 		model := ""
+		var said *EndpointError
 		if err == nil {
-			model = m.LearnHandedModel(ctx)
+			model, said = m.learnHanded(ctx)
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.cancel = nil
 		if err != nil {
 			m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step})
+			return
+		}
+		if why := noModel(said); why != "" {
+			m.setProgress(Progress{Phase: PhaseFailed, Error: why, Step: PhaseEndpoint, Accounts: true})
 			return
 		}
 		m.setProgress(Progress{Phase: PhaseDone, Model: model})
