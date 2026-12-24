@@ -161,6 +161,17 @@ func TestOfferOnWindows(t *testing.T) {
 	if o := m.State(r); o.State != StateNoModel || !o.ActivateOnly || o.NotUsed || o.Endpoint != nil || o.Installed.Version != want {
 		t.Errorf("pw.exe on the PATH, no sign-in: %+v", o)
 	}
+	// Nor is pw updated or removed from the Studio there.
+	if err := m.StartUpdate(r, true); err == nil || err.Error() != "Updating pw from the Studio is not on Windows yet." {
+		t.Errorf("update: %v", err)
+	}
+	o = m.State(r)
+	if m.withUpdate(r.Context(), &o, true); o.Update != nil {
+		t.Errorf("an update offered: %+v", o.Update)
+	}
+	if _, err := m.RemovePW(r, true); err == nil {
+		t.Error("a pw.exe the Studio did not install was removed")
+	}
 	m.Connected = func(*http.Request) bool { return true }
 	if o := m.State(r); o.State != StateReady || o.SignIn != "pw" {
 		t.Errorf("signed in: %+v", o)
