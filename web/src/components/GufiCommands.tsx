@@ -286,6 +286,37 @@ const WORDS: Record<string, { label: (a: Record<string, unknown>, running: boole
   },
 }
 
+/**
+ * What the server says of a file show_in_viewer did not show, in either
+ * form a finished call's part has it: the Studio's loop keeps the tool's
+ * summary, piko the whole answer written for the model. Anything else was
+ * shown, whatever words a shown file's summary has (and those of chats from
+ * before). The forms are what the server stores
+ * (web/test/fixtures/show-in-viewer-parts.json, written by a Go test).
+ */
+const NOT_SHOWN = /^(?:not found|could not be checked|outside this chat's scope|error|in \d+ libraries, nothing shown)$|^(?:Not found in |Could not check |Not searched: |Tool error: )| is in more than one of this chat's libraries/
+
+/** Whether a finished show_in_viewer call showed its file, and the words
+ *  after its row: the Studio's summary as it is, and for piko's whole
+ *  answer the kind of view it gives, or its first clause when nothing was
+ *  shown. */
+function viewerOutcome(part: ToolCallPart): { shown: boolean; summary: string } {
+  const result = part.result ?? ''
+  const first = result.split('\n')[0]
+  // piko's calls of the tool are named for the Studio's server, and their
+  // answer is the whole text: a file shown has its markdown in it.
+  const piko = part.name !== 'show_in_viewer'
+  const shown = part.status !== 'error' && !NOT_SHOWN.test(first) && (!piko || !result || result.includes(']('))
+  if (!piko) return { shown, summary: first.trim() }
+  if (!shown) return { shown, summary: first.split(/[;:]/)[0].trim() }
+  const view = /\]\(\/api\/kb\/pdf-page\?/.test(result) ? 'page 1'
+    : /\]\(\/api\/kb\/raw\?/.test(result) ? 'image'
+    : /\]\(\/\?embed=model&/.test(result) ? '3D model'
+    : /\]\(\/\?embed=dag&/.test(result) ? 'diagram'
+    : 'link only'
+  return { shown, summary: view }
+}
+
 /** A tool's own name, as the Studio's loop calls it or piko calls the
  *  Studio's tools (mcp__studio__show_in_viewer). */
 const bareName = (name: string) => name.replace(/^mcp__[^_]+(?:[-_][^_]+)*?__/, '')
@@ -311,16 +342,18 @@ export function gufiToolPresentation(part: ToolCallPart): ToolPresentation | und
   const running = part.status === 'running'
   let label = words.label(argsOf(part.args), running)
   let rollup = words.rollup
-  // A file show_in_viewer did not show (not found, or in two libraries) has
-  // no markdown in its result: the step says it looked, not that it opened.
-  if (name === 'show_in_viewer' && !running && part.result && !part.result.includes('](')) {
-    label = label.replace(/^Opened /, 'Looked for ')
-    rollup = n => `looked for ${count(n, 'file', 'files')}`
+  let summary = name === 'show_in_viewer' ? '' : toolSummary(part.name, part.args, part.result ?? '', false)
+  if (name === 'show_in_viewer' && !running) {
+    const viewer = viewerOutcome(part)
+    summary = viewer.summary
+    if (!viewer.shown) {
+      label = label.replace(/^Opened /, 'Looked for ')
+      rollup = n => `looked for ${count(n, 'file', 'files')}`
+    }
   }
   return {
     label,
-    // show_in_viewer's result is markdown for the model: its first clause.
-    summary: name === 'show_in_viewer' ? (part.result ?? '').split('\n')[0].split(/[;:]/)[0].trim() : toolSummary(part.name, part.args, part.result ?? '', false),
+    summary,
     rollup,
     group: n => { const s = rollup(n); return s.charAt(0).toUpperCase() + s.slice(1) },
   }
