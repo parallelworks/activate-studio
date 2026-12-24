@@ -670,7 +670,7 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
                 Assistant needs a model: sign in with ACTIVATE, or add an OpenAI-compatible endpoint, in <a href="#view=settings:accounts" onClick={e => { e.preventDefault(); void openAccess() }}>Settings, Accounts</a>.
               </p>
             )}
-            {aiOn && piko?.state === 'missing' && (
+            {aiOn && piko?.state === 'missing' && !piko.activateOnly && (
               <p className="muted" style={{ margin: 0 }} data-testid="setup-piko">
                 piko, {PIKO_WHAT.charAt(0).toLowerCase() + PIKO_WHAT.slice(1, -1)}, is not on this computer yet: <strong>Install piko</strong> is in the chat&apos;s menu of what answers and in the checklist.
               </p>

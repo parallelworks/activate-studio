@@ -28,6 +28,12 @@ export function keyKeptLine(e: PikoOffer['endpoint']): string {
  * endpoint it can use; else Add an endpoint and Sign in with ACTIVATE.
  */
 export function PikoNextStep({ offer, size = 'sm' }: { offer: PikoOffer; size?: 'sm' | 'md' }) {
+  // On Windows the ACTIVATE sign-in is the way, through the pw the Studio
+  // runs: one it does not run yet is chosen in the same place.
+  if (offer.activateOnly) {
+    if (offer.state !== 'no-model') return null
+    return <Button size={size} variant="secondary" onClick={() => goAccounts('activate')}>{offer.notUsed ? 'Choose it in Settings' : 'Sign in with ACTIVATE'}</Button>
+  }
   switch (offer.state) {
     case 'missing':
       return <Button size={size} variant="secondary" disabled={!!offer.reason} onClick={openPikoSetup}>Install piko</Button>

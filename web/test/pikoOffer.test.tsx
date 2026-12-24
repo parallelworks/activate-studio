@@ -11,7 +11,7 @@ vi.mock('../src/code/AgentModelControls', () => ({ AgentModelControls: () => nul
 import { PWCodeEngine } from '../src/components/PWCodeEngine'
 import { PikoSetupDialog } from '../src/components/PikoSetup'
 import { forgetEngines } from '../src/chatEngine'
-import { PIKO_SETUP_EVENT, PIKO_WHAT } from '../src/pwcode/pikoOffer'
+import { PIKO_SETUP_EVENT, PIKO_WHAT, WINDOWS, WINDOWS_NO_PW, windowsNotUsed } from '../src/pwcode/pikoOffer'
 import { pickedModel } from '../src/pwcode/newChatPick'
 
 // A checkbox forwards its press to its hidden input as a PointerEvent, which
@@ -88,6 +88,41 @@ describe('piko where it is missing', () => {
     expect((await screen.findAllByRole('button', { name: /^Studio/ })).length).toBeGreaterThan(0)
     expect(screen.queryByTestId('piko-offer-row')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Install piko' })).toBeNull()
+  })
+})
+
+describe('piko on Windows, where only an ACTIVATE sign-in lets it answer', () => {
+  it('says so where pw is missing, and offers no install by the Studio', async () => {
+    serve({ state: 'missing', activateOnly: true })
+    render(<PWCodeEngine conversationId="c1" />)
+    fireEvent.click(await screen.findByTitle('What answers this conversation: piko or the Studio'))
+    const row = await screen.findByTestId('piko-offer-row')
+    expect(row.querySelector('.piko-offer-name')).toHaveAccessibleDescription(WINDOWS_NO_PW)
+    expect(screen.queryByRole('button', { name: 'Install piko' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add an endpoint' })).toBeNull()
+  })
+
+  it('offers the ACTIVATE sign-in alone where the Studio runs pw', async () => {
+    serve({ state: 'no-model', activateOnly: true, installed: { version: 'v8.3.0', path: 'C:\\tools\\pw.exe', kind: 'pw' } })
+    render(<PWCodeEngine conversationId="c1" />)
+    fireEvent.click(await screen.findByTitle('What answers this conversation: piko or the Studio'))
+    const row = await screen.findByTestId('piko-offer-row')
+    expect(row.querySelector('.piko-offer-name')).toHaveAccessibleDescription(WINDOWS)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with ACTIVATE' }))
+    expect(location.hash).toBe('#view=settings:accounts?open=activate')
+    expect(screen.queryByRole('button', { name: 'Add an endpoint' })).toBeNull()
+  })
+
+  it('names a pw.exe the Studio does not run, to choose in Settings', async () => {
+    const path = 'C:\\Users\\ada\\AppData\\Local\\Programs\\pw\\pw.exe'
+    serve({ state: 'no-model', activateOnly: true, notUsed: true, installed: { version: '', path, kind: 'pw' } })
+    render(<PWCodeEngine conversationId="c1" />)
+    fireEvent.click(await screen.findByTitle('What answers this conversation: piko or the Studio'))
+    const row = await screen.findByTestId('piko-offer-row')
+    expect(row.querySelector('.piko-offer-name')).toHaveAccessibleDescription(windowsNotUsed(path))
+    expect(screen.queryByRole('button', { name: 'Sign in with ACTIVATE' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Choose it in Settings' }))
+    expect(location.hash).toBe('#view=settings:accounts?open=activate')
   })
 })
 
