@@ -114,6 +114,77 @@ func TestOfferStates(t *testing.T) {
 	}
 }
 
+// On Windows only an ACTIVATE sign-in lets piko answer for now, through
+// the pw the Studio runs: the offer says so, and offers no install, PATH
+// line, login shell's pw or endpoint. A pw.exe the Studio runs by name (on
+// its PATH) or has chosen leads to the sign-in; one in the platform's
+// documented folder that it does not run is named, to choose, and is not
+// run.
+func TestOfferOnWindows(t *testing.T) {
+	r := httptest.NewRequest("GET", "/api/piko/offer", nil)
+	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on"})
+	m.GOOS = "windows"
+	shell := t.TempDir()
+	os.WriteFile(filepath.Join(shell, "pw"), []byte("#!/bin/sh\necho pw version v8.3.0\n"), 0o755)
+	m.LoginPath = func() string { return shell }
+	m.Choose = func(string) error { t.Error("a pw chosen for the person on Windows"); return nil }
+	m.StudioEndpoint = func() *StudioEndpoint { return &StudioEndpoint{URL: "https://llm.northwind.example/v1"} }
+	m.sourceFor = func() (*Source, error) { t.Error("the platform asked on Windows"); return nil, os.ErrNotExist }
+	o := m.State(r)
+	if o.State != StateMissing || !o.ActivateOnly || o.Path != nil || o.ByHand != nil || o.Endpoint != nil || o.Reason != "" || !m.Offered(r) {
+		t.Errorf("no pw: %+v", o)
+	}
+	if m.withRelease(r.Context(), &o, true) != nil || o.Install != nil {
+		t.Errorf("the dialog's read: %+v", o)
+	}
+	if err := m.Start(r, false); err == nil || err.Error() != "Installing piko from the Studio is not on Windows yet." || m.Progress().Phase != "idle" {
+		t.Errorf("Install: %v %+v", err, m.Progress())
+	}
+	// In the documented folder, not on the Studio's PATH: named, not run.
+	documented := filepath.Join(t.TempDir(), "pw.exe")
+	os.WriteFile(documented, []byte("#!/bin/sh\ntouch "+documented+".ran\necho pw version v8.3.0\n"), 0o755)
+	m.WindowsPW = func() (string, bool) { return documented, false }
+	if o := m.State(r); o.State != StateNoModel || !o.ActivateOnly || !o.NotUsed || o.Installed == nil || o.Installed.Path != documented || !m.Offered(r) {
+		t.Errorf("pw.exe not run by the Studio: %+v", o)
+	}
+	if fileExists(documented + ".ran") {
+		t.Error("a pw.exe the Studio does not use was run")
+	}
+	// On the Studio's PATH, which it runs by name. Windows cannot run this
+	// stand-in, a shell script: there TestRealDaemonNoSignIn runs a real
+	// pw.exe --version.
+	m.WindowsPW = func() (string, bool) { return documented, true }
+	want := "v8.3.0"
+	if runtime.GOOS == "windows" {
+		want = ""
+	}
+	if o := m.State(r); o.State != StateNoModel || !o.ActivateOnly || o.NotUsed || o.Endpoint != nil || o.Installed.Version != want {
+		t.Errorf("pw.exe on the PATH, no sign-in: %+v", o)
+	}
+	// Nor is pw updated or removed from the Studio there.
+	if err := m.StartUpdate(r, true); err == nil || err.Error() != "Updating pw from the Studio is not on Windows yet." {
+		t.Errorf("update: %v", err)
+	}
+	o = m.State(r)
+	if m.withUpdate(r.Context(), &o, true); o.Update != nil {
+		t.Errorf("an update offered: %+v", o.Update)
+	}
+	if _, err := m.RemovePW(r, true); err == nil {
+		t.Error("a pw.exe the Studio did not install was removed")
+	}
+	m.Connected = func(*http.Request) bool { return true }
+	if o := m.State(r); o.State != StateReady || o.SignIn != "pw" {
+		t.Errorf("signed in: %+v", o)
+	}
+	m.GOOS = "linux"
+	m.Connected = func(*http.Request) bool { return false }
+	os.MkdirAll(m.Dir(), 0o755)
+	os.WriteFile(filepath.Join(m.Dir(), "pw"), []byte("#!/bin/sh\necho pw version v8.3.0\n"), 0o755)
+	if o := m.State(r); o.ActivateOnly || o.State != StateEndpoint {
+		t.Errorf("elsewhere: %+v", o)
+	}
+}
+
 // Only https addresses are taken for a stand-in platform.
 func TestStandInPlatformIsHTTPSOnly(t *testing.T) {
 	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on", "STUDIO_PIKO_PLATFORM_URL": "http://127.0.0.1:9"})

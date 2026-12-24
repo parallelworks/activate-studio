@@ -65,6 +65,12 @@ export interface PikoOffer {
   byHand?: { command: string; page?: string } | null
   /** Why Install cannot run here, where it cannot. */
   reason?: string
+  /** On this computer (Windows) only an ACTIVATE sign-in lets piko answer
+   *  for now: nothing is installed, and no endpoint offered. */
+  activateOnly?: boolean
+  /** installed is a pw.exe the Studio does not run until it is chosen in
+   *  Settings, Accounts, pw CLI (Windows, in the documented folder). */
+  notUsed?: boolean
 }
 
 /** Where an install has got to (GET /api/piko/install). */
@@ -131,8 +137,16 @@ export function usePikoOffer(): PikoOffer | null {
 /** What piko is, in the same words everywhere it is offered. */
 export const PIKO_WHAT = 'An agent that reads and edits your files and runs the commands you approve.'
 
+/** What the row says on Windows, where only an ACTIVATE sign-in lets piko
+ *  answer: with pw that the Studio runs, and where pw is missing. */
+export const WINDOWS = 'With an ACTIVATE sign-in piko answers here now. piko for an endpoint of yours is not on Windows yet.'
+export const WINDOWS_NO_PW = 'piko comes with pw, which is not on this computer. With pw and an ACTIVATE sign-in piko answers here now; piko for an endpoint of yours is not on Windows yet.'
+/** Where pw.exe is in the documented folder and the Studio does not run it. */
+export const windowsNotUsed = (path: string) => `pw is at ${path}, which this Studio does not run until you choose it under Settings, Accounts, pw CLI. With it and an ACTIVATE sign-in piko answers here now; piko for an endpoint of yours is not on Windows yet.`
+
 /** What the greyed row says for a state that is not ready. */
 export function offerLine(o: PikoOffer): string {
+  if (o.activateOnly) return o.state === 'missing' ? WINDOWS_NO_PW : o.notUsed && o.installed ? windowsNotUsed(o.installed.path) : WINDOWS
   switch (o.state) {
     case 'missing': return PIKO_WHAT
     case 'endpoint': return `Ready to use with ${o.endpoint?.host ?? 'your endpoint'}.`

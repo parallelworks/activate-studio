@@ -5,6 +5,7 @@ import { reloadAppConfig, useAppConfig } from '../src/config'
 import { checklistUser, GettingStarted } from '../src/components/GettingStarted'
 import { LibraryAddMenu } from '../src/components/UploadMenu'
 import { CHAT_HERE_EVENT } from '../src/pwcode/chatHere'
+import { WINDOWS } from '../src/pwcode/pikoOffer'
 import {
   LIBRARY_ACTION_EVENT, libraryForChat, libraryForFiles, progress, setShownFor, type Checklist, type ChecklistStep,
 } from '../src/gettingStarted'
@@ -65,6 +66,18 @@ describe('the getting-started checklist', () => {
     expect(within(step('index')).getByRole('button', { name: 'Add a library' })).toBeEnabled()
     expect(step('pwcode')).toHaveTextContent('Not available: piko runs under ACTIVATE, and this Studio is not connected to it.')
     expect(within(step('pwcode')).queryByRole('button')).toBeNull()
+  })
+
+  it("says on Windows that piko answers with an ACTIVATE sign-in, with that sign-in as its step", async () => {
+    checklist = { single: true, finished: false, steps: [{ id: 'signin', state: 'todo', optional: true }, ...steps(['data', 'done'], ['index', 'done'], ['pwcode', 'todo'])] }
+    const served = globalThis.fetch as unknown as (u: RequestInfo | URL) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      String(input) === '/api/piko/offer' ? json({ state: 'no-model', activateOnly: true, installed: { version: 'v8.3.0', path: 'pw.exe', kind: 'pw' } }) : served(input)))
+    await draw()
+    expect(step('pwcode')).toHaveTextContent(WINDOWS)
+    expect(within(step('pwcode')).getByRole('button', { name: 'Sign in with ACTIVATE' })).toBeEnabled()
+    expect(within(step('pwcode')).queryByRole('button', { name: 'Add an endpoint' })).toBeNull()
+    expect(within(step('pwcode')).queryByRole('button', { name: 'New piko chat' })).toBeNull()
   })
 
   it('is gone once every step that counts is done', async () => {

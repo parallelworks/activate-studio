@@ -191,6 +191,38 @@ func TestFindCLIOrder(t *testing.T) {
 	}
 }
 
+// On Windows pw.exe is found for piko's offer alone: on the PATH, else
+// where the platform's documented install puts it
+// (%LOCALAPPDATA%\Programs\pw). What the Studio runs (FindCLI) is as before.
+func TestWindowsCLI(t *testing.T) {
+	was := cliOS
+	cliOS = "windows"
+	t.Cleanup(func() { cliOS = was })
+	ix, home, local := t.TempDir(), t.TempDir(), t.TempDir()
+	documented := filepath.Join(local, "Programs", "pw", "pw.exe")
+	os.MkdirAll(filepath.Dir(documented), 0o755)
+	os.WriteFile(documented, []byte("#!/bin/sh\n"), 0o755)
+	env := map[string]string{"PATH": "/nonexistent", "LOCALAPPDATA": local}
+	p := New(Options{IndexBase: ix, Home: home, LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
+	if f, on := p.WindowsCLI(); f != documented || on {
+		t.Fatal(f, on)
+	}
+	onPath := t.TempDir()
+	os.WriteFile(filepath.Join(onPath, "pw.exe"), []byte("#!/bin/sh\n"), 0o755)
+	env["PATH"] = onPath
+	if f, on := p.WindowsCLI(); f != filepath.Join(onPath, "pw.exe") || !on {
+		t.Fatal(f, on)
+	}
+	// What the Studio runs does not change.
+	if f, _ := p.FindCLI(); strings.HasSuffix(f, "pw.exe") {
+		t.Fatal(f)
+	}
+	cliOS = "linux"
+	if f, _ := p.WindowsCLI(); f != "" {
+		t.Fatal(f)
+	}
+}
+
 func TestJSONHeads(t *testing.T) {
 	v, err := FirstJSON("x [1, {\"a\": \"]\"}] trailing notice {")
 	if err != nil || string(jsonv.MustMarshal(v)) != `[1,{"a":"]"}]` {

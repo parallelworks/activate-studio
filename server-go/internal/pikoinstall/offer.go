@@ -60,6 +60,13 @@ type Offer struct {
 	// Update is a newer pw on this Studio's platform, looked for only where
 	// asked (?look=1: Settings' piko page or the chat's menu is open).
 	Update *Update `json:"update,omitempty"`
+	// ActivateOnly: on this computer only an ACTIVATE sign-in lets piko
+	// answer for now (Windows), so nothing else is offered.
+	ActivateOnly bool `json:"activateOnly,omitempty"`
+	// NotUsed: Installed is a pw.exe the Studio does not run (in the
+	// platform's documented folder, not on its PATH) until the person
+	// chooses it in Settings, Accounts, pw CLI.
+	NotUsed bool `json:"notUsed,omitempty"`
 }
 
 // Found is a pw the Studio uses.
@@ -115,8 +122,11 @@ type Module struct {
 	sums           map[string]string
 
 	// Shown, FindPW and Connected read the Studio; tests replace them.
-	Shown     func(r *http.Request) bool
-	FindPW    func() string
+	Shown  func(r *http.Request) bool
+	FindPW func() string
+	// WindowsPW is a pw.exe where a person put it on Windows, and whether
+	// the Studio runs it by name (platform.WindowsCLI).
+	WindowsPW func() (string, bool)
 	Connected func(r *http.Request) bool
 	// StudioEndpoint is the Studio's own endpoint as piko can take it, nil
 	// for none.
@@ -207,6 +217,7 @@ func Of(a *app.App) *Module {
 		return !a.Cfg.AuthEnabled() && e.AiEnabled && e.ChatEngine != "studio"
 	}
 	m.FindPW = func() string { f, _ := platform.Of(a).FindCLI(); return f }
+	m.WindowsPW = platform.Of(a).WindowsCLI
 	m.Connected = func(r *http.Request) bool {
 		return (a.Providers.PlatformAvailable != nil && a.Providers.PlatformAvailable(r, "")) ||
 			(a.Providers.LocalCode != nil && a.Providers.LocalCode(r))
@@ -251,10 +262,13 @@ func (m *Module) Host() string {
 
 // State is the offer for r without asking the platform anything.
 func (m *Module) State(r *http.Request) Offer {
-	if !m.On() || runtime.GOOS == "windows" || m.Shown == nil || !m.Shown(r) {
+	if !m.On() || m.Shown == nil || !m.Shown(r) {
 		return Offer{State: StateHidden}
 	}
 	found := m.FindPW()
+	if m.goos() == "windows" {
+		return m.windowsOffer(r, found)
+	}
 	if found == "" {
 		// One the person installed where only a login shell looks, as a
 		// line in ~/.profile puts it: the Studio uses it, as if chosen in
@@ -300,6 +314,45 @@ func (m *Module) State(r *http.Request) Offer {
 		o.Reason = "This Studio needs pw " + Oldest.PW + " or newer for piko; " + found + " is " + v + "."
 	}
 	return o
+}
+
+// windowsOffer is the offer on Windows, where the Studio installs nothing
+// and runs no piko of its own for an endpoint yet: only an ACTIVATE sign-in
+// lets piko answer, through the pw the Studio runs. found is the one it
+// runs (FindPW); else a pw.exe on its PATH, which it runs by name, or one
+// in the platform's documented folder that it does not run until the
+// person chooses it (NotUsed).
+func (m *Module) windowsOffer(r *http.Request, found string) Offer {
+	o := Offer{State: StateMissing, ActivateOnly: true}
+	runs := found != ""
+	if !runs && m.WindowsPW != nil {
+		found, runs = m.WindowsPW()
+	}
+	if found == "" {
+		return o
+	}
+	o.State, o.Installed = StateNoModel, &Found{Path: found, Kind: "pw"}
+	if !runs {
+		o.NotUsed = true
+		return o
+	}
+	o.Installed.Version = versionOf(found)
+	if m.Connected(r) {
+		o.State, o.SignIn = StateReady, "pw"
+		return o
+	}
+	if v := o.Installed.Version; v != "" && OlderThan(v, Oldest.PW) {
+		o.Reason = "This Studio needs pw " + Oldest.PW + " or newer for piko; " + found + " is " + v + "."
+	}
+	return o
+}
+
+// goos is GOOS, else runtime.GOOS.
+func (m *Module) goos() string {
+	if m.GOOS != "" {
+		return m.GOOS
+	}
+	return runtime.GOOS
 }
 
 // Offered is whether r is shown piko's next step: the offer is on and piko
@@ -364,7 +417,7 @@ func (m *Module) pathLine() PathLine {
 // withRelease adds what Install would put here, from the platform's
 // verified manifest: kept an hour for the dialog, read again where fresh.
 func (m *Module) withRelease(ctx context.Context, o *Offer, fresh bool) *Manifest {
-	if o.State != StateMissing {
+	if o.State != StateMissing || o.ActivateOnly {
 		return nil
 	}
 	host := m.Host()
@@ -457,6 +510,9 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 		return err
 	}
 	o := m.State(r)
+	if o.ActivateOnly {
+		return errors.New("Installing piko from the Studio is not on Windows yet.")
+	}
 	if install && o.State != StateMissing {
 		return errors.New("piko is on this computer already")
 	}
@@ -668,10 +724,7 @@ func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, 
 // person's over ssh starts (login and interactive). One that cannot be
 // asked is not said to miss it, and no second file is written.
 func (m *Module) loginMisses(pl *PathLine) string {
-	goos := m.GOOS
-	if goos == "" {
-		goos = runtime.GOOS
-	}
+	goos := m.goos()
 	if pl.Shell != "bash" || goos == "darwin" {
 		return ""
 	}

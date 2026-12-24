@@ -116,7 +116,8 @@ func (m *Module) latest(ctx context.Context, fresh bool) string {
 // withUpdate adds the platform's release to o where it is another than the
 // one here.
 func (m *Module) withUpdate(ctx context.Context, o *Offer, fresh bool) {
-	if o.Installed == nil || o.Installed.Kind != "pw" || o.Installed.Version == "" {
+	// Not on Windows yet, where pw upgrade has not run from the Studio.
+	if o.ActivateOnly || o.Installed == nil || o.Installed.Kind != "pw" || o.Installed.Version == "" {
 		return
 	}
 	v := m.latest(ctx, fresh)
@@ -168,6 +169,9 @@ func (m *Module) upgrade(ctx context.Context, pw, host string) (string, error) {
 // them to end ("Update when it ends").
 func (m *Module) StartUpdate(r *http.Request, whenIdle bool) error {
 	o := m.State(r)
+	if o.ActivateOnly {
+		return errors.New("Updating pw from the Studio is not on Windows yet.")
+	}
 	if o.Installed == nil || o.Installed.Kind != "pw" {
 		return errors.New("There is no pw here to update.")
 	}
