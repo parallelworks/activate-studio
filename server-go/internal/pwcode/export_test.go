@@ -17,3 +17,6 @@ func (s *Service) StartAccountAsTheStudio(ctx context.Context) (*jsonv.Object, e
 func (s *Service) AllowedAsTheStudio(ctx context.Context, st *jsonv.Object) error {
 	return s.allowed(ctx, daemonAt{}, st)
 }
+
+// MaxOwnState is maxOwnState, for the tests outside this package.
+var MaxOwnState = maxOwnState

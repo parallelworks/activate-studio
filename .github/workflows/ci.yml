@@ -521,7 +521,7 @@ jobs:
             piko=false
             while read -r f; do
               case "$f" in
-                server-go/internal/pikoinstall/*|server-go/internal/pwcode/endpoint*|server-go/internal/pwcode/peer_*|server-go/internal/pwcode/realendpoint_test.go|.github/workflows/ci.yml|.github/workflows/piko-real-install.yml)
+                server-go/internal/pikoinstall/*|server-go/internal/pwcode/endpoint*|server-go/internal/pwcode/peer_*|server-go/internal/pwcode/realendpoint_test.go|server-go/internal/pwcode/realendpointlong_test.go|.github/workflows/ci.yml|.github/workflows/piko-real-install.yml)
                   echo "piko's install changed: $f"; piko=true; break ;;
               esac
             done <<< "$files"
@@ -558,12 +558,15 @@ jobs:
           PIKO_REAL_KEYCHAIN: "1"
         run: go test -v -count=1 -run '^TestRealPlatform$' ./internal/pikoinstall
       # The endpoint daemon with that pw: whether ps -E reads its
-      # environment here, as the log says, and that it is used either way.
+      # environment here, as the log says, and that it is used either way;
+      # and for a Studio whose folder and home have too long a path for its
+      # socket, through the short link, with this Mac's socket limits in
+      # the log.
       - name: the endpoint daemon with the real pw
         working-directory: server-go
         env:
           PIKO_REAL_PLATFORM: activate.parallel.works
-        run: go test -v -count=1 -run '^TestRealEndpointDaemon$' ./internal/pwcode
+        run: go test -v -count=1 -run '^TestRealEndpointDaemon(LongFolder)?$' ./internal/pwcode
 
   # What piko itself reaches with an endpoint and no sign-in, the dialog's
   # sentence held to it: pw as the Studio installs it from the platform's
@@ -595,6 +598,14 @@ jobs:
           PIKO_TRACE: fetch
           PIKO_REAL_PLATFORM: activate.parallel.works
         run: go test -v -count=1 -run '^TestAnEndpointsChatsGoNowhereElse$' ./internal/pikoinstall
+      # The endpoint daemon for a Studio whose folder and home have too
+      # long a path for its socket: through the short link, with this
+      # system's socket limits in the log.
+      - name: the endpoint daemon at a long path, with the real pw
+        working-directory: server-go
+        env:
+          PIKO_REAL_PLATFORM: activate.parallel.works
+        run: go test -v -count=1 -run '^TestRealEndpointDaemonLongFolder$' ./internal/pwcode
       # What that pw's piko says where the endpoint refuses the key, and
       # where the key file is gone, as the session view reads it.
       - name: piko's words for a refused and a lost key

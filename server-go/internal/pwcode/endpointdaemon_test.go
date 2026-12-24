@@ -96,6 +96,12 @@ func newEndpointBed(t *testing.T, more map[string]string) *endpointBed {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newEndpointBedAt(t, base, more)
+}
+
+// newEndpointBedAt is the bed with the Studio's folder base.
+func newEndpointBedAt(t *testing.T, base string, more map[string]string) *endpointBed {
+	t.Helper()
 	t.Cleanup(func() { os.Chmod(filepath.Join(base, "piko", "no-sign-in"), 0o700); os.RemoveAll(base) })
 	dir := t.TempDir()
 	// Every folder the test's own: the account's daemon here is a stand-in
@@ -118,7 +124,7 @@ func newEndpointBed(t *testing.T, more map[string]string) *endpointBed {
 	b.s = New(platform.New(platform.Options{IndexBase: base, Home: t.TempDir(), AuthEnabled: b.auth.Load,
 		LookupEnv: func(k string) (string, bool) { v, ok := b.env[k]; return v, ok }}))
 	b.s.checkPlatform = true
-	if !strings.HasPrefix(b.s.stateHome(), state) || b.s.EndpointsOn() && !strings.HasPrefix(b.s.endpointState(), base) {
+	if es := b.s.endpointState(); !strings.HasPrefix(b.s.stateHome(), state) || b.s.EndpointsOn() && !strings.HasPrefix(es, base) && es != b.s.shortState() {
 		t.Fatalf("a folder outside the test's: %s %s", b.s.stateHome(), b.s.endpointState())
 	}
 	b.s.processOf = func(at daemonAt, _ int) (string, error) {
