@@ -32,6 +32,7 @@ import { refreshNotices, setReplying } from '../notices'
 import { type Translate, useStartEffort } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
+import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
 import { canRestart, RestartPWCode } from './platform'
@@ -385,6 +386,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     ? <RestartPWCode platform={refused} conversationId={conversationId ?? null} machine={machine} onRestarted={screen.retry} />
     : null
   const noticeText = notice?.text ?? note
+  // A Stop that was not taken says so until what it names has ended.
+  const stopNoticeHolds = notStoppedHolds(notice?.text, conversation.mainState, conversation.subagents)
+  useEffect(() => { if (!stopNoticeHolds) dismissNotice() }, [stopNoticeHolds, dismissNotice])
   // A refusal for want of an ACTIVATE sign-in gets the one prompt every
   // feature shows, with Open Accounts.
   const noticeCard = (notice || note) && (needsActivate(typeof noticeText === 'string' ? noticeText : '')

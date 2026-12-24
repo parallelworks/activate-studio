@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -279,7 +280,23 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	before, _ := s.Files(ctx)
 	turn, err := s.Send(ctx, harness.Message{Text: text, Agent: agent.ID})
 	if err == nil {
+		// Stop asks the harness first, and the Studio stops following
+		// the turn only once it has stopped: a refused Stop leaves the
+		// reply running, with its Stop, to be pressed again.
+		var told atomic.Bool
+		if lt := m.live.get(convID); lt != nil {
+			lt.setStopper(func(sctx context.Context) error {
+				if err := s.Cancel(sctx, turn); err != nil {
+					return errors.New(refusedBy(in.Name, err))
+				}
+				told.Store(true)
+				return nil
+			})
+		}
 		tell := func() {
+			if told.Load() {
+				return
+			}
 			cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if err := s.Cancel(cctx, turn); err != nil {
