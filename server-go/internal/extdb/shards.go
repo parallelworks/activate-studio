@@ -157,6 +157,12 @@ type ShardStats struct {
 	VectorError string `json:"vectorError,omitempty"`
 }
 
+// vecRunBytes is the most statement text one gufi_sqlite3 run of a
+// group's vectors is given. Each statement is an argument, and a system
+// limits its arguments together (about 2 MB on Linux, 1 MB on macOS), so
+// a group's run larger than that would not start at all.
+var vecRunBytes = 512 << 10
+
 // ShardOptions are FillShardsWith's options.
 type ShardOptions struct {
 	// GufiSqlite3, when set, gives each shard whose files have vectors in
@@ -304,61 +310,85 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 	// the shards are on the disk under their names when the fill ends.
 	var group []pendingFolder
 	syncs := dropJobs(o.Threads)
+	// noVectors, once set, is why the rest of the fill writes text alone.
+	noVectors := ""
 	// vectors gives the group's shards with vectors their ext_vectors, in
-	// one gufi_sqlite3. gufi_sqlite3 writes a waiting shard with no
-	// journal and no sync, so where that run fails it may have left any of
-	// them torn: each is written again from the spread tree and tried
-	// alone, and one that fails alone is written again with its text
-	// alone. A stop ends the fill.
+	// as few gufi_sqlite3 runs as their statements fit (vecRunBytes).
+	// gufi_sqlite3 writes a waiting shard with no journal and no sync, so
+	// where a run fails it may have left any of its shards torn: each is
+	// written again from the spread tree and tried alone, and one that
+	// fails alone is written again with its text alone. Where every shard
+	// of a run fails alone (a gufi_sqlite3 with no sqlite-vec, say), the
+	// rest of the fill is written with text alone (noVectors), not tried
+	// three times a shard. A stop ends the fill.
 	vectors := func() error {
-		var all []ShardVectors
-		for _, f := range group {
-			for _, ps := range f.tmps {
+		type item struct{ gi, i, size int }
+		var items []item
+		for gi, f := range group {
+			for i, ps := range f.tmps {
 				if ps.vectors {
-					all = append(all, ShardVectors{Path: ps.tmp, Vectors: ps.vecRows})
+					size := 0
+					for _, st := range vecStatements(ShardVectors{Path: ps.tmp, Vectors: ps.vecRows}) {
+						size += len(st) + 1
+					}
+					items = append(items, item{gi, i, size})
 				}
 			}
 		}
-		if len(all) == 0 {
-			return nil
-		}
-		err := VecShards(ctx, o.GufiSqlite3, all)
-		if err == nil {
-			st.Vectors += len(all)
-			return nil
-		}
-		if cerr := ctx.Err(); cerr != nil {
-			return cerr
-		}
-		for gi := range group {
-			f := &group[gi]
-			for i := range f.tmps {
-				ps := &f.tmps[i]
-				if !ps.vectors {
-					continue
-				}
+		for len(items) > 0 {
+			n, size := 1, items[0].size
+			for n < len(items) && size+items[n].size <= vecRunBytes {
+				size += items[n].size
+				n++
+			}
+			run := items[:n]
+			items = items[n:]
+			var all []ShardVectors
+			for _, it := range run {
+				ps := group[it.gi].tmps[it.i]
+				all = append(all, ShardVectors{Path: ps.tmp, Vectors: ps.vecRows})
+			}
+			err := VecShards(ctx, o.GufiSqlite3, all)
+			if err == nil {
+				st.Vectors += len(all)
+				continue
+			}
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
+			made := 0
+			for _, it := range run {
+				f := &group[it.gi]
+				ps := &f.tmps[it.i]
 				files := f.want[filepath.Base(ps.file)]
-				again, err := writeShard(ps.file, s.Prefix, files, spread, extraInfo, ps.mode, true)
-				if err != nil {
-					return err
-				}
-				*ps = again
-				err = VecShards(ctx, o.GufiSqlite3, []ShardVectors{{Path: ps.tmp, Vectors: ps.vecRows}})
-				if err == nil {
-					st.Vectors++
-					continue
-				}
-				if cerr := ctx.Err(); cerr != nil {
-					return cerr
-				}
-				if st.VectorError == "" {
-					st.VectorError = err.Error()
+				if noVectors == "" {
+					again, err := writeShard(ps.file, s.Prefix, files, spread, extraInfo, ps.mode, true)
+					if err != nil {
+						return err
+					}
+					*ps = again
+					err = VecShards(ctx, o.GufiSqlite3, []ShardVectors{{Path: ps.tmp, Vectors: ps.vecRows}})
+					if err == nil {
+						st.Vectors++
+						made++
+						continue
+					}
+					if cerr := ctx.Err(); cerr != nil {
+						return cerr
+					}
+					if st.VectorError == "" {
+						st.VectorError = err.Error()
+					}
 				}
 				text, err := writeShard(ps.file, s.Prefix, files, spread, extraInfo, ps.mode, false)
 				if err != nil {
 					return err
 				}
 				*ps = text
+			}
+			if made == 0 && len(run) > 1 && noVectors == "" {
+				noVectors = st.VectorError
+				st.VectorError = fmt.Sprintf("gufi_sqlite3 made the vectors of none of %d shards, each tried alone (%s); the rest are written with their text alone", len(run), noVectors)
 			}
 		}
 		return nil
@@ -495,7 +525,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 		sort.Strings(names)
 		var tmps []pendingShard
 		for _, name := range names {
-			ps, err := writeShard(filepath.Join(dir, name), s.Prefix, want[name], spread, extraInfo, modeOf(s.Prefix, classes[name], modes[name]), vec)
+			ps, err := writeShard(filepath.Join(dir, name), s.Prefix, want[name], spread, extraInfo, modeOf(s.Prefix, classes[name], modes[name]), vec && noVectors == "")
 			if err != nil {
 				for _, t := range tmps {
 					os.Remove(t.tmp)

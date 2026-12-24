@@ -245,3 +245,73 @@ func TestFillShardsCutHelper(t *testing.T) {
 	FillShardsWith(Spread{Top: a[1], Prefix: Prefix, Fsid: "fs1"}, a[0], "fs1", ShardOptions{GufiSqlite3: a[2]})
 	t.Fatal("not cut")
 }
+
+// A group whose shards' statements pass vecRunBytes is given its vectors
+// in several gufi_sqlite3 runs, each shard in one of them once: none is
+// written again, and every one has its vectors.
+func TestFillShardsVectorRunsSplitBySize(t *testing.T) {
+	bin := vecSqlite3(t)
+	ix, s := vecTree(t, bin, 12)
+	dir := t.TempDir()
+	attaches := filepath.Join(dir, "attaches")
+	script := "#!/bin/sh\necho run >> '" + attaches + "'\nfor a in \"$@\"; do case \"$a\" in ATTACH*) echo \"$a\" >> '" + attaches + "';; esac; done\nexec '" + bin + "' \"$@\"\n"
+	w := filepath.Join(dir, "gufi_sqlite3")
+	os.WriteFile(w, []byte(script), 0o755)
+	size := 0
+	for _, st := range vecStatements(ShardVectors{Path: filepath.Join(ix, "d00", "ext_ur.db.tmp"), Vectors: 2}) {
+		size += len(st) + 1
+	}
+	defer func(n int) { vecRunBytes = n }(vecRunBytes)
+	vecRunBytes = 5*size + size/2 // five shards a run
+	st, err := FillShardsWith(s, ix, "fs1", ShardOptions{GufiSqlite3: w})
+	if err != nil || st.Shards != 12 || st.Vectors != 12 || st.VectorError != "" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	b, _ := os.ReadFile(attaches)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	runs, seen := 0, map[string]bool{}
+	for _, l := range lines {
+		if l == "run" {
+			runs++
+			continue
+		}
+		if seen[l] {
+			t.Errorf("tried twice: %s", l)
+		}
+		seen[l] = true
+	}
+	if runs != 3 || len(seen) != 12 {
+		t.Errorf("%d runs for %d shards, want 3 for 12", runs, len(seen))
+	}
+	for p, f := range shardFacts(t, ix) {
+		if f != "files 2 chunks 2 vectors 2" {
+			t.Errorf("%s: %s", p, f)
+		}
+	}
+}
+
+// A gufi_sqlite3 that makes no shard's vectors (one without sqlite-vec)
+// fails a run and then each of its shards alone once; the rest of the
+// fill is written with text alone, tried no more, and says so.
+func TestFillShardsNoVectorsAnywhereStopsTrying(t *testing.T) {
+	bin := vecSqlite3(t)
+	ix, s := vecTree(t, bin, 60)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "runs")
+	w := filepath.Join(dir, "gufi_sqlite3")
+	os.WriteFile(w, []byte("#!/bin/sh\necho run >> '"+log+"'\necho 'Error: no such function: vec_f32' >&2\nexit 1\n"), 0o755)
+	st, err := FillShardsWith(s, ix, "fs1", ShardOptions{GufiSqlite3: w})
+	if err != nil || st.Shards != 60 || st.Vectors != 0 || !strings.Contains(st.VectorError, "the rest are written with their text alone") || !strings.Contains(st.VectorError, "vec_f32") {
+		t.Fatalf("%+v %v", st, err)
+	}
+	// The first group of 50: one run, then each of its shards alone; the
+	// second group: none.
+	if n := runsIn(t, log); n != 51 {
+		t.Errorf("gufi_sqlite3 ran %d times, want 51", n)
+	}
+	for p, f := range shardFacts(t, ix) {
+		if f != "files 2 chunks 2 vectors -1" {
+			t.Errorf("%s: %s", p, f)
+		}
+	}
+}
