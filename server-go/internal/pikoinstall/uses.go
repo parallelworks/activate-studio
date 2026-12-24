@@ -209,8 +209,8 @@ func (m *Module) keptEndpoints() int {
 	if json.Unmarshal(b, &names) != nil {
 		return 0
 	}
-	if m.HandedName != nil {
-		delete(names, m.HandedName())
+	if n := m.handedName(); n != "" {
+		delete(names, n)
 	}
 	return len(names)
 }

@@ -84,14 +84,12 @@ func (m *Module) RemovePW(r *http.Request, inUseOK bool) (*Removed, error) {
 		return nil, &notStopped{name: "piko", err: errors.New(strings.TrimPrefix(err.Error(), "piko did not stop: ") + "; nothing was removed")}
 	}
 	out := &Removed{Removed: []string{}}
-	if m.ForgetHanded != nil {
-		if left, err := m.ForgetHanded(ctx); err != nil {
-			note := "The key the Studio gave piko for its endpoint was not removed"
-			if left != "" {
-				note += "; it is still in " + left
-			}
-			out.Notes = append(out.Notes, note+": "+err.Error())
+	if left, err := m.forgetHanded(ctx); err != nil {
+		note := "The key the Studio gave piko for its endpoint was not removed"
+		if left != "" {
+			note += "; it is still in " + left
 		}
+		out.Notes = append(out.Notes, note+": "+err.Error())
 	}
 	// The link first: it is ours only while it still leads to pw. The one
 	// beside pw is looked at too where the install made none, since pw
@@ -171,4 +169,37 @@ func (m *Module) keepInstall(in *Installed, pl *PathLine) {
 	if err := m.keepReceipt(rec); err != nil {
 		m.log("piko: the install's record was not kept", "err", err.Error())
 	}
+}
+
+// handedName is the entry the Studio made of its own endpoint in piko's
+// list (endpoints.go), "" for none.
+func (m *Module) handedName() string {
+	if m.HandedName != nil {
+		return m.HandedName()
+	}
+	return m.Handed()
+}
+
+// forgetHanded takes away the entry the Studio made of its own endpoint,
+// and its key (RemoveHanded), and says where the key is left where that
+// fails: the Keychain's item or the key file.
+func (m *Module) forgetHanded(ctx context.Context) (left string, err error) {
+	if m.ForgetHanded != nil {
+		return m.ForgetHanded(ctx)
+	}
+	name := m.Handed()
+	if name == "" {
+		return "", nil
+	}
+	h := m.readHanded()[name]
+	if err := m.RemoveHanded(ctx); err != nil {
+		switch {
+		case h.Token == "keychain":
+			left = "the Keychain (service \"" + TokenService + "\")"
+		case h.File != "":
+			left = h.File
+		}
+		return left, err
+	}
+	return "", nil
 }

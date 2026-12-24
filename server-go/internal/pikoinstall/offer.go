@@ -137,10 +137,11 @@ type Module struct {
 	Processes   func() []Proc
 	// StudioCLI is the pw this Studio runs for clusters and its sign-in.
 	StudioCLI func() string
-	// HandedName and ForgetHanded are the endpoint the Studio handed to
-	// piko: the name of its entry in piko's list, and its removal (the
-	// entry and its key, in the Keychain or a file), which says where the
-	// key is left where it fails. Set where the Studio hands one over.
+	// HandedName and ForgetHanded stand in, in tests, for the endpoint the
+	// Studio handed to piko: the name of its entry in piko's list, and its
+	// removal (the entry and its key, in the Keychain or a file), which
+	// says where the key is left where it fails. Unset: Handed and
+	// RemoveHanded (endpoints.go).
 	HandedName   func() string
 	ForgetHanded func(ctx context.Context) (left string, err error)
 

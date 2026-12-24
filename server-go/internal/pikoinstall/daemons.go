@@ -10,6 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
 // Daemon is one piko daemon the Studio runs turns in. An update and a
@@ -47,17 +48,38 @@ func (m *Module) daemons() []Daemon {
 	if sites == nil || sites.Daemon == nil {
 		return nil
 	}
-	svc := sites.Daemon
-	// One for now: Local(), this host's daemon as the Studio routes to it.
-	// Its session list is both of this host's (the account's and the
-	// Studio's own), so the turns counted are both's; its status and stop
-	// go to the account's where that one runs on the Studio's platform, and
-	// to the Studio's own only where it does not. The Studio's own, where
-	// both run, and the endpoints' daemon (#1303) join this list as pwcode
-	// gives a client for each.
-	c := svc.Local()
+	return daemonsFrom(sites.Daemon)
+}
+
+// daemonSource is what pwcode gives of this host's daemons: a client for
+// each, its status, and its start.
+type daemonSource interface {
+	Account() pwcode.Client
+	Own() pwcode.Client
+	Endpoint() pwcode.Client
+	Status(ctx context.Context, c pwcode.Client) *jsonv.Object
+	EnsureDaemon(ctx context.Context) (*jsonv.Object, error)
+	EnsureOwn(ctx context.Context) (*jsonv.Object, error)
+	EnsureEndpoint(ctx context.Context) (*jsonv.Object, error)
+}
+
+// daemonsFrom is this host's three daemons, each by its own client: the
+// account's (pw's own state folder), the Studio's own (owndaemon.go) and
+// the endpoints' (endpointdaemon.go). All three run the pw found, so an
+// update and a removal look at each; one that does not answer is passed
+// over. Each is started again as the Studio starts it.
+func daemonsFrom(src daemonSource) []Daemon {
+	return []Daemon{
+		daemonAt("piko", src, src.Account(), src.EnsureDaemon),
+		daemonAt("the Studio's own piko", src, src.Own(), src.EnsureOwn),
+		daemonAt("the endpoints' piko", src, src.Endpoint(), src.EnsureEndpoint),
+	}
+}
+
+// daemonAt is the daemon c reaches.
+func daemonAt(name string, src daemonSource, c pwcode.Client, ensure func(ctx context.Context) (*jsonv.Object, error)) Daemon {
 	state := func(ctx context.Context) *DaemonState {
-		st := svc.Status(ctx, c)
+		st := src.Status(ctx, c)
 		if st == nil {
 			return nil
 		}
@@ -65,8 +87,8 @@ func (m *Module) daemons() []Daemon {
 		n, _ := jsonv.Num(jsonv.Path(st, "sessions"))
 		return &DaemonState{Version: jsonv.Str(jsonv.Path(st, "version")), PID: int(pid), Sessions: int(n)}
 	}
-	return []Daemon{{
-		Name:  "piko",
+	return Daemon{
+		Name:  name,
 		State: state,
 		Turns: func(ctx context.Context) (int, error) {
 			if state(ctx) == nil {
@@ -74,7 +96,7 @@ func (m *Module) daemons() []Daemon {
 			}
 			v, err := c.Call(ctx, http.MethodGet, "/v1/sessions", nil, 10*time.Second)
 			if err != nil {
-				return 0, errors.New("piko did not say what it is running: " + err.Error())
+				return 0, errors.New(name + " did not say what it is running: " + err.Error())
 			}
 			n := 0
 			for _, s := range jsonv.Arr(v) {
@@ -110,10 +132,10 @@ func (m *Module) daemons() []Daemon {
 			}
 		},
 		Start: func(ctx context.Context) error {
-			_, err := svc.EnsureDaemon(ctx)
+			_, err := ensure(ctx)
 			return err
 		},
-	}}
+	}
 }
 
 // turnsRunning is how many turns run in all of them; none where none answers.
