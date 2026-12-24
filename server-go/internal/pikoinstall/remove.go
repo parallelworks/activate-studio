@@ -196,11 +196,10 @@ func (m *Module) forgetHanded(ctx context.Context) (left string, err error) {
 	if m.ForgetHanded != nil {
 		return m.ForgetHanded(ctx)
 	}
-	name := m.Handed()
-	if name == "" {
+	_, h, ok := m.handedNow()
+	if !ok {
 		return "", nil
 	}
-	h := m.readHanded()[name]
 	if err := m.RemoveHanded(ctx); err != nil {
 		switch {
 		case h.Token == "keychain":

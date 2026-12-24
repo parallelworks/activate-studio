@@ -105,6 +105,13 @@ func newEndpointBed(t *testing.T, pw string) *endpointBed {
 		"PW_API_KEY": "pwt_studio", "OPENAI_API_KEY": "sk-studio", "STUDIO_SESSION_SECRET": "s",
 	}
 	b.m = &Module{Home: b.home, Base: base, Getenv: func(k string) string { return env[k] }, FindPW: func() string { return pw }}
+	// A change still running when the test ends (one that failed early)
+	// ends before the bed's folders go, not with them gone under it.
+	t.Cleanup(func() {
+		if !b.m.Settled(30 * time.Second) {
+			t.Error("a change of piko's entry ran on past the test")
+		}
+	})
 	return b
 }
 

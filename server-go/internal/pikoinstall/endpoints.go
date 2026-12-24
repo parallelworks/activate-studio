@@ -203,28 +203,31 @@ func (m *Module) Endpoints() ([]Endpoint, error) {
 
 // Handed is the entry the Studio made of its own endpoint, "" for none.
 func (m *Module) Handed() string {
-	list, _ := m.Endpoints()
-	h := m.readHanded()
-	for _, e := range list {
-		if e.Ours && h[e.Name].Studio {
-			return e.Name
-		}
-	}
-	return ""
+	e, _, _ := m.handedNow()
+	return e.Name
 }
 
 // HandedEntry is the entry of piko's list the Studio handed it (Handed),
 // and whether there is one. An entry the person made in a terminal is
 // never it.
 func (m *Module) HandedEntry() (Endpoint, bool) {
+	e, _, ok := m.handedNow()
+	return e, ok
+}
+
+// handedNow is the Studio's entry in piko's list with what the receipt
+// keeps of it, from one read of each, so the two are of the same moment:
+// ok is false where piko's list has none (removed in a terminal, a list
+// written again without it, no list).
+func (m *Module) handedNow() (Endpoint, handed, bool) {
 	list, _ := m.Endpoints()
-	h := m.readHanded()
+	all := m.readHanded()
 	for _, e := range list {
-		if e.Ours && h[e.Name].Studio {
-			return e, true
+		if e.Ours && all[e.Name].Studio {
+			return e, all[e.Name], true
 		}
 	}
-	return Endpoint{}, false
+	return Endpoint{}, handed{}, false
 }
 
 // HandedModel is the model a piko chat starts on where nothing else is
@@ -237,13 +240,13 @@ func (m *Module) HandedEntry() (Endpoint, bool) {
 // reranker by its name (handedPick). An entry the person made in a
 // terminal is offered in the picker, never picked for them.
 func (m *Module) HandedModel() string {
-	e, ok := m.HandedEntry()
+	e, h, ok := m.handedNow()
 	if !ok {
 		return ""
 	}
 	m.handedMu.Lock()
 	defer m.handedMu.Unlock()
-	want := m.readHanded()[e.Name].Chat
+	want := h.Chat
 	if len(e.Models) > 0 {
 		return handedID(e.Name, handedPick(e.Models, want))
 	}
@@ -371,11 +374,11 @@ func (m *Module) learnHanded(ctx context.Context) (string, *EndpointError) {
 		m.handedReading = false
 		m.handedMu.Unlock()
 	}()
-	e, ok := m.HandedEntry()
+	e, h, ok := m.handedNow()
 	if !ok {
 		return "", nil
 	}
-	want := m.readHanded()[e.Name].Chat
+	want := h.Chat
 	if len(e.Models) > 0 {
 		return handedID(e.Name, handedPick(e.Models, want)), nil
 	}
@@ -488,6 +491,8 @@ func (m *Module) hand(ctx context.Context, r reading, name string) (string, erro
 	} else {
 		name = freeName(nameFor(e.URL), taken)
 	}
+	m.takeOut("")
+	defer m.endOut()
 	err = m.add(ctx, name, e, true)
 	m.followed(err, "piko was not given this endpoint")
 	return name, err
@@ -527,6 +532,11 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 	err := m.editHanded(func(all map[string]handed) bool {
 		if studio {
 			h.Chat = m.chatModelFor(all)
+		}
+		if studio && m.out {
+			// What was noted while the entry was out goes into it.
+			h.Pending, h.Remove = m.outPending, m.outRemove
+			m.out, m.outPending, m.outRemove = false, false, false
 		}
 		all[name] = h
 		return true
@@ -630,8 +640,11 @@ func (m *Module) followReading(ctx context.Context, r reading) error {
 
 func (m *Module) follow(ctx context.Context, r reading) error {
 	e, since := r.e, r.since
-	name := m.Handed()
-	if name == "" || e == nil {
+	// The entry and its row as one read: one gone from piko's list since
+	// is not the Studio's to follow, and nothing is done.
+	cur, h, ok := m.handedNow()
+	name := cur.Name
+	if !ok || e == nil {
 		return nil
 	}
 	if e.Why != "" {
@@ -644,12 +657,6 @@ func (m *Module) follow(ctx context.Context, r reading) error {
 		m.clearPending(since)
 		return nil
 	}
-	h := m.readHanded()[name]
-	list, err := m.Endpoints()
-	if err != nil {
-		return err
-	}
-	cur := list[slices.IndexFunc(list, func(x Endpoint) bool { return x.Name == name })]
 	sameModels := slices.Equal(cur.Models, e.Models) || (len(e.Models) == 0 && cur.Models == nil)
 	if cur.raw == e.URL && sameModels && (h.Token == "") == (e.Token == "") {
 		if err := m.rotate(ctx, name, h, e.Token); err != nil {
@@ -666,6 +673,8 @@ func (m *Module) follow(ctx context.Context, r reading) error {
 	if m.EndpointIdle != nil && !m.EndpointIdle(ctx) {
 		return errEndpointBusy
 	}
+	m.takeOut(name)
+	defer m.endOut()
 	if err := m.remove(ctx, name); err != nil {
 		return fmt.Errorf("piko still has this endpoint as it was before: %w", err)
 	}
@@ -814,11 +823,11 @@ func (m *Module) removeIfNoted(ctx context.Context) error {
 	defer cancel()
 	listMu.Lock()
 	defer listMu.Unlock()
-	name := m.Handed()
-	if name == "" || !m.readHanded()[name].Remove {
+	cur, h, ok := m.handedNow()
+	if !ok || !h.Remove {
 		return nil
 	}
-	if err := m.remove(ctx, name); err != nil {
+	if err := m.remove(ctx, cur.Name); err != nil {
 		return fmt.Errorf("piko still has this endpoint: %w", err)
 	}
 	return nil
@@ -843,6 +852,9 @@ func (m *Module) notePending() uint64 {
 	err := m.editHanded(func(all map[string]handed) bool {
 		m.pendingGen++
 		n = m.pendingGen
+		if m.out {
+			m.outPending = true
+		}
 		for name, h := range all {
 			if h.Studio {
 				if h.Pending {
@@ -889,10 +901,36 @@ func (m *Module) clearPending(since uint64) {
 	}
 }
 
+// takeOut begins a change that has the Studio's entry out of the receipt,
+// under listMu: entry name's own wishes (pending, to be removed) go with
+// the change ("" for a first hand-over, which has none), and what is noted until the entry is written again waits on
+// the Module (notePending, noteRemove), so it lives through the entry
+// being made again, or made the first time.
+func (m *Module) takeOut(name string) {
+	m.receiptMu.Lock()
+	defer m.receiptMu.Unlock()
+	m.out, m.outPending, m.outRemove = true, false, false
+	if h, ok := m.readHanded()[name]; ok && name != "" {
+		m.outPending, m.outRemove = h.Pending, h.Remove
+	}
+}
+
+// endOut ends a change that did not write the entry again (add does when
+// it does): an entry still there keeps its own wishes, and where piko has
+// none there is nothing left to give or take away.
+func (m *Module) endOut() {
+	m.receiptMu.Lock()
+	defer m.receiptMu.Unlock()
+	m.out, m.outPending, m.outRemove = false, false, false
+}
+
 // noteRemove marks the Studio's entry as to be removed, or not, under
 // receiptMu alone: the removal that calls it waits for no piko command.
 func (m *Module) noteRemove(on bool) {
 	err := m.editHanded(func(all map[string]handed) bool {
+		if m.out {
+			m.outRemove = on
+		}
 		for name, h := range all {
 			if h.Studio && h.Remove != on {
 				h.Remove = on
@@ -996,14 +1034,15 @@ func (m *Module) Settled(d time.Duration) bool {
 // an unknown one is not older: after a start with nothing pending, piko
 // is taken to hold the saved key.
 func (m *Module) OlderKey(name string) bool {
-	if name == "" || m.StudioEndpoint == nil || name != m.Handed() {
+	cur, h, ok := m.handedNow()
+	if name == "" || m.StudioEndpoint == nil || !ok || name != cur.Name {
 		return false
 	}
 	e := m.StudioEndpoint()
 	if e == nil || e.Why != "" {
 		return false
 	}
-	if m.readHanded()[name].Pending {
+	if h.Pending {
 		return true
 	}
 	held := m.sumOf(name)
@@ -1018,12 +1057,8 @@ func (m *Module) OlderKey(name string) bool {
 // left as it is and the note kept. Nothing noted, it runs no piko command
 // and writes nothing.
 func (m *Module) FollowAtStart(get func() *StudioEndpoint) {
-	name := m.Handed()
-	if name == "" {
-		return
-	}
-	h := m.readHanded()[name]
-	if !h.Pending || h.Remove {
+	_, h, ok := m.handedNow()
+	if !ok || !h.Pending || h.Remove {
 		return
 	}
 	r := m.read(get)

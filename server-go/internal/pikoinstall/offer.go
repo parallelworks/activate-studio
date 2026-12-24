@@ -147,8 +147,14 @@ type Module struct {
 	// a change holds while piko runs, is held too, it is taken first.
 	receiptMu sync.Mutex
 	// pendingGen counts the changes noted as pending, under receiptMu: a
-	// follow takes the note away only where none was noted after it began.
+	// change takes the note away only where none was noted since it read
+	// the endpoint (reading).
 	pendingGen uint64
+	// out: a change has the Studio's entry out of the receipt (made again
+	// at a new address, or made the first time), under receiptMu. What is
+	// noted meanwhile waits here and goes into the entry it writes.
+	out                   bool
+	outPending, outRemove bool
 
 	// Shown, FindPW and Connected read the Studio; tests replace them.
 	Shown  func(r *http.Request) bool
