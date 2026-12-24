@@ -28,6 +28,7 @@ func fstatID(f *os.File) (fileID, fileMeta, error) { return fileID{}, fileMeta{}
 func statAt(dir *os.File, name string) (fileID, fileMeta, error) {
 	return fileID{}, fileMeta{}, errInPlace
 }
+func statPathID(p string) (fileID, error)                      { return fileID{}, errInPlace }
 func openDir(p string) (*os.File, error)                       { return nil, errInPlace }
 func openAt(dir *os.File, name string) (*os.File, error)       { return nil, errInPlace }
 func openAtRW(dir *os.File, name string) (*os.File, error)     { return nil, errInPlace }

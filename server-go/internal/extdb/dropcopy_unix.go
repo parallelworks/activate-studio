@@ -64,6 +64,16 @@ func statAt(dir *os.File, name string) (fileID, fileMeta, error) {
 	return id, meta, nil
 }
 
+// statPathID is the file at p, a link followed.
+func statPathID(p string) (fileID, error) {
+	var st unix.Stat_t
+	if err := unix.Stat(p, &st); err != nil {
+		return fileID{}, err
+	}
+	id, _ := idOfStat(&st)
+	return id, nil
+}
+
 func openDir(p string) (*os.File, error) {
 	return os.OpenFile(p, os.O_RDONLY|unix.O_DIRECTORY, 0)
 }

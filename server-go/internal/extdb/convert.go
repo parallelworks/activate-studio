@@ -314,6 +314,9 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		moveVecs = false
 		note = fmt.Sprintf("the vectors stay in the Studio's tables: there is no gufi_sqlite3 in %s to write GUFI's vector tables", o.GufiBin)
 	}
+	if lock.Missing != "" {
+		note = strings.TrimPrefix(note+"; "+lock.Missing, "; ")
+	}
 	base := endpointBase(o.Endpoint)
 	// A model the library no longer uses leaves vectors no query of the
 	// current model matches. They go only after the new model's vectors

@@ -9,8 +9,26 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func openLockFile(p string) (*os.File, error) {
-	return os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o644)
+// openLockFile opens the lock file, made where it is not there: to write
+// who holds it where this account may, else to read.
+func openLockFile(p string) (*os.File, bool, error) {
+	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o664)
+	if err == nil {
+		return f, true, nil
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		return nil, false, err
+	}
+	f, rerr := os.OpenFile(p, os.O_RDONLY, 0)
+	if rerr != nil {
+		return nil, false, err
+	}
+	return f, false, nil
+}
+
+// lockUnsupported says err is a file system's that takes no locks.
+func lockUnsupported(err error) bool {
+	return errors.Is(err, windows.ERROR_NOT_SUPPORTED) || errors.Is(err, windows.ERROR_INVALID_FUNCTION)
 }
 
 // tryLock takes f's lock, not waited for: held false where another has it.

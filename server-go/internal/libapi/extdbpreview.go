@@ -590,6 +590,9 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		return err
 	}
 	defer lock.Unlock()
+	if lock.Missing != "" {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s", b.libName(l.ID), lock.Missing))
+	}
 	rec := b.extRecordOf(l.ID)
 	fsid := rec.Fsid
 	if fsid == "" {

@@ -3,7 +3,9 @@ package extdb
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,10 +36,29 @@ import (
 // dropBatch is how many db.db one gufi_sqlite3 takes.
 const dropBatch = 50
 
-// dropCopyName is the name of a copy being written: db.db.<pid>-<n>.drop.
-var dropCopyName = regexp.MustCompile(`^db\.db\.([0-9]+)-[0-9]+\.drop$`)
+// dropCopyName is the name of a copy being written:
+// db.db.<pid>-<run>-<n>.drop, run drawn for this process (dropRun), so a
+// copy an earlier process with the same pid left (a container's pids
+// repeat) is told from this one's own. db.db.<pid>-<n>.drop is an earlier
+// build's.
+var dropCopyName = regexp.MustCompile(`^db\.db\.[0-9]+-([0-9a-f]{16}-)?[0-9]+\.drop$`)
 
 var dropCopySeq atomic.Int64
+
+// dropRun is drawn once a process: the part of its copies' names that
+// says they are its own.
+var dropRun = func() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}()
+
+// ownCopy says a copy's name is this process's.
+func ownCopy(name string) bool {
+	return strings.HasPrefix(name, fmt.Sprintf("db.db.%d-%s-", os.Getpid(), dropRun))
+}
 
 // Hooks for tests: beforeDropRename runs as a copy is about to be renamed
 // over db.db, copyBytes copies the old file into the new.
@@ -46,6 +66,7 @@ var (
 	beforeDropRename = func(db string) {}
 	copyBytes        = func(dst io.Writer, src io.Reader) error { _, err := io.Copy(dst, src); return err }
 	setXattrs        = copyXattrs
+	syncDropDir      = func(f *os.File) error { return f.Sync() }
 )
 
 // dropJobs is how many batches go side by side: studio-remote's threads
@@ -145,7 +166,7 @@ func startCopy(db string, tables []string) (c *dropCopy, why string, being bool)
 	// run is at work here, and this one's own are kept.
 	if names, err := dir.Readdirnames(-1); err == nil {
 		for _, n := range names {
-			if m := dropCopyName.FindStringSubmatch(n); m != nil && m[1] != strconv.Itoa(os.Getpid()) {
+			if dropCopyName.MatchString(n) && !ownCopy(n) {
 				unlinkAt(dir, n)
 			}
 		}
@@ -207,7 +228,7 @@ func startCopy(db string, tables []string) (c *dropCopy, why string, being bool)
 // makeTmp writes the copy of the old file, a new file in its folder that
 // its owner alone may read.
 func (c *dropCopy) makeTmp() error {
-	c.name = fmt.Sprintf("%s.%d-%d.drop", c.base, os.Getpid(), dropCopySeq.Add(1))
+	c.name = fmt.Sprintf("%s.%d-%s-%d.drop", c.base, os.Getpid(), dropRun, dropCopySeq.Add(1))
 	f, err := createExclAt(c.dir, c.name)
 	if err != nil {
 		c.name = ""
@@ -286,6 +307,33 @@ func tableCounts(q interface {
 	return out, nil
 }
 
+// stillHas is the first of the tables dropped (or their virtual tables'
+// own) that a db.db still holds, or "".
+func stillHas(path string, dropped []string) (string, error) {
+	h, err := sql.Open("sqlite", sqliteuri.Reader(path))
+	if err != nil {
+		return "", err
+	}
+	defer h.Close()
+	rows, err := h.Query("SELECT name FROM sqlite_master WHERE type = 'table'")
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return "", err
+		}
+		for _, t := range dropped {
+			if n == t || strings.HasPrefix(n, t+"_") {
+				return n, nil
+			}
+		}
+	}
+	return "", rows.Err()
+}
+
 // sameCounts says what differs between two tableCounts, or "".
 func sameCounts(want, got map[string]int64) string {
 	for k, n := range want {
@@ -325,6 +373,9 @@ func (c *dropCopy) finishCopy() (why string, being bool) {
 	}
 	if d := sameCounts(c.want, got); d != "" {
 		return fail("the copy is not whole: "+d, false)
+	}
+	if left, err := stillHas(c.tmp(), c.tables); err != nil || left != "" {
+		return fail(fmt.Sprintf("the copy still has %s %v", left, err), false)
 	}
 	f, err := openAtRW(c.dir, c.name)
 	if err != nil {
@@ -377,6 +428,15 @@ func (c *dropCopy) finishCopy() (why string, being bool) {
 	}
 	if id, _, err := statAt(c.dir, c.name); err != nil || id.dev != c.tmpID.dev || id.ino != c.tmpID.ino {
 		return fail("the copy is not the file it made", false)
+	}
+	// A writer that takes no locks (GUFI's tools, through SQLite's
+	// unix-none VFS) may have begun since the first look: its journal,
+	// named for db.db, would be rolled back into the new file by its next
+	// open. Looked for again, through the folder, last before the rename.
+	for _, side := range []string{"-journal", "-wal"} {
+		if _, _, err := statAt(c.dir, c.base+side); err == nil {
+			return fail("a journal beside it", true)
+		}
 	}
 	// A program that has db open as it is renamed, waiting for its lock
 	// or not, writes to the old file afterwards and that write is lost:
@@ -449,10 +509,24 @@ func attachRW(path string) string {
 }
 
 // inPlace is a db.db to be done in place, with the file it was when its
-// copy was tried, where it got so far.
+// copy was tried: seen, from its path before the copy, or id, the file
+// the copy was made from.
 type inPlace struct {
-	db   string
-	seen os.FileInfo
+	db    string
+	seen  os.FileInfo
+	id    fileID
+	hasID bool
+}
+
+// same says the file at w's path, a link followed, is still the one its
+// copy was tried on.
+func (w inPlace) same() bool {
+	if w.hasID {
+		id, err := statPathID(w.db)
+		return err == nil && id.dev == w.id.dev && id.ino == w.id.ino
+	}
+	now, err := os.Stat(w.db)
+	return err == nil && (w.seen == nil || os.SameFile(now, w.seen))
 }
 
 // dropPart drops tables from up to 50 db.db: those it can by copy, the
@@ -471,7 +545,7 @@ func dropPart(ctx context.Context, sqlite3 string, dbs, tables []string) (int, [
 		case being:
 			busy = append(busy, db)
 		default:
-			rest = append(rest, inPlace{db, seen})
+			rest = append(rest, inPlace{db: db, seen: seen})
 		}
 	}
 	// The copies are written with no journal and no syncs: until their
@@ -506,12 +580,20 @@ func dropPart(ctx context.Context, sqlite3 string, dbs, tables []string) (int, [
 		}
 		return nil
 	}
+	// The file the copy was made from, never its path looked up again:
+	// a folder swapped for a link since would name another folder's.
 	seenOf := func(c *dropCopy) inPlace {
-		seen, _ := os.Stat(c.db)
-		return inPlace{c.db, seen}
+		return inPlace{db: c.db, id: c.id, hasID: true}
 	}
 	written := copies
 	if len(copies) > 0 && run(copies) != nil {
+		// A run stopped gives up here: every copy goes, nothing is done.
+		if ctx.Err() != nil {
+			for _, c := range copies {
+				c.abandon()
+			}
+			return 0, busy, nil
+		}
 		// One copy that fails stops its process, and those it had begun
 		// may be half written: each is made again from the old file and
 		// tried alone, and those that fail again are done in place.
@@ -541,12 +623,19 @@ func dropPart(ctx context.Context, sqlite3 string, dbs, tables []string) (int, [
 		}
 	}
 	// Each rename is on the disk before the drop is counted done.
+	var unsynced []string
 	for _, c := range renamed {
-		c.dir.Sync()
+		if err := syncDropDir(c.dir); err != nil {
+			done--
+			unsynced = append(unsynced, c.db+": syncing its folder: "+oneLine(err.Error()))
+		}
 		c.close()
 	}
+	if ctx.Err() != nil {
+		return done, busy, unsynced
+	}
 	n, left, bad := dropInPlace(ctx, sqlite3, rest, tables)
-	return done + n, append(busy, left...), bad
+	return done + n, append(busy, left...), append(unsynced, bad...)
 }
 
 // dropInPlace drops tables from each db.db in place, journaled and
@@ -576,7 +665,7 @@ func dropInPlace(ctx context.Context, sqlite3 string, dbs []inPlace, tables []st
 		}
 		// Through a link, as before; but a folder moved, or something
 		// else put at its name, since its copy was tried is not written.
-		if now, err := os.Stat(w.db); err != nil || (w.seen != nil && !os.SameFile(now, w.seen)) {
+		if !w.same() {
 			l.release()
 			busy = append(busy, w.db)
 			continue
@@ -595,17 +684,31 @@ func dropInPlace(ctx context.Context, sqlite3 string, dbs []inPlace, tables []st
 			}
 			return runSqlite3(ctx, sqlite3, ":memory:", lines...)
 		}
-		if one(part) == nil {
-			return len(part), busy, bad
-		}
-		done := 0
-		for _, f := range part {
-			if ctx.Err() != nil {
-				bad = append(bad, f+": "+ctx.Err().Error())
-				continue
+		ran := part
+		if one(part) != nil {
+			ran = nil
+			for _, f := range part {
+				if ctx.Err() != nil {
+					bad = append(bad, f+": "+ctx.Err().Error())
+					continue
+				}
+				if err := one([]string{f}); err != nil {
+					bad = append(bad, f+": "+oneLine(err.Error()))
+					continue
+				}
+				ran = append(ran, f)
 			}
-			if err := one([]string{f}); err != nil {
-				bad = append(bad, f+": "+oneLine(err.Error()))
+		}
+		// Done is what each db.db holds after the run, not its exit status:
+		// read once the locks are let go.
+		for _, l := range held {
+			l.release()
+		}
+		held = nil
+		done := 0
+		for _, f := range ran {
+			if left, err := stillHas(f, tables); err != nil || left != "" {
+				bad = append(bad, fmt.Sprintf("%s: gufi_sqlite3 left %s in it %v", f, left, err))
 				continue
 			}
 			done++
