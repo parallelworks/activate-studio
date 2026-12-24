@@ -1285,3 +1285,59 @@ func (m *Module) changed() {
 	m.handedMu.Unlock()
 	m.changes.Add(1)
 }
+
+// KeyStillRefused is what Give it the key again says where the endpoint
+// refuses the key saved in the Studio: piko has that key, and it is the key
+// that is wrong.
+func KeyStillRefused(host string) string {
+	return host + " refuses the key saved in the Studio, so giving it to piko again does not help. Put the right key in Settings, Accounts."
+}
+
+// keyCheckSaid is what the check says of an entry piko's list gave none of
+// its models for.
+func keyCheckSaid(e EndpointError) string {
+	if ListRefused(e) {
+		return KeyStillRefused(e.Host)
+	}
+	return strings.TrimSuffix(e.Error, ".") + ". Check the endpoint in Settings, Accounts."
+}
+
+// CheckEntry asks piko's list for entry name's models, as a chat on it
+// needs them: "" where piko gives one, or where the entry has fixed models
+// (piko does not ask its endpoint then); else what to say, and whether the
+// endpoint refused the key.
+func (m *Module) CheckEntry(ctx context.Context, name string) (string, bool) {
+	list, err := m.Endpoints()
+	if err != nil {
+		return err.Error(), false
+	}
+	host := ""
+	for _, e := range list {
+		if e.Name == name {
+			if len(e.Models) > 0 {
+				return "", false
+			}
+			host = e.Host
+		}
+	}
+	if host == "" {
+		return "piko's list has no endpoint " + name + ".", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, ListLimit+5*time.Second)
+	defer cancel()
+	models, failed, err := m.Models(ctx)
+	if err != nil {
+		return err.Error(), false
+	}
+	for _, md := range models {
+		if md.Endpoint == name {
+			return "", false
+		}
+	}
+	for _, f := range failed {
+		if f.Endpoint == name {
+			return keyCheckSaid(f), ListRefused(f)
+		}
+	}
+	return host + " lists no model. Check the endpoint in Settings, Accounts.", false
+}

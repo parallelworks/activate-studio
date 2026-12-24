@@ -87,6 +87,10 @@ type handBody struct {
 	// Use is what to hand over: "studio", the Studio's endpoint.
 	Use  string `json:"use"`
 	Name string `json:"name"`
+	// Check: piko's list is asked for the entry's models after, and the
+	// hand-over answers as done only where it gives one (CheckEntry), as
+	// Give it the key again asks.
+	Check bool `json:"check"`
 }
 
 // endpointRoutes serves GET and POST /api/piko/endpoints and DELETE
@@ -170,9 +174,16 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 			apierr.JSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "This Studio has no endpoint of its own to give piko: set one in Settings, Model."})
 			return
 		}
-		if _, err := m.Hand(r.Context(), *e, b.Name); err != nil {
+		name, err := m.Hand(r.Context(), *e, b.Name)
+		if err != nil {
 			apierr.JSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 			return
+		}
+		if b.Check {
+			if why, refused := m.CheckEntry(r.Context(), name); why != "" {
+				apierr.JSON(w, http.StatusUnprocessableEntity, map[string]any{"error": why, "refused": refused, "accounts": true})
+				return
+			}
 		}
 		view(w, http.StatusCreated)
 	})

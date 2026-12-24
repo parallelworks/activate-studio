@@ -155,12 +155,72 @@ describe('a stop on an endpoint', () => {
     expect(nokey).not.toHaveTextContent('on this computer now')
     fireEvent.click(screen.getByRole('button', { name: 'Give it the key again' }))
     await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-nokey')).toBeNull())
-    expect(calls).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab"}'])
+    expect(calls.filter(c => c.startsWith('POST'))).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab","check":true}'])
     unmount()
     render(<EndpointStopNotice conversationId="c1" />)
     act(() => setEndpointStop('c1', { kind: 'noKey', name: 'mine', ours: false, message: '' }))
     expect(await screen.findByTestId('pwcode-endpoint-nokey')).toHaveTextContent('Run pw piko inference-servers auth mine')
     expect(screen.queryByRole('button', { name: 'Give it the key again' })).toBeNull()
+  })
+})
+
+const REFUSED_AGAIN = "lab.example.org refuses the key saved in the Studio, so giving it to piko again does not help. Put the right key in Settings, Accounts."
+
+describe('a key the endpoint refused', () => {
+  it('given again stays where the endpoint refuses the key saved in the Studio, and points to Settings, Accounts', async () => {
+    const calls = serve(() => ({ status: 422, body: { error: REFUSED_AGAIN, refused: true, accounts: true } }))
+    const retry = vi.fn(async () => true)
+    render(<EndpointStopNotice conversationId="c1" inComposer onRetry={retry} />)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: '', retry: 'Read fan.txt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Give it the key again' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(REFUSED_AGAIN)
+    const nokey = screen.getByTestId('pwcode-endpoint-nokey')
+    expect(nokey).toHaveTextContent("lab refused piko's key")
+    expect(calls).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab","check":true}'])
+    // Nothing said it worked: the model's state was not asked again.
+    expect(calls.some(c => c.includes('/api/ai/health'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Settings, Accounts' }))
+    expect(location.hash).toBe('#view=settings:accounts?open=endpoint')
+    expect(retry).not.toHaveBeenCalled()
+    location.hash = ''
+  })
+
+  it('given again and taken says so, asks the model\'s state afresh, and Retry sends the refused message once', async () => {
+    const calls = serve(url => (url.startsWith('/api/ai/health') ? { status: 200, body: { status: 'ok', models: 1 } } : { status: 201, body: { endpoints: [] } }))
+    const offerRead = vi.fn()
+    window.addEventListener(PIKO_OFFER_EVENT, offerRead)
+    let took!: (v: boolean) => void
+    const retry = vi.fn(() => new Promise<boolean>(r => { took = r }))
+    render(<EndpointStopNotice conversationId="c1" inComposer onRetry={retry} />)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: '', retry: 'Read fan.txt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Give it the key again' }))
+    expect(await screen.findByText('piko has the key for lab again')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Give it the key again' })).toBeNull()
+    await waitFor(() => expect(calls).toContain('GET /api/ai/health?fresh=1'))
+    expect(offerRead).toHaveBeenCalled()
+    const again = screen.getByRole('button', { name: 'Retry' })
+    fireEvent.click(again)
+    fireEvent.click(again)
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(retry).toHaveBeenCalledWith('Read fan.txt')
+    await act(async () => { took(true) })
+    await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-nokey')).toBeNull())
+    window.removeEventListener(PIKO_OFFER_EVENT, offerRead)
+  })
+
+  it('offers Retry before the key is given again too, and none where the chat cannot send', async () => {
+    serve(() => ({ status: 200, body: {} }))
+    const retry = vi.fn(async () => true)
+    const { unmount } = render(<EndpointStopNotice conversationId="c1" inComposer onRetry={retry} />)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: '', retry: 'Read fan.txt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-nokey')).toBeNull())
+    expect(retry).toHaveBeenCalledTimes(1)
+    unmount()
+    render(<EndpointStopNotice conversationId="c1" />)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: '', retry: 'Read fan.txt' }))
+    await screen.findByTestId('pwcode-endpoint-nokey')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 })
 

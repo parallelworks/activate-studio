@@ -10,6 +10,11 @@ import { choosePikoEndpoint, PIKO_WHAT,
 
 const endpointHereOf = (o: PikoOffer) => !!o.endpoint && o.endpoint.carries
 
+/** A failed install that left nothing behind: what failed, as a sentence,
+ *  then that nothing is half installed and Install starts over. */
+export const cleanFailure = (error: string | undefined) =>
+  `${(error ?? 'piko was not installed.').replace(/([^.!?])\s*$/, '$1.')} Nothing was left half installed. Press Install again: it starts over.`
+
 const goAccounts = (row: 'endpoint' | 'activate') => { location.hash = accountsHref(row) }
 
 /** What the dialog says before piko is given the endpoint's key: piko keeps
@@ -304,7 +309,7 @@ export function PikoSetupDialog() {
           })}
         </ol>
       )}
-      {progress?.phase === 'failed' && <Callout tone="error">{progress.error ?? 'piko was not installed.'}{progress.clean ? ' Nothing was left half installed.' : ''}</Callout>}
+      {progress?.phase === 'failed' && <Callout tone="error">{progress.clean ? cleanFailure(progress.error) : progress.error ?? 'piko was not installed.'}</Callout>}
       {doneAll && (useEndpoint && endpointHere
         ? <p>piko answers this chat next, with {host}. What you were typing is still there.</p>
         : use === 'activate' && endpointHere
