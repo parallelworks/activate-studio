@@ -270,6 +270,55 @@ describe('a message refused as piko is gone from this computer', () => {
     expect(box().value).toBe('look at this')
   }, 20000)
 
+  it('waiting in the box as the server says piko is gone for the chat, is kept, and back once piko is', async () => {
+    await chatOpen()
+    await sessionView()
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
+    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    await settle(300)
+    act(() => { markPikoGone({ session: 's1' }) })
+    expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toBeInTheDocument()
+    await settle(300)
+    expect(screen.getAllByRole('img', { name: '[Image #1]' })).toHaveLength(1)
+    offer = INSTALLED
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)) })
+    await waitFor(() => expect(screen.queryByTestId('piko-gone')).toBeNull(), { timeout: 5000 })
+    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+  }, 20000)
+
+  it('put back by a refusal and taken out in a box that stays open, does not come back as the box closes', async () => {
+    await chatOpen()
+    await sessionView()
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
+    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    // Refused without piko said gone: the session's view stays, the
+    // picture back in its box.
+    gone = 'plain'
+    await send('look at this')
+    await settle(500)
+    expect(screen.queryByTestId('piko-gone')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove [Image #1]' }))
+    await settle(100)
+    expect(screen.queryAllByRole('img', { name: '[Image #1]' })).toHaveLength(0)
+    act(() => { markPikoGone({ session: 's1' }) })
+    expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toBeInTheDocument()
+    await settle(300)
+    expect(screen.queryAllByRole('img', { name: /\[Image #\d\]/ })).toHaveLength(0)
+  }, 20000)
+
+  it('waiting in the box of a session view closed for another reason (another chat opened), is not kept, as before', async () => {
+    await chatOpen()
+    await sessionView()
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
+    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    await settle(300)
+    page.rerender(wrap(false))
+    await settle(300)
+    expect(pikoGoneImages.has('s1')).toBe(false)
+    await sessionView()
+    expect(screen.queryAllByRole('img', { name: /\[Image #\d\]/ })).toHaveLength(0)
+  }, 20000)
+
   it('taken out under the line, is not kept', async () => {
     await chatOpen()
     await sessionView()

@@ -56,6 +56,7 @@ const accept = IMAGE_TYPES.join(',')
 
 /** Images waiting in composers now closed, by what each composer is for. */
 export type KeptImages = Map<string, Promise<PwCodeSavedImage[]>>
+type Keep = { in: KeptImages; as: string; when?: () => boolean }
 
 /** Images for the next message, saved with the session (POST .../images) as
  *  they arrive, or kept here until there is a session to save them with
@@ -78,8 +79,9 @@ export function useComposerImages({
   /** The counter every composer on one session numbers its images from. */
   numbering?: { current: number }
   /** Where the images waiting here go while this composer is closed, and come
-   *  back from when one with the same key opens, as its typed draft does. */
-  keep?: { in: KeptImages; as: string }
+   *  back from when one with the same key opens, as its typed draft does;
+   *  with `when`, only where it says so as the composer closes. */
+  keep?: Keep
   onError: (text: string) => void
 }) {
   const images = usePwCodeComposerImages<File>({
@@ -110,10 +112,12 @@ export function useComposerImages({
  *  the same. */
 function useKeptImages(
   images: Pick<ReturnType<typeof usePwCodeComposerImages>, 'images' | 'take' | 'restore'>,
-  keep: { in: KeptImages; as: string } | undefined,
+  keep: Keep | undefined,
 ) {
   const latest = useRef(images)
   latest.current = images
+  const when = useRef(keep?.when)
+  when.current = keep?.when
   const putBack = useRef<PwCodeSavedImage[]>([])
   const shown = images.images
   useEffect(() => {
@@ -147,6 +151,10 @@ function useKeptImages(
       unrestored = undefined
       const unshown = putBack.current
       putBack.current = []
+      if (when.current && !when.current()) {
+        if (earlier) store.set(key, earlier)
+        return
+      }
       const waiting = latest.current.take().then(({ saved, settle }) => {
         settle(true)
         return [...unshown.filter(back => !saved.some(image => image.ref.placeholder === back.ref.placeholder)), ...saved]

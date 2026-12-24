@@ -78,7 +78,7 @@ import { VoiceButton } from '../components/VoiceMode'
 import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
-import { askPiko, pikoGoneImages, usePikoSaid, whileSending } from './pikoGoneMark'
+import { askPiko, pikoGoneImages, pikoSaid, usePikoSaid, whileSending } from './pikoGoneMark'
 import type { PikoOffer } from './pikoOffer'
 
 export { describeError }
@@ -310,11 +310,12 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const [keptImages] = useState<KeptImages>(() => new Map())
   // piko gone from this computer: the pictures waiting in the box, and
   // those of a message refused, are kept while the chat shows its line, and
-  // come back with the session's view once piko is (pikoGone.tsx).
+  // come back with the session's view once piko is (pikoGone.tsx). Said
+  // gone as the view closes (the line takes its place in the same render
+  // that learns it), not as it was last drawn.
   const said = usePikoSaid(sessionId, conversationId)
-  const keepGone = useRef(false)
-  keepGone.current ||= said === 'gone' || pikoGoneImages.has(sessionId)
-  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: keepGone.current ? { in: pikoGoneImages, as: sessionId } : undefined, onError: notify })
+  const keepGone = useCallback(() => pikoSaid(sessionId, conversationId) === 'gone', [sessionId, conversationId])
+  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: { in: pikoGoneImages, as: sessionId, when: keepGone }, onError: notify })
   const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, conversation.onEvent)
   const staleFor = useStaleFor(detail, connected)
   const page = usePwCodeComposer({
