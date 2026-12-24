@@ -1536,6 +1536,9 @@ type pwTurn struct {
 	cancel         context.CancelFunc
 	// ahead is the turn followed before it, nil for none.
 	ahead *pwTurn
+	// pikoMsg is piko's id for the message the turn began with, as its
+	// user_message event named it ("" until then).
+	pikoMsg string
 }
 
 // machineID is the id Check again names the turn's machine by.
@@ -1664,6 +1667,13 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 		t.begun()
 	}
 	switch str("type") {
+	case "user_message":
+		// The chat's message is marked with piko's id for it, by which the
+		// session's history is read for what else the turn took.
+		if id := str("messageId"); id != "" && t.id != "" && str("turnId") == t.id && t.pikoMsg == "" && t.parent != nil {
+			t.pikoMsg = id
+			t.m.Conv.MarkPikoTurn(t.convID, *t.parent, conversations.PikoMark{Turn: t.id, Message: id})
+		}
 	case "state":
 		t.m.Conv.SessionNamed(t.convID, t.link.Session, jsonv.String(jsonv.Path(ev, "state", "name")), jsonv.String(jsonv.Path(ev, "state", "autoName")))
 		if u := jsonv.String(jsonv.Path(ev, "state", "remoteUrl")); u != "" && u != t.link.URL {
