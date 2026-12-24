@@ -81,6 +81,8 @@ type Module struct {
 	Log    func(msg string, args ...any)
 	// LoginPath is the PATH of the person's login shell; tests replace it.
 	LoginPath func() string
+	// GOOS stands in for runtime.GOOS in tests.
+	GOOS string
 
 	loginMu      sync.Mutex
 	loginAt      time.Time
@@ -248,7 +250,7 @@ func (m *Module) chooseOnce(f string) bool {
 
 // pathLine is the PATH line for the folder pw goes in.
 func (m *Module) pathLine() PathLine {
-	return PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH")}, m.Dir())
+	return PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH"), GOOS: m.GOOS}, m.Dir())
 }
 
 // withRelease adds what Install would put here, from the platform's
@@ -358,7 +360,7 @@ func (m *Module) Start(r *http.Request, addPath bool) error {
 	}
 	go func() {
 		defer cancel()
-		notes, err := m.run(ctx, man, pl)
+		notes, login, err := m.run(ctx, man, pl)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.cancel = nil
@@ -371,7 +373,7 @@ func (m *Module) Start(r *http.Request, addPath bool) error {
 			m.log("piko: the install failed", "err", err.Error())
 			return
 		}
-		m.progress = Progress{Phase: PhaseDone, Version: man.ReleaseVersion, Notes: notes}
+		m.progress = Progress{Phase: PhaseDone, Version: man.ReleaseVersion, Notes: notes, LoginFile: login}
 	}()
 	return nil
 }
@@ -387,10 +389,10 @@ func (m *Module) Stop() bool {
 	return true
 }
 
-func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, error) {
+func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, string, error) {
 	src, err := m.source()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	report := func(p Progress) {
 		m.mu.Lock()
@@ -400,7 +402,7 @@ func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, 
 	}
 	in, err := Install(ctx, src, man, m.Dir(), report)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	m.log("piko: installed", "pw", in.PW, "version", in.Version, "piko", in.Piko)
 	if m.FindPW != nil {
@@ -411,16 +413,48 @@ func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, 
 	if in.PikoNote != "" {
 		notes = append(notes, Note{Phase: PhaseInstall, Text: in.PikoNote})
 	}
+	login := ""
 	if pl != nil {
 		report(Progress{Phase: PhasePath})
 		if err := pl.Add(); err != nil {
 			// pw is in place: a PATH line that could not be added does not
-			// undo it, and the dialog says so.
+			// undo it, and the dialog says so and gives the line.
 			m.log("piko: the PATH line was not added", "file", pl.File, "err", err.Error())
-			notes = append(notes, Note{Phase: PhasePath, Text: "The line was not added to " + pl.File + " (" + err.Error() + "). Add it yourself: " + pl.Line})
+			notes = append(notes, Note{Phase: PhasePath, Text: "The line was not added to " + pl.File + ": " + err.Error() + "."})
+		} else {
+			login = m.loginMisses(pl)
 		}
 	}
-	return notes, nil
+	return notes, login, nil
+}
+
+// loginMisses is, for bash outside macOS, the start file a login shell
+// reads where that shell does not find the folder with the line in
+// ~/.bashrc: the first of ~/.bash_profile, ~/.bash_login and ~/.profile
+// that is there, else ~/.profile. The login shell is asked once, as a
+// person's over ssh starts (login and interactive). One that cannot be
+// asked is not said to miss it, and no second file is written.
+func (m *Module) loginMisses(pl *PathLine) string {
+	goos := m.GOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if pl.Shell != "bash" || goos == "darwin" {
+		return ""
+	}
+	read := m.LoginPath
+	if read == nil {
+		read = func() string { return loginShellPath(m.Getenv("SHELL"), m.Home, true) }
+	}
+	if p := read(); p == "" || onPath(m.Dir(), p) {
+		return ""
+	}
+	for _, f := range []string{".bash_profile", ".bash_login", ".profile"} {
+		if _, err := os.Lstat(filepath.Join(m.Home, f)); err == nil {
+			return "~/" + f
+		}
+	}
+	return "~/.profile"
 }
 
 // Progress is the install's progress.

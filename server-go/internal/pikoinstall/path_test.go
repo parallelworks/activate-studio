@@ -73,24 +73,25 @@ func TestPathLineForBashOnAMac(t *testing.T) {
 	}
 }
 
-// A shell other than zsh, bash and fish gets no file: the line to copy.
+// A shell other than zsh, bash and fish gets the line to copy, and the file
+// to add it to only where which one the shell reads is certain.
 func TestPathLineForOtherShells(t *testing.T) {
 	skipNoShellFiles(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, ".local", "bin")
-	for shell, line := range map[string]string{
-		"/bin/tcsh": "set path = ( ~/'.local/bin' $path )  " + PathMark,
-		"/bin/csh":  "set path = ( ~/'.local/bin' $path )  " + PathMark,
-		"/bin/ksh":  `export PATH="$HOME/.local/bin:$PATH"  ` + PathMark,
-		"/bin/dash": `export PATH="$HOME/.local/bin:$PATH"  ` + PathMark,
-		"":          `export PATH="$HOME/.local/bin:$PATH"  ` + PathMark,
+	for shell, want := range map[string][2]string{
+		"/bin/tcsh": {"~/.tcshrc", "set path = ( ~/'.local/bin' $path )  " + PathMark},
+		"/bin/csh":  {"~/.cshrc", "set path = ( ~/'.local/bin' $path )  " + PathMark},
+		"/bin/ksh":  {"", `export PATH="$HOME/.local/bin:$PATH"  ` + PathMark},
+		"/bin/dash": {"", `export PATH="$HOME/.local/bin:$PATH"  ` + PathMark},
+		"":          {"", `export PATH="$HOME/.local/bin:$PATH"  ` + PathMark},
 	} {
 		s := shells(home, shell)
 		if shell == "" {
 			s.Shell = "/nonexistent/unknown"
 		}
 		p := PathFor(s, dir)
-		if !p.Copy || p.File != "" || p.Line != line {
+		if !p.Copy || p.File != want[0] || p.Line != want[1] {
 			t.Errorf("%q: %+v", shell, p)
 		}
 		if err := p.Add(); err != nil {
@@ -279,5 +280,54 @@ func TestPathLineFishKeepsTheirLines(t *testing.T) {
 	}
 	if b := string(mustRead(t, real)); b != "# theirs\n" {
 		t.Errorf("the linked file became %q", b)
+	}
+}
+
+// tcsh reads ~/.tcshrc, else ~/.cshrc: the file named is the one it reads.
+func TestPathLineTcshNamesTheFileItReads(t *testing.T) {
+	skipNoShellFiles(t)
+	for _, c := range []struct {
+		has  []string
+		want string
+	}{
+		{nil, "~/.tcshrc"},
+		{[]string{".cshrc"}, "~/.cshrc"},
+		{[]string{".cshrc", ".tcshrc"}, "~/.tcshrc"},
+	} {
+		home := t.TempDir()
+		for _, f := range c.has {
+			os.WriteFile(filepath.Join(home, f), []byte("# theirs\n"), 0o644)
+		}
+		if p := PathFor(shells(home, "/bin/tcsh"), "/x/bin"); p.File != c.want || !p.Copy {
+			t.Errorf("with %v: %+v", c.has, p)
+		}
+	}
+}
+
+// fish's conf.d that this account cannot write is as any file it cannot
+// write: the line to copy, into config.fish, which fish reads too; nothing
+// is written.
+func TestPathLineFishFolderNotWritable(t *testing.T) {
+	skipNoShellFiles(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root writes any folder")
+	}
+	home := t.TempDir()
+	conf := filepath.Join(home, ".config", "fish", "conf.d")
+	os.MkdirAll(conf, 0o755)
+	os.Chmod(conf, 0o555)
+	t.Cleanup(func() { os.Chmod(conf, 0o755) })
+	p := PathFor(shells(home, "/usr/bin/fish"), filepath.Join(home, ".local", "bin"))
+	if !p.Copy || p.File != "~/.config/fish/config.fish" || !strings.HasPrefix(p.Line, "fish_add_path") {
+		t.Fatalf("%+v", p)
+	}
+	if err := p.Add(); err != nil {
+		t.Fatal(err)
+	}
+	if es, _ := os.ReadDir(conf); len(es) != 0 {
+		t.Errorf("written in conf.d: %v", es)
+	}
+	if fileExists(filepath.Join(home, ".config", "fish", "config.fish")) {
+		t.Error("config.fish was written")
 	}
 }

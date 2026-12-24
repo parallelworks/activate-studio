@@ -307,7 +307,7 @@ func TestDoneSaysWhatDidNotHappen(t *testing.T) {
 	if p.Notes[0].Phase != PhaseInstall || !strings.Contains(p.Notes[0].Text, "pw piko") {
 		t.Errorf("the piko note: %+v", p.Notes[0])
 	}
-	if p.Notes[1].Phase != PhasePath || !strings.Contains(p.Notes[1].Text, "Add it yourself: export PATH=") {
+	if p.Notes[1].Phase != PhasePath || p.Notes[1].Text != "The line was not added to ~/.zshrc: ~/.zshrc is not a plain file, so it was left as it is." || p.LoginFile != "" {
 		t.Errorf("the PATH note: %+v", p.Notes[1])
 	}
 }
@@ -477,5 +477,111 @@ func TestLoginShellReadHoldsNoOne(t *testing.T) {
 	}
 	if n := chose.Load(); n != 1 {
 		t.Errorf("Choose ran %d times", n)
+	}
+}
+
+// bash outside macOS: the line goes in ~/.bashrc, and the login shell is
+// asked once after it is in. Where it does not find the folder, the done
+// progress names the login file it reads; nothing else is written.
+func TestDoneNamesTheLoginFileThatMisses(t *testing.T) {
+	skipWindows(t)
+	for _, c := range []struct {
+		name, shell, goos string
+		has               []string
+		finds             bool
+		want              string
+	}{
+		{"no login files", "/bin/bash", "linux", nil, false, "~/.profile"},
+		{"a .bash_login only", "/bin/bash", "linux", []string{".bash_login"}, false, "~/.bash_login"},
+		{"the first that is there", "/bin/bash", "linux", []string{".bash_profile", ".profile"}, false, "~/.bash_profile"},
+		{"a login shell finds it", "/bin/bash", "linux", []string{".profile"}, true, ""},
+		{"zsh reads .zshrc in a login shell", "/bin/zsh", "linux", nil, false, ""},
+		{"bash on a Mac writes the login file", "/bin/bash", "darwin", nil, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newStand(t, []byte("pw"))
+			s.trust(t)
+			m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on", "SHELL": c.shell})
+			m.GOOS = c.goos
+			m.sourceFor = func() (*Source, error) { return s.src, nil }
+			mux := http.NewServeMux()
+			m.Routes(mux)
+			for _, f := range c.has {
+				os.WriteFile(filepath.Join(m.Home, f), []byte("# theirs\n"), 0o644)
+			}
+			asked := 0
+			m.LoginPath = func() string {
+				if m.Progress().Phase == PhasePath {
+					asked++ // the ask after the line is in, not the offer's own
+				}
+				if c.finds {
+					return m.Dir() + ":/usr/bin:/bin"
+				}
+				return "/usr/bin:/bin"
+			}
+			call(mux, "POST", "/api/piko/install", `{"install":true,"addPath":true}`)
+			p := wait(t, m)
+			if p.Phase != PhaseDone || p.LoginFile != c.want || len(p.Notes) != 0 {
+				t.Errorf("%+v", p)
+			}
+			if c.shell == "/bin/bash" && c.goos == "linux" && asked != 1 {
+				t.Errorf("the login shell was asked %d times", asked)
+			}
+			if c.goos == "darwin" {
+				// A Terminal window on a Mac starts a login bash: the line goes
+				// in its login file, and no shell is asked.
+				if b := string(mustRead(t, filepath.Join(m.Home, ".bash_profile"))); !strings.Contains(b, PathMark) {
+					t.Errorf(".bash_profile: %q", b)
+				}
+				return
+			}
+			for _, f := range []string{".bash_profile", ".bash_login", ".profile"} {
+				if b, err := os.ReadFile(filepath.Join(m.Home, f)); err == nil && string(b) != "# theirs\n" {
+					t.Errorf("%s was written: %q", f, b)
+				}
+			}
+			if c.shell == "/bin/bash" && !strings.Contains(string(mustRead(t, filepath.Join(m.Home, ".bashrc"))), PathMark) {
+				t.Error("the line is not in ~/.bashrc")
+			}
+		})
+	}
+}
+
+// A login shell that cannot be asked is not said to miss the folder.
+func TestDoneSaysNothingOfALoginShellNotAsked(t *testing.T) {
+	skipWindows(t)
+	s := newStand(t, []byte("pw"))
+	s.trust(t)
+	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on", "SHELL": "/bin/bash"})
+	m.GOOS = "linux"
+	m.sourceFor = func() (*Source, error) { return s.src, nil }
+	mux := http.NewServeMux()
+	m.Routes(mux)
+	call(mux, "POST", "/api/piko/install", `{"install":true,"addPath":true}`)
+	if p := wait(t, m); p.Phase != PhaseDone || p.LoginFile != "" {
+		t.Errorf("%+v", p)
+	}
+}
+
+// The real login bash, asked as a login over ssh starts: a ~/.profile that
+// reads a ~/.bashrc whose first lines stop a shell that is not interactive
+// finds the line; with no login file it does not.
+func TestLoginBashIsAskedAsOverSSH(t *testing.T) {
+	skipWindows(t)
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".local", "bin")
+	line := `export PATH="$HOME/.local/bin:$PATH"  ` + PathMark + "\n"
+	os.WriteFile(filepath.Join(home, ".bashrc"), []byte("case $- in *i*) ;; *) return;; esac\n"+line), 0o644)
+	if p := loginShellPath(bash, home, true); onPath(dir, p) {
+		t.Errorf("with no login file a login bash found it: %q", p)
+	}
+	os.WriteFile(filepath.Join(home, ".profile"), []byte(". \"$HOME/.bashrc\"\n"), 0o644)
+	if p := loginShellPath(bash, home, true); !onPath(dir, p) {
+		t.Errorf("a .profile that reads .bashrc: %q", p)
 	}
 }

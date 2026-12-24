@@ -63,6 +63,9 @@ export interface PikoInstallProgress {
   version?: string
   /** What did not happen as asked, by phase. */
   notes?: { phase: string; text: string }[]
+  /** The login file (~/.profile and the like) a login shell reads where,
+   *  with the line in ~/.bashrc, it still does not find piko. */
+  loginFile?: string
 }
 
 /** Sent when the state may have changed: an install, an endpoint saved. */

@@ -15,7 +15,12 @@ import (
 
 // LoginShellPath is the PATH a login shell of shell ends with, or "" where
 // it cannot be read in three seconds. zsh, bash, sh and fish are asked.
-func LoginShellPath(shell, home string) string {
+func LoginShellPath(shell, home string) string { return loginShellPath(shell, home, false) }
+
+// loginShellPath is LoginShellPath, with bash interactive too where asked:
+// a login over ssh is both, and a ~/.profile that reads ~/.bashrc reaches
+// its end only then.
+func loginShellPath(shell, home string, interactive bool) string {
 	if shell == "" {
 		shell = loginShell()
 	}
@@ -25,6 +30,9 @@ func LoginShellPath(shell, home string) string {
 		args = []string{"-l", "-c", "string join : $PATH"}
 	case "zsh", "bash", "sh", "dash", "ksh":
 		args = []string{"-l", "-c", `printf '%s' "$PATH"`}
+		if interactive && filepath.Base(shell) == "bash" {
+			args = []string{"-l", "-i", "-c", `printf '%s' "$PATH"`}
+		}
 	default:
 		return ""
 	}
