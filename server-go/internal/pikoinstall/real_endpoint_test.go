@@ -200,6 +200,8 @@ func endpointTrial(t *testing.T, m *Module, pw string, keychain bool) {
 		t.Logf("item gone, piko's list: %v %.600s", err, out)
 		list, err := m.Endpoints()
 		t.Logf("item gone, the Studio's list: %+v %v", list, err)
+		models, failed, err := m.Models(ctx)
+		t.Logf("item gone, the picker's list: %+v %+v %v", models, failed, err)
 		t.Logf("item gone, a chat: %s", daemonSays(t, env, pw, name))
 		step("hand over again", func() error { _, err := m.Hand(ctx, e, ""); return err })
 		if now := keychainItems(name); len(now) != 1 {

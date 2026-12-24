@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,6 +48,21 @@ elif cmd == "remove":
     del d[args[0]]
 elif cmd == "auth":
     pass
+elif cmd == "list":
+    import time
+    # As piko: fixed models, else the endpoint's; one that does not answer
+    # is said on standard error, and the rest listed.
+    for name, e in sorted(d.items()):
+        if "slow" in e.get("url", ""): time.sleep(3)
+        if "nokey" in e.get("url", ""):
+            # As piko 0.9.0 with its Keychain item gone: the list stops.
+            print("2026-12-23T11:15:07Z [ERROR] %s: inference server credential is unavailable on the session host" % name, file=sys.stderr)
+            sys.exit(1)
+        if not e.get("models") and "down" in e.get("url", ""):
+            print("%s: model discovery request failed" % name, file=sys.stderr)
+        for md in e.get("models", []) or [{"id": "found"}] * ("up" in e.get("url", "")):
+            print("inference-server/%s/%s" % (name, md["id"]))
+    sys.exit(0)
 json.dump(d, open(f, "w"), indent=2)
 PY
 `
@@ -679,5 +695,203 @@ func TestHandingOverAgainGivesTheKeyAgain(t *testing.T) {
 	tok, _ := os.ReadFile(b.m.readHanded()["lab"].File)
 	if !strings.Contains(calls, "auth lab|tok-secret-1|") && strings.TrimSpace(string(tok)) != "tok-secret-1" {
 		t.Fatalf("the key was not given again: %q", calls)
+	}
+}
+
+// The models of piko's list, under each endpoint's host, as piko lists
+// them; none where piko is not here.
+func TestEndpointModelsForThePicker(t *testing.T) {
+	skipWindows(t)
+	b := newEndpointBed(t, "")
+	mux := b.routed(t, nil)
+	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
+	os.WriteFile(b.m.ListFile(), []byte(`{"lab": {"url": "https://lab.example.org/v1", "models": [{"id": "coder"}, {"id": "Qwen/Qwen3-Coder"}]}, "box": {"url": "http://10.0.0.5:8000/v1", "models": [{"id": "fast"}]}}`), 0o600)
+	w := call(mux, "GET", "/api/piko/models", "")
+	var got struct{ Models []EndpointModel }
+	json.Unmarshal(w.Body.Bytes(), &got)
+	want := []EndpointModel{
+		{ID: "inference-server/box/fast", Model: "fast", Endpoint: "box", Host: "10.0.0.5:8000"},
+		{ID: "inference-server/lab/coder", Model: "coder", Endpoint: "lab", Host: "lab.example.org"},
+		{ID: "inference-server/lab/Qwen/Qwen3-Coder", Model: "Qwen/Qwen3-Coder", Endpoint: "lab", Host: "lab.example.org"},
+	}
+	if !slices.Equal(got.Models, want) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	b.m.FindPW = func() string { return "" }
+	if w := call(mux, "GET", "/api/piko/models", ""); !strings.Contains(w.Body.String(), `"models":[]`) {
+		t.Fatalf("without piko: %s", w.Body)
+	}
+}
+
+// One endpoint that does not answer hides no other's models, and is said
+// in its own entry; piko slower than the limit gives the fixed models and
+// says the rest did not answer, within the limit; and piko's commands are
+// given the person's proxy and certificate settings, as the endpoint
+// daemon is.
+func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
+	skipWindows(t)
+	b := newEndpointBed(t, "")
+	mux := b.routed(t, nil)
+	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
+	os.WriteFile(b.m.ListFile(), []byte(`{"lab": {"url": "https://lab.up.example/v1"}, "box": {"url": "https://box.down.example/v1"}, "pin": {"url": "https://pin.example/v1", "models": [{"id": "fixed"}]}}`), 0o600)
+	var got struct {
+		Models []EndpointModel
+		Failed []EndpointError
+	}
+	json.Unmarshal(call(mux, "GET", "/api/piko/models", "").Body.Bytes(), &got)
+	ids := []string{}
+	for _, x := range got.Models {
+		ids = append(ids, x.ID)
+	}
+	if !slices.Equal(ids, []string{"inference-server/lab/found", "inference-server/pin/fixed"}) ||
+		len(got.Failed) != 1 || got.Failed[0].Endpoint != "box" || got.Failed[0].Error != "box.down.example did not list its models: model discovery request failed" {
+		t.Fatalf("%+v", got)
+	}
+	was := ListLimit
+	ListLimit = time.Second
+	t.Cleanup(func() { ListLimit = was })
+	os.WriteFile(b.m.ListFile(), []byte(`{"lab": {"url": "https://lab.slow.example/v1"}, "pin": {"url": "https://pin.example/v1", "models": [{"id": "fixed"}]}}`), 0o600)
+	start := time.Now()
+	got.Models, got.Failed = nil, nil
+	json.Unmarshal(call(mux, "GET", "/api/piko/models", "").Body.Bytes(), &got)
+	if time.Since(start) > 2500*time.Millisecond {
+		t.Fatalf("waited %s", time.Since(start))
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "inference-server/pin/fixed" || len(got.Failed) != 1 || !strings.Contains(got.Failed[0].Error, "lab.slow.example did not list its models within 1s") {
+		t.Fatalf("slow: %+v", got)
+	}
+	// piko's list stops whole at an endpoint whose key it cannot read: that
+	// one says how to give it again (in Settings where the Studio gave it,
+	// piko's command where the person added it), the endpoints before it
+	// and those with fixed models are listed, and one it did not get to says
+	// so.
+	os.WriteFile(b.m.ListFile(), []byte(`{"a": {"url": "https://a.up.example/v1"}, "b": {"url": "https://b.nokey.example/v1"}, "c": {"url": "https://c.up.example/v1"}, "d": {"url": "https://d.example/v1", "models": [{"id": "fixed"}]}}`), 0o600)
+	got.Models, got.Failed = nil, nil
+	json.Unmarshal(call(mux, "GET", "/api/piko/models", "").Body.Bytes(), &got)
+	ids = ids[:0]
+	for _, x := range got.Models {
+		ids = append(ids, x.ID)
+	}
+	said := map[string]string{}
+	for _, f := range got.Failed {
+		said[f.Endpoint] = f.Error
+	}
+	if !slices.Equal(ids, []string{"inference-server/d/fixed"}) || len(said) != 3 ||
+		said["b"] != "piko has no key for b on this computer now. Run pw piko inference-servers auth b" ||
+		said["a"] != "Not read, because piko stopped at b." || said["c"] != "Not read, because piko stopped at b." {
+		t.Fatalf("no key: %+v", got)
+	}
+	if s := NoKey("lab", true); s != "piko has no key for lab on this computer now. Give it the key again in Settings, piko." {
+		t.Errorf("handed over: %q", s)
+	}
+	// The proxy and certificate settings reach piko's commands; the
+	// Studio's keys do not.
+	env := map[string]string{"HOME": b.home, "PATH": "/usr/bin:/bin", "HTTPS_PROXY": "http://proxy.example:3128", "SSL_CERT_FILE": "/etc/ca.pem", "PW_API_KEY": "pwt_studio"}
+	b.m.Getenv = func(k string) string { return env[k] }
+	got2 := strings.Join(b.m.commandEnv(), "\n")
+	if !strings.Contains(got2, "HTTPS_PROXY=http://proxy.example:3128") || !strings.Contains(got2, "SSL_CERT_FILE=/etc/ca.pem") || strings.Contains(got2, "PW_API_KEY") {
+		t.Fatalf("%s", got2)
+	}
+}
+
+// piko reads the address at each call to the model, so piko's entry
+// changes address or models only while no chat on the endpoint answers: a
+// change waits, said in the offer, and is made once they end; a newer one
+// goes instead; a new key alone does not wait; and a hand-over while one
+// answers is done after it.
+func TestFollowWaitsForTheEndpointsChats(t *testing.T) {
+	was, wasLimit := IdlePoll, IdleLimit
+	IdlePoll = 20 * time.Millisecond
+	t.Cleanup(func() { IdlePoll, IdleLimit = was, wasLimit })
+	b := newEndpointBed(t, "")
+	b.m.keychainHere = true
+	ctx := context.Background()
+	if _, err := b.m.Hand(ctx, lab, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.calls(t)
+	var busy atomic.Bool
+	busy.Store(true)
+	b.m.EndpointIdle = func(context.Context) bool { return !busy.Load() }
+	mux := b.routed(t, nil)
+	moved := lab
+	moved.URL = "https://lab2.example.org/v1"
+	b.m.StudioEndpoint = func() *StudioEndpoint { c := moved; return &c }
+	b.m.FollowLater(func() *StudioEndpoint { c := moved; return &c })
+	time.Sleep(200 * time.Millisecond)
+	if calls := b.calls(t); calls[0] != "" {
+		t.Fatalf("changed while a chat answers: %q", calls)
+	}
+	var v endpointsView
+	json.Unmarshal(call(mux, "GET", "/api/piko/endpoints", "").Body.Bytes(), &v)
+	if v.Studio == nil || !strings.Contains(v.Studio.Waiting, "when the chats on it finish") {
+		t.Fatalf("not said: %+v", v.Studio)
+	}
+	// A newer change while it waits goes instead.
+	newer := moved
+	newer.URL = "https://lab3.example.org/v1"
+	b.m.FollowLater(func() *StudioEndpoint { c := newer; return &c })
+	time.Sleep(100 * time.Millisecond)
+	busy.Store(false)
+	if !b.m.Settled(10 * time.Second) {
+		t.Fatal("not settled")
+	}
+	if l := b.list(t); l["lab"]["url"] != "https://lab3.example.org/v1" {
+		t.Fatalf("after the chats ended: %v", l)
+	}
+	v = endpointsView{}
+	json.Unmarshal(call(mux, "GET", "/api/piko/endpoints", "").Body.Bytes(), &v)
+	if v.Studio.Waiting != "" {
+		t.Fatalf("still said waiting: %+v", v.Studio)
+	}
+	b.calls(t)
+	// A new key alone changes no address: it does not wait.
+	busy.Store(true)
+	rekeyed := newer
+	rekeyed.Token = "tok-new"
+	b.m.FollowLater(func() *StudioEndpoint { c := rekeyed; return &c })
+	settled := b.m.Settled(10 * time.Second)
+	calls := strings.Join(b.calls(t), "\n")
+	tok, _ := os.ReadFile(b.m.readHanded()["lab"].File)
+	if !settled || !strings.Contains(calls, "auth lab|tok-new|") && strings.TrimSpace(string(tok)) != "tok-new" {
+		t.Fatalf("a new key waited: %q %q", calls, tok)
+	}
+	// A hand-over with a new address while a chat answers: done after.
+	other := rekeyed
+	other.URL = "https://lab4.example.org/v1"
+	if name, err := b.m.Hand(ctx, other, ""); err != nil || name != "lab" {
+		t.Fatalf("hand: %q %v", name, err)
+	}
+	if l := b.list(t); l["lab"]["url"] != "https://lab3.example.org/v1" {
+		t.Fatalf("changed while a chat answers: %v", l)
+	}
+	busy.Store(false)
+	if !b.m.Settled(10*time.Second) || b.list(t)["lab"]["url"] != "https://lab4.example.org/v1" {
+		t.Fatalf("after: %v", b.list(t))
+	}
+	// Chats that answer for longer than the limit: said, not done.
+	IdleLimit = 50 * time.Millisecond
+	busy.Store(true)
+	last := other
+	last.URL = "https://lab5.example.org/v1"
+	b.m.FollowLater(func() *StudioEndpoint { c := last; return &c })
+	if !b.m.Settled(10*time.Second) || !strings.Contains(b.m.FollowError(), "were answering for") || b.list(t)["lab"]["url"] != "https://lab4.example.org/v1" {
+		t.Fatalf("over the limit: %q %v", b.m.FollowError(), b.list(t))
+	}
+}
+
+// piko's words for a key it cannot read, on both systems, are known; other
+// errors are not taken for it.
+func TestKeyUnread(t *testing.T) {
+	for text, want := range map[string]bool{
+		"2026-12-23T11:15:07Z [ERROR] trial: inference server credential is unavailable on the session host":   true,
+		"stream error: could not read the inference server token from the OS credential store on this host":    true,
+		"stream error: could not read the inference server credential file on this host":                       true,
+		"stream error: executing request: Post \"http://127.0.0.1:1/v1/chat/completions\": connection refused": false,
+		"API error 401 Unauthorized: {\"error\":{\"message\":\"bad token\"}}":                                  false,
+	} {
+		if KeyUnread(text) != want {
+			t.Errorf("%q: %v", text, !want)
+		}
 	}
 }

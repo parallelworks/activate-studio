@@ -180,6 +180,10 @@ func New(a *app.App) *Module {
 	m.made = newRenderStore(a.Cfg.IndexBase)
 	m.Keys = modelkeys.New(a.Cfg.IndexBase, a.Cfg.AuthEnabled)
 	pikoinstall.Of(a).StudioEndpoint = m.studioEndpointForPiko
+	pikoinstall.Of(a).EndpointIdle = func(ctx context.Context) bool {
+		s := pwSites()
+		return s == nil || s.Daemon.EndpointSessionsIdle(ctx)
+	}
 	// A removal of piko's entry that a stop came before is done now.
 	if pk := pikoinstall.Of(a); pk.On() && !a.Cfg.AuthEnabled() {
 		pk.RemoveNoted()
@@ -389,6 +393,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.pwcodeRoutes(h)
 	m.harnessRoutes(h)
 	m.pwcodeContinueRoutes(h)
+	m.pwcodeEndpointRoutes(h)
 	m.pwcodeProxyRoutes(h)
 	m.pwcodeStartRoutes(h)
 	m.pwcodeSignInRoutes(h)

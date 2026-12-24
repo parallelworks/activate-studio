@@ -19,6 +19,7 @@ import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ow
 import { firstMessageStart } from './pwcode/newChatStart'
 import { askedAgent, askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
+import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
@@ -253,6 +254,11 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         model = payload.model ?? null
         if (payload.messageId) { messageId = payload.messageId; handlers.onMessageId?.(payload.messageId) }
         break
+      case 'pwcode_endpoint_key':
+        // piko has no key for the chat's endpoint: the way to give it again
+        // is over the composer (EndpointStopNotice).
+        if (payload.name) setEndpointStop(req.conversationId, { kind: 'noKey', name: String(payload.name), ours: !!payload.ours, message: String(payload.message ?? '') })
+        break
       case 'pwcode_signin':
         // pw code there is not signed in to ACTIVATE: the chat says what to
         // do, with Check again (PWCodeSignInNotice).
@@ -267,6 +273,12 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
           // the composer; the error says it in a line.
           errorMessage = String(payload.message ?? '').split(/\n\s*\n/)[0] || errorMessage
           window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: req.conversationId, signIn: payload.signIn } }))
+        }
+        {
+          // Not sent: the chat's endpoint moved in piko's list, or its
+          // daemon found a sign-in (EndpointStopNotice).
+          const stop = endpointStopOf(payload)
+          if (stop) setEndpointStop(req.conversationId, stop)
         }
         if (payload.platform) {
           // Not sent: pw code there is not on this Studio's platform. The

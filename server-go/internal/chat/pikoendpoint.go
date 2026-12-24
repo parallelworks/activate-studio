@@ -32,8 +32,33 @@ func (m *Module) followPikoEndpoint() {
 	pk.FollowLater(m.studioEndpointForPiko)
 }
 
+// linkedEndpointURL is the endpoint and address the chat whose session is
+// session keeps in its link: what the endpoint daemon's sends are compared
+// with where the addresses kept beside it are lost.
+func (m *Module) linkedEndpointURL(session string) (name, u string) {
+	for _, c := range m.Conv.List() {
+		if l := c.PWCode; l != nil && l.Session == session && l.Endpoint != "" {
+			return l.Endpoint, l.EndpointURL
+		}
+	}
+	return "", ""
+}
+
 // removePikoEndpoint takes away the entry the Studio gave piko, on the
 // person's own removal of the Studio's endpoint.
+// pikoNoKey is what a chat on endpoint name says when piko could not read
+// its key, and whether the Studio handed it over (then it can give it
+// again).
+func (m *Module) pikoNoKey(name string) (string, bool) {
+	ours := false
+	if list, err := pikoinstall.Of(m.A).Endpoints(); err == nil {
+		for _, e := range list {
+			ours = ours || e.Name == name && e.Ours
+		}
+	}
+	return pikoinstall.NoKey(name, ours), ours
+}
+
 func (m *Module) removePikoEndpoint() {
 	pk := pikoinstall.Of(m.A)
 	if m.A.Cfg.AuthEnabled() || !pk.On() || pk.Handed() == "" {

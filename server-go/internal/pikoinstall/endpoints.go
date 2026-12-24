@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
 // Endpoint is one entry of piko's own list (pw's
@@ -234,6 +235,11 @@ func (m *Module) Hand(ctx context.Context, e StudioEndpoint, name string) (strin
 			m.writeHanded(all)
 		}
 		err := m.follow(ctx, &e)
+		if errors.Is(err, errEndpointBusy) {
+			// After the chats on it end, in the background.
+			m.FollowLater(func() *StudioEndpoint { c := e; return &c })
+			return have, nil
+		}
 		m.followed(err, "piko still has this endpoint as it was before")
 		return have, err
 	}
@@ -377,6 +383,13 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 		m.setSum(name, sumOf(*e))
 		return nil
 	}
+	// piko reads the address at each call to the model: a turn running on
+	// the endpoint would go on at the new one unasked, or find none while
+	// the entry is made again. So only with no session of the endpoint
+	// daemon running.
+	if m.EndpointIdle != nil && !m.EndpointIdle(ctx) {
+		return errEndpointBusy
+	}
 	if err := m.remove(ctx, name); err != nil {
 		return fmt.Errorf("piko still has this endpoint as it was before: %w", err)
 	}
@@ -421,8 +434,63 @@ func (m *Module) FollowLater(get func() *StudioEndpoint) {
 		if removing && e != nil {
 			m.noteRemove(false)
 		}
-		return m.Follow(ctx, e)
+		return m.followWhenIdle(ctx, func() *StudioEndpoint { return e })
 	})
+}
+
+// errEndpointBusy: a session of the endpoint daemon is running.
+var errEndpointBusy = errors.New("a chat on piko's endpoint is answering")
+
+// IdlePoll is how often a change waiting for the endpoint's chats looks
+// again; IdleLimit how long it waits before it says it did not happen.
+var (
+	IdlePoll  = 2 * time.Second
+	IdleLimit = 30 * time.Minute
+)
+
+// followWhenIdle is Follow, waiting while a chat on the endpoint answers
+// (said in the offer as waiting); a newer change, there meanwhile, goes
+// instead.
+func (m *Module) followWhenIdle(ctx context.Context, get func() *StudioEndpoint) error {
+	defer m.setWaiting("")
+	start := time.Now()
+	for {
+		step, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		err := m.Follow(step, get())
+		cancel()
+		if !errors.Is(err, errEndpointBusy) {
+			return err
+		}
+		m.setWaiting("piko's entry of your endpoint changes when the chats on it finish their turns.")
+		if time.Since(start) > IdleLimit {
+			return fmt.Errorf("piko still has this endpoint as it was before: chats on it were answering for %s; hand it over again to try once they end", IdleLimit)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(IdlePoll):
+		}
+		m.followMu.Lock()
+		newer := m.followNext != nil
+		m.followMu.Unlock()
+		if newer {
+			return nil
+		}
+	}
+}
+
+func (m *Module) setWaiting(s string) {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	m.followWaiting = s
+}
+
+// FollowWaiting is the change of piko's entry that waits for the chats on
+// the endpoint, "" for none.
+func (m *Module) FollowWaiting() string {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	return m.followWaiting
 }
 
 // RemoveHandedLater is RemoveHanded in the background, as FollowLater. It
@@ -436,6 +504,8 @@ func (m *Module) RemoveHandedLater() {
 // removeIfNoted is the removal in the background: only while it is still
 // noted, so a hand-over made since keeps its entry.
 func (m *Module) removeIfNoted(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	listMu.Lock()
 	defer listMu.Unlock()
 	name := m.Handed()
@@ -502,9 +572,9 @@ func (m *Module) later(removing bool, op func(context.Context) error) {
 			if holdFollow != nil {
 				holdFollow()
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			err := op(ctx)
-			cancel()
+			// Each change sets its own limits: one may wait for the
+			// endpoint's chats.
+			err := op(context.Background())
 			m.followed(err, "")
 			if err != nil {
 				m.log("piko: its entry of the Studio's endpoint did not follow it", "error", err)
@@ -629,36 +699,56 @@ func writeFileAtomic(f string, b []byte, dirMode, mode os.FileMode) error {
 // input, with none of the Studio's keys or platform variables in its
 // environment: what it is given is the whole of what it learns.
 func (m *Module) inference(ctx context.Context, stdin string, args ...string) error {
+	_, err := m.runPiko(ctx, stdin, args...)
+	return err
+}
+
+// inferenceOutput is inference's standard output.
+func (m *Module) inferenceOutput(ctx context.Context, args ...string) (string, error) {
+	return m.runPiko(ctx, "", args...)
+}
+
+func (m *Module) runPiko(ctx context.Context, stdin string, args ...string) (string, error) {
+	out, _, err := m.runPikoAll(ctx, 30*time.Second, stdin, args...)
+	return out, err
+}
+
+// runPikoAll is runPiko with a limit of its own, giving what piko wrote on
+// its standard error too. A command that took longer is an error that is
+// context.DeadlineExceeded.
+func (m *Module) runPikoAll(ctx context.Context, limit time.Duration, stdin string, args ...string) (string, string, error) {
 	pw := ""
 	if m.FindPW != nil {
 		pw = m.FindPW()
 	}
 	if pw == "" {
-		return errors.New("piko is not on this computer")
+		return "", "", errors.New("piko is not on this computer")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, pw, append([]string{"piko", "inference-servers"}, args...)...)
 	cmd.Env = m.commandEnv()
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.WaitDelay = WaitDelay
 	ownSession(cmd)
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
+	var out, errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errs
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if ctx.Err() != nil {
-			return fmt.Errorf("piko did not answer within 30 s: %s", strings.Join(args[:1], " "))
+			return "", "", fmt.Errorf("piko did not answer within %s: %s: %w", limit, strings.Join(args[:1], " "), context.DeadlineExceeded)
 		}
-		return fmt.Errorf("piko refused it: %s", lastLine(out.String(), err))
+		return out.String(), errs.String(), fmt.Errorf("piko refused it: %s", lastLine(out.String()+errs.String(), err))
 	}
-	return nil
+	return out.String(), errs.String(), nil
 }
 
-// commandEnv is what a piko command the Studio runs is given.
+// commandEnv is what a piko command the Studio runs is given: what the
+// endpoint daemon is given (pwcode.EndpointEnvKeys), with the person's
+// proxy and certificate settings, since piko's list asks the endpoints;
+// and the session bus a Linux credential store is reached by.
 func (m *Module) commandEnv() []string {
 	var env []string
-	for _, k := range []string{"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR",
-		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+	for _, k := range append(slices.Clone(pwcode.EndpointEnvKeys), "DBUS_SESSION_BUS_ADDRESS") {
 		if v := m.Getenv(k); v != "" {
 			env = append(env, k+"="+v)
 		}
@@ -794,4 +884,159 @@ func onHosts(host string, hosts []string) bool {
 		}
 	}
 	return false
+}
+
+// EndpointModel is one model of an entry of piko's list, as a picker
+// shows it: under its endpoint's host.
+type EndpointModel struct {
+	// ID is the model as piko names it: inference-server/<name>/<model>.
+	ID       string `json:"id"`
+	Model    string `json:"model"`
+	Endpoint string `json:"endpoint"`
+	Host     string `json:"host"`
+}
+
+// ListLimit is how long the picker's list waits for piko: its list asks
+// every endpoint without fixed models for them.
+var ListLimit = 10 * time.Second
+
+// EndpointError is an endpoint of piko's list that did not list its models.
+type EndpointError struct {
+	Endpoint string `json:"endpoint"`
+	Host     string `json:"host"`
+	Error    string `json:"error"`
+}
+
+// Models is every model of piko's list, as `pw piko inference-servers
+// list` gives them: an entry's fixed models, or the ones its endpoint
+// lists, which piko asks it for each time. An endpoint that did not answer
+// is in failed, with what piko said, and hides no other's models; where
+// piko takes longer than ListLimit, the fixed models are given and every
+// other endpoint is said not to have answered.
+func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []EndpointError, err error) {
+	list, err := m.Endpoints()
+	if err != nil || len(list) == 0 {
+		return nil, nil, err
+	}
+	hosts := map[string]string{}
+	for _, e := range list {
+		hosts[e.Name] = e.Host
+	}
+	out, errs, err := m.runPikoAll(ctx, ListLimit, "", "list")
+	// fixedOnly is the list's fixed models, and each other endpoint said in
+	// its own entry with why.
+	fixedOnly := func(why func(e Endpoint) string) ([]EndpointModel, []EndpointError, error) {
+		for _, e := range list {
+			if w := why(e); w != "" || len(e.Models) == 0 {
+				if w == "" {
+					w = e.Host + "'s models were not read."
+				}
+				failed = append(failed, EndpointError{e.Name, e.Host, w})
+				if len(e.Models) == 0 {
+					continue
+				}
+			}
+			for _, md := range e.Models {
+				models = append(models, EndpointModel{ID: "inference-server/" + e.Name + "/" + md, Model: md, Endpoint: e.Name, Host: e.Host})
+			}
+		}
+		return models, failed, nil
+	}
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return fixedOnly(func(e Endpoint) string {
+			if len(e.Models) > 0 {
+				return ""
+			}
+			return e.Host + " did not list its models within " + ListLimit.String() + "."
+		})
+	}
+	if err != nil {
+		// piko's list stops whole at an endpoint it cannot use (one whose
+		// key is gone from the Keychain, say): that one is said, and the
+		// rest give their fixed models.
+		said, at := listErrors(errs+"\n"+out, list)
+		if len(said) == 0 {
+			return nil, nil, err
+		}
+		return fixedOnly(func(e Endpoint) string {
+			if w := said[e.Name]; w != "" {
+				return w
+			}
+			if len(e.Models) > 0 {
+				return ""
+			}
+			return "Not read, because piko stopped at " + at + "."
+		})
+	}
+	for _, line := range strings.Split(out, "\n") {
+		id := strings.TrimSpace(line)
+		rest, ok := strings.CutPrefix(id, "inference-server/")
+		if !ok {
+			continue
+		}
+		name, model, ok := strings.Cut(rest, "/")
+		if !ok || model == "" || hosts[name] == "" {
+			continue
+		}
+		models = append(models, EndpointModel{ID: id, Model: model, Endpoint: name, Host: hosts[name]})
+	}
+	said, _ := listErrors(errs, list)
+	for _, e := range list {
+		if w := said[e.Name]; w != "" {
+			failed = append(failed, EndpointError{e.Name, e.Host, w})
+		}
+	}
+	return models, failed, nil
+}
+
+// listErrors is what piko's list said of each endpoint it could not use
+// ("<name>: <why>" on its standard error), in words for the person, and the
+// first of them by name. A key piko cannot read now says how to put it
+// right: given again in Settings where the Studio gave it, piko's own
+// command for an entry the person added in a terminal.
+func listErrors(errs string, list []Endpoint) (said map[string]string, at string) {
+	said = map[string]string{}
+	hosts, ours := map[string]string{}, map[string]bool{}
+	for _, e := range list {
+		hosts[e.Name], ours[e.Name] = e.Host, e.Ours
+	}
+	for _, line := range strings.Split(errs, "\n") {
+		line = strings.TrimSpace(line)
+		if j := strings.Index(line, "] "); j >= 0 && strings.HasPrefix(line, "20") {
+			line = line[j+2:]
+		}
+		name, why, ok := strings.Cut(line, ": ")
+		if !ok || hosts[name] == "" || said[name] != "" {
+			continue
+		}
+		if at == "" {
+			at = name
+		}
+		said[name] = hosts[name] + " did not list its models: " + why
+		if KeyUnread(why) {
+			said[name] = NoKey(name, ours[name])
+		}
+	}
+	return said, at
+}
+
+// KeyUnread says whether piko's error is that it could not read an
+// endpoint's key (its Keychain item or its key file removed by hand), as
+// pw v8.3.0 says it: the list's "credential is unavailable", a turn's
+// "could not read the inference server token from the OS credential store"
+// (macOS) or "… credential file" (Linux).
+func KeyUnread(text string) bool {
+	low := strings.ToLower(text)
+	return strings.Contains(low, "inference server credential is unavailable") || strings.Contains(low, "could not read the inference server token") ||
+		strings.Contains(low, "could not read the inference server credential")
+}
+
+// NoKey says that piko cannot read the key of entry name now (its Keychain
+// item removed by hand, say), and the way out: ours is an entry the Studio
+// handed over.
+func NoKey(name string, ours bool) string {
+	if ours {
+		return "piko has no key for " + name + " on this computer now. Give it the key again in Settings, piko."
+	}
+	return "piko has no key for " + name + " on this computer now. Run pw piko inference-servers auth " + name
 }

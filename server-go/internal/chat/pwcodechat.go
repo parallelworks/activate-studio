@@ -23,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
+	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
@@ -865,6 +866,9 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			continue
 		}
 		link := &conversations.PWCodeLink{Site: t.site, Session: id, Workspace: t.workspace, CreatedAt: m.Conv.Now(), MCPURL: url, Persona: t.persona, Picked: t.folderPicked, Endpoint: t.endpoint}
+		if t.endpoint != "" {
+			_, link.EndpointURL, _ = pwSites().Daemon.EndpointURL(id)
+		}
 		if st, err := pwcode.SessionState(ctx, t.client, id); err == nil {
 			link.URL = jsonv.String(jsonv.Path(st, "remoteUrl"))
 			link.Model = jsonv.String(jsonv.Path(st, "model"))
@@ -1039,6 +1043,19 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			res.event("error", reqbody.O("message", signIn.si.Message, "kind", "pwcode", "signIn", signIn.si))
 			return nil
 		}
+		// The chat's endpoint has another address now, or is gone from
+		// piko's list: nothing went, and the page offers to go on there.
+		if mv := pwcode.EndpointMoved(err); mv != nil {
+			res.event("error", reqbody.O("message", mv.Error(), "kind", "pwcode", "endpoint", mv.JSON()))
+			return nil
+		}
+		// The endpoint daemon found a sign-in in its empty folder: the page
+		// offers to start it again with a new one.
+		var ed *pwcode.EndpointDaemonError
+		if errors.As(err, &ed) {
+			res.event("error", reqbody.O("message", ed.Error(), "kind", "pwcode", "endpointDaemon", reqbody.O("signIn", ed.SignIn)))
+			return nil
+		}
 		// pw code there runs on another ACTIVATE platform: nothing went.
 		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
 			m.forgetPWCodeAvailability(userID(r))
@@ -1113,7 +1130,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		}
 	}
 	var t *pwTarget
-	if em := m.newEndpointModel(prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel))); em != "" {
+	if em := m.newEndpointModel(prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel)), m.startModel(r).Model); em != "" {
 		t, err = m.endpointTarget(prior, start.folder, em)
 	} else {
 		t, err = m.pwcodeTargetIn(ctx, r, prior, start.folder)
@@ -1126,6 +1143,10 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// already keeps its own model.
 	if prior == nil || prior.Session == "" {
 		t.picked, t.pickedAlloc = strings.TrimSpace(deref(body.PWCodeModel)), body.PWCodeAllocation
+		if t.picked == "" && prior != nil && prior.Model != "" {
+			// A chat moved to another model's owner: the model it moved to.
+			t.picked = prior.Model
+		}
 		t.start.effort = pwcodeEffort(body.PWCodeEffort)
 		t.last = m.startModel(r)
 		// The mode chosen for the Studio's own machine (startFor); another
@@ -1596,7 +1617,7 @@ func (t *pwTurn) finish() {
 			cancel()
 		}
 	}
-	raw := ""
+	raw, noKey := "", ""
 	if t.signIn != nil && t.failed != "" && strings.TrimSpace(content) == "" {
 		raw, t.failed = firstNonEmpty(t.said, t.failed), ""
 		content = t.signIn.Message
@@ -1612,6 +1633,14 @@ func (t *pwTurn) finish() {
 			content = "Stopped."
 			t.emit("content", reqbody.O("text", content))
 		}
+	}
+	if t.failed != "" && strings.TrimSpace(content) == "" && t.link.Endpoint != "" && pikoinstall.KeyUnread(t.failed) {
+		// piko has no key for the chat's endpoint now: said in words, and
+		// over the composer the way to give it again.
+		said, ours := m.pikoNoKey(t.link.Endpoint)
+		noKey, t.failed, content = t.failed, "", said
+		t.emit("content", reqbody.O("text", content))
+		t.emit("pwcode_endpoint_key", reqbody.O("conversationId", t.convID, "name", t.link.Endpoint, "ours", ours, "message", said))
 	}
 	if t.failed != "" && strings.TrimSpace(content) == "" {
 		content = "piko did not finish this reply: " + t.failed
@@ -1651,6 +1680,15 @@ func (t *pwTurn) finish() {
 		reasoning += strings.TrimPrefix(said, "\n\n")
 		t.emit("reasoning", reqbody.O("text", said))
 		m.A.Log.Warn("piko chat turn did not finish: piko there is not signed in to ACTIVATE", "session", t.link.Session, "machine", t.machine, "why", raw)
+	}
+	if noKey != "" {
+		said := "What piko said: " + noKey
+		if reasoning != "" {
+			said = "\n\n" + said
+		}
+		reasoning += said
+		t.emit("reasoning", reqbody.O("text", said))
+		m.A.Log.Warn("piko chat turn did not finish: piko has no key for the endpoint", "session", t.link.Session, "endpoint", t.link.Endpoint)
 	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),

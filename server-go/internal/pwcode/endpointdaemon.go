@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,13 +147,19 @@ func (e *EndpointDaemonError) Error() string {
 // endpointEnv is the endpoint daemon's whole environment: what a terminal
 // needs, the person's proxy and certificate settings, its own folders, and
 // nothing else of the Studio's.
+// EndpointEnvKeys is the environment piko is given where it reaches the
+// person's endpoints: the endpoint daemon, and the Studio's piko commands
+// (pikoinstall), so a person behind a proxy or with a private certificate
+// authority is reached by both. None of the Studio's keys or tokens, nor
+// an ACTIVATE platform's variables.
+var EndpointEnvKeys = []string{"HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR",
+	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK",
+	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
+	"SSL_CERT_FILE", "SSL_CERT_DIR"}
+
 func (s *Service) endpointEnv() []string {
-	keep := []string{"HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR",
-		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK",
-		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
-		"SSL_CERT_FILE", "SSL_CERT_DIR"}
 	var env []string
-	for _, k := range keep {
+	for _, k := range EndpointEnvKeys {
 		if v := s.p.Getenv(k); v != "" {
 			env = append(env, k+"="+v)
 		}
@@ -185,6 +192,19 @@ type endpointFields struct {
 	// endpointMade is the sessions made in the endpoint daemon by this
 	// process, which have no file before their first turn.
 	endpointMade map[string]bool
+
+	// linked is the endpoint and address a chat's link keeps for a
+	// session, which the chat module gives (SetLinkedEndpointURL): what a
+	// send is compared with where the addresses kept beside the daemon
+	// have none.
+	linked atomic.Pointer[func(session string) (name, u string)]
+}
+
+// SetLinkedEndpointURL gives the chats' links' addresses for sessions.
+func (s *Service) SetLinkedEndpointURL(f func(session string) (name, u string)) {
+	if s.linked.Load() == nil {
+		s.linked.Store(&f)
+	}
 }
 
 // TestEndpointSocket has the endpoint daemon answer at sock, in another

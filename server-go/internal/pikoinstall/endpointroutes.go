@@ -31,6 +31,9 @@ type studioOffered struct {
 	// Failed is the last change to piko's entry that did not work, which
 	// handing it over again tries afresh.
 	Failed string `json:"failed,omitempty"`
+	// Waiting is a change of piko's entry that waits for the chats on the
+	// endpoint to finish their turns.
+	Waiting string `json:"waiting,omitempty"`
 }
 
 func (m *Module) studioOffered() *studioOffered {
@@ -48,7 +51,7 @@ func (m *Module) studioOffered() *studioOffered {
 			keeps = "keychain"
 		}
 	}
-	return &studioOffered{Host: e.Host(), Carries: e.Why == "", Why: e.Why, Handed: m.Handed(), Keeps: keeps, Kept: e.Kept, Failed: m.FollowError()}
+	return &studioOffered{Host: e.Host(), Carries: e.Why == "", Why: e.Why, Handed: m.Handed(), Keeps: keeps, Kept: e.Kept, Failed: m.FollowError(), Waiting: m.FollowWaiting()}
 }
 
 type handBody struct {
@@ -83,6 +86,26 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 		if shown(w, r) {
 			view(w, http.StatusOK)
 		}
+	})
+	// The models of piko's list, for a new chat's picker: under each
+	// endpoint's host.
+	mux.HandleFunc("GET /api/piko/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if s := m.State(r).State; s == StateHidden || s == StateMissing {
+			apierr.JSON(w, http.StatusOK, map[string]any{"models": []EndpointModel{}})
+			return
+		}
+		models, failed, err := m.Models(r.Context())
+		if err != nil {
+			apierr.JSON(w, http.StatusOK, map[string]any{"models": []EndpointModel{}, "error": err.Error()})
+			return
+		}
+		if models == nil {
+			models = []EndpointModel{}
+		}
+		// failed: each endpoint that did not list its models, said in its
+		// own group of the picker.
+		apierr.JSON(w, http.StatusOK, map[string]any{"models": models, "failed": failed})
 	})
 	mux.HandleFunc("POST /api/piko/endpoints", func(w http.ResponseWriter, r *http.Request) {
 		if m.otherSite(r) {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 )
@@ -116,5 +117,25 @@ func TestPikoKeepsItsEndpointUntilThePersonRemovesIt(t *testing.T) {
 	}
 	if _, err := os.Stat(tok); !os.IsNotExist(err) {
 		t.Fatalf("its token file stays: %v", err)
+	}
+}
+
+// A chat on the person's own endpoint runs no Studio tool that sends its
+// text to another model, and says why; other chats run them.
+func TestAnEndpointChatSendsNoTextOn(t *testing.T) {
+	m, _, _, _ := newTestModule(t, nil)
+	on := &conversations.PWCodeLink{Session: "s1", Endpoint: "lab"}
+	for _, name := range []string{"suggest_labels", "delegate"} {
+		if why := m.chatToolOff(name, on); !strings.Contains(why, "own endpoint lab") || !strings.Contains(why, "did not run") {
+			t.Errorf("%s: %q", name, why)
+		}
+		if why := m.chatToolOff(name, &conversations.PWCodeLink{Session: "s1"}); why != "" {
+			t.Errorf("%s off the endpoint: %q", name, why)
+		}
+	}
+	for _, name := range []string{"search_kb", "read_kb_file", "task_status"} {
+		if why := m.chatToolOff(name, on); why != "" {
+			t.Errorf("%s: %q", name, why)
+		}
 	}
 }

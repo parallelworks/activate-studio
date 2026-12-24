@@ -519,12 +519,15 @@ type PWCodeLink struct {
 	// Relay: the session runs on another of the person's machines and
 	// the chat drives it through the platform's relay as them, so it
 	// stays where it is (Site is then pwcode.RelaySite(Machine)).
-	Relay       bool   `json:"relay,omitempty"`
+	Relay bool `json:"relay,omitempty"`
 	// Endpoint is the endpoint of piko's list the session is on, by name,
 	// where the Studio's endpoint daemon holds it: the chat stays there,
 	// whatever the Studio's sign-in becomes, until the person picks
 	// another model in it.
 	Endpoint string `json:"endpoint,omitempty"`
+	// EndpointURL is the endpoint's address the chat is sent to: where its
+	// session was made, or where the person said to go on.
+	EndpointURL string `json:"endpointUrl,omitempty"`
 	Machine     string `json:"machine,omitempty"`
 	MachineName string `json:"machineName,omitempty"`
 	// HostOf is the machine a relayed chat started on, a resource, when the
