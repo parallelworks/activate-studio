@@ -13,7 +13,8 @@ const LOCKED_MS = 8_000
  * The chat's first message, where the Studio left it to the session's view
  * (firstMessage.ts): sent from its composer once the session is read, and
  * in its box where the session does not take it. `pending` is the text
- * until then, and `recall` the composer's, with what goes back in it.
+ * until then, and `recall` the composer's, with what goes back in it;
+ * `putBack` puts other text the session did not take there too.
  */
 export function useFirstMessage({ conversationId, view, read, open, send, recall, notify }: {
   conversationId: string | undefined
@@ -25,11 +26,11 @@ export function useFirstMessage({ conversationId, view, read, open, send, recall
   send: (text: string) => Promise<boolean>
   recall: Recall
   notify: (text: string) => void
-}): { pending: string | undefined; recall: Recall } {
+}): { pending: string | undefined; recall: Recall; putBack: (text: string) => void } {
   const first = useSyncExternalStore(onFirstMessage, () => firstMessage(conversationId))
   const back = useRef('')
   const putBack = useCallback((text: string) => {
-    back.current = text
+    back.current = back.current ? `${back.current}\n\n${text}` : text
     void view.current?.recall()
   }, [view])
   const latest = useRef({ send, notify })
@@ -59,5 +60,5 @@ export function useFirstMessage({ conversationId, view, read, open, send, recall
       return [{ text }]
     },
   }), [recall])
-  return { pending: first && !first.refused ? first.text : undefined, recall: wrapped }
+  return { pending: first && !first.refused ? first.text : undefined, recall: wrapped, putBack }
 }
