@@ -1304,7 +1304,7 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 			onEndpoints[id] = true
 		}
 	}
-	var endpointRead map[string]*jsonv.Object
+	var endpointRead []*jsonv.Object
 	if len(onEndpoints) > 0 {
 		wg.Go(func() { endpointRead = endpointRows(ctx, onEndpoints) })
 	}

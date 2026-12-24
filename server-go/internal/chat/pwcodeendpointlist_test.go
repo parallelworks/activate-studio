@@ -138,3 +138,25 @@ func TestTheListGoesOnWithoutTheEndpointDaemon(t *testing.T) {
 		t.Errorf("back: %v", rows)
 	}
 }
+
+// The endpoint daemon's rows keep its order: the list does not change from
+// one read to the next with nothing changed.
+func TestEndpointRowsKeepTheDaemonsOrder(t *testing.T) {
+	f := &fakePW{routes: map[string]http.HandlerFunc{"GET /v1/sessions": serveAs("application/json", `[]`)}}
+	e := &fakePW{model: "inference-server/lab/coder", routes: map[string]http.HandlerFunc{"GET /v1/sessions": serveAs("application/json", `[{"id":"e3"},{"id":"e1"},{"id":"e4"},{"id":"e2"},{"id":"e5"}]`)}}
+	m, base := endpointModule(t, f, e)
+	for _, id := range []string{"e1", "e2", "e3", "e4", "e5"} {
+		c := m.Conv.Create(nil, "")
+		m.Conv.SetPWCode(c.ID, &conversations.PWCodeLink{Session: id, Site: "local", Endpoint: "lab", Model: "inference-server/lab/coder"})
+	}
+	for i := range 10 {
+		rows, _ := get(t, base+"/api/code/sessions")["sessions"].([]any)
+		var ids []string
+		for _, x := range rows {
+			ids = append(ids, x.(map[string]any)["id"].(string))
+		}
+		if !slices.Equal(ids, []string{"e3", "e1", "e4", "e2", "e5"}) {
+			t.Fatalf("read %d: %v", i, ids)
+		}
+	}
+}

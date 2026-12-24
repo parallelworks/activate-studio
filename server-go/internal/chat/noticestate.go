@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"maps"
 	"net/http"
 	"os"
 	"time"
@@ -181,7 +180,7 @@ func (m *Module) LocalSessions(r *http.Request, ids map[string]bool) map[string]
 			onEndpoints[id] = true
 		}
 	}
-	read := make(chan map[string]*jsonv.Object, 1)
+	read := make(chan []*jsonv.Object, 1)
 	go func() { read <- endpointRows(r.Context(), onEndpoints) }()
 	if m.localPWCodeRefused() == nil {
 		if list, err := pwcode.ListSessions(r.Context(), s.Daemon.Local()); err == nil {
@@ -193,6 +192,8 @@ func (m *Module) LocalSessions(r *http.Request, ids map[string]bool) map[string]
 			}
 		}
 	}
-	maps.Copy(out, <-read)
+	for _, o := range <-read {
+		out[jsonv.String(jsonv.Path(o, "id"))] = o
+	}
 	return out
 }

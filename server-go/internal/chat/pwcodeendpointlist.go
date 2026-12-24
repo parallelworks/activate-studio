@@ -19,23 +19,23 @@ func onEndpoint(c *conversations.Conversation) bool {
 	return c != nil && c.PWCode != nil && !c.PWCode.Relay && c.PWCode.Endpoint != ""
 }
 
-// endpointRows is the endpoint daemon's rows of the sessions in ids, by
-// id, each with the machine id it is shown under; none where the daemon
-// does not run now or does not answer in time.
-func endpointRows(ctx context.Context, ids map[string]bool) map[string]*jsonv.Object {
-	out := map[string]*jsonv.Object{}
+// endpointRows is the endpoint daemon's rows of the sessions in ids, in
+// its own order, each with the machine id it is shown under; none where
+// the daemon does not run now or does not answer in time.
+func endpointRows(ctx context.Context, ids map[string]bool) []*jsonv.Object {
 	s := pwSites()
 	if len(ids) == 0 || s == nil {
-		return out
+		return nil
 	}
 	rows, err := s.Daemon.EndpointSessions(ctx)
 	if err != nil {
-		return out
+		return nil
 	}
+	var out []*jsonv.Object
 	for _, x := range rows {
 		if o := jsonv.Obj(x); o != nil && ids[jsonv.String(jsonv.Path(o, "id"))] {
 			o.Set("machineId", directMachine)
-			out[jsonv.String(jsonv.Path(o, "id"))] = o
+			out = append(out, o)
 		}
 	}
 	return out
