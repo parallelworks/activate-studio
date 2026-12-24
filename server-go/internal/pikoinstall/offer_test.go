@@ -150,9 +150,15 @@ func TestOfferOnWindows(t *testing.T) {
 	if fileExists(documented + ".ran") {
 		t.Error("a pw.exe the Studio does not use was run")
 	}
-	// On the Studio's PATH, which it runs by name.
+	// On the Studio's PATH, which it runs by name. Windows cannot run this
+	// stand-in, a shell script: there TestRealDaemonNoSignIn runs a real
+	// pw.exe --version.
 	m.WindowsPW = func() (string, bool) { return documented, true }
-	if o := m.State(r); o.State != StateNoModel || !o.ActivateOnly || o.NotUsed || o.Endpoint != nil || o.Installed.Version != "v8.3.0" {
+	want := "v8.3.0"
+	if runtime.GOOS == "windows" {
+		want = ""
+	}
+	if o := m.State(r); o.State != StateNoModel || !o.ActivateOnly || o.NotUsed || o.Endpoint != nil || o.Installed.Version != want {
 		t.Errorf("pw.exe on the PATH, no sign-in: %+v", o)
 	}
 	m.Connected = func(*http.Request) bool { return true }
