@@ -13,17 +13,22 @@ import (
 // another piko". memlimit waits for a child it never saw below another
 // parent only after ten minutes, since an exec.Cmd of the server may still
 // wait for it. A daemon of this host whose status the Studio read is no
-// exec.Cmd's: once its socket is dead and it is a zombie child of the
-// Studio, it is waited for at once, by its pid and start.
+// exec.Cmd's: once its socket is dead and it has ended as a child of the
+// Studio, it is waited for at once, by its pid and start (with a second's
+// patience while its threads end, waitIfOurZombie), and where that missed
+// it, at the next status any daemon answers.
 
 // reapFields is the part of a Service this file keeps.
 type reapFields struct {
 	seenMu sync.Mutex
 	// seen is each daemon of this host that answered: pid, its start.
 	seen map[int]int64
+	// reapOf stands in for waitIfOurZombie, in tests.
+	reapOf func(pid int, start int64) bool
 }
 
-// noteDaemon keeps the daemon of this host whose status is st.
+// noteDaemon keeps the daemon of this host whose status is st, and tries
+// the others kept (reapDaemons).
 func (s *Service) noteDaemon(st *jsonv.Object) {
 	pid := pidOf(st)
 	if pid <= 1 {
@@ -31,7 +36,11 @@ func (s *Service) noteDaemon(st *jsonv.Object) {
 	}
 	s.seenMu.Lock()
 	_, ok := s.seen[pid]
+	others := len(s.seen) > 1 || len(s.seen) == 1 && !ok
 	s.seenMu.Unlock()
+	if others {
+		s.reapDaemons(pid)
+	}
 	if ok {
 		return
 	}
@@ -47,17 +56,25 @@ func (s *Service) noteDaemon(st *jsonv.Object) {
 	s.seen[pid] = start
 }
 
-// reapDaemons waits for each daemon kept that is now a zombie child of the
-// Studio, and forgets those gone.
-func (s *Service) reapDaemons() {
+// reapDaemons waits for each daemon kept, but the one with pid answering,
+// that has ended as a child of the Studio, and forgets those gone. It runs
+// where a status fails, and where one succeeds with a daemon other than
+// one kept, so one missed before is taken then.
+func (s *Service) reapDaemons(answering int) {
 	s.seenMu.Lock()
 	seen := make(map[int]int64, len(s.seen))
 	for pid, start := range s.seen {
-		seen[pid] = start
+		if pid != answering {
+			seen[pid] = start
+		}
 	}
 	s.seenMu.Unlock()
+	reap := waitIfOurZombie
+	if s.reapOf != nil {
+		reap = s.reapOf
+	}
 	for pid, start := range seen {
-		if !waitIfOurZombie(pid, start) {
+		if !reap(pid, start) {
 			continue
 		}
 		s.seenMu.Lock()
@@ -71,6 +88,6 @@ func (s *Service) reapDaemons() {
 // daemonAlive is processAlive for a daemon of this host, waited for first
 // where it ended as a zombie child of the Studio.
 func (s *Service) daemonAlive(pid int) bool {
-	s.reapDaemons()
+	s.reapDaemons(0)
 	return processAlive(pid)
 }

@@ -488,7 +488,7 @@ func (s *Service) Status(ctx context.Context, c Client) *jsonv.Object {
 	v, err := c.Call(ctx, http.MethodGet, "/v1/status", nil, t)
 	if err != nil {
 		if s.IsLocal(c) {
-			s.reapDaemons()
+			s.reapDaemons(0)
 		}
 		return nil
 	}
