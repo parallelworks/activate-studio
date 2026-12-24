@@ -150,10 +150,20 @@ func TestOfferOnWindows(t *testing.T) {
 		!strings.Contains(o.ByHand.Command, `-Uri "https://activate.parallel.works/cli/pw-windows-$arch.exe"`) || !strings.Contains(o.ByHand.Command, b.SHA256) {
 		t.Errorf("the dialog's read: %+v %+v", o, o.ByHand)
 	}
+	if o.ByHand.Official {
+		t.Errorf("v8.4.0 given the platform's installer: %+v", o.ByHand)
+	}
 	o = m.State(r)
 	delete(s.man.Binaries, "pw-windows-arm64.exe")
 	if m.withRelease(r.Context(), &o, true); o.ByHand != nil || !strings.Contains(o.Reason, "pw-windows-arm64.exe") {
 		t.Errorf("no arm64 file: %+v", o)
+	}
+	// From v8.6.0 it is the platform's own installer for Windows.
+	o = m.State(r)
+	s.man.ReleaseVersion = "v8.6.0"
+	if m.withRelease(r.Context(), &o, true); o.Reason != "" || o.ByHand == nil || !o.ByHand.Official ||
+		o.ByHand.Command != "irm https://activate.parallel.works/cli/install.ps1 | iex" {
+		t.Errorf("v8.6.0: %+v %+v", o, o.ByHand)
 	}
 	m.sourceFor = func() (*Source, error) {
 		t.Error("the platform asked by Install on Windows")

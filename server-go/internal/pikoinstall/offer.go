@@ -95,6 +95,10 @@ type Release struct {
 // ByHand is the one command to install it in a terminal instead.
 type ByHand struct {
 	Command string `json:"command"`
+	// Official is a command that runs the platform's own installer for
+	// Windows (install.ps1), not the Studio's checked against the signed
+	// list (WindowsByHand).
+	Official bool `json:"official,omitempty"`
 }
 
 // Module is the offer of one Studio.
@@ -455,14 +459,15 @@ func (m *Module) withRelease(ctx context.Context, o *Offer, fresh bool) *Manifes
 		m.mu.Unlock()
 	}
 	if o.ActivateOnly {
-		// Windows: the person installs pw, with the command that checks it
-		// against the signed list; the Studio installs nothing.
+		// Windows: the person installs pw, with the platform's installer or,
+		// on a platform before it, the command that checks it against the
+		// signed list; the Studio installs nothing.
 		if OlderThan(c.m.ReleaseVersion, Oldest.PW) {
 			o.Reason = host + " has pw " + c.m.ReleaseVersion + ", and piko in this Studio needs pw " + Oldest.PW + " or newer."
-		} else if cmd, err := WindowsByHand("https://"+host+"/cli", c.m); err != nil {
+		} else if by, err := WindowsByHand("https://"+host+"/cli", c.m); err != nil {
 			o.Reason = err.Error()
 		} else {
-			o.ByHand = &ByHand{Command: cmd}
+			o.ByHand = &by
 		}
 		return nil
 	}
