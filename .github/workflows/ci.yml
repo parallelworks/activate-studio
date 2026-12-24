@@ -87,6 +87,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # The built chunks, which no unit test sees: no assignment to a name
+      # nothing declares (a minifier that dropped a declaration left the
+      # terminal blank once a program asked it a mode).
+      - name: check the built bundle
+        run: node web/scripts/check-bundle.mjs
       # `pnpm test` is test:server then test:web; test:web runs in the job
       # below.
       - run: pnpm test:server
