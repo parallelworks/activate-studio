@@ -196,15 +196,16 @@ function storedMessages(list: unknown[] | undefined): ChatMessage[] | undefined 
   return out.length ? out : undefined
 }
 
-/** The chat's record's messages (chatRecord.ts): kept from the chat's
- *  open, which reads it, or read here when it was not. */
+/** The chat's record's messages (chatRecord.ts): the one kept from the
+ *  chat's open first, then read here, since what it says of the messages
+ *  not sent may have changed since (a new chat's first message is marked
+ *  so once the Studio gives up starting piko, after the chat was read). */
 function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; reread: () => void } {
   const [record, setRecord] = useState(() => cachedChat(conversationId))
   const [reads, setReads] = useState(0)
   useEffect(() => {
-    const kept = reads ? undefined : cachedChat(conversationId)
-    if (!reads) setRecord(kept)
-    if (kept || !conversationId) return
+    if (!reads) setRecord(cachedChat(conversationId))
+    if (!conversationId) return
     let gone = false
     readChat(conversationId).then(c => { if (!gone) setRecord(c) }, () => {})
     return () => { gone = true }
@@ -368,15 +369,20 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // it (read as this person, chatRecord.ts) is drawn, as before the session
   // view: a first open over a slow relay shows the conversation at once.
   const { record, owed, unsent, reread } = useChatMessages(conversationId)
-  // While a message that did not reach the session is listed, a message
-  // sent here, by its Retry or from the box with its words, changes the
-  // chat's record (the server names it sent again): it is read anew.
-  const listsUnsent = unsent.length > 0
+  // A message sent here changes the chat's record: one listed as not sent
+  // is named sent again (by its Retry, or from the box with its words), and
+  // one marked not sent since the record was read shows. It is read anew
+  // after each, and as each turn ends.
   const send = useCallback(async (text: string) => {
     const took = await page.send(text)
-    if (took && listsUnsent) reread()
+    if (took) reread()
     return took
-  }, [page.send, listsUnsent, reread])
+  }, [page.send, reread])
+  const wasRunning = useRef(running)
+  useEffect(() => {
+    if (wasRunning.current && !running) reread()
+    wasRunning.current = running
+  }, [running, reread])
   // A message with files goes through the chat's stream with them; one
   // put away is kept so by the chat. Either way the record is read anew.
   const resend = useCallback(async (m: Unsent) => {

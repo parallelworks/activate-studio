@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
 import { PWCodeSession } from '../src/pwcode/PWCodeSession'
-import { forgetChat } from '../src/chatRecord'
+import { forgetChat, readChat } from '../src/chatRecord'
 
 // The session view's client takes the page's fetch as it loads.
 vi.hoisted(() => {
@@ -114,6 +114,41 @@ describe("a piko chat's message that did not reach piko", () => {
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(sent).toEqual(['fail-me alpha']))
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull())
+  }, 15000)
+
+  it('shows where the page read the chat before the message was marked not sent', async () => {
+    // As when a new chat's first message fails: the chat is read while
+    // the Studio still tries to start piko, and marked not sent after.
+    const messages = [
+      msg('f1', 'user', 'fail-me alpha', null),
+      msg('b1', 'user', 'bravo after it', 'f1'),
+      msg('pwc-1', 'assistant', 'Bravo answered.', 'b1', { model: 'piko' }),
+    ]
+    studio(messages)
+    await readChat('c1')
+    messages[0] = { ...messages[0], unsent: true }
+    view()
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    expect(within(card).getByText('fail-me alpha')).toBeInTheDocument()
+  }, 15000)
+
+  it('shows where the message is marked not sent while the session is open, with the next message sent', async () => {
+    const messages = [
+      msg('f1', 'user', 'fail-me alpha', null),
+      msg('b1', 'user', 'bravo after it', 'f1'),
+      msg('pwc-1', 'assistant', 'Bravo answered.', 'b1', { model: 'piko' }),
+    ]
+    const sent = studio(messages)
+    view()
+    await screen.findByText('Bravo answered.', undefined, { timeout: 5000 })
+    expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull()
+    messages[0] = { ...messages[0], unsent: true }
+    const box = screen.getByRole('textbox', { name: 'Message to this session' })
+    fireEvent.change(box, { target: { value: 'charlie later' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(sent).toEqual(['charlie later']))
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    expect(within(card).getByText('fail-me alpha')).toBeInTheDocument()
   }, 15000)
 
   it('is not offered once sent again, nor where nothing was unsent', async () => {

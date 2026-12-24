@@ -19,6 +19,7 @@ import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ow
 import { firstMessageStart } from './pwcode/newChatStart'
 import { askedAgent, askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
 import { chatMade } from './pwcode/session/carryComposer'
+import { firstFromStart, forgetSoon, keptFromStart, madeFromStart } from './chat/startDraft'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
 import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
@@ -89,7 +90,9 @@ function effortFor(conversationId: string | undefined): string {
   return e
 }
 
-const readReply: StreamCompletion = async (req, handlers, signal) => {
+/** fromStart: the first message of a chat made from the start screen,
+ *  whose words are the chat's once the stream opens (chat/startDraft.ts). */
+const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Parameters<StreamCompletion>[1], signal?: AbortSignal, fromStart = false): ReturnType<StreamCompletion> => {
   setUnsent(req.conversationId, '')
   const res = await fetch('/api/chat/stream', {
     method: 'POST',
@@ -128,6 +131,11 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
     signal,
   })
   if (!res.ok || !res.body) throw new Error(`chat stream: ${res.status} ${await res.text()}`)
+  // The Studio keeps the message from here, sent or not.
+  if (fromStart) {
+    const last = [...req.messages].reverse().find(m => m.role === 'user')
+    if (typeof last?.content === 'string') keptFromStart(last.content)
+  }
 
   let content = ''
   let reasoning = ''
@@ -349,12 +357,14 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
 /** A reply, with its chat marked as being answered until it ends. */
 const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
   const id = req.conversationId
+  const fromStart = firstFromStart(id)
   if (id) setReplying(id, true)
   try {
-    return await readReply(req, handlers, signal)
+    return await readReply(req, handlers, signal, fromStart)
   } finally {
     if (id) setReplying(id, false)
     refreshNotices()
+    if (fromStart) forgetSoon()
   }
 }
 
@@ -536,7 +546,7 @@ export function createStudioAdapter(): ChatAdapter {
         }
         return json<Awaited<ReturnType<ChatAdapter['conversations']['create']>>>(r)
       }).then(c => {
-        if (c?.id) { newConversation(c.id); chatMade(c.id) }
+        if (c?.id) { newConversation(c.id); chatMade(c.id); madeFromStart(c.id) }
         return c
       }),
       rename: async (id, title) => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, {
