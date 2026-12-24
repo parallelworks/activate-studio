@@ -192,6 +192,32 @@ func (m *Module) Handed() string {
 	return ""
 }
 
+// HandedEntry is the entry of piko's list the Studio handed it (Handed),
+// and whether there is one. An entry the person made in a terminal is
+// never it.
+func (m *Module) HandedEntry() (Endpoint, bool) {
+	list, _ := m.Endpoints()
+	h := m.readHanded()
+	for _, e := range list {
+		if e.Ours && h[e.Name].Studio {
+			return e, true
+		}
+	}
+	return Endpoint{}, false
+}
+
+// HandedModel is the model a piko chat starts on where nothing else is
+// picked, on a Studio with no ACTIVATE sign-in: the first fixed model of the
+// entry the Studio handed piko (inference-server/<name>/<model>), "" where
+// there is none. An entry the person made in a terminal is offered in the
+// picker, never picked for them.
+func (m *Module) HandedModel() string {
+	if e, ok := m.HandedEntry(); ok && len(e.Models) > 0 {
+		return "inference-server/" + e.Name + "/" + e.Models[0]
+	}
+	return ""
+}
+
 // keychain is whether a token goes in the credential store: on macOS,
 // unless STUDIO_PIKO_TOKEN=file. Elsewhere a file, since a Linux desktop
 // often has no store a daemon can reach.

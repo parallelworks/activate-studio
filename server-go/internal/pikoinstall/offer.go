@@ -465,10 +465,14 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 			m.log("piko: the install failed", "err", err.Error())
 			return
 		}
+		model := ""
 		if useEndpoint {
 			m.setProgress(Progress{Phase: PhaseEndpoint, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
 			m.mu.Unlock()
 			step, err := m.useEndpoint(ctx)
+			if err == nil {
+				model = m.HandedModel()
+			}
 			m.mu.Lock()
 			if err != nil {
 				// piko stays installed: what failed is said, by its step.
@@ -477,7 +481,7 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 				return
 			}
 		}
-		m.setProgress(Progress{Phase: PhaseDone, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
+		m.setProgress(Progress{Phase: PhaseDone, Version: man.ReleaseVersion, Notes: notes, LoginFile: login, Model: model})
 	}()
 	return nil
 }
@@ -497,6 +501,10 @@ func (m *Module) startEndpointOnly() error {
 	go func() {
 		defer cancel()
 		step, err := m.useEndpoint(ctx)
+		model := ""
+		if err == nil {
+			model = m.HandedModel()
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.cancel = nil
@@ -504,7 +512,7 @@ func (m *Module) startEndpointOnly() error {
 			m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step})
 			return
 		}
-		m.setProgress(Progress{Phase: PhaseDone})
+		m.setProgress(Progress{Phase: PhaseDone, Model: model})
 	}()
 	return nil
 }

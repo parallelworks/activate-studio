@@ -171,6 +171,9 @@ type pwAvail struct {
 	// then (studioSignedIn): the pw CLI signed in or out at a terminal
 	// tells the Studio nothing, so a read that finds it changed asks again.
 	cli bool
+	// ep is whether piko answered here with an endpoint and no sign-in then
+	// (endpointOnlyHere): an install or an endpoint added asks again.
+	ep bool
 }
 
 func (m *Module) pwSealer() *keycookie.Sealer {
@@ -294,9 +297,9 @@ func (m *Module) pwcodeUnavailable(ctx context.Context, r *http.Request) string 
 // this viewer from pw code here (pwAvail.barred).
 func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (string, bool) {
 	who := userID(r)
-	cli := m.studioSignedIn()
+	cli, ep := m.studioSignedIn(), m.endpointOnlyHere(r)
 	m.pw.mu.Lock()
-	if a, ok := m.pw.avail[who]; ok && time.Since(a.at) < a.ttl && a.cli == cli {
+	if a, ok := m.pw.avail[who]; ok && time.Since(a.at) < a.ttl && a.cli == cli && a.ep == ep {
 		m.pw.mu.Unlock()
 		return a.why, a.barred
 	}
@@ -306,7 +309,7 @@ func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (strin
 	if m.pw.avail == nil {
 		m.pw.avail = map[string]pwAvail{}
 	}
-	m.pw.avail[who] = pwAvail{why: why, barred: barred, at: time.Now(), ttl: ttl, cli: cli}
+	m.pw.avail[who] = pwAvail{why: why, barred: barred, at: time.Now(), ttl: ttl, cli: cli, ep: ep}
 	m.pw.mu.Unlock()
 	return why, barred
 }
@@ -357,16 +360,18 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 		return "", false, time.Minute
 	}
 	needs := "piko needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts."
-	signedIn := func() bool {
-		f := m.A.Providers.PlatformAvailable
-		return f != nil && f(r, userID(r)) && m.GatewayKey() != ""
-	}
+	signedIn := func() bool { return m.chatSignedIn(r) }
 	// The credential the chat keeps is read again by the routes that use
 	// it; a sign-in at a terminal reaches it here first.
 	if !signedIn() && m.pf != nil {
 		m.refreshAccess(r, 0)
 	}
 	if !signedIn() {
+		// With no sign-in, piko answers only with an endpoint of its own,
+		// through the endpoint daemon (pwcodeendpointonly.go).
+		if why, ok := m.endpointOnlyCheck(ctx, r); ok {
+			return why, why != "", time.Minute
+		}
 		return needs, true, time.Minute
 	}
 	if err := m.localPWCodeRefused(); err != nil {
@@ -437,6 +442,9 @@ func (m *Module) pwcodeWhyFor(r *http.Request, c *conversations.Conversation) (s
 			}
 		}
 		return why, why != ""
+	}
+	if why := m.endpointOnlyWhyFor(r, c); why != "" {
+		return why, true
 	}
 	return m.pwcodeAvailability(r.Context(), r)
 }
@@ -512,6 +520,12 @@ func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hin
 			v.toolsDown = "piko could not reach this Studio's tools at " + down + " a few minutes ago, so the Studio answers new chats by default for now."
 			v.newChat = engineStudio
 		}
+	}
+	if why == "" && m.endpointOnlyHere(r) {
+		// piko with an endpoint and no sign-in answers only a person who
+		// chose it: a new chat starts with the Studio assistant unless the
+		// last choice (hint) was piko.
+		v.newChat, v.toolsDown = engineStudio, ""
 	}
 	v.current = conversationEngine(c)
 	if v.current == "" {
@@ -785,7 +799,13 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	// own ceiling.
 	mode := e.PWCodePermissionMode
 	if !t.relay && t.start.mode == "" && !planning {
-		mode = m.ownStartMode(ctx, r, mode)
+		if t.endpoint != "" {
+			// A chat on an endpoint asks its own daemon, never the
+			// account's.
+			mode = endpointStartMode(ctx, t, mode)
+		} else {
+			mode = m.ownStartMode(ctx, r, mode)
+		}
 	}
 	model := e.PWCodeModel
 	if t.picked != "" {
@@ -1132,6 +1152,10 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	var t *pwTarget
 	if em := m.newEndpointModel(prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel)), m.startModel(r).Model); em != "" {
 		t, err = m.endpointTarget(prior, start.folder, em)
+	} else if (prior == nil || prior.Endpoint == "") && m.endpointOnlyHere(r) {
+		// No sign-in: never the account's daemon. (A chat on an endpoint
+		// goes on in the endpoint daemon, pwcodeTargetIn.)
+		err = pwErr(409, "Choose one of your endpoint's models for piko: this Studio is not signed in to ACTIVATE.")
 	} else {
 		t, err = m.pwcodeTargetIn(ctx, r, prior, start.folder)
 	}
@@ -1810,8 +1834,15 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 				return pwErr(409, why)
 			}
 		}
+		was := conversationEngine(c)
 		m.Conv.SetEngine(c.ID, engine)
-		return reqbody.OK(w, reqbody.O("engine", engine))
+		// say: the person's Install and use moved this chat to piko; one
+		// that already has messages says who answers from here on.
+		noted := false
+		if b.M()["say"] == true && engine == enginePWCode && was != enginePWCode && len(c.Messages) > 0 && m.endpointOnlyHere(r) {
+			noted = m.Conv.AppendNoteKind(c.ID, "engine", m.endpointOnlyNote())
+		}
+		return reqbody.OK(w, reqbody.O("engine", engine, "noted", noted))
 	})
 	// The conversation's pw code session as it is now: whether a turn is
 	// running, what it waits to be approved, and where it shows on the web,

@@ -44,8 +44,12 @@ func TestInstallAndUseTheStudiosEndpoint(t *testing.T) {
 	if w := call(mux, "POST", "/api/piko/install", `{"install":true,"useEndpoint":true}`); w.Code != http.StatusAccepted {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if p := wait(t, m); p.Phase != PhaseDone {
+	// Done names the model the open chat answers on: the entry handed.
+	if p := wait(t, m); p.Phase != PhaseDone || p.Model != "inference-server/lab/coder" {
 		t.Fatalf("%+v", p)
+	}
+	if e, ok := m.HandedEntry(); !ok || e.Name != "lab" || m.HandedModel() != "inference-server/lab/coder" {
+		t.Errorf("handed %+v %v", e, ok)
 	}
 	if got := strings.Join(phases, ","); got != "download,verify,install,endpoint,start,done" {
 		t.Errorf("steps %s", got)

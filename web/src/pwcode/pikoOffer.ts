@@ -73,6 +73,9 @@ export interface PikoInstallProgress {
   /** The login file (~/.profile and the like) a login shell reads where,
    *  with the line in ~/.bashrc, it still does not find piko. */
   loginFile?: string
+  /** The model the open chat answers on once piko has the Studio's
+   *  endpoint. */
+  model?: string
 }
 
 /** Sent when the state may have changed: an install, an endpoint saved. */
@@ -143,3 +146,12 @@ export function pikoLinks(version?: string): { docs: string; release?: string } 
 /** Opens the setup dialog wherever the page mounts it. */
 export const PIKO_SETUP_EVENT = 'ade:piko-setup'
 export function openPikoSetup(): void { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) }
+
+/** Install and use is done: the open chat answers with piko, on model, the
+ *  entry the Studio handed it. The first listener (the chat's engine
+ *  button) takes it and marks it handled. */
+export const PIKO_USE_ENDPOINT_EVENT = 'ade:piko-use-endpoint'
+export interface PikoUseEndpoint { model?: string; handled?: boolean }
+export function choosePikoEndpoint(model?: string): void {
+  window.dispatchEvent(new CustomEvent<PikoUseEndpoint>(PIKO_USE_ENDPOINT_EVENT, { detail: { model } }))
+}

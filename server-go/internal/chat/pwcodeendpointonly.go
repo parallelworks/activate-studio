@@ -1,0 +1,99 @@
+package chat
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+)
+
+// A Studio of one with no ACTIVATE sign-in whose piko answers with an entry
+// of its own list (piko's install on, its endpoint daemon running): piko is
+// offered there, and a piko chat goes to the endpoint daemon only, checked
+// before every use (pwcode.allowedEndpoint), never to the account's daemon.
+// Nobody gets piko as what answers without having chosen it: a new chat
+// starts with the Studio assistant unless the person's last choice was piko
+// (Install and use counts as one). Where there is a sign-in nothing here
+// applies.
+
+// chatSignedIn says whether r's viewer reaches ACTIVATE from this Studio:
+// the platform available to them and a gateway key.
+func (m *Module) chatSignedIn(r *http.Request) bool {
+	f := m.A.Providers.PlatformAvailable
+	return f != nil && f(r, userID(r)) && m.GatewayKey() != ""
+}
+
+// endpointOnlyHere says whether piko answers here with an endpoint and no
+// sign-in: a Studio of one, piko's endpoint daemon on, no ACTIVATE sign-in,
+// and piko ready with an entry of its own list (pikoinstall ReadyHere).
+func (m *Module) endpointOnlyHere(r *http.Request) bool {
+	if m.A.Cfg.AuthEnabled() {
+		return false
+	}
+	s := pwSites()
+	if s == nil || !s.Daemon.EndpointsOn() || m.chatSignedIn(r) {
+		return false
+	}
+	return pikoinstall.Of(m.A).ReadyHere(r)
+}
+
+// endpointOnlyCheck is pwcodeCheck's answer for a viewer with no sign-in,
+// and whether it applies (piko's install on, on a Studio of one): "" where
+// the endpoint daemon answers; why it does not where piko has no entry of
+// its own, or its daemon is refused or did not start. Each of those bars
+// the viewer, so a chat of piko's is answered by the Studio assistant with
+// a note that says why.
+func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (string, bool) {
+	s := pwSites()
+	pk := pikoinstall.Of(m.A)
+	if m.A.Cfg.AuthEnabled() || s == nil || !s.Daemon.EndpointsOn() || !pk.On() {
+		return "", false
+	}
+	switch o := pk.State(r); {
+	case o.State == pikoinstall.StateNoModel || o.State == pikoinstall.StateEndpoint:
+		return "piko has no endpoint of its own on this computer now, and this Studio is not signed in to ACTIVATE: give piko an endpoint in Settings, piko, or sign in with ACTIVATE.", true
+	case o.State != pikoinstall.StateReady || o.SignIn != "endpoint":
+		return "", false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if _, err := s.Daemon.EnsureEndpoint(cctx); err != nil {
+		return "piko for your endpoint did not start: " + apiMessage(err), true
+	}
+	return "", true
+}
+
+// endpointOnlyWhyFor is why piko cannot go on with c on a Studio that
+// answers with an endpoint and no sign-in: a chat whose session is the
+// account's daemon's needs the sign-in it was made with. "" where it can.
+func (m *Module) endpointOnlyWhyFor(r *http.Request, c *conversations.Conversation) string {
+	if c == nil || c.PWCode == nil || c.PWCode.Session == "" || c.PWCode.Endpoint != "" || c.PWCode.Relay {
+		return ""
+	}
+	if !m.endpointOnlyHere(r) {
+		return ""
+	}
+	return "This chat's piko session was made with ACTIVATE: sign in with ACTIVATE to go on with it, or start a new chat on your endpoint."
+}
+
+// endpointOnlyNote is the line in a chat that already has messages when
+// the person's Install and use moves it to piko.
+func (m *Module) endpointOnlyNote() string {
+	if e, ok := pikoinstall.Of(m.A).HandedEntry(); ok && e.Host != "" {
+		return "piko answers this chat from here on, with your endpoint " + e.Host + "."
+	}
+	return "piko answers this chat from here on."
+}
+
+// endpointOnlyModel is the model a new piko chat starts on where the person
+// picked none, on a Studio that answers with an endpoint and no sign-in:
+// their last when it is an endpoint's, else the entry the Studio handed.
+func (m *Module) endpointOnlyModel(last string) string {
+	if _, ok := pwcode.EndpointModel(last); ok {
+		return last
+	}
+	return pikoinstall.Of(m.A).HandedModel()
+}

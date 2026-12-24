@@ -98,6 +98,11 @@ const probeEffort = "studio-asks-for-the-model"
 // default, so a session is asked for with an effort there is not: the daemon
 // refuses it, for want of a model where there is none, which it checks first.
 func (m *Module) pwcodeNeedsModel(r *http.Request) bool {
+	if m.endpointOnlyHere(r) {
+		// A model of piko's own list or none, and the account's daemon is
+		// never asked.
+		return m.startModel(r).Model == ""
+	}
 	if m.eff().PWCodeModel != "" || m.startModel(r).Model != "" {
 		return false
 	}
