@@ -277,7 +277,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
       case 'error':
         errorMessage = payload.message ?? 'stream error'
         // piko gone from this computer: the chat's line says it (pikoGone.tsx).
-        if (saysPikoGone(payload)) markPikoGone()
+        if (saysPikoGone(payload)) markPikoGone({ conversation: req.conversationId })
         // What ssh said of a machine that took no connection.
         if (payload.detail) setUnsent(req.conversationId, String(payload.detail))
         if (payload.signIn) {

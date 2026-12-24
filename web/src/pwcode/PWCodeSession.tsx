@@ -77,6 +77,7 @@ import { VoiceButton } from '../components/VoiceMode'
 import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
 import { PikoGoneLine, usePikoGone } from './pikoGone'
+import { askPiko } from './pikoGoneMark'
 import type { PikoOffer } from './pikoOffer'
 
 export { describeError }
@@ -94,23 +95,25 @@ export { describeError }
 export function PWCodeSession(props: PWCodeSessionProps) {
   // piko gone from this computer: the chat as it was, its line, and its
   // box, asking piko nothing until pw is back (pikoGone.tsx).
-  const { gone, offer } = usePikoGone(props.machine)
+  const { shows, offer } = usePikoGone(props.machine, props.sessionId, props.conversationId)
   return (
     <PwCodeWords loading={<div className="pwcode-session pwcode-session-loading" aria-busy="true" />}>
-      {gone ? <GonePane {...props} offer={offer} /> : <SessionPane {...props} />}
+      {shows === 'session' ? <SessionPane {...props} /> : <GonePane {...props} offer={offer} asking={shows === 'asking'} />}
     </PwCodeWords>
   )
 }
 
 /**
- * A piko chat on this computer once pw is gone from it: what the chat's
- * record holds, the line that says piko is gone (with Install piko where
- * the offer has it), and the composer with what was typed in it, kept by
- * the session's draft key. Nothing is read from piko or sent to it, so
- * nothing reconnects or retries; a send leaves the words in the box. The
- * chat's menu stays, where the Studio can answer the chat instead.
+ * A piko chat on this computer once the server said piko is gone for it:
+ * what the chat's record holds, the line that says piko is gone (with
+ * Install piko where the offer has it), and the composer with what was
+ * typed in it, kept by the session's draft key. Nothing is sent to piko
+ * and nothing reconnects; a send leaves the words in the box and asks
+ * the session once more, and the chat goes on where it answers. The chat's
+ * menu stays, where the Studio can answer the chat instead. `asking`: the
+ * same, without the line, while the session is asked whether it answers.
  */
-function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offer }: PWCodeSessionProps & { offer: PikoOffer | null }) {
+function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offer, asking }: PWCodeSessionProps & { offer: PikoOffer | null; asking: boolean }) {
   const { record } = useChatMessages(conversationId)
   const messages = useMemo(() => withoutCarried(record ?? (first ? [{ id: 'pw-first', role: 'user' as const, content: first }] as ChatMessage[] : [])) ?? [], [record, first])
   return (
@@ -121,7 +124,7 @@ function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offe
           foldEveryRun
           messages={messages}
           streamingMessage={null}
-          onSend={() => false}
+          onSend={() => { if (!asking) void askPiko(sessionId, conversationId, true); return false }}
           label="piko session"
           flush
           workingIndicator={false}
@@ -132,7 +135,7 @@ function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offe
             requireModel: false,
             inputLabel: 'Message to this session',
             sendLabel: 'Send',
-            notices: <><PikoGoneLine offer={offer} />{notes}</>,
+            notices: <>{!asking && <PikoGoneLine offer={offer} />}{notes}</>,
             settingsLeft: <>{settingsExtra}</>,
           }}
         />

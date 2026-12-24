@@ -108,6 +108,10 @@ export interface PikoInstallProgress {
 /** Sent when the state may have changed: an install, an endpoint saved. */
 export const PIKO_OFFER_EVENT = 'ade:piko-offer-changed'
 
+let last: PikoOffer | null = null
+/** The offer as last read on this page, or null before any read. */
+export const lastPikoOffer = (): PikoOffer | null => last
+
 export async function readPikoOffer(withInstall = false, look = false): Promise<PikoOffer> {
   try {
     // The platform is asked what it would install only for the dialog, and
@@ -115,7 +119,9 @@ export async function readPikoOffer(withInstall = false, look = false): Promise<
     const q = [withInstall && 'install=1', look && 'look=1'].filter(Boolean).join('&')
     const r = await fetch(q ? `/api/piko/offer?${q}` : '/api/piko/offer')
     if (!r.ok) return { state: 'hidden' }
-    return await r.json() as PikoOffer
+    const o = await r.json() as PikoOffer
+    last = o
+    return o
   } catch {
     return { state: 'hidden' }
   }

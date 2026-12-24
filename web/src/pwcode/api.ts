@@ -5,7 +5,7 @@ import type { PWCodePlatform } from './platform'
 import { clearRefused, ofMachine, setRefused } from './refused'
 import { endpointStopOf, sessionKey, setEndpointStop } from './endpoints'
 import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
-import { feedClosed, markPikoGone, saysPikoGone } from './pikoGoneMark'
+import { feedClosed, markPikoGone, saysPikoGone, sessionOfPath } from './pikoGoneMark'
 import { STUDIO_MACHINE } from './newChatStart'
 
 /**
@@ -43,8 +43,13 @@ function tellPane(): void {
 function openSocket(path: string): WebSocket {
   if (!path.startsWith('/ws/code/sessions')) {
     const ws = new WebSocket(feedURL(path))
-    // A session's feed on this computer that closes may be piko gone from it.
-    if (path.startsWith(`/ws/code/machines/${STUDIO_MACHINE}/`)) ws.addEventListener('close', feedClosed)
+    // A session's feed on this computer that closes, having opened, may be
+    // piko gone from it: the session is asked once (pikoGoneMark.ts).
+    if (path.startsWith(`/ws/code/machines/${STUDIO_MACHINE}/`)) {
+      let opened = false
+      ws.addEventListener('open', () => { opened = true })
+      ws.addEventListener('close', () => { if (opened) feedClosed(path) })
+    }
     return ws
   }
   told = openPane
@@ -94,10 +99,13 @@ pwClient.use({
 // so in their own line and ask piko nothing more until pw is back
 // (pikoGone.tsx).
 pwClient.use({
-  async onResponse({ response }) {
+  async onResponse({ request, response }) {
     if (response.status !== 503) return undefined
+    // Of the session it is said for: another daemon may answer its own.
+    const session = sessionOfPath(new URL(request.url, location.origin).pathname)
+    if (!session) return undefined
     const p = await response.clone().json().catch(() => null)
-    if (saysPikoGone(p)) markPikoGone()
+    if (saysPikoGone(p)) markPikoGone({ session })
     return undefined
   },
 })
