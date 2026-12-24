@@ -141,7 +141,7 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 	if found.ok {
 		lib, apiLib = libraryQuery(found.lib, "lib"), libraryQuery(found.lib, "library")
 		if lib != "" {
-			of = " in " + found.lib.Label
+			of = ", from " + found.lib.Label
 		}
 	}
 	href := "#open=" + kind + ":" + encodeURIComponent(target) + lib
@@ -149,6 +149,11 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 	label := "Open the " + target + " DAG in the Library"
 	if kind == "file" {
 		label = openIn(base, "the Library")
+		if lib != "" {
+			// A copy in another library says which: the same path may be in
+			// the main library too. Brackets would end the link's text.
+			label = openIn(base, strings.NewReplacer("[", "", "]", "").Replace(found.lib.Label))
+		}
 	}
 	suffix := strings.ToLower(suffixRe.FindString(target))
 	link := "[" + label + "](" + href + ")"
@@ -156,13 +161,13 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 	var o *Outcome
 	switch {
 	case kind == "workflow_dag":
-		return &Outcome{Result: "Show the interactive DAG inline in your reply with this markdown, then the link:\n![" + target + " DAG](/?embed=dag&workflow=" + encodeURIComponent(target) + ")\n" + link, Summary: "inline DAG + link for " + target}, nil
+		return &Outcome{Result: "Show the interactive DAG inline in your reply with this markdown, then the link:\n![" + target + " DAG](/?embed=dag&workflow=" + encodeURIComponent(target) + ")\n" + link, Summary: "diagram"}, nil
 	case in(".stl", ".step", ".stp"):
-		o = &Outcome{Result: "Show the interactive 3D model inline in your reply with this markdown, then the link:\n![" + base + "](/?embed=model&path=" + encodeURIComponent(target) + lib + ")\n" + link, Summary: "inline 3D viewer + link for " + target + of}
+		o = &Outcome{Result: "Show the interactive 3D model inline in your reply with this markdown, then the link:\n![" + base + "](/?embed=model&path=" + encodeURIComponent(target) + lib + ")\n" + link, Summary: "3D model" + of}
 	case in(".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
-		o = &Outcome{Result: "This is an image; show it inline in your reply with this markdown, then the link:\n![" + base + "](/api/kb/raw?path=" + encodeURIComponent(target) + apiLib + ")\n" + link, Summary: "inline image + link for " + target + of}
+		o = &Outcome{Result: "This is an image; show it inline in your reply with this markdown, then the link:\n![" + base + "](/api/kb/raw?path=" + encodeURIComponent(target) + apiLib + ")\n" + link, Summary: "image" + of}
 	case in(".pdf", ".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".odt", ".odp", ".ods"):
-		o = &Outcome{Result: "This document renders as page images; you can show its first page inline with this markdown, then the link:\n![" + base + " page 1](/api/kb/pdf-page?path=" + encodeURIComponent(target) + "&page=1" + apiLib + ")\n" + link, Summary: "inline page + link for " + target + of}
+		o = &Outcome{Result: "This document renders as page images; you can show its first page inline with this markdown, then the link:\n![" + base + " page 1](/api/kb/pdf-page?path=" + encodeURIComponent(target) + "&page=1" + apiLib + ")\n" + link, Summary: "page 1" + of}
 	default:
 		o, _ = m.showInViewerRest(kind, target, label, href)
 		o.Summary += of
@@ -318,5 +323,5 @@ func (m *Module) showInViewerRest(kind, target, label, href string) (*Outcome, e
 	if kind == "file" {
 		opens = "the Library viewer opens the file and reveals it in its directory"
 	}
-	return &Outcome{Result: "Link ready. Include this markdown link verbatim in your reply so the user can open it (" + opens + "): [" + label + "](" + href + ")", Summary: "link for " + target}, nil
+	return &Outcome{Result: "Link ready. Include this markdown link verbatim in your reply so the user can open it (" + opens + "): [" + label + "](" + href + ")", Summary: "link only"}, nil
 }

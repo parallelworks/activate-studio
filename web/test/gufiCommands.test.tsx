@@ -249,11 +249,9 @@ describe('in the chat', () => {
     }
     expect(gufiToolPresentation(part('show_in_viewer', '{"kind":"workflow_dag","target":"mesh"}', 'running'))?.label).toBe('Opening the mesh diagram')
     expect(gufiToolPresentation(part('show_in_viewer', '{"kind":"fi', 'running'))?.label).toBe('Opening a file')
-    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'This document renders as page images; you can show its first page inline'))?.summary).toBe('This document renders as page images')
-    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'Not found in Papers: letters/survey-03.pdf'))?.summary).toBe('Not found in Papers')
-    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'Not found in Papers: letters/survey-03.pdf'))?.label).toBe('Looked for survey-03.pdf')
-    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'Not found in Papers: letters/survey-03.pdf'))?.group?.(1)).toBe('Looked for 1 file')
-    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'Show it inline:\n![survey-03.pdf page 1](/api/kb/pdf-page?path=a&page=1&library=papers)'))?.label).toBe('Opened survey-03.pdf')
+    // A chat from before keeps the summary of its day: the file was shown.
+    // The forms the server stores now are in showInViewerRows.test.tsx.
+    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'inline page + link for letters/survey-03.pdf in Papers'))?.label).toBe('Opened survey-03.pdf')
     expect(gufiToolPresentation(part('show_in_viewer', args, 'ok'))?.group?.(3)).toBe('Opened 3 files')
   })
 })
