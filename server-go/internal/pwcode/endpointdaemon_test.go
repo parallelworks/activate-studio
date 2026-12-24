@@ -119,9 +119,11 @@ func newEndpointBed(t *testing.T, more map[string]string) *endpointBed {
 		}
 		return strings.ReplaceAll(goodProcess, "%s", b.s.NoSignIn()), nil
 	}
-	stop := make(chan struct{})
-	t.Cleanup(func() { close(stop) })
+	stop, done := make(chan struct{}), make(chan struct{})
+	// Waited for: it reads what a later test may change.
+	t.Cleanup(func() { close(stop); <-done })
 	go func() {
+		defer close(done)
 		pwDir := filepath.Join(b.s.endpointState(), "pw")
 		for {
 			select {
