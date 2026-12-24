@@ -253,7 +253,7 @@ func (s *Service) startUnreadAgain(ctx context.Context, st *jsonv.Object, refuse
 	old := pidOf(st)
 	// A process that is gone does not answer: one that says it is is not
 	// sent anything.
-	if old <= 1 || !processAlive(old) {
+	if old <= 1 || !s.daemonAlive(old) {
 		return nil, refused
 	}
 	if _, err := s.endpoint.Call(ctx, http.MethodPost, "/v1/shutdown", nil, stopLimit); err != nil && !notRunning(err) {
@@ -263,7 +263,7 @@ func (s *Service) startUnreadAgain(ctx context.Context, st *jsonv.Object, refuse
 		}
 	}
 	for until := time.Now().Add(stopLimit); ; {
-		alive := processAlive(old)
+		alive := s.daemonAlive(old)
 		answers := s.Status(ctx, s.endpoint) != nil
 		if !answers && !alive {
 			break

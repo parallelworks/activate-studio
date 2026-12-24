@@ -107,6 +107,7 @@ type Service struct {
 
 	ownFields
 	endpointFields
+	reapFields
 }
 
 type startFlight struct {
@@ -486,9 +487,15 @@ func (s *Service) Status(ctx context.Context, c Client) *jsonv.Object {
 	}
 	v, err := c.Call(ctx, http.MethodGet, "/v1/status", nil, t)
 	if err != nil {
+		if s.IsLocal(c) {
+			s.reapDaemons()
+		}
 		return nil
 	}
 	o := jsonv.Obj(v)
+	if o != nil && s.IsLocal(c) {
+		s.noteDaemon(o)
+	}
 	if o == nil && v != nil {
 		// A daemon answering something other than an object: what the
 		// fields read as in Node (undefined) is no object at all here.

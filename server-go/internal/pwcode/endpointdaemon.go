@@ -465,7 +465,7 @@ func (s *Service) StartEndpointAgain(ctx context.Context) (*jsonv.Object, error)
 		}
 	}
 	if old > 1 {
-		for until := time.Now().Add(stopLimit); processAlive(old); {
+		for until := time.Now().Add(stopLimit); s.daemonAlive(old); {
 			if time.Now().After(until) || ctx.Err() != nil {
 				return nil, &EndpointDaemonError{Why: fmt.Sprintf("the one before it (pid %d) did not end, so it was not started again", old)}
 			}
