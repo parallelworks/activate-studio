@@ -97,6 +97,9 @@ func (m *Module) ownStart(r *http.Request, out *libraryStart) error {
 			return pwErr(409, ae.Message)
 		}
 		m.A.Log.Warn("piko chat here: piko did not answer", "err", err.Error())
+		if _, ok := unreached(err); ok {
+			return pwErr(409, m.unreachedWords("", err))
+		}
 		return pwErr(409, m.notAnswering(""))
 	}
 	if st := jsonv.Obj(here.status); st != nil {
