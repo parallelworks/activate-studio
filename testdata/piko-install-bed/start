@@ -1,0 +1,136 @@
+#!/bin/sh
+# PID 1 of a case's container, as root (see README.md). It makes the case's
+# accounts (ACCOUNTS: name:uid:shell each), trusts the run's CA, names the
+# bed's hosts, starts the stand-ins (the platform, the model endpoints, the
+# proxy, and for a Studio several people use the sign-in JWKS), then runs
+# the Studio as RUNNER. Nothing here reaches anything outside the container.
+#
+# REAL=1 is the one run against the real platform (real-platform.sh): no
+# stand-ins, no bed CA and no platform address of the bed's; the person's
+# HOME starts empty (the library and the Studio's own files are in
+# /srv/studio); the only way out is the proxy at REAL_PROXY.
+set -e
+mkdir -p /etc/bed-empty-skel
+for spec in $ACCOUNTS; do
+  n=${spec%%:*}; r=${spec#*:}; uid=${r%%:*}; sh=${r#*:}
+  groupadd -g "$uid" "$n"
+  if [ "${REAL:-0}" = 1 ]; then useradd -m -k /etc/bed-empty-skel -u "$uid" -g "$n" -s "$sh" "$n"; else useradd -m -u "$uid" -g "$n" -s "$sh" "$n"; fi
+  chmod 700 "/home/$n"
+done
+if [ "${REAL:-0}" = 1 ]; then
+  H=/home/$RUNNER S=/srv/studio
+  mkdir -p "$S/library" "$S/index" "$S/data"
+  echo 'a file to index' > "$S/library/notes.txt"
+  chown -R "$RUNNER:$RUNNER" "$S"
+  cat > /run/bed/studio.env <<EOV
+HOME=$H
+USER=$RUNNER
+LOGNAME=$RUNNER
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+LANG=C.UTF-8
+HOST=0.0.0.0
+PORT=7700
+KB_ROOT=$S/library
+INDEX_BASE=$S/index
+STUDIO_DATA_DIR=$S/data
+STUDIO_NODE=off
+STUDIO_PROJECT_ROOT=/opt/studio/app
+GUFI_BIN=/opt/studio/gufi/bin
+STUDIO_SEMANTIC_MAP_BIN=/opt/studio/app/bin/semantic-map
+SWEEP_INTERVAL_SEC=86400
+STUDIO_UPDATE_URL=http://127.0.0.1:9/none
+AI_ENABLED=1
+STUDIO_PIKO_SETUP=on
+HTTPS_PROXY=http://$REAL_PROXY
+https_proxy=http://$REAL_PROXY
+NO_PROXY=127.0.0.1,localhost
+EOV
+  [ -n "${STUDIO_WEB_DIST:-}" ] && echo "STUDIO_WEB_DIST=$STUDIO_WEB_DIST" >> /run/bed/studio.env
+  (cd "$H" && find . -mindepth 1 | sort) > /run/bed/home-before.txt
+  touch /run/bed/up
+  cd "$S"
+  exec setpriv --reuid="$RUNNER" --regid="$RUNNER" --init-groups env -i $(cat /run/bed/studio.env) /opt/studio/app/bin/studio-server >> /run/bed/server.log 2>&1
+fi
+
+# The run's CA, as the computer trusts it. The model endpoint "owncert"
+# has an authority of its own, which is not added.
+cp /run/bed/ca.pem /usr/local/share/ca-certificates/piko-bed-ca.crt && update-ca-certificates >/dev/null 2>&1
+
+# The bed's hosts. With PROXY=1 the platform is reached only through the
+# proxy: its name leads nowhere here (TEST-NET-1), and the proxy resolves it.
+plat=127.0.0.1
+[ "${PROXY:-0}" = 1 ] && plat=192.0.2.1
+printf '%s platform.bed\n127.0.0.1 models.bed elsewhere.bed\n' "$plat" >> /etc/hosts
+
+touch /run/bed/platform-mode /run/bed/platform.log /run/bed/endpoint.log /run/bed/proxy.log
+chmod 666 /run/bed/platform-mode
+useradd -r -M -s /usr/sbin/nologin stand 2>/dev/null || true
+chown stand /run/bed/platform.log /run/bed/endpoint.log /run/bed/proxy.log
+run_stand() { setpriv --reuid=stand --regid=stand --clear-groups "$@"; }
+run_stand python3 -I /opt/bed/platform.py 0.0.0.0:8443 /run/bed/platform.pem /run/bed/platform.key /opt/releases /run/bed/platform-mode /run/bed/platform.log 8444 >> /run/bed/stand.err 2>&1 &
+run_stand python3 -I /opt/bed/endpoint.py /run/bed/model-token /run/bed/endpoint.log \
+  tools:8101:/run/bed/models.pem:/run/bed/models.key notools:8102:/run/bed/models.pem:/run/bed/models.key \
+  wrongtoken:8103:/run/bed/models.pem:/run/bed/models.key owncert:8104:/run/bed/own.pem:/run/bed/own.key \
+  redirect:8105:/run/bed/models.pem:/run/bed/models.key >> /run/bed/stand.err 2>&1 &
+run_stand python3 -I /opt/bed/proxy.py 0.0.0.0:3128 /run/bed/proxy.log platform.bed=127.0.0.1 >> /run/bed/stand.err 2>&1 &
+[ "${SHARED:-0}" = 1 ] && run_stand /opt/bed/pw-stand jwks 127.0.0.1:7701 /run/bed/jwt.pub >> /run/bed/stand.err 2>&1 &
+
+# The person's library, with the file the chat reads and edits.
+H=/home/$RUNNER
+mkdir -p "$H/library" "$H/.local/share/activate-studio/index" "$H/.local/share/activate-studio/data"
+printf 'first line OLDWORD here\nsecond line\n' > "$H/library/notes.txt"
+echo 'BED-HANDBOOK-5521 for the bed' > "$H/library/handbook.txt"
+if [ -d /opt/studio/models/minilm-l6 ]; then
+  mkdir -p "$H/.local/share/activate-studio/index/models"
+  ln -sfn /opt/studio/models/minilm-l6 "$H/.local/share/activate-studio/index/models/minilm-l6"
+fi
+chown -R "$RUNNER:$RUNNER" "$H"
+
+# The Studio's environment: an app's short PATH, without ~/.local/bin, and
+# AI features on, as a person turns them on at setup (offer-off:7a turns
+# them off; a later line wins).
+cat > /run/bed/studio.env <<EOV
+HOME=$H
+USER=$RUNNER
+LOGNAME=$RUNNER
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+LANG=C.UTF-8
+HOST=0.0.0.0
+PORT=7700
+KB_ROOT=$H/library
+INDEX_BASE=$H/.local/share/activate-studio/index
+STUDIO_DATA_DIR=$H/.local/share/activate-studio/data
+STUDIO_NODE=off
+STUDIO_PROJECT_ROOT=/opt/studio/app
+GUFI_BIN=/opt/studio/gufi/bin
+STUDIO_SEMANTIC_MAP_BIN=/opt/studio/app/bin/semantic-map
+SWEEP_INTERVAL_SEC=86400
+STUDIO_UPDATE_URL=http://127.0.0.1:9/none
+AI_ENABLED=1
+STUDIO_PIKO_PLATFORM_URL=https://platform.bed:8443
+STUDIO_PIKO_SETUP=on
+EOV
+if [ "${SHARED:-0}" = 1 ]; then
+  cat >> /run/bed/studio.env <<EOV
+AUTH_JWKS_URL=http://127.0.0.1:7701/jwks
+AUTH_ISSUER=stand-issuer
+AUTH_AUDIENCE=stand-studio
+AUTH_REQUIRED=1
+PW_USER=$RUNNER
+STUDIO_ADMINS=$RUNNER
+EOV
+fi
+[ "${PROXY:-0}" = 1 ] && printf 'HTTPS_PROXY=http://127.0.0.1:3128\nhttps_proxy=http://127.0.0.1:3128\nNO_PROXY=127.0.0.1,localhost,models.bed\n' >> /run/bed/studio.env
+[ -n "${STUDIO_WEB_DIST:-}" ] && echo "STUDIO_WEB_DIST=$STUDIO_WEB_DIST" >> /run/bed/studio.env
+[ -s /run/bed/extra.env ] && cat /run/bed/extra.env >> /run/bed/studio.env
+cp /run/bed/studio.env "$H/.studio-bed.env"; chown "$RUNNER" "$H/.studio-bed.env"; chmod 600 "$H/.studio-bed.env"
+
+# Anything the case puts in place before the Studio starts (case-setup.sh,
+# as root: a pw of the person's own, another program called piko).
+[ -x /run/bed/case-setup.sh ] && /run/bed/case-setup.sh >> /run/bed/case-setup.log 2>&1
+touch /run/bed/up
+
+cd "$H"
+exec setpriv --reuid="$RUNNER" --regid="$RUNNER" --init-groups env -i $(cat /run/bed/studio.env) /opt/studio/app/bin/studio-server >> /run/bed/server.log 2>&1
