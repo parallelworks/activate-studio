@@ -13,7 +13,8 @@ const UNREAD = 'stream error: could not read the inference server credential fil
 const owner = { name: 'llm', ours: true }
 const asked: ChatMessage = { id: 'u1', role: 'user', content: 'Hello' }
 const failed = (id: string): ChatMessage => ({ id, role: 'assistant', content: '', parts: [{ kind: 'error', text: UNREAD }] })
-const NO_KEY = 'piko has no key for llm on this computer now'
+// The notice's title, which says it once.
+const NO_KEY = '^piko has no key for llm$'
 
 function Chat({ messages, loaded }: { messages: ChatMessage[]; loaded: boolean }) {
   useKeyStopTold('c1', loaded, messages, owner)
