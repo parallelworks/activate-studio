@@ -48,15 +48,24 @@ func (m *Module) RemovePW(r *http.Request, inUseOK bool) (*Removed, error) {
 	if !ok {
 		return nil, ErrNotOurs
 	}
+	// One removal at a time, and none while an install or an update runs;
+	// those wait for it in turn (removing).
 	m.mu.Lock()
-	installing := m.cancel != nil
-	m.mu.Unlock()
 	m.updMu.Lock()
-	updating := m.updCancel != nil
+	busy := m.cancel != nil || m.updCancel != nil || m.removing
 	m.updMu.Unlock()
-	if installing || updating {
-		return nil, errors.New("piko is being installed or updated; remove it once that is done.")
+	if !busy {
+		m.removing = true
 	}
+	m.mu.Unlock()
+	if busy {
+		return nil, errors.New("piko is being installed, updated or removed; remove it once that is done.")
+	}
+	defer func() {
+		m.mu.Lock()
+		m.removing = false
+		m.mu.Unlock()
+	}()
 	if !inUseOK {
 		var studio []Use
 		for _, u := range m.inUse(rec.PW) {

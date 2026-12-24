@@ -169,6 +169,9 @@ type Module struct {
 	onProgress func(Progress)
 	cancel     context.CancelFunc
 	release    *cachedRelease
+	// removing is a removal that runs (remove.go): an install, Use piko
+	// and an update wait for it.
+	removing bool
 
 	updMu       sync.Mutex
 	looked      looked
@@ -447,12 +450,11 @@ func (m *Module) Start(r *http.Request, addPath bool) error {
 // StartWith is Start, with the Studio's endpoint given to piko after it
 // (useEndpoint), or that alone where piko is here (install false).
 func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) error {
-	// One that runs is said first, whatever it has done so far.
-	m.mu.Lock()
-	busy := m.cancel != nil
-	m.mu.Unlock()
-	if busy {
-		return ErrBusy
+	// One that runs is said first, whatever it has done so far. An update
+	// replaces pw and starts its daemons again, and a removal takes it
+	// away: piko is not given the endpoint or started from that pw.
+	if err := m.otherRuns(); err != nil {
+		return err
 	}
 	o := m.State(r)
 	if install && o.State != StateMissing {
@@ -477,9 +479,9 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 		return m.startEndpointOnly()
 	}
 	m.mu.Lock()
-	if m.cancel != nil {
+	if err := m.otherRunsLocked(); err != nil {
 		m.mu.Unlock()
-		return ErrBusy
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	m.cancel = cancel
@@ -542,9 +544,9 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 // background as an install runs.
 func (m *Module) startEndpointOnly() error {
 	m.mu.Lock()
-	if m.cancel != nil {
+	if err := m.otherRunsLocked(); err != nil {
 		m.mu.Unlock()
-		return ErrBusy
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	m.cancel = cancel
@@ -791,7 +793,7 @@ func (m *Module) Routes(mux *http.ServeMux) {
 		}
 		if err := m.StartWith(r, b.Install, b.AddPath, b.UseEndpoint); err != nil {
 			status := http.StatusConflict
-			if !errors.Is(err, ErrBusy) {
+			if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrUpdating) && !errors.Is(err, ErrRemoving) {
 				status = http.StatusUnprocessableEntity
 			}
 			apierr.JSON(w, status, map[string]any{"error": err.Error(), "phase": m.Progress().Phase})

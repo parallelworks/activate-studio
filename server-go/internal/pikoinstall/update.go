@@ -178,11 +178,8 @@ func (m *Module) StartUpdate(r *http.Request, whenIdle bool) error {
 		}
 		return errors.New(why)
 	}
-	m.mu.Lock()
-	installing := m.cancel != nil
-	m.mu.Unlock()
-	if installing {
-		return ErrBusy
+	if err := m.otherRuns(); err != nil {
+		return err
 	}
 	n, err := m.turnsRunning(r.Context())
 	if err != nil {
@@ -191,13 +188,17 @@ func (m *Module) StartUpdate(r *http.Request, whenIdle bool) error {
 	if n > 0 && !whenIdle {
 		return &TurnsRunning{N: n}
 	}
-	m.updMu.Lock()
-	if m.updCancel != nil {
-		m.updMu.Unlock()
-		return ErrUpdating
+	// mu, then updMu, as a removal takes them: what runs is looked at
+	// again as this update is set.
+	m.mu.Lock()
+	if err := m.otherRunsLocked(); err != nil {
+		m.mu.Unlock()
+		return err
 	}
+	m.updMu.Lock()
 	if v := m.looked.version; v != "" && OlderThan(v, o.Installed.Version) {
 		m.updMu.Unlock()
+		m.mu.Unlock()
 		return ErrNewerHere
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*waitLimit+UpdateLimit)
@@ -213,6 +214,7 @@ func (m *Module) StartUpdate(r *http.Request, whenIdle bool) error {
 		m.upd = UpdateProgress{Phase: UpdateWaiting, Running: n, Version: want}
 	}
 	m.updMu.Unlock()
+	m.mu.Unlock()
 	host := m.Host()
 	go func() {
 		defer cancel()
@@ -240,6 +242,34 @@ func (m *Module) StartUpdate(r *http.Request, whenIdle bool) error {
 
 // ErrUpdating is a second update while one runs or waits.
 var ErrUpdating = errors.New("pw is being updated already")
+
+// ErrRemoving is an install, Use piko or an update while pw is being
+// removed.
+var ErrRemoving = errors.New("pw is being removed")
+
+// otherRuns is the install, update or removal that runs now, as the error
+// a press is answered with; nil for none.
+func (m *Module) otherRuns() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.otherRunsLocked()
+}
+
+// otherRunsLocked is otherRuns with mu held.
+func (m *Module) otherRunsLocked() error {
+	switch {
+	case m.cancel != nil:
+		return ErrBusy
+	case m.removing:
+		return ErrRemoving
+	}
+	m.updMu.Lock()
+	defer m.updMu.Unlock()
+	if m.updCancel != nil {
+		return ErrUpdating
+	}
+	return nil
+}
 
 // ErrNewerHere is an update asked where the platform's pw is older.
 var ErrNewerHere = errors.New("Your pw is newer than the one this platform serves.")
