@@ -33,7 +33,7 @@ func TestAnInstallWhoseEndpointRefusesTheKeyEndsThere(t *testing.T) {
 	}
 	p := wait(t, m)
 	if p.Phase != PhaseFailed || p.Step != PhaseEndpoint || !p.Accounts || p.Model != "" ||
-		p.Error != "refuses.example.org refused the key. Put the right key in Settings, Accounts, then press Install again." {
+		p.Error != "refuses.example.org refused the key. Put the right key in Settings, Accounts: piko is given it as you save it." {
 		t.Fatalf("%+v", p)
 	}
 	// piko stays installed, and has the entry: the key is what is wrong.
@@ -74,6 +74,11 @@ func TestAnInstallWhoseEndpointRefusesTheKeyEndsThere(t *testing.T) {
 	if got := m.LearnHandedModel(context.Background()); got != "inference-server/refuses/coder" {
 		t.Errorf("the model kept for new chats: %q", got)
 	}
+	// piko answers now, so the offer is ready: the dialog asked for
+	// nothing more than the key, and nothing is left to press.
+	if w := call(mux, "GET", "/api/piko/offer", ""); !strings.Contains(w.Body.String(), `"state":"ready"`) {
+		t.Errorf("the offer once the key is right: %s", w.Body)
+	}
 	// And Use this endpoint now ends as done, on it.
 	if w := call(mux, "POST", "/api/piko/install", `{"useEndpoint":true}`); w.Code != http.StatusAccepted {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -96,7 +101,7 @@ func TestListRefused(t *testing.T) {
 			t.Errorf("%q: %v", text, !want)
 		}
 	}
-	if got := noModel(&EndpointError{Host: "lab.example.org", Error: "lab.example.org did not list its models: model discovery request failed"}); got != "lab.example.org did not list its models: model discovery request failed. Check the endpoint in Settings, Accounts, then press Install again." {
+	if got := noModel(&EndpointError{Host: "lab.example.org", Error: "lab.example.org did not list its models: model discovery request failed"}); got != "lab.example.org did not list its models: model discovery request failed. Check the endpoint in Settings, Accounts: piko is given what you save there." {
 		t.Errorf("another failure: %q", got)
 	}
 	if noModel(nil) != "" {

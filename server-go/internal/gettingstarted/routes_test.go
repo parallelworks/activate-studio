@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 )
 
@@ -176,6 +177,31 @@ func TestAStudioOfOneFromItsFolder(t *testing.T) {
 	os.WriteFile(filepath.Join(b.kb, "notes", "a.md"), []byte("# A\n"), 0o644)
 	if s := stateOf(b.get(""), StepData); s != Done {
 		t.Fatalf("a file: %s", s)
+	}
+}
+
+// With piko's offer turned off (STUDIO_PIKO_OFFER=off), a Studio of one
+// without ACTIVATE does not say that piko runs under ACTIVATE, which is
+// not why: it says that this Studio does not offer piko. Turned on, the
+// reason is as before.
+func TestPikoTurnedOffSaysSo(t *testing.T) {
+	for _, c := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{"STUDIO_PIKO_OFFER": "off"}, WhyPikoOff},
+		{map[string]string{"STUDIO_PIKO_SETUP": "off"}, WhyPikoOff},
+		{map[string]string{}, WhyNoPWCode},
+	} {
+		b := newBed(t, false)
+		pk := pikoinstall.Of(b.a)
+		pk.Getenv = func(k string) string { return c.env[k] }
+		if got := states(b.get("")); got != "signin=todo(optional) data=todo index=todo pwcode=unavailable:"+c.want {
+			t.Errorf("%v: %s", c.env, got)
+		}
+	}
+	if WhyPikoOff != "This Studio does not offer piko." {
+		t.Errorf("%q", WhyPikoOff)
 	}
 }
 

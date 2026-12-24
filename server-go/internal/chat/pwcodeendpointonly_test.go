@@ -334,7 +334,7 @@ func TestEndpointRefusedKeySaysTheWayOutHere(t *testing.T) {
 	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/lab/coder", "newChatEngine": "pwcode",
 		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
 	got := replyOf(m, c.ID)
-	if body := deref(got.Content); body != "The endpoint refused the key. Give it the key again in Settings, piko." {
+	if body := deref(got.Content); body != "The endpoint refused the key. Put the right key in Settings, Accounts." {
 		t.Fatalf("reply %q", body)
 	}
 	if !strings.Contains(got.Reasoning, "What piko said: "+rejected) {

@@ -163,9 +163,13 @@ func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *ht
 				}
 				text := "Your provider key is locked or rejected by " + host + "."
 				if unlock != nil {
-					text += " Unlock it here and reload: " + *unlock
+					// Model access shows the provider's link, with a Re-check.
+					text += " Unlock it here and reload: " + *unlock + " The Settings, Model access page shows the same link and a Re-check."
+				} else {
+					// The key is put right where it is kept, as piko's
+					// install dialog says too.
+					text += " Put the right key in Settings, Accounts."
 				}
-				text += " The Settings, Model access page shows the same link and a Re-check."
 				return nil, &listingReply{reqbody.O("models", objs(sidecar), "unreachableSessions", []any{}, "error", text)}
 			}
 			if rejected401Re.MatchString(msg) {

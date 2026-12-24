@@ -66,6 +66,12 @@ export interface PikoOffer {
   byHand?: { command: string; page?: string; official?: boolean } | null
   /** Why Install cannot run here, where it cannot. */
   reason?: string
+  /** reason is the platform not read now (not reached, say), which a
+   *  second look may find otherwise: the dialog offers Try again. */
+  again?: boolean
+  /** What the network said, where reason says it in a sentence: under the
+   *  dialog's Details. */
+  detail?: string
   /** On this computer (Windows) only an ACTIVATE sign-in lets piko answer
    *  for now: nothing is installed, and no endpoint offered. */
   activateOnly?: boolean

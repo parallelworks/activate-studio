@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -68,7 +67,7 @@ func (s *Source) Manifest(ctx context.Context) (*Manifest, error) {
 	}
 	resp, err := s.Client.Do(req)
 	if err != nil {
-		return nil, plainNetError(err)
+		return nil, plainNetError(s.host(), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -102,24 +101,42 @@ func (s *Source) WireSize(ctx context.Context, name string) int64 {
 	return resp.ContentLength
 }
 
-// plainNetError says in a sentence why the platform could not be reached.
-func plainNetError(err error) error {
+// Unreachable is the platform not reached at all: its name not found, no
+// answer at it, or none in time. It says so with the host it tried, and
+// the way out; Err is what the network said, for Details.
+type Unreachable struct {
+	Host string
+	Err  error
+}
+
+func (u *Unreachable) Error() string {
+	return u.Host + " could not be reached. Check the connection."
+}
+
+func (u *Unreachable) Unwrap() error { return u.Err }
+
+// host is the platform's name, as the Studio dials it.
+func (s *Source) host() string {
+	if u, err := url.Parse(s.Base); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return s.Base
+}
+
+// plainNetError says in a sentence why the platform at host could not be
+// read.
+func plainNetError(host string, err error) error {
 	var unknown x509.UnknownAuthorityError
 	var invalid x509.CertificateInvalidError
-	var host x509.HostnameError
-	var dns *net.DNSError
+	var hostErr x509.HostnameError
 	var redirect *url.Error
 	switch {
-	case errors.As(err, &unknown) || errors.As(err, &invalid) || errors.As(err, &host):
+	case errors.As(err, &unknown) || errors.As(err, &invalid) || errors.As(err, &hostErr):
 		return errors.New("its certificate is not one this computer trusts. A network that inspects HTTPS needs its certificate given to the Studio (Help, Networks that inspect HTTPS, and proxies)")
-	case errors.As(err, &dns):
-		return errors.New("its name could not be found; this computer may be offline")
-	case errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err):
-		return errors.New("it did not answer in time")
 	case errors.As(err, &redirect) && strings.Contains(redirect.Err.Error(), "which is not"):
 		return redirect.Err
 	}
-	return fmt.Errorf("it could not be reached: %w", err)
+	return &Unreachable{Host: host, Err: err}
 }
 
 // Progress is what an install has done.
@@ -286,7 +303,7 @@ func download(ctx context.Context, s *Source, name string, b Binary, f *os.File,
 		if ctx.Err() != nil {
 			return errors.New("the install was stopped")
 		}
-		return fmt.Errorf("the download did not start: %w", plainNetError(err))
+		return fmt.Errorf("the download did not start: %w", plainNetError(s.host(), err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

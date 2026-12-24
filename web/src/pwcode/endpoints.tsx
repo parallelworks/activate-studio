@@ -255,14 +255,12 @@ export function EndpointStopNotice({ conversationId, sessionId, inComposer, onRe
   const [error, setError] = useState('')
   // The Studio's answer named Settings, Accounts as the way out.
   const [accounts, setAccounts] = useState(false)
-  // The key given again and taken: the refused message may be sent again.
-  const [given, setGiven] = useState(false)
   const retried = useRef(false)
-  useEffect(() => { setError(''); setAccounts(false); setGiven(false); retried.current = false }, [stop])
+  useEffect(() => { setError(''); setAccounts(false); retried.current = false }, [stop])
   if (!stop || !conversationId) return null
   const box = inComposer ? IN_COMPOSER : 'cred-banner pwcode-notice'
   const clear = () => { clearEndpointStop(conversationId); if (sessionId) clearEndpointStop(sessionKey(sessionId)) }
-  const run = async (url: string, body: unknown, after: () => void, keep = false) => {
+  const run = async (url: string, body: unknown, after: () => void) => {
     setBusy(true); setError(''); setAccounts(false)
     try {
       const r = await fetch(url, { method: 'POST', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
@@ -272,8 +270,7 @@ export function EndpointStopNotice({ conversationId, sessionId, inComposer, onRe
       if (again) { setEndpointStop(conversationId, again); return }
       if (!r.ok) { setAccounts(!!d?.accounts); throw new Error(d?.error ?? `The Studio answered ${r.status}.`) }
       after()
-      if (keep) setGiven(true)
-      else clear()
+      clear()
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy(false) }
   }
   // Sends the refused message again, once: the notice goes when the
@@ -289,14 +286,16 @@ export function EndpointStopNotice({ conversationId, sessionId, inComposer, onRe
   }
   if (stop.kind === 'noKey') {
     // piko could not read the endpoint's key (its Keychain item removed by
-    // hand), or the endpoint refused it: the Studio gives it again where it
-    // handed it over, and says it worked only once the endpoint lists its
-    // models with it ("check"); an entry the person added is piko's own
-    // command's. The refused message is sent again by Retry, once.
+    // hand): the Studio gives it again where it handed it over, and says it
+    // worked only once the endpoint lists its models with it ("check"); an
+    // entry the person added is piko's own command's. The endpoint refused
+    // the key: piko has the key saved in Settings, Accounts (the Studio
+    // gives it each change), so that is where it is put right, as the line
+    // above says, and the refused message is sent again by Retry, once.
     const again = stop.refused && stop.retry && onRetry ? stop.retry : ''
     return (
       <div className={box} data-testid="pwcode-endpoint-nokey">
-        <Callout variant="bar" tone={given ? 'success' : 'warning'} title={given ? `piko has the key for ${stop.name} again` : stop.refused ? `${stop.name} refused piko's key` : `piko has no key for ${stop.name}`}>
+        <Callout variant="bar" tone="warning" title={stop.refused ? `${stop.name} refused piko's key` : `piko has no key for ${stop.name}`}>
           {stop.refused || stop.ours
             // The title and the reply above say it; here is only the way
             // out, which for an entry of piko's own is its command.
@@ -304,10 +303,10 @@ export function EndpointStopNotice({ conversationId, sessionId, inComposer, onRe
             : <p>piko has no key for {stop.name} on this computer now. Run <code>pw piko inference-servers auth {stop.name}</code></p>}
           {error && <p role="alert">{error}</p>}
           <span className="pwcode-restart">
-            {stop.ours && !given && <Button variant="secondary" size="sm" disabled={busy}
-              onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name, check: true }, keyWorks, !!again)}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}
-            {accounts && <Button variant="secondary" size="sm" onClick={() => { location.hash = accountsHref('endpoint') }}>Open Settings, Accounts</Button>}
-            {again && <Button variant={given ? 'secondary' : 'ghost'} size="sm" disabled={busy} onClick={() => void retry(again)}>Retry</Button>}
+            {stop.ours && !stop.refused && <Button variant="secondary" size="sm" disabled={busy}
+              onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name, check: true }, keyWorks)}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}
+            {(accounts || stop.refused) && <Button variant="secondary" size="sm" onClick={() => { location.hash = accountsHref('endpoint') }}>Open Settings, Accounts</Button>}
+            {again && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void retry(again)}>Retry</Button>}
             <Button variant="ghost" size="sm" disabled={busy} onClick={clear}>Not now</Button>
           </span>
         </Callout>

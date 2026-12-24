@@ -116,7 +116,7 @@ describe('a step after the install that failed', () => {
   // Settings, Accounts as the way out, and does not tick its last steps or
   // offer Try again, which would change nothing.
   it('where the endpoint refused the key, ends there with the way to Settings, Accounts', async () => {
-    const REFUSED = 'lab.example.org refused the key. Put the right key in Settings, Accounts, then press Install again.'
+    const REFUSED = 'lab.example.org refused the key. Put the right key in Settings, Accounts: piko is given it as you save it.'
     let offer: Record<string, unknown> = offerWith(ENDPOINT)
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const body = url.startsWith('/api/piko/offer') ? { ...offer, ...(offer.state === 'missing' && url.includes('install=1') ? { install: INSTALL } : {}) }
@@ -135,6 +135,9 @@ describe('a step after the install that failed', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
     expect(dialog).not.toHaveTextContent('piko answers this chat next')
+    // Once the key is right the offer is ready: nothing is left to press,
+    // and the dialog asks for no press.
+    expect(dialog).not.toHaveTextContent(/press Install|Install again/)
     fireEvent.click(screen.getByRole('button', { name: 'Open Settings, Accounts' }))
     expect(location.hash).toBe('#view=settings:accounts?open=endpoint')
   })

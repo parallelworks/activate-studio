@@ -1246,8 +1246,10 @@ func KeyRefused(text string) bool {
 // Refused is what a chat says where the endpoint refused the key of an
 // entry the Studio handed piko, with the way out that works here: piko's
 // own advice (its inference-servers auth command) is for an entry the
-// person made.
-const Refused = "The endpoint refused the key. Give it the key again in Settings, piko."
+// person made. The Studio gives piko the key saved in Settings, Accounts
+// whenever it changes (Follow), so the refused key is that one, and the
+// notice beside the line says the same.
+const Refused = "The endpoint refused the key. Put the right key in Settings, Accounts."
 
 // NoKey says that piko cannot read the key of entry name now (its Keychain
 // item removed by hand, say), and the way out: ours is an entry the Studio
@@ -1267,9 +1269,12 @@ func ListRefused(e EndpointError) bool {
 }
 
 // RefusedAtInstall is what an install says where the endpoint refused the
-// key it gave piko: nothing answers until the key is put right.
+// key it gave piko: nothing answers until the key is put right, in
+// Settings, Accounts, where the banner over the chat sends the person too.
+// piko is installed and has the endpoint by then, and the Studio gives
+// piko the key saved there (Follow): nothing is left to press here.
 func RefusedAtInstall(host string) string {
-	return host + " refused the key. Put the right key in Settings, Accounts, then press Install again."
+	return host + " refused the key. Put the right key in Settings, Accounts: piko is given it as you save it."
 }
 
 // Changes counts the changes to piko's list the Studio made (an entry given,

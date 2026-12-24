@@ -10,8 +10,10 @@ export interface KeyOwner { name: string; ours: boolean }
 
 /** What a chat says where the endpoint refused the key of an entry the
  *  Studio handed piko (pikoinstall.Refused). piko's own advice, its
- *  `inference-servers auth` command, is for an entry the person made. */
-export const REFUSED = 'The endpoint refused the key. Give it the key again in Settings, piko.'
+ *  `inference-servers auth` command, is for an entry the person made. The
+ *  Studio gives piko the key saved in Settings, Accounts whenever it
+ *  changes, so that key is the one refused: the notice beside says the same. */
+export const REFUSED = 'The endpoint refused the key. Put the right key in Settings, Accounts.'
 
 /** What a failed turn's key line says once a later reply was answered: the
  *  key works again, so the line is no longer an alarm. */

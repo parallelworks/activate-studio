@@ -151,6 +151,51 @@ func TestTheShortLinksFolderIsTheStudiosOwn(t *testing.T) {
 	}
 }
 
+// XDG_RUNTIME_DIR that is the account's own but itself too long for the
+// link's path to have room for piko's socket: the link goes in
+// /tmp/pws-<uid> instead, with the same checks of its folder, and the
+// daemon starts. Where that has no room either, the start names it, not
+// only the Studio's folder.
+func TestALongRuntimeDirLeavesTheLinkToTmp(t *testing.T) {
+	long := longFolder(t)
+	run := filepath.Join(long, "run")
+	if err := os.Mkdir(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := privateFolder(t, 0o755)
+	saved := shortRoot
+	shortRoot = root
+	t.Cleanup(func() { shortRoot = saved })
+	dir := filepath.Join(root, "pws-"+strconv.Itoa(os.Getuid()))
+	if len(filepath.Join(dir, "e12345678")) > maxOwnState() {
+		t.Skipf("the temporary folder %s is too long for this test", root)
+	}
+	b := newEndpointBedAt(t, long, map[string]string{"HOME": long, "XDG_RUNTIME_DIR": run})
+	link := b.s.endpointState()
+	if filepath.Dir(link) != dir {
+		t.Fatalf("the link: %q (XDG_RUNTIME_DIR %d long, %d at most for the link)", link, len(run), maxOwnState())
+	}
+	if _, err := b.s.EnsureEndpoint(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := os.Readlink(link); err != nil || to != filepath.Join(long, "piko", "endpoint") {
+		t.Fatalf("the link leads to %q: %v", to, err)
+	}
+	if fi, err := os.Lstat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("its folder: %v %v", fi, err)
+	}
+
+	// /tmp too long as well: said with the link it tried.
+	shortRoot = filepath.Join(long, "x")
+	env := map[string]string{"STUDIO_PIKO_SETUP": "on", "PATH": "/usr/bin:/bin", "HOME": long, "XDG_RUNTIME_DIR": run}
+	s := New(platform.New(platform.Options{IndexBase: long, Home: long, LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }}))
+	_, err := s.EnsureEndpoint(context.Background())
+	tried := filepath.Join(long, "x", "pws-"+strconv.Itoa(os.Getuid()))
+	if err == nil || !strings.Contains(err.Error(), "and so has the short link it tried instead, "+tried+"/e") {
+		t.Errorf("%v", err)
+	}
+}
+
 // Where even the short link has no room for piko's socket because the
 // computer's name takes it (the name is part of the socket's name), the
 // name is what is said, not the Studio's folder.

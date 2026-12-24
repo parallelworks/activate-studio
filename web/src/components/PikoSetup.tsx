@@ -135,6 +135,8 @@ export function PikoSetupDialog() {
   // This dialog installed piko: its steps stay listed (and ticked) when a
   // later step is tried again.
   const [ranInstall, setRanInstall] = useState(false)
+  // Try again is reading the platform again.
+  const [looking, setLooking] = useState(false)
   const modelHead = useId()
   const poll = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -187,6 +189,12 @@ export function PikoSetupDialog() {
     follow()
   }
 
+  // The platform was not read (not reached, say): Try again reads it again,
+  // and the install is offered once it answers.
+  const lookAgain = () => {
+    setLooking(true)
+    void readPikoOffer(true).then(setOffer).finally(() => setLooking(false))
+  }
   const close = () => { if (!progress || progress.phase === 'done' || progress.phase === 'failed') setOpen(false) }
   // Until pw is put in place, Cancel stops the install; nothing is kept.
   const stoppable = progress?.phase === 'download' || progress?.phase === 'verify'
@@ -232,9 +240,11 @@ export function PikoSetupDialog() {
     </>
     : <>
       <Button variant="ghost" disabled={running && !stoppable} onClick={running ? stop : close}>Cancel</Button>
-      <Button variant="primary" disabled={running || !!offer.reason} onClick={() => void start()}>
+      {!progress && offer.reason && offer.again
+        ? <Button variant="primary" disabled={looking} onClick={lookAgain}>{looking ? 'Trying…' : 'Try again'}</Button>
+        : <Button variant="primary" disabled={running || !!offer.reason} onClick={() => void start()}>
         {running ? (listsInstall ? 'Installing…' : 'Working…') : retry ? 'Try again' : installing ? (endpointHere && useEndpoint ? 'Install and use my endpoint' : 'Install') : 'Use this endpoint'}
-      </Button>
+      </Button>}
     </>
 
   return (
@@ -268,6 +278,10 @@ export function PikoSetupDialog() {
         {installing && pathTick && <label className="piko-endpoint-tick"><Checkbox checked={usePath} onCheckedChange={v => setUsePath(!!v)} /> Also use piko in a terminal</label>}
         {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
         <Disclosure className="piko-by-hand" summary="Details">
+          {offer.detail && <section className="piko-details-part" data-testid="piko-reason-detail">
+            <p className="piko-by-hand-head">What the network said</p>
+            <p className="muted"><code>{offer.detail}</code></p>
+          </section>}
           {endpointHere && useEndpoint && <section className="piko-details-part" data-testid="piko-endpoint-details">
             <p className="piko-by-hand-head">Where your chats go</p>
             <p>piko sends chats on this endpoint to {host} and nowhere else, with an ACTIVATE sign-in or without. Commands can still reach the network: piko asks before each one, except in the Auto and Bypass modes. In a terminal, piko can also read web pages, without asking.</p>

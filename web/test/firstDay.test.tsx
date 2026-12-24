@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -159,11 +159,17 @@ describe('a new chat with no account for models', () => {
   // read again (piko's list changed, or the five-minute read) works, and
   // its error goes from over the thread.
   it('takes the listing\'s error away once a later listing works', async () => {
-    const REFUSED = 'Your provider key is locked or rejected by 127.0.0.1:7790. The Settings, Model access page shows the same link and a Re-check.'
+    const REFUSED = 'Your provider key is locked or rejected by 127.0.0.1:7790. Put the right key in Settings, Accounts.'
     models = { models: [], unreachableSessions: [], error: REFUSED }
     Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
     await draw(<ChatView active />, 'one')
     expect(await screen.findByText(REFUSED, {}, { timeout: 5000 })).toBeInTheDocument()
+    // Its button opens the endpoint's row, where piko's install dialog
+    // sends the person too: one place for the key.
+    expect(screen.queryByRole('button', { name: 'Open Model access' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Accounts' }))
+    expect(location.hash).toBe('#view=settings:accounts?open=endpoint')
+    location.hash = ''
     models = { models: [{ id: 'coder', name: 'coder', provider: 'me', provider_type: 'openai', provider_name: 'me' }], unreachableSessions: [] }
     act(() => { window.dispatchEvent(new Event(PIKO_OFFER_EVENT)) })
     await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull(), { timeout: 5000 })
