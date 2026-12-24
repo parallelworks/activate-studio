@@ -114,6 +114,12 @@ type pwState struct {
 	// their way, by chat, each closed when it is done.
 	filled  map[string]time.Time
 	filling map[string]chan struct{}
+	// feedTold is when each page and cursor was told its session's feed
+	// cannot be replayed from it (pwcodefeedtold.go).
+	feedTold map[string]time.Time
+	// lostRead is the chats' last turns the session was read for as the
+	// chat was opened, by chat and message (settleLostOnOpen).
+	lostRead map[string]bool
 }
 
 // following: the Studio still follows a turn in the conversation.
@@ -1944,7 +1950,7 @@ func (t *pwTurn) finish() {
 		}
 	}
 	if t.failed != "" && strings.TrimSpace(content) == "" {
-		content = "piko did not finish this reply: " + t.failed
+		content = PikoUnfinished + t.failed
 		t.emit("content", reqbody.O("text", content))
 	}
 	model := t.model
@@ -1991,6 +1997,19 @@ func (t *pwTurn) finish() {
 		t.emit("reasoning", reqbody.O("text", said))
 		m.A.Log.Warn("piko chat turn did not finish: piko has no key for the endpoint, or the endpoint refused it", "session", t.link.Session, "endpoint", t.link.Endpoint)
 	}
+	// A turn that did not finish is kept so (UnfinishedReason), and where
+	// piko's first words are its reply, the chat's words for why follow
+	// them behind the reply's details.
+	finish := "stop"
+	if t.failed != "" {
+		finish = UnfinishedReason
+		if !strings.HasPrefix(content, PikoUnfinished) {
+			if reasoning != "" {
+				reasoning += "\n\n"
+			}
+			reasoning += PikoUnfinished + t.failed
+		}
+	}
 	// The messages the turn took after its first follow it, as the
 	// session's history has them, and the reply follows them.
 	parent := t.parent
@@ -1999,7 +2018,7 @@ func (t *pwTurn) finish() {
 	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: parent, Timestamp: nowISO(),
-		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: "stop",
+		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: finish,
 	})
 	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) { l.LastMessage = messageID })
 	if t.failed != "" {

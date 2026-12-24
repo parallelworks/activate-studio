@@ -61,7 +61,7 @@ import { usePlatformModels } from './session/usePlatformModels'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { useSession } from '../components/PWCodeEngine'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
-import { NotSent, unsentOf, type Unsent } from './session/NotSent'
+import { mayBeLost, NotSent, pikoKeptItSilently, Unfinished, unfinishedOf, unsentOf, type Unsent } from './session/NotSent'
 import { dismissUnsent, resendThroughStream } from './session/resendUnsent'
 
 import { needsActivate } from '../accounts'
@@ -251,7 +251,7 @@ function storedMessages(list: unknown[] | undefined): ChatMessage[] | undefined 
  *  chat's open first, then read here, since what it says of the messages
  *  not sent may have changed since (a new chat's first message is marked
  *  so once the Studio gives up starting piko, after the chat was read). */
-function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; reread: () => void } {
+function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; unfinished: Unsent | null; lostMaybe: string | null; reread: () => void } {
   const [record, setRecord] = useState(() => cachedChat(conversationId))
   const [reads, setReads] = useState(0)
   useEffect(() => {
@@ -266,7 +266,7 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
     if (conversationId) forgetChat(conversationId)
     setReads(n => n + 1)
   }, [conversationId])
-  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), reread }), [record, reread])
+  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), unfinished: unfinishedOf(record?.messages), lostMaybe: mayBeLost(record?.messages), reread }), [record, reread])
 }
 
 /** What a command typed in the composer opens here in place of being sent. */
@@ -430,7 +430,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // Until the session's transcript first arrives, the chat's own record of
   // it (read as this person, chatRecord.ts) is drawn, as before the session
   // view: a first open over a slow relay shows the conversation at once.
-  const { record, owed, unsent, reread } = useChatMessages(conversationId)
+  const { record, owed, unsent, unfinished, lostMaybe, reread } = useChatMessages(conversationId)
   // A message sent here changes the chat's record: one listed as not sent
   // is named sent again (by its Retry, or from the box with its words), and
   // one marked not sent since the record was read shows. It is read anew
@@ -448,6 +448,16 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     if (wasRunning.current && !running) reread()
     wasRunning.current = running
   }, [running, reread])
+  // The Studio marks a turn piko kept nothing of as the session is read on
+  // the chat's open (with its transcript), which may come after the record
+  // was read: where the record's last turn may be such a one, it is read
+  // once more when the session's transcript first arrives.
+  const lostRead = useRef(false)
+  useEffect(() => {
+    if (!detail || !transcript || lostRead.current) return
+    lostRead.current = true
+    if (lostMaybe) reread()
+  }, [detail, transcript, lostMaybe, reread])
   // A message with files goes through the chat's stream with them; one
   // put away is kept so by the chat. Either way the record is read anew.
   const resend = useCallback(async (m: Unsent) => {
@@ -456,6 +466,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     reread()
     return took
   }, [conversationId, reread])
+  // The last turn did not finish where piko kept its message: Retry sends
+  // the message again, as the Not sent card's does.
+  const retryUnfinished = useCallback((m: Unsent) => (m.files.length ? resend(m) : sendInOrder(m.text)), [resend, sendInOrder])
   const dismiss = useCallback(async (m: Unsent) => {
     if (!conversationId) return false
     const done = await dismissUnsent(conversationId, m.id)
@@ -677,6 +690,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
                   {detail && <NotSent messages={unsent} send={sendInOrder} resend={resend} dismiss={dismiss} disabled={state.disabled} />}
+                  {detail && unfinished && !running && pikoKeptItSilently(transcript?.messages, unfinished.text) && (
+                    <Unfinished key={unfinished.id} turn={unfinished} retry={retryUnfinished} disabled={state.disabled} />
+                  )}
                   <ComposerImages images={composerImages.images} onRemove={composerImages.remove} />
                   {notes}
                 </>,

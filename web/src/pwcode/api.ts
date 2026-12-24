@@ -40,9 +40,15 @@ function tellPane(): void {
   told = openPane
   feed.send(JSON.stringify({ open: openPane }))
 }
+// This page's own id for itself, on each session feed it opens: a page
+// reopening a feed from a cursor its session's daemon cannot replay from
+// is told so once (server-go chat/pwcodefeedtold.go), and another window
+// with the same cursor is told too.
+const PAGE_ID = Math.random().toString(36).slice(2, 12)
+const withPage = (path: string) => (/\/sessions\/[^/]+\/events\?/.test(path) ? `${path}&page=${PAGE_ID}` : path)
 function openSocket(path: string): WebSocket {
   if (!path.startsWith('/ws/code/sessions')) {
-    const ws = new WebSocket(feedURL(path))
+    const ws = new WebSocket(feedURL(withPage(path)))
     // A session's feed on this computer that closes, having opened, may be
     // piko gone from it: the session is asked once (pikoGoneMark.ts).
     if (path.startsWith(`/ws/code/machines/${STUDIO_MACHINE}/`)) {
