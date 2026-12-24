@@ -61,8 +61,9 @@ export interface PikoOffer {
   /** Another program called piko that comes first on the PATH. */
   otherPiko?: string | null
   /** Installing by hand on this computer's system: the one command, and
-   *  the release page. */
-  byHand?: { command: string; page?: string } | null
+   *  the release page; on Windows, `official` where the command runs the
+   *  platform's own installer (install.ps1). */
+  byHand?: { command: string; page?: string; official?: boolean } | null
   /** Why Install cannot run here, where it cannot. */
   reason?: string
   /** On this computer (Windows) only an ACTIVATE sign-in lets piko answer

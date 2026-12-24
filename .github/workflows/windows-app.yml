@@ -339,8 +339,9 @@ jobs:
       # piko's offer on Windows: a pw.exe found for it where the platform's
       # documented install puts it, the offer saying only an ACTIVATE
       # sign-in answers, and the command to install pw yourself run in
-      # Windows PowerShell against a stand-in release (the runner's own Path
-      # put back after).
+      # Windows PowerShell, started from this PowerShell 7 with its
+      # PSModulePath, against a stand-in release (the runner's own Path put
+      # back after).
       - name: piko's offer on Windows
         working-directory: server-go
         run: go test -count=1 -v -run 'TestWindowsCLI|TestOfferOnWindows|TestWindowsByHand' ./internal/platform ./internal/pikoinstall

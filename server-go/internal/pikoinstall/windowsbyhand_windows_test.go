@@ -19,7 +19,9 @@ import (
 // a stand-in release on this machine: pw.exe in the folder, the folder once
 // in the person's own Path with its type kept, and a file that is not the
 // signed one deleted, the pw.exe there kept. The runner's Path is put back
-// as it was.
+// as it was. Windows PowerShell is started from PowerShell 7 here (the
+// runner's shell), with 7's PSModulePath, where it finds no Get-FileHash, as
+// on a person's computer where they start it from PowerShell 7.
 func TestWindowsByHandRuns(t *testing.T) {
 	good := bytes.Repeat([]byte("pw.exe "), 1000)
 	served := good
@@ -33,10 +35,11 @@ func TestWindowsByHandRuns(t *testing.T) {
 	defer srv.Close()
 	b := Binary{SHA256: digest(good), Size: int64(len(good))}
 	m := &Manifest{SchemaVersion: 1, ReleaseVersion: "v8.5.0", Binaries: map[string]Binary{"pw-windows-amd64.exe": b, "pw-windows-arm64.exe": b}}
-	cmd, err := WindowsByHand(srv.URL+"/cli", m)
-	if err != nil {
-		t.Fatal(err)
+	by, err := WindowsByHand(srv.URL+"/cli", m)
+	if err != nil || by.Official {
+		t.Fatal(by, err)
 	}
+	cmd := by.Command
 
 	key, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
@@ -65,7 +68,7 @@ func TestWindowsByHandRuns(t *testing.T) {
 		// compiled for .NET: a script block one does not run on the thread
 		// Invoke-WebRequest checks the certificate on.
 		ps := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", standTrust+cmd)
-		ps.Env = append(windowsPowerShellEnv(os.Environ()), "LOCALAPPDATA="+local)
+		ps.Env = append(os.Environ(), "LOCALAPPDATA="+local)
 		out, err := ps.CombinedOutput()
 		return string(out), err
 	}
@@ -112,18 +115,3 @@ public static class StandTrust {
 "@
 [StandTrust]::On()
 `
-
-// windowsPowerShellEnv is env without PSModulePath, which Windows
-// PowerShell 5.1 then makes again as its own. A runner started from
-// PowerShell 7 (GitHub Actions) points it at 7's module folders, where 5.1
-// finds no Get-FileHash; a person's Windows PowerShell has its own.
-func windowsPowerShellEnv(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		if k, _, _ := strings.Cut(kv, "="); strings.EqualFold(k, "PSModulePath") {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
-}

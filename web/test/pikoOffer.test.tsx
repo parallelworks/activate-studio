@@ -123,7 +123,23 @@ describe('piko on Windows, where only an ACTIVATE sign-in lets it answer', () =>
     expect(calls).toContain('/api/piko/offer?install=1')
     expect(dialog).toHaveTextContent('open PowerShell, paste this and press Enter')
     expect(dialog).toHaveTextContent('%LOCALAPPDATA%\\Programs\\pw')
+    expect(screen.getByTestId('piko-windows-how')).toHaveTextContent('It keeps the file only if its SHA-256 is the one the platform signed.')
+    expect(screen.getByTestId('piko-windows-bash')).toHaveTextContent('piko on Windows needs bash, which comes with Git for Windows.')
     expect(dialog).toHaveTextContent('Then sign in with ACTIVATE')
+  })
+
+  it("gives the platform's own installer where the platform has it, without the signed check's words", async () => {
+    const COMMAND = 'irm https://activate.parallel.works/cli/install.ps1 | iex'
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      url === '/api/piko/offer?install=1' ? { state: 'missing', activateOnly: true, byHand: { command: COMMAND, official: true } } : {}),
+    { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    render(<PikoWindowsDialog />)
+    act(() => openInstallPW())
+    const dialog = await screen.findByRole('dialog', { name: 'Install pw yourself' })
+    await waitFor(() => expect(dialog.querySelector('pre')?.textContent).toBe(COMMAND))
+    expect(screen.getByTestId('piko-windows-how')).toHaveTextContent("It runs your ACTIVATE platform's own installer for Windows (install.ps1), from the platform's address.")
+    expect(dialog).not.toHaveTextContent('signed')
+    expect(screen.getByTestId('piko-windows-bash')).toHaveTextContent('piko on Windows needs bash, which comes with Git for Windows.')
   })
 
   it("says why where the platform's list could not be read", async () => {
