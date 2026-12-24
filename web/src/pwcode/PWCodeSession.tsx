@@ -58,7 +58,8 @@ import { useFirstMessage } from './session/useFirstMessage'
 import { useTakeHandedBack } from './session/useTakeHandedBack'
 import { usePlatformModels } from './session/usePlatformModels'
 import { AgentModelControls } from '../code/AgentModelControls'
-import { cachedChat, readChat } from '../chatRecord'
+import { cachedChat, forgetChat, readChat } from '../chatRecord'
+import { NotSent, unsentOf, type Unsent } from './session/NotSent'
 
 import { needsActivate } from '../accounts'
 import { NeedsActivate } from '../components/NeedsActivate'
@@ -194,17 +195,23 @@ function storedMessages(list: unknown[] | undefined): ChatMessage[] | undefined 
 
 /** The chat's record's messages (chatRecord.ts): kept from the chat's
  *  open, which reads it, or read here when it was not. */
-function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined } {
+function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; reread: () => void } {
   const [record, setRecord] = useState(() => cachedChat(conversationId))
+  const [reads, setReads] = useState(0)
   useEffect(() => {
-    const kept = cachedChat(conversationId)
-    setRecord(kept)
+    const kept = reads ? undefined : cachedChat(conversationId)
+    if (!reads) setRecord(kept)
     if (kept || !conversationId) return
     let gone = false
     readChat(conversationId).then(c => { if (!gone) setRecord(c) }, () => {})
     return () => { gone = true }
+  }, [conversationId, reads])
+  // The record changed on the server (a message sent from here): read anew.
+  const reread = useCallback(() => {
+    if (conversationId) forgetChat(conversationId)
+    setReads(n => n + 1)
   }, [conversationId])
-  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed }), [record])
+  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), reread }), [record, reread])
 }
 
 /** What a command typed in the composer opens here in place of being sent. */
@@ -352,7 +359,16 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // Until the session's transcript first arrives, the chat's own record of
   // it (read as this person, chatRecord.ts) is drawn, as before the session
   // view: a first open over a slow relay shows the conversation at once.
-  const { record, owed } = useChatMessages(conversationId)
+  const { record, owed, unsent, reread } = useChatMessages(conversationId)
+  // While a message that did not reach the session is listed, a message
+  // sent here, by its Retry or from the box with its words, changes the
+  // chat's record (the server names it sent again): it is read anew.
+  const listsUnsent = unsent.length > 0
+  const send = useCallback(async (text: string) => {
+    const took = await page.send(text)
+    if (took && listsUnsent) reread()
+    return took
+  }, [page.send, listsUnsent, reread])
   const stored = useMemo(() => {
     if (detail) return undefined
     const said = first ?? pending
@@ -496,7 +512,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               queueDelivery={conversation.queueDelivery}
               {...sendNow}
               turn={{ running: page.turn.running, onStop: () => void page.turn.stop(), stopping: page.turn.stopping }}
-              onSend={(text) => page.send(text)}
+              onSend={send}
               addsToTranscript={addsToTranscript}
               onApprovalAnswer={conversation.answerApproval}
               showAuthor={screen.showAuthor}
@@ -554,6 +570,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   <EndpointStopNotice conversationId={conversationId} sessionId={sessionId} />
                   {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
+                  {detail && <NotSent messages={unsent} send={send} disabled={state.disabled} />}
                   <ComposerImages images={composerImages.images} onRemove={composerImages.remove} />
                   {notes}
                 </>,
