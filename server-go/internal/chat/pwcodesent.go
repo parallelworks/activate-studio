@@ -42,7 +42,7 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 	m.follow(turn)
 	events := make(chan *jsonv.Object, 256)
 	followErr := make(chan error, 1)
-	go func() {
+	m.pw.bg.Go(func() {
 		followErr <- pwcode.Follow(tctx, t.client, link.Session, after, func(ev *jsonv.Object) bool {
 			select {
 			case events <- ev:
@@ -52,9 +52,9 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 			}
 		})
 		close(events)
-	}()
+	})
 	if turn.waits && turn.id != "" {
-		go m.watchWait(tctx, t.client, turn)
+		m.pw.bg.Go(func() { m.watchWait(tctx, t.client, turn) })
 	}
 	m.pw.bg.Go(func() {
 		defer cancel()

@@ -713,11 +713,11 @@ func (m *Module) startHere(r *http.Request) <-chan *pwHere {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	// A request of its own: resolving the viewer writes to the request.
 	own := r.WithContext(ctx)
-	go func() {
+	m.pw.bg.Go(func() {
 		defer cancel()
 		h, _ := m.pwcodeHereCached(ctx, own)
 		got <- h
-	}()
+	})
 	go func() {
 		select {
 		case h := <-got:

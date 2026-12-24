@@ -203,8 +203,8 @@ func TestAStudioWithoutACTIVATEAnswersWithTheStudioAssistant(t *testing.T) {
 	c := m.Conv.Create(nil, "")
 	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "model": "m",
 		"messages": []any{map[string]any{"role": "user", "content": "What is the budget?"}}})
-	if strings.Contains(sse, "event: pwcode") || f.calls != 0 || m.Conv.Get(c.ID).PWCode != nil {
-		t.Errorf("piko was asked: %d daemon requests\n%s", f.calls, sse)
+	if calls, paths := f.took(); strings.Contains(sse, "event: pwcode") || calls != 0 || m.Conv.Get(c.ID).PWCode != nil {
+		t.Errorf("piko was asked: %d daemon requests %q\n%s", calls, paths, sse)
 	}
 }
 
