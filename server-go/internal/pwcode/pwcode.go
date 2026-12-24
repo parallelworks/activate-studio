@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -54,9 +55,45 @@ type DaemonError struct {
 	// stale: it failed on a kept bridge whose proxy had gone, before it
 	// reached a daemon (bridge.go), so it may be sent again.
 	stale bool
+	// Gone: no daemon was started, as pw is not on this computer (removed
+	// by Remove piko or by hand); Message is PikoGone.
+	Gone bool
 }
 
 func (e *DaemonError) Error() string { return e.Message }
+
+// PikoGone is what a chat on this computer is told where piko cannot start
+// as pw is not here any more, in place of what starting it said.
+const PikoGone = "piko is not on this computer any more."
+
+// Gone is the error of a daemon not started as pw is not on this computer.
+func Gone() error { return &DaemonError{Message: PikoGone, Gone: true} }
+
+// IsGone reports whether err is a daemon not started as pw is not on this
+// computer (PikoGone).
+func IsGone(err error) bool {
+	var de *DaemonError
+	return errors.As(err, &de) && de.Gone
+}
+
+// startCommand runs pw's command that starts a daemon. Where pw is not
+// where the Studio last found it, it is looked for again once, so one put
+// back since, by Install or by hand, is used with no restart; where it is
+// nowhere, the error is PikoGone.
+func (s *Service) startCommand(ctx context.Context, args []string, o platform.ExecOptions) error {
+	_, err := s.p.Exec(ctx, args, o)
+	if platform.IsMissing(err) {
+		if f, _ := s.p.FindCLI(); f != "" {
+			_, err = s.p.Exec(ctx, args, o)
+		}
+		if platform.IsMissing(err) {
+			s.pwGone.Store(true)
+			return Gone()
+		}
+	}
+	s.pwGone.Store(false)
+	return err
+}
 
 // Unwrap is the connection that was dropped, where one was.
 func (e *DaemonError) Unwrap() error {
@@ -90,6 +127,10 @@ type Service struct {
 
 	startMu  sync.Mutex
 	starting *startFlight
+
+	// pwGone is set where a start found pw nowhere, until pw is found
+	// again: this host's daemon not answering meanwhile is that (gone).
+	pwGone atomic.Bool
 
 	bridges *bridges
 
@@ -155,11 +196,29 @@ func (l *localClient) Call(ctx context.Context, method, route string, body any, 
 		if err == nil {
 			l.s.keepMadeURL(method, route, body, v)
 		}
-		return v, err
+		return v, l.gone(err)
 	} else if err := l.s.endpointElsewhere(method, route, body); err != nil {
 		return nil, err
 	}
-	return l.call(ctx, method, route, body, timeout)
+	v, err := l.call(ctx, method, route, body, timeout)
+	return v, l.gone(err)
+}
+
+// gone is err, or Gone where err is this host's daemon not reached after a
+// start of the Studio's found pw nowhere, and pw is still not on this
+// computer: none answers until pw is back, and a person is told that, not
+// what the socket said. A daemon not reached with no such start (one the
+// Studio does not start, say) is said as before.
+func (l *localClient) gone(err error) error {
+	var de *DaemonError
+	if !errors.As(err, &de) || !de.Unreached || !l.s.pwGone.Load() {
+		return err
+	}
+	if f, _ := l.s.p.FindCLI(); f != "" {
+		l.s.pwGone.Store(false)
+		return err
+	}
+	return Gone()
 }
 
 // call is Call without the endpoint daemon's rules.
@@ -408,14 +467,16 @@ func (c cancelOnClose) Close() error {
 func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, error) {
 	tr, _ := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
-	return RequestStream(ctx, client, route)
+	st, err := RequestStream(ctx, client, route)
+	return st, l.gone(err)
 }
 
 func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*Bytes, error) {
 	tr, _ := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
-	return RequestBytes(ctx, client, route, max)
+	b, err := RequestBytes(ctx, client, route, max)
+	return b, l.gone(err)
 }
 
 // transportError is how Node's request reports a connection that failed:
@@ -609,7 +670,10 @@ func (s *Service) start(ctx context.Context, c *localClient, env map[string]stri
 	}
 	args := append([]string{"code", "daemon", "start"}, s.p.DaemonTarget()...)
 	// pw waits out a daemon that is still stopping before it starts one.
-	if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Env: env}); err != nil {
+	if err := s.startCommand(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Env: env}); err != nil {
+		if IsGone(err) {
+			return nil, err
+		}
 		return nil, &DaemonError{Message: "could not start the piko daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
 	}
 	var st *jsonv.Object

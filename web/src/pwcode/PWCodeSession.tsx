@@ -76,6 +76,8 @@ import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
 import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
+import { PikoGoneLine, usePikoGone } from './pikoGone'
+import type { PikoOffer } from './pikoOffer'
 
 export { describeError }
 
@@ -90,10 +92,52 @@ export { describeError }
  * it: what answers the chat, and its notes.
  */
 export function PWCodeSession(props: PWCodeSessionProps) {
+  // piko gone from this computer: the chat as it was, its line, and its
+  // box, asking piko nothing until pw is back (pikoGone.tsx).
+  const { gone, offer } = usePikoGone(props.machine)
   return (
     <PwCodeWords loading={<div className="pwcode-session pwcode-session-loading" aria-busy="true" />}>
-      <SessionPane {...props} />
+      {gone ? <GonePane {...props} offer={offer} /> : <SessionPane {...props} />}
     </PwCodeWords>
+  )
+}
+
+/**
+ * A piko chat on this computer once pw is gone from it: what the chat's
+ * record holds, the line that says piko is gone (with Install piko where
+ * the offer has it), and the composer with what was typed in it, kept by
+ * the session's draft key. Nothing is read from piko or sent to it, so
+ * nothing reconnects or retries; a send leaves the words in the box. The
+ * chat's menu stays, where the Studio can answer the chat instead.
+ */
+function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offer }: PWCodeSessionProps & { offer: PikoOffer | null }) {
+  const { record } = useChatMessages(conversationId)
+  const messages = useMemo(() => withoutCarried(record ?? (first ? [{ id: 'pw-first', role: 'user' as const, content: first }] as ChatMessage[] : [])) ?? [], [record, first])
+  return (
+    <div className="pwcode-session pwcode-session-gone">
+      <div className="pwcode-main">
+        <SessionView
+          sessionKey={sessionDraftKey(sessionId, undefined)}
+          foldEveryRun
+          messages={messages}
+          streamingMessage={null}
+          onSend={() => false}
+          label="piko session"
+          flush
+          workingIndicator={false}
+          composer={{
+            attachments: false,
+            shell: false,
+            tools: false,
+            requireModel: false,
+            inputLabel: 'Message to this session',
+            sendLabel: 'Send',
+            notices: <><PikoGoneLine offer={offer} />{notes}</>,
+            settingsLeft: <>{settingsExtra}</>,
+          }}
+        />
+      </div>
+    </div>
   )
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -297,7 +298,11 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			if m.harnessNamed(deref(body.Engine)) != nil {
 				said, kind = apiMessage(err), "harness"
 			}
-			res.event("error", reqbody.O("message", said, "kind", kind))
+			out := reqbody.O("message", said, "kind", kind)
+			if pwcode.IsGone(err) {
+				out.SetValue("pikoGone", true)
+			}
+			res.event("error", out)
 			return nil
 		}
 		if note != "" {

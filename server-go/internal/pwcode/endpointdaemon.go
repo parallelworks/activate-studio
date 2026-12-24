@@ -408,7 +408,9 @@ func (s *Service) EnsureEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	if err == nil {
 		s.endpointSaid.Store(nil)
 	}
-	if err != nil && ctx.Err() == nil {
+	// pw not here started nothing, so it is looked for again at the next
+	// ask: one put back meanwhile starts at once.
+	if err != nil && ctx.Err() == nil && !IsGone(err) {
 		s.endpointFailed, s.endpointFailedAt = err, time.Now()
 		said := err.Error()
 		s.endpointSaid.Store(&said)

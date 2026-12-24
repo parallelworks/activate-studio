@@ -178,7 +178,11 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   const late = !!info && (info.pwcode || (!!info.reason && !needsActivate(info.reason))) && cfg.loaded && !hasActivate(cfg)
   useEffect(() => { if (late) reloadAppConfig() }, [late])
   const harnesses = info?.harnesses ?? []
-  const pwcode = !!info && !none && (info.pwcode || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url || info.current === 'pwcode')
+  // A chat with piko on this computer keeps the menu where piko cannot
+  // answer any more (pw gone with the offer off, say): the Studio is the
+  // way on.
+  const here = !!session.session && !session.continued && !session.relay
+  const pwcode = !!info && ((info.current === 'pwcode' && here) || (!none && (info.pwcode || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url)))
   // piko where it cannot answer yet, greyed with its next step (pikoOffer.ts).
   const offer = usePikoOffer()
   const offerRow = !pwcode && offered(offer) ? offer : null
