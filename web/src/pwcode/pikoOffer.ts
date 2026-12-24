@@ -90,6 +90,10 @@ export interface PikoInstallProgress {
   /** The login file (~/.profile and the like) a login shell reads where,
    *  with the line in ~/.bashrc, it still does not find piko. */
   loginFile?: string
+  /** piko has the Studio's endpoint and its list gives none of its models
+   *  (its key refused, say): the way out is Settings, Accounts, not Try
+   *  again. */
+  accounts?: boolean
   /** The model the open chat answers on once piko has the Studio's
    *  endpoint. */
   model?: string

@@ -24,6 +24,7 @@ import { StatusPanel, resetStatusPanelForTests } from '../src/components/StatusP
 import { Viewer } from '../src/components/Viewer'
 import { reloadPanelState, setPanelView } from '../src/panelState'
 import { ChatView } from '../src/views/ChatView'
+import { PIKO_OFFER_EVENT } from '../src/pwcode/pikoOffer'
 import { accessOf } from './accessFixtures'
 
 /** Who is at the Studio: one person's own, one people sign in to, and one
@@ -153,6 +154,19 @@ describe('a new chat with no account for models', () => {
     expect(await screen.findByText('The gateway did not answer.', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(await screen.findByText(/No model is listed for your account/)).toBeInTheDocument()
     expect(screen.queryByText('Sign in with ACTIVATE first')).toBeNull()
+  })
+  // A key put right through the API sends the page no event: the listing
+  // read again (piko's list changed, or the five-minute read) works, and
+  // its error goes from over the thread.
+  it('takes the listing\'s error away once a later listing works', async () => {
+    const REFUSED = 'Your provider key is locked or rejected by 127.0.0.1:7790. The Settings, Model access page shows the same link and a Re-check.'
+    models = { models: [], unreachableSessions: [], error: REFUSED }
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    await draw(<ChatView active />, 'one')
+    expect(await screen.findByText(REFUSED, {}, { timeout: 5000 })).toBeInTheDocument()
+    models = { models: [{ id: 'coder', name: 'coder', provider: 'me', provider_type: 'openai', provider_name: 'me' }], unreachableSessions: [] }
+    act(() => { window.dispatchEvent(new Event(PIKO_OFFER_EVENT)) })
+    await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull(), { timeout: 5000 })
   })
 })
 

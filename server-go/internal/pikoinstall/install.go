@@ -145,6 +145,10 @@ type Progress struct {
 	// Model is the model the open chat answers on once piko has the
 	// Studio's endpoint (HandedModel): the dialog's Done puts it there.
 	Model string `json:"model,omitempty"`
+	// Accounts: the install gave piko the Studio's endpoint and piko's
+	// list gives none of its models (its key refused, say); the way out is
+	// the endpoint's settings, in Settings, Accounts, and not Try again.
+	Accounts bool `json:"accounts,omitempty"`
 }
 
 // Note is one thing an install did not do, and why.

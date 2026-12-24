@@ -183,7 +183,10 @@ export function PikoSetupDialog() {
   const installing = offer.state === 'missing'
   // Steps of an install: this one's, or the one before a step tried again.
   const listsInstall = installing || ranInstall
-  const retry = progress?.phase === 'failed' && offer.state !== 'missing' && endpointHereOf(offer) && use === 'endpoint' && (progress.step === 'endpoint' || progress.step === 'start')
+  // piko has the endpoint and lists none of its models (its key refused):
+  // nothing here changes that, the endpoint's settings do.
+  const toAccounts = progress?.phase === 'failed' && !!progress.accounts
+  const retry = !toAccounts && progress?.phase === 'failed' && offer.state !== 'missing' && endpointHereOf(offer) && use === 'endpoint' && (progress.step === 'endpoint' || progress.step === 'start')
   const endpointHere = !!offer.endpoint && offer.endpoint.carries
   const host = offer.endpoint?.host
   const running = !!progress && progress.phase !== 'done' && progress.phase !== 'failed'
@@ -204,6 +207,11 @@ export function PikoSetupDialog() {
 
   const footer = doneAll
     ? <Button variant="primary" onClick={() => setOpen(false)}>Done</Button>
+    : toAccounts
+    ? <>
+      <Button variant="ghost" onClick={close}>Close</Button>
+      <Button variant="primary" onClick={() => { setOpen(false); goAccounts('endpoint') }}>Open Settings, Accounts</Button>
+    </>
     : <>
       <Button variant="ghost" disabled={running && !stoppable} onClick={running ? stop : close}>Cancel</Button>
       <Button variant="primary" disabled={running || !!offer.reason} onClick={() => void start()}>

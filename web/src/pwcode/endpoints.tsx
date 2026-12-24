@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { PwCodeModelGroup } from '@parallelworks/piko'
 import { Button, Callout } from '@parallelworks/ui'
+import { watch } from '../live'
 import { PIKO_OFFER_EVENT, type PikoOffer, usePikoOffer } from './pikoOffer'
 
 /**
@@ -74,7 +75,27 @@ function read(force = false): Promise<void> {
 }
 
 /** Forgets the kept answer (tests). */
-export function forgetEndpointModels(): void { known = NONE; readAt = 0 }
+export function forgetEndpointModels(): void { known = NONE; readAt = 0; seenChanges = null }
+
+/** Reads piko's list again now: Refresh models in a picker. */
+export function refreshEndpointModels(): Promise<void> { return read(true) }
+
+/** How often the count of the Studio's changes to piko's list is followed
+ *  (GET /api/piko/changes, over the live socket: a few bytes where it says
+ *  the same). */
+const CHANGES_MS = 5_000
+let seenChanges: number | null = null
+
+/** A new count: the Studio changed piko's list (a key put right in
+ *  Settings, Accounts or through the API reached piko), so what shows it
+ *  is read again, piko's offer and the chat's listing too. */
+function onChanges(v: { changes?: number } | null): void {
+  const n = v?.changes
+  if (typeof n !== 'number') return
+  const was = seenChanges
+  seenChanges = n
+  if (was !== null && n !== was) window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT))
+}
 
 /** The models of piko's list, read again when piko's state may have
  *  changed (an endpoint handed over, removed), and when the page is back in
@@ -87,8 +108,17 @@ export function useEndpointModels(): EndpointModels {
     const again = () => { void read(true) }
     const back = () => { if (document.visibilityState === 'visible') void read() }
     window.addEventListener(PIKO_OFFER_EVENT, again)
+    // A key changed in Settings: piko's entry follows it, and the count
+    // says when that is done; read now too.
+    window.addEventListener('ade:model-access-changed', again)
     document.addEventListener('visibilitychange', back)
-    return () => { window.removeEventListener(PIKO_OFFER_EVENT, again); document.removeEventListener('visibilitychange', back) }
+    const changes = watch<{ changes?: number }>('/api/piko/changes', CHANGES_MS, onChanges, () => {})
+    return () => {
+      changes.stop()
+      window.removeEventListener(PIKO_OFFER_EVENT, again)
+      window.removeEventListener('ade:model-access-changed', again)
+      document.removeEventListener('visibilitychange', back)
+    }
   }, [])
   return list
 }
