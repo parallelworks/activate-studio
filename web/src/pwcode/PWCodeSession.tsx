@@ -71,7 +71,8 @@ import { useSendNowProps } from './session/sendNow'
 import { noteMachineName } from './session/sendNowSupport'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
-import { endpointOf, EndpointStopNotice, useEndpointModels, useMovePick } from './endpoints'
+import { endpointOf, EndpointStopNotice, sessionKey, setEndpointStop, useEndpointModels, useMovePick } from './endpoints'
+import { keyStopOf, shownMessage, shownMessages as drawnMessages, type KeyOwner } from './turnFailure'
 
 export { describeError }
 
@@ -361,7 +362,21 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // The session's transcript holds what the Studio sent it, the turns it
   // missed before the person's message: the chat draws those turns from
   // its record, where they came, and the message as the person typed it.
-  const shownMessages = useMemo(() => withoutCarried(stored ?? withEarlier(messages, record, owed)), [stored, messages, record, owed])
+  // A failed turn is said once, in the Studio's words where the key is the
+  // matter, with the way out over the composer (turnFailure.ts).
+  const keyEntry = endpointOf(settings.model.value)
+  const keyOurs = endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
+  const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs } : undefined), [keyEntry, keyOurs])
+  const shownMessages = useMemo(() => drawnMessages(withoutCarried(stored ?? withEarlier(messages, record, owed)), owner), [stored, messages, record, owed, owner])
+  const shownStreaming = useMemo(() => shownMessage(streaming, owner), [streaming, owner])
+  const keyStop = useMemo(() => (stored ? undefined : keyStopOf(messages, owner)), [stored, messages, owner])
+  const stopTold = useRef('')
+  useEffect(() => {
+    // Told once a reply: Not now leaves it.
+    if (!keyStop || stopTold.current === keyStop.id) return
+    stopTold.current = keyStop.id
+    setEndpointStop(conversationId ?? sessionKey(sessionId), keyStop.stop)
+  }, [keyStop, conversationId, sessionId])
   // Voice mode's way into this chat (voice/answer.ts): the person's words
   // go out as this composer sends a message, and the reply is read from
   // the session's transcript.
@@ -490,7 +505,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               sessionKey={draftKey}
               foldEveryRun
               messages={shownMessages}
-              streamingMessage={stored ? null : streaming}
+              streamingMessage={stored ? null : shownStreaming}
               queuedMessages={queued}
               canRemoveQueued={conversation.canRemoveQueued}
               queueDelivery={conversation.queueDelivery}

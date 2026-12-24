@@ -1790,6 +1790,16 @@ func (t *pwTurn) finish() {
 		t.emit("content", reqbody.O("text", content))
 		t.emit("pwcode_endpoint_key", reqbody.O("conversationId", t.convID, "name", t.link.Endpoint, "ours", ours, "message", said))
 	}
+	if t.failed != "" && strings.TrimSpace(content) == "" && t.link.Endpoint != "" && pikoinstall.KeyRefused(t.failed) {
+		// The endpoint refused the key of an entry the Studio handed piko:
+		// said in the Studio's words, with the way to give it again; an
+		// entry the person made keeps piko's own advice.
+		if _, ours := m.pikoNoKey(t.link.Endpoint); ours {
+			noKey, t.failed, content = t.failed, "", pikoinstall.Refused
+			t.emit("content", reqbody.O("text", content))
+			t.emit("pwcode_endpoint_key", reqbody.O("conversationId", t.convID, "name", t.link.Endpoint, "ours", true, "refused", true, "message", content))
+		}
+	}
 	if t.failed != "" && strings.TrimSpace(content) == "" {
 		content = "piko did not finish this reply: " + t.failed
 		t.emit("content", reqbody.O("text", content))
@@ -1836,7 +1846,7 @@ func (t *pwTurn) finish() {
 		}
 		reasoning += said
 		t.emit("reasoning", reqbody.O("text", said))
-		m.A.Log.Warn("piko chat turn did not finish: piko has no key for the endpoint", "session", t.link.Session, "endpoint", t.link.Endpoint)
+		m.A.Log.Warn("piko chat turn did not finish: piko has no key for the endpoint, or the endpoint refused it", "session", t.link.Session, "endpoint", t.link.Endpoint)
 	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),

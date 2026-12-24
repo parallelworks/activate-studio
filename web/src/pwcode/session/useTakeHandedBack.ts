@@ -3,7 +3,8 @@ import { type RefObject, useEffect, useRef } from 'react'
 
 /** Takes a message a turn failed or stopped on before the model read it back
  *  into the session view's composer as it comes back, as the terminal puts
- *  one in its box, and not only on ↑. */
+ *  one in its box, and not only on ↑, where it is no longer drawn in the
+ *  chat. */
 export function useTakeHandedBack(
   view: RefObject<SessionViewHandle | null>,
   composer: { handedBack: number; handedBackShown: boolean; dropShownHandedBack: () => void },
@@ -15,17 +16,15 @@ export function useTakeHandedBack(
   useEffect(() => {
     const current = view.current
     if (handedBack === 0 || !current) return
-    // A failed turn's message is still drawn where it was sent, so it fills
-    // only an empty box and is let go otherwise; what else waits comes back
-    // as the count drops.
-    const { composer: { handedBackShown, dropShownHandedBack }, holdsImages: images } = latest.current
-    // The view's ifEmpty cannot see images, which the page holds itself.
-    if (handedBackShown && images) {
+    // A failed turn's message still drawn where it was sent stands in the
+    // chat as sent: the box stays empty, and it is let go (it stays in the
+    // chat and behind ↑). Only one not shown comes back into the box; what
+    // else waits comes back as the count drops.
+    const { composer: { handedBackShown, dropShownHandedBack } } = latest.current
+    if (handedBackShown) {
       dropShownHandedBack()
       return
     }
-    void current.recall(handedBackShown ? { ifEmpty: true } : undefined).then(took => {
-      if (!took && handedBackShown) dropShownHandedBack()
-    })
+    void current.recall()
   }, [view, handedBack])
 }

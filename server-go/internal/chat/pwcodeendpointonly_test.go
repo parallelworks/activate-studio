@@ -321,6 +321,44 @@ func TestEndpointOnlySwitchLineNamesTheModel(t *testing.T) {
 	}
 }
 
+// A key the endpoint refused, on the entry the Studio handed piko, is said
+// in the Studio's words with the way out that works here, and the page is
+// told for its button; on an entry the person made, piko's own advice
+// stays. The raw words go behind the details either way.
+func TestEndpointRefusedKeySaysTheWayOutHere(t *testing.T) {
+	rejected := "Inference server lab rejected its credential. Update its locally saved configuration on the session host with `pw piko inference-servers auth lab`, or update its configured environment variable or token file."
+	refused := []map[string]any{{"type": "notice", "content": rejected}, {"type": "error", "content": rejected}}
+	f, e := &fakePW{script: helloTurn}, &fakePW{script: refused, model: "inference-server/lab/coder"}
+	m, base, _, _ := endpointOnlyBed(t, f, e, "", true)
+	c := m.Conv.Create(nil, "")
+	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/lab/coder", "newChatEngine": "pwcode",
+		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
+	got := replyOf(m, c.ID)
+	if body := deref(got.Content); body != "The endpoint refused the key. Give it the key again in Settings, piko." {
+		t.Fatalf("reply %q", body)
+	}
+	if !strings.Contains(got.Reasoning, "What piko said: "+rejected) {
+		t.Errorf("details %q", got.Reasoning)
+	}
+	if !strings.Contains(sse, "event: pwcode_endpoint_key") || !strings.Contains(sse, `"refused":true`) || !strings.Contains(sse, `"ours":true`) {
+		t.Errorf("no event for the page:\n%s", sse)
+	}
+
+	// The person's own entry: piko's advice is theirs to follow.
+	rejectedMine := strings.ReplaceAll(rejected, "lab", "mine")
+	e2 := &fakePW{script: []map[string]any{{"type": "error", "content": rejectedMine}}, model: "inference-server/mine/tiny"}
+	m2, base2, _, _ := endpointOnlyBed(t, &fakePW{script: helloTurn}, e2, "", true)
+	c2 := m2.Conv.Create(nil, "")
+	sse2 := post(t, base2, map[string]any{"conversationId": c2.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/mine/tiny", "newChatEngine": "pwcode",
+		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
+	if body := deref(replyOf(m2, c2.ID).Content); body != "piko did not finish this reply: "+rejectedMine {
+		t.Fatalf("the person's entry: %q", body)
+	}
+	if strings.Contains(sse2, "event: pwcode_endpoint_key") {
+		t.Errorf("a button for the person's own entry:\n%s", sse2)
+	}
+}
+
 // lastNote is the content of the chat's last note (an engine note, say).
 func lastNote(m *Module, id string) string {
 	c := m.Conv.Get(id)

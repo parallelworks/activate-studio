@@ -1074,6 +1074,9 @@ type EndpointModel struct {
 	Model    string `json:"model"`
 	Endpoint string `json:"endpoint"`
 	Host     string `json:"host"`
+	// Ours: the entry is one the Studio made, so the Studio gives its key
+	// again (Refused, NoKey).
+	Ours bool `json:"ours,omitempty"`
 }
 
 // ListLimit is how long the picker's list waits for piko: its list asks
@@ -1098,9 +1101,9 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 	if err != nil || len(list) == 0 {
 		return nil, nil, err
 	}
-	hosts := map[string]string{}
+	hosts, ours := map[string]string{}, map[string]bool{}
 	for _, e := range list {
-		hosts[e.Name] = e.Host
+		hosts[e.Name], ours[e.Name] = e.Host, e.Ours
 	}
 	out, errs, err := m.runPikoAll(ctx, ListLimit, "", "list")
 	// fixedOnly is the list's fixed models, and each other endpoint said in
@@ -1117,7 +1120,7 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 				}
 			}
 			for _, md := range e.Models {
-				models = append(models, EndpointModel{ID: "inference-server/" + e.Name + "/" + md, Model: md, Endpoint: e.Name, Host: e.Host})
+				models = append(models, EndpointModel{ID: "inference-server/" + e.Name + "/" + md, Model: md, Endpoint: e.Name, Host: e.Host, Ours: e.Ours})
 			}
 		}
 		return models, failed, nil
@@ -1158,7 +1161,7 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 		if !ok || model == "" || hosts[name] == "" {
 			continue
 		}
-		models = append(models, EndpointModel{ID: id, Model: model, Endpoint: name, Host: hosts[name]})
+		models = append(models, EndpointModel{ID: id, Model: model, Endpoint: name, Host: hosts[name], Ours: ours[name]})
 	}
 	said, _ := listErrors(errs, list)
 	for _, e := range list {
@@ -1210,6 +1213,18 @@ func KeyUnread(text string) bool {
 	return strings.Contains(low, "inference server credential is unavailable") || strings.Contains(low, "could not read the inference server token") ||
 		strings.Contains(low, "could not read the inference server credential")
 }
+
+// KeyRefused is whether text is piko's error for an endpoint that refused
+// the key piko sent it ("Inference server <name> rejected its credential").
+func KeyRefused(text string) bool {
+	return strings.Contains(strings.ToLower(text), "rejected its credential")
+}
+
+// Refused is what a chat says where the endpoint refused the key of an
+// entry the Studio handed piko, with the way out that works here: piko's
+// own advice (its inference-servers auth command) is for an entry the
+// person made.
+const Refused = "The endpoint refused the key. Give it the key again in Settings, piko."
 
 // NoKey says that piko cannot read the key of entry name now (its Keychain
 // item removed by hand, say), and the way out: ours is an entry the Studio

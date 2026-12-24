@@ -740,6 +740,9 @@ func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
 	mux := b.routed(t, nil)
 	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
 	os.WriteFile(b.m.ListFile(), []byte(`{"lab": {"url": "https://lab.up.example/v1"}, "box": {"url": "https://box.down.example/v1"}, "pin": {"url": "https://pin.example/v1", "models": [{"id": "fixed"}]}}`), 0o600)
+	// lab is the Studio's: its models say so, for the key the Studio gives
+	// again.
+	b.m.writeHanded(map[string]handed{"lab": {URL: "https://lab.up.example/v1", Studio: true}})
 	var got struct {
 		Models []EndpointModel
 		Failed []EndpointError
@@ -752,6 +755,9 @@ func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
 	if !slices.Equal(ids, []string{"inference-server/lab/found", "inference-server/pin/fixed"}) ||
 		len(got.Failed) != 1 || got.Failed[0].Endpoint != "box" || got.Failed[0].Error != "box.down.example did not list its models: model discovery request failed" {
 		t.Fatalf("%+v", got)
+	}
+	if !got.Models[0].Ours || got.Models[1].Ours {
+		t.Errorf("ours: %+v", got.Models)
 	}
 	was := ListLimit
 	ListLimit = time.Second
