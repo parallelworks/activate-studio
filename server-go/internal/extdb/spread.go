@@ -1,8 +1,10 @@
 package extdb
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
@@ -346,7 +349,7 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	// time keep to their own. The state keeps the time recorded before
 	// until this load ends: a stop leaves it, and the next load starts
 	// there again.
-	token := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	token := newLoadToken()
 	if err := writeState(stateFile, loadState{through: prev.through, known: prev.known, token: token}); err != nil {
 		return st, err
 	}
@@ -848,6 +851,23 @@ func writeState(file string, st loadState) error {
 
 // removeStale removes the files a stopped load left beside the dbs below
 // top, named with its token.
+// loadClock is the clock a load's token is drawn from; tests change it.
+var loadClock = time.Now
+
+// loadSeq counts this process's loads.
+var loadSeq atomic.Int64
+
+// newLoadToken names one load's new dbs while they are written: its own
+// in this process by a count, and in another (a container's, whose pid
+// may be this one's) by a random part, whatever the clock. Two loads
+// that drew one token wrote one file beside a new db, and lost records
+// or found it locked.
+func newLoadToken() string {
+	b := make([]byte, 4)
+	rand.Read(b)
+	return fmt.Sprintf("%d-%d-%d-%s", os.Getpid(), loadClock().UnixNano(), loadSeq.Add(1), hex.EncodeToString(b))
+}
+
 func removeStale(top, token string) {
 	suffix := "." + token + ".tmp"
 	filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
