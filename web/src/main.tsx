@@ -8,7 +8,7 @@ import App from './App'
 import { rememberHashChanges, restoreLastHash } from './lastLocation'
 import { applyRememberedFavicon, applyRememberedNavWidth } from './config'
 import { fitToVisualViewport, keepShellInPlace, settleAfterKeyboard } from './shellScroll'
-import { installClipboardFallback } from './clipboard'
+import { installClipboardFallback, installPastedPictures } from './clipboard'
 import { installDownloadNotices } from './downloadNotice'
 import { guardApiLinks } from './libraryDownload'
 import { guardDrops } from './dropGuard'
@@ -28,6 +28,8 @@ settleAfterKeyboard()
 // The app keeps to what is visible above an on-screen keyboard.
 fitToVisualViewport()
 installClipboardFallback()
+// A picture pasted in the Linux app's window reaches the box it was pasted in.
+installPastedPictures()
 // A notice for each file the page saves (an exported conversation, a CSV).
 installDownloadNotices()
 // A link to the Studio's API never takes the app's window to it.
