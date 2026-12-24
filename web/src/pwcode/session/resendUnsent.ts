@@ -29,8 +29,9 @@ function messageId(): string {
  * the chat's stream: the server records it, names m sent again, and sends
  * it to the chat's session, where the view shows it. Whether piko took
  * it: false where the stream said it was not sent (the chat then holds
- * the copy as not sent, and the card comes back). Settles once the turn
- * has begun; the turn runs on past the request.
+ * the copy as not sent, and the card comes back), or ended before the
+ * turn began. Settles once the turn has begun; the turn runs on past the
+ * request.
  */
 export async function resendThroughStream(conversationId: string, m: Unsent, signal?: AbortSignal): Promise<boolean> {
   forgetChat(conversationId)
@@ -71,14 +72,16 @@ export async function resendThroughStream(conversationId: string, m: Unsent, sig
 }
 
 /** Reads the stream's events until the turn has begun (true), or the
- *  stream said the message was not sent (false). */
+ *  stream said the message was not sent (false). A stream that ends
+ *  before the turn's first event is false too: the message may never
+ *  have left, so its card stays. */
 async function begun(body: ReadableStream<Uint8Array>): Promise<boolean> {
   const reader = body.getReader()
   const text = new TextDecoder()
   let buf = ''
   for (;;) {
     const { value, done } = await reader.read()
-    if (done) return true
+    if (done) return false
     buf += text.decode(value, { stream: true })
     let at: number
     while ((at = buf.indexOf('\n\n')) >= 0) {
