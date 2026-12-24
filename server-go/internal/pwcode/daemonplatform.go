@@ -111,11 +111,15 @@ func openRoute(path string) bool { return path == "/v1/status" || path == "/v1/s
 // reached with a viewer's key.
 type daemonAt struct {
 	resource, key string
-	// own is the Studio's own on this host (owndaemon.go).
-	own bool
+	// own is the Studio's own on this host (owndaemon.go), endpoint its
+	// endpoint daemon (endpointdaemon.go).
+	own, endpoint bool
 }
 
 func (a daemonAt) id() string {
+	if a.endpoint {
+		return "endpoint"
+	}
 	if a.own {
 		return "own"
 	}
@@ -208,6 +212,9 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 func (s *Service) CheckPlatform(ctx context.Context, c Client, st *jsonv.Object) error {
 	switch c := c.(type) {
 	case *localClient:
+		if c.at == endpoints {
+			return s.allowedEndpoint(ctx, st)
+		}
 		return s.allowed(ctx, daemonAt{own: c.at == studios}, st)
 	case *remoteClient:
 		return s.allowed(ctx, daemonAt{resource: c.resource, key: c.key}, st)

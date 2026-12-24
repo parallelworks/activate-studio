@@ -106,6 +106,7 @@ type Service struct {
 	checkPlatform bool
 
 	ownFields
+	endpointFields
 }
 
 type startFlight struct {
@@ -119,6 +120,7 @@ func New(p *platform.Platform) *Service {
 	s := &Service{p: p}
 	s.local = &localClient{s: s}
 	s.account, s.own = &localClient{s: s, at: accounts}, &localClient{s: s, at: studios}
+	s.endpoint = &localClient{s: s, at: endpoints}
 	s.bridges = newBridges(s)
 	return s
 }
@@ -137,6 +139,18 @@ type localClient struct {
 func (l *localClient) Site() string { return "local" }
 
 func (l *localClient) Call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
+	if l.at == endpoints {
+		if err := l.s.endpointRefused(ctx, method, route, body); err != nil {
+			return nil, err
+		}
+	} else if err := l.s.endpointElsewhere(method, route, body); err != nil {
+		return nil, err
+	}
+	return l.call(ctx, method, route, body, timeout)
+}
+
+// call is Call without the endpoint daemon's rules.
+func (l *localClient) call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
 	if path, _, _ := strings.Cut(route, "?"); l.at == routed && method == http.MethodGet && path == "/v1/sessions" && l.s.ranOwn() {
 		return l.s.listBoth(ctx, route, timeout)
 	}
@@ -146,6 +160,9 @@ func (l *localClient) Call(ctx context.Context, method, route string, body any, 
 	v, err := Request(ctx, client, method, route, body, timeout)
 	if err == nil && used() == studios {
 		l.s.madeOwn(method, route, v)
+	}
+	if err == nil && used() == endpoints {
+		l.s.madeEndpoint(method, route, v)
 	}
 	return v, err
 }
@@ -400,6 +417,10 @@ func transportError(ctx context.Context, err error) error {
 	}
 	if pe := OnAnotherPlatform(err); pe != nil {
 		return pe
+	}
+	var ee *EndpointDaemonError
+	if errors.As(err, &ee) {
+		return ee
 	}
 	if d := pwssh.Of(err); d != nil {
 		return droppedError(d)

@@ -1,0 +1,397 @@
+package pwcode
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+)
+
+// The Studio's endpoint daemon: a third of this host's pw code daemons,
+// beside the account's and the Studio's own (owndaemon.go), for chats on an
+// endpoint of piko's own list (`inference-server/<name>/<model>`). The
+// promise such a chat makes, that it goes to the endpoint and nowhere else,
+// holds by how the daemon is started:
+//
+//   - its sign-in folder (PW_CREDENTIALS_DIR) is the Studio's, empty, and
+//     not writable (0500), so no ACTIVATE sign-in reaches it, neither one
+//     made in a terminal before it starts nor one made while it runs;
+//   - none of the variables that pick a platform is set, and its
+//     environment is a short list of what a terminal needs, none of the
+//     Studio's own keys and tokens: piko's commands inherit it;
+//   - it has a state folder (socket, sessions) of its own.
+//
+// Its check is the same with and without a platform for the Studio, and its
+// status naming a platform never passes it as an ACTIVATE daemon: it is
+// checked by its process, and the Studio sends it only what is listed in
+// endpointRoutes, for sessions on an endpoint. The other two daemons are
+// never sent a session on an endpoint. It runs only on a Studio of one
+// (AuthEnabled false): on a Studio several people use it would run as the
+// service account. It is off unless piko's install is (STUDIO_PIKO_SETUP).
+
+// endpoints is the endpoint daemon, as a place of this host's.
+const endpoints = studios + 1
+
+// EndpointsOn reports whether chats on an endpoint have a daemon of their
+// own here.
+func (s *Service) EndpointsOn() bool {
+	return s.p.Getenv("STUDIO_PIKO_SETUP") == "on" && s.p.Getenv("STUDIO_PIKO_OFFER") != "off" &&
+		!s.p.AuthEnabled() && runtime.GOOS != "windows" && s.p.IndexBase() != ""
+}
+
+// Endpoint is the endpoint daemon: what a chat on an endpoint is sent to.
+func (s *Service) Endpoint() Client { return s.endpoint }
+
+// endpointBase is the Studio's folder for the endpoint daemon.
+func (s *Service) endpointBase() string {
+	base, err := filepath.Abs(s.p.IndexBase())
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(base, "piko")
+}
+
+// endpointState is the endpoint daemon's state folder, where its socket has
+// room, else in the home folder; "" where there is none.
+func (s *Service) endpointState() string {
+	if !s.EndpointsOn() {
+		return ""
+	}
+	b := s.endpointBase()
+	if b == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(b))
+	home, _ := os.UserHomeDir()
+	for _, dir := range []string{filepath.Join(b, "endpoint"), filepath.Join(home, ".pw-studio", "e"+hex.EncodeToString(sum[:4]))} {
+		if filepath.IsAbs(dir) && len(dir) <= maxOwnState() {
+			return dir
+		}
+	}
+	return ""
+}
+
+// NoSignIn is the endpoint daemon's sign-in folder: empty, and not writable.
+func (s *Service) NoSignIn() string {
+	if b := s.endpointBase(); b != "" {
+		return filepath.Join(b, "no-sign-in")
+	}
+	return ""
+}
+
+// emptySignIn makes the sign-in folder, or finds it as it must be: a folder,
+// empty, 0500.
+func (s *Service) emptySignIn() error {
+	d := s.NoSignIn()
+	if d == "" {
+		return &EndpointDaemonError{Why: "the Studio has no folder for it"}
+	}
+	if err := os.MkdirAll(filepath.Dir(d), 0o700); err != nil {
+		return &EndpointDaemonError{Why: "its folder could not be made: " + err.Error()}
+	}
+	if err := os.Mkdir(d, 0o500); err != nil && !errors.Is(err, fs.ErrExist) {
+		return &EndpointDaemonError{Why: "its sign-in folder could not be made: " + err.Error()}
+	}
+	if why := signInLeft(d); why != "" {
+		return &EndpointDaemonError{Why: why, SignIn: true}
+	}
+	return os.Chmod(d, 0o500)
+}
+
+// signInLeft is why folder d is not an empty sign-in folder, "" where it is.
+func signInLeft(d string) string {
+	fi, err := os.Lstat(d)
+	if err != nil {
+		return "its sign-in folder is not there"
+	}
+	if !fi.IsDir() {
+		return d + " is not a folder"
+	}
+	es, err := os.ReadDir(d)
+	if err != nil {
+		return "its sign-in folder could not be read: " + err.Error()
+	}
+	if len(es) > 0 {
+		return "a sign-in was left in its folder (" + es[0].Name() + ")"
+	}
+	return ""
+}
+
+// EndpointDaemonError is the endpoint daemon not used, and why.
+type EndpointDaemonError struct {
+	Why string
+	// SignIn: something was written into its sign-in folder; it starts
+	// again with a new, empty one (StartEndpointAgain).
+	SignIn bool
+}
+
+func (e *EndpointDaemonError) Error() string {
+	return "piko for your endpoint is not used: " + e.Why + "."
+}
+
+// endpointEnv is the endpoint daemon's whole environment: what a terminal
+// needs, the person's proxy and certificate settings, its own folders, and
+// nothing else of the Studio's.
+func (s *Service) endpointEnv() []string {
+	keep := []string{"HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK",
+		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
+		"SSL_CERT_FILE", "SSL_CERT_DIR"}
+	var env []string
+	for _, k := range keep {
+		if v := s.p.Getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	return append(env, "XDG_STATE_HOME="+s.endpointState(), "PW_CREDENTIALS_DIR="+s.NoSignIn())
+}
+
+// endpointFields is the part of a Service this file keeps.
+type endpointFields struct {
+	endpoint *localClient
+
+	endpointStart    sync.Mutex
+	endpointFailed   error
+	endpointFailedAt time.Time
+
+	// endpointSock is the endpoint daemon's socket in another package's
+	// tests (TestEndpointSocket).
+	endpointSock string
+
+	endpointMu sync.Mutex
+	// endpointMade is the sessions made in the endpoint daemon by this
+	// process, which have no file before their first turn.
+	endpointMade map[string]bool
+}
+
+// TestEndpointSocket has the endpoint daemon answer at sock, in another
+// package's tests. It panics outside a test.
+func (s *Service) TestEndpointSocket(sock string) {
+	if !testing.Testing() {
+		panic("pwcode: TestEndpointSocket outside a test")
+	}
+	s.endpointSock = sock
+	read := s.processOf
+	s.processOf = func(at daemonAt, pid int) (string, error) {
+		if at.endpoint {
+			return "uid 1\nme 1\nenv yes\nargs pw code daemon run\nfile " + s.NoSignIn() + "/.credentials\n", nil
+		}
+		if read == nil {
+			return "", errors.New("no process in this test")
+		}
+		return read(at, pid)
+	}
+	_ = s.emptySignIn()
+}
+
+func (s *Service) dialEndpoint(ctx context.Context) (net.Conn, error) {
+	if s.endpointSock != "" && s.EndpointsOn() {
+		return (&net.Dialer{}).DialContext(ctx, "unix", s.endpointSock)
+	}
+	state := s.endpointState()
+	if state == "" {
+		return nil, fs.ErrNotExist
+	}
+	return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(state, "pw", "code-"+HostKey()+".sock"))
+}
+
+// EndpointHas reports whether session id is the endpoint daemon's.
+func (s *Service) EndpointHas(id string) bool {
+	if id == "" {
+		return false
+	}
+	s.endpointMu.Lock()
+	made := s.endpointMade[id]
+	s.endpointMu.Unlock()
+	return made || stored(s.endpointState(), id)
+}
+
+func (s *Service) madeEndpoint(method, route string, v any) {
+	path, _, _ := strings.Cut(route, "?")
+	id := jsonv.Str(jsonv.Path(v, "id"))
+	if method != http.MethodPost || id == "" || path != "/v1/sessions" && !strings.HasSuffix(path, "/fork") {
+		return
+	}
+	s.endpointMu.Lock()
+	defer s.endpointMu.Unlock()
+	if s.endpointMade == nil {
+		s.endpointMade = map[string]bool{}
+	}
+	s.endpointMade[id] = true
+}
+
+// EnsureEndpoint is the endpoint daemon's status, started if need be.
+func (s *Service) EnsureEndpoint(ctx context.Context) (*jsonv.Object, error) {
+	s.endpointStart.Lock()
+	defer s.endpointStart.Unlock()
+	if time.Since(s.endpointFailedAt) < ownRetry {
+		return nil, s.endpointFailed
+	}
+	st, err := s.startEndpoint(ctx)
+	s.endpointFailed, s.endpointFailedAt = nil, time.Time{}
+	if err != nil && ctx.Err() == nil {
+		s.endpointFailed, s.endpointFailedAt = err, time.Now()
+		if s.ownLog != nil {
+			s.ownLog.Warn("piko: the endpoint's did not start", "err", err.Error())
+		}
+	}
+	return st, err
+}
+
+func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
+	state := s.endpointState()
+	if state == "" {
+		return nil, &EndpointDaemonError{Why: "this Studio runs none"}
+	}
+	if s.p.Stopped() {
+		return nil, errStopped()
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return nil, &EndpointDaemonError{Why: "its folder could not be made: " + err.Error()}
+	}
+	if err := s.emptySignIn(); err != nil {
+		return nil, err
+	}
+	st := s.Status(ctx, s.endpoint)
+	if st == nil {
+		// Only the start command: no --context, no --platform-host.
+		if _, err := s.p.Exec(ctx, []string{"code", "daemon", "start"}, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Environ: s.endpointEnv()}); err != nil {
+			return nil, &DaemonError{Message: "could not start piko for your endpoint: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
+		}
+		for i := 0; i < 40 && st == nil; i++ {
+			time.Sleep(250 * time.Millisecond)
+			st = s.Status(ctx, s.endpoint)
+		}
+	}
+	if st == nil {
+		return nil, &DaemonError{Message: "piko for your endpoint did not answer", Unreached: true}
+	}
+	if why := UnusableReason(st); why != "" {
+		return nil, &DaemonError{Message: why}
+	}
+	if err := s.allowedEndpoint(ctx, st); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// StartEndpointAgain stops the endpoint daemon and starts it with a new,
+// empty sign-in folder: the old one is set aside, never read.
+func (s *Service) StartEndpointAgain(ctx context.Context) (*jsonv.Object, error) {
+	// The old process may have read what was left in the folder: nothing
+	// starts until it is gone.
+	old := 0
+	if st := s.Status(ctx, s.endpoint); st != nil {
+		n, _ := jsonv.Num(jsonv.Path(st, "pid"))
+		old = int(n)
+	}
+	if _, err := s.endpoint.Call(ctx, http.MethodPost, "/v1/shutdown", nil, stopLimit); err != nil && !notRunning(err) {
+		var de *DaemonError
+		if !errors.As(err, &de) || !de.Unreached {
+			return nil, err
+		}
+	}
+	if old > 1 {
+		for until := time.Now().Add(stopLimit); processAlive(old); {
+			if time.Now().After(until) || ctx.Err() != nil {
+				return nil, &EndpointDaemonError{Why: fmt.Sprintf("the one before it (pid %d) did not end, so it was not started again", old)}
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if d := s.NoSignIn(); d != "" {
+		if _, err := os.Lstat(d); err == nil {
+			aside := fmt.Sprintf("%s.left-%d", d, time.Now().Unix())
+			if err := os.Rename(d, aside); err != nil {
+				return nil, &EndpointDaemonError{Why: "its sign-in folder could not be set aside: " + err.Error()}
+			}
+		}
+	}
+	s.endpointStart.Lock()
+	s.endpointFailed, s.endpointFailedAt = nil, time.Time{}
+	s.endpointStart.Unlock()
+	s.platforms.at(daemonAt{endpoint: true}.id()).forget()
+	return s.EnsureEndpoint(ctx)
+}
+
+// allowedEndpoint refuses an endpoint daemon that is not as the Studio
+// starts it. Its status is not taken for its platform: its process is read.
+func (s *Service) allowedEndpoint(ctx context.Context, st *jsonv.Object) error {
+	// No switch turns this check off (TestPlatformCheck is for the other
+	// two): without it there is no endpoint daemon.
+	if !s.EndpointsOn() {
+		return &EndpointDaemonError{Why: "this Studio runs none"}
+	}
+	seen := s.platforms.at(daemonAt{endpoint: true}.id())
+	seen.mu.Lock()
+	defer seen.mu.Unlock()
+	n, _ := jsonv.Num(jsonv.Path(st, "pid"))
+	pid := int(n)
+	why := ""
+	if pid <= 1 {
+		why = "it does not say which process it is"
+	} else if seen.pid != pid || time.Now().After(seen.until) || seen.host != "" {
+		out, err := s.readProcess(ctx, daemonAt{endpoint: true}, pid)
+		if err != nil {
+			why = "its process could not be read: " + err.Error()
+		} else {
+			why = endpointProcess(parseProcess(out), s.NoSignIn())
+		}
+		// A process's start, environment and command line do not change
+		// while it runs; its folder is looked at on every request.
+		seen.pid, seen.host, seen.until = pid, why, time.Now().Add(fixedKeep)
+	} else {
+		why = seen.host
+	}
+	if why == "" {
+		why = signInLeft(s.NoSignIn())
+		if why != "" {
+			return &EndpointDaemonError{Why: why, SignIn: true}
+		}
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return &EndpointDaemonError{Why: why}
+}
+
+// endpointProcess is why process f is not the endpoint daemon as the Studio
+// starts it, with sign-in folder dir; "" where it is.
+func endpointProcess(f process, dir string) string {
+	pwContext, host, _ := daemonFlags(f.args)
+	switch {
+	case f.uid == "" || f.uid != f.me:
+		return "it runs as another account"
+	case !f.env:
+		return "its environment could not be read"
+	case f.pwContext != "" || f.pwHost != "" || f.apiKey != "":
+		return "it was started with a platform's variables"
+	case pwContext != "" || host != "":
+		return "it was started for a platform"
+	case f.file == "" || filepath.Dir(f.file) != dir:
+		return "it reads its sign-in from " + f.file
+	}
+	return ""
+}
+
+// forget drops what is kept of a daemon.
+func (p *platformSeen) forget() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pid, p.host, p.until, p.wrong = 0, "", time.Time{}, nil
+}
