@@ -3,6 +3,7 @@ import { Button, Callout, Checkbox, CopyCodeBlock, Disclosure, ExternalLink, for
 import { CheckIcon } from '@parallelworks/ui/icons'
 import { accountsHref } from '../accounts'
 import { chatModel } from './accessShared'
+import { openInstallPW } from './PikoWindows'
 import { choosePikoEndpoint, PIKO_WHAT,
   offerLine, openPikoSetup, PIKO_OFFER_EVENT, PIKO_REPO, PIKO_SETUP_EVENT, pikoLinks, readPikoOffer,
   type PikoInstallProgress, type PikoOffer,
@@ -36,6 +37,7 @@ export function PikoNextStep({ offer, size = 'sm' }: { offer: PikoOffer; size?: 
   // On Windows the ACTIVATE sign-in is the way, through the pw the Studio
   // runs: one it does not run yet is chosen in the same place.
   if (offer.activateOnly) {
+    if (offer.state === 'missing') return <Button size={size} variant="secondary" onClick={openInstallPW}>Install pw yourself</Button>
     if (offer.state !== 'no-model') return null
     return <Button size={size} variant="secondary" onClick={() => goAccounts('activate')}>{offer.notUsed ? 'Choose it in Settings' : 'Sign in with ACTIVATE'}</Button>
   }

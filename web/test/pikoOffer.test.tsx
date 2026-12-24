@@ -10,6 +10,7 @@ vi.mock('../src/code/AgentModelControls', () => ({ AgentModelControls: () => nul
 
 import { PWCodeEngine } from '../src/components/PWCodeEngine'
 import { PikoSetupDialog } from '../src/components/PikoSetup'
+import { openInstallPW, PikoWindowsDialog } from '../src/components/PikoWindows'
 import { forgetEngines } from '../src/chatEngine'
 import { PIKO_SETUP_EVENT, PIKO_WHAT, WINDOWS, WINDOWS_NO_PW, windowsNotUsed } from '../src/pwcode/pikoOffer'
 import { pickedModel } from '../src/pwcode/newChatPick'
@@ -100,6 +101,41 @@ describe('piko on Windows, where only an ACTIVATE sign-in lets it answer', () =>
     expect(row.querySelector('.piko-offer-name')).toHaveAccessibleDescription(WINDOWS_NO_PW)
     expect(screen.queryByRole('button', { name: 'Install piko' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add an endpoint' })).toBeNull()
+  })
+
+  it('opens the command to install pw yourself, asking the platform for it only then', async () => {
+    const COMMAND = "# pw v8.5.0 from activate.parallel.works\n$sum = @{ amd64 = 'ab'; arm64 = 'cd' }[$arch]"
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(url)
+      const body = url.startsWith('/api/chat/engine') ? engine
+        : url === '/api/piko/offer' ? { state: 'missing', activateOnly: true }
+        : url === '/api/piko/offer?install=1' ? { state: 'missing', activateOnly: true, byHand: { command: COMMAND } } : {}
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    render(<><PWCodeEngine conversationId="c1" /><PikoWindowsDialog /></>)
+    fireEvent.click(await screen.findByTitle('What answers this conversation: piko or the Studio'))
+    await screen.findByTestId('piko-offer-row')
+    expect(calls).not.toContain('/api/piko/offer?install=1')
+    fireEvent.click(screen.getByRole('button', { name: 'Install pw yourself' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Install pw yourself' })
+    await waitFor(() => expect(dialog.querySelector('pre')?.textContent).toBe(COMMAND))
+    expect(calls).toContain('/api/piko/offer?install=1')
+    expect(dialog).toHaveTextContent('open PowerShell, paste this and press Enter')
+    expect(dialog).toHaveTextContent('%LOCALAPPDATA%\\Programs\\pw')
+    expect(dialog).toHaveTextContent('Then sign in with ACTIVATE')
+  })
+
+  it("says why where the platform's list could not be read", async () => {
+    serve({ state: 'missing', activateOnly: true })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      url === '/api/piko/offer?install=1' ? { state: 'missing', activateOnly: true, reason: 'pw could not be read from activate.parallel.works: no route.' } : {}),
+    { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    render(<PikoWindowsDialog />)
+    act(() => openInstallPW())
+    const dialog = await screen.findByRole('dialog', { name: 'Install pw yourself' })
+    await waitFor(() => expect(dialog).toHaveTextContent('pw could not be read from activate.parallel.works: no route.'))
+    expect(dialog.querySelector('pre')).toBeNull()
   })
 
   it('offers the ACTIVATE sign-in alone where the Studio runs pw', async () => {
