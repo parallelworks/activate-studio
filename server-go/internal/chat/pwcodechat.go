@@ -673,14 +673,16 @@ func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hin
 		// last choice (hint) was piko.
 		v.newChat, v.toolsDown = engineStudio, ""
 	}
+	// A new chat starts with the last choice made in the person's browser
+	// (hint), where it is one that may answer; the menu marks it default.
+	if hint == enginePWCode || hint == engineStudio {
+		v.newChat = hint
+	} else if h := m.harnessNamed(hint); h != nil && m.harnessWhy(user(r), h) == "" {
+		v.newChat = hint
+	}
 	v.current = conversationEngine(c)
 	if v.current == "" {
 		v.current = v.newChat
-		if hint == enginePWCode || hint == engineStudio {
-			v.current = hint
-		} else if h := m.harnessNamed(hint); h != nil && m.harnessWhy(user(r), h) == "" {
-			v.current = hint
-		}
 	} else if v.current != enginePWCode && v.current != engineStudio {
 		// An outside harness's chat, where it does not answer now.
 		if gone := m.harnessGone(r, v.current); gone != "" {

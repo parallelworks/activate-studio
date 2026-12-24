@@ -18,21 +18,63 @@ import "slices"
 // messages, for the reply to follow, and false where first is not in the
 // chat or not the turn's.
 func (s *Store) FillPikoTurn(conversationID, first string, mark PikoMark, add []Message) (string, bool) {
-	if conversationID == "" || first == "" || (mark.Turn == "" && mark.Message == "") {
-		return "", false
+	r := s.FillPikoTurns(conversationID, []PikoFill{{First: first, Mark: mark, Add: add}})
+	return r[0].Last, r[0].OK
+}
+
+// PikoFill is one turn for FillPikoTurns: the message it began with, what
+// it is marked with, and the messages it took after that one.
+type PikoFill struct {
+	First string
+	Mark  PikoMark
+	Add   []Message
+}
+
+// PikoFilled is FillPikoTurn's answer for one turn of FillPikoTurns.
+type PikoFilled struct {
+	Last string
+	OK   bool
+}
+
+// FillPikoTurns is FillPikoTurn for each of a read's turns, in order, with
+// the chats written once for them all.
+func (s *Store) FillPikoTurns(conversationID string, fills []PikoFill) []PikoFilled {
+	out := make([]PikoFilled, len(fills))
+	if conversationID == "" || len(fills) == 0 {
+		return out
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.find(conversationID)
 	if c == nil {
-		return "", false
+		return out
+	}
+	now := iso(s.now())
+	changed := false
+	for k, f := range fills {
+		last, ok, ch := fillPikoTurn(c, now, f)
+		out[k] = PikoFilled{last, ok}
+		changed = changed || ch
+	}
+	if changed {
+		c.UpdatedAt = now
+		s.persist()
+	}
+	return out
+}
+
+// fillPikoTurn is one turn of FillPikoTurns, in c: the last of the turn's
+// messages, whether first is the turn's, and whether c changed.
+func fillPikoTurn(c *Conversation, now string, f PikoFill) (string, bool, bool) {
+	first, mark, add := f.First, f.Mark, f.Add
+	if first == "" || (mark.Turn == "" && mark.Message == "") {
+		return "", false, false
 	}
 	at := func(id string) int { return slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == id }) }
 	i := at(first)
 	if i < 0 || c.Messages[i].Role != "user" || !mark.fits(c.Messages[i]) {
-		return "", false
+		return "", false, false
 	}
-	now := iso(s.now())
 	changed := false
 	// A message that waited behind another turn is after that turn's reply
 	// in the chat, as RecordReply puts it: so it is before what it brings.
@@ -68,11 +110,7 @@ func (s *Store) FillPikoTurn(conversationID, first string, mark PikoMark, add []
 		}
 		cur, changed = a.ID, true
 	}
-	if changed {
-		c.UpdatedAt = now
-		s.persist()
-	}
-	return cur, true
+	return cur, true, changed
 }
 
 // PikoMark names the piko turn a message of the person's began: piko's id

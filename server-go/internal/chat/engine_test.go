@@ -135,7 +135,7 @@ func TestAChatKeepsTheEngineThatAnsweredIt(t *testing.T) {
 // answered it.
 func TestANewChatStartsWithTheLastChoice(t *testing.T) {
 	m, base := pwModule(t, &fakePW{script: helloTurn}, nil)
-	if menu := get(t, base+"/api/chat/engine?last=studio"); menu["current"] != "studio" || menu["default"] != "pwcode" {
+	if menu := get(t, base+"/api/chat/engine?last=studio"); menu["current"] != "studio" || menu["default"] != "studio" {
 		t.Errorf("new chat: %v", menu)
 	}
 	fresh := m.Conv.Create(nil, "")
