@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PikoSection } from '../src/components/PikoSection'
 import { settingsSections } from '../src/views/SettingsView'
+import { forgetEndpointModels } from '../src/pwcode/endpoints'
 
 const LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by ACTIVATE Studio for piko'
 const OURS = {
@@ -23,6 +24,7 @@ function serve(offer: Record<string, unknown>, posts: Record<string, Answer[]> =
     let a: Answer = { body: {} }
     if (method === 'POST') a = posts[url]?.shift() ?? { status: 500, body: { error: 'unexpected' } }
     else if (url.startsWith('/api/piko/offer')) a = { body: offer }
+    else if (url === '/api/piko/models') a = { body: { models: listed, failed: [] } }
     // The last answer stays, as the server's does.
     else if (url === '/api/piko/update') a = { body: (progress.length > 1 ? progress.shift() : progress[0]) ?? { phase: 'idle' } }
     return new Response(JSON.stringify(a.body), { status: a.status ?? 200, headers: { 'Content-Type': 'application/json' } })
@@ -30,7 +32,9 @@ function serve(offer: Record<string, unknown>, posts: Record<string, Answer[]> =
   return calls
 }
 
-afterEach(() => { vi.unstubAllGlobals() })
+/** The models of piko's list, as GET /api/piko/models gives them. */
+let listed: unknown[] = []
+afterEach(() => { vi.unstubAllGlobals(); listed = []; forgetEndpointModels() })
 
 describe('Settings, piko', () => {
   it('is listed only where piko is offered', () => {
@@ -148,6 +152,23 @@ describe('Settings, piko', () => {
       'POST /api/piko/remove {"remove":true,"inUse":false}',
       'POST /api/piko/remove {"remove":true,"inUse":true}',
     ])
+  })
+
+  it('names the endpoint piko answers with where no ACTIVATE sign-in lets it answer', async () => {
+    listed = [{ id: 'inference-server/lab/coder', model: 'coder', endpoint: 'lab', host: 'lab.example.org', ours: true }]
+    serve({ ...OURS, state: 'ready', signIn: 'endpoint' })
+    render(<PikoSection />)
+    await waitFor(() => expect(screen.getByTestId('piko-models-say')).toHaveTextContent('piko answers with your endpoint at lab.example.org, without an ACTIVATE sign-in: a chat on it goes there and nowhere else.'))
+    expect(screen.getByTestId('piko-models-say')).not.toHaveTextContent("through your ACTIVATE sign-in")
+  })
+
+  it('with a sign-in, says ACTIVATE\'s models answer, and where a chat on the Studio\'s endpoint goes', async () => {
+    listed = [{ id: 'inference-server/lab/coder', model: 'coder', endpoint: 'lab', host: 'lab.example.org', ours: true },
+      { id: 'inference-server/mine/tiny', model: 'tiny', endpoint: 'mine', host: 'mine.example.net' }]
+    serve({ ...OURS, state: 'ready', signIn: 'pw' })
+    render(<PikoSection />)
+    await waitFor(() => expect(screen.getByTestId('piko-models-say')).toHaveTextContent("piko answers with ACTIVATE's models through your ACTIVATE sign-in, which is under Settings, Accounts. A chat on lab.example.org, the endpoint the Studio gave piko, goes there and nowhere else."))
+    expect(screen.getByTestId('piko-models-say')).not.toHaveTextContent('mine.example.net')
   })
 
   it('offers Install where piko is not here', async () => {

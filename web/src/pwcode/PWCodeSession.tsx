@@ -58,6 +58,7 @@ import { useFirstMessage } from './session/useFirstMessage'
 import { useTakeHandedBack } from './session/useTakeHandedBack'
 import { usePlatformModels } from './session/usePlatformModels'
 import { AgentModelControls } from '../code/AgentModelControls'
+import { useSession } from '../components/PWCodeEngine'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
 import { NotSent, unsentOf, type Unsent } from './session/NotSent'
 import { dismissUnsent, resendThroughStream } from './session/resendUnsent'
@@ -318,8 +319,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // The models of piko's own list, and a pick that crosses to or from one,
   // which moves the chat after it says what that sends.
   const endpoints = useEndpointModels()
-  const onEndpoint = !!endpointOf(settings.model.value)
-  const move = useMovePick(conversationId, settings.model.value)
+  // The daemon is the chat's (its link's endpoint, server-go
+  // pwcode/endpointwho.go): the model alone does not say it, as an entry
+  // the person made is the account's piko's where they are signed in. A
+  // session with no chat goes by its model.
+  const chat = useSession(conversationId ?? null)
+  const onEndpoint = conversationId ? !!chat.endpoint : !!endpointOf(settings.model.value)
+  const move = useMovePick(conversationId, settings.model.value, onEndpoint, endpoints.models)
   // The chat's title follows the session's name: the Studio has taken it by
   // the time this view reads it, so the chat list is read again.
   const name = listed ? listed.name || listed.autoName || '' : detail?.name || detail?.autoName || ''
@@ -631,6 +637,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     onPanelChange={open => (open ? openPanel('models') : closePanel('models'))}
                     onAccounts={openAccounts}
                     endpoints={endpoints}
+                    onEndpoint={onEndpoint}
                     onPick={move.onPick}
                   />
                   <TerminalHandoff machine={machine} sessionId={sessionId} username={username} />

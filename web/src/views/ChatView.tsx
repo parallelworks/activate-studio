@@ -2,7 +2,7 @@ import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
 import { PWCodePlatformNotice } from '../pwcode/platform'
-import { EndpointStopNotice, endpointOf } from '../pwcode/endpoints'
+import { EndpointStopNotice, useEndpointDaemonFor } from '../pwcode/endpoints'
 import { useNewChatModel } from '../pwcode/useNewChatModel'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
 import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
@@ -53,7 +53,7 @@ import { TransferNoteWatcher } from '../components/TransferNoteWatcher'
 import { GUFI_TOOL_RENDERERS, gufiToolPresentation } from '../components/GufiCommands'
 import { EmptyChatBrand } from '../components/EmptyChatBrand'
 import { SaveChatButton } from '../components/SaveChatButton'
-import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher } from '../components/PWCodeEngine'
+import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher, useSession } from '../components/PWCodeEngine'
 import { fitControls, watchNotices } from '../chatTop'
 import { PWCodeSession } from '../pwcode/PWCodeSession'
 import { CarryOnLeave } from '../pwcode/session/carryComposer'
@@ -1007,11 +1007,14 @@ function StudioCited({ conversationId, scope, children }: { conversationId: stri
   )
 }
 
-/** The voice button, but in a pw code chat about to start on the person's
- *  own endpoint: speech goes to a voice service of its own, and such a chat
- *  sends its text nowhere else. */
+/** The voice button, but in a pw code chat on the Studio's piko for
+ *  endpoints, or about to start there (endpointDaemonFor): speech goes to a
+ *  voice service of its own, and such a chat sends its text nowhere else.
+ *  A chat in the account's piko keeps it, on an endpoint or not. */
 function ComposerVoice({ conversationId }: { conversationId: string | null }) {
   const pwcode = useAnsweredByPWCode()
   const { model } = useNewChatModel(conversationId)
-  return pwcode && endpointOf(model) ? null : <VoiceButton />
+  const session = useSession(conversationId)
+  const next = useEndpointDaemonFor(model)
+  return pwcode && (session.session ? !!session.endpoint : next) ? null : <VoiceButton />
 }

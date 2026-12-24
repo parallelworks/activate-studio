@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PIKO_OFFER_EVENT } from '../src/pwcode/pikoOffer'
 import {
-  clearEndpointStop, forgetEndpointModels, useEndpointModels, endpointGroups, endpointOf, endpointStopOf, EndpointStopNotice, sessionKey, setEndpointStop, useMovePick,
+  type EndpointModel, clearEndpointStop, forgetEndpointModels, useEndpointModels, endpointGroups, endpointOf, endpointStopOf, EndpointStopNotice, sessionKey, setEndpointStop, useMovePick,
 } from '../src/pwcode/endpoints'
 
 afterEach(() => { vi.unstubAllGlobals(); clearEndpointStop('c1'); clearEndpointStop(sessionKey('s1')) })
@@ -136,8 +136,16 @@ describe('a stop on an endpoint', () => {
   })
 })
 
-function Picker({ current, pick }: { current: string; pick: (onPick: (m: string) => boolean) => void }) {
-  const move = useMovePick('c1', current)
+/** lab is the entry the Studio made; mine, one the person made. */
+const LISTED: EndpointModel[] = [
+  { id: 'inference-server/lab/coder', model: 'coder', endpoint: 'lab', host: 'lab.example.org', ours: true },
+  { id: 'inference-server/mine/tiny', model: 'tiny', endpoint: 'mine', host: 'mine.example.net' },
+]
+
+/** A session's picker: in the Studio's piko for endpoints where its model
+ *  is an endpoint's, unless onEndpoint says otherwise. */
+function Picker({ current, pick, onEndpoint = !!endpointOf(current) }: { current: string; pick: (onPick: (m: string) => boolean) => void; onEndpoint?: boolean }) {
+  const move = useMovePick('c1', current, onEndpoint, LISTED)
   return <>{move.notice}<button onClick={() => pick(move.onPick)}>pick</button></>
 }
 
@@ -193,6 +201,18 @@ describe('a pick that crosses to another model\'s owner', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByTestId('pwcode-move')).toBeNull()
     expect(calls).toHaveLength(1)
+  })
+
+  it('in the account\'s piko, one of the person\'s own entries or of ACTIVATE is the session\'s own, and asks nothing', () => {
+    const calls = serve(() => ({ status: 500, body: {} }))
+    const taken: boolean[] = []
+    const { unmount } = render(<Picker current="gpt-oss-120b" pick={p => { taken.push(p('inference-server/mine/tiny')) }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'pick' }))
+    unmount()
+    render(<Picker current="inference-server/mine/tiny" onEndpoint={false} pick={p => { taken.push(p('gpt-oss-120b')) }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'pick' }))
+    expect(taken).toEqual([false, false])
+    expect(calls).toEqual([])
   })
 
   it('on the same endpoint is the session\'s own, and asks nothing', () => {

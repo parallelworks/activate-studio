@@ -35,7 +35,7 @@ export function claudeNamed(entries: ReturnType<typeof useModelPicker>['entries'
  * Claude Code, through api. Used by the Code page's start and a pw code
  * chat's session composer.
  */
-export function AgentModelControls({ api, platform, machine, machineName, sessionId, claudeReady, canStart, model, modelNames, effort, allocation, account, panel, onPanelChange, onAccounts, endpoints, onPick }: {
+export function AgentModelControls({ api, platform, machine, machineName, sessionId, claudeReady, canStart, model, modelNames, effort, allocation, account, panel, onPanelChange, onAccounts, endpoints, onEndpoint, onPick }: {
   /** The client whose claude-code/models route the picker reads. */
   api: Pick<PwCodeApi, 'useClaudeModels' | 'useAntigravityModels'>
   /** The platform models pw code can run, in place of the surrounding
@@ -64,6 +64,10 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   /** The models of piko's own list of endpoints, listed under each
    *  endpoint's host, below ACTIVATE's. */
   endpoints?: EndpointModels | undefined
+  /** The session is the Studio's piko for endpoints': the chip names its
+   *  model with the endpoint's host, where its text goes; in the account's
+   *  piko, with its entry's name. */
+  onEndpoint?: boolean
   /** Takes a pick first; true where it did, so the picker does nothing
    *  more (a chat that moves to another model's owner says so first). */
   onPick?: ((value: string) => boolean) | undefined
@@ -97,7 +101,7 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   const groups = endpointGroups(endpoints?.models ?? [], endpoints?.failed)
   const last = named.at(-1)
   const items = !groups.length ? named : last && !('items' in last) ? [...named.slice(0, -1), ...groups, last] : [...named, ...groups]
-  const label = (model.value && endpointLabel(endpoints?.models ?? [], model.value)) || picker.label
+  const label = (model.value && endpointLabel(endpoints?.models ?? [], model.value, !!onEndpoint)) || picker.label
   return (
     <>
       <Combobox

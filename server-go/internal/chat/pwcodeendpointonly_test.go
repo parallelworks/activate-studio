@@ -369,3 +369,29 @@ func lastNote(m *Module, id string) string {
 	}
 	return ""
 }
+
+// A turn piko could not run because it has no key for the chat's endpoint
+// (its Keychain item removed by hand) says so in words, with the way out:
+// for an entry the person added in a terminal, piko's own command; the raw
+// error goes behind the details, and the page is told for its button.
+func TestAnEndpointChatWithoutItsKeySaysSo(t *testing.T) {
+	noKey := []map[string]any{{"type": "error", "content": "stream error: could not read the inference server token from the OS credential store on this host"}}
+	f, e := &fakePW{script: helloTurn}, &fakePW{script: noKey, model: "inference-server/mine/tiny"}
+	// mine is the person's own, and no sign-in lets the account's piko
+	// answer: the endpoint daemon's, with no key the Studio gave.
+	m, base, _, _ := endpointOnlyBed(t, f, e, "", true)
+	c := m.Conv.Create(nil, "")
+	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/mine/tiny", "newChatEngine": "pwcode",
+		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
+	got := replyOf(m, c.ID)
+	want := "piko has no key for mine on this computer now. Run pw piko inference-servers auth mine"
+	if body := deref(got.Content); body != want {
+		t.Fatalf("reply %q", body)
+	}
+	if !strings.Contains(got.Reasoning, "What piko said: stream error: could not read the inference server token") {
+		t.Errorf("details %q", got.Reasoning)
+	}
+	if !strings.Contains(sse, "event: pwcode_endpoint_key") || !strings.Contains(sse, `"ours":false`) {
+		t.Errorf("no event for the page:\n%s", sse)
+	}
+}

@@ -30,6 +30,10 @@ export interface ChatLink {
   /** The Studio started it where the person chose. */
   picked?: boolean
   url?: string
+  /** The endpoint of piko's list the session is on, by name, where it is
+   *  the Studio's piko for endpoints' (server-go pwcode/endpointwho.go);
+   *  none for one in the account's piko, on an endpoint or not. */
+  endpoint?: string
   /** The chat's turns the session is told with the next message sent from
    *  its view (server-go chat, pwcodefirst.go). */
   owed?: Owed

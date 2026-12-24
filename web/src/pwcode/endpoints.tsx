@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { PwCodeModelGroup } from '@parallelworks/piko'
 import { Button, Callout } from '@parallelworks/ui'
-import { PIKO_OFFER_EVENT } from './pikoOffer'
+import { PIKO_OFFER_EVENT, type PikoOffer, usePikoOffer } from './pikoOffer'
 
 /**
  * A pw code chat on an endpoint of piko's own list (server-go
@@ -21,6 +21,24 @@ export function endpointOf(model: string | null | undefined): string {
   if (!model?.startsWith(PREFIX)) return ''
   const name = model.slice(PREFIX.length).split('/')[0] ?? ''
   return model.length > PREFIX.length + name.length + 1 ? name : ''
+}
+
+/** Whether a new chat's first message on model goes to the Studio's piko
+ *  for endpoints, as the Studio decides it (server-go chat,
+ *  endpointDaemonFor): on an entry the Studio made, whatever the ACTIVATE
+ *  sign-in, or where no sign-in lets the account's piko answer. A chat on
+ *  an entry the person made, signed in, is the account's piko's, as before
+ *  the Studio had one for endpoints. */
+export function endpointDaemonFor(model: string | null | undefined, models: EndpointModel[], offer: PikoOffer | null | undefined): boolean {
+  const name = endpointOf(model)
+  if (!name) return false
+  return models.some(m => m.endpoint === name && m.ours) || (offer?.state === 'ready' && offer.signIn === 'endpoint')
+}
+
+/** endpointDaemonFor with piko's list and offer as the page has them. */
+export function useEndpointDaemonFor(model: string | null | undefined): boolean {
+  const { models } = useEndpointModels()
+  return endpointDaemonFor(model, models, usePikoOffer())
 }
 
 /** An endpoint of piko's list that did not list its models. */
@@ -94,8 +112,12 @@ export function endpointGroups(list: readonly EndpointModel[], failed: readonly 
   return [...byHost.values()]
 }
 
-/** A model's name as the chip shows it, with its endpoint's host. */
-export function endpointLabel(list: readonly EndpointModel[], model: string): string | undefined {
+/** A model's name as the chip shows it: with its endpoint's host in the
+ *  Studio's piko for endpoints (onEndpoint), where the chat's text goes;
+ *  in the account's piko, by its entry's name (`<name>/<model>`), as v1.236
+ *  named it. */
+export function endpointLabel(list: readonly EndpointModel[], model: string, onEndpoint = true): string | undefined {
+  if (!onEndpoint) return endpointOf(model) ? model.slice(PREFIX.length) : undefined
   const m = list.find(x => x.id === model)
   return m ? `${m.model} · ${m.host}` : undefined
 }
@@ -260,15 +282,22 @@ export function chatMoved(conversationId: string): void {
   window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId } }))
 }
 
-/** A pick in a chat with a session (its notice in the composer): one on the same owner (the same
- *  endpoint, or none) is the session's to take; one that
- *  crosses moves the chat, and says first what that sends. */
-export function useMovePick(conversationId: string | null | undefined, current: string | null | undefined) {
+/** A pick in a chat with a session (its notice in the composer): one the
+ *  session's daemon takes is the session's to take; one that crosses to
+ *  the other daemon moves the chat, and says first what that sends. In the
+ *  Studio's piko for endpoints (onEndpoint) a session takes models of its
+ *  own endpoint; in the account's, every model but one of an entry the
+ *  Studio made (ours in models, piko's list), which only the Studio's
+ *  piko for endpoints answers. */
+export function useMovePick(conversationId: string | null | undefined, current: string | null | undefined, onEndpoint: boolean, models: readonly EndpointModel[]) {
   const [asked, setAsked] = useState<{ model: string; sentence: string; to: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const crosses = (model: string) => onEndpoint
+    ? endpointOf(model) !== endpointOf(current)
+    : !!endpointOf(model) && models.some(m => m.endpoint === endpointOf(model) && m.ours)
   const onPick = (model: string): boolean => {
-    if (!conversationId || !model || endpointOf(model) === endpointOf(current)) return false
+    if (!conversationId || !model || !crosses(model)) return false
     setError('')
     void moveChat(conversationId, model).then(r => {
       if (r.sentence) setAsked({ model, sentence: r.sentence, to: r.to ?? '' })
