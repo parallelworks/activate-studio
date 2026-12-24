@@ -193,7 +193,7 @@ func Of(a *app.App) *Module {
 			prev(owner)
 		}
 	}
-	a.OnStop("user libraries: ssh sessions", func() int { pool.Close(); return 0 })
+	a.OnStop("user libraries: ssh sessions", func() int { pool.Shutdown(); return 0 })
 	inst[a] = m
 	return m
 }
