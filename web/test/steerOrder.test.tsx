@@ -67,6 +67,17 @@ describe('messages queued while a reply runs go to it in the order sent', () => 
     expect(chat.queued.map(q => q.content)).toEqual(['message 2', 'message 3', 'message 4'])
   })
 
+  it('keeps one the server would not take for the reply queued, with those after it, for the turn after the reply', async () => {
+    chat.queued = queue('message 2', 'message 3')
+    const view = render(<SteerBridge />)
+    await flush()
+    posts[0].answer(false); await flush()
+    view.rerender(<SteerBridge />); await flush()
+    expect(steers()).toEqual(['message 2'])
+    expect(chat.removed).toEqual([])
+    expect(chat.queued.map(q => q.content)).toEqual(['message 2', 'message 3'])
+  })
+
   it('keeps the rest queued behind a post that does not answer in time', async () => {
     vi.useFakeTimers()
     chat.queued = queue('message 2', 'message 3', 'message 4')
