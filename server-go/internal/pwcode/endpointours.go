@@ -2,9 +2,11 @@ package pwcode
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -19,6 +21,17 @@ import (
 // called. Its pid is kept with its start, so a pid used again by another
 // process is never taken for it. Where the environment can be read, the
 // check of endpointProcess decides, as before.
+//
+// The proof outlives the Studio: pw's daemon goes on, its turns too, after
+// the Studio stops, and a Studio started again (an update, say) takes it
+// as its own only by what it kept (proofName, in the Studio's own folder,
+// written by proveStarted alone): the same pid and start, of this boot of
+// the system, and the socket's peer, of this account. Anything missing or
+// different stops it and starts it again, as for one found running. The
+// file is no defence against a program running as the same person, which
+// could write it, or answer on the socket as the daemon; neither is the
+// check without it. It keeps the Studio from taking a daemon it did not
+// start for its own, not the person's own programs out.
 
 // whyUnread is the endpoint daemon refused for an environment that could
 // not be read.
@@ -84,24 +97,116 @@ func (s *Service) proveStarted(ctx context.Context, st *jsonv.Object, called int
 	s.endpointMu.Lock()
 	s.endpointOurs = startedDaemon{pid: pid, start: start}
 	s.endpointMu.Unlock()
+	s.keepProof(startedDaemon{pid: pid, start: start})
 	s.platforms.at(daemonAt{endpoint: true}.id()).forget()
+}
+
+// proofName is the file in the Studio's own folder (endpointBase) that
+// keeps the endpoint daemon proved its own, for a Studio started again.
+const proofName = "endpoint-started.json"
+
+// keptProof is what proofName holds: the daemon's pid and start, and the
+// boot of the system they are of.
+type keptProof struct {
+	PID   int    `json:"pid"`
+	Start int64  `json:"start"`
+	Boot  string `json:"boot"`
+}
+
+func (s *Service) proofFile() string {
+	b := s.endpointBase()
+	if b == "" {
+		return ""
+	}
+	return filepath.Join(b, proofName)
+}
+
+func (s *Service) bootNow() (string, error) {
+	if s.bootOf != nil {
+		return s.bootOf()
+	}
+	return bootID()
+}
+
+// keepProof writes d, proved this Studio's, to proofName (0600, whole or
+// not at all). Where this boot cannot be named, nothing is kept, and a
+// Studio started again stops the daemon and starts it again.
+func (s *Service) keepProof(d startedDaemon) {
+	f := s.proofFile()
+	boot, err := s.bootNow()
+	if f == "" || err != nil || boot == "" {
+		return
+	}
+	b, err := json.Marshal(keptProof{PID: d.pid, Start: d.start, Boot: boot})
+	if err != nil || os.MkdirAll(filepath.Dir(f), 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(f), proofName+".*")
+	if err != nil {
+		return
+	}
+	_, werr := tmp.Write(b)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil || os.Chmod(tmp.Name(), 0o600) != nil || os.Rename(tmp.Name(), f) != nil {
+		os.Remove(tmp.Name())
+	}
+}
+
+// keptDaemon is the daemon an earlier run of this Studio proved its own,
+// where proofName names one of this boot of the system.
+func (s *Service) keptDaemon() (startedDaemon, bool) {
+	f := s.proofFile()
+	if f == "" {
+		return startedDaemon{}, false
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return startedDaemon{}, false
+	}
+	var k keptProof
+	if json.Unmarshal(b, &k) != nil || k.PID <= 1 || k.Start <= 0 || k.Boot == "" {
+		return startedDaemon{}, false
+	}
+	if boot, err := s.bootNow(); err != nil || boot != k.Boot {
+		return startedDaemon{}, false
+	}
+	return startedDaemon{pid: k.PID, start: k.Start}, true
 }
 
 // startedHere says whether pid is the daemon this Studio was proved to
 // start: the same process (its start unchanged), and still the socket's
 // peer.
+//
+// One proved by an earlier run of this Studio counts where proofName keeps
+// it (keptDaemon), on the same checks.
 func (s *Service) startedHere(ctx context.Context, pid int) bool {
 	s.endpointMu.Lock()
 	ours := s.endpointOurs
 	s.endpointMu.Unlock()
-	if pid <= 1 || ours.pid != pid {
+	if pid <= 1 {
 		return false
+	}
+	kept := false
+	if ours.pid != pid {
+		k, ok := s.keptDaemon()
+		if !ok || k.pid != pid {
+			return false
+		}
+		ours, kept = k, true
 	}
 	if start, err := s.startOfPid(pid); err != nil || start != ours.start {
 		return false
 	}
 	peer, uid, err := s.endpointPeer(ctx)
-	return err == nil && peer == pid && uid == os.Getuid()
+	if err != nil || peer != pid || uid != os.Getuid() {
+		return false
+	}
+	if kept {
+		s.endpointMu.Lock()
+		s.endpointOurs = ours
+		s.endpointMu.Unlock()
+	}
+	return true
 }
 
 // endpointStarted is endpointProcess for the daemon this Studio started:

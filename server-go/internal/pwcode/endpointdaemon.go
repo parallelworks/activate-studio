@@ -173,12 +173,13 @@ type endpointFields struct {
 	endpointSock string
 
 	// endpointOurs is the endpoint daemon this Studio was proved to start
-	// (endpointours.go); peerOf, startOf and clockOf stand in for the
-	// kernel's answers in tests.
+	// (endpointours.go); peerOf, startOf, clockOf and bootOf stand in for
+	// the kernel's answers in tests.
 	endpointOurs startedDaemon
 	peerOf       func(ctx context.Context) (pid, uid int, err error)
 	startOf      func(pid int) (int64, error)
 	clockOf      func() (int64, error)
+	bootOf       func() (string, error)
 
 	endpointMu sync.Mutex
 	// endpointMade is the sessions made in the endpoint daemon by this

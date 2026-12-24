@@ -66,3 +66,17 @@ func startClock() (int64, error) {
 	}
 	return ts.Nano() / (1e9 / userHZ), nil
 }
+
+// bootID names this boot of the system (/proc/sys/kernel/random/boot_id):
+// a pid and start kept across a Studio restart are of this boot only.
+func bootID() (string, error) {
+	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(b))
+	if id == "" {
+		return "", errors.New("no boot id")
+	}
+	return id, nil
+}
