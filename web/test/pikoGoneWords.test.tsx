@@ -5,7 +5,7 @@ import { PWCodeSession } from '../src/pwcode/PWCodeSession'
 import { SteerBridge } from '../src/views/SteerBridge'
 import { forgetChat } from '../src/chatRecord'
 import { PIKO_OFFER_EVENT, readPikoOffer } from '../src/pwcode/pikoOffer'
-import { forgetPikoGone, markPikoGone } from '../src/pwcode/pikoGoneMark'
+import { forgetPikoGone, markPikoGone, pikoGoneImages } from '../src/pwcode/pikoGoneMark'
 
 // A message piko never got, as piko went from this computer while the chat
 // was open: the server refuses it with pikoGone, the chat shows the line,
@@ -29,6 +29,8 @@ const INSTALLED = { state: 'ready', signIn: 'endpoint', installed: { path: '/hom
 
 /** What piko was given, in order, as a message or as direction. */
 let got: string[]
+/** The pictures each message piko was given went with. */
+let gotImages: number[]
 /** piko gone: what is sent to it is refused with pikoGone, after `late` ms
  *  (the Studio tries to start it first). */
 let gone: boolean | 'plain'
@@ -38,7 +40,7 @@ let offer: Record<string, unknown>
 let running: boolean
 
 function studio() {
-  got = []; gone = false; late = 150; offer = MISSING; running = false
+  got = []; gotImages = []; gone = false; late = 150; offer = MISSING; running = false
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': status < 400 ? 'application/json' : 'application/problem+json' } })
@@ -61,10 +63,12 @@ function studio() {
       case '/api/code/machines/studio/sessions/s1/messages':
         if (gone) return refused()
         got.push(String(body.text))
+        gotImages.push((body.images as unknown[] | undefined)?.length ?? 0)
         return json({ turnId: `t${got.length + 1}`, queued: running })
       case '/api/code/machines/studio/sessions/s1/direction':
         if (gone) return refused()
         got.push(String(body.text))
+        gotImages.push((body.images as unknown[] | undefined)?.length ?? 0)
         return json({ delivered: true, id: `n${got.length}` })
       case '/api/chat/conversations/c1': return json({ id: 'c1', title: 't', pwcode: { session: 's1' }, messages: [] })
       case '/api/code/machines/studio/sessions/s1/images': return json({ path: '/cache/s1/image-1.png' })
@@ -168,7 +172,7 @@ async function backAndSent(words: string) {
 }
 
 beforeEach(() => {
-  localStorage.clear(); forgetChat('c1'); forgetPikoGone(); studio()
+  localStorage.clear(); forgetChat('c1'); forgetPikoGone(); pikoGoneImages.clear(); studio()
   vi.stubGlobal('createImageBitmap', async () => ({ width: 10, height: 10, close: () => {} }))
   URL.createObjectURL = () => 'blob:preview'
   URL.revokeObjectURL = () => {}
@@ -265,4 +269,105 @@ describe('a message refused as piko is gone from this computer', () => {
     expect(await screen.findAllByRole('img', { name: /\[Image #\d\]/ }, { timeout: 5000 })).toHaveLength(1)
     expect(box().value).toBe('look at this')
   }, 20000)
+
+  it('waiting in the box as the server says piko is gone for the chat, is kept, and back once piko is', async () => {
+    await chatOpen()
+    await sessionView()
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
+    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    await settle(300)
+    act(() => { markPikoGone({ session: 's1' }) })
+    expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toBeInTheDocument()
+    await settle(300)
+    expect(screen.getAllByRole('img', { name: '[Image #1]' })).toHaveLength(1)
+    offer = INSTALLED
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)) })
+    await waitFor(() => expect(screen.queryByTestId('piko-gone')).toBeNull(), { timeout: 5000 })
+    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+  }, 20000)
+
+  it('put back by a refusal and taken out in a box that stays open, does not come back as the box closes', async () => {
+    await chatOpen()
+    await sessionView()
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
+    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    // Refused without piko said gone: the session's view stays, the
+    // picture back in its box.
+    gone = 'plain'
+    await send('look at this')
+    await settle(500)
+    expect(screen.queryByTestId('piko-gone')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove [Image #1]' }))
+    await settle(100)
+    expect(screen.queryAllByRole('img', { name: '[Image #1]' })).toHaveLength(0)
+    act(() => { markPikoGone({ session: 's1' }) })
+    expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toBeInTheDocument()
+    await settle(300)
+    expect(screen.queryAllByRole('img', { name: /\[Image #\d\]/ })).toHaveLength(0)
+  }, 20000)
+
+  it('waiting in the box of a session view closed for another reason (another chat opened), is not kept, as before', async () => {
+    await chatOpen()
+    await sessionView()
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
+    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    await settle(300)
+    page.rerender(wrap(false))
+    await settle(300)
+    expect(pikoGoneImages.has('s1')).toBe(false)
+    await sessionView()
+    expect(screen.queryAllByRole('img', { name: /\[Image #\d\]/ })).toHaveLength(0)
+  }, 20000)
+
+  it('taken out under the line, is not kept', async () => {
+    await chatOpen()
+    await sessionView()
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
+    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    gone = true
+    await send('look at this')
+    await lineWith('look at this')
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove [Image #1]' }))
+    expect(screen.queryAllByRole('img', { name: '[Image #1]' })).toHaveLength(0)
+    await backAndSent('look at this')
+    expect(screen.queryAllByRole('img', { name: /\[Image #\d\]/ })).toHaveLength(0)
+    expect(gotImages).toEqual([0])
+  }, 20000)
+
+  // As a person does it: the picture added with +, the words typed, Enter a
+  // moment later. The message is drawn as sent with its picture's
+  // placeholder while the Studio tries to start piko, until the refusal,
+  // which puts the picture back in the composer as the line takes the
+  // session's view's place: here in one render (the page drawn only once
+  // the refusal is in, as a busy page can), where the composer never shows
+  // it before it closes.
+  for (const [when, ms] of [['late', 2000], ['quickly', 150]] as const) {
+    it(`added with +, refused ${when}, is shown under the line, and goes with the words once piko is back`, async () => {
+      await chatOpen()
+      await sessionView()
+      const plus = document.querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(plus, 'files', { configurable: true, value: [new File(['png'], 'shot.png', { type: 'image/png' })] })
+      fireEvent.change(plus)
+      expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+      gone = true
+      late = ms
+      fireEvent.change(box(), { target: { value: 'look at this' } })
+      await settle(30)
+      fireEvent.keyDown(box(), { key: 'Enter' })
+      await settle(ms + 500)
+      await lineWith('look at this')
+      // The line's box: the picture, kept to go with the words.
+      expect(screen.getAllByRole('img', { name: '[Image #1]' })).toHaveLength(1)
+      gone = false
+      offer = INSTALLED
+      act(() => { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)) })
+      await waitFor(() => expect(screen.queryByTestId('piko-gone')).toBeNull(), { timeout: 5000 })
+      expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+      await settle(300)
+      expect(box().value).toBe('look at this')
+      fireEvent.keyDown(box(), { key: 'Enter' })
+      await waitFor(() => expect(got).toContain('look at this [Image #1]'), { timeout: 5000 })
+      expect(gotImages).toEqual([1])
+    }, 20000)
+  }
 })

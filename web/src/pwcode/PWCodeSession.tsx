@@ -77,8 +77,8 @@ import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
 import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
-import { PIKO_GONE, PikoGoneLine, usePikoGone } from './pikoGone'
-import { askPiko, usePikoSaid, whileSending } from './pikoGoneMark'
+import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
+import { askPiko, pikoGoneImages, pikoSaid, usePikoSaid, whileSending } from './pikoGoneMark'
 import type { PikoOffer } from './pikoOffer'
 
 export { describeError }
@@ -110,12 +110,15 @@ export function PWCodeSession(props: PWCodeSessionProps) {
  * Install piko where the offer has it), and the composer with what was
  * typed in it, kept by the session's draft key. Nothing is sent to piko
  * and nothing reconnects; a send leaves the words in the box and asks
- * the session once more, and the chat goes on where it answers. The chat's
- * menu stays, where the Studio can answer the chat instead. `asking`: the
- * same, without the line, while the session is asked whether it answers.
+ * the session once more, and the chat goes on where it answers. The
+ * pictures that were to go with the words are shown under the line, kept
+ * to go with them. The chat's menu stays, where the Studio can answer the
+ * chat instead. `asking`: the same, without the line, while the session is
+ * asked whether it answers.
  */
 function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offer, asking }: PWCodeSessionProps & { offer: PikoOffer | null; asking: boolean }) {
   const { record } = useChatMessages(conversationId)
+  const kept = useKeptWhileGone(sessionId)
   const messages = useMemo(() => withoutCarried(record ?? (first ? [{ id: 'pw-first', role: 'user' as const, content: first }] as ChatMessage[] : [])) ?? [], [record, first])
   return (
     <div className="pwcode-session pwcode-session-gone" data-session={sessionId} data-conversation={conversationId}>
@@ -136,7 +139,7 @@ function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offe
             requireModel: false,
             inputLabel: 'Message to this session',
             sendLabel: 'Send',
-            notices: <>{!asking && <PikoGoneLine offer={offer} session={sessionId} conversation={conversationId} />}{notes}</>,
+            notices: <>{!asking && <PikoGoneLine offer={offer} session={sessionId} conversation={conversationId} />}<ComposerImages images={kept.images} onRemove={kept.remove} />{notes}</>,
             settingsLeft: <>{settingsExtra}</>,
           }}
         />
@@ -266,10 +269,6 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
   return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), reread }), [record, reread])
 }
 
-/** Pictures waiting in a session's box as piko went from this computer,
- *  by session, until its view opens again. */
-const goneImages: KeptImages = new Map()
-
 /** What a command typed in the composer opens here in place of being sent. */
 const PANELS = ['models', 'claude'] as const
 
@@ -311,11 +310,12 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const [keptImages] = useState<KeptImages>(() => new Map())
   // piko gone from this computer: the pictures waiting in the box, and
   // those of a message refused, are kept while the chat shows its line, and
-  // come back with the session's view once piko is (pikoGone.tsx).
+  // come back with the session's view once piko is (pikoGone.tsx). Said
+  // gone as the view closes (the line takes its place in the same render
+  // that learns it), not as it was last drawn.
   const said = usePikoSaid(sessionId, conversationId)
-  const keepGone = useRef(false)
-  keepGone.current ||= said === 'gone' || goneImages.has(sessionId)
-  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: keepGone.current ? { in: goneImages, as: sessionId } : undefined, onError: notify })
+  const keepGone = useCallback(() => pikoSaid(sessionId, conversationId) === 'gone', [sessionId, conversationId])
+  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: { in: pikoGoneImages, as: sessionId, when: keepGone }, onError: notify })
   const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, conversation.onEvent)
   const staleFor = useStaleFor(detail, connected)
   const page = usePwCodeComposer({
