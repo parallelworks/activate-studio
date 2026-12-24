@@ -375,7 +375,10 @@ func (c *dropCopy) finishCopy() (why string, being bool) {
 		return fail("the copy is not whole: "+d, false)
 	}
 	if left, err := stillHas(c.tmp(), c.tables); err != nil || left != "" {
-		return fail(fmt.Sprintf("the copy still has %s %v", left, err), false)
+		if err != nil {
+			return fail("reading the copy again: "+oneLine(err.Error()), false)
+		}
+		return fail("the copy still has "+left, false)
 	}
 	f, err := openAtRW(c.dir, c.name)
 	if err != nil {
@@ -708,7 +711,11 @@ func dropInPlace(ctx context.Context, sqlite3 string, dbs []inPlace, tables []st
 		done := 0
 		for _, f := range ran {
 			if left, err := stillHas(f, tables); err != nil || left != "" {
-				bad = append(bad, fmt.Sprintf("%s: gufi_sqlite3 left %s in it %v", f, left, err))
+				if err != nil {
+					bad = append(bad, f+": reading it again after gufi_sqlite3: "+oneLine(err.Error()))
+				} else {
+					bad = append(bad, f+": gufi_sqlite3 left "+left+" in it")
+				}
 				continue
 			}
 			done++
