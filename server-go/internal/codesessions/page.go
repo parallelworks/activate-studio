@@ -19,7 +19,7 @@ import (
 )
 
 // The Code page draws the person's pw code sessions with the packages PW
-// Code on the web is built from (@parallelworks/code and
+// Code on the web is built from (@parallelworks/piko and
 // @parallelworks/ui/ai), which call the platform's own routes. The Studio
 // serves the ones the page uses under /api/code-page, with the platform's
 // paths after /api/code, and sends each on as the person: to the platform
@@ -122,7 +122,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		if de.Status != 0 {
 			status = de.Status
 		}
-		msg = strings.TrimPrefix(de.Message, "pw code daemon: ")
+		msg = strings.TrimPrefix(de.Message, "piko daemon: ")
 	}
 	if ae := apiErr(err); ae != nil {
 		status, msg = ae.Status, ae.Message
@@ -181,7 +181,7 @@ func (s *routes) pageTarget(r *http.Request, machine string) (*pageTarget, error
 		return &pageTarget{local: c, machine: m, own: own, only: only}, nil
 	}
 	if s.p.Origin() == "" {
-		return nil, platform.KbError(409, "pw code sessions are listed on an ACTIVATE platform. Sign in with ACTIVATE under Settings, Accounts.")
+		return nil, platform.KbError(409, "piko sessions are listed on an ACTIVATE platform. Sign in with ACTIVATE under Settings, Accounts.")
 	}
 	key, err := viewerKey(r, s.p)
 	if err != nil {
@@ -239,6 +239,13 @@ func (s *routes) forwardAbout(w http.ResponseWriter, r *http.Request, t *pageTar
 		}
 	}
 	if method == http.MethodGet && path == "/api/code/sessions" && res.StatusCode == http.StatusOK {
+		if v, err := jsonv.Decode(raw); err == nil {
+			var ms []*jsonv.Object
+			for _, m := range jsonv.Arr(jsonv.Path(v, "machines")) {
+				ms = append(ms, jsonv.Obj(m))
+			}
+			lookElsewhere(r, s.p, ms)
+		}
 		raw = claudeCodeListing(r, raw)
 		raw = twinListing(raw)
 		signIn := s.a.Cfg.AuthEnabled()
@@ -298,18 +305,20 @@ func callLocalAbout(w http.ResponseWriter, r *http.Request, c pwcode.Client, met
 
 // localMachineView is this computer as the platform would list it: a
 // computer whose sessions start from here only for a Studio with no
-// sign-in, where every session is the one person's.
-func (t *pageTarget) localMachineView() *jsonv.Object {
+// sign-in, where every session is the one person's. Its Claude Code account
+// is that person's too, so only they are offered its models.
+func (t *pageTarget) localMachineView(r *http.Request) *jsonv.Object {
 	m := t.machine
 	o := jsonv.NewObject("id", m.ID, "name", m.Name, "kind", "local", "owner", "", "hostname", m.Hostname,
-		"status", m.Status, "os", runtime.GOOS, "daemonId", m.DaemonID, "claudeCodeAllowed", false, "remoteStart", !t.only,
+		"status", m.Status, "os", runtime.GOOS, "daemonId", m.DaemonID, "claudeCodeAllowed", m.ClaudeAllowed && !t.only,
+		"claudeInstalled", m.ClaudeInstalled, "remoteStart", !t.only,
 		"directories", !t.only, "sessionGroups", true, StudioHome, true)
 	// The new session form offers the modes the daemon accepts; without
 	// them the package falls back to a list that has no auto.
 	if len(m.PermissionModes) > 0 {
 		o.Set("permissionModes", m.PermissionModes)
 	}
-	return o
+	return ClaudeCodeShown(r, o)
 }
 
 // goneLine is the one line Gone has for an answer (status, said) to a
@@ -378,7 +387,7 @@ func (s *routes) pageListing(w http.ResponseWriter, r *http.Request) {
 func (t *pageTarget) localListing(r *http.Request) (machines, sessions []any, err error) {
 	list, err := pwcode.ListSessions(r.Context(), t.local)
 	if err != nil {
-		return nil, nil, platform.KbError(502, "pw code on this computer did not answer: "+err.Error())
+		return nil, nil, platform.KbError(502, "piko on this computer did not answer: "+err.Error())
 	}
 	rows := jsonv.Arr(list)
 	if rows == nil {
@@ -393,7 +402,7 @@ func (t *pageTarget) localListing(r *http.Request) (machines, sessions []any, er
 		o.Set("machineId", t.machine.ID)
 		sessions = append(sessions, o)
 	}
-	return []any{t.localMachineView()}, sessions, nil
+	return []any{t.localMachineView(r)}, sessions, nil
 }
 
 // Listing is the machines and sessions the Code page lists for the person
@@ -402,7 +411,7 @@ func (t *pageTarget) localListing(r *http.Request) (machines, sessions []any, er
 func Listing(r *http.Request) (machines, sessions []any, err error) {
 	s := registered.Load()
 	if s == nil {
-		return nil, nil, platform.KbError(409, "pw code sessions are not listed here.")
+		return nil, nil, platform.KbError(409, "piko sessions are not listed here.")
 	}
 	t, err := s.pageTarget(r, "")
 	if err != nil {
@@ -453,7 +462,7 @@ func (s *routes) pageDirectories(w http.ResponseWriter, r *http.Request) {
 }
 
 // pageClaude reads the Claude models or accounts the machine offers a new
-// session. Only the platform relays them.
+// session: from this computer's pw code, or through the platform.
 func (s *routes) pageClaude(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
 	if !idRe.MatchString(machine) {
@@ -466,7 +475,7 @@ func (s *routes) pageClaude(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Where Claude Code accounts are off for the person, there are none.
-	if t.local != nil || pwcode.ClaudeCodeOff(r.Context()) != "" {
+	if (t.local != nil && t.only) || pwcode.ClaudeCodeOff(r.Context()) != "" {
 		writeJSON(w, http.StatusOK, []any{})
 		return
 	}
@@ -474,11 +483,15 @@ func (s *routes) pageClaude(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "/accounts") {
 		what = "accounts"
 	}
-	path := "/api/code/machines/" + platform.EncodeURIComponent(machine) + "/claude-code/" + what
+	path := "/claude-code/" + what
 	if a := r.URL.Query().Get("account"); a != "" {
 		path += "?" + url.Values{"account": {a}}.Encode()
 	}
-	s.forward(w, r, t, http.MethodGet, path, nil)
+	if t.local != nil {
+		callLocal(w, r, t.local, http.MethodGet, "/v1"+path, nil)
+		return
+	}
+	s.forward(w, r, t, http.MethodGet, "/api/code/machines/"+platform.EncodeURIComponent(machine)+path, nil)
 }
 
 // pageModels is the platform's model list as the viewer, the models a new
@@ -735,7 +748,7 @@ func (s *routes) pageSession(w http.ResponseWriter, r *http.Request) {
 	}
 	key := pwcode.PageRoute(r.Method, suffix)
 	if key == "" {
-		writeProblem(w, http.StatusNotFound, "The Studio's Code page does not send this to a session; do it in PW Code on the web or where the session runs.")
+		writeProblem(w, http.StatusNotFound, "The Studio's Code page does not send this to a session; do it in piko on the web or where the session runs.")
 		return
 	}
 	var body *jsonv.Object
@@ -778,7 +791,7 @@ func (s *routes) pageSession(w http.ResponseWriter, r *http.Request) {
 		s.a.Log.Info("code page: "+strings.ToLower(key), "user", s.viewerName(r), "machine", machine, "session", id)
 	}
 	if mode != "" {
-		s.a.Log.Info("pw code: permission mode changed", "user", s.viewerName(r), "machine", machine, "session", id, "mode", mode, "via", "plan answer on the Code page")
+		s.a.Log.Info("piko: permission mode changed", "user", s.viewerName(r), "machine", machine, "session", id, "mode", mode, "via", "plan answer on the Code page")
 	}
 	if key == "POST /rename" && Renamed != nil && body != nil {
 		a := &answered{ResponseWriter: w, status: http.StatusOK}

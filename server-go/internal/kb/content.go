@@ -10,6 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/mail"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // CachedText is kb.ts's cachedText: the text a library's extraction cache
@@ -62,12 +63,17 @@ func ReadFileContent(rel, root, cacheRoot string) (*Obj, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, err := os.Stat(abs)
+	f, err := reach.Open(root, abs)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		// A file that is not there is a 404, where Node answered a 500:
 		// the viewer says it may have moved only for a 404.
 		return nil, Error(404, "no such file")
 	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -81,14 +87,14 @@ func ReadFileContent(rel, root, cacheRoot string) (*Obj, error) {
 		// An email (Apple Mail's .emlx, or .eml) shows as its message:
 		// headers and body text, read from the file itself, the way the
 		// index reads it. One that does not read shows as before.
-		if text, err := mail.ReadFile(abs, MaxPreviewBytes+1); err == nil {
+		if text, err := mail.ReadNamed(f.Path(), abs, MaxPreviewBytes+1); err == nil {
 			return out.Set("kind", KindText).Set("truncated", UTF16Len(text) > MaxPreviewBytes).
 				Set("content", SliceUTF16(text, MaxPreviewBytes)).Set("source", "extracted").Set("format", "text"), nil
 		}
 	}
 	switch kind {
 	case KindText:
-		b, err := readHead(abs, min(size, MaxPreviewBytes))
+		b, err := readHead(f.Path(), min(size, MaxPreviewBytes))
 		if err != nil {
 			return nil, err
 		}
@@ -102,14 +108,14 @@ func ReadFileContent(rel, root, cacheRoot string) (*Obj, error) {
 		}
 		return out.Set("truncated", false).Set("content", nil).Set("source", "none"), nil
 	case KindBinary:
-		head, err := readHead(abs, min(size, 65536))
+		head, err := readHead(f.Path(), min(size, 65536))
 		if err != nil {
 			return nil, err
 		}
 		if looksLikeText(head) {
 			preview := head
 			if n := min(size, MaxPreviewBytes); n != int64(len(head)) {
-				if preview, err = readHead(abs, n); err != nil {
+				if preview, err = readHead(f.Path(), n); err != nil {
 					return nil, err
 				}
 			}

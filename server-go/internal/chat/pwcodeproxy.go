@@ -22,11 +22,12 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
-// A pw code chat is shown with @parallelworks/code's session view, the one
+// A pw code chat is shown with @parallelworks/piko's session view, the one
 // PW Code on the web shows a session with: its transcript, its live feed,
 // its approvals, asks and plans, and its composer with the session's mode,
 // model and effort. That view calls the platform's own routes for the
@@ -86,7 +87,7 @@ func writeProblemWith(w http.ResponseWriter, status int, msg string, more ...any
 // noPageSession is the answer for a session of the Code page's that is not
 // the viewer's to see here: there is none, or another person's chat
 // started it.
-const noPageSession = "This Studio has no pw code session of yours with that id."
+const noPageSession = "This Studio has no piko session of yours with that id."
 
 // asPage is err as the Code page's session c answers it: a session the
 // daemon does not have is answered as one in another person's chat is.
@@ -117,7 +118,7 @@ func (m *Module) proxyErr(w http.ResponseWriter, r *http.Request, c *conversatio
 func problemOf(err error) (int, string) {
 	var de *pwcode.DaemonError
 	if errors.As(err, &de) {
-		return de.Status, strings.TrimPrefix(de.Message, "pw code daemon: ")
+		return de.Status, strings.TrimPrefix(pwssh.Plain(de.Message), "piko daemon: ")
 	}
 	status := http.StatusBadGateway
 	if s := apiStatus(err); s != 0 {
@@ -136,7 +137,7 @@ func (m *Module) proxiedSession(r *http.Request) (*conversations.Conversation, *
 		return m.pageSession(r)
 	}
 	if m := r.PathValue("machine"); m != proxyMachine(c.PWCode) && !movedFrom(c, m) {
-		return nil, nil, pwErr(404, "That pw code session is not on this machine.")
+		return nil, nil, pwErr(404, "That piko session is not on this machine.")
 	}
 	if _, err := m.ownPWChat(r, c.ID); err != nil {
 		return nil, nil, err
@@ -146,7 +147,7 @@ func (m *Module) proxiedSession(r *http.Request) (*conversations.Conversation, *
 		return nil, nil, err
 	}
 	if t.site != c.PWCode.Site {
-		return nil, nil, pwErr(409, "This chat's pw code session is on "+firstNonEmpty(c.PWCode.MachineName, c.PWCode.Site)+", which this Studio does not reach for you.")
+		return nil, nil, pwErr(409, "This chat's piko session is on "+firstNonEmpty(c.PWCode.MachineName, c.PWCode.Site)+", which this Studio does not reach for you.")
 	}
 	return c, t, nil
 }
@@ -202,7 +203,7 @@ func (m *Module) pageSession(r *http.Request) (*conversations.Conversation, *pwT
 func (m *Module) inAnothersChat(session string) error {
 	for _, o := range m.Conv.List() {
 		if l := o.PWCode; l != nil && l.Session == session && !l.BegunElsewhere() {
-			m.A.Log.Info("pw code: a session was not shown on the Code page: another person's chat started it", "session", session, "conversation", o.ID)
+			m.A.Log.Info("piko: a session was not shown on the Code page: another person's chat started it", "session", session, "conversation", o.ID)
 			return pwErr(404, noPageSession)
 		}
 	}
@@ -249,7 +250,7 @@ func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
 	suffix := "/" + r.PathValue("rest")
 	key := pwcode.MachineRoute(r.Method, suffix)
 	if key == "" {
-		return writeProblem(w, http.StatusNotFound, "The Studio does not send this to pw code; do it in PW Code on the web or where pw code runs.")
+		return writeProblem(w, http.StatusNotFound, "The Studio does not send this to piko; do it in piko on the web or where piko runs.")
 	}
 	if why := pwcode.ClaudeCodeOff(r.Context()); why != "" {
 		return writeProblem(w, http.StatusForbidden, why)
@@ -283,7 +284,7 @@ func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch key {
 	case "DELETE /accounts/{name}", "POST /accounts/{name}/move", "POST /logins":
-		m.A.Log.Info("pw code: Claude Code account change", "user", userID(r), "machine", machine, "action", key, "route", suffix)
+		m.A.Log.Info("piko: Claude Code account change", "user", userID(r), "machine", machine, "action", key, "route", suffix)
 	}
 	if v == nil {
 		w.WriteHeader(http.StatusNoContent)
@@ -497,7 +498,7 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 	v, _ := jsonv.Decode(rb.Raw)
 	next := jsonv.String(jsonv.Path(v, "session"))
 	if !pwcode.IsRouteID(next) {
-		return pwErr(400, "Not a pw code session id.")
+		return pwErr(400, "Not a piko session id.")
 	}
 	if next == c.PWCode.Session {
 		return reqbody.OK(w, reqbody.O("session", next))
@@ -534,7 +535,7 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 		}
 		return reqbody.OK(w, reqbody.O("session", next))
 	}
-	m.A.Log.Info("pw code chat: followed a cleared session", "user", userID(r), "conversation", c.ID, "from", from, "to", next, "site", c.PWCode.Site)
+	m.A.Log.Info("piko chat: followed a cleared session", "user", userID(r), "conversation", c.ID, "from", from, "to", next, "site", c.PWCode.Site)
 	return reqbody.OK(w, reqbody.O("session", next))
 }
 
@@ -546,7 +547,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	}
 	key := pwcode.ProxyRoute(r.Method, suffix)
 	if key == "" {
-		return writeProblem(w, http.StatusNotFound, "The Studio does not send this to a pw code session; do it in PW Code on the web or where the session runs.")
+		return writeProblem(w, http.StatusNotFound, "The Studio does not send this to a piko session; do it in piko on the web or where the session runs.")
 	}
 	c, t, err := m.proxiedSession(r)
 	if err != nil {
@@ -809,7 +810,7 @@ func (m *Module) checkMode(r *http.Request, c *conversations.Conversation, t *pw
 	}
 	ceiling, why := remoteCeiling(mach)
 	if modeRank[mode] > modeRank[ceiling] {
-		return pwErr(403, name+" takes at most "+ceiling+" from ACTIVATE"+why+". A wider mode is set on the machine itself, in pw code there.")
+		return pwErr(403, name+" takes at most "+ceiling+" from ACTIVATE"+why+". A wider mode is set on the machine itself, in piko there.")
 	}
 	return nil
 }
@@ -850,7 +851,7 @@ func (m *Module) checkCommand(r *http.Request, c *conversations.Conversation, t 
 
 // logModeChange records a permission mode change the Studio sent, and how.
 func (m *Module) logModeChange(r *http.Request, c *conversations.Conversation, t *pwTarget, mode, via string) {
-	m.A.Log.Info("pw code chat: permission mode changed", "user", userID(r), "conversation", c.ID, "session", c.PWCode.Session,
+	m.A.Log.Info("piko chat: permission mode changed", "user", userID(r), "conversation", c.ID, "session", c.PWCode.Session,
 		"site", c.PWCode.Site, "relay", t.relay, "mode", mode, "via", via)
 }
 
@@ -873,7 +874,7 @@ func (m *Module) studioToolsFor(ctx context.Context, r *http.Request, c *convers
 		var de *pwcode.DaemonError
 		if errors.As(err, &de) && notLiveMessage(de.Message) {
 			if _, err := pwcode.AttachSession(ctx, t.client, l.Session); err != nil {
-				m.setToolsNote(c, "pw code did not take the session up again: "+apiMessage(err))
+				m.setToolsNote(c, "piko did not take the session up again: "+apiMessage(err))
 				return
 			}
 		}
@@ -902,7 +903,7 @@ func (m *Module) studioToolsFor(ctx context.Context, r *http.Request, c *convers
 		ck = ensureStudioMCP(ctx, t.client, l.Session, want)
 	}
 	if !ck.OK {
-		m.A.Log.Warn("pw code chat: the session's studio server did not connect", "session", l.Session, "detail", ck.Detail)
+		m.A.Log.Warn("piko chat: the session's studio server did not connect", "session", l.Session, "detail", ck.Detail)
 		m.setToolsNote(c, ck.Detail)
 		return
 	}
@@ -926,7 +927,7 @@ func (m *Module) codeMachine(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if c.PWCode == nil || c.PWCode.Session == "" {
-		return pwErr(409, "This chat has no pw code session.")
+		return pwErr(409, "This chat has no piko session.")
 	}
 	return m.writeMachine(w, r, c.PWCode)
 }
@@ -1158,7 +1159,7 @@ func (m *Module) codeListing(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	m.annotateSignIns(r, objs, clusters)
+	m.annotateSignIns(r, objs, clusters, signInWait)
 	return reqbody.OK(w, jsonv.NewObject("machines", machines, "sessions", rows))
 }
 

@@ -355,7 +355,7 @@ func TestASessionThatStopsOnAnErrorIsFailed(t *testing.T) {
 	r := httptest.NewRequest("POST", "/", nil)
 	rec, err := s.Start(r, Start{Site: agentsites.Local, Objective: "List the notes", Folder: "notes",
 		ModelFor: func(cur string) (string, string) {
-			return "acct:codex/gpt-b", "pw code's model acct:anthropic/claude-x is not enabled for the AI connection, so the session runs on acct:codex/gpt-b"
+			return "acct:codex/gpt-b", "piko's model acct:anthropic/claude-x is not enabled for the AI connection, so the session runs on acct:codex/gpt-b"
 		}})
 	if err != nil {
 		t.Fatal(err)

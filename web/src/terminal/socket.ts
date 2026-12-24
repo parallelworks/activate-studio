@@ -77,7 +77,7 @@ export async function checkTerminal(t: TerminalTarget): Promise<string | null> {
   return body.error ?? `The terminal could not open (HTTP ${res.status}).`
 }
 
-function frame(kind: number, payload: Uint8Array): Uint8Array {
+function frame(kind: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(1 + payload.length)
   out[0] = kind
   out.set(payload, 1)
@@ -103,7 +103,7 @@ export function openTerminal(target: TerminalTarget, cols: number, rows: number)
   const dataHandlers = new Set<(data: string | Uint8Array) => void>()
   const exitHandlers = new Set<(code: number | null) => void>()
   const stateHandlers = new Set<(state: TerminalState, reason: string | null) => void>()
-  const pendingOut: Uint8Array[] = []
+  const pendingOut: Uint8Array<ArrayBuffer>[] = []
   const pendingIn: (string | Uint8Array)[] = []
 
   const setState = (next: TerminalState, why: string | null) => {
@@ -159,7 +159,7 @@ export function openTerminal(target: TerminalTarget, cols: number, rows: number)
     finish(null)
   }
 
-  const send = (bytes: Uint8Array) => {
+  const send = (bytes: Uint8Array<ArrayBuffer>) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(bytes)
     else if (ws.readyState === WebSocket.CONNECTING) pendingOut.push(bytes)
   }

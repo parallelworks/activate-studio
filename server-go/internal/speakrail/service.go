@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // run is the service: Speakrail's `run`, a child of the Studio's, from the
@@ -207,7 +209,11 @@ func (r *run) serve(id string) error {
 		defer runtime.UnlockOSThread()
 		defer close(exited)
 		defer log.Close()
+		memlimit.Prepare(cmd, memlimit.Service)
 		err := cmd.Start()
+		if err == nil {
+			memlimit.Mark(cmd.Process.Pid, memlimit.Service)
+		}
 		started <- err
 		if err == nil {
 			cmd.Wait()

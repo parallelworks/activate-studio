@@ -18,8 +18,8 @@
 #                                menu shortcut and an entry in Settings, Apps
 #
 # The window starts the server itself (desktop/wails/payload.go), so the tree
-# has no run script. GUFI and tesseract are built on Windows, in Cygwin; the
-# rest needs Go, Python 3, curl, git and pnpm.
+# has no run script. GUFI and tesseract are built on Windows, GUFI in Cygwin
+# and tesseract in MSYS2; the rest needs Go, Python 3, curl, git and pnpm.
 #
 # Usage: deploy/windows/build_app.sh
 #   ARCH        amd64 (x64, the default) or arm64
@@ -110,6 +110,23 @@ fi
 [ -f "$PROJECT_ROOT/web/dist/index.html" ] || die "web/dist is missing; build the web app (pnpm --filter @activate-studio/web build)"
 
 mkdir -p "$APP/app/bin" "$APP/app/web" "$APP/app/deploy" "$APP/app/indexer" "$APP/app/occt" "$APP/models" "$APP/licenses"
+
+# The Go modules, fetched before anything is built: a fetch from the module
+# proxy or the checksum database is sometimes reset mid-stream (HTTP/2
+# INTERNAL_ERROR), and the go command does not try again itself. What is
+# fetched is checked against go.sum either way, so a retry ships the same.
+retry() {
+  local n
+  for n in 1 2 3 4; do
+    "$@" && return 0
+    [ "$n" = 4 ] && return 1
+    echo "  failed (try $n of 4); trying again in $((n * 5)) s"
+    sleep $((n * 5))
+  done
+}
+echo "The Go modules..."
+(cd "$PROJECT_ROOT/server-go" && retry go mod download) || die "could not fetch the server's Go modules"
+(cd "$PROJECT_ROOT/desktop/wails" && retry go mod download) || die "could not fetch the window's Go modules"
 
 echo "The Go server (studio-server.exe, semantic-map.exe)..."
 (cd "$PROJECT_ROOT/server-go" && CGO_ENABLED=0 GOOS=windows GOARCH="$ARCH" go build -trimpath -ldflags "-s -w" \
@@ -230,18 +247,19 @@ if [ -n "$OCR_DIR" ] || [ -n "${OCR_ZIP:-}" ]; then
   for f in bin/tesseract.exe share/tessdata/eng.traineddata; do
     [ -f "$APP/ocr/$f" ] || die "OCR has no $f; it is not what deploy/windows/build_ocr.sh makes"
   done
-  # tesseract and its trained data are Apache 2.0; Cygwin's tesseract is a
+  # tesseract and its trained data are Apache 2.0; MSYS2's tesseract is a
   # package of the upstream sources, and the package's license text is not on
   # the build computer, so the full Apache text goes in.
   mkdir -p "$APP/ocr/licenses"
   copy_license "$HERE/licenses/apache-2.0.txt" "$APP/ocr/licenses/tesseract-Apache-2.0.txt" "$APACHE2_SHA256"
   cat >"$APP/ocr/README.txt" <<OCRREADME
-tesseract for native Windows, from Cygwin's tesseract-ocr package
-(deploy/windows/build_ocr.sh), with English from tessdata_fast.
-tesseract and tessdata_fast are Apache 2.0: the text is in
-licenses/tesseract-Apache-2.0.txt, and https://github.com/tesseract-ocr has
-the sources. The Cygwin DLLs beside it are LGPL 3; their text is in
-../gufi/licenses/cygwin-LGPL-3.0.txt.
+tesseract for native Windows, from MSYS2's tesseract-ocr package (CLANG64
+for x64, CLANGARM64 for ARM64; deploy/windows/build_ocr.sh), with English
+from tessdata_fast. tesseract and tessdata_fast are Apache 2.0: the text is
+in licenses/tesseract-Apache-2.0.txt, and https://github.com/tesseract-ocr
+has the sources. The DLLs beside it are the MSYS2 packages tesseract loads
+(leptonica and its image libraries, and LLVM's C++ runtime), each under its
+own license, listed with its sources at https://packages.msys2.org.
 OCRREADME
 else
   echo "OCR: no OCR_DIR or OCR_ZIP (deploy/windows/build_ocr.sh); this app has no OCR"
@@ -273,7 +291,7 @@ echo "The window..."
 # Built from a copy, with the icon, version and manifest (per-monitor DPI,
 # the common controls' current look) as a resource file beside main.go.
 cp -R "$PROJECT_ROOT/desktop/wails" "$WORK/shell"
-(cd "$WORK/shell" && GOOS='' GOARCH='' go run "$WINRES" simply --arch "$ARCH" --out rsrc --manifest gui \
+(cd "$WORK/shell" && GOOS='' GOARCH='' retry go run "$WINRES" simply --arch "$ARCH" --out rsrc --manifest gui \
   --icon "$HERE/../mac/AppIcon-1024.png" --product-name "$APP_NAME" --file-description "$APP_NAME" \
   --original-filename "$APP_NAME.exe" --product-version "$NUMERIC" --file-version "$NUMERIC" \
   --copyright "$(sed -n 's/^\(Copyright .*\)$/\1/p' "$PROJECT_ROOT/NOTICE" | head -n 1)")

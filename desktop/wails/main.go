@@ -18,6 +18,12 @@
 // One shell runs per data folder. A second launch asks the first to bring
 // its window forward and exits.
 //
+// On Windows an installed app's server is not the window's child: the same
+// program started with --background runs it, at login and whenever the
+// window opens with none running, and keeps it running when the window
+// closes, as the Mac's LaunchAgent does; the window attaches to it
+// (bghost.go). --stop ends it, which the installers and uninstallers run.
+//
 // Environment:
 //
 //	STUDIO_TREE            the payload tree (studio-run.sh, node/, app/); default: the
@@ -78,6 +84,19 @@ const (
 	windowMinH   = 480
 )
 
+// windowMaxSize is the most the window may grow to: no limit (0 x 0) but on
+// Linux. There Wails takes 0 as the size of the monitor the window opened on
+// (SetMinMaxSize in its window.c), so a window opened on a laptop's screen
+// could not be maximized past it on a larger monitor plugged in later, or
+// moved to. A size past any screen leaves maximizing to the window manager,
+// which fills the screen the window is on.
+func windowMaxSize(goos string) (w, h int) {
+	if goos == "linux" {
+		return 16384, 16384
+	}
+	return 0, 0
+}
+
 // version is set at build time (-ldflags "-X main.version=...").
 var version = "dev"
 
@@ -93,6 +112,10 @@ func main() {
 	}
 	// macOS: the launcher's flags (--install, --stop, --uninstall, --help).
 	if code, ok := maybePassThrough(); ok {
+		os.Exit(code)
+	}
+	// Windows: the background server, and --stop, which ends it (bghost.go).
+	if code, ok := maybeBackground(); ok {
 		os.Exit(code)
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
@@ -132,18 +155,40 @@ func main() {
 	app.restoreZoom()
 	watchMacWindow()
 
+	winOpts := &windows.Options{
+		// The installed WebView2 runtime, or Microsoft Edge's own copy
+		// on a machine without one (webview_windows.go).
+		WebviewBrowserPath: webviewBrowserPath(),
+		// The web view's own data (local storage, cache) with the
+		// Studio's, not beside the executable.
+		WebviewUserDataPath: filepath.Join(cfg.DataDir, "webview"),
+		// The zoom the last launch ended with (zoom.go). Ctrl and the
+		// wheel do not zoom on their own: the shell holds the level.
+		ZoomFactor: app.launchZoom(),
+	}
+	// Windows: the caption in the page's color and the window maximized if
+	// it was closed so (window_windows.go).
+	startState := app.startWindows(winOpts)
+	maxW, maxH := windowMaxSize(runtime.GOOS)
+
 	err = wails.Run(&options.App{
-		Title:     windowTitle,
-		Width:     windowWidth,
-		Height:    windowHeight,
-		MinWidth:  windowMinW,
-		MinHeight: windowMinH,
+		Title:            windowTitle,
+		Width:            windowWidth,
+		Height:           windowHeight,
+		MinWidth:         windowMinW,
+		MinHeight:        windowMinH,
+		MaxWidth:         maxW,
+		MaxHeight:        maxH,
+		WindowStartState: startState,
 		AssetServer: &assetserver.Options{
 			Handler: app.proxy.AssetHandler(),
 		},
 		OnStartup:  app.startup,
 		OnShutdown: app.shutdown,
-		Bind:       []interface{}{app.bridge},
+		// Windows: the window's place, kept for the next launch; nil
+		// elsewhere, where Wails then quits at once rather than after it.
+		OnBeforeClose: app.closeHook(),
+		Bind:          []interface{}{app.bridge},
 		// The Studio page on the proxy's port may call the bound methods.
 		// Wails v2 refuses calls from any origin but its own unless listed
 		// here; the shell holds this port from before the window exists
@@ -164,19 +209,9 @@ func main() {
 		},
 		// macOS: the Swift window's menus and About panel (launcher_darwin.go);
 		// Windows: its menu bar (menu.go).
-		Menu: appMenu(app),
-		Mac:  macOptions(app.compactTitle),
-		Windows: &windows.Options{
-			// The installed WebView2 runtime, or Microsoft Edge's own copy
-			// on a machine without one (webview_windows.go).
-			WebviewBrowserPath: webviewBrowserPath(),
-			// The web view's own data (local storage, cache) with the
-			// Studio's, not beside the executable.
-			WebviewUserDataPath: filepath.Join(cfg.DataDir, "webview"),
-			// The zoom the last launch ended with (zoom.go). Ctrl and the
-			// wheel do not zoom on their own: the shell holds the level.
-			ZoomFactor: app.launchZoom(),
-		},
+		Menu:    appMenu(app),
+		Mac:     macOptions(app.compactTitle),
+		Windows: winOpts,
 	})
 	// The window is gone; its page's helper processes end before the shell
 	// does (webkitreap_linux.go).

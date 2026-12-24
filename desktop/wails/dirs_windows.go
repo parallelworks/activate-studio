@@ -44,12 +44,17 @@ func openFolder(dir string) {
 }
 
 // revealDownload shows a downloaded file selected in Explorer, as the macOS
-// window shows it in the Finder. Explorer reads its own command line, which
-// Go's quoting of an argument does not suit (explorerSelect).
+// window shows it in the Finder: explorer.exe /select, which reads its own
+// command line, one Go's quoting of an argument does not suit
+// (explorerSelect), then selectInExplorer (the server has the same pair in
+// internal/index).
 func revealDownload(path string) {
 	cmd := exec.Command("explorer.exe")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: explorerSelect(path)}
 	if cmd.Start() == nil {
-		go func() { _ = cmd.Wait() }()
+		go func() {
+			_ = cmd.Wait()
+			selectInExplorer(path)
+		}()
 	}
 }

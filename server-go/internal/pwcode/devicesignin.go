@@ -10,6 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 )
 
 // Signing pw on a machine in from the Studio: `pw auth --device <host>` run
@@ -172,7 +173,11 @@ func (s *Service) StartDeviceSignIn(resource, key, username, machine string, wai
 			return
 		}
 		if err != nil {
-			msg := lastLine(platform.StripANSI(out.String()))
+			said := platform.StripANSI(out.String())
+			msg := pwssh.Plain(lastLine(said))
+			if d := pwssh.Dropped(resource, said); d != nil {
+				msg = d.Error()
+			}
 			low := strings.ToLower(msg)
 			state := DeviceFailed
 			switch {
@@ -195,7 +200,7 @@ func (s *Service) StartDeviceSignIn(resource, key, username, machine string, wai
 		d.mu.Lock()
 		switch {
 		case si.State == SignedIn && strings.EqualFold(si.User, username):
-			run.st.State, run.st.User, run.st.Message = DeviceDone, si.User, "pw code on "+machine+" is signed in to ACTIVATE as "+si.User+"."
+			run.st.State, run.st.User, run.st.Message = DeviceDone, si.User, "piko on "+machine+" is signed in to ACTIVATE as "+si.User+"."
 		case si.State == SignedIn:
 			run.st.State, run.st.User = DeviceFailed, si.User
 			run.st.Message = "pw on " + machine + " is now signed in as " + si.User + ", not as you (" + username + "): the code was approved by another account. In a terminal there, run pw auth " + host + " as yourself."

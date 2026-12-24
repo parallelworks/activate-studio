@@ -310,7 +310,7 @@ func (m *Module) takeAnswer(a answer, viewer *Viewer, now time.Time) (*HeldCall,
 
 var doneVerb = map[string]string{
 	"start_cluster": "started", "resume_cluster": "resumed", "stop_cluster": "stopped", "destroy_cluster": "destroyed", "cancel_workflow_run": "cancelled",
-	launchMonitorTool: "launched", startDaemonTool: "started pw code on",
+	launchMonitorTool: "launched", startDaemonTool: "started piko on",
 }
 
 // answerHeld settles an answer: refuses it, records a denial, or runs the

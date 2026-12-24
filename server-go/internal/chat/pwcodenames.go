@@ -62,7 +62,7 @@ func (m *Module) chatRenamed(r *http.Request, c *conversations.Conversation) str
 	}
 	where := firstNonEmpty(c.PWCode.MachineName, "its machine")
 	if _, err := m.ownPWChat(r, c.ID); err != nil {
-		return "The chat is renamed here. Its pw code session keeps its name: only the person whose chat this is can rename it."
+		return "The chat is renamed here. Its piko session keeps its name: only the person whose chat this is can rename it."
 	}
 	t, err := m.pwcodeTarget(r.Context(), r, c.PWCode)
 	if err == nil && t.site != c.PWCode.Site {
@@ -74,9 +74,9 @@ func (m *Module) chatRenamed(r *http.Request, c *conversations.Conversation) str
 		err = m.renameSession(r.Context(), t, c, title)
 	}
 	if err != nil {
-		return "The chat is renamed here. Its pw code session keeps its name for now, and is renamed with your next message: " + apiMessage(err)
+		return "The chat is renamed here. Its piko session keeps its name for now, and is renamed with your next message: " + apiMessage(err)
 	}
-	m.A.Log.Info("pw code chat: renamed the chat's session", "user", userID(r), "conversation", c.ID, "session", c.PWCode.Session, "site", c.PWCode.Site)
+	m.A.Log.Info("piko chat: renamed the chat's session", "user", userID(r), "conversation", c.ID, "session", c.PWCode.Session, "site", c.PWCode.Site)
 	return ""
 }
 
@@ -100,7 +100,7 @@ func (m *Module) giveWaitingName(r *http.Request, c *conversations.Conversation,
 	ctx := context.WithoutCancel(r.Context())
 	go func() {
 		if err := m.renameSession(ctx, t, now, title); err != nil {
-			m.A.Log.Warn("pw code chat: the session did not take the chat's name", "conversation", now.ID, "session", now.PWCode.Session, "error", err)
+			m.A.Log.Warn("piko chat: the session did not take the chat's name", "conversation", now.ID, "session", now.PWCode.Session, "error", err)
 		}
 	}()
 }
@@ -123,7 +123,7 @@ func (m *Module) nameTold(r *http.Request, c *conversations.Conversation, t *pwT
 	ctx := context.WithoutCancel(r.Context())
 	go func() {
 		if err := m.renameSession(ctx, t, now, title); err != nil {
-			m.A.Log.Warn("pw code chat: the session did not take the chat's name", "conversation", now.ID, "session", now.PWCode.Session, "error", err)
+			m.A.Log.Warn("piko chat: the session did not take the chat's name", "conversation", now.ID, "session", now.PWCode.Session, "error", err)
 			return
 		}
 		// Unless the person named the chat meanwhile.

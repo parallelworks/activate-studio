@@ -69,7 +69,7 @@ describe("another person's chat, where chats are shared", () => {
     expect(screen.getByTitle('Not your chat')).toBeInTheDocument()
   })
 
-  it('that runs in a pw code session shows its messages, not the session', async () => {
+  it('that runs in a piko session shows its messages, not the session', async () => {
     studio(false, true)
     await open()
     expect(screen.getByPlaceholderText('You can read this chat but not add to it')).toBeDisabled()

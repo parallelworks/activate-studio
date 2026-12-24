@@ -209,6 +209,11 @@ func ProxyFor(host string, env Getenv) *url.URL {
 	if env == nil {
 		env = os.Getenv
 	}
+	// Names without a dot go direct with STUDIO_NO_PROXY_LOCAL, as the
+	// transport sends them (TransportProxy).
+	if env("STUDIO_NO_PROXY_LOCAL") == "1" && simpleHost(hostName(host)) {
+		return nil
+	}
 	raw := firstEnv(env, "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")
 	if raw == "" {
 		return nil
@@ -295,7 +300,7 @@ func ProxyMessage(host string, f *ProxyFailure) string {
 		}
 		return fmt.Sprintf("The proxy at %s would not open a connection to %s (it answered %s).", f.Proxy, to, ans)
 	}
-	return fmt.Sprintf("The proxy at %s could not be reached (%s), so %s could not be either. Check the proxy setting (HTTPS_PROXY, or the system's proxy settings in the macOS app).", f.Proxy, f.Code, to)
+	return fmt.Sprintf("The proxy at %s could not be reached (%s), so %s could not be either. Check the proxy setting (HTTPS_PROXY, or the system's proxy settings in the macOS and Windows apps).", f.Proxy, f.Code, to)
 }
 
 // ConnectionProblem is connectionProblem: a sentence about a certificate

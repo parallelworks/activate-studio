@@ -1075,15 +1075,18 @@ code, pre, kbd, .text-body, .viewer-path, .sql-box, [data-streamdown='code-block
 /* Docs-style settings: section nav left, one article at a time (shares the
    help layout classes). */
 .settings-view { padding: 12px; flex: 1; display: flex; min-height: 0; overflow: hidden; }
-.tools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 4px 32px; align-items: start; }
+/* A long word (an address in a description, a route a tool calls) breaks
+   inside the column, and below 420 px the one column is as wide as there is
+   room for: the page does not scroll sideways. */
+.tools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 4px 32px; align-items: start; }
 .tool-group {
   margin: 14px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
   letter-spacing: 0.06em; color: var(--pw-muted);
 }
-.tool-row { display: grid; grid-template-columns: 20px 170px 1fr; align-items: baseline; gap: 8px; font-size: 13px; cursor: pointer; padding: 3px 0; min-width: 0; }
+.tool-row { display: grid; grid-template-columns: 20px 170px minmax(0, 1fr); align-items: baseline; gap: 8px; font-size: 13px; cursor: pointer; padding: 3px 0; min-width: 0; }
 .ext-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 28px; }
 .tool-row code { font-size: 12px; color: var(--pw-navy); white-space: nowrap; }
-.tool-row .tool-desc { color: var(--pw-muted); min-width: 0; line-height: 1.45; }
+.tool-row .tool-desc { color: var(--pw-muted); min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .custom-tools { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; align-items: flex-start; }
 .custom-tool-row { display: grid; grid-template-columns: 160px 1fr 1fr auto; gap: 8px; width: 100%; }
 
@@ -1567,7 +1570,7 @@ a.identity-btn { text-decoration: none; }
 /* "Calls:" line above the spec expander on the tools settings card */
 .tool-calls {
   margin: 1px 0 8px 26px; font-size: 13px; color: var(--pw-muted); line-height: 1.5;
-  border-left: 2px solid var(--pw-border); padding-left: 9px;
+  border-left: 2px solid var(--pw-border); padding-left: 9px; overflow-wrap: anywhere;
 }
 .tool-calls code { font-size: 12px; color: var(--pw-text); }
 .tool-calls span { font-weight: 600; color: var(--pw-navy); }
@@ -1576,6 +1579,13 @@ a.identity-btn { text-decoration: none; }
   display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--pw-border); border-radius: 999px;
   font-size: 11px; font-weight: 600; line-height: 16px; color: var(--pw-text); white-space: nowrap;
 }
+
+/* A long address breaks inside its message instead of running out of it or
+   scrolling the chat sideways. The thread's rule leaves the width a table's
+   column asks for as it is (the chat tables' rules above); in a card that
+   asks for an answer, whose rows are flex items, the address gives way too. */
+.chat-thread { overflow-wrap: break-word; }
+[data-testid='approval-part'], .tool-approval { overflow-wrap: anywhere; }
 
 /* The alternative a held call allows (destroy instead of stop), under the
    chat package's approval block. */
@@ -2515,6 +2525,10 @@ a.identity-btn { text-decoration: none; }
 .leave-out-names code { font-size: 12px; }
 .leave-out-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .leave-out-edit { display: grid; gap: 12px; }
+.lib-links { font-size: 13px; }
+.lib-links ul { margin: 6px 0 0; padding-left: 18px; max-height: 260px; overflow: auto; }
+.lib-links li { overflow-wrap: anywhere; }
+.lib-links code { font-size: 12px; }
 .lib-card-foot > :last-child { margin-left: auto; }
 .lib-depth-note { font-size: 12px; margin: 8px 0 0; max-width: var(--settings-measure); }
 .lib-no { color: var(--pw-muted); }
@@ -3445,7 +3459,11 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .machine-signin-recheck { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
 .machine-signin-recheck > button { flex: none; width: auto; white-space: nowrap; }
 .machine-signin-device { margin: 2px 0 8px; }
+.second-sign-in { margin-top: 12px; }
 .machine-signin-byhand { margin: 2px 0 6px; }
+.pwcode-unsent { margin: 8px 12px; font-size: 12px; }
+.pwcode-unsent > summary { cursor: pointer; width: fit-content; }
+.pwcode-unsent code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .machine-signin-byhand > summary { cursor: pointer; width: fit-content; }
 .machine-signin-byhand[open] > summary { margin-bottom: 4px; }
 .machine-signin-device > button { width: auto; white-space: nowrap; }

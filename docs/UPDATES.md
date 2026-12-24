@@ -59,7 +59,7 @@ What only the Node or Python versions used in the data folder (`INDEX_BASE`, `<d
 | `models/minilm384.gguf` | a link into the app's GGUF model, made by the run loop at each start, for sqlite-lembed | reads it only with the full GUFI, which the Go build does not carry | removed when the link leads nowhere |
 | `models/minilm-l6` | a link into the app's ONNX model | the same link | kept |
 | `pdf-preview`, `pdf-pages`, `model-cache` | caches of previews | `renderings`, by library, then path | removed when the Studio starts |
-| `extract`, `embed-cache.db`, `semantic-map`, `.soffice`, `embed-wheels`, `workflow.schema.json` | caches | the same names and formats | kept |
+| `extract`, `embed-cache.db`, `semantic-map`, `embed-wheels`, `workflow.schema.json` | caches | the same names and formats | kept |
 | `~/.cache/activate-studio`, `<data>/webview` | the Linux window's web view (cache, storage) | the same window | kept |
 | Python bytecode | none: the run loops set `PYTHONDONTWRITEBYTECODE=1`, and the indexer runs from the app | none | nothing to remove |
 
@@ -104,7 +104,7 @@ Promoting a Preview to Stable is a new release with a new version, signed withou
 
 Before a Preview becomes Stable, run the libraries bed on its Linux build: `testdata/libraries-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/libraries-bed/README.md](../testdata/libraries-bed/README.md)). It adds libraries through the HTTP API as ten people on one cluster, with bash, sh, zsh, csh and tcsh logins, a key the platform refuses, a login that runs only gufi_query, and a person the cluster is not shared with. Every check must pass. CI runs a smaller slice of it, in Go, on every pull request (`server-go/internal/userlibs/matrix_test.go`).
 
-Run the multi-user bed on it too: `testdata/multiuser-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/multiuser-bed/README.md](../testdata/multiuser-bed/README.md)). Several people are signed in at once, with pw on each machine signed in, not signed in, expired, or signed in after pw code's daemon started, and the Studio's address behind TLS that an old OpenSSL or a client-certificate proxy cannot open. They chat through pw code, add the Studio's tools, call one, and search and share libraries. No check may fail; one marked as pending may fail until the work it names merges. The workflow `multiuser-bed.yml` runs its fast scenarios on pull requests that touch those paths, and all of them every night.
+Run the multi-user bed on it too: `testdata/multiuser-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/multiuser-bed/README.md](../testdata/multiuser-bed/README.md)). Several people are signed in at once, with pw on each machine signed in, not signed in, expired, or signed in after piko's daemon started, and the Studio's address behind TLS that an old OpenSSL or a client-certificate proxy cannot open. They chat through piko, add the Studio's tools, call one, and search and share libraries. No check may fail; one marked as pending may fail until the work it names merges. The workflow `multiuser-bed.yml` runs its fast scenarios on pull requests that touch those paths, and all of them every night.
 
 ## The Go version
 

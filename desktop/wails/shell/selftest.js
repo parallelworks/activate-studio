@@ -5,7 +5,8 @@
 // between phases and writes the results file.
 (function () {
   var shell = window.__studioShell;
-  if (!shell || !shell.cfg.test || window.__studioShellTest) return;
+  // A Windows pop-up's page is not the main window's (popup_windows.go).
+  if (!shell || !shell.cfg.test || window.__studioShellTest || window.__studioPopup) return;
   window.__studioShellTest = true;
   var log = function (m) { shell.call('TestLog', [String(m)]).catch(function () {}); };
   var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };

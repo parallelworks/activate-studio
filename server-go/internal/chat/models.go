@@ -201,9 +201,9 @@ func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *ht
 	if wire != nil {
 		models = wire.Items
 	}
-	if os.Getenv("PW_ALLOCATION") == "" {
-		models = filter(models, func(o *jsonobj.Object) bool { return !strings.HasPrefix(objStr(o, "id"), "org:") })
-	}
+	// An organization's shared providers (org: models) are listed with the
+	// rest: each turn on one bills the allocation picked beside the model
+	// (allocations.go), else PW_ALLOCATION.
 	models = filter(models, func(o *jsonobj.Object) bool {
 		id := objStr(o, "id")
 		return !(strings.HasPrefix(id, "session:") && studioRagIDRe.MatchString(id))
@@ -419,6 +419,12 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 			mo = c
 		}
 		models[i] = mo
+	}
+	// Settings' pickers (?config=1) choose models for calls the Studio makes
+	// on its own, which bill no allocation the person picks: an
+	// organization's model is offered there only with PW_ALLOCATION.
+	if r.URL.Query().Get("config") == "1" && os.Getenv("PW_ALLOCATION") == "" {
+		models = filter(models, func(o *jsonobj.Object) bool { return !strings.HasPrefix(objStr(o, "id"), "org:") })
 	}
 	sort.SliceStable(models, func(i, j int) bool {
 		return !strings.HasPrefix(objStr(models[i], "id"), "org:") && strings.HasPrefix(objStr(models[j], "id"), "org:")

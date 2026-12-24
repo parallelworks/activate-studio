@@ -20,7 +20,7 @@ The Studio indexes each folder in place with [GUFI](https://github.com/mar-file-
 | Query and Stats | Ask structured questions, such as the largest or newest files, or run read-only SQL, and map each library by size and by what its files say. |
 | Transfers | Copy, move and sync between libraries, this computer, clusters, ssh and SFTP locations, rclone remotes and CONDUIT, with a plan to confirm before each starts. |
 | Workflows | On ACTIVATE, run platform workflows from their own forms, and open the desktop and other sessions they start inside the Studio. |
-| Agents | Run pw code, the ACTIVATE coding agent, in a library folder from the chat, hand it work with a goal, and keep standing agents that wake on a schedule or when files change. |
+| Agents | Run piko, the ACTIVATE coding agent, in a library folder from the chat, hand it work with a goal, and keep standing agents that wake on a schedule or when files change. |
 | Sharing | Run one Studio for several people, signed in through ACTIVATE or any OpenID Connect provider, with each person's systems read as their own account and a folder of their own. |
 | Other tools | Search and read the same index from other tools over MCP or an OpenAI-compatible endpoint. |
 
@@ -36,7 +36,7 @@ flowchart TB
   S -- "ssh or pw ssh" --> L2[("Library on a cluster or host,<br/>indexed beside its files")]
   S -- "rclone" --> L3[("Bucket library,<br/>indexed from its listing")]
   S --> M["Models: OpenAI-compatible,<br/>Anthropic, or a site's own"]
-  S -- "ACTIVATE" --> P["Workflows, sessions and<br/>pw code agents on HPC and cloud"]
+  S -- "ACTIVATE" --> P["Workflows, sessions and<br/>piko agents on HPC and cloud"]
 ```
 
 The server is one Go program. The apps carry it with GUFI, tesseract for OCR and the embedding model, so they need no Node or Python installed. The interface is React, built on the [@parallelworks/ui](https://www.npmjs.com/package/@parallelworks/ui) components.

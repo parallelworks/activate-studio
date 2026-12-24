@@ -30,8 +30,8 @@ export function ModelShare({ conversationId, onScreen, known, sessionShown }: {
   // panel keeps what it shows: no other chat's model in between.
   const waiting = onScreen && (pwcode ? !known && !session.model : !engine.current && engine.info === undefined)
   const id = session.model ?? (session.session ? '' : next)
-  const model = pwcode ? (id ? shortModel(id) : "pw code's own model") : m ? modelLabel(m) : selectedProvider ? modelLabel({ id: selectedProvider }) : null
-  const modelProvider = pwcode ? 'pw code' : m?.provider ?? null
+  const model = pwcode ? (id ? shortModel(id) : "piko's own model") : m ? modelLabel(m) : selectedProvider ? modelLabel({ id: selectedProvider }) : null
+  const modelProvider = pwcode ? 'piko' : m?.provider ?? null
   const modelTitle = pwcode ? [id, session.modelNote].filter(Boolean).join('\n') || null : null
   const modelSub = pwcode && !id ? 'or the one Settings names' : null
   useEffect(() => {

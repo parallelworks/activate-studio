@@ -4,7 +4,7 @@ import { removedSaid, removeTools } from './studioTools'
 
 /** What adding them allows, in a sentence. */
 export const allowsSaid = (allows: string[], lead = 'It') =>
-  `${lead} also sets pw code there to run these tools without asking, as they only read: ${allows.join(', ')}. `
+  `${lead} also sets piko there to run these tools without asking, as they only read: ${allows.join(', ')}. `
   + 'The rest still ask, and all of them still ask in a turn sent from a chat here or from the web. Remove takes this back.'
 
 /** What Add allows in pw code on a machine, said where the person chooses it. */
@@ -43,7 +43,7 @@ export function RemoveTools({ where, body, onRemoved }: {
   }
   return (
     <span data-testid="studio-tools-remove">
-      Remove this Studio's tools from pw code on {where}, and its rules that allow them?{' '}
+      Remove this Studio's tools from piko on {where}, and its rules that allow them?{' '}
       <Button variant="secondary" size="sm" loading={busy} disabled={busy} onClick={() => void remove()}>Remove</Button>{' '}
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => setAsking(false)}>Keep</Button>
       {failed && <> {failed}</>}

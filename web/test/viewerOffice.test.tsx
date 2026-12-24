@@ -13,15 +13,15 @@ const outline = {
 
 /** A server without LibreOffice: page images are refused; the outline is
  *  there for the formats read without it. */
-function serve(urls: string[], opts: { outline?: boolean; stored?: 'files' | 'studio'; sheet?: boolean } = {}) {
+function serve(urls: string[], opts: { outline?: boolean; stored?: 'files' | 'studio'; sheet?: boolean; why?: string; text?: null } = {}) {
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
     const url = String(input)
     urls.push(url)
     const p = new URL(url, 'http://x').searchParams.get('path') ?? ''
-    if (url.startsWith('/api/kb/file')) return json(file(p))
+    if (url.startsWith('/api/kb/file')) return json(opts.text === null ? { ...file(p), content: null } : file(p))
     if (url.startsWith('/api/kb/tags')) return json({ own: [], inherited: [], stored: opts.stored ?? 'files' })
     if (url.startsWith('/api/tags')) return json({ tags: [] })
-    if (url.startsWith('/api/kb/pdf-info')) return json({ error: 'LibreOffice is not available on this deployment' }, 415)
+    if (url.startsWith('/api/kb/pdf-info')) return json({ error: opts.why ?? 'LibreOffice is not available on this deployment' }, 415)
     if (url.startsWith('/api/kb/sheet')) {
       return opts.sheet === false
         ? json({ error: 'This file could not be read as a workbook' }, 422)
@@ -71,6 +71,33 @@ describe('the Office preview without LibreOffice', () => {
     render(<Viewer path="books/broken.xlsx" onDeleted={() => {}} />)
     expect(await screen.findByText(/The grid could not read this workbook/)).toBeInTheDocument()
     await waitFor(() => expect(urls.some(u => u.startsWith('/api/kb/pdf-info'))).toBe(true))
+  })
+
+  it('says in the server\'s words why a file\'s pages are not shown', async () => {
+    const old = 'This is a Word, Excel or PowerPoint file in the format from before 2007. Save it as .docx, .xlsx or .pptx to see them.'
+    serve([], { outline: false, why: old })
+    const { unmount } = render(<Viewer path="old/deck.ppt" onDeleted={() => {}} />)
+    expect(await screen.findByText(`${old} This is its indexed text.`)).toBeInTheDocument()
+    expect(screen.getByText('the indexed text')).toBeInTheDocument()
+    expect(screen.queryByText(/needs LibreOffice/)).toBeNull()
+    unmount()
+
+    // Also where the index holds no text of it.
+    serve([], { outline: false, why: old, text: null })
+    const none = render(<Viewer path="old/deck.ppt" onDeleted={() => {}} />)
+    expect(await screen.findByText(old)).toBeInTheDocument()
+    none.unmount()
+
+    const off = 'The pages of Office documents are turned off on this Studio. Download gives the file as it is.'
+    serve([], { why: off })
+    const deck = render(<Viewer path="talks/deck.pptx" onDeleted={() => {}} />)
+    expect(await screen.findByText(`The text and pictures in the file, without its layout. ${off}`)).toBeInTheDocument()
+    expect(screen.queryByText(/needs LibreOffice/)).toBeNull()
+    deck.unmount()
+
+    serve([], { outline: false, why: off })
+    render(<Viewer path="talks/empty.pptx" onDeleted={() => {}} />)
+    expect(await screen.findByText(`${off} This is its indexed text.`)).toBeInTheDocument()
   })
 
   it('a file with nothing to preview opens on its indexed text, which says why, and has no Preview tab', async () => {

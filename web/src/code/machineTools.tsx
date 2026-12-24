@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
-import { isConnected, type PwCodeMachine } from '@parallelworks/code'
+import { isConnected, type PwCodeMachine } from '@parallelworks/piko'
 import { Button, Checkbox, CopyButton, InfoTip, type MenuEntry, Popover, toast, useConfirm } from '@parallelworks/ui'
 import { ToolsIcon } from '@parallelworks/ui/icons'
 import { AllowsNote, allowsSaid } from '../components/MachineToolsAllow'
@@ -88,7 +88,7 @@ export function useMachineTools(isOwn: (machine: M) => boolean | undefined) {
   const add = useCallback((tools: MachineTools) => {
     void confirm({
       title: `Add the Studio's tools to ${tools.machine}?`,
-      description: 'The Studio sets up pw code there over pw ssh as you. Sessions you start there after that have them.',
+      description: 'The Studio sets up piko there over pw ssh as you. Sessions you start there after that have them.',
       children: <AllowsNote allows={tools.allows} />,
       confirmLabel: 'Add',
       onConfirm: () => setUp(tools),
@@ -98,7 +98,7 @@ export function useMachineTools(isOwn: (machine: M) => boolean | undefined) {
   const remove = useCallback((tools: MachineTools) => {
     void confirm({
       title: `Remove the Studio's tools from ${tools.machine}?`,
-      description: 'This takes them out of pw code there, with the rules that let the ones that only read run without asking.',
+      description: 'This takes them out of piko there, with the rules that let the ones that only read run without asking.',
       confirmLabel: 'Remove',
       onConfirm: async () => {
         try {
@@ -128,7 +128,7 @@ export function useMachineTools(isOwn: (machine: M) => boolean | undefined) {
     } else if (tools.state === 'set') {
       const why = off ?? (tools.available ? undefined : 'The Studio does not reach it now.')
       items.push(
-        { label: 'Check', onClick: () => { toast.info(`Checking pw code on ${tools.machine}…`, { id: 'machine-tools' }); void setUp(tools, { check: true }) }, ...(why ? { disabled: true, disabledReason: why } : {}) },
+        { label: 'Check', onClick: () => { toast.info(`Checking piko on ${tools.machine}…`, { id: 'machine-tools' }); void setUp(tools, { check: true }) }, ...(why ? { disabled: true, disabledReason: why } : {}) },
         { label: 'Remove', onClick: () => remove(tools), ...(why ? { disabled: true, disabledReason: why } : {}) },
       )
     } else if (tools.available) items.push({ label: 'Add', onClick: () => add(tools) })
@@ -145,8 +145,8 @@ export function ToolsMark({ on }: { on: boolean }) {
   return <span className="code-tools-mark" data-on={on} data-testid="tools-mark" aria-hidden><ToolsIcon /></span>
 }
 
-const has = (name: string) => `pw code on ${name} has this Studio's tools`
-const hasNot = (name: string) => `pw code on ${name} does not have this Studio's tools`
+const has = (name: string) => `piko on ${name} has this Studio's tools`
+const hasNot = (name: string) => `piko on ${name} does not have this Studio's tools`
 
 /** The mark beside the chosen machine, which says how it stands. */
 export function ToolsMarkButton({ machine, control, mode }: { machine: M; control: MachineToolsControl; mode?: string }) {
@@ -163,7 +163,7 @@ export function ToolsMarkButton({ machine, control, mode }: { machine: M; contro
     </>
   } else if (tools?.state === 'command' && tools.command) {
     body = <>
-      <p>Run this once in a terminal on {machine.name} to give its pw code this Studio's tools. It fetches the setup from this Studio with your pw sign-in there.</p>
+      <p>Run this once in a terminal on {machine.name} to give its piko this Studio's tools. It fetches the setup from this Studio with your pw sign-in there.</p>
       <div className="code-tools-command"><code data-testid="machine-tools-command">{tools.command}</code><CopyButton text={tools.command} label="command" /></div>
     </>
   } else {

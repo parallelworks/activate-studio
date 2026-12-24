@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/docwrite"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // Where the chat's library tools write. On a Studio where people have
@@ -138,7 +139,10 @@ func (p place) read(rel string, max int64) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		st, err := os.Stat(abs)
+		st, err := reach.Stat(p.m.A.Cfg.KBRoot, abs)
+		if reach.Refused(err) {
+			return nil, err
+		}
 		if err != nil {
 			return nil, os.ErrNotExist
 		}
@@ -150,7 +154,7 @@ func (p place) read(rel string, max int64) ([]byte, error) {
 		}
 		p.m.writeMu.Lock()
 		defer p.m.writeMu.Unlock()
-		return os.ReadFile(abs)
+		return reach.ReadFile(p.m.A.Cfg.KBRoot, abs)
 	}
 	b, err := kb.FilesOf(p.lib).Get(p.r, p.lib, rel, max)
 	var ae *apierr.Error
@@ -191,7 +195,7 @@ func (p place) write(rel string, data []byte) error {
 			return err
 		}
 		action := "add"
-		if _, err := os.Stat(abs); err == nil {
+		if _, err := reach.Stat(p.m.A.Cfg.KBRoot, abs); err == nil {
 			action = "edit"
 		}
 		if err := p.m.writeLibraryFile(abs, data); err != nil {
@@ -400,7 +404,7 @@ func (p place) folderAt(rel string) bool {
 		if err != nil {
 			return false
 		}
-		st, err := os.Stat(abs)
+		st, err := reach.Stat(p.m.A.Cfg.KBRoot, abs)
 		return err == nil && st.IsDir()
 	}
 	return p.isFolder(rel)

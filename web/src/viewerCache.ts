@@ -2,14 +2,14 @@ import { mutate } from 'swr'
 import { clearChatRecords, setRecordViewer } from './chatRecord'
 import { forgetEngines } from './chatEngine'
 import { forgetCommands } from './pwcode/chatCommands'
-import { forgetStarts } from './pwcode/newChatStart'
+import { forgetStarts, setStartViewer } from './pwcode/newChatStart'
 import { VIEWER_CACHES_CLEARED } from './viewerEvents'
 import { forgetModelSource } from './pwcode/session/usePlatformModels'
 
 /**
  * What the chat page keeps so that going back to a chat is quick is the
  * person's own: their chats' records (chatRecord.ts), and the pw code
- * sessions, transcripts and listings @parallelworks/code reads into SWR's
+ * sessions, transcripts and listings @parallelworks/piko reads into SWR's
  * cache as them. All of it goes when someone else is the viewer, and when
  * the person's ACTIVATE sign-in or key changes (signed out, or another
  * account), since pw code is read with that credential. A Studio sign-out
@@ -25,6 +25,7 @@ export { VIEWER_CACHES_CLEARED }
 export function setCacheViewer(username: string): void {
   if (viewer !== null && viewer !== username) clearViewerCaches()
   viewer = username
+  setStartViewer(username)
   setRecordViewer(username)
 }
 

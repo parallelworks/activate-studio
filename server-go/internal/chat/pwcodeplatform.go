@@ -158,7 +158,7 @@ func (m *Module) lastRefused(r *http.Request, why string) *pwcode.PlatformError 
 // how many.
 func (m *Module) pwcodeRestart(w http.ResponseWriter, r *http.Request) error {
 	if codesessions.CrossSite(r) {
-		return pwErr(403, "pw code is restarted from the Studio's own pages.")
+		return pwErr(403, "piko is restarted from the Studio's own pages.")
 	}
 	b, err := reqbody.Read(r)
 	if err != nil {
@@ -186,7 +186,7 @@ func (m *Module) pwcodeRestart(w http.ResponseWriter, r *http.Request) error {
 	}
 	m.forgetPWCodeAvailability(userID(r))
 	if err != nil {
-		return m.plainReach(err, "pw code did not restart")
+		return m.plainReach(err, "piko did not restart")
 	}
 	m.pw.mu.Lock()
 	m.pw.relays = nil
@@ -199,7 +199,7 @@ func (m *Module) pwcodeRestart(w http.ResponseWriter, r *http.Request) error {
 func (m *Module) relayedDaemon(r *http.Request, machine string) (pwcode.Client, error) {
 	s := pwSites()
 	if s == nil {
-		return nil, pwErr(409, "pw code is not set up on this Studio.")
+		return nil, pwErr(409, "piko is not set up on this Studio.")
 	}
 	key, err := codesessions.ViewerKey(r, m.pf)
 	if err != nil {
@@ -210,7 +210,7 @@ func (m *Module) relayedDaemon(r *http.Request, machine string) (pwcode.Client, 
 		return nil, err
 	}
 	if seen.cluster == "" {
-		return nil, pwErr(409, "pw code there is on this Studio's platform.")
+		return nil, pwErr(409, "piko there is on this Studio's platform.")
 	}
 	return s.Daemon.Remote(seen.cluster, key), nil
 }

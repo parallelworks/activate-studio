@@ -30,6 +30,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // Record is a session the Studio started for a delegated piece of work.
@@ -150,7 +151,7 @@ func folderFor(who, objective string, now time.Time) string {
 func (s *Service) Start(r *http.Request, o Start) (*Record, error) {
 	sites := s.Sites()
 	if sites == nil {
-		return nil, apierr.New(503, "pw code is not set up on this Studio")
+		return nil, apierr.New(503, "piko is not set up on this Studio")
 	}
 	auth := s.A.Cfg.AuthEnabled()
 	objective := strings.TrimSpace(o.Objective)
@@ -202,7 +203,7 @@ func (s *Service) Start(r *http.Request, o Start) (*Record, error) {
 		had := false
 		if err == nil {
 			had = hasInstructions(f, name)
-			_, serr := os.Stat(filepath.Join(s.A.Cfg.KBRoot, filepath.FromSlash(rel)))
+			_, serr := reach.Stat(s.A.Cfg.KBRoot, filepath.Join(s.A.Cfg.KBRoot, filepath.FromSlash(rel)))
 			made = os.IsNotExist(serr)
 			err = agentsmd.Default.ApplyNamed(f, name, nil)
 		}
@@ -242,8 +243,8 @@ func (s *Service) Start(r *http.Request, o Start) (*Record, error) {
 			agentsmd.RemoveInstructions(applied, name)
 			if made {
 				dir := filepath.Join(s.A.Cfg.KBRoot, filepath.FromSlash(rel))
-				if os.Remove(dir) == nil {
-					os.Remove(filepath.Dir(dir))
+				if reach.Change(s.A.Cfg.KBRoot, dir, os.Remove) == nil {
+					reach.Change(s.A.Cfg.KBRoot, filepath.Dir(dir), os.Remove)
 				}
 			}
 		}
@@ -253,7 +254,7 @@ func (s *Service) Start(r *http.Request, o Start) (*Record, error) {
 		if applied != nil && inLibrary {
 			agentsmd.RemoveInstructions(applied, name)
 			if made {
-				os.Remove(filepath.Join(s.A.Cfg.KBRoot, filepath.FromSlash(rel)))
+				reach.Change(s.A.Cfg.KBRoot, filepath.Join(s.A.Cfg.KBRoot, filepath.FromSlash(rel)), os.Remove)
 			}
 		}
 		return nil, err
@@ -586,7 +587,7 @@ func (s *Service) files(rel string) ([]string, int) {
 		mod time.Time
 	}
 	var all []file
-	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	reach.WalkDir(root, dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

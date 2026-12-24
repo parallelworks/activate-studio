@@ -3,6 +3,7 @@ import { type ModelsList, useChat } from '@parallelworks/ui/ai'
 import { useEngine } from '../chatEngine'
 import { onPick, pickedModel } from './newChatPick'
 import { onStart, startOf } from './newChatStart'
+import { SIGNIN_EVENT } from './signIn'
 
 /**
  * pw code runs on its own model (the one Settings names, or the one picked
@@ -13,7 +14,7 @@ import { onStart, startOf } from './newChatStart'
  * A new chat of its with no model at all is held: its box stays closed
  * until one is chosen or set.
  */
-export const PWCODE_MODEL = { id: 'pwcode', name: 'pw code' }
+export const PWCODE_MODEL = { id: 'pwcode', name: 'piko' }
 
 /** What a new pw code chat with no model at all says, in one line: every
  *  person meets it once where Settings names no model for pw code (the
@@ -68,7 +69,7 @@ export function useHeldModelCount(): number { return useSyncExternalStore(onHeld
 
 /** What the no-model empty state says where pw code lists no model to
  *  choose: then Accounts is where one is added. */
-export const HELD_NONE_SAY = 'pw code lists no model for you. Add one under Settings, Accounts.'
+export const HELD_NONE_SAY = 'piko lists no model for you. Add one under Settings, Accounts.'
 
 /** The models held back from the chat package, which a pw code picker lists. */
 export function heldModels(): ModelsList['models'] | null { return heldList }
@@ -78,7 +79,8 @@ export function useModelHeld(): boolean { return useSyncExternalStore(onHeld, mo
 const ASK_AGAIN_MS = 20_000
 
 /** Whether pw code has no model of its own here, asked while `on`: again
- *  when the person comes back, and now and then while it has none. */
+ *  when the person comes back, once pw code is signed in (before that it
+ *  does not say), and now and then while it has none. */
 function useNeedsModel(on: boolean): boolean {
   const [needed, setNeeded] = useState(false)
   useEffect(() => {
@@ -91,8 +93,10 @@ function useNeedsModel(on: boolean): boolean {
     }
     if (!needed) ask()
     const timer = needed ? window.setInterval(ask, ASK_AGAIN_MS) : 0
+    const signedIn = (e: Event) => { if ((e as CustomEvent).detail?.signIn?.state === 'signed_in') ask() }
     document.addEventListener('visibilitychange', ask)
-    return () => { gone = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', ask) }
+    window.addEventListener(SIGNIN_EVENT, signedIn)
+    return () => { gone = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', ask); window.removeEventListener(SIGNIN_EVENT, signedIn) }
   }, [on, needed])
   return needed
 }

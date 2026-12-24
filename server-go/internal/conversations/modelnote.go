@@ -19,6 +19,8 @@ func (l *PWCodeLink) UnmarshalJSON(b []byte) error {
 			l.ModelFrom = from
 		}
 	}
+	// The setting's name, in a note from before the rename to piko.
+	l.ModelNote = strings.Replace(l.ModelNote, "External access, pw code model", "External access, piko model", 1)
 	return nil
 }
 
@@ -32,12 +34,12 @@ func (l *PWCodeLink) UnmarshalJSON(b []byte) error {
 // X is not enabled for the AI connection, so the session runs on Y".
 const (
 	oldWhy   = `(is not enabled for (?:your|the) AI connection|failed when (?:you )?last used(?: it)?, in the last ten minutes)`
-	oldOther = `(?: Settings, External access, pw code model names another\.)?$`
+	oldOther = `(?: Settings, External access, (?:pw code|piko) model names another\.)?$`
 )
 
 var (
-	oldMoved = regexp.MustCompile(`^pw code's (?:own )?model,? ([^\s,]+),? ` + oldWhy + `, so (?:this chat|the session) runs on ([^\s,]+)(?:, [^.]*\.|\.)?` + oldOther)
-	oldStuck = regexp.MustCompile(`^pw code's (?:own )?model,? ([^\s,]+),? ` + oldWhy + `, and the Studio could not move this chat to (\S+?): (.*?)\.` + oldOther)
+	oldMoved = regexp.MustCompile(`^(?:pw code|piko)'s (?:own )?model,? ([^\s,]+),? ` + oldWhy + `, so (?:this chat|the session) runs on ([^\s,]+)(?:, [^.]*\.|\.)?` + oldOther)
+	oldStuck = regexp.MustCompile(`^(?:pw code|piko)'s (?:own )?model,? ([^\s,]+),? ` + oldWhy + `, and the Studio could not move this chat to (\S+?): (.*?)\.` + oldOther)
 )
 
 // ShortModelNote is an old long model note in the words the Studio uses
@@ -52,13 +54,13 @@ func ShortModelNote(note string) (short, from string, ok bool) {
 		}
 		return "is not enabled for you"
 	}
-	const other = " Choose another under Settings, External access, pw code model."
+	const other = " Choose another under Settings, External access, piko model."
 	if m := oldMoved.FindStringSubmatch(note); m != nil {
 		to := strings.TrimSuffix(m[3], ".")
 		return "Runs on " + shortModelName(to) + " because " + shortModelName(m[1]) + " " + why(m[2]) + "." + other, m[1], true
 	}
 	if m := oldStuck.FindStringSubmatch(note); m != nil {
-		return shortModelName(m[1]) + " " + why(m[2]) + ", and pw code did not take " + shortModelName(m[3]) + " in its place: " + m[4] + "." + other, m[1], true
+		return shortModelName(m[1]) + " " + why(m[2]) + ", and piko did not take " + shortModelName(m[3]) + " in its place: " + m[4] + "." + other, m[1], true
 	}
 	return note, "", false
 }

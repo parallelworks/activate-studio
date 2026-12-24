@@ -55,7 +55,7 @@ const step = (id: string) => document.querySelector<HTMLElement>(`[data-step="${
 
 describe('the getting-started checklist', () => {
   it('shows each step as the server found it, in order, with a button only for what is still to do', async () => {
-    checklist.steps = steps(['signin', 'done'], ['data', 'done'], ['index', 'todo'], ['pwcode', 'unavailable', 'pw code runs under ACTIVATE, and this Studio is not connected to it.'])
+    checklist.steps = steps(['signin', 'done'], ['data', 'done'], ['index', 'todo'], ['pwcode', 'unavailable', 'piko runs under ACTIVATE, and this Studio is not connected to it.'])
     await draw()
     const card = screen.getByRole('region', { name: 'Getting started' })
     expect([...card.querySelectorAll('li')].map(li => li.dataset.step)).toEqual(['signin', 'data', 'index', 'pwcode'])
@@ -63,7 +63,7 @@ describe('the getting-started checklist', () => {
     expect(within(step('signin')).queryByRole('button')).toBeNull()
     expect(within(step('data')).queryByRole('button')).toBeNull()
     expect(within(step('index')).getByRole('button', { name: 'Add a library' })).toBeEnabled()
-    expect(step('pwcode')).toHaveTextContent('Not available: pw code runs under ACTIVATE, and this Studio is not connected to it.')
+    expect(step('pwcode')).toHaveTextContent('Not available: piko runs under ACTIVATE, and this Studio is not connected to it.')
     expect(within(step('pwcode')).queryByRole('button')).toBeNull()
   })
 
@@ -82,10 +82,10 @@ describe('the getting-started checklist', () => {
     expect(screen.getByRole('region', { name: 'Getting started' })).toHaveTextContent('2 of 4 done')
   })
 
-  it('reads the libraries again once a step is done, so a pw code chat starts in the My library just made', async () => {
+  it('reads the libraries again once a step is done, so a piko chat starts in the My library just made', async () => {
     config.libraries = [lib('kb', 'Shared library', { writable: false, addOnly: true })]
     await draw()
-    expect(step('pwcode')).toHaveTextContent('Start a chat that pw code answers.')
+    expect(step('pwcode')).toHaveTextContent('Start a chat that piko answers.')
     const configReads = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith('/api/config')).length
     const before = configReads()
     await act(async () => { window.dispatchEvent(new HashChangeEvent('hashchange')); await new Promise(r => setTimeout(r, 20)) })
@@ -95,7 +95,7 @@ describe('the getting-started checklist', () => {
     await act(async () => { window.dispatchEvent(new HashChangeEvent('hashchange')); await new Promise(r => setTimeout(r, 40)) })
     const after = configReads()
     expect(after).toBeGreaterThan(before)
-    expect(step('pwcode')).toHaveTextContent('Start a chat that pw code answers, in My library.')
+    expect(step('pwcode')).toHaveTextContent('Start a chat that piko answers, in My library.')
     // Once: nothing changed since, so nothing is read again.
     await act(async () => { window.dispatchEvent(new HashChangeEvent('hashchange')); await new Promise(r => setTimeout(r, 40)) })
     expect(configReads()).toBe(after)
@@ -163,13 +163,13 @@ describe('the getting-started checklist', () => {
     expect(heard).toEqual(['add-library'])
   })
 
-  it('opens a new pw code chat in My library', async () => {
+  it('opens a new piko chat in My library', async () => {
     await draw()
     const started: unknown[] = []
     window.addEventListener(CHAT_HERE_EVENT, e => started.push((e as CustomEvent).detail))
-    expect(step('pwcode')).toHaveTextContent('Start a chat that pw code answers, in My library.')
+    expect(step('pwcode')).toHaveTextContent('Start a chat that piko answers, in My library.')
     await act(async () => {
-      fireEvent.click(within(step('pwcode')).getByRole('button', { name: 'New pw code chat' }))
+      fireEvent.click(within(step('pwcode')).getByRole('button', { name: 'New piko chat' }))
       await new Promise(r => setTimeout(r, 20))
     })
     expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith('/api/chat/pwcode/start/library?') && String(u).includes('library=u-ada-space'))).toBe(true)
@@ -196,20 +196,20 @@ describe('the getting-started checklist', () => {
     await draw()
     config.libraries = [lib('kb', 'Shared library', { writable: false, addOnly: true }), lib('u-new-space', 'My library', { space: true })]
     await act(async () => {
-      fireEvent.click(within(step('pwcode')).getByRole('button', { name: 'New pw code chat' }))
+      fireEvent.click(within(step('pwcode')).getByRole('button', { name: 'New piko chat' }))
       await new Promise(r => setTimeout(r, 40))
     })
     expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith('/api/chat/pwcode/start/library?') && String(u).includes('library=u-new-space'))).toBe(true)
   })
 
-  it('opens a plain new pw code chat for someone with no library of their own', async () => {
+  it('opens a plain new piko chat for someone with no library of their own', async () => {
     config.libraries = [lib('kb', 'Shared library', { writable: false, addOnly: true })]
     await draw()
     const started: unknown[] = []
     window.addEventListener(CHAT_HERE_EVENT, e => started.push((e as CustomEvent).detail))
-    expect(step('pwcode')).toHaveTextContent('Start a chat that pw code answers.')
+    expect(step('pwcode')).toHaveTextContent('Start a chat that piko answers.')
     await act(async () => {
-      fireEvent.click(within(step('pwcode')).getByRole('button', { name: 'New pw code chat' }))
+      fireEvent.click(within(step('pwcode')).getByRole('button', { name: 'New piko chat' }))
       await new Promise(r => setTimeout(r, 20))
     })
     expect(started).toEqual([{ text: '' }])
@@ -224,7 +224,7 @@ describe('the getting-started checklist', () => {
     expect(location.hash).toBe('#view=settings:accounts?open=activate')
     expect(step('index')).toHaveTextContent(first)
     expect(within(step('index')).getByRole('button', { name: 'Add a library' })).toBeDisabled()
-    expect(within(step('pwcode')).getByRole('button', { name: 'New pw code chat' })).toBeDisabled()
+    expect(within(step('pwcode')).getByRole('button', { name: 'New piko chat' })).toBeDisabled()
     expect(within(step('data')).getByRole('button', { name: 'Upload files' })).toBeEnabled()
   })
 
@@ -237,9 +237,9 @@ describe('the getting-started checklist', () => {
 
   it('is the short form on a Studio of one, where signing in is optional', async () => {
     config = { appName: 'Studio', kbLabel: 'My library', libraries: [lib('kb', 'My library')] }
-    checklist = { single: true, finished: false, steps: [{ id: 'signin', state: 'todo', optional: true }, ...steps(['data', 'done'], ['index', 'todo'], ['pwcode', 'unavailable', 'pw code runs under ACTIVATE, and this Studio is not connected to it.'])] }
+    checklist = { single: true, finished: false, steps: [{ id: 'signin', state: 'todo', optional: true }, ...steps(['data', 'done'], ['index', 'todo'], ['pwcode', 'unavailable', 'piko runs under ACTIVATE, and this Studio is not connected to it.'])] }
     await draw()
-    expect(step('signin')).toHaveTextContent('Optional here. It adds pw code, clusters and buckets.')
+    expect(step('signin')).toHaveTextContent('Optional here. It adds piko, clusters and buckets.')
     expect(step('index')).toHaveTextContent('Index another folder, on this computer or a cluster, or an ACTIVATE bucket')
     expect(screen.getByRole('region', { name: 'Getting started' })).toHaveTextContent('1 of 2 done')
   })
@@ -278,7 +278,7 @@ describe('where a step goes', () => {
     expect(libraryForFiles([lib('kb', 'Shared library', { writable: false }), mine])?.id).toBe('u-scratch')
     expect(libraryForFiles([lib('kb', 'Shared library', { writable: false })])).toBeNull()
   })
-  it('starts pw code in My library, else another of the person\'s on a cluster, never a bucket', () => {
+  it('starts piko in My library, else another of the person\'s on a cluster, never a bucket', () => {
     expect(libraryForChat([main, bucket, mine, space], false)?.id).toBe('u-space')
     expect(libraryForChat([main, bucket, mine], false)?.id).toBe('u-scratch')
     expect(libraryForChat([main, bucket], false)).toBeNull()

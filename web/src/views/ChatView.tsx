@@ -1,5 +1,6 @@
 import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { PWCodeSignInNotice } from '../pwcode/signIn'
+import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
+import { PWCodeUnsentDetail } from '../pwcode/unsent'
 import { PWCodePlatformNotice } from '../pwcode/platform'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
 import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
@@ -54,7 +55,7 @@ import { fitControls, watchNotices } from '../chatTop'
 import { PWCodeSession } from '../pwcode/PWCodeSession'
 import { useNames } from '../pwcode/chatNames'
 import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
-import { BACKGROUND_TOOL } from '@parallelworks/code'
+import { BACKGROUND_TOOL } from '@parallelworks/piko'
 
 import { type ChatLink, useChatLink } from '../pwcode/useChatLink'
 import { CitedPaths } from '../citedPaths'
@@ -66,6 +67,9 @@ import { PWCodeToolsNote } from '../pwcode/ToolsNote'
 
 const PWCODE_TOOL_FOOTERS = { [BACKGROUND_TOOL]: BackgroundCommandHint }
 
+/** The held empty state's button while pw code is not signed in: it goes to
+ *  the step over the message box. */
+const SIGN_PWCODE_IN = '#sign-pwcode-in'
 const MODEL_STORAGE_KEY = 'studio.chat.lastModel'
 
 /** Re-lists the conversation rail when the scope toggle changes, or a chat
@@ -568,6 +572,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           else if (target.kind === 'newChat') startNewChat()
           else if (target.kind === 'attachments') { setShowAttachments(true); setShowManage(false) }
           else if (target.kind === 'external' && target.href === CHOOSE_MODEL) openModelPicker(canvasRef.current)
+          else if (target.kind === 'external' && target.href === SIGN_PWCODE_IN) focusSignIn(canvasRef.current)
           else if (target.kind === 'external' && target.href.startsWith('#')) location.hash = target.href
           // The sign-in comes back to this place, so it takes this tab.
           else if (target.kind === 'external' && target.href === signInHere.current && !embedded()) location.assign(target.href)
@@ -583,6 +588,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // Signed in and only a model missing, with models to choose: the empty
   // state's button opens the picker in the box, not Accounts.
   const heldCount = useHeldModelCount()
+  const pwSignInFirst = useSignInFirst()
   const choose = held && heldCount !== 0
   const keptSessions = useKeptSessions(activeId, pw)
   // The libraries the chat searches are part of its scope, ticked in the
@@ -653,6 +659,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // What a visitor wrote stays in the box, and through the sign-in: sending
   // it goes to the button instead.
   const keepUnsent = (e: React.SyntheticEvent) => {
+    // Nor is it sent while pw code where it would go is not signed in.
+    if (!signedOut && holdForSignIn(canvasRef.current)) { e.preventDefault(); e.stopPropagation(); return }
     if (!signedOut || activeId) return
     e.preventDefault()
     e.stopPropagation()
@@ -684,7 +692,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         suggestedPrompts: cfg.suggestedPrompts,
         LinkComponent,
         // The model picker's Manage link and the no-model empty state's button.
-        extraLinks: { manageProviders: '#view=settings:access', addProvider: signedOut ? place || undefined : choose ? CHOOSE_MODEL : accountsHref(held ? undefined : signInFirst || stopped ? 'activate' : 'endpoint') },
+        extraLinks: { manageProviders: '#view=settings:access', addProvider: signedOut ? place || undefined : held && pwSignInFirst ? SIGN_PWCODE_IN : choose ? CHOOSE_MODEL : accountsHref(held ? undefined : signInFirst || stopped ? 'activate' : 'endpoint') },
         // Same-origin /?embed= image sources render as live viewers (DAGs,
         // 3D models) instead of broken images; the server emits them in
         // chat replies. Formerly a dist patch, now the supported hook.
@@ -711,9 +719,9 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
             feedbackPlaceholder: 'Tell the assistant what to do instead…',
           },
           emptyState: {
-            noProvidersTitle: signedOut ? 'Sign in to chat' : stopped ? SIGN_IN_STOPPED : signInFirst && !held ? 'Sign in with ACTIVATE first' : held ? HELD_TITLE : 'A model is needed',
-            noProvidersBody: signedOut ? (place ? 'Each chat belongs to the person who started it.' : SIGN_IN_ELSEWHERE) : held ? (choose ? HELD_SAY : HELD_NONE_SAY) : noModelsBody(cfg, noCredential !== false),
-            addProvider: signedOut ? 'Sign in' : choose ? 'Choose a model' : stopped ? SIGN_IN_AGAIN : 'Open Accounts',
+            noProvidersTitle: signedOut ? 'Sign in to chat' : stopped ? SIGN_IN_STOPPED : signInFirst && !held ? 'Sign in with ACTIVATE first' : held && pwSignInFirst ? 'Sign piko in first' : held ? HELD_TITLE : 'A model is needed',
+            noProvidersBody: signedOut ? (place ? 'Each chat belongs to the person who started it.' : SIGN_IN_ELSEWHERE) : held && pwSignInFirst ? 'The one step it needs is over the message box.' : held ? (choose ? HELD_SAY : HELD_NONE_SAY) : noModelsBody(cfg, noCredential !== false),
+            addProvider: signedOut ? 'Sign in' : held && pwSignInFirst ? 'Sign piko in' : choose ? 'Choose a model' : stopped ? SIGN_IN_AGAIN : 'Open Accounts',
           },
           sidebar: {
             manageProviders: 'Model access',
@@ -724,7 +732,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           },
           input: {
             ...(signedOut ? { placeholder: 'Sign in to chat' } : {}),
-            placeholderNoProviders: signedOut ? 'Sign in to chat' : stopped ? 'Sign in again to start chatting' : held ? 'Choose a model to start chatting' : signInFirst ? 'Sign in with ACTIVATE to start chatting' : 'Add a model under Settings, Accounts to start chatting',
+            placeholderNoProviders: signedOut ? 'Sign in to chat' : stopped ? 'Sign in again to start chatting' : held && pwSignInFirst ? 'Sign piko in to start chatting' : held ? 'Choose a model to start chatting' : signInFirst ? 'Sign in with ACTIVATE to start chatting' : 'Add a model under Settings, Accounts to start chatting',
           },
         },
       }}
@@ -743,6 +751,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && <PWCodeModelNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeGoneNotice conversationId={activeId} said={pw.gone} moved={pw.moved} />}
           {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
+          {activeId && !signedOut && pw.shown && <OwnChat conversationId={activeId}><SignInAtOpen key={`${activeId}/${pw.machine}`} conversationId={activeId} machine={pw.machine} /></OwnChat>}
+          {!showAttachments && !showManage && !pw.shown && <PWCodeUnsentDetail conversationId={activeId} />}
           {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /></OwnChat>}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />

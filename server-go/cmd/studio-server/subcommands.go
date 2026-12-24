@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"sort"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // A subcommand runs the binary as a helper process in place of the server:
@@ -48,6 +51,11 @@ func dispatchSubcommand() (int, bool) {
 	c, ok := subcommands[os.Args[1]]
 	if !ok {
 		return 0, false
+	}
+	// A program the server started collects garbage before its share of
+	// the Studio's memory limit (internal/memlimit) runs out.
+	if l := memlimit.Tool(); l > 0 {
+		debug.SetMemoryLimit(int64(l / 10 * 8))
 	}
 	return c.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr), true
 }

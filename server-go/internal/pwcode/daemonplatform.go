@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -63,9 +64,9 @@ func (e *PlatformError) Error() string {
 		return "pw on " + where + " is signed in to " + e.Daemon + "; this Studio uses " + studio + ". Run pw auth " + e.Studio + " there."
 	}
 	if e.Daemon == "" {
-		return "pw code on " + where + " does not say which ACTIVATE platform it runs on; this Studio uses " + studio + "."
+		return "piko on " + where + " does not say which ACTIVATE platform it runs on; this Studio uses " + studio + "."
 	}
-	return "pw code on " + where + " runs on " + e.Daemon + "; this Studio uses " + studio + "."
+	return "piko on " + where + " runs on " + e.Daemon + "; this Studio uses " + studio + "."
 }
 
 // Unwrap gives the routes the status and the words to answer with.
@@ -135,8 +136,10 @@ type platformSeen struct {
 	pid   int
 	host  string
 	until time.Time
-	// unread is whether the pid's process could not be read.
+	// unread is whether the pid's process could not be read, and lost the
+	// connection for it that was dropped, if that is why.
 	unread bool
+	lost   *pwssh.DroppedError
 	// wrong is the daemon's last refusal, for a list that asks nothing.
 	wrong   *PlatformError
 	wrongAt time.Time
@@ -177,7 +180,7 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 	seen := s.platforms.at(at.id())
 	seen.mu.Lock()
 	defer seen.mu.Unlock()
-	seen.unread = false
+	seen.unread, seen.lost = false, nil
 	host := platform.NormalPlatformHost(jsonv.Str(jsonv.Path(st, "platformHost")))
 	if host == "" {
 		host = s.daemonHost(ctx, at, st, seen)
@@ -192,6 +195,9 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if seen.lost != nil {
+		return droppedError(seen.lost)
 	}
 	seen.wrong, seen.wrongAt = &PlatformError{Site: at.resource, Daemon: host, Studio: studio, unread: seen.unread}, time.Now()
 	return seen.wrong
@@ -272,7 +278,7 @@ func (s *Service) daemonHost(ctx context.Context, at daemonAt, st *jsonv.Object,
 		f = parseProcess(out)
 	}
 	if err != nil {
-		seen.pid, seen.unread = 0, true
+		seen.pid, seen.unread, seen.lost = 0, true, pwssh.Of(err)
 		s.logUnknown(at, "its process could not be read: "+err.Error())
 		return ""
 	}
@@ -386,7 +392,20 @@ func (s *Service) readWindowsProcess(ctx context.Context, pid int) (string, erro
 }
 
 // run is a command's output on another machine, over pw ssh as the viewer.
+// It only reads.
 func (s *Service) run(ctx context.Context, at daemonAt, command string) (string, error) {
+	// Past a request that gave up, so the next one finds the answer kept.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	defer cancel()
+	out := ""
+	err := pwssh.Do(ctx, func() (err error) {
+		out, err = s.runOnce(ctx, at, command)
+		return err
+	})
+	return out, err
+}
+
+func (s *Service) runOnce(ctx context.Context, at daemonAt, command string) (string, error) {
 	s.bridges.mu.Lock()
 	start := s.bridges.command
 	s.bridges.mu.Unlock()
@@ -398,12 +417,12 @@ func (s *Service) run(ctx context.Context, at daemonAt, command string) (string,
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	// Past a request that gave up, so the next one finds the answer kept.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
-	defer cancel()
 	select {
 	case err := <-done:
 		if err != nil {
+			if d := pwssh.Dropped(at.resource, said.String()); d != nil && out.Len() == 0 {
+				return "", d
+			}
 			if l := lastLine(said.String()); l != "" {
 				err = errors.New(l)
 			}
@@ -548,9 +567,9 @@ func elapsed(s string) (int64, bool) {
 }
 
 var (
-	// daemonRe is a pw code daemon's command line; pw names its version in
-	// it ("pw code[v8.1.2] daemon run").
-	daemonRe = regexp.MustCompile(`^(.*\S)\s+code(?:\[[^\]]*\])? daemon run(?:\s+(.*))?$`)
+	// daemonRe is a piko daemon's command line, started as pw piko or as pw
+	// code; pw names its version in it ("pw code[v8.1.2] daemon run").
+	daemonRe = regexp.MustCompile(`^(.*\S)\s+(?:code|piko)(?:\[[^\]]*\])? daemon run(?:\s+(.*))?$`)
 	flagRe   = regexp.MustCompile(`(?:^|\s)--(context|platform-host)(?:=|\s+)(\S+)`)
 )
 
@@ -681,7 +700,7 @@ func (f process) unknown(node string) string {
 // logUnknown says in the Studio's log why a daemon's platform is not known.
 func (s *Service) logUnknown(at daemonAt, why string) {
 	if s.ownLog != nil {
-		s.ownLog.Warn("pw code: the platform of the daemon there is not known", "machine", at.resource, "why", why)
+		s.ownLog.Warn("piko: the platform of the daemon there is not known", "machine", at.resource, "why", why)
 	}
 }
 
@@ -739,10 +758,10 @@ func statusOn(w io.Writer, rd *bufio.Reader) (*jsonv.Object, error) {
 		return nil, err
 	}
 	if res.Close || rd.Buffered() > 0 {
-		return nil, errors.New("the pw code daemon closed the connection it was asked on")
+		return nil, errors.New("the piko daemon closed the connection it was asked on")
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the pw code daemon gave no status (%d)", res.StatusCode)
+		return nil, fmt.Errorf("the piko daemon gave no status (%d)", res.StatusCode)
 	}
 	v, _ := jsonv.Decode(b)
 	if o := jsonv.Obj(v); o != nil {
@@ -762,7 +781,7 @@ func (e *SessionsError) Error() string {
 	if e.Sessions == 1 {
 		what = "session that would end"
 	}
-	return "pw code has " + strconv.Itoa(e.Sessions) + " live " + what + "."
+	return "piko has " + strconv.Itoa(e.Sessions) + " live " + what + "."
 }
 
 func (e *SessionsError) Unwrap() error { return apierr.New(http.StatusConflict, "%s", e.Error()) }
@@ -786,7 +805,7 @@ func (s *Service) Restart(ctx context.Context, c Client, agreed int) (*jsonv.Obj
 		// Asking does not start one.
 		c = s.RemoteIfRunning(rc.resource, rc.key)
 	} else if !s.IsLocal(c) {
-		return nil, apierr.New(http.StatusConflict, "pw code there is not restarted from the Studio.")
+		return nil, apierr.New(http.StatusConflict, "piko there is not restarted from the Studio.")
 	} else {
 		// The account's is stopped only where the Studio can have none of
 		// its own.
@@ -818,7 +837,7 @@ func (s *Service) Restart(ctx context.Context, c Client, agreed int) (*jsonv.Obj
 				break // Another took its place already.
 			}
 			if time.Now().After(until) {
-				return nil, apierr.New(http.StatusBadGateway, "pw code did not stop within a minute. Try again in a moment.")
+				return nil, apierr.New(http.StatusBadGateway, "piko did not stop within a minute. Try again in a moment.")
 			}
 			select {
 			case <-ctx.Done():

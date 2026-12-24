@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -320,20 +322,49 @@ func (e *Engine) RunPlan(ctx context.Context, p *gufi.Planner, l libraries.Libra
 	return res, nil
 }
 
-func readsWords(plan gufi.Plan) bool {
+func readsWords(plan gufi.Plan) bool { return planNames(plan, wordsRe) }
+
+// textRe is every table of an index that holds text of files, or numbers
+// made from it: words, gchunks and gvec with the tables sqlite keeps for
+// them, and GUFI's external databases.
+var textRe = regexp.MustCompile(`(?i)word|chunk|gvec|ext_|extdb`)
+
+type administersKey struct{}
+
+// Administers marks ctx as the request of a person who administers the
+// Studio.
+func Administers(ctx context.Context) context.Context {
+	return context.WithValue(ctx, administersKey{}, true)
+}
+
+// textWaits is the gap of a query that reads the main library's text while
+// its index is not yet in step with the rule links are opened by
+// (app.LinksInStep), and nil for an administrator's.
+func (e *Engine) textWaits(ctx context.Context, l libraries.Library, plan gufi.Plan) *libraries.Omission {
+	if l.IndexRoot != e.GufiIndex || ctx.Value(administersKey{}) != nil || !planNames(plan, textRe) || app.LinksInStep(e.IndexBase) {
+		return nil
+	}
+	return &libraries.Omission{ID: l.ID, Label: l.Label, Reason: "its index is being updated, so its text cannot be queried until that is done"}
+}
+
+// planNames says whether a statement of plan matches re.
+func planNames(plan gufi.Plan, re *regexp.Regexp) bool {
 	stmts := append([]string{plan.Stages.I, plan.Stages.E, plan.Stages.K, plan.Stages.J, plan.Stages.G}, plan.Stages.X...)
 	for _, c := range plan.Stages.C {
 		stmts = append(stmts, c[1])
 	}
 	for _, s := range stmts {
-		if wordsRe.MatchString(s) {
+		if re.MatchString(s) {
 			return true
 		}
 	}
 	return false
 }
 
-func (e *Engine) queryGap(l libraries.Library, plan gufi.Plan) *libraries.Omission {
+func (e *Engine) queryGap(ctx context.Context, l libraries.Library, plan gufi.Plan) *libraries.Omission {
+	if wait := e.textWaits(ctx, l, plan); wait != nil {
+		return wait
+	}
 	gap := e.Reg.Gap(l, false, false)
 	if gap != nil && !gap.Partial {
 		return gap
@@ -525,7 +556,7 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		if err != nil {
 			return nil, err
 		}
-		if gap := e.queryGap(l, plan); gap != nil {
+		if gap := e.queryGap(ctx, l, plan); gap != nil {
 			if !gap.Partial {
 				return nil, apierr.New(409, "%s cannot be queried: %s", gap.Label, gap.Reason)
 			}
@@ -560,7 +591,7 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		all = append(all, planned{l, p, plan})
 	}
 	for _, x := range all {
-		gap := e.queryGap(x.l, x.plan)
+		gap := e.queryGap(ctx, x.l, x.plan)
 		if gap != nil {
 			om.Add(*gap)
 		}

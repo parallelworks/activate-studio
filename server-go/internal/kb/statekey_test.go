@@ -69,12 +69,12 @@ func TestPreviewCopiesAreKeptPerOwner(t *testing.T) {
 		r.Header.Set("X-Test-Owner", owner)
 		return r
 	}
-	if _, _, abs, err := m.previewSource(req(ada), true); err != nil {
+	if _, _, abs, err := previewed(m, req(ada), true); err != nil {
 		t.Fatal(err)
 	} else if b, _ := os.ReadFile(abs); string(b) != "%PDF-1.4 ada's" {
 		t.Fatalf("ada's copy holds %q", b)
 	}
-	if _, _, abs, err := m.previewSource(req(bob), false); err == nil {
+	if _, _, abs, err := previewed(m, req(bob), false); err == nil {
 		b, _ := os.ReadFile(abs)
 		t.Fatalf("bob was served %s (%q)", abs, b)
 	}
@@ -102,4 +102,14 @@ func TestLibraryLabelsArePerOwner(t *testing.T) {
 	if e, ok := l.EntriesForIndexRoot(bob.IndexRoot); !ok || len(e) != 1 {
 		t.Fatalf("bob's by index root: %v %v", e, ok)
 	}
+}
+
+// previewed is previewSource's file by its library, path and place.
+func previewed(m *Module, r *http.Request, fresh bool) (Library, string, string, error) {
+	s, err := m.previewSource(r, fresh)
+	if err != nil {
+		return Library{}, "", "", err
+	}
+	defer s.Close()
+	return s.Lib, s.Rel, s.Abs, nil
 }

@@ -7,7 +7,7 @@ import (
 
 // The requests a Studio page may send a pw code session it shows, by
 // method and the route's suffix after /v1/sessions/{id} (the platform's
-// /api/code/machines/{machine}/sessions/{id}): what @parallelworks/code's
+// /api/code/machines/{machine}/sessions/{id}): what @parallelworks/piko's
 // session view calls, as PW Code on the web's session page calls it, and
 // what the platform relays. That is reading the session and following it,
 // talking to it and its subagents, answering it, its settings, its goal,

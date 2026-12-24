@@ -25,7 +25,8 @@ var ClaudeCode *ClaudeCodePolicy
 // one (no sign-in, not deployed by the platform) and off elsewhere, since a
 // shared or hosted Studio serves people who may not use Anthropic; a person
 // whose pw code already had Claude Code accounts when the Studio first
-// looked keeps them, so nobody loses access without being told. Those
+// looked, there or on another of their machines, keeps them, so nobody
+// loses access without being told. Those
 // people are kept in claude-code-in-use.json beside the index.
 type ClaudeCodePolicy struct {
 	// Mode is the effective claudeCodeAccounts.
@@ -36,8 +37,8 @@ type ClaudeCodePolicy struct {
 	mu       sync.Mutex
 	read     bool
 	users    map[string]string
-	// checked is when each person's pw code was last asked, so it is not
-	// asked on every request.
+	// checked is when each person's pw code was last asked, here and on
+	// their other machines, so it is not asked on every request.
 	checked map[string]time.Time
 }
 
@@ -94,7 +95,15 @@ func (p *ClaudeCodePolicy) Off(viewer string) string {
 // ShouldLook says whether to ask the person's pw code if it has Claude
 // Code accounts: only where auto would turn them off for someone not yet
 // known to use them, and at most every ten minutes.
-func (p *ClaudeCodePolicy) ShouldLook(viewer string) bool {
+func (p *ClaudeCodePolicy) ShouldLook(viewer string) bool { return p.shouldLook(viewer, "") }
+
+// ShouldLookElsewhere is ShouldLook for the person's other machines, which
+// ACTIVATE lists.
+func (p *ClaudeCodePolicy) ShouldLookElsewhere(viewer string) bool {
+	return p.shouldLook(viewer, "elsewhere\x00")
+}
+
+func (p *ClaudeCodePolicy) shouldLook(viewer, where string) bool {
 	if p == nil || p.Mode() != "auto" || p.Personal() {
 		return false
 	}
@@ -104,10 +113,10 @@ func (p *ClaudeCodePolicy) ShouldLook(viewer string) bool {
 	if _, ok := p.users[viewer]; ok {
 		return false
 	}
-	if at, ok := p.checked[viewer]; ok && time.Since(at) < 10*time.Minute {
+	if at, ok := p.checked[where+viewer]; ok && time.Since(at) < 10*time.Minute {
 		return false
 	}
-	p.checked[viewer] = time.Now()
+	p.checked[where+viewer] = time.Now()
 	return true
 }
 
@@ -163,7 +172,7 @@ func Viewer(ctx context.Context) string {
 func ClaudeCodeOff(ctx context.Context) string { return ClaudeCode.Off(Viewer(ctx)) }
 
 // IsClaudeModel says the model runs on a Claude Code account, as
-// @parallelworks/code's isClaudeModel does.
+// @parallelworks/piko's isClaudeModel does.
 func IsClaudeModel(model string) bool { return strings.HasPrefix(model, "claude-code/") }
 
 // ClaudeCodeRefused is the refusal (403) of a session start or a settings

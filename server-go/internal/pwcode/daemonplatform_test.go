@@ -50,6 +50,9 @@ func TestProcessPlatform(t *testing.T) {
 	}{
 		{"--context", process{args: "/usr/bin/pw code daemon run --context theirs"}, otherHost, true},
 		{"--context=", process{args: "pw code[v8.1.2] daemon run --context=mine"}, studioHost, true},
+		{"started as pw piko", process{args: "/usr/bin/pw piko daemon run --context theirs"}, otherHost, true},
+		{"as pw piko, its version named", process{args: "pw piko[v8.4.0] daemon run --context=mine"}, studioHost, true},
+		{"another program's daemon", process{args: "pw pikoo daemon run --context mine"}, "", false},
 		{"--context before code", process{args: "pw --context theirs code daemon run", env: true}, otherHost, true},
 		{"--context the CLI does not have", process{args: "pw code daemon run --context gone"}, "", true},
 		{"--platform-host wins", process{args: "pw code daemon run --context theirs --platform-host https://Studio.Example/"}, studioHost, true},
@@ -126,9 +129,6 @@ func TestParseProcess(t *testing.T) {
 // The script reads a real process on this computer: its command line, its
 // start and what its environment says, and no credential.
 func TestReadsAProcess(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no sh")
-	}
 	dir := t.TempDir()
 	cred := filepath.Join(dir, ".credentials")
 	os.WriteFile(cred, []byte(`{"currentIdentity":"mine","identities":{"mine":{"server":"https://studio.example"},"theirs":{"server":"https://other.example"}}}`), 0o600)
@@ -146,7 +146,9 @@ func TestReadsAProcess(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		return cmd.Process.Pid
 	}
-	s := New(newPlatform(t, nil))
+	// Windows tells no other process's environment, so the Studio reads its
+	// own credentials file there: the same one, as for a daemon of this user.
+	s := New(newPlatform(t, map[string]string{"PW_CREDENTIALS_DIR": dir}))
 	s.checkPlatform = true
 	host := func(pid int) string {
 		return s.daemonHost(context.Background(), daemonAt{}, jsonv.NewObject("pid", float64(pid)), &platformSeen{})
@@ -303,9 +305,9 @@ func TestRefusesAnotherPlatform(t *testing.T) {
 		if got := d.asked(); len(got) != 0 {
 			t.Fatalf("the daemon was sent %v", got)
 		}
-		want := "pw code on this computer runs on other.example; this Studio uses studio.example."
+		want := "piko on this computer runs on other.example; this Studio uses studio.example."
 		if host == "" {
-			want = "pw code on this computer does not say which ACTIVATE platform it runs on; this Studio uses studio.example."
+			want = "piko on this computer does not say which ACTIVATE platform it runs on; this Studio uses studio.example."
 		}
 		if pe := s.LastRefused(s.Local()); pe == nil || pe.Error() != want {
 			t.Fatal(pe)
@@ -411,7 +413,7 @@ func TestRemoteRefusesAnotherPlatform(t *testing.T) {
 			t.Fatalf("the daemon was sent %s", got)
 		}
 	}
-	if pe := s.LastRefused(c); pe == nil || !strings.HasPrefix(pe.Error(), "pw code on cluster-a does not say") {
+	if pe := s.LastRefused(c); pe == nil || !strings.HasPrefix(pe.Error(), "piko on cluster-a does not say") {
 		t.Fatal(pe)
 	}
 	os.WriteFile(hostFile, []byte(studioHost), 0o644)

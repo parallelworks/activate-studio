@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startEffortPreference } from '@parallelworks/code'
+import { startEffortPreference } from '@parallelworks/piko'
 import { type BoundSetting, EffortPicker } from '@parallelworks/ui/ai'
 
 // pw code's picker itself is the package's (AgentModelControls); here it
@@ -17,7 +17,7 @@ vi.mock('../src/code/AgentModelControls', () => ({
   ),
 }))
 vi.mock('../src/pwcode/PWCodeSession', () => ({ PwCodeWords: ({ children }: { children: React.ReactNode }) => <>{children}</> }))
-vi.mock('../src/pwcode/session/usePlatformModels', () => ({ usePlatformModels: () => undefined }))
+vi.mock('../src/pwcode/session/usePlatformModels', () => ({ useOnlyHeldModel: () => '', usePlatformModels: () => undefined }))
 
 import { setEffort } from '../src/labelScope'
 import { ComposerEngineSlot } from '../src/pwcode/NewChatModel'
@@ -39,8 +39,8 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); document.body.innerHTML = '' })
 
-describe('a new pw code chat, before its first message', () => {
-  it('offers pw code\'s models from the start, from the model Settings names, and the first message carries the pick', async () => {
+describe('a new piko chat, before its first message', () => {
+  it('offers piko\'s models from the start, from the model Settings names, and the first message carries the pick', async () => {
     render(<ComposerEngineSlot conversationId={null} hasSession={false} />, { container: canvas.appendChild(document.createElement('div')) })
     const picker = await screen.findByRole('button', { name: 'claude-code/haiku' })
     await waitFor(() => expect(picker).toHaveAttribute('data-ready', 'true'))
@@ -123,13 +123,26 @@ describe('a new pw code chat, before its first message', () => {
       act(() => setStart('c12', {}))
       expect(await screen.findByRole('button', { name: 'inference-server/lab/m1' })).toBeInTheDocument()
     })
-    it('is the one Settings names where it names one', async () => {
-      engine = { model: 'claude-code/haiku', lastModel: '', lastAllocation: '' }
+    it('is the one Settings names only where the person has chosen none, or theirs does not run there', async () => {
+      engine = { model: 'me:openai/gpt-4.1', lastModel: 'claude-code/haiku', lastAllocation: '' }
       show('c10')
       expect(await screen.findByRole('button', { name: 'claude-code/haiku' })).toBeInTheDocument()
+      act(() => setStart('c10', { machine: { id: 'm2', claudeInstalled: false } }))
+      expect(await screen.findByRole('button', { name: 'me:openai/gpt-4.1' })).toBeInTheDocument()
+      act(() => setStart('c10', {}))
+      engine = { ...engine, lastModel: '' }
+      await act(async () => { await readEngine('c10') })
+      expect(await screen.findByRole('button', { name: 'me:openai/gpt-4.1' })).toBeInTheDocument()
+    })
+    it('is kept as it is picked, before any message', async () => {
+      show('c11')
+      await screen.findByRole('button', { name: 'me:openai/gpt-5' })
+      fireEvent.click(screen.getByRole('button', { name: 'both' }))
+      const kept = vi.mocked(fetch).mock.calls.filter(([u, i]) => u === '/api/chat/pwcode/model' && i?.method === 'PUT').map(([, i]) => JSON.parse(String(i?.body)))
+      expect(kept.at(-1)).toEqual({ model: 'org:openai/gpt-5', allocation: 'alloc-2', machine: 'studio' })
     })
   })
-  it('offers pw code\'s own effort slider until there is a session, and the Studio\'s menu only to the Studio assistant', async () => {
+  it('offers piko\'s own effort slider until there is a session, and the Studio\'s menu only to the Studio assistant', async () => {
     const { rerender } = render(<ComposerEngineSlot conversationId="c9" hasSession={false} />, { container: canvas.appendChild(document.createElement('div')) })
     // Nothing chosen: pw code's own default, high. The chat's own choice for
     // the Studio assistant is not pw code's.

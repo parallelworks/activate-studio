@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -40,6 +41,10 @@ func signInStudio(t *testing.T, f *fakePW, env ...string) *Module {
 		t.Fatal(err)
 	}
 	m.forgetPWCodeAvailability("")
+	// pw code on the cluster is signed in, unless a test says otherwise.
+	pwSites().Daemon.SetSignInSpawn(func(resource, key string) *exec.Cmd {
+		return exec.Command("sh", "-c", `echo "$1"; echo "@@studio-whoami 0"`, "who", "cy")
+	})
 	return m
 }
 
@@ -78,7 +83,7 @@ func notesOf(c *conversations.Conversation) []conversations.Message {
 
 // pwChat is a chat of owner's that pw code answered.
 func pwChat(m *Module, owner string) *conversations.Conversation {
-	ask, said := "a question", "pw code's answer"
+	ask, said := "a question", "piko's answer"
 	return m.Conv.CreateWith(nil, owner, []conversations.Message{
 		{ID: "u1", Role: "user", Content: &ask},
 		{ID: "pwc-1", Role: "assistant", Content: &said, ParentID: sp("u1")},
@@ -97,12 +102,12 @@ func TestPWCodeIsNeverTheStudiosOwnForAPersonWithoutActivate(t *testing.T) {
 	// starts on the Studio assistant.
 	v := m.engineState(as("bob", "GET", "/api/chat/engine", ""), nil, enginePWCode)
 	if !strings.Contains(v.why, "runs as you") || v.newChat != engineStudio || v.current != engineStudio {
-		t.Errorf("bob is offered pw code: %+v", v)
+		t.Errorf("bob is offered piko: %+v", v)
 	}
 	// A message that picks pw code is refused.
 	c := m.Conv.CreateWith(nil, "bob", nil, nil)
 	if out := sendAs(t, m, "bob", c.ID, "u1", "", `"engine":"pwcode",`); !strings.Contains(out, "runs as you") || !strings.Contains(out, "event: error") {
-		t.Errorf("bob's pick of pw code was not refused: %.300s", out)
+		t.Errorf("bob's pick of piko was not refused: %.300s", out)
 	}
 	// Nor the target, the daemon or the session view's routes.
 	var ae *apierr.Error
@@ -118,13 +123,13 @@ func TestPWCodeIsNeverTheStudiosOwnForAPersonWithoutActivate(t *testing.T) {
 		t.Errorf("anonymous: %q", why)
 	}
 	if f.calls != 0 || len(f.created) != 0 || len(f.messages) != 0 {
-		t.Errorf("the Studio's own pw code was reached: %d calls, %d sessions, %q", f.calls, len(f.created), f.messages)
+		t.Errorf("the Studio's own piko was reached: %d calls, %d sessions, %q", f.calls, len(f.created), f.messages)
 	}
 
 	// cy, signed in with ACTIVATE, is offered pw code, on the Studio's
 	// cluster.
 	if v := m.engineState(as("cy", "GET", "/api/chat/engine", ""), nil, ""); v.why != "" || v.newChat != enginePWCode {
-		t.Errorf("cy is not offered pw code: %+v", v)
+		t.Errorf("cy is not offered piko: %+v", v)
 	}
 	if _, site, err := m.pwcodeDaemon(as("cy", "GET", "/", "")); err != nil || site != "testcluster" {
 		t.Errorf("cy daemon: %s %v", site, err)
@@ -142,7 +147,7 @@ func TestAPersonPWCodeIsNotForGetsTheStudioAssistant(t *testing.T) {
 	c := pwChat(m, "bob")
 	out := sendAs(t, m, "bob", c.ID, "u2", "pwc-1", "")
 	if strings.Contains(out, "event: error") || !strings.Contains(out, "event: engine_fallback") || !strings.Contains(out, "event: done") {
-		t.Fatalf("bob's pw code chat was not answered by the Studio assistant: %.600s", out)
+		t.Fatalf("bob's piko chat was not answered by the Studio assistant: %.600s", out)
 	}
 	got := m.Conv.Get(c.ID)
 	notes := notesOf(got)
@@ -154,7 +159,7 @@ func TestAPersonPWCodeIsNotForGetsTheStudioAssistant(t *testing.T) {
 		t.Errorf("the note is not right after the Studio assistant's reply: %+v", got.Messages)
 	}
 	text := note.Text()
-	if want := "pw code is not available to you here, so the Studio answered. Sign in with ACTIVATE under [Settings, Accounts](#view=settings:accounts?open=activate&note=engine) to switch back."; text != want {
+	if want := "piko is not available to you here, so the Studio answered. Sign in with ACTIVATE under [Settings, Accounts](#view=settings:accounts?open=activate&note=engine) to switch back."; text != want {
 		t.Errorf("note:\n got %q\nwant %q", text, want)
 	}
 	if got.Engine != engineStudio || got.AnsweredBy() != engineStudio {
@@ -177,7 +182,7 @@ func TestAPersonPWCodeIsNotForGetsTheStudioAssistant(t *testing.T) {
 	// A new chat whose last choice was pw code: the same.
 	fresh := m.Conv.CreateWith(nil, "bob", nil, nil)
 	if out := sendAs(t, m, "bob", fresh.ID, "u1", "", `"newChatEngine":"pwcode",`); !strings.Contains(out, "engine_fallback") || strings.Contains(out, "event: error") {
-		t.Errorf("new chat, pw code chosen last: %.300s", out)
+		t.Errorf("new chat, piko chosen last: %.300s", out)
 	}
 	if n := len(notesOf(m.Conv.Get(fresh.ID))); n != 1 {
 		t.Errorf("new chat notes: %d", n)
@@ -186,7 +191,7 @@ func TestAPersonPWCodeIsNotForGetsTheStudioAssistant(t *testing.T) {
 	// A message that picks pw code still gets the error, and no note.
 	c2 := pwChat(m, "bob")
 	if out := sendAs(t, m, "bob", c2.ID, "u2", "pwc-1", `"engine":"pwcode",`); !strings.Contains(out, "event: error") || strings.Contains(out, "engine_fallback") {
-		t.Errorf("an explicit pick of pw code: %.300s", out)
+		t.Errorf("an explicit pick of piko: %.300s", out)
 	}
 	if n := len(notesOf(m.Conv.Get(c2.ID))); n != 0 {
 		t.Errorf("explicit pick notes: %d", n)
@@ -194,10 +199,10 @@ func TestAPersonPWCodeIsNotForGetsTheStudioAssistant(t *testing.T) {
 	// So does a switch to pw code.
 	r := as("bob", "PUT", "/", `{"engine":"pwcode"}`)
 	if why, _ := m.pwcodeWhyFor(r, m.Conv.Get(c2.ID)); why == "" {
-		t.Errorf("bob may switch to pw code")
+		t.Errorf("bob may switch to piko")
 	}
 	if f.calls != 0 || len(f.created) != 0 {
-		t.Errorf("pw code was reached for bob: %d calls, %d sessions", f.calls, len(f.created))
+		t.Errorf("piko was reached for bob: %d calls, %d sessions", f.calls, len(f.created))
 	}
 
 	// cy, signed in with ACTIVATE: her pw code chat goes to pw code as
@@ -210,7 +215,7 @@ func TestAPersonPWCodeIsNotForGetsTheStudioAssistant(t *testing.T) {
 		t.Errorf("cy's chat: %.300s", out)
 	}
 	if len(notesOf(m.Conv.Get(cc.ID))) != 0 || m.Conv.Get(cc.ID).Engine != enginePWCode {
-		t.Errorf("cy's chat is not pw code's: %q", m.Conv.Get(cc.ID).Engine)
+		t.Errorf("cy's chat is not piko's: %q", m.Conv.Get(cc.ID).Engine)
 	}
 }
 
@@ -226,7 +231,7 @@ func TestTheSettingOfPWCodeFallsBackForAPersonItIsNotFor(t *testing.T) {
 	}
 	fresh := m.Conv.CreateWith(nil, "bob", nil, nil)
 	if out := sendAs(t, m, "bob", fresh.ID, "u1", "", ""); !strings.Contains(out, "engine_fallback") || strings.Contains(out, "event: error") {
-		t.Errorf("new chat, pw code the setting: %.300s", out)
+		t.Errorf("new chat, piko the setting: %.300s", out)
 	}
 }
 
@@ -241,7 +246,7 @@ func TestARelayedChatsNoteSaysTheSessionRunsOn(t *testing.T) {
 		t.Fatalf("relayed chat: %.300s", out)
 	}
 	notes := notesOf(m.Conv.Get(c.ID))
-	if len(notes) != 1 || !strings.Contains(notes[0].Text(), "The pw code session on lab-box keeps running there, and does not see this reply.") {
+	if len(notes) != 1 || !strings.Contains(notes[0].Text(), "The piko session on lab-box keeps running there, and does not see this reply.") {
 		t.Errorf("relayed note: %+v", notes)
 	}
 }
@@ -264,19 +269,19 @@ func TestASingleUserStudioWithoutActivateFallsBackButNotWhenPWCodeIsDown(t *test
 
 	// pw code did not start: not a fallback.
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
-	notOffered(m, "pw code did not start here: no daemon")
+	notOffered(m, "piko did not start here: no daemon")
 	c2 := pwChat(m, "")
 	if out := sendAs(t, m, "", c2.ID, "u2", "pwc-1", ""); !strings.Contains(out, "event: error") || strings.Contains(out, "engine_fallback") {
-		t.Errorf("pw code down: %.300s", out)
+		t.Errorf("piko down: %.300s", out)
 	}
 	if n := len(notesOf(m.Conv.Get(c2.ID))); n != 0 {
-		t.Errorf("pw code down notes: %d", n)
+		t.Errorf("piko down notes: %d", n)
 	}
 }
 
 // pw code is not told of a fallback note: it is about pw code, not for it.
 func TestPWCodeIsNotToldTheFallbackNote(t *testing.T) {
-	ask, said, note := "a question", "Studio's answer", "pw code is not available to you here, so the Studio answered."
+	ask, said, note := "a question", "Studio's answer", "piko is not available to you here, so the Studio answered."
 	c := &conversations.Conversation{Messages: []conversations.Message{
 		{ID: "u1", Role: "user", Content: &ask},
 		{ID: "a1", Role: "assistant", Content: &said},

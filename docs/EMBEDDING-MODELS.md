@@ -189,7 +189,8 @@ computed from.
 
 The walk reads `studio_vectors` per configured model: one statement per
 model, matched by exact name and dimensions, its distance fused by rank
-with the others. A folder without the table (an index from before this
+with the others. The statement picks the model's nearest passages among
+those of the folder's files, then matches only these to their files. A folder without the table (an index from before this
 pass, or a library on the offline model alone) is passed over by a guarded
 walk; on a GUFI before `--internal-copy` the missing table is reported for
 that folder, and the per-model inserts come last so the folder's other

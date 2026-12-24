@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { IntlProvider } from 'use-intl'
-import { loadPwCodeMessages, type PwCodeMessages, type PwCodeSessionGoal } from '@parallelworks/code'
+import { loadPwCodeMessages, type PwCodeMessages, type PwCodeSessionGoal } from '@parallelworks/piko'
 import type { ReactNode } from 'react'
 
 const hooks = vi.hoisted(() => ({ goal: null as unknown, useSessionGoal: vi.fn() }))
-vi.mock('@parallelworks/code', async original => ({
-  ...(await original<typeof import('@parallelworks/code')>()),
+vi.mock('@parallelworks/piko', async original => ({
+  ...(await original<typeof import('@parallelworks/piko')>()),
   useSessionGoal: (...args: unknown[]) => {
     hooks.useSessionGoal(...args)
     return hooks.goal
@@ -130,7 +130,7 @@ describe('The background hint', () => {
   const part = { type: 'tool_call', id: 't1', name: 'Bash', status: 'running', args: {} } as never
   const message = { id: 'm1', role: 'assistant', content: '' } as never
 
-  it('draws nothing in a chat with no session, even without pw code strings', () => {
+  it('draws nothing in a chat with no session, even without piko strings', () => {
     const { container } = render(<BackgroundCommandHint part={part} message={message} />)
     expect(container).toBeEmptyDOMElement()
   })

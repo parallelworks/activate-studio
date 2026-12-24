@@ -1,4 +1,4 @@
-import { startEffortPreference } from '@parallelworks/code'
+import { startEffortPreference } from '@parallelworks/piko'
 import { EFFORT_WORDS } from '../labelScope'
 
 // The model a new pw code chat runs on, picked in its composer before the
@@ -25,8 +25,23 @@ export function pickModel(conversationId: string | null | undefined, change: Par
   window.dispatchEvent(new CustomEvent(EVENT))
 }
 
-/** Forgets the pick: the chat is to start on another machine, whose models
- *  are its own. */
+/** Keeps the person's pick for their next new chats, in any browser (server-go
+ *  chat, pwcodelast.go), as it is made: a page loaded again before the first
+ *  message starts with it. machine is the one the chat is set to start on.
+ *  Nothing is said of a failure: the first message carries the pick anyway. */
+export async function rememberPick(pick: NewChatPick, machine: string): Promise<boolean> {
+  if (!pick.model) return false
+  try {
+    const r = await fetch('/api/chat/pwcode/model', {
+      method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: pick.model, ...(pick.allocation != null ? { allocation: pick.allocation } : {}), machine }),
+    })
+    return r.ok
+  } catch { return false }
+}
+
+/** Forgets the pick: the chat is to start on another machine, which does
+ *  not run it. */
 export function clearModelPick(conversationId: string | null | undefined): void {
   picks.delete(conversationId ?? NEW_CHAT)
   window.dispatchEvent(new CustomEvent(EVENT))

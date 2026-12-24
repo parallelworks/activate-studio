@@ -28,7 +28,9 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
@@ -71,11 +73,19 @@ func child(sub, override string) (string, []string, error) {
 // file that failed are counted as the job's warnings. It runs in a process
 // group of its own, so stopping the job stops its workers too.
 func (c *jobCtx) runTool(ph *phaseH, t tool) ([]string, error) {
+	out, _, err := c.runToolR(ph, t)
+	return out, err
+}
+
+// runToolR is runTool, with the tool run, which says whether the server
+// stopped it for the memory limit.
+func (c *jobCtx) runToolR(ph *phaseH, t tool) ([]string, *running, error) {
 	r, err := c.startTool(t, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return c.waitTool(ph.progressFn(), t, r)
+	out, err := c.waitTool(ph.progressFn(), t, r)
+	return out, r, err
 }
 
 // progressFn is ph's progress, nil for none.
@@ -91,6 +101,16 @@ type running struct {
 	cmd            *exec.Cmd
 	stdin          io.WriteCloser // nil unless asked for
 	stdout, stderr io.ReadCloser
+	mem            *memlimit.Handle
+}
+
+// memStopped is the stop of tool run r for the memory limit
+// (memlimit.Govern), if the server stopped it.
+func (r *running) memStopped() (memlimit.Stop, bool) {
+	if r == nil {
+		return memlimit.Stop{}, false
+	}
+	return r.mem.Stopped()
 }
 
 func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
@@ -113,9 +133,19 @@ func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
 	if r.stderr, err = cmd.StderrPipe(); err != nil {
 		return nil, err
 	}
+	// The extraction and embedding passes are run again with fewer
+	// workers when stopped, so the server stops them first; GUFI's is
+	// not.
+	class := memlimit.Work
+	if t.name == "extract" || t.name == "embed" {
+		class = memlimit.Index
+	}
+	r.mem = memlimit.Track(class)
+	memlimit.Prepare(cmd, class)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("%s: %s", t.name, err.Error())
 	}
+	r.mem.Started(cmd.Process.Pid)
 	return r, nil
 }
 
@@ -469,7 +499,7 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	// GUFI built under Cygwin splits paths on "/" only: given C:\kb it
 	// named the tree it wrote "C:\kb" instead of "kb".
 	args = append(args, "--skip-file", ix.P.SkipFile, filepath.ToSlash(src), filepath.ToSlash(dest))
-	_, err := c.runTool(nil, tool{
+	gufi := tool{
 		name: "gufi_dir2index", cmd: filepath.Join(ix.P.GufiBin, "gufi_dir2index"), args: args, env: ix.gufiEnv(nil, false),
 		onDenied: func(paths []string) {
 			paths = slices.DeleteFunc(paths, staging.In)
@@ -492,7 +522,39 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 				}
 			}
 		},
-	})
+	}
+	// Stopped for the memory limit (memlimit.Govern), the walk starts
+	// over once the memory is back, a few times: it keeps nothing.
+	_, r, err := c.runToolR(nil, gufi)
+	for try := 1; err != nil && try <= 3 && !c.aborted(); try++ {
+		stop, stopped := r.memStopped()
+		if !stopped {
+			break
+		}
+		// Stopped for others' sake (work waiting to start, the computer):
+		// it waits for the room, and that is not one of its tries.
+		if stop.Cause != memlimit.CauseLimit {
+			if err = c.waitForMemory(stop, try, "walking the folders", ph.say); err != nil {
+				break
+			}
+			try--
+			umu.Lock()
+			unmade = nil
+			umu.Unlock()
+			_, r, err = c.runToolR(nil, gufi)
+			continue
+		}
+		c.log(fmt.Sprintf("memory limit: the Studio held %s of %s while the folders were walked; walking them again in a moment", memlimit.Bytes(stop.Total), memlimit.Bytes(stop.Limit)))
+		select {
+		case <-c.ctx.Done():
+			err = ErrCancelled
+		case <-time.After(time.Duration(try) * 10 * time.Second):
+			umu.Lock()
+			unmade = nil
+			umu.Unlock()
+			_, r, err = c.runToolR(nil, gufi)
+		}
+	}
 	close(done)
 	if err != nil {
 		return "", err
@@ -505,6 +567,9 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	LeaveOutOwnProgress(built, src, c.log, func(done, all int) {
 		ph.progress(done, all, &checking)
 	})
+	if err := leaveOutOutside(ix.P.KBRoot, built, src); err != nil {
+		return "", err
+	}
 	if len(unmade) > 0 {
 		c.log(fmt.Sprintf("%d folder(s) could not be indexed and are left out: %s", len(unmade), strings.Join(first(unmade, 5), ", ")))
 		if ix.deniedTo != nil {
@@ -684,8 +749,8 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 		return "", err
 	}
 	skip, types := ix.SkipDirs(), ix.SkipTypes()
-	args := append(pre, "--kb-root", ix.P.KBRoot, "--extract-cache", ix.P.ExtractCache, "--jobs", strconv.Itoa(c.threads), "--progress",
-		"--pdf-reader", c.settings.PDFReader, "--skip-file", ix.P.SkipFile)
+	args := append(pre, "--kb-root", ix.P.KBRoot, "--extract-cache", ix.P.ExtractCache, "--progress",
+		"--pdf-reader", c.settings.PDFReader, "--skip-file", ix.P.SkipFile, "--leave-out", ix.leftOutFile())
 	if len(types) > 0 {
 		args = append(args, "--skip-types-file", ix.P.SkipTypesFile)
 	}
@@ -712,9 +777,13 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 		args = append(args, "--extractors", extractors)
 	}
 	extra := map[string]string{"OMP_THREAD_LIMIT": "1"}
+	if share := extractShare(); share > 0 {
+		extra[memlimit.ToolEnv] = strconv.FormatUint(share, 10)
+	}
 	vm, vkey := c.vision()
 	env := visionEnv(ix.gufiEnv(extra, true), vm, vkey)
-	if reused, online, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR, c.download, skip, types); ok {
+	leftOut, _ := extract.ReadLeftOut(ix.leftOutFile(), extractShare())
+	if reused, online, ok := extractionUnchanged(ix.P.KBRoot, ix.P.ExtractCache, s, extractors, env, c.settings.OCR, c.download, skip, types, leftOut); ok {
 		if c.aborted() {
 			return "", ErrCancelled
 		}
@@ -723,12 +792,10 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 		}
 		return convertedNote(0, reused, 0), nil
 	}
-	t := tool{name: "extract", cmd: cmd, args: args, env: env}
-	r, err := c.startTool(t, false)
-	if err != nil {
-		return "", err
+	if held := reach.Env(); held != "" {
+		env = append(env, held)
 	}
-	out, err := c.waitTool(progress, t, r)
+	out, err := c.extractWithinLimit(cmd, args, env, progress)
 	if err != nil {
 		return "", err
 	}
@@ -750,6 +817,184 @@ func (c *jobCtx) extractDocuments(s scope, progress func(done, total int, step *
 		}
 	}
 	return note, nil
+}
+
+// withFlag is args with flag's value set to v.
+func withFlag(args []string, flag, v string) []string {
+	args = slices.Clone(args)
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			args[i+1] = v
+			return args
+		}
+	}
+	return append(args, flag, v)
+}
+
+func (ix *Indexer) leftOutFile() string {
+	return filepath.Join(ix.P.IndexBase, "left-out-for-memory.txt")
+}
+
+// extractShare is the part of the Studio's memory limit the extraction
+// pass may hold, and embedShare the embedding pass's, which can run beside
+// it (earlyEmbedder): the quarter left is the server's, for the pages it
+// draws and the searches it runs while the index builds.
+func extractShare() uint64 { return memlimit.Limit() / 8 * 5 }
+
+func embedShare() uint64 { return memlimit.Limit() / 8 }
+
+// extractWithinLimit runs the extraction pass with as many workers as the
+// thread setting asks and the memory limit holds. Stopped by the server
+// for the memory limit (memlimit.Govern), it runs again, keeping what it
+// read: with half the workers, down to one. With one, a stop while the
+// rest of the Studio or the computer held the memory is waited out, and a
+// file the pass was reading alone at two stops in a row is left out:
+// listed (Indexer.leftOutFile) and reported as not read until it changes
+// or the limit is raised.
+func (c *jobCtx) extractWithinLimit(cmd string, args, env []string, progress func(done, total int, step *string)) ([]string, error) {
+	share := extractShare()
+	jobs := memlimit.Jobs(c.threads, share, memlimit.PerExtractJob)
+	if jobs < c.threads {
+		c.log(fmt.Sprintf("memory limit %s: the documents are read %d at a time, not %d", memlimit.Describe(), jobs, c.threads))
+	}
+	flight, err := os.CreateTemp("", "studio-extract-in-flight-")
+	if err != nil {
+		return nil, err
+	}
+	flight.Close()
+	defer os.Remove(flight.Name())
+	done, lastDone, all := 0, 0, 0
+	track := func(d, total int, step *string) {
+		done, all = d, total
+		if progress != nil {
+			progress(d, total, step)
+		}
+	}
+	show := func(step string) {
+		if progress != nil {
+			progress(done, all, &step)
+		}
+	}
+	waits, suspect := 0, ""
+	for {
+		done = 0
+		t := tool{name: "extract", cmd: cmd, args: append(slices.Clone(args), "--jobs", strconv.Itoa(jobs), "--in-flight", flight.Name()), env: env}
+		r, err := c.startTool(t, false)
+		if err != nil {
+			return nil, err
+		}
+		out, err := c.waitTool(track, t, r)
+		if err == nil {
+			return out, nil
+		}
+		stop, stopped := r.memStopped()
+		if !stopped || c.aborted() {
+			return nil, err
+		}
+		// A run that got further than the last one is progress.
+		if done > lastDone {
+			waits = 0
+		}
+		lastDone = done
+		// Only a stop for the pass's own size reads fewer at a time or
+		// blames a file. One that made room for other work, or for the
+		// computer, or that work of the moment (pages, terminals) took
+		// over the line, is waited out, as is one where the rest of the
+		// Studio held most of the memory.
+		others := stop.Passing() || stop.RSS < share/2
+		if jobs > 1 && !others {
+			jobs = max(1, jobs/2)
+			c.log(fmt.Sprintf("memory limit: the Studio held %s of %s; reading the documents %d at a time", memlimit.Bytes(stop.Total), memlimit.Bytes(stop.Limit), jobs))
+			continue
+		}
+		rels := extract.ReadInFlight(flight.Name())
+		if others || len(rels) == 0 {
+			// The rest of the Studio (pages being drawn, searches) or of
+			// the computer held the memory, not this pass's file: again
+			// once that has passed.
+			// It waits as long as that lasts, longer each time, never
+			// failing the index for memory this pass does not hold.
+			waits++
+			if err := c.waitForMemory(stop, waits, "reading the documents", show); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		// Memory the pass kept from the files before is gone in a new
+		// run: a file is to blame once it alone takes the pass over twice.
+		if key := strings.Join(rels, "\n"); key != suspect {
+			suspect = key
+			c.log(fmt.Sprintf("memory limit: the documents pass held %s reading %s; reading it again on its own", memlimit.Bytes(stop.RSS), strings.Join(rels, ", ")))
+			continue
+		}
+		suspect = ""
+		if err := extract.AddLeftOut(c.ix.leftOutFile(), c.ix.P.KBRoot, rels, share); err != nil {
+			return nil, err
+		}
+		c.log("memory limit: left out " + strings.Join(rels, ", ") + ": " + extract.ReasonMemory)
+	}
+}
+
+// memoryWait is how long a pass waits for room the server and its
+// services alone leave it before the index fails, and memoryPause the
+// least it waits after a first stop (twice it after a second, and so on,
+// up to a minute).
+var (
+	memoryWait  = 10 * time.Minute
+	memoryPause = 5 * time.Second
+	// What the Governor measures, as the tests give it.
+	roomForIndex       = memlimit.RoomForIndex
+	roomBesideServices = memlimit.RoomBesideServices
+	memoryUsed         = memlimit.Used
+)
+
+const indexNeed = memlimit.IndexNeed
+
+// waitForMemory waits, after stop, until the rest of the Studio leaves an
+// indexing pass room under the stop line and the Studio need not give way
+// to the computer, saying so in the log and the job's status. Work of the
+// moment (pages, terminals, tool calls) ends, so while only that holds the
+// room it waits as long as it takes. It fails the index only once the
+// server and its long-lived services alone have left too little room for
+// memoryWait together: then waiting would never end, and the limit is too
+// small for this Studio.
+func (c *jobCtx) waitForMemory(stop memlimit.Stop, waits int, what string, show func(step string)) error {
+	why := fmt.Sprintf("the rest of the Studio held %s of %s", memlimit.Bytes(stop.Total-min(stop.RSS, stop.Total)), memlimit.Bytes(stop.Limit))
+	switch stop.Cause {
+	case memlimit.CauseComputer:
+		why = "the computer was running out of memory"
+	case memlimit.CauseRoom:
+		why = "pages and other work waiting to start needed the room"
+	}
+	c.log(fmt.Sprintf("memory limit: %s; waiting for memory before %s again", why, what))
+	show("waiting for memory: " + why)
+	// At least a moment, longer each time, so a pass stopped for the
+	// computer's sake does not start again into the same pressure.
+	pause := min(time.Duration(max(waits, 1))*memoryPause, time.Minute)
+	var short time.Time // since when the services alone leave too little
+	for {
+		select {
+		case <-c.ctx.Done():
+			return ErrCancelled
+		case <-time.After(pause):
+		}
+		pause = min(time.Second, memoryPause)
+		u := memoryUsed()
+		if roomForIndex() >= indexNeed && !u.Yield {
+			return nil
+		}
+		if roomBesideServices() >= indexNeed {
+			short = time.Time{}
+			continue
+		}
+		if short.IsZero() {
+			short = time.Now()
+		}
+		if time.Since(short) > memoryWait {
+			return fmt.Errorf("the index waited %s for memory: the server and its services hold %s of the Studio's limit, %s, and indexing needs %s more (STUDIO_MEMORY_LIMIT, or Settings, Indexing, Building)",
+				memoryWait, memlimit.Bytes(u.Server+u.ByClass["service"]), memlimit.Describe(), memlimit.Bytes(indexNeed))
+		}
+	}
 }
 
 // convertedNote is the documents phase's note from the extraction pass's
@@ -774,7 +1019,7 @@ func convertedNote(converted, reused, failed int) string {
 // the OCR setting: where tesseract can't run, a thin PDF entry still
 // starts the child, which then keeps it. skip is the skip file's names,
 // which the child passes over, and types the file types it does not read.
-func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr, download bool, skip, types []string) (reused, online int, ok bool) {
+func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, env []string, ocr, download bool, skip, types []string, leftOut extract.LeftOut) (reused, online int, ok bool) {
 	if posixaccess.FileLevel() {
 		return 0, 0, false
 	}
@@ -803,7 +1048,7 @@ func extractionUnchanged(kbRoot, cacheRoot string, s scope, extractors string, e
 		return 0, 0, false
 	}
 	reused, online, ok, err = x.UnchangedOnline(context.Background(), extract.PassOptions{KBRoot: kbRoot, CacheRoot: cacheRoot, Subdir: s.subdir, NoRecurse: s.noRecurse,
-		Skip: skipfile.Set(skip), SkipTypes: types})
+		Skip: skipfile.Set(skip), SkipTypes: types, LeftOut: leftOut})
 	if err != nil || !ok || logged {
 		return 0, 0, false
 	}
@@ -1051,6 +1296,9 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	// kept beside the settings: the next pass starts at it, and the depth
 	// record names it so a change re-embeds the library.
 	extra["STUDIO_EMBED_WINDOW"] = filepath.Join(ix.P.IndexBase, embed.WindowFile)
+	if share := embedShare(); share > 0 {
+		extra[memlimit.ToolEnv] = strconv.FormatUint(share, 10)
+	}
 	if c.settings.EmbedModel != "" && embedendpoint.Enabled() {
 		args = append(args, "--embed-model", c.settings.EmbedModel)
 	}
@@ -1139,6 +1387,7 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 		return err
 	}
 	var out []string
+	var r *running
 	if early != nil {
 		if c.aborted() {
 			return ErrCancelled
@@ -1146,9 +1395,38 @@ func (c *jobCtx) meaning(o meaningScope, early *earlyEmbedder) error {
 		early.used = true
 		io.WriteString(early.r.stdin, "go\n")
 		early.r.stdin.Close()
+		r = early.r
 		out, err = c.waitTool(ph.progressFn(), early.t, early.r)
 	} else {
-		out, err = c.runTool(ph, t)
+		out, r, err = c.runToolR(ph, t)
+	}
+	// Stopped for the memory limit (memlimit.Govern): again with half the
+	// workers, the passages embedded so far kept in the cache.
+	// With one worker, a stop while the rest of the Studio or of the
+	// computer held the memory is waited out, longer each time; only a pass
+	// that alone takes the Studio over its limit fails.
+	for jobs, waits := c.threads, 0; err != nil && !c.aborted(); {
+		stop, stopped := r.memStopped()
+		if !stopped {
+			break
+		}
+		// As for reading the documents: only a stop for the pass's own
+		// size halves its workers, or at one worker fails it.
+		own := !stop.Passing() && stop.Total-min(stop.RSS, stop.Total) < stop.Limit/2
+		if jobs > 1 && own {
+			jobs = max(1, jobs/2)
+			c.log(fmt.Sprintf("memory limit: search by meaning held more than its share of %s; embedding with %d workers", memlimit.Describe(), jobs))
+		} else {
+			if own {
+				return fmt.Errorf("search by meaning needed more memory than the Studio's limit, %s (STUDIO_MEMORY_LIMIT)", memlimit.Describe())
+			}
+			waits++
+			if err := c.waitForMemory(stop, waits, "embedding", ph.say); err != nil {
+				return err
+			}
+		}
+		t.args = withFlag(t.args, "--jobs", strconv.Itoa(jobs))
+		out, r, err = c.runToolR(ph, t)
 	}
 	if err != nil {
 		return err
@@ -1219,7 +1497,7 @@ func (c *jobCtx) searchable() {
 func (c *jobCtx) indexSubtree(cleaned string) error {
 	ix := c.ix
 	src := filepath.Join(ix.P.KBRoot, cleaned)
-	if st, err := os.Stat(src); err != nil || !st.IsDir() {
+	if st, err := reach.Stat(ix.P.KBRoot, src); err != nil || !st.IsDir() {
 		return fmt.Errorf("not a directory: %s", cleaned)
 	}
 	c.setCurrent(cleaned)
@@ -1271,7 +1549,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if rel == "" {
 		c.setCurrent("(files at the top)")
 	} else {
-		if st, err := os.Stat(src); err != nil || !st.IsDir() {
+		if st, err := reach.Stat(ix.P.KBRoot, src); err != nil || !st.IsDir() {
 			return fmt.Errorf("not a directory: %s", rel)
 		}
 		c.setCurrent(rel)
@@ -1285,10 +1563,15 @@ func (c *jobCtx) indexAlone(rel string) error {
 		return err
 	}
 	previous := filepath.Join(ix.P.GufiIndex, rel)
-	clones := c.startClones(built, previous, true)
+	var clones *clonesAhead
+	if c.whole {
+		previous = ""
+	} else {
+		clones = c.startClones(built, previous, true)
+	}
 	defer clones.discard()
 	ms := meaningScope{index: built, noRecurse: true}
-	ms.previous = c.meaningRuns(ms)
+	ms.previous = !c.whole && c.meaningRuns(ms)
 	early := c.startMeaningEarly(ms)
 	defer early.release()
 	if err := c.documents(scope{subdir: rel, noRecurse: true}, ahead); err != nil {

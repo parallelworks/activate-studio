@@ -2,9 +2,136 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.235 (2026-12-19)
+
+### Faster searches in large libraries (#1234, #1235, #1238, #1241)
+
+Searches by meaning and by words were slow in a library with large folders, because each passage or word match was matched back to its file by scanning the folder's list of files again. The nearest passages and the best word matches are now picked first, and only those are matched to their files. The results and their order are the same.
+
+Measured on 29,000 text files the size of an email, the largest folder holding about 6,000:
+
+- By meaning, in GUFI's external format: from 88 s to under 1 s.
+- By meaning, with a model from an endpoint: from 17 s to about 0.5 s.
+- Refined by name and text: from up to 67 s to about 1.5 s.
+- For a word most files of a folder contain: from 3 to 5 s to under 1 s.
+
+### The Studio as a Windows app (#1135, #1137, #1196, #1229, #1242)
+
+The Studio has a native app for Windows 11 and Windows 10 22H2, on x64 and ARM64. `ACTIVATE-Studio-Setup.exe`, or `ACTIVATE-Studio-Setup-arm64.exe` on ARM64, installs it for one user with no administrator rights. It works as the Mac app does:
+
+- The server keeps running after the window closes and starts when the person signs in to Windows. **File**, **Stop Background Server** stops it until the app is opened again.
+- Pop-outs open in windows of the app's own, and the app opens at its last size and place.
+- It uses the system's proxy and updates itself from **Settings**, **Updates**.
+
+### The Mac app on Intel Macs (#1069)
+
+The Mac app is also built for Intel Macs, with macOS 14 or later. The installer and the updater take the build for the Mac's processor.
+
+### A terminal in the Studio (#1175)
+
+A terminal opens as a panel at the bottom of any page, from the icon at the top of the navigation or with Ctrl and the backquote key. It stays open from page to page, with tabs and split panes. A shell runs on this computer, in a library's folder, in the person's ACTIVATE workspace, on an ssh host or on a cluster.
+
+On a Studio people sign in to, a shell opens only on clusters and in the person's own ACTIVATE workspace, as the signed-in person, and needs their ACTIVATE sign-in. None opens on the Studio's computer or on an ssh host, where it would run as the Studio's account. Administrators can turn the terminal off under **Settings**, **General**, **Sidebar**.
+
+### pw code is now called piko (#1253)
+
+The Studio says **piko** in its pages, its settings and its help, where it said pw code. Only the name changes: chats and sessions from before go on as they were. The `pw code` commands in a terminal still work, and the Studio still shows commands that way.
+
+### A new chat starts with the last model, effort and machine (#1249)
+
+A new piko chat starts with the model, effort and machine chosen last, also after a reload. Before, it often went back to the defaults. Where the machine is gone, the chat starts on the Studio's own. A person's last model now comes before the piko model in Settings, which is where people start until they choose one.
+
+### The model picker lists a machine's Claude Code models (#1252)
+
+A new chat's model picker lists the Claude models a machine runs through its own Claude Code sign-in, under **Claude Code on** and the machine's name. They were missing for another machine on a Studio people sign in to or that ACTIVATE deployed, and on the Code page with no platform connected. An administrator's **Off** still hides them.
+
+### Chat fixes (#1190, #1195, #1203, #1213, #1250)
+
+- A long URL breaks inside its message or card. It ran out of the card, and on a narrow window the whole chat scrolled sideways. A URL in backticks or written as `[URL](URL)` opens the right address (#1250).
+- A piko chat keeps what changed while a turn was running. It could go back to a session that had been cleared, or give piko earlier turns a second time (#1195).
+- A new piko session on another machine is told the whole chat, and a message sent during a turn gets its own reply (#1203).
+- A message that failed before it reached piko is no longer given to it twice when it is sent again (#1213).
+- The status panel's **Model** card names the model the open chat runs on (#1190).
+
+### Each library's card says who can open it (#1200, #1257)
+
+On a Studio people sign in to, each library's card under **Settings**, **Indexing**, **Libraries** has **Access**. It says who can open the library and who changes its files, and the Library's picker says the same under each name.
+
+- For the shared library, administrators choose **Who may change files** there. A new Studio starts with **Everyone who signs in**, as before, and a Studio that has already run keeps its setting.
+- For a person's own library on a cluster, it lists the folders they shared and with whom, with **Stop sharing** and **Share…**.
+
+### ACTIVATE groups in Share, and as administrators (#1193)
+
+**Share…** marks the cluster's groups that are the person's ACTIVATE groups, with their description and member count. An ACTIVATE group that a share there cannot name is listed with the reason. Where two groups have one name, a share can no longer go to the one the person is not in.
+
+`group:NAME` in `STUDIO_ADMINS` now works for people who come through ACTIVATE, once they have an ACTIVATE sign-in or key in the Studio. Someone taken out of the group stops being an administrator within about two minutes.
+
+### The index log is for administrators where people sign in (#1194)
+
+The index log names files from every library built on the Studio's computer. On a Studio people sign in to, only its administrators can read it. Everyone still sees the index's status and counts.
+
+### Search by meaning with a model from an endpoint, as a feature preview (#1176)
+
+A library can use an embedding model from an OpenAI-compatible endpoint, such as OpenRouter or a TEI or vLLM server. It is off by default and turned on in **Settings**, **Feature previews**. The endpoint is added under **Settings**, **Indexing**, **Embedding model**, and a library picks its model under **Building**. The Studio's own model stays the default.
+
+With the preview on, passages are cut to the size the model reads, so each library is embedded again at its next sync.
+
+### A memory limit for the Studio (#1219, #1222)
+
+On a shared cluster node, indexing large documents could use up the memory and stall the node. On Linux, the Studio now keeps itself and every program it starts within a memory limit: by default half of the memory where the workflow launched it, and none on a person's own computer.
+
+- Near the limit, indexing slows down or stops first, then other work such as page images and terminals. A document too large to read within the limit is left out and reported, and is read if the limit is raised.
+- Administrators change it under **Settings**, **Indexing**, **Building**, **Memory limit**, and it applies at once. The launch form has **Memory Limit** and **Lock Memory Limit**.
+
+### Search and the index follow the files on disk (#1081, #1168, #1199, #1204, #1205)
+
+- Search finds the new text of a document replaced by a copy with an older date, what changed in hidden folders that are indexed, and accented and non-Latin names in any case. Text that is gone from a file is no longer found (#1168).
+- A link to a file inside the library is found by its text (#1168).
+- A folder deleted while the folder above it could not be read leaves the index (#1205).
+- Reading an index while it was being written could lose a folder's words, as also fixed in v1.234. A folder that lost them before gets them back with **Rebuild** on the library's card (#1204).
+- A library's first build on a cluster no longer waits two minutes or more for a download where the Studio's network blocks it. The Linux app sends the model it came with (#1199).
+- After a change, the counts, the library map and the Overview read only the folders that changed (#1081).
+
+### Full exports from the Query page match Export (#1189)
+
+The export of every matching row has the header row and the library's own paths, as **Export** does, and a tab in a file name no longer splits a row. The index's progress counts passages and folders separately, and text kept by v1.231 or earlier for a file that was later replaced is read again.
+
+### Builds, tests and dependencies (#662, #1182, #1192, #1197, #1201, #1202, #1209, #1210, #1214, #1215, #1216, #1217, #1218, #1220, #1223, #1224, #1230, #1239, #1240, #1243)
+
+The macOS, Linux and Windows builds take less time and fail less often when a download or package mirror is down, several tests no longer fail by timing, and dependencies were updated. Nothing in these changes how the Studio is used.
+
+v1.234's changes, on main (#1255).
+
+Already in v1.233: #1198, #1207, #1208.
+
+## v1.234 (2026-12-19)
+
+### Links in the main library on a Studio people sign in to (#1248)
+
+A symbolic link in the main library opens when what it leads to is in that library. A link that leads outside it opens only into a folder an administrator names under **Settings**, **Indexing**, **Libraries**, **Links that lead outside the library**; everyone who can read the library can then read that folder. Other links stay listed by their names, without text or preview. After the update, an administrator should look there for the data sets the library links in. A Studio nobody signs in to follows links as before.
+
+Until the main library has been indexed again after the update, the Query page gives its text columns to administrators only, and says that the index is being updated.
+
+### Office page previews hold the document's own content (#1248)
+
+Page previews of Office and OpenDocument files are drawn from the document alone, on every Studio:
+
+- Pictures, sheets and sections a document takes from other files or from the web are blank, as are files embedded in it. Fonts embedded in a document are not used; its pages are drawn with the fonts of the Studio's machine.
+- A spreadsheet cell that reads another workbook or the web keeps the value it last had, and is blank where the file stores none.
+- Charts and equations are drawn. Some Windows metafile pictures, those with only the newer EMF+ records, are blank.
+- RTF files, and web pages or flat XML saved under an Office name, show their text and not their pages.
+
+On a Studio people sign in to, `.doc`, `.xls` and `.ppt` files show their text and not their pages. Save them as `.docx`, `.xlsx` or `.pptx` to see their pages. Their text is still found by search. An administrator can turn off Office page previews on such a Studio with `STUDIO_OFFICE_PAGES=off` ([`MULTI-USER.md`](docs/MULTI-USER.md), Office files).
+
+### Fixes (#1248)
+
+- Two documents with the same name and different types in one folder, such as `plan.docx` and `plan.odt`, no longer show each other's pages.
+- Text is read from a picture by the kind its contents are, whatever its name.
+- Reading an index while a folder's index was being written could lose that folder's words from search. It no longer does.
+
 ## v1.233 (2026-12-16)
 
-### pw code's sign-in follows the Studio's own (#1206)
+### pw code's sign-in follows the Studio's own (#1206, #1208)
 
 pw code on the Studio's machine reaches ACTIVATE with a sign-in of its own. The Studio asked for it only in a chat, sometimes after a message had failed, and a page could look ready before it was.
 
@@ -12,7 +139,7 @@ pw code on the Studio's machine reaches ACTIVATE with a sign-in of its own. The 
 - A chat checks pw code's sign-in before anything else. Where there is none it says so, and a message is held with its words kept. A code that waits for approval is shown again after a reload, and the page goes on by itself once it is approved.
 - A person with no model set for pw code is asked to choose one once pw code is signed in. The first message failed with "No model is set" before.
 
-### A message survives a machine that drops its first connections (#1206)
+### A message survives a machine that drops its first connections (#1206, #1208)
 
 Where a machine closes a new connection before the login, the Studio tries again for about ten seconds, and only where nothing can have reached pw code, so a message is not sent twice. What still fails names the machine and says what to do, with what ssh said under **Details of the message that was not sent**.
 

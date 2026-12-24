@@ -1,7 +1,6 @@
 # cyg_dlls DEST FILE...: copy into DEST every Cygwin DLL the files load, and
 # the DLLs those load, that DEST does not have yet (found with cygcheck), so
-# the programs run with no Cygwin installed. Sourced by build_gufi.sh and
-# build_ocr.sh.
+# the programs run with no Cygwin installed. Sourced by build_gufi.sh.
 cyg_dlls() {
   local dest="$1" bin dll p
   shift

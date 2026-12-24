@@ -15,6 +15,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // LocalFS is a folder on this computer.
@@ -24,6 +25,10 @@ type LocalFS struct {
 
 func (l *LocalFS) Where() string { return "this computer" }
 func (l *LocalFS) Root() string  { return l.Dir }
+
+// change runs fn with p's path through its folder, held open
+// (reach.Change).
+func (l *LocalFS) change(p string, fn func(p string) error) error { return reach.Change(l.Dir, p, fn) }
 
 func unixTime(s int64) time.Time { return time.Unix(s, 0) }
 
@@ -105,7 +110,7 @@ func (l *LocalFS) List(ctx context.Context, rel string, max int) ([]Entry, bool,
 	if err != nil {
 		return nil, false, err
 	}
-	fi, err := os.Lstat(p)
+	fi, err := reach.Lstat(l.Dir, p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, false, apierr.New(404, "%s: no such folder", orRoot(rel))
@@ -115,7 +120,12 @@ func (l *LocalFS) List(ctx context.Context, rel string, max int) ([]Entry, bool,
 	if !fi.IsDir() {
 		return nil, false, apierr.New(400, "%s is not a folder", orRoot(rel))
 	}
-	des, err := os.ReadDir(p)
+	dir, err := reach.OpenDir(l.Dir, p)
+	if err != nil {
+		return nil, false, apierr.New(502, "%s: %s", orRoot(rel), reason(err))
+	}
+	defer dir.Close()
+	des, err := dir.Entries()
 	if err != nil {
 		return nil, false, apierr.New(502, "%s: %s", orRoot(rel), reason(err))
 	}
@@ -151,7 +161,7 @@ func (l *LocalFS) Stat(ctx context.Context, rels []string) (map[string]FileInfo,
 			}
 			return nil, err
 		}
-		fi, err := os.Lstat(p)
+		fi, err := reach.Lstat(l.Dir, p)
 		if err != nil {
 			continue
 		}
@@ -167,7 +177,7 @@ func (l *LocalFS) Walk(ctx context.Context, rels []string, limit int) (Walked, e
 		if err != nil {
 			return Walked{}, err
 		}
-		fi, err := os.Lstat(p)
+		fi, err := reach.Lstat(l.Dir, p)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return Walked{}, apierr.New(404, "%s: no such file or folder", orRoot(rel))
@@ -181,7 +191,7 @@ func (l *LocalFS) Walk(ctx context.Context, rels []string, limit int) (Walked, e
 			raw = append(raw, infoOf(rel, fi))
 			continue
 		}
-		err = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
+		err = reach.WalkDir(l.Dir, p, func(path string, d fs.DirEntry, err error) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -239,14 +249,14 @@ func (l *LocalFS) Read(ctx context.Context, rel string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	before, err := os.Lstat(p)
+	before, err := reach.Lstat(l.Dir, p)
 	if err != nil {
 		return nil, apierr.New(404, "%s: %s", rel, reason(err))
 	}
 	if !before.Mode().IsRegular() {
 		return nil, apierr.New(400, "%s is no longer a plain file", rel)
 	}
-	f, err := os.Open(p)
+	f, err := reach.Open(l.Dir, p)
 	if err != nil {
 		return nil, apierr.New(502, "%s: %s", rel, reason(err))
 	}
@@ -272,22 +282,23 @@ func (l *LocalFS) Write(ctx context.Context, rel string, r io.Reader, mtime int6
 	if mode&0o100 != 0 {
 		perm = 0o755
 	}
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if err != nil {
-		return 0, apierr.New(502, "%s: %s", rel, reason(err))
-	}
-	n, err := io.Copy(f, r)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return n, err
-	}
-	if mtime > 0 {
-		t := unixTime(mtime)
-		os.Chtimes(p, t, t)
-	}
-	return n, nil
+	var n int64
+	err = l.change(p, func(p string) error {
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if err != nil {
+			return apierr.New(502, "%s: %s", rel, reason(err))
+		}
+		n, err = io.Copy(f, r)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil && mtime > 0 {
+			t := unixTime(mtime)
+			os.Chtimes(p, t, t)
+		}
+		return err
+	})
+	return n, err
 }
 
 func (l *LocalFS) Mkdir(ctx context.Context, rel string) error {
@@ -303,13 +314,13 @@ func (l *LocalFS) Mkdir(ctx context.Context, rel string) error {
 	cur := root
 	for _, seg := range strings.Split(rel, "/") {
 		next := filepath.Join(cur, seg)
-		fi, err := os.Lstat(next)
+		fi, err := reach.Lstat(l.Dir, next)
 		switch {
 		case err == nil && fi.IsDir():
 		case err == nil:
 			return apierr.New(409, "%s is in the way of a folder", seg)
 		case errors.Is(err, fs.ErrNotExist):
-			if err := os.Mkdir(next, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			if err := l.change(next, func(p string) error { return os.Mkdir(p, 0o755) }); err != nil && !errors.Is(err, fs.ErrExist) {
 				return apierr.New(502, "%s: %s", rel, reason(err))
 			}
 		default:
@@ -334,33 +345,42 @@ func (l *LocalFS) Land(ctx context.Context, pairs []LandPair) ([]string, error) 
 		if err != nil {
 			return done, err
 		}
-		if fi, err := os.Lstat(to); err == nil {
-			if !p.Replace || !fi.Mode().IsRegular() {
-				return done, apierr.New(409, "%s is already there and the plan did not list it", p.Final)
-			}
-			if err := os.Rename(from, to); err != nil {
-				return done, apierr.New(502, "%s: %s", p.Final, reason(err))
-			}
-			done = append(done, p.Final)
-			continue
-		}
-		// A hard link fails if anything took the name since; where the volume
-		// has none, a rename after one more look.
-		if err := os.Link(from, to); err == nil {
-			os.Remove(from)
-		} else if errors.Is(err, fs.ErrExist) {
-			return done, apierr.New(409, "%s is already there and the plan did not list it", p.Final)
-		} else {
-			if _, err := os.Lstat(to); err == nil {
-				return done, apierr.New(409, "%s is already there and the plan did not list it", p.Final)
-			}
-			if err := os.Rename(from, to); err != nil {
-				return done, apierr.New(502, "%s: %s", p.Final, reason(err))
-			}
+		if err := l.change(from, func(from string) error {
+			return l.change(to, func(to string) error { return landOne(from, to, p) })
+		}); err != nil {
+			return done, err
 		}
 		done = append(done, p.Final)
 	}
 	return done, nil
+}
+
+// landOne gives the staged file at from its name.
+func landOne(from, to string, p LandPair) error {
+	if fi, err := os.Lstat(to); err == nil {
+		if !p.Replace || !fi.Mode().IsRegular() {
+			return apierr.New(409, "%s is already there and the plan did not list it", p.Final)
+		}
+		if err := os.Rename(from, to); err != nil {
+			return apierr.New(502, "%s: %s", p.Final, reason(err))
+		}
+		return nil
+	}
+	// A hard link fails if anything took the name since; where the volume
+	// has none, a rename after one more look.
+	if err := os.Link(from, to); err == nil {
+		os.Remove(from)
+	} else if errors.Is(err, fs.ErrExist) {
+		return apierr.New(409, "%s is already there and the plan did not list it", p.Final)
+	} else {
+		if _, err := os.Lstat(to); err == nil {
+			return apierr.New(409, "%s is already there and the plan did not list it", p.Final)
+		}
+		if err := os.Rename(from, to); err != nil {
+			return apierr.New(502, "%s: %s", p.Final, reason(err))
+		}
+	}
+	return nil
 }
 
 func (l *LocalFS) Remove(ctx context.Context, files, dirs []string) ([]string, error) {
@@ -370,21 +390,21 @@ func (l *LocalFS) Remove(ctx context.Context, files, dirs []string) ([]string, e
 		if err != nil {
 			return removed, err
 		}
-		fi, err := os.Lstat(p)
+		fi, err := reach.Lstat(l.Dir, p)
 		if err != nil {
 			continue
 		}
 		if !fi.Mode().IsRegular() {
 			continue
 		}
-		if err := os.Remove(p); err != nil {
+		if err := l.change(p, os.Remove); err != nil {
 			return removed, apierr.New(502, "%s: %s", f, reason(err))
 		}
 		removed = append(removed, f)
 	}
 	for _, d := range deepestFirst(dirs) {
 		if p, err := l.abs(d); err == nil && d != "" {
-			os.Remove(p) // only when empty
+			l.change(p, os.Remove) // only when empty
 		}
 	}
 	return removed, nil
@@ -401,7 +421,7 @@ func (l *LocalFS) RemoveStaging(ctx context.Context, rel string) error {
 		}
 		return err
 	}
-	return os.RemoveAll(p)
+	return l.change(p, os.RemoveAll)
 }
 
 func baseName(rel string) string {

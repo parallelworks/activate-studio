@@ -132,3 +132,22 @@ func (a *App) restoreCompactTitle() {
 		a.mu.Unlock()
 	}
 }
+
+// barColors is a Windows caption's colors for a bar of #rrggbb, as DWM takes
+// them (0x00BBGGRR, titlebar_windows.go): the bar, its title in the ink that
+// reads on it, and that ink dimmed toward the bar while the window is not
+// the active one, as the Mac dims it; and whether the ink is white.
+func barColors(color string) (caption, text, textInactive int32, dark bool) {
+	rgb := func(c string) (r, g, b int64) {
+		r, _ = strconv.ParseInt(c[1:3], 16, 32)
+		g, _ = strconv.ParseInt(c[3:5], 16, 32)
+		b, _ = strconv.ParseInt(c[5:7], 16, 32)
+		return
+	}
+	dwm := func(r, g, b int64) int32 { return int32(b<<16 | g<<8 | r) }
+	ink := barInk(color)
+	br, bg, bb := rgb(color)
+	ir, ig, ib := rgb(ink)
+	mix := func(i, b int64) int64 { return (i*6 + b*4 + 5) / 10 }
+	return dwm(br, bg, bb), dwm(ir, ig, ib), dwm(mix(ir, br), mix(ig, bg), mix(ib, bb)), ink == "#ffffff"
+}

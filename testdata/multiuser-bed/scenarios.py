@@ -1011,9 +1011,11 @@ def ext_build(user, folder):
 
 def on_disk(index_root):
     """An index on teamcluster: its ext shards, and the Studio's own text
-    and vector tables left in its db.db files."""
+    and vector tables left in its db.db files. Read-only and immutable, since
+    it may be read during a write: GUFI's SQLite takes no locks, and opened
+    for writing it would roll that write back by its journal."""
     _, n, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name 'ext_*.db' | wc -l")
-    _, tabs, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name db.db | while read d; do {GUFI_SQLITE3} \"$d\" "
+    _, tabs, _ = root("teamcluster", f"find {shlex.quote(index_root)} -name db.db | while read d; do {GUFI_SQLITE3} \"file:$d?mode=ro&immutable=1\" "
                       "\"SELECT name FROM sqlite_master WHERE name IN ('words', 'gchunks', 'gvec');\"; done")
     return int(n.strip() or 0), sorted(set(tabs.split()))
 
@@ -1153,7 +1155,7 @@ def loose_parent():
 @scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
 def cluster_gone():
     cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")
-    fate = "teamcluster is a cloud cluster: home there, where pw code keeps its sessions, is deleted when the cluster is destroyed."
+    fate = "teamcluster is a cloud cluster: home there, where piko keeps its sessions, is deleted when the cluster is destroyed."
     u = "dan"
 
     def gone_of(t):
@@ -1194,7 +1196,7 @@ def cluster_gone():
     line = found[0].get("line", "") if found else ""
     convs = [x.get("conversationId") for x in found[0].get("sessions", [])] if found else []
     n = len(convs)
-    want = f"{n} pw code sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
+    want = f"{n} piko sessions this Studio opened are no longer on teamcluster." + (" " + fate if cloud else "")
     check(f"{u}: the Code page says the sessions are gone, its two chats' among them, in one line", line == want and a in convs and b in convs, line or b_[:300])
     mach = found[0].get("machineId", "") if found else ""
 
@@ -1210,7 +1212,7 @@ def cluster_gone():
     # The chat goes on in a new session, and says why.
     t = send(u, a, "second, in chat a")
     g = gone_of(t)
-    want = f"This chat's pw code session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
+    want = f"This chat's piko session is no longer on teamcluster, and its folder {ws} is gone." + (" " + fate if cloud else "")
     check(f"{u}: chat a is answered in a new session", answered(t, u) and t.session not in (None, ta.session), t.said)
     check(f"{u}: and told why, in one line", g.startswith(want) and "with this chat's earlier messages" in g, g)
     st, j, b_ = call(u, "GET", "/api/code-page/sessions")
@@ -1222,7 +1224,7 @@ def cluster_gone():
         if a not in now:
             break
     line = found[0].get("line", "") if found else ""
-    want = ("A pw code session this Studio opened is no longer" if n == 2 else f"{n - 1} pw code sessions this Studio opened are no longer") + " on teamcluster."
+    want = ("A piko session this Studio opened is no longer" if n == 2 else f"{n - 1} piko sessions this Studio opened are no longer") + " on teamcluster."
     check(f"{u}: the Code page no longer names chat a's session, and still names chat b's", line.startswith(want) and a not in now and b in now, json.dumps(found)[:400])
 
 
@@ -1644,6 +1646,90 @@ def main_library_write():
     root("teamcluster", "rm -rf /srv/studio/kb/sw")
 
 
+@scenario("library-links", "links of the shared library open inside it and in the folders an administrator names, for everyone; the others are listed for administrators, and search follows", fast=True)
+def library_links():
+    kb, far = "/srv/studio/kb/ln", "/srv/reference"
+    root("teamcluster", f"mkdir -p {kb} {far}/sub && printf 'the plainotter note\\n' > {kb}/here.md && printf 'the marlinquartz table\\n' > {far}/far.md && printf 'deep\\n' > {far}/sub/deep.md "
+                 f"&& chmod 600 {far}/far.md && ln -s here.md {kb}/in.md && ln -s {far}/far.md {kb}/far.md && ln -s {far} {kb}/away && ln -s /srv/studio/index/settings.json {kb}/own.json "
+                 f"&& chown -R -h olivia:olivia {kb} {far}")
+
+    def settled_index():
+        for _ in range(90):
+            _, j, _ = call("olivia", "GET", "/api/index/status")
+            if isinstance(j, dict) and not j.get("running") and not j.get("queued"):
+                return
+            time.sleep(1)
+
+    def has(u, word, name):
+        st, j, b = call(u, "GET", "/api/search?" + urllib.parse.urlencode({"q": word, "library": "kb"}))
+        return st == 200 and f"ln/{name}" in b
+
+    st, _, b = call("olivia", "POST", "/api/index/build", {})
+    # A library an earlier scenario left in GUFI's format has its text written after the build.
+    for _ in range(60):
+        settled_index()
+        if has("ada", "plainotter", "here.md"):
+            break
+        time.sleep(1)
+    check("the shared library is indexed", st == 200 and has("ada", "plainotter", "here.md"), f"{st} {b[:200]}")
+    for u in ("ada", "bob", "olivia"):
+        st, _, b = call(u, "GET", "/api/kb/raw?path=ln/in.md")
+        check(f"{u}: a link inside the library opens", st == 200 and "plainotter" in b, f"{st} {b[:200]}")
+        for p in ("ln/far.md", "ln/away/far.md", "ln/own.json"):
+            # The editor refuses any link, in words of its own.
+            st, _, b = call(u, "GET", f"/api/kb/text?path={p}")
+            check(f"{u}: {p} is not opened to edit", st in (403, 409) and "marlinquartz" not in b, f"{st} {b[:200]}")
+            for route in ("file", "raw", "download"):
+                st, _, b = call(u, "GET", f"/api/kb/{route}?path={p}")
+                check(f"{u}: {route} of {p} is refused with the reason", st == 403 and "marlinquartz" not in b and ("outside the library" in b or "own files" in b), f"{st} {b[:200]}")
+        st, _, b = call(u, "GET", "/api/kb/tree?path=ln/away")
+        check(f"{u}: the linked folder is not listed", "deep" not in b and "far.md" not in b, f"{st} {b[:200]}")
+    check("search finds the library's own file and not the linked one", has("ada", "plainotter", "here.md") and not has("ada", "marlinquartz", "far.md"))
+    _, out, _ = root("teamcluster", "grep -rl marlinquartz /srv/studio/index 2>/dev/null")
+    check("no text of the linked file is under the index", out.strip() == "", out[:300])
+    _, before, _ = root("teamcluster", f"ls -lAR {far}")
+    st, b = text_put("ada", "ln/away/new.md", "x\n")
+    st2, _, b2 = call("ada", "POST", "/api/kb/delete", {"library": "kb", "paths": ["ln/away/far.md"]})
+    st3, _, b3 = call("ada", "POST", "/api/kb/mkdir", {"path": "ln/away/made"})
+    _, after, _ = root("teamcluster", f"ls -lAR {far}")
+    check("ada changes nothing in the linked folder", before == after and st >= 400 and st3 >= 400, f"{st} {b!r} {st2} {b2[:200]} {st3} {b3[:200]}")
+    st, j, b = call("olivia", "GET", "/api/index/links")
+    got = [l.get("path") for l in (j or {}).get("refused", [])] if isinstance(j, dict) else []
+    check("olivia sees the links not opened, with their paths", st == 200 and all(p in got for p in ("ln/away", "ln/far.md", "ln/own.json")) and "ln/in.md" not in got, f"{st} {b[:400]}")
+    for u in ("ada", "bob", None):
+        st, _, b = call(u, "GET", "/api/index/links")
+        st2, _, _ = call(u, "PUT", "/api/index/links", {"folders": ["/srv"]})
+        check(f"{u or 'a visitor'} neither sees nor sets them", st in (401, 403) and st2 in (401, 403), f"{st} {st2} {b[:200]}")
+    st, _, b = call("olivia", "PUT", "/api/index/links", {"folders": ["/srv/studio/index"]})
+    check("the Studio's own folder cannot be named", st == 400, f"{st} {b[:200]}")
+    st, j, b = call("olivia", "PUT", "/api/index/links", {"folders": [far]})
+    check("olivia names the folder", st == 200 and isinstance(j, dict) and j.get("folders") == [far], f"{st} {b[:200]}")
+    settled_index()
+    for u in ("ada", "bob"):
+        st, _, b = call(u, "GET", "/api/kb/raw?path=ln/away/far.md")
+        check(f"{u}: the linked file opens now", st == 200 and "marlinquartz" in b, f"{st} {b[:200]}")
+        st, _, b = call(u, "GET", "/api/kb/raw?path=ln/own.json")
+        check(f"{u}: the Studio's own file still does not", st == 403, f"{st} {b[:200]}")
+    check("search finds it", has("ada", "marlinquartz", "far.md"))
+    # In GUFI's common format too, which keeps the text in files beside each folder's database.
+    check("the preview on", *preview(True))
+    call("olivia", "POST", "/api/extdb/kb/write", {})
+    x, n, tabs = ext_only("kb", "/srv/studio/index/gufi/kb", secs=15)
+    _, out, _ = root("teamcluster", "grep -rl marlinquartz /srv/studio/index 2>/dev/null")
+    check("the library written in GUFI's format", x.get("extOnly") and n > 0, (x, n, tabs, out[:300]))
+    call("olivia", "PUT", "/api/index/links", {"folders": []})
+    for _ in range(60):
+        settled_index()
+        _, out, _ = root("teamcluster", "grep -rl marlinquartz /srv/studio/index 2>/dev/null")
+        if not out.strip():
+            break
+        time.sleep(1)
+    st, _, b = call("ada", "GET", "/api/kb/raw?path=ln/far.md")
+    check("taken off the list: refused again, and out of the index", st == 403 and not has("ada", "marlinquartz", "far.md") and out.strip() == "", f"{st} {b[:200]} {out[:300]}")
+    preview(False)
+    root("teamcluster", f"rm -rf {kb} {far}")
+
+
 def proxied(u, method, path, timeout=60):
     """A request through the platform's session proxy on teamcluster, as u with their platform key, as the Studio's page sends it
     there: (status, body, seconds it took). The proxy gives up as /run/bed/proxy-wait says (proxy_wait)."""
@@ -1687,8 +1773,8 @@ NEW = "/srv/new-studio"
 
 
 def new_studio(env=""):
-    """A second Studio on teamcluster, as olivia, with its own folders and no MAIN_LIBRARY_START but the one given."""
-    root("teamcluster", f"cd {NEW} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(grep -v ^MAIN_LIBRARY_START= /srv/studio/env) KB_ROOT={NEW}/kb INDEX_BASE={NEW}/base "
+    """A second Studio on teamcluster, as olivia, with its own folders."""
+    root("teamcluster", f"cd {NEW} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(cat /srv/studio/env) KB_ROOT={NEW}/kb INDEX_BASE={NEW}/base "
                         f"STUDIO_DATA_DIR={NEW}/data PORT=7791 HOST=127.0.0.1 {env} /opt/studio/app/bin/studio-server >> {NEW}/server.log 2>&1 & echo $! > {NEW}/pid)")
     for _ in range(60):
         if root("teamcluster", "curl -fsS http://127.0.0.1:7791/healthz")[0] == 0:
@@ -1709,7 +1795,7 @@ def new_stop():
     root("teamcluster", f"p=$(cat {NEW}/pid) && kill $p; for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 0.25; done")
 
 
-@scenario("new-studio", "who may change files in the shared library of a new Studio, and of one that ran before and is launched again", fast=True)
+@scenario("new-studio", "who may change files in the shared library of a new Studio, and after its administrator changes that", fast=True)
 def new_studio_files():
     fresh = f"rm -rf {NEW}; mkdir -p {NEW}/kb {NEW}/base/models {NEW}/data; echo a > {NEW}/kb/a.txt; chown -R olivia:olivia {NEW}"
 
@@ -1726,22 +1812,12 @@ def new_studio_files():
     try:
         if not check("a new Studio is up", new_studio(), root("teamcluster", f"tail -c 600 {NEW}/server.log")[1]):
             return
-        says("new", "Everyone who signs in can read it. Administrators change files.", False)
-        st, b = new_call("olivia", "POST", "/api/kb/mkdir", {"path": "by-olivia"})
-        check("olivia, its administrator, makes one", st == 200, f"{st} {b[:200]}")
+        says("new", "Everyone who signs in can read it and change files.", True)
         st, b = new_call("olivia", "PUT", "/api/settings", {"mainLibraryAdders": "everyone", "mainLibraryEditors": "admins"})
-        check("olivia: everyone may add", st == 200, f"{st} {b[:200]}")
+        check("olivia, its administrator: everyone may add", st == 200, f"{st} {b[:200]}")
         new_stop()
-        check("started again, the form saying administrators", new_studio("MAIN_LIBRARY_START=admins"))
+        check("started again", new_studio())
         says("what olivia set stands", "Everyone who signs in can read it and add files. Administrators change files.", True)
-        new_stop()
-        root("teamcluster", f"rm {NEW}/base/settings.json")
-        check("one that ran before and never saved a setting, started by the new form", new_studio("MAIN_LIBRARY_START=admins"))
-        says("it keeps what it had", "Everyone who signs in can read it and change files.", True)
-        new_stop()
-        root("teamcluster", fresh)
-        check("a new one, the form saying everyone", new_studio("MAIN_LIBRARY_START=everyone"))
-        says("new, by the form", "Everyone who signs in can read it and change files.", True)
     finally:
         new_stop()
         root("teamcluster", f"rm -rf {NEW}")

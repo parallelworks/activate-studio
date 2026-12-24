@@ -318,7 +318,7 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			}
 			// pw code could not reach the Studio's tools: the Studio
 			// assistant answers this message with them, and says why.
-			m.A.Log.Warn("pw code chat: the Studio answers in pw code's place", "conversation", convID, "detail", down.detail)
+			m.A.Log.Warn("piko chat: the Studio answers in piko's place", "conversation", convID, "detail", down.detail)
 			// The chat goes on with the engine that answered it, until the
 			// person switches it back.
 			m.Conv.SetEngine(convID, engineStudio)

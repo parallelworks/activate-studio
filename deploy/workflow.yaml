@@ -267,6 +267,16 @@ permissions:
             type: string
             optional: true
             tooltip: Bucket path of an office-runtime.tar.gz (the official LibreOffice Linux binaries repacked as a relocatable directory). Pulled and cached once per host when soffice is absent, like the Node runtime, so Word, PowerPoint and Excel files render as pages. Leave empty to fall back to extracted-text previews.
+          memory_limit:
+            label: Memory Limit
+            type: string
+            default: ''
+            optional: true
+            tooltip: Most memory the Studio may use, 10% or 6G; off for none. docs/DEPLOY.md, Memory.
+          memory_limit_locked:
+            label: Lock Memory Limit
+            type: boolean
+            default: false
           app_port:
             label: App Port
             type: number
@@ -471,19 +481,7 @@ permissions:
             type: string
             default: ''
             optional: true
-            tooltip: Who changes the Studio's settings, and the shared library whatever the choice below, where people sign in, besides you as the deployment's owner. User names, ids, e-mail addresses or group:NAME, separated by commas or spaces, such as ada, group:studio-admins. A group is an ACTIVATE group of your organization, and counts for a person once they add their own ACTIVATE sign-in in the Studio. Sets STUDIO_ADMINS.
-          change_files:
-            label: Who May Change Files
-            type: dropdown
-            default: admins
-            options:
-              - label: Everyone who signs in
-                value: everyone
-              - label: Everyone adds; administrators change
-                value: add
-              - label: Administrators only
-                value: admins
-            tooltip: In the shared library of a new Studio that people sign in to, which everyone reads. A Studio that has run before keeps its own choice, under Settings, Indexing, Libraries. Sets MAIN_LIBRARY_START.
+            tooltip: Who changes the Studio's settings where people sign in, and always changes the shared library's files, besides you as the deployment's owner. User names, ids, e-mail addresses or group:NAME, separated by commas or spaces, such as ada, group:studio-admins. A group is an ACTIVATE group of your organization, and counts for a person once they add their own ACTIVATE sign-in in the Studio. Whether everyone else may change files there too is set under Settings, Indexing, Libraries. Sets STUDIO_ADMINS.
           bucket_endpoints:
             label: Bucket Endpoints
             type: string
@@ -908,6 +906,10 @@ jobs:
           fi
           echo "export STUDIO_CLUSTER_PROVIDER='${{ inputs.resource_and_execution.resource.provider }}'" >> ${SCRIPT}
           echo "export APP_NAME='${{ inputs.app_settings.app_name }}'" >> ${SCRIPT}
+          if [ -n "${{ inputs.app_settings.memory_limit }}" ]; then
+            printf 'export STUDIO_MEMORY_LIMIT=%q\n' '${{ inputs.app_settings.memory_limit }}' >> ${SCRIPT}
+          fi
+          if [ "${{ inputs.app_settings.memory_limit_locked }}" = "true" ]; then echo "export STUDIO_MEMORY_LIMIT_LOCKED=1" >> ${SCRIPT}; fi
           if [ -n "${{ inputs.app_settings.banner_text }}" ]; then
             echo "export BANNER_TEXT='${{ inputs.app_settings.banner_text }}'" >> ${SCRIPT}
           fi
@@ -987,7 +989,6 @@ jobs:
           if [ -n '${{ inputs.access_settings.admins }}' ]; then
             printf 'export STUDIO_ADMINS=%q\n' '${{ inputs.access_settings.admins }}' >> ${SCRIPT}
           fi
-          echo "export MAIN_LIBRARY_START='${{ inputs.access_settings.change_files }}'" >> ${SCRIPT}
           if [ -n '${{ inputs.access_settings.bucket_endpoints }}' ]; then
             printf 'export STUDIO_BUCKET_ENDPOINTS=%q\n' '${{ inputs.access_settings.bucket_endpoints }}' >> ${SCRIPT}
           fi
@@ -1051,6 +1052,8 @@ jobs:
             ${STUDIO_SECTIONS:+--env STUDIO_SECTIONS="${STUDIO_SECTIONS}"} \
             ${STUDIO_WORKFLOWS:+--env STUDIO_WORKFLOWS="${STUDIO_WORKFLOWS}"} \
             ${BANNER_TEXT:+--env BANNER_TEXT="${BANNER_TEXT}"} \
+            ${STUDIO_MEMORY_LIMIT:+--env STUDIO_MEMORY_LIMIT="${STUDIO_MEMORY_LIMIT}"} \
+            ${STUDIO_MEMORY_LIMIT_LOCKED:+--env STUDIO_MEMORY_LIMIT_LOCKED="${STUDIO_MEMORY_LIMIT_LOCKED}"} \
             ${BANNER_COLOR:+--env BANNER_COLOR="${BANNER_COLOR}"} \
             ${APP_ICON:+--env APP_ICON="${APP_ICON}"} \
             ${APP_ICON_DARK:+--env APP_ICON_DARK="${APP_ICON_DARK}"} \
@@ -1065,7 +1068,6 @@ jobs:
             ${DISABLE_PERSONAL_KEYS:+--env DISABLE_PERSONAL_KEYS="${DISABLE_PERSONAL_KEYS}"} \
             ${REQUIRE_PERSONAL_KEY:+--env REQUIRE_PERSONAL_KEY="${REQUIRE_PERSONAL_KEY}"} \
             ${STUDIO_ADMINS:+--env STUDIO_ADMINS="${STUDIO_ADMINS}"} \
-            ${MAIN_LIBRARY_START:+--env MAIN_LIBRARY_START="${MAIN_LIBRARY_START}"} \
             ${STUDIO_BUCKET_ENDPOINTS:+--env STUDIO_BUCKET_ENDPOINTS="${STUDIO_BUCKET_ENDPOINTS}"} \
             ${CHAT_SHARED_HISTORY:+--env CHAT_SHARED_HISTORY="${CHAT_SHARED_HISTORY}"} \
             ${STUDIO_CUSTOM_TOOLS:+--env STUDIO_CUSTOM_TOOLS="${STUDIO_CUSTOM_TOOLS}"} \
@@ -1582,7 +1584,6 @@ jobs:
             ${DISABLE_KEYS:+--env DISABLE_PERSONAL_KEYS="$DISABLE_KEYS"} \
             ${REQUIRE_KEY:+--env REQUIRE_PERSONAL_KEY="$REQUIRE_KEY"} \
             ${ADMINS:+--env STUDIO_ADMINS="$ADMINS"} \
-            --env MAIN_LIBRARY_START='${{ inputs.access_settings.change_files }}' \
             ${BUCKET_ENDPOINTS:+--env STUDIO_BUCKET_ENDPOINTS="$BUCKET_ENDPOINTS"} \
             ${SHARED_HISTORY:+--env CHAT_SHARED_HISTORY="$SHARED_HISTORY"} \
             ${CUSTOM_TOOLS:+--env STUDIO_CUSTOM_TOOLS="$CUSTOM_TOOLS"} \

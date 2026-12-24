@@ -135,6 +135,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if len(roots) == 0 {
 		return nil, nil
 	}
+	shows := e.showsText()
 	isRemote := strings.HasPrefix(roots[0], libraries.RemotePrefix)
 	printed := make([]string, len(roots))
 	for i, r := range roots {
@@ -167,7 +168,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 			if err != nil {
 				return nil, err
 			}
-			return gufi.WalkRows(out, printed, roots), nil
+			return e.shownRows(gufi.WalkRows(out, printed, roots), shows), nil
 		}
 		lim.Guard = false
 		stages = gufi.OnePassStages(text, lim, printed, vectors, refine)
@@ -184,7 +185,7 @@ func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if err != nil {
 		return nil, err
 	}
-	return gufi.WalkRows(out, printed, roots), nil
+	return e.shownRows(gufi.WalkRows(out, printed, roots), shows), nil
 }
 
 // walkOnce runs a walk's stages; current false is for a GUFI before
@@ -233,6 +234,7 @@ func (e *Engine) walkOnce(ctx context.Context, stages, roots, printed []string, 
 // SearchWordsAndNames is searchWordsAndNames: full-text and name matches of
 // one library in one walk (the gufi_vt search setting's path).
 func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit, nameLimit int, indexRoot string) (fts, names []gufi.SearchHit, err error) {
+	shows := e.showsText()
 	parsed := gufi.ParseSearchQuery(text)
 	expr := ""
 	if ftsLimit > 0 {
@@ -260,9 +262,9 @@ func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit,
 		G = append(G, fmt.Sprintf("SELECT 'n', r, p, n, s, m, '' FROM (SELECT * FROM an ORDER BY r, p LIMIT %d)", nameTotal))
 	}
 	if words {
-		I = append(I, "CREATE TABLE tf ("+ftsCols+");")
+		I = append(I, "CREATE TABLE tf ("+ftsCols+");", gufi.WordsInit)
 		K = append(K, "CREATE TABLE af ("+ftsCols+");")
-		E = append(E, fmt.Sprintf("INSERT INTO tf SELECT bm25(words), %s %s ORDER BY 1, 2 LIMIT %d;", gufi.FTSColumns, gufi.FTSFrom(expr), ftsLimit), trim("tf", ftsTotal))
+		E = append(E, gufi.WordsBest("INSERT INTO tf ", "k.b, ", expr, ftsLimit), trim("tf", ftsTotal))
 		J = append(J, "INSERT INTO af SELECT * FROM tf;")
 		G = append(G, fmt.Sprintf("SELECT 'f', r, p, n, s, m, x FROM (SELECT * FROM af ORDER BY r, p LIMIT %d)", ftsTotal))
 	}
@@ -279,6 +281,9 @@ func (e *Engine) SearchWordsAndNames(ctx context.Context, text string, ftsLimit,
 		row := r[2:]
 		h := gufi.SearchHit{Path: e.toKbRel(row[0], indexRoot), Name: row[1], Size: num(row[2]), Mtime: num(row[3]), Rank: &rank}
 		if staging.In(h.Path) {
+			continue
+		}
+		if r[0] == "f" && !shows(indexRoot, h.Path) {
 			continue
 		}
 		if r[0] == "f" {
@@ -474,6 +479,7 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 	if indexRoot == "" {
 		indexRoot = e.GufiIndex
 	}
+	shows := e.showsText()
 	if !e.vectorsAvailable() {
 		return nil, nil
 	}
@@ -549,7 +555,7 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		if p[1] != "." && p[1] != "" {
 			pth = p[1] + "/" + p[2]
 		}
-		if staging.In(pth) {
+		if staging.In(pth) || !shows(indexRoot, pth) {
 			continue
 		}
 		hits = append(hits, gufi.SearchHit{Path: pth, Name: p[2], Snippet: gufi.WithoutProvenance(gufi.PassageSnippet(strings.Join(p[4:], " "))), Score: dist, Mode: gufi.KindVector})

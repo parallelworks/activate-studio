@@ -68,7 +68,7 @@ func TestAPWCodeSessionHasTheAssistantsTools(t *testing.T) {
 	}
 	for _, n := range assistant {
 		if !slices.Contains(mine, n) && !chatLeftOut(n) {
-			t.Errorf("the assistant has %s and a pw code session does not", n)
+			t.Errorf("the assistant has %s and a piko session does not", n)
 		}
 	}
 	if slices.Contains(mine, "wipe") || slices.Contains(assistant, "wipe") {
@@ -76,7 +76,7 @@ func TestAPWCodeSessionHasTheAssistantsTools(t *testing.T) {
 	}
 	for _, n := range mine {
 		if !slices.Contains(assistant, n) {
-			t.Errorf("a pw code session has %s, which the assistant is not offered", n)
+			t.Errorf("a piko session has %s, which the assistant is not offered", n)
 		}
 	}
 	// use_skill only reads; a deployment's command and another server's

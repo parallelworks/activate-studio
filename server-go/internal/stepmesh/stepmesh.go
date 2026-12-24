@@ -25,6 +25,8 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // Mesh is one mesh of a STEP file, as model.ts's parseStep keeps it.
@@ -138,6 +140,13 @@ func (m *Mesher) ReadStep(ctx context.Context, buf []byte) ([]Mesh, error) {
 
 // readStep is ReadStep with the run and the bound given, for the tests.
 func (m *Mesher) readStep(ctx context.Context, buf []byte, read func(context.Context, *module, []byte) ([]Mesh, error), full time.Duration) ([]Mesh, error) {
+	// A model is meshed in the server itself, which nothing stops once it
+	// runs: it starts only with room for it under the Studio's limit.
+	release, ok := memlimit.Admit(memlimit.MeshNeed)
+	if !ok {
+		return nil, &memlimit.BusyError{}
+	}
+	defer release()
 	if m.fast != nil {
 		result, err := read(ctx, m.fast, buf)
 		if err == nil || ctx.Err() != nil {

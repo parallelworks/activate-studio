@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/ocrmark"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/fsctime"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
@@ -104,8 +105,15 @@ func ReadEntry(file string) (string, error) {
 
 // IndexText is a cache entry's text as it is indexed: without the
 // provenance line and a stamp line of its own, so neither is searched nor
-// shown in a snippet (enrich.py's index_text). "\r\n" counts as "\n".
+// shown in a snippet (enrich.py's index_text), and without downmark's marks
+// on the pages its OCR read. "\r\n" counts as "\n".
 func IndexText(text string) string {
+	return ocrmark.Strip(withoutFirstLine(text))
+}
+
+// withoutFirstLine is text without the provenance line or the stamp line
+// that opens it.
+func withoutFirstLine(text string) string {
 	text = pytext.Newlines(text)
 	if strings.HasPrefix(text, ProvenancePrefix) {
 		nl := strings.IndexByte(text, '\n')
@@ -279,6 +287,16 @@ func fresh(file, src string, st os.FileInfo) (ok bool, size int64) {
 // a pass is due to record them.
 func Current(file, src string, st os.FileInfo) (bool, int64) {
 	return decide(file, src, st, false)
+}
+
+// Of reports whether an entry is the text of the file src whose stat is st:
+// Current, or an entry from before the stamp that decide would stamp.
+func Of(file, src string, st os.FileInfo) bool {
+	if ok, _ := Current(file, src, st); ok {
+		return true
+	}
+	est, err := os.Stat(file)
+	return err == nil && EntryStamp(file) == "" && !est.ModTime().Before(st.ModTime())
 }
 
 // decide is fresh's and Current's rule. An entry is current while it is

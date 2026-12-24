@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
@@ -85,6 +86,37 @@ func newOutcome() *Outcome { return &Outcome{Moved: []Moved{}, Skipped: []Skippe
 type ProgressFunc func(done int, current string)
 
 func (f *Files) abs(rel string) (string, error) { return Resolve(rel, f.Roots.KBRoot) }
+
+// change runs fn with abs's path through its folder, held open, so what fn
+// writes, renames or removes is in the library (reach.Change).
+func (f *Files) change(abs string, fn func(p string) error) error {
+	return reach.Change(f.Roots.KBRoot, abs, fn)
+}
+
+func (f *Files) rename(from, to string) error {
+	return f.change(from, func(a string) error {
+		return f.change(to, func(b string) error { return os.Rename(a, b) })
+	})
+}
+
+// linkOr is abs, also for a link the library does not follow, which is
+// deleted as the link it is: link says so.
+func (f *Files) linkOr(rel string) (abs string, link bool, err error) {
+	if abs, err = f.abs(rel); err == nil || !reach.Refused(err) {
+		return abs, false, err
+	}
+	refused := err
+	if abs, err = resolvePath(rel, f.Roots.KBRoot); err != nil {
+		return "", false, err
+	}
+	err = f.change(abs, func(p string) error {
+		if st, err := os.Lstat(p); err != nil || st.Mode()&os.ModeSymlink == 0 {
+			return refused
+		}
+		return nil
+	})
+	return abs, err == nil, err
+}
 
 func statOK(p string) bool { _, err := os.Stat(p); return err == nil }
 
@@ -212,7 +244,7 @@ func (f *Files) moveOne(cleaned, dest string, out *Outcome) error {
 	if statOK(targetAbs) {
 		return Error(409, "name already exists there")
 	}
-	if err := os.Rename(abs, targetAbs); err != nil {
+	if err := f.rename(abs, targetAbs); err != nil {
 		return err
 	}
 	f.moveCaches(cleaned, target, st)
@@ -267,7 +299,7 @@ func (f *Files) Rename(rel, nameRaw string) (*Outcome, error) {
 	if statOK(targetAbs) && !caseOnly(cleaned, target, abs, targetAbs) {
 		return nil, Error(409, "name already exists here")
 	}
-	if err := os.Rename(abs, targetAbs); err != nil {
+	if err := f.rename(abs, targetAbs); err != nil {
 		return nil, err
 	}
 	f.moveCaches(cleaned, target, st)
@@ -365,7 +397,7 @@ func (f *Files) copyOne(cleaned, dest string, out *Outcome) error {
 	if err != nil {
 		return err
 	}
-	if err := copyTree(abs, targetAbs); err != nil {
+	if err := copyTree(f.Roots.KBRoot, abs, targetAbs); err != nil {
 		return err
 	}
 	out.Moved = append(out.Moved, Moved{cleaned, target})
@@ -376,8 +408,9 @@ func (f *Files) copyOne(cleaned, dest string, out *Outcome) error {
 // copyTree is fs.cp with recursive: folders with their mode, files with
 // their mode and new times, links as links (a relative target made
 // absolute, as cp does without verbatimSymlinks). A link given as the
-// source is copied as a link too.
-func copyTree(src, dst string) error {
+// source is copied as a link too. What is read and written is the library's
+// at root.
+func copyTree(root, src, dst string) error {
 	st, err := os.Lstat(src)
 	if err != nil {
 		return err
@@ -390,19 +423,20 @@ func copyTree(src, dst string) error {
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(filepath.Dir(src), target)
 		}
-		return os.Symlink(target, dst)
+		return reach.Change(root, dst, func(p string) error { return os.Symlink(target, p) })
 	}
 	if !st.IsDir() {
-		return copyFile(src, dst, st.Mode())
+		return copyFile(root, src, dst, st.Mode())
 	}
-	return copyDir(src, dst, st.Mode())
+	return copyDir(root, src, dst, st.Mode())
 }
 
-func copyDir(src, dst string, mode os.FileMode) error {
-	if err := os.Mkdir(dst, mode.Perm()); err != nil && !os.IsExist(err) {
+func copyDir(root, src, dst string, mode os.FileMode) error {
+	err := reach.Change(root, dst, func(p string) error { return os.Mkdir(p, mode.Perm()) })
+	if err != nil && !os.IsExist(err) {
 		return err
 	}
-	entries, err := os.ReadDir(src)
+	entries, err := reach.ReadDir(root, src)
 	if err != nil {
 		return err
 	}
@@ -424,15 +458,15 @@ func copyDir(src, dst string, mode os.FileMode) error {
 			if !filepath.IsAbs(target) {
 				target = filepath.Join(filepath.Dir(s), target)
 			}
-			if err := os.Symlink(target, d); err != nil {
+			if err := reach.Change(root, d, func(p string) error { return os.Symlink(target, p) }); err != nil {
 				return err
 			}
 		case info.IsDir():
-			if err := copyDir(s, d, info.Mode()); err != nil {
+			if err := copyDir(root, s, d, info.Mode()); err != nil {
 				return err
 			}
 		default:
-			if err := copyFile(s, d, info.Mode()); err != nil {
+			if err := copyFile(root, s, d, info.Mode()); err != nil {
 				return err
 			}
 		}
@@ -440,24 +474,26 @@ func copyDir(src, dst string, mode os.FileMode) error {
 	return nil
 }
 
-func copyFile(src, dst string, mode os.FileMode) error {
-	in, err := os.Open(src)
+func copyFile(root, src, dst string, mode os.FileMode) error {
+	in, err := reach.Open(root, src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode.Perm())
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	return os.Chmod(dst, mode.Perm())
+	return reach.Change(root, dst, func(p string) error {
+		out, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			return err
+		}
+		if err := out.Close(); err != nil {
+			return err
+		}
+		return os.Chmod(p, mode.Perm())
+	})
 }
 
 // Deleted is what a bulk delete did.
@@ -493,19 +529,19 @@ func (f *Files) deleteOne(cleaned string) (string, error) {
 	if protected(cleaned) {
 		return "protected path", Error(400, "protected path")
 	}
-	abs, err := f.abs(cleaned)
+	abs, link, err := f.linkOr(cleaned)
 	if err != nil {
 		return errMessage(err), err
 	}
 	st, err := os.Stat(abs)
-	if err != nil {
+	if err != nil && !link {
 		return "not found", err
 	}
-	if !st.Mode().IsRegular() {
+	if !link && !st.Mode().IsRegular() {
 		e := Error(400, "directories are not deletable here")
 		return errMessage(e), e
 	}
-	if err := os.Remove(abs); err != nil {
+	if err := f.change(abs, os.Remove); err != nil {
 		return "not found", err
 	}
 	f.dropCaches(cleaned)
@@ -522,7 +558,7 @@ func (f *Files) dropCaches(rel string) {
 // DeleteDir is DELETE /api/kb/dir's removal: the subtree, its caches and
 // its slice of the index, then the caches built from the index are told.
 func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
-	if err := os.RemoveAll(abs); err != nil {
+	if err := f.change(abs, os.RemoveAll); err != nil {
 		return err
 	}
 	f.Links.Deleted("", PrimaryID, trimSlashes(cleaned))
@@ -536,7 +572,7 @@ func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
 // DeleteFile removes one file and its caches. What covers it in the index
 // is the caller's to re-index (indexAfter).
 func (f *Files) DeleteFile(rel, abs string) error {
-	if err := os.Remove(abs); err != nil {
+	if err := f.change(abs, os.Remove); err != nil {
 		return err
 	}
 	f.dropCaches(rel)

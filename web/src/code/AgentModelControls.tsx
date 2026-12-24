@@ -1,5 +1,4 @@
-import type { Dispatch, SetStateAction } from 'react'
-import { lastModelPreference, type PwCodeApi, type PwCodePicker, type PwCodePlatformModelList, useLastModelPreference, useModelPicker } from '@parallelworks/code'
+import { lastModelPreference, type PwCodeApi, type PwCodePanel, type PwCodePlatformModelList, useLastModelPreference, useModelPicker } from '@parallelworks/piko'
 import { Combobox } from '@parallelworks/ui'
 import { AllocationSelector, type BoundSetting, EffortPicker, useChat, useChatConfig } from '@parallelworks/ui/ai'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
@@ -11,6 +10,22 @@ export function useLastAgentModel() {
   return useLastModelPreference(useSavedPreference(lastModelPreference))
 }
 
+/** The package's choice that opens the Claude accounts. */
+const ACCOUNTS = 'claude-code-accounts'
+
+/**
+ * The picker's entries with Claude's group named for what its models run on,
+ * the machine's own Claude Code account and not ACTIVATE, so a search for
+ * "claude code" or the machine finds them too. Its accounts choice is left
+ * out where nothing opens for it.
+ */
+export function claudeNamed(entries: ReturnType<typeof useModelPicker>['entries'], machineName: string | undefined, accounts: boolean): typeof entries {
+  return entries.map(e => {
+    if (!('items' in e) || !e.items.some(i => i.value === ACCOUNTS)) return e
+    return { ...e, label: machineName ? `Claude Code on ${machineName}` : 'Claude Code', items: accounts ? e.items : e.items.filter(i => i.value !== ACCOUNTS) }
+  })
+}
+
 /**
  * The model, effort and allocation a session runs with, chosen as PW Code
  * on the web chooses them (its AgentModelControls, without the Claude
@@ -19,7 +34,7 @@ export function useLastAgentModel() {
  * Claude Code, through api. Used by the Code page's start and a pw code
  * chat's session composer.
  */
-export function AgentModelControls({ api, platform, machine, sessionId, claudeReady, canStart, model, modelNames, effort, allocation, account, panel, onPanelChange, onAccounts }: {
+export function AgentModelControls({ api, platform, machine, machineName, sessionId, claudeReady, canStart, model, modelNames, effort, allocation, account, panel, onPanelChange, onAccounts }: {
   /** The client whose claude-code/models route the picker reads. */
   api: Pick<PwCodeApi, 'useClaudeModels'>
   /** The platform models pw code can run, in place of the surrounding
@@ -27,6 +42,8 @@ export function AgentModelControls({ api, platform, machine, sessionId, claudeRe
    *  be an OpenAI-compatible endpoint's that pw code cannot use. */
   platform?: PwCodePlatformModelList | undefined
   machine: string
+  /** Its name, which the group of its Claude models says. */
+  machineName?: string | undefined
   sessionId?: string | undefined
   /** The machine runs Claude Code and allows it. */
   claudeReady: boolean
@@ -39,8 +56,8 @@ export function AgentModelControls({ api, platform, machine, sessionId, claudeRe
   /** The Claude account Claude's models are listed for. */
   account: string | undefined
   /** Which picker is open: 'models' is this one's. */
-  panel: PwCodePicker
-  onPanelChange: Dispatch<SetStateAction<PwCodePicker>>
+  panel: PwCodePanel | null
+  onPanelChange: (open: boolean) => void
   /** Opens the Claude account panel, where the host has one. */
   onAccounts?: () => void
 }) {
@@ -66,13 +83,13 @@ export function AgentModelControls({ api, platform, machine, sessionId, claudeRe
   return (
     <>
       <Combobox
-        items={picker.entries}
+        items={claudeNamed(picker.entries, machineName, !!onAccounts)}
         value={model.value}
         disabled={model.disabled}
         open={panel === 'models'}
         onOpenChange={open => {
           if (open) picker.opened()
-          onPanelChange(current => (open ? 'models' : current === 'models' ? null : current))
+          onPanelChange(open)
         }}
         onValueChange={value => picker.pick(value ?? '')}
         aria-label={strings.modelPicker.choose}

@@ -1,4 +1,4 @@
-import { usePwCodeTranslations } from '@parallelworks/code'
+import { usePwCodeTranslations } from '@parallelworks/piko'
 import { AttachmentImageViewer } from '@parallelworks/ui/ai'
 import { CloseIcon } from '@parallelworks/ui/icons'
 import { useRef, useState } from 'react'

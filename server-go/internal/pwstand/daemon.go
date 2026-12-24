@@ -27,6 +27,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // A stand-in for pw code's daemon, run by the machine's pw (pw code daemon
@@ -323,7 +325,7 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 	// refuses it (workspace_invalid).
 	if (rest == "messages" && r.Method == http.MethodPost) || rest == "attach" {
 		if st, err := os.Stat(s.Workspace); err != nil || !st.IsDir() {
-			problem(w, 422, "Workspace invalid", fmt.Sprintf("this session's workspace %q no longer exists; pick the session from /resume in pw code to continue it in another directory", s.Workspace), "workspace_invalid")
+			problem(w, 422, "Workspace invalid", fmt.Sprintf("this session's workspace %q no longer exists; pick the session from /resume in piko to continue it in another directory", s.Workspace), "workspace_invalid")
 			return
 		}
 	}
@@ -950,10 +952,12 @@ func (d *daemon) startMCP(name string, cfg map[string]any) *mcpConn {
 		cmd.Stderr = &errb
 		in, _ := cmd.StdinPipe()
 		out, _ := cmd.StdoutPipe()
+		memlimit.Prepare(cmd, memlimit.Service)
 		if err := cmd.Start(); err != nil {
 			c.err = err.Error()
 			return c
 		}
+		memlimit.Mark(cmd.Process.Pid, memlimit.Service)
 		c.cmd, c.in, c.out = cmd, in, bufio.NewReader(out)
 		defer func() {
 			if c.err != "" {

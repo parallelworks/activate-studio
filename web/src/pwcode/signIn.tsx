@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { Button, Callout } from '@parallelworks/ui'
 
 /**
@@ -9,7 +9,7 @@ import { Button, Callout } from '@parallelworks/ui'
  * come from the server, which keeps them in one place (SignInMessage).
  */
 export interface SignIn {
-  state: 'signed_in' | 'signed_out' | 'expired' | 'unknown'
+  state: 'signed_in' | 'signed_out' | 'expired' | 'unknown' | 'checking'
   machine: string
   /** The id Check again names it by: "studio" for the Studio's own. */
   machineId?: string
@@ -21,6 +21,8 @@ export interface SignIn {
   /** What to do, with numbered steps. */
   message?: string
   detail?: string
+  /** The machine did not answer at all, so this is not about a sign-in. */
+  unreached?: boolean
   checkedAt?: string
 }
 
@@ -48,8 +50,9 @@ function inline(text: string): ReactNode {
 /** The message as the server wrote it: paragraphs, and its numbered steps
  *  as a list. skipFirst leaves out its first paragraph, which a title
  *  over it already says. offer (Sign pw code in) goes after what is
- *  wrong, and the steps by hand fold under it. */
-export function SignInMessage({ text, skipFirst = false, offer }: { text: string; skipFirst?: boolean; offer?: ReactNode }) {
+ *  wrong, and the steps by hand fold under it. waiting: a code waits for
+ *  approval, which is the one step there is, so the others are left out. */
+export function SignInMessage({ text, skipFirst = false, offer, waiting = false }: { text: string; skipFirst?: boolean; offer?: ReactNode; waiting?: boolean }) {
   const all = text.split(/\n\s*\n/).map(b => b.trim()).filter(Boolean)
   const block = (b: string, i: number) => {
     const lines = b.split('\n')
@@ -65,11 +68,11 @@ export function SignInMessage({ text, skipFirst = false, offer }: { text: string
       <div className="machine-signin-message" data-testid="machine-signin-message">
         {!skipFirst && block(all[0], 0)}
         {offer}
-        {all.slice(1, byHand).map((b, i) => <p key={`o${i}`} className="muted">{inline(b)}</p>)}
-        <details className="machine-signin-byhand">
+        {!waiting && all.slice(1, byHand).map((b, i) => <p key={`o${i}`} className="muted">{inline(b)}</p>)}
+        {!waiting && <details className="machine-signin-byhand">
           <summary>{all[byHand].replace(/:\s*$/, '')}</summary>
           {all.slice(byHand + 1).map((b, i) => block(b, i))}
-        </details>
+        </details>}
       </div>
     )
   }
@@ -93,6 +96,7 @@ export function CheckAgain({ machine, conversation, onChecked }: { machine: stri
       // Whatever else shows this machine's sign-in hears it too.
       window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { signIn: { ...s, machineId: s.machineId || machine } } }))
       if (signInBlocks(s)) setSaid(`Still ${s.state === 'expired' ? 'expired' : 'not signed in'}.`)
+      else if (s.unreached) setSaid('Still not reached.')
       else if (s.state === 'unknown') setSaid(s.detail || 'The Studio could not ask the machine. Try again in a moment.')
       onChecked(s)
     } catch (e) {
@@ -123,9 +127,10 @@ export const SIGNIN_EVENT = 'ade-pwcode-signin'
 let rowShows = 0
 const rowListeners = new Set<() => void>()
 const rowChanged = () => { for (const l of rowListeners) l() }
-/** The row shows the steps while the component calling this is mounted. */
+/** The row shows the steps while the component calling this is mounted. Told
+ *  as they come and go, not after: a send in between would not be held. */
 export function useRowShowsSignIn(on: boolean): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!on) return
     rowShows++
     rowChanged()
@@ -133,6 +138,91 @@ export function useRowShowsSignIn(on: boolean): void {
   }, [on])
 }
 const useRowShowing = () => useSyncExternalStore(l => { rowListeners.add(l); return () => rowListeners.delete(l) }, () => rowShows > 0)
+
+/** Whether a new chat's row asks for a sign-in, which goes before anything
+ *  else the page asks for. */
+export const useSignInFirst = useRowShowing
+/** Asks the row to look again (RowAsks). */
+const ASK_EVENT = 'ade-pwcode-signin-ask'
+
+/** A send while the row asks for a sign-in: not sent, its words stay in the
+ *  box. One made meanwhile at the machine's terminal is looked for, and the
+ *  step is put under the person's hands. Whether the send was held. */
+export function holdForSignIn(root: ParentNode | null): boolean {
+  if (rowShows === 0) return false
+  window.dispatchEvent(new CustomEvent(ASK_EVENT))
+  focusSignIn(root)
+  return true
+}
+
+/** Puts the focus on the sign-in's next button. */
+export function focusSignIn(root: ParentNode | null): void {
+  (root ?? document).querySelector<HTMLElement>('[data-testid="pwcode-device-open"], [data-testid="pwcode-device-start"]')?.focus()
+}
+
+/** How pw code on a machine stands as the page opens, and the device
+ *  sign-in that waits there: GET /api/chat/pwcode/signin/now answers at
+ *  once, and is asked again while the machine is being checked. */
+export function useSignInNow(machine: string, on = true): { signIn?: SignIn; device?: DeviceSignInState; offered?: boolean } {
+  const [now, setNow] = useState<{ of: string; signIn?: SignIn; device?: DeviceSignInState; offered?: boolean }>({ of: '' })
+  useEffect(() => {
+    if (!on || !machine) return
+    let gone = false
+    let timer = 0
+    const read = () => {
+      fetch(`/api/chat/pwcode/signin/now?machine=${encodeURIComponent(machine)}`)
+        .then(r => (r.ok ? r.json() as Promise<{ signIn?: SignIn | null; device?: DeviceSignInState | null; offered?: boolean }> : null))
+        .then(d => {
+          if (gone || !d) return
+          setNow({ of: machine, signIn: d.signIn ?? undefined, device: d.device ?? undefined, offered: !!d.offered })
+          if (d.signIn?.state === 'checking') timer = window.setTimeout(read, 1000)
+        })
+        .catch(() => {})
+    }
+    const ask = () => {
+      checkSignIn(machine).then(s => {
+        if (!gone) window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { signIn: { ...s, machineId: s.machineId || machine } } }))
+      }, () => {})
+    }
+    read()
+    window.addEventListener(ASK_EVENT, ask)
+    return () => { gone = true; window.clearTimeout(timer); window.removeEventListener(ASK_EVENT, ask) }
+  }, [machine, on])
+  return now.of === machine ? now : {}
+}
+
+/** Whether a device sign-in waits for approval on machine. It asks the
+ *  Studio alone, which runs it. */
+export const signInWaits = (machine: string): Promise<boolean> =>
+  deviceCall('GET', '/api/chat/pwcode/signin/device', machine).then(deviceLive, () => false)
+
+/** A chat with a session on machine, opened while pw code there is not
+ *  signed in: its notice (PWCodeSignInNotice) shows from the start, not
+ *  only once a message fails. */
+export function SignInAtOpen({ conversationId, machine }: { conversationId: string; machine: string }) {
+  const { signIn, device } = useSignInNow(machine)
+  const waits = deviceLive(device ?? null) && signIn?.state !== 'signed_in'
+  useEffect(() => {
+    if (!signIn || !(signInBlocks(signIn) || waits)) return
+    window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId, signIn: signInBlocks(signIn) ? signIn : { ...signIn, state: 'signed_out' } } }))
+  }, [conversationId, signIn, waits])
+  return null
+}
+
+/** What is wrong and the one next step: sign pw code in there, or, while a
+ *  code waits for approval, that code alone. */
+export function SignInSteps({ signIn, device, machine, name, conversation, skipFirst = false, onChecked }: { signIn: SignIn; device?: DeviceSignInState; machine: string; name: string; conversation?: string | null; skipFirst?: boolean; onChecked: (s: SignIn) => void }) {
+  const [waiting, setWaiting] = useState(() => deviceLive(device ?? null))
+  const offer = <DeviceSignIn machine={machine} name={name} device={device} onLive={setWaiting} />
+  return (
+    <>
+      {signIn.message && signInBlocks(signIn)
+        ? <SignInMessage text={signIn.message} skipFirst={skipFirst} offer={offer} waiting={waiting} />
+        : <>{!skipFirst && <p>piko on {name} is not signed in to ACTIVATE.</p>}{offer}</>}
+      {!waiting && <CheckAgain machine={machine} conversation={conversation} onChecked={onChecked} />}
+    </>
+  )
+}
 
 /**
  * Over the chat's composer, after a message pw code could not answer for
@@ -176,12 +266,9 @@ export function PWCodeSignInNotice({ conversationId }: { conversationId: string 
   const checked = (s: SignIn) => { if (!signInBlocks(s)) close() }
   return (
     <div className="cred-banner pwcode-notice" data-testid="pwcode-signin-notice">
-      <Callout variant="bar" tone="warning" title={`pw code on ${note.machine} is not signed in to ACTIVATE`}
+      <Callout variant="bar" tone="warning" title={`piko on ${note.machine} is not signed in to ACTIVATE`}
         action={<Button variant="ghost" size="sm" onClick={close}>Dismiss</Button>}>
-        {note.message
-          ? <SignInMessage text={note.message} skipFirst offer={<DeviceSignIn machine={signInMachineId(note)} name={note.machine} />} />
-          : <DeviceSignIn machine={signInMachineId(note)} name={note.machine} />}
-        <CheckAgain machine={signInMachineId(note)} conversation={conversationId} onChecked={checked} />
+        <SignInSteps signIn={note} machine={signInMachineId(note)} name={note.machine} conversation={conversationId} skipFirst onChecked={checked} />
       </Callout>
     </div>
   )
@@ -242,8 +329,8 @@ async function deviceCall(method: 'GET' | 'POST', path: string, machine: string)
  * the code expires or the person cancels. A sign-in already running for
  * this person and machine (from another tab) is picked up.
  */
-export function DeviceSignIn({ machine, name }: { machine: string; name: string }) {
-  const [st, setSt] = useState<DeviceSignInState | null>(null)
+export function DeviceSignIn({ machine, name, device, onLive }: { machine: string; name: string; device?: DeviceSignInState; onLive?: (live: boolean) => void }) {
+  const [st, setSt] = useState<DeviceSignInState | null>(device ?? null)
   const [err, setErr] = useState('')
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -260,6 +347,7 @@ export function DeviceSignIn({ machine, name }: { machine: string; name: string 
     return () => { gone = true }
   }, [machine])
   const live = deviceLive(st)
+  useEffect(() => { onLive?.(live) }, [live, onLive])
   useEffect(() => {
     if (!live) return
     const t = window.setInterval(() => {
@@ -278,7 +366,7 @@ export function DeviceSignIn({ machine, name }: { machine: string; name: string 
     if (!st?.code) return
     void navigator.clipboard?.writeText(st.code).then(() => setCopied(true), () => {})
   }
-  const label = `Sign pw code in on ${name}`
+  const label = `Sign piko in on ${name}`
   return (
     <div className="machine-signin-device" data-testid="pwcode-device-signin">
       {!live && st?.state !== 'done' && (

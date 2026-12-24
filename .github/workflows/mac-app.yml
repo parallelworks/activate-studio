@@ -26,17 +26,18 @@
 #
 # OCR (tesseract and leptonica, with the English model) comes from, in
 # order: OCR_RUN below (an ocr-macos run whose archive to use, to try a new
-# OCR build), the OCR_RELEASE tag below with its OCR_SHA256 (the published
-# archive, built for macOS 14 by ocr-macos.yml), used only when the tag
+# OCR build), the OCR_RELEASE tag below with its OCR_SHA256_* (the published
+# archives, built for macOS 14 by ocr-macos.yml), used only when the tag
 # carries the key of this checkout's build_ocr.sh and pins
 # (deploy/mac/ocr_key.sh), else a build from source by
 # deploy/mac/build_ocr.sh on this run, as before.
 #
-# The app is built for Apple silicon (arm64, on macos-15) and for Intel
-# (x86_64, on macos-15-intel). The Intel build takes GUFI from the same
+# The app is built for Apple silicon (arm64) and for Intel (x86_64), both on
+# macos-15: the Intel runner takes twice as long to build the same app. The
+# Intel app is run on an Intel Mac by the window tests, the hardened job and
+# the sign job (macos-15-intel). The Intel build takes GUFI from the same
 # places when they have a gufi-macos-x86_64 archive, and otherwise builds
-# the lean GUFI (build_gufi.sh, GUFI_LEMBED=0) in the job; it builds OCR on
-# the run, since ocr-macos.yml makes Apple silicon archives only. The bridge
+# the lean GUFI (build_gufi.sh, GUFI_LEMBED=0) in the job. The bridge
 # job updates from earlier releases, which were Apple silicon only, and the
 # window shots are of the Apple silicon app.
 name: mac-app
@@ -88,14 +89,18 @@ env:
   GUFI_RELEASE: gufi-f2292ea-macos14
   # An ocr-macos run whose archive the app uses, to try a new OCR build.
   OCR_RUN: ""
-  # The ocr-* release whose ocr-macos-arm64.tar.gz the app uses, and that
+  # The ocr-* release whose ocr-macos-<arch>.tar.gz the app uses, and each
   # archive's SHA-256; blank, or a tag for another build_ocr.sh, builds OCR
   # on the run.
   OCR_RELEASE: ocr-1fbcd2827092-macos14
-  OCR_SHA256: 87dff212d61d54143f69eaec4a6d6ff1bae81682f0927d84064afe0089fe7477
+  OCR_SHA256_ARM64: 87dff212d61d54143f69eaec4a6d6ff1bae81682f0927d84064afe0089fe7477
+  OCR_SHA256_X86_64: ""
 
+# A newer push to a pull request supersedes the running check, as in the
+# other workflows; without it the newer run waits for the older one to end.
 concurrency:
   group: mac-app-${{ inputs.release || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -104,17 +109,17 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
           - arch: x86_64
-            runner: macos-15-intel
     name: build (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     timeout-minutes: 90
     permissions:
       contents: read
       actions: read
     env:
       ARCH: ${{ matrix.arch }}
+      # build_app.sh and build_ocr.sh build for it on this Apple silicon Mac.
+      MACOS_ARCH: ${{ matrix.arch }}
       ASSET: activate-studio-macos-${{ matrix.arch }}
     steps:
       - name: the release
@@ -131,26 +136,13 @@ jobs:
           # git describe names the build; a release builds at its own tag.
           fetch-depth: 0
           ref: ${{ inputs.release }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           # No cache: this job's output is what releases ship.
           package-manager-cache: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-        if: matrix.arch == 'arm64'
-      # The action switches to pnpm's native binary (@pnpm/exe), which has
-      # no Intel Mac build, so the Intel build installs pnpm's JavaScript
-      # package from a lockfile of its own, at package.json's version.
-      - name: pnpm
-        if: matrix.arch != 'arm64'
-        working-directory: .github/pnpm-intel
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          want=$(node -p 'require("../../package.json").packageManager.split("@")[1]')
-          have=$(node_modules/.bin/pnpm --version)
-          [ "$have" = "$want" ] || { echo "::error::.github/pnpm-intel pins pnpm $have, package.json wants $want"; exit 1; }
-          echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server-go/go.mod
           # No cache: this job's output is what releases ship.
@@ -170,16 +162,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gufi"
           run="${GUFI_RUN_INPUT:-$GUFI_RUN}"
           gufi="gufi-macos-$ARCH.tar.gz"
-          # An Intel build goes on without one: it builds GUFI below.
           if [ -n "$run" ]; then
             gh run download "$run" -R "$GITHUB_REPOSITORY" -n "gufi-macos-$ARCH" -D "$RUNNER_TEMP/gufi" || [ "$ARCH" != arm64 ]
           elif [ -n "$GUFI_RELEASE" ]; then
             gh release download "$GUFI_RELEASE" -R "$GITHUB_REPOSITORY" -p "$gufi*" -D "$RUNNER_TEMP/gufi" || [ "$ARCH" != arm64 ]
           fi
+          # build_gufi.sh builds for the Mac it runs on, and GUFI's own
+          # package is for Apple silicon: the Intel app needs the archive.
           if [ ! -f "$RUNNER_TEMP/gufi/$gufi" ] && [ "$ARCH" != arm64 ]; then
-            echo "No $gufi: building the lean GUFI here (build_gufi.sh, GUFI_LEMBED=0)."
-            GUFI_LEMBED=0 OUT_DIR="$RUNNER_TEMP/gufi" deploy/mac/build_gufi.sh
-            gufi="gufi-vec-macos-$ARCH.tar.gz"
+            echo "::error::No $gufi in ${run:-$GUFI_RELEASE}: gufi-macos.yml makes it on an Intel Mac."
+            exit 1
           fi
           if [ -f "$RUNNER_TEMP/gufi/$gufi" ]; then
             (cd "$RUNNER_TEMP/gufi" && shasum -a 256 -c "$gufi.sha256")
@@ -197,19 +189,19 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ocr"
           want="ocr-$(deploy/mac/ocr_key.sh)-macos14"
-          if [ "$ARCH" != arm64 ]; then
-            OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
-          elif [ -n "$OCR_RUN" ]; then
-            gh run download "$OCR_RUN" -R "$GITHUB_REPOSITORY" -n ocr-macos-arm64 -D "$RUNNER_TEMP/ocr"
-            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c ocr-macos-arm64.tar.gz.sha256)
+          ocr="ocr-macos-$ARCH.tar.gz"
+          if [ "$ARCH" = arm64 ]; then sum="$OCR_SHA256_ARM64"; else sum="$OCR_SHA256_X86_64"; fi
+          if [ -n "$OCR_RUN" ]; then
+            gh run download "$OCR_RUN" -R "$GITHUB_REPOSITORY" -n "ocr-macos-$ARCH" -D "$RUNNER_TEMP/ocr"
+            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c "$ocr.sha256")
             echo "OCR from the ocr-macos run $OCR_RUN"
-          elif [ -n "$OCR_RELEASE" ] && [ "$OCR_RELEASE" = "$want" ]; then
-            gh release download "$OCR_RELEASE" -R "$GITHUB_REPOSITORY" -p 'ocr-macos-arm64.tar.gz*' -D "$RUNNER_TEMP/ocr"
-            echo "$OCR_SHA256  ocr-macos-arm64.tar.gz" >"$RUNNER_TEMP/ocr/pinned.sha256"
-            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c pinned.sha256 && shasum -a 256 -c ocr-macos-arm64.tar.gz.sha256)
+          elif [ -n "$sum" ] && [ "$OCR_RELEASE" = "$want" ]; then
+            gh release download "$OCR_RELEASE" -R "$GITHUB_REPOSITORY" -p "$ocr*" -D "$RUNNER_TEMP/ocr"
+            echo "$sum  $ocr" >"$RUNNER_TEMP/ocr/pinned.sha256"
+            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c pinned.sha256 && shasum -a 256 -c "$ocr.sha256")
             echo "OCR from the release $OCR_RELEASE"
           else
-            if [ -n "$OCR_RELEASE" ]; then
+            if [ -n "$OCR_RELEASE" ] && [ "$OCR_RELEASE" != "$want" ]; then
               echo "::notice title=OCR built on this run::OCR_RELEASE is $OCR_RELEASE; this build_ocr.sh and its pins need $want (ocr-macos.yml makes it from that tag)."
             fi
             OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
@@ -232,11 +224,14 @@ jobs:
             sed -n '/^Size$/,/^$/p' "$RUNNER_TEMP/build_app.log" | head -n 14
           } >>"$GITHUB_STEP_SUMMARY"
 
+      # The Intel build's run on an Intel Mac (window-tests-intel).
       - name: the Wails window's tests
+        if: matrix.arch == 'arm64'
         working-directory: desktop/wails
         run: go test -p 4 ./...
 
-      # On a runner older than the app's minimum macOS, static checks only.
+      # The Intel app gets the static checks here (check_app.sh runs only
+      # what is built for this Mac); hardened and sign run it on an Intel Mac.
       - name: check it on this Mac
         env:
           OUT_DIR: ${{ runner.temp }}/out
@@ -252,6 +247,26 @@ jobs:
             ${{ runner.temp }}/out/install.sh
           if-no-files-found: error
           retention-days: 30
+
+  # The Wails window's tests on an Intel Mac, beside the builds: the Intel
+  # app is built on Apple silicon.
+  window-tests-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      - name: the Wails window's tests
+        working-directory: desktop/wails
+        run: go test -p 4 ./...
 
   # The earlier builds, on request (the legacy input): Node with the Swift
   # window (STUDIO_SERVER=node, the build of v1.188 and earlier), and the Go
@@ -274,12 +289,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           package-manager-cache: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server-go/go.mod
           cache: false
@@ -425,9 +440,9 @@ jobs:
   # as ad hoc, and for ad hoc code it enforces neither the hardened runtime
   # (code compiled in memory runs without its entitlement, DYLD_* variables
   # work) nor library validation. The sign job's run of the signed app shows that,
-  # for a release.
+  # for a release. It runs for a release too, so the Intel app, built on
+  # Apple silicon, is run on an Intel Mac even when the sign job is not.
   hardened:
-    if: inputs.release == ''
     needs: build
     strategy:
       fail-fast: false
@@ -448,6 +463,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.release }}
           sparse-checkout: |
             deploy/mac/keychain.sh
             deploy/mac/sign_app.sh
@@ -677,13 +693,14 @@ jobs:
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release != ''
       && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
-    needs: [build, sign]
+      && needs.hardened.result == 'success' && needs.window-tests-intel.result == 'success'
+    needs: [build, sign, hardened, window-tests-intel]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: block
           allowed-endpoints: >

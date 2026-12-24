@@ -6,9 +6,10 @@ const chat = { isStreaming: false }
 vi.mock('@parallelworks/ui/ai', async original => ({ ...(await original<object>()), useChat: () => chat }))
 
 import { createStudioAdapter } from '../src/adapter'
+import { holdForSignIn } from '../src/pwcode/signIn'
 import { NewChatTargetSlot } from '../src/pwcode/NewChatTarget'
 import { pickModel, pickedModel } from '../src/pwcode/newChatPick'
-import { bindLibraryStart, firstMessageStart, forgetStarts, modeOf, setMode, setStart, startOf } from '../src/pwcode/newChatStart'
+import { bindLibraryStart, firstMessageStart, forgetStarts, lastStart, modeOf, setMode, setStart, setStartViewer, startOf } from '../src/pwcode/newChatStart'
 
 // A checkbox forwards its press to its hidden input as a PointerEvent, which
 // jsdom does not define.
@@ -26,7 +27,7 @@ const gpu = { ...base, id: 'm2', name: 'gpu', kind: 'existing', permissionModes:
 const recent = (machineId: string, workspace: string) => ({ machineId, id: workspace, workspace, updatedAt: '2026-11-01T00:00:00Z' })
 
 /** The Studio's routes, answered as it would. */
-function studio(over: { machines?: unknown[]; sessions?: unknown[]; available?: boolean; tools?: unknown[] } = {}) {
+function studio(over: { machines?: unknown[]; sessions?: unknown[]; available?: boolean; tools?: unknown[]; now?: () => unknown; check?: () => unknown; listing?: Promise<unknown> } = {}) {
   const asked: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
@@ -34,7 +35,11 @@ function studio(over: { machines?: unknown[]; sessions?: unknown[]; available?: 
     asked.push(`${req.method} ${url.pathname}${url.search}`)
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
     switch (url.pathname) {
+      case '/api/chat/pwcode/signin/now': return json(over.now?.() ?? { signIn: null, device: null })
+      case '/api/chat/pwcode/signin/check': return json(over.check?.() ?? {})
+      case '/api/chat/pwcode/signin/device': return json({ state: 'none' })
       case '/api/chat/pwcode/start':
+        await over.listing
         return json({ available: over.available ?? true, machine: 'studio', machines: over.machines ?? [own, gpu], sessions: over.sessions ?? [recent('studio', '/home/me/solver'), recent('m2', '/data/runs')],
           folder: '/home/me/kb' + (url.searchParams.get('persona') ? `/agents/${url.searchParams.get('persona')}` : '') })
       case '/api/chat/pwcode/start/machines/studio/directories': return json({ path: '/home/me/kb', home: '/home/me', entries: [{ name: 'notes' }, { name: 'reports' }] })
@@ -74,7 +79,7 @@ async function chooseMachine(name: RegExp) {
 beforeEach(() => { forgetStarts(); localStorage.clear(); chat.isStreaming = false })
 afterEach(() => { vi.unstubAllGlobals() })
 
-describe('where a new pw code chat starts', () => {
+describe('where a new piko chat starts', () => {
   it('shows the machine and folder the Studio starts it in, and sends nothing for them but auto', async () => {
     const asked = studio()
     render(<Chat kept />)
@@ -140,7 +145,7 @@ describe('where a new pw code chat starts', () => {
     expect(screen.queryByTestId('machine-tools-command')).toBeNull()
   })
 
-  it('is there only while pw code answers a chat with no session, right over the composer', async () => {
+  it('is there only while piko answers a chat with no session, right over the composer', async () => {
     studio()
     const { rerender, container } = render(<Chat id="c1" />)
     await machineChip()
@@ -154,7 +159,7 @@ describe('where a new pw code chat starts', () => {
     expect(screen.queryByTestId('pwcode-start')).toBeNull()
   })
 
-  it('is not there where the Studio has no pw code for the person', async () => {
+  it('is not there where the Studio has no piko for the person', async () => {
     studio({ available: false, machines: [] })
     render(<Chat />)
     await act(async () => { await new Promise(r => setTimeout(r, 200)) })
@@ -175,7 +180,7 @@ describe('where a new pw code chat starts', () => {
     expect(startOf(null)).toEqual({})
   })
 
-  it('starts on another machine in the folder used there last, within its ceiling, and drops the model picked for the first', async () => {
+  it('starts on another machine in the folder used there last, within its ceiling, and drops a model it does not run', async () => {
     studio()
     setMode(null, 'bypass-permissions')
     pickModel(null, { model: 'claude-code/opus' })
@@ -198,6 +203,7 @@ describe('where a new pw code chat starts', () => {
     expect(sent.pwcodeModel).toBeUndefined()
     // And back. Until the listing describes the machine again, the server
     // chooses the mode.
+    localStorage.clear()
     forgetStarts()
     await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
     expect(modeOf(null)).toBe('auto')
@@ -247,7 +253,7 @@ describe('where a new pw code chat starts', () => {
     expect(await folderChip()).toHaveTextContent('reviewer')
     expect(screen.queryByTestId('pwcode-start-persona')).toBeNull()
     await chooseMachine(/gpu/)
-    expect(await screen.findByTestId('pwcode-start-persona')).toHaveTextContent("The reviewer persona works only on this Studio's own pw code machine")
+    expect(await screen.findByTestId('pwcode-start-persona')).toHaveTextContent("The reviewer persona works only on this Studio's own piko machine")
     rerender(<Chat />)
     await waitFor(() => expect(screen.queryByTestId('pwcode-start-persona')).toBeNull())
   })
@@ -277,8 +283,94 @@ describe('where a new pw code chat starts', () => {
     render(<Chat />)
     await chooseMachine(/gpu/)
     await waitFor(() => expect(startOf(null).machine?.id).toBe('m2'))
-    act(() => clearViewerCaches())
+    act(() => { setStartViewer('someone-else'); clearViewerCaches() })
     expect(startOf(null)).toEqual({})
+    setStartViewer('')
+  })
+})
+
+describe('the machine chosen last', () => {
+  const reloaded = () => { cleanup(); forgetStarts() }
+  it('is where the next new chat starts, after a reload too, with the folder used there', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    await waitFor(() => expect(lastStart()).toMatchObject({ machine: { id: 'm2' }, folder: '/data/runs' }))
+    reloaded()
+    // Before the platform has listed the machines, the chip looks for it
+    // rather than naming another, and a message sent then goes there.
+    let list = () => {}
+    studio({ listing: new Promise<void>(r => { list = r }) })
+    render(<Chat />)
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMachine: 'm2', pwcodeFolder: '/data/runs' })
+    expect(await screen.findByTestId('agents-finding-machines')).toBeInTheDocument()
+    expect(screen.queryByTestId('agents-machine-chip')).toBeNull()
+    act(() => list())
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('gpu'))
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMachine: 'm2', pwcodeFolder: '/data/runs' })
+  })
+  it('has what it is listed with now, such as Claude Code it runs since', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    await waitFor(() => expect(lastStart()?.machine).toMatchObject({ id: 'm2', name: 'gpu', claudeCodeAllowed: false }))
+    reloaded()
+    studio({ machines: [own, { ...gpu, claudeCodeAllowed: true, claudeInstalled: true }] })
+    render(<Chat />)
+    await waitFor(() => expect(startOf(null).machine).toMatchObject({ id: 'm2', claudeCodeAllowed: true, claudeInstalled: true }))
+    expect(lastStart()?.machine).toMatchObject({ claudeCodeAllowed: true, claudeInstalled: true })
+  })
+  it('is the Studio\'s own again once that is chosen', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    await chooseMachine(/box/)
+    reloaded()
+    render(<Chat />)
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    expect(startOf(null)).toEqual({})
+  })
+  it.each([['is gone', { machines: [own] }], ['takes no sessions now', { machines: [own, { ...gpu, status: 'disconnected' }] }]])('gives way to the default where it %s', async (_, over) => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    reloaded()
+    studio(over)
+    render(<Chat />)
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    await waitFor(() => expect(startOf(null)).toEqual({}))
+  })
+  it('gives way to it where the platform could not list the machines, as the chip shows', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    reloaded()
+    studio()
+    const answer = fetch
+    vi.stubGlobal('fetch', vi.fn(async (u: RequestInfo, init?: RequestInit) => {
+      const s = String(u)
+      if (!/\/pwcode\/start(\?|$)/.test(s)) return answer(u, init)
+      return new Response(JSON.stringify({ available: true, machine: 'studio', machines: [own], sessions: [], folder: '/home/me/kb', ...(s.includes('machines=own') ? { partial: true } : { remoteError: 'The platform did not answer.' }) }), { status: 200 })
+    }))
+    render(<Chat />)
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    await waitFor(() => expect(startOf(null)).toEqual({}))
+  })
+  it('is not taken with a persona, which only the Studio\'s own machine has', async () => {
+    studio()
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    reloaded()
+    render(<Chat persona="reviewer" />)
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    expect(startOf(null)).toEqual({})
+  })
+  it('keeps a model picked that it runs too', async () => {
+    studio()
+    pickModel(null, { model: 'me:openai/gpt-5' })
+    render(<Chat />)
+    await chooseMachine(/gpu/)
+    expect(pickedModel(null)?.model).toBe('me:openai/gpt-5')
   })
 })
 
@@ -547,9 +639,9 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
   })
 })
 
-describe('a machine whose pw code is not signed in to ACTIVATE', () => {
-  const message = 'pw code on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign pw code in on gpu and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on gpu.\n\nOr sign it in by hand:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser.\n3. Press Check again.'
-  const unsignedGpu = { ...gpu, signIn: { state: 'signed_out', machine: 'gpu', machineId: 'm2', label: 'pw code not signed in to ACTIVATE', message } }
+describe('a machine whose piko is not signed in to ACTIVATE', () => {
+  const message = 'piko on gpu is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign piko in on gpu and approve the code it shows in your browser, as yourself. The sign-in is saved in your home folder on gpu.\n\nOr sign it in by hand:\n\n1. Open a terminal on gpu.\n2. Run `pw auth platform.example` and enter the code it shows in a browser.\n3. Press Check again.'
+  const unsignedGpu = { ...gpu, signIn: { state: 'signed_out', machine: 'gpu', machineId: 'm2', label: 'piko not signed in to ACTIVATE', message } }
 
   it('is marked in the machine menu, and chosen, says so with the steps before a first message', async () => {
     studio({ machines: [own, unsignedGpu] })
@@ -557,7 +649,7 @@ describe('a machine whose pw code is not signed in to ACTIVATE', () => {
     fireEvent.click(await machineChip())
     const rows = await menuRows()
     const row = rows.find(r => /^gpu/.test(r.textContent ?? ''))
-    expect(row).toHaveTextContent('pw code not signed in to ACTIVATE')
+    expect(row).toHaveTextContent('piko not signed in to ACTIVATE')
     expect(row?.querySelector('[data-testid="pwcode-signin-mark"]')).not.toBeNull()
     expect(rows[0].querySelector('[data-testid="pwcode-signin-mark"]')).toBeNull()
     fireEvent.click(row as HTMLElement)
@@ -566,7 +658,7 @@ describe('a machine whose pw code is not signed in to ACTIVATE', () => {
     expect(note.querySelector('code')?.textContent).toBe('pw auth platform.example')
     // Signing it in from the Studio is offered first, after the line that says why.
     const offer = within(note).getByTestId('pwcode-device-start')
-    expect(offer).toHaveTextContent('Sign pw code in on gpu')
+    expect(offer).toHaveTextContent('Sign piko in on gpu')
     expect(offer.compareDocumentPosition(within(note).getByText('Open a terminal on gpu.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
@@ -587,5 +679,51 @@ describe('a machine whose pw code is not signed in to ACTIVATE', () => {
     fireEvent.click(within(await screen.findByTestId('pwcode-start-signin')).getByTestId('pwcode-signin-check'))
     await waitFor(() => expect(screen.queryByTestId('pwcode-start-signin')).toBeNull())
     expect(asked).toContain('POST /api/chat/pwcode/signin/check {"machine":"m2"}')
+  })
+})
+
+describe('how piko on the machine stands, as the page opens', () => {
+  const message = 'piko on box is not signed in to ACTIVATE, so it cannot reach a model.\n\nPress Sign piko in on box and approve the code it shows in your browser, as yourself.\n\nOr sign it in by hand:\n\n1. Open a terminal on box.'
+  const unsigned = { state: 'signed_out', machine: 'box', machineId: 'studio', message }
+  const signedIn = { state: 'signed_in', machine: 'box', machineId: 'studio', user: 'alex' }
+
+  it('says it is checking before the machines are listed, then what it found, and holds a send until it is signed in', async () => {
+    let signIn: object = { state: 'checking', machine: 'box', machineId: 'studio' }
+    const asked = studio({ now: () => ({ signIn, device: null }), check: () => signedIn, listing: new Promise(() => {}) })
+    render(<Chat id="c1" />)
+    expect(await screen.findByTestId('pwcode-start-checking')).toHaveTextContent('Checking whether piko on box is signed in')
+    expect(holdForSignIn(document)).toBe(false)
+    signIn = unsigned
+    const note = await screen.findByTestId('pwcode-start-signin', {}, { timeout: 3000 })
+    expect(note).toHaveTextContent('piko on box is not signed in to ACTIVATE')
+    expect(screen.queryByTestId('pwcode-start-checking')).toBeNull()
+    // A send is held, and looks for a sign-in made at the machine meanwhile.
+    expect(holdForSignIn(document)).toBe(true)
+    expect(screen.getByTestId('pwcode-device-start')).toHaveFocus()
+    await waitFor(() => expect(screen.queryByTestId('pwcode-start-signin')).toBeNull())
+    expect(asked).toContain('POST /api/chat/pwcode/signin/check')
+    expect(holdForSignIn(document)).toBe(false)
+  })
+
+  it('shows a code that waits for approval after a reload, and nothing else to do', async () => {
+    const device = { state: 'waiting', machine: 'box', url: 'https://platform.example/device', code: 'WXYZ-1234' }
+    studio({ now: () => ({ signIn: unsigned, device }) })
+    render(<Chat id="c1" />)
+    // At once, from what /now said: the code is not asked for again first.
+    expect(await screen.findByTestId('pwcode-device-code')).toHaveTextContent('WXYZ-1234')
+    const note = screen.getByTestId('pwcode-start-signin')
+    expect(note).not.toHaveTextContent('Press Sign piko in on')
+    expect(screen.queryByText('Or sign it in by hand')).toBeNull()
+    expect(screen.queryByTestId('pwcode-signin-check')).toBeNull()
+  })
+
+  it('says a machine that cannot be reached is just that, with what ssh said folded', async () => {
+    studio({ now: () => ({ signIn: { state: 'unknown', unreached: true, machine: 'box', machineId: 'studio', message: 'The Studio cannot reach box now.', detail: 'cluster is not running' } }) })
+    render(<Chat id="c1" />)
+    const note = await screen.findByTestId('pwcode-start-unreached')
+    expect(note).toHaveTextContent('The Studio cannot reach box now.')
+    expect(note).not.toHaveTextContent('not signed in')
+    expect(note.querySelector('details')).not.toHaveAttribute('open')
+    expect(screen.queryByTestId('pwcode-device-start')).toBeNull()
   })
 })

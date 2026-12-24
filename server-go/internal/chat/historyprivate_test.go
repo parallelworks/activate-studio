@@ -167,7 +167,7 @@ func TestAnotherPersonsChatIsAnsweredAsNone(t *testing.T) {
 		t.Errorf("shared: ada's chat is now %+v", c)
 	}
 	if c := m.Conv.Get(pw); c == nil || len(c.Messages) != 0 || deref(c.Title) != title || c.Engine != "" {
-		t.Errorf("shared: ada's pw code chat is now %+v", c)
+		t.Errorf("shared: ada's piko chat is now %+v", c)
 	}
 	// Hers to change.
 	for _, c := range []struct{ method, path, body string }{

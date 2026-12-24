@@ -34,7 +34,7 @@ describe('the setup card for the Studio\'s tools on another machine', () => {
     expect(screen.queryByText(command)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Set up for me' }))
     const done = await screen.findByTestId('studio-tools-done')
-    expect(done).toHaveTextContent("pw code on build-box now has this Studio's tools (44 of them), as you, through its own ACTIVATE sign-in; no key was made.")
+    expect(done).toHaveTextContent("piko on build-box now has this Studio's tools (44 of them), as you, through its own ACTIVATE sign-in; no key was made.")
     expect(done).toHaveTextContent('one already open, this one included, keeps the tools it started with')
     expect(posted).toEqual([{ conversationId: 'c1', check: false }])
   })
@@ -51,7 +51,7 @@ describe('the setup card for the Studio\'s tools on another machine', () => {
   it('asks before replacing another Studio\'s entry, and shows the steps when the machine is out of reach', async () => {
     const posted = serve(() => ({ available: true, command, keyHole: '<your ACTIVATE API key>', tools: 44, seen: null, setup: offer }), b =>
       (b.replace ? [200, { done: true, worked: true, changed: true, replaced: true, tools: 44, live: 'next' }]
-        : [200, { done: false, ask: true, current: 'https://platform.example/me/session/cy/old/api/mcp', why: 'pw code on build-box already has a studio entry, for https://platform.example/me/session/cy/old/api/mcp. Replace it with this Studio\'s?' }]))
+        : [200, { done: false, ask: true, current: 'https://platform.example/me/session/cy/old/api/mcp', why: 'piko on build-box already has a studio entry, for https://platform.example/me/session/cy/old/api/mcp. Replace it with this Studio\'s?' }]))
     render(<StudioToolsSetup conversationId="c1" />)
     fireEvent.click(await screen.findByRole('button', { name: 'Set up for me' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Replace it' }))
@@ -132,10 +132,10 @@ describe('the setup card for the Studio\'s tools on another machine', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy the command' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(command))
     fireEvent.click(screen.getByRole('button', { name: 'Check that it worked' }))
-    expect(await screen.findByText(/Not yet: no pw code session of yours/)).toBeInTheDocument()
+    expect(await screen.findByText(/Not yet: no piko session of yours/)).toBeInTheDocument()
     reach = { ...reach, seen: { at: '2026-11-23T10:42:00Z', method: 'tools/list' } }
     fireEvent.click(screen.getByRole('button', { name: 'Check that it worked' }))
-    expect(await screen.findByText(/pw code reaches this Studio's tools as you/)).toBeInTheDocument()
+    expect(await screen.findByText(/piko reaches this Studio's tools as you/)).toBeInTheDocument()
   })
 
   it('says why when the tools cannot reach another machine, and what a missing sign-in leaves out', async () => {
@@ -170,7 +170,7 @@ describe('the setup card for the Studio\'s tools on another machine', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(removed).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
-    expect(await screen.findByTestId('studio-tools-removed')).toHaveTextContent('out of pw code on build-box, and so is what it allowed there')
+    expect(await screen.findByTestId('studio-tools-removed')).toHaveTextContent('out of piko on build-box, and so is what it allowed there')
     expect(removed).toEqual([{ conversationId: 'c1' }])
   })
 
@@ -178,7 +178,7 @@ describe('the setup card for the Studio\'s tools on another machine', () => {
     const posted = serve(() => ({ available: true, command, tools: 44, seen: { at: new Date().toISOString(), method: 'tools/list' }, setup: { ...offer, state: 'set', allows: ['search_kb'] } }),
       () => [200, { done: true, worked: true, changed: false, tools: 44, live: 'next', allows: ['search_kb'], allowed: 0, allowWhy: 'its settings file is not valid JSON' }])
     render(<StudioToolsSetup conversationId="c1" />)
-    expect(await screen.findByTestId('studio-tools-allows')).toHaveTextContent('Check it again also sets pw code there')
+    expect(await screen.findByTestId('studio-tools-allows')).toHaveTextContent('Check it again also sets piko there')
     fireEvent.click(screen.getByRole('button', { name: 'Check it again' }))
     expect(await screen.findByTestId('studio-tools-done')).toHaveTextContent('still ask there, as the Studio could not allow them: its settings file is not valid JSON.')
     expect(posted).toEqual([{ conversationId: 'c1', check: true }])

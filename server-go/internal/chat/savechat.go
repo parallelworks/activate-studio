@@ -18,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -204,6 +205,33 @@ func (m *Module) saveChat(r *http.Request, c *conversations.Conversation, d chat
 	return err
 }
 
+// placeChat puts a transcript at abs, its folder there.
+func placeChat(abs, body string, replace bool) error {
+	tmp, err := os.CreateTemp(filepath.Dir(abs), ".chat-*.part")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.WriteString(body)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(tmp.Name(), 0o644)
+	}
+	if werr == nil {
+		if replace {
+			werr = os.Rename(tmp.Name(), abs)
+		} else if werr = os.Link(tmp.Name(), abs); werr == nil {
+			// Linked in only where nothing is: a file there stays.
+			os.Remove(tmp.Name())
+		}
+	}
+	if werr != nil {
+		os.Remove(tmp.Name())
+	}
+	return werr
+}
+
 // saveChatHere writes a transcript into the main library, labels it
 // chat-session and with its owner, and indexes the folder. Unless replace,
 // a file already at rel stays and the error is fs.ErrExist.
@@ -212,37 +240,14 @@ func (m *Module) saveChatHere(ctx context.Context, c *conversations.Conversation
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+	if err := reach.MkdirAll(m.A.Cfg.KBRoot, filepath.Dir(abs), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(abs), ".chat-*.part")
-	if err != nil {
+	rewrote := kb.RewritingMain(rel, abs)
+	if err := reach.Change(m.A.Cfg.KBRoot, abs, func(p string) error { return placeChat(p, body, replace) }); err != nil {
 		return err
 	}
-	_, werr := tmp.WriteString(body)
-	cerr := tmp.Close()
-	if werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Chmod(tmp.Name(), 0o644)
-	}
-	if werr == nil {
-		rewrote := kb.RewritingMain(rel, abs)
-		if replace {
-			werr = os.Rename(tmp.Name(), abs)
-		} else if werr = os.Link(tmp.Name(), abs); werr == nil {
-			// Linked in only where nothing is: a file there stays.
-			os.Remove(tmp.Name())
-		}
-		if werr == nil {
-			rewrote()
-		}
-	}
-	if werr != nil {
-		os.Remove(tmp.Name())
-		return werr
-	}
+	rewrote()
 	if label := m.A.Providers.ApplyLabels; label != nil {
 		if err := label(ctx, nil, []string{conversations.ExportDir}, []string{"chat-session"}, nil); err != nil {
 			m.A.Log.Warn("labeling chat-sessions: " + err.Error())

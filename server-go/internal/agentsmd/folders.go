@@ -13,6 +13,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
 // CleanFolder is a folder named relative to a library's top: slashes only,
@@ -87,7 +88,7 @@ func (l Local) Read(rel string) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	st, err := os.Lstat(abs)
+	st, err := reach.Lstat(l.Root, abs)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil
@@ -100,7 +101,7 @@ func (l Local) Read(rel string) ([]byte, bool, error) {
 	case st.Size() > MaxFile:
 		return nil, false, apierr.New(413, "%s in %s is over %d bytes", rel, l.Where(), MaxFile)
 	}
-	b, err := os.ReadFile(abs)
+	b, err := reach.ReadFile(l.Root, abs)
 	return b, err == nil, err
 }
 
@@ -111,9 +112,14 @@ func (l Local) Write(rel string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+	if err := reach.MkdirAll(l.Root, filepath.Dir(abs), 0o755); err != nil {
 		return err
 	}
+	return reach.Change(l.Root, abs, func(p string) error { return l.writeAt(p, rel, data) })
+}
+
+// writeAt is Write by the file's path, its folder there.
+func (l Local) writeAt(abs, rel string, data []byte) error {
 	mode := fs.FileMode(0o644)
 	if st, err := os.Lstat(abs); err == nil {
 		if st.Mode()&fs.ModeSymlink != 0 {
@@ -148,7 +154,7 @@ func (l Local) Delete(rel string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := reach.Change(l.Root, abs, os.Remove); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	top, err := l.abs("")
@@ -156,7 +162,7 @@ func (l Local) Delete(rel string) error {
 		return nil
 	}
 	for dir := filepath.Dir(abs); dir != top && strings.HasPrefix(dir, top+string(filepath.Separator)); dir = filepath.Dir(dir) {
-		if os.Remove(dir) != nil {
+		if reach.Change(l.Root, dir, os.Remove) != nil {
 			break
 		}
 	}
@@ -168,7 +174,7 @@ func (l Local) Dirs(rel string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(abs)
+	entries, err := reach.ReadDir(l.Root, abs)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

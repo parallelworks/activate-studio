@@ -1,15 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import type { PwCodePicker } from '@parallelworks/code'
+import type { PwCodePanel } from '@parallelworks/piko'
 import { type BoundSetting, PermissionPicker } from '@parallelworks/ui/ai'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { useStartEffort } from '../code/parts'
 import { EffortPicker } from '../components/EffortPicker'
 import { HarnessAgentPicker } from '../components/HarnessAgentPicker'
 import { pwCode } from './api'
-import { engineInfo, useEngine } from '../chatEngine'
-import { pickModel, pickedModel } from './newChatPick'
+import { engineInfo, readEngine, useEngine } from '../chatEngine'
+import { type NewChatPick, pickModel, pickedModel, rememberPick } from './newChatPick'
 import { limitsOf, type MachineFacts, modeOf, onStart, setMode, startOf, STUDIO_MACHINE } from './newChatStart'
-import { usePlatformModels } from './session/usePlatformModels'
+import { useOnlyHeldModel, usePlatformModels } from './session/usePlatformModels'
 import { PwCodeWords } from './PWCodeSession'
 import { useNewChatModel } from './useNewChatModel'
 
@@ -19,9 +19,9 @@ import { useNewChatModel } from './useNewChatModel'
  * and the composer's picker sets the Studio assistant's model only, so it
  * is hidden while pw code answers. It lists what the session would run on
  * (the platform's models pw code can run, and Claude's where the machine it
- * starts on runs Claude Code), starting from the model Settings names, else the one
- * the person chose last, and the first message carries the pick
- * (newChatPick.ts). The effort is the one new sessions start at, which the Code page's start sets too.
+ * starts on runs Claude Code), starting from the model the person chose last, else
+ * the one Settings names. The first message carries the pick (newChatPick.ts),
+ * which is kept for the next new chats as it is made. The effort is the one new sessions start at, which the Code page's start sets too.
  * The permission mode is this chat's: it starts read-only, the most
  * restrictive, and offers the modes up to the remote permission ceiling of
  * the machine the chat starts on (pw code daemon status names it), where
@@ -46,17 +46,27 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   const limits = useSyncExternalStore(onStart, () => limitsOf(chosen?.id ?? STUDIO_MACHINE))
   const on = chosen ?? machine
   const claudeReady = !!(on.claudeCodeAllowed && on.claudeInstalled)
-  const [panel, setPanel] = useState<PwCodePicker>(null)
+  // No model is set and there is one to choose: it is chosen. Claude's are
+  // several, so the machine is known to run none first.
+  const only = useOnlyHeldModel()
+  const alone = only && on.id && !claudeReady ? only : ''
+  useEffect(() => { if (alone) pickModel(conversationId, { model: alone }) }, [alone, conversationId])
+  const [panel, setPanel] = useState<PwCodePanel | null>(null)
   const { saved: effort, remember: rememberEffort } = useStartEffort()
-  const model: BoundSetting = { value: shown || null, onChange: v => pickModel(conversationId, { model: v }) }
+  const choose = (change: Partial<NewChatPick>) => {
+    pickModel(conversationId, change)
+    const made = pickedModel(conversationId)
+    if (made) void rememberPick(made, chosen?.id ?? STUDIO_MACHINE).then(kept => { if (kept) void readEngine(conversationId) })
+  }
+  const model: BoundSetting = { value: shown || null, onChange: v => choose({ model: v }) }
   // An allocation chosen goes with the model shown, or the one just picked.
   const billed = pick?.allocation ?? (!pick?.model && shown && shown === info?.lastModel ? info.lastAllocation || null : null)
-  const allocation: BoundSetting = { value: billed, onChange: v => pickModel(conversationId, { model: pickedModel(conversationId)?.model || shown, allocation: v }) }
+  const allocation: BoundSetting = { value: billed, onChange: v => choose({ model: pickedModel(conversationId)?.model || shown, allocation: v }) }
   return (
     <span className="pwcode-new-model" data-testid="pwcode-new-model">
-      <AgentModelControls key={chosen?.id ?? STUDIO_MACHINE} api={pwCode} platform={platform} machine={chosen?.id ?? STUDIO_MACHINE}
+      <AgentModelControls key={chosen?.id ?? STUDIO_MACHINE} api={pwCode} platform={platform} machine={chosen?.id ?? STUDIO_MACHINE} machineName={on.name}
         claudeReady={claudeReady} canStart
-        model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} panel={panel} onPanelChange={setPanel} />
+        model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} panel={panel} onPanelChange={open => setPanel(open ? 'models' : null)} />
       {limits && (
         <span className="pwcode-new-mode" data-testid="pwcode-new-mode">
           <PermissionPicker mode={mode} ceiling={limits.ceiling} accepted={limits.accepted} onPick={m => setMode(conversationId, m)} />

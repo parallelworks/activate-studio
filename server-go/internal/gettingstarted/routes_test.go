@@ -134,10 +134,10 @@ func TestEachPersonsStepsAreTheirOwn(t *testing.T) {
 		{Owner: ptr("ann"), PWCode: &conversations.PWCodeLink{}},
 	}
 	if s := stateOf(b.get("bob"), StepPWCode); s != Done {
-		t.Fatalf("bob after a pw code chat: %s", s)
+		t.Fatalf("bob after a piko chat: %s", s)
 	}
 	if s := stateOf(b.get("ann"), StepPWCode); s != Todo {
-		t.Fatalf("ann with no pw code session: %s", s)
+		t.Fatalf("ann with no piko session: %s", s)
 	}
 }
 

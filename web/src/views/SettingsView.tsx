@@ -6,6 +6,8 @@ import { AccountsSection } from '../components/AccountsSection'
 import { EmbeddingEndpointSection } from '../components/EmbeddingEndpointSection'
 import { IndexBuildSettings, IndexStorageSettings } from '../components/IndexingSection'
 import { IndexGroup } from '../components/IndexGroup'
+import { libraryNames } from '../libraryNames'
+import { LibraryLinks } from '../components/LibraryLinks'
 import { WorkflowsSection } from '../components/WorkflowsSection'
 import { TransfersSettingsSection } from '../components/TransfersSettingsSection'
 import { transfersPresent } from '../transferApi'
@@ -121,7 +123,7 @@ const TOOL_GROUPS: [string, string[]][] = [
   ['Transfers', ['transfer_locations', 'browse_location', 'transfer_files', 'transfer_status', 'cancel_transfer', 'save_transfer_location']],
   ['Workflows', ['list_workflows', 'list_github_workflows', 'get_workflow', 'compose_workflow', 'serve_model', 'run_workflow', 'workflow_runs', 'workflow_run_detail', 'cancel_workflow_run', 'list_sessions', 'pw_help']],
   ['Clusters and storage', ['list_clusters', 'start_cluster', 'resume_cluster', 'stop_cluster', 'destroy_cluster', 'list_storage', 'hpc_status', 'launch_status_monitor', 'cluster_command']],
-  ['pw code agents', ['agent_sites', 'start_agent_daemon', 'agent_sessions', 'start_agent', 'agent_status', 'agent_steer', 'agent_goal', 'agent_approve', 'agent_stop']],
+  ['piko agents', ['agent_sites', 'start_agent_daemon', 'agent_sessions', 'start_agent', 'agent_status', 'agent_steer', 'agent_goal', 'agent_approve', 'agent_stop']],
   ['Display and skills', ['show_in_viewer', 'use_skill', 'studio_docs']],
 ]
 
@@ -168,8 +170,8 @@ export function searchTimeLimits(current: number | undefined): SelectItem<number
 }
 
 const CHAT_ENGINES: SelectItem<Effective['chatEngine']>[] = [
-  { value: 'auto', label: 'Automatic: pw code under ACTIVATE, else the Studio' },
-  { value: 'pwcode', label: 'pw code' },
+  { value: 'auto', label: 'Automatic: piko under ACTIVATE, else the Studio' },
+  { value: 'pwcode', label: 'piko' },
   { value: 'studio', label: 'The Studio' },
 ]
 
@@ -177,7 +179,7 @@ const PWCODE_MODES: SelectItem<Effective['pwcodePermissionMode']>[] = [
   { value: '', label: 'Default: auto, or the most the machine allows' },
   { value: 'read-only', label: 'Read only: no edits or commands' },
   { value: 'accept-edits', label: 'Accept edits, ask before commands' },
-  { value: 'auto', label: 'Auto: pw code decides what to ask' },
+  { value: 'auto', label: 'Auto: piko decides what to ask' },
   { value: 'plan', label: 'Plan first' },
 ]
 
@@ -331,6 +333,7 @@ export function navWidthPreset(px: number): keyof typeof NAV_WIDTHS | null {
  *  when it is shown. */
 export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const cfg = useAppConfig()
+  const main = libraryNames(cfg).main
   const [form, setForm] = useState<Effective | null>(null)
   // The GUFI preview as saved: its library list shows only once it is on.
   const [savedExtdb, setSavedExtdb] = useState(false)
@@ -883,6 +886,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 <TabPanel value="libraries">
                   <LibrariesSection heading={false}
                     mainFiles={me?.authEnabled && !locked ? { value: mainLibraryAccess(form), save: saveMainFiles } : undefined} />
+                  {me?.authEnabled && !locked && <div className="ix-cards"><LibraryLinks main={main} /></div>}
                   {me?.authEnabled && (
                     <Locked why={locked}>
                       <div className="ix-cards" data-testid="query-exporters">
@@ -1081,7 +1085,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <p className="muted view-sub">Two ways to use this knowledge base from outside. They are independent, and a deployment can serve either or both.</p>
               <DescriptionList className="access-compare">
                 <DescriptionListItem label="Knowledge tools (MCP)">
-                  The client brings its own model and calls the corpus tools directly. Answers come from the caller's model, grounded by our search. Suits pw code, other agentic clients, and IDE assistants.
+                  The client brings its own model and calls the corpus tools directly. Answers come from the caller's model, grounded by our search. Suits piko, other agentic clients, and IDE assistants.
                 </DescriptionListItem>
                 <DescriptionListItem label="Grounded model (OpenAI-compatible)">
                   This deployment answers as a model, with retrieval built in. Suits any client that can only point at an OpenAI base URL, and it is what the platform model catalog publishes.
@@ -1103,21 +1107,21 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 <Switch disabled={!!locked} checked={form.mcpEnabled} onCheckedChange={v => setForm({ ...form, mcpEnabled: v })} onLabel="On" offLabel="Off" aria-label="Serve MCP" />
                 <span>Serve MCP at /api/mcp.{aiEnabled && ' Individual tools can be disabled under Assistant tools.'}</span>
               </div>
-              <p className="field-label">pw code</p>
-              <CopyCodeBlock className="mcp-snippet" text={`pw code mcp add --transport http studio-kb ${location.origin}/api/mcp`} label="pw code command">
+              <p className="field-label">piko</p>
+              <CopyCodeBlock className="mcp-snippet" text={`pw code mcp add --transport http studio-kb ${location.origin}/api/mcp`} label="piko command">
                 pw code mcp add --transport http studio-kb {location.origin}/api/mcp
               </CopyCodeBlock>
-              <p className="muted key-note">pw code signs its platform requests with your existing CLI login, so no token goes in the command.</p>
+              <p className="muted key-note">piko signs its platform requests with your existing CLI login, so no token goes in the command.</p>
               {aiEnabled && <>
               {/* pw code needs ACTIVATE: a Studio run on its own answers with the
                   Studio's own and shows nothing of it, unless set otherwise. */}
               {(cfg.platform || (form.chatEngine ?? 'auto') !== 'auto') && <>
               <div className="tool-group">What answers in Assistant</div>
               <p className="muted view-sub">
-                pw code is the ACTIVATE agent harness, and answers by default under ACTIVATE. A chat it answers
-                runs in a pw code session of the person chatting, which uses this Studio's tools through its MCP
+                piko is the ACTIVATE agent harness, and answers by default under ACTIVATE. A chat it answers
+                runs in a piko session of the person chatting, which uses this Studio's tools through its MCP
                 server (search and statistics from the index, library files, workflows), works in files, runs
-                commands they approve, and shows in PW Code on the web. On a Studio several people use, each session
+                commands they approve, and shows in piko on the web. On a Studio several people use, each session
                 runs as its person through their own ACTIVATE sign-in. The Studio answers with its own
                 tools and models, and is what answers without ACTIVATE. People with ACTIVATE can switch either way in
                 the chat bar.
@@ -1127,17 +1131,16 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 <Field label="Engine">
                   <Select items={CHAT_ENGINES} value={form.chatEngine ?? 'auto'} onValueChange={v => v && setForm({ ...form, chatEngine: v })} />
                 </Field>
-                <Field label="pw code model" description="The model new pw code chats start with. Empty uses the pw code default.">
-                  <Input value={form.pwcodeModel ?? ''} placeholder="pw code default" onChange={e => setForm({ ...form, pwcodeModel: e.target.value })} />
+                <Field label="piko model" description="The model a person's new piko chats start with until they choose another. Empty uses the piko default.">
+                  <Input value={form.pwcodeModel ?? ''} placeholder="piko default" onChange={e => setForm({ ...form, pwcodeModel: e.target.value })} />
                 </Field>
-                <Field label="pw code permissions" description="What new pw code chats may do without asking. Studio tools that only read never ask.">
+                <Field label="piko permissions" description="What new piko chats may do without asking. Studio tools that only read never ask.">
                   <Select items={PWCODE_MODES} value={form.pwcodePermissionMode ?? ''} onValueChange={v => setForm({ ...form, pwcodePermissionMode: v ?? '' })} />
                 </Field>
                 <Field label="Claude Code accounts"
                   description={<>
-                    Whether pw code may run on Anthropic's models through Claude Code accounts here. Automatic is on for a
-                    Studio of one, and off where people sign in or ACTIVATE deployed the Studio, except for someone whose pw
-                    code already had accounts. Off, nothing in the Studio offers them and the server refuses a session on
+                    Whether piko may run on Anthropic's models through Claude Code accounts here. Automatic is on for a
+                    Studio of one, and off where people sign in or ACTIVATE deployed the Studio, except for someone whose piko already had accounts. Off, nothing in the Studio offers them and the server refuses a session on
                     one.{claudeCode ? ` Now ${claudeCode.on ? 'on' : 'off'} for you.` : ''}
                     {claudeCode?.locked && <> {claudeCode.locked}</>}
                   </>}>
@@ -1151,7 +1154,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
 
               <div className="tool-group">Delegation (agents working for the assistant)</div>
               <p className="muted view-sub">
-                With this on, the assistant may hand a piece of work to pw code: a session in a library folder with the
+                With this on, the assistant may hand a piece of work to piko: a session in a library folder with the
                 agent instructions it chooses written into that folder's <code>AGENTS.md</code>, and a goal it works
                 toward. It shows on the Code page, and what it writes is indexed when it finishes. Standing agents on
                 the Agents tab's Fleet page need it on too.
@@ -1162,8 +1165,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 work you would steer at every step.
               </p>
               <div className="access-switch">
-                <Switch disabled={!!locked} checked={form.delegationEnabled} onCheckedChange={v => setForm({ ...form, delegationEnabled: v })} onLabel="On" offLabel="Off" aria-label="Delegate to pw code agents" />
-                <span>Let the assistant delegate work to pw code agents</span>
+                <Switch disabled={!!locked} checked={form.delegationEnabled} onCheckedChange={v => setForm({ ...form, delegationEnabled: v })} onLabel="On" offLabel="Off" aria-label="Delegate to piko agents" />
+                <span>Let the assistant delegate work to piko agents</span>
               </div>
               {saveRow('delegation', false)}
 
@@ -1222,7 +1225,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <p className="muted view-sub">
                 The endpoint at{' '}
                 <code>{location.origin}/v1</code><CopyButton text={`${location.origin}/v1`} label="endpoint address" /> lets
-                any OpenAI-speaking client (pw code, SDKs, other agents) use the knowledge base as a grounded model.
+                any OpenAI-speaking client (piko, SDKs, other agents) use the knowledge base as a grounded model.
                 Callers authenticate with their own gateway API key as the bearer token; the endpoint holds no credentials of its own.
               </p>
               {cfg.signIn && (
@@ -1256,7 +1259,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 Advertise <code>studio-agent</code> in model listings
               </label>
               <p className="muted key-note toggle-note">
-                Runs the full assistant pipeline on the server (system prompt, search, read, query, labels) and returns a finished cited answer. Slower, several model calls per question. The right choice inside tool-calling harnesses such as pw code.
+                Runs the full assistant pipeline on the server (system prompt, search, read, query, labels) and returns a finished cited answer. Slower, several model calls per question. The right choice inside tool-calling harnesses such as piko.
               </p>
               {cfg.signIn && (
                 <p className="muted key-note toggle-note" data-testid="agent-mode-signin">
