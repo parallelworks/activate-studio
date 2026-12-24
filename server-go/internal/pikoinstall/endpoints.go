@@ -136,6 +136,18 @@ func (m *Module) readHanded() map[string]handed {
 	return out
 }
 
+// editHanded reads the receipt, lets edit change it, and writes it again
+// where edit says it changed, all under receiptMu.
+func (m *Module) editHanded(edit func(all map[string]handed) bool) error {
+	m.receiptMu.Lock()
+	defer m.receiptMu.Unlock()
+	all := m.readHanded()
+	if !edit(all) {
+		return nil
+	}
+	return m.writeHanded(all)
+}
+
 func (m *Module) writeHanded(h map[string]handed) error {
 	b, _ := json.MarshalIndent(h, "", "  ")
 	return writeFileAtomic(m.receiptFile(), append(b, '\n'), 0o700, 0o600)
@@ -274,19 +286,19 @@ func (m *Module) SetChatModel(id string) {
 	if id == "" || m.pikoDir() == "" {
 		return
 	}
-	listMu.Lock()
-	defer listMu.Unlock()
-	all, changed := m.readHanded(), false
-	for name, h := range all {
-		if h.Studio && h.Chat != id {
-			h.Chat = id
-			all[name], changed = h, true
+	// The receipt's own lock: no piko command is waited for.
+	err := m.editHanded(func(all map[string]handed) bool {
+		changed := false
+		for name, h := range all {
+			if h.Studio && h.Chat != id {
+				h.Chat = id
+				all[name], changed = h, true
+			}
 		}
-	}
-	if changed {
-		if err := m.writeHanded(all); err != nil {
-			m.log("piko: the Studio's model was not kept", "err", err.Error())
-		}
+		return changed
+	})
+	if err != nil {
+		m.log("piko: the Studio's model was not kept", "err", err.Error())
 	}
 }
 
@@ -404,7 +416,15 @@ func (m *Module) keychain() bool {
 // Hand gives the Studio's endpoint to piko, as a new entry named after its
 // host (or name): a name already in the list is never overwritten. It
 // returns the entry's name.
+//
+// e is the caller's: the count of changes noted is taken here. The Studio's
+// own routes read the endpoint after the count (studioReading, hand).
 func (m *Module) Hand(ctx context.Context, e StudioEndpoint, name string) (string, error) {
+	return m.hand(ctx, reading{e: &e, since: m.pendingSince()}, name)
+}
+
+func (m *Module) hand(ctx context.Context, r reading, name string) (string, error) {
+	e := *r.e
 	if e.Why != "" {
 		return "", fmt.Errorf("piko cannot take this endpoint: %s", e.Why)
 	}
@@ -427,17 +447,24 @@ func (m *Module) Hand(ctx context.Context, e StudioEndpoint, name string) (strin
 		// Handed again, the key is given again whatever piko is thought to
 		// hold: an item removed by hand in Keychain Access, say.
 		m.setSum(have, "")
-		if all := m.readHanded(); all[have].Remove {
-			h := all[have]
+		m.editHanded(func(all map[string]handed) bool {
+			h, ok := all[have]
+			if !ok || !h.Remove {
+				return false
+			}
 			h.Remove = false
 			all[have] = h
-			m.writeHanded(all)
-		}
-		err := m.follow(ctx, &e)
+			return true
+		})
+		err := m.follow(ctx, reading{e: &e, since: r.since})
 		if errors.Is(err, errEndpointBusy) {
-			// After the chats on it end, in the background.
-			m.markPending(true)
-			m.followLater(func() *StudioEndpoint { c := e; return &c })
+			// After the chats on it end, in the background. Its own note
+			// goes with it, unless a save was noted since e was read.
+			since := r.since
+			if n := m.notePending(); n == r.since+1 {
+				since = n
+			}
+			m.followLater(func() reading { c := e; return reading{e: &c, since: since} })
 			return have, nil
 		}
 		m.followed(err, "piko still has this endpoint as it was before")
@@ -497,12 +524,14 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 		}
 		return err
 	}
-	all := m.readHanded()
-	if studio {
-		h.Chat = m.chatModelFor(all)
-	}
-	all[name] = h
-	if err := m.writeHanded(all); err != nil {
+	err := m.editHanded(func(all map[string]handed) bool {
+		if studio {
+			h.Chat = m.chatModelFor(all)
+		}
+		all[name] = h
+		return true
+	})
+	if err != nil {
 		return err
 	}
 	m.setSum(name, sumOf(e))
@@ -540,9 +569,11 @@ func (m *Module) remove(ctx context.Context, name string) error {
 			return err
 		}
 	}
-	delete(all, name)
 	m.setSum(name, "")
-	return m.writeHanded(all)
+	return m.editHanded(func(all map[string]handed) bool {
+		delete(all, name)
+		return true
+	})
 }
 
 // Follow makes the entry of the Studio's endpoint what the endpoint is now:
@@ -552,17 +583,53 @@ func (m *Module) remove(ctx context.Context, name string) error {
 // An endpoint the Studio cannot read now (nil: a vault that does not open,
 // a key expired) is not one the person removed: the entry stays as it is.
 // Only RemoveHanded, on the person's own removal, takes it away.
+//
+// e comes with no count of the changes noted before it was read, so it
+// takes no note away: a background change does (followReading).
 func (m *Module) Follow(ctx context.Context, e *StudioEndpoint) error {
+	return m.followReading(ctx, reading{e: e, since: noCount})
+}
+
+// reading is the Studio's endpoint with the count of changes noted before
+// it was read (pendingSince): a change made of it takes away only a note
+// counted by then, one whose save it holds.
+type reading struct {
+	e     *StudioEndpoint
+	since uint64
+}
+
+// noCount is a reading's count where none was taken: no note matches it.
+const noCount = ^uint64(0)
+
+// read is get's endpoint now, the count taken first: a save noted after
+// the count may have come before get, never the other way.
+func (m *Module) read(get func() *StudioEndpoint) reading {
+	since := m.pendingSince()
+	return reading{e: get(), since: since}
+}
+
+// studioReading is read of the Studio's endpoint, nil where there is none.
+func (m *Module) studioReading() reading {
+	return m.read(func() *StudioEndpoint {
+		if m.StudioEndpoint == nil {
+			return nil
+		}
+		return m.StudioEndpoint()
+	})
+}
+
+func (m *Module) followReading(ctx context.Context, r reading) error {
 	listMu.Lock()
 	defer listMu.Unlock()
-	err := m.follow(ctx, e)
+	err := m.follow(ctx, r)
 	if err == nil {
 		m.changed()
 	}
 	return err
 }
 
-func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
+func (m *Module) follow(ctx context.Context, r reading) error {
+	e, since := r.e, r.since
 	name := m.Handed()
 	if name == "" || e == nil {
 		return nil
@@ -574,7 +641,7 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 		return nil
 	}
 	if m.sumOf(name) == sumOf(*e) {
-		m.markPending(false)
+		m.clearPending(since)
 		return nil
 	}
 	h := m.readHanded()[name]
@@ -589,7 +656,7 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 			return fmt.Errorf("piko still has the key from before: %w", err)
 		}
 		m.setSum(name, sumOf(*e))
-		m.markPending(false)
+		m.clearPending(since)
 		return nil
 	}
 	// piko reads the address at each call to the model: a turn running on
@@ -605,7 +672,7 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 	if err := m.add(ctx, name, *e, true); err != nil {
 		return fmt.Errorf("piko no longer has this endpoint: %w", err)
 	}
-	m.markPending(false)
+	m.clearPending(since)
 	return nil
 }
 
@@ -638,8 +705,8 @@ func (m *Module) FollowLater(get func() *StudioEndpoint) {
 	if m.removingLater(get) {
 		return
 	}
-	m.notePending(true)
-	m.followLater(get)
+	m.notePending()
+	m.followLater(func() reading { return m.read(get) })
 }
 
 // removingLater: a removal waits, and get has no endpoint to replace it.
@@ -650,8 +717,11 @@ func (m *Module) removingLater(get func() *StudioEndpoint) bool {
 	return removing && get() == nil
 }
 
-func (m *Module) followLater(get func() *StudioEndpoint) {
-	there := get() != nil
+// followLater queues the change read gives, read again when it runs: the
+// endpoint with the count of changes noted before it, carried together to
+// its end, so the note of a save that came after the read stays.
+func (m *Module) followLater(read func() reading) {
+	there := read().e != nil
 	m.followMu.Lock()
 	removing := m.followRemoving
 	m.followMu.Unlock()
@@ -659,13 +729,20 @@ func (m *Module) followLater(get func() *StudioEndpoint) {
 		return
 	}
 	m.later(false, func(ctx context.Context) error {
-		e := get()
-		if removing && e != nil {
+		r := read()
+		if removing && r.e != nil {
 			m.noteRemove(false)
 		}
-		return m.followWhenIdle(ctx, func() *StudioEndpoint { return e })
+		if heldRead != nil {
+			heldRead()
+		}
+		return m.followWhenIdle(ctx, r)
 	})
 }
+
+// heldRead, in tests, holds a background change between its read of the
+// endpoint and piko's entry.
+var heldRead func()
 
 // errEndpointBusy: a session of the endpoint daemon is running.
 var errEndpointBusy = errors.New("a chat on piko's endpoint is answering")
@@ -680,12 +757,12 @@ var (
 // followWhenIdle is Follow, waiting while a chat on the endpoint answers
 // (said in the offer as waiting); a newer change, there meanwhile, goes
 // instead.
-func (m *Module) followWhenIdle(ctx context.Context, get func() *StudioEndpoint) error {
+func (m *Module) followWhenIdle(ctx context.Context, r reading) error {
 	defer m.setWaiting("")
 	start := time.Now()
 	for {
 		step, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		err := m.Follow(step, get())
+		err := m.followReading(step, r)
 		cancel()
 		if !errors.Is(err, errEndpointBusy) {
 			return err
@@ -758,42 +835,75 @@ func (m *Module) RemoveNoted() {
 }
 
 // notePending marks a change of the Studio's endpoint as still to reach
-// piko's entry, or not.
-func (m *Module) notePending(on bool) {
-	listMu.Lock()
-	defer listMu.Unlock()
-	m.markPending(on)
+// piko's entry, under receiptMu alone: a save that calls it waits for no
+// piko command. Each note counts, so the end of an older change does not
+// take a newer one's note away (clearPending).
+func (m *Module) notePending() uint64 {
+	var n uint64
+	err := m.editHanded(func(all map[string]handed) bool {
+		m.pendingGen++
+		n = m.pendingGen
+		for name, h := range all {
+			if h.Studio {
+				if h.Pending {
+					return false
+				}
+				h.Pending = true
+				all[name] = h
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		m.log("piko: a change of its entry could not be noted", "error", err)
+	}
+	return n
 }
 
-// markPending is notePending with listMu held.
-func (m *Module) markPending(on bool) {
-	all := m.readHanded()
-	for name, h := range all {
-		if h.Studio && h.Pending != on {
-			h.Pending = on
-			all[name] = h
-			if err := m.writeHanded(all); err != nil {
-				m.log("piko: a change of its entry could not be noted", "error", err)
-			}
-			return
+// pendingSince is the count of changes noted so far, for clearPending.
+func (m *Module) pendingSince() uint64 {
+	m.receiptMu.Lock()
+	defer m.receiptMu.Unlock()
+	return m.pendingGen
+}
+
+// clearPending takes the note away once piko's entry holds a change that
+// began when the count was since: only where no change was noted after.
+func (m *Module) clearPending(since uint64) {
+	err := m.editHanded(func(all map[string]handed) bool {
+		if m.pendingGen != since {
+			return false
 		}
+		for name, h := range all {
+			if h.Studio && h.Pending {
+				h.Pending = false
+				all[name] = h
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		m.log("piko: a change of its entry could not be noted as done", "error", err)
 	}
 }
 
-// noteRemove marks the Studio's entry as to be removed, or not.
+// noteRemove marks the Studio's entry as to be removed, or not, under
+// receiptMu alone: the removal that calls it waits for no piko command.
 func (m *Module) noteRemove(on bool) {
-	listMu.Lock()
-	defer listMu.Unlock()
-	all := m.readHanded()
-	for name, h := range all {
-		if h.Studio && h.Remove != on {
-			h.Remove = on
-			all[name] = h
-			if err := m.writeHanded(all); err != nil {
-				m.log("piko: the removal of its entry could not be noted", "error", err)
+	err := m.editHanded(func(all map[string]handed) bool {
+		for name, h := range all {
+			if h.Studio && h.Remove != on {
+				h.Remove = on
+				all[name] = h
+				return true
 			}
-			return
 		}
+		return false
+	})
+	if err != nil {
+		m.log("piko: the removal of its entry could not be noted", "error", err)
 	}
 }
 
@@ -916,11 +1026,12 @@ func (m *Module) FollowAtStart(get func() *StudioEndpoint) {
 	if !h.Pending || h.Remove {
 		return
 	}
-	e := get()
+	r := m.read(get)
+	e := r.e
 	if e == nil || e.Why != "" || hostOf(e.URL) == "" || (h.Token != "" && e.Token == "") {
 		return
 	}
-	m.followLater(func() *StudioEndpoint { c := *e; return &c })
+	m.followLater(func() reading { c := *e; return reading{e: &c, since: r.since} })
 }
 
 // sumOf is what an endpoint handed to piko is, for telling a change: kept

@@ -141,6 +141,14 @@ type Module struct {
 	changes       atomic.Int64
 	followWaiting string
 	sums          map[string]string
+	// receiptMu holds the receipt (endpoints.json) while it is read and
+	// written again (editHanded): briefly, never over a piko command, so a
+	// save that notes its change does not wait for one. Where listMu, which
+	// a change holds while piko runs, is held too, it is taken first.
+	receiptMu sync.Mutex
+	// pendingGen counts the changes noted as pending, under receiptMu: a
+	// follow takes the note away only where none was noted after it began.
+	pendingGen uint64
 
 	// Shown, FindPW and Connected read the Studio; tests replace them.
 	Shown  func(r *http.Request) bool
@@ -731,17 +739,15 @@ func (m *Module) startEndpointOnly() error {
 // read when its step comes, not at the press: a key changed in Settings
 // during the download is the one piko gets.
 func (m *Module) useEndpoint(ctx context.Context) (string, error) {
-	var e *StudioEndpoint
-	if m.StudioEndpoint != nil {
-		e = m.StudioEndpoint()
-	}
+	r := m.studioReading()
+	e := r.e
 	switch {
 	case e == nil:
 		return PhaseEndpoint, errors.New("this Studio has no endpoint to give piko now")
 	case e.Why != "":
 		return PhaseEndpoint, fmt.Errorf("piko cannot take this endpoint: %s", e.Why)
 	}
-	if _, err := m.Hand(ctx, *e, ""); err != nil {
+	if _, err := m.hand(ctx, r, ""); err != nil {
 		return PhaseEndpoint, err
 	}
 	m.mu.Lock()
