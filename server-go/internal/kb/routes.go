@@ -156,6 +156,7 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	h("GET /api/kb/pdf", m.pdf)
 	h("GET /api/kb/pdf-info", m.pdfInfo)
 	h("GET /api/kb/pdf-page", m.pdfPage)
+	h("GET /api/kb/which", m.which)
 	h("GET /api/kb/office-preview", m.officePreview)
 	h("GET /api/kb/sheet", m.sheetGrid)
 	h("GET /api/kb/office-media", m.officeMedia)

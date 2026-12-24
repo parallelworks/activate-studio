@@ -529,6 +529,12 @@ func (m *Module) libraryFromPath(r *http.Request, args map[string]any) map[strin
 			p, found, out["path"] = q, true, rest
 		}
 	}
+	// show_in_viewer's file is its target.
+	if s, ok := args["target"].(string); ok && args["kind"] != "workflow_dag" && !found {
+		if q, rest, ok := m.splitNamed(r, s); ok {
+			p, found, out["target"] = q, true, rest
+		}
+	}
 	if list, ok := args["paths"].([]any); ok {
 		var next []any
 		for _, v := range list {

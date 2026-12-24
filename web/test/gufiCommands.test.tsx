@@ -216,7 +216,7 @@ describe('in the chat', () => {
     const failed = await screen.findByRole('button', { name: /Searched for broken/ }, { timeout: 5000 })
     expect(screen.getAllByTestId('tool-rollup')).toHaveLength(2)
     expect(screen.getByText(/the index is locked/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Queried the index: largest/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Querying the index: largest/ })).toBeInTheDocument()
     await act(async () => { fireEvent.click(failed) })
     // Open, the reason is still there, with the commands behind the failure.
     expect(await screen.findByText(/the index is locked/)).toBeInTheDocument()
@@ -225,12 +225,36 @@ describe('in the chat', () => {
   })
 
   it('names the GUFI tools only, and copes with arguments still streaming', () => {
-    const part = (name: string, args: string) => ({ kind: 'tool_call' as const, id: 'x', name, args, status: 'running' as const })
-    expect(gufiToolPresentation(part('search_kb', '{"qu'))?.label).toBe('Searched')
-    expect(gufiToolPresentation(part('search_kb', '{"text":"pumps"}'))?.label).toBe('Searched for pumps')
-    expect(gufiToolPresentation(part('list_kb_dir', '{}'))?.label).toBe('Listed the top folder')
+    const part = (name: string, args: string, status: 'running' | 'ok' = 'running') => ({ kind: 'tool_call' as const, id: 'x', name, args, status })
+    // A call still running is not in the past tense.
+    expect(gufiToolPresentation(part('search_kb', '{"qu'))?.label).toBe('Searching')
+    expect(gufiToolPresentation(part('search_kb', '{"text":"pumps"}'))?.label).toBe('Searching for pumps')
+    expect(gufiToolPresentation(part('list_kb_dir', '{}'))?.label).toBe('Listing the top folder')
+    expect(gufiToolPresentation(part('read_kb_file', '{"path":"a.md"}'))?.label).toBe('Reading a.md')
+    expect(gufiToolPresentation(part('search_kb', '{"text":"pumps"}', 'ok'))?.label).toBe('Searched for pumps')
+    expect(gufiToolPresentation(part('list_kb_dir', '{}', 'ok'))?.label).toBe('Listed the top folder')
+    expect(gufiToolPresentation(part('read_kb_file', '{"path":"a.md"}', 'ok'))?.label).toBe('Read a.md')
     expect(gufiToolPresentation(part('search_kb', '{}'))?.group?.(2)).toBe('Ran 2 searches')
     expect(gufiToolPresentation(part('read_original', '{}'))).toBeUndefined()
+    // piko's calls of the GUFI tools keep piko's rows.
+    expect(gufiToolPresentation(part('mcp__studio__search_kb', '{"text":"pumps"}'))).toBeUndefined()
+  })
+
+  it('gives show_in_viewer words, not its raw call, in the Studio\'s chat and through piko', () => {
+    const part = (name: string, args: string, status: 'running' | 'ok', result?: string) => ({ kind: 'tool_call' as const, id: 'x', name, args, status, result })
+    const args = '{"kind":"file","target":"letters/survey-03.pdf"}'
+    for (const name of ['show_in_viewer', 'mcp__studio__show_in_viewer', 'mcp__studio-relay__show_in_viewer']) {
+      expect(gufiToolPresentation(part(name, args, 'running'))?.label).toBe('Opening survey-03.pdf')
+      expect(gufiToolPresentation(part(name, args, 'ok'))?.label).toBe('Opened survey-03.pdf')
+    }
+    expect(gufiToolPresentation(part('show_in_viewer', '{"kind":"workflow_dag","target":"mesh"}', 'running'))?.label).toBe('Opening the mesh diagram')
+    expect(gufiToolPresentation(part('show_in_viewer', '{"kind":"fi', 'running'))?.label).toBe('Opening a file')
+    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'This document renders as page images; you can show its first page inline'))?.summary).toBe('This document renders as page images')
+    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'Not found in Papers: letters/survey-03.pdf'))?.summary).toBe('Not found in Papers')
+    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'Not found in Papers: letters/survey-03.pdf'))?.label).toBe('Looked for survey-03.pdf')
+    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'Not found in Papers: letters/survey-03.pdf'))?.group?.(1)).toBe('Looked for 1 file')
+    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok', 'Show it inline:\n![survey-03.pdf page 1](/api/kb/pdf-page?path=a&page=1&library=papers)'))?.label).toBe('Opened survey-03.pdf')
+    expect(gufiToolPresentation(part('show_in_viewer', args, 'ok'))?.group?.(3)).toBe('Opened 3 files')
   })
 })
 

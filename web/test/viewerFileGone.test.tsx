@@ -91,7 +91,8 @@ describe('a chat reply that shows a library file', () => {
     fireEvent.error(screen.getByAltText('sample page 1'))
     expect(await screen.findByText('This file is no longer in the library.')).toBeTruthy()
     expect(document.querySelector('img')).toBeNull()
-    expect((fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(1)
+    // The picture, then which libraries have its path (none answers here).
+    expect((fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(2)
   })
 
   it('notes a page the file no longer has', async () => {
