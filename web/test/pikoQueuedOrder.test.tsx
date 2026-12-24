@@ -36,9 +36,14 @@ let direction: 'taken' | 'hold'
 let held: { text: string; answer: (delivered: boolean) => void }[]
 /** The first reply's stream, which ends when the test says. */
 let endFirst: () => void
+/** The session's list of commands, answered at once or when let go. */
+let palette: { held: boolean; release: () => void }
 
 function studio() {
   got = []; direction = 'taken'; held = []
+  let answer = () => {}
+  const listed = new Promise<void>(r => { answer = r })
+  palette = { held: false, release: () => answer() }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } })
@@ -62,6 +67,10 @@ function studio() {
         }))
       }
       case '/api/chat/conversations/c1': return json({ id: 'c1', title: 't', pwcode: { session: 's1' }, messages: [] })
+      case '/api/code/machines/studio/sessions/s1/images': return json({ path: '/cache/s1/image-1.png' })
+      case '/api/code/machines/studio/sessions/s1/palette':
+        if (palette.held) await listed
+        return json({ commands: [{ name: 'help' }], prompts: [], notListed: [] })
       default: return json({})
     }
   }))
@@ -141,7 +150,12 @@ async function firstReplyEnds() {
   await act(async () => { endFirst(); await new Promise(r => setTimeout(r, 200)) })
 }
 
-beforeEach(() => { localStorage.clear(); forgetChat('c1'); studio() })
+beforeEach(() => {
+  localStorage.clear(); forgetChat('c1'); studio()
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 10, height: 10, close: () => {} }))
+  URL.createObjectURL = () => 'blob:preview'
+  URL.revokeObjectURL = () => {}
+})
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('messages sent during a new piko chat’s first reply', () => {
@@ -204,6 +218,35 @@ describe('messages sent during a new piko chat’s first reply', () => {
     await settle(300)
     expect(got.filter(t => t === 'bravo two')).toHaveLength(1)
     expect(got.indexOf('bravo two')).toBeLessThan(got.indexOf('charlie three'))
+  })
+
+  it('keep words with a picture in the session’s box, with the picture, behind one with a file', async () => {
+    await firstReplyRunning()
+    await queue('bravo with a file', ['f1'])
+    await sessionView()
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
+    expect(await screen.findAllByRole('img', { name: /\[Image #\d\]/ }, { timeout: 5000 })).toHaveLength(1)
+    await typeInView('look at this')
+    expect(screen.getByText(/has a picture, so it stays in the box/)).toBeInTheDocument()
+    await firstReplyEnds()
+    // The words did not go without their picture: both are in the box.
+    expect(got).toEqual(['bravo with a file'])
+    expect(box().value).toBe('look at this')
+    expect(screen.getAllByRole('img', { name: /\[Image #\d\]/ })).toHaveLength(1)
+    // The queue has gone, and the line with it.
+    await waitFor(() => expect(screen.queryByText(/has a picture, so it stays in the box/)).toBeNull())
+  })
+
+  it('reach piko in order where a command goes first and the session’s commands are listed late', async () => {
+    palette.held = true
+    await firstReplyRunning()
+    await queue('/something plain')
+    await queue('charlie three')
+    await sessionView()
+    await settle(300)
+    await act(async () => { palette.release(); await new Promise(r => setTimeout(r, 300)) })
+    await firstReplyEnds()
+    expect(got).toEqual(['/something plain', 'charlie three'])
   })
 
   it('go after the reply in order where the session view does not take over', async () => {

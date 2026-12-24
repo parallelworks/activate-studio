@@ -381,7 +381,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   }, [page.send, reread])
   // What the chat queued while its first reply runs goes first, in order
   // (queuedToSession.ts); then what is sent from here.
-  const sendInOrder = useQueuedToSession({ conversationId, open: !!detail && !!transcript && !state.disabled && pending === undefined, send, putBack })
+  const sendInOrder = useQueuedToSession({ conversationId, open: !!detail && !!transcript && !state.disabled && pending === undefined, send, putBack, holdsImages: composerImages.images.length > 0, notify })
   const wasRunning = useRef(running)
   useEffect(() => {
     if (wasRunning.current && !running) reread()
