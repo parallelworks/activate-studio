@@ -239,11 +239,10 @@ func Of(a *app.App) *Module {
 	return m
 }
 
-// On is whether the install offer is built in: off until it is complete
-// (STUDIO_PIKO_SETUP=on), and never where an administrator turned it off
-// (STUDIO_PIKO_OFFER=off).
+// On is whether the install offer is on here: by default on a Studio of
+// one person run as their own account (platform.PikoOff says where not).
 func (m *Module) On() bool {
-	return m.Getenv("STUDIO_PIKO_SETUP") == "on" && m.Getenv("STUDIO_PIKO_OFFER") != "off"
+	return platform.PikoOff(m.Getenv, m.A != nil && m.A.Cfg.AuthEnabled()) == ""
 }
 
 // Dir is where the Studio puts pw: $XDG_BIN_HOME, else ~/.local/bin, as

@@ -173,6 +173,16 @@ To sign it in by hand instead (under **Or sign it in by hand**):
 
 piko there uses that sign-in from then on: a session it starts afterwards has it with nothing restarted, and **Check again** has the chat's session on the Studio's own machine read it too. If a session already open there still cannot reach a model, run `pw code daemon stop` there while no reply is running, then send again: piko starts again with the sign-in. A reply that fails for want of a sign-in shows the same steps in its place, with what piko said under the reply's details. A reply stopped in the session's own view, in piko on the web, says **Stopped.**
 
+## piko on your computer
+
+On a Studio of your own, run as your own account, the Studio can install piko for you. It is not offered on a Studio people sign in to, nor where an administrator turned it off.
+
+- **Install.** Choose **piko** at the top right of a chat, or **Use piko** in **Getting started**, and press **Install**. The Studio downloads pw, which carries piko, from your ACTIVATE platform, and checks it against the platform's signed list before it runs anything. It goes in `~/.local/bin`, with piko beside it. **Also use piko in a terminal** adds one line to your shell's start file; without the tick, nothing of your shell is changed. Nothing is installed until you press.
+- **Use with your endpoint.** Without an ACTIVATE sign-in, **Install and use my endpoint** gives piko the model endpoint the Studio already uses. piko then sends those chats to that endpoint and nowhere else. With an ACTIVATE sign-in, piko answers with ACTIVATE's models; a chat on the endpoint the Studio gave piko still goes only to that endpoint.
+- **Update.** **Settings**, **piko** names a newer pw when there is one. **Update** never cuts a reply short: while one runs, it offers to wait for it.
+- **Remove.** **Remove piko**, in the same place, takes away the pw the Studio installed, the piko beside it and the line it added to your shell's start file. Your sessions stay saved.
+- **In a terminal.** piko in a terminal can also read web pages without asking. In the Studio, a chat on your endpoint cannot; commands it runs still ask first, except in the Auto and Bypass modes.
+
 ## Library
 
 The folder tree beside a viewer. Markdown, code, CSV and TSV tables, images, PDFs, office documents, and STL and STEP models open in place.

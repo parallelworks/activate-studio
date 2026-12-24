@@ -43,7 +43,7 @@ import (
 // endpointRoutes, for sessions on an endpoint. The other two daemons are
 // never sent a session on an endpoint. It runs only on a Studio of one
 // (AuthEnabled false): on a Studio several people use it would run as the
-// service account. It is off unless piko's install is (STUDIO_PIKO_SETUP).
+// service account. It is on where piko's install is (platform.PikoOff).
 
 // endpoints is the endpoint daemon, as a place of this host's.
 const endpoints = studios + 1
@@ -51,8 +51,7 @@ const endpoints = studios + 1
 // EndpointsOn reports whether chats on an endpoint have a daemon of their
 // own here.
 func (s *Service) EndpointsOn() bool {
-	return s.p.Getenv("STUDIO_PIKO_SETUP") == "on" && s.p.Getenv("STUDIO_PIKO_OFFER") != "off" &&
-		!s.p.AuthEnabled() && runtime.GOOS != "windows" && s.p.IndexBase() != ""
+	return platform.PikoOff(s.p.Getenv, s.p.AuthEnabled()) == "" && runtime.GOOS != "windows" && s.p.IndexBase() != ""
 }
 
 // Endpoint is the endpoint daemon: what a chat on an endpoint is sent to.
