@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@parallelworks/ui'
 import { NoticeCard } from '@parallelworks/ui/ai'
 import { lastPikoOffer, openPikoSetup, PIKO_SETUP_CLOSED_EVENT, pikoOfferReadAt, usePikoOffer, type PikoOffer } from './pikoOffer'
 import { openInstallPW } from '../components/PikoWindows'
 import { STUDIO_MACHINE } from './newChatStart'
-import { askPiko, forgetPikoGone, offerSaysGone, pikoDoubted, pikoGoneAt, pikoSaid, usePikoSaid, usePikoSending } from './pikoGoneMark'
+import { askPiko, forgetPikoGone, offerSaysGone, pikoDoubted, pikoGoneAt, pikoGoneImages, pikoSaid, usePikoSaid, usePikoSending } from './pikoGoneMark'
+import type { ComposerImage, SavedImage } from './session/useComposerImages'
 import { accountsHref } from '../accounts'
 
 /**
@@ -60,6 +61,26 @@ export function usePikoGone(machine: string, session: string, conversation?: str
   if (said === 'gone') return { shows: 'gone', offer }
   if (said === 'asking' || (said === undefined && ask)) return { shows: 'asking', offer }
   return { shows: 'session', offer }
+}
+
+/** The pictures kept for a session's box while piko is gone
+ *  (pikoGoneImages), drawn as its composer draws them; one taken out is
+ *  not kept. They go back in the session's box once piko is. */
+export function useKeptWhileGone(session: string): { images: ComposerImage[]; remove: (key: string) => void } {
+  const [saved, setSaved] = useState<SavedImage[]>([])
+  useEffect(() => {
+    let live = true
+    void pikoGoneImages.get(session)?.then(s => { if (live) setSaved(s) })
+    return () => { live = false }
+  }, [session])
+  const images = useMemo(() => saved.map(({ ref, preview }) => ({ key: ref.placeholder, placeholder: ref.placeholder, previewUrl: `data:${preview.mime};base64,${preview.data}`, mime: preview.mime, saved: true })), [saved])
+  const remove = useCallback((key: string) => {
+    const left = saved.filter(s => s.ref.placeholder !== key)
+    setSaved(left)
+    if (left.length > 0) pikoGoneImages.set(session, Promise.resolve(left))
+    else pikoGoneImages.delete(session)
+  }, [saved, session])
+  return { images, remove }
 }
 
 /** The chat's line while piko is gone, with Install piko where the offer
