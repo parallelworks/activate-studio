@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -64,5 +65,61 @@ func TestSessionProxyGivesUpOnASlowStudio(t *testing.T) {
 	os.Remove(wait)
 	if st, _ := get("/slow"); st != 200 {
 		t.Fatalf("no wait: %d", st)
+	}
+}
+
+// lateEOF holds back the read that finds the end of a request's body, as
+// when the proxy's Transport is descheduled between the body's last bytes
+// and that read.
+type lateEOF struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *lateEOF) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		time.Sleep(30 * time.Millisecond)
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.left -= int64(n)
+	return n, err
+}
+
+// A stream the Studio starts before the proxy's Transport has read the end
+// of the request's body is whole: the session proxy keeps the body open
+// once the answer starts (full duplex).
+func TestSessionProxyStreamAnsweredBeforeTheBodysEndIsWhole(t *testing.T) {
+	studio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, ": open\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(60 * time.Millisecond)
+		io.WriteString(w, "event: done\ndata: {}\n\n")
+	}))
+	defer studio.Close()
+	cfgPath, priv := standConfig(t, t.TempDir())
+	sp := &SessionProxy{Upstream: studio.URL, Config: cfgPath, Priv: priv, Prefix: "/me/session/o/studio"}
+	px := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &lateEOF{ReadCloser: r.Body, left: r.ContentLength}
+		sp.ServeHTTP(w, r)
+	}))
+	defer px.Close()
+	body := strings.Repeat("x", 1024)
+	for i := 0; i < 3; i++ {
+		tr := &http.Transport{}
+		req, _ := http.NewRequest("POST", px.URL+"/me/session/o/studio/api/chat/stream", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+standKey)
+		res, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		got, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		tr.CloseIdleConnections()
+		if err != nil || !strings.Contains(string(got), "event: done") {
+			t.Fatalf("request %d: the stream was cut: %d %q, %v", i, res.StatusCode, got, err)
+		}
 	}
 }
