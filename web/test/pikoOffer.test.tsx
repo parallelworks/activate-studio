@@ -269,15 +269,29 @@ describe("Install and use's Done", () => {
 
   it('moves the open chat to piko on the model handed, once, reads the chat again for its line, and counts as choosing piko', async () => {
     loadConversation.mockClear()
+    // The Studio's assistant answers on coder: Install and use says so.
+    localStorage.setItem('aiChat.model', JSON.stringify('coder'))
     const calls = serve(WITH_ENDPOINT, {}, [{ phase: 'endpoint' }, { phase: 'start' }, { phase: 'done', model: 'inference-server/lab/coder' }])
     // Two engine buttons listening: the chat moves once.
     render(<><PWCodeEngine conversationId="c1" /><PWCodeEngine conversationId="c1" /><PikoSetupDialog /></>)
     act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
     fireEvent.click(await screen.findByRole('button', { name: 'Install and use my endpoint' }))
-    await waitFor(() => expect(calls).toContain('PUT /api/chat/conversations/c1/engine {"engine":"pwcode","say":true}'), { timeout: 4000 })
+    await waitFor(() => expect(calls.some(c => c.startsWith('POST /api/piko/install ') && JSON.parse(c.slice('POST /api/piko/install '.length)).chatModel === 'coder')).toBe(true))
+    // The line names the model, so a wrong pick is seen.
+    await waitFor(() => expect(calls).toContain('PUT /api/chat/conversations/c1/engine {"engine":"pwcode","say":true,"model":"inference-server/lab/coder"}'), { timeout: 4000 })
     expect(calls.filter(c => c.startsWith('PUT /api/chat/conversations/c1/engine'))).toHaveLength(1)
     expect(pickedModel('c1')?.model).toBe('inference-server/lab/coder')
     await waitFor(() => expect(loadConversation).toHaveBeenCalledWith('c1'))
+    expect(localStorage.getItem('ade-chat-engine')).toBe('pwcode')
+  })
+
+  it('with no model to start on moves the chat still, and picks none for it', async () => {
+    const calls = serve(WITH_ENDPOINT, {}, [{ phase: 'endpoint' }, { phase: 'start' }, { phase: 'done' }])
+    render(<><PWCodeEngine conversationId="c3" /><PikoSetupDialog /></>)
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and use my endpoint' }))
+    await waitFor(() => expect(calls).toContain('PUT /api/chat/conversations/c3/engine {"engine":"pwcode","say":true}'), { timeout: 4000 })
+    expect(pickedModel('c3')).toBeUndefined()
     expect(localStorage.getItem('ade-chat-engine')).toBe('pwcode')
   })
 

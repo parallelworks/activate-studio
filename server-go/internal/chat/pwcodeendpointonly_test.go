@@ -3,6 +3,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -291,6 +292,32 @@ func TestEndpointOnlyNothingChangesWithASignIn(t *testing.T) {
 	post(t, base, hello(c.ID, nil))
 	if len(f.created) != 1 || len(e.created) != 0 || studioAsked(gw) != 0 {
 		t.Fatalf("account's made %d; endpoint's made %d; Studio asked %d", len(f.created), len(e.created), studioAsked(gw))
+	}
+}
+
+// The switch line names the model piko starts on, where it is one of the
+// entry the Studio handed piko, so a wrong pick is seen; another's is not
+// named, and a name is drawn as it is.
+func TestEndpointOnlySwitchLineNamesTheModel(t *testing.T) {
+	f, e := &fakePW{script: helloTurn}, &fakePW{script: helloTurn, model: "inference-server/lab/coder"}
+	m, base, _, _ := endpointOnlyBed(t, f, e, "", true)
+	about := " [About switching](#view=help:chat?note=engine)"
+	for _, c := range []struct{ model, want string }{
+		{"inference-server/lab/big", "piko answers this chat from here on, with big on your endpoint lab.example.org." + about},
+		{"inference-server/lab/stand/coder", "piko answers this chat from here on, with stand/coder on your endpoint lab.example.org." + about},
+		{"inference-server/lab/[x](https://x.example)", `piko answers this chat from here on, with \[x\](https://x.example) on your endpoint lab.example.org.` + about},
+		{"inference-server/mine/tiny", "piko answers this chat from here on, with your endpoint lab.example.org." + about},
+		{"", "piko answers this chat from here on, with your endpoint lab.example.org." + about},
+	} {
+		chat := m.Conv.Create(nil, "")
+		m.Conv.AppendNoteKind(chat.ID, "earlier", "an earlier line")
+		body, _ := json.Marshal(map[string]any{"engine": "pwcode", "say": true, "model": c.model})
+		if code, out, _ := send(t, "PUT", base+"/api/chat/conversations/"+chat.ID+"/engine", string(body)); code != 200 || out["noted"] != true {
+			t.Fatalf("%q: %d %v", c.model, code, out)
+		}
+		if got := deref(replyOf(m, chat.ID).Content); got != c.want {
+			t.Errorf("%q:\n got %q\nwant %q", c.model, got, c.want)
+		}
 	}
 }
 

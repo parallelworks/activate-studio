@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -73,15 +74,36 @@ func (m *Module) endpointOnlyWhyFor(r *http.Request, c *conversations.Conversati
 }
 
 // endpointOnlyNote is the line in a chat that already has messages when
-// the person's Install and use moves it to piko.
+// the person's Install and use moves it to piko, naming model where it is
+// one of the entry the Studio handed, so a wrong pick is seen.
 // It is drawn as the fallback note is, a quiet line (its link carries
 // engineNoteMark).
-func (m *Module) endpointOnlyNote() string {
+func (m *Module) endpointOnlyNote(model string) string {
 	about := " [About switching](#view=help:chat?" + engineNoteMark + ")"
-	if e, ok := pikoinstall.Of(m.A).HandedEntry(); ok && e.Host != "" {
-		return "piko answers this chat from here on, with your endpoint " + e.Host + "." + about
+	e, ok := pikoinstall.Of(m.A).HandedEntry()
+	if !ok || e.Host == "" {
+		return "piko answers this chat from here on." + about
 	}
-	return "piko answers this chat from here on." + about
+	if bare, ok := strings.CutPrefix(model, "inference-server/"+e.Name+"/"); ok && bare != "" && len(bare) <= 256 {
+		return "piko answers this chat from here on, with " + markdownText(bare) + " on your endpoint " + e.Host + "." + about
+	}
+	return "piko answers this chat from here on, with your endpoint " + e.Host + "." + about
+}
+
+// markdownText is s with each mark Markdown reads inside a line escaped,
+// so a model's name is drawn as it is, never as a link, code or emphasis.
+func markdownText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '\\', '`', '*', '_', '[', ']', '<', '>', '~', '|', '!', '&':
+			b.WriteByte('\\')
+		case '\n', '\r':
+			r = ' '
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // endpointOnlyModel is the model a new piko chat starts on where the person

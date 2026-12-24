@@ -249,13 +249,14 @@ export function answersNow({ current, info }: EngineEntry): Exclude<Engine, ''> 
  * conversation yet keeps it here until its first message. Rejects with
  * the server's reason (a reply being written, say).
  */
-export async function switchEngine(value: Exclude<Engine, ''>, conversationId?: string | null, opts?: { say?: boolean }): Promise<boolean> {
-  // say: a chat with messages says who answers from here on (the server
-  // writes the line, and whether it did comes back as noted).
+export async function switchEngine(value: Exclude<Engine, ''>, conversationId?: string | null, opts?: { say?: boolean; model?: string }): Promise<boolean> {
+  // say: a chat with messages says who answers from here on, with model
+  // where it names one (the server writes the line, and whether it did
+  // comes back as noted).
   let noted = false
   if (conversationId) {
     const res = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/engine`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: value, ...(opts?.say ? { say: true } : {}) }),
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: value, ...(opts?.say ? { say: true, ...(opts.model ? { model: opts.model } : {}) } : {}) }),
     })
     const d = (await res.json().catch(() => ({}))) as { error?: string; noted?: boolean }
     if (!res.ok) throw new Error(d.error ?? `${res.status}`)

@@ -209,45 +209,97 @@ func (m *Module) HandedEntry() (Endpoint, bool) {
 // HandedModel is the model a piko chat starts on where nothing else is
 // picked, on a Studio with no ACTIVATE sign-in: a model of the entry the
 // Studio handed piko (inference-server/<name>/<model>), "" where there is
-// none. That is the entry's first fixed model, else the first piko found
-// at its address (LearnHandedModel), which is read again in the background
-// once it is older than handedKeep: until it is known, "". An entry the
-// person made in a terminal is offered in the picker, never picked for
-// them.
+// none. Of the entry's fixed models, else of those piko found at its
+// address (LearnHandedModel, read again in the background once older than
+// handedKeep; until then ""), it is the one the Studio's assistant uses
+// (SetChatModel), else the first that is not plainly an embedding or a
+// reranker by its name (handedPick). An entry the person made in a
+// terminal is offered in the picker, never picked for them.
 func (m *Module) HandedModel() string {
 	e, ok := m.HandedEntry()
 	if !ok {
 		return ""
 	}
-	if len(e.Models) > 0 {
-		return "inference-server/" + e.Name + "/" + e.Models[0]
-	}
 	m.handedMu.Lock()
 	defer m.handedMu.Unlock()
+	if len(e.Models) > 0 {
+		return handedID(e.Name, handedPick(e.Models, m.chatModel))
+	}
 	seen := m.handed
 	same := seen.name == e.Name && seen.url == e.raw
 	if (!same || time.Since(seen.at) > handedKeep) && !m.handedReading {
 		m.handedReading = true
-		go m.LearnHandedModel(context.Background())
+		m.background("piko: the models of the Studio's entry", func(ctx context.Context) { m.LearnHandedModel(ctx) })
 	}
 	if same {
-		return seen.model
+		return handedID(e.Name, handedPick(seen.models, m.chatModel))
 	}
 	return ""
 }
 
-// handedSeen is the first model piko found for an entry, at its address.
-type handedSeen struct {
-	name, url, model string
-	at               time.Time
+// background runs fn until the Studio stops (app.Go: its context ends at
+// the stop, which waits for it), or on its own where there is no Studio
+// (tests).
+func (m *Module) background(name string, fn func(ctx context.Context)) {
+	if m.A != nil {
+		m.A.Go(name, fn)
+		return
+	}
+	go fn(context.Background())
 }
 
-// handedKeep is how long a model piko found for the handed entry is used
-// before it is read again.
+// SetChatModel keeps the model the Studio's assistant uses, as the
+// dialog's Install and use says it, for HandedModel to pick where the
+// handed entry has it. "" forgets it.
+func (m *Module) SetChatModel(id string) {
+	id = strings.TrimSpace(id)
+	if len(id) > 256 {
+		id = ""
+	}
+	m.handedMu.Lock()
+	m.chatModel = id
+	m.handedMu.Unlock()
+}
+
+// notChat is a model id that names an embedding or a reranker plainly,
+// which no chat can answer with.
+var notChat = regexp.MustCompile(`(?i)embed|rerank|(^|[/_.-])(bge|e5|gte)([_.-]|$)`)
+
+// handedPick is, of the models ids, want where it is one, else the first
+// that is not plainly an embedding or a reranker (notChat), else "".
+func handedPick(ids []string, want string) string {
+	if want != "" && slices.Contains(ids, want) {
+		return want
+	}
+	for _, id := range ids {
+		if !notChat.MatchString(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// handedID is model's id in piko's list under the entry name, "" for none.
+func handedID(name, model string) string {
+	if model == "" {
+		return ""
+	}
+	return "inference-server/" + name + "/" + model
+}
+
+// handedSeen is the models piko found for an entry, at its address.
+type handedSeen struct {
+	name, url string
+	models    []string
+	at        time.Time
+}
+
+// handedKeep is how long the models piko found for the handed entry are
+// used before they are read again.
 var handedKeep = 10 * time.Minute
 
 // LearnHandedModel reads the models piko finds for the entry the Studio
-// handed it (piko's list, within ListLimit), keeps the first, and returns
+// handed it (piko's list, within ListLimit), keeps them, and returns
 // HandedModel's answer.
 func (m *Module) LearnHandedModel(ctx context.Context) string {
 	defer func() {
@@ -260,22 +312,23 @@ func (m *Module) LearnHandedModel(ctx context.Context) string {
 		return ""
 	}
 	if len(e.Models) > 0 {
-		return "inference-server/" + e.Name + "/" + e.Models[0]
+		m.handedMu.Lock()
+		defer m.handedMu.Unlock()
+		return handedID(e.Name, handedPick(e.Models, m.chatModel))
 	}
 	ctx, cancel := context.WithTimeout(ctx, ListLimit+5*time.Second)
 	defer cancel()
 	models, _, _ := m.Models(ctx)
-	model := ""
+	var ids []string
 	for _, md := range models {
 		if md.Endpoint == e.Name {
-			model = md.ID
-			break
+			ids = append(ids, md.Model)
 		}
 	}
 	m.handedMu.Lock()
-	m.handed = handedSeen{name: e.Name, url: e.raw, model: model, at: time.Now()}
-	m.handedMu.Unlock()
-	return model
+	defer m.handedMu.Unlock()
+	m.handed = handedSeen{name: e.Name, url: e.raw, models: ids, at: time.Now()}
+	return handedID(e.Name, handedPick(ids, m.chatModel))
 }
 
 // keychain is whether a token goes in the credential store: on macOS,

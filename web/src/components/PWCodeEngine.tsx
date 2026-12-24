@@ -111,7 +111,7 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
       if (!d || d.handled) return
       d.handled = true
       if (d.model) pickModel(conversationId, { model: d.model })
-      switchEngine('pwcode', conversationId, { say: true }).then(noted => {
+      switchEngine('pwcode', conversationId, { say: true, model: d.model }).then(noted => {
         read()
         if (noted && conversationId) { takeReadAhead(conversationId); void load.current(conversationId) }
       }, () => read())

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Button, Callout, Checkbox, CopyCodeBlock, Disclosure, ExternalLink, formatBytes, Modal, ProgressBar, Radio, RadioGroup } from '@parallelworks/ui'
 import { CheckIcon } from '@parallelworks/ui/icons'
 import { accountsHref } from '../accounts'
+import { chatModel } from './accessShared'
 import { choosePikoEndpoint, PIKO_WHAT,
   offerLine, openPikoSetup, PIKO_OFFER_EVENT, PIKO_REPO, PIKO_SETUP_EVENT, pikoLinks, readPikoOffer,
   type PikoInstallProgress, type PikoOffer,
@@ -144,7 +145,9 @@ export function PikoSetupDialog() {
       if (p.phase === 'failed' && (p.step === 'endpoint' || p.step === 'start')) void readPikoOffer(true).then(o => setOffer(was => ({ ...o, endpoint: o.endpoint ?? was?.endpoint })))
       // Install and use: the open chat answers with piko on the endpoint
       // given, as the done page says, and new chats start with piko.
-      if (p.phase === 'done' && endpointHere && useEndpoint && p.model) choosePikoEndpoint(p.model)
+      // With no model to start on (the endpoint lists none that chats),
+      // the chat moves still, and asks for one as it does.
+      if (p.phase === 'done' && endpointHere && useEndpoint) choosePikoEndpoint(p.model)
       if (p.phase === 'done' || p.phase === 'failed') { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)); return }
       poll.current = setTimeout(follow, 400)
     }, () => setProgress(p => ({ phase: 'failed', step: p?.phase, error: 'The Studio stopped answering while piko was being installed, so what it left is not known.' })))
@@ -156,7 +159,7 @@ export function PikoSetupDialog() {
     setProgress(install ? { phase: 'download', done: 0, total: offer.install?.size } : { phase: 'endpoint' })
     const r = await fetch('/api/piko/install', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ install, useEndpoint: endpointHere && useEndpoint, addPath: !!offer.path && !offer.path.onPath && !offer.path.copy && usePath }),
+      body: JSON.stringify({ install, useEndpoint: endpointHere && useEndpoint, chatModel: endpointHere && useEndpoint ? chatModel() : undefined, addPath: !!offer.path && !offer.path.onPath && !offer.path.copy && usePath }),
     }).catch(() => null)
     if (!r || !r.ok) {
       const d = r ? await r.json().catch(() => ({})) as { error?: string } : {}

@@ -125,11 +125,13 @@ type Module struct {
 	loginReading bool
 	chosen       string
 
-	// handed is the first model piko found for the entry the Studio handed
-	// it, where the entry names none (HandedModel).
+	// handed is the models piko found for the entry the Studio handed it,
+	// where the entry names none, and chatModel the model the Studio's
+	// assistant uses (HandedModel).
 	handedMu      sync.Mutex
 	handed        handedSeen
 	handedReading bool
+	chatModel     string
 
 	// sourceFor stands in for the platform in tests.
 	sourceFor func() (*Source, error)
@@ -386,6 +388,9 @@ type installBody struct {
 	// UseEndpoint: give piko the Studio's endpoint after the install, or
 	// alone where piko is here, and start what answers chats on it.
 	UseEndpoint bool `json:"useEndpoint"`
+	// ChatModel is the model the Studio's assistant uses, which a piko chat
+	// on the endpoint starts on where piko finds it there (HandedModel).
+	ChatModel string `json:"chatModel,omitempty"`
 }
 
 // ErrBusy is a second install while one runs.
@@ -718,6 +723,9 @@ func (m *Module) Routes(mux *http.ServeMux) {
 		if m.State(r).State == StateHidden {
 			apierr.JSON(w, http.StatusNotFound, map[string]string{"error": "piko is not offered on this Studio."})
 			return
+		}
+		if b.UseEndpoint {
+			m.SetChatModel(b.ChatModel)
 		}
 		if err := m.StartWith(r, b.Install, b.AddPath, b.UseEndpoint); err != nil {
 			status := http.StatusConflict

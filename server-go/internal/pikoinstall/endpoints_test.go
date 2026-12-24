@@ -5,6 +5,7 @@ package pikoinstall
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 )
 
@@ -60,7 +63,10 @@ elif cmd == "list":
             sys.exit(1)
         if not e.get("models") and "down" in e.get("url", ""):
             print("%s: model discovery request failed" % name, file=sys.stderr)
-        for md in e.get("models", []) or [{"id": "found"}] * ("up" in e.get("url", "")):
+        url = e.get("url", "")
+        # A gateway lists an embedding and a reranker first, by name.
+        found = ["found"] if "up" in url else ["text-embedding-x", "bge-reranker-v2", "coder", "writer"] if "gw" in url else ["text-embedding-x", "bge-reranker-v2"] if "embeds" in url else []
+        for md in e.get("models", []) or [{"id": f} for f in found]:
             print("inference-server/%s/%s" % (name, md["id"]))
     sys.exit(0)
 json.dump(d, open(f, "w"), indent=2)
@@ -919,4 +925,98 @@ func TestHandedModel(t *testing.T) {
 	if got := b.m.HandedModel(); got != "inference-server/pin/fixed" {
 		t.Fatalf("fixed: %q", got)
 	}
+}
+
+// The model a piko chat starts on with the entry the Studio handed is the
+// one the Studio's assistant uses, where piko finds it there; else the
+// first that is not plainly an embedding or a reranker; else none.
+func TestHandedModelIsTheStudiosModel(t *testing.T) {
+	skipWindows(t)
+	b := newEndpointBed(t, "")
+	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
+	os.WriteFile(b.m.ListFile(), []byte(`{"gw": {"url": "https://gw.example/v1"}, "vec": {"url": "https://embeds.example/v1"}, "pin": {"url": "https://pin.example/v1", "models": [{"id": "text-embedding-3-small"}, {"id": "chat-1"}, {"id": "chat-2"}]}}`), 0o600)
+	b.m.writeHanded(map[string]handed{"gw": {URL: "https://gw.example/v1", Studio: true}})
+	for _, c := range []struct{ studio, want string }{
+		{"writer", "inference-server/gw/writer"},
+		{"coder", "inference-server/gw/coder"},
+		{"elsewhere-model", "inference-server/gw/coder"},
+		{"", "inference-server/gw/coder"},
+	} {
+		b.m.SetChatModel(c.studio)
+		if got := b.m.LearnHandedModel(context.Background()); got != c.want {
+			t.Errorf("the Studio on %q: learned %q, want %q", c.studio, got, c.want)
+		}
+		if got := b.m.HandedModel(); got != c.want {
+			t.Errorf("the Studio on %q: %q, want %q", c.studio, got, c.want)
+		}
+	}
+	// Only an embedding and a reranker: none, and the chat asks for one.
+	b.m.writeHanded(map[string]handed{"vec": {URL: "https://embeds.example/v1", Studio: true}})
+	b.m.SetChatModel("coder")
+	if got := b.m.LearnHandedModel(context.Background()); got != "" {
+		t.Errorf("nothing fits: %q", got)
+	}
+	// The entry's fixed models are picked from the same way.
+	b.m.writeHanded(map[string]handed{"pin": {URL: "https://pin.example/v1", Studio: true}})
+	b.m.SetChatModel("chat-2")
+	if got := b.m.HandedModel(); got != "inference-server/pin/chat-2" {
+		t.Errorf("fixed, the Studio's: %q", got)
+	}
+	b.m.SetChatModel("")
+	if got := b.m.HandedModel(); got != "inference-server/pin/chat-1" {
+		t.Errorf("fixed, first that chats: %q", got)
+	}
+}
+
+func TestNotChat(t *testing.T) {
+	for id, want := range map[string]bool{
+		"text-embedding-x": true, "nomic-embed-text": true, "BAAI/bge-m3": true, "bge-reranker-v2": true,
+		"intfloat/e5-large": true, "gte-base": true, "jina-reranker-v2": true, "Cohere-rerank-v3": true,
+		"coder": false, "stand/coder": false, "gpt-oss-120b": false, "qwen3-coder-30b": false, "llama-3.3-70b": false,
+	} {
+		if got := notChat.MatchString(id); got != want {
+			t.Errorf("%s: %v", id, got)
+		}
+	}
+}
+
+// HandedModel reads piko's list in the background as a job of the Studio:
+// a stopping Studio ends it, and its stop waits for it.
+func TestHandedModelReadEndsWithTheStudio(t *testing.T) {
+	skipWindows(t)
+	b := newEndpointBed(t, "")
+	a := app.New(config.Config{}, slog.New(slog.DiscardHandler), nil, nil)
+	ctx, stop := context.WithCancel(context.Background())
+	a.Start(ctx)
+	b.m.A = a
+	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
+	// "slow": the stand-in's list takes 3 seconds.
+	os.WriteFile(b.m.ListFile(), []byte(`{"gw": {"url": "https://slow-gw.example/v1"}}`), 0o600)
+	b.m.writeHanded(map[string]handed{"gw": {URL: "https://slow-gw.example/v1", Studio: true}})
+	if got := b.m.HandedModel(); got != "" {
+		t.Fatalf("before the read: %q", got)
+	}
+	for i := 0; !strings.Contains(readRan(b), "list"); i++ {
+		if i > 200 {
+			t.Fatal("the list was not read")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	began := time.Now()
+	stop()
+	a.Wait(10 * time.Second)
+	if took := time.Since(began); took > 2500*time.Millisecond {
+		t.Errorf("the read outlived the Studio's stop by %v", took)
+	}
+	b.m.handedMu.Lock()
+	reading := b.m.handedReading
+	b.m.handedMu.Unlock()
+	if reading {
+		t.Error("still reading after the stop")
+	}
+}
+
+func readRan(b *endpointBed) string {
+	d, _ := os.ReadFile(b.ran)
+	return string(d)
 }
