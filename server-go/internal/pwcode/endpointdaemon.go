@@ -66,6 +66,16 @@ func (s *Service) endpointBase() string {
 	return filepath.Join(base, "piko")
 }
 
+// EndpointPathError is an endpoint daemon that cannot start because the
+// Studio's folder for it, and the home folder too, have too long a path
+// for its socket (a socket's path may have 103 bytes): a cluster's home
+// can be that long.
+type EndpointPathError struct{ N, Max int }
+
+func (e *EndpointPathError) Error() string {
+	return fmt.Sprintf("piko could not start: this Studio's folder has too long a path (%d characters, %d at most).", e.N, e.Max)
+}
+
 // endpointState is the endpoint daemon's state folder, where its socket has
 // room, else in the home folder; "" where there is none.
 func (s *Service) endpointState() string {
@@ -284,6 +294,10 @@ func (s *Service) EnsureEndpoint(ctx context.Context) (*jsonv.Object, error) {
 func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	state := s.endpointState()
 	if state == "" {
+		if s.EndpointsOn() && s.endpointBase() != "" {
+			// On, with no folder whose socket path has room.
+			return nil, &EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState()}
+		}
 		return nil, &EndpointDaemonError{Why: "this Studio runs none"}
 	}
 	if s.p.Stopped() {

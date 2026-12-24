@@ -11,6 +11,7 @@
 package conversations
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -34,6 +35,10 @@ const maxConversations = 500
 const ExportDir = "chat-sessions"
 
 // NoReplyNote is NO_REPLY_NOTE.
+// NotSentNote is what a message of the person's that was not sent says,
+// once messages came after it.
+const NotSentNote = "This message was not sent. Retry sends it again at the end of the chat."
+
 const NoReplyNote = "No reply was saved for this message. It was stopped or interrupted, for example by a restart of the Studio, before the assistant answered."
 
 // Hooks are what the store asks of other modules.
@@ -234,9 +239,18 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 	if userMessageID != "" {
 		for i := range c.Messages {
 			if m := &c.Messages[i]; m.ID == userMessageID {
-				// Sent again: it may get there now.
+				// Sent again (a Retry in its place): it may get there now.
+				changed := false
 				if m.Unsent {
-					m.Unsent, m.UnsentIn = false, ""
+					m.Unsent, m.UnsentIn, m.SentAgainAs, changed = false, "", "", true
+				}
+				// Edited before anything answered it: its words are the
+				// ones sent now, in its place.
+				if !answered(c, m.ID) && (m.Text() != content || !bytes.Equal(m.Attachments, attachments)) {
+					m.Content, m.Attachments, m.Timestamp, changed = strp(content), attachments, now, true
+				}
+				if changed {
+					c.UpdatedAt = now
 					s.persist()
 				}
 				return
@@ -247,6 +261,13 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 	if id == "" {
 		id = UUID()
 	}
+	// A Retry at the end of the chat of a message that was not sent: that
+	// message stays where it was, as history, and names its copy.
+	for i := range c.Messages {
+		if m := &c.Messages[i]; m.Role == "user" && m.Unsent && m.SentAgainAs == "" && m.Text() == content && sameAttachments(m.Attachments, attachments) {
+			m.SentAgainAs = id
+		}
+	}
 	parentID = afterNotes(c, parentID)
 	c.Messages = append(c.Messages, Message{ID: id, Role: "user", Content: strp(content), ParentID: parentID, Timestamp: now, Attachments: attachments})
 	if userMessageID != "" {
@@ -254,6 +275,27 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 	}
 	c.UpdatedAt = now
 	s.persist()
+}
+
+// answered reports whether a message hangs under the message id.
+func answered(c *Conversation, id string) bool {
+	return slices.ContainsFunc(c.Messages, func(m Message) bool { return m.ParentID != nil && *m.ParentID == id })
+}
+
+// sameAttachments compares two messages' attachments by their files' ids.
+func sameAttachments(a, b json.RawMessage) bool {
+	ids := func(r json.RawMessage) []string {
+		var l []struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(r, &l)
+		out := make([]string, len(l))
+		for i, x := range l {
+			out[i] = x.ID
+		}
+		return out
+	}
+	return slices.Equal(ids(a), ids(b))
 }
 
 // MarkUnsent keeps that a message of the person's did not reach the pw
@@ -579,7 +621,12 @@ func (s *Store) isAnswering(id string) bool {
 
 /* ---- read-time decorations ---- */
 
-// WithUnanswered is withUnanswered(c).
+// WithUnanswered is withUnanswered(c): a message of the person's that
+// nothing answered says so (NoReplyNote). In a chat the Studio answers, one
+// that was not sent says so too, with the Retry that sends it at the end
+// of the chat (NotSentNote), once messages came after it; one sent again
+// so is marked NotSent, with no error: its copy at the end is the one that
+// counts.
 func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	if s.isAnswering(c.ID) {
 		return c
@@ -590,9 +637,25 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 			parents[*m.ParentID] = true
 		}
 	}
+	studios := c.PWCode == nil
+	mark := func(m Message) (errText string, notSent bool) {
+		if m.Role != "user" {
+			return "", false
+		}
+		if m.Unsent && m.SentAgainAs != "" && slices.ContainsFunc(c.Messages, func(x Message) bool { return x.ID == m.SentAgainAs }) {
+			return "", true
+		}
+		if !parents[m.ID] {
+			return NoReplyNote, false
+		}
+		if m.Unsent && studios {
+			return NotSentNote, false
+		}
+		return "", false
+	}
 	any := false
 	for _, m := range c.Messages {
-		if m.Role == "user" && !parents[m.ID] {
+		if e, n := mark(m); e != "" || n {
 			any = true
 		}
 	}
@@ -601,9 +664,7 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	}
 	d := c.Clone()
 	for i := range d.Messages {
-		if d.Messages[i].Role == "user" && !parents[d.Messages[i].ID] {
-			d.Messages[i].Error = NoReplyNote
-		}
+		d.Messages[i].Error, d.Messages[i].NotSent = mark(d.Messages[i])
 	}
 	return d
 }

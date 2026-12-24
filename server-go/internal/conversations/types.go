@@ -301,6 +301,12 @@ type Message struct {
 	// own message (its own id for that message). Only a Retry of that turn
 	// sends it again.
 	UnsentIn string
+	// SentAgainAs is the id of the copy of an Unsent message that a Retry
+	// sent at the end of the chat, after the messages that followed it.
+	SentAgainAs string
+	// NotSent is set on read only (WithUnanswered): an Unsent message sent
+	// again at the end of the chat, which stays where it was as history.
+	NotSent bool
 	// Attachments are the files a message of the person's came with, as
 	// the page shows them: [{id, filename, contentType, size, uploadedAt}].
 	Attachments json.RawMessage
@@ -313,7 +319,7 @@ type Message struct {
 	Extra Extra
 }
 
-var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "attachments", "pikoTurn")
+var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "sentAgainAs", "notSent", "attachments", "pikoTurn")
 
 // Text is the content, ” for null.
 func (m *Message) Text() string {
@@ -369,6 +375,12 @@ func (m Message) MarshalJSON() ([]byte, error) {
 		if m.UnsentIn != "" {
 			_ = o.SetValue("unsentIn", m.UnsentIn)
 		}
+		if m.SentAgainAs != "" {
+			_ = o.SetValue("sentAgainAs", m.SentAgainAs)
+		}
+	}
+	if m.NotSent {
+		_ = o.SetValue("notSent", true)
 	}
 	if len(m.Attachments) > 0 {
 		o.Set("attachments", m.Attachments)
@@ -399,6 +411,7 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		FinishReason      string          `json:"finishReason"`
 		Unsent            bool            `json:"unsent"`
 		UnsentIn          string          `json:"unsentIn"`
+		SentAgainAs       string          `json:"sentAgainAs"`
 		Attachments       json.RawMessage `json:"attachments"`
 		PikoTurn          string          `json:"pikoTurn"`
 	}
@@ -406,7 +419,7 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*m = Message{ID: raw.ID, Role: raw.Role, Content: raw.Content, ParentID: raw.ParentID, Timestamp: raw.Timestamp, Model: raw.Model, HasModel: o.Has("model"),
-		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, PikoTurn: raw.PikoTurn}
+		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, SentAgainAs: raw.SentAgainAs, PikoTurn: raw.PikoTurn}
 	if t := bytes.TrimSpace(raw.TokensUsed); len(t) > 0 && string(t) != "null" {
 		m.TokensUsed = append(json.RawMessage(nil), t...)
 	}

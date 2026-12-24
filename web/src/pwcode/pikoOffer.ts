@@ -26,7 +26,14 @@ export interface PikoOffer {
   signIn?: PikoSignIn | null
   /** The Studio's endpoint, by host. carries is false where it uses a
    *  setting piko cannot take, and why says which. */
-  endpoint?: { host: string; carries: boolean; why?: string } | null
+  endpoint?: {
+    host: string; carries: boolean; why?: string
+    /** Where piko keeps the key it is given ('keychain' on a Mac, else
+     *  'file'), and whether the Studio itself keeps it on this computer. */
+    keeps?: 'keychain' | 'file'; kept?: boolean
+    /** The person's own MCP servers by name, which piko connects too. */
+    mcp?: string[]
+  } | null
   /** The piko here: pw's (pw piko) or a standalone one. */
   installed?: { version: string; pikoVersion?: string; path: string; kind: 'pw' | 'piko' } | null
   /** What Install puts here, from where, to where. */
@@ -66,6 +73,9 @@ export interface PikoInstallProgress {
   /** The login file (~/.profile and the like) a login shell reads where,
    *  with the line in ~/.bashrc, it still does not find piko. */
   loginFile?: string
+  /** The model the open chat answers on once piko has the Studio's
+   *  endpoint. */
+  model?: string
 }
 
 /** Sent when the state may have changed: an install, an endpoint saved. */
@@ -136,3 +146,12 @@ export function pikoLinks(version?: string): { docs: string; release?: string } 
 /** Opens the setup dialog wherever the page mounts it. */
 export const PIKO_SETUP_EVENT = 'ade:piko-setup'
 export function openPikoSetup(): void { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) }
+
+/** Install and use is done: the open chat answers with piko, on model, the
+ *  entry the Studio handed it. The first listener (the chat's engine
+ *  button) takes it and marks it handled. */
+export const PIKO_USE_ENDPOINT_EVENT = 'ade:piko-use-endpoint'
+export interface PikoUseEndpoint { model?: string; handled?: boolean }
+export function choosePikoEndpoint(model?: string): void {
+  window.dispatchEvent(new CustomEvent<PikoUseEndpoint>(PIKO_USE_ENDPOINT_EVENT, { detail: { model } }))
+}

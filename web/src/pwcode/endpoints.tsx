@@ -11,7 +11,8 @@ import { PIKO_OFFER_EVENT } from './pikoOffer'
  */
 
 /** One model of piko's list (GET /api/piko/models). */
-export interface EndpointModel { id: string; model: string; endpoint: string; host: string }
+/** ours: an entry the Studio made, whose key the Studio gives again. */
+export interface EndpointModel { id: string; model: string; endpoint: string; host: string; ours?: boolean }
 
 const PREFIX = 'inference-server/'
 
@@ -119,7 +120,7 @@ export async function moveChat(conversationId: string, model: string, to?: strin
 export type EndpointStop =
   | { kind: 'moved'; session?: string; name: string; wasName?: string; was: string; now: string; to: string; message: string }
   | { kind: 'signIn'; message: string }
-  | { kind: 'noKey'; name: string; ours: boolean; message: string }
+  | { kind: 'noKey'; name: string; ours: boolean; message: string; refused?: boolean }
 
 const stops = new Map<string, EndpointStop>()
 const stopListeners = new Set<() => void>()
@@ -189,10 +190,13 @@ export function EndpointStopNotice({ conversationId, sessionId }: { conversation
     // the person added is piko's own command's.
     return (
       <div className="cred-banner pwcode-notice" data-testid="pwcode-endpoint-nokey">
-        <Callout variant="bar" tone="warning" title={`piko has no key for ${stop.name}`}>
-          {stop.ours
-            ? <p>piko has no key for {stop.name} on this computer now.</p>
-            : <p>piko has no key for {stop.name} on this computer now. Run <code>pw piko inference-servers auth {stop.name}</code></p>}
+        <Callout variant="bar" tone="warning" title={stop.refused ? `${stop.name} refused piko's key` : `piko has no key for ${stop.name}`}>
+          {stop.refused
+            // The reply above says it; here is only the way out.
+            ? null
+            : stop.ours
+              ? <p>piko has no key for {stop.name} on this computer now.</p>
+              : <p>piko has no key for {stop.name} on this computer now. Run <code>pw piko inference-servers auth {stop.name}</code></p>}
           <span className="pwcode-restart">
             {stop.ours && <Button variant="secondary" size="sm" disabled={busy}
               onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name }, () => {})}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}

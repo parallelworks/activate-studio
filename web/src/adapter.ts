@@ -257,7 +257,7 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
       case 'pwcode_endpoint_key':
         // piko has no key for the chat's endpoint: the way to give it again
         // is over the composer (EndpointStopNotice).
-        if (payload.name) setEndpointStop(req.conversationId, { kind: 'noKey', name: String(payload.name), ours: !!payload.ours, message: String(payload.message ?? '') })
+        if (payload.name) setEndpointStop(req.conversationId, { kind: 'noKey', name: String(payload.name), ours: !!payload.ours, message: String(payload.message ?? ''), ...(payload.refused ? { refused: true } : {}) })
         break
       case 'pwcode_signin':
         // pw code there is not signed in to ACTIVATE: the chat says what to
