@@ -67,16 +67,34 @@ function drop() {
   carry = null
 }
 
+/** The text each box of the Studio's (by its chat; null: the start screen)
+ *  last held while ui's ChatInput had it stored as that box's draft. */
+const stored = new Map<string | null, string>()
+
+/** Notes what the box holds where it is stored as its draft: as it is
+ *  typed, and as a key is pressed or the pointer goes down in it, before
+ *  that sends it. Text the composer does not store (over its length limit,
+ *  or with no storage to put it in) is never noted. */
+function noteStored(from: string | null): void {
+  const kept = readDraft(from ?? undefined)
+  if (!kept) return
+  for (const b of document.querySelectorAll<HTMLTextAreaElement>('.chat-canvas textarea')) {
+    if (b.value === kept) { stored.set(from, kept); return }
+  }
+}
+
 /** What a box of the Studio's holds unsent as it goes. ui's ChatInput stores
  *  a box's text as it is typed (draftOf) and lets it go the moment the box
  *  sends, before the box is drawn empty; the session view may come in that
  *  same render, and the thread go with its box still showing the message.
  *  That message is the chat's now, on its way (steered into the running
- *  reply, or sent after it), and it does not come back into a box. Words
- *  that were not sent ui puts back in the box, and stores again. */
+ *  reply, or sent after it), and it does not come back into a box: it is
+ *  text that was stored, and whose draft went with the box still holding
+ *  it. Words that were not sent ui puts back in the box, and stores again;
+ *  words it never stored (too long, or no storage) stay. */
 function unsent(box: HTMLTextAreaElement | undefined, from: string | null): string {
   const text = box?.value ?? ''
-  return text && !readDraft(from ?? undefined) ? '' : text
+  return text && !readDraft(from ?? undefined) && stored.get(from) === text ? '' : text
 }
 
 /** Called as a box of the Studio's for a chat goes (still drawn): keeps what
@@ -158,6 +176,23 @@ export function useCarriedComposer(conversationId: string | undefined, pane: { c
  *  start screen became, is open (its piko session's view takes over), the
  *  carry is made, before the box goes. `open` reads the chat open now. */
 export function CarryOnLeave({ conversationId, open }: { conversationId: string | null; open: () => string | null }): null {
+  useEffect(() => {
+    const note = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest('.chat-canvas')) noteStored(conversationId)
+    }
+    // Typing is noted after the composer stores it, a key or the pointer
+    // before the composer can send.
+    document.addEventListener('input', note)
+    document.addEventListener('change', note)
+    document.addEventListener('keydown', note, true)
+    document.addEventListener('pointerdown', note, true)
+    return () => {
+      document.removeEventListener('input', note)
+      document.removeEventListener('change', note)
+      document.removeEventListener('keydown', note, true)
+      document.removeEventListener('pointerdown', note, true)
+    }
+  }, [conversationId])
   useLayoutEffect(() => () => {
     const now = open()
     if (!now) return
@@ -167,4 +202,4 @@ export function CarryOnLeave({ conversationId, open }: { conversationId: string 
 }
 
 /** For tests. */
-export function forgetCarry(): void { drop(); made.clear() }
+export function forgetCarry(): void { drop(); made.clear(); stored.clear() }

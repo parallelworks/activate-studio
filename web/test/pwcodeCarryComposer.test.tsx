@@ -188,7 +188,7 @@ describe('a new chat that becomes a piko chat', () => {
      *  at once, and the box is drawn empty with the next render. */
     const openC1 = () => 'c1'
     let act1: { send: () => void; piko: () => void; open: () => void }
-    function Race() {
+    function Race({ keep = stored }: { keep?: (box: string, text: string) => void }) {
       const [piko, setPiko] = useState(false)
       const [off, setOff] = useState(true)
       const [text, setText] = useState('')
@@ -202,7 +202,7 @@ describe('a new chat that becomes a piko chat', () => {
           {piko ? <SessionBox id="c1" off={off} /> : <>
             {/* First, as ChatView draws it, so the box is still there as it goes. */}
             <CarryOnLeave key="c1" conversationId="c1" open={openC1} />
-            <textarea aria-label="Ask anything" value={text} onChange={e => { setText(e.target.value); stored('c1', e.target.value) }} />
+            <textarea aria-label="Ask anything" value={text} onChange={e => { setText(e.target.value); keep('c1', e.target.value) }} />
           </>}
         </div>
       )
@@ -253,6 +253,62 @@ describe('a new chat that becomes a piko chat', () => {
       act(() => { act1.open() })
       await act(async () => { await new Promise(res => setTimeout(res, 80)) })
       expect(sessionBox().value).toBe('bravo two')
+    })
+  })
+
+  describe('words typed and not sent that ui does not store', () => {
+    /** As ui's ChatInput stores a box's text: none over 10,000 characters,
+     *  and none where storage refuses it. */
+    const uiStores = (box: string, text: string) => {
+      try {
+        if (!text || text.length > 10000) localStorage.removeItem(`aiChatDraft:${box}`)
+        else stored(box, text)
+      } catch { /* no storage */ }
+    }
+    const openC1 = () => 'c1'
+    let act1: { piko: () => void; open: () => void }
+    function Swap() {
+      const [piko, setPiko] = useState(false)
+      const [off, setOff] = useState(true)
+      const [text, setText] = useState('')
+      act1 = { piko: () => setPiko(true), open: () => setOff(false) }
+      return (
+        <div className="chat-canvas">
+          {piko ? <SessionBox id="c1" off={off} /> : <>
+            <CarryOnLeave key="c1" conversationId="c1" open={openC1} />
+            <textarea aria-label="Ask anything" value={text} onChange={e => { setText(e.target.value); uiStores('c1', e.target.value) }} />
+          </>}
+        </div>
+      )
+    }
+    async function swap() {
+      act(() => { act1.piko() })
+      act(() => { act1.open() })
+      await act(async () => { await new Promise(res => setTimeout(res, 80)) })
+    }
+
+    it('come across where they are over 10,000 characters', async () => {
+      render(<Swap />)
+      studioBox().focus()
+      const long = 'x'.repeat(9999)
+      fireEvent.change(studioBox(), { target: { value: long } })
+      fireEvent.keyDown(studioBox(), { key: 'y' })
+      fireEvent.change(studioBox(), { target: { value: `${long}yz` } })
+      expect(draft('c1')).toBeNull()
+      await swap()
+      expect(sessionBox().value).toBe(`${long}yz`)
+    })
+
+    it('come across where storage will not take them', async () => {
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+      try {
+        render(<Swap />)
+        studioBox().focus()
+        fireEvent.change(studioBox(), { target: { value: 'bravo two' } })
+        fireEvent.keyDown(studioBox(), { key: 'Shift' })
+        await swap()
+        expect(sessionBox().value).toBe('bravo two')
+      } finally { vi.restoreAllMocks() }
     })
   })
 })
