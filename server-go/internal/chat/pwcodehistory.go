@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -216,7 +218,13 @@ func (m *Module) fillFromHistory(convID, session string, history []any, live str
 		}
 		fills = append(fills, conversations.PikoFill{First: first, Mark: mark, Add: add})
 	}
-	filled := m.Conv.FillPikoTurns(convID, fills)
+	// A read as the chat is opened that found every turn ended marks the
+	// chat filled; a turn's end marks it with its reply (fillOwnTurn).
+	marks := ""
+	if own == nil && allEnded(turns, live) {
+		marks = session
+	}
+	filled := m.Conv.FillPikoChat(convID, marks, fills)
 	if mine < 0 || !filled[mine].OK {
 		return ""
 	}
@@ -292,14 +300,15 @@ func beganTurn(c *conversations.Conversation, tn pikoTurn, from int) (int, int) 
 
 // fillOwnTurn fills the chat with what turn t took, from its session's
 // history, as the turn ends: the message its reply follows, nil to follow
-// the one the turn began with.
-func (m *Module) fillOwnTurn(t *pwTurn) *string {
+// the one the turn began with; done where the read found the turn and
+// every other ended, so the chat lacks nothing once its reply is kept.
+func (m *Module) fillOwnTurn(t *pwTurn) (follow *string, done bool) {
 	client := t.client
 	if client == nil {
 		client = t.reads
 	}
 	if t.id == "" || t.parent == nil || client == nil || t.convID == "" || t.link == nil {
-		return nil
+		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), historyRead)
 	defer cancel()
@@ -307,23 +316,45 @@ func (m *Module) fillOwnTurn(t *pwTurn) *string {
 	// The turn's end is in its history as it ends; read once more where it
 	// is not yet.
 	for try := 0; ; try++ {
-		d, err := pwcode.GetSession(ctx, client, t.link.Session)
+		d, err := readSession(ctx, client, t.link.Session)
 		if err != nil {
 			m.A.Log.Info("piko chat: the session's history was not read for the turn's messages", "conversation", t.convID, "session", t.link.Session, "err", err)
-			return nil
+			return nil, false
 		}
-		if last := m.fillFromHistory(t.convID, t.link.Session, jsonv.Arr(jsonv.Path(d, "history")), runningTurn(d), own); last != "" {
-			return &last
+		history, live := jsonv.Arr(jsonv.Path(d, "history")), runningTurn(d)
+		if last := m.fillFromHistory(t.convID, t.link.Session, history, live, own); last != "" {
+			return &last, allEnded(pikoTurns(t.link.Session, history, live), live)
 		}
 		if try > 0 || own.piko == "" || endShown(t.link.Session, d, own.piko) {
-			return nil
+			return nil, false
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return nil, false
 		case <-time.After(historyAgain):
 		}
 	}
+}
+
+// readSession is a session as a fill reads it: its pictures by reference
+// (previews=refs, as the page reads its transcript), not their data, which
+// a fill does not use. Every piko the Studio reaches takes it.
+func readSession(ctx context.Context, c pwcode.Client, id string) (any, error) {
+	return c.Call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(id)+"?previews=refs", nil, 0)
+}
+
+// allEnded: a read of a session (its turns, the one it runs) found it
+// running no turn, and every turn in its history ended.
+func allEnded(turns []pikoTurn, live string) bool {
+	if live != "" || len(turns) == 0 {
+		return false
+	}
+	for _, tn := range turns {
+		if !tn.ended {
+			return false
+		}
+	}
+	return true
 }
 
 // historyAgain is how long a turn's end waits to read its session's
@@ -387,7 +418,8 @@ func (m *Module) fillOnOpen(c *conversations.Conversation, detail any) {
 // and session. A read that fails fills nothing and does not count: the
 // next opening tries again.
 func (m *Module) fillOnTranscript(c *conversations.Conversation, client pwcode.Client) {
-	if c == nil || c.ID == "" || c.PWCode == nil || c.PWCode.Session == "" || client == nil {
+	// A chat marked filled since its last message lacks nothing: not read.
+	if c == nil || c.ID == "" || c.PWCode == nil || c.PWCode.Session == "" || client == nil || c.PikoFilled() {
 		return
 	}
 	convID, session := c.ID, c.PWCode.Session
@@ -398,7 +430,7 @@ func (m *Module) fillOnTranscript(c *conversations.Conversation, client pwcode.C
 	m.pw.bg.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), historyRead)
 		defer cancel()
-		d, err := pwcode.GetSession(ctx, client, session)
+		d, err := readSession(ctx, client, session)
 		if err != nil {
 			done(false)
 			m.A.Log.Info("piko chat: the session was not read to fill the chat as it was opened", "conversation", convID, "session", session, "err", err)
