@@ -59,6 +59,8 @@ type Store struct {
 	stamp string
 
 	writeMu sync.Mutex
+	// writes counts the chats file's writes (under writeMu), for tests.
+	writes int
 
 	answering map[string]int
 	steers    map[string][]Steer
@@ -158,6 +160,7 @@ func (s *Store) persist() {
 	st := stampOf(tmp)
 	if os.Rename(tmp, s.file) == nil {
 		s.stamp = st
+		s.writes++
 	}
 }
 

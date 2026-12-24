@@ -147,7 +147,6 @@ type ownTurn struct{ id, first, piko string }
 // sent, as one message of the stretch and no other, and its reply is the
 // one piko gave; one that cannot be found so is left as it is.
 func (m *Module) fillFromHistory(convID, session string, history []any, live string, own *ownTurn) string {
-	last := ""
 	from := 0
 	turns := pikoTurns(session, history, live)
 	lastEnded := -1
@@ -156,13 +155,18 @@ func (m *Module) fillFromHistory(convID, session string, history []any, live str
 			lastEnded = k
 		}
 	}
+	// The chat as it is before the read: each turn is found in it, and
+	// all are kept with one write. What a turn adds is not where another
+	// turn begins (pikoBegun and beganTurn pass it by).
+	c := m.Conv.Get(convID)
+	if c == nil {
+		return ""
+	}
+	var fills []conversations.PikoFill
+	mine := -1
 	for k, tn := range turns {
 		if !tn.ended || len(tn.users) == 0 {
 			continue
-		}
-		c := m.Conv.Get(convID)
-		if c == nil {
-			return last
 		}
 		start, at := -1, -1
 		first := ""
@@ -203,15 +207,19 @@ func (m *Module) fillFromHistory(convID, session string, history []any, live str
 			add = append(add, conversations.Message{ID: u.id, Content: sp(u.text)})
 		}
 		mark := conversations.PikoMark{Turn: tn.id, Message: tn.users[start].piko}
-		mine := own != nil && first == own.first
-		if mine && own.id != "" {
-			mark.Turn = own.id
+		if own != nil && first == own.first {
+			if own.id != "" {
+				mark.Turn = own.id
+			}
+			mine = len(fills)
 		}
-		if l, ok := m.Conv.FillPikoTurn(convID, first, mark, add); ok && mine {
-			last = l
-		}
+		fills = append(fills, conversations.PikoFill{First: first, Mark: mark, Add: add})
 	}
-	return last
+	filled := m.Conv.FillPikoTurns(convID, fills)
+	if mine < 0 || !filled[mine].OK {
+		return ""
+	}
+	return filled[mine].Last
 }
 
 // pikoBegun is where the chat has the message of the person's a turn began
