@@ -9,9 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -29,7 +33,10 @@ type standBed struct {
 	pw            pwcode.Client
 }
 
-func newStandBed(t *testing.T) *standBed {
+func newStandBed(t *testing.T) *standBed { t.Helper(); return newStandBedOn(t, nil) }
+
+// newStandBedOn is newStandBed with wrap in front of the daemon.
+func newStandBedOn(t *testing.T, wrap func(http.Handler) http.Handler) *standBed {
 	t.Helper()
 	home := t.TempDir()
 	env := map[string]string{"HOME": home, "PWSTAND_RETRY_SCALE": "0"}
@@ -53,7 +60,11 @@ func newStandBed(t *testing.T) *standBed {
 	if err := pwstand.WriteIdentity(getenv, "stand", pwstand.Identity{Server: model.URL, APIKey: "key-stand"}); err != nil {
 		t.Fatal(err)
 	}
-	m, base, _ := pwModuleOn(t, pwstand.Handler(getenv), map[string]string{"PWCODE_MODEL": "stand/model-a"})
+	var daemon http.Handler = pwstand.Handler(getenv)
+	if wrap != nil {
+		daemon = wrap(daemon)
+	}
+	m, base, _ := pwModuleOn(t, daemon, map[string]string{"PWCODE_MODEL": "stand/model-a"})
 	// The Studio's tools, which the session reaches, are this test's.
 	u, _ := url.Parse(base)
 	m.A.Cfg.Port, _ = strconv.Atoi(u.Port())
@@ -285,5 +296,47 @@ func TestAChatOfBeforeIsFilledWhenOpened(t *testing.T) {
 	b.m.pw.bg.Wait()
 	if c := b.m.Conv.Get(b.conv); len(c.Messages) != 3 {
 		t.Errorf("%d messages", len(c.Messages))
+	}
+}
+
+// Two messages sent before a new chat's session is there wait for it in
+// their order (the second behind the first's start), and one is steered
+// into the first's turn: the steered one follows the first, the first's
+// reply follows it, and the second, a turn of its own, comes after.
+func TestASteeredMessageAndOneSentBeforeTheSession(t *testing.T) {
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var armed atomic.Bool
+	b := newStandBedOn(t, func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if armed.Load() && r.Method == http.MethodPost && r.URL.Path == "/v1/sessions" {
+				once.Do(func() { close(reached); <-release })
+			}
+			h.ServeHTTP(w, r)
+		})
+	})
+	// A new chat's session works in the library's folder.
+	if err := os.MkdirAll(b.m.A.Cfg.KBRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	conv := b.m.Conv.Create(nil, "").ID
+	_, ended1 := streamFor(t, b.base, conv, "take 3s tide one")
+	awaitClose(t, reached, "the session being made")
+	_, ended2 := streamFor(t, b.base, conv, "and two", "userMessageId", "u2", "parentMessageId", "u1",
+		"messages", []any{map[string]any{"role": "user", "content": "take 3s tide one"}, map[string]any{"role": "user", "content": "and two"}})
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+	until(t, "the chat's session", func() bool { c := b.m.Conv.Get(conv); return c.PWCode != nil && c.PWCode.Session != "" })
+	b.conv, b.session = conv, b.m.Conv.Get(conv).PWCode.Session
+	b.running(t)
+	b.steer(t, "steered three")
+	b.view(t, http.MethodPost, "/direction/now", map[string]any{})
+	awaitClose(t, ended1, "end of the first request")
+	awaitClose(t, ended2, "end of the second request")
+	b.ended(t)
+	want := "take 3s tide one | steered three | Answer to: steered three | and two | Answer to: and two"
+	if got, beside := thread(b.m, conv); got != want || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
 	}
 }
