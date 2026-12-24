@@ -1,8 +1,8 @@
-# Downloads for the build scripts and the workflows: download, fetch and
-# gh_download. A script that uses fetch sources this after lib.sh, whose die
-# and sha256_of it needs, and whose own fetch it replaces. Not an input of
-# the native trees' keys (native_key.sh): every file is checked against its
-# pinned SHA-256, so how it is fetched does not change what is built.
+# Downloads for the build scripts and the workflows: download, fetch (which
+# needs lib.sh's die and sha256_of; lib.sh sources this file) and
+# gh_download. Not an input of the native trees' keys (native_key.sh):
+# every file is checked against its pinned SHA-256, so how it is fetched
+# does not change what is built.
 #
 # Downloads try again where the server or the network fails for a moment:
 # an answer of 5xx or 429, or a connection that fails (its name not found,

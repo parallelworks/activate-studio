@@ -49,10 +49,6 @@ PROJECT_ROOT="$(cd "$HERE/../.." && pwd)"
 NAME=build_app
 # shellcheck source=../common/lib.sh
 . "$HERE/../common/lib.sh"
-# download, and a fetch that tries again where a host fails for a moment;
-# it replaces lib.sh's.
-# shellcheck source=../common/download.sh
-. "$HERE/../common/download.sh"
 # shellcheck source=../common/pins.sh
 . "$HERE/../common/pins.sh"
 OUT_DIR="${OUT_DIR:-$HERE/out}"

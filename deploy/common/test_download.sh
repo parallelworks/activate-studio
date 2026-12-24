@@ -15,8 +15,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAME=test_download
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
-# shellcheck source=download.sh
-. "$HERE/download.sh"
 DOWNLOAD_WAITS="0 0 0"
 
 T="$(mktemp -d)"
