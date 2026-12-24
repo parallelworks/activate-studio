@@ -92,7 +92,8 @@ jobs:
           set -euo pipefail
           [[ "$APP_RUN" =~ ^[0-9]+$ ]] || { echo "no mac-app run to update to"; exit 1; }
           mkdir -p "$RUNNER_TEMP/to"
-          gh run download "$APP_RUN" -R "$GITHUB_REPOSITORY" -n activate-studio-macos-arm64 -D "$RUNNER_TEMP/to"
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download run download "$APP_RUN" -R "$GITHUB_REPOSITORY" -n activate-studio-macos-arm64 -D "$RUNNER_TEMP/to"
           (cd "$RUNNER_TEMP/to" && shasum -a 256 -c activate-studio-macos-arm64.tar.gz.sha256)
           mkdir -p "$RUNNER_TEMP/to/app"
           tar -xzf "$RUNNER_TEMP/to/activate-studio-macos-arm64.tar.gz" -C "$RUNNER_TEMP/to/app"
