@@ -6,6 +6,7 @@
 // on the page in between, unless the person put the focus elsewhere first
 // (a menu, another field, a selection): then only the text goes over.
 
+import { readDraft } from '@parallelworks/ui/ai'
 import { useEffect, useLayoutEffect } from 'react'
 import { catchPageKeys, onThePage, putInBox, type PageKeys } from '../../chat/keepBox'
 
@@ -66,6 +67,18 @@ function drop() {
   carry = null
 }
 
+/** What a box of the Studio's holds unsent as it goes. ui's ChatInput stores
+ *  a box's text as it is typed (draftOf) and lets it go the moment the box
+ *  sends, before the box is drawn empty; the session view may come in that
+ *  same render, and the thread go with its box still showing the message.
+ *  That message is the chat's now, on its way (steered into the running
+ *  reply, or sent after it), and it does not come back into a box. Words
+ *  that were not sent ui puts back in the box, and stores again. */
+function unsent(box: HTMLTextAreaElement | undefined, from: string | null): string {
+  const text = box?.value ?? ''
+  return text && !readDraft(from ?? undefined) ? '' : text
+}
+
 /** Called as a box of the Studio's for a chat goes (still drawn): keeps what
  *  it holds, and whether it had the keyboard, for the chat's piko session
  *  view, and what is typed on the page until that view's box has it. The
@@ -77,12 +90,14 @@ export function carryFromStudioBox(conversationId: string, from: string | null =
   const boxes = [...canvas.querySelectorAll<HTMLTextAreaElement>('.chat-canvas textarea')]
   const box = boxes.find(b => b === a) ?? boxes[boxes.length - 1]
   const had = carry && carry.conversationId === conversationId && Date.now() < carry.until ? carry : null
+  const v = unsent(box, from)
   if (had) {
     // The thread's box may hold the start screen's text already, brought on
     // by the composer itself (ui's ChatInput puts what was typed after Send
-    // into the new chat's box): then it is that text, not more of it.
-    const v = box?.value ?? ''
-    had.text = v.startsWith(had.text) ? v : had.text + v
+    // into the new chat's box): then it is that text, not more of it. A box
+    // that goes again was drawn again with what it held, and the person may
+    // have sent it from there: what it holds now is all of it.
+    had.text = had.from.has(from) || v.startsWith(had.text) ? v : had.text + v
     had.focused = had.focused && (box ? a === box || onThePage() : onThePage())
     had.from.add(from)
     return
@@ -90,7 +105,7 @@ export function carryFromStudioBox(conversationId: string, from: string | null =
   drop()
   carry = {
     conversationId,
-    text: box?.value ?? '',
+    text: v,
     focused: !!box && a === box,
     // The Studio's own boxes for the chat, and the session's, are the swap's,
     // not the person's choice.
