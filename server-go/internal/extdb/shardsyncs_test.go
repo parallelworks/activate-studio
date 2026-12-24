@@ -51,6 +51,16 @@ func vecTree(t *testing.T, bin string, n int) (string, Spread) {
 	return ix, s
 }
 
+// statOf is a file's facts, for os.SameFile.
+func statOf(t *testing.T, p string) os.FileInfo {
+	t.Helper()
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi
+}
+
 // countingSqlite3 is a gufi_sqlite3 that notes each run in log, then runs
 // bin; with bad, a run that names a path under bad writes over that
 // folder's waiting shards and fails, as one killed in them leaves them.
@@ -186,9 +196,9 @@ func TestFillShardsCutBeforeTheSync(t *testing.T) {
 		t.Fatalf("first fill: %+v %v", st, err)
 	}
 	clean := shardFacts(t, ix)
-	inodes := map[string]uint64{}
+	files := map[string]os.FileInfo{}
 	for p := range clean {
-		inodes[p] = inodeOf(t, p)
+		files[p] = statOf(t, p)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestFillShardsCutHelper$", "-test.count=1")
 	cmd.Env = append(os.Environ(), "EXTDB_FILL_CUT="+strings.Join([]string{ix, s.Top, bin}, "\n"))
@@ -208,8 +218,8 @@ func TestFillShardsCutBeforeTheSync(t *testing.T) {
 			}
 			continue
 		}
-		if f != clean[p] || inodeOf(t, p) != inodes[p] {
-			t.Errorf("%s after the cut: %s (inode %d, was %d)", p, f, inodeOf(t, p), inodes[p])
+		if f != clean[p] || !os.SameFile(statOf(t, p), files[p]) {
+			t.Errorf("%s after the cut: %s (a new file: %v)", p, f, !os.SameFile(statOf(t, p), files[p]))
 		}
 	}
 	if waiting != 6 {
