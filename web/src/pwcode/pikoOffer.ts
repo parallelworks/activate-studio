@@ -26,7 +26,14 @@ export interface PikoOffer {
   signIn?: PikoSignIn | null
   /** The Studio's endpoint, by host. carries is false where it uses a
    *  setting piko cannot take, and why says which. */
-  endpoint?: { host: string; carries: boolean; why?: string } | null
+  endpoint?: {
+    host: string; carries: boolean; why?: string
+    /** Where piko keeps the key it is given ('keychain' on a Mac, else
+     *  'file'), and whether the Studio itself keeps it on this computer. */
+    keeps?: 'keychain' | 'file'; kept?: boolean
+    /** The person's own MCP servers by name, which piko connects too. */
+    mcp?: string[]
+  } | null
   /** The piko here: pw's (pw piko) or a standalone one. */
   installed?: { version: string; pikoVersion?: string; path: string; kind: 'pw' | 'piko' } | null
   /** What Install puts here, from where, to where. */

@@ -42,6 +42,9 @@ type Facts struct {
 	// PikoOffered: the Studio offers to install piko or give it a model
 	// (internal/pikoinstall), so Use piko is a step to do.
 	PikoOffered bool
+	// PikoReady: piko answers here without ACTIVATE (an endpoint of its
+	// list), so Use piko is a chat to have.
+	PikoReady bool
 	// AddedFile is when the person first put a file into a library by
 	// upload, URL or copy, "" for never.
 	AddedFile string
@@ -130,8 +133,9 @@ func Decide(f Facts) Checklist {
 		switch {
 		case f.PWCodeOff:
 			pw.State, pw.Why = Unavailable, WhyPWCodeOff
-		case f.PikoOffered:
-			// The Studio installs piko or gives it a model: a step to do.
+		case f.PikoOffered, f.PikoReady:
+			// The Studio installs piko or gives it a model, or piko answers
+			// with an endpoint: a step to do.
 		case !f.Platform && (f.Single || f.SignedIn):
 			// Signed out on a sign-in Studio, the platform is not asked yet.
 			pw.State, pw.Why = Unavailable, WhyNoPWCode

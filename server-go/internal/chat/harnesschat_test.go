@@ -32,8 +32,11 @@ type fakeHarness struct {
 	specs     []harness.Spec
 	sent      []harness.Message
 	cancelled int
-	stopped   int
-	files     []harness.File
+	// refuse is what Cancel answers, one error a call, nil once used up.
+	refuse   []error
+	onCancel func()
+	stopped  int
+	files    []harness.File
 }
 
 type fakeSession struct {
@@ -68,6 +71,14 @@ func (s *fakeSession) Cancel(context.Context, string) error {
 	s.h.mu.Lock()
 	defer s.h.mu.Unlock()
 	s.h.cancelled++
+	if s.h.onCancel != nil {
+		s.h.onCancel()
+	}
+	if len(s.h.refuse) > 0 {
+		err := s.h.refuse[0]
+		s.h.refuse = s.h.refuse[1:]
+		return err
+	}
 	return nil
 }
 func (s *fakeSession) Files(context.Context) ([]harness.File, error) {

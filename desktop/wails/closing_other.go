@@ -1,0 +1,11 @@
+//go:build !linux
+
+package main
+
+// markClosing: macOS and Windows close their window otherwise (launcher.sh,
+// the background server) and keep answering a later launch as before.
+func (a *App) markClosing() {}
+
+// startupDialog: Windows has its message box (startup_windows.go); macOS's
+// launcher reports a window that does not open.
+func startupDialog(string, string) {}

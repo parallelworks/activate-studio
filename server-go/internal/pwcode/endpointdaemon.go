@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,6 +64,16 @@ func (s *Service) endpointBase() string {
 		return ""
 	}
 	return filepath.Join(base, "piko")
+}
+
+// EndpointPathError is an endpoint daemon that cannot start because the
+// Studio's folder for it, and the home folder too, have too long a path
+// for its socket (a socket's path may have 103 bytes): a cluster's home
+// can be that long.
+type EndpointPathError struct{ N, Max int }
+
+func (e *EndpointPathError) Error() string {
+	return fmt.Sprintf("piko could not start: this Studio's folder has too long a path (%d characters, %d at most).", e.N, e.Max)
 }
 
 // endpointState is the endpoint daemon's state folder, where its socket has
@@ -146,13 +157,19 @@ func (e *EndpointDaemonError) Error() string {
 // endpointEnv is the endpoint daemon's whole environment: what a terminal
 // needs, the person's proxy and certificate settings, its own folders, and
 // nothing else of the Studio's.
+// EndpointEnvKeys is the environment piko is given where it reaches the
+// person's endpoints: the endpoint daemon, and the Studio's piko commands
+// (pikoinstall), so a person behind a proxy or with a private certificate
+// authority is reached by both. None of the Studio's keys or tokens, nor
+// an ACTIVATE platform's variables.
+var EndpointEnvKeys = []string{"HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR",
+	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK",
+	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
+	"SSL_CERT_FILE", "SSL_CERT_DIR"}
+
 func (s *Service) endpointEnv() []string {
-	keep := []string{"HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "TMPDIR",
-		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK",
-		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
-		"SSL_CERT_FILE", "SSL_CERT_DIR"}
 	var env []string
-	for _, k := range keep {
+	for _, k := range EndpointEnvKeys {
 		if v := s.p.Getenv(k); v != "" {
 			env = append(env, k+"="+v)
 		}
@@ -172,10 +189,32 @@ type endpointFields struct {
 	// tests (TestEndpointSocket).
 	endpointSock string
 
+	// endpointOurs is the endpoint daemon this Studio was proved to start
+	// (endpointours.go); peerOf, startOf, clockOf and bootOf stand in for
+	// the kernel's answers in tests.
+	endpointOurs startedDaemon
+	peerOf       func(ctx context.Context) (pid, uid int, err error)
+	startOf      func(pid int) (int64, error)
+	clockOf      func() (int64, error)
+	bootOf       func() (string, error)
+
 	endpointMu sync.Mutex
 	// endpointMade is the sessions made in the endpoint daemon by this
 	// process, which have no file before their first turn.
 	endpointMade map[string]bool
+
+	// linked is the endpoint and address a chat's link keeps for a
+	// session, which the chat module gives (SetLinkedEndpointURL): what a
+	// send is compared with where the addresses kept beside the daemon
+	// have none.
+	linked atomic.Pointer[func(session string) (name, u string)]
+}
+
+// SetLinkedEndpointURL gives the chats' links' addresses for sessions.
+func (s *Service) SetLinkedEndpointURL(f func(session string) (name, u string)) {
+	if s.linked.Load() == nil {
+		s.linked.Store(&f)
+	}
 }
 
 // TestEndpointSocket has the endpoint daemon answer at sock, in another
@@ -255,6 +294,10 @@ func (s *Service) EnsureEndpoint(ctx context.Context) (*jsonv.Object, error) {
 func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	state := s.endpointState()
 	if state == "" {
+		if s.EndpointsOn() && s.endpointBase() != "" {
+			// On, with no folder whose socket path has room.
+			return nil, &EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState()}
+		}
 		return nil, &EndpointDaemonError{Why: "this Studio runs none"}
 	}
 	if s.p.Stopped() {
@@ -268,26 +311,40 @@ func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	}
 	st := s.Status(ctx, s.endpoint)
 	if st == nil {
-		// Only the start command: no --context, no --platform-host.
-		if _, err := s.p.Exec(ctx, []string{"code", "daemon", "start"}, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Environ: s.endpointEnv()}); err != nil {
-			return nil, &DaemonError{Message: "could not start piko for your endpoint: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
+		var err error
+		if st, err = s.startAndProve(ctx); err != nil {
+			return nil, err
 		}
-		for i := 0; i < 40 && st == nil; i++ {
-			time.Sleep(250 * time.Millisecond)
-			st = s.Status(ctx, s.endpoint)
-		}
-	}
-	if st == nil {
-		return nil, &DaemonError{Message: "piko for your endpoint did not answer", Unreached: true}
 	}
 	if why := UnusableReason(st); why != "" {
 		return nil, &DaemonError{Message: why}
 	}
-	if err := s.allowedEndpoint(ctx, st); err != nil {
+	err := s.allowedEndpoint(ctx, st)
+	var ee *EndpointDaemonError
+	if errors.As(err, &ee) && ee.Why == whyUnread {
+		// Found running, or not proved this Studio's: stopped and started
+		// again once, its sessions kept.
+		if st, err = s.startUnreadAgain(ctx, st, err); err != nil {
+			return nil, err
+		}
+		if why := UnusableReason(st); why != "" {
+			return nil, &DaemonError{Message: why}
+		}
+		err = s.allowedEndpoint(ctx, st)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return st, nil
 }
+
+// endpointStartOptions runs the start command alone, with no --context and
+// no --platform-host, in endpointEnv().
+func endpointStartOptions(s *Service) platform.ExecOptions {
+	return platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Environ: s.endpointEnv()}
+}
+
+func errText(err error) string { return platform.ErrText(err) }
 
 // StartEndpointAgain stops the endpoint daemon and starts it with a new,
 // empty sign-in folder: the old one is set aside, never read.
@@ -349,7 +406,12 @@ func (s *Service) allowedEndpoint(ctx context.Context, st *jsonv.Object) error {
 		if err != nil {
 			why = "its process could not be read: " + err.Error()
 		} else {
-			why = endpointProcess(parseProcess(out), s.NoSignIn())
+			f := parseProcess(out)
+			if !f.env && s.startedHere(ctx, pid) {
+				why = endpointStarted(f)
+			} else {
+				why = endpointProcess(f, s.NoSignIn())
+			}
 		}
 		// A process's start, environment and command line do not change
 		// while it runs; its folder is looked at on every request.
@@ -378,7 +440,7 @@ func endpointProcess(f process, dir string) string {
 	case f.uid == "" || f.uid != f.me:
 		return "it runs as another account"
 	case !f.env:
-		return "its environment could not be read"
+		return whyUnread
 	case f.pwContext != "" || f.pwHost != "" || f.apiKey != "":
 		return "it was started with a platform's variables"
 	case pwContext != "" || host != "":

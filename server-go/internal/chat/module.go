@@ -7,6 +7,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/mcpclient"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
+	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
@@ -168,6 +170,9 @@ func New(a *app.App) *Module {
 	prev := a.Providers.CredentialChanged
 	a.Providers.CredentialChanged = func(owner string) {
 		m.forgetPWCodeAvailability(owner)
+		if owner == modelkeys.SingleOwner {
+			m.followPikoEndpoint()
+		}
 		if prev != nil {
 			prev(owner)
 		}
@@ -175,6 +180,23 @@ func New(a *app.App) *Module {
 	m.held = newHeldStore(a.Cfg.IndexBase)
 	m.made = newRenderStore(a.Cfg.IndexBase)
 	m.Keys = modelkeys.New(a.Cfg.IndexBase, a.Cfg.AuthEnabled)
+	pikoinstall.Of(a).StudioEndpoint = m.studioEndpointForPiko
+	pikoinstall.Of(a).StartEndpoint = func(ctx context.Context) error {
+		s := pwSites()
+		if s == nil || !s.Daemon.EndpointsOn() {
+			return errors.New("this Studio runs no piko for endpoints")
+		}
+		_, err := s.Daemon.EnsureEndpoint(ctx)
+		return err
+	}
+	pikoinstall.Of(a).EndpointIdle = func(ctx context.Context) bool {
+		s := pwSites()
+		return s == nil || s.Daemon.EndpointSessionsIdle(ctx)
+	}
+	// A removal of piko's entry that a stop came before is done now.
+	if pk := pikoinstall.Of(a); pk.On() && !a.Cfg.AuthEnabled() {
+		pk.RemoveNoted()
+	}
 	m.Keys.SignIn = func(sub string) string {
 		if f := a.Providers.SignInKey; f != nil {
 			return f(sub)
@@ -380,6 +402,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.pwcodeRoutes(h)
 	m.harnessRoutes(h)
 	m.pwcodeContinueRoutes(h)
+	m.pwcodeEndpointRoutes(h)
 	m.pwcodeProxyRoutes(h)
 	m.pwcodeStartRoutes(h)
 	m.pwcodeSignInRoutes(h)

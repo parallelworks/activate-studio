@@ -3,6 +3,7 @@ import { createPwCodeApi, type PwCodePaths } from '@parallelworks/piko'
 import { feedSocket } from '../live'
 import type { PWCodePlatform } from './platform'
 import { clearRefused, ofMachine, setRefused } from './refused'
+import { endpointStopOf, sessionKey, setEndpointStop } from './endpoints'
 import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
 
 /**
@@ -78,6 +79,21 @@ pwClient.use({
     const moved = response.headers.get('X-Studio-Chat-Moved')
     const session = /\/sessions\/([^/]+)/.exec(new URL(request.url).pathname)?.[1]
     if (moved && session) window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: moved, session: decodeURIComponent(session) } }))
+    return undefined
+  },
+})
+
+// A send on an endpoint that stopped (server-go pwcode/endpointurl.go): its
+// address changed in piko's list, or the endpoint is gone from it. The
+// chat that has the session says so over its composer.
+pwClient.use({
+  async onResponse({ request, response }) {
+    if (response.status !== 409) return undefined
+    const session = /\/sessions\/([^/]+)/.exec(new URL(request.url).pathname)?.[1]
+    if (!session) return undefined
+    const p = await response.clone().json().catch(() => null) as Parameters<typeof endpointStopOf>[0]
+    const stop = endpointStopOf(p)
+    if (stop) setEndpointStop(sessionKey(decodeURIComponent(session)), stop)
     return undefined
   },
 })

@@ -271,6 +271,8 @@ func (m *Module) pwcodeSignInRoutes(h func(pattern string, fn func(http.Response
 		}
 		si := m.machineSignIn(r.Context(), r, cluster, name, true)
 		si.MachineID = firstNonEmpty(strings.TrimSpace(body.Machine), directMachine)
+		// A person's press: whether piko answers is asked afresh too.
+		m.forgetPWCodeAvailability(userID(r))
 		if si.State == pwcode.SignedIn && body.Conversation != "" {
 			if c, err := m.ownPWChat(r, body.Conversation); err == nil && c.PWCode != nil && sameCluster(c.PWCode.Site, cluster) {
 				m.reauthenticate(r.Context(), r, c)

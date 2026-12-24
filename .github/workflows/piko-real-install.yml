@@ -37,4 +37,5 @@ jobs:
         working-directory: server-go
         env:
           PIKO_REAL_PLATFORM: activate.parallel.works
+          PIKO_REAL_KEYCHAIN: "1"
         run: go test -v -count=1 -run '^TestRealPlatform$' ./internal/pikoinstall

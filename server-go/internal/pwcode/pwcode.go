@@ -150,6 +150,11 @@ func (l *localClient) Call(ctx context.Context, method, route string, body any, 
 		if err := l.s.endpointRefused(ctx, method, route, body); err != nil {
 			return nil, err
 		}
+		v, err := l.call(ctx, method, route, body, timeout)
+		if err == nil {
+			l.s.keepMadeURL(method, route, body, v)
+		}
+		return v, err
 	} else if err := l.s.endpointElsewhere(method, route, body); err != nil {
 		return nil, err
 	}

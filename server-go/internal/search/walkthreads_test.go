@@ -70,3 +70,25 @@ func TestSmallTreeIsCountedAgainAfterItGrows(t *testing.T) {
 		t.Errorf("after growing to %d folders: %d threads, want %d", most*most, got, most)
 	}
 }
+
+// A tree under the floor is counted again on every walk, whatever the limit:
+// with two processors (a limit of 4) one folder is already a quarter of it,
+// and a count of 1 kept for countedTTL walked the grown tree with one thread.
+func TestCountUnderTheFloorIsNotKept(t *testing.T) {
+	root := tree(t, 1)
+	if got := treeFolders(root, 4); got != 1 {
+		t.Fatalf("one folder: %d", got)
+	}
+	grow(t, root, 4)
+	if got := treeFolders(root, 4); got != 4 {
+		t.Errorf("after growing to 4 folders: counted %d", got)
+	}
+	big := tree(t, countedFloor)
+	if got := treeFolders(big, 4*countedFloor); got != countedFloor {
+		t.Fatalf("%d folders: %d", countedFloor, got)
+	}
+	grow(t, big, 2*countedFloor)
+	if got := treeFolders(big, 4*countedFloor); got != countedFloor {
+		t.Errorf("a count at the floor is kept for countedTTL: counted %d", got)
+	}
+}

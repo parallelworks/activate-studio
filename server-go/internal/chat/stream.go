@@ -377,6 +377,9 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 	// The messages this turn carries; a steer with the text of one of them
 	// is that message, which the page also posted to the reply before it.
 	var carried []string
+	// turnIDs is the person's messages this turn brings, its own last: not
+	// sent where the model fails before it says anything.
+	var turnIDs []string
 	if resume == nil {
 		owner := ""
 		if u := user(r); u != nil {
@@ -384,6 +387,18 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		}
 		own, kept := m.recordTurn(r, convID, &body, owner)
 		carried = append(m.Conv.Texts(convID, kept), own.content)
+		turnIDs = append(append(turnIDs, kept...), deref(body.UserMessageID))
+		// A message that was not sent is not told to the model as said.
+		used = m.withoutUnsent(convID, deref(body.UserMessageID), used)
+		lastUserIdx = -1
+		for i, b := range used {
+			var mm struct {
+				Role string `json:"role"`
+			}
+			if json.Unmarshal(b, &mm) == nil && mm.Role == "user" {
+				lastUserIdx = i
+			}
+		}
 	}
 
 	onSidecar := m.LLM.IsSidecarModel(model)
@@ -731,6 +746,16 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 				text = *userMsg
 			}
 			res.event("error", reqbody.O("message", text, "kind", kind))
+			// Nothing was said: the messages are kept as not sent, so that
+			// the turns after them do not tell the model of them, and a
+			// Retry sends them.
+			if finalContent == "" && len(finalParts) == 0 {
+				for _, id := range turnIDs {
+					if id != "" {
+						m.Conv.MarkUnsentIn(convID, id, deref(body.UserMessageID))
+					}
+				}
+			}
 		}
 	}
 	if !recorded {

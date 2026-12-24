@@ -32,6 +32,7 @@ import { refreshNotices, setReplying } from '../notices'
 import { type Translate, useStartEffort } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
+import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
 import { canRestart, RestartPWCode } from './platform'
@@ -70,6 +71,7 @@ import { useSendNowProps } from './session/sendNow'
 import { noteMachineName } from './session/sendNowSupport'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
+import { endpointOf, EndpointStopNotice, useEndpointModels, useMovePick } from './endpoints'
 
 export { describeError }
 
@@ -304,6 +306,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   })
   // The chat bar's engine button names the model this session runs on now.
   useEffect(() => { if (conversationId) announceModel(conversationId, settings.model.value) }, [conversationId, settings.model.value])
+  // The models of piko's own list, and a pick that crosses to or from one,
+  // which moves the chat after it says what that sends.
+  const endpoints = useEndpointModels()
+  const onEndpoint = !!endpointOf(settings.model.value)
+  const move = useMovePick(conversationId, settings.model.value)
   // The chat's title follows the session's name: the Studio has taken it by
   // the time this view reads it, so the chat list is read again.
   const name = listed ? listed.name || listed.autoName || '' : detail?.name || detail?.autoName || ''
@@ -385,6 +392,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     ? <RestartPWCode platform={refused} conversationId={conversationId ?? null} machine={machine} onRestarted={screen.retry} />
     : null
   const noticeText = notice?.text ?? note
+  // A Stop that was not taken says so until what it names has ended.
+  const stopNoticeHolds = notStoppedHolds(notice?.text, conversation.mainState, conversation.subagents)
+  useEffect(() => { if (!stopNoticeHolds) dismissNotice() }, [stopNoticeHolds, dismissNotice])
   // A refusal for want of an ACTIVATE sign-in gets the one prompt every
   // feature shows, with Open Accounts.
   const noticeCard = (notice || note) && (needsActivate(typeof noticeText === 'string' ? noticeText : '')
@@ -541,6 +551,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     <PwUpdateNotice notice={pwUpdate.notice} starting={pwUpdate.starting} onUpdate={pwUpdate.update} onDismiss={pwUpdate.dismiss} />
                   )}
                   {noticeCard}
+                  <EndpointStopNotice conversationId={conversationId} sessionId={sessionId} />
+                  {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
                   <ComposerImages images={composerImages.images} onRemove={composerImages.remove} />
                   {notes}
@@ -576,9 +588,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     panel={panel}
                     onPanelChange={open => (open ? openPanel('models') : closePanel('models'))}
                     onAccounts={openAccounts}
+                    endpoints={endpoints}
+                    onPick={move.onPick}
                   />
                   <TerminalHandoff machine={machine} sessionId={sessionId} username={username} />
-                  <VoiceButton />
+                  {/* Speech goes to a voice service of its own: a chat on
+                      the person's own endpoint sends its text nowhere else. */}
+                  {!onEndpoint && <VoiceButton />}
                 </>,
                 hint: state.hint || undefined,
               }}
