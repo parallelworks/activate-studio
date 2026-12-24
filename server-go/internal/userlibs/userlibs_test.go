@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -89,6 +90,10 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	t.Helper()
 	dir := t.TempDir()
 	noShared(t, dir)
+	// A build runs on the stand-in system by itself (build_start.sh), in
+	// the test's folder, until it ends: it is waited for before the folder
+	// goes.
+	t.Cleanup(func() { buildsEnded(t, dir) })
 	h := &harness{t: t, dir: dir, homes: map[string]string{}, failing: map[string]string{}, failCode: 255, path: map[string]string{}}
 	h.env = map[string]string{
 		"PW_GATEWAY_URL":     "https://platform.test/api/openai/v1",
@@ -122,6 +127,35 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	h.mux = http.NewServeMux()
 	h.m.Routes(h.mux, nil)
 	return h
+}
+
+// buildsEnded waits for every build started on a stand-in system under
+// dir to end: build_run.sh writes its pid as it starts, and as it ends its
+// exit, then removes its embed.env, the last thing it writes.
+func buildsEnded(t *testing.T, dir string) {
+	t.Helper()
+	var builds []string
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "pid" && filepath.Base(filepath.Dir(filepath.Dir(p))) == "builds" {
+			builds = append(builds, filepath.Dir(p))
+		}
+		return nil
+	})
+	ended := func(b string) bool {
+		_, exit := os.Stat(filepath.Join(b, "exit"))
+		_, env := os.Stat(filepath.Join(b, "embed.env"))
+		return exit == nil && os.IsNotExist(env)
+	}
+	end := time.Now().Add(90 * time.Second)
+	for _, b := range builds {
+		for !ended(b) {
+			if time.Now().After(end) {
+				t.Errorf("a build still runs at the test's end: %s", b)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 }
 
 func (h *harness) spawn(site, key, command string) *exec.Cmd {
