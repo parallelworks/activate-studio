@@ -58,6 +58,7 @@ import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeGon
 import { fitControls, watchNotices } from '../chatTop'
 import { PWCodeSession } from '../pwcode/PWCodeSession'
 import { CarryOnLeave } from '../pwcode/session/carryComposer'
+import { forgetSentStartDraft } from '../chat/startDraft'
 import { useNames } from '../pwcode/chatNames'
 import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
 import { BACKGROUND_TOOL } from '@parallelworks/piko'
@@ -548,6 +549,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // routed host; without interception it full-page navigates and loses the
   // SPA state, which read as "sessions do not load".
   const openNewChat = useCallback(() => {
+    // Not with the words of a first message a chat has kept (chat/startDraft.ts).
+    forgetSentStartDraft()
     setActiveId(null); setShowAttachments(false); setShowManage(false)
     // Land the cursor in the composer so typing starts immediately.
     const focus = (tries: number) => {
