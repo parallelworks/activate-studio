@@ -78,6 +78,25 @@ describe('Retry of a message that was not sent', () => {
     expect(screen.queryByRole('note')).toBeNull()
   })
 
+  it('an edit of it, with nothing after it, goes in its place with its id and attachment, once', async () => {
+    const sent = chat([
+      msg('h', 'user', 'hello first', null),
+      msg('rh', 'assistant', 'hello answered', 'h', { model: 'm' }),
+      msg('f', 'user', 'fail-me alpha', 'rh', { error: failed, attachments: [{ id: 'att1', filename: 'notes.txt', contentType: 'text/plain', size: 3, uploadedAt: now }] }),
+    ])
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Edit message' })).at(-1)!)
+    const edit = await screen.findByDisplayValue('fail-me alpha')
+    fireEvent.change(edit, { target: { value: 'fail-me beta' } })
+    fireEvent.keyDown(edit, { key: 'Enter' })
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(theirs(sent[0])).toEqual(['hello first', 'fail-me beta'])
+    expect(sent[0].messages[sent[0].messages.length - 1].attachment_ids).toEqual(['att1'])
+    expect(sent[0].userMessageId).toBe('f')
+    expect(sent[0].parentMessageId).toBe('rh')
+    await waitFor(() => expect(screen.getAllByText('fail-me beta')).toHaveLength(1))
+    expect(screen.queryByText('fail-me alpha')).toBeNull()
+  })
+
   it('the chat\'s first message, with nothing after it, stays the first: no parent', async () => {
     const sent = chat([msg('f', 'user', 'fail-me alpha', null, { error: failed })])
     fireEvent.click(await screen.findByRole('button', { name: /Retry/ }))
