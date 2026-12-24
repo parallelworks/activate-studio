@@ -895,3 +895,28 @@ func TestKeyUnread(t *testing.T) {
 		}
 	}
 }
+
+// The model a chat starts on with no sign-in is one of the entry the
+// Studio handed piko: its first fixed model, else the first piko finds at
+// its address, kept for later reads. An entry made in a terminal is never
+// it.
+func TestHandedModel(t *testing.T) {
+	skipWindows(t)
+	b := newEndpointBed(t, "")
+	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
+	os.WriteFile(b.m.ListFile(), []byte(`{"lab": {"url": "https://lab.up.example/v1"}, "pin": {"url": "https://pin.example/v1", "models": [{"id": "fixed"}]}}`), 0o600)
+	if got := b.m.HandedModel(); got != "" {
+		t.Fatalf("nothing handed: %q", got)
+	}
+	b.m.writeHanded(map[string]handed{"lab": {URL: "https://lab.up.example/v1", Studio: true}})
+	if got := b.m.LearnHandedModel(context.Background()); got != "inference-server/lab/found" {
+		t.Fatalf("found: %q", got)
+	}
+	if got := b.m.HandedModel(); got != "inference-server/lab/found" {
+		t.Fatalf("kept: %q", got)
+	}
+	b.m.writeHanded(map[string]handed{"pin": {URL: "https://pin.example/v1", Studio: true}})
+	if got := b.m.HandedModel(); got != "inference-server/pin/fixed" {
+		t.Fatalf("fixed: %q", got)
+	}
+}
