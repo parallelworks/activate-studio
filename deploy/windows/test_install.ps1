@@ -1402,9 +1402,12 @@ new Promise(res => {
     # SendKeys reads + ^ % ~ ( ) { } [ ] as keys of its own; a temporary
     # folder's short name (RUNNER~1) has a ~.
     [Windows.Forms.SendKeys]::SendWait([regex]::Replace($line, '[+^%~(){}\[\]]', '{$0}') + '{ENTER}')
-    $typed = Wait-Until 30 { Test-Path -LiteralPath $paneFile }
-    $edition = ''
-    if ($typed) { $edition = (Get-Content -Raw -LiteralPath $paneFile).Trim() }
+    # The file exists before PowerShell has written into it: what it holds
+    # is read until there is some, within the same limit. "$(...)" makes ''
+    # of a file still empty (null), so nothing calls Trim on null.
+    $paneText = { "$(Get-Content -Raw -LiteralPath $paneFile -ErrorAction SilentlyContinue)".Trim() }
+    $typed = Wait-Until 30 { (Test-Path -LiteralPath $paneFile) -and (& $paneText) -ne '' }
+    $edition = & $paneText
     Shot $hw 'terminal-pane'
     Check "Terminal panel, + (This computer): a line typed into the shell runs in PowerShell ($plus; it wrote '$edition')" { $typed -and @('Desktop', 'Core') -contains $edition }
   } else {
