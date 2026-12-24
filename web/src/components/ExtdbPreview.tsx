@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Callout, CopyButton, ExternalLink, StatusLabel, Switch } from '@parallelworks/ui'
+import { Button, Callout, CopyButton, ExternalLink, StatusLabel, Switch, useConfirm } from '@parallelworks/ui'
 import { okJSON } from '../api'
 import { OWN_REQUEST } from '../ownRequest'
 import { onLibrariesChanged } from '../libraryWatch'
@@ -39,6 +39,11 @@ export interface ExtdbLibrary {
   /** A library on another system being built: its build writes the format. */
   building?: boolean
   error?: string
+  /** A write stopped partway: what its row says. */
+  stopped?: string
+  /** A write that may still be running elsewhere: by whom ("process N on
+   *  HOST since T"). Write now waits for it; Write anyway does not. */
+  running?: string
 }
 
 export interface ExtdbStatus {
@@ -50,8 +55,10 @@ export interface ExtdbStatus {
 }
 
 export const extdbStatus = () => fetch('/api/extdb', { headers: OWN_REQUEST }).then(r => okJSON<ExtdbStatus>(r))
-export const extdbWrite = (id: string) =>
-  fetch(`/api/extdb/${encodeURIComponent(id)}/write`, { method: 'POST', headers: OWN_REQUEST }).then(r => okJSON<{ ok: boolean }>(r))
+export const extdbWrite = (id: string, anyway = false) =>
+  fetch(`/api/extdb/${encodeURIComponent(id)}/write`, anyway
+    ? { method: 'POST', headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify({ anyway: true }) }
+    : { method: 'POST', headers: OWN_REQUEST }).then(r => okJSON<{ ok: boolean }>(r))
 
 /** A path and a button that copies it. */
 function PathRow({ label, path }: { label: string; path: string }) {
@@ -75,6 +82,7 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
   const [st, setSt] = useState<ExtdbStatus | null>(null)
   const [error, setError] = useState('')
   const [asked, setAsked] = useState<Record<string, boolean>>({})
+  const { confirm, dialog } = useConfirm()
 
   const load = () => extdbStatus().then(s => { setSt({ ...s, libraries: s.libraries ?? [] }); setError('') }, e => setError(String((e as Error).message ?? e)))
   useEffect(() => { void load() }, [saved])
@@ -89,10 +97,10 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
     return () => clearInterval(t)
   }, [busy])
 
-  const write = async (id: string) => {
+  const write = async (id: string, anyway = false) => {
     setAsked(a => ({ ...a, [id]: true }))
     try {
-      await extdbWrite(id)
+      await extdbWrite(id, anyway)
       await load()
     } catch (e) {
       setError(String((e as Error).message ?? e))
@@ -100,6 +108,14 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
       setAsked(a => ({ ...a, [id]: false }))
     }
   }
+
+  // A write that may still be running elsewhere is not started again by a
+  // plain press: Write anyway asks first.
+  const writeAnyway = (l: ExtdbLibrary) => void confirm({
+    title: `Write ${l.label} anyway?`,
+    description: `A write of this library may still be running: ${l.running}. Two writes at once can damage the index, until the Studio locks each index against a second write.`,
+    confirmLabel: 'Write anyway', destructive: true, onConfirm: () => write(l.id, true),
+  })
 
   const converted = st?.libraries.filter(l => l.format === 'ext') ?? []
   return (
@@ -141,10 +157,12 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
               <div className="extdb-head">
                 <strong>{l.label}</strong>
                 {on && <span className="muted">{on.trim()}</span>}
-                <StatusLabel variant={l.error ? 'warning' : l.format === 'ext' ? 'success' : 'muted'}>
+                <StatusLabel variant={l.error || l.stopped || l.running ? 'warning' : l.format === 'ext' ? 'success' : 'muted'}>
                   {l.writing ? 'Writing…' : l.building ? 'Building…' : l.format === 'ext' ? 'GUFI format' : "Studio's own format"}
                 </StatusLabel>
-                <Button size="sm" variant="secondary" onClick={() => void write(l.id)} loading={asked[l.id]} disabled={l.writing || l.building || asked[l.id] || done}>Write now</Button>
+                {l.running && !l.writing
+                  ? <Button size="sm" variant="secondary" onClick={() => writeAnyway(l)} loading={asked[l.id]} disabled={l.building || asked[l.id]}>Write anyway</Button>
+                  : <Button size="sm" variant="secondary" onClick={() => void write(l.id)} loading={asked[l.id]} disabled={l.writing || l.building || asked[l.id] || done}>Write now</Button>}
               </div>
               <PathRow label="GUFI index" path={l.index} />
               <PathRow label="ext spread tree" path={l.extTree} />
@@ -157,6 +175,8 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
                   {l.writtenAt ? `; written ${new Date(l.writtenAt).toLocaleString()}` : ''}
                 </p>
               )}
+              {l.stopped && <p className="extdb-facts">{l.stopped}</p>}
+              {l.running && <p className="extdb-facts">Writing may still be running: {l.running}.</p>}
               {l.error && <p className="muted extdb-facts">{l.error}</p>}
             </div>
             )
@@ -168,6 +188,7 @@ export function ExtdbPreview({ checked, saved, disabled, onChange }: { checked: 
           Kept in the GUFI format: {converted.map(l => l.label).join(', ')}.
         </p>
       )}
+      {dialog}
     </div>
   )
 }
