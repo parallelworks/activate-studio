@@ -41,12 +41,16 @@ func TestInstallAndUseTheStudiosEndpoint(t *testing.T) {
 		}
 	}
 
-	if w := call(mux, "POST", "/api/piko/install", `{"install":true,"useEndpoint":true}`); w.Code != http.StatusAccepted {
+	if w := call(mux, "POST", "/api/piko/install", `{"install":true,"useEndpoint":true,"chatModel":"coder"}`); w.Code != http.StatusAccepted {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	// Done names the model the open chat answers on: the entry handed.
 	if p := wait(t, m); p.Phase != PhaseDone || p.Model != "inference-server/lab/coder" {
 		t.Fatalf("%+v", p)
+	}
+	// The entry made keeps the model the Studio's assistant uses.
+	if h := m.readHanded()["lab"]; h.Chat != "coder" {
+		t.Errorf("the Studio's model kept: %+v", h)
 	}
 	if e, ok := m.HandedEntry(); !ok || e.Name != "lab" || m.HandedModel() != "inference-server/lab/coder" {
 		t.Errorf("handed %+v %v", e, ok)

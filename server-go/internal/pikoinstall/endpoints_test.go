@@ -950,6 +950,16 @@ func TestHandedModelIsTheStudiosModel(t *testing.T) {
 			t.Errorf("the Studio on %q: %q, want %q", c.studio, got, c.want)
 		}
 	}
+	// The Studio's model is kept with the entry: a Studio started again
+	// picks it still.
+	b.m.SetChatModel("writer")
+	again := &Module{Home: b.m.Home, Base: b.m.Base, Getenv: b.m.Getenv, FindPW: b.m.FindPW}
+	if got := again.LearnHandedModel(context.Background()); got != "inference-server/gw/writer" {
+		t.Errorf("after a restart: %q", got)
+	}
+	if h := again.readHanded()["gw"]; h.Chat != "writer" || !h.Studio {
+		t.Errorf("kept %+v", h)
+	}
 	// Only an embedding and a reranker: none, and the chat asks for one.
 	b.m.writeHanded(map[string]handed{"vec": {URL: "https://embeds.example/v1", Studio: true}})
 	b.m.SetChatModel("coder")
@@ -962,7 +972,12 @@ func TestHandedModelIsTheStudiosModel(t *testing.T) {
 	if got := b.m.HandedModel(); got != "inference-server/pin/chat-2" {
 		t.Errorf("fixed, the Studio's: %q", got)
 	}
+	// "" keeps what was kept; a record with none picks the first that chats.
 	b.m.SetChatModel("")
+	if got := b.m.HandedModel(); got != "inference-server/pin/chat-2" {
+		t.Errorf("fixed, kept: %q", got)
+	}
+	b.m.writeHanded(map[string]handed{"pin": {URL: "https://pin.example/v1", Studio: true}})
 	if got := b.m.HandedModel(); got != "inference-server/pin/chat-1" {
 		t.Errorf("fixed, first that chats: %q", got)
 	}

@@ -126,8 +126,9 @@ type Module struct {
 	chosen       string
 
 	// handed is the models piko found for the entry the Studio handed it,
-	// where the entry names none, and chatModel the model the Studio's
-	// assistant uses (HandedModel).
+	// where the entry names none (HandedModel), and chatModel the model the
+	// Studio's assistant uses as Install and use said it, which the entry
+	// that install makes keeps (SetChatModel).
 	handedMu      sync.Mutex
 	handed        handedSeen
 	handedReading bool
