@@ -336,6 +336,12 @@ jobs:
       - name: the chat's relays on Windows
         working-directory: server-go
         run: go test -count=1 -v -run 'Relay|AMessage|SignInOffHasOne' ./internal/chat
+      # piko's offer on Windows: a pw.exe found for it where the platform's
+      # documented install puts it, and the offer saying only an ACTIVATE
+      # sign-in answers.
+      - name: piko's offer on Windows
+        working-directory: server-go
+        run: go test -count=1 -v -run 'TestWindowsCLI|TestOfferOnWindows' ./internal/platform ./internal/pikoinstall
 
   # The app: the Go server, the web app and the window built here, with the
   # archives above, put together and checked (check_app.sh), for x64 and for
