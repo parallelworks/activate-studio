@@ -1,13 +1,26 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Button, Callout, Checkbox, CopyCodeBlock, Disclosure, ExternalLink, formatBytes, Modal, ProgressBar } from '@parallelworks/ui'
+import { Button, Callout, Checkbox, CopyCodeBlock, Disclosure, ExternalLink, formatBytes, Modal, ProgressBar, Radio, RadioGroup } from '@parallelworks/ui'
 import { CheckIcon } from '@parallelworks/ui/icons'
 import { accountsHref } from '../accounts'
-import { PIKO_WHAT,
+import { chatModel } from './accessShared'
+import { choosePikoEndpoint, PIKO_WHAT,
   offerLine, openPikoSetup, PIKO_OFFER_EVENT, PIKO_REPO, PIKO_SETUP_EVENT, pikoLinks, readPikoOffer,
   type PikoInstallProgress, type PikoOffer,
 } from '../pwcode/pikoOffer'
 
+const endpointHereOf = (o: PikoOffer) => !!o.endpoint && o.endpoint.carries
+
 const goAccounts = (row: 'endpoint' | 'activate') => { location.hash = accountsHref(row) }
+
+/** What the dialog says before piko is given the endpoint's key: piko keeps
+ *  it on this computer, where the Studio may hold it only in memory. */
+export function keyKeptLine(e: PikoOffer['endpoint']): string {
+  if (!e) return ''
+  const where = e.keeps === 'keychain' ? 'in the Keychain' : 'in a file only you can read'
+  return e.kept === false
+    ? `This Studio holds the key for ${e.host} only while it runs. piko keeps it on this computer, ${where}, until you remove the endpoint.`
+    : `piko keeps the key on this computer, ${where}.`
+}
 
 /**
  * The one next step for a state that is not ready: Install piko where it
@@ -99,14 +112,22 @@ const PHASES: { id: PikoInstallProgress['phase']; label: (o: PikoOffer, p?: Piko
 export function PikoSetupDialog() {
   const [open, setOpen] = useState(false)
   const [offer, setOffer] = useState<PikoOffer | null>(null)
-  const [useEndpoint, setUseEndpoint] = useState(true)
+  // How piko gets its model, chosen before the one press: the Studio's
+  // endpoint, given as a step of the install, or the ACTIVATE sign-in of
+  // Settings, Accounts, opened from the done page.
+  const [use, setUse] = useState<'endpoint' | 'activate'>('endpoint')
+  const useEndpoint = use === 'endpoint'
   const [usePath, setUsePath] = useState(true)
   const [progress, setProgress] = useState<PikoInstallProgress | null>(null)
+  // This dialog installed piko: its steps stay listed (and ticked) when a
+  // later step is tried again.
+  const [ranInstall, setRanInstall] = useState(false)
+  const modelHead = useId()
   const poll = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
     const on = () => {
-      setProgress(null); setUseEndpoint(true); setOpen(true)
+      setProgress(null); setUse('endpoint'); setRanInstall(false); setOpen(true)
       void readPikoOffer(true).then(setOffer)
     }
     window.addEventListener(PIKO_SETUP_EVENT, on)
@@ -117,16 +138,28 @@ export function PikoSetupDialog() {
     clearTimeout(poll.current)
     void fetch('/api/piko/install').then(r => r.json() as Promise<PikoInstallProgress>).then(p => {
       setProgress(p)
+      // piko is installed when a step after the install failed: the offer
+      // is read again, so the next press does only what is left.
+      // piko's list may hold the entry by then, so the offer says ready with
+      // no endpoint: the one this dialog gives is kept.
+      if (p.phase === 'failed' && (p.step === 'endpoint' || p.step === 'start')) void readPikoOffer(true).then(o => setOffer(was => ({ ...o, endpoint: o.endpoint ?? was?.endpoint })))
+      // Install and use: the open chat answers with piko on the endpoint
+      // given, as the done page says, and new chats start with piko.
+      // With no model to start on (the endpoint lists none that chats),
+      // the chat moves still, and asks for one as it does.
+      if (p.phase === 'done' && endpointHere && useEndpoint) choosePikoEndpoint(p.model)
       if (p.phase === 'done' || p.phase === 'failed') { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)); return }
       poll.current = setTimeout(follow, 400)
     }, () => setProgress(p => ({ phase: 'failed', step: p?.phase, error: 'The Studio stopped answering while piko was being installed, so what it left is not known.' })))
   }
   const start = async () => {
     if (!offer) return
-    setProgress({ phase: 'download', done: 0, total: offer.install?.size })
+    const install = offer.state === 'missing'
+    if (install) setRanInstall(true)
+    setProgress(install ? { phase: 'download', done: 0, total: offer.install?.size } : { phase: 'endpoint' })
     const r = await fetch('/api/piko/install', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ install: offer.state === 'missing', useEndpoint: endpointHere && useEndpoint, addPath: !!offer.path && !offer.path.onPath && !offer.path.copy && usePath }),
+      body: JSON.stringify({ install, useEndpoint: endpointHere && useEndpoint, chatModel: endpointHere && useEndpoint ? chatModel() : undefined, addPath: !!offer.path && !offer.path.onPath && !offer.path.copy && usePath }),
     }).catch(() => null)
     if (!r || !r.ok) {
       const d = r ? await r.json().catch(() => ({})) as { error?: string } : {}
@@ -142,13 +175,16 @@ export function PikoSetupDialog() {
   if (!offer) return <Modal open={open} onClose={close} title="piko" size="md"><p className="muted">Reading what this computer has…</p></Modal>
 
   const installing = offer.state === 'missing'
+  // Steps of an install: this one's, or the one before a step tried again.
+  const listsInstall = installing || ranInstall
+  const retry = progress?.phase === 'failed' && offer.state !== 'missing' && endpointHereOf(offer) && use === 'endpoint' && (progress.step === 'endpoint' || progress.step === 'start')
   const endpointHere = !!offer.endpoint && offer.endpoint.carries
   const host = offer.endpoint?.host
   const running = !!progress && progress.phase !== 'done' && progress.phase !== 'failed'
-  const title = installing ? 'Install piko' : `Use ${host ?? 'your endpoint'} in piko`
+  const title = listsInstall ? 'Install piko' : `Use ${host ?? 'your endpoint'} in piko`
   const pathTick = !!offer.path && !offer.path.onPath && !offer.path.copy
   const pathStep = pathTick && usePath
-  const steps = PHASES.filter(p => (p.id !== 'endpoint' || (endpointHere && useEndpoint)) && (p.id !== 'path' || pathStep) && (installing || p.id === 'endpoint' || p.id === 'start') && (p.id !== 'start' || (endpointHere && useEndpoint)))
+  const steps = PHASES.filter(p => (p.id !== 'endpoint' || (endpointHere && useEndpoint)) && (p.id !== 'path' || pathStep) && (listsInstall || p.id === 'endpoint' || p.id === 'start') && (p.id !== 'start' || (endpointHere && useEndpoint)))
   const at = progress ? steps.findIndex(s => s.id === (progress.phase === 'failed' ? progress.step : progress.phase)) : -1
   const noted = (id: string) => progress?.notes?.find(n => n.phase === id)
   const doneAll = progress?.phase === 'done'
@@ -165,7 +201,7 @@ export function PikoSetupDialog() {
     : <>
       <Button variant="ghost" disabled={running && !stoppable} onClick={running ? stop : close}>Cancel</Button>
       <Button variant="primary" disabled={running || !!offer.reason} onClick={() => void start()}>
-        {running ? 'Installing…' : installing ? (endpointHere && useEndpoint ? `Install and use ${host}` : 'Install') : 'Use this endpoint'}
+        {running ? (listsInstall ? 'Installing…' : 'Working…') : retry ? 'Try again' : installing ? (endpointHere && useEndpoint ? 'Install and use my endpoint' : 'Install') : 'Use this endpoint'}
       </Button>
     </>
 
@@ -175,45 +211,66 @@ export function PikoSetupDialog() {
         <p>{installing
           ? `${PIKO_WHAT} It answers in a chat here.`
           : `piko is on this computer. It answers chats here with the model your Studio already uses at ${host}.`}</p>
+        {!installing && endpointHere && <p className="muted" data-testid="piko-key-kept">{keyKeptLine(offer.endpoint)}</p>}
         {installing && offer.install && (
           <p className="piko-from">
             From {offer.install.from}: {offer.install.kind === 'pw' ? `pw ${offer.install.version}${offer.install.pikoVersion ? ` with piko ${offer.install.pikoVersion.replace(/^v/, '')}` : ', which carries piko'}` : `piko ${offer.install.version.replace(/^v/, '')}`}, {formatBytes(offer.install.size)}.
           </p>
         )}
         {installing && offer.otherPiko && <Callout tone="warning">Another program called piko comes first in a terminal here: <code>{offer.otherPiko}</code>. The Studio uses its own; in a terminal, run it by its full path.</Callout>}
-        {installing && pathTick && <label className="piko-endpoint-tick"><Checkbox checked={usePath} onCheckedChange={v => setUsePath(!!v)} /> Also use piko in a terminal</label>}
         {installing && (endpointHere
-          ? <label className="piko-endpoint-tick"><Checkbox checked={useEndpoint} onCheckedChange={v => setUseEndpoint(!!v)} /> Answer with {host}, the endpoint this Studio uses</label>
+          ? <div className="piko-model-choice">
+            <p className="piko-section-head" id={modelHead}>Model</p>
+            <RadioGroup aria-labelledby={modelHead} value={use} onValueChange={v => setUse(v === 'activate' ? 'activate' : 'endpoint')}>
+              <label className="piko-choice"><Radio value="endpoint" aria-label="Use my endpoint" />
+                <span className="piko-choice-text"><span>Use my endpoint, {host}, the one this Studio uses</span>
+                  <span className="piko-choice-note muted" data-testid="piko-key-kept">{keyKeptLine(offer.endpoint)}</span></span></label>
+              <label className="piko-choice"><Radio value="activate" aria-label="Sign in to ACTIVATE" />
+                <span className="piko-choice-text"><span>Sign in to ACTIVATE</span>
+                  <span className="piko-choice-note muted">Opens Settings, Accounts after the install.</span></span></label>
+            </RadioGroup>
+          </div>
           : <p className="muted">{offer.endpoint && !offer.endpoint.carries
             ? `${host} cannot be given to piko: ${offer.endpoint.why} piko then needs another endpoint or an ACTIVATE sign-in.`
             : 'piko then needs a model: an endpoint of yours, or an ACTIVATE sign-in.'}</p>)}
+        {installing && pathTick && <label className="piko-endpoint-tick"><Checkbox checked={usePath} onCheckedChange={v => setUsePath(!!v)} /> Also use piko in a terminal</label>}
         {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
         <Disclosure className="piko-by-hand" summary="Details">
-          {installing && offer.install && <p>It goes in <code>{offer.install.to}</code>{offer.install.kind === 'pw' ? ', with piko beside it' : ''}.</p>}
-          {installing && offer.path && !offer.path.onPath && (offer.path.copy
+          {endpointHere && useEndpoint && <section className="piko-details-part" data-testid="piko-endpoint-details">
+            <p className="piko-by-hand-head">Where your chats go</p>
+            <p>With this endpoint and no sign-in, piko sends your chats to {host} and nowhere else. Commands can still reach the network: piko asks before each one, except in the Auto and Bypass modes. In a terminal, piko can also read web pages, without asking.</p>
+            {!!offer.endpoint?.mcp?.length && <p className="muted">Your own MCP servers connect too, when a session starts: {offer.endpoint.mcp.join(', ')}.</p>}
+            <p className="muted">Commands piko runs for these chats are not signed in to ACTIVATE, so <code>pw clusters ls</code> there says you are not signed in, even where you are.</p>
+          </section>}
+          {installing && offer.install && <section className="piko-details-part">
+          <p className="piko-by-hand-head">What it installs</p>
+          <p>It goes in <code>{offer.install.to}</code>{offer.install.kind === 'pw' ? ', with piko beside it' : ''}.</p>
+          {offer.path && !offer.path.onPath && (offer.path.copy
             ? <><p className="muted">{offer.path.file
                 ? <>To use piko in a new terminal too, add this line to <code>{offer.path.file}</code> yourself: the Studio leaves that file as it is.</>
                 : <>To use piko in a new terminal too, add this line to your shell&apos;s start file{offer.path.shell ? <> ({offer.path.shell})</> : null} yourself, so it finds <code>{offer.install?.to ?? '~/.local/bin'}</code>.</>}</p>
                 <CopyCodeBlock text={offer.path.line} label="PATH line">{offer.path.line}</CopyCodeBlock></>
             : <><p className="muted">&quot;Also use piko in a terminal&quot; adds this line to <code>{offer.path.file}</code>. Remove takes it out again.</p>
                 <pre className="piko-path-line">{offer.path.line}</pre></>)}
-          {installing && offer.install?.sha256 && (
+          {offer.install.sha256 && (
             <dl className="piko-facts">
               <dt>SHA-256</dt><dd><code>{offer.install.sha256}</code></dd>
               <dt>Signed</dt><dd>{offer.install.signedBy ?? (offer.install.kind === 'pw' ? "Not signed by a developer certificate yet. The Studio checks it against the platform's signed list before it runs anything." : 'Not signed by a developer certificate yet. The Studio checks the SHA-256 above before it runs anything.')}</dd>
             </dl>
           )}
-          {installing && offer.install?.note && <p className="muted">{offer.install.note}</p>}
-          <PikoLinks version={offer.install?.pikoVersion ?? offer.installed?.pikoVersion} />
-          {installing && offer.byHand && <>
+          {offer.install.note && <p className="muted">{offer.install.note}</p>}
+          <PikoLinks version={offer.install.pikoVersion} />
+          </section>}
+          {!installing && <PikoLinks version={offer.installed?.pikoVersion} />}
+          {installing && offer.byHand && <section className="piko-details-part">
             <p className="piko-by-hand-head">Install it yourself</p>
             <CopyCodeBlock text={offer.byHand.command} label="Install command">{offer.byHand.command}</CopyCodeBlock>
             <p className="muted">{offer.byHand.page ? <>Or download it from <ExternalLink href={offer.byHand.page}>the release page</ExternalLink>. </> : null}The Studio finds piko once it is there, when you come back to this window.</p>
-          </>}
+          </section>}
         </Disclosure>
       </>}
       {progress && (
-        <ol className="piko-steps" aria-live="polite" aria-label="Installing piko" data-testid="piko-install-steps">
+        <ol className="piko-steps" aria-live="polite" aria-label={listsInstall ? 'Installing piko' : 'Setting up piko'} data-testid="piko-install-steps">
           {steps.map((s, i) => {
             const failed = progress.phase === 'failed'
             const state = noted(s.id) ? 'noted'
@@ -236,6 +293,9 @@ export function PikoSetupDialog() {
       {progress?.phase === 'failed' && <Callout tone="error">{progress.error ?? 'piko was not installed.'}{progress.clean ? ' Nothing was left half installed.' : ''}</Callout>}
       {doneAll && (useEndpoint && endpointHere
         ? <p>piko answers this chat next, with {host}. What you were typing is still there.</p>
+        : use === 'activate' && endpointHere
+        ? <><p>piko is on this computer. Sign it in to ACTIVATE next, in Settings, Accounts.</p>
+          <span className="piko-done-next"><Button variant="primary" onClick={() => { setOpen(false); goAccounts('activate') }}>Sign in to ACTIVATE</Button></span></>
         : <><p>piko is on this computer. It needs a model next: an endpoint of yours, or an ACTIVATE sign-in.</p>
           <span className="piko-done-next" onClickCapture={() => setOpen(false)}><PikoNextStep offer={{ state: 'no-model' }} size="md" /></span></>)}
       {doneAll && path && pathLeft && <div className="piko-path-said" data-testid="piko-path-said"><p>{pathAddTo(path)}</p>{pathCopy}</div>}

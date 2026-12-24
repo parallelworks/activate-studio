@@ -893,15 +893,17 @@ func writeShard(file, prefix string, files []indexFile, spread func(uint64) *sql
 func (ps pendingShard) place() (bool, error) {
 	// Written with no syncs, and synced (FillShardsWith) before the rename
 	// puts it in place whole.
-	if err := os.Chmod(ps.tmp, ps.mode); err != nil {
-		os.Remove(ps.tmp)
-		return false, err
-	}
+	// Its owner first, then its mode: a chown clears the set-id bits a
+	// mode gave.
 	unchowned := false
 	if ps.files > 0 && (int64(os.Getuid()) != ps.uid || int64(os.Getgid()) != ps.gid) {
 		if os.Chown(ps.tmp, int(ps.uid), int(ps.gid)) != nil {
 			unchowned = true
 		}
+	}
+	if err := os.Chmod(ps.tmp, ps.mode); err != nil {
+		os.Remove(ps.tmp)
+		return false, err
 	}
 	return unchowned, os.Rename(ps.tmp, ps.file)
 }

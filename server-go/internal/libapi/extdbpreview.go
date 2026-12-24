@@ -26,6 +26,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -91,6 +92,18 @@ type extRecord struct {
 	// its shards like any other. A write before kept such files' text in
 	// the index's own tables (Kept); extConvertEarlier writes them once.
 	TextInodes bool `json:"textInodes,omitempty"`
+	// Writer marks a write running: set as it begins, cleared as it ends
+	// or fails. One left where no write runs is a write stopped partway,
+	// or one running elsewhere (extWriterState).
+	Writer *extWriter `json:"writer,omitempty"`
+}
+
+// extWriter is the process writing a library, on which computer, and
+// since when.
+type extWriter struct {
+	Pid   int    `json:"pid"`
+	Host  string `json:"host"`
+	Since string `json:"since"`
 }
 
 // extWrites is the folder libraries' writes: one waiting or running per
@@ -100,6 +113,9 @@ type extWrites struct {
 	timers  map[string]*time.Timer
 	running map[string]bool
 	again   map[string]bool
+	// anyway: the next write of the library runs though another may
+	// still be running (Write anyway).
+	anyway map[string]bool
 }
 
 // extDelay is how long a folder library's write waits after a change to
@@ -299,7 +315,7 @@ func (b *builds) extSchedule(id string, delay time.Duration) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.timers == nil {
-		w.timers, w.running, w.again = map[string]*time.Timer{}, map[string]bool{}, map[string]bool{}
+		w.timers, w.running, w.again, w.anyway = map[string]*time.Timer{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	}
 	if w.running[id] {
 		w.again[id] = true
@@ -318,6 +334,40 @@ func (b *builds) extWriting(id string) bool {
 	defer w.mu.Unlock()
 	return w.running[id] || w.timers[id] != nil
 }
+
+// extMark marks id's record with this process as its writer, or clears
+// the mark.
+func (b *builds) extMark(id string, on bool) {
+	rec := b.extRecordOf(id)
+	if on {
+		host, _ := os.Hostname()
+		rec.Writer = &extWriter{Pid: os.Getpid(), Host: host, Since: isoNow()}
+	} else if rec.Writer == nil {
+		return
+	} else {
+		rec.Writer = nil
+	}
+	if err := b.saveExtRecord(id, rec); err != nil {
+		b.logLib(id, fmt.Sprintf("library %s: recording its write in GUFI's format: %s", b.libName(id), err))
+	}
+}
+
+// markState reads a write's mark where this process runs no write of the
+// library: stopped where its process, on this computer, is gone, is no
+// Studio, or is this one; otherwise it may still be running, and who says
+// by whom. A process on another computer cannot be told from here.
+func markState(m *extWriter) (stopped bool, who string) {
+	if m == nil {
+		return false, ""
+	}
+	if host, _ := os.Hostname(); m.Host == host && (m.Pid == os.Getpid() || !studioRuns(m.Pid)) {
+		return true, ""
+	}
+	return false, fmt.Sprintf("process %d on %s since %s", m.Pid, m.Host, m.Since)
+}
+
+// extStoppedNote is what a library's row says of a write stopped partway.
+const extStoppedNote = "Writing stopped partway. Press Write now to finish it."
 
 func (b *builds) extRun(id string) {
 	counted := b.begin()
@@ -357,11 +407,25 @@ func (b *builds) extRun(id string) {
 	}
 	unlock := b.lock(id)
 	defer unlock()
+	w.mu.Lock()
+	anyway := w.anyway[id]
+	delete(w.anyway, id)
+	w.mu.Unlock()
+	if _, who := markState(b.extRecordOf(id).Writer); who != "" && !anyway {
+		b.logLib(id, fmt.Sprintf("library %s: not written in GUFI's format: a write may still be running (%s); Write anyway in Feature previews writes it", b.libName(id), who))
+		return
+	}
+	b.extMark(id, true)
 	var err error
 	if l.Kind == "bucket" {
 		err = b.extWriteBucket(l)
 	} else {
 		err = b.extWriteFolder(l)
+	}
+	// A write the server's stop cut short keeps its mark, as one a crash
+	// ended does: the next start says it stopped partway.
+	if !b.stopping.Load() {
+		b.extMark(id, false)
 	}
 	if err != nil && !b.stopping.Load() {
 		b.extFailed(id, err)
@@ -434,6 +498,25 @@ func (b *builds) extConvertEarlier(ctx context.Context) {
 	for _, l := range b.extLibraries() {
 		if b.stopping.Load() || ctx.Err() != nil {
 			return
+		}
+		// A write stopped partway (a restart, a crash) is said. Where it
+		// got as far as writing the library in GUFI's format with the
+		// Studio's tables still there, it is finished now, as a library an
+		// earlier Studio left so is; otherwise Write now finishes it. One
+		// that may still be running elsewhere is left to it.
+		if b.extWriting(l.ID) {
+			// Its mark is this process's own write.
+		} else if stopped, who := markState(b.extRecordOf(l.ID).Writer); who != "" {
+			b.logLib(l.ID, fmt.Sprintf("library %s: a write in GUFI's format may still be running (%s); it is not written at start", b.libName(l.ID), who))
+			continue
+		} else if stopped {
+			if l.Kind == "folder" && !l.Building && b.extRecordOf(l.ID).Format == extdb.Prefix && hasOwnTables(l.Index) {
+				b.logLib(l.ID, fmt.Sprintf("library %s: writing it in GUFI's format stopped partway; finishing it now", b.libName(l.ID)))
+				b.extSchedule(l.ID, 0)
+			} else {
+				b.logLib(l.ID, fmt.Sprintf("library %s: writing it in GUFI's format stopped partway; Write now finishes it", b.libName(l.ID)))
+			}
+			continue
 		}
 		if l.Kind != "folder" || l.Building {
 			continue
@@ -590,6 +673,9 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		return err
 	}
 	defer lock.Unlock()
+	if lock.Missing != "" {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s", b.libName(l.ID), lock.Missing))
+	}
 	rec := b.extRecordOf(l.ID)
 	fsid := rec.Fsid
 	if fsid == "" {
@@ -852,6 +938,11 @@ type extdbLibrary struct {
 	ExtOnly bool `json:"extOnly,omitempty"`
 	// Kept counts the files whose text stays in its index's own tables.
 	Kept int `json:"kept,omitempty"`
+	// Stopped: a write stopped partway (extStoppedNote). Running: a write
+	// that may still be running elsewhere, by whom; Write now waits for
+	// it, and Write anyway does not.
+	Stopped string `json:"stopped,omitempty"`
+	Running string `json:"running,omitempty"`
 }
 
 // extdbStatus is GET /api/extdb: where each library's GUFI index and
@@ -878,6 +969,13 @@ func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
 			e.ExtOnly, e.Kept = rec.ExtOnly, rec.Kept
 		} else if rec.Error != "" {
 			e.Error = rec.Error
+		}
+		if !e.Writing {
+			if stopped, who := markState(rec.Writer); stopped {
+				e.Stopped = extStoppedNote
+			} else {
+				e.Running = who
+			}
 		}
 		libs = append(libs, e)
 	}
@@ -929,6 +1027,26 @@ func (s *Service) extdbWrite(w http.ResponseWriter, r *http.Request) error {
 	}
 	if l.Building {
 		return apierr.New(409, "%s is being built; it is written when its build ends.", l.Label)
+	}
+	// Write anyway: {"anyway": true} writes it though another write may
+	// still be running.
+	var body struct {
+		Anyway bool `json:"anyway"`
+	}
+	json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body)
+	if !b.extWriting(id) {
+		if _, who := markState(b.extRecordOf(id).Writer); who != "" && !body.Anyway {
+			return apierr.New(409, "Writing may still be running: %s. Write anyway starts a second write; two at once can damage the index.", who)
+		}
+	}
+	if body.Anyway {
+		x := &b.ext
+		x.mu.Lock()
+		if x.anyway == nil {
+			x.anyway = map[string]bool{}
+		}
+		x.anyway[id] = true
+		x.mu.Unlock()
 	}
 	b.extSchedule(id, 0)
 	return writeJSON(w, map[string]any{"writing": true})

@@ -65,6 +65,9 @@ type fakePW struct {
 	// rest, for a test's own routes; asked records the requests it took.
 	routes map[string]http.HandlerFunc
 	asked  []string
+	// before runs as each request comes, before it is answered ("POST
+	// /v1/sessions"), outside mu: a test holds the daemon there.
+	before func(route string)
 }
 
 func (f *fakePW) add(ev map[string]any) {
@@ -100,6 +103,12 @@ func (f *fakePW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(v)
 	}
 	p := r.URL.Path
+	f.mu.Lock()
+	hold := f.before
+	f.mu.Unlock()
+	if hold != nil {
+		hold(r.Method + " " + p)
+	}
 	f.mu.Lock()
 	f.calls++
 	h := f.routes[r.Method+" "+p]
@@ -264,7 +273,12 @@ func pwModule(t *testing.T, f *fakePW, env map[string]string) (*Module, string) 
 
 // pwModuleGW is pwModule with the Studio's gateway, to set what it lists.
 func pwModuleGW(t *testing.T, f *fakePW, env map[string]string) (*Module, string, *fakeGateway) {
-	sock := pwcodetest.Socket(t, f)
+	return pwModuleOn(t, f, env)
+}
+
+// pwModuleOn is pwModuleGW with h as the machine's pw code daemon.
+func pwModuleOn(t *testing.T, h http.Handler, env map[string]string) (*Module, string, *fakeGateway) {
+	sock := pwcodetest.Socket(t, h)
 	e := map[string]string{"PW_CODE_SOCKET": sock}
 	for k, v := range env {
 		e[k] = v

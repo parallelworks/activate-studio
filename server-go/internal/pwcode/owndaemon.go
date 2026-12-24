@@ -176,6 +176,19 @@ func (s *Service) dialAt(ctx context.Context, at place) (net.Conn, error) {
 // the daemon's status is asked on the connection, and one not on the
 // Studio's platform is refused.
 func (s *Service) dialCheckedAt(ctx context.Context, at place) (net.Conn, error) {
+	conn, err := s.dialCheckedOnce(ctx, at)
+	var ee *EndpointDaemonError
+	if at == endpoints && errors.As(err, &ee) && ee.Why == whyUnread {
+		// An endpoint daemon found running whose environment cannot be
+		// read is stopped and started again once (endpointours.go).
+		if _, err = s.EnsureEndpoint(ctx); err == nil {
+			conn, err = s.dialCheckedOnce(ctx, at)
+		}
+	}
+	return conn, err
+}
+
+func (s *Service) dialCheckedOnce(ctx context.Context, at place) (net.Conn, error) {
 	conn, err := s.dialAt(ctx, at)
 	if at == endpoints && notRunning(err) {
 		if _, err = s.EnsureEndpoint(ctx); err == nil {

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -402,5 +403,17 @@ func (s *SessionProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	}
+	// The Studio answers a chat message with its stream's headers as soon
+	// as it has read the body, and the Transport reads the body once more
+	// after its last byte: without full duplex, Go's HTTP/1 server has
+	// closed the body by then, and the Transport drops its connection to
+	// the Studio mid-answer. A writer that cannot keeps the default.
+	if r.ContentLength != 0 {
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			fullDuplexOff.Do(func() { cfg.log(Entry{Key: who, Args: "PROXY without full duplex: " + err.Error()}) })
+		}
+	}
 	rp.ServeHTTP(w, r)
 }
+
+var fullDuplexOff sync.Once

@@ -63,9 +63,10 @@ import (
 // its model call, so a test can steer a turn while it runs.
 //
 // ~/.pw-code-lacks makes it an older pw code's, without what it names:
-// direction-now (no such route, 404) and turn-started (the detail of a
+// direction-now (no such route, 404), turn-started (the detail of a
 // running session does not say when its turn began, so piko's page queues
-// what is typed in place of steering it).
+// what is typed in place of steering it) and stop (no such route, 404, so a
+// Stop does not reach it).
 //
 // Stop is piko's (/stop): the running turn ends as interrupt ends it, and
 // the session's goal, if one stands, is paused, so the goal starts no turn
@@ -171,6 +172,15 @@ func RunDaemon(getenv func(string) string) error {
 	}()
 	d.log("daemon started, pid %d", os.Getpid())
 	return http.Serve(l, d)
+}
+
+// Handler is the daemon's routes, for a test to serve on a socket of its
+// own: the state under getenv's HOME, as RunDaemon keeps it, and nothing
+// logged.
+func Handler(getenv func(string) string) http.Handler {
+	d := newDaemon(getenv)
+	d.log = func(string, ...any) {}
+	return d
 }
 
 // ceiling is the remote permission ceiling the daemon says it holds:
@@ -461,7 +471,7 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		}
 		d.mu.Unlock()
 		w.WriteHeader(204)
-	case rest == "stop" && r.Method == http.MethodPost:
+	case rest == "stop" && r.Method == http.MethodPost && !d.lacks("stop"):
 		d.mu.Lock()
 		if s.cancel != nil {
 			s.cancel()
@@ -722,7 +732,7 @@ func (d *daemon) start(s *dsession, tid, text string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.status, s.turnID, s.cancel, s.turnAt = "running", tid, cancel, now()
 	d.add(s, event{"type": "user_message", "content": text, "turnId": tid})
-	s.History = append(s.History, map[string]any{"kind": "user", "text": text, "turnId": tid})
+	s.History = append(s.History, map[string]any{"kind": "user", "text": text, "turnId": tid, "messageId": "msg-" + randomHex(8)})
 	// The first step's, so Send now finds it from the start.
 	stepCtx, cut := context.WithCancel(ctx)
 	s.step = cut
@@ -797,7 +807,7 @@ func (d *daemon) run(ctx, stepCtx context.Context, cut context.CancelFunc, s *ds
 		said := []string{}
 		for _, n := range notes {
 			d.add(s, event{"type": "user_note", "content": n.text, "noteId": n.id, "turnId": tid})
-			s.History = append(s.History, map[string]any{"kind": "user", "text": n.text, "turnId": tid})
+			s.History = append(s.History, map[string]any{"kind": "user", "text": n.text, "turnId": tid, "messageId": "msg-" + randomHex(8)})
 			said = append(said, n.text)
 		}
 		text = strings.Join(said, "\n")

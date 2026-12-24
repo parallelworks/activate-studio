@@ -1,0 +1,3 @@
+.pwcode-not-sent { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; }
+.pwcode-not-sent-text { flex-basis: 100%; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pwcode-not-sent-note { margin: 0; }

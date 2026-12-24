@@ -142,6 +142,13 @@ func (m *Module) startModel(r *http.Request) lastModel {
 		return lastModel{}
 	}
 	l := m.lastModels().get(userID(r))
+	if m.endpointOnlyHere(r) {
+		// With no sign-in, a model of piko's own list: the last where it
+		// is one, else the entry the Studio handed piko.
+		if em := m.endpointOnlyModel(l.Model); em != l.Model {
+			return lastModel{Model: em}
+		}
+	}
 	if l.Model == "" || (pwcode.IsClaudeModel(l.Model) && pwcode.ClaudeCodeOff(auth.ContextWithUser(r.Context(), user(r))) != "") {
 		return lastModel{}
 	}

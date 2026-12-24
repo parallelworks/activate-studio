@@ -19,26 +19,39 @@ const TreeLockFile = ".extdb-write.lock"
 type TreeLock struct {
 	f    *os.File
 	path string
+	// Missing says why the write goes on with no lock, where it does.
+	Missing string
 }
 
 // ErrTreeLocked is the error of LockTree where another holds the lock.
 var ErrTreeLocked = errors.New("another write of this index is running")
 
 // LockTree takes tree's write lock, not waited for. Where another process
-// holds it, the error says which. Where the tree's file system has no
-// locks, or the lock file cannot be made there, the write goes on without
-// one, as before.
+// holds it, the error says which. A lock that cannot be taken is an error,
+// and the write does not run: a link or a folder at the lock's name, a
+// lock file that cannot be opened. A lock file this account may only read
+// (another account's) is locked through a read: any account that can read
+// the index can take it. Where the tree's file system takes no locks at
+// all (flock(2) is not there), the write goes on, and the lock's Missing
+// says so for the caller to show.
 func LockTree(tree string) (*TreeLock, error) {
 	p := filepath.Join(tree, TreeLockFile)
 	for range 3 {
-		f, err := openLockFile(p)
+		f, writable, err := openLockFile(p)
 		if err != nil {
-			return &TreeLock{}, nil
+			return nil, fmt.Errorf("the write lock %s cannot be opened, so the write does not run: %w", p, err)
+		}
+		if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+			f.Close()
+			return nil, fmt.Errorf("the write lock %s is not a file, so the write does not run", p)
 		}
 		held, err := tryLock(f)
 		if err != nil {
 			f.Close()
-			return &TreeLock{}, nil
+			if lockUnsupported(err) {
+				return &TreeLock{Missing: fmt.Sprintf("the file system of %s takes no locks (%v), so two writes of it at once are not kept apart", tree, err)}, nil
+			}
+			return nil, fmt.Errorf("the write lock %s cannot be taken, so the write does not run: %w", p, err)
 		}
 		if !held {
 			b := make([]byte, 200)
@@ -57,12 +70,14 @@ func LockTree(tree string) (*TreeLock, error) {
 			f.Close()
 			continue
 		}
-		host, _ := os.Hostname()
-		f.Truncate(0)
-		f.WriteAt([]byte(fmt.Sprintf("process %d on %s since %s\n", os.Getpid(), host, time.Now().UTC().Format(time.RFC3339))), 0)
+		if writable {
+			host, _ := os.Hostname()
+			f.Truncate(0)
+			f.WriteAt([]byte(fmt.Sprintf("process %d on %s since %s\n", os.Getpid(), host, time.Now().UTC().Format(time.RFC3339))), 0)
+		}
 		return &TreeLock{f: f, path: p}, nil
 	}
-	return &TreeLock{}, nil
+	return nil, fmt.Errorf("the write lock %s was replaced each time it was taken, so the write does not run", p)
 }
 
 // Unlock removes the lock file and lets the lock go.

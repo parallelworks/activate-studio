@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { renderHook } from '@testing-library/react'
 import type { SessionViewHandle } from '@parallelworks/ui/ai'
 import { describe, expect, it, vi } from 'vitest'
 import { useTakeHandedBack } from '../src/pwcode/session/useTakeHandedBack'
@@ -18,7 +18,7 @@ describe('a message a turn gave back', () => {
     const { recall, hook } = setup()
     expect(recall).not.toHaveBeenCalled()
     hook.rerender({ n: 1, shown: true })
-    expect(recall).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(recall).toHaveBeenCalledExactlyOnceWith()
   })
 
   it('waits while another conversation is in view', () => {
@@ -29,11 +29,13 @@ describe('a message a turn gave back', () => {
     expect(recall).toHaveBeenCalledOnce()
   })
 
-  it('fills only an empty box while it is still drawn where it was sent', async () => {
-    const { recall, drop, hook } = setup({ drawn: true, took: false })
+  // Once a message stands in the chat as sent, the box is empty, though its
+  // turn failed: it is let go, and stays in the chat and behind ↑.
+  it('is let go, the box left empty, while it is still drawn where it was sent', () => {
+    const { recall, drop, hook } = setup({ drawn: true })
     hook.rerender({ n: 1, shown: true })
-    expect(recall).toHaveBeenCalledExactlyOnceWith({ ifEmpty: true })
-    await waitFor(() => expect(drop).toHaveBeenCalledOnce())
+    expect(recall).not.toHaveBeenCalled()
+    expect(drop).toHaveBeenCalledOnce()
   })
 
   it('is let go where the box holds images', () => {

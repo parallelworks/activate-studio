@@ -147,38 +147,64 @@ func (s *Service) endpointRefused(ctx context.Context, method, route string, bod
 			}
 		}
 		if o.Has("model") {
-			if _, ok := EndpointModel(jsonv.String(jsonv.Path(o, "model"))); !ok {
-				return apierr.New(http.StatusForbidden, "%s: %q is not on an endpoint.", notEndpoint, jsonv.String(jsonv.Path(o, "model")))
+			want := jsonv.String(jsonv.Path(o, "model"))
+			to, ok := EndpointModel(want)
+			if !ok {
+				return apierr.New(http.StatusForbidden, "%s: %q is not on an endpoint.", notEndpoint, want)
+			}
+			// Another endpoint is another owner's: the chat so far goes
+			// there only by a move in the chat, which says so first.
+			from, err := s.endpointOf(ctx, rawID)
+			if err != nil {
+				return err
+			}
+			if to != from {
+				return apierr.New(http.StatusConflict, "This chat is on your endpoint %s, and %s is on %s: only moving the chat takes it there, after the Studio says what that sends.", from, want, to)
 			}
 		}
 	}
 	if sends[key] {
-		id, err := url.PathUnescape(rawID)
-		if err != nil {
-			return apierr.New(http.StatusForbidden, "%s.", notEndpoint)
-		}
-		d, err := obj(s.endpoint.call(ctx, http.MethodGet, sid(id)+"/state", nil, 0))
+		// A model changed in a terminal since, or none known: nothing more
+		// is sent; nor at another address than the chat was sent to.
+		server, err := s.endpointOf(ctx, rawID)
 		if err != nil {
 			return err
 		}
-		m := jsonv.String(jsonv.Path(d, "model"))
-		if m == "" {
-			// Its state names none: its own record must.
-			if d, err = obj(s.endpoint.call(ctx, http.MethodGet, sid(id), nil, 0)); err != nil {
-				return err
-			}
-			m = jsonv.String(jsonv.Path(d, "model"))
-		}
-		// A model changed in a terminal since, or none known: nothing more
-		// is sent.
-		if m == "" {
-			return apierr.New(http.StatusConflict, "piko did not say which model this chat's session is on, so the Studio sends it nothing.")
-		}
-		if _, ok := EndpointModel(m); !ok {
-			return apierr.New(http.StatusConflict, "This chat's session is on %s now, which is not your endpoint, so the Studio sends it nothing more.", m)
+		id, _ := url.PathUnescape(rawID)
+		if err := s.checkURL(id, server); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// endpointOf is the endpoint session rawID is on: from its state, else its
+// own record. A session whose model piko does not name, or that is on no
+// endpoint now, is an error.
+func (s *Service) endpointOf(ctx context.Context, rawID string) (string, error) {
+	id, err := url.PathUnescape(rawID)
+	if err != nil {
+		return "", apierr.New(http.StatusForbidden, "%s.", notEndpoint)
+	}
+	d, err := obj(s.endpoint.call(ctx, http.MethodGet, sid(id)+"/state", nil, 0))
+	if err != nil {
+		return "", err
+	}
+	m := jsonv.String(jsonv.Path(d, "model"))
+	if m == "" {
+		if d, err = obj(s.endpoint.call(ctx, http.MethodGet, sid(id), nil, 0)); err != nil {
+			return "", err
+		}
+		m = jsonv.String(jsonv.Path(d, "model"))
+	}
+	if m == "" {
+		return "", apierr.New(http.StatusConflict, "piko did not say which model this chat's session is on, so the Studio sends it nothing.")
+	}
+	server, ok := EndpointModel(m)
+	if !ok {
+		return "", apierr.New(http.StatusConflict, "This chat's session is on %s now, which is not your endpoint, so the Studio sends it nothing more.", m)
+	}
+	return server, nil
 }
 
 // endpointKey is the endpointRoutes key for method and suffix, "" for none.

@@ -223,10 +223,16 @@ func ownTables(dbFile string) (map[string]bool, error) {
 // in GUFI's common schema and drops the Studio's own tables that held
 // them. An error before the drop leaves the tree as it was (its new shards
 // removed) and the report says why in Why; the caller keeps the Studio's
-// format.
+// format. One stopped (its context ended: the helper's SIGTERM, the server
+// stopping) says so, whatever step it stopped.
 func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertReport, error) {
 	rep := ConvertReport{Format: LegacyPrefix, Dir: o.Dir}
 	fail := func(err error) (ConvertReport, error) {
+		// The step the stop found fails with what the stop did to it (a
+		// gufi_query killed, an endpoint call cut short): that is the stop.
+		if ctx.Err() != nil {
+			err = stopped(ctx, "the write")
+		}
 		rep.Why = oneLine(err.Error())
 		return rep, err
 	}
@@ -313,6 +319,9 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		// The text moves; the vectors stay where search reads them.
 		moveVecs = false
 		note = fmt.Sprintf("the vectors stay in the Studio's tables: there is no gufi_sqlite3 in %s to write GUFI's vector tables", o.GufiBin)
+	}
+	if lock.Missing != "" {
+		note = strings.TrimPrefix(note+"; "+lock.Missing, "; ")
 	}
 	base := endpointBase(o.Endpoint)
 	// A model the library no longer uses leaves vectors no query of the
@@ -481,7 +490,9 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if len(busy) > 0 {
 		note = strings.TrimPrefix(note+"; "+BusyNote(len(busy)), "; ")
 	}
-	if derr != nil {
+	if derr != nil && ctx.Err() != nil {
+		rep.Error = oneLine(stopped(ctx, "dropping the Studio's own tables").Error() + "; the next write drops the rest")
+	} else if derr != nil {
 		rep.Error = oneLine("dropping the Studio's own tables: " + derr.Error())
 	} else if note != "" {
 		rep.Error = note
@@ -499,6 +510,31 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		rep.Error = oneLine(err.Error())
 	}
 	return rep, nil
+}
+
+// stoppedError is a step its context stopped: what it was, and what
+// stopped it. errors.Is finds the context's error in it.
+type stoppedError struct {
+	what  string
+	cause error
+	err   error
+}
+
+func (e stoppedError) Error() string {
+	msg := e.what + " was stopped before it ended"
+	// A cause given (a signal's, which errors.Is also takes for
+	// context.Canceled) says what stopped it; a plain cancel says nothing.
+	if e.cause != nil && e.cause != context.Canceled {
+		msg += " (" + e.cause.Error() + ")"
+	}
+	return msg
+}
+
+func (e stoppedError) Unwrap() error { return e.err }
+
+// stopped is the error of what, stopped by ctx's end.
+func stopped(ctx context.Context, what string) error {
+	return stoppedError{what: what, cause: context.Cause(ctx), err: ctx.Err()}
 }
 
 var fsidUnsafe = regexp.MustCompile(`[^a-z0-9.-]+`)

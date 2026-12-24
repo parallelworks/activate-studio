@@ -364,3 +364,70 @@ func TestUntrustedPlatformIsSaidPlainly(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// A piko link that leads to pw, however it is spelled, is kept as pw's, as
+// install.sh's -ef keeps it; one that leads elsewhere, or nowhere, is
+// another program's.
+func TestPikoLinkLeadsToPW(t *testing.T) {
+	skipWindows(t)
+	for name, c := range map[string]struct {
+		target string
+		ours   bool
+	}{
+		"pw":                   {"pw", true},
+		"its whole path":       {"", true},
+		"by another way there": {"./sub/../pw", true},
+		"another file":         {"other", false},
+		"nothing":              {"gone", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			os.WriteFile(filepath.Join(dir, "pw"), []byte("pw"), 0o755)
+			os.WriteFile(filepath.Join(dir, "other"), []byte("other"), 0o755)
+			os.Mkdir(filepath.Join(dir, "sub"), 0o755)
+			target := c.target
+			if target == "" {
+				target = filepath.Join(dir, "pw")
+			}
+			os.Symlink(target, filepath.Join(dir, "piko"))
+			piko, note := linkPiko(dir)
+			if c.ours && (piko == "" || note != "") || !c.ours && (piko != "" || note == "") {
+				t.Fatalf("%q: %q %q", target, piko, note)
+			}
+			if l, _ := os.Readlink(filepath.Join(dir, "piko")); l != target {
+				t.Errorf("the link became %q", l)
+			}
+		})
+	}
+}
+
+// Another program called piko that comes first on the PATH is named, as
+// install.sh notes it; one after the install's folder, a link to its pw, or
+// a file that is not a program is not.
+func TestAnotherPikoFirst(t *testing.T) {
+	skipWindows(t)
+	dir, other, late, plain := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	for _, d := range []string{other, late} {
+		os.WriteFile(filepath.Join(d, "piko"), []byte("#!/bin/sh\n"), 0o755)
+	}
+	os.WriteFile(filepath.Join(plain, "piko"), []byte("notes"), 0o644)
+	os.WriteFile(filepath.Join(dir, "pw"), []byte("pw"), 0o755)
+	linked := t.TempDir()
+	os.Symlink(filepath.Join(dir, "pw"), filepath.Join(linked, "piko"))
+	list := func(ds ...string) string { return strings.Join(ds, string(os.PathListSeparator)) }
+	for want, path := range map[string]string{
+		filepath.Join(other, "piko"): list(plain, "relative", other, dir, late),
+		"":                           list(plain, linked, dir, other),
+	} {
+		if got := otherPikoFirst(path, dir); got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
+	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on"})
+	m.Getenv = func(k string) string {
+		return map[string]string{"STUDIO_PIKO_SETUP": "on", "PATH": list(other, "/usr/bin", "/bin"), "SHELL": "/bin/zsh"}[k]
+	}
+	if o := m.State(httptest.NewRequest("GET", "/api/piko/offer", nil)); o.State != StateMissing || o.OtherPiko != filepath.Join(other, "piko") {
+		t.Fatalf("the offer: %+v", o)
+	}
+}

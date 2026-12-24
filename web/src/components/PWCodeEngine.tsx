@@ -11,7 +11,9 @@ import { announceModel, liveModel, onModel } from '../pwcode/liveModel'
 import { pikoReply } from '../pwcode/pikoReply'
 import { RestartPWCode } from '../pwcode/platform'
 import { cachedChat, readChat, takeReadAhead, type ChatRecord } from '../chatRecord'
-import { offered, usePikoOffer, type PikoOffer } from '../pwcode/pikoOffer'
+import { offered, PIKO_USE_ENDPOINT_EVENT, type PikoUseEndpoint, usePikoOffer, type PikoOffer } from '../pwcode/pikoOffer'
+import { pickModel } from '../pwcode/newChatPick'
+import { endpointOf } from '../pwcode/endpoints'
 import { PikoOfferRow } from './PikoSetup'
 
 /** How the Studio's tools stand in the conversation's pw code session. */
@@ -95,9 +97,28 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   const info = engine.info ?? null
   const [open, setOpen] = useState(false)
   const session = useSession(conversationId)
-  const { isStreaming } = useChat()
+  const { isStreaming, loadConversation } = useChat()
 
   const read = useCallback(() => { void readEngine(conversationId) }, [conversationId])
+  // Install and use is done (PikoSetup): this chat answers with piko from
+  // here on, on the entry the Studio handed it, and one with messages
+  // says so in a line of its own. Taken once, however many listen.
+  const load = useRef(loadConversation)
+  load.current = loadConversation
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<PikoUseEndpoint>).detail
+      if (!d || d.handled) return
+      d.handled = true
+      if (d.model) pickModel(conversationId, { model: d.model })
+      switchEngine('pwcode', conversationId, { say: true, model: d.model }).then(noted => {
+        read()
+        if (noted && conversationId) { takeReadAhead(conversationId); void load.current(conversationId) }
+      }, () => read())
+    }
+    window.addEventListener(PIKO_USE_ENDPOINT_EVENT, on)
+    return () => window.removeEventListener(PIKO_USE_ENDPOINT_EVENT, on)
+  }, [conversationId, read])
   useEffect(() => {
     read()
     // A sign-in (in this tab or another), or pw code failing to reach the
@@ -117,9 +138,9 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
       window.removeEventListener('focus', back)
     }
   }, [read])
-  // Read again each time the menu opens and when a reply ends: cheap, and
-  // never stale.
-  useEffect(() => { if (open) read() }, [open, read])
+  // Read again each time the menu opens, asked afresh (a press), and when a
+  // reply ends: cheap, and never stale.
+  useEffect(() => { if (open) void readEngine(conversationId, true) }, [open, conversationId])
   // Its links go to other pages, and the chat stays mounted behind them: the
   // menu goes as the address changes. (App routes those clicks itself, so
   // they never reach the links.)
@@ -276,7 +297,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
           {session.continued && 'This chat continues a piko session. '}<a href={codeHref}>Open in Code</a>
         </p>
       )}
-      {session.url && (
+      {session.url && !endpointOf(session.model) && (
         <p className="engine-web">
           <ExternalLink href={session.url}>Open this chat in piko on the web</ExternalLink>
         </p>

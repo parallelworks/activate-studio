@@ -2,6 +2,8 @@ import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
 import { PWCodePlatformNotice } from '../pwcode/platform'
+import { EndpointStopNotice, endpointOf } from '../pwcode/endpoints'
+import { useNewChatModel } from '../pwcode/useNewChatModel'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
 import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
 import {
@@ -9,7 +11,7 @@ import {
 } from '@parallelworks/ui'
 import { useEffectiveTheme } from '../theme'
 import { SlashPalette } from '../components/SlashPalette'
-import { ComposerEngineSlot } from '../pwcode/NewChatModel'
+import { ComposerEngineSlot, useAnsweredByPWCode } from '../pwcode/NewChatModel'
 import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwCodeOwnModel, useHeldModelCount, useModelHeld } from '../pwcode/ownModel'
 import { takeHanded, onFirstMessage } from '../pwcode/firstMessage'
 import { NewChatTargetSlot } from '../pwcode/NewChatTarget'
@@ -710,7 +712,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         // and fold with the other finished calls.
         // A pw code session's running Bash step offers moving it to the
         // background (Ctrl+B); the hint draws nothing in other chats.
-        slots: { composerUsage: <><ComposerEngineSlot conversationId={activeId} hasSession={!!pw.link?.session} /><VoiceButton /></>, partRenderers: { approval: ToolApproval }, toolRenderers: GUFI_TOOL_RENDERERS, toolFooters: PWCODE_TOOL_FOOTERS, toolPresentation: gufiToolPresentation },
+        slots: { composerUsage: <><ComposerEngineSlot conversationId={activeId} hasSession={!!pw.link?.session} /><ComposerVoice conversationId={activeId} /></>, partRenderers: { approval: ToolApproval }, toolRenderers: GUFI_TOOL_RENDERERS, toolFooters: PWCODE_TOOL_FOOTERS, toolPresentation: gufiToolPresentation },
         strings: {
           effort: EFFORT_WORDS,
           thinking: {
@@ -759,7 +761,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
           {activeId && !signedOut && pw.shown && <OwnChat conversationId={activeId}><SignInAtOpen key={`${activeId}/${pw.machine}`} conversationId={activeId} machine={pw.machine} /></OwnChat>}
           {!showAttachments && !showManage && !pw.shown && <PWCodeUnsentDetail conversationId={activeId} />}
-          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /></OwnChat>}
+          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /><EndpointStopNotice conversationId={activeId} /></OwnChat>}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />
           <TransferNoteWatcher />
@@ -1003,4 +1005,13 @@ function StudioCited({ conversationId, scope, children }: { conversationId: stri
       <div className="chat-own" data-opening={currentConversation && !open ? '' : undefined}>{children}</div>
     </CitedPaths>
   )
+}
+
+/** The voice button, but in a pw code chat about to start on the person's
+ *  own endpoint: speech goes to a voice service of its own, and such a chat
+ *  sends its text nowhere else. */
+function ComposerVoice({ conversationId }: { conversationId: string | null }) {
+  const pwcode = useAnsweredByPWCode()
+  const { model } = useNewChatModel(conversationId)
+  return pwcode && endpointOf(model) ? null : <VoiceButton />
 }

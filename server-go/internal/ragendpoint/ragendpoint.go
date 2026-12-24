@@ -357,6 +357,7 @@ func Forwarder(targetPort, injectKey string) http.Handler {
 	tr := &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 64}
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		fullDuplex(w, q)
 		out, err := http.NewRequestWithContext(q.Context(), q.Method, target+q.URL.RequestURI(), q.Body)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
@@ -405,6 +406,28 @@ func Forwarder(targetPort, injectKey string) http.Handler {
 			time.Sleep(400 * time.Millisecond)
 		}
 	})
+}
+
+var fullDuplexOff sync.Once
+
+// fullDuplex keeps a request's body open after the answer starts. Go's
+// HTTP/1 server closes it once the handler writes the response header,
+// unless the handler asks for full duplex. The Studio answers a chat
+// completion with its stream's headers as soon as it has read the body, and
+// the forwarder's Transport reads the body once more after its last byte:
+// when that read came after the header was written, it failed, the
+// Transport dropped its connection to the Studio, and the answer ended
+// before its first word. A writer that cannot (HTTP/2) keeps the default,
+// logged once; the request goes on either way.
+func fullDuplex(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength == 0 {
+		return
+	}
+	if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+		fullDuplexOff.Do(func() {
+			io.WriteString(os.Stderr, "rag-forward: request bodies without full duplex: "+err.Error()+"\n")
+		})
+	}
 }
 
 // Forward runs the forwarder until it fails: PORT from the endpoint agent,

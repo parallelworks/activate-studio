@@ -32,6 +32,7 @@ import { refreshNotices, setReplying } from '../notices'
 import { type Translate, useStartEffort } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
+import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
 import { canRestart, RestartPWCode } from './platform'
@@ -57,7 +58,8 @@ import { useFirstMessage } from './session/useFirstMessage'
 import { useTakeHandedBack } from './session/useTakeHandedBack'
 import { usePlatformModels } from './session/usePlatformModels'
 import { AgentModelControls } from '../code/AgentModelControls'
-import { cachedChat, readChat } from '../chatRecord'
+import { cachedChat, forgetChat, readChat } from '../chatRecord'
+import { NotSent, unsentOf, type Unsent } from './session/NotSent'
 
 import { needsActivate } from '../accounts'
 import { NeedsActivate } from '../components/NeedsActivate'
@@ -70,6 +72,8 @@ import { useSendNowProps } from './session/sendNow'
 import { noteMachineName } from './session/sendNowSupport'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
+import { endpointOf, EndpointStopNotice, sessionKey, useEndpointModels, useMovePick } from './endpoints'
+import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
 
 export { describeError }
 
@@ -192,17 +196,23 @@ function storedMessages(list: unknown[] | undefined): ChatMessage[] | undefined 
 
 /** The chat's record's messages (chatRecord.ts): kept from the chat's
  *  open, which reads it, or read here when it was not. */
-function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined } {
+function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; reread: () => void } {
   const [record, setRecord] = useState(() => cachedChat(conversationId))
+  const [reads, setReads] = useState(0)
   useEffect(() => {
-    const kept = cachedChat(conversationId)
-    setRecord(kept)
+    const kept = reads ? undefined : cachedChat(conversationId)
+    if (!reads) setRecord(kept)
     if (kept || !conversationId) return
     let gone = false
     readChat(conversationId).then(c => { if (!gone) setRecord(c) }, () => {})
     return () => { gone = true }
+  }, [conversationId, reads])
+  // The record changed on the server (a message sent from here): read anew.
+  const reread = useCallback(() => {
+    if (conversationId) forgetChat(conversationId)
+    setReads(n => n + 1)
   }, [conversationId])
-  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed }), [record])
+  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), reread }), [record, reread])
 }
 
 /** What a command typed in the composer opens here in place of being sent. */
@@ -304,6 +314,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   })
   // The chat bar's engine button names the model this session runs on now.
   useEffect(() => { if (conversationId) announceModel(conversationId, settings.model.value) }, [conversationId, settings.model.value])
+  // The models of piko's own list, and a pick that crosses to or from one,
+  // which moves the chat after it says what that sends.
+  const endpoints = useEndpointModels()
+  const onEndpoint = !!endpointOf(settings.model.value)
+  const move = useMovePick(conversationId, settings.model.value)
   // The chat's title follows the session's name: the Studio has taken it by
   // the time this view reads it, so the chat list is read again.
   const name = listed ? listed.name || listed.autoName || '' : detail?.name || detail?.autoName || ''
@@ -345,7 +360,16 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // Until the session's transcript first arrives, the chat's own record of
   // it (read as this person, chatRecord.ts) is drawn, as before the session
   // view: a first open over a slow relay shows the conversation at once.
-  const { record, owed } = useChatMessages(conversationId)
+  const { record, owed, unsent, reread } = useChatMessages(conversationId)
+  // While a message that did not reach the session is listed, a message
+  // sent here, by its Retry or from the box with its words, changes the
+  // chat's record (the server names it sent again): it is read anew.
+  const listsUnsent = unsent.length > 0
+  const send = useCallback(async (text: string) => {
+    const took = await page.send(text)
+    if (took && listsUnsent) reread()
+    return took
+  }, [page.send, listsUnsent, reread])
   const stored = useMemo(() => {
     if (detail) return undefined
     const said = first ?? pending
@@ -354,7 +378,14 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // The session's transcript holds what the Studio sent it, the turns it
   // missed before the person's message: the chat draws those turns from
   // its record, where they came, and the message as the person typed it.
-  const shownMessages = useMemo(() => withoutCarried(stored ?? withEarlier(messages, record, owed)), [stored, messages, record, owed])
+  // A failed turn is said once, in the Studio's words where the key is the
+  // matter, with the way out over the composer (turnFailure.ts).
+  const keyEntry = endpointOf(settings.model.value)
+  const keyOurs = endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
+  const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs } : undefined), [keyEntry, keyOurs])
+  const shownMessages = useMemo(() => drawnMessages(withoutCarried(stored ?? withEarlier(messages, record, owed)), owner), [stored, messages, record, owed, owner])
+  const shownStreaming = useMemo(() => shownMessage(streaming, owner), [streaming, owner])
+  useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
   // Voice mode's way into this chat (voice/answer.ts): the person's words
   // go out as this composer sends a message, and the reply is read from
   // the session's transcript.
@@ -385,6 +416,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     ? <RestartPWCode platform={refused} conversationId={conversationId ?? null} machine={machine} onRestarted={screen.retry} />
     : null
   const noticeText = notice?.text ?? note
+  // A Stop that was not taken says so until what it names has ended.
+  const stopNoticeHolds = notStoppedHolds(notice?.text, conversation.mainState, conversation.subagents)
+  useEffect(() => { if (!stopNoticeHolds) dismissNotice() }, [stopNoticeHolds, dismissNotice])
   // A refusal for want of an ACTIVATE sign-in gets the one prompt every
   // feature shows, with Open Accounts.
   const noticeCard = (notice || note) && (needsActivate(typeof noticeText === 'string' ? noticeText : '')
@@ -480,13 +514,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               sessionKey={draftKey}
               foldEveryRun
               messages={shownMessages}
-              streamingMessage={stored ? null : streaming}
+              streamingMessage={stored ? null : shownStreaming}
               queuedMessages={queued}
               canRemoveQueued={conversation.canRemoveQueued}
               queueDelivery={conversation.queueDelivery}
               {...sendNow}
               turn={{ running: page.turn.running, onStop: () => void page.turn.stop(), stopping: page.turn.stopping }}
-              onSend={(text) => page.send(text)}
+              onSend={send}
               addsToTranscript={addsToTranscript}
               onApprovalAnswer={conversation.answerApproval}
               showAuthor={screen.showAuthor}
@@ -541,7 +575,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     <PwUpdateNotice notice={pwUpdate.notice} starting={pwUpdate.starting} onUpdate={pwUpdate.update} onDismiss={pwUpdate.dismiss} />
                   )}
                   {noticeCard}
+                  <EndpointStopNotice conversationId={conversationId} sessionId={sessionId} />
+                  {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
+                  {detail && <NotSent messages={unsent} send={send} disabled={state.disabled} />}
                   <ComposerImages images={composerImages.images} onRemove={composerImages.remove} />
                   {notes}
                 </>,
@@ -576,9 +613,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     panel={panel}
                     onPanelChange={open => (open ? openPanel('models') : closePanel('models'))}
                     onAccounts={openAccounts}
+                    endpoints={endpoints}
+                    onPick={move.onPick}
                   />
                   <TerminalHandoff machine={machine} sessionId={sessionId} username={username} />
-                  <VoiceButton />
+                  {/* Speech goes to a voice service of its own: a chat on
+                      the person's own endpoint sends its text nowhere else. */}
+                  {!onEndpoint && <VoiceButton />}
                 </>,
                 hint: state.hint || undefined,
               }}
