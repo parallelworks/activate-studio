@@ -328,6 +328,8 @@ func (m *Module) chatSaveRoutes(h func(pattern string, fn func(http.ResponseWrit
 		return reqbody.OK(w, chatSaveReply{d, places})
 	})
 	h("POST /api/chat/conversations/{id}/save", func(w http.ResponseWriter, r *http.Request) error {
+		// A piko chat saved as soon as it is opened has what it lacked.
+		m.awaitFill(r.PathValue("id"))
 		c, err := m.ownChat(r, r.PathValue("id"))
 		if err != nil {
 			return err
@@ -357,6 +359,7 @@ func (m *Module) toolSaveChat(r *http.Request, args map[string]any, ctx ToolCtx)
 	if ctx.ConversationID == nil || *ctx.ConversationID == "" {
 		return &Outcome{Result: "This chat is not stored in the Studio, so there is no conversation to save.", Summary: "no conversation"}, nil
 	}
+	m.awaitFill(*ctx.ConversationID)
 	c, err := m.ownChat(r, *ctx.ConversationID)
 	if err != nil {
 		return &Outcome{Result: "Not saved: " + err.Error(), Summary: "not saved"}, nil

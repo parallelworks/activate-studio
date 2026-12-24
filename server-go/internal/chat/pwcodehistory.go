@@ -369,17 +369,92 @@ func (m *Module) fillOnOpen(c *conversations.Conversation, detail any) {
 		return
 	}
 	convID, session := c.ID, c.PWCode.Session
+	done, ok := m.startFill(convID, session)
+	if !ok {
+		return
+	}
+	live := runningTurn(detail)
+	m.pw.bg.Go(func() {
+		defer done(true)
+		m.fillFromHistory(convID, session, history, live, nil)
+	})
+}
+
+// fillOnTranscript fills a chat from its session as its view reads the
+// transcript, which is how the page opens a chat: the session is read past
+// the request (historyRead at most), at most once a minute for each chat
+// and session. A read that fails fills nothing and does not count: the
+// next opening tries again.
+func (m *Module) fillOnTranscript(c *conversations.Conversation, client pwcode.Client) {
+	if c == nil || c.ID == "" || c.PWCode == nil || c.PWCode.Session == "" || client == nil {
+		return
+	}
+	convID, session := c.ID, c.PWCode.Session
+	done, ok := m.startFill(convID, session)
+	if !ok {
+		return
+	}
+	m.pw.bg.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), historyRead)
+		defer cancel()
+		d, err := pwcode.GetSession(ctx, client, session)
+		if err != nil {
+			done(false)
+			m.A.Log.Info("piko chat: the session was not read to fill the chat as it was opened", "conversation", convID, "session", session, "err", err)
+			return
+		}
+		defer done(true)
+		m.fillFromHistory(convID, session, jsonv.Arr(jsonv.Path(d, "history")), runningTurn(d), nil)
+	})
+}
+
+// startFill claims the fill of a chat as it is opened: false where it was
+// filled from that session less than a minute ago, or a fill is on its
+// way. done ends the fill; counted false, the minute is not counted.
+func (m *Module) startFill(convID, session string) (done func(counted bool), ok bool) {
 	key := convID + "\x00" + session
 	m.pw.mu.Lock()
+	defer m.pw.mu.Unlock()
 	if at, ok := m.pw.filled[key]; ok && time.Since(at) < filledAgain {
-		m.pw.mu.Unlock()
-		return
+		return nil, false
+	}
+	if _, on := m.pw.filling[convID]; on {
+		return nil, false
 	}
 	if m.pw.filled == nil {
 		m.pw.filled = map[string]time.Time{}
 	}
+	if m.pw.filling == nil {
+		m.pw.filling = map[string]chan struct{}{}
+	}
 	m.pw.filled[key] = time.Now()
+	ch := make(chan struct{})
+	m.pw.filling[convID] = ch
+	return func(counted bool) {
+		m.pw.mu.Lock()
+		defer m.pw.mu.Unlock()
+		if !counted {
+			delete(m.pw.filled, key)
+		}
+		delete(m.pw.filling, convID)
+		close(ch)
+	}, true
+}
+
+// fillWait is how long a save of a chat waits for its fill on its way.
+const fillWait = 5 * time.Second
+
+// awaitFill waits for a fill of the chat on its way, fillWait at most: a
+// chat saved as soon as it is opened is saved with what it lacked.
+func (m *Module) awaitFill(convID string) {
+	m.pw.mu.Lock()
+	ch := m.pw.filling[convID]
 	m.pw.mu.Unlock()
-	live := runningTurn(detail)
-	m.pw.bg.Go(func() { m.fillFromHistory(convID, session, history, live, nil) })
+	if ch == nil {
+		return
+	}
+	select {
+	case <-ch:
+	case <-time.After(fillWait):
+	}
 }

@@ -110,8 +110,10 @@ type pwState struct {
 	starts map[string][]*pwStart
 	order  sync.Mutex
 	// filled is when each chat was last filled from its session as it was
-	// opened (fillOnOpen), by chat and session.
-	filled map[string]time.Time
+	// opened (fillOnOpen), by chat and session; filling, the fills on
+	// their way, by chat, each closed when it is done.
+	filled  map[string]time.Time
+	filling map[string]chan struct{}
 }
 
 // following: the Studio still follows a turn in the conversation.

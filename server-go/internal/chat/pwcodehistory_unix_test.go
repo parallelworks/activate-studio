@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwstand"
 )
@@ -222,11 +224,12 @@ func TestTheHistoryReadAgainAddsNothingTwice(t *testing.T) {
 	for range 3 {
 		b.m.fillFromHistory(b.conv, b.session, b.history(t), "", nil)
 	}
-	for range 2 {
+	// Opened as the page opens it, and read by the session's own route.
+	for _, rest := range []string{"/transcript", ""} {
 		b.m.pw.mu.Lock()
 		b.m.pw.filled = nil
 		b.m.pw.mu.Unlock()
-		b.view(t, http.MethodGet, "", nil)
+		b.view(t, http.MethodGet, rest, nil)
 		b.m.pw.bg.Wait()
 	}
 	if got, beside := thread(b.m, b.conv); got != want || beside != 0 {
@@ -290,7 +293,7 @@ func TestAChatOfBeforeIsFilledWhenOpened(t *testing.T) {
 	// As the Studio wrote it then.
 	b.m.Conv.RecordUserTurn(b.conv, "pwu-1", "take 3s alpha one", nil, "")
 	b.m.Conv.RecordReply(b.conv, conversations.Message{ID: "pwc-1", Role: "assistant", Content: sp("Answer to: bravo two"), ParentID: sp("pwu-1"), Timestamp: nowISO()})
-	b.view(t, http.MethodGet, "", nil)
+	b.view(t, http.MethodGet, "/transcript", nil)
 	want := "take 3s alpha one | bravo two | Answer to: bravo two"
 	until(t, "the chat to be filled", func() bool { got, beside := thread(b.m, b.conv); return got == want && beside == 0 })
 	b.m.pw.bg.Wait()
@@ -349,13 +352,14 @@ func (b *standBed) restart() {
 	b.m.pw.mu.Unlock()
 }
 
-// opened is the chat opened in its session's view, and filled.
+// opened is the chat opened as the page opens it (its session's
+// transcript), and filled.
 func (b *standBed) opened(t *testing.T) {
 	t.Helper()
 	b.m.pw.mu.Lock()
 	b.m.pw.filled = nil
 	b.m.pw.mu.Unlock()
-	b.view(t, http.MethodGet, "", nil)
+	b.view(t, http.MethodGet, "/transcript", nil)
 	b.m.pw.bg.Wait()
 }
 
@@ -492,5 +496,119 @@ func TestOnlyTheSecondTurnHadAMessageSteeredIn(t *testing.T) {
 	b.opened(t)
 	if again, beside := thread(b.m, b.conv); again != got || beside != 0 {
 		t.Fatalf("after a restart: %q (%d beside it), was %q", again, beside, got)
+	}
+}
+
+// sessionRead is a read of a session itself (GET /v1/sessions/ID), not of
+// one of its parts.
+func sessionRead(r *http.Request) bool {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/v1/sessions/")
+	return ok && r.Method == http.MethodGet && rest != "" && !strings.Contains(rest, "/")
+}
+
+// olderChat makes the bed's chat one written before turns were marked:
+// its first message, and the reply of a turn that also read "bravo two".
+// It gives the chat as it is once filled.
+func (b *standBed) olderChat(t *testing.T) string {
+	t.Helper()
+	b.direct(t, http.MethodPost, "/messages", map[string]any{"text": "take 2s alpha one"})
+	b.running(t)
+	b.direct(t, http.MethodPost, "/direction", map[string]any{"text": "bravo two"})
+	b.direct(t, http.MethodPost, "/direction/now", map[string]any{})
+	until(t, "the turn to end", func() bool { return b.status(t) == "idle" })
+	b.m.Conv.RecordUserTurn(b.conv, "pwu-1", "take 2s alpha one", nil, "")
+	b.m.Conv.RecordReply(b.conv, conversations.Message{ID: "pwc-1", Role: "assistant", Content: sp("Answer to: bravo two"), ParentID: sp("pwu-1"), Timestamp: nowISO()})
+	return "take 2s alpha one | bravo two | Answer to: bravo two"
+}
+
+// A chat opened while its session could not be read is not filled then,
+// and that does not count as the minute's fill: opened again at once, it
+// is filled.
+func TestAChatOpenedWhileItsSessionWasNotReadIsFilledNextTime(t *testing.T) {
+	var fail atomic.Int32
+	b := newStandBedOn(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if sessionRead(r) && fail.Add(-1) >= 0 {
+				http.Error(w, "not now", http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	want := b.olderChat(t)
+	fail.Store(1)
+	b.view(t, http.MethodGet, "/transcript", nil)
+	b.m.pw.bg.Wait()
+	if fail.Load() > 0 {
+		t.Fatal("the session was not read as the chat was opened")
+	}
+	if got, _ := thread(b.m, b.conv); got == want {
+		t.Fatal("filled from a session that was not read")
+	}
+	b.view(t, http.MethodGet, "/transcript", nil)
+	b.m.pw.bg.Wait()
+	if got, beside := thread(b.m, b.conv); got != want || beside != 0 {
+		t.Fatalf("opened again: %q (%d beside it), want %q", got, beside, want)
+	}
+}
+
+// A chat saved to the library as soon as it is opened, while the read of
+// its session is slow, is saved with what it lacked.
+func TestAChatSavedAsSoonAsItIsOpenedHasWhatItLacked(t *testing.T) {
+	var slow atomic.Bool
+	b := newStandBedOn(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if sessionRead(r) && slow.Load() {
+				time.Sleep(1500 * time.Millisecond)
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	// The main library, which a save goes to.
+	os.MkdirAll(b.m.A.Cfg.KBRoot, 0o755)
+	was := kbpkg.Default
+	kbpkg.Register(http.NewServeMux(), b.m.A)
+	t.Cleanup(func() { kbpkg.Default = was })
+	b.olderChat(t)
+	slow.Store(true)
+	b.view(t, http.MethodGet, "/transcript", nil)
+	code, out, _ := send(t, http.MethodPost, b.base+"/api/chat/conversations/"+b.conv+"/save", "")
+	b.m.pw.bg.Wait()
+	if code != http.StatusOK {
+		t.Fatalf("save: %d %v", code, out)
+	}
+	path, _ := out["path"].(string)
+	saved, err := os.ReadFile(filepath.Join(b.m.A.Cfg.KBRoot, path))
+	if err != nil || !strings.Contains(string(saved), "## User\n\nbravo two\n") {
+		t.Fatalf("saved %s (%v): %v\n%s", path, out, err, saved)
+	}
+}
+
+// A chat on a piko without the transcript route is filled when it is
+// opened from the one read of the session its transcript is built from.
+func TestAChatOnAnOlderPikoIsFilledFromItsOneRead(t *testing.T) {
+	var older atomic.Bool
+	var reads atomic.Int32
+	b := newStandBedOn(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if older.Load() && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/transcript") {
+				http.NotFound(w, r)
+				return
+			}
+			if older.Load() && sessionRead(r) {
+				reads.Add(1)
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	want := b.olderChat(t)
+	older.Store(true)
+	b.view(t, http.MethodGet, "/transcript", nil)
+	b.m.pw.bg.Wait()
+	if got, beside := thread(b.m, b.conv); got != want || beside != 0 {
+		t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("the session was read %d times", n)
 	}
 }
