@@ -251,4 +251,35 @@ func TestInstallAndUseSaysAFolderTooLong(t *testing.T) {
 	if p := wait(t, m); p.Phase != PhaseFailed || p.Step != PhaseStart || p.Error != "piko could not start: this Studio's folder has too long a path (121 characters, 70 at most)." {
 		t.Fatalf("%+v", p)
 	}
+	// Nothing a try again changes: the dialog offers none.
+	if !m.Progress().Same {
+		t.Errorf("same: %+v", m.Progress())
+	}
+	// Another failure of the start may go otherwise next time.
+	m.StartEndpoint = func(context.Context) error { return errors.New("it did not answer") }
+	call(mux, "POST", "/api/piko/install", `{"useEndpoint":true}`)
+	if p := wait(t, m); p.Phase != PhaseFailed || p.Same {
+		t.Fatalf("%+v", p)
+	}
+}
+
+// Where pw is installed and piko for endpoints cannot start, the offer
+// says why, for Settings, piko; with nothing stopping it, nothing.
+func TestTheOfferSaysPikoCannotStart(t *testing.T) {
+	skipWindows(t)
+	m, mux, _ := installUseBed(t)
+	call(mux, "POST", "/api/piko/install", `{"install":true}`)
+	if p := wait(t, m); p.Phase != PhaseDone {
+		t.Fatalf("%+v", p)
+	}
+	r := httptest.NewRequest("GET", "/api/piko/offer", nil)
+	said := ""
+	m.EndpointNotStarted = func() string { return said }
+	if o := m.State(r); o.NotStarted != "" {
+		t.Fatalf("nothing stops it: %+v", o)
+	}
+	said = "piko could not start: this Studio's folder has too long a path (121 characters, 70 at most)."
+	if o := m.State(r); o.NotStarted != said {
+		t.Fatalf("%+v", o)
+	}
 }

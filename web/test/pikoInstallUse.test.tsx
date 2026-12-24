@@ -139,6 +139,27 @@ describe('a step after the install that failed', () => {
     expect(location.hash).toBe('#view=settings:accounts?open=endpoint')
   })
 
+  // No folder has room for piko's socket, even the short link, because the
+  // computer's name takes it: trying again meets the same, so only Close.
+  it('where piko cannot start for a path that has no room, says why and offers only Close', async () => {
+    const NO_ROOM = "piko could not start: this computer's name (a-build-node-with-a-very-long-name.cluster.example.org, 54 characters) is part of the path of piko's socket, and leaves no room for it even in /run/user/1000/e1a2b3c4d (105 characters, 103 at most)."
+    let offer: Record<string, unknown> = offerWith(ENDPOINT)
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const body = url.startsWith('/api/piko/offer') ? { ...offer, ...(offer.state === 'missing' && url.includes('install=1') ? { install: INSTALL } : {}) }
+        : url === '/api/piko/install' && init?.method === 'POST' ? { phase: 'endpoint' }
+        : url === '/api/piko/install' ? { phase: 'failed', step: 'start', same: true, error: NO_ROOM } : {}
+      return new Response(JSON.stringify(body), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const dialog = await opened()
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and use my endpoint' }))
+    offer = { state: 'ready', signIn: 'endpoint', endpoint: ENDPOINT, notStarted: NO_ROOM }
+    await waitFor(() => expect(dialog).toHaveTextContent(NO_ROOM))
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Use this endpoint' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByTestId('piko-setup-dialog')).toBeNull())
+  })
+
   it('where only the endpoint is given, says it sets piko up', async () => {
     serve(offerWith(ENDPOINT, 'endpoint'), [{ phase: 'start' }, { phase: 'start' }, { phase: 'done' }])
     await opened()

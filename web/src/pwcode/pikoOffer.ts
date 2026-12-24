@@ -71,6 +71,8 @@ export interface PikoOffer {
   /** installed is a pw.exe the Studio does not run until it is chosen in
    *  Settings, Accounts, pw CLI (Windows, in the documented folder). */
   notUsed?: boolean
+  /** Why piko for endpoints cannot start here, where pw is installed. */
+  notStarted?: string
 }
 
 /** Where an install has got to (GET /api/piko/install). */
@@ -83,6 +85,9 @@ export interface PikoInstallProgress {
   step?: string
   /** A failed install left nothing behind. */
   clean?: boolean
+  /** The failed step meets the same however often it is tried (no folder
+   *  with room for piko's socket): no Try again. */
+  same?: boolean
   /** The release being installed: the platform's when Install was pressed. */
   version?: string
   /** What did not happen as asked, by phase. */

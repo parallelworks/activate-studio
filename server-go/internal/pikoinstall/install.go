@@ -132,6 +132,10 @@ type Progress struct {
 	Step string `json:"step,omitempty"`
 	// Clean: a failed install left nothing behind.
 	Clean bool `json:"clean,omitempty"`
+	// Same: the failed step meets the same again however often it is tried
+	// (no folder with room for piko's socket), so the dialog offers no Try
+	// again.
+	Same bool `json:"same,omitempty"`
 	// Version is the release being installed, which may be newer than the
 	// one the dialog showed.
 	Version string `json:"version,omitempty"`

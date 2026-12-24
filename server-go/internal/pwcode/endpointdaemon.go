@@ -76,11 +76,19 @@ type EndpointPathError struct {
 	N, Max int
 	// Why the short link could not be made, where it was the reason.
 	Why string
+	// Link is the short link's path, where even it has no room, and Host
+	// the computer's name that piko's socket carries (HostKey): where the
+	// name takes more of the path than the link, it is what is said.
+	Link, Host string
 }
 
 func (e *EndpointPathError) Error() string {
 	if e.Why != "" {
 		return "piko could not start: this Studio's folder has too long a path, and " + e.Why + "."
+	}
+	if e.Link != "" && len(e.Host) > len(e.Link) {
+		return fmt.Sprintf("piko could not start: this computer's name (%s, %d characters) is part of the path of piko's socket, and leaves no room for it even in %s (%d characters, 103 at most).",
+			e.Host, len(e.Host), e.Link, len(e.Link)+103-e.Max)
 	}
 	return fmt.Sprintf("piko could not start: this Studio's folder has too long a path (%d characters, %d at most).", e.N, e.Max)
 }
@@ -281,6 +289,9 @@ type endpointFields struct {
 	endpointStart    sync.Mutex
 	endpointFailed   error
 	endpointFailedAt time.Time
+	// endpointSaid is why the endpoint daemon's last start failed, "" since
+	// one worked (EndpointNotStarted), read without waiting for a start.
+	endpointSaid atomic.Pointer[string]
 
 	// endpointSock is the endpoint daemon's socket in another package's
 	// tests (TestEndpointSocket).
@@ -370,6 +381,22 @@ func (s *Service) madeEndpoint(method, route string, v any) {
 	s.endpointMade[id] = true
 }
 
+// EndpointNotStarted is why the endpoint daemon cannot answer, as its last
+// start said, or, before any, where no folder has room for its socket: ""
+// where neither, or the Studio runs none.
+func (s *Service) EndpointNotStarted() string {
+	if !s.EndpointsOn() {
+		return ""
+	}
+	if said := s.endpointSaid.Load(); said != nil {
+		return *said
+	}
+	if s.endpointBase() != "" && s.endpointState() == "" {
+		return (&EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState(), Link: s.shortState(), Host: HostKey()}).Error()
+	}
+	return ""
+}
+
 // EnsureEndpoint is the endpoint daemon's status, started if need be.
 func (s *Service) EnsureEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	s.endpointStart.Lock()
@@ -379,8 +406,13 @@ func (s *Service) EnsureEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	}
 	st, err := s.startEndpoint(ctx)
 	s.endpointFailed, s.endpointFailedAt = nil, time.Time{}
+	if err == nil {
+		s.endpointSaid.Store(nil)
+	}
 	if err != nil && ctx.Err() == nil {
 		s.endpointFailed, s.endpointFailedAt = err, time.Now()
+		said := err.Error()
+		s.endpointSaid.Store(&said)
 		if s.ownLog != nil {
 			s.ownLog.Warn("piko: the endpoint's did not start", "err", err.Error())
 		}
@@ -393,7 +425,7 @@ func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	if state == "" {
 		if s.EndpointsOn() && s.endpointBase() != "" {
 			// On, with no folder whose socket path has room.
-			return nil, &EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState()}
+			return nil, &EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState(), Link: s.shortState(), Host: HostKey()}
 		}
 		return nil, &EndpointDaemonError{Why: "this Studio runs none"}
 	}

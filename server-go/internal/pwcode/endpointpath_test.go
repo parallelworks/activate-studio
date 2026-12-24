@@ -145,4 +145,27 @@ func TestTheShortLinksFolderIsTheStudiosOwn(t *testing.T) {
 	if !strings.HasPrefix(err.Error(), "piko could not start: this Studio's folder has too long a path (") {
 		t.Errorf("%q", err)
 	}
+	// Settings, piko says it too, from the start that failed.
+	if got := s.EndpointNotStarted(); got != err.Error() {
+		t.Errorf("not started: %q", got)
+	}
+}
+
+// Where even the short link has no room for piko's socket because the
+// computer's name takes it (the name is part of the socket's name), the
+// name is what is said, not the Studio's folder.
+func TestAComputerNameWithNoRoomIsSaid(t *testing.T) {
+	host := "a-build-node-with-a-very-long-name.cluster.example.org"
+	link := "/run/user/1000/e1a2b3c4d"
+	max := 103 - len("/pw/code-.peer-4194304.sock") - len(host)
+	e := &EndpointPathError{N: 92, Max: max, Link: link, Host: host}
+	want := "piko could not start: this computer's name (a-build-node-with-a-very-long-name.cluster.example.org, 54 characters) is part of the path of piko's socket, and leaves no room for it even in /run/user/1000/e1a2b3c4d (105 characters, 103 at most)."
+	if e.Error() != want {
+		t.Errorf("%q", e.Error())
+	}
+	// A link folder longer than the name: the folder is said, as before.
+	e = &EndpointPathError{N: 92, Max: 27, Link: "/" + strings.Repeat("x", 80), Host: "box"}
+	if !strings.HasPrefix(e.Error(), "piko could not start: this Studio's folder has too long a path (92 characters, 27 at most)") {
+		t.Errorf("%q", e.Error())
+	}
 }
