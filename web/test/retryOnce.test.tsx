@@ -12,7 +12,7 @@ vi.hoisted(() => {
 const now = new Date().toISOString()
 const navigation = { toConversation: () => {}, toNewChat: () => {} }
 const user = { id: 'alex', username: 'alex', name: 'Alex' }
-interface Sent { messages: { role: string; content: string | null; attachment_ids?: string[] }[]; userMessageId: string; parentMessageId: string | null }
+interface Sent { messages: { role: string; content: string | null; attachment_ids?: string[]; history_id?: string }[]; userMessageId: string; parentMessageId: string | null }
 
 /** A chat whose model answers every turn; sent is each turn's request. */
 function chat(messages: ChatMessage[]) {
@@ -40,6 +40,8 @@ function chat(messages: ChatMessage[]) {
 const failed = 'model-a cannot be called right now.'
 const msg = (id: string, role: string, content: string, parentId: string | null, more = {}) => ({ id, role, content, parentId, timestamp: now, ...more }) as unknown as ChatMessage
 const theirs = (s: Sent) => s.messages.filter(m => m.role === 'user').map(m => m.content)
+/** The ids the history's messages of the person's go with (the turn's own has none). */
+const ids = (s: Sent) => s.messages.filter(m => m.role === 'user').map(m => m.history_id)
 
 afterEach(cleanup)
 
@@ -52,7 +54,9 @@ describe('Retry of a message that was not sent', () => {
     ])
     fireEvent.click(await screen.findByRole('button', { name: /Retry/ }))
     await waitFor(() => expect(sent).toHaveLength(1))
-    expect(theirs(sent[0])).toEqual(['bravo after it', 'fail-me alpha'])
+    // The one in place goes with its id, by which the server leaves it out.
+    expect(theirs(sent[0])).toEqual(['fail-me alpha', 'bravo after it', 'fail-me alpha'])
+    expect(ids(sent[0])).toEqual(['f', 'b', undefined])
     expect(sent[0].userMessageId).not.toBe('f')
     expect(sent[0].parentMessageId).toBe('rb')
     const mark = await screen.findByRole('note')
@@ -71,6 +75,7 @@ describe('Retry of a message that was not sent', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Retry/ }))
     await waitFor(() => expect(sent).toHaveLength(1))
     expect(theirs(sent[0])).toEqual(['hello first', 'fail-me alpha'])
+    expect(ids(sent[0])).toEqual(['h', undefined])
     expect(sent[0].messages[sent[0].messages.length - 1].attachment_ids).toEqual(['att1'])
     expect(sent[0].userMessageId).toBe('f')
     expect(sent[0].parentMessageId).toBe('rh')
@@ -106,7 +111,7 @@ describe('Retry of a message that was not sent', () => {
     expect(sent[0].parentMessageId).toBeNull()
   })
 
-  it('a message read back as not sent, sent again already, shows the mark, and is not told to the model', async () => {
+  it('a message read back as not sent, sent again already, shows the mark, and goes with its id for the server to leave out', async () => {
     const sent = chat([
       msg('f', 'user', 'fail-me alpha', null, { notSent: true }),
       msg('b', 'user', 'bravo after it', 'f'),
@@ -120,6 +125,22 @@ describe('Retry of a message that was not sent', () => {
     fireEvent.change(box, { target: { value: 'charlie' } })
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(sent).toHaveLength(1))
-    expect(theirs(sent[0])).toEqual(['bravo after it', 'fail-me alpha', 'charlie'])
+    expect(theirs(sent[0])).toEqual(['fail-me alpha', 'bravo after it', 'fail-me alpha', 'charlie'])
+    expect(ids(sent[0])).toEqual(['f', 'b', 'f2', undefined])
+  })
+
+  it('a message whose reply was stopped before its first word goes as history, as before', async () => {
+    const sent = chat([
+      msg('h', 'user', 'hello first', null),
+      msg('rh', 'assistant', 'hello answered', 'h', { model: 'm' }),
+      msg('s', 'user', 'stopped one', 'rh', { error: 'No reply was saved for this message.' }),
+    ])
+    await screen.findByText('stopped one')
+    const box = screen.getAllByRole('textbox').at(-1)!
+    fireEvent.change(box, { target: { value: 'charlie' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(theirs(sent[0])).toEqual(['hello first', 'stopped one', 'charlie'])
+    expect(ids(sent[0])).toEqual(['h', 's', undefined])
   })
 })
