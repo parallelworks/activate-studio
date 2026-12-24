@@ -131,12 +131,13 @@ func Summary(c *Conversation, own bool) *jsonobj.Object {
 	return o
 }
 
-// Register adds the seven routes.
+// Register adds the eight routes.
 func (rt *Routes) Register(mux *http.ServeMux, h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
 	h("GET /api/chat/conversations", rt.list)
 	h("GET /api/chat/conversations/{id}", rt.get)
 	h("POST /api/chat/conversations", rt.create)
 	h("PATCH /api/chat/conversations/{id}", rt.patch)
+	h("POST /api/chat/conversations/{id}/messages/{message}/dismiss", rt.dismiss)
 	h("POST /api/chat/steer", rt.steer)
 	h("POST /api/chat/conversations/delete", rt.bulkDelete)
 	h("DELETE /api/chat/conversations/{id}", rt.deleteOne)
@@ -242,6 +243,28 @@ func (rt *Routes) patch(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	return reqbody.OK(w, o)
+}
+
+// dismiss puts away a message of the person's that was not sent, in a
+// chat of theirs: the session's view offers it no more, on any browser.
+// The message stays in the chat's record.
+func (rt *Routes) dismiss(w http.ResponseWriter, r *http.Request) error {
+	who, ok := rt.who(w, r)
+	if !ok {
+		return nil
+	}
+	id := r.PathValue("id")
+	if _, err := rt.FindOwn(id, who); err != nil {
+		return err
+	}
+	found, sent := rt.Store.DismissUnsent(id, r.PathValue("message"))
+	switch {
+	case !found:
+		return apierr.New(404, "message not found")
+	case sent:
+		return apierr.New(409, "This message was sent; there is nothing to put away.")
+	}
+	return reqbody.OK(w, reqbody.O("dismissed", true))
 }
 
 func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {

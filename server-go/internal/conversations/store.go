@@ -242,7 +242,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 				// Sent again (a Retry in its place): it may get there now.
 				changed := false
 				if m.Unsent {
-					m.Unsent, m.UnsentIn, m.SentAgainAs, changed = false, "", "", true
+					m.Unsent, m.UnsentIn, m.SentAgainAs, m.Dismissed, changed = false, "", "", false, true
 				}
 				// Edited before anything answered it: its words are the
 				// ones sent now, in its place.
@@ -302,6 +302,31 @@ func sameAttachments(a, b json.RawMessage) bool {
 // code it was for. It stays in the chat, to be sent again.
 func (s *Store) MarkUnsent(conversationID, messageID string) {
 	s.MarkUnsentIn(conversationID, messageID, messageID)
+}
+
+// DismissUnsent puts away a message of the person's that was not sent:
+// it stays in the chat, not sent, and is offered no more. ok is false
+// where there is no such message; sent, where it was sent.
+func (s *Store) DismissUnsent(conversationID, messageID string) (ok, sent bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return false, false
+	}
+	i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" })
+	if i < 0 {
+		return false, false
+	}
+	m := &c.Messages[i]
+	if !m.Unsent {
+		return true, true
+	}
+	if !m.Dismissed {
+		m.Dismissed = true
+		s.persist()
+	}
+	return true, false
 }
 
 // MarkUnsentIn is MarkUnsent for a message that went with the turn whose

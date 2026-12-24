@@ -250,7 +250,7 @@ func (s *Store) SentAgain(conversationID string, ids []string) {
 	changed := false
 	for i := range c.Messages {
 		if m := &c.Messages[i]; m.Unsent && slices.Contains(ids, m.ID) {
-			m.Unsent, m.UnsentIn, changed = false, "", true
+			m.Unsent, m.UnsentIn, m.Dismissed, changed = false, "", false, true
 		}
 	}
 	if changed {

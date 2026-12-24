@@ -60,6 +60,7 @@ import { usePlatformModels } from './session/usePlatformModels'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
 import { NotSent, unsentOf, type Unsent } from './session/NotSent'
+import { dismissUnsent, resendThroughStream } from './session/resendUnsent'
 
 import { needsActivate } from '../accounts'
 import { NeedsActivate } from '../components/NeedsActivate'
@@ -370,6 +371,20 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     if (took && listsUnsent) reread()
     return took
   }, [page.send, listsUnsent, reread])
+  // A message with files goes through the chat's stream with them; one
+  // put away is kept so by the chat. Either way the record is read anew.
+  const resend = useCallback(async (m: Unsent) => {
+    if (!conversationId) return false
+    const took = await resendThroughStream(conversationId, m)
+    reread()
+    return took
+  }, [conversationId, reread])
+  const dismiss = useCallback(async (m: Unsent) => {
+    if (!conversationId) return false
+    const done = await dismissUnsent(conversationId, m.id)
+    if (done) reread()
+    return done
+  }, [conversationId, reread])
   const stored = useMemo(() => {
     if (detail) return undefined
     const said = first ?? pending
@@ -580,7 +595,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   <EndpointStopNotice conversationId={conversationId} sessionId={sessionId} inComposer />
                   {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
-                  {detail && <NotSent messages={unsent} send={send} disabled={state.disabled} />}
+                  {detail && <NotSent messages={unsent} send={send} resend={resend} dismiss={dismiss} disabled={state.disabled} />}
                   <ComposerImages images={composerImages.images} onRemove={composerImages.remove} />
                   {notes}
                 </>,

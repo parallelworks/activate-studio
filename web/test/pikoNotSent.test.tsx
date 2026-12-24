@@ -24,17 +24,37 @@ const detail = {
 }
 const msg = (id: string, role: string, content: string, parentId: string | null, more = {}) => ({ id, role, content, parentId, timestamp: now, ...more })
 
+/** What the chat's stream and its record were asked besides the session. */
+interface Asked { streamed: Record<string, unknown>[]; dismissed: string[]; streamSays: string }
+
 /** The Studio, with the chat's record as given; sent is what the view sent the session. */
-function studio(messages: unknown[]) {
+function studio(messages: unknown[], asked: Asked = { streamed: [], dismissed: [], streamSays: 'event: pwcode\ndata: {}\n\nevent: delta\ndata: {"content":"Alpha."}\n\n' }) {
   const sent: string[] = []
-  // What the server keeps: a message sent from the view with F's words names F sent again.
-  const record = () => sent.includes('fail-me alpha')
-    ? [...messages.map(m => ((m as { id: string }).id === 'f1' ? { ...(m as object), sentAgainAs: 'pwu-9' } : m)), msg('pwu-9', 'user', 'fail-me alpha', null)]
-    : messages
+  // What the server keeps: a message sent with F's words (and files) names F sent
+  // again; one put away is marked so.
+  const record = () => {
+    const again = sent.includes('fail-me alpha') || (asked.streamed.length > 0 && asked.streamSays.includes('event: delta'))
+    const kept = messages.map(m => {
+      const x = m as { id: string }
+      if (x.id === 'f1' && again) return { ...x, sentAgainAs: 'pwu-9' }
+      if (asked.dismissed.includes(x.id)) return { ...x, dismissed: true }
+      return m
+    })
+    return again ? [...kept, msg('pwu-9', 'user', 'fail-me alpha', null)] : kept
+  }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
     const path = new URL(req.url, 'http://studio.example').pathname
+    if (path === '/api/chat/stream' && req.method === 'POST') {
+      asked.streamed.push(await req.json() as Record<string, unknown>)
+      return new Response(asked.streamSays, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    const put = path.match(/^\/api\/chat\/conversations\/c1\/messages\/([^/]+)\/dismiss$/)
+    if (put && req.method === 'POST') {
+      asked.dismissed.push(decodeURIComponent(put[1]))
+      return json({ dismissed: true })
+    }
     if (path === '/api/code/machines/studio/sessions/s1/messages' && req.method === 'POST') {
       sent.push(((await req.json()) as { text: string }).text)
       return json({ turnId: 't2' })
@@ -108,15 +128,73 @@ describe("a piko chat's message that did not reach piko", () => {
     expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull()
   }, 15000)
 
-  it('is not offered, for now, where it had files: the view sends words only', async () => {
-    studio([
-      msg('f1', 'user', 'fail-me alpha', null, { unsent: true, attachments: [{ id: 'att1', filename: 'notes.txt', contentType: 'text/plain', size: 3, uploadedAt: now }] }),
-      msg('b1', 'user', 'bravo after it', 'f1'),
-      msg('pwc-1', 'assistant', 'Bravo answered.', 'b1', { model: 'piko' }),
-    ])
+  const withFiles = () => [
+    msg('f1', 'user', 'fail-me alpha', null, { unsent: true, attachments: [{ id: 'att1', filename: 'notes.txt', contentType: 'text/plain', size: 3, uploadedAt: now }] }),
+    msg('b1', 'user', 'bravo after it', 'f1'),
+    msg('pwc-1', 'assistant', 'Bravo answered.', 'b1', { model: 'piko' }),
+  ]
+
+  it('with files, names them, and its Retry sends it through the chat\'s stream with them, at the end, once', async () => {
+    const asked: Asked = { streamed: [], dismissed: [], streamSays: 'event: pwcode\ndata: {}\n\nevent: delta\ndata: {"content":"Alpha."}\n\n' }
+    const sent = studio(withFiles(), asked)
+    view()
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    expect(within(card).getByText('fail-me alpha')).toBeInTheDocument()
+    expect(within(within(card).getByRole('list', { name: 'Files' })).getByText('notes.txt')).toBeInTheDocument()
+    expect(within(card).getByText('Not sent. Retry sends it, with its files, at the end of this session.')).toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(asked.streamed).toHaveLength(1))
+    const body = asked.streamed[0] as { conversationId: string; parentMessageId: string; userMessageId: string; opensSession: boolean; messages: { role: string; content: string; attachment_ids: string[] }[] }
+    expect(body.conversationId).toBe('c1')
+    expect(body.parentMessageId).toBe('pwc-1')
+    expect(body.userMessageId).toBeTruthy()
+    expect(body.opensSession).toBe(true)
+    expect(body.messages).toEqual([{ role: 'user', content: 'fail-me alpha', attachment_ids: ['att1'] }])
+    // Not by the session's own send, which has no files.
+    expect(sent).toEqual([])
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull())
+    expect(asked.streamed).toHaveLength(1)
+  }, 15000)
+
+  it('with files, stays where the stream says it was not sent', async () => {
+    const asked: Asked = { streamed: [], dismissed: [], streamSays: 'event: pwcode\ndata: {}\n\nevent: error\ndata: {"message":"piko could not be reached","kind":"pwcode"}\n\n' }
+    studio(withFiles(), asked)
+    view()
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(asked.streamed).toHaveLength(1))
+    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Not sent' })).getByRole('button', { name: 'Retry' })).not.toBeDisabled())
+    expect(screen.getByRole('group', { name: 'Not sent' })).toBeInTheDocument()
+  }, 15000)
+
+  it('with files, stays where the stream closes with nothing said: it may never have left', async () => {
+    const asked: Asked = { streamed: [], dismissed: [], streamSays: '' }
+    studio(withFiles(), asked)
+    view()
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(asked.streamed).toHaveLength(1))
+    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Not sent' })).getByRole('button', { name: 'Retry' })).not.toBeDisabled())
+    await new Promise(r => setTimeout(r, 300))
+    expect(screen.getByRole('group', { name: 'Not sent' })).toBeInTheDocument()
+  }, 15000)
+
+  it('Dismiss puts it away, kept by the chat: the chat opened again shows no card, and nothing was sent', async () => {
+    const asked: Asked = { streamed: [], dismissed: [], streamSays: '' }
+    const sent = studio(withFiles(), asked)
+    view()
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    fireEvent.click(within(card).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(asked.dismissed).toEqual(['f1']))
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull())
+    // Opened again, in this browser or another: the record says it was put away.
+    cleanup()
+    forgetChat('c1')
     view()
     await screen.findByText('Bravo answered.', undefined, { timeout: 5000 })
     expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull()
+    expect(sent).toEqual([])
+    expect(asked.streamed).toEqual([])
   }, 15000)
 
   it('is not offered where the record already holds it sent after it (a chat from before sentAgainAs)', async () => {
