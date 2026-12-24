@@ -300,6 +300,11 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 		if err != nil || !d.IsDir() {
 			return nil
 		}
+		// A fill whose context ended (the server stopping) writes no more
+		// folders: its caller's write is stopped partway, not done.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		dbFile := filepath.Join(dir, "db.db")
 		if _, err := os.Stat(dbFile); err != nil {
 			return nil
@@ -390,6 +395,14 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 		// gufi_sqlite3; where that fails they keep their text alone.
 		if len(withVecs) > 0 {
 			if err := VecShards(ctx, o.GufiSqlite3, withVecs); err != nil {
+				// A gufi_sqlite3 the stop killed is a stop, not vectors
+				// that could not be written.
+				if cerr := ctx.Err(); cerr != nil {
+					for _, t := range tmps {
+						os.Remove(t.tmp)
+					}
+					return cerr
+				}
 				if st.VectorError == "" {
 					st.VectorError = err.Error()
 				}
