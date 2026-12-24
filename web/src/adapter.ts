@@ -18,6 +18,7 @@ import { handFirstMessage } from './pwcode/firstMessage'
 import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ownModel'
 import { firstMessageStart } from './pwcode/newChatStart'
 import { askedAgent, askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
+import { chatMade } from './pwcode/session/carryComposer'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
 import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
@@ -535,7 +536,7 @@ export function createStudioAdapter(): ChatAdapter {
         }
         return json<Awaited<ReturnType<ChatAdapter['conversations']['create']>>>(r)
       }).then(c => {
-        if (c?.id) newConversation(c.id)
+        if (c?.id) { newConversation(c.id); chatMade(c.id) }
         return c
       }),
       rename: async (id, title) => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, {
