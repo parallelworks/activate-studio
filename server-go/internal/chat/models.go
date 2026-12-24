@@ -734,6 +734,11 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		default:
 			return apierr.New(400, "which is endpoint or activate")
 		}
+		// The person removed the Studio's endpoint: piko's entry of it goes
+		// too.
+		if which != "activate" && owner == modelkeys.SingleOwner {
+			m.removePikoEndpoint()
+		}
 		m.LLM.InvalidateProbes()
 		m.listings.clear()
 		m.A.Providers.ForgetCredential(owner)

@@ -29,7 +29,10 @@ const (
 	StateHidden  = "hidden"
 	StateMissing = "missing"
 	StateNoModel = "no-model"
-	StateReady   = "ready"
+	// StateEndpoint: piko is here, nothing answers it yet, and the Studio
+	// has an endpoint of its own to give it.
+	StateEndpoint = "endpoint"
+	StateReady    = "ready"
 )
 
 // Offer is GET /api/piko/offer: whether piko is here, and its next step.
@@ -41,6 +44,12 @@ type Offer struct {
 	Path      *PathLine `json:"path,omitempty"`
 	OtherPiko string    `json:"otherPiko,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
+	// SignIn is how piko answers once ready: "pw" (the pw CLI's ACTIVATE
+	// sign-in) or "endpoint" (an entry of its own list).
+	SignIn string `json:"signIn,omitempty"`
+	// Endpoint is the Studio's own endpoint, by its host, where piko could
+	// take it.
+	Endpoint *studioOffered `json:"endpoint,omitempty"`
 }
 
 // Found is a pw the Studio uses.
@@ -71,11 +80,28 @@ type Module struct {
 	// Home and Getenv stand in for the account's in tests.
 	Home   string
 	Getenv func(string) string
+	// Base stands in for INDEX_BASE in tests.
+	Base string
+	// keychainHere: tests take the macOS way on any system.
+	keychainHere bool
+
+	// The background changes to piko's entry of the Studio's endpoint.
+	followMu   sync.Mutex
+	following  bool
+	followNext func(context.Context) error
+	// followRemoving: the change waiting is the person's removal.
+	followRemoving bool
+	followIdle     chan struct{}
+	followErr      string
+	sums           map[string]string
 
 	// Shown, FindPW and Connected read the Studio; tests replace them.
 	Shown     func(r *http.Request) bool
 	FindPW    func() string
 	Connected func(r *http.Request) bool
+	// StudioEndpoint is the Studio's own endpoint as piko can take it, nil
+	// for none.
+	StudioEndpoint func() *StudioEndpoint
 	// Choose keeps where the pw CLI is, as Settings, Accounts, pw CLI does.
 	Choose func(path string) error
 	Log    func(msg string, args ...any)
@@ -192,8 +218,14 @@ func (m *Module) State(r *http.Request) Offer {
 	if m.Connected(r) {
 		// Signed in as today: the Studio's chat is piko's, and nothing here
 		// changes it.
-		o.State = StateReady
+		o.State, o.SignIn = StateReady, "pw"
 		return o
+	}
+	if list, _ := m.Endpoints(); len(list) > 0 {
+		// An entry of piko's own list answers, with no sign-in.
+		o.State, o.SignIn = StateReady, "endpoint"
+	} else if so := m.studioOffered(); so != nil {
+		o.State, o.Endpoint = StateEndpoint, so
 	}
 	if v := o.Installed.Version; v != "" && OlderThan(v, Oldest.PW) {
 		o.Reason = "This Studio needs pw " + Oldest.PW + " or newer for piko; " + found + " is " + v + "."
@@ -205,7 +237,7 @@ func (m *Module) State(r *http.Request) Offer {
 // cannot answer yet.
 func (m *Module) Offered(r *http.Request) bool {
 	s := m.State(r).State
-	return s == StateMissing || s == StateNoModel
+	return s == StateMissing || s == StateNoModel || s == StateEndpoint
 }
 
 // loginShellPW is a pw on the login shell's PATH, read at most every five
@@ -502,6 +534,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 
 // Routes serves m's routes on mux.
 func (m *Module) Routes(mux *http.ServeMux) {
+	m.endpointRoutes(mux)
 	mux.HandleFunc("GET /api/piko/offer", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		o := m.State(r)

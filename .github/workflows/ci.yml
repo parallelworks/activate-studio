@@ -550,6 +550,7 @@ jobs:
         working-directory: server-go
         env:
           PIKO_REAL_PLATFORM: activate.parallel.works
+          PIKO_REAL_KEYCHAIN: "1"
         run: go test -v -count=1 -run '^TestRealPlatform$' ./internal/pikoinstall
       # The endpoint daemon with that pw: whether ps -E reads its
       # environment here, as the log says, and that it is used either way.

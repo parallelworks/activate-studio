@@ -1,0 +1,797 @@
+package pikoinstall
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
+)
+
+// Endpoint is one entry of piko's own list (pw's
+// $XDG_CONFIG_HOME/pw/inference-servers.json), those made in a terminal
+// too. Its token is never read, only where it is kept.
+type Endpoint struct {
+	Name   string   `json:"name"`
+	URL    string   `json:"url"`
+	Host   string   `json:"host"`
+	Models []string `json:"models,omitempty"`
+	// Token is where its token is kept: "file", "keychain", "env", or ""
+	// for none, or a way the Studio does not know.
+	Token string `json:"token,omitempty"`
+	// Ours: the Studio made it, so the Studio may change or remove it; it
+	// changes no other.
+	Ours bool `json:"ours,omitempty"`
+	// raw is URL as the list has it, a name and password in it included;
+	// URL leaves those out.
+	raw string
+}
+
+// StudioEndpoint is the Studio's own endpoint as piko can take it.
+type StudioEndpoint struct {
+	URL    string
+	Token  string
+	Models []string
+	// Why is the setting piko cannot take, "" where it takes them all.
+	Why string
+	// Kept: the Studio keeps the key itself, on this computer; a key it
+	// holds only for now is kept on this computer by handing it to piko.
+	Kept bool
+}
+
+// Host is e's address without its path.
+func (e StudioEndpoint) Host() string { return hostOf(e.URL) }
+
+// handed is what the Studio keeps of an entry it made.
+type handed struct {
+	URL string `json:"url"`
+	// Token is "file" (File holds it), "keychain", or "" for none.
+	Token string `json:"token,omitempty"`
+	File  string `json:"file,omitempty"`
+	// Studio: it is the Studio's own endpoint, which changes with it.
+	Studio bool      `json:"studio,omitempty"`
+	At     time.Time `json:"at"`
+	// Remove: the person removed the Studio's endpoint and piko's entry is
+	// still to go, which the next start does if this one did not.
+	Remove bool `json:"remove,omitempty"`
+}
+
+// TokenService is the credential-store service piko keeps an endpoint's
+// token under, each under an account of piko's own choosing (an id, not the
+// entry's name). piko's own commands read, rotate and remove it.
+const TokenService = "pw-code-inference"
+
+var (
+	nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
+	listMu sync.Mutex
+)
+
+// configHome is where pw keeps its settings.
+func (m *Module) configHome() string {
+	if d := m.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(d) {
+		return d
+	}
+	return filepath.Join(m.Home, ".config")
+}
+
+// ListFile is piko's list of endpoints for pw's piko.
+func (m *Module) ListFile() string {
+	return filepath.Join(m.configHome(), "pw", "inference-servers.json")
+}
+
+// pikoDir is the Studio's own folder for piko: its token files and what it
+// handed over.
+func (m *Module) pikoDir() string {
+	base := ""
+	if m.A != nil {
+		base = m.A.Cfg.IndexBase
+	}
+	if m.Base != "" {
+		base = m.Base
+	}
+	if base == "" {
+		return ""
+	}
+	if b, err := filepath.Abs(base); err == nil {
+		base = b
+	}
+	return filepath.Join(base, "piko")
+}
+
+func (m *Module) receiptFile() string { return filepath.Join(m.pikoDir(), "endpoints.json") }
+
+func (m *Module) readHanded() map[string]handed {
+	out := map[string]handed{}
+	if m.pikoDir() == "" {
+		return out
+	}
+	if b, err := os.ReadFile(m.receiptFile()); err == nil {
+		_ = json.Unmarshal(b, &out)
+	}
+	return out
+}
+
+func (m *Module) writeHanded(h map[string]handed) error {
+	b, _ := json.MarshalIndent(h, "", "  ")
+	return writeFileAtomic(m.receiptFile(), append(b, '\n'), 0o700, 0o600)
+}
+
+// Endpoints is piko's list, with the Studio's marked. A list that is not
+// there is empty.
+func (m *Module) Endpoints() ([]Endpoint, error) {
+	b, err := os.ReadFile(m.ListFile())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var raw map[string]struct {
+		URL        string `json:"url"`
+		APIKeyFile string `json:"apiKeyFile"`
+		APIKeyEnv  string `json:"apiKeyEnv"`
+		Models     []struct {
+			ID string `json:"id"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return nil, fmt.Errorf("%s could not be read: %v", m.ListFile(), err)
+	}
+	ours := m.readHanded()
+	out := make([]Endpoint, 0, len(raw))
+	for name, r := range raw {
+		e := Endpoint{Name: name, URL: withoutUser(r.URL), Host: hostOf(r.URL), raw: r.URL}
+		for _, md := range r.Models {
+			if md.ID != "" {
+				e.Models = append(e.Models, md.ID)
+			}
+		}
+		switch {
+		case r.APIKeyFile != "":
+			e.Token = "file"
+		case r.APIKeyEnv != "":
+			e.Token = "env"
+		}
+		if h, ok := ours[name]; ok && h.URL == e.raw {
+			e.Ours = true
+			if h.Token == "keychain" {
+				e.Token = "keychain"
+			}
+		}
+		out = append(out, e)
+	}
+	slices.SortFunc(out, func(a, b Endpoint) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// Handed is the entry the Studio made of its own endpoint, "" for none.
+func (m *Module) Handed() string {
+	list, _ := m.Endpoints()
+	h := m.readHanded()
+	for _, e := range list {
+		if e.Ours && h[e.Name].Studio {
+			return e.Name
+		}
+	}
+	return ""
+}
+
+// keychain is whether a token goes in the credential store: on macOS,
+// unless STUDIO_PIKO_TOKEN=file. Elsewhere a file, since a Linux desktop
+// often has no store a daemon can reach.
+func (m *Module) keychain() bool {
+	if m.Getenv("STUDIO_PIKO_TOKEN") == "file" {
+		return false
+	}
+	return runtime.GOOS == "darwin" || m.keychainHere
+}
+
+// Hand gives the Studio's endpoint to piko, as a new entry named after its
+// host (or name): a name already in the list is never overwritten. It
+// returns the entry's name.
+func (m *Module) Hand(ctx context.Context, e StudioEndpoint, name string) (string, error) {
+	if e.Why != "" {
+		return "", fmt.Errorf("piko cannot take this endpoint: %s", e.Why)
+	}
+	if hostOf(e.URL) == "" {
+		return "", errors.New("the Studio has no endpoint address to give piko")
+	}
+	if p, _ := url.Parse(e.URL); p.User != nil {
+		return "", errors.New("piko cannot take this endpoint: its address has a name and password in it")
+	}
+	listMu.Lock()
+	defer listMu.Unlock()
+	if have := m.Handed(); have != "" {
+		// Handed again: what piko has is made what the endpoint is now, and
+		// a removal still waiting is replaced by it.
+		m.followMu.Lock()
+		if m.followRemoving {
+			m.followNext, m.followRemoving = nil, false
+		}
+		m.followMu.Unlock()
+		// Handed again, the key is given again whatever piko is thought to
+		// hold: an item removed by hand in Keychain Access, say.
+		m.setSum(have, "")
+		if all := m.readHanded(); all[have].Remove {
+			h := all[have]
+			h.Remove = false
+			all[have] = h
+			m.writeHanded(all)
+		}
+		err := m.follow(ctx, &e)
+		m.followed(err, "piko still has this endpoint as it was before")
+		return have, err
+	}
+	list, err := m.Endpoints()
+	if err != nil {
+		return "", err
+	}
+	taken := map[string]bool{}
+	for _, x := range list {
+		taken[x.Name] = true
+	}
+	if name != "" {
+		if !nameRe.MatchString(name) {
+			return "", fmt.Errorf("%q cannot name an endpoint: lower-case letters, digits, dots, dashes and underscores, at most 40", name)
+		}
+		if taken[name] {
+			return "", fmt.Errorf("piko has an endpoint called %s already, so it was left as it is; choose another name", name)
+		}
+	} else {
+		name = freeName(nameFor(e.URL), taken)
+	}
+	err = m.add(ctx, name, e, true)
+	m.followed(err, "piko was not given this endpoint")
+	return name, err
+}
+
+// add makes entry name of e, keeping its token as this computer does.
+func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio bool) error {
+	if m.pikoDir() == "" {
+		return errors.New("this Studio has no folder of its own (INDEX_BASE) to keep what it gives piko")
+	}
+	args := []string{"add", "--url", e.URL}
+	for _, md := range e.Models {
+		args = append(args, "--model", md)
+	}
+	h := handed{URL: e.URL, Studio: studio, At: time.Now().UTC()}
+	stdin := ""
+	switch {
+	case e.Token == "":
+	case m.keychain():
+		args = append(args, "--api-key")
+		h.Token, stdin = "keychain", e.Token+"\n"
+	default:
+		f, err := m.writeToken(name, e.Token)
+		if err != nil {
+			return err
+		}
+		args = append(args, "--api-key-file", f)
+		h.Token, h.File = "file", f
+	}
+	args = append(args, name)
+	if err := m.inference(ctx, stdin, args...); err != nil {
+		if h.File != "" {
+			os.Remove(h.File)
+		}
+		return err
+	}
+	all := m.readHanded()
+	all[name] = h
+	if err := m.writeHanded(all); err != nil {
+		return err
+	}
+	m.setSum(name, sumOf(e))
+	return nil
+}
+
+// Remove takes entry name out of piko's list, with its token: only an
+// entry the Studio made.
+func (m *Module) Remove(ctx context.Context, name string) error {
+	listMu.Lock()
+	defer listMu.Unlock()
+	return m.remove(ctx, name)
+}
+
+func (m *Module) remove(ctx context.Context, name string) error {
+	all := m.readHanded()
+	h, ok := all[name]
+	list, err := m.Endpoints()
+	if err != nil {
+		return err
+	}
+	in := slices.IndexFunc(list, func(e Endpoint) bool { return e.Name == name })
+	if !ok || (in >= 0 && !list[in].Ours) {
+		return fmt.Errorf("the Studio did not make piko's endpoint %s, so it leaves it as it is: remove it in a terminal with `pw piko inference-servers remove %s`", name, name)
+	}
+	if in >= 0 {
+		if err := m.inference(ctx, "", "remove", name); err != nil {
+			return err
+		}
+	}
+	// A token in the Keychain is piko's own item, which its remove takes
+	// away with the entry.
+	if h.File != "" && filepath.Dir(h.File) == m.tokenDir() {
+		if err := os.Remove(h.File); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	delete(all, name)
+	m.setSum(name, "")
+	return m.writeHanded(all)
+}
+
+// Follow makes the entry of the Studio's endpoint what the endpoint is now:
+// a new token replaces piko's, a new address or models make the entry
+// again under its name. With no endpoint left, the entry goes.
+//
+// An endpoint the Studio cannot read now (nil: a vault that does not open,
+// a key expired) is not one the person removed: the entry stays as it is.
+// Only RemoveHanded, on the person's own removal, takes it away.
+func (m *Module) Follow(ctx context.Context, e *StudioEndpoint) error {
+	listMu.Lock()
+	defer listMu.Unlock()
+	return m.follow(ctx, e)
+}
+
+func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
+	name := m.Handed()
+	if name == "" || e == nil {
+		return nil
+	}
+	if e.Why != "" {
+		return fmt.Errorf("piko cannot take the endpoint as it is now: %s", e.Why)
+	}
+	if hostOf(e.URL) == "" {
+		return nil
+	}
+	if m.sumOf(name) == sumOf(*e) {
+		return nil
+	}
+	h := m.readHanded()[name]
+	list, err := m.Endpoints()
+	if err != nil {
+		return err
+	}
+	cur := list[slices.IndexFunc(list, func(x Endpoint) bool { return x.Name == name })]
+	sameModels := slices.Equal(cur.Models, e.Models) || (len(e.Models) == 0 && cur.Models == nil)
+	if cur.raw == e.URL && sameModels && (h.Token == "") == (e.Token == "") {
+		if err := m.rotate(ctx, name, h, e.Token); err != nil {
+			return fmt.Errorf("piko still has the key from before: %w", err)
+		}
+		m.setSum(name, sumOf(*e))
+		return nil
+	}
+	if err := m.remove(ctx, name); err != nil {
+		return fmt.Errorf("piko still has this endpoint as it was before: %w", err)
+	}
+	if err := m.add(ctx, name, *e, true); err != nil {
+		return fmt.Errorf("piko no longer has this endpoint: %w", err)
+	}
+	return nil
+}
+
+// RemoveHanded takes away the entry the Studio made of its own endpoint:
+// on the person's removal of that endpoint, and nothing else.
+func (m *Module) RemoveHanded(ctx context.Context) error {
+	listMu.Lock()
+	defer listMu.Unlock()
+	name := m.Handed()
+	if name == "" {
+		return nil
+	}
+	if err := m.remove(ctx, name); err != nil {
+		return fmt.Errorf("piko still has this endpoint: %w", err)
+	}
+	return nil
+}
+
+// FollowLater is Follow after the change that calls it, in the background:
+// one at a time, each reading the endpoint as it is when it runs, so the
+// newest state wins and a save waits for no piko command.
+//
+// A removal still waiting is replaced only by an endpoint there to follow
+// (one saved after it), never by the change that the removal itself
+// brings, which finds none.
+func (m *Module) FollowLater(get func() *StudioEndpoint) {
+	there := get() != nil
+	m.followMu.Lock()
+	removing := m.followRemoving
+	m.followMu.Unlock()
+	if removing && !there {
+		return
+	}
+	m.later(false, func(ctx context.Context) error {
+		e := get()
+		if removing && e != nil {
+			m.noteRemove(false)
+		}
+		return m.Follow(ctx, e)
+	})
+}
+
+// RemoveHandedLater is RemoveHanded in the background, as FollowLater. It
+// is noted beside the receipt first, so a Studio stopped before it ran
+// does it at its next start (RemoveNoted).
+func (m *Module) RemoveHandedLater() {
+	m.noteRemove(true)
+	m.later(true, m.removeIfNoted)
+}
+
+// removeIfNoted is the removal in the background: only while it is still
+// noted, so a hand-over made since keeps its entry.
+func (m *Module) removeIfNoted(ctx context.Context) error {
+	listMu.Lock()
+	defer listMu.Unlock()
+	name := m.Handed()
+	if name == "" || !m.readHanded()[name].Remove {
+		return nil
+	}
+	if err := m.remove(ctx, name); err != nil {
+		return fmt.Errorf("piko still has this endpoint: %w", err)
+	}
+	return nil
+}
+
+// RemoveNoted does a removal a Studio stopped before it was done.
+func (m *Module) RemoveNoted() {
+	for _, h := range m.readHanded() {
+		if h.Studio && h.Remove {
+			m.later(true, m.removeIfNoted)
+			return
+		}
+	}
+}
+
+// noteRemove marks the Studio's entry as to be removed, or not.
+func (m *Module) noteRemove(on bool) {
+	listMu.Lock()
+	defer listMu.Unlock()
+	all := m.readHanded()
+	for name, h := range all {
+		if h.Studio && h.Remove != on {
+			h.Remove = on
+			all[name] = h
+			if err := m.writeHanded(all); err != nil {
+				m.log("piko: the removal of its entry could not be noted", "error", err)
+			}
+			return
+		}
+	}
+}
+
+// holdFollow, in tests, holds each background change at its start.
+var holdFollow func()
+
+func (m *Module) later(removing bool, op func(context.Context) error) {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	m.followNext, m.followRemoving = op, removing
+	if m.following {
+		return
+	}
+	m.following = true
+	m.followIdle = make(chan struct{})
+	go func() {
+		for {
+			m.followMu.Lock()
+			op := m.followNext
+			m.followNext, m.followRemoving = nil, false
+			if op == nil {
+				m.following = false
+				close(m.followIdle)
+				m.followMu.Unlock()
+				return
+			}
+			m.followMu.Unlock()
+			if holdFollow != nil {
+				holdFollow()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			err := op(ctx)
+			cancel()
+			m.followed(err, "")
+			if err != nil {
+				m.log("piko: its entry of the Studio's endpoint did not follow it", "error", err)
+			}
+		}
+	}()
+}
+
+// followed keeps how the last change to piko's entry went, said where the
+// Studio's endpoint is shown until one works.
+func (m *Module) followed(err error, what string) {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	if err == nil {
+		m.followErr = ""
+		return
+	}
+	m.followErr = err.Error()
+	if what != "" && !strings.HasPrefix(m.followErr, "piko ") {
+		m.followErr = what + ": " + m.followErr
+	}
+}
+
+// FollowError is the last change to piko's entry that did not work, "" for
+// none.
+func (m *Module) FollowError() string {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	return m.followErr
+}
+
+// Settled waits for the background changes, at most d; false if they are
+// still running.
+func (m *Module) Settled(d time.Duration) bool {
+	m.followMu.Lock()
+	idle := m.followIdle
+	running := m.following
+	m.followMu.Unlock()
+	if !running {
+		return true
+	}
+	select {
+	case <-idle:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// sumOf is what an endpoint handed to piko is, for telling a change: kept
+// in memory alone.
+func sumOf(e StudioEndpoint) string {
+	h := sha256.Sum256([]byte(e.URL + "\x00" + strings.Join(e.Models, "\x00") + "\x00" + e.Token))
+	return hex.EncodeToString(h[:])
+}
+
+func (m *Module) sumOf(name string) string {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	return m.sums[name]
+}
+
+func (m *Module) setSum(name, sum string) {
+	m.followMu.Lock()
+	defer m.followMu.Unlock()
+	if m.sums == nil {
+		m.sums = map[string]string{}
+	}
+	m.sums[name] = sum
+}
+
+// rotate gives entry name the token now: the file rewritten, or piko's own
+// auth command with it on stdin.
+func (m *Module) rotate(ctx context.Context, name string, h handed, token string) error {
+	switch h.Token {
+	case "file":
+		_, err := m.writeToken(name, token)
+		return err
+	case "keychain":
+		return m.inference(ctx, token+"\n", "auth", name)
+	}
+	return nil
+}
+
+func (m *Module) tokenDir() string { return filepath.Join(m.pikoDir(), "tokens") }
+
+// writeToken keeps token in a file only the person can read (0600), in a
+// folder only they can open (0700), written in one move.
+func (m *Module) writeToken(name, token string) (string, error) {
+	f := filepath.Join(m.tokenDir(), name)
+	return f, writeFileAtomic(f, []byte(token+"\n"), 0o700, 0o600)
+}
+
+func writeFileAtomic(f string, b []byte, dirMode, mode os.FileMode) error {
+	dir := filepath.Dir(f)
+	if err := os.MkdirAll(dir, dirMode); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, dirMode); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), f)
+}
+
+// inference runs `pw piko inference-servers <args>`, stdin its standard
+// input, with none of the Studio's keys or platform variables in its
+// environment: what it is given is the whole of what it learns.
+func (m *Module) inference(ctx context.Context, stdin string, args ...string) error {
+	pw := ""
+	if m.FindPW != nil {
+		pw = m.FindPW()
+	}
+	if pw == "" {
+		return errors.New("piko is not on this computer")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, pw, append([]string{"piko", "inference-servers"}, args...)...)
+	cmd.Env = m.commandEnv()
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.WaitDelay = WaitDelay
+	ownSession(cmd)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		if ctx.Err() != nil {
+			return fmt.Errorf("piko did not answer within 30 s: %s", strings.Join(args[:1], " "))
+		}
+		return fmt.Errorf("piko refused it: %s", lastLine(out.String(), err))
+	}
+	return nil
+}
+
+// commandEnv is what a piko command the Studio runs is given.
+func (m *Module) commandEnv() []string {
+	var env []string
+	for _, k := range []string{"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+		if v := m.Getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	if m.Getenv("HOME") == "" && m.Home != "" {
+		env = append(env, "HOME="+m.Home)
+	}
+	return env
+}
+
+// lastLine is the last thing piko said, without its time and level.
+func lastLine(s string, err error) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if j := strings.Index(l, "[ERROR] "); j >= 0 {
+			return l[j+len("[ERROR] "):]
+		}
+	}
+	if l := strings.TrimSpace(lines[len(lines)-1]); l != "" {
+		return l
+	}
+	return err.Error()
+}
+
+func hostOf(u string) string {
+	p, err := url.Parse(u)
+	if err != nil || (p.Scheme != "http" && p.Scheme != "https") {
+		return ""
+	}
+	return p.Host
+}
+
+// nameFor is a list name from an endpoint's address: its host's first
+// label, as piko's names go.
+func nameFor(u string) string {
+	h := strings.ToLower(hostOf(u))
+	if i := strings.LastIndexByte(h, ':'); i > 0 && !strings.Contains(h[i:], "]") {
+		h = h[:i]
+	}
+	h = strings.Trim(h, "[]")
+	if net := strings.Split(h, "."); len(net) > 0 && net[0] != "" && !isNumber(net[0]) {
+		h = net[0]
+	} else {
+		h = "endpoint"
+	}
+	h = regexp.MustCompile(`[^a-z0-9._-]+`).ReplaceAllString(h, "-")
+	if !nameRe.MatchString(h) {
+		h = "endpoint"
+	}
+	return h
+}
+
+func isNumber(s string) bool { _, err := strconv.Atoi(s); return err == nil }
+
+func freeName(base string, taken map[string]bool) string {
+	if !taken[base] {
+		return base
+	}
+	for i := 2; ; i++ {
+		if n := base + "-" + strconv.Itoa(i); !taken[n] {
+			return n
+		}
+	}
+}
+
+// FromCred is the Studio's endpoint c as piko can take it, nil for none.
+// piko sends a bearer token, or none, to an OpenAI-compatible address:
+// whatever else the endpoint needs is named in Why, never a secret, and
+// nothing is handed. activate is the hosts of the person's ACTIVATE
+// platform: an endpoint there is ACTIVATE itself.
+func FromCred(c *modelkeys.Cred, activate ...string) *StudioEndpoint {
+	if c == nil || hostOf(c.Base()) == "" {
+		return nil
+	}
+	e := &StudioEndpoint{URL: c.Base(), Token: c.Key}
+	o := c.Endpoint
+	if o != nil {
+		e.Models = o.Models
+	}
+	p, _ := url.Parse(c.Base())
+	switch auth := o.AuthOr(); {
+	case p.User != nil:
+		e.Why = "its address (" + withoutUser(c.Base()) + ") has a name and password in it, which piko's command would show every account on this computer: give the key in its own field instead"
+	case onHosts(p.Hostname(), activate):
+		e.Why = "it is ACTIVATE itself: sign piko in to ACTIVATE instead"
+	case o != nil && o.Protocol == "anthropic":
+		e.Why = "it speaks Anthropic's Messages API, and piko speaks the OpenAI one"
+	case auth == "api-key" || auth == "x-api-key":
+		e.Why = "its key goes in an " + auth + " header, and piko sends it as a bearer token"
+	case o != nil && len(o.Headers) > 0:
+		names := make([]string, 0, len(o.Headers))
+		for _, h := range o.Headers {
+			names = append(names, h.Name)
+		}
+		e.Why = "it needs headers piko cannot send (" + strings.Join(names, ", ") + ")"
+	case o != nil && o.Query != "":
+		// Its names alone: a gateway may take a key in a value.
+		q, _ := url.ParseQuery(strings.TrimPrefix(o.Query, "?"))
+		names := make([]string, 0, len(q))
+		for k := range q {
+			names = append(names, k)
+		}
+		slices.Sort(names)
+		e.Why = "its address takes a query piko cannot add (" + strings.Join(names, ", ") + ")"
+	case auth == "none":
+		e.Token = ""
+	}
+	return e
+}
+
+// withoutUser is u without a name and password.
+func withoutUser(u string) string {
+	p, err := url.Parse(u)
+	if err != nil || p.User == nil {
+		return u
+	}
+	p.User = nil
+	return p.String()
+}
+
+func onHosts(host string, hosts []string) bool {
+	host = strings.ToLower(host)
+	for _, h := range hosts {
+		if h = strings.ToLower(strings.TrimSpace(h)); h == "" {
+			continue
+		}
+		if p, err := url.Parse("https://" + h); err == nil {
+			h = p.Hostname()
+		}
+		if host == h {
+			return true
+		}
+	}
+	return false
+}
