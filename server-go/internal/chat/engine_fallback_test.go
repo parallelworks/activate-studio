@@ -267,9 +267,13 @@ func TestASingleUserStudioWithoutActivateFallsBackButNotWhenPWCodeIsDown(t *test
 		t.Errorf("no ACTIVATE note: %+v", notes)
 	}
 
-	// pw code did not start: not a fallback.
+	// pw code did not start (its daemon speaks another protocol): not a
+	// fallback. The message asks afresh, and pw code is still down.
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
-	notOffered(m, "piko did not start here: no daemon")
+	f.mu.Lock()
+	f.status = map[string]any{"protocolVersion": 0}
+	f.mu.Unlock()
+	m.forgetPWCodeAvailability("")
 	c2 := pwChat(m, "")
 	if out := sendAs(t, m, "", c2.ID, "u2", "pwc-1", ""); !strings.Contains(out, "event: error") || strings.Contains(out, "engine_fallback") {
 		t.Errorf("piko down: %.300s", out)

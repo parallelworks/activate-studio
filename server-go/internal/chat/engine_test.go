@@ -17,7 +17,7 @@ import (
 // minute-old read of this Studio's own pw code would.
 func notOffered(m *Module, why string) {
 	m.pw.mu.Lock()
-	m.pw.avail = map[string]pwAvail{"": {why: why, at: time.Now(), ttl: time.Hour, cli: m.studioSignedIn()}}
+	m.pw.avail = map[string]pwAvail{"": {why: why, at: time.Now(), ttl: time.Hour, cli: m.studioSignedIn(), pw: m.pwStamp()}}
 	m.pw.mu.Unlock()
 }
 

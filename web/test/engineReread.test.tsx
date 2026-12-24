@@ -62,11 +62,15 @@ describe('A sign-in made outside the Studio', () => {
     // Focus alone, later (a second window on the same tab), reads again.
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     await waitFor(() => expect(reads()).toBe(3))
-    // Opening the menu reads again too, so its rows are never stale.
+    // Opening the menu reads again too, so its rows are never stale: a
+    // person's press, which the Studio answers afresh where piko failed.
+    // The reads the page makes by itself never say so.
+    expect(calls.filter(u => u.startsWith('/api/chat/engine') && u.includes('ask=1'))).toEqual([])
     await act(async () => { (document.querySelector('.engine-btn') as HTMLElement).click() })
     await waitFor(() => expect(reads()).toBe(4))
     await new Promise(r => setTimeout(r, 300))
     expect(reads()).toBe(4)
+    expect(calls.filter(u => u.startsWith('/api/chat/engine')).map(u => new URL(u, 'http://x').searchParams.get('ask'))).toEqual([null, null, null, '1'])
   })
 
   it('reads the configuration again where piko then cannot answer for another reason', async () => {

@@ -41,14 +41,14 @@ type libraryStart struct {
 const placeFresh = 5 * time.Second
 
 // forgetRefusalAfter drops a refusal of pw code kept for r's viewer longer
-// than keep (pwcodeAvailability keeps a failed start minutes), so pw code
-// that answers again is offered as soon as one that stops is refused. A
-// viewer barred from pw code stays barred.
+// than keep (pwcodeAvailability keeps a failed start up to minutes), so pw
+// code that answers again is offered as soon as one that stops is refused.
+// A viewer barred from pw code stays barred.
 func (m *Module) forgetRefusalAfter(r *http.Request, keep time.Duration) {
 	who := userID(r)
 	m.pw.mu.Lock()
 	defer m.pw.mu.Unlock()
-	if a, ok := m.pw.avail[who]; ok && a.why != "" && !a.barred && time.Since(a.at) >= keep {
+	if a, ok := m.pw.avail[who]; ok && a.why != "" && !a.barred && m.pwNowLocked().Sub(a.at) >= keep {
 		delete(m.pw.avail, who)
 	}
 }

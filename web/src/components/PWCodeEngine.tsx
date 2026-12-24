@@ -118,9 +118,9 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
       window.removeEventListener('focus', back)
     }
   }, [read])
-  // Read again each time the menu opens and when a reply ends: cheap, and
-  // never stale.
-  useEffect(() => { if (open) read() }, [open, read])
+  // Read again each time the menu opens, asked afresh (a press), and when a
+  // reply ends: cheap, and never stale.
+  useEffect(() => { if (open) void readEngine(conversationId, true) }, [open, conversationId])
   // Its links go to other pages, and the chat stays mounted behind them: the
   // menu goes as the address changes. (App routes those clicks itself, so
   // they never reach the links.)
