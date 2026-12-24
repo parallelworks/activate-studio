@@ -99,11 +99,7 @@ func acquireInstance(dataDir string, show func()) (inst *instance, other bool, e
 				return nil, false, errStuck
 			}
 			// Its window has closed: this launch opens once it is gone.
-			if waitLock(f, closingWait) {
-				return firstInstance(f, path, runDir, show)
-			}
-			f.Close()
-			return nil, false, errClosing
+			return waitClosing(f, path, runDir, show)
 		}
 		last = err
 		if lockFile(f) {
@@ -145,16 +141,22 @@ func askShow(c net.Conn) answer {
 	return answerShown
 }
 
-// waitLock takes f's lock once the shell holding it ends, up to wait.
-func waitLock(f *os.File, wait time.Duration) bool {
-	for end := time.Now().Add(wait); ; time.Sleep(100 * time.Millisecond) {
+// waitClosing waits, up to closingWait, for a shell whose window has closed
+// to end, and then becomes the first. Another launch waiting with it (a
+// double click) may take the lock first: once the shell there answers that
+// it shows its window, this launch is done, as when it found one running.
+func waitClosing(f *os.File, path, runDir string, show func()) (*instance, bool, error) {
+	for end := time.Now().Add(closingWait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		if lockFile(f) {
-			return true
+			return firstInstance(f, path, runDir, show)
 		}
-		if time.Now().After(end) {
-			return false
+		if c, err := net.DialTimeout("unix", path, time.Second); err == nil && askShow(c) == answerShown {
+			f.Close()
+			return nil, true, nil
 		}
 	}
+	f.Close()
+	return nil, false, errClosing
 }
 
 // firstInstance listens on the socket for later launches, holding the lock f.

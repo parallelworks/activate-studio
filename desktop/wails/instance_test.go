@@ -89,6 +89,44 @@ func TestALaunchWhileTheWindowClosesWaitsAndOpens(t *testing.T) {
 	default:
 	}
 
+	// Two launches while the second closes, as a double click: one opens,
+	// and the other finds that one's window, not the closing message.
+	second.MarkClosing()
+	type got struct {
+		inst  *instance
+		other bool
+		err   error
+	}
+	results := make(chan got, 2)
+	for n := 0; n < 2; n++ {
+		go func() {
+			i, o, e := acquireInstance(data, func() {})
+			results <- got{i, o, e}
+		}()
+	}
+	time.Sleep(500 * time.Millisecond)
+	second.Release()
+	var opened *instance
+	for n := 0; n < 2; n++ {
+		select {
+		case r := <-results:
+			switch {
+			case r.err != nil:
+				t.Fatalf("a launch of the double click: %v", r.err)
+			case r.inst != nil && opened == nil:
+				opened = r.inst
+			case r.inst != nil || !r.other:
+				t.Fatalf("a launch of the double click opened a second window: %v %v", r.inst, r.other)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("a launch of the double click still waits after the first opened")
+		}
+	}
+	if opened == nil {
+		t.Fatal("neither launch of the double click opened")
+	}
+	second = opened
+
 	// The second is closing too, and does not end in time.
 	second.MarkClosing()
 	defer second.Release()
