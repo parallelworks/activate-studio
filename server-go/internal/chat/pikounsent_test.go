@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -39,5 +41,47 @@ func TestAMessageNotSentToPikoIsSentAgainFromTheSessionsView(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("the chat holds it %d times", n)
+	}
+}
+
+// One with files is sent again through the chat's stream, as the session
+// view's Retry sends it: its words and its files reach piko in one
+// message, at the end of the chat, and the one not sent is named sent
+// again, so it reads back as history.
+func TestAMessageWithFilesNotSentToPikoIsSentAgainThroughTheStream(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	notes := attach(t, m, "notes.txt", []byte("the budget is in notes"))
+	c := m.Conv.Create(nil, "")
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1",
+		"messages": []any{map[string]any{"role": "user", "content": "hello"}}})
+	until(t, "the first reply", func() bool { return !m.following(c.ID) })
+	last := lastReplyID(t, m, c.ID)
+	m.Conv.RecordUserTurnWith(c.ID, "f1", "fail-me alpha", &last, "", json.RawMessage(`[{"id":"`+notes+`","filename":"notes.txt"}]`))
+	m.Conv.MarkUnsent(c.ID, "f1")
+	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "r1", "parentMessageId": "f1", "opensSession": true,
+		"messages": []any{map[string]any{"role": "user", "content": "fail-me alpha", "attachment_ids": []string{notes}}}})
+	if !strings.Contains(sse, "event: done") {
+		t.Fatalf("the turn was not run here:\n%s", sse)
+	}
+	until(t, "the reply", func() bool { return !m.following(c.ID) })
+	if n := len(f.messages); n != 2 || !strings.HasPrefix(f.messages[1], "fail-me alpha") ||
+		!strings.Contains(f.messages[1], "[Attached file: notes.txt; stored in the knowledge base at uploads/chat/notes.txt]") {
+		t.Fatalf("piko was sent %q", f.messages)
+	}
+	read := m.Conv.WithUnanswered(m.Conv.Get(c.ID))
+	var again *conversations.Message
+	for i, mm := range read.Messages {
+		switch mm.ID {
+		case "f1":
+			if mm.SentAgainAs != "r1" || !mm.NotSent || mm.Error != "" {
+				t.Errorf("the one not sent reads back: sent again as %q, notSent %v, error %q", mm.SentAgainAs, mm.NotSent, mm.Error)
+			}
+		case "r1":
+			again = &read.Messages[i]
+		}
+	}
+	if again == nil || again.Unsent || !strings.Contains(string(again.Attachments), notes) {
+		t.Fatalf("the copy sent: %+v", again)
 	}
 }
