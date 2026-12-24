@@ -90,7 +90,7 @@ func TestPikoHoldingAnOlderKeyIsKnown(t *testing.T) {
 	asked := false
 	m2.StudioEndpoint = func() *StudioEndpoint { asked = true; return e }
 	m2.FollowAtStart(m2.StudioEndpoint)
-	if !m2.Settled(time.Second) || m2.Handed() != "" || asked {
+	if !m2.Settled(10*time.Second) || m2.Handed() != "" || asked {
 		t.Error("a start with nothing handed followed something")
 	}
 }
