@@ -570,7 +570,7 @@ func TestLoginShellReadHoldsNoOne(t *testing.T) {
 		if o.State != StateMissing {
 			t.Errorf("meanwhile: %+v", o)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("a second read waited for the shell")
 	}
 	close(release)

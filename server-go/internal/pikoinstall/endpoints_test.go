@@ -781,6 +781,9 @@ func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
 	if !got.Models[0].Ours || got.Models[1].Ours {
 		t.Errorf("ours: %+v", got.Models)
 	}
+	// The limit is short only for the part that waits for it: the parts
+	// after it have the Studio's, as a slow computer can take longer than
+	// a second only to start the stand-in pw.
 	was := ListLimit
 	ListLimit = time.Second
 	t.Cleanup(func() { ListLimit = was })
@@ -794,6 +797,7 @@ func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
 	if len(got.Models) != 1 || got.Models[0].ID != "inference-server/pin/fixed" || len(got.Failed) != 1 || !strings.Contains(got.Failed[0].Error, "lab.slow.example did not list its models within 1s") {
 		t.Fatalf("slow: %+v", got)
 	}
+	ListLimit = was
 	// piko's list stops whole at an endpoint whose key it cannot read: that
 	// one says how to give it again (in Settings where the Studio gave it,
 	// piko's command where the person added it), the endpoints before it
