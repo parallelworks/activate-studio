@@ -135,7 +135,11 @@ type Pool struct {
 	cpus     map[string]*cpuEntry
 	reached  map[string]reachedEntry
 	warming  map[string]*warmEntry
-	stop     chan struct{}
+	// warms are the warm-ups under way, which Shutdown waits for; after
+	// it (closed) none starts.
+	warms  sync.WaitGroup
+	closed bool
+	stop   chan struct{}
 }
 
 type cpuEntry struct {
@@ -215,14 +219,27 @@ func (p *Pool) Close() {
 	p.mu.Unlock()
 }
 
-// Shutdown is Close and stops the sweeper.
+// Shutdown is Close, stops the sweeper, and waits for the warm-ups under
+// way, which open no shared connection once it has begun: when it returns
+// nothing of the pool is left to reach a host or write its sockets.
 func (p *Pool) Shutdown() {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
 	p.Close()
 	select {
 	case <-p.stop:
 	default:
 		close(p.stop)
 	}
+	p.warms.Wait()
+}
+
+// shut is whether Shutdown has begun.
+func (p *Pool) shut() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closed
 }
 
 // ---- connection sharing ----
@@ -1373,24 +1390,41 @@ type warmEntry struct {
 // Warm is warmSsh: opens a site's shared connection ahead of a search,
 // at most once a minute per site. "open", "opened", "failed" or "off".
 // It returns at once; wait reports the outcome.
+// After Shutdown it is "off" and does nothing.
 func (p *Pool) Warm(site string) (wait func() string) {
+	off := func() string { return "off" }
+	if p.shut() {
+		return off
+	}
 	h, err := ParseSSHSite(site)
 	if err != nil || h == nil || len(p.ControlArgs(*h)) == 0 || p.PersistSeconds() == 0 {
-		return func() string { return "off" }
+		return off
 	}
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return off
+	}
 	if e, ok := p.warming[site]; ok && time.Since(e.at) < time.Minute {
 		p.mu.Unlock()
 		return func() string { <-e.done; return e.v }
 	}
 	e := &warmEntry{at: time.Now(), done: make(chan struct{})}
 	p.warming[site] = e
+	// Added under mu, as Shutdown sets closed: none is added once it waits.
+	p.warms.Add(1)
 	p.mu.Unlock()
 	go func() {
+		defer p.warms.Done()
 		defer close(e.done)
 		check, _ := p.sshBase(site, "-O", "check")
 		if p.o.SSHLocal(check, 5*time.Second).Code == 0 {
 			e.v = "open"
+			return
+		}
+		// A connection opened now would outlive the Studio stopping.
+		if p.shut() {
+			e.v = "off"
 			return
 		}
 		up, _ := p.sshBase(site, "-N", "-f")
