@@ -345,6 +345,11 @@ jobs:
           STUDIO_TEST_SHELLS: all
           STUDIO_GUFI_BIN: /opt/gufi/bin
         run: go test -p 4 ./...
+      # The walk's thread count follows the processors: on two (a small
+      # runner, a laptop) as well as on this runner's.
+      - name: go test (the walk on two processors)
+        working-directory: server-go
+        run: taskset -c 0,1 go test -count=1 -run 'TestWalkThreads|TestSmallTreeIsCountedAgainAfterItGrows|TestCountUnderTheFloorIsNotKept' ./internal/search
       # As deploy/linux/build_app.sh and deploy/mac/build_app.sh build them
       # (static, no cgo); the Linux server must list its routes.
       - name: the release binaries
