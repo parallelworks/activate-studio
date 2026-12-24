@@ -63,7 +63,20 @@ func (m *Module) plainReach(err error, what string) error {
 		return err
 	}
 	m.A.Log.Warn("piko chat: "+what, "site", site, "err", err.Error())
-	return pwErr(502, m.notAnswering(site))
+	return pwErr(502, m.unreachedWords(site, err))
+}
+
+// unreachedWords is how err, piko at site not reached ("" for the machine
+// the Studio drives for the viewer), is said: on this Studio's machine, a
+// daemon that took the request and did not answer in time (a stall) is
+// notAnswering, and any other (refused, or pw did not start its daemon,
+// which no wait mends) notStarted. The same error has the same words in a
+// chat, in the menu and from the routes (writeErr).
+func (m *Module) unreachedWords(site string, err error) string {
+	if (site == "" || site == m.pwSite()) && !pwcode.Stalled(err) {
+		return m.notStarted()
+	}
+	return m.notAnswering(site)
 }
 
 // failure is a message's failure as the chat shows it, and what ssh said of

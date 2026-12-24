@@ -1146,17 +1146,12 @@ func apiStatus(err error) int {
 }
 
 // writeErr is writeErr for a daemon request of this Studio's: piko on the
-// Studio's machine not answering is said in the words a chat says it in
-// (notAnswering), never by the socket's error, which goes to the log.
+// Studio's machine not reached is said in the words a chat says it in
+// (unreachedWords), never by the socket's error, which goes to the log.
 func (m *Module) writeErr(w http.ResponseWriter, err error) error {
 	if site, ok := unreached(err); ok && site == "" && pwssh.Of(err) == nil {
 		m.A.Log.Warn("piko: piko did not answer", "err", err.Error())
-		if !pwcode.Stalled(err) {
-			// Refused, or pw did not start its daemon: waiting does not
-			// mend it.
-			return writeProblem(w, http.StatusBadGateway, m.notStarted())
-		}
-		return writeProblem(w, http.StatusBadGateway, m.notAnswering(""))
+		return writeProblem(w, http.StatusBadGateway, m.unreachedWords("", err))
 	}
 	return writeErr(w, err)
 }
