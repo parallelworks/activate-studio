@@ -661,8 +661,8 @@ func hasShard(dir string) bool {
 
 // extWriteStep is called as extWriteFolderNow passes a step: "listed"
 // once the folders with the Studio's own tables are listed, "exported"
-// once their text is in the artifact. Tests change what goes on between
-// them.
+// once their text is in the artifact, "filled" once its shards are in
+// place. Tests change what goes on between them.
 var extWriteStep = func(step string) {}
 
 func (b *builds) extWriteFolderNow(l extLib) error {
@@ -778,9 +778,17 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 			return own || !hasShard(d)
 		}
 	}
+	// Shards already in place (a write stopped partway, a write again) are
+	// kept where each is proven whole and what would be written now; the
+	// vectors of another model are not compared, so a change writes all.
+	opts.Keep = !changed
 	sh, err := extdb.FillShardsWith(spread, l.Index, fsid, opts)
 	if err != nil {
 		return err
+	}
+	extWriteStep("filled")
+	if sh.Reused > 0 {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %d of its %d shards were already in place, whole and as they would be written; kept", b.libName(l.ID), sh.Reused, sh.Shards))
 	}
 	// Its records are in the artifact, the spread tree and the shards.
 	if err := extdb.RemoveEarlier(earlier); err != nil {
