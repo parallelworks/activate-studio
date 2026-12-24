@@ -38,6 +38,27 @@ interface Carry {
 
 let carry: Carry | null = null
 
+/** Chats this page made, by when: the start screen becomes one of these
+ *  as its first message makes it. */
+const made = new Map<string, number>()
+
+/** A chat was made here (the adapter's create): the start screen that
+ *  sent its first message becomes it. */
+export function chatMade(conversationId: string): void {
+  made.set(conversationId, Date.now())
+}
+
+/** Whether the start screen became this chat just now: one made here
+ *  within a carry's time, taken once. A chat opened from the list is
+ *  none: the start screen's box, which may hold the words of a message
+ *  that failed (ui's ChatInput puts those back where they were sent from),
+ *  stays as it is. */
+function becameFromStart(conversationId: string): boolean {
+  const at = made.get(conversationId)
+  made.delete(conversationId)
+  return at !== undefined && Date.now() - at <= CARRY_MS
+}
+
 function drop() {
   if (!carry) return
   carry.keys.stop()
@@ -124,10 +145,11 @@ export function useCarriedComposer(conversationId: string | undefined, pane: { c
 export function CarryOnLeave({ conversationId, open }: { conversationId: string | null; open: () => string | null }): null {
   useLayoutEffect(() => () => {
     const now = open()
-    if (now && (conversationId === null || now === conversationId)) carryFromStudioBox(now, conversationId)
+    if (!now) return
+    if (conversationId === null ? becameFromStart(now) : now === conversationId) carryFromStudioBox(now, conversationId)
   }, [conversationId, open])
   return null
 }
 
 /** For tests. */
-export function forgetCarry(): void { drop() }
+export function forgetCarry(): void { drop(); made.clear() }

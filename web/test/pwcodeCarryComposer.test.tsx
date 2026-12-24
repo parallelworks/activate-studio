@@ -1,7 +1,7 @@
 import { act, fireEvent, render } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CarryOnLeave, forgetCarry, useCarriedComposer } from '../src/pwcode/session/carryComposer'
+import { CarryOnLeave, chatMade, forgetCarry, useCarriedComposer } from '../src/pwcode/session/carryComposer'
 
 // A new chat becomes a piko chat: the Studio's thread, whose box has the
 // keyboard, goes, and the session's view takes its place.
@@ -60,6 +60,7 @@ describe('a new chat that becomes a piko chat', () => {
     fireEvent.change(studioBox(), { target: { value: 'h' } })
     // The first message made the chat, and its session was linked at once.
     open = 'c9'
+    chatMade('c9')
     r.rerender(<div className="chat-canvas" />)
     type('alie')
     await act(async () => { r.rerender(<Chat open="c9" piko id="c9" />); await new Promise(res => setTimeout(res, 80)) })
@@ -75,6 +76,7 @@ describe('a new chat that becomes a piko chat', () => {
     // Typed after Send, in the start screen's box.
     fireEvent.change(studioBox(), { target: { value: 's' } })
     open = 'c7'
+    chatMade('c7')
     // The chat's thread: the composer brings the start screen's text into
     // its box (ui's ChatInput does), and the person types on there.
     r.rerender(<Chat open="c7" piko={false} id="c7" />)
@@ -109,6 +111,7 @@ describe('a new chat that becomes a piko chat', () => {
     fireEvent.change(studioBox(), { target: { value: 'ha' } })
     stored('new', 'ha')
     open = 'c9'
+    chatMade('c9')
     r.rerender(<div className="chat-canvas" />)
     expect(draft('new')).not.toBeNull()
     await act(async () => { r.rerender(<Chat open="c9" piko id="c9" />); await new Promise(res => setTimeout(res, 80)) })
@@ -125,6 +128,7 @@ describe('a new chat that becomes a piko chat', () => {
     fireEvent.change(studioBox(), { target: { value: 'ha' } })
     stored('new', 'ha')
     open = 'c9'
+    chatMade('c9')
     r.rerender(<Chat open="c9" piko={false} id="c9" />)
     fireEvent.change(studioBox(), { target: { value: 'halie' } })
     stored('c9', 'halie')
@@ -148,6 +152,20 @@ describe('a new chat that becomes a piko chat', () => {
     await act(async () => { r.rerender(<><input aria-label="Search conversations" /><Chat open="c1" piko /></>); await new Promise(res => setTimeout(res, 80)) })
     expect(sessionBox().value).toBe('two')
     expect(document.activeElement).toBe(document.querySelector('input'))
+  })
+
+  it("carries nothing from the start screen into a chat opened from the list: a failed message's words stay there", async () => {
+    let open: string | null = null
+    const Start = () => <div className="chat-canvas"><textarea aria-label="Ask anything" defaultValue="fail-me alpha" /><CarryOnLeave conversationId={null} open={() => open} /></div>
+    // ui put a message that failed back in the box it was sent from.
+    stored('new', 'fail-me alpha')
+    const r = render(<Start />)
+    // The person opens a piko chat they had, from the list.
+    open = 'c1'
+    r.rerender(<div className="chat-canvas" />)
+    await act(async () => { r.rerender(<Chat open="c1" piko />); await new Promise(res => setTimeout(res, 80)) })
+    expect(sessionBox().value).toBe('')
+    expect(JSON.parse(draft('new')!).text).toBe('fail-me alpha')
   })
 
   it('carries nothing when another chat is opened', async () => {
