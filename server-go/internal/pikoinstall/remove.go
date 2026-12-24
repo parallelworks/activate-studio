@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -31,8 +32,9 @@ func (e *InUse) Error() string {
 	return "pw is in use: " + strings.Join(what, "; ") + ". Removing it now ends that."
 }
 
-// RemovePW takes away the pw the Studio installed, the piko link it made
-// beside it and its PATH line; nothing else. Never while a turn runs, an
+// RemovePW takes away the pw the Studio installed, a piko link beside it
+// that leads to it (the install's, or one pw upgrade added since) and its
+// PATH line; nothing else. Never while a turn runs, an
 // install or an update, and while a program of this Studio's runs that pw
 // only on the person's second word (inUseOK). The daemons go first: where
 // one does not stop, nothing is removed. Then the endpoint the Studio
@@ -91,14 +93,14 @@ func (m *Module) RemovePW(r *http.Request, inUseOK bool) (*Removed, error) {
 			out.Notes = append(out.Notes, note+": "+err.Error())
 		}
 	}
-	// The link first: it is ours only while it still leads to pw.
-	if rec.Piko != "" {
-		if t, err := os.Readlink(rec.Piko); err == nil && (t == "pw" || t == rec.PW) {
-			if err := os.Remove(rec.Piko); err == nil {
-				out.Removed = append(out.Removed, tilde(m.Home, rec.Piko))
-			} else {
-				out.Notes = append(out.Notes, tilde(m.Home, rec.Piko)+" was not removed: "+err.Error())
-			}
+	// The link first: it is ours only while it still leads to pw. The one
+	// beside pw is looked at too where the install made none, since pw
+	// upgrade adds piko -> pw there; anything else named piko stays.
+	for _, link := range pikoLinks(rec) {
+		if err := os.Remove(link); err == nil {
+			out.Removed = append(out.Removed, tilde(m.Home, link))
+		} else {
+			out.Notes = append(out.Notes, tilde(m.Home, link)+" was not removed: "+err.Error())
 		}
 	}
 	if _, plain := statRegular(rec.PW); plain {
@@ -141,6 +143,23 @@ func (m *Module) RemovePW(r *http.Request, inUseOK bool) (*Removed, error) {
 	}
 	m.log("piko: removed", "removed", strings.Join(out.Removed, ", "))
 	return out, nil
+}
+
+// pikoLinks is the links named piko that lead to the Studio's pw: the one
+// its install made, and the one beside pw, which pw upgrade may have added
+// since. Asked while pw is still there.
+func pikoLinks(rec *Receipt) []string {
+	var out []string
+	for _, link := range []string{rec.Piko, filepath.Join(filepath.Dir(rec.PW), "piko")} {
+		if link == "" || slices.Contains(out, link) {
+			continue
+		}
+		t, err := os.Readlink(link)
+		if err == nil && (t == "pw" || t == rec.PW || samePath(link, rec.PW)) {
+			out = append(out, link)
+		}
+	}
+	return out
 }
 
 // keepInstall records what run installed, for Remove.

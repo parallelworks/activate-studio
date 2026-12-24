@@ -150,3 +150,32 @@ func TestRemoveWaitsForTheTurn(t *testing.T) {
 		t.Fatal("removed while a turn ran")
 	}
 }
+
+// pw upgrade (since v8.5.0) adds piko -> pw beside pw where there was none:
+// Remove takes such a link too, though the install recorded none, so that
+// none is left leading nowhere. Another link named piko stays.
+func TestRemoveTakesAPikoLinkAddedSince(t *testing.T) {
+	for _, to := range []string{"pw", "abs", "other"} {
+		m, mux, _ := installed(t)
+		pw, piko := filepath.Join(m.Dir(), "pw"), filepath.Join(m.Dir(), "piko")
+		r := m.receipt()
+		r.Piko = ""
+		m.keepReceipt(*r)
+		os.Remove(piko)
+		other := filepath.Join(t.TempDir(), "piko")
+		os.WriteFile(other, []byte("another piko"), 0o755)
+		target := map[string]string{"pw": "pw", "abs": pw, "other": other}[to]
+		os.Symlink(target, piko)
+		code, out, body := removeCall(mux)
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d %s", to, code, body)
+		}
+		_, err := os.Lstat(piko)
+		if kept := err == nil; kept != (to == "other") {
+			t.Errorf("piko -> %s: kept %v; removed %v", to, kept, out.Removed)
+		}
+		if to == "other" && !fileExists(other) {
+			t.Errorf("the other piko was removed")
+		}
+	}
+}
