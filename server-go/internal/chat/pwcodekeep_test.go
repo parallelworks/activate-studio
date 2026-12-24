@@ -200,7 +200,9 @@ func TestANewPWClearsTheKeptFailure(t *testing.T) {
 }
 
 // A machine reached over pw ssh costs a login for each ask: the page's own
-// reads keep its failure 5 minutes, this computer's 15 seconds.
+// reads keep its failure 5 minutes, this computer's 15 seconds, and piko
+// here that did not answer in time (stalled) 2 seconds, as the page asks
+// again by itself while it stalls.
 func TestAFailureKeepsByWhereItIs(t *testing.T) {
 	for _, c := range []struct {
 		err  error
@@ -209,7 +211,8 @@ func TestAFailureKeepsByWhereItIs(t *testing.T) {
 		{&pwcode.DaemonError{Message: "piko daemon unreachable", Unreached: true}, failKeep},
 		{&pwcode.DaemonError{Message: "pw://me/c1: closed", Unreached: true, Site: "pw://me/c1"}, reachKeep},
 		{&pwcode.DaemonError{Message: "no piko daemon answers on this host"}, failKeep},
-		{context.DeadlineExceeded, failKeep},
+		{&pwcode.DaemonError{Message: "piko daemon did not answer in time", Unreached: true, Late: true}, stallKeep},
+		{context.DeadlineExceeded, stallKeep},
 	} {
 		if got := keepOfFailure(c.err); got != c.keep {
 			t.Errorf("%v: kept %s, want %s", c.err, got, c.keep)

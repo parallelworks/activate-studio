@@ -200,7 +200,7 @@ func (s *Service) dialCheckedOnce(ctx context.Context, at place) (net.Conn, erro
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	conn.SetDeadline(time.Now().Add(answerWait))
 	st, err := statusOn(conn, bufio.NewReader(conn))
 	if err == nil {
 		conn.SetDeadline(time.Time{})
@@ -287,7 +287,8 @@ func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 	}
 	st, err := s.startOwn(ctx)
 	s.ownFailed, s.ownFailedAt = nil, time.Time{}
-	if err != nil && ctx.Err() == nil && !IsGone(err) {
+	// One that stalled may answer in a moment: it is asked again then.
+	if err != nil && ctx.Err() == nil && !IsGone(err) && !Stalled(err) {
 		s.ownFailed, s.ownFailedAt = err, time.Now()
 		if s.ownLog != nil {
 			s.ownLog.Warn("piko: the Studio's own did not start", "err", err.Error())

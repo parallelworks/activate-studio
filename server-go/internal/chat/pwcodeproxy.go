@@ -108,10 +108,10 @@ func (m *Module) proxyErr(w http.ResponseWriter, r *http.Request, c *conversatio
 	if c.ID != "" && !t.relay && pwcode.NotStored(err) {
 		if _, gerr := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session); pwcode.NotStored(gerr) {
 			w.Header().Set("X-Studio-Chat-Moved", c.ID)
-			return writeErr(w, m.viewGone(r.Context(), r, c, t))
+			return m.writeErr(w, m.viewGone(r.Context(), r, c, t))
 		}
 	}
-	return writeErr(w, asPage(c, err))
+	return m.writeErr(w, asPage(c, err))
 }
 
 // problemOf is an error's status and words for the reader.
@@ -258,7 +258,7 @@ func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
 	machine := r.PathValue("machine")
 	client, err := m.machineTarget(r, machine)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	var body any
 	if r.Method == http.MethodPost {
@@ -280,7 +280,7 @@ func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
 	}
 	v, err := client.Call(r.Context(), r.Method, route, body, 0)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	switch key {
 	case "DELETE /accounts/{name}", "POST /accounts/{name}/move", "POST /logins":
@@ -315,7 +315,7 @@ func (m *Module) codeImage(w http.ResponseWriter, r *http.Request, c *conversati
 	}
 	b, err := g.GetBytes(r.Context(), route, maxImage)
 	if err != nil {
-		return writeErr(w, asPage(c, err))
+		return m.writeErr(w, asPage(c, err))
 	}
 	typ, _, _ := strings.Cut(b.Type, ";")
 	typ = strings.ToLower(strings.TrimSpace(typ))
@@ -344,7 +344,7 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 		if errors.As(err, &de) && (de.Status == http.StatusNotFound || de.Status == http.StatusMethodNotAllowed) {
 			return m.transcriptFromDetail(w, r, c, t)
 		}
-		return writeErr(w, asPage(c, err))
+		return m.writeErr(w, asPage(c, err))
 	}
 	defer s.Body.Close()
 	typ, _, _ := strings.Cut(s.Type, ";")
@@ -556,7 +556,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	}
 	c, t, err := m.proxiedSession(r)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	ctx := r.Context()
 	id := c.PWCode.Session
@@ -619,28 +619,28 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	switch key {
 	case "PATCH /settings":
 		if err := m.checkSettings(r, c, t, body); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 	case "POST /approvals/{approval}":
 		// A plan's answer names the mode the session leaves plan mode
 		// into: held to the same rules as a settings change.
 		if o := jsonv.Obj(body); o != nil && o.Has("mode") {
 			if err := m.checkMode(r, c, t, jsonv.String(jsonv.Path(o, "mode"))); err != nil {
-				return writeErr(w, err)
+				return m.writeErr(w, err)
 			}
 		}
 	case "POST /commands":
 		if err := m.checkCommand(r, c, t, body); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 	case "POST /direction", "POST /subagents/{sub}/messages", "POST /subagents/{sub}/direction":
 		if err := m.refusedLine(jsonv.String(jsonv.Path(body, "text"))); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 	case "POST /messages":
 		sentText = jsonv.String(jsonv.Path(body, "text"))
 		if err := m.refusedLine(sentText); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 		if o := jsonv.Obj(body); o != nil {
 			text := sentText
@@ -1024,7 +1024,7 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	}
 	c, t, err := m.proxiedSession(r)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	q := r.URL.Query()
 	after, err := strconv.ParseInt(firstNonEmpty(q.Get("after"), "0"), 10, 64)
@@ -1041,7 +1041,7 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	defer cancel()
 	up, err := pwcode.OpenEvents(ctx, t.client, c.PWCode.Session, after)
 	if err != nil {
-		return writeErr(w, asPage(c, err))
+		return m.writeErr(w, asPage(c, err))
 	}
 	defer up.Close()
 	timed := pwcode.Heartbeats(t.client)
@@ -1143,6 +1143,22 @@ func apiStatus(err error) int {
 		return ae.Status
 	}
 	return 0
+}
+
+// writeErr is writeErr for a daemon request of this Studio's: piko on the
+// Studio's machine not answering is said in the words a chat says it in
+// (notAnswering), never by the socket's error, which goes to the log.
+func (m *Module) writeErr(w http.ResponseWriter, err error) error {
+	if site, ok := unreached(err); ok && site == "" && pwssh.Of(err) == nil {
+		m.A.Log.Warn("piko: piko did not answer", "err", err.Error())
+		if !pwcode.Stalled(err) {
+			// Refused, or pw did not start its daemon: waiting does not
+			// mend it.
+			return writeProblem(w, http.StatusBadGateway, m.notStarted())
+		}
+		return writeProblem(w, http.StatusBadGateway, m.notAnswering(""))
+	}
+	return writeErr(w, err)
 }
 
 // writeErr answers err as a problem.

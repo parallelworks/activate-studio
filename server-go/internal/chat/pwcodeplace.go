@@ -282,7 +282,7 @@ func (m *Module) startInLibrary(w http.ResponseWriter, r *http.Request) error {
 	}
 	s, err := m.libraryStart(r, strings.TrimSpace(firstNonEmpty(q.Get("library"), libraries.PrimaryID)), q.Get("path"))
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	return reqbody.OK(w, reqbody.O("machine", firstNonEmpty(s.machine, directMachine), "machineName", s.name, "folder", s.folder,
 		"library", s.library, "path", s.rel, "file", s.file,

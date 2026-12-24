@@ -32,6 +32,9 @@ export function shortModel(id?: string): string {
   return id ? id.slice(id.lastIndexOf('/') + 1) : ''
 }
 
+/** How often the chat bar asks again while piko stalls. */
+export const STALL_ASK_MS = 3000
+
 const ENGINES: { value: 'pwcode' | 'studio'; label: string; hint: string }[] = [
   { value: 'pwcode', label: 'piko', hint: 'The ACTIVATE agent harness: works in files, runs commands you approve, searches these libraries, and shows in piko on the web.' },
   { value: 'studio', label: 'Studio', hint: "Answers from the libraries with this Studio's own tools and the model chosen below." },
@@ -156,6 +159,15 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
     return () => window.removeEventListener('hashchange', gone)
   }, [open])
   useEffect(() => { if (!isStreaming) read() }, [isStreaming, read])
+  // piko does not answer now (a stall): asked again every few seconds while
+  // the page is shown, so the menu has it back soon after it answers. A
+  // hidden page asks nothing, and reads once it is shown again (back).
+  const stalled = !!info?.stalled
+  useEffect(() => {
+    if (!stalled) return
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') read() }, STALL_ASK_MS)
+    return () => window.clearInterval(t)
+  }, [stalled, read])
   const [tools, setTools] = useState<ToolsState | null>(null)
   useEffect(() => {
     setTools(null)
@@ -171,7 +183,7 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   // Without ACTIVATE there is no pw code; signing in is under Settings,
   // Accounts.
   const cfg = useAppConfig()
-  const none = !!info && !info.pwcode && (needsActivate(info.reason) || (cfg.loaded && !hasActivate(cfg)))
+  const none = !!info && !info.pwcode && !info.stalled && (needsActivate(info.reason) || (cfg.loaded && !hasActivate(cfg)))
   // A sign-in made outside the Studio, learned here first: Code and the
   // Library's New pw code chat here show with it. One after which pw code
   // still cannot answer says another reason than the sign-in.
@@ -182,7 +194,9 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   // answer any more (pw gone with the offer off, say): the Studio is the
   // way on.
   const here = !!session.session && !session.continued && !session.relay
-  const pwcode = !!info && ((info.current === 'pwcode' && here) || (!none && (info.pwcode || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url)))
+  // piko that only stalls stays in the menu, greyed with why, on a Studio
+  // with no ACTIVATE sign-in too (piko on an endpoint).
+  const pwcode = !!info && ((info.current === 'pwcode' && here) || (!none && (info.pwcode || !!info.stalled || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url)))
   // piko where it cannot answer yet, greyed with its next step (pikoOffer.ts).
   const offer = usePikoOffer()
   const offerRow = !pwcode && offered(offer) ? offer : null

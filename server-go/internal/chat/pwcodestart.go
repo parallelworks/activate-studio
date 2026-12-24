@@ -789,7 +789,7 @@ func (m *Module) startDirectories(w http.ResponseWriter, r *http.Request) error 
 	}
 	client, err := m.machineTarget(r, machine)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	listsItself := machine != directMachine
 	if !listsItself {
@@ -800,13 +800,13 @@ func (m *Module) startDirectories(w http.ResponseWriter, r *http.Request) error 
 	if !listsItself {
 		v, err := m.listFolder(r, q.Get("path"), q.Get("filter"))
 		if err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 		return reqbody.OK(w, v)
 	}
 	v, err := client.Call(r.Context(), http.MethodGet, "/v1/directories?"+url.Values{"path": {q.Get("path")}, "filter": {q.Get("filter")}}.Encode(), nil, 30*time.Second)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	return reqbody.OK(w, v)
 }

@@ -39,25 +39,31 @@ func (m *Module) endpointOnlyHere(r *http.Request) bool {
 // the endpoint daemon answers; why it does not where piko has no entry of
 // its own, or its daemon is refused or did not start. Each of those bars
 // the viewer, so a chat of piko's is answered by the Studio assistant with
-// a note that says why.
-func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (string, bool) {
+// a note that says why; a daemon that does not answer (stalled) does not.
+func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAnswer, bool) {
 	s := pwSites()
 	pk := pikoinstall.Of(m.A)
 	if m.A.Cfg.AuthEnabled() || s == nil || !s.Daemon.EndpointsOn() || !pk.On() {
-		return "", false
+		return pikoAnswer{}, false
 	}
 	switch o := pk.State(r); {
 	case o.State == pikoinstall.StateNoModel || o.State == pikoinstall.StateEndpoint:
-		return "piko has no endpoint of its own on this computer now, and this Studio is not signed in to ACTIVATE: give piko an endpoint in Settings, piko, or sign in with ACTIVATE.", true
+		return pikoAnswer{why: "piko has no endpoint of its own on this computer now, and this Studio is not signed in to ACTIVATE: give piko an endpoint in Settings, piko, or sign in with ACTIVATE.", barred: true}, true
 	case o.State != pikoinstall.StateReady || o.SignIn != "endpoint":
-		return "", false
+		return pikoAnswer{}, false
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if _, err := s.Daemon.EnsureEndpoint(cctx); err != nil {
-		return "piko for your endpoint did not start: " + apiMessage(err), true
+		if pwcode.Stalled(err) || cctx.Err() != nil {
+			// It took the request and did not answer, or did not start in
+			// time: said plainly, and what it said goes to the log.
+			m.A.Log.Warn("piko chat: piko for the endpoint did not answer", "err", err.Error())
+			return pikoAnswer{why: m.notAnswering(""), stalled: true}, true
+		}
+		return pikoAnswer{why: "piko for your endpoint did not start: " + apiMessage(err), barred: true}, true
 	}
-	return "", true
+	return pikoAnswer{}, true
 }
 
 // endpointOnlyWhyFor is why piko cannot go on with c on a Studio that
