@@ -4370,3 +4370,11 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .piko-by-hand-head { margin: 12px 0 4px; font-weight: 600; }
 .piko-path-said { margin-top: 12px; }
 .piko-path-said p { margin: 0 0 6px; }
+.piko-details-part + .piko-details-part, .piko-details-part + .piko-links { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--pw-border); }
+.piko-details-part > .piko-by-hand-head:first-child { margin-top: 0; }
+.piko-model-choice { margin: 12px 0 4px; }
+.piko-section-head { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.piko-choice { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; cursor: pointer; }
+.piko-choice > :first-child { margin-top: 2px; flex: none; }
+.piko-choice-text { display: flex; flex-direction: column; gap: 2px; }
+.piko-choice-note { font-size: 12px; }

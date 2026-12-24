@@ -92,6 +92,10 @@ func TestAStudioOfOne(t *testing.T) {
 		// a step to do, and the checklist is not finished without it.
 		{"piko offered, no ACTIVATE", Facts{Single: true, MainFiles: true, Libraries: 1, PikoOffered: true},
 			"signin=todo(optional) data=done index=done pwcode=todo", false},
+		// piko installed and answering with the Studio's endpoint, no
+		// ACTIVATE: a chat with it is the step to do.
+		{"piko on the endpoint, no ACTIVATE", Facts{Single: true, MainFiles: true, Libraries: 1, PikoReady: true},
+			"signin=todo(optional) data=done index=done pwcode=todo", false},
 		{"piko offered, turned off for chats", Facts{Single: true, PikoOffered: true, PWCodeOff: true},
 			"signin=todo(optional) data=todo index=todo pwcode=unavailable:" + WhyPWCodeOff, false},
 	}

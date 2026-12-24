@@ -3,6 +3,9 @@ package pikoinstall
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
@@ -34,6 +37,10 @@ type studioOffered struct {
 	// Waiting is a change of piko's entry that waits for the chats on the
 	// endpoint to finish their turns.
 	Waiting string `json:"waiting,omitempty"`
+	// MCP is the person's own MCP servers by name (pw's code.json), which
+	// piko connects when a session starts: the dialog names them below
+	// its sentence on where chats go.
+	MCP []string `json:"mcp,omitempty"`
 }
 
 func (m *Module) studioOffered() *studioOffered {
@@ -51,7 +58,29 @@ func (m *Module) studioOffered() *studioOffered {
 			keeps = "keychain"
 		}
 	}
-	return &studioOffered{Host: e.Host(), Carries: e.Why == "", Why: e.Why, Handed: m.Handed(), Keeps: keeps, Kept: e.Kept, Failed: m.FollowError(), Waiting: m.FollowWaiting()}
+	return &studioOffered{Host: e.Host(), Carries: e.Why == "", Why: e.Why, Handed: m.Handed(), Keeps: keeps, Kept: e.Kept, Failed: m.FollowError(), Waiting: m.FollowWaiting(), MCP: m.MCPServers()}
+}
+
+// MCPServers is the names of the person's own MCP servers in pw's settings
+// file ($XDG_CONFIG_HOME/pw/code.json, "mcpServers"), sorted; none where the
+// file is not there or cannot be read.
+func (m *Module) MCPServers() []string {
+	b, err := os.ReadFile(filepath.Join(m.configHome(), "pw", "code.json"))
+	if err != nil {
+		return nil
+	}
+	var f struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if json.Unmarshal(b, &f) != nil {
+		return nil
+	}
+	names := make([]string, 0, len(f.MCPServers))
+	for n := range f.MCPServers {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
 }
 
 type handBody struct {

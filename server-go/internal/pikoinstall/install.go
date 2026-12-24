@@ -159,6 +159,10 @@ const (
 	PhaseVerify   = "verify"
 	PhaseInstall  = "install"
 	PhasePath     = "path"
+	// PhaseEndpoint gives piko the Studio's endpoint, and PhaseStart starts
+	// the daemon that answers chats on it (where Install and use was asked).
+	PhaseEndpoint = "endpoint"
+	PhaseStart    = "start"
 	PhaseDone     = "done"
 	PhaseFailed   = "failed"
 )
@@ -336,6 +340,35 @@ func (c *counter) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// sameFile: a and b, links followed, are one file.
+func sameFile(a, b string) bool {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	fb, err := os.Stat(b)
+	return err == nil && os.SameFile(fa, fb)
+}
+
+// otherPikoFirst is another program called piko that comes before dir's in
+// pathEnv, as install.sh notes it ("<it> runs first as piko"): "" where
+// dir comes first or there is none.
+func otherPikoFirst(pathEnv, dir string) string {
+	for _, d := range filepath.SplitList(pathEnv) {
+		if d == "" || !filepath.IsAbs(d) {
+			continue
+		}
+		if filepath.Clean(d) == filepath.Clean(dir) {
+			return ""
+		}
+		p := filepath.Join(d, "piko")
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 && !sameFile(p, filepath.Join(dir, "pw")) {
+			return p
+		}
+	}
+	return ""
+}
+
 // sweepDownloads takes away downloads of ours a Studio stopped in, more
 // than a day old.
 func sweepDownloads(dir string) {
@@ -353,15 +386,14 @@ func sweepDownloads(dir string) {
 	}
 }
 
-// linkPiko adds dir/piko -> pw where nothing is there or a link to pw is,
-// as install.sh does; another program called piko is left as it is.
+// linkPiko adds dir/piko -> pw where nothing is there or a link that leads
+// to pw is, as install.sh does (its -ef); another program called piko is
+// left as it is.
 func linkPiko(dir string) (string, string) {
 	piko := filepath.Join(dir, "piko")
 	if fi, err := os.Lstat(piko); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			if t, err := os.Readlink(piko); err == nil && (t == "pw" || t == filepath.Join(dir, "pw")) {
-				return piko, ""
-			}
+		if fi.Mode()&os.ModeSymlink != 0 && sameFile(piko, filepath.Join(dir, "pw")) {
+			return piko, ""
 		}
 		return "", fmt.Sprintf("%s is another program, so it was left as it is; piko runs as `pw piko`.", piko)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
@@ -84,6 +86,9 @@ type Module struct {
 	Base string
 	// keychainHere: tests take the macOS way on any system.
 	keychainHere bool
+	// StartEndpoint starts the daemon that answers chats on an endpoint of
+	// piko's list, and waits for it to answer: the chat module gives it.
+	StartEndpoint func(ctx context.Context) error
 	// EndpointIdle is whether no session of the endpoint daemon is running,
 	// which the chat module gives: piko's entry changes address only then.
 	EndpointIdle func(ctx context.Context) bool
@@ -125,8 +130,10 @@ type Module struct {
 
 	mu       sync.Mutex
 	progress Progress
-	cancel   context.CancelFunc
-	release  *cachedRelease
+	// onProgress is told each progress as it is set (tests), with mu held.
+	onProgress func(Progress)
+	cancel     context.CancelFunc
+	release    *cachedRelease
 }
 
 type cachedRelease struct {
@@ -216,6 +223,12 @@ func (m *Module) State(r *http.Request) Offer {
 		pl := m.pathLine()
 		o.Path = &pl
 		o.ByHand = &ByHand{Command: "curl -fsSL https://" + m.Host() + "/cli/install.sh | bash"}
+		o.OtherPiko = tilde(m.Home, otherPikoFirst(m.Getenv("PATH"), m.Dir()))
+		// The Studio's endpoint, for Install and use: where chats on an
+		// endpoint have a piko of their own (not on Windows).
+		if runtime.GOOS != "windows" {
+			o.Endpoint = m.studioOffered()
+		}
 		return o
 	}
 	o := Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: versionOf(found)}}
@@ -242,6 +255,13 @@ func (m *Module) State(r *http.Request) Offer {
 func (m *Module) Offered(r *http.Request) bool {
 	s := m.State(r).State
 	return s == StateMissing || s == StateNoModel || s == StateEndpoint
+}
+
+// ReadyHere reports whether piko answers here with an endpoint of its own
+// list, signed in to nothing.
+func (m *Module) ReadyHere(r *http.Request) bool {
+	o := m.State(r)
+	return o.State == StateReady && o.SignIn == "endpoint"
 }
 
 // loginShellPW is a pw on the login shell's PATH, read at most every five
@@ -357,6 +377,9 @@ func tilde(home, p string) string {
 type installBody struct {
 	Install bool `json:"install"`
 	AddPath bool `json:"addPath"`
+	// UseEndpoint: give piko the Studio's endpoint after the install, or
+	// alone where piko is here, and start what answers chats on it.
+	UseEndpoint bool `json:"useEndpoint"`
 }
 
 // ErrBusy is a second install while one runs.
@@ -366,9 +389,40 @@ var ErrBusy = errors.New("piko is being installed already")
 // The manifest is read again then, so a release made since the dialog
 // opened is the one installed.
 func (m *Module) Start(r *http.Request, addPath bool) error {
+	return m.StartWith(r, true, addPath, false)
+}
+
+// StartWith is Start, with the Studio's endpoint given to piko after it
+// (useEndpoint), or that alone where piko is here (install false).
+func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) error {
+	// One that runs is said first, whatever it has done so far.
+	m.mu.Lock()
+	busy := m.cancel != nil
+	m.mu.Unlock()
+	if busy {
+		return ErrBusy
+	}
 	o := m.State(r)
-	if o.State != StateMissing {
+	if install && o.State != StateMissing {
 		return errors.New("piko is on this computer already")
+	}
+	if !install && o.State == StateMissing {
+		return errors.New("piko is not on this computer yet")
+	}
+	var e *StudioEndpoint
+	if useEndpoint {
+		if m.StudioEndpoint != nil {
+			e = m.StudioEndpoint()
+		}
+		switch {
+		case e == nil:
+			return errors.New("this Studio has no endpoint to give piko")
+		case e.Why != "":
+			return fmt.Errorf("piko cannot take this endpoint: %s", e.Why)
+		}
+	}
+	if !install {
+		return m.startEndpointOnly()
 	}
 	m.mu.Lock()
 	if m.cancel != nil {
@@ -377,18 +431,19 @@ func (m *Module) Start(r *http.Request, addPath bool) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	m.cancel = cancel
-	m.progress = Progress{Phase: PhaseDownload}
+	m.setProgress(Progress{Phase: PhaseDownload})
 	m.mu.Unlock()
 	man := m.withRelease(r.Context(), &o, true)
 	if man == nil {
 		m.mu.Lock()
-		m.cancel, m.progress = nil, Progress{Phase: "idle"}
+		m.cancel = nil
+		m.setProgress(Progress{Phase: "idle"})
 		m.mu.Unlock()
 		cancel()
 		return errors.New(firstNonEmpty(o.Reason, "pw could not be read from the platform"))
 	}
 	m.mu.Lock()
-	m.progress = Progress{Phase: PhaseDownload, Total: o.Install.Size, Version: man.ReleaseVersion}
+	m.setProgress(Progress{Phase: PhaseDownload, Total: o.Install.Size, Version: man.ReleaseVersion})
 	m.mu.Unlock()
 	var pl *PathLine
 	if addPath && o.Path != nil && !o.Path.OnPath && !o.Path.Copy {
@@ -398,20 +453,96 @@ func (m *Module) Start(r *http.Request, addPath bool) error {
 		defer cancel()
 		notes, login, err := m.run(ctx, man, pl)
 		m.mu.Lock()
-		defer m.mu.Unlock()
-		m.cancel = nil
+		// The install is not over until the endpoint's steps are: a second
+		// press meanwhile is told so.
+		defer func() { m.cancel = nil; m.mu.Unlock() }()
 		if err != nil {
 			// Install keeps nothing that failed; only a pw in place stays.
-			m.progress = Progress{Phase: PhaseFailed, Error: err.Error(), Step: m.progress.Phase, Clean: true, Version: man.ReleaseVersion}
+			m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: m.progress.Phase, Clean: true, Version: man.ReleaseVersion})
 			// A manifest an install failed on is not kept: the next one reads
 			// the platform again.
 			m.release = nil
 			m.log("piko: the install failed", "err", err.Error())
 			return
 		}
-		m.progress = Progress{Phase: PhaseDone, Version: man.ReleaseVersion, Notes: notes, LoginFile: login}
+		if useEndpoint {
+			m.setProgress(Progress{Phase: PhaseEndpoint, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
+			m.mu.Unlock()
+			step, err := m.useEndpoint(ctx)
+			m.mu.Lock()
+			if err != nil {
+				// piko stays installed: what failed is said, by its step.
+				m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
+				m.log("piko: installed, and the endpoint not given", "err", err.Error())
+				return
+			}
+		}
+		m.setProgress(Progress{Phase: PhaseDone, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
 	}()
 	return nil
+}
+
+// startEndpointOnly gives piko, which is here, the Studio's endpoint, in the
+// background as an install runs.
+func (m *Module) startEndpointOnly() error {
+	m.mu.Lock()
+	if m.cancel != nil {
+		m.mu.Unlock()
+		return ErrBusy
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	m.cancel = cancel
+	m.setProgress(Progress{Phase: PhaseEndpoint})
+	m.mu.Unlock()
+	go func() {
+		defer cancel()
+		step, err := m.useEndpoint(ctx)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.cancel = nil
+		if err != nil {
+			m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step})
+			return
+		}
+		m.setProgress(Progress{Phase: PhaseDone})
+	}()
+	return nil
+}
+
+// useEndpoint hands the Studio's endpoint to piko, then starts what
+// answers chats on it; the step it failed in, and why. The endpoint is
+// read when its step comes, not at the press: a key changed in Settings
+// during the download is the one piko gets.
+func (m *Module) useEndpoint(ctx context.Context) (string, error) {
+	var e *StudioEndpoint
+	if m.StudioEndpoint != nil {
+		e = m.StudioEndpoint()
+	}
+	switch {
+	case e == nil:
+		return PhaseEndpoint, errors.New("this Studio has no endpoint to give piko now")
+	case e.Why != "":
+		return PhaseEndpoint, fmt.Errorf("piko cannot take this endpoint: %s", e.Why)
+	}
+	if _, err := m.Hand(ctx, *e, ""); err != nil {
+		return PhaseEndpoint, err
+	}
+	m.mu.Lock()
+	p := m.progress
+	p.Phase = PhaseStart
+	m.setProgress(p)
+	m.mu.Unlock()
+	if m.StartEndpoint != nil {
+		if err := m.StartEndpoint(ctx); err != nil {
+			// A folder with too long a path is said as it is: the start
+			// had nothing to try.
+			if pe := (*pwcode.EndpointPathError)(nil); errors.As(err, &pe) {
+				return PhaseStart, err
+			}
+			return PhaseStart, fmt.Errorf("piko has your endpoint, and did not start: %w", err)
+		}
+	}
+	return "", nil
 }
 
 // Stop ends a running install, until its file is put in place.
@@ -433,7 +564,7 @@ func (m *Module) run(ctx context.Context, man *Manifest, pl *PathLine) ([]Note, 
 	report := func(p Progress) {
 		m.mu.Lock()
 		p.Version = man.ReleaseVersion
-		m.progress = p
+		m.setProgress(p)
 		m.mu.Unlock()
 	}
 	in, err := Install(ctx, src, man, m.Dir(), report)
@@ -491,6 +622,14 @@ func (m *Module) loginMisses(pl *PathLine) string {
 		}
 	}
 	return "~/.profile"
+}
+
+// setProgress is p the install's progress now, with m.mu held.
+func (m *Module) setProgress(p Progress) {
+	m.progress = p
+	if m.onProgress != nil {
+		m.onProgress(p)
+	}
 }
 
 // Progress is the install's progress.
@@ -558,15 +697,15 @@ func (m *Module) Routes(mux *http.ServeMux) {
 			return
 		}
 		var b installBody
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&b); err != nil || !b.Install {
-			apierr.JSON(w, http.StatusBadRequest, map[string]string{"error": `Nothing was asked for: send {"install": true}.`})
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&b); err != nil || !b.Install && !b.UseEndpoint {
+			apierr.JSON(w, http.StatusBadRequest, map[string]string{"error": `Nothing was asked for: send {"install": true} or {"useEndpoint": true}.`})
 			return
 		}
 		if m.State(r).State == StateHidden {
 			apierr.JSON(w, http.StatusNotFound, map[string]string{"error": "piko is not offered on this Studio."})
 			return
 		}
-		if err := m.Start(r, b.AddPath); err != nil {
+		if err := m.StartWith(r, b.Install, b.AddPath, b.UseEndpoint); err != nil {
 			status := http.StatusConflict
 			if !errors.Is(err, ErrBusy) {
 				status = http.StatusUnprocessableEntity
