@@ -97,6 +97,11 @@ type pwState struct {
 	waitCheck time.Duration
 	// bg is what writes to the chats past the request that began it.
 	bg sync.WaitGroup
+	// starts is the messages on their way to their session, by
+	// conversation, in their order (pwcodestarting.go); order keeps a
+	// chat's messages and their starts in one order.
+	starts map[string][]*pwStart
+	order  sync.Mutex
 }
 
 // following: the Studio still follows a turn in the conversation.
@@ -977,7 +982,37 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// they attached in the chat's composer (pwcodeattach.go): those sent
 	// while a new chat was made or a reply was written, and those not sent
 	// before. turnIDs is their ids, the turn's own last.
-	own, kept := m.recordTurn(r, convID, body, owner)
+	// A Retry of a message on its way, or answered now, is a new message
+	// with its parent, words and attachments: it is not sent again.
+	_, retried, _ := sentWith(body.Messages)
+	again := retryOf(retried, deref(body.ParentMessageID))
+	if m.onItsWay(convID, again) {
+		res.event("error", reqbody.O("message", "This message is on its way to piko already; its reply shows in this chat.", "kind", "pwcode"))
+		return nil
+	}
+	// The message is the Studio's to send from the moment it is recorded,
+	// past the request (pwcodestarting.go), after any of the chat's before
+	// it; page is the request's own, for what is the page's alone.
+	page := ctx
+	sctx, scancel := context.WithTimeout(context.WithoutCancel(page), pwcodeStartLimit)
+	defer scancel()
+	var own sentMessage
+	var kept []string
+	st := m.recordStart(func() { own, kept = m.recordTurn(r, convID, body, owner) }, convID, userID(r), msgID, again, scancel)
+	defer m.endStart(convID, st)
+	ctx, r = sctx, r.WithContext(sctx)
+	if err := waitAhead(ctx, st); err != nil {
+		for _, id := range append(slices.Clone(kept), msgID) {
+			m.Conv.MarkUnsentIn(convID, id, msgID)
+		}
+		// After the person's own Stop, nothing more is to be said.
+		if m.stoppedStart(st) {
+			res.event("done", reqbody.O("finishReason", "stopped", "model", nil))
+			return nil
+		}
+		res.event("error", reqbody.O("message", pwSaid("the message before it is still on its way"), "kind", "pwcode"))
+		return nil
+	}
 	content, attached, with := m.together(convID, msgID, own, kept)
 	turnIDs := append(with, msgID)
 	m.Conv.SentAgain(convID, with)
@@ -991,6 +1026,11 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			for _, id := range turnIDs {
 				m.Conv.MarkUnsentIn(convID, id, msgID)
 			}
+		}
+		// Stopped by the person before it went: nothing more is to be said.
+		if m.stoppedStart(st) {
+			res.event("done", reqbody.O("finishReason", "stopped", "model", nil))
+			return nil
 		}
 		// pw code where it would go is not signed in: what to do, and the
 		// machine, which Check again asks afresh.
@@ -1120,15 +1160,14 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		return fail(pwErr(409, "This chat went on in another session as the message was sent. Send it again."))
 	}
 	link = c.PWCode
-	carried := pwcodeContext(c, fresh, turnIDs...)
+	carried := startContext(c, fresh, st, msgID, turnIDs...)
 	// The page takes the message from here, once the session is there; one
 	// with attachments is sent from here, which has them.
 	takes := body.OpensSession && carried == "" && len(attached) == 0
 	opens := body.OpensSession && len(attached) == 0 && len(with) == 0 && slashLine.MatchString(strings.TrimSpace(content))
 	if opens {
 		// A command takes no turns with it: they go with the first message
-		// sent from the view.
-		m.Conv.DropUserTurn(convID, msgID)
+		// sent from the view. Its own turn goes as it is handed (handFirst).
 		link.Owed = owedTurns(c, fresh, carried, msgID)
 	}
 	// The session's tool calls run in the scope of this message; the
@@ -1158,12 +1197,22 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		m.learnAtStart(r, t.client, link)
 	}
 	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone, "moved", t.moved))
+	// What is handed to the page goes to it only while it has the
+	// request: once it has let go, nobody would run it, and it is kept in
+	// the chat, unsent, with Retry, as a message piko did not take is.
 	if opens {
+		if page.Err() != nil {
+			return fail(errors.New("the command was not run: the page that sent it closed as piko's session was made"))
+		}
 		m.handFirst(res, convID, msgID, content, nil)
 		return nil
 	}
 	if takes {
+		kept := fail
 		fail = func(err error) error {
+			if page.Err() != nil {
+				return kept(err)
+			}
 			m.handFirst(res, convID, msgID, content, err)
 			return nil
 		}
@@ -1185,7 +1234,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// The turn runs on past the request, so its reply is recorded when the
 	// person has left; the request writes its events while it lasts.
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pwcodeTurnLimit)
-	turn := &pwTurn{m: m, res: res, convID: convID, link: link, parent: body.UserMessageID, started: time.Now(), done: make(chan struct{}), spaceChanged: m.workspaceSpace(r, link),
+	turn := &pwTurn{m: m, res: res, convID: convID, link: link, parent: body.UserMessageID, again: again, started: time.Now(), done: make(chan struct{}), spaceChanged: m.workspaceSpace(r, link),
 		client: t.client, key: m.viewerPlatformKey(r), machine: firstNonEmpty(relayName(link), agentSiteName(t.site))}
 	if !t.relay {
 		turn.cluster = m.clusterOfTarget(t)
@@ -1203,6 +1252,10 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		})
 		close(events)
 	}()
+	if m.startSends(st) {
+		cancel()
+		return fail(context.Canceled)
+	}
 	sent, err := pwcode.SendMessageWith(tctx, t.client, link.Session, text, images)
 	if err != nil {
 		cancel()
@@ -1223,15 +1276,18 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		m.nameTold(r, c, t, content)
 	}
 	turn.id = jsonv.String(jsonv.Path(sent, "turnId"))
+	st.sent = msgID
 	m.giveWaitingName(r, c, t)
 	m.follow(turn)
+	// A Stop from here finds the turn (stopStart).
+	m.endStart(convID, st)
 	m.pw.bg.Go(func() {
 		defer cancel()
 		turn.run(events, followErr)
 	})
 	select {
 	case <-turn.done:
-	case <-ctx.Done():
+	case <-page.Done():
 	}
 	return nil
 }
@@ -1243,8 +1299,11 @@ type pwTurn struct {
 	convID string
 	// link is the chat's as the turn started, the turn's own copy: what
 	// the chat keeps may have changed since.
-	link    *conversations.PWCodeLink
-	parent  *string
+	link   *conversations.PWCodeLink
+	parent *string
+	// again is what a Retry of the message it answers is (retryOf), for
+	// a turn a chat's message started ("" for another).
+	again   string
 	id      string
 	started time.Time
 	done    chan struct{}
