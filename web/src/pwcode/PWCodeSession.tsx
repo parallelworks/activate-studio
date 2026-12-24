@@ -55,6 +55,7 @@ import { UsageLimitWait } from './session/UsageLimitWait'
 import { useAwayRecap } from './session/useAwayRecap'
 import { type KeptImages, useComposerImages } from './session/useComposerImages'
 import { useFirstMessage } from './session/useFirstMessage'
+import { useQueuedToSession } from './session/queuedToSession'
 import { useTakeHandedBack } from './session/useTakeHandedBack'
 import { usePlatformModels } from './session/usePlatformModels'
 import { AgentModelControls } from '../code/AgentModelControls'
@@ -334,7 +335,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // While a subagent shows, what came back waits for the main composer's return.
   useTakeHandedBack(sessionView, page, { shown: !agent, holdsImages: composerImages.images.length > 0 })
   // The message the chat started with, where it is the session's to run.
-  const { pending, recall } = useFirstMessage({
+  const { pending, recall, putBack } = useFirstMessage({
     conversationId,
     view: sessionView,
     read: !!detail || !!read.error,
@@ -425,6 +426,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     if (took) reread()
     return took
   }, [page.send, reread])
+  // What the chat queued while its first reply runs goes first, in order
+  // (queuedToSession.ts); then what is sent from here.
+  const sendInOrder = useQueuedToSession({ conversationId, open: !!detail && !!transcript && !state.disabled && pending === undefined, send, putBack, holdsImages: composerImages.images.length > 0, notify })
   const wasRunning = useRef(running)
   useEffect(() => {
     if (wasRunning.current && !running) reread()
@@ -469,7 +473,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
       conversationId: conversationId ?? null,
       busy: running,
       messages: shownMessages ?? [],
-      send: text => { void page.send(text) },
+      send: text => { void sendInOrder(text) },
       stop: () => { void page.turn.stop() },
     }
     setAnswerer('pwcode', voiceAnswerer.current)
@@ -596,7 +600,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               queueDelivery={conversation.queueDelivery}
               {...sendNow}
               turn={{ running: page.turn.running, onStop: () => void page.turn.stop(), stopping: page.turn.stopping }}
-              onSend={send}
+              onSend={sendInOrder}
               addsToTranscript={addsToTranscript}
               onApprovalAnswer={conversation.answerApproval}
               showAuthor={screen.showAuthor}
@@ -654,7 +658,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   <EndpointStopNotice conversationId={conversationId} sessionId={sessionId} inComposer onRetry={send} />
                   {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
-                  {detail && <NotSent messages={unsent} send={send} resend={resend} dismiss={dismiss} disabled={state.disabled} />}
+                  {detail && <NotSent messages={unsent} send={sendInOrder} resend={resend} dismiss={dismiss} disabled={state.disabled} />}
                   <ComposerImages images={composerImages.images} onRemove={composerImages.remove} />
                   {notes}
                 </>,
