@@ -33,6 +33,7 @@ import { TRANSFERS_SEEN, transferApi, transfersPresent, type TransferSummary } f
 import { SetupWizard } from './views/SetupWizard'
 import { GettingStarted } from './components/GettingStarted'
 import { PikoSetupDialog } from './components/PikoSetup'
+import { PikoWindowsDialog } from './components/PikoWindows'
 import { StatusFooter } from './components/StatusFooter'
 import { embedded, signInHref } from './signIn'
 import { ClassificationBanner, bannerInk, bannerShownColor } from './components/ClassificationBanner'
@@ -857,6 +858,7 @@ export default function App() {
         </div>
         <GettingStarted />
         <PikoSetupDialog />
+        <PikoWindowsDialog />
         </div>
         {terminalOn && <TerminalPanel />}
       </main>

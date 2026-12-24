@@ -138,8 +138,26 @@ func TestOfferOnWindows(t *testing.T) {
 	if o.State != StateMissing || !o.ActivateOnly || o.Path != nil || o.ByHand != nil || o.Endpoint != nil || o.Reason != "" || !m.Offered(r) {
 		t.Errorf("no pw: %+v", o)
 	}
-	if m.withRelease(r.Context(), &o, true) != nil || o.Install != nil {
-		t.Errorf("the dialog's read: %+v", o)
+	// The dialog's read, after a click, gives the command to install pw
+	// yourself from the platform's signed list, and no Install; Install asks
+	// the platform nothing.
+	s := newStand(t, []byte("pw.exe"))
+	s.trust(t)
+	b := Binary{SHA256: digest([]byte("pw.exe")), Size: 6}
+	s.man.Binaries = map[string]Binary{"pw-windows-amd64.exe": b, "pw-windows-arm64.exe": b}
+	m.sourceFor = func() (*Source, error) { return s.src, nil }
+	if m.withRelease(r.Context(), &o, true) != nil || o.Install != nil || o.Reason != "" || o.ByHand == nil ||
+		!strings.Contains(o.ByHand.Command, `-Uri "https://activate.parallel.works/cli/pw-windows-$arch.exe"`) || !strings.Contains(o.ByHand.Command, b.SHA256) {
+		t.Errorf("the dialog's read: %+v %+v", o, o.ByHand)
+	}
+	o = m.State(r)
+	delete(s.man.Binaries, "pw-windows-arm64.exe")
+	if m.withRelease(r.Context(), &o, true); o.ByHand != nil || !strings.Contains(o.Reason, "pw-windows-arm64.exe") {
+		t.Errorf("no arm64 file: %+v", o)
+	}
+	m.sourceFor = func() (*Source, error) {
+		t.Error("the platform asked by Install on Windows")
+		return nil, os.ErrNotExist
 	}
 	if err := m.Start(r, false); err == nil || err.Error() != "Installing piko from the Studio is not on Windows yet." || m.Progress().Phase != "idle" {
 		t.Errorf("Install: %v %+v", err, m.Progress())

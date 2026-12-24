@@ -41,7 +41,7 @@ A checklist at the foot of the page lists four first steps, each with a button t
 1. **Sign in with ACTIVATE.** **Sign in** opens **Settings**, **Accounts**. The Studio then reaches your clusters, buckets and piko as you. On your own computer this step is optional.
 2. **Move your data.** **Upload files** opens **+ Add** in My library, or in the Shared library where you have no My library. You can also bring files from a cluster or bucket with **Transfers**, or copy them from another library. Done once you have added a file.
 3. **Add an index.** **Add a library** opens **Add a library…**: a folder on a cluster or host, or one of your ACTIVATE buckets. Done once you have one.
-4. **Use piko.** **New piko chat** opens a chat that piko answers, in My library's folder where you have one. Done once a chat of yours has a piko session.
+4. **Use piko.** **New piko chat** opens a chat that piko answers, in My library's folder where you have one. Done once a chat of yours has a piko session. On Windows, where pw is not on this computer, the step is **Install pw yourself**: it gives one Windows PowerShell command to paste, which downloads pw from your ACTIVATE platform, keeps it only where it matches the platform's signed list, and adds its folder to your own Path. Then sign in with ACTIVATE.
 
 A step that cannot apply here, such as piko on a Studio that is not connected to ACTIVATE, says why and does not hold up the rest. Click its title to fold it to one line (on a phone it starts that way), and **×** to close it. **Show the checklist**, below, brings it back. It goes away by itself once every step is done.
 

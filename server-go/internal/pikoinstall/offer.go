@@ -431,7 +431,7 @@ func (m *Module) pathLine() PathLine {
 // withRelease adds what Install would put here, from the platform's
 // verified manifest: kept an hour for the dialog, read again where fresh.
 func (m *Module) withRelease(ctx context.Context, o *Offer, fresh bool) *Manifest {
-	if o.State != StateMissing || o.ActivateOnly {
+	if o.State != StateMissing {
 		return nil
 	}
 	host := m.Host()
@@ -453,6 +453,18 @@ func (m *Module) withRelease(ctx context.Context, o *Offer, fresh bool) *Manifes
 		m.mu.Lock()
 		m.release = c
 		m.mu.Unlock()
+	}
+	if o.ActivateOnly {
+		// Windows: the person installs pw, with the command that checks it
+		// against the signed list; the Studio installs nothing.
+		if OlderThan(c.m.ReleaseVersion, Oldest.PW) {
+			o.Reason = host + " has pw " + c.m.ReleaseVersion + ", and piko in this Studio needs pw " + Oldest.PW + " or newer."
+		} else if cmd, err := WindowsByHand("https://"+host+"/cli", c.m); err != nil {
+			o.Reason = err.Error()
+		} else {
+			o.ByHand = &ByHand{Command: cmd}
+		}
+		return nil
 	}
 	b, err := c.m.For(BinaryName(runtime.GOOS, runtime.GOARCH))
 	if err != nil {
