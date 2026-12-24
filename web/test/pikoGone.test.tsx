@@ -387,3 +387,57 @@ describe('Install piko from the line', () => {
     await waitFor(() => expect(document.activeElement).toBe(box()), { timeout: 5000 })
   }, 15000)
 })
+
+describe('where the server says piko is gone and the offer goes on naming pw', () => {
+  /** Offer and session reads over 2.5 s, once the first 1.5 s are past. */
+  // Plain timers, not act, which never ends while the page asks without end.
+  async function readsWhileStill(state: State, asked: string[]) {
+    await new Promise(r => setTimeout(r, 1500))
+    const offer = state.offerReads ?? 0
+    const session = asked.length
+    await new Promise(r => setTimeout(r, 2500))
+    expect({ offer: (state.offerReads ?? 0) - offer, session: asked.length - session }).toEqual({ offer: 0, session: 0 })
+    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+  }
+
+  it('ends where the offer names a pw.exe the Studio does not run (Windows), with the line and the way to choose it', async () => {
+    const NOT_USED = { state: 'no-model', activateOnly: true, notUsed: true, installed: { path: 'C:\\Users\\alex\\AppData\\Local\\Programs\\pw\\pw.exe', kind: 'pw', version: 'v8.5.0' } }
+    const state: State = { offer: NOT_USED, reads: 'gone' }
+    const asked = studio(state)
+    await readPikoOffer()
+    view()
+    await readsWhileStill(state, asked)
+    expect(screen.getByTestId('piko-gone')).toHaveTextContent(GONE)
+    fireEvent.click(screen.getByRole('button', { name: 'Choose it in Settings' }))
+    expect(location.hash).toBe('#view=settings:accounts?open=activate')
+  }, 15000)
+
+  it('ends where pw is found and will not start (its interpreter gone), with the line alone', async () => {
+    const state: State = { offer: INSTALLED, reads: 'gone' }
+    const asked = studio(state)
+    await readPikoOffer()
+    view()
+    await readsWhileStill(state, asked)
+    expect(screen.getByTestId('piko-gone')).toHaveTextContent(GONE)
+    expect(screen.queryByRole('button', { name: /Install piko|Choose it/ })).toBeNull()
+    // A send asks once, and the chat stays as it is.
+    const before = asked.length
+    send('anyone?')
+    await act(async () => { await new Promise(r => setTimeout(r, 800)) })
+    expect(asked.slice(before)).toEqual(['GET /api/code/machines/studio/sessions/s1'])
+    expect(screen.getByTestId('piko-gone')).toBeInTheDocument()
+    // Opened again: asked once, and as it was.
+    cleanup()
+    const reopened = asked.length
+    view()
+    expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toBeInTheDocument()
+    await act(async () => { await new Promise(r => setTimeout(r, 1500)) })
+    expect(asked.slice(reopened)).toEqual(['GET /api/code/machines/studio/sessions/s1'])
+    // Another pw named (installed again, a new version): the session again.
+    state.offer = { ...INSTALLED, installed: { ...INSTALLED.installed, version: 'v8.6.0' } }
+    state.reads = 'ok'
+    act(() => { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)) })
+    await waitFor(() => expect(screen.queryByTestId('piko-gone')).toBeNull(), { timeout: 5000 })
+    await settled()
+  }, 20000)
+})

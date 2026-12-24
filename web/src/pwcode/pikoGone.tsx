@@ -4,7 +4,8 @@ import { NoticeCard } from '@parallelworks/ui/ai'
 import { lastPikoOffer, openPikoSetup, PIKO_SETUP_CLOSED_EVENT, pikoOfferReadAt, usePikoOffer, type PikoOffer } from './pikoOffer'
 import { openInstallPW } from '../components/PikoWindows'
 import { STUDIO_MACHINE } from './newChatStart'
-import { askPiko, forgetPikoGone, offerSaysGone, pikoGoneAt, pikoSaid, usePikoSaid, usePikoSending } from './pikoGoneMark'
+import { askPiko, forgetPikoGone, offerSaysGone, pikoDoubted, pikoGoneAt, pikoSaid, usePikoSaid, usePikoSending } from './pikoGoneMark'
+import { accountsHref } from '../accounts'
 
 /**
  * piko gone from this computer: pw removed by Remove piko, or by hand, and
@@ -32,8 +33,12 @@ export function usePikoGone(machine: string, session: string, conversation?: str
   // names it installed: the server's word wins over an offer read before.
   const readAt = pikoOfferReadAt(offer)
   const goneAt = said === 'gone' ? pikoGoneAt(session, conversation) : undefined
-  const back = !!offer?.installed && offer.state !== 'missing' && (goneAt === undefined || readAt > goneAt)
-  useEffect(() => { if (back) forgetPikoGone(readAt) }, [back, readAt])
+  // A pw.exe the Studio does not run until it is chosen (Windows) is not
+  // piko back, nor a pw the server went on saying gone for (pikoDoubted).
+  const back = !!offer?.installed && !offer.notUsed && offer.state !== 'missing' && (goneAt === undefined || readAt > goneAt) && !pikoDoubted(offer)
+  useEffect(() => { if (back) forgetPikoGone(readAt, offer) }, [back, readAt]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened again where it was said gone with that pw doubted: asked once.
+  useEffect(() => { if (here && pikoSaid(session, conversation) === 'gone' && pikoDoubted(lastPikoOffer())) void askPiko(session, conversation, true) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // Opened where the offer last said pw is not here: asked once, and shown
   // being asked until then (no session view to say "Reconnecting").
   const [ask] = useState(() => here && said === undefined && offerSaysGone(lastPikoOffer()))
@@ -62,10 +67,14 @@ export function usePikoGone(machine: string, session: string, conversation?: str
  *  yourself). With the offer off, the line alone. */
 export function PikoGoneLine({ offer, session, conversation }: { offer: PikoOffer | null; session?: string; conversation?: string }) {
   const install = offer?.state === 'missing'
+  // A pw.exe the Studio does not run until it is chosen (Windows): chosen
+  // where Settings, piko chooses it.
+  const choose = !install && !!offer?.activateOnly && !!offer.notUsed && !!offer.installed
   return (
     <NoticeCard tone="neutral">
       <span className="piko-gone" data-testid="piko-gone">
         {PIKO_GONE}
+        {choose && <>{' '}<Button size="sm" variant="secondary" onClick={() => { location.hash = accountsHref('activate') }}>Choose it in Settings</Button></>}
         {install && <>{' '}<Button size="sm" variant="secondary" onClick={e => (offer?.activateOnly ? openInstallPW() : installFrom({ session, conversation }))}>{offer?.activateOnly ? 'Install pw yourself' : 'Install piko'}</Button></>}
       </span>
     </NoticeCard>

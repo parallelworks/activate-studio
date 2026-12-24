@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { lastPikoOffer, pikoOfferReads, readPikoOfferAgain, type PikoOffer } from './pikoOffer'
+import { lastPikoOffer, PIKO_OFFER_EVENT, pikoOfferReads, readPikoOfferAgain, type PikoOffer } from './pikoOffer'
 import { STUDIO_MACHINE } from './newChatStart'
 
 /**
@@ -31,27 +31,57 @@ const ofSession = (id: string) => `s:${id}`
 const ofChat = (id: string) => `c:${id}`
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 
+/** The pw an offer names, by its path and version; '' where none. */
+const pwOf = (o: PikoOffer | null): string => (o?.installed ? `${o.installed.path}\n${o.installed.version}` : '')
+// The pw an offer named as it last took chats back from gone, and one the
+// server went on saying piko is gone for after that (a pw found that will
+// not start: its interpreter gone, say). An offer naming that pw takes no
+// chat back (pikoGone.tsx), so the two never take turns without end, until
+// another pw is named, the offer may have changed (Install, Remove), the
+// person asks again (a send, the chat opened again), or the page is loaded.
+let backBy = ''
+let doubted = ''
+/** The server went on saying piko is gone where this offer names pw. */
+export function pikoDoubted(o: PikoOffer | null): boolean { return !!doubted && pwOf(o) === doubted }
+function trustAgain(): void {
+  if (!backBy && !doubted) return
+  backBy = ''
+  doubted = ''
+  tell()
+}
+if (typeof window !== 'undefined') window.addEventListener(PIKO_OFFER_EVENT, trustAgain)
+
 /** The server said piko is gone for this session or this chat. Where the
  *  page's offer still names pw here, it is read again, once, so the chat's
- *  line offers Install piko. */
+ *  line offers Install piko; where that pw took chats back already, it is
+ *  doubted instead. */
 export function markPikoGone(at: { session?: string; conversation?: string }): void {
   const bySession = !!at.session && set(ofSession(at.session), 'gone')
   const byChat = !!at.conversation && set(ofChat(at.conversation), 'gone')
-  if ((bySession || byChat) && !offerSaysGone(lastPikoOffer())) void readPikoOfferAgain()
+  if (!(bySession || byChat)) return
+  const last = lastPikoOffer()
+  if (offerSaysGone(last)) return
+  const pw = pwOf(last)
+  if (pw && pw === backBy) {
+    if (doubted !== pw) { doubted = pw; tell() }
+  } else void readPikoOfferAgain()
 }
 
 /** pw is back, as the offer of read `readAt` says (every read where left
  *  out): every chat here asks piko again, but one the server said gone
  *  after that read. */
-export function forgetPikoGone(readAt = Infinity): void {
+export function forgetPikoGone(readAt = Infinity, by: PikoOffer | null = null): void {
   let changed = false
+  let back = false
   for (const key of [...said.keys()]) {
     const at = goneAt.get(key)
     if (at !== undefined && at >= readAt) continue
+    back ||= said.get(key) === 'gone'
     said.delete(key)
     goneAt.delete(key)
     changed = true
   }
+  if (back && by) backBy = pwOf(by)
   if (changed) tell()
 }
 
