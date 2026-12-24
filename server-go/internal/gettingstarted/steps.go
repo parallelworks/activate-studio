@@ -45,6 +45,10 @@ type Facts struct {
 	// PikoReady: piko answers here without ACTIVATE (an endpoint of its
 	// list), so Use piko is a chat to have.
 	PikoReady bool
+	// PikoTurnedOff: an administrator turned piko's offer off here
+	// (STUDIO_PIKO_OFFER=off or STUDIO_PIKO_SETUP=off), so without
+	// ACTIVATE the reason is that, not ACTIVATE.
+	PikoTurnedOff bool
 	// AddedFile is when the person first put a file into a library by
 	// upload, URL or copy, "" for never.
 	AddedFile string
@@ -91,6 +95,7 @@ const (
 	WhyNoPlatform  = "This Studio is not connected to ACTIVATE, so it has no clusters or buckets to add."
 	WhyNoPWCode    = "piko runs under ACTIVATE, and this Studio is not connected to it."
 	WhyPWCodeOff   = "This Studio answers chats itself; piko is turned off in its settings."
+	WhyPikoOff     = "This Studio does not offer piko."
 	WhyNotSignedIn = "Sign in to this Studio first."
 	WhySignInFirst = "Sign in with ACTIVATE first (step 1)."
 )
@@ -136,6 +141,10 @@ func Decide(f Facts) Checklist {
 		case f.PikoOffered, f.PikoReady:
 			// The Studio installs piko or gives it a model, or piko answers
 			// with an endpoint: a step to do.
+		case !f.Platform && f.Single && f.PikoTurnedOff:
+			// piko could answer with an endpoint here, were it offered: the
+			// reason is the offer turned off, not ACTIVATE.
+			pw.State, pw.Why = Unavailable, WhyPikoOff
 		case !f.Platform && (f.Single || f.SignedIn):
 			// Signed out on a sign-in Studio, the platform is not asked yet.
 			pw.State, pw.Why = Unavailable, WhyNoPWCode

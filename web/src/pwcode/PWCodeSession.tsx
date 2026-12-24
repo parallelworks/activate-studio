@@ -473,8 +473,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // A failed turn is said once, in the Studio's words where the key is the
   // matter, with the way out over the composer (turnFailure.ts).
   const keyEntry = endpointOf(settings.model.value)
-  const keyOurs = endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
-  const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs } : undefined), [keyEntry, keyOurs])
+  // An entry whose key piko holds older than the saved one is the Studio's
+  // own, listed or not (its endpoint may refuse the older key).
+  const keyOlder = endpoints.models.some(m => m.endpoint === keyEntry && m.olderKey) || endpoints.failed.some(f => f.endpoint === keyEntry && f.olderKey)
+  const keyOurs = keyOlder || endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
+  const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}) } : undefined), [keyEntry, keyOurs, keyOlder])
   const shownMessages = useMemo(() => drawnMessages(withoutCarried(stored ?? withEarlier(messages, record, owed)), owner), [stored, messages, record, owed, owner])
   const shownStreaming = useMemo(() => shownMessage(streaming, owner), [streaming, owner])
   useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)

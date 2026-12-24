@@ -13,8 +13,10 @@ import { PIKO_OFFER_EVENT, type PikoOffer, usePikoOffer } from './pikoOffer'
  */
 
 /** One model of piko's list (GET /api/piko/models). */
-/** ours: an entry the Studio made, whose key the Studio gives again. */
-export interface EndpointModel { id: string; model: string; endpoint: string; host: string; ours?: boolean }
+/** ours: an entry the Studio made, whose key the Studio gives again;
+ *  olderKey: piko holds an older key for it than the one saved in Settings,
+ *  Accounts (pikoinstall OlderKey). */
+export interface EndpointModel { id: string; model: string; endpoint: string; host: string; ours?: boolean; olderKey?: boolean }
 
 const PREFIX = 'inference-server/'
 
@@ -44,7 +46,7 @@ export function useEndpointDaemonFor(model: string | null | undefined): boolean 
 }
 
 /** An endpoint of piko's list that did not list its models. */
-export interface EndpointFailure { endpoint: string; host: string; error: string }
+export interface EndpointFailure { endpoint: string; host: string; error: string; olderKey?: boolean }
 
 /** What piko's list gave: its models, and the endpoints that did not answer. */
 export interface EndpointModels { models: EndpointModel[]; failed: EndpointFailure[] }
@@ -174,8 +176,9 @@ export type EndpointStop =
   | { kind: 'moved'; session?: string; name: string; wasName?: string; was: string; now: string; to: string; message: string }
   | { kind: 'signIn'; message: string }
   // retry: the words of the message the endpoint refused, which Retry
-  // sends again.
-  | { kind: 'noKey'; name: string; ours: boolean; message: string; refused?: boolean; retry?: string }
+  // sends again; older: piko holds an older key than the one saved in
+  // Settings, Accounts, so giving it again mends it.
+  | { kind: 'noKey'; name: string; ours: boolean; message: string; refused?: boolean; older?: boolean; retry?: string }
 
 const stops = new Map<string, EndpointStop>()
 const stopListeners = new Set<() => void>()
@@ -289,11 +292,16 @@ export function EndpointStopNotice({ conversationId, sessionId, inComposer, onRe
   }
   if (stop.kind === 'noKey') {
     // piko could not read the endpoint's key (its Keychain item removed by
-    // hand), or the endpoint refused it: the Studio gives it again where it
-    // handed it over, and says it worked only once the endpoint lists its
-    // models with it ("check"); an entry the person added is piko's own
-    // command's. The refused message is sent again by Retry, once.
+    // hand), or the endpoint refused an older key than the one saved in
+    // Settings, Accounts (older: a change that did not reach piko): the
+    // Studio gives it again where it handed it over, and says it worked
+    // only once the endpoint lists its models with it ("check"); an entry
+    // the person added is piko's own command's. The endpoint refused the
+    // key saved in Settings, Accounts, which piko has: that is where it is
+    // put right, as the line above says. The refused message is sent again
+    // by Retry, once.
     const again = stop.refused && stop.retry && onRetry ? stop.retry : ''
+    const giveAgain = stop.ours && (!stop.refused || !!stop.older)
     return (
       <div className={box} data-testid="pwcode-endpoint-nokey">
         <Callout variant="bar" tone={given ? 'success' : 'warning'} title={given ? `piko has the key for ${stop.name} again` : stop.refused ? `${stop.name} refused piko's key` : `piko has no key for ${stop.name}`}>
@@ -304,9 +312,9 @@ export function EndpointStopNotice({ conversationId, sessionId, inComposer, onRe
             : <p>piko has no key for {stop.name} on this computer now. Run <code>pw piko inference-servers auth {stop.name}</code></p>}
           {error && <p role="alert">{error}</p>}
           <span className="pwcode-restart">
-            {stop.ours && !given && <Button variant="secondary" size="sm" disabled={busy}
+            {giveAgain && !given && <Button variant="secondary" size="sm" disabled={busy}
               onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name, check: true }, keyWorks, !!again)}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}
-            {accounts && <Button variant="secondary" size="sm" onClick={() => { location.hash = accountsHref('endpoint') }}>Open Settings, Accounts</Button>}
+            {(accounts || (stop.refused && !stop.older)) && <Button variant="secondary" size="sm" onClick={() => { location.hash = accountsHref('endpoint') }}>Open Settings, Accounts</Button>}
             {again && <Button variant={given ? 'secondary' : 'ghost'} size="sm" disabled={busy} onClick={() => void retry(again)}>Retry</Button>}
             <Button variant="ghost" size="sm" disabled={busy} onClick={clear}>Not now</Button>
           </span>

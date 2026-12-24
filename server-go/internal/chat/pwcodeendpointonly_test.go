@@ -252,7 +252,7 @@ func TestEndpointOnlySaysWhyPikoDoesNotAnswer(t *testing.T) {
 		m, base, gw, _ := endpointOnlyBed(t, f, e, "", true)
 		c := m.Conv.Create(nil, "")
 		post(t, base, hello(c.ID, map[string]any{"newChatEngine": "pwcode"}))
-		if got := deref(replyOf(m, c.ID).Content); got != "piko has no key for lab on this computer now. Give it the key again in Settings, piko." || f.calls != 0 || studioAsked(gw) != 0 {
+		if got := deref(replyOf(m, c.ID).Content); got != "piko has no key for lab on this computer now. Press Give it the key again in the notice on this chat." || f.calls != 0 || studioAsked(gw) != 0 {
 			t.Fatalf("reply %q; account's asked %d; Studio asked %d", got, f.calls, studioAsked(gw))
 		}
 	})
@@ -334,7 +334,7 @@ func TestEndpointRefusedKeySaysTheWayOutHere(t *testing.T) {
 	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/lab/coder", "newChatEngine": "pwcode",
 		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
 	got := replyOf(m, c.ID)
-	if body := deref(got.Content); body != "The endpoint refused the key. Give it the key again in Settings, piko." {
+	if body := deref(got.Content); body != "The endpoint refused the key. Put the right key in Settings, Accounts." {
 		t.Fatalf("reply %q", body)
 	}
 	if !strings.Contains(got.Reasoning, "What piko said: "+rejected) {
@@ -342,6 +342,49 @@ func TestEndpointRefusedKeySaysTheWayOutHere(t *testing.T) {
 	}
 	if !strings.Contains(sse, "event: pwcode_endpoint_key") || !strings.Contains(sse, `"refused":true`) || !strings.Contains(sse, `"ours":true`) {
 		t.Errorf("no event for the page:\n%s", sse)
+	}
+
+	if strings.Contains(sse, `"older":true`) {
+		t.Errorf("piko said to hold an older key:\n%s", sse)
+	}
+
+	// Right after a start with no change noted as pending, what piko holds
+	// is not known in memory: an unknown key is not an older one, so the
+	// way out is Settings, Accounts.
+	es := &fakePW{script: refused, model: "inference-server/lab/coder"}
+	ms, bases, _, _ := endpointOnlyBed(t, &fakePW{script: helloTurn}, es, "", true)
+	pikoinstall.Of(ms.A).StudioEndpoint = func() *pikoinstall.StudioEndpoint {
+		return &pikoinstall.StudioEndpoint{URL: "https://lab.example.org/v1", Token: "tok-saved"}
+	}
+	cs := ms.Conv.Create(nil, "")
+	sses := post(t, bases, map[string]any{"conversationId": cs.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/lab/coder", "newChatEngine": "pwcode",
+		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
+	if body := deref(replyOf(ms, cs.ID).Content); body != "The endpoint refused the key. Put the right key in Settings, Accounts." {
+		t.Fatalf("after a start with nothing pending: %q", body)
+	}
+	if strings.Contains(sses, `"older":true`) {
+		t.Errorf("after a start with nothing pending, the event says older:\n%s", sses)
+	}
+
+	// piko holds an older key than the one saved in Settings, Accounts (a
+	// change noted as pending that did not reach it): the line names the
+	// notice's button, which gives it again, and the event says older for
+	// the notice.
+	eo := &fakePW{script: refused, model: "inference-server/lab/coder"}
+	mo, baseo, _, _ := endpointOnlyBed(t, &fakePW{script: helloTurn}, eo, "", true)
+	os.WriteFile(filepath.Join(mo.A.Cfg.IndexBase, "piko", "endpoints.json"),
+		[]byte(`{"lab": {"url": "https://lab.example.org/v1", "token": "file", "file": "/k/lab", "studio": true, "pending": true, "at": "2026-12-01T00:00:00Z"}}`), 0o600)
+	pikoinstall.Of(mo.A).StudioEndpoint = func() *pikoinstall.StudioEndpoint {
+		return &pikoinstall.StudioEndpoint{URL: "https://lab.example.org/v1", Token: "tok-saved"}
+	}
+	co := mo.Conv.Create(nil, "")
+	sseo := post(t, baseo, map[string]any{"conversationId": co.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/lab/coder", "newChatEngine": "pwcode",
+		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
+	if body := deref(replyOf(mo, co.ID).Content); body != "The endpoint refused the key piko has, an older one than the key saved in Settings, Accounts. Press Give it the key again in the notice on this chat." {
+		t.Fatalf("older key: %q", body)
+	}
+	if !strings.Contains(sseo, `"older":true`) || !strings.Contains(sseo, `"refused":true`) {
+		t.Errorf("older key, the event:\n%s", sseo)
 	}
 
 	// The person's own entry: piko's advice is theirs to follow.

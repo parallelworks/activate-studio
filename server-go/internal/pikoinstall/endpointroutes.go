@@ -149,6 +149,12 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 		if models == nil {
 			models = []EndpointModel{}
 		}
+		for i := range models {
+			models[i].OlderKey = models[i].Ours && m.OlderKey(models[i].Endpoint)
+		}
+		for i := range failed {
+			failed[i].OlderKey = m.OlderKey(failed[i].Endpoint)
+		}
 		// failed: each endpoint that did not list its models, said in its
 		// own group of the picker.
 		apierr.JSON(w, http.StatusOK, map[string]any{"models": models, "failed": failed})

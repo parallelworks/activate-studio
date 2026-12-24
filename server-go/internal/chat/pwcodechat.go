@@ -1828,10 +1828,18 @@ func (t *pwTurn) finish() {
 		// The endpoint refused the key of an entry the Studio handed piko:
 		// said in the Studio's words, with the way to give it again; an
 		// entry the person made keeps piko's own advice.
+		// piko holding an older key than the saved one is mended by giving
+		// it again; else the saved key is the one refused, put right in
+		// Settings, Accounts.
 		if _, ours := m.pikoNoKey(t.link.Endpoint); ours {
-			noKey, t.failed, content = t.failed, "", pikoinstall.Refused
+			older := pikoinstall.Of(m.A).OlderKey(t.link.Endpoint)
+			said := pikoinstall.Refused
+			if older {
+				said = pikoinstall.RefusedOlder
+			}
+			noKey, t.failed, content = t.failed, "", said
 			t.emit("content", reqbody.O("text", content))
-			t.emit("pwcode_endpoint_key", reqbody.O("conversationId", t.convID, "name", t.link.Endpoint, "ours", true, "refused", true, "message", content))
+			t.emit("pwcode_endpoint_key", reqbody.O("conversationId", t.convID, "name", t.link.Endpoint, "ours", true, "refused", true, "older", older, "message", content))
 		}
 	}
 	if t.failed != "" && strings.TrimSpace(content) == "" {

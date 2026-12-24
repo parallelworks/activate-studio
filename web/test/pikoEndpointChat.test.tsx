@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PIKO_OFFER_EVENT } from '../src/pwcode/pikoOffer'
+import { REFUSED, REFUSED_OLDER } from '../src/pwcode/turnFailure'
 import {
   type EndpointModel, clearEndpointStop, forgetEndpointModels, useEndpointModels, endpointGroups, endpointOf, endpointStopOf, EndpointStopNotice, sessionKey, setEndpointStop, useMovePick,
 } from '../src/pwcode/endpoints'
@@ -164,37 +165,40 @@ describe('a stop on an endpoint', () => {
   })
 })
 
-const REFUSED_AGAIN = "lab.example.org refuses the key saved in the Studio, so giving it to piko again does not help. Put the right key in Settings, Accounts."
-
 describe('a key the endpoint refused', () => {
-  it('given again stays where the endpoint refuses the key saved in the Studio, and points to Settings, Accounts', async () => {
-    const calls = serve(() => ({ status: 422, body: { error: REFUSED_AGAIN, refused: true, accounts: true } }))
+  it('where piko has the saved key, gives one way out, the line\'s: Settings, Accounts, with no Give it the key again, which hands piko the same refused key', async () => {
+    const calls = serve(() => ({ status: 200, body: {} }))
     const retry = vi.fn(async () => true)
-    render(<EndpointStopNotice conversationId="c1" inComposer onRetry={retry} />)
-    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: '', retry: 'Read fan.txt' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Give it the key again' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(REFUSED_AGAIN)
-    const nokey = screen.getByTestId('pwcode-endpoint-nokey')
+    render(<><p>{REFUSED}</p><EndpointStopNotice conversationId="c1" inComposer onRetry={retry} /></>)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: REFUSED, retry: 'Read fan.txt' }))
+    const nokey = await screen.findByTestId('pwcode-endpoint-nokey')
     expect(nokey).toHaveTextContent("lab refused piko's key")
-    expect(calls).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab","check":true}'])
-    // Nothing said it worked: the model's state was not asked again.
-    expect(calls.some(c => c.includes('/api/ai/health'))).toBe(false)
+    expect(REFUSED).toBe('The endpoint refused the key. Put the right key in Settings, Accounts.')
+    expect(document.body).not.toHaveTextContent(/Give it the key again|Settings, piko|does not help/)
+    expect(screen.queryByRole('button', { name: 'Give it the key again' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Open Settings, Accounts' }))
     expect(location.hash).toBe('#view=settings:accounts?open=endpoint')
+    expect(calls).toEqual([])
     expect(retry).not.toHaveBeenCalled()
     location.hash = ''
   })
 
-  it('given again and taken says so, asks the model\'s state afresh, and Retry sends the refused message once', async () => {
+  // piko holds an older key than the one saved in Settings, Accounts (a
+  // change that did not reach it): giving it again mends it, and the line
+  // names that button.
+  it('where piko has an older key, gives it again; taken, it says so, asks the model\'s state afresh, and Retry sends the refused message once', async () => {
     const calls = serve(url => (url.startsWith('/api/ai/health') ? { status: 200, body: { status: 'ok', models: 1 } } : { status: 201, body: { endpoints: [] } }))
     const offerRead = vi.fn()
     window.addEventListener(PIKO_OFFER_EVENT, offerRead)
     let took!: (v: boolean) => void
     const retry = vi.fn(() => new Promise<boolean>(r => { took = r }))
-    render(<EndpointStopNotice conversationId="c1" inComposer onRetry={retry} />)
-    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: '', retry: 'Read fan.txt' }))
+    render(<><p>{REFUSED_OLDER}</p><EndpointStopNotice conversationId="c1" inComposer onRetry={retry} /></>)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, older: true, message: REFUSED_OLDER, retry: 'Read fan.txt' }))
+    expect(REFUSED_OLDER).toBe('The endpoint refused the key piko has, an older one than the key saved in Settings, Accounts. Press Give it the key again in the notice on this chat.')
+    expect(screen.queryByRole('button', { name: 'Open Settings, Accounts' })).toBeNull()
     fireEvent.click(await screen.findByRole('button', { name: 'Give it the key again' }))
     expect(await screen.findByText('piko has the key for lab again')).toBeInTheDocument()
+    expect(calls.filter(c => c.startsWith('POST'))).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab","check":true}'])
     expect(screen.queryByRole('button', { name: 'Give it the key again' })).toBeNull()
     await waitFor(() => expect(calls).toContain('GET /api/ai/health?fresh=1'))
     expect(offerRead).toHaveBeenCalled()
@@ -208,7 +212,7 @@ describe('a key the endpoint refused', () => {
     window.removeEventListener(PIKO_OFFER_EVENT, offerRead)
   })
 
-  it('offers Retry before the key is given again too, and none where the chat cannot send', async () => {
+  it('offers Retry once the key is put right, and none where the chat cannot send', async () => {
     serve(() => ({ status: 200, body: {} }))
     const retry = vi.fn(async () => true)
     const { unmount } = render(<EndpointStopNotice conversationId="c1" inComposer onRetry={retry} />)

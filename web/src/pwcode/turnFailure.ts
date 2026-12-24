@@ -5,13 +5,21 @@ import { clearKeyStop, setEndpointStop, type EndpointStop } from './endpoints'
 type Part = NonNullable<ChatMessage['parts']>[number]
 
 /** The entry of piko's list a session's model is on, and whether the Studio
- *  made it (then the Studio gives its key again). */
-export interface KeyOwner { name: string; ours: boolean }
+ *  made it (then the Studio gives its key again); older: piko holds an
+ *  older key for it than the one saved in Settings, Accounts. */
+export interface KeyOwner { name: string; ours: boolean; older?: boolean }
 
 /** What a chat says where the endpoint refused the key of an entry the
  *  Studio handed piko (pikoinstall.Refused). piko's own advice, its
- *  `inference-servers auth` command, is for an entry the person made. */
-export const REFUSED = 'The endpoint refused the key. Give it the key again in Settings, piko.'
+ *  `inference-servers auth` command, is for an entry the person made. The
+ *  Studio gives piko the key saved in Settings, Accounts whenever it
+ *  changes, so that key is the one refused: the notice beside says the same. */
+export const REFUSED = 'The endpoint refused the key. Put the right key in Settings, Accounts.'
+
+/** The same where piko holds an older key than the one saved (a change
+ *  that did not reach it): the notice's button gives it again
+ *  (pikoinstall.RefusedOlder). */
+export const REFUSED_OLDER = 'The endpoint refused the key piko has, an older one than the key saved in Settings, Accounts. Press Give it the key again in the notice on this chat.'
 
 /** What a failed turn's key line says once a later reply was answered: the
  *  key works again, so the line is no longer an alarm. */
@@ -33,7 +41,7 @@ export function keyRefused(text: string): boolean {
 /** piko has no key for entry name now, and the way out (pikoinstall.NoKey). */
 export function noKeySentence(name: string, ours: boolean): string {
   return ours
-    ? `piko has no key for ${name} on this computer now. Give it the key again in Settings, piko.`
+    ? `piko has no key for ${name} on this computer now. Press Give it the key again in the notice on this chat.`
     : `piko has no key for ${name} on this computer now. Run pw piko inference-servers auth ${name}`
 }
 
@@ -48,7 +56,7 @@ const isRetry = (p: Part) => p.kind === 'notice' && RETRY.test(p.text)
 function said(text: string, owner: KeyOwner | undefined): string {
   if (!owner?.name) return text
   if (keyUnread(text)) return noKeySentence(owner.name, owner.ours)
-  if (keyRefused(text) && owner.ours) return REFUSED
+  if (keyRefused(text) && owner.ours) return owner.older ? REFUSED_OLDER : REFUSED
   return text
 }
 
@@ -90,13 +98,13 @@ export function shownMessages<L extends readonly ChatMessage[] | undefined>(list
   let changed = false
   const out = list.map(m => { const s = shownMessage(m, owner); if (s !== m) changed = true; return s })
   const keyLine = (p: Part): p is Part & { kind: 'error'; text: string } =>
-    p.kind === 'error' && !!owner?.name && (p.text === REFUSED || p.text === noKeySentence(owner.name, owner.ours))
+    p.kind === 'error' && !!owner?.name && (p.text === REFUSED || p.text === REFUSED_OLDER || p.text === noKeySentence(owner.name, owner.ours))
   let answered = -1
   out.forEach((m, i) => { if (m.role !== 'user' && !m.parts?.some(p => p.kind === 'error')) answered = i })
   for (let i = 0; i < answered; i++) {
     const m = out[i]!
     if (m.role === 'user' || !m.parts?.some(keyLine)) continue
-    out[i] = { ...m, parts: m.parts.map(p => (keyLine(p) ? { kind: 'notice' as const, text: p.text === REFUSED ? REFUSED_THEN : noKeyThen(owner!.name) } : p)) }
+    out[i] = { ...m, parts: m.parts.map(p => (keyLine(p) ? { kind: 'notice' as const, text: p.text === REFUSED || p.text === REFUSED_OLDER ? REFUSED_THEN : noKeyThen(owner!.name) } : p)) }
     changed = true
   }
   return (changed ? out : list) as L
@@ -113,7 +121,7 @@ export function keyStopOf(list: readonly ChatMessage[] | undefined, owner?: KeyO
   if (keyUnread(end.text)) return { id: last.id, stop: { kind: 'noKey', name: owner.name, ours: owner.ours, message: noKeySentence(owner.name, owner.ours) } }
   if (keyRefused(end.text) && owner.ours) {
     const retry = wordsOf([...(list ?? [])].reverse().find(m => m.role === 'user'))
-    return { id: last.id, stop: { kind: 'noKey', name: owner.name, ours: true, refused: true, message: REFUSED, ...(retry.trim() ? { retry } : {}) } }
+    return { id: last.id, stop: { kind: 'noKey', name: owner.name, ours: true, refused: true, message: owner.older ? REFUSED_OLDER : REFUSED, ...(owner.older ? { older: true } : {}), ...(retry.trim() ? { retry } : {}) } }
   }
   return undefined
 }

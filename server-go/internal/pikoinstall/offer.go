@@ -48,6 +48,12 @@ type Offer struct {
 	Path      *PathLine `json:"path,omitempty"`
 	OtherPiko string    `json:"otherPiko,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
+	// Again: Reason is the platform not read now (not reached, say), which
+	// a second look may find otherwise, so the dialog offers Try again.
+	Again bool `json:"again,omitempty"`
+	// Detail is what the network said, where Reason says it in a sentence:
+	// for the dialog's Details.
+	Detail string `json:"detail,omitempty"`
 	// SignIn is how piko answers once ready: "pw" (the pw CLI's ACTIVATE
 	// sign-in) or "endpoint" (an entry of its own list).
 	SignIn string `json:"signIn,omitempty"`
@@ -266,6 +272,13 @@ func (m *Module) On() bool {
 	return platform.PikoOff(m.Getenv, m.A != nil && m.A.Cfg.AuthEnabled()) == ""
 }
 
+// TurnedOff is whether an administrator turned piko's offer off here
+// (STUDIO_PIKO_OFFER=off or STUDIO_PIKO_SETUP=off), as Getting started
+// says it.
+func (m *Module) TurnedOff() bool {
+	return platform.PikoOff(m.Getenv, m.A != nil && m.A.Cfg.AuthEnabled()) == platform.PikoOffAdministrator
+}
+
 // Dir is where the Studio puts pw: $XDG_BIN_HOME, else ~/.local/bin, as
 // install.sh does.
 func (m *Module) Dir() string {
@@ -467,7 +480,13 @@ func (m *Module) withRelease(ctx context.Context, o *Offer, fresh bool) *Manifes
 		}
 		man, err := src.Manifest(ctx)
 		if err != nil {
-			o.Reason = "pw could not be read from " + host + ": " + err.Error()
+			var u *Unreachable
+			if errors.As(err, &u) {
+				o.Reason, o.Detail = u.Error(), withoutCredentials(u.Err.Error())
+			} else {
+				o.Reason = "pw could not be read from " + host + ": " + withoutCredentials(err.Error())
+			}
+			o.Again = true
 			return nil
 		}
 		c = &cachedRelease{at: time.Now(), host: host, m: man, wire: src.WireSize(ctx, BinaryName(runtime.GOOS, runtime.GOARCH))}
@@ -661,7 +680,7 @@ func noModel(said *EndpointError) string {
 	case ListRefused(*said):
 		return RefusedAtInstall(said.Host)
 	}
-	return strings.TrimSuffix(said.Error, ".") + ". Check the endpoint in Settings, Accounts, then press Install again."
+	return strings.TrimSuffix(said.Error, ".") + ". Check the endpoint in Settings, Accounts: piko is given what you save there."
 }
 
 // sameAgain is whether a failed step meets the same however often it is

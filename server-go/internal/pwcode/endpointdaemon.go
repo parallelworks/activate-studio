@@ -89,6 +89,11 @@ func (e *EndpointPathError) Error() string {
 		return fmt.Sprintf("piko could not start: this computer's name (%s, %d characters) is part of the path of piko's socket, and leaves no room for it even in %s (%d characters, 103 at most).",
 			e.Host, len(e.Host), e.Link, len(e.Link)+103-e.Max)
 	}
+	if e.Link != "" {
+		// The last folder tried is the short link's: it is named too, as
+		// the one that has no room either.
+		return fmt.Sprintf("piko could not start: this Studio's folder has too long a path (%d characters, %d at most), and so has the short link it tried instead, %s (%d characters).", e.N, e.Max, e.Link, len(e.Link))
+	}
 	return fmt.Sprintf("piko could not start: this Studio's folder has too long a path (%d characters, %d at most).", e.N, e.Max)
 }
 
@@ -121,29 +126,36 @@ func (s *Service) endpointState() string {
 // folder and home both have too long a path for a socket, as at a site
 // whose accounts have long names: a link, e<8 hex> of the Studio's folder
 // (two Studios of one account with different folders have two), in a folder only
-// this account can open, XDG_RUNTIME_DIR where it is one, else
-// /tmp/pws-<uid>. Both are short, for a host with a long name. pw binds its socket at the path it is given,
+// this account can open, XDG_RUNTIME_DIR where it is one and the link's
+// path there has room for the socket, else /tmp/pws-<uid>, which is
+// short, for a host with a long name. pw binds its socket at the path it is given,
 // through the link, and the state itself stays in the Studio's folder, so
 // sessions outlive a logout, which takes XDG_RUNTIME_DIR away; the link is
 // made again at the next start (ensureShortState). The checks of whose
 // daemon it is read its process and its socket's peer, not this path.
+// Where neither has room it is the /tmp one, which the start names.
 func (s *Service) shortState() string {
 	b := s.endpointBase()
 	if b == "" {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(b))
-	return filepath.Join(s.shortDir(), "e"+hex.EncodeToString(sum[:4]))
+	name := "e" + hex.EncodeToString(sum[:4])
+	if d := s.runtimeDir(); d != "" {
+		if l := filepath.Join(d, name); len(l) <= maxOwnState() {
+			return l
+		}
+	}
+	return filepath.Join(shortRoot, "pws-"+strconv.Itoa(os.Getuid()), name)
 }
 
-// shortDir is the folder of the short link: XDG_RUNTIME_DIR where it is a
-// folder of this account's that no other can open, else
-// /tmp/pws-<uid>.
-func (s *Service) shortDir() string {
+// runtimeDir is XDG_RUNTIME_DIR where it is a folder of this account's
+// that no other can open, else "".
+func (s *Service) runtimeDir() string {
 	if d := s.p.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(d) && privateDir(d, false) == "" {
 		return filepath.Clean(d)
 	}
-	return filepath.Join(shortRoot, "pws-"+strconv.Itoa(os.Getuid()))
+	return ""
 }
 
 // shortRoot is where the short link's folder is made without

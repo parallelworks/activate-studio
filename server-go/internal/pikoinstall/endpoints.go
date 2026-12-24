@@ -70,6 +70,11 @@ type handed struct {
 	// Remove: the person removed the Studio's endpoint and piko's entry is
 	// still to go, which the next start does if this one did not.
 	Remove bool `json:"remove,omitempty"`
+	// Pending: a change of the Studio's endpoint (a save in Settings,
+	// Accounts) is still to reach piko's entry. No key and no sum: only
+	// that it is pending, so the next start gives it if this one did not
+	// (FollowAtStart), and a refused key is known as an older one.
+	Pending bool `json:"pending,omitempty"`
 	// Chat is the model the Studio's assistant uses, as Install and use
 	// said it (SetChatModel): HandedModel picks it where the entry has it,
 	// after a restart too.
@@ -431,7 +436,8 @@ func (m *Module) Hand(ctx context.Context, e StudioEndpoint, name string) (strin
 		err := m.follow(ctx, &e)
 		if errors.Is(err, errEndpointBusy) {
 			// After the chats on it end, in the background.
-			m.FollowLater(func() *StudioEndpoint { c := e; return &c })
+			m.markPending(true)
+			m.followLater(func() *StudioEndpoint { c := e; return &c })
 			return have, nil
 		}
 		m.followed(err, "piko still has this endpoint as it was before")
@@ -568,6 +574,7 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 		return nil
 	}
 	if m.sumOf(name) == sumOf(*e) {
+		m.markPending(false)
 		return nil
 	}
 	h := m.readHanded()[name]
@@ -582,6 +589,7 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 			return fmt.Errorf("piko still has the key from before: %w", err)
 		}
 		m.setSum(name, sumOf(*e))
+		m.markPending(false)
 		return nil
 	}
 	// piko reads the address at each call to the model: a turn running on
@@ -597,6 +605,7 @@ func (m *Module) follow(ctx context.Context, e *StudioEndpoint) error {
 	if err := m.add(ctx, name, *e, true); err != nil {
 		return fmt.Errorf("piko no longer has this endpoint: %w", err)
 	}
+	m.markPending(false)
 	return nil
 }
 
@@ -622,7 +631,26 @@ func (m *Module) RemoveHanded(ctx context.Context) error {
 // A removal still waiting is replaced only by an endpoint there to follow
 // (one saved after it), never by the change that the removal itself
 // brings, which finds none.
+//
+// The change is noted beside the receipt as pending until piko's entry
+// holds it, so a Studio stopped before then gives it at its next start.
 func (m *Module) FollowLater(get func() *StudioEndpoint) {
+	if m.removingLater(get) {
+		return
+	}
+	m.notePending(true)
+	m.followLater(get)
+}
+
+// removingLater: a removal waits, and get has no endpoint to replace it.
+func (m *Module) removingLater(get func() *StudioEndpoint) bool {
+	m.followMu.Lock()
+	removing := m.followRemoving
+	m.followMu.Unlock()
+	return removing && get() == nil
+}
+
+func (m *Module) followLater(get func() *StudioEndpoint) {
 	there := get() != nil
 	m.followMu.Lock()
 	removing := m.followRemoving
@@ -729,6 +757,29 @@ func (m *Module) RemoveNoted() {
 	}
 }
 
+// notePending marks a change of the Studio's endpoint as still to reach
+// piko's entry, or not.
+func (m *Module) notePending(on bool) {
+	listMu.Lock()
+	defer listMu.Unlock()
+	m.markPending(on)
+}
+
+// markPending is notePending with listMu held.
+func (m *Module) markPending(on bool) {
+	all := m.readHanded()
+	for name, h := range all {
+		if h.Studio && h.Pending != on {
+			h.Pending = on
+			all[name] = h
+			if err := m.writeHanded(all); err != nil {
+				m.log("piko: a change of its entry could not be noted", "error", err)
+			}
+			return
+		}
+	}
+}
+
 // noteRemove marks the Studio's entry as to be removed, or not.
 func (m *Module) noteRemove(on bool) {
 	listMu.Lock()
@@ -825,6 +876,51 @@ func (m *Module) Settled(d time.Duration) bool {
 	case <-time.After(d):
 		return false
 	}
+}
+
+// OlderKey is whether piko's entry name is the Studio's own and holds
+// another key (or address) than the endpoint saved in Settings, Accounts
+// now: a change noted as pending (not followed yet: it waits for the
+// endpoint's chats, it failed, or a stop came before it), or one whose
+// sums are both known and differ. The sums are kept in memory alone, and
+// an unknown one is not older: after a start with nothing pending, piko
+// is taken to hold the saved key.
+func (m *Module) OlderKey(name string) bool {
+	if name == "" || m.StudioEndpoint == nil || name != m.Handed() {
+		return false
+	}
+	e := m.StudioEndpoint()
+	if e == nil || e.Why != "" {
+		return false
+	}
+	if m.readHanded()[name].Pending {
+		return true
+	}
+	held := m.sumOf(name)
+	return held != "" && held != sumOf(*e)
+}
+
+// FollowAtStart gives piko's entry a change of the Studio's endpoint that
+// a stop came before, once as the Studio starts, in the background: only
+// where one is noted as pending, and only where the Studio can read its
+// endpoint now, with a key if piko's entry has one (a key the Studio does
+// not keep on disk is not there after a restart). Else piko's entry is
+// left as it is and the note kept. Nothing noted, it runs no piko command
+// and writes nothing.
+func (m *Module) FollowAtStart(get func() *StudioEndpoint) {
+	name := m.Handed()
+	if name == "" {
+		return
+	}
+	h := m.readHanded()[name]
+	if !h.Pending || h.Remove {
+		return
+	}
+	e := get()
+	if e == nil || e.Why != "" || hostOf(e.URL) == "" || (h.Token != "" && e.Token == "") {
+		return
+	}
+	m.followLater(func() *StudioEndpoint { c := *e; return &c })
 }
 
 // sumOf is what an endpoint handed to piko is, for telling a change: kept
@@ -1100,6 +1196,10 @@ type EndpointModel struct {
 	// Ours: the entry is one the Studio made, so the Studio gives its key
 	// again (Refused, NoKey).
 	Ours bool `json:"ours,omitempty"`
+	// OlderKey: ours, and piko holds an older key than the one saved in
+	// Settings, Accounts (Module.OlderKey), so a refused key is mended by
+	// giving it again.
+	OlderKey bool `json:"olderKey,omitempty"`
 }
 
 // ListLimit is how long the picker's list waits for piko: its list asks
@@ -1111,6 +1211,9 @@ type EndpointError struct {
 	Endpoint string `json:"endpoint"`
 	Host     string `json:"host"`
 	Error    string `json:"error"`
+	// OlderKey: the Studio's own entry, holding an older key than the one
+	// saved in Settings, Accounts (Module.OlderKey), as EndpointModel's.
+	OlderKey bool `json:"olderKey,omitempty"`
 }
 
 // Models is every model of piko's list, as `pw piko inference-servers
@@ -1137,7 +1240,7 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 				if w == "" {
 					w = e.Host + "'s models were not read."
 				}
-				failed = append(failed, EndpointError{e.Name, e.Host, w})
+				failed = append(failed, EndpointError{Endpoint: e.Name, Host: e.Host, Error: w})
 				if len(e.Models) == 0 {
 					continue
 				}
@@ -1189,7 +1292,7 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 	said, _ := listErrors(errs, list)
 	for _, e := range list {
 		if w := said[e.Name]; w != "" {
-			failed = append(failed, EndpointError{e.Name, e.Host, w})
+			failed = append(failed, EndpointError{Endpoint: e.Name, Host: e.Host, Error: w})
 		}
 	}
 	return models, failed, nil
@@ -1246,15 +1349,23 @@ func KeyRefused(text string) bool {
 // Refused is what a chat says where the endpoint refused the key of an
 // entry the Studio handed piko, with the way out that works here: piko's
 // own advice (its inference-servers auth command) is for an entry the
-// person made.
-const Refused = "The endpoint refused the key. Give it the key again in Settings, piko."
+// person made. The Studio gives piko the key saved in Settings, Accounts
+// whenever it changes (Follow), so the refused key is that one, and the
+// notice beside the line says the same.
+const Refused = "The endpoint refused the key. Put the right key in Settings, Accounts."
+
+// RefusedOlder is what a chat says where the endpoint refused the key of
+// the entry the Studio handed piko and piko holds an older key than the one
+// saved in Settings, Accounts (OlderKey: a change not followed yet, or one
+// that failed): giving it again mends it, by the notice's button.
+const RefusedOlder = "The endpoint refused the key piko has, an older one than the key saved in Settings, Accounts. Press Give it the key again in the notice on this chat."
 
 // NoKey says that piko cannot read the key of entry name now (its Keychain
 // item removed by hand, say), and the way out: ours is an entry the Studio
-// handed over.
+// handed over, whose key the notice on the chat gives again.
 func NoKey(name string, ours bool) string {
 	if ours {
-		return "piko has no key for " + name + " on this computer now. Give it the key again in Settings, piko."
+		return "piko has no key for " + name + " on this computer now. Press Give it the key again in the notice on this chat."
 	}
 	return "piko has no key for " + name + " on this computer now. Run pw piko inference-servers auth " + name
 }
@@ -1267,9 +1378,12 @@ func ListRefused(e EndpointError) bool {
 }
 
 // RefusedAtInstall is what an install says where the endpoint refused the
-// key it gave piko: nothing answers until the key is put right.
+// key it gave piko: nothing answers until the key is put right, in
+// Settings, Accounts, where the banner over the chat sends the person too.
+// piko is installed and has the endpoint by then, and the Studio gives
+// piko the key saved there (Follow): nothing is left to press here.
 func RefusedAtInstall(host string) string {
-	return host + " refused the key. Put the right key in Settings, Accounts, then press Install again."
+	return host + " refused the key. Put the right key in Settings, Accounts: piko is given it as you save it."
 }
 
 // Changes counts the changes to piko's list the Studio made (an entry given,

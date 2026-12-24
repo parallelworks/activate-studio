@@ -253,10 +253,13 @@ function noModelsBody(cfg: AppConfig, noCredential: boolean): string {
 }
 
 /** The notice over the thread. A new chat that lists no model for want of
- *  an account says so itself (`saidBelow`), so the notice is not said twice. */
+ *  an account says so itself (`saidBelow`), so the notice is not said twice.
+ *  A key the endpoint refused opens the endpoint's row of Settings,
+ *  Accounts, where the key is put right, as piko's install dialog does. */
 function CredBanner({ note, row, stopped, saidBelow, onDismiss }: { note: string; row?: 'activate'; stopped?: boolean; saidBelow: boolean; onDismiss: () => void }) {
   const { models } = useChat()
   if (saidBelow && !models.length) return null
+  const at = /Put the right key in Settings, Accounts/.test(note) ? 'endpoint' : row
   return (
     <div className="cred-banner">
       <Callout
@@ -265,7 +268,7 @@ function CredBanner({ note, row, stopped, saidBelow, onDismiss }: { note: string
         live
         action={/Model access/.test(note)
           ? <Button variant="primary" size="sm" onClick={() => { location.hash = '#view=settings:access' }}>Open Model access</Button>
-          : <Button variant="primary" size="sm" onClick={() => { location.hash = accountsHref(row) }}>{stopped ? SIGN_IN_AGAIN : 'Open Accounts'}</Button>}
+          : <Button variant="primary" size="sm" onClick={() => { location.hash = accountsHref(at) }}>{stopped && at !== 'endpoint' ? SIGN_IN_AGAIN : 'Open Accounts'}</Button>}
         onDismiss={onDismiss}
       >
         {note}
