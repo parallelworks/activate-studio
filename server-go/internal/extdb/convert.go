@@ -18,7 +18,6 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
-	modsqlite "modernc.org/sqlite"
 )
 
 // Converting an index tree in place, on the machine that holds it, from the
@@ -243,6 +242,13 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if o.Dir == "" {
 		return fail(errors.New("extdb: a conversion needs the library's folder"))
 	}
+	// One write of a tree at a time: a second says who holds it, and
+	// removes nothing of the first's.
+	lock, err := LockTree(tree)
+	if err != nil {
+		return fail(err)
+	}
+	defer lock.Unlock()
 	// The folders that still hold the Studio's tables, and whether any has
 	// vectors.
 	type own struct {
@@ -251,7 +257,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	var owns []own
 	gvec := false
-	err := filepath.WalkDir(tree, func(dir string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(tree, func(dir string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
@@ -314,6 +320,9 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		moveVecs = false
 		note = fmt.Sprintf("the vectors stay in the Studio's tables: there is no gufi_sqlite3 in %s to write GUFI's vector tables", o.GufiBin)
 	}
+	if lock.Missing != "" {
+		note = strings.TrimPrefix(note+"; "+lock.Missing, "; ")
+	}
 	base := endpointBase(o.Endpoint)
 	// A model the library no longer uses leaves vectors no query of the
 	// current model matches. They go only after the new model's vectors
@@ -362,7 +371,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		}
 	}
 	// A folder it keeps is checked against its db.db (shardsCurrent).
-	opts := ShardOptions{Ctx: ctx, Artifact: artifact, Check: true}
+	opts := ShardOptions{Ctx: ctx, Artifact: artifact, Check: true, Threads: o.Threads}
 	if moveVecs {
 		opts.GufiSqlite3 = sqlite3
 	}
@@ -470,7 +479,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if len(unread) > 0 {
 		note = strings.TrimPrefix(note+"; "+UnreadNote(len(unread)), "; ")
 	}
-	n, busy, derr := dropTables(ctx, sqlite3, dbs, drop)
+	n, busy, derr := dropTables(ctx, sqlite3, dbs, drop, dropJobs(o.Threads))
 	rep.Dropped = n
 	for i, f := range busy {
 		if i == LeftMax {
@@ -580,10 +589,11 @@ func ReadBack(ctx context.Context, gufiQuery, tree string, threads int, vecs boo
 
 // DropStudioTables drops tables from each db.db and gives their pages
 // back, with gufi_sqlite3 where it is there (it alone drops gvec, a vec0
-// table), else here; it returns how many it did, and those it left as
-// they were being written (BusyNote).
+// table), else here, a few batches side by side (dropTables); it returns
+// how many it did, those it left as they were being written (BusyNote),
+// and says those it could not do.
 func DropStudioTables(ctx context.Context, gufiSqlite3 string, dbs, tables []string) (int, []string, error) {
-	return dropTables(ctx, gufiSqlite3, dbs, tables)
+	return dropTables(ctx, gufiSqlite3, dbs, tables, dropJobs(0))
 }
 
 // shardsPattern is the --external-copy pattern of the shards alone.
@@ -634,159 +644,4 @@ func readBack(ctx context.Context, query, tree string, threads int, vecs bool) (
 func lastLine(s string) string {
 	ls := strings.Split(strings.TrimSpace(s), "\n")
 	return strings.TrimSpace(ls[len(ls)-1])
-}
-
-// dropTables drops tables from each db.db and gives their pages back:
-// with gufi_sqlite3 (which carries sqlite-vec, for gvec) where it is
-// there, 50 files to a process, else here. A db.db being written, its
-// lock held or a journal beside it, is left as it is and returned in
-// busy: gufi_sqlite3 takes no locks (GUFI opens its databases with
-// SQLite's unix-none VFS), so each db.db's lock is taken here and held
-// while it is written.
-func dropTables(ctx context.Context, sqlite3 string, dbs, tables []string) (done int, busy []string, err error) {
-	stmts := func(prefix string) string {
-		var b strings.Builder
-		for _, t := range tables {
-			fmt.Fprintf(&b, "DROP TABLE IF EXISTS %s%s; ", prefix, t)
-		}
-		return b.String()
-	}
-	if executable(sqlite3) {
-		for i := 0; i < len(dbs); i += 50 {
-			var part []string
-			var held []*dropLock
-			release := func() {
-				for _, l := range held {
-					l.release()
-				}
-			}
-			for _, f := range dbs[i:min(i+50, len(dbs))] {
-				l, being, err := lockForDrop(f)
-				if being {
-					busy = append(busy, f)
-					continue
-				}
-				if err != nil {
-					release()
-					return done, busy, fmt.Errorf("%s: %w", f, err)
-				}
-				held = append(held, l)
-				part = append(part, f)
-			}
-			if len(part) == 0 {
-				continue
-			}
-			var lines []string
-			for _, f := range part {
-				lines = append(lines, "ATTACH "+quote(f)+" AS d;", "BEGIN; "+stmts("d.")+"COMMIT;", "VACUUM d;", "DETACH d;")
-			}
-			err := runSqlite3(ctx, sqlite3, ":memory:", lines...)
-			release()
-			if err != nil {
-				return done, busy, err
-			}
-			done += len(part)
-		}
-		return done, busy, nil
-	}
-	for _, f := range dbs {
-		l, being, err := lockForDrop(f)
-		if being {
-			busy = append(busy, f)
-			continue
-		}
-		if err != nil {
-			return done, busy, fmt.Errorf("%s: %w", f, err)
-		}
-		// Written through the connection that holds the lock, which keeps
-		// it (locking_mode EXCLUSIVE) for the VACUUM too.
-		_, err = l.tx.Exec(stmts(""))
-		if err == nil {
-			err = l.tx.Commit()
-		}
-		if err == nil {
-			_, err = l.db.Exec("VACUUM")
-		}
-		l.release()
-		if err != nil {
-			return done, busy, fmt.Errorf("%s: %w", f, err)
-		}
-		done++
-	}
-	return done, busy, nil
-}
-
-// dropLock is a db.db's exclusive lock, held by a connection of its own.
-type dropLock struct {
-	db *sql.DB
-	tx *sql.Tx
-}
-
-func (l *dropLock) release() {
-	l.tx.Rollback()
-	l.db.Close()
-}
-
-// journalBeside says whether a rollback journal or a write-ahead log is
-// beside a db.db.
-func journalBeside(f string) bool {
-	for _, side := range []string{"-journal", "-wal"} {
-		if _, err := os.Lstat(f + side); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// lockForDrop takes f's exclusive lock, not waited for, and holds it until
-// release, so that no reader or writer that keeps SQLite's locks is in f
-// while it is written. being says f is being written: its lock is held,
-// or a journal is beside it (that of a writer at work, or of one that
-// stopped, which SQLite's next writer rolls back; not this one).
-func lockForDrop(f string) (l *dropLock, being bool, err error) {
-	if journalBeside(f) {
-		return nil, true, nil
-	}
-	db, err := sql.Open("sqlite", sqliteuri.File(f, "_pragma=busy_timeout(0)&_pragma=locking_mode(EXCLUSIVE)&_txlock=exclusive"))
-	if err != nil {
-		return nil, false, err
-	}
-	db.SetMaxOpenConns(1)
-	tx, err := db.Begin()
-	if err != nil {
-		db.Close()
-		var se *modsqlite.Error
-		if errors.As(err, &se) && (se.Code()&0xff == sqliteBusy || se.Code()&0xff == sqliteLocked) {
-			return nil, true, nil
-		}
-		return nil, false, err
-	}
-	l = &dropLock{db, tx}
-	// A writer that takes no locks (gufi_sqlite3) may have begun since. A
-	// log beside a db.db in WAL mode is this connection's now: none was
-	// there, and no other connection has it open, as its lock says.
-	if _, err := os.Lstat(f + "-journal"); err == nil {
-		l.release()
-		return nil, true, nil
-	}
-	return l, false, nil
-}
-
-// WhyBusy is why a folder whose db.db was being written keeps its own
-// tables.
-const WhyBusy = "the folder keeps its own tables: its db.db was being written"
-
-// SQLite's primary result codes for a lock another holds.
-const (
-	sqliteBusy   = 5
-	sqliteLocked = 6
-)
-
-// BusyNote says, in one line, that n folders were being written when their
-// Studio tables were to be dropped, and keep them.
-func BusyNote(n int) string {
-	if n == 1 {
-		return "1 folder was being written and was left; Write now takes it"
-	}
-	return fmt.Sprintf("%d folders were being written and were left; Write now takes them", n)
 }

@@ -111,7 +111,7 @@ func TestDropTablesLeavesADBBeingWritten(t *testing.T) {
 				dbs = append(dbs, p)
 			}
 			tx := holdWrite(t, dbs[1])
-			n, busy, err := dropTables(context.Background(), bin, dbs, []string{"words"})
+			n, busy, err := dropTables(context.Background(), bin, dbs, []string{"words"}, 2)
 			if err != nil || n != 3 || len(busy) != 1 || busy[0] != dbs[1] {
 				t.Fatalf("dropped %d, left %v: %v", n, busy, err)
 			}
@@ -139,7 +139,7 @@ func TestDropTablesLeavesADBWithAJournal(t *testing.T) {
 				if err := os.WriteFile(p+side, nil, 0o644); err != nil {
 					t.Fatal(err)
 				}
-				n, busy, err := dropTables(context.Background(), bin, []string{p}, []string{"words"})
+				n, busy, err := dropTables(context.Background(), bin, []string{p}, []string{"words"}, 1)
 				if err != nil || n != 0 || len(busy) != 1 {
 					t.Fatalf("dropped %d, left %v: %v", n, busy, err)
 				}
@@ -218,7 +218,7 @@ func TestDropTablesDoesAWALDB(t *testing.T) {
 			if mode != "wal" || journalBeside(p) {
 				t.Fatalf("journal mode %q, beside: %v", mode, journalBeside(p))
 			}
-			n, busy, err := dropTables(context.Background(), bin, []string{p}, []string{"words"})
+			n, busy, err := dropTables(context.Background(), bin, []string{p}, []string{"words"}, 1)
 			if err != nil || n != 1 || len(busy) != 0 {
 				t.Fatalf("dropped %d, left %v: %v", n, busy, err)
 			}

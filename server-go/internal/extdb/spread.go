@@ -351,15 +351,66 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 		return st, err
 	}
 	files := map[[3]any]bool{}
+	// A new db is a copy of one made once with the prefix's tables, as
+	// begin makes them in an empty db: making them in each took most of a
+	// load's time where nearly every db is new (10,000 for 10,000 files).
+	// It is named with the token, so what a stop leaves goes with the rest.
+	tmpl := ""
+	defer func() {
+		if tmpl != "" {
+			os.Remove(tmpl)
+		}
+	}()
+	fresh := func(file string) (bool, error) {
+		if _, err := os.Lstat(file); err == nil {
+			return false, nil
+		}
+		if tmpl == "" {
+			t := filepath.Join(folder, "template."+token+".tmp")
+			if err := os.MkdirAll(folder, 0o755); err != nil {
+				return false, err
+			}
+			os.Remove(t)
+			db, err := openShard(t, true, true)
+			if err != nil {
+				return false, err
+			}
+			tx, err := begin(db, t, s.Prefix, true)
+			if err == nil {
+				err = tx.Commit()
+			}
+			db.Close()
+			if err != nil {
+				os.Remove(t)
+				return false, err
+			}
+			tmpl = t
+		}
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			return false, err
+		}
+		return true, copyNew(tmpl, file)
+	}
 	// write puts the records of db p into file: p itself, under its write
 	// lock and journal, or a new file beside it, with neither.
 	write := func(p, file string, temp bool) (chunks, vectors int, err error) {
+		isNew := false
+		if temp {
+			if isNew, err = fresh(file); err != nil {
+				return 0, 0, err
+			}
+		}
 		db, err := openShard(file, true, temp)
 		if err != nil {
 			return 0, 0, err
 		}
 		defer db.Close()
-		tx, err := begin(db, p, s.Prefix, true)
+		var tx *sql.Tx
+		if isNew {
+			tx, err = db.Begin()
+		} else {
+			tx, err = begin(db, p, s.Prefix, true)
+		}
 		if err != nil {
 			return 0, 0, err
 		}
@@ -488,7 +539,7 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	for i, n := range pending {
 		tmps[i] = n.tmp
 	}
-	if err := syncAll(tmps, false); err != nil {
+	if err := syncAll(tmps, false, 16); err != nil {
 		return fail(err)
 	}
 	dirs := map[string]bool{}
@@ -522,7 +573,7 @@ func LoadSpreadSince(s Spread, artifact string, since int64) (SpreadStats, error
 	for d := range dirs {
 		folders = append(folders, d)
 	}
-	syncAll(folders, true)
+	syncAll(folders, true, 16)
 	if err := writeState(stateFile, loadState{through: max(through, prev.through), known: true}); err != nil {
 		return st, err
 	}
@@ -625,10 +676,10 @@ func writeAgain(folder, again string, paths []string, put func(p, f string) erro
 		}
 		return nil
 	})
-	if err := syncAll(made, false); err != nil {
+	if err := syncAll(made, false, 16); err != nil {
 		return err
 	}
-	syncAll(dirs, true)
+	syncAll(dirs, true, 16)
 	return beforeWriteAgain("swap", again)
 }
 
@@ -742,14 +793,14 @@ type newSpreadDB struct {
 	dirs []string
 }
 
-// syncAll syncs files or folders, several at a time: the disk takes them
+// syncAll syncs files or folders, workers at a time: the disk takes them
 // together, where one after another each waits on it. With folders, one a
 // file system cannot sync is left to write its entries when it does.
-func syncAll(paths []string, folders bool) error {
+func syncAll(paths []string, folders bool, workers int) error {
 	jobs := make(chan string)
 	errs := make(chan error, len(paths))
 	var wg sync.WaitGroup
-	for w := 0; w < min(16, len(paths)); w++ {
+	for w := 0; w < min(max(1, workers), len(paths)); w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -961,4 +1012,25 @@ func MigrateSpread(top string) (bool, error) {
 	}
 	os.Remove(filepath.Join(top, LegacyPrefix+".sql"))
 	return true, nil
+}
+
+// copyNew copies src to a new file dst, which must not be there.
+func copyNew(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(dst)
+	}
+	return err
 }

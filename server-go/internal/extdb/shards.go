@@ -181,6 +181,8 @@ type ShardOptions struct {
 	// folder keeps its shards and is counted, as the Studio's own write
 	// keeps them: a shard changed outside an index pass stays as it is.
 	Check bool
+	// Threads bounds how many new shards are synced at once (dropJobs).
+	Threads int
 }
 
 // OpenedForTest, when set, is called with each database a fill opens to
@@ -295,6 +297,58 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 			spreads[p] = db
 		}
 		return db
+	}
+	// The new shards of up to 50 folders are synced together, a few at a
+	// time, and only then renamed into place, each folder's old ones that
+	// it no longer holds removed after; the folders are synced after, so
+	// the shards are on the disk under their names when the fill ends.
+	var group []pendingFolder
+	syncs := dropJobs(o.Threads)
+	flush := func() error {
+		var files []string
+		for _, f := range group {
+			for _, ps := range f.tmps {
+				files = append(files, ps.tmp)
+			}
+		}
+		if err := syncAll(files, false, syncs); err != nil {
+			return err
+		}
+		var dirs []string
+		for len(group) > 0 {
+			f := group[0]
+			for len(f.tmps) > 0 {
+				ps := f.tmps[0]
+				unchowned, err := ps.place()
+				if err != nil {
+					return err
+				}
+				f.tmps = f.tmps[1:]
+				group[0].tmps = f.tmps
+				if unchowned {
+					st.Unchowned++
+				}
+				st.Shards++
+				st.Files += ps.files
+			}
+			entries, _ := os.ReadDir(f.dir)
+			for _, e := range entries {
+				switch {
+				case mine.MatchString(e.Name()) && f.want[e.Name()] == nil:
+					if os.Remove(filepath.Join(f.dir, e.Name())) == nil {
+						st.Removed++
+					}
+				case !legacy && legacyShard.MatchString(e.Name()):
+					if os.Remove(filepath.Join(f.dir, e.Name())) == nil {
+						st.Legacy++
+					}
+				}
+			}
+			dirs = append(dirs, f.dir)
+			group = group[1:]
+		}
+		syncAll(dirs, true, syncs)
+		return nil
 	}
 	err := filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
@@ -413,33 +467,29 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 				st.Vectors += len(withVecs)
 			}
 		}
-		for _, ps := range tmps {
-			unchowned, err := ps.finish()
-			if err != nil {
-				return err
-			}
-			if unchowned {
-				st.Unchowned++
-			}
-			st.Shards++
-			st.Files += ps.files
-		}
-		entries, _ := os.ReadDir(dir)
-		for _, e := range entries {
-			switch {
-			case mine.MatchString(e.Name()) && want[e.Name()] == nil:
-				if os.Remove(filepath.Join(dir, e.Name())) == nil {
-					st.Removed++
-				}
-			case !legacy && legacyShard.MatchString(e.Name()):
-				if os.Remove(filepath.Join(dir, e.Name())) == nil {
-					st.Legacy++
-				}
-			}
+		group = append(group, pendingFolder{dir, tmps, want})
+		if len(group) >= dropBatch {
+			return flush()
 		}
 		return nil
 	})
+	if err == nil {
+		err = flush()
+	}
+	for _, f := range group {
+		for _, ps := range f.tmps {
+			os.Remove(ps.tmp)
+		}
+	}
 	return st, err
+}
+
+// pendingFolder is a folder whose new shards are written beside their
+// places, and the shards it is to hold.
+type pendingFolder struct {
+	dir  string
+	tmps []pendingShard
+	want map[string][]indexFile
 }
 
 // shardHolds is how many files a shard holds, and whether it has
@@ -748,8 +798,18 @@ func writeShard(file, prefix string, files []indexFile, spread func(uint64) *sql
 		ps.uid, ps.gid = files[0].uid, files[0].gid
 	}
 	os.Remove(ps.tmp)
+	// Its owner alone may read it until it is in place, with its own mode.
+	if err := os.MkdirAll(filepath.Dir(ps.tmp), 0o755); err != nil {
+		return ps, err
+	}
+	f, err := os.OpenFile(ps.tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return ps, err
+	}
+	f.Close()
 	db, err := openShard(ps.tmp, true, true)
 	if err != nil {
+		os.Remove(ps.tmp)
 		return ps, err
 	}
 	tx, err := begin(db, ps.tmp, prefix, vec)
@@ -786,29 +846,22 @@ func writeShard(file, prefix string, files []indexFile, spread func(uint64) *sql
 	return ps, nil
 }
 
-// finish syncs a written shard and renames it into place with its mode
-// and owner, and reports whether it could not be given to the files'
-// owner.
-func (ps pendingShard) finish() (bool, error) {
-	// Written with no syncs; synced once, so the rename puts a whole file
-	// in place.
-	if f, err := os.OpenFile(ps.tmp, os.O_RDWR, 0); err == nil {
-		serr := f.Sync()
-		f.Close()
-		if serr != nil {
-			os.Remove(ps.tmp)
-			return false, serr
-		}
-	}
-	if err := os.Chmod(ps.tmp, ps.mode); err != nil {
-		os.Remove(ps.tmp)
-		return false, err
-	}
+// place renames a written shard, synced, into place with its mode and
+// owner, and reports whether it could not be given to the files' owner.
+func (ps pendingShard) place() (bool, error) {
+	// Written with no syncs, and synced (FillShardsWith) before the rename
+	// puts it in place whole.
+	// Its owner first, then its mode: a chown clears the set-id bits a
+	// mode gave.
 	unchowned := false
 	if ps.files > 0 && (int64(os.Getuid()) != ps.uid || int64(os.Getgid()) != ps.gid) {
 		if os.Chown(ps.tmp, int(ps.uid), int(ps.gid)) != nil {
 			unchowned = true
 		}
+	}
+	if err := os.Chmod(ps.tmp, ps.mode); err != nil {
+		os.Remove(ps.tmp)
+		return false, err
 	}
 	return unchowned, os.Rename(ps.tmp, ps.file)
 }

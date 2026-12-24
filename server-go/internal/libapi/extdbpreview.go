@@ -666,6 +666,16 @@ func hasShard(dir string) bool {
 var extWriteStep = func(step string) {}
 
 func (b *builds) extWriteFolderNow(l extLib) error {
+	// One write of an index at a time, a Studio's or studio-remote's: a
+	// second says who holds it, and removes nothing of the first's.
+	lock, err := extdb.LockTree(l.Index)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	if lock.Missing != "" {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s", b.libName(l.ID), lock.Missing))
+	}
 	rec := b.extRecordOf(l.ID)
 	fsid := rec.Fsid
 	if fsid == "" {
