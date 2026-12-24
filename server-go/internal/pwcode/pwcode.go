@@ -128,6 +128,13 @@ func New(p *platform.Platform) *Service {
 // Local is this host's daemon.
 func (s *Service) Local() Client { return s.local }
 
+// Account is this host's daemon of the account (pw's own state folder),
+// whichever platform it is on.
+func (s *Service) Account() Client { return s.account }
+
+// Own is the Studio's own daemon on this host (owndaemon.go), there or not.
+func (s *Service) Own() Client { return s.own }
+
 // IsLocal reports whether c is this host's daemon.
 func (s *Service) IsLocal(c Client) bool { _, ok := c.(*localClient); return ok }
 
