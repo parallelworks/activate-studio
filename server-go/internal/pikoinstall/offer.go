@@ -125,6 +125,12 @@ type Module struct {
 	loginReading bool
 	chosen       string
 
+	// handed is the first model piko found for the entry the Studio handed
+	// it, where the entry names none (HandedModel).
+	handedMu      sync.Mutex
+	handed        handedSeen
+	handedReading bool
+
 	// sourceFor stands in for the platform in tests.
 	sourceFor func() (*Source, error)
 
@@ -471,7 +477,7 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 			m.mu.Unlock()
 			step, err := m.useEndpoint(ctx)
 			if err == nil {
-				model = m.HandedModel()
+				model = m.LearnHandedModel(ctx)
 			}
 			m.mu.Lock()
 			if err != nil {
@@ -503,7 +509,7 @@ func (m *Module) startEndpointOnly() error {
 		step, err := m.useEndpoint(ctx)
 		model := ""
 		if err == nil {
-			model = m.HandedModel()
+			model = m.LearnHandedModel(ctx)
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()

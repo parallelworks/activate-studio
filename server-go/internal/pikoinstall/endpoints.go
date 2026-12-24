@@ -207,15 +207,75 @@ func (m *Module) HandedEntry() (Endpoint, bool) {
 }
 
 // HandedModel is the model a piko chat starts on where nothing else is
-// picked, on a Studio with no ACTIVATE sign-in: the first fixed model of the
-// entry the Studio handed piko (inference-server/<name>/<model>), "" where
-// there is none. An entry the person made in a terminal is offered in the
-// picker, never picked for them.
+// picked, on a Studio with no ACTIVATE sign-in: a model of the entry the
+// Studio handed piko (inference-server/<name>/<model>), "" where there is
+// none. That is the entry's first fixed model, else the first piko found
+// at its address (LearnHandedModel), which is read again in the background
+// once it is older than handedKeep: until it is known, "". An entry the
+// person made in a terminal is offered in the picker, never picked for
+// them.
 func (m *Module) HandedModel() string {
-	if e, ok := m.HandedEntry(); ok && len(e.Models) > 0 {
+	e, ok := m.HandedEntry()
+	if !ok {
+		return ""
+	}
+	if len(e.Models) > 0 {
 		return "inference-server/" + e.Name + "/" + e.Models[0]
 	}
+	m.handedMu.Lock()
+	defer m.handedMu.Unlock()
+	seen := m.handed
+	same := seen.name == e.Name && seen.url == e.raw
+	if (!same || time.Since(seen.at) > handedKeep) && !m.handedReading {
+		m.handedReading = true
+		go m.LearnHandedModel(context.Background())
+	}
+	if same {
+		return seen.model
+	}
 	return ""
+}
+
+// handedSeen is the first model piko found for an entry, at its address.
+type handedSeen struct {
+	name, url, model string
+	at               time.Time
+}
+
+// handedKeep is how long a model piko found for the handed entry is used
+// before it is read again.
+var handedKeep = 10 * time.Minute
+
+// LearnHandedModel reads the models piko finds for the entry the Studio
+// handed it (piko's list, within ListLimit), keeps the first, and returns
+// HandedModel's answer.
+func (m *Module) LearnHandedModel(ctx context.Context) string {
+	defer func() {
+		m.handedMu.Lock()
+		m.handedReading = false
+		m.handedMu.Unlock()
+	}()
+	e, ok := m.HandedEntry()
+	if !ok {
+		return ""
+	}
+	if len(e.Models) > 0 {
+		return "inference-server/" + e.Name + "/" + e.Models[0]
+	}
+	ctx, cancel := context.WithTimeout(ctx, ListLimit+5*time.Second)
+	defer cancel()
+	models, _, _ := m.Models(ctx)
+	model := ""
+	for _, md := range models {
+		if md.Endpoint == e.Name {
+			model = md.ID
+			break
+		}
+	}
+	m.handedMu.Lock()
+	m.handed = handedSeen{name: e.Name, url: e.raw, model: model, at: time.Now()}
+	m.handedMu.Unlock()
+	return model
 }
 
 // keychain is whether a token goes in the credential store: on macOS,
