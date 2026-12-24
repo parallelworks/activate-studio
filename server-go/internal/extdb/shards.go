@@ -304,13 +304,76 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 	// the shards are on the disk under their names when the fill ends.
 	var group []pendingFolder
 	syncs := dropJobs(o.Threads)
+	// vectors gives the group's shards with vectors their ext_vectors, in
+	// one gufi_sqlite3. gufi_sqlite3 writes a waiting shard with no
+	// journal and no sync, so where that run fails it may have left any of
+	// them torn: each is written again from the spread tree and tried
+	// alone, and one that fails alone is written again with its text
+	// alone. A stop ends the fill.
+	vectors := func() error {
+		var all []ShardVectors
+		for _, f := range group {
+			for _, ps := range f.tmps {
+				if ps.vectors {
+					all = append(all, ShardVectors{Path: ps.tmp, Vectors: ps.vecRows})
+				}
+			}
+		}
+		if len(all) == 0 {
+			return nil
+		}
+		err := VecShards(ctx, o.GufiSqlite3, all)
+		if err == nil {
+			st.Vectors += len(all)
+			return nil
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		for gi := range group {
+			f := &group[gi]
+			for i := range f.tmps {
+				ps := &f.tmps[i]
+				if !ps.vectors {
+					continue
+				}
+				files := f.want[filepath.Base(ps.file)]
+				again, err := writeShard(ps.file, s.Prefix, files, spread, extraInfo, ps.mode, true)
+				if err != nil {
+					return err
+				}
+				*ps = again
+				err = VecShards(ctx, o.GufiSqlite3, []ShardVectors{{Path: ps.tmp, Vectors: ps.vecRows}})
+				if err == nil {
+					st.Vectors++
+					continue
+				}
+				if cerr := ctx.Err(); cerr != nil {
+					return cerr
+				}
+				if st.VectorError == "" {
+					st.VectorError = err.Error()
+				}
+				text, err := writeShard(ps.file, s.Prefix, files, spread, extraInfo, ps.mode, false)
+				if err != nil {
+					return err
+				}
+				*ps = text
+			}
+		}
+		return nil
+	}
 	flush := func() error {
+		if err := vectors(); err != nil {
+			return err
+		}
 		var files []string
 		for _, f := range group {
 			for _, ps := range f.tmps {
 				files = append(files, ps.tmp)
 			}
 		}
+		beforeShardSync()
 		if err := syncAll(files, false, syncs); err != nil {
 			return err
 		}
@@ -353,6 +416,11 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 	err := filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
+		}
+		// A fill whose context ended (the server stopping) writes no more
+		// folders: its caller's write is stopped partway, not done.
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		dbFile := filepath.Join(dir, "db.db")
 		if _, err := os.Stat(dbFile); err != nil {
@@ -426,7 +494,6 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 		}
 		sort.Strings(names)
 		var tmps []pendingShard
-		var withVecs []ShardVectors
 		for _, name := range names {
 			ps, err := writeShard(filepath.Join(dir, name), s.Prefix, want[name], spread, extraInfo, modeOf(s.Prefix, classes[name], modes[name]), vec)
 			if err != nil {
@@ -436,24 +503,8 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 				return err
 			}
 			tmps = append(tmps, ps)
-			if ps.vectors {
-				withVecs = append(withVecs, ShardVectors{Path: ps.tmp, Vectors: ps.vecRows})
-			}
 		}
-		// The folder's shards with vectors get ext_vectors in one
-		// gufi_sqlite3; where that fails they keep their text alone.
-		if len(withVecs) > 0 {
-			if err := VecShards(ctx, o.GufiSqlite3, withVecs); err != nil {
-				if st.VectorError == "" {
-					st.VectorError = err.Error()
-				}
-				for _, t := range withVecs {
-					dropVecRows(t.Path)
-				}
-			} else {
-				st.Vectors += len(withVecs)
-			}
-		}
+		// Their vectors are made with the group's (vectors, in flush).
 		group = append(group, pendingFolder{dir, tmps, want})
 		if len(group) >= dropBatch {
 			return flush()
@@ -470,6 +521,10 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 	}
 	return st, err
 }
+
+// beforeShardSync runs, for tests, as a group's waiting shards are about
+// to be synced.
+var beforeShardSync = func() {}
 
 // pendingFolder is a folder whose new shards are written beside their
 // places, and the shards it is to hold.
@@ -849,17 +904,6 @@ func (ps pendingShard) place() (bool, error) {
 		}
 	}
 	return unchowned, os.Rename(ps.tmp, ps.file)
-}
-
-// dropVecRows leaves a shard whose vectors could not be made with its
-// text alone.
-func dropVecRows(file string) {
-	db, err := openShard(file, false, true)
-	if err != nil {
-		return
-	}
-	defer db.Close()
-	db.Exec("DROP TABLE IF EXISTS studio_vectors; VACUUM;")
 }
 
 // copyKey copies one version of a file's records from a spread db, with

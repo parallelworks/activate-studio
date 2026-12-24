@@ -440,9 +440,11 @@ type ShardVectors struct {
 // folders' shards never use.
 func vecChunkSize(n int) int { return min(1024, max(8, (n+7)/8*8)) }
 
-// VecShards makes ext_vectors in shards written with their vectors in
-// studio_vectors (FillShardsWith), and drops studio_vectors, leaving each
-// with GUFI's schema alone. bin is gufi_sqlite3.
+// VecShards makes ext_vectors in waiting shards written with their vectors
+// in studio_vectors (FillShardsWith), and drops studio_vectors, leaving
+// each with GUFI's schema alone, in one gufi_sqlite3 (bin). It writes them
+// with no journal: a shard it fails in is to be written again, never put
+// in place.
 func VecShards(ctx context.Context, bin string, shards []ShardVectors) error {
 	if len(shards) == 0 {
 		return nil
@@ -460,7 +462,11 @@ func VecShards(ctx context.Context, bin string, shards []ShardVectors) error {
 		schema = strings.Replace(schema, "CREATE VIEW IF NOT EXISTS ext_vectors_v ", "CREATE VIEW IF NOT EXISTS d.ext_vectors_v ", 1)
 		schema = strings.Replace(schema, vectorsDecl, fmt.Sprintf("%s, chunk_size=%d", vectorsDecl, vecChunkSize(f.Vectors)), 1)
 		stmts = append(stmts,
-			"ATTACH "+quote(f.Path)+" AS d;",
+			// A waiting shard nobody reads before its rename, which the
+			// fill syncs first: no journal and no syncs of its own (ten
+			// fsyncs a shard otherwise). A run that fails in it leaves it
+			// to be written again (FillShardsWith).
+			"ATTACH "+quote(f.Path)+" AS d; PRAGMA d.journal_mode = OFF; PRAGMA d.synchronous = OFF;",
 			"BEGIN; "+schema+
 				" CREATE TEMP TABLE c AS SELECT asset_id, chunk_sequence, page_start, content FROM d.ext_bm25;"+
 				" CREATE INDEX temp.c_a ON c (asset_id, chunk_sequence);"+
