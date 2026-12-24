@@ -70,6 +70,10 @@ type handed struct {
 	// Remove: the person removed the Studio's endpoint and piko's entry is
 	// still to go, which the next start does if this one did not.
 	Remove bool `json:"remove,omitempty"`
+	// Chat is the model the Studio's assistant uses, as Install and use
+	// said it (SetChatModel): HandedModel picks it where the entry has it,
+	// after a restart too.
+	Chat string `json:"chat,omitempty"`
 }
 
 // TokenService is the credential-store service piko keeps an endpoint's
@@ -192,6 +196,179 @@ func (m *Module) Handed() string {
 	return ""
 }
 
+// HandedEntry is the entry of piko's list the Studio handed it (Handed),
+// and whether there is one. An entry the person made in a terminal is
+// never it.
+func (m *Module) HandedEntry() (Endpoint, bool) {
+	list, _ := m.Endpoints()
+	h := m.readHanded()
+	for _, e := range list {
+		if e.Ours && h[e.Name].Studio {
+			return e, true
+		}
+	}
+	return Endpoint{}, false
+}
+
+// HandedModel is the model a piko chat starts on where nothing else is
+// picked, on a Studio with no ACTIVATE sign-in: a model of the entry the
+// Studio handed piko (inference-server/<name>/<model>), "" where there is
+// none. Of the entry's fixed models, else of those piko found at its
+// address (LearnHandedModel, read again in the background once older than
+// handedKeep; until then ""), it is the one the Studio's assistant uses
+// (SetChatModel), else the first that is not plainly an embedding or a
+// reranker by its name (handedPick). An entry the person made in a
+// terminal is offered in the picker, never picked for them.
+func (m *Module) HandedModel() string {
+	e, ok := m.HandedEntry()
+	if !ok {
+		return ""
+	}
+	m.handedMu.Lock()
+	defer m.handedMu.Unlock()
+	want := m.readHanded()[e.Name].Chat
+	if len(e.Models) > 0 {
+		return handedID(e.Name, handedPick(e.Models, want))
+	}
+	seen := m.handed
+	same := seen.name == e.Name && seen.url == e.raw
+	if (!same || time.Since(seen.at) > handedKeep) && !m.handedReading {
+		m.handedReading = true
+		m.background("piko: the models of the Studio's entry", func(ctx context.Context) { m.LearnHandedModel(ctx) })
+	}
+	if same {
+		return handedID(e.Name, handedPick(seen.models, want))
+	}
+	return ""
+}
+
+// background runs fn until the Studio stops (app.Go: its context ends at
+// the stop, which waits for it), or on its own where there is no Studio
+// (tests).
+func (m *Module) background(name string, fn func(ctx context.Context)) {
+	if m.A != nil {
+		m.A.Go(name, fn)
+		return
+	}
+	go fn(context.Background())
+}
+
+// SetChatModel keeps the model the Studio's assistant uses, as the
+// dialog's Install and use says it, in the record of the entry the Studio
+// handed piko (Chat), for HandedModel to pick where that entry has it: on
+// the entry there now, and on the one Install and use makes (add). ""
+// changes nothing kept.
+func (m *Module) SetChatModel(id string) {
+	id = strings.TrimSpace(id)
+	if len(id) > 256 {
+		id = ""
+	}
+	m.handedMu.Lock()
+	m.chatModel = id
+	m.handedMu.Unlock()
+	if id == "" || m.pikoDir() == "" {
+		return
+	}
+	listMu.Lock()
+	defer listMu.Unlock()
+	all, changed := m.readHanded(), false
+	for name, h := range all {
+		if h.Studio && h.Chat != id {
+			h.Chat = id
+			all[name], changed = h, true
+		}
+	}
+	if changed {
+		if err := m.writeHanded(all); err != nil {
+			m.log("piko: the Studio's model was not kept", "err", err.Error())
+		}
+	}
+}
+
+// chatModelFor is the model a Studio entry add makes keeps (Chat): the
+// one Install and use said, else the one kept with the Studio's entry
+// before.
+func (m *Module) chatModelFor(all map[string]handed) string {
+	m.handedMu.Lock()
+	id := m.chatModel
+	m.handedMu.Unlock()
+	for _, h := range all {
+		if id == "" && h.Studio {
+			id = h.Chat
+		}
+	}
+	return id
+}
+
+// notChat is a model id that names an embedding or a reranker plainly,
+// which no chat can answer with.
+var notChat = regexp.MustCompile(`(?i)embed|rerank|(^|[/_.-])(bge|e5|gte)([_.-]|$)`)
+
+// handedPick is, of the models ids, want where it is one, else the first
+// that is not plainly an embedding or a reranker (notChat), else "".
+func handedPick(ids []string, want string) string {
+	if want != "" && slices.Contains(ids, want) {
+		return want
+	}
+	for _, id := range ids {
+		if !notChat.MatchString(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// handedID is model's id in piko's list under the entry name, "" for none.
+func handedID(name, model string) string {
+	if model == "" {
+		return ""
+	}
+	return "inference-server/" + name + "/" + model
+}
+
+// handedSeen is the models piko found for an entry, at its address.
+type handedSeen struct {
+	name, url string
+	models    []string
+	at        time.Time
+}
+
+// handedKeep is how long the models piko found for the handed entry are
+// used before they are read again.
+var handedKeep = 10 * time.Minute
+
+// LearnHandedModel reads the models piko finds for the entry the Studio
+// handed it (piko's list, within ListLimit), keeps them, and returns
+// HandedModel's answer.
+func (m *Module) LearnHandedModel(ctx context.Context) string {
+	defer func() {
+		m.handedMu.Lock()
+		m.handedReading = false
+		m.handedMu.Unlock()
+	}()
+	e, ok := m.HandedEntry()
+	if !ok {
+		return ""
+	}
+	want := m.readHanded()[e.Name].Chat
+	if len(e.Models) > 0 {
+		return handedID(e.Name, handedPick(e.Models, want))
+	}
+	ctx, cancel := context.WithTimeout(ctx, ListLimit+5*time.Second)
+	defer cancel()
+	models, _, _ := m.Models(ctx)
+	var ids []string
+	for _, md := range models {
+		if md.Endpoint == e.Name {
+			ids = append(ids, md.Model)
+		}
+	}
+	m.handedMu.Lock()
+	defer m.handedMu.Unlock()
+	m.handed = handedSeen{name: e.Name, url: e.raw, models: ids, at: time.Now()}
+	return handedID(e.Name, handedPick(ids, want))
+}
+
 // keychain is whether a token goes in the credential store: on macOS,
 // unless STUDIO_PIKO_TOKEN=file. Elsewhere a file, since a Linux desktop
 // often has no store a daemon can reach.
@@ -298,6 +475,9 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 		return err
 	}
 	all := m.readHanded()
+	if studio {
+		h.Chat = m.chatModelFor(all)
+	}
 	all[name] = h
 	if err := m.writeHanded(all); err != nil {
 		return err
@@ -894,6 +1074,9 @@ type EndpointModel struct {
 	Model    string `json:"model"`
 	Endpoint string `json:"endpoint"`
 	Host     string `json:"host"`
+	// Ours: the entry is one the Studio made, so the Studio gives its key
+	// again (Refused, NoKey).
+	Ours bool `json:"ours,omitempty"`
 }
 
 // ListLimit is how long the picker's list waits for piko: its list asks
@@ -918,9 +1101,9 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 	if err != nil || len(list) == 0 {
 		return nil, nil, err
 	}
-	hosts := map[string]string{}
+	hosts, ours := map[string]string{}, map[string]bool{}
 	for _, e := range list {
-		hosts[e.Name] = e.Host
+		hosts[e.Name], ours[e.Name] = e.Host, e.Ours
 	}
 	out, errs, err := m.runPikoAll(ctx, ListLimit, "", "list")
 	// fixedOnly is the list's fixed models, and each other endpoint said in
@@ -937,7 +1120,7 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 				}
 			}
 			for _, md := range e.Models {
-				models = append(models, EndpointModel{ID: "inference-server/" + e.Name + "/" + md, Model: md, Endpoint: e.Name, Host: e.Host})
+				models = append(models, EndpointModel{ID: "inference-server/" + e.Name + "/" + md, Model: md, Endpoint: e.Name, Host: e.Host, Ours: e.Ours})
 			}
 		}
 		return models, failed, nil
@@ -978,7 +1161,7 @@ func (m *Module) Models(ctx context.Context) (models []EndpointModel, failed []E
 		if !ok || model == "" || hosts[name] == "" {
 			continue
 		}
-		models = append(models, EndpointModel{ID: id, Model: model, Endpoint: name, Host: hosts[name]})
+		models = append(models, EndpointModel{ID: id, Model: model, Endpoint: name, Host: hosts[name], Ours: ours[name]})
 	}
 	said, _ := listErrors(errs, list)
 	for _, e := range list {
@@ -1030,6 +1213,18 @@ func KeyUnread(text string) bool {
 	return strings.Contains(low, "inference server credential is unavailable") || strings.Contains(low, "could not read the inference server token") ||
 		strings.Contains(low, "could not read the inference server credential")
 }
+
+// KeyRefused is whether text is piko's error for an endpoint that refused
+// the key piko sent it ("Inference server <name> rejected its credential").
+func KeyRefused(text string) bool {
+	return strings.Contains(strings.ToLower(text), "rejected its credential")
+}
+
+// Refused is what a chat says where the endpoint refused the key of an
+// entry the Studio handed piko, with the way out that works here: piko's
+// own advice (its inference-servers auth command) is for an entry the
+// person made.
+const Refused = "The endpoint refused the key. Give it the key again in Settings, piko."
 
 // NoKey says that piko cannot read the key of entry name now (its Keychain
 // item removed by hand, say), and the way out: ours is an entry the Studio

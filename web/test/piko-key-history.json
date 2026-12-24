@@ -1,0 +1,50 @@
+{
+ "from": "pw v8.5.0 (piko 0.14.0), its endpoint daemon, entry trial: the history of a first turn where the endpoint refused the key, and where the key file was gone (server-go/internal/pikoinstall/real_keysaid_test.go)",
+ "refused": [
+  {
+   "kind": "user",
+   "text": "Say read.",
+   "messageId": "msg_01a2a680-0588-767d-bd6f-b13516f6c627",
+   "replyId": "msg_01a2a680-0588-767d-bd6f-b13516f6c627"
+  },
+  {
+   "kind": "notice",
+   "text": "Inference server trial rejected its credential. Update its locally saved configuration on the session host with `pw piko inference-servers auth trial`, or update its configured environment variable or token file.",
+   "replyId": "msg_01a2a680-0588-767d-bd6f-b13516f6c627"
+  },
+  {
+   "kind": "error",
+   "text": "Inference server trial rejected its credential. Update its locally saved configuration on the session host with `pw piko inference-servers auth trial`, or update its configured environment variable or token file.",
+   "turnId": "tn-d7bf316dea25194b",
+   "replyId": "msg_01a2a680-0588-767d-bd6f-b13516f6c627"
+  },
+  {
+   "kind": "turn_end",
+   "turnEnd": {
+    "durationMs": 11
+   },
+   "replyId": "msg_01a2a680-0588-767d-bd6f-b13516f6c627"
+  }
+ ],
+ "lost": [
+  {
+   "kind": "user",
+   "text": "Say read.",
+   "messageId": "msg_01a2a680-0dcd-7c68-8529-c1905f5a03a8",
+   "replyId": "msg_01a2a680-0dcd-7c68-8529-c1905f5a03a8"
+  },
+  {
+   "kind": "error",
+   "text": "stream error: could not read the inference server credential file on this host",
+   "turnId": "tn-b971fb331f4485c7",
+   "replyId": "msg_01a2a680-0dcd-7c68-8529-c1905f5a03a8"
+  },
+  {
+   "kind": "turn_end",
+   "turnEnd": {
+    "durationMs": 19
+   },
+   "replyId": "msg_01a2a680-0dcd-7c68-8529-c1905f5a03a8"
+  }
+ ]
+}

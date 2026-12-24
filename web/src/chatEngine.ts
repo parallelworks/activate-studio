@@ -249,12 +249,18 @@ export function answersNow({ current, info }: EngineEntry): Exclude<Engine, ''> 
  * conversation yet keeps it here until its first message. Rejects with
  * the server's reason (a reply being written, say).
  */
-export async function switchEngine(value: Exclude<Engine, ''>, conversationId?: string | null): Promise<void> {
+export async function switchEngine(value: Exclude<Engine, ''>, conversationId?: string | null, opts?: { say?: boolean; model?: string }): Promise<boolean> {
+  // say: a chat with messages says who answers from here on, with model
+  // where it names one (the server writes the line, and whether it did
+  // comes back as noted).
+  let noted = false
   if (conversationId) {
     const res = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/engine`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: value }),
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: value, ...(opts?.say ? { say: true, ...(opts.model ? { model: opts.model } : {}) } : {}) }),
     })
-    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `${res.status}`)
+    const d = (await res.json().catch(() => ({}))) as { error?: string; noted?: boolean }
+    if (!res.ok) throw new Error(d.error ?? `${res.status}`)
+    noted = d.noted === true
   }
   try { localStorage.setItem(ENGINE_LAST, value) } catch { /* storage unavailable: the choice lasts until reload */ }
   if (conversationId) knowEngine(conversationId, value)
@@ -263,6 +269,7 @@ export async function switchEngine(value: Exclude<Engine, ''>, conversationId?: 
     setNewChatEngine(startOf(null).library ? value : '')
     await readEngine(null)
   }
+  return noted
 }
 
 /** Forgets what is known: someone else is the viewer, or their ACTIVATE

@@ -142,6 +142,9 @@ type Progress struct {
 	// like) where, with the line in ~/.bashrc, a login shell still does not
 	// find the folder: the line belongs there too.
 	LoginFile string `json:"loginFile,omitempty"`
+	// Model is the model the open chat answers on once piko has the
+	// Studio's endpoint (HandedModel): the dialog's Done puts it there.
+	Model string `json:"model,omitempty"`
 }
 
 // Note is one thing an install did not do, and why.
