@@ -15,6 +15,9 @@ export function goneNote(status: number): string {
 }
 
 const UNREACHABLE = 'The library this file is in cannot be reached right now.'
+const notFoundSomeDown = (n: number) => n === 1
+  ? "This file was not found, and one of this chat's libraries cannot be reached right now."
+  : `This file was not found, and ${n} of this chat's libraries cannot be reached right now.`
 const SEVERAL = 'More than one library has a file at this path; open the one meant from its link.'
 const NOT_YOURS = 'This file is in a library you cannot open here.'
 
@@ -66,7 +69,9 @@ export async function resolveGone(src: string, status: number): Promise<{ src?: 
   }
   if (!named && found.length > 1) return { note: SEVERAL }
   if (found.length > 0) return { note: status >= 500 ? UNREACHABLE : 'This file could not be shown.' }
-  if (where.unreachable > 0) return { note: UNREACHABLE }
+  // Named, the one library asked is the file's; not named, the file may be
+  // gone from the main library and never have been in the one that is down.
+  if (where.unreachable > 0) return { note: named ? UNREACHABLE : notFoundSomeDown(where.unreachable) }
   return { note: goneNote(404) }
 }
 

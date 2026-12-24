@@ -2,12 +2,15 @@ package kb
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 )
 
 // GET /api/kb/which?path=&library= says which of the viewer's libraries
@@ -108,7 +111,9 @@ func (m *Module) libraryHas(r *http.Request, lib Library, rel string) (has, down
 	dir, name := path.Split(rel)
 	entries, err := LibraryResolver.Tree(r, lib, strings.TrimSuffix(dir, "/"))
 	if err != nil {
-		return false, true
+		// A folder the listing does not have is a file that is not there.
+		var ae *apierr.Error
+		return false, !(errors.As(err, &ae) && ae.Status == http.StatusNotFound)
 	}
 	for _, e := range entries {
 		if e.Name == name {

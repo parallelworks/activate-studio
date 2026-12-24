@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
@@ -206,45 +207,7 @@ func TestShowInViewerOtherPeoplesLibraries(t *testing.T) {
 // any other, and a host that cannot be reached is said to be that, not
 // that the file is gone.
 func TestShowInViewerOnAnotherHost(t *testing.T) {
-	bin := corpusGufiBin(t)
-	host := t.TempDir()
-	src := filepath.Join(host, "proj")
-	os.MkdirAll(filepath.Join(src, "plots"), 0o755)
-	os.WriteFile(filepath.Join(src, "plots", "flow.png"), []byte("a picture"), 0o644) // text: the index takes it as a SQL argument
-	os.WriteFile(filepath.Join(src, "plots", "flow.pdf"), []byte("%PDF-1.4\n"), 0o644)
-	index := indexTree(t, bin, src, filepath.Join(host, "idx"))
-	cli := filepath.Join(host, "pw")
-	os.WriteFile(cli, []byte(strings.Replace(fakePwSSH, "  shift\n  HOME=", "  [ \"$1\" = downhost ] && { echo 'ssh: connect to host downhost: Connection refused' >&2; exit 255; }\n  shift\n  HOME=", 1)), 0o755)
-	t.Setenv("PW_CLI", cli)
-	t.Setenv("FAKE_REMOTE_HOME", host)
-	dir := t.TempDir()
-	kb, ix := filepath.Join(dir, "kb"), filepath.Join(dir, "ix")
-	os.MkdirAll(kb, 0o755)
-	own := filepath.Join(ix, "users", ownerHashForTest("single"))
-	os.MkdirAll(own, 0o755)
-	os.WriteFile(filepath.Join(own, "owner"), []byte("single"), 0o644)
-	lib := func(id, label, site string) map[string]any {
-		return map[string]any{"id": id, "label": label, "site": site, "resource": site, "sourceDir": src, "sourceRoot": src,
-			"indexRoot": index, "gufiBin": bin, "state": "ready", "run": nil, "error": nil, "builtAt": "2026-11-01T10:00:00.000Z", "directories": 2, "files": 2, "scheduler": nil, "fullText": true}
-	}
-	// A second library of theirs on a host that does not answer.
-	def, _ := json.Marshal([]any{lib("u-vegaproj", "Vega project", "vega"), lib("u-downproj", "Down project", "downhost")})
-	os.WriteFile(filepath.Join(own, "libraries.json"), def, 0o644)
-	env := map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "GUFI_BIN": bin, "STUDIO_NODE": "off"}
-	cfg, _ := config.Load(func(k string) string { return env[k] })
-	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
-	mux := http.NewServeMux()
-	kbpkg.Register(mux, a)
-	Register(mux, a)
-	m := Default
-	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
-	show := func(args string) string {
-		o, ok := m.executeInGo(r, "show_in_viewer", args, ToolCtx{})
-		if !ok || o == nil {
-			t.Fatalf("%s did not run", args)
-		}
-		return o.Result
-	}
+	show := hostBed(t, nil, [][3]string{{"u-vegaproj", "Vega project", "vega"}, {"u-downproj", "Down project", "downhost"}})
 	if got := show(`{"kind":"file","target":"plots/flow.png"}`); !strings.Contains(got, "(/api/kb/raw?path=plots%2Fflow.png&library=u-vegaproj)") || !strings.Contains(got, "(#open=file:plots%2Fflow.png&lib=u-vegaproj)") {
 		t.Errorf("unnamed: %q", got)
 	}
@@ -267,6 +230,109 @@ func TestShowInViewerOnAnotherHost(t *testing.T) {
 	got = show(`{"kind":"file","target":"plots/gone.png"}`)
 	if strings.Contains(got, "](") || !strings.Contains(got, "Could not be checked: Down project (") {
 		t.Errorf("host down, unnamed: %q", got)
+	}
+}
+
+// hostBed is a person's libraries on other systems through the pw ssh
+// stand-in, with a GUFI index there of plots/flow.png and plots/flow.pdf:
+// downhost refuses at once and hanghost never answers; a library with no
+// host is a bucket library with that index as its listing. mainFiles are
+// written into the main library. It returns show_in_viewer.
+func hostBed(t *testing.T, mainFiles []string, libs [][3]string) func(args string) string {
+	t.Helper()
+	bin := corpusGufiBin(t)
+	host := t.TempDir()
+	src := filepath.Join(host, "proj")
+	os.MkdirAll(filepath.Join(src, "plots"), 0o755)
+	os.WriteFile(filepath.Join(src, "plots", "flow.png"), []byte("a picture"), 0o644) // text: the index takes it as a SQL argument
+	os.WriteFile(filepath.Join(src, "plots", "flow.pdf"), []byte("%PDF-1.4\n"), 0o644)
+	index := indexTree(t, bin, src, filepath.Join(host, "idx"))
+	cli := filepath.Join(host, "pw")
+	os.WriteFile(cli, []byte(strings.Replace(fakePwSSH, "  shift\n  HOME=", "  [ \"$1\" = downhost ] && { echo 'ssh: connect to host downhost: Connection refused' >&2; exit 255; }\n  [ \"$1\" = hanghost ] && exec sleep 30\n  shift\n  HOME=", 1)), 0o755)
+	t.Setenv("PW_CLI", cli)
+	t.Setenv("FAKE_REMOTE_HOME", host)
+	dir := t.TempDir()
+	kb, ix := filepath.Join(dir, "kb"), filepath.Join(dir, "ix")
+	os.MkdirAll(kb, 0o755)
+	for _, f := range mainFiles {
+		os.MkdirAll(filepath.Dir(filepath.Join(kb, f)), 0o755)
+		os.WriteFile(filepath.Join(kb, f), []byte("a picture"), 0o644)
+	}
+	own := filepath.Join(ix, "users", ownerHashForTest("single"))
+	os.MkdirAll(own, 0o755)
+	os.WriteFile(filepath.Join(own, "owner"), []byte("single"), 0o644)
+	var def, buckets []any
+	for _, l := range libs {
+		if l[2] == "" { // a bucket library: its listing indexed here, no files here
+			buckets = append(buckets, map[string]any{"id": l[0], "label": l[1], "indexRoot": index, "gufiBin": bin, "state": "ready", "run": nil, "error": nil,
+				"builtAt": "2026-11-01T10:00:00.000Z", "directories": 2, "files": 2, "bucket": map[string]any{"location": "pw://me/nowhere", "path": ""}})
+			continue
+		}
+		def = append(def, map[string]any{"id": l[0], "label": l[1], "site": l[2], "resource": l[2], "sourceDir": src, "sourceRoot": src,
+			"indexRoot": index, "gufiBin": bin, "state": "ready", "run": nil, "error": nil, "builtAt": "2026-11-01T10:00:00.000Z", "directories": 2, "files": 2, "scheduler": nil, "fullText": true})
+	}
+	raw, _ := json.Marshal(def)
+	os.WriteFile(filepath.Join(own, "libraries.json"), raw, 0o644)
+	if buckets != nil {
+		raw, _ = json.Marshal(buckets)
+		os.WriteFile(filepath.Join(ix, "libraries.json"), raw, 0o644)
+	}
+	env := map[string]string{"INDEX_BASE": ix, "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web"), "GUFI_BIN": bin, "STUDIO_NODE": "off"}
+	cfg, _ := config.Load(func(k string) string { return env[k] })
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	mux := http.NewServeMux()
+	kbpkg.Register(mux, a)
+	Register(mux, a)
+	m := Default
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	return func(args string) string {
+		o, ok := m.executeInGo(r, "show_in_viewer", args, ToolCtx{})
+		if !ok || o == nil {
+			t.Fatalf("%s did not run", args)
+		}
+		return o.Result
+	}
+}
+
+// TestShowInViewerDoesNotWaitForASlowLibrary: a file the main library has
+// is shown soon even when another library's host never answers, and that
+// library is neither said to have it nor said to be down. Where no library
+// has it, the wait is the full one and the silent library is named.
+func TestShowInViewerDoesNotWaitForASlowLibrary(t *testing.T) {
+	defer func(s, c time.Duration) { settleWait, checkWait = s, c }(settleWait, checkWait)
+	settleWait, checkWait = 300*time.Millisecond, 2*time.Second
+	show := hostBed(t, []string{"plots/flow.png"}, [][3]string{{"u-hangproj", "Hang project", "hanghost"}})
+	start := time.Now()
+	got := show(`{"kind":"file","target":"plots/flow.png"}`)
+	if took := time.Since(start); took > settleWait+time.Second {
+		t.Errorf("waited %v for a library that never answers", took)
+	}
+	if !strings.Contains(got, "(/api/kb/raw?path=plots%2Fflow.png)") || strings.Contains(got, "more than one") || strings.Contains(got, "Hang project") || strings.Contains(got, "Could not") {
+		t.Errorf("shown from the main library: %q", got)
+	}
+	start = time.Now()
+	got = show(`{"kind":"file","target":"plots/gone.png"}`)
+	if took := time.Since(start); took < checkWait-200*time.Millisecond {
+		t.Errorf("gave up after %v, before the full wait", took)
+	}
+	if strings.Contains(got, "](") || !strings.Contains(got, "Not found in this chat's libraries") || !strings.Contains(got, "Could not be checked: Hang project (") {
+		t.Errorf("nothing found, one library silent: %q", got)
+	}
+}
+
+// TestShowInViewerReadsABucketsListing: whether a bucket library has a
+// file is read from its listing in the index here, not by reading the
+// object (this bucket cannot be read at all).
+func TestShowInViewerReadsABucketsListing(t *testing.T) {
+	show := hostBed(t, nil, [][3]string{{"u-scans", "Scans", ""}})
+	if got := show(`{"kind":"file","target":"plots/flow.png"}`); !strings.Contains(got, "(/api/kb/raw?path=plots%2Fflow.png&library=u-scans)") {
+		t.Errorf("in the listing: %q", got)
+	}
+	if got := show(`{"kind":"file","target":"plots/gone.png","library":"u-scans"}`); got != "Not found in Scans: plots/gone.png" {
+		t.Errorf("not in the listing: %q", got)
+	}
+	if got := show(`{"kind":"file","target":"nofolder/gone.png"}`); strings.Contains(got, "Could not") || !strings.Contains(got, "Not found") {
+		t.Errorf("a folder not in the listing: %q", got)
 	}
 }
 

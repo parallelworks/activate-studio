@@ -58,15 +58,23 @@ describe('a picture in a reply whose address names no library', () => {
     expect(await screen.findByText('This file is no longer in the library.')).toBeTruthy()
   })
 
-  it('says a library that could not be asked cannot be reached', async () => {
+  it('says the file was not found and a library could not be asked, not that the file is in that one', async () => {
     server(() => 404, () => ({ libraries: [], unreachable: 1 }))
     render(<LibraryImage src="/api/kb/raw?path=plot.png" alt="plot.png" />)
     fireEvent.error(screen.getByAltText('plot.png'))
-    expect(await screen.findByText('The library this file is in cannot be reached right now.')).toBeTruthy()
+    expect(await screen.findByText("This file was not found, and one of this chat's libraries cannot be reached right now.")).toBeTruthy()
+    expect(await resolveGone('/api/kb/raw?path=plot.png', 404)).toEqual({ note: "This file was not found, and one of this chat's libraries cannot be reached right now." })
+    server(() => 404, () => ({ libraries: [], unreachable: 2 }))
+    expect(await resolveGone('/api/kb/raw?path=plot.png', 404)).toEqual({ note: "This file was not found, and 2 of this chat's libraries cannot be reached right now." })
   })
 })
 
 describe('a picture whose address names its library', () => {
+  it('says its library cannot be reached when the one library asked could not answer', async () => {
+    server(() => 404, () => ({ libraries: [], unreachable: 1 }))
+    expect(await resolveGone('/api/kb/raw?path=plot.png&library=papers', 404)).toEqual({ note: 'The library this file is in cannot be reached right now.' })
+  })
+
   it('says its host cannot be reached when the route says so', async () => {
     server(() => 502, () => one)
     render(<LibraryImage src="/api/kb/raw?path=plot.png&library=papers" alt="plot.png" />)
