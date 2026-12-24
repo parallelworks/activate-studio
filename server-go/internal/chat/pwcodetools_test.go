@@ -192,9 +192,11 @@ func TestMCPURLsReachThisStudio(t *testing.T) {
 func TestAStudioWithoutACTIVATEAnswersWithTheStudioAssistant(t *testing.T) {
 	// A Studio run on its own, with no platform connected: the chat is the
 	// Studio assistant's, pw code is not offered, and its daemon is never
-	// asked.
+	// asked. Here piko's install is off (an administrator's choice), so
+	// piko needs ACTIVATE; with it on, as by default, see
+	// TestAStudioOnByDefaultWithNoEndpointNorSignIn.
 	f := &fakePW{script: helloTurn, mcp: "ok"}
-	m, base := pwModule(t, f, nil)
+	m, base := pwModule(t, f, map[string]string{"STUDIO_PIKO_OFFER": "off"})
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return false }
 	out := get(t, base+"/api/chat/engine")
 	if out["default"] != "studio" || out["pwcode"] != false || !strings.Contains(fmt.Sprint(out["reason"]), "piko needs ACTIVATE") {

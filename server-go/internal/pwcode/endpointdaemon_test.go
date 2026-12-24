@@ -282,7 +282,7 @@ func TestEndpointDaemonOnlyOnAStudioOfOne(t *testing.T) {
 	if _, err := CreateSession(context.Background(), b.s.Endpoint(), endpointSession("inference-server/lab/coder")); err == nil || b.started() != "" {
 		t.Fatalf("started on a Studio several people use: %v", err)
 	}
-	off := newEndpointBed(t, map[string]string{"STUDIO_PIKO_SETUP": ""})
+	off := newEndpointBed(t, map[string]string{"STUDIO_PIKO_SETUP": "off"})
 	if off.s.EndpointsOn() {
 		t.Fatal("on with the install off")
 	}

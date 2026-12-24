@@ -77,9 +77,13 @@ func TestOfferStates(t *testing.T) {
 		t.Skip()
 	}
 	r := httptest.NewRequest("GET", "/api/piko/offer", nil)
-	off := testModule(t, map[string]string{})
+	off := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "off"})
 	if s := off.State(r).State; s != StateHidden {
-		t.Errorf("with the preview off: %s", s)
+		t.Errorf("turned off by an administrator: %s", s)
+	}
+	// On by default.
+	if s := testModule(t, map[string]string{}).State(r).State; s != StateMissing {
+		t.Errorf("by default: %s", s)
 	}
 	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on"})
 	o := m.State(r)

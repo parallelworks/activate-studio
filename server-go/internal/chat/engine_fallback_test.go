@@ -251,12 +251,15 @@ func TestARelayedChatsNoteSaysTheSessionRunsOn(t *testing.T) {
 	}
 }
 
-// On a Studio of one with no ACTIVATE, a pw code chat is answered by the
-// Studio assistant with the note too; where pw code is only down, a
+// On a Studio of one with no ACTIVATE and piko's install off, a pw code
+// chat is answered by the Studio assistant with the note too; where pw code is only down, a
 // message in a pw code chat gets the error, as before.
 func TestASingleUserStudioWithoutActivateFallsBackButNotWhenPWCodeIsDown(t *testing.T) {
 	f := &fakePW{script: helloTurn}
-	m, _ := pwModule(t, f, nil)
+	// piko's install off (an administrator's choice): piko needs ACTIVATE.
+	// With it on, see TestAPikoChatWithNoEndpointNorSignInFallsBack
+	// (pikoondefault_test.go).
+	m, _ := pwModule(t, f, map[string]string{"STUDIO_PIKO_OFFER": "off"})
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return false }
 	m.forgetPWCodeAvailability("")
 	c := pwChat(m, "")

@@ -69,7 +69,7 @@ function ModelsSay({ offer }: { offer: PikoOffer }) {
  * version; Install where there is none), its update, whether a new
  * terminal finds it, the models and sign-ins it answers with, and, for a pw
  * the Studio installed, Remove piko at the end. Shown where the install
- * offer is on (STUDIO_PIKO_SETUP), like the rest of it.
+ * offer is on (by default on a Studio of one person; platform.PikoOff), like the rest of it.
  */
 export function PikoSection() {
   const { offer, progress, update, stop } = usePikoUpdate(true)
