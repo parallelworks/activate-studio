@@ -1,0 +1,337 @@
+package chat
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+)
+
+// failing is a model's failure, as a provider's 500.
+func failing() reply {
+	return reply{status: 500, body: map[string]any{"error": map[string]any{"message": "the provider failed this one"}}}
+}
+
+// asked is the person's messages of the model's last request.
+func asked(t *testing.T, gw *fakeGateway) []string {
+	t.Helper()
+	gw.mu.Lock()
+	defer gw.mu.Unlock()
+	if len(gw.requests) == 0 {
+		t.Fatal("the model was not asked")
+	}
+	var req struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content any    `json:"content"`
+		} `json:"messages"`
+	}
+	json.Unmarshal(gw.requests[len(gw.requests)-1], &req)
+	var out []string
+	for _, m := range req.Messages {
+		if m.Role == "user" {
+			s, ok := m.Content.(string)
+			if !ok {
+				b, _ := json.Marshal(m.Content)
+				s = string(b)
+			}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// theirs is the person's messages of the chat as a page reads it: words,
+// error and the NotSent mark.
+func theirs(t *testing.T, base, conv string) []string {
+	t.Helper()
+	var out []string
+	for _, mm := range reloaded(t, base, conv) {
+		if mm["role"] != "user" {
+			continue
+		}
+		s := fmt.Sprint(mm["content"])
+		if e, _ := mm["error"].(string); e != "" {
+			s += " [error: " + e + "]"
+		}
+		if mm["notSent"] == true {
+			s += " [not sent]"
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func userMsg(s string) map[string]any  { return map[string]any{"role": "user", "content": s} }
+func replyMsg(s string) map[string]any { return map[string]any{"role": "assistant", "content": s} }
+
+// A message the model failed on stays in the chat as history: the turns
+// after it do not tell the model of it, and its Retry, sent at the end of
+// the chat, is told once. It reads back as not sent: with Retry until it is
+// sent again, then with the quiet mark, no error.
+func TestAFailedMessageIsToldToTheModelOnlyByItsRetry(t *testing.T) {
+	m, srv, gw, _ := newTestModule(t, nil)
+	gw.load([]reply{failing(), text("bravo answered"), text("retry answered")})
+	if sse := post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("fail-me alpha")}}); !strings.Contains(sse, "event: error") {
+		t.Fatalf("the failure: %s", sse)
+	}
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u2", "parentMessageId": "u1",
+		"messages": []any{userMsg("fail-me alpha"), userMsg("bravo after it")}})
+	if got := asked(t, gw); strings.Join(got, "|") != "bravo after it" {
+		t.Fatalf("the model was told, with bravo: %q", got)
+	}
+	if got := theirs(t, srv.URL, "c1"); len(got) != 2 || got[0] != "fail-me alpha [error: "+conversations.NotSentNote+"]" {
+		t.Fatalf("before the Retry, read back: %q", got)
+	}
+	reply := lastReplyID(t, m, "c1")
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u3", "parentMessageId": reply,
+		"messages": []any{userMsg("fail-me alpha"), userMsg("bravo after it"), replyMsg("bravo answered"), userMsg("fail-me alpha")}})
+	if got := asked(t, gw); strings.Join(got, "|") != "bravo after it|fail-me alpha" {
+		t.Fatalf("the model was told, with the Retry: %q", got)
+	}
+	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "fail-me alpha [not sent]|bravo after it|fail-me alpha" {
+		t.Fatalf("after the Retry, read back: %q", got)
+	}
+}
+
+// A Retry with the failed message's own id takes its place: the record
+// holds it once, the model is told it once, through a second failure, an
+// edit of its words, and with its attachment.
+func TestARetryInItsPlaceKeepsOneCopy(t *testing.T) {
+	m, srv, gw, _ := newTestModule(t, nil)
+	att := attach(t, m, "notes.txt", []byte("the budget is in notes"))
+	gw.load([]reply{text("hello answered"), failing(), failing(), failing(), text("answered at last")})
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("hello first")}})
+	reply := lastReplyID(t, m, "c1")
+	f := map[string]any{"role": "user", "content": "fail-me alpha", "attachment_ids": []string{att}}
+	turn := func(f map[string]any, history ...any) string {
+		msgs := append([]any{userMsg("hello first"), replyMsg("hello answered")}, history...)
+		return post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u2", "parentMessageId": reply, "messages": append(msgs, f)})
+	}
+	if sse := turn(f); !strings.Contains(sse, "event: error") {
+		t.Fatalf("the failure: %s", sse)
+	}
+	// Retry, failing again: an older page also sends the failed one before it.
+	turn(f, f)
+	// An edit of it, failing again.
+	edited := map[string]any{"role": "user", "content": "fail-me beta", "attachment_ids": []string{att}}
+	turn(edited)
+	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "hello first|fail-me beta [error: "+conversations.NoReplyNote+"]" {
+		t.Fatalf("after two failures and an edit: %q", got)
+	}
+	// Retry, answered.
+	turn(edited, edited)
+	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "hello first|fail-me beta" {
+		t.Fatalf("answered: %q", got)
+	}
+	n := 0
+	for _, s := range asked(t, gw) {
+		if strings.Contains(s, "fail-me") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the model was told it %d times: %q", n, asked(t, gw))
+	}
+	c := m.Conv.Get("c1")
+	var held int
+	for _, cm := range c.Messages {
+		if cm.ID == "u2" {
+			held++
+			var as []map[string]any
+			json.Unmarshal(cm.Attachments, &as)
+			if len(as) != 1 || cm.Unsent {
+				t.Errorf("its attachments: %s, unsent %v", cm.Attachments, cm.Unsent)
+			}
+		}
+	}
+	if held != 1 {
+		t.Fatalf("the record holds it %d times", held)
+	}
+	gw.mu.Lock()
+	last := string(gw.requests[len(gw.requests)-1])
+	gw.mu.Unlock()
+	if strings.Count(last, "the budget is in notes") > 1 {
+		t.Errorf("the attachment went more than once: %s", last)
+	}
+}
+
+// hist is a message of the chat's history as the page sends it: with the
+// chat's id for it.
+func hist(s, id string) map[string]any {
+	return map[string]any{"role": "user", "content": s, "history_id": id}
+}
+
+// A message the person sends again in their own words is a new message,
+// told to the model in its place, whether the page sends the failed one
+// with it or not: what is left out goes by id, not by words. A page that
+// sends no ids has no more left out than the chat holds unsent.
+func TestTheSameWordsSentAgainAreNotTakenForTheFailedOne(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		history []any
+	}{
+		{"by id, the failed one sent", []any{hist("x", "u1"), replyMsg("x answered"), hist("hello", "u2"), hist("hello", "u3"), replyMsg("hello answered")}},
+		{"by id, the failed one not sent", []any{hist("x", "u1"), replyMsg("x answered"), hist("hello", "u3"), replyMsg("hello answered")}},
+		{"no ids", []any{userMsg("x"), replyMsg("x answered"), userMsg("hello"), replyMsg("hello answered")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, srv, gw, _ := newTestModule(t, nil)
+			gw.load([]reply{text("x answered"), failing(), text("hello answered"), text("new answered")})
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("x")}})
+			r1 := lastReplyID(t, m, "c1")
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u2", "parentMessageId": r1,
+				"messages": []any{hist("x", "u1"), replyMsg("x answered"), userMsg("hello")}})
+			// Typed again, not Retry: a new message after the failed one.
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u3", "parentMessageId": "u2",
+				"messages": []any{hist("x", "u1"), replyMsg("x answered"), userMsg("hello")}})
+			if got := asked(t, gw); strings.Join(got, "|") != "x|hello" {
+				t.Fatalf("hello again, the model was told: %q", got)
+			}
+			r3 := lastReplyID(t, m, "c1")
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u4", "parentMessageId": r3,
+				"messages": append(append([]any{}, tc.history...), userMsg("new"))})
+			if got := asked(t, gw); strings.Join(got, "|") != "x|hello|new" {
+				t.Fatalf("the turn after, the model was told: %q", got)
+			}
+		})
+	}
+}
+
+// A failed message whose content is not words alone (parts, as a list) is
+// left out by its id like any other, and its attachment does not go.
+func TestAFailedMessageWithAnAttachmentIsLeftOutByItsID(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		f    map[string]any
+	}{
+		{"words", hist("fail-me alpha", "u1")},
+		{"parts", map[string]any{"role": "user", "history_id": "u1", "content": []any{map[string]any{"type": "text", "text": "fail-me alpha"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, srv, gw, _ := newTestModule(t, nil)
+			att := attach(t, m, "notes.txt", []byte("the budget is in notes"))
+			gw.load([]reply{failing(), text("bravo answered")})
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1",
+				"messages": []any{map[string]any{"role": "user", "content": "fail-me alpha", "attachment_ids": []string{att}}}})
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u2", "parentMessageId": "u1",
+				"messages": []any{tc.f, userMsg("bravo after it")}})
+			if got := asked(t, gw); strings.Join(got, "|") != "bravo after it" {
+				t.Fatalf("the model was told: %q", got)
+			}
+			gw.mu.Lock()
+			last := string(gw.requests[len(gw.requests)-1])
+			gw.mu.Unlock()
+			if strings.Contains(last, "the budget is in notes") {
+				t.Errorf("its attachment went: %s", last)
+			}
+		})
+	}
+}
+
+// A turn cut before its first word, by the person's Stop or by the Studio
+// going down, is not a failure: its message is not kept as unsent, reads
+// back as "No reply was saved", and the turns after it tell the model of
+// it as they did.
+func TestATurnCutBeforeItsFirstWordIsNotUnsent(t *testing.T) {
+	for _, cut := range []string{"stop", "restart"} {
+		t.Run(cut, func(t *testing.T) {
+			m, srv, gw, _ := newTestModule(t, nil)
+			hold := make(chan struct{})
+			gw.load([]reply{{frames: []any{delta(map[string]any{"role": "assistant"}), delta(map[string]any{"content": "too late"}), finish("stop")}, wait: hold}, text("bravo answered")})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("cut-me alpha")}})
+			}()
+			for i := 0; ; i++ {
+				gw.mu.Lock()
+				n := len(gw.requests)
+				gw.mu.Unlock()
+				if n > 0 {
+					break
+				}
+				if i > 500 {
+					t.Fatal("the model was not asked")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if cut == "restart" {
+				// What a Studio started again finds: the turn's message,
+				// not kept as unsent.
+				again := conversations.New(m.A.Cfg.IndexBase, m.A.Cfg.KBRoot, conversations.Hooks{})
+				c := again.Get("c1")
+				if c == nil || len(c.Messages) != 1 || c.Messages[0].Unsent {
+					t.Fatalf("after a restart: %+v", c)
+				}
+				if got := again.WithUnanswered(c).Messages[0].Error; got != conversations.NoReplyNote {
+					t.Fatalf("after a restart it reads back with %q", got)
+				}
+				close(hold)
+				<-done
+				return
+			}
+			res, err := http.Post(srv.URL+"/api/chat/conversations/c1/stop", "application/json", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			<-done
+			for i := 0; m.live.get("c1") != nil && i < 500; i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if c := m.Conv.Get("c1"); c == nil || c.Messages[0].Unsent {
+				t.Fatalf("after Stop: %+v", c)
+			}
+			if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "cut-me alpha [error: "+conversations.NoReplyNote+"]" {
+				t.Fatalf("after Stop it reads back: %q", got)
+			}
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u2", "parentMessageId": "u1",
+				"messages": []any{hist("cut-me alpha", "u1"), userMsg("bravo after it")}})
+			if got := asked(t, gw); strings.Join(got, "|") != "cut-me alpha|bravo after it" {
+				t.Fatalf("the turn after the Stop told the model: %q", got)
+			}
+		})
+	}
+}
+
+// A failed message in a branch the chat does not show takes nothing from
+// the branch it shows, also where that branch holds the same words.
+func TestAFailedMessageInAnotherBranchLeavesTheShownOneWhole(t *testing.T) {
+	for _, tc := range []struct {
+		name, words string
+		ids         bool
+	}{
+		{"other words", "bravo instead", true},
+		{"the same words", "fail-me alpha", true},
+		{"the same words, no ids", "fail-me alpha", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, srv, gw, _ := newTestModule(t, nil)
+			gw.load([]reply{text("x answered"), failing(), text("b answered"), text("more answered")})
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("x")}})
+			r1 := lastReplyID(t, m, "c1")
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u2", "parentMessageId": r1,
+				"messages": []any{hist("x", "u1"), replyMsg("x answered"), userMsg("fail-me alpha")}})
+			// A sibling of the failed one, which the chat then shows.
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u3", "parentMessageId": r1,
+				"messages": []any{hist("x", "u1"), replyMsg("x answered"), userMsg(tc.words)}})
+			r3 := lastReplyID(t, m, "c1")
+			h := func(s, id string) any {
+				if tc.ids {
+					return hist(s, id)
+				}
+				return userMsg(s)
+			}
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u4", "parentMessageId": r3,
+				"messages": []any{h("x", "u1"), replyMsg("x answered"), h(tc.words, "u3"), replyMsg("b answered"), userMsg("more")}})
+			if got := asked(t, gw); strings.Join(got, "|") != "x|"+tc.words+"|more" {
+				t.Fatalf("the model was told: %q", got)
+			}
+		})
+	}
+}
