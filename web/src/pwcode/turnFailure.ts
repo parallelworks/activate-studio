@@ -45,10 +45,20 @@ export function noKeySentence(name: string, ours: boolean): string {
     : `piko has no key for ${name} on this computer now. Run pw piko inference-servers auth ${name}`
 }
 
-/** A line piko writes before it tries a model call again. */
-const RETRY = /Retrying in about [^\n]*\(attempt \d+\/\d+\)\s*$/i
+/** What the session view says, once, while piko cannot reach the endpoint
+ *  of a reply and tries again by itself; piko's own line is its detail. */
+export const ENDPOINT_AWAY = 'The endpoint cannot be reached. piko tries again by itself. Stop ends the turn.'
 
-const isRetry = (p: Part) => p.kind === 'notice' && RETRY.test(p.text)
+/** A line piko writes before it tries a model call again: a notice for
+ *  each of its first tries, a warning for each after them, with no end. */
+const RETRY = /Retrying in about [^\n]*\(attempt \d+\/\d+\)\s*$/i
+const RETRY_ON = /Trying again in about [^\n]*Stop the turn to cancel\.?\s*$/i
+
+const isRetry = (p: Part | undefined): p is Part & { kind: 'notice' | 'warning'; text: string } =>
+  (p?.kind === 'notice' && RETRY.test(p.text)) || (p?.kind === 'warning' && RETRY_ON.test(p.text))
+
+/** A try again for a model call that did not reach its server at all. */
+const unreached = (text: string) => /^\s*Connection interrupted \(/i.test(text)
 
 /** An error part's text as the chat says it: the Studio's words for a key
  *  piko could not read, or one the endpoint refused on an entry the Studio
@@ -63,9 +73,13 @@ function said(text: string, owner: KeyOwner | undefined): string {
 /**
  * A reply's parts as the session view draws them: a failed turn says what
  * failed once (piko writes the same words as a line and as an error; the
- * error stays), in the Studio's words where the key is the matter, and of
- * piko's lines before each try again only the latest of a run is drawn.
- * The parts themselves where nothing changes.
+ * error stays), in the Studio's words where the key is the matter. piko's
+ * lines before each try again are one line, replaced and not stacked,
+ * while they end the reply: on a session of an endpoint, a call that did
+ * not reach it says ENDPOINT_AWAY, with piko's latest line as its detail;
+ * else piko's latest line. Once anything comes after them (the reply, or
+ * the turn's end) they are not drawn. The parts themselves where nothing
+ * changes.
  */
 export function shownParts(parts: readonly Part[], owner?: KeyOwner): readonly Part[] {
   const errors = new Set(parts.filter(p => p.kind === 'error').map(p => (p as { text: string }).text.trim()))
@@ -73,7 +87,15 @@ export function shownParts(parts: readonly Part[], owner?: KeyOwner): readonly P
   const out: Part[] = []
   parts.forEach((p, i) => {
     if (p.kind === 'notice' && errors.has(p.text.trim())) { changed = true; return }
-    if (isRetry(p) && parts[i + 1] && isRetry(parts[i + 1]!)) { changed = true; return }
+    if (isRetry(p)) {
+      let end = i + 1
+      while (isRetry(parts[end])) end++
+      // Not the latest line of its run, or a run something came after.
+      if (end < parts.length || end > i + 1) { changed = true; return }
+      if (owner?.name && unreached(p.text)) { changed = true; out.push({ kind: 'notice', text: ENDPOINT_AWAY, detail: p.text }); return }
+      out.push(p)
+      return
+    }
     if (p.kind === 'error') {
       const text = said(p.text, owner)
       if (text !== p.text) { changed = true; out.push({ ...p, text }); return }

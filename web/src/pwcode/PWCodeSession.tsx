@@ -77,6 +77,7 @@ import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
 import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
+import { useKeptWords, withKeptWords } from './keptWords'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
 import { askPiko, pikoGoneImages, pikoSaid, usePikoSaid, whileSending } from './pikoGoneMark'
 import type { PikoOffer } from './pikoOffer'
@@ -310,6 +311,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     goalNotice,
   })
   const { liveState, transcript, messages, streaming, queued, notice, dismissNotice, showError, addDirs, allowedDirs } = conversation
+  // The words of a reply piko takes back to try its model again stay on
+  // screen while it tries (keptWords.ts).
+  const keptWords = useKeptWords(conversation.onEvent)
 
   const imageNumbers = useRef(0)
   // A subagent's composer closes whenever another conversation is in view.
@@ -322,7 +326,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const said = usePikoSaid(sessionId, conversationId)
   const keepGone = useCallback(() => pikoSaid(sessionId, conversationId) === 'gone', [sessionId, conversationId])
   const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: { in: pikoGoneImages, as: sessionId, when: keepGone }, onError: notify })
-  const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, conversation.onEvent)
+  const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, keptWords.onEvent)
   const staleFor = useStaleFor(detail, connected)
   const page = usePwCodeComposer({
     api: pwCode,
@@ -505,8 +509,14 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const keyOlder = endpoints.models.some(m => m.endpoint === keyEntry && m.olderKey) || endpoints.failed.some(f => f.endpoint === keyEntry && f.olderKey)
   const keyOurs = keyOlder || endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
   const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}) } : undefined), [keyEntry, keyOurs, keyOlder])
-  const shownMessages = useMemo(() => drawnMessages(withoutCarried(stored ?? withEarlier(withoutClaimed(messages, claimed), record, owed)), owner), [stored, messages, claimed, record, owed, owner])
-  const shownStreaming = useMemo(() => shownMessage(streaming, owner), [streaming, owner])
+  const kept = keptWords.kept
+  const shownMessages = useMemo(() => {
+    const list = withoutCarried(stored ?? withEarlier(withoutClaimed(messages, claimed), record, owed))
+    // A turn that ended without its reply keeps them on its last reply.
+    const ended = !streaming && kept && list?.length ? [...list.slice(0, -1), withKeptWords(list.at(-1)!, kept)] : list
+    return drawnMessages(ended, owner)
+  }, [stored, messages, claimed, record, owed, owner, streaming, kept])
+  const shownStreaming = useMemo(() => shownMessage(withKeptWords(streaming, kept), owner), [streaming, kept, owner])
   useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
   // Voice mode's way into this chat (voice/answer.ts): the person's words
   // go out as this composer sends a message, and the reply is read from
