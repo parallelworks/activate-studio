@@ -19,13 +19,6 @@ import (
 // (Install and use counts as one). Where there is a sign-in nothing here
 // applies.
 
-// chatSignedIn says whether r's viewer reaches ACTIVATE from this Studio:
-// the platform available to them and a gateway key.
-func (m *Module) chatSignedIn(r *http.Request) bool {
-	f := m.A.Providers.PlatformAvailable
-	return f != nil && f(r, userID(r)) && m.GatewayKey() != ""
-}
-
 // endpointOnlyHere says whether piko answers here with an endpoint and no
 // sign-in: a Studio of one, piko's endpoint daemon on, no ACTIVATE sign-in,
 // and piko ready with an entry of its own list (pikoinstall ReadyHere).

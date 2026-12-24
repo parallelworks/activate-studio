@@ -333,6 +333,13 @@ func (m *Module) forgetPWCodeAvailability(owner string) {
 	m.pw.mu.Unlock()
 }
 
+// chatSignedIn says whether r's viewer reaches ACTIVATE from this Studio:
+// the platform available to them and a gateway key.
+func (m *Module) chatSignedIn(r *http.Request) bool {
+	f := m.A.Providers.PlatformAvailable
+	return f != nil && f(r, userID(r)) && m.GatewayKey() != ""
+}
+
 // pwcodeCheck is pwcodeUnavailable's answer, whether it bars the viewer
 // (pwAvail.barred), and how long it holds. pw code is offered only under
 // ACTIVATE: a Studio with no platform connected (one run on its own, with
