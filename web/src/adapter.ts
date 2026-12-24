@@ -64,11 +64,11 @@ async function pikoTakesOver(id: string, signal?: AbortSignal): Promise<never> {
   const until = Date.now() + 10 * 60_000
   while (Date.now() < until) {
     if (signal?.aborted) break
-    const c = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { pwcode?: { session?: string; url?: string; model?: string } } | null
+    const c = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { pwcode?: { session?: string; url?: string; model?: string; endpoint?: string } } | null
     const link = c?.pwcode
     if (link?.session) {
       pwcodeAnswers(id)
-      window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: id, session: link.session, url: link.url, model: link.model } }))
+      window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: id, session: link.session, url: link.url, model: link.model, ...(link.endpoint ? { endpoint: link.endpoint } : {}) } }))
       window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: id } }))
       break
     }

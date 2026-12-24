@@ -383,6 +383,9 @@ func TestEndpointDaemonIsSentWhatIsListed(t *testing.T) {
 // asked only about its own sessions.
 func TestEndpointSessionsGoToTheirDaemonAlone(t *testing.T) {
 	b := newEndpointBed(t, nil)
+	// lab is the entry the Studio handed piko (endpointwho.go); one the
+	// person made: TestAPersonsOwnEntryGoesToTheAccountsDaemon.
+	madeHere(t, b.s, map[string]string{"lab": "https://lab.example.org/v1"})
 	ctx := context.Background()
 	account := &standDaemon{host: b.s.p.StudioHost(), pid: 4242, sessions: []string{"theirs"}}
 	os.MkdirAll(filepath.Join(b.s.stateHome(), "pw"), 0o700)

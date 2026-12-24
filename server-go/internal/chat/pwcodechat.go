@@ -934,14 +934,9 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			mode = m.ownStartMode(ctx, r, mode)
 		}
 	}
-	model := e.PWCodeModel
-	if t.picked != "" {
-		model = t.picked
-	}
-	if t.endpointModel != "" {
-		model = t.endpointModel
-	}
-	_, onEndpoint := pwcode.EndpointModel(model)
+	// Only the endpoint daemon's chats start without WebFetch: one on the
+	// person's own entry in the account's daemon has it as they have it.
+	onEndpoint := t.endpoint != ""
 	var tried []string
 	for _, url := range m.mcpURLs(t.site != agentsites.Local) {
 		studio := jsonv.NewObject(
@@ -1277,7 +1272,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		}
 	}
 	var t *pwTarget
-	if em := m.newEndpointModel(prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel)), m.startModel(r).Model); em != "" {
+	if em := m.newEndpointModel(r, prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel)), m.startModel(r).Model); em != "" {
 		t, err = m.endpointTarget(prior, start.folder, em)
 	} else if (prior == nil || prior.Endpoint == "") && m.endpointOnlyHere(r) {
 		// No sign-in: never the account's daemon. (A chat on an endpoint
@@ -1368,7 +1363,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if fresh || start.machine != "" {
 		m.learnAtStart(r, t.client, link)
 	}
-	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone, "moved", t.moved))
+	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone, "moved", t.moved, "endpoint", link.Endpoint))
 	// What is handed to the page goes to it only while it has the
 	// request: once it has let go, nobody would run it, and it is kept in
 	// the chat, unsent, with Retry, as a message piko did not take is.

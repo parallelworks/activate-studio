@@ -11,11 +11,26 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
-// A chat on an endpoint of piko's list is the Studio's endpoint daemon's
-// (pwcode/endpointdaemon.go): it starts there where its first message's
-// model is an endpoint, and stays there, on its model, whatever the
-// Studio's ACTIVATE sign-in becomes. Nothing moves it but the person's own
-// pick of another model in it.
+// A chat on an endpoint of piko's list starts in the Studio's endpoint
+// daemon (pwcode/endpointdaemon.go) only where the entry is one the Studio
+// made, or no ACTIVATE sign-in lets the account's piko answer
+// (endpointDaemonFor, pwcode/endpointwho.go); on an entry the person made,
+// with a sign-in, it starts in the account's daemon as before. Either way
+// it stays where it began, whatever the sign-in becomes. Nothing moves it
+// but the person's own pick of another model in it.
+
+// endpointDaemonFor reports whether a first message on model, an
+// endpoint's, goes to the endpoint daemon: the entry is one the Studio made
+// (Install and use my endpoint, or Settings, piko), whatever the sign-in;
+// or there is no ACTIVATE sign-in that lets the account's piko answer.
+func (m *Module) endpointDaemonFor(r *http.Request, model string) bool {
+	name, ok := pwcode.EndpointModel(model)
+	s := pwSites()
+	if !ok || s == nil || !s.Daemon.EndpointsOn() {
+		return false
+	}
+	return s.Daemon.EndpointOurs(name) || !m.chatSignedIn(r)
+}
 
 // endpointTarget is the target of a chat on model, an endpoint's: the
 // endpoint daemon, in the chat's folder.
@@ -31,6 +46,11 @@ func (m *Module) endpointTarget(link *conversations.PWCodeLink, folder, model st
 	if !s.Daemon.EndpointsOn() {
 		return nil, pwErr(409, "This chat is on your endpoint "+server+", and this Studio does not run piko for endpoints now, so it is sent nothing.")
 	}
+	// Its key in a variable: the endpoint daemon is not given the person's
+	// variables, so the Studio says so, and piko is sent nothing.
+	if env := s.Daemon.EndpointKeyEnv(server); env != "" {
+		return nil, pwErr(409, pwcode.KeyInVariable(server, env))
+	}
 	s.Daemon.SetLinkedEndpointURL(m.linkedEndpointURL)
 	t := &pwTarget{client: s.Daemon.Endpoint(), site: agentsites.Local, workspace: m.A.Cfg.KBRoot, endpoint: server, endpointModel: model}
 	switch {
@@ -43,12 +63,12 @@ func (m *Module) endpointTarget(link *conversations.PWCodeLink, folder, model st
 }
 
 // newEndpointModel is the endpoint model a first message's session starts
-// on, "" where it starts as before: a chat with a session keeps its daemon,
-// one on another machine is that machine's, and only with the endpoint
-// daemon on.
+// on in the endpoint daemon, "" where it starts as before: a chat with a
+// session keeps its daemon, one on another machine is that machine's, only
+// with the endpoint daemon on, and only where endpointDaemonFor says so.
 // The model is the one the page shows before the first message: the pick,
 // else the person's last, else Settings' default.
-func (m *Module) newEndpointModel(prior *conversations.PWCodeLink, machine, picked, last string) string {
+func (m *Module) newEndpointModel(r *http.Request, prior *conversations.PWCodeLink, machine, picked, last string) string {
 	if prior != nil && prior.Session != "" || machine != "" && machine != directMachine {
 		return ""
 	}
@@ -67,7 +87,7 @@ func (m *Module) newEndpointModel(prior *conversations.PWCodeLink, machine, pick
 	if model == "" {
 		model = m.eff().PWCodeModel
 	}
-	if _, ok := pwcode.EndpointModel(model); !ok {
+	if !m.endpointDaemonFor(r, model) {
 		return ""
 	}
 	return model
@@ -164,6 +184,11 @@ func (m *Module) pwcodeMove(w http.ResponseWriter, r *http.Request) error {
 	}
 	s := pwSites()
 	host, where := "ACTIVATE", "ACTIVATE"
+	if onEndpoint && from == "" && s != nil && !s.Daemon.EndpointOurs(to) && m.chatSignedIn(r) {
+		// The account's piko takes the person's own entry in the session
+		// it has, as it did before the endpoint daemon.
+		return pwErr(409, "This chat's piko takes the models of your endpoint "+to+" itself: pick the model in the chat's menu.")
+	}
 	if onEndpoint {
 		if s == nil || !s.Daemon.EndpointsOn() {
 			return pwErr(409, "This Studio runs no piko for endpoints.")

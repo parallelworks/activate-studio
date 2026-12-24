@@ -13,7 +13,6 @@ import { RestartPWCode } from '../pwcode/platform'
 import { cachedChat, readChat, takeReadAhead, type ChatRecord } from '../chatRecord'
 import { offered, PIKO_USE_ENDPOINT_EVENT, type PikoUseEndpoint, usePikoOffer, type PikoOffer } from '../pwcode/pikoOffer'
 import { pickModel } from '../pwcode/newChatPick'
-import { endpointOf } from '../pwcode/endpoints'
 import { PikoOfferRow } from './PikoSetup'
 import { PikoUpdateLine } from './PikoUpdate'
 import { usePikoUpdate } from '../pwcode/pikoUpdate'
@@ -23,7 +22,9 @@ interface ToolsState { connected: boolean; count: number; error?: string; relay?
 
 /** continued: the chat continues a session from the Code page, on the
  *  platform's machine `machine`. */
-interface SessionInfo { url?: string; session?: string; model?: string; modelNote?: string; modelFrom?: string; continued?: boolean; machine?: string; machineName?: string; relay?: boolean }
+/** endpoint: the entry the session is on where it is the Studio's piko for
+ *  endpoints' (server-go pwcode/endpointwho.go), none in the account's. */
+export interface SessionInfo { url?: string; session?: string; model?: string; modelNote?: string; modelFrom?: string; continued?: boolean; machine?: string; machineName?: string; relay?: boolean; endpoint?: string }
 
 /** A model id's last part, as the chat bar names it: "haiku" for
  *  claude-code/haiku, "gpt-6.2-sol" for owner:codex/gpt-6.2-sol. */
@@ -40,7 +41,7 @@ function sessionInfo(c: ChatRecord | undefined): SessionInfo {
   const p = c?.pwcode as Record<string, unknown> | undefined
   if (!p) return {}
   const str = (k: string) => (typeof p[k] === 'string' ? p[k] as string : undefined)
-  return { url: str('url'), session: str('session'), model: str('model'), modelNote: str('modelNote'), modelFrom: str('modelFrom'), continued: !!p.continued, machine: str('machine'), machineName: str('machineName'), relay: !!p.relay }
+  return { url: str('url'), session: str('session'), model: str('model'), modelNote: str('modelNote'), modelFrom: str('modelFrom'), continued: !!p.continued, machine: str('machine'), machineName: str('machineName'), relay: !!p.relay, endpoint: str('endpoint') }
 }
 
 /** The pw code session a conversation has, from the conversation itself
@@ -75,7 +76,9 @@ export function useSession(conversationId: string | null): SessionInfo {
       // The session moved to another model, or the chat to another session:
       // the model said last is no longer the one it runs on.
       if (d.model && (d.modelMoved || (had.current && d.session && d.session !== had.current))) announceModel(conversationId, d.model)
-      setS(prev => ({ ...prev, url: d.url, session: d.session, model: d.model, modelNote: d.modelNote, modelFrom: d.modelFrom }))
+      // The daemon is the chat's until a move: kept where the news does not
+      // say it.
+      setS(prev => ({ ...prev, url: d.url, session: d.session, model: d.model, modelNote: d.modelNote, modelFrom: d.modelFrom, endpoint: 'endpoint' in d ? d.endpoint : prev.endpoint }))
     }
     window.addEventListener('ade-pwcode-session', on)
     return () => { gone = true; window.removeEventListener('ade-pwcode-session', on) }
@@ -302,7 +305,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
           {session.continued && 'This chat continues a piko session. '}<a href={codeHref}>Open in Code</a>
         </p>
       )}
-      {session.url && !endpointOf(session.model) && (
+      {session.url && !session.endpoint && (
         <p className="engine-web">
           <ExternalLink href={session.url}>Open this chat in piko on the web</ExternalLink>
         </p>

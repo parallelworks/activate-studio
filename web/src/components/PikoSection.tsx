@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Callout, ConfirmModal, CopyCodeBlock } from '@parallelworks/ui'
 import { accountsHref } from '../accounts'
+import { type EndpointModel, useEndpointModels } from '../pwcode/endpoints'
 import { PIKO_OFFER_EVENT, PIKO_WHAT, type PikoOffer, type PikoUse } from '../pwcode/pikoOffer'
 import { pikoSaid, removePiko, updating, usePikoUpdate, type PikoRemoved } from '../pwcode/pikoUpdate'
 import { PikoEndpoints } from './PikoEndpoints'
@@ -34,6 +35,32 @@ function RemovalSays({ offer }: { offer: PikoOffer }) {
       {others.length > 0 && <p>It ends what runs it now: {others.map(u => u.what).join('; ')}.</p>}
       {(r?.kept ?? 0) > 0 && <p>Endpoints you added yourself stay in piko&apos;s list for the next install.</p>}
     </>
+  )
+}
+
+/** What piko answers with: an endpoint of its own list where no ACTIVATE
+ *  sign-in lets it answer (signIn 'endpoint'), named by host; else
+ *  ACTIVATE's models through the sign-in, and the endpoint the Studio gave
+ *  piko, whose chats go there and nowhere else whatever the sign-in. */
+function ModelsSay({ offer }: { offer: PikoOffer }) {
+  const { models } = useEndpointModels()
+  const hostsOf = (ms: readonly EndpointModel[]) => [...new Set(ms.map(m => m.host))].join(', ')
+  const handed = hostsOf(models.filter(m => m.ours))
+  const accounts = <a href={accountsHref('activate')}>Settings, Accounts</a>
+  if (offer.state === 'ready' && offer.signIn === 'endpoint') {
+    const hosts = handed || hostsOf(models)
+    return (
+      <p data-testid="piko-models-say">
+        piko answers with {hosts ? <>your endpoint at {hosts}</> : <>an endpoint of its own list</>}, without an ACTIVATE sign-in: a chat on it goes there and nowhere else.
+        An ACTIVATE sign-in, under {accounts}, adds ACTIVATE&apos;s models.
+      </p>
+    )
+  }
+  return (
+    <p data-testid="piko-models-say">
+      piko answers with ACTIVATE&apos;s models through your ACTIVATE sign-in, which is under {accounts}.
+      {handed && <> A chat on {handed}, the endpoint the Studio gave piko, goes there and nowhere else.</>}
+    </p>
   )
 }
 
@@ -101,10 +128,7 @@ export function PikoSection() {
       <PikoLinks />
 
       <h2>Models and sign-ins</h2>
-      <p>
-        piko answers with ACTIVATE&apos;s models through your ACTIVATE sign-in, which is under{' '}
-        <a href={accountsHref('activate')}>Settings, Accounts</a>.
-      </p>
+      <ModelsSay offer={offer} />
       <PikoEndpoints offer={offer} />
 
       {pw && offer.ours && (

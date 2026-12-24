@@ -126,7 +126,7 @@ describe('Details', () => {
     await opened()
     fireEvent.click(await screen.findByText('Details'))
     const d = await screen.findByTestId('piko-endpoint-details')
-    expect(d).toHaveTextContent('With this endpoint and no sign-in, piko sends your chats to lab.example.org and nowhere else.')
+    expect(d).toHaveTextContent('piko sends chats on this endpoint to lab.example.org and nowhere else, with an ACTIVATE sign-in or without.')
     expect(d).toHaveTextContent('In a terminal, piko can also read web pages, without asking.')
     // Details is in parts, each with its heading.
     expect(d).toHaveTextContent(/^Where your chats go/)
