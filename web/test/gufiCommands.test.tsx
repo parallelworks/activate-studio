@@ -236,8 +236,8 @@ describe('in the chat', () => {
     expect(gufiToolPresentation(part('read_kb_file', '{"path":"a.md"}', 'ok'))?.label).toBe('Read a.md')
     expect(gufiToolPresentation(part('search_kb', '{}'))?.group?.(2)).toBe('Ran 2 searches')
     expect(gufiToolPresentation(part('read_original', '{}'))).toBeUndefined()
-    // piko's calls of the GUFI tools keep piko's rows.
-    expect(gufiToolPresentation(part('mcp__studio__search_kb', '{"text":"pumps"}'))).toBeUndefined()
+    // piko's calls of the Studio's tools read as the Studio's own.
+    expect(gufiToolPresentation(part('mcp__studio__search_kb', '{"text":"pumps"}'))?.label).toBe('Searching for pumps')
   })
 
   it('gives show_in_viewer words, not its raw call, in the Studio\'s chat and through piko', () => {

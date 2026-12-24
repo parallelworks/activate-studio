@@ -93,6 +93,8 @@ export function LibraryImage(props: ComponentProps<'img'>) {
   return (
     <img
       {...props}
+      // Bounded and framed in a reply, piko's as the Studio's (styles.css).
+      className={[props.className, 'library-image'].filter(Boolean).join(' ')}
       src={shown}
       onError={e => {
         props.onError?.(e)

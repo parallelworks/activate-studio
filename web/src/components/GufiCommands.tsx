@@ -321,6 +321,11 @@ function viewerOutcome(part: ToolCallPart): { shown: boolean; summary: string } 
  *  Studio's tools (mcp__studio__show_in_viewer). */
 const bareName = (name: string) => name.replace(/^mcp__[^_]+(?:[-_][^_]+)*?__/, '')
 
+/** The prefixes of the Studio's tools as piko calls them: its entry is
+ *  "studio", or "studio-relay" for a Studio reached over a relay
+ *  (toolsrelay.go, toolPrefixes). */
+const STUDIO_TOOLS = ['mcp__studio__', 'mcp__studio-relay__']
+
 /** A call's arguments, which are partial while they stream. */
 function argsOf(json: string): Record<string, unknown> {
   try { const v = JSON.parse(json) as unknown; return v && typeof v === 'object' ? v as Record<string, unknown> : {} } catch { return {} }
@@ -334,9 +339,12 @@ function argsOf(json: string): Record<string, unknown> {
  * one and a failed one keep their own rows.
  */
 export function gufiToolPresentation(part: ToolCallPart): ToolPresentation | undefined {
-  // piko's calls of the Studio's tools are named for their server; only
-  // show_in_viewer takes its words there, the others keep piko's rows.
-  const name = WORDS[part.name] ? part.name : bareName(part.name) === 'show_in_viewer' ? 'show_in_viewer' : ''
+  // piko's calls of the Studio's tools are named for their server, and
+  // read as the Studio's own ("Searched for pdf", not "Called studio 1
+  // time"); another server's tool of the same name keeps piko's row.
+  const bare = bareName(part.name)
+  const name = WORDS[part.name] ? part.name
+    : bare === 'show_in_viewer' || (STUDIO_TOOLS.some((p) => part.name.startsWith(p)) && WORDS[bare]) ? bare : ''
   const words = WORDS[name]
   if (!words) return undefined
   const running = part.status === 'running'

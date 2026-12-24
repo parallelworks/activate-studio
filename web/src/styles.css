@@ -1286,8 +1286,12 @@ a.identity-btn { text-decoration: none; }
 .ov-tags button.tag-pill { cursor: pointer; font-family: inherit; }
 
 /* Inline images in chat replies: bounded, framed, click target stays the
-   surrounding citation link rather than the image itself. */
-.chat-canvas [data-streamdown] img:where(:not(.pwcode-session *, .code-page *)), .chat-canvas .prose img:where(:not(.pwcode-session *, .code-page *)) {
+   surrounding citation link rather than the image itself. piko's pane keeps
+   its own pictures as piko draws them, but a library file's (LibraryImage)
+   is framed there too: a page drawn at the chat's full width filled a
+   screen. */
+.chat-canvas [data-streamdown] img:where(:not(.pwcode-session *, .code-page *)), .chat-canvas .prose img:where(:not(.pwcode-session *, .code-page *)),
+.chat-canvas img.library-image {
   max-width: min(100%, 640px); max-height: 440px; border-radius: 8px;
   border: 1px solid var(--pw-border); display: block; margin: 6px 0;
 }
