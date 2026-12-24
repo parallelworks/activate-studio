@@ -171,6 +171,20 @@ describe('Settings, piko', () => {
     expect(screen.getByTestId('piko-models-say')).not.toHaveTextContent('mine.example.net')
   })
 
+  it('says piko cannot start where it is installed and cannot, before what it answers with', async () => {
+    const NO_ROOM = "piko could not start: this Studio's folder has too long a path (121 characters, 70 at most)."
+    serve({ ...OURS, state: 'ready', signIn: 'endpoint', notStarted: NO_ROOM })
+    render(<PikoSection />)
+    expect(await screen.findByTestId('piko-not-started')).toHaveTextContent(`${NO_ROOM} Chats on your endpoint cannot be answered until it can.`)
+  })
+
+  it('says nothing of a start where nothing stops it', async () => {
+    serve({ ...OURS, state: 'ready', signIn: 'endpoint' })
+    render(<PikoSection />)
+    await screen.findByTestId('piko-models-say')
+    expect(screen.queryByTestId('piko-not-started')).toBeNull()
+  })
+
   it('offers Install where piko is not here', async () => {
     serve({ state: 'missing', path: { line: LINE, file: '~/.zshrc', onPath: false } })
     render(<PikoSection />)

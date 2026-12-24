@@ -128,6 +128,9 @@ export function PikoSection() {
       <PikoLinks />
 
       <h2>Models and sign-ins</h2>
+      {/* piko is installed and cannot start here: said first, so nothing
+          below reads as if all were well. */}
+      {offer.notStarted && <div data-testid="piko-not-started"><Callout tone="warning">{offer.notStarted} Chats on your endpoint cannot be answered until it can.</Callout></div>}
       <ModelsSay offer={offer} />
       <PikoEndpoints offer={offer} />
 

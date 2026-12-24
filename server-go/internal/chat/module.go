@@ -189,6 +189,12 @@ func New(a *app.App) *Module {
 		_, err := s.Daemon.EnsureEndpoint(ctx)
 		return err
 	}
+	pikoinstall.Of(a).EndpointNotStarted = func() string {
+		if s := pwSites(); s != nil {
+			return s.Daemon.EndpointNotStarted()
+		}
+		return ""
+	}
 	pikoinstall.Of(a).EndpointIdle = func(ctx context.Context) bool {
 		s := pwSites()
 		return s == nil || s.Daemon.EndpointSessionsIdle(ctx)

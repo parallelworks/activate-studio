@@ -191,7 +191,10 @@ export function PikoSetupDialog() {
   // piko has the endpoint and lists none of its models (its key refused):
   // nothing here changes that, the endpoint's settings do.
   const toAccounts = progress?.phase === 'failed' && !!progress.accounts
-  const retry = !toAccounts && progress?.phase === 'failed' && offer.state !== 'missing' && endpointHereOf(offer) && use === 'endpoint' && (progress.step === 'endpoint' || progress.step === 'start')
+  // A start that meets the same however often it is tried (no folder with
+  // room for piko's socket): only Close.
+  const same = progress?.phase === 'failed' && !!progress.same
+  const retry = !toAccounts && !same && progress?.phase === 'failed' && offer.state !== 'missing' && endpointHereOf(offer) && use === 'endpoint' && (progress.step === 'endpoint' || progress.step === 'start')
   const endpointHere = !!offer.endpoint && offer.endpoint.carries
   const host = offer.endpoint?.host
   const running = !!progress && progress.phase !== 'done' && progress.phase !== 'failed'
@@ -212,6 +215,8 @@ export function PikoSetupDialog() {
 
   const footer = doneAll
     ? <Button variant="primary" onClick={() => setOpen(false)}>Done</Button>
+    : same
+    ? <Button variant="primary" onClick={close}>Close</Button>
     : toAccounts
     ? <>
       <Button variant="ghost" onClick={close}>Close</Button>

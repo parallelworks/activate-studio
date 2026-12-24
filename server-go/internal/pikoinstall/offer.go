@@ -68,6 +68,9 @@ type Offer struct {
 	// platform's documented folder, not on its PATH) until the person
 	// chooses it in Settings, Accounts, pw CLI.
 	NotUsed bool `json:"notUsed,omitempty"`
+	// NotStarted is why piko for endpoints cannot start here, where pw is
+	// installed (EndpointNotStarted): Settings, piko says it.
+	NotStarted string `json:"notStarted,omitempty"`
 }
 
 // Found is a pw the Studio uses.
@@ -110,6 +113,10 @@ type Module struct {
 	// EndpointIdle is whether no session of the endpoint daemon is running,
 	// which the chat module gives: piko's entry changes address only then.
 	EndpointIdle func(ctx context.Context) bool
+	// EndpointNotStarted is why the endpoint daemon cannot answer, as its
+	// last start said, "" where nothing stops it: the chat module gives it,
+	// and the offer carries it (NotStarted).
+	EndpointNotStarted func() string
 
 	// The background changes to piko's entry of the Studio's endpoint.
 	followMu   sync.Mutex
@@ -264,10 +271,15 @@ func (m *Module) Host() string {
 }
 
 // State is the offer for r without asking the platform anything.
-func (m *Module) State(r *http.Request) Offer {
+func (m *Module) State(r *http.Request) (o Offer) {
 	if !m.On() || m.Shown == nil || !m.Shown(r) {
 		return Offer{State: StateHidden}
 	}
+	defer func() {
+		if o.State != StateHidden && o.State != StateMissing && !o.ActivateOnly && m.EndpointNotStarted != nil {
+			o.NotStarted = m.EndpointNotStarted()
+		}
+	}()
 	found := m.FindPW()
 	if m.goos() == "windows" {
 		return m.windowsOffer(r, found)
@@ -294,7 +306,7 @@ func (m *Module) State(r *http.Request) Offer {
 		}
 		return o
 	}
-	o := Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: versionOf(found)}}
+	o = Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: versionOf(found)}}
 	_, o.Ours = m.ours(found)
 	// Whether a new terminal finds it: the line for its folder, and whether
 	// the Studio's line is in that file already.
@@ -590,7 +602,7 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 			m.mu.Lock()
 			if err != nil {
 				// piko stays installed: what failed is said, by its step.
-				m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
+				m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step, Same: sameAgain(err), Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
 				m.log("piko: installed, and the endpoint not given", "err", err.Error())
 				return
 			}
@@ -619,6 +631,13 @@ func noModel(said *EndpointError) string {
 	return strings.TrimSuffix(said.Error, ".") + ". Check the endpoint in Settings, Accounts, then press Install again."
 }
 
+// sameAgain is whether a failed step meets the same however often it is
+// tried: no folder has room for the endpoint daemon's socket.
+func sameAgain(err error) bool {
+	pe := (*pwcode.EndpointPathError)(nil)
+	return errors.As(err, &pe)
+}
+
 // startEndpointOnly gives piko, which is here, the Studio's endpoint, in the
 // background as an install runs.
 func (m *Module) startEndpointOnly() error {
@@ -643,7 +662,7 @@ func (m *Module) startEndpointOnly() error {
 		defer m.mu.Unlock()
 		m.cancel = nil
 		if err != nil {
-			m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step})
+			m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step, Same: sameAgain(err)})
 			return
 		}
 		if why := noModel(said); why != "" {
