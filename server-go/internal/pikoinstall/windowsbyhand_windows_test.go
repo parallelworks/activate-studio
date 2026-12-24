@@ -65,7 +65,7 @@ func TestWindowsByHandRuns(t *testing.T) {
 		// compiled for .NET: a script block one does not run on the thread
 		// Invoke-WebRequest checks the certificate on.
 		ps := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", standTrust+cmd)
-		ps.Env = append(os.Environ(), "LOCALAPPDATA="+local)
+		ps.Env = append(windowsPowerShellEnv(os.Environ()), "LOCALAPPDATA="+local)
 		out, err := ps.CombinedOutput()
 		return string(out), err
 	}
@@ -112,3 +112,18 @@ public static class StandTrust {
 "@
 [StandTrust]::On()
 `
+
+// windowsPowerShellEnv is env without PSModulePath, which Windows
+// PowerShell 5.1 then makes again as its own. A runner started from
+// PowerShell 7 (GitHub Actions) points it at 7's module folders, where 5.1
+// finds no Get-FileHash; a person's Windows PowerShell has its own.
+func windowsPowerShellEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); strings.EqualFold(k, "PSModulePath") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
