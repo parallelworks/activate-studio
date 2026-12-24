@@ -4,6 +4,7 @@ package pwcode
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"time"
 
@@ -55,3 +56,13 @@ func processStart(pid int) (int64, error) {
 
 // startClock is now, in processStart's count.
 func startClock() (int64, error) { return time.Now().UnixMicro(), nil }
+
+// bootID names this boot of the system (kern.boottime): a pid and start
+// kept across a Studio restart are of this boot only.
+func bootID() (string, error) {
+	tv, err := unix.SysctlTimeval("kern.boottime")
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d.%06d", tv.Sec, tv.Usec), nil
+}

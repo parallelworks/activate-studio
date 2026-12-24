@@ -29,6 +29,7 @@ type kernel struct {
 	uid    int
 	starts map[int]int64
 	now    int64
+	boot   string
 }
 
 func (k *kernel) use(s *Service) {
@@ -51,6 +52,14 @@ func (k *kernel) use(s *Service) {
 		defer k.mu.Unlock()
 		return k.now, nil
 	}
+	s.bootOf = func() (string, error) {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if k.boot == "" {
+			return "", errors.New("no boot id")
+		}
+		return k.boot, nil
+	}
 }
 
 func (k *kernel) set(fn func()) {
@@ -65,7 +74,7 @@ func unreadBed(t *testing.T) (*endpointBed, *kernel) {
 	b := newEndpointBed(t, nil)
 	b.s.processOf = func(daemonAt, int) (string, error) { return unreadProcess, nil }
 	pid := b.stand.pid
-	k := &kernel{peer: pid, starts: map[int]int64{pid: 200}, now: 100}
+	k := &kernel{peer: pid, starts: map[int]int64{pid: 200}, now: 100, boot: "boot-1"}
 	k.use(b.s)
 	return b, k
 }
