@@ -70,6 +70,10 @@ type handed struct {
 	// Remove: the person removed the Studio's endpoint and piko's entry is
 	// still to go, which the next start does if this one did not.
 	Remove bool `json:"remove,omitempty"`
+	// Chat is the model the Studio's assistant uses, as Install and use
+	// said it (SetChatModel): HandedModel picks it where the entry has it,
+	// after a restart too.
+	Chat string `json:"chat,omitempty"`
 }
 
 // TokenService is the credential-store service piko keeps an endpoint's
@@ -222,8 +226,9 @@ func (m *Module) HandedModel() string {
 	}
 	m.handedMu.Lock()
 	defer m.handedMu.Unlock()
+	want := m.readHanded()[e.Name].Chat
 	if len(e.Models) > 0 {
-		return handedID(e.Name, handedPick(e.Models, m.chatModel))
+		return handedID(e.Name, handedPick(e.Models, want))
 	}
 	seen := m.handed
 	same := seen.name == e.Name && seen.url == e.raw
@@ -232,7 +237,7 @@ func (m *Module) HandedModel() string {
 		m.background("piko: the models of the Studio's entry", func(ctx context.Context) { m.LearnHandedModel(ctx) })
 	}
 	if same {
-		return handedID(e.Name, handedPick(seen.models, m.chatModel))
+		return handedID(e.Name, handedPick(seen.models, want))
 	}
 	return ""
 }
@@ -249,8 +254,10 @@ func (m *Module) background(name string, fn func(ctx context.Context)) {
 }
 
 // SetChatModel keeps the model the Studio's assistant uses, as the
-// dialog's Install and use says it, for HandedModel to pick where the
-// handed entry has it. "" forgets it.
+// dialog's Install and use says it, in the record of the entry the Studio
+// handed piko (Chat), for HandedModel to pick where that entry has it: on
+// the entry there now, and on the one Install and use makes (add). ""
+// changes nothing kept.
 func (m *Module) SetChatModel(id string) {
 	id = strings.TrimSpace(id)
 	if len(id) > 256 {
@@ -259,6 +266,38 @@ func (m *Module) SetChatModel(id string) {
 	m.handedMu.Lock()
 	m.chatModel = id
 	m.handedMu.Unlock()
+	if id == "" || m.pikoDir() == "" {
+		return
+	}
+	listMu.Lock()
+	defer listMu.Unlock()
+	all, changed := m.readHanded(), false
+	for name, h := range all {
+		if h.Studio && h.Chat != id {
+			h.Chat = id
+			all[name], changed = h, true
+		}
+	}
+	if changed {
+		if err := m.writeHanded(all); err != nil {
+			m.log("piko: the Studio's model was not kept", "err", err.Error())
+		}
+	}
+}
+
+// chatModelFor is the model a Studio entry add makes keeps (Chat): the
+// one Install and use said, else the one kept with the Studio's entry
+// before.
+func (m *Module) chatModelFor(all map[string]handed) string {
+	m.handedMu.Lock()
+	id := m.chatModel
+	m.handedMu.Unlock()
+	for _, h := range all {
+		if id == "" && h.Studio {
+			id = h.Chat
+		}
+	}
+	return id
 }
 
 // notChat is a model id that names an embedding or a reranker plainly,
@@ -311,10 +350,9 @@ func (m *Module) LearnHandedModel(ctx context.Context) string {
 	if !ok {
 		return ""
 	}
+	want := m.readHanded()[e.Name].Chat
 	if len(e.Models) > 0 {
-		m.handedMu.Lock()
-		defer m.handedMu.Unlock()
-		return handedID(e.Name, handedPick(e.Models, m.chatModel))
+		return handedID(e.Name, handedPick(e.Models, want))
 	}
 	ctx, cancel := context.WithTimeout(ctx, ListLimit+5*time.Second)
 	defer cancel()
@@ -328,7 +366,7 @@ func (m *Module) LearnHandedModel(ctx context.Context) string {
 	m.handedMu.Lock()
 	defer m.handedMu.Unlock()
 	m.handed = handedSeen{name: e.Name, url: e.raw, models: ids, at: time.Now()}
-	return handedID(e.Name, handedPick(ids, m.chatModel))
+	return handedID(e.Name, handedPick(ids, want))
 }
 
 // keychain is whether a token goes in the credential store: on macOS,
@@ -437,6 +475,9 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 		return err
 	}
 	all := m.readHanded()
+	if studio {
+		h.Chat = m.chatModelFor(all)
+	}
 	all[name] = h
 	if err := m.writeHanded(all); err != nil {
 		return err
