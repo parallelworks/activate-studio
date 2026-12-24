@@ -1,5 +1,6 @@
+import { useEffect, useMemo, useRef } from 'react'
 import type { ChatMessage } from '@parallelworks/ui/ai'
-import type { EndpointStop } from './endpoints'
+import { setEndpointStop, type EndpointStop } from './endpoints'
 
 type Part = NonNullable<ChatMessage['parts']>[number]
 
@@ -98,3 +99,20 @@ export function keyStopOf(list: readonly ChatMessage[] | undefined, owner?: KeyO
   return undefined
 }
 
+/** Tells the key's way out over the composer (setEndpointStop under key)
+ *  for a reply that failed while the chat is open: never for one already
+ *  in the first list read once loaded, so a chat opened again after the
+ *  key was given again, or Not now, says nothing. Its last message then is
+ *  what was there, whoever the entry's owner turns out to be. */
+export function useKeyStopTold(key: string, loaded: boolean, list: readonly ChatMessage[] | undefined, owner?: KeyOwner): void {
+  const stop = useMemo(() => (loaded ? keyStopOf(list, owner) : undefined), [loaded, list, owner])
+  const seen = useRef<{ key: string; id: string } | null>(null)
+  const lastId = list?.at(-1)?.id ?? ''
+  useEffect(() => {
+    if (!loaded) return
+    if (seen.current?.key !== key) { seen.current = { key, id: lastId }; return }
+    if (!stop || seen.current.id === stop.id) return
+    seen.current = { key, id: stop.id }
+    setEndpointStop(key, stop.stop)
+  }, [key, loaded, lastId, stop])
+}

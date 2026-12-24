@@ -71,8 +71,8 @@ import { useSendNowProps } from './session/sendNow'
 import { noteMachineName } from './session/sendNowSupport'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
-import { endpointOf, EndpointStopNotice, sessionKey, setEndpointStop, useEndpointModels, useMovePick } from './endpoints'
-import { keyStopOf, shownMessage, shownMessages as drawnMessages, type KeyOwner } from './turnFailure'
+import { endpointOf, EndpointStopNotice, sessionKey, useEndpointModels, useMovePick } from './endpoints'
+import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
 
 export { describeError }
 
@@ -369,14 +369,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs } : undefined), [keyEntry, keyOurs])
   const shownMessages = useMemo(() => drawnMessages(withoutCarried(stored ?? withEarlier(messages, record, owed)), owner), [stored, messages, record, owed, owner])
   const shownStreaming = useMemo(() => shownMessage(streaming, owner), [streaming, owner])
-  const keyStop = useMemo(() => (stored ? undefined : keyStopOf(messages, owner)), [stored, messages, owner])
-  const stopTold = useRef('')
-  useEffect(() => {
-    // Told once a reply: Not now leaves it.
-    if (!keyStop || stopTold.current === keyStop.id) return
-    stopTold.current = keyStop.id
-    setEndpointStop(conversationId ?? sessionKey(sessionId), keyStop.stop)
-  }, [keyStop, conversationId, sessionId])
+  useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
   // Voice mode's way into this chat (voice/answer.ts): the person's words
   // go out as this composer sends a message, and the reply is read from
   // the session's transcript.
