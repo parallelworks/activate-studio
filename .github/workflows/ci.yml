@@ -595,6 +595,14 @@ jobs:
           PIKO_TRACE: fetch
           PIKO_REAL_PLATFORM: activate.parallel.works
         run: go test -v -count=1 -run '^TestAnEndpointsChatsGoNowhereElse$' ./internal/pikoinstall
+      # What that pw's piko says where the endpoint refuses the key, and
+      # where the key file is gone, as the session view reads it.
+      - name: piko's words for a refused and a lost key
+        working-directory: server-go
+        env:
+          PIKO_REAL_PW: fetch
+          PIKO_REAL_PLATFORM: activate.parallel.works
+        run: go test -v -count=1 -run '^TestRealPikoSaysAKeyRefusedOrLost$' ./internal/pikoinstall
 
   # The server on macOS: its build and its tests, with the Go helper and
   # rsync tests. The web client's suite runs in jsdom, whose results do not
