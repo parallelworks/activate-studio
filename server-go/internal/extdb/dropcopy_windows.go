@@ -11,18 +11,28 @@ import (
 // give a copy, and a file open elsewhere is not renamed over.
 
 type fileID struct {
-	size, mtime int64
-	mode        os.FileMode
-	uid, gid    int64
-	links       uint64
-	regular     bool
+	dev, ino, links uint64
+	size, mtime     int64
+	regular         bool
+}
+
+type fileMeta struct {
+	mode     os.FileMode
+	uid, gid int64
+	ctime    int64
 }
 
 var errInPlace = errors.New("done in place on Windows")
 
-func fileIDOfInfo(fi os.FileInfo) (fileID, bool) { return fileID{}, false }
-func fileIDOf(f *os.File) (fileID, bool)         { return fileID{}, false }
-func openNoFollow(p string) (*os.File, error)    { return nil, errInPlace }
-func createExcl(p string) (*os.File, error)      { return nil, errInPlace }
-func chownTo(f *os.File, id fileID) error        { return errInPlace }
-func copyXattrs(src, dst *os.File) error         { return errInPlace }
+func fstatID(f *os.File) (fileID, fileMeta, error) { return fileID{}, fileMeta{}, errInPlace }
+func statAt(dir *os.File, name string) (fileID, fileMeta, error) {
+	return fileID{}, fileMeta{}, errInPlace
+}
+func openDir(p string) (*os.File, error)                       { return nil, errInPlace }
+func openAt(dir *os.File, name string) (*os.File, error)       { return nil, errInPlace }
+func openAtRW(dir *os.File, name string) (*os.File, error)     { return nil, errInPlace }
+func createExclAt(dir *os.File, name string) (*os.File, error) { return nil, errInPlace }
+func renameAt(dir *os.File, from, to string) error             { return errInPlace }
+func unlinkAt(dir *os.File, name string) error                 { return errInPlace }
+func chownTo(f *os.File, meta fileMeta) error                  { return errInPlace }
+func copyXattrs(src, dst *os.File) error                       { return errInPlace }

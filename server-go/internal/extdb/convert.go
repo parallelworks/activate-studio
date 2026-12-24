@@ -236,6 +236,13 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if o.Dir == "" {
 		return fail(errors.New("extdb: a conversion needs the library's folder"))
 	}
+	// One write of a tree at a time: a second says who holds it, and
+	// removes nothing of the first's.
+	lock, err := LockTree(tree)
+	if err != nil {
+		return fail(err)
+	}
+	defer lock.Unlock()
 	// The folders that still hold the Studio's tables, and whether any has
 	// vectors.
 	type own struct {
@@ -244,7 +251,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	var owns []own
 	gvec := false
-	err := filepath.WalkDir(tree, func(dir string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(tree, func(dir string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
@@ -463,8 +470,17 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if len(unread) > 0 {
 		note = strings.TrimPrefix(note+"; "+UnreadNote(len(unread)), "; ")
 	}
-	n, derr := dropTables(ctx, sqlite3, dbs, drop, dropJobs(o.Threads))
+	n, busy, derr := dropTables(ctx, sqlite3, dbs, drop, dropJobs(o.Threads))
 	rep.Dropped = n
+	for i, f := range busy {
+		if i == LeftMax {
+			break
+		}
+		rep.Kept = append(rep.Kept, LeftFile{Path: IndexRel(tree, filepath.Dir(f)), Why: WhyBusy})
+	}
+	if len(busy) > 0 {
+		note = strings.TrimPrefix(note+"; "+BusyNote(len(busy)), "; ")
+	}
 	if derr != nil {
 		rep.Error = oneLine("dropping the Studio's own tables: " + derr.Error())
 	} else if note != "" {
@@ -538,8 +554,9 @@ func ReadBack(ctx context.Context, gufiQuery, tree string, threads int, vecs boo
 // DropStudioTables drops tables from each db.db and gives their pages
 // back, with gufi_sqlite3 where it is there (it alone drops gvec, a vec0
 // table), else here, a few batches side by side (dropTables); it returns
-// how many it did, and says those it could not do.
-func DropStudioTables(ctx context.Context, gufiSqlite3 string, dbs, tables []string) (int, error) {
+// how many it did, those it left as they were being written (BusyNote),
+// and says those it could not do.
+func DropStudioTables(ctx context.Context, gufiSqlite3 string, dbs, tables []string) (int, []string, error) {
 	return dropTables(ctx, gufiSqlite3, dbs, tables, dropJobs(0))
 }
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,53 +22,6 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
-
-// dropBins are the ways the drop runs: here (no gufi_sqlite3), and with
-// gufi_sqlite3 where the tests have one.
-func dropBins(t *testing.T) map[string]string {
-	t.Helper()
-	bins := map[string]string{"here": ""}
-	dir := os.Getenv("STUDIO_GUFI_BIN")
-	if dir == "" {
-		dir = "/opt/gufi/bin"
-	}
-	bin := filepath.Join(dir, "gufi_sqlite3")
-	if out, err := exec.Command(bin, ":memory:", "SELECT 1;").CombinedOutput(); err == nil && !strings.Contains(string(out), "Error") {
-		bins["gufi_sqlite3"] = bin
-	}
-	return bins
-}
-
-// studioDB writes a db.db with GUFI's entries and the Studio's words,
-// enough of them that dropping them gives pages back.
-func studioDB(t *testing.T, path string, mode os.FileMode) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", sqliteuri.File(path, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("PRAGMA synchronous = OFF; BEGIN; CREATE TABLE entries (name TEXT, inode TEXT); INSERT INTO entries VALUES ('a.txt', '101'); CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)"); err != nil {
-		t.Fatal(err)
-	}
-	text := strings.Repeat("heron kestrel plover tern budget observatory survey colony ", 40)
-	for i := range 200 {
-		if _, err := db.Exec("INSERT INTO words VALUES (?, ?, ?)", fmt.Sprint(i), fmt.Sprint(i), fmt.Sprint(i, text)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := db.Exec("COMMIT"); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	if err := os.Chmod(path, mode); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func inodeOf(t *testing.T, path string) uint64 {
 	t.Helper()
@@ -129,8 +83,8 @@ func TestDropTablesByCopy(t *testing.T) {
 				sizes[p] = fi.Size()
 			}
 			xattr := unix.Setxattr(dbs[0], "user.studio", []byte("kept"), 0) == nil
-			n, err := dropTables(context.Background(), bin, dbs, []string{"words"}, 2)
-			if err != nil || n != len(dbs) {
+			n, busy, err := dropTables(context.Background(), bin, dbs, []string{"words"}, 2)
+			if err != nil || n != len(dbs) || len(busy) != 0 {
 				t.Fatalf("dropped %d of %d: %v", n, len(dbs), err)
 			}
 			for _, p := range dbs {
@@ -198,7 +152,7 @@ func TestDropTablesByCopyKeepsACLs(t *testing.T) {
 	wantA, wantB := want(withACL), want(plain)
 	fa, _ := os.Stat(withACL)
 	ia, ib := inodeOf(t, withACL), inodeOf(t, plain)
-	if n, err := dropTables(context.Background(), "", []string{withACL, plain}, []string{"words"}, 1); err != nil || n != 2 {
+	if n, _, err := dropTables(context.Background(), "", []string{withACL, plain}, []string{"words"}, 1); err != nil || n != 2 {
 		t.Fatalf("%d %v", n, err)
 	}
 	if inodeOf(t, withACL) == ia || inodeOf(t, plain) == ib {
@@ -218,9 +172,10 @@ func TestDropTablesByCopyKeepsACLs(t *testing.T) {
 	}
 }
 
-// Where a copy could not be what the old db.db is to everyone, or the old
-// file is not the one copied, the tables are dropped in place, as before:
-// the same file, its tables gone.
+// Where a copy could not be what the old db.db is to everyone, the tables
+// are dropped in place, as before: the same file, its tables gone. Where
+// the db.db is being written (its lock taken, a journal beside it, or the
+// file changed while it was copied), it is left as it is, and said.
 func TestDropTablesInPlaceWhere(t *testing.T) {
 	for how, bin := range dropBins(t) {
 		t.Run(how, func(t *testing.T) {
@@ -251,22 +206,17 @@ func TestDropTablesInPlaceWhere(t *testing.T) {
 			full := mk("full")
 			noxattr := mk("noxattr")
 
-			// The lock is held as the copies are tried, and let go before
-			// what is done in place runs.
+			// The lock is held through the drop.
 			hold, _ := sql.Open("sqlite", sqliteuri.File(locked, "_txlock=immediate"))
 			hold.SetMaxOpenConns(1)
+			defer hold.Close()
 			tx, err := hold.Begin()
 			if err != nil {
 				t.Fatal(err)
 			}
-			released := false
-			defer hold.Close()
+			defer tx.Rollback()
 			defer func(f func(string)) { beforeDropRename = f }(beforeDropRename)
 			beforeDropRename = func(db string) {
-				if !released {
-					tx.Rollback()
-					released = true
-				}
 				if db == changed {
 					later := time.Now().Add(time.Hour)
 					os.Chtimes(changed, later, later)
@@ -291,15 +241,18 @@ func TestDropTablesInPlaceWhere(t *testing.T) {
 				return copyXattrs(src, dst)
 			}
 
-			inPlace := []string{real, hard, journal, wal, locked, changed, full, noxattr}
+			inPlace := []string{real, hard, full, noxattr}
+			left := []string{journal, wal, locked, changed}
 			before := map[string]uint64{plain: inodeOf(t, plain)}
-			for _, p := range inPlace {
+			for _, p := range append(inPlace, left...) {
 				before[p] = inodeOf(t, p)
 			}
 			dbs := []string{plain, link, hard, journal, wal, locked, changed, full, noxattr}
-			n, err := dropTables(context.Background(), bin, dbs, []string{"words"}, 1)
-			if err != nil || n != len(dbs) {
-				t.Fatalf("dropped %d of %d: %v", n, len(dbs), err)
+			n, busy, err := dropTables(context.Background(), bin, dbs, []string{"words"}, 1)
+			sort.Strings(busy)
+			sort.Strings(left)
+			if err != nil || n != 5 || fmt.Sprint(busy) != fmt.Sprint(left) {
+				t.Fatalf("dropped %d of %d, left %v: %v", n, len(dbs), busy, err)
 			}
 			if inodeOf(t, plain) == before[plain] {
 				t.Error("the plain db.db was not written again by copy")
@@ -307,9 +260,15 @@ func TestDropTablesInPlaceWhere(t *testing.T) {
 			for _, p := range append(inPlace, plain) {
 				dropped(t, p)
 			}
-			for _, p := range inPlace {
+			for _, p := range append(inPlace, left...) {
 				if inodeOf(t, p) != before[p] {
 					t.Errorf("%s was written again by copy, not in place", p)
+				}
+			}
+			tx.Rollback()
+			for _, p := range left {
+				if words, entries, ok := dbState(t, p); words != 1 || entries != 1 || ok != "ok" {
+					t.Errorf("%s, left: words tables %d, entries %d, integrity %q", p, words, entries, ok)
 				}
 			}
 			if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -365,7 +324,7 @@ func TestDropTablesOneUnreadableAmongMany(t *testing.T) {
 					defer func(f func(src, dst *os.File) error) { setXattrs = f }(setXattrs)
 					setXattrs = func(src, dst *os.File) error { return syscall.EPERM }
 				}
-				n, err := dropTables(context.Background(), bin, dbs, []string{"words"}, 2)
+				n, _, err := dropTables(context.Background(), bin, dbs, []string{"words"}, 2)
 				if n != len(dbs)-1 || err == nil || !strings.Contains(err.Error(), dbs[7]) || !strings.HasPrefix(err.Error(), "1 of 60 db.db") {
 					t.Fatalf("dropped %d: %v", n, err)
 				}
@@ -426,7 +385,7 @@ func TestDropTablesKilledBeforeRename(t *testing.T) {
 			t.Fatalf("%s after the kill: %d words", p, words)
 		}
 	}
-	if n, err := dropTables(context.Background(), "", dbs, []string{"words"}, 1); err != nil || n != 3 {
+	if n, _, err := dropTables(context.Background(), "", dbs, []string{"words"}, 1); err != nil || n != 3 {
 		t.Fatalf("again: %d %v", n, err)
 	}
 	for _, p := range dbs {
@@ -462,7 +421,7 @@ func TestDropTablesByCopyAsRootKeepsOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	ino := inodeOf(t, p)
-	if n, err := dropTables(context.Background(), "", []string{p}, []string{"words"}, 1); err != nil || n != 1 {
+	if n, _, err := dropTables(context.Background(), "", []string{p}, []string{"words"}, 1); err != nil || n != 1 {
 		t.Fatalf("%d %v", n, err)
 	}
 	fi, _ := os.Stat(p)

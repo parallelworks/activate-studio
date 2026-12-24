@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
+	modsqlite "modernc.org/sqlite"
 )
 
 // The Studio's tables are dropped from a db.db by writing a copy of it
@@ -24,13 +27,16 @@ import (
 // pages back wait on the disk ten times each (98 ms a db.db against 15 ms
 // so, 500 of them, one at a time). A db.db is done in place, as before,
 // where the copy could not be what the old file is to everyone who reads
-// it: see dropByCopy.
+// it, and left as it is where it is being written (BusyNote).
+//
+// The caller holds the tree's lock (LockTree): a copy another run left is
+// removed, and two runs would remove each other's.
 
 // dropBatch is how many db.db one gufi_sqlite3 takes.
 const dropBatch = 50
 
-// dropCopyName is the name of a copy being written: db.db.<token>.drop.
-var dropCopyName = regexp.MustCompile(`^db\.db\.[0-9]+-[0-9]+\.drop$`)
+// dropCopyName is the name of a copy being written: db.db.<pid>-<n>.drop.
+var dropCopyName = regexp.MustCompile(`^db\.db\.([0-9]+)-[0-9]+\.drop$`)
 
 var dropCopySeq atomic.Int64
 
@@ -51,16 +57,21 @@ func dropJobs(threads int) int {
 	return max(1, min(threads, runtime.NumCPU()/2))
 }
 
-// dropCopy is a db.db being written again: the old file, open and locked
-// for writes until the copy is in its place, and the copy.
+// dropCopy is a db.db being written again: its folder, the old file, open
+// and locked for writes until the copy is in its place, and the copy.
 type dropCopy struct {
-	db, tmp string
-	old     *os.File
-	id      fileID
-	counter []byte
-	lock    *sql.DB
-	tx      *sql.Tx
+	db, base, name string
+	dir, old       *os.File
+	id             fileID
+	tmpID          fileID
+	counter        []byte
+	tables         []string
+	want           map[string]int64
+	lock           *sql.DB
+	tx             *sql.Tx
 }
+
+func (c *dropCopy) tmp() string { return filepath.Join(filepath.Dir(c.db), c.name) }
 
 // release lets the old file go: its write lock first, then the file, as
 // closing any other descriptor of a file in this process ends SQLite's
@@ -68,19 +79,33 @@ type dropCopy struct {
 func (c *dropCopy) release() {
 	if c.tx != nil {
 		c.tx.Rollback()
+		c.tx = nil
 	}
 	if c.lock != nil {
 		c.lock.Close()
+		c.lock = nil
 	}
 	if c.old != nil {
 		c.old.Close()
+		c.old = nil
+	}
+}
+
+// close lets the copy's folder go too.
+func (c *dropCopy) close() {
+	c.release()
+	if c.dir != nil {
+		c.dir.Close()
+		c.dir = nil
 	}
 }
 
 // abandon removes the copy and lets the old file go.
 func (c *dropCopy) abandon() {
-	os.Remove(c.tmp)
-	c.release()
+	if c.name != "" {
+		unlinkAt(c.dir, c.name)
+	}
+	c.close()
 }
 
 // headerCounter is SQLite's file change counter, bytes 24 to 27 of its
@@ -93,152 +118,290 @@ func headerCounter(f *os.File) []byte {
 	return b
 }
 
-// startCopy makes the copy of db, or says why db is done in place. It
-// keeps db open and holds its write lock (BEGIN IMMEDIATE, not waited for)
-// until the copy is renamed over it or abandoned, so no write to db can
-// begin meanwhile.
-func startCopy(db string) (*dropCopy, string) {
-	dir := filepath.Dir(db)
-	// What a stopped write left here goes first.
-	if entries, err := os.ReadDir(dir); err == nil {
-		for _, e := range entries {
-			if dropCopyName.MatchString(e.Name()) {
-				os.Remove(filepath.Join(dir, e.Name()))
+// isBusy says err is SQLite's: a lock another holds.
+func isBusy(err error) bool {
+	var se *modsqlite.Error
+	return errors.As(err, &se) && (se.Code()&0xff == sqliteBusy || se.Code()&0xff == sqliteLocked)
+}
+
+// startCopy makes the copy of db, or says why db is done in place, or with
+// being that it is being written and is left. It keeps db's folder and db
+// open, and holds db's write lock (BEGIN IMMEDIATE, not waited for) until
+// the copy is renamed over it or abandoned, so no write to db can begin
+// meanwhile. All it does in the folder is by the folder's descriptor: a
+// folder moved or replaced meanwhile is not written.
+func startCopy(db string, tables []string) (c *dropCopy, why string, being bool) {
+	c = &dropCopy{db: db, base: filepath.Base(db), tables: tables}
+	dir, err := openDir(filepath.Dir(db))
+	if err != nil {
+		return nil, err.Error(), false
+	}
+	c.dir = dir
+	fail := func(why string, being bool) (*dropCopy, string, bool) {
+		c.abandon()
+		return nil, why, being
+	}
+	// A copy a stopped run left goes first; under the tree's lock no other
+	// run is at work here, and this one's own are kept.
+	if names, err := dir.Readdirnames(-1); err == nil {
+		for _, n := range names {
+			if m := dropCopyName.FindStringSubmatch(n); m != nil && m[1] != strconv.Itoa(os.Getpid()) {
+				unlinkAt(dir, n)
 			}
 		}
 	}
-	for _, side := range []string{"-journal", "-wal"} {
-		if _, err := os.Lstat(db + side); err == nil {
-			return nil, "a " + side + " beside it"
-		}
+	if journalBeside(db) {
+		return fail("a journal beside it", true)
 	}
 	// Opened without following a link: a db.db that is one is done in
 	// place, through it, as before.
-	old, err := openNoFollow(db)
-	if err != nil {
-		return nil, err.Error()
+	if c.old, err = openAt(dir, c.base); err != nil {
+		return fail(err.Error(), false)
 	}
-	c := &dropCopy{db: db, old: old}
-	id, ok := fileIDOf(old)
-	if !ok {
-		c.release()
-		return nil, "its owner cannot be read here"
+	id, _, err := fstatID(c.old)
+	if err != nil {
+		return fail("its owner cannot be read here", false)
 	}
 	if !id.regular {
-		c.release()
-		return nil, "not a regular file"
+		return fail("not a regular file", false)
 	}
 	if id.links > 1 {
-		c.release()
-		return nil, "more than one hard link"
+		return fail("more than one hard link", false)
 	}
 	c.id = id
-	c.lock, err = sql.Open("sqlite", sqliteuri.File(db, "_pragma=busy_timeout(0)&_txlock=immediate"))
+	// A db.db in WAL mode is done in place: a connection to it keeps a
+	// log and an index beside it, which would be the new file's after the
+	// rename.
+	if h := make([]byte, 2); func() bool { _, err := c.old.ReadAt(h, 18); return err != nil || h[0] == 2 || h[1] == 2 }() {
+		return fail("in WAL mode, or not a database", false)
+	}
+	c.lock, err = sql.Open("sqlite", sqliteuri.File(db, "mode=rw&_pragma=busy_timeout(0)&_txlock=immediate"))
 	if err != nil {
-		c.release()
-		return nil, err.Error()
+		return fail(err.Error(), false)
 	}
 	c.lock.SetMaxOpenConns(1)
 	if c.tx, err = c.lock.Begin(); err != nil {
 		c.tx = nil
-		c.release()
-		return nil, "its write lock: " + err.Error()
+		return fail("its write lock: "+err.Error(), isBusy(err))
 	}
-	c.tmp = fmt.Sprintf("%s.%d-%d.drop", db, os.Getpid(), dropCopySeq.Add(1))
-	f, err := createExcl(c.tmp)
-	if err != nil {
-		c.release()
-		return nil, err.Error()
+	// What the copy must hold: every object of the old file but the
+	// tables dropped, each table's rows. Read under the lock, through it.
+	if c.want, err = tableCounts(c.tx, tables); err != nil {
+		if isBusy(err) {
+			return fail("its write lock: "+err.Error(), true)
+		}
+		return fail("reading it: "+err.Error(), false)
 	}
 	// The file as it is under the lock: its counter and size now are what
 	// the rename is checked against.
-	c.counter = headerCounter(old)
-	if id2, ok := fileIDOf(old); !ok || id2 != id {
-		f.Close()
-		c.abandon()
-		return nil, "it changed as it was opened"
+	c.counter = headerCounter(c.old)
+	if id2, _, err := fstatID(c.old); err != nil || id2 != id {
+		return fail("it changed as it was opened", true)
 	}
-	err = copyBytes(f, io.NewSectionReader(old, 0, id.size))
+	if err := c.makeTmp(); err != nil {
+		return fail("the copy: "+err.Error(), false)
+	}
+	return c, "", false
+}
+
+// makeTmp writes the copy of the old file, a new file in its folder that
+// its owner alone may read.
+func (c *dropCopy) makeTmp() error {
+	c.name = fmt.Sprintf("%s.%d-%d.drop", c.base, os.Getpid(), dropCopySeq.Add(1))
+	f, err := createExclAt(c.dir, c.name)
+	if err != nil {
+		c.name = ""
+		return err
+	}
+	c.tmpID, _, err = fstatID(f)
+	if err == nil {
+		err = copyBytes(f, io.NewSectionReader(c.old, 0, c.id.size))
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		c.abandon()
-		return nil, "the copy: " + err.Error()
+		unlinkAt(c.dir, c.name)
+		c.name = ""
 	}
-	return c, ""
+	return err
 }
 
-// finishCopy gives the copy db's owner, group, extended attributes (ACLs
-// among them) and mode, syncs it, and renames it over db, if db is still
-// the file that was copied; otherwise it says why db is done in place.
-// The copy is never readable by more than db is: it is made 0600 and its
-// mode is set last.
-func (c *dropCopy) finishCopy() string {
-	f, err := os.OpenFile(c.tmp, os.O_RDWR, 0)
-	if err != nil {
-		c.abandon()
-		return err.Error()
+// remake throws the copy away and writes it again from the old file, which
+// stays locked: what failed may have left it half written.
+func (c *dropCopy) remake() error {
+	if c.name != "" {
+		unlinkAt(c.dir, c.name)
 	}
-	why := func() string {
-		if err := chownTo(f, c.id); err != nil {
-			return "its owner or group: " + err.Error()
+	return c.makeTmp()
+}
+
+// tableCounts is what a db.db holds but the tables dropped (and their
+// virtual tables' own): each object's type and name, and a table's rows
+// (-1 for a virtual table, counted in its own tables).
+func tableCounts(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+	QueryRow(string, ...any) *sql.Row
+}, dropped []string) (map[string]int64, error) {
+	gone := func(n string) bool {
+		for _, t := range dropped {
+			if n == t || strings.HasPrefix(n, t+"_") {
+				return true
+			}
+		}
+		return false
+	}
+	rows, err := q.Query("SELECT type, name, tbl_name, coalesce(sql, '') FROM sqlite_master")
+	if err != nil {
+		return nil, err
+	}
+	type object struct{ kind, name, sql string }
+	var objects []object
+	for rows.Next() {
+		var o object
+		var tbl string
+		if err := rows.Scan(&o.kind, &o.name, &tbl, &o.sql); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if strings.HasPrefix(o.name, "sqlite_") || gone(o.name) || gone(tbl) {
+			continue
+		}
+		objects = append(objects, o)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for _, o := range objects {
+		n := int64(-1)
+		if o.kind == "table" && !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(o.sql)), "CREATE VIRTUAL") {
+			if err := q.QueryRow(`SELECT count(*) FROM "` + strings.ReplaceAll(o.name, `"`, `""`) + `"`).Scan(&n); err != nil {
+				return nil, err
+			}
+		}
+		out[o.kind+" "+o.name] = n
+	}
+	return out, nil
+}
+
+// sameCounts says what differs between two tableCounts, or "".
+func sameCounts(want, got map[string]int64) string {
+	for k, n := range want {
+		if m, ok := got[k]; !ok {
+			return "it lacks " + k
+		} else if m != n {
+			return fmt.Sprintf("%s holds %d rows of %d", k, m, n)
+		}
+	}
+	for k := range got {
+		if _, ok := want[k]; !ok {
+			return "it has " + k + " too"
+		}
+	}
+	return ""
+}
+
+// finishCopy checks the copy holds what the old file does but the tables
+// dropped; gives it db's owner, group, extended attributes (ACLs among
+// them) and mode, syncs it, and renames it over db, if db is still the
+// file that was copied; otherwise it says why db is done in place, or
+// with being that it is being written and is left. The copy is never
+// readable by more than db is: it is made 0600 and its mode is set last.
+func (c *dropCopy) finishCopy() (why string, being bool) {
+	fail := func(why string, being bool) (string, bool) {
+		c.abandon()
+		return why, being
+	}
+	h, err := sql.Open("sqlite", sqliteuri.Reader(c.tmp()))
+	if err != nil {
+		return fail(err.Error(), false)
+	}
+	got, err := tableCounts(h, c.tables)
+	h.Close()
+	if err != nil {
+		return fail("reading the copy: "+err.Error(), false)
+	}
+	if d := sameCounts(c.want, got); d != "" {
+		return fail("the copy is not whole: "+d, false)
+	}
+	f, err := openAtRW(c.dir, c.name)
+	if err != nil {
+		return fail(err.Error(), false)
+	}
+	defer f.Close()
+	if id, _, err := fstatID(f); err != nil || id.dev != c.tmpID.dev || id.ino != c.tmpID.ino {
+		return fail("the copy is not the file it made", false)
+	}
+	// The old file's owner, group, attributes and mode, read again where
+	// they changed (its ctime moved) since they were given to the copy.
+	var given fileMeta
+	for try := 0; ; try++ {
+		id, meta, err := statAt(c.dir, c.base)
+		if err != nil {
+			return fail(err.Error(), false)
+		}
+		// The old file must be the one copied: its inode, size, time and
+		// SQLite's change counter as they were under the lock. A file
+		// system that does not honor the lock, or a change made without
+		// SQLite, is caught here.
+		if id != c.id || !bytes.Equal(headerCounter(c.old), c.counter) {
+			return fail("it changed while it was copied", true)
+		}
+		if try > 0 && meta == given {
+			break
+		}
+		if try == 4 {
+			return fail("its owner, mode or attributes kept changing", false)
+		}
+		if err := chownTo(f, meta); err != nil {
+			return fail("its owner or group: "+err.Error(), false)
 		}
 		if err := setXattrs(c.old, f); err != nil {
-			return "its extended attributes: " + err.Error()
+			return fail("its extended attributes: "+err.Error(), false)
 		}
-		if err := f.Chmod(c.id.mode); err != nil {
-			return "its mode: " + err.Error()
+		if err := f.Chmod(meta.mode); err != nil {
+			return fail("its mode: "+err.Error(), false)
 		}
-		if id, ok := fileIDOf(f); !ok || id.mode != c.id.mode || id.uid != c.id.uid || id.gid != c.id.gid {
-			return "its mode, owner or group did not take"
+		if _, now, err := fstatID(f); err != nil || now.mode != meta.mode || now.uid != meta.uid || now.gid != meta.gid {
+			return fail("its mode, owner or group did not take", false)
 		}
 		if err := f.Sync(); err != nil {
-			return "syncing the copy: " + err.Error()
+			return fail("syncing the copy: "+err.Error(), false)
 		}
-		return ""
-	}()
-	f.Close()
-	if why != "" {
-		c.abandon()
-		return why
+		given = meta
+		if try == 0 {
+			beforeDropRename(c.db)
+		}
 	}
-	beforeDropRename(c.db)
-	// The old file must be the one copied: its inode, size, time and
-	// SQLite's change counter as they were under the lock. A file system
-	// that does not honor the lock, or a change made without SQLite, is
-	// caught here.
-	now, err := os.Lstat(c.db)
-	if err != nil {
-		c.abandon()
-		return err.Error()
+	if id, _, err := statAt(c.dir, c.name); err != nil || id.dev != c.tmpID.dev || id.ino != c.tmpID.ino {
+		return fail("the copy is not the file it made", false)
 	}
-	if id, ok := fileIDOfInfo(now); !ok || id != c.id || !bytes.Equal(headerCounter(c.old), c.counter) {
-		c.abandon()
-		return "it changed while it was copied"
+	// A program that has db open as it is renamed, waiting for its lock
+	// or not, writes to the old file afterwards and that write is lost:
+	// with a DELETE or TRUNCATE journal it is told so by an error, with
+	// OFF or MEMORY it is told nothing. One that opens db after the
+	// rename writes to the new one. The rename is taken to be atomic, a
+	// network file system's too.
+	if err := renameAt(c.dir, c.name, c.base); err != nil {
+		return fail(err.Error(), false)
 	}
-	// A writer already waiting for db's lock when it is renamed gets the
-	// old file once the lock is let go, and what it writes there is lost;
-	// a writer that opens db after the rename gets the new one. The rename
-	// is taken to be atomic, a network file system's too.
-	if err := os.Rename(c.tmp, c.db); err != nil {
-		c.abandon()
-		return err.Error()
-	}
+	c.name = ""
 	c.release()
-	return ""
+	return "", false
 }
 
 // dropTables drops tables from each db.db and gives their pages back,
 // jobs batches of 50 side by side: with gufi_sqlite3 (which carries
-// sqlite-vec, for gvec) where it is there, else here. A db.db that fails
-// is said in the error, and the others go on; it returns how many were
-// done.
-func dropTables(ctx context.Context, sqlite3 string, dbs, tables []string, jobs int) (int, error) {
+// sqlite-vec, for gvec) where it is there, else here. A db.db being
+// written is left and returned in busy; one that fails is said in the
+// error, and the others go on. It returns how many were done.
+func dropTables(ctx context.Context, sqlite3 string, dbs, tables []string, jobs int) (int, []string, error) {
 	jobs = max(1, jobs)
 	var mu sync.Mutex
 	done := 0
-	var failed []string
+	var busy, failed []string
 	batches := make(chan []string)
 	var wg sync.WaitGroup
 	for range min(jobs, (len(dbs)+dropBatch-1)/dropBatch) {
@@ -246,9 +409,10 @@ func dropTables(ctx context.Context, sqlite3 string, dbs, tables []string, jobs 
 		go func() {
 			defer wg.Done()
 			for part := range batches {
-				n, bad := dropPart(ctx, sqlite3, part, tables)
+				n, left, bad := dropPart(ctx, sqlite3, part, tables)
 				mu.Lock()
 				done += n
+				busy = append(busy, left...)
 				failed = append(failed, bad...)
 				mu.Unlock()
 			}
@@ -263,12 +427,12 @@ func dropTables(ctx context.Context, sqlite3 string, dbs, tables []string, jobs 
 	close(batches)
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
-		return done, err
+		return done, busy, err
 	}
 	if len(failed) > 0 {
-		return done, fmt.Errorf("%d of %d db.db kept them: %s", len(failed), len(dbs), failed[0])
+		return done, busy, fmt.Errorf("%d of %d db.db kept them: %s", len(failed), len(dbs), failed[0])
 	}
-	return done, nil
+	return done, busy, nil
 }
 
 func dropStatements(prefix string, tables []string) string {
@@ -279,17 +443,35 @@ func dropStatements(prefix string, tables []string) string {
 	return b.String()
 }
 
+// attachRW attaches a database that is there, as d: never made by ATTACH.
+func attachRW(path string) string {
+	return "ATTACH " + quote(sqliteuri.File(path, "mode=rw")) + " AS d;"
+}
+
+// inPlace is a db.db to be done in place, with the file it was when its
+// copy was tried, where it got so far.
+type inPlace struct {
+	db   string
+	seen os.FileInfo
+}
+
 // dropPart drops tables from up to 50 db.db: those it can by copy, the
-// others in place. It returns how many were done and why each other was
-// not.
-func dropPart(ctx context.Context, sqlite3 string, dbs, tables []string) (int, []string) {
+// others in place, but none being written. It returns how many were done,
+// those left, and why each other was not.
+func dropPart(ctx context.Context, sqlite3 string, dbs, tables []string) (int, []string, []string) {
 	var copies []*dropCopy
-	var inPlace []string
+	var rest []inPlace
+	var busy []string
 	for _, db := range dbs {
-		if c, _ := startCopy(db); c != nil {
+		seen, _ := os.Stat(db)
+		c, _, being := startCopy(db, tables)
+		switch {
+		case c != nil:
 			copies = append(copies, c)
-		} else {
-			inPlace = append(inPlace, db)
+		case being:
+			busy = append(busy, db)
+		default:
+			rest = append(rest, inPlace{db, seen})
 		}
 	}
 	// The copies are written with no journal and no syncs: until their
@@ -301,14 +483,14 @@ func dropPart(ctx context.Context, sqlite3 string, dbs, tables []string) (int, [
 		if executable(sqlite3) {
 			var lines []string
 			for _, c := range cs {
-				lines = append(lines, "ATTACH "+quote(c.tmp)+" AS d;")
+				lines = append(lines, attachRW(c.tmp()))
 				lines = append(lines, stmt("d.")...)
 				lines = append(lines, "DETACH d;")
 			}
 			return runSqlite3(ctx, sqlite3, ":memory:", lines...)
 		}
 		for _, c := range cs {
-			db, err := sql.Open("sqlite", sqliteuri.File(c.tmp, "_pragma=journal_mode(OFF)&_pragma=synchronous(OFF)"))
+			db, err := sql.Open("sqlite", sqliteuri.File(c.tmp(), "mode=rw&_pragma=journal_mode(OFF)&_pragma=synchronous(OFF)"))
 			if err != nil {
 				return err
 			}
@@ -324,83 +506,205 @@ func dropPart(ctx context.Context, sqlite3 string, dbs, tables []string) (int, [
 		}
 		return nil
 	}
+	seenOf := func(c *dropCopy) inPlace {
+		seen, _ := os.Stat(c.db)
+		return inPlace{c.db, seen}
+	}
 	written := copies
 	if len(copies) > 0 && run(copies) != nil {
-		// One copy that fails stops its process: each is tried alone, and
-		// those that fail again are done in place.
+		// One copy that fails stops its process, and those it had begun
+		// may be half written: each is made again from the old file and
+		// tried alone, and those that fail again are done in place.
 		written = nil
 		for _, c := range copies {
-			if run([]*dropCopy{c}) == nil {
+			if c.remake() == nil && run([]*dropCopy{c}) == nil {
 				written = append(written, c)
-			} else {
-				c.abandon()
-				inPlace = append(inPlace, c.db)
+				continue
 			}
+			rest = append(rest, seenOf(c))
+			c.abandon()
 		}
 	}
 	done := 0
-	var dirs []string
+	var renamed []*dropCopy
 	for _, c := range written {
-		if why := c.finishCopy(); why != "" {
-			inPlace = append(inPlace, c.db)
-			continue
+		seen := seenOf(c)
+		why, being := c.finishCopy()
+		switch {
+		case why == "":
+			done++
+			renamed = append(renamed, c)
+		case being:
+			busy = append(busy, c.db)
+		default:
+			rest = append(rest, seen)
 		}
-		done++
-		dirs = append(dirs, filepath.Dir(c.db))
 	}
 	// Each rename is on the disk before the drop is counted done.
-	syncAll(dirs, true, 1)
-	n, bad := dropInPlace(ctx, sqlite3, inPlace, tables)
-	return done + n, bad
+	for _, c := range renamed {
+		c.dir.Sync()
+		c.close()
+	}
+	n, left, bad := dropInPlace(ctx, sqlite3, rest, tables)
+	return done + n, append(busy, left...), bad
 }
 
 // dropInPlace drops tables from each db.db in place, journaled and
-// synced, then VACUUMs it: in one gufi_sqlite3 where it is there, and
-// where that fails, each alone, so one that fails leaves the others.
-func dropInPlace(ctx context.Context, sqlite3 string, dbs, tables []string) (int, []string) {
-	if len(dbs) == 0 {
-		return 0, nil
+// synced, then VACUUMs it, each under its exclusive lock taken here
+// (lockForDrop): in one gufi_sqlite3 where it is there, and where that
+// fails, each alone, so one that fails leaves the others. A db.db being
+// written, or no longer the file its copy was tried on, is left. It
+// returns how many were done, those left, and why each other was not.
+func dropInPlace(ctx context.Context, sqlite3 string, dbs []inPlace, tables []string) (int, []string, []string) {
+	var busy, bad []string
+	var held []*dropLock
+	var part []string
+	defer func() {
+		for _, l := range held {
+			l.release()
+		}
+	}()
+	for _, w := range dbs {
+		l, being, err := lockForDrop(w.db)
+		switch {
+		case being:
+			busy = append(busy, w.db)
+			continue
+		case err != nil:
+			bad = append(bad, w.db+": "+oneLine(err.Error()))
+			continue
+		}
+		// Through a link, as before; but a folder moved, or something
+		// else put at its name, since its copy was tried is not written.
+		if now, err := os.Stat(w.db); err != nil || (w.seen != nil && !os.SameFile(now, w.seen)) {
+			l.release()
+			busy = append(busy, w.db)
+			continue
+		}
+		held = append(held, l)
+		part = append(part, w.db)
 	}
-	one := func(part []string) error {
-		if executable(sqlite3) {
-			// A lock held a moment is waited for, as the Go path does.
-			lines := []string{"PRAGMA busy_timeout = 60000;"}
-			for _, f := range part {
-				lines = append(lines, "ATTACH "+quote(f)+" AS d;", "BEGIN; "+dropStatements("d.", tables)+"COMMIT;", "VACUUM d;", "DETACH d;")
+	if len(part) == 0 {
+		return 0, busy, bad
+	}
+	if executable(sqlite3) {
+		one := func(fs []string) error {
+			var lines []string
+			for _, f := range fs {
+				lines = append(lines, attachRW(f), "BEGIN; "+dropStatements("d.", tables)+"COMMIT;", "VACUUM d;", "DETACH d;")
 			}
 			return runSqlite3(ctx, sqlite3, ":memory:", lines...)
 		}
-		for _, f := range part {
-			db, err := sql.Open("sqlite", sqliteuri.File(f, "_pragma=busy_timeout(60000)"))
-			if err != nil {
-				return err
-			}
-			_, err = db.Exec("BEGIN; " + dropStatements("", tables) + "COMMIT;")
-			if err == nil {
-				_, err = db.Exec("VACUUM")
-			}
-			db.Close()
-			if err != nil {
-				return fmt.Errorf("%s: %w", f, err)
-			}
+		if one(part) == nil {
+			return len(part), busy, bad
 		}
-		return nil
-	}
-	if one(dbs) == nil {
-		return len(dbs), nil
+		done := 0
+		for _, f := range part {
+			if ctx.Err() != nil {
+				bad = append(bad, f+": "+ctx.Err().Error())
+				continue
+			}
+			if err := one([]string{f}); err != nil {
+				bad = append(bad, f+": "+oneLine(err.Error()))
+				continue
+			}
+			done++
+		}
+		return done, busy, bad
 	}
 	done := 0
-	var bad []string
-	for _, f := range dbs {
-		if ctx.Err() != nil {
-			bad = append(bad, f+": "+ctx.Err().Error())
-			continue
+	for i, f := range part {
+		// Written through the connection that holds the lock, which keeps
+		// it (locking_mode EXCLUSIVE) for the VACUUM too.
+		l := held[i]
+		_, err := l.tx.Exec(dropStatements("", tables))
+		if err == nil {
+			err = l.tx.Commit()
 		}
-		if err := one([]string{f}); err != nil {
+		if err == nil {
+			_, err = l.db.Exec("VACUUM")
+		}
+		if err != nil {
 			bad = append(bad, f+": "+oneLine(err.Error()))
 			continue
 		}
 		done++
 	}
-	return done, bad
+	return done, busy, bad
+}
+
+// dropLock is a db.db's exclusive lock, held by a connection of its own.
+type dropLock struct {
+	db *sql.DB
+	tx *sql.Tx
+}
+
+func (l *dropLock) release() {
+	l.tx.Rollback()
+	l.db.Close()
+}
+
+// journalBeside says whether a rollback journal or a write-ahead log is
+// beside a db.db.
+func journalBeside(f string) bool {
+	for _, side := range []string{"-journal", "-wal"} {
+		if _, err := os.Lstat(f + side); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// lockForDrop takes f's exclusive lock, not waited for, and holds it until
+// release, so that no reader or writer that keeps SQLite's locks is in f
+// while it is written: gufi_sqlite3 takes no locks (GUFI opens its
+// databases with SQLite's unix-none VFS). being says f is being written:
+// its lock is held, or a journal is beside it (that of a writer at work,
+// or of one that stopped, which SQLite's next writer rolls back; not this
+// one).
+func lockForDrop(f string) (l *dropLock, being bool, err error) {
+	if journalBeside(f) {
+		return nil, true, nil
+	}
+	db, err := sql.Open("sqlite", sqliteuri.File(f, "mode=rw&_pragma=busy_timeout(0)&_pragma=locking_mode(EXCLUSIVE)&_txlock=exclusive"))
+	if err != nil {
+		return nil, false, err
+	}
+	db.SetMaxOpenConns(1)
+	tx, err := db.Begin()
+	if err != nil {
+		db.Close()
+		if isBusy(err) {
+			return nil, true, nil
+		}
+		return nil, false, err
+	}
+	l = &dropLock{db, tx}
+	// A writer that takes no locks (gufi_sqlite3) may have begun since. A
+	// log beside a db.db in WAL mode is this connection's now: none was
+	// there, and no other connection has it open, as its lock says.
+	if _, err := os.Lstat(f + "-journal"); err == nil {
+		l.release()
+		return nil, true, nil
+	}
+	return l, false, nil
+}
+
+// WhyBusy is why a folder whose db.db was being written keeps its own
+// tables.
+const WhyBusy = "the folder keeps its own tables: its db.db was being written"
+
+// SQLite's primary result codes for a lock another holds.
+const (
+	sqliteBusy   = 5
+	sqliteLocked = 6
+)
+
+// BusyNote says, in one line, that n folders were being written when their
+// Studio tables were to be dropped, and keep them.
+func BusyNote(n int) string {
+	if n == 1 {
+		return "1 folder was being written and was left; Write now takes it"
+	}
+	return fmt.Sprintf("%d folders were being written and were left; Write now takes them", n)
 }

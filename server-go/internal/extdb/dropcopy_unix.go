@@ -6,60 +6,106 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
 // fileID is what says a file is the one it was: where it is, its size,
-// time, mode, owner, group and links.
+// time and links.
 type fileID struct {
 	dev, ino, links uint64
 	size, mtime     int64
-	mode            os.FileMode
-	uid, gid        int64
 	regular         bool
 }
 
-const permBits = os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky
-
-func fileIDOfInfo(fi os.FileInfo) (fileID, bool) {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fileID{}, false
-	}
-	return fileID{dev: uint64(st.Dev), ino: uint64(st.Ino), links: uint64(st.Nlink), size: fi.Size(), mtime: fi.ModTime().UnixNano(),
-		mode: fi.Mode() & permBits, uid: int64(st.Uid), gid: int64(st.Gid), regular: fi.Mode().IsRegular()}, true
+// fileMeta is who may read a file: its mode, owner and group, and its
+// ctime, which moves when those or its extended attributes change.
+type fileMeta struct {
+	mode     os.FileMode
+	uid, gid int64
+	ctime    int64
 }
 
-func fileIDOf(f *os.File) (fileID, bool) {
-	fi, err := f.Stat()
+func idOfStat(st *unix.Stat_t) (fileID, fileMeta) {
+	mode := os.FileMode(st.Mode & 0o777)
+	if st.Mode&unix.S_ISUID != 0 {
+		mode |= os.ModeSetuid
+	}
+	if st.Mode&unix.S_ISGID != 0 {
+		mode |= os.ModeSetgid
+	}
+	if st.Mode&unix.S_ISVTX != 0 {
+		mode |= os.ModeSticky
+	}
+	return fileID{dev: uint64(st.Dev), ino: uint64(st.Ino), links: uint64(st.Nlink), size: st.Size, mtime: st.Mtim.Nano(),
+			regular: st.Mode&unix.S_IFMT == unix.S_IFREG},
+		fileMeta{mode: mode, uid: int64(st.Uid), gid: int64(st.Gid), ctime: st.Ctim.Nano()}
+}
+
+func fstatID(f *os.File) (fileID, fileMeta, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return fileID{}, fileMeta{}, err
+	}
+	id, meta := idOfStat(&st)
+	return id, meta, nil
+}
+
+// statAt is name in dir as it is, a link not followed.
+func statAt(dir *os.File, name string) (fileID, fileMeta, error) {
+	var st unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fileID{}, fileMeta{}, err
+	}
+	id, meta := idOfStat(&st)
+	return id, meta, nil
+}
+
+func openDir(p string) (*os.File, error) {
+	return os.OpenFile(p, os.O_RDONLY|unix.O_DIRECTORY, 0)
+}
+
+func openAtFlags(dir *os.File, name string, flags int, perm uint32) (*os.File, error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW, perm)
 	if err != nil {
-		return fileID{}, false
+		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}
-	return fileIDOfInfo(fi)
+	return os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name)), nil
 }
 
-// openNoFollow opens a file to read, failing where it is a link.
-func openNoFollow(p string) (*os.File, error) {
-	return os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+// openAt opens name in dir to read, failing where it is a link.
+func openAt(dir *os.File, name string) (*os.File, error) {
+	return openAtFlags(dir, name, unix.O_RDONLY, 0)
 }
 
-// createExcl makes a new file readable by its owner alone, failing where
-// anything, a link included, is there.
-func createExcl(p string) (*os.File, error) {
-	return os.OpenFile(p, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+// openAtRW opens name in dir to write, failing where it is a link.
+func openAtRW(dir *os.File, name string) (*os.File, error) {
+	return openAtFlags(dir, name, unix.O_RDWR, 0)
 }
 
-// chownTo gives f the owner and group of id, where it has not them.
-func chownTo(f *os.File, id fileID) error {
-	now, ok := fileIDOf(f)
-	if ok && now.uid == id.uid && now.gid == id.gid {
+// createExclAt makes a new file in dir readable by its owner alone,
+// failing where anything, a link included, is there.
+func createExclAt(dir *os.File, name string) (*os.File, error) {
+	return openAtFlags(dir, name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL, 0o600)
+}
+
+func renameAt(dir *os.File, from, to string) error {
+	return unix.Renameat(int(dir.Fd()), from, int(dir.Fd()), to)
+}
+
+func unlinkAt(dir *os.File, name string) error {
+	return unix.Unlinkat(int(dir.Fd()), name, 0)
+}
+
+// chownTo gives f the owner and group of meta, where it has not them.
+func chownTo(f *os.File, meta fileMeta) error {
+	if _, now, err := fstatID(f); err == nil && now.uid == meta.uid && now.gid == meta.gid {
 		return nil
 	}
-	return f.Chown(int(id.uid), int(id.gid))
+	return f.Chown(int(meta.uid), int(meta.gid))
 }
 
 func xattrNames(fd int) ([]string, error) {

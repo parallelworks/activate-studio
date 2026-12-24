@@ -785,8 +785,18 @@ func writeShard(file, prefix string, files []indexFile, spread func(uint64) *sql
 		ps.uid, ps.gid = files[0].uid, files[0].gid
 	}
 	os.Remove(ps.tmp)
+	// Its owner alone may read it until it is in place, with its own mode.
+	if err := os.MkdirAll(filepath.Dir(ps.tmp), 0o755); err != nil {
+		return ps, err
+	}
+	f, err := os.OpenFile(ps.tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return ps, err
+	}
+	f.Close()
 	db, err := openShard(ps.tmp, true, true)
 	if err != nil {
+		os.Remove(ps.tmp)
 		return ps, err
 	}
 	tx, err := begin(db, ps.tmp, prefix, vec)

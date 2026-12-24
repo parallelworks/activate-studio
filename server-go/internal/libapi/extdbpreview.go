@@ -583,6 +583,13 @@ func hasShard(dir string) bool {
 var extWriteStep = func(step string) {}
 
 func (b *builds) extWriteFolderNow(l extLib) error {
+	// One write of an index at a time, a Studio's or studio-remote's: a
+	// second says who holds it, and removes nothing of the first's.
+	lock, err := extdb.LockTree(l.Index)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
 	rec := b.extRecordOf(l.ID)
 	fsid := rec.Fsid
 	if fsid == "" {
@@ -763,7 +770,10 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		vecs = vecs || o.tables["gvec"]
 	}
 	sort.Strings(dbs)
-	n, derr := extdb.DropStudioTables(b.ctx, opts.GufiSqlite3, dbs, drop)
+	n, busy, derr := extdb.DropStudioTables(b.ctx, opts.GufiSqlite3, dbs, drop)
+	if len(busy) > 0 {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s (the first: %s)", b.libName(l.ID), extdb.BusyNote(len(busy)), orStr(extdb.IndexRel(l.Index, filepath.Dir(busy[0])), "its top folder")))
+	}
 	rec = b.extRecordOf(l.ID)
 	rec.ExtOnly = true
 	rec.Dropped += n
