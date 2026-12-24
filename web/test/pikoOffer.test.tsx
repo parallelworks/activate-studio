@@ -164,7 +164,7 @@ describe('The install dialog', () => {
     act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
     await waitFor(() => expect(screen.getByTestId('piko-setup-dialog')).toHaveTextContent('32.93 MB'))
     fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-    expect(await screen.findByText(/does not match the digest in the signed manifest: it was not kept Nothing was left half installed\./, {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(await screen.findByText(/does not match the digest in the signed manifest: it was not kept\. Nothing was left half installed\. Press Install again: it starts over\./, {}, { timeout: 4000 })).toBeInTheDocument()
     const state = (phase: string) => screen.getByTestId('piko-install-steps').querySelector(`[data-phase=${phase}]`)?.getAttribute('data-step-state')
     expect([state('download'), state('verify'), state('install')]).toEqual(['done', 'failed', 'later'])
   })

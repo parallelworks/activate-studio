@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { ChatMessage } from '@parallelworks/ui/ai'
-import { setEndpointStop, type EndpointStop } from './endpoints'
+import { clearKeyStop, setEndpointStop, type EndpointStop } from './endpoints'
 
 type Part = NonNullable<ChatMessage['parts']>[number]
 
@@ -12,6 +12,11 @@ export interface KeyOwner { name: string; ours: boolean }
  *  Studio handed piko (pikoinstall.Refused). piko's own advice, its
  *  `inference-servers auth` command, is for an entry the person made. */
 export const REFUSED = 'The endpoint refused the key. Give it the key again in Settings, piko.'
+
+/** What a failed turn's key line says once a later reply was answered: the
+ *  key works again, so the line is no longer an alarm. */
+export const REFUSED_THEN = 'The endpoint refused the key for this message. It has taken the key since.'
+export const noKeyThen = (name: string) => `piko had no key for ${name} for this message. It has one since.`
 
 /** piko could not read the key of the entry (pikoinstall.KeyUnread). */
 export function keyUnread(text: string): boolean {
@@ -78,11 +83,22 @@ export function shownMessage<M extends ChatMessage | null | undefined>(m: M, own
 }
 
 /** A session's messages as its view draws them; the list itself when none
- *  changed. */
+ *  changed. A reply that failed on its key, followed by one answered, says
+ *  so as a quiet line: the key works again. */
 export function shownMessages<L extends readonly ChatMessage[] | undefined>(list: L, owner?: KeyOwner): L {
   if (!list) return list
   let changed = false
   const out = list.map(m => { const s = shownMessage(m, owner); if (s !== m) changed = true; return s })
+  const keyLine = (p: Part): p is Part & { kind: 'error'; text: string } =>
+    p.kind === 'error' && !!owner?.name && (p.text === REFUSED || p.text === noKeySentence(owner.name, owner.ours))
+  let answered = -1
+  out.forEach((m, i) => { if (m.role !== 'user' && !m.parts?.some(p => p.kind === 'error')) answered = i })
+  for (let i = 0; i < answered; i++) {
+    const m = out[i]!
+    if (m.role === 'user' || !m.parts?.some(keyLine)) continue
+    out[i] = { ...m, parts: m.parts.map(p => (keyLine(p) ? { kind: 'notice' as const, text: p.text === REFUSED ? REFUSED_THEN : noKeyThen(owner!.name) } : p)) }
+    changed = true
+  }
   return (changed ? out : list) as L
 }
 
@@ -95,24 +111,42 @@ export function keyStopOf(list: readonly ChatMessage[] | undefined, owner?: KeyO
   const end = last.parts?.at(-1)
   if (!end || end.kind !== 'error') return undefined
   if (keyUnread(end.text)) return { id: last.id, stop: { kind: 'noKey', name: owner.name, ours: owner.ours, message: noKeySentence(owner.name, owner.ours) } }
-  if (keyRefused(end.text) && owner.ours) return { id: last.id, stop: { kind: 'noKey', name: owner.name, ours: true, refused: true, message: REFUSED } }
+  if (keyRefused(end.text) && owner.ours) {
+    const retry = wordsOf([...(list ?? [])].reverse().find(m => m.role === 'user'))
+    return { id: last.id, stop: { kind: 'noKey', name: owner.name, ours: true, refused: true, message: REFUSED, ...(retry.trim() ? { retry } : {}) } }
+  }
   return undefined
+}
+
+/** A message's words: its content, else its text parts. */
+function wordsOf(m: ChatMessage | undefined): string {
+  if (!m) return ''
+  if (typeof m.content === 'string' && m.content) return m.content
+  return (m.parts ?? []).map(p => (p.kind === 'text' ? p.text : '')).join('')
 }
 
 /** Tells the key's way out over the composer (setEndpointStop under key)
  *  for a reply that failed while the chat is open: never for one already
  *  in the first list read once loaded, so a chat opened again after the
  *  key was given again, or Not now, says nothing. Its last message then is
- *  what was there, whoever the entry's owner turns out to be. */
+ *  what was there, whoever the entry's owner turns out to be. A reply that
+ *  comes after it and does not fail on the key takes it away: the key
+ *  works. */
 export function useKeyStopTold(key: string, loaded: boolean, list: readonly ChatMessage[] | undefined, owner?: KeyOwner): void {
   const stop = useMemo(() => (loaded ? keyStopOf(list, owner) : undefined), [loaded, list, owner])
   const seen = useRef<{ key: string; id: string } | null>(null)
   const lastId = list?.at(-1)?.id ?? ''
+  const lastIsReply = !!list?.length && list.at(-1)?.role !== 'user'
   useEffect(() => {
     if (!loaded) return
     if (seen.current?.key !== key) { seen.current = { key, id: lastId }; return }
+    if (!stop && lastIsReply && seen.current.id !== lastId) {
+      seen.current = { key, id: lastId }
+      clearKeyStop(key)
+      return
+    }
     if (!stop || seen.current.id === stop.id) return
     seen.current = { key, id: stop.id }
     setEndpointStop(key, stop.stop)
-  }, [key, loaded, lastId, stop])
+  }, [key, loaded, lastId, lastIsReply, stop])
 }

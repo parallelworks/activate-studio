@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChatMessage } from '@parallelworks/ui/ai'
 import { historyToMessages } from '@parallelworks/piko'
 import real from './piko-key-history.json'
-import { keyStopOf, REFUSED, shownMessages, shownParts } from '../src/pwcode/turnFailure'
+import { keyStopOf, REFUSED, REFUSED_THEN, shownMessages, shownParts } from '../src/pwcode/turnFailure'
 
 // As piko 0.14.0 writes them (pictures 8 to 10, a real pw v8.5.0).
 const REJECTED = "Inference server llm rejected its credential. Update its locally saved configuration on the session host with `pw piko inference-servers auth llm`, or update its configured environment variable or token file."
@@ -40,10 +40,31 @@ describe('a failed turn in the session view', () => {
     expect(shownMessages(list, { name: 'llm', ours: true })).toBe(list)
   })
 
+  it('says a key line quietly once a later reply was answered: the key works again', () => {
+    const owner = { name: 'llm', ours: true }
+    const failedOn = (text: string, id: string) => ({ ...reply([{ kind: 'error', text }]), id })
+    const asked = (id: string): ChatMessage => ({ id, role: 'user', content: 'Read fan.txt' })
+    const list: ChatMessage[] = [asked('u1'), failedOn(REJECTED, 'a1'), asked('u2'), failedOn(UNREAD, 'a2'), asked('u3')]
+    // No reply answered since: both still say it as an error.
+    expect(shownMessages(list, owner).flatMap(m => m.parts ?? [])).toEqual([
+      { kind: 'error', text: REFUSED }, { kind: 'error', text: 'piko has no key for llm on this computer now. Give it the key again in Settings, piko.' },
+    ])
+    const later = [...list, { ...reply([{ kind: 'text', text: 'fan.txt says: hello' }]), id: 'a3' }]
+    expect(shownMessages(later, owner).flatMap(m => m.parts ?? [])).toEqual([
+      { kind: 'notice', text: REFUSED_THEN }, { kind: 'notice', text: 'piko had no key for llm for this message. It has one since.' },
+      { kind: 'text', text: 'fan.txt says: hello' },
+    ])
+    // Another failure is not a key line, and stays.
+    const other = [asked('u1'), { ...reply([{ kind: 'error', text: 'The model is overloaded.' }]), id: 'a1' }, { ...reply([{ kind: 'text', text: 'ok' }]), id: 'a2' }]
+    expect(shownMessages(other, owner)).toBe(other)
+  })
+
   it('puts the way out over the composer for the last reply only, as it failed on its key', () => {
     const owner = { name: 'llm', ours: true }
     expect(keyStopOf([reply([{ kind: 'error', text: UNREAD }])], owner)?.stop).toMatchObject({ kind: 'noKey', name: 'llm', ours: true })
     expect(keyStopOf([reply([{ kind: 'notice', text: REJECTED }, { kind: 'error', text: REJECTED }])], owner)?.stop).toMatchObject({ kind: 'noKey', refused: true, message: REFUSED })
+    // The refused message's words, for Retry.
+    expect(keyStopOf([{ id: 'u1', role: 'user', content: 'Read fan.txt' }, reply([{ kind: 'error', text: REJECTED }])], owner)?.stop).toMatchObject({ refused: true, retry: 'Read fan.txt' })
     // The person's own entry: piko's advice says it, no button.
     expect(keyStopOf([reply([{ kind: 'error', text: REJECTED }])], { name: 'mine', ours: false })).toBeUndefined()
     // A later message: the failure is behind it.

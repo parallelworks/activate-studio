@@ -1,7 +1,8 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PwCodeModelGroup } from '@parallelworks/piko'
 import { Button, Callout } from '@parallelworks/ui'
-import { watch } from '../live'
+import { readNow, watch } from '../live'
+import { accountsHref } from '../accounts'
 import { PIKO_OFFER_EVENT, type PikoOffer, usePikoOffer } from './pikoOffer'
 
 /**
@@ -172,7 +173,9 @@ export async function moveChat(conversationId: string, model: string, to?: strin
 export type EndpointStop =
   | { kind: 'moved'; session?: string; name: string; wasName?: string; was: string; now: string; to: string; message: string }
   | { kind: 'signIn'; message: string }
-  | { kind: 'noKey'; name: string; ours: boolean; message: string; refused?: boolean }
+  // retry: the words of the message the endpoint refused, which Retry
+  // sends again.
+  | { kind: 'noKey'; name: string; ours: boolean; message: string; refused?: boolean; retry?: string }
 
 const stops = new Map<string, EndpointStop>()
 const stopListeners = new Set<() => void>()
@@ -186,6 +189,19 @@ export function setEndpointStop(conversationId: string | null | undefined, stop:
 
 export function clearEndpointStop(conversationId: string | null | undefined): void {
   if (conversationId && stops.delete(conversationId)) tellStops()
+}
+
+/** A key's way out taken away (a reply answered since): other stops stay. */
+export function clearKeyStop(key: string): void {
+  if (stops.get(key)?.kind === 'noKey') clearEndpointStop(key)
+}
+
+/** The key works again: the model's state under Status and in the corner
+ *  is asked for afresh, and piko's models and the chat's listing read
+ *  again (PIKO_OFFER_EVENT), so none still says the key is refused. */
+function keyWorks(): void {
+  void fetch('/api/ai/health?fresh=1').catch(() => {}).finally(() => { readNow('/api/ai/health').catch(() => {}) })
+  window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT))
 }
 
 /** A stop met by a session's own view, which knows its session, not its
@@ -229,44 +245,70 @@ const IN_COMPOSER = 'pwcode-notice pwcode-notice-flow'
  *  says so; a sign-in in the endpoint daemon's folder starts piko again
  *  with a new, empty one. In a session's view it is in the composer
  *  (inComposer); in the chat view, over the thread. */
-export function EndpointStopNotice({ conversationId, sessionId, inComposer }: { conversationId: string | null | undefined; sessionId?: string; inComposer?: boolean }) {
+export function EndpointStopNotice({ conversationId, sessionId, inComposer, onRetry }: {
+  conversationId: string | null | undefined; sessionId?: string; inComposer?: boolean
+  /** Sends a message again, as the composer does: whether the session took it. */
+  onRetry?: (text: string) => Promise<boolean>
+}) {
   const stop = useEndpointStop(conversationId, sessionId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => { setError('') }, [stop])
+  // The Studio's answer named Settings, Accounts as the way out.
+  const [accounts, setAccounts] = useState(false)
+  // The key given again and taken: the refused message may be sent again.
+  const [given, setGiven] = useState(false)
+  const retried = useRef(false)
+  useEffect(() => { setError(''); setAccounts(false); setGiven(false); retried.current = false }, [stop])
   if (!stop || !conversationId) return null
   const box = inComposer ? IN_COMPOSER : 'cred-banner pwcode-notice'
   const clear = () => { clearEndpointStop(conversationId); if (sessionId) clearEndpointStop(sessionKey(sessionId)) }
-  const run = async (url: string, body: unknown, after: () => void) => {
-    setBusy(true); setError('')
+  const run = async (url: string, body: unknown, after: () => void, keep = false) => {
+    setBusy(true); setError(''); setAccounts(false)
     try {
       const r = await fetch(url, { method: 'POST', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
-      const d = (await r.json().catch(() => ({}))) as Parameters<typeof endpointStopOf>[0] & { error?: string }
+      const d = (await r.json().catch(() => ({}))) as Parameters<typeof endpointStopOf>[0] & { error?: string; accounts?: boolean }
       // The list has another address by now: that one is said, and asked.
       const again = r.status === 409 ? endpointStopOf(d) : undefined
       if (again) { setEndpointStop(conversationId, again); return }
-      if (!r.ok) throw new Error(d?.error ?? `The Studio answered ${r.status}.`)
+      if (!r.ok) { setAccounts(!!d?.accounts); throw new Error(d?.error ?? `The Studio answered ${r.status}.`) }
       after()
-      clear()
+      if (keep) setGiven(true)
+      else clear()
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy(false) }
+  }
+  // Sends the refused message again, once: the notice goes when the
+  // session takes it.
+  const retry = async (text: string) => {
+    if (!onRetry || retried.current) return
+    retried.current = true
+    setBusy(true)
+    const took = await onRetry(text).catch(() => false)
+    setBusy(false)
+    if (took) clear()
+    else retried.current = false
   }
   if (stop.kind === 'noKey') {
     // piko could not read the endpoint's key (its Keychain item removed by
-    // hand): the Studio gives it again where it handed it over; an entry
-    // the person added is piko's own command's.
+    // hand), or the endpoint refused it: the Studio gives it again where it
+    // handed it over, and says it worked only once the endpoint lists its
+    // models with it ("check"); an entry the person added is piko's own
+    // command's. The refused message is sent again by Retry, once.
+    const again = stop.refused && stop.retry && onRetry ? stop.retry : ''
     return (
       <div className={box} data-testid="pwcode-endpoint-nokey">
-        <Callout variant="bar" tone="warning" title={stop.refused ? `${stop.name} refused piko's key` : `piko has no key for ${stop.name}`}>
+        <Callout variant="bar" tone={given ? 'success' : 'warning'} title={given ? `piko has the key for ${stop.name} again` : stop.refused ? `${stop.name} refused piko's key` : `piko has no key for ${stop.name}`}>
           {stop.refused || stop.ours
             // The title and the reply above say it; here is only the way
             // out, which for an entry of piko's own is its command.
             ? null
             : <p>piko has no key for {stop.name} on this computer now. Run <code>pw piko inference-servers auth {stop.name}</code></p>}
+          {error && <p role="alert">{error}</p>}
           <span className="pwcode-restart">
-            {stop.ours && <Button variant="secondary" size="sm" disabled={busy}
-              onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name }, () => {})}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}
+            {stop.ours && !given && <Button variant="secondary" size="sm" disabled={busy}
+              onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name, check: true }, keyWorks, !!again)}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}
+            {accounts && <Button variant="secondary" size="sm" onClick={() => { location.hash = accountsHref('endpoint') }}>Open Settings, Accounts</Button>}
+            {again && <Button variant={given ? 'secondary' : 'ghost'} size="sm" disabled={busy} onClick={() => void retry(again)}>Retry</Button>}
             <Button variant="ghost" size="sm" disabled={busy} onClick={clear}>Not now</Button>
-            {error && <span className="muted" role="alert">{error}</span>}
           </span>
         </Callout>
       </div>
