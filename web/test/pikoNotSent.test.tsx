@@ -33,7 +33,7 @@ function studio(messages: unknown[], asked: Asked = { streamed: [], dismissed: [
   // What the server keeps: a message sent with F's words (and files) names F sent
   // again; one put away is marked so.
   const record = () => {
-    const again = sent.includes('fail-me alpha') || (asked.streamed.length > 0 && !asked.streamSays.includes('event: error'))
+    const again = sent.includes('fail-me alpha') || (asked.streamed.length > 0 && asked.streamSays.includes('event: delta'))
     const kept = messages.map(m => {
       const x = m as { id: string }
       if (x.id === 'f1' && again) return { ...x, sentAgainAs: 'pwu-9' }
@@ -164,6 +164,18 @@ describe("a piko chat's message that did not reach piko", () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(asked.streamed).toHaveLength(1))
     await waitFor(() => expect(within(screen.getByRole('group', { name: 'Not sent' })).getByRole('button', { name: 'Retry' })).not.toBeDisabled())
+    expect(screen.getByRole('group', { name: 'Not sent' })).toBeInTheDocument()
+  }, 15000)
+
+  it('with files, stays where the stream closes with nothing said: it may never have left', async () => {
+    const asked: Asked = { streamed: [], dismissed: [], streamSays: '' }
+    studio(withFiles(), asked)
+    view()
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(asked.streamed).toHaveLength(1))
+    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Not sent' })).getByRole('button', { name: 'Retry' })).not.toBeDisabled())
+    await new Promise(r => setTimeout(r, 300))
     expect(screen.getByRole('group', { name: 'Not sent' })).toBeInTheDocument()
   }, 15000)
 
