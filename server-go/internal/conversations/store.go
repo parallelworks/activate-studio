@@ -728,6 +728,16 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 		}
 	}
 	studios := c.PWCode == nil
+	// A message kept as not sent after another of the person's not sent
+	// waited behind it, for a reply that failed: it was not sent, and was
+	// not stopped either.
+	unsentUser := map[string]bool{}
+	for _, m := range c.Messages {
+		if m.Role == "user" && m.Unsent {
+			unsentUser[m.ID] = true
+		}
+	}
+	heldBehind := func(m Message) bool { return m.ParentID != nil && unsentUser[*m.ParentID] }
 	mark := func(m Message) (errText string, notSent bool) {
 		if m.Role != "user" {
 			return "", false
@@ -735,7 +745,7 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 		if m.Unsent && m.SentAgainAs != "" && slices.ContainsFunc(c.Messages, func(x Message) bool { return x.ID == m.SentAgainAs }) {
 			return "", true
 		}
-		if !parents[m.ID] {
+		if !parents[m.ID] && !(m.Unsent && studios && heldBehind(m)) {
 			return NoReplyNote, false
 		}
 		if m.Unsent && studios {
