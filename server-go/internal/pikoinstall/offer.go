@@ -87,6 +87,9 @@ type Found struct {
 	Version string `json:"version,omitempty"`
 	// PikoVersion is the piko it carries, where its program says.
 	PikoVersion string `json:"pikoVersion,omitempty"`
+	// CannotRun is why it does not run, from the same run of pw as
+	// Version: "" where it runs or did not answer in time.
+	CannotRun string `json:"-"`
 }
 
 // Release is what Install would put here.
@@ -374,7 +377,8 @@ func (m *Module) offer(r *http.Request, adopt bool) (o Offer) {
 		}
 		return o
 	}
-	o = Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: versionOf(found)}}
+	v, why := runPW(found)
+	o = Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: v, CannotRun: why}}
 	_, o.Ours = m.ours(found)
 	// Whether a new terminal finds it: the line for its folder, and whether
 	// the Studio's line is in that file already.
@@ -419,7 +423,7 @@ func (m *Module) windowsOffer(r *http.Request, found string) Offer {
 		o.NotUsed = true
 		return o
 	}
-	o.Installed.Version = versionOf(found)
+	o.Installed.Version, o.Installed.CannotRun = runPW(found)
 	if m.Connected(r) {
 		o.State, o.SignIn = StateReady, "pw"
 		return o

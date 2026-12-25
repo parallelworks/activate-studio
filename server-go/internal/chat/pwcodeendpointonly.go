@@ -58,7 +58,7 @@ func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAn
 	switch {
 	case o.State == pikoinstall.StateNoModel || o.State == pikoinstall.StateEndpoint:
 		if !shown {
-			return pikoAnswer{why: engineStudioWhy, barred: true}, true
+			return pikoAnswer{why: m.notShownWhy(), barred: true}, true
 		}
 		return pikoAnswer{why: "piko has no endpoint of its own on this computer now, and this Studio is not signed in to ACTIVATE: give piko an endpoint in Settings, piko, or sign in with ACTIVATE.", barred: true}, true
 	case o.State != pikoinstall.StateReady || o.SignIn != "endpoint":
@@ -66,7 +66,7 @@ func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAn
 	case !shown:
 		// Ready, but new chats are the Studio's by the setting: the daemon
 		// is started by a message in a chat that has a piko session.
-		return pikoAnswer{why: engineStudioWhy, barred: true}, true
+		return pikoAnswer{why: m.notShownWhy(), barred: true}, true
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -85,6 +85,16 @@ func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAn
 // engineStudioWhy is why a new chat is not piko's where Engine is set to
 // the Studio and piko could answer on its endpoint.
 const engineStudioWhy = "New chats start with the Studio: Engine is set to The Studio in Settings, External access, What answers in Assistant."
+
+// notShownWhy is why piko is not offered to a viewer it could answer on a
+// Studio of one: Engine set to the Studio, else the assistant's AI off
+// (pikoinstall's Shown).
+func (m *Module) notShownWhy() string {
+	if m.eff().ChatEngine == engineStudio {
+		return engineStudioWhy
+	}
+	return AIOff
+}
 
 // pikoHereWhy is what is wrong with piko on this computer, as o (Look)
 // finds it, with what mends it: pw missing, a pw that cannot run, or one
@@ -106,11 +116,7 @@ func pikoHereWhy(o pikoinstall.Offer, shown bool) string {
 	}
 	path := o.Installed.Path
 	yours := " This pw is not one the Studio installed, so the Studio leaves it as it is."
-	if o.Installed.Version == "" {
-		what := pikoinstall.CannotRun(path)
-		if what == "" {
-			return ""
-		}
+	if what := o.Installed.CannotRun; what != "" {
 		why := "piko cannot start on this computer: the pw at " + path + " " + what + "."
 		switch {
 		case !o.Ours:

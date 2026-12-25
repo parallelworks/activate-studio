@@ -154,3 +154,39 @@ func TestMissingPWSaysInstallOnlyWhereOffered(t *testing.T) {
 		t.Fatalf("a notice was asked for: %.400s", sse)
 	}
 }
+
+// A pw that did not answer in time is not barred: the endpoint's daemon is
+// asked, as it was, with its own limits and words.
+func TestASlowPWIsNotCalledOneThatCannotRun(t *testing.T) {
+	o := pikoinstall.Offer{State: pikoinstall.StateReady, SignIn: "endpoint", Installed: &pikoinstall.Found{Path: "/opt/pw/bin/pw", Kind: "pw"}}
+	for _, shown := range []bool{true, false} {
+		if why := pikoHereWhy(o, shown); why != "" {
+			t.Fatalf("shown=%v: %q", shown, why)
+		}
+	}
+}
+
+// The setting's sentence is said only where the setting hides piko; with
+// the assistant's AI off, the reason is that.
+func TestNotShownSaysWhyItIsNotShown(t *testing.T) {
+	f, e := &fakePW{script: helloTurn}, &fakePW{script: helloTurn, model: "inference-server/lab/coder"}
+	m, base, _, _ := endpointOnlyBed(t, f, e, "", true)
+	m.A.Settings.Update(map[string]any{"aiEnabled": false})
+	m.forgetPWCodeAvailability("")
+	before, _ := e.took()
+	out := get(t, base+"/api/chat/engine")
+	if r := reasonOf(out); strings.Contains(r, "Engine is set") || out["pwcode"] == true {
+		t.Fatalf("AI off: %v", out)
+	}
+	if m.notShownWhy() != AIOff {
+		t.Fatalf("AI off: %q", m.notShownWhy())
+	}
+	if n, paths := e.took(); n != before {
+		t.Fatalf("AI off asked the endpoint daemon: %v", paths[before:])
+	}
+	m.A.Settings.Update(map[string]any{"aiEnabled": true})
+	studioEngine(m)
+	if m.notShownWhy() != engineStudioWhy {
+		t.Fatalf("Engine set to the Studio: %q", m.notShownWhy())
+	}
+}
