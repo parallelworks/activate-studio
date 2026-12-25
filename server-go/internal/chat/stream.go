@@ -136,6 +136,10 @@ type streamBody struct {
 	// Effort is the composer's reasoning effort for this turn; empty
 	// leaves it to the model (and chatTemplateKwargs).
 	Effort *string `json:"effort"`
+	// RetryOf is the failed message of the person's whose Retry, with
+	// messages after it, this turn's message is: a copy at the end of the
+	// chat, which stands for it from now on (conversations.RetriedAs).
+	RetryOf *string `json:"retryOf"`
 	// Engine is the composer's choice of what answers: "pwcode",
 	// "studio", an outside harness's id, or empty for the deployment's (pwcodechat.go).
 	Engine *string `json:"engine"`

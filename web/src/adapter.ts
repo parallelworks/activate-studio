@@ -149,6 +149,8 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
       conversationId: req.conversationId,
       userMessageId: req.userMessageId,
       parentMessageId: req.parentMessageId ?? null,
+      // The failed message a Retry at the end of the chat stands for.
+      retryOf: req.retryOf ?? null,
       allocation: req.allocation ?? null,
       labelScope: getLabelScope(),
       library: getChatLibrary(),

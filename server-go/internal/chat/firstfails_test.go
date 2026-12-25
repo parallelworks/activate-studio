@@ -402,3 +402,25 @@ func neverReached(t *testing.T) (*Module, string, *conversations.Conversation) {
 	}
 	return m, base, c
 }
+
+// A Retry the page held behind a reply that failed is kept as not sent,
+// and stands for the message it retries: that one is shown no more.
+func TestAHeldRetryKeptAsNotSentStandsForItsMessage(t *testing.T) {
+	m, base := pwModule(t, &fakePW{}, nil)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	conv := m.Conv.CreateWith(nil, "", []conversations.Message{
+		{ID: "u0", Role: "user", Content: sp("alpha one"), Timestamp: now},
+		{ID: "u1", Role: "user", Content: sp("bravo two"), Timestamp: now, Unsent: true, UnsentIn: "u1"},
+	}, nil).ID
+	b, _ := json.Marshal(map[string]any{"conversationId": conv, "id": "q1", "text": "alpha one", "unsent": true, "after": "u1", "retryOf": "u0"})
+	if code, out, _ := send(t, http.MethodPost, base+"/api/chat/steer", string(b)); code != 200 || out["kept"] != true {
+		t.Fatalf("keep: %d %v", code, out)
+	}
+	var got []string
+	for _, mm := range m.Conv.WithUnanswered(m.Conv.Get(conv)).Messages {
+		got = append(got, mm.Text())
+	}
+	if strings.Join(got, "|") != "bravo two|alpha one" {
+		t.Errorf("read back: %q", got)
+	}
+}

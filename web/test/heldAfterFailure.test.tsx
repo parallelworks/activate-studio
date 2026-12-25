@@ -1,7 +1,7 @@
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-type Q = { id: string; content: string; attachments?: unknown[] }
+type Q = { id: string; content: string; attachments?: unknown[]; retryOf?: string }
 type Msg = { id: string; role: string; content: string; error?: string | null }
 const chat = {
   id: 'c1' as string | undefined,
@@ -24,7 +24,7 @@ vi.mock('@parallelworks/ui/ai', () => ({
 import { SteerBridge, REREAD_AFTER_MS } from '../src/views/SteerBridge'
 
 // Each post waits until the test answers it.
-type Body = { id: string; text?: string; withdraw?: boolean; unsent?: boolean; after?: string; attachmentIds?: string[]; conversationId: string }
+type Body = { id: string; text?: string; withdraw?: boolean; unsent?: boolean; after?: string; attachmentIds?: string[]; retryOf?: string; conversationId: string }
 type Post = { body: Body; answer: (out: Record<string, unknown> | 'fail') => void }
 let posts: Post[]
 
@@ -147,5 +147,15 @@ describe('messages queued behind a first message that failed', () => {
     view.rerender(<SteerBridge />); await flush()
     expect(keeps()).toHaveLength(0)
     expect(chat.queued.map(q => q.id)).toEqual(['q2'])
+  })
+
+  it('posts no Retry queued while the reply ran to it, and keeps it with what it stands for where the reply failed', async () => {
+    chat.queued = [{ id: 'q2', content: 'zulu', retryOf: 'u0' }]
+    const view = render(<SteerBridge />)
+    await flush()
+    expect(steers()).toHaveLength(0)
+    fails(view)
+    await flush()
+    expect(keeps().map(p => p.body)).toEqual([{ conversationId: 'c1', id: 'q2', text: 'zulu', unsent: true, after: 'u1', afterText: 'alpha one', retryOf: 'u0' }])
   })
 })
