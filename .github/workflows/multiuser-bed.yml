@@ -2,10 +2,11 @@
 # a Studio at once, each with pw on their own machine and on the Studio's,
 # in different sign-in states and behind different TLS. On a pull request
 # that changes how the Studio reaches pw code, its tools or its libraries,
-# or the web code that shows those states, it runs the fast scenarios and a
-# Chromium walk; every night it runs all of them on main, and the walk in
-# WebKit too. It is not a required check: a scenario main does not pass yet
-# is marked in scenarios.py, and its fix removes the mark.
+# or who may open them, or the web code that shows those states, it runs
+# the fast scenarios and a Chromium walk; every night it runs all of them on
+# main, and the walk in WebKit too. It is not a required check: a scenario
+# main does not pass yet is marked in scenarios.py, and its fix removes the
+# mark.
 name: multiuser-bed
 on:
   pull_request:
@@ -21,6 +22,10 @@ on:
       - server-go/internal/userlibs/**
       - server-go/internal/updates/**
       - server-go/internal/extdb/**
+      - server-go/internal/index/**
+      - server-go/internal/posixaccess/**
+      - server-go/internal/foldergate/**
+      - server-go/internal/libapi/**
       - server-go/internal/remotepass/**
       - server-go/cmd/studio-remote/**
       - server-go/internal/pwstand/**
