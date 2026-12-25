@@ -1,5 +1,6 @@
 // First: the install event can fire before React renders.
 import './install'
+import { installRandomUUID } from './randomId'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { UIProvider, preloadMarkdown } from '@parallelworks/ui'
@@ -25,6 +26,9 @@ import '@parallelworks/ui/theme.css'
 import '@parallelworks/ui/logviewer.css'
 import './styles.css'
 
+// Before anything sends: a page at a plain http address has no
+// crypto.randomUUID, which the chat names each message with.
+installRandomUUID()
 keepShellInPlace()
 settleAfterKeyboard()
 // The app keeps to what is visible above an on-screen keyboard.

@@ -29,6 +29,7 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 		return
 	}
 	m.giveWaitingName(r, c, t)
+	m.notGone(c)
 	if strings.TrimSpace(text) == "" {
 		return
 	}
