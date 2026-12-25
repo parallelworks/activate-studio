@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
 import type { ChatMessage } from '@parallelworks/ui/ai'
-import { awaitsReply, endsStopped, lastTyped, STOPPED_ROW, stoppedTurnsOf, withoutTaken, withStopped } from '../src/pwcode/session/stoppedTurns'
+import { awaitsReply, endsStopped, lastTyped, STOPPED_ROW, stoppedTurnsOf, useKeptRecall, useStopSeen, withoutTaken, withStopped } from '../src/pwcode/session/stoppedTurns'
 
 const PIKO = 'piko · inference-server/stand/bed-coder'
 const msg = (id: string, role: string, content: string, parentId: string | null, more = {}) => ({ id, role, content, parentId, ...more })
@@ -94,6 +95,36 @@ describe('a stop seen in the feed', () => {
     // A failed turn's message still drawn where it was sent is not it.
     const failed = [{ text: 'Count them', shown: true }]
     expect(withoutTaken(failed, 'Count them')).toBe(failed)
+  })
+})
+
+describe("the composer's recall around a stop", () => {
+  type Taken = { text: string; shown?: boolean }
+  function composer(waiting: Taken[][]) {
+    const recall = { available: true, take: async () => waiting.shift() ?? [], placed: undefined }
+    const shown = view(['u1', 'user', 'Count them'])
+    return renderHook(() => {
+      const seen = useStopSeen(() => {}, shown)
+      return { onEvent: seen.onEvent, recall: useKeptRecall(recall as never, seen.stopped) }
+    })
+  }
+
+  it("gives back a message waiting with the stopped one's words as a Stop takes it, and lets go of the stopped one only", async () => {
+    // A message queued with the same words comes back as Stop takes back
+    // what waits, before the stop is seen; then the stopped one is given back.
+    const { result } = composer([[{ text: 'Count them' }], [{ text: 'Count them', shown: false }]])
+    expect(await result.current.recall.take()).toEqual([{ text: 'Count them' }])
+    act(() => { result.current.onEvent({ type: 'done', interrupted: true } as never) })
+    expect(await result.current.recall.take()).toEqual([])
+  })
+
+  it('lets go of the stopped one where it comes back with what else waits, and of nothing once the next turn starts', async () => {
+    const { result } = composer([[{ text: 'Count them', shown: false }, { text: 'Count them' }], [{ text: 'Count them', shown: false }]])
+    act(() => { result.current.onEvent({ type: 'done', interrupted: true } as never) })
+    expect(await result.current.recall.take()).toEqual([{ text: 'Count them' }])
+    act(() => { result.current.onEvent({ type: 'done', interrupted: true } as never) })
+    act(() => { result.current.onEvent({ type: 'turn_start' } as never) })
+    expect(await result.current.recall.take()).toEqual([{ text: 'Count them', shown: false }])
   })
 })
 
