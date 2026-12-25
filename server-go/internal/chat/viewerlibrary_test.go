@@ -16,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
 // A 1x1 PNG.
@@ -288,6 +289,15 @@ func hostBed(t *testing.T, mainFiles []string, libs [][3]string) func(args strin
 		"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, ".config"), "PW_API_KEY": "k-stand"}
 	cfg, _ := config.Load(func(k string) string { return env[k] })
 	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	// The library registry probes a tree in the background and writes
+	// what it found in INDEX_BASE (library-caps.json): it is closed before
+	// the folders go, as the server's stop closes it (libapi's builds.stop,
+	// which this bed does not register).
+	t.Cleanup(func() {
+		if !search.Of(a).Reg.Close(10 * time.Second) {
+			t.Error("the library registry's background work was still running 10 s after its close")
+		}
+	})
 	mux := http.NewServeMux()
 	kbpkg.Register(mux, a)
 	Register(mux, a)
