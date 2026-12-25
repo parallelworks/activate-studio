@@ -79,6 +79,12 @@ type handed struct {
 	// said it (SetChatModel): HandedModel picks it where the entry has it,
 	// after a restart too.
 	Chat string `json:"chat,omitempty"`
+	// Remaking: the Studio itself is making this entry again (remake), at
+	// URL once piko's remove is done; Pid is the piko command running for
+	// it, 0 for none. The add writes the row again without them, so a stop
+	// before then leaves them for the next start, which finishes the add.
+	Remaking bool `json:"remaking,omitempty"`
+	Pid      int  `json:"pid,omitempty"`
 }
 
 // TokenService is the credential-store service piko keeps an endpoint's
@@ -529,9 +535,19 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 		}
 		return err
 	}
+	if stopping("added") {
+		return errStopped
+	}
 	err := m.editHanded(func(all map[string]handed) bool {
 		if studio {
 			h.Chat = m.chatModelFor(all)
+			// The Studio has one entry of its endpoint: a remake of another
+			// name, left by a stop, is not finished after this one.
+			for other, o := range all {
+				if other != name && o.Studio && o.Remaking {
+					delete(all, other)
+				}
+			}
 		}
 		if studio && m.out {
 			// What was noted while the entry was out goes into it.
@@ -553,10 +569,12 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 func (m *Module) Remove(ctx context.Context, name string) error {
 	listMu.Lock()
 	defer listMu.Unlock()
-	return m.remove(ctx, name)
+	return m.remove(ctx, name, false)
 }
 
-func (m *Module) remove(ctx context.Context, name string) error {
+// remove is Remove under listMu; keep leaves the receipt's row of name, as
+// remake does while it makes the entry again.
+func (m *Module) remove(ctx context.Context, name string, keep bool) error {
 	all := m.readHanded()
 	h, ok := all[name]
 	list, err := m.Endpoints()
@@ -580,6 +598,9 @@ func (m *Module) remove(ctx context.Context, name string) error {
 		}
 	}
 	m.setSum(name, "")
+	if keep {
+		return nil
+	}
 	return m.editHanded(func(all map[string]handed) bool {
 		delete(all, name)
 		return true
@@ -644,6 +665,11 @@ func (m *Module) follow(ctx context.Context, r reading) error {
 	// is not the Studio's to follow, and nothing is done.
 	cur, h, ok := m.handedNow()
 	name := cur.Name
+	if !ok {
+		// The Studio's own remake of its entry that a stop, or a failed add,
+		// left between piko's remove and its add: finished.
+		name, h, ok = m.remakingGone()
+	}
 	if !ok || e == nil {
 		return nil
 	}
@@ -653,7 +679,18 @@ func (m *Module) follow(ctx context.Context, r reading) error {
 	if hostOf(e.URL) == "" {
 		return nil
 	}
+	if cur.Name == "" {
+		if h.Token != "" && e.Token == "" {
+			// The key it had is not one the Studio can read now (one not
+			// kept on disk, after a restart): left for a hand-over.
+			return nil
+		}
+		m.takeOut(name)
+		defer m.endOut()
+		return m.remake(ctx, name, *e, since, false)
+	}
 	if m.sumOf(name) == sumOf(*e) {
+		m.doneRemaking(name)
 		m.clearPending(since)
 		return nil
 	}
@@ -663,6 +700,7 @@ func (m *Module) follow(ctx context.Context, r reading) error {
 			return fmt.Errorf("piko still has the key from before: %w", err)
 		}
 		m.setSum(name, sumOf(*e))
+		m.doneRemaking(name)
 		m.clearPending(since)
 		return nil
 	}
@@ -675,15 +713,146 @@ func (m *Module) follow(ctx context.Context, r reading) error {
 	}
 	m.takeOut(name)
 	defer m.endOut()
-	if err := m.remove(ctx, name); err != nil {
+	return m.remake(ctx, name, *e, since, true)
+}
+
+// remake makes the Studio's entry name again as e: piko's remove, where
+// piko's list has it (there), then piko's add. Before the remove, the
+// receipt's row says that the Studio itself is making the entry again
+// (Remaking), and keeps the piko command running for it (Pid); after the
+// remove, the address it is made at. The row stays through the remove,
+// and add writes it again without them. So a stop between the two, or a
+// piko command that ends after the Studio has stopped, leaves the row for
+// the next start, which finishes the add (FollowAtStart). An entry gone
+// from piko's list with no such row (removed in a terminal) is never made
+// again by itself.
+func (m *Module) remake(ctx context.Context, name string, e StudioEndpoint, since uint64, there bool) error {
+	if err := m.editRow(name, func(h *handed) { h.Remaking = true }); err != nil {
 		return fmt.Errorf("piko still has this endpoint as it was before: %w", err)
 	}
-	if err := m.add(ctx, name, *e, true); err != nil {
+	if stopping("remake") {
+		return errStopped
+	}
+	running := whenStarted(ctx, func(pid int) { m.editRow(name, func(h *handed) { h.Pid = pid }) })
+	if there {
+		if err := m.remove(running, name, true); err != nil {
+			m.editRow(name, func(h *handed) { h.Pid = 0 })
+			return fmt.Errorf("piko still has this endpoint as it was before: %w", err)
+		}
+	}
+	if err := m.editRow(name, func(h *handed) { h.URL, h.Pid = e.URL, 0 }); err != nil {
+		return fmt.Errorf("piko no longer has this endpoint: %w", err)
+	}
+	if stopping("removed") {
+		return errStopped
+	}
+	if err := m.add(running, name, e, true); err != nil {
+		m.editRow(name, func(h *handed) { h.Pid = 0 })
 		return fmt.Errorf("piko no longer has this endpoint: %w", err)
 	}
 	m.clearPending(since)
 	return nil
 }
+
+// editRow changes the receipt's row of name, where there is one.
+func (m *Module) editRow(name string, edit func(h *handed)) error {
+	return m.editHanded(func(all map[string]handed) bool {
+		h, ok := all[name]
+		if !ok {
+			return false
+		}
+		edit(&h)
+		all[name] = h
+		return true
+	})
+}
+
+// doneRemaking takes the remake's mark off the row of name, whose entry in
+// piko's list is the endpoint now: a stop came after piko's add and before
+// add wrote the row again.
+func (m *Module) doneRemaking(name string) {
+	if !m.readHanded()[name].Remaking {
+		return
+	}
+	if err := m.editRow(name, func(h *handed) { h.Remaking, h.Pid = false, 0 }); err != nil {
+		m.log("piko: the end of a change of its entry could not be noted", "error", err)
+	}
+}
+
+// remakingGone is the receipt's row of the Studio's entry that a remake
+// left with no entry of its name in piko's list, a removal not noted on it.
+// An entry of that name that the Studio did not make (one made in a
+// terminal since) is left as it is.
+func (m *Module) remakingGone() (string, handed, bool) {
+	list, err := m.Endpoints()
+	if err != nil {
+		return "", handed{}, false
+	}
+	for name, h := range m.readHanded() {
+		if !h.Studio || !h.Remaking || h.Remove {
+			continue
+		}
+		if slices.ContainsFunc(list, func(e Endpoint) bool { return e.Name == name }) {
+			continue
+		}
+		return name, h, true
+	}
+	return "", handed{}, false
+}
+
+// studioRow is the receipt's row of the Studio's entry, whether or not
+// piko's list has the entry.
+func (m *Module) studioRow() (string, handed, bool) {
+	for name, h := range m.readHanded() {
+		if h.Studio {
+			return name, h, true
+		}
+	}
+	return "", handed{}, false
+}
+
+// LeftoverWait is how long a start waits for a piko command that a stop
+// came during and that runs on (Pid), before it changes piko's entry.
+var LeftoverWait = 2 * time.Minute
+
+// waitLeftover waits while the piko command a stop came during still
+// runs: what it does to piko's list is done before the start reads it.
+// One still running after LeftoverWait is an error, and the row is left
+// for the next start.
+func (m *Module) waitLeftover(ctx context.Context) error {
+	name, h, ok := m.studioRow()
+	if !ok || h.Pid == 0 {
+		return nil
+	}
+	limit := time.Now().Add(LeftoverWait)
+	for stillRunning(h.Pid) {
+		if time.Now().After(limit) {
+			return fmt.Errorf("piko still has its entry as it was: a piko command from before the Studio stopped is still running (process %d)", h.Pid)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(leftoverPoll):
+		}
+	}
+	return m.editRow(name, func(x *handed) {
+		if x.Pid == h.Pid {
+			x.Pid = 0
+		}
+	})
+}
+
+// leftoverPoll is how often waitLeftover looks again.
+var leftoverPoll = 250 * time.Millisecond
+
+// stopAt, in tests, is a stop of the Studio at a point of a remake: true
+// ends the change there, as a stop would, writing nothing more.
+var stopAt func(point string) bool
+
+func stopping(point string) bool { return stopAt != nil && stopAt(point) }
+
+// errStopped ends a change at a test's stop (stopAt).
+var errStopped = errors.New("stopped here by the test")
 
 // RemoveHanded takes away the entry the Studio made of its own endpoint:
 // on the person's removal of that endpoint, and nothing else.
@@ -694,7 +863,7 @@ func (m *Module) RemoveHanded(ctx context.Context) error {
 	if name == "" {
 		return nil
 	}
-	if err := m.remove(ctx, name); err != nil {
+	if err := m.remove(ctx, name, false); err != nil {
 		return fmt.Errorf("piko still has this endpoint: %w", err)
 	}
 	return nil
@@ -821,13 +990,24 @@ func (m *Module) RemoveHandedLater() {
 func (m *Module) removeIfNoted(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	if err := m.waitLeftover(ctx); err != nil {
+		return err
+	}
 	listMu.Lock()
 	defer listMu.Unlock()
 	cur, h, ok := m.handedNow()
-	if !ok || !h.Remove {
+	if !ok {
+		// A remake a stop left with the entry out of piko's list: the
+		// removal noted on it wins, and nothing is made again.
+		if name, r, ok := m.studioRow(); ok && r.Remaking && r.Remove && !slices.ContainsFunc(m.listNow(), func(e Endpoint) bool { return e.Name == name }) {
+			return m.remove(ctx, name, false)
+		}
 		return nil
 	}
-	if err := m.remove(ctx, cur.Name); err != nil {
+	if !h.Remove {
+		return nil
+	}
+	if err := m.remove(ctx, cur.Name, false); err != nil {
 		return fmt.Errorf("piko still has this endpoint: %w", err)
 	}
 	return nil
@@ -1051,14 +1231,22 @@ func (m *Module) OlderKey(name string) bool {
 
 // FollowAtStart gives piko's entry a change of the Studio's endpoint that
 // a stop came before, once as the Studio starts, in the background: only
-// where one is noted as pending, and only where the Studio can read its
-// endpoint now, with a key if piko's entry has one (a key the Studio does
-// not keep on disk is not there after a restart). Else piko's entry is
-// left as it is and the note kept. Nothing noted, it runs no piko command
+// where one is noted as pending, or where the Studio was making the entry
+// again (remake), and only where the Studio can read its endpoint now,
+// with a key if piko's entry had one (a key the Studio does not keep on
+// disk is not there after a restart). Else piko's entry is left as it is
+// and the note kept. A piko command the stop came during and that still
+// runs is waited for first (waitLeftover): the entry may still be in
+// piko's list as the start begins and go when that command ends. A
+// removal noted wins (RemoveNoted). Nothing noted, it runs no piko command
 // and writes nothing.
 func (m *Module) FollowAtStart(get func() *StudioEndpoint) {
-	_, h, ok := m.handedNow()
-	if !ok || !h.Pending || h.Remove {
+	_, h, there := m.handedNow()
+	_, row, ok := m.studioRow()
+	switch {
+	case ok && row.Remaking && !row.Remove:
+		h = row
+	case !there || !h.Pending || h.Remove:
 		return
 	}
 	r := m.read(get)
@@ -1066,7 +1254,13 @@ func (m *Module) FollowAtStart(get func() *StudioEndpoint) {
 	if e == nil || e.Why != "" || hostOf(e.URL) == "" || (h.Token != "" && e.Token == "") {
 		return
 	}
-	m.followLater(func() reading { c := *e; return reading{e: &c, since: r.since} })
+	m.later(false, func(ctx context.Context) error {
+		if err := m.waitLeftover(ctx); err != nil {
+			return err
+		}
+		c := *e
+		return m.followWhenIdle(ctx, reading{e: &c, since: r.since})
+	})
 }
 
 // sumOf is what an endpoint handed to piko is, for telling a change: kept
@@ -1178,13 +1372,30 @@ func (m *Module) runPikoAll(ctx context.Context, limit time.Duration, stdin stri
 	ownSession(cmd)
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
-	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+	err := cmd.Start()
+	if err == nil {
+		if f, ok := ctx.Value(startedKey{}).(func(int)); ok {
+			f(cmd.Process.Pid)
+		}
+		err = cmd.Wait()
+	}
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if ctx.Err() != nil {
 			return "", "", fmt.Errorf("piko did not answer within %s: %s: %w", limit, strings.Join(args[:1], " "), context.DeadlineExceeded)
 		}
 		return out.String(), errs.String(), fmt.Errorf("piko refused it: %s", lastLine(out.String()+errs.String(), err))
 	}
 	return out.String(), errs.String(), nil
+}
+
+// startedKey is the context key of a func a piko command calls with its
+// process id once it runs (whenStarted).
+type startedKey struct{}
+
+// whenStarted is ctx with f, which a piko command run with it calls with
+// its process id once it runs.
+func whenStarted(ctx context.Context, f func(pid int)) context.Context {
+	return context.WithValue(ctx, startedKey{}, f)
 }
 
 // commandEnv is what a piko command the Studio runs is given: what the
@@ -1600,4 +1811,10 @@ func (m *Module) CheckEntry(ctx context.Context, name string) (string, bool) {
 		}
 	}
 	return host + " lists no model. Check the endpoint in Settings, Accounts.", false
+}
+
+// listNow is piko's list, empty where it cannot be read.
+func (m *Module) listNow() []Endpoint {
+	list, _ := m.Endpoints()
+	return list
 }
