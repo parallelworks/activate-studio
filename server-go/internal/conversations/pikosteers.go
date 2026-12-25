@@ -43,6 +43,9 @@ type PikoSteer struct {
 	// Attachments are the files of a message the page held, kept with it
 	// as not sent (the page shows them as a message's attachments).
 	Attachments json.RawMessage `json:"attachments,omitempty"`
+	// Queued is a steer the Studio assistant's reply refused as too long
+	// for its model: kept as not sent, its message is Queued.
+	Queued bool `json:"queued,omitempty"`
 }
 
 // QueuedNote begins the note of a message the page held while a reply
@@ -194,7 +197,7 @@ func (s *Store) SteerUnsent(conversationID string, p PikoSteer) string {
 		return id
 	}
 	msg := Message{ID: id, Role: "user", Content: strp(p.Text), Timestamp: p.At, Unsent: true, UnsentIn: id, PicturesLeft: p.Pictures, Attachments: p.Attachments,
-		Queued: c.PWCode == nil && strings.HasPrefix(p.Note, QueuedNote)}
+		Queued: p.Queued}
 	if msg.Timestamp == "" {
 		msg.Timestamp = iso(s.now())
 	}

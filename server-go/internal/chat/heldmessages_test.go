@@ -734,7 +734,7 @@ func modelAsked(t *testing.T, gw *fakeGateway) string {
 // queued), the chat does not.
 func TestARefusedSteerThePageDidNotSendIsKeptNotSent(t *testing.T) {
 	long := "LONG " + strings.Repeat("x ", 60000) + "END"
-	for _, tc := range []string{"page went", "page sent it", "taken back", "stopped"} {
+	for _, tc := range []string{"page went", "page sent it", "page sent it late", "retried", "taken back", "stopped"} {
 		t.Run(tc, func(t *testing.T) {
 			m, srv, gw, _ := newTestModule(t, map[string]string{"CHAT_MODEL_WINDOWS": `{"test-model":30000}`})
 			m.pw.mu.Lock()
@@ -780,15 +780,32 @@ func TestARefusedSteerThePageDidNotSendIsKeptNotSent(t *testing.T) {
 				t.Fatalf("not refused: %.300s", sse)
 			}
 			end()
-			if tc == "page sent it" {
-				// The page's queue after the reply: the refused one, then the
-				// turn's own.
+			// The page's queue after the reply: the refused one, then the
+			// turn's own; late, where the page was on another chat until the
+			// chat had kept it.
+			sendQueue := func() {
 				queued := map[string]any{"role": "user", "content": long, "id": heldID(4), "parent_id": lastReplyID(t, m, "c1")}
 				post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u5", "parentMessageId": heldID(4),
 					"messages": []any{userMsg("message 1"), replyMsg("the first reply"), userMsg("message 3"), replyMsg("Done."), queued, userMsg("next")}})
 			}
+			if tc == "page sent it" {
+				sendQueue()
+			}
 			time.Sleep(150 * time.Millisecond)
 			settle(m)
+			switch tc {
+			case "page sent it late":
+				sendQueue()
+				settle(m)
+			case "retried":
+				// Retry on the kept one, as the ui sends it: its words, a new
+				// id, its parent.
+				c := m.Conv.Get("c1")
+				kept := c.Messages[len(c.Messages)-1]
+				post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u7", "parentMessageId": deref(kept.ParentID),
+					"messages": []any{userMsg("message 1"), replyMsg("the first reply"), userMsg("message 3"), replyMsg("Done."), userMsg(long)}})
+				settle(m)
+			}
 			got := theirs(t, srv.URL, "c1")
 			n := 0
 			for _, s := range got {
@@ -796,11 +813,14 @@ func TestARefusedSteerThePageDidNotSendIsKeptNotSent(t *testing.T) {
 					n++
 				}
 			}
-			want := map[string]int{"page went": 1, "page sent it": 1, "taken back": 0, "stopped": 0}[tc]
+			want := map[string]int{"page went": 1, "page sent it": 1, "page sent it late": 1, "retried": 1, "taken back": 0, "stopped": 0}[tc]
 			if n != want {
 				t.Fatalf("the long message stands %d times, want %d: %q", n, want, short(got))
 			}
-			if tc == "page sent it" && got[len(got)-2] != strings.TrimSpace(long) {
+			if (tc == "page sent it" || tc == "page sent it late") && got[len(got)-2] != strings.TrimSpace(long) {
+				t.Errorf("the page's copy is not the one that stands: %q", short(got))
+			}
+			if tc == "retried" && got[len(got)-1] != strings.TrimSpace(long) {
 				t.Errorf("the page's copy is not the one that stands: %q", short(got))
 			}
 			if tc == "page went" {

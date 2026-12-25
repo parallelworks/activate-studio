@@ -286,6 +286,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 	if id == "" {
 		id = UUID()
 	}
+	parentID = dropQueued(c, content, attachments)(parentID)
 	// A Retry at the end of the chat of a message that was not sent: that
 	// message stays where it was, as history, and names its copy.
 	for i := range c.Messages {
@@ -300,6 +301,34 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 	}
 	c.UpdatedAt = now
 	s.persist()
+}
+
+// dropQueued takes out of c the first message kept as not sent from the
+// chat's queue (Queued) with these words and files: the page sent it after
+// all (it was on another chat as the reply ended), or its Retry did, so it
+// stands once, where it was sent. What hung under it hangs under its
+// parent. It answers the parent to use for one that named it.
+func dropQueued(c *Conversation, content string, attachments json.RawMessage) func(*string) *string {
+	i := slices.IndexFunc(c.Messages, func(m Message) bool {
+		return m.Role == "user" && m.Unsent && m.Queued && m.SentAgainAs == "" &&
+			strings.TrimSpace(m.Text()) == strings.TrimSpace(content) && sameAttachments(m.Attachments, attachments)
+	})
+	if i < 0 {
+		return func(p *string) *string { return p }
+	}
+	gone, up := c.Messages[i].ID, c.Messages[i].ParentID
+	lift := func(p *string) *string {
+		if p != nil && *p == gone {
+			return up
+		}
+		return p
+	}
+	c.Messages = slices.Delete(c.Messages, i, i+1)
+	for j := range c.Messages {
+		c.Messages[j].ParentID = lift(c.Messages[j].ParentID)
+	}
+	c.ActiveBranchID = lift(c.ActiveBranchID)
+	return lift
 }
 
 // answered reports whether a message hangs under the message id.

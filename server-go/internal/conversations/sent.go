@@ -55,6 +55,13 @@ func (s *Store) RecordSent(conversationID, ownID, ownContent string, parentID *s
 	defer s.mu.Unlock()
 	now := iso(s.now())
 	c := s.ownedChat(conversationID, owner, now)
+	// One the chat kept as not sent from its queue, sent now after all.
+	dropped := false
+	for _, m := range sent {
+		n := len(c.Messages)
+		parentID = dropQueued(c, m.Content, m.Attachments)(parentID)
+		dropped = dropped || len(c.Messages) < n
+	}
 	has := func(id string) bool {
 		return slices.ContainsFunc(c.Messages, func(m Message) bool { return m.ID == id })
 	}
@@ -64,7 +71,7 @@ func (s *Store) RecordSent(conversationID, ownID, ownContent string, parentID *s
 		kept = append(kept, id)
 	}
 	defer func() {
-		if len(kept) > 0 {
+		if len(kept) > 0 || dropped {
 			c.UpdatedAt = now
 			s.persist()
 		}

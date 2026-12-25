@@ -265,7 +265,7 @@ func (m *Module) keepQueued(r *http.Request, convID, msgID string) {
 	if after == "" {
 		after = msgID
 	}
-	m.keepSteers(r, convID, turn, after, left)
+	m.keepSteers(r, convID, turn, after, left, false)
 }
 
 // keepRefusedSteers keeps, as the Studio assistant's reply to msgID ends,
@@ -279,13 +279,13 @@ func (m *Module) keepRefusedSteers(r *http.Request, convID, msgID string) {
 	if len(left) == 0 || errors.Is(r.Context().Err(), context.Canceled) {
 		return
 	}
-	m.keepSteers(r, convID, "", msgID, left)
+	m.keepSteers(r, convID, "", msgID, left, true)
 }
 
 // keepSteers keeps steers that waited for a reply (in turn, after the
 // message after) until the page sends them, or else as messages not sent
-// (settleQueued, a moment later).
-func (m *Module) keepSteers(r *http.Request, convID, turn, after string, left []conversations.Steer) {
+// (settleQueued, a moment later); refused, those the reply refused.
+func (m *Module) keepSteers(r *http.Request, convID, turn, after string, left []conversations.Steer, refused bool) {
 	c := m.Conv.Get(convID)
 	if c == nil {
 		return
@@ -303,7 +303,7 @@ func (m *Module) keepSteers(r *http.Request, convID, turn, after string, left []
 			continue
 		}
 		m.Conv.AddPikoSteer(convID, conversations.PikoSteer{Session: session, Note: queuedNote + q.ID, Turn: turn, After: after,
-			At: m.Conv.Now(), Text: q.Text, Owner: owner})
+			At: m.Conv.Now(), Text: q.Text, Owner: owner, Queued: refused})
 	}
 	grace := m.queueGrace()
 	m.pw.mu.Lock()
