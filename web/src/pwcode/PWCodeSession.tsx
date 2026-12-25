@@ -273,6 +273,8 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
 /** What a command typed in the composer opens here in place of being sent. */
 const PANELS = ['models', 'claude'] as const
 const NO_CARDS: Unsent[] = []
+// The reply running now, as turnFailure.ts draws it.
+const LIVE = { live: true }
 
 function SessionPane({ conversationId, machine, sessionId, username, notes, settingsExtra, first, onMoved }: PWCodeSessionProps) {
   const [note, setNote] = useState('')
@@ -510,13 +512,24 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const keyOurs = keyOlder || endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
   const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}) } : undefined), [keyEntry, keyOurs, keyOlder])
   const kept = keptWords.kept
+  // They belong to the reply running as piko took them back: a turn that
+  // ended without its reply keeps them on that reply, by its id, also once
+  // another turn follows, and nowhere where piko did not keep the reply.
+  const streamingId = streaming?.id
+  const [keptReply, setKeptReply] = useState<{ id: string; text: string } | null>(null)
+  useEffect(() => {
+    if (!streamingId) return
+    if (kept) setKeptReply(was => (was?.id === streamingId && was.text === kept ? was : { id: streamingId, text: kept }))
+    else setKeptReply(was => (was?.id === streamingId ? null : was))
+  }, [streamingId, kept])
+  // The line over the message box says why the last turn did not finish.
+  const endTold = !!(detail && unfinished && !running && pikoKeptItSilently(transcript?.messages, unfinished.text))
   const shownMessages = useMemo(() => {
     const list = withoutCarried(stored ?? withEarlier(withoutClaimed(messages, claimed), record, owed))
-    // A turn that ended without its reply keeps them on its last reply.
-    const ended = !streaming && kept && list?.length ? [...list.slice(0, -1), withKeptWords(list.at(-1)!, kept)] : list
-    return drawnMessages(ended, owner)
-  }, [stored, messages, claimed, record, owed, owner, streaming, kept])
-  const shownStreaming = useMemo(() => shownMessage(withKeptWords(streaming, kept), owner), [streaming, kept, owner])
+    const withKept = keptReply && list ? list.map(m => (m.id === keptReply.id ? withKeptWords(m, keptReply.text) : m)) : list
+    return drawnMessages(withKept, owner, endTold)
+  }, [stored, messages, claimed, record, owed, owner, keptReply, endTold])
+  const shownStreaming = useMemo(() => shownMessage(withKeptWords(streaming, kept), owner, LIVE), [streaming, kept, owner])
   useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
   // Voice mode's way into this chat (voice/answer.ts): the person's words
   // go out as this composer sends a message, and the reply is read from

@@ -12,7 +12,8 @@ export interface FeedEvent { type: string; content?: string }
  *  words of a try piko took back, kept on screen while it tries again
  *  (kept): until the next try streams words of its own, or does anything
  *  else of a reply, or the turn ends with its reply. A turn that ends
- *  without one (stopped, or failed) keeps them. */
+ *  without one (stopped, or failed) keeps them, until the next turn: the
+ *  session view keeps them on that reply from then (PWCodeSession). */
 export interface KeptWords { words: string; kept: string | null }
 
 export const NO_KEPT_WORDS: KeptWords = { words: '', kept: null }
@@ -31,6 +32,9 @@ export function keepWords(s: KeptWords, ev: FeedEvent): KeptWords {
     case 'error':
       return s.words ? { ...s, words: '' } : s
     case 'done':
+      // A turn that ended without its reply (stopped, or failed) keeps
+      // them: a done with no words of its own after the try taken back.
+      return s.kept !== null && !s.words && !ev.content ? s : s === NO_KEPT_WORDS ? s : NO_KEPT_WORDS
     case 'user_message':
     case 'turn_start':
       return s === NO_KEPT_WORDS ? s : NO_KEPT_WORDS
