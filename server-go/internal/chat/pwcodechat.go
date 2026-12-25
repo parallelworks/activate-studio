@@ -1225,6 +1225,13 @@ func contextBetween(c *conversations.Conversation, after, upto string, current .
 		if slices.Contains(current, mm.ID) || mm.Unsent || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
 			continue
 		}
+		// A message of the person's that is part of one of the session's
+		// turns (a steer it took, or another message its history gave the
+		// chat) is one the session has, wherever it stands now: as a turn
+		// ends, the chat has it before it notes the session saw it.
+		if start > 0 && mm.Role == "user" && mm.PikoTurn != "" {
+			continue
+		}
 		who := "The person"
 		if mm.Role == "assistant" {
 			who = "The Studio"
@@ -2088,10 +2095,16 @@ func (t *pwTurn) finish() {
 	if last != nil {
 		parent = last
 	}
+	if turnSettling != nil {
+		turnSettling(t.convID, "filled")
+	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: parent, Timestamp: nowISO(),
 		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: finish,
 	})
+	if turnSettling != nil {
+		turnSettling(t.convID, "recorded")
+	}
 	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) {
 		l.LastMessage = messageID
 		// The reply is the chat's last message, and the chat lacks
@@ -2108,6 +2121,11 @@ func (t *pwTurn) finish() {
 		t.res.end()
 	}
 }
+
+// turnSettling, set by tests only, is called as a turn's end puts its
+// messages in the chat ("filled") and records its reply ("recorded"),
+// before the chat says the session has seen them.
+var turnSettling func(convID, stage string)
 
 // sliceRunes is s cut to n runes.
 func sliceRunes(s string, n int) string {

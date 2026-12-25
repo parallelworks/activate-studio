@@ -3,9 +3,11 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -343,6 +345,92 @@ func TestASteeredMessageAndOneSentBeforeTheSession(t *testing.T) {
 	if got, beside := thread(b.m, conv); got != want || beside != 0 {
 		t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
 	}
+}
+
+// A message sent before the session was made, and so held until the
+// session's first turn ends, tells piko nothing it has already taken: not
+// a steer piko took into that turn (which its history gave the chat), and
+// not the turn's reply. The message works out what it tells piko just
+// after the first turn's end put the steer in the chat ("filled"), or
+// recorded the reply ("recorded"), before the chat notes piko has seen them.
+func TestAMessageHeldForTheFirstTurnRecapsNothingPikoTook(t *testing.T) {
+	for _, stage := range []string{"filled", "recorded"} {
+		t.Run(stage, func(t *testing.T) {
+			reached, release := make(chan struct{}), make(chan struct{})
+			held, letGo := make(chan struct{}), make(chan struct{})
+			var once, holdOnce, goOnce sync.Once
+			var armed atomic.Bool
+			var checks atomic.Int32
+			var told atomic.Value
+			b := newStandBedOn(t, func(h http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if armed.Load() && r.Method == http.MethodPost && r.URL.Path == "/v1/sessions" {
+						once.Do(func() { close(reached); <-release })
+					}
+					// The second message's check of the session, which comes
+					// before it works out what to tell piko, waits.
+					if armed.Load() && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/mcp") && checks.Add(1) == 2 {
+						holdOnce.Do(func() { close(held) })
+						<-letGo
+					}
+					if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/messages") {
+						body, _ := io.ReadAll(r.Body)
+						r.Body = io.NopCloser(bytes.NewReader(body))
+						if text := jsonv.String(jsonv.Path(mustDecode(body), "text")); strings.HasSuffix(text, "and two") {
+							told.Store(text)
+						}
+					}
+					h.ServeHTTP(w, r)
+				})
+			})
+			if err := os.MkdirAll(b.m.A.Cfg.KBRoot, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			conv := b.m.Conv.Create(nil, "").ID
+			// As the first turn's end reaches the stage, the second message
+			// goes on, and is sent, before the end goes further.
+			turnSettling = func(convID, at string) {
+				if convID != conv || at != stage {
+					return
+				}
+				goOnce.Do(func() {
+					close(letGo)
+					for end := time.Now().Add(5 * time.Second); told.Load() == nil && time.Now().Before(end); {
+						time.Sleep(10 * time.Millisecond)
+					}
+				})
+			}
+			t.Cleanup(func() { turnSettling = nil })
+			armed.Store(true)
+			_, ended1 := streamFor(t, b.base, conv, "take 3s tide one")
+			awaitClose(t, reached, "the session being made")
+			_, ended2 := streamFor(t, b.base, conv, "and two", "userMessageId", "u2", "parentMessageId", "u1",
+				"messages", []any{map[string]any{"role": "user", "content": "take 3s tide one"}, map[string]any{"role": "user", "content": "and two"}})
+			time.Sleep(200 * time.Millisecond)
+			close(release)
+			until(t, "the chat's session", func() bool { c := b.m.Conv.Get(conv); return c.PWCode != nil && c.PWCode.Session != "" })
+			b.conv, b.session = conv, b.m.Conv.Get(conv).PWCode.Session
+			awaitClose(t, held, "the second message held at its check of the session")
+			b.running(t)
+			b.steer(t, "steered three")
+			b.view(t, http.MethodPost, "/direction/now", map[string]any{})
+			awaitClose(t, ended1, "end of the first request")
+			awaitClose(t, ended2, "end of the second request")
+			b.ended(t)
+			if got, _ := told.Load().(string); got != "and two" {
+				t.Fatalf("piko was told %q, want only the new message", got)
+			}
+			want := "take 3s tide one | steered three | Answer to: steered three | and two | Answer to: and two"
+			if got, beside := thread(b.m, conv); got != want || beside != 0 {
+				t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
+			}
+		})
+	}
+}
+
+func mustDecode(b []byte) any {
+	v, _ := jsonv.Decode(b)
+	return v
 }
 
 // The chat as the Studio reads it again at a restart.

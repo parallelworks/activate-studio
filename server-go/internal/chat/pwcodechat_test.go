@@ -439,6 +439,25 @@ func TestPWCodeSessionHearsWhatItMissed(t *testing.T) {
 	}
 }
 
+// A message of the person's that the session took into one of its turns
+// (its history gave it to the chat) is not told to that session again,
+// wherever the chat has it; a new session hears it with the rest.
+func TestPWCodeSessionIsNotToldWhatItTook(t *testing.T) {
+	c := &conversations.Conversation{Messages: []conversations.Message{
+		{ID: "u1", Role: "user", Content: sp("first question"), PikoTurn: "t1"},
+		{ID: "a1", Role: "assistant", Content: sp("piko's answer")},
+		{ID: "s1", Role: "user", Content: sp("steered in"), PikoTurn: "t1"},
+		{ID: "u2", Role: "user", Content: sp("second question")},
+		{ID: "u3", Role: "user", Content: sp("third")},
+	}, PWCode: &conversations.PWCodeLink{LastMessage: "a1"}}
+	if got := pwcodeContext(c, false, "u3"); !strings.Contains(got, "The person: second question") || strings.Contains(got, "steered in") {
+		t.Errorf("%q", got)
+	}
+	if all := pwcodeContext(c, true, "u3"); !strings.Contains(all, "steered in") || !strings.Contains(all, "first question") {
+		t.Errorf("a new session hears everything: %q", all)
+	}
+}
+
 func TestPWCodeApprovalReachesTheChatAndIsAnswered(t *testing.T) {
 	f := &fakePW{script: []map[string]any{
 		{"type": "tool_start", "name": "Bash", "args": `{"command":"date"}`, "callId": "c1"},
