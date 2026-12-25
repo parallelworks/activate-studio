@@ -202,6 +202,14 @@ func (m *Module) viewGone(ctx context.Context, r *http.Request, c *conversations
 	return pwErr(409, line)
 }
 
+// notGone is for chat c, whose session took a message: what a view was
+// told while pw code did not have the session (viewGone) is not so now.
+func (m *Module) notGone(c *conversations.Conversation) {
+	if c.PWCode != nil && (c.PWCode.Gone != "" || c.PWCode.Moved) {
+		m.changeLink(c, func(l *conversations.PWCodeLink) { l.Gone, l.Moved = "", false })
+	}
+}
+
 // machineSite is the platform's machine id as the Studio names it: its
 // name, and the cluster site its sessions run on for this Studio's chats
 // (the cluster the Studio runs beside, else the machine's name).
