@@ -825,7 +825,9 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 				}
 			})
 		}
-		if told && c.PWCode.LastMessage == "" {
+		// The chat's earlier turns owed to a session that took it over go
+		// with this message too.
+		if (told || owed != "") && c.PWCode.LastMessage == "" {
 			m.nameTold(r, c, t, sentText)
 		}
 		m.recordSent(r, c, t, sentText, sendID, lastSeq, v)

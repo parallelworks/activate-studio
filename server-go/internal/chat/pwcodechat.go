@@ -1639,7 +1639,9 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		})
 	}
 	// One continued from elsewhere has its name already.
-	if told != "" && link.LastMessage == "" {
+	// One that takes over the chat gets its earlier turns too (carried),
+	// which pw code would name it after.
+	if (told != "" && link.LastMessage == "") || (fresh && carried != "") {
 		m.nameTold(r, c, t, content)
 	}
 	turn.id = jsonv.String(jsonv.Path(sent, "turnId"))

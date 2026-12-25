@@ -106,8 +106,9 @@ func (m *Module) giveWaitingName(r *http.Request, c *conversations.Conversation,
 }
 
 // nameTold names a session whose first message brought the Studio's
-// instructions along (relayInstructions): pw code would name it after them,
-// so the Studio names it as its chat, after the person's own words.
+// instructions along (relayInstructions), or the chat's earlier turns to a
+// session that takes the chat over: pw code would name it after them, so
+// the Studio names it as its chat, after the person's own words.
 func (m *Module) nameTold(r *http.Request, c *conversations.Conversation, t *pwTarget, said string) {
 	now := m.Conv.Get(c.ID)
 	if now == nil || now.PWCode == nil {
