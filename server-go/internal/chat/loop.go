@@ -813,7 +813,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			}
 			if held != nil && st.viewer != nil && st.convID != "" {
 				id := parts[held.i].ID
-				messageID := "srv-" + strconv.FormatInt(time.Now().UnixMilli(), 10)
+				messageID := srvID()
 				turnMsgs := append([]llm.Message{}, (*messages)[st.baseLen:]...)
 				in := map[string]any{
 					"conversationId": st.convID, "messageId": messageID, "toolCallId": id, "tool": held.tool, "canonical": held.canonical,

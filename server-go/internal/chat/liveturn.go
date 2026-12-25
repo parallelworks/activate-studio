@@ -26,6 +26,9 @@ const replyLimit = 2 * time.Hour
 type liveTurn struct {
 	id     string
 	convID string
+	// msg is the message of the person's it answers ("" for a resumed
+	// approval's).
+	msg string
 	// who started it: only they stop it ("" when the Studio has no sign-in).
 	who    string
 	cancel context.CancelFunc
@@ -83,16 +86,26 @@ type liveTurns struct {
 	turns map[string]*liveTurn
 }
 
-func (l *liveTurns) begin(convID, who string, cancel context.CancelFunc) *liveTurn {
-	t := &liveTurn{id: "live-" + strconv.FormatInt(time.Now().UnixNano(), 36), convID: convID, who: who, cancel: cancel, done: make(chan struct{})}
+// begin keeps a new reply to msg as the conversation's; false, and none,
+// where msg is the message the reply running there answers already.
+func (l *liveTurns) begin(convID, msg, who string, cancel context.CancelFunc) (*liveTurn, bool) {
+	t := &liveTurn{id: "live-" + strconv.FormatInt(time.Now().UnixNano(), 36), convID: convID, msg: msg, who: who, cancel: cancel, done: make(chan struct{})}
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.turns == nil {
 		l.turns = map[string]*liveTurn{}
 	}
+	if old := l.turns[convID]; old != nil && msg != "" && old.msg == msg {
+		return nil, false
+	}
 	l.turns[convID] = t
-	l.mu.Unlock()
-	return t
+	return t, true
 }
+
+// answeringAlready is what a message gets that the conversation's running
+// reply answers already (a Retry of it while that reply runs on): the page
+// that sent it follows that reply by opening the chat again.
+const answeringAlready = "The Studio is still writing the reply to this message. Open this chat again to follow it."
 
 func (l *liveTurns) end(t *liveTurn) {
 	l.mu.Lock()
@@ -114,12 +127,19 @@ func (l *liveTurns) get(convID string) *liveTurn {
 // shows is kept for a page that opens the conversation meanwhile. A
 // reply outside a conversation has nowhere to be stored or followed, and
 // ends with its request.
-func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID string, answer func(r *http.Request) error) error {
+func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID, msg string, answer func(r *http.Request) error) error {
 	if convID == "" {
 		return answer(r)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), replyLimit)
-	t := m.live.begin(convID, userID(r), cancel)
+	t, ok := m.live.begin(convID, msg, userID(r), cancel)
+	if !ok {
+		// A second reply to the same message would take the first's place
+		// (its Stop and what a page follows), and both would be stored.
+		cancel()
+		res.event("error", reqbody.O("message", answeringAlready, "kind", "answering"))
+		return nil
+	}
 	res.setTap(t.record)
 	rr := r.WithContext(ctx)
 	go func() {
@@ -136,6 +156,9 @@ func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID string, an
 			ref := shortID()
 			m.A.Log.Error("chat stream failed", "err", err.Error(), "errorId", ref)
 			res.event("error", reqbody.O("message", fmt.Sprintf("The reply failed with an internal error (ref %s).", ref), "kind", "error"))
+		} else if !res.saidEnd() && ctx.Err() != nil {
+			// Ended by its context with nothing said of it: stopped.
+			res.event("done", reqbody.O("finishReason", "stopped", "model", nil))
 		}
 	}()
 	select {
