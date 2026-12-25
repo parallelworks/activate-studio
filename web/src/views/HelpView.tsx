@@ -94,9 +94,18 @@ const ASSISTANT_SLUG = 'chat'
 
 const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? ABOUT_SLUG : t === ASSISTANT ? ASSISTANT_SLUG : t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
 
+/** What answers a chat, once a part of Assistant's page. */
+export const CHOOSE_HELP_PAGE = 'Choose what answers: piko or the Studio'
+
+/** A chat's note on what answered it links "About switching" to Assistant's
+ *  address with note=engine (server-go chat engineNoteMark), kept chats
+ *  too; that part is a page of its own now. */
+const pageAsked = (slug: string) =>
+  slug === ASSISTANT_SLUG && /^#view=help:chat\?(?:.*&)?note=engine(?:&|$)/.test(location.hash) ? slugOf(CHOOSE_HELP_PAGE) : slug
+
 /** The guide's pages about pages AI features off removes. */
-// The pages a chat needs; piko's own were part of Assistant's.
-export const AI_HELP_PAGES = [ASSISTANT, 'A piko chat', 'Sign piko in on a machine', 'Agents']
+// The pages a chat needs; what answers it and piko's own were part of Assistant's.
+export const AI_HELP_PAGES = [ASSISTANT, CHOOSE_HELP_PAGE, 'A piko chat', 'Sign piko in on a machine', 'Agents']
 /** The guide's page about the Transfers page, shown where the server has it. */
 export const TRANSFERS_HELP_PAGE = 'Transfers'
 
@@ -106,7 +115,7 @@ export function HelpView() {
   const [stats, setStats] = useState<{ files?: number; dirs?: number; totalBytes?: number } | null>(null)
   const [idx, setIdx] = useState<IndexStatus | null>(null)
   const [active, setActive] = useState<string>('Overview')
-  const [pendingSlug, setPendingSlug] = useState<string | null>(() => location.hash.match(/^#view=help:([a-z0-9-]+)/)?.[1] ?? null)
+  const [pendingSlug, setPendingSlug] = useState<string | null>(() => { const slug = location.hash.match(/^#view=help:([a-z0-9-]+)/)?.[1]; return slug ? pageAsked(slug) : null })
 
   const goSection = (title: string) => {
     setActive(title)
@@ -134,7 +143,7 @@ export function HelpView() {
   useEffect(() => {
     const onSection = (e: Event) => {
       const d = (e as CustomEvent).detail as { view?: string; section?: string }
-      if (d?.view === 'help' && d.section) setPendingSlug(d.section)
+      if (d?.view === 'help' && d.section) setPendingSlug(pageAsked(d.section))
     }
     window.addEventListener('ade-view-section', onSection)
     const off = onWhatsNew(() => setActive(WHATS_NEW))

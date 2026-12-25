@@ -67,23 +67,7 @@ A picture, page or 3D model of a file in any of your libraries shows from the li
 - **Allocation**, beside a model your organization shares, is what it bills, with what that has spent; you can choose another.
 - **Effort**, beside the model, sets how long the model reasons before it answers. **Default** leaves it to the model; **Low**, **Medium**, **High**, **Extra high** and **Max** ask for less or more. Each conversation keeps its own, and a new chat starts with the last one you chose. A model without the setting answers as always. In a piko chat it is piko's own, from **Low** to **Max**, starting at piko's default: **High** unless that machine sets another.
 
-### Choose what answers: piko or the Studio
-
-The button at the top right, **piko** or **Studio**, names what answers the chat and changes it. Without an ACTIVATE sign-in, and with no other harness switched on, the Studio answers and there is no button. A chat that piko answered keeps the button where piko cannot answer any more, so **Studio** can take it on. With an ACTIVATE sign-in the menu always lists piko, greyed out with the reason where it cannot answer. Without a sign-in, once piko has an endpoint of yours (**Install and use my endpoint**), the menu lists piko too, and it answers only a chat you give it: **Done** in that dialog gives it the open chat, on the model the Studio uses where your endpoint has it, and a chat with messages says so in a line that names the model; **Studio** in the menu takes it back. piko then sends that chat to your endpoint and nowhere else. Where that piko cannot start, the menu keeps it, greyed out with why. Without a sign-in and with pw not on this computer, a message for piko says that piko is not installed, with **Install piko** in a notice at the top of the chat. A chat on the endpoint the Studio gave piko (**Install and use my endpoint**, or **Settings**, **piko**) goes there and nowhere else with an ACTIVATE sign-in too, and has no voice button and no link to piko on the web. With a sign-in, a chat on an endpoint you added to piko yourself is answered by your own piko, as before, with **Open in Code** and its web link; without one, by the Studio's piko for endpoints. That piko is not given your environment, so an endpoint you added with its key in a variable says so and sends nothing: give the key in **Settings**, **piko**, or keep it in a file. A chat stays with the piko it began with, whether you sign in or out later. If your endpoint refuses the key you gave the Studio, the dialog stops there and says so, with **Open Settings, Accounts**: put the right key there, and piko is given it as you save it, with nothing more to press in the dialog. The notice over the chat sends you to the same place. A key put right in Settings reaches piko and the chat's model list without a restart. If piko is installed but cannot start on this computer, the dialog says why and offers only **Close**, and **Settings**, **piko** says it too.
-
-- **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs no ACTIVATE account, only a model (see **Accounts**).
-- **piko** is the ACTIVATE agent harness. It answers in a piko session of yours that searches and reads the libraries with the Studio's tools, works in files, and runs the commands you approve. It is the default where the Studio runs under ACTIVATE and piko can be reached. On a Studio several people share it runs as you, once you sign in with ACTIVATE, and works in your own space. It was called pw code before. Its commands in a terminal still start with `pw code`, which every version of pw takes; from pw 8.3.0, `pw piko` does the same.
-- **URSA** is an open source agent harness for scientific work, in preview. It is listed once someone switches it on in **Settings**, **Feature previews**, (see **Use URSA** below). On a Studio with sign-in only the person the Studio runs as can choose it.
-
-A conversation keeps what answered it last, in any browser, until you switch it. A new chat starts with your last choice, marked **default** in the menu.
-
-**About switching.** Switching keeps the conversation: piko is given the turns it did not see, and the Studio reads them all. In a chat both have answered, each reply names which one gave it. You cannot switch while a reply is being written.
-
-**When piko cannot answer.** If you are no longer signed in with ACTIVATE, the Studio answers, with one line under the reply saying why and linking **Settings**, **Accounts**. The chat stays with the Studio until you sign in and switch back. If piko cannot reach the Studio's tools, the Studio answers that message and is the default for the next ten minutes. If piko is down or failing, the chat says so and does not answer another way. If piko on this computer stops answering for a while, as when the computer is loaded or has just woken up, a chat you started with piko, or one that has a piko session, stays with piko: each message says that piko is not answering, with **Retry**, and goes once when you press it. What a new chat starts with does not change. While piko does not answer, the menu keeps piko, greyed out with why, and the chat asks again every few seconds while it is on screen, so piko is back in the menu within a few seconds of answering. **Retry**, the first message of a new chat, opening the piko menu and **Check again** ask again at once; without them the Studio asks again after 15 seconds, or after 5 minutes for another machine, where each ask logs in. If the machine drops the connection, the Studio tries again for about ten seconds, then says that your message was not sent, with what `ssh` said under **Details of the message that was not sent**. A message that may have arrived is never sent again by itself. A turn that fails says so once. On your endpoint, a key piko has lost on the entry the Studio gave piko is said in the Studio's words, and **Give it the key again**, in a notice above the message box that moves the messages up, gives it again and checks that your endpoint takes it. If the endpoint refuses the key saved in the Studio, the notice stays, says so, and opens **Settings**, **Accounts**, where you put the right key. A key the endpoint refused is put right in **Settings**, **Accounts**: the line and the notice both say so, and the notice opens it. Where piko still has an older key than the one saved there (a change that did not reach it), the line says that instead, and the notice gives the saved key with **Give it the key again**. A key or an address saved while the Studio was stopping, before piko had it, is given when the Studio next starts; a start with nothing waiting changes nothing in piko. Saving does not wait for piko, even while piko is still taking an earlier change: the newest key you saved is the one piko ends up with, after a restart too. **Retry** in that notice sends the refused message again, once. When the key works, the notice and the model's warnings under **Status** and in the corner go, and once a later reply is answered, the failed reply's line turns quiet. That notice shows for a reply that fails while the chat is open, not again when you come back to the chat. While piko tries a model again, one line says so and is replaced at each try, not stacked. On your endpoint it reads **The endpoint cannot be reached. piko tries again by itself. Stop ends the turn.**, with what piko said under it. The words of the reply that came before stay on screen, also on that reply where you stop the turn, and the line goes when the reply comes or the turn ends. Where piko itself stopped during its tries (it was stopped, or the computer restarted), nobody tries again: the reply then says **The endpoint could not be reached.**, or on another model that the reply ended while piko was trying the model again, unless the line over the message box already says why the reply did not finish. How often piko tries again is piko's own. Once your message shows as sent, the message box is empty, even if its turn fails, and ↑ brings it back; the text stays there only if the message is not shown.
-
-**When piko is on another ACTIVATE platform.** The Studio sends nothing to piko that runs on a different ACTIVATE platform from its own, or that does not say which; the menu and the chat name both platforms. On your own computer the Studio then runs a piko of its own beside yours, with nothing to press, and yours stays as it is; a chat whose session was in yours goes on in a new one. piko that names no platform is taken to be on the Studio's where pw on that machine is signed in to the Studio's platform only. Where the Studio cannot run its own, and on a cluster, press **Restart piko on** and the Studio's platform, in the chat, to switch it; if sessions are running, it says how many would end and asks first.
-
-**When piko on a machine is not signed in to ACTIVATE**, see **Sign piko in on a machine**, after this page. How a piko chat works, from where it runs to its approvals, is under **A piko chat**.
+What answers a chat, piko or the Studio, and how to switch between them is under **Choose what answers: piko or the Studio**, after this page.
 
 ### Use URSA
 
@@ -136,6 +120,80 @@ URSA searches and reads the libraries the chat's **Scope** chooses, with the Stu
 - A reply with no answer says why and offers **Retry with** links to the other models. Nothing goes to another model until you click one. A provider that rate limits is retried twice. A message whose reply was cut off offers **Retry**. A message the model failed on stays where you typed it, and the messages after it are not sent with it. **Retry** sends it once. Where nothing came after it, it is sent in its place. Where you sent others since, it is sent at the end of the chat, and the one in place says **Not sent. It was sent again at the end of the chat.** A message refused before anything answers it (piko cannot start, an outside harness will not take it, or you need to sign in first) is kept the same way, with any messages it brought: it stays in the chat with **Retry** when you open another chat or close the window, and **Retry** sends it once, to whatever answers the chat then.
 - Ctrl+F (⌘F on a Mac) finds text in the open conversation; Enter and Shift+Enter step through matches, Escape closes the bar.
 - Where the chat is narrow, the buttons at the top right show only icons; hover one for its name.
+
+## Choose what answers: piko or the Studio
+
+The button at the top right of a chat, **piko** or **Studio**, names what answers it. Press it to change that.
+
+- **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs no ACTIVATE account, only a model (see **Accounts**).
+- **piko** is the ACTIVATE agent harness. It answers in a piko session of yours that searches and reads the libraries with the Studio's tools, works in files, and runs the commands you approve. It is the default where the Studio runs under ACTIVATE and piko can be reached. On a Studio several people share, it runs as you once you sign in with ACTIVATE, and works in your own space.
+- **URSA** is an open source agent harness for scientific work, in preview. It is listed once someone switches it on in **Settings**, **Feature previews** (see **Use URSA** under **Assistant**). On a Studio with sign-in, only the person the Studio runs as can choose it.
+
+piko was called pw code before. Its commands in a terminal still start with `pw code`, which every version of pw takes; from pw 8.3.0, `pw piko` does the same.
+
+### About switching
+
+A conversation keeps what answered it last, in any browser, until you switch it. A new chat starts with your last choice in this browser, marked **default** in the menu.
+
+Switching keeps the conversation: piko is given the turns it did not see, and the Studio reads them all. In a chat both have answered, each reply names which one gave it. You cannot switch while a reply is being written.
+
+### Without an ACTIVATE sign-in
+
+- With no other harness switched on, and piko not offered here (see **piko on your computer**), the Studio answers and there is no button.
+- A chat that piko answered keeps the button where piko cannot answer any more, so **Studio** can take it on.
+- Once piko has an endpoint of yours, the menu lists piko too, and it answers only a chat you give it (see **Your own endpoint**).
+
+### With an ACTIVATE sign-in
+
+- The menu always lists piko, greyed out with the reason where it cannot answer.
+- If you are no longer signed in, the Studio answers, with one line under the reply saying why and linking **Settings**, **Accounts**. The chat stays with the Studio until you sign in and switch back.
+
+### Your own endpoint
+
+- **Install and use my endpoint** gives piko your endpoint. Without an ACTIVATE sign-in, once it is done, piko has the open chat, on the model the Studio uses where your endpoint has it, and a chat with messages says so in a line that names the model. **Studio** in the menu takes it back.
+- A chat on the endpoint the Studio gave piko (**Install and use my endpoint**, or **Settings**, **piko**) goes to your endpoint and nowhere else, with or without a sign-in. It has no voice button and no link to piko on the web.
+- A chat on an endpoint you added to piko yourself is answered by your own piko where you are signed in, as before, with **Open in Code** and its web link. Without a sign-in, the Studio's piko for endpoints answers it. That piko is not given your environment, so an endpoint you added with its key in a variable says so and sends nothing: give the key in **Settings**, **piko**, or keep it in a file.
+- A chat stays with the piko it began with, whether you sign in or out later.
+
+**The key.** Your endpoint's key goes in **Settings**, **Accounts**.
+
+- If your endpoint refuses the key you gave the Studio, the dialog stops there and says so, with **Open Settings, Accounts**. Put the right key there: piko is given it as you save it, with nothing more to press in the dialog, and the chat's model list has it without a restart.
+- In a chat, a key the endpoint refused is said in a line under the reply and in a notice above the message box, which moves the messages up. The notice opens **Settings**, **Accounts**, and stays until the key works.
+- A key piko has lost on the entry the Studio gave it is said in the Studio's words. **Give it the key again**, in the notice, gives it again and checks that your endpoint takes it. Where piko still has an older key than the one saved in Settings (a change that did not reach it), the line says that instead, and the notice gives the saved key the same way.
+- **Retry** in the notice sends the refused message again, once.
+- When the key works, the notice and the model's warnings under **Status** and in the corner go. Once a later reply is answered, the failed reply's line turns quiet.
+- The notice shows for a reply that fails while the chat is open, not again when you come back to the chat.
+- Saving does not wait for piko, even while piko is still taking an earlier change: the newest key you saved is the one piko ends up with, after a restart too. A key or an address saved while the Studio was stopping, before piko had it, is given when the Studio next starts; a start with nothing waiting changes nothing in piko.
+
+### When piko cannot start or is not installed
+
+- Without a sign-in and with pw not on this computer, a message for piko says that piko is not installed, with **Install piko** in a notice at the top of the chat.
+- If piko is installed but cannot start on this computer, the **Install and use my endpoint** dialog says why, and **Settings**, **piko** says it too. Where trying again would meet the same, the dialog offers only **Close**. The menu keeps piko, greyed out with why.
+
+### When piko does not answer
+
+- If piko cannot reach the Studio's tools, the Studio answers that message and is the default for the next ten minutes.
+- If piko is down or failing, the chat says so and does not answer another way.
+- If piko on this computer stops answering for a while, as when the computer is loaded or has just woken up, a chat you started with piko, or one that has a piko session, stays with piko. Each message says that piko is not answering, with **Retry**, and goes once when you press it. What a new chat starts with does not change.
+- While piko does not answer, the menu keeps piko, greyed out with why, and the chat asks again every few seconds while it is on screen, so piko is back in the menu within a few seconds of answering. **Retry**, a message, opening the piko menu and **Check again** ask again at once.
+- Where piko did not start, or another machine could not be reached, the Studio asks again by itself after 15 seconds, or after 5 minutes for another machine, where each ask logs in.
+- If the machine drops the connection, the Studio tries again for about ten seconds, then says that your message was not sent, with what `ssh` said under **Details of the message that was not sent**. A message that may have arrived is never sent again by itself.
+- A turn that fails says so once.
+- Once your message shows as sent, the message box is empty, even if its turn fails, and ↑ brings it back. The text stays there only if the message is not shown.
+
+**When piko tries a model again.** One line says so and is replaced at each try, not stacked. On your endpoint it reads **The endpoint cannot be reached. piko tries again by itself. Stop ends the turn.**, with what piko said under it. The words of the reply that came before stay on screen, also on that reply where you stop the turn, and the line goes when the reply comes or the turn ends. How often piko tries again is piko's own.
+
+Where piko itself stopped during its tries (it was stopped, or the computer restarted), nobody tries again. The reply then says **The endpoint could not be reached.**, or on another model that the reply ended while piko was trying the model again, unless the line over the message box already says why the reply did not finish.
+
+### When piko is on another ACTIVATE platform
+
+The Studio sends nothing to piko that runs on a different ACTIVATE platform from its own, or that does not say which; the menu and the chat name both platforms. piko that names no platform is taken to be on the Studio's where pw on that machine is signed in to the Studio's platform only.
+
+On your own computer the Studio then runs a piko of its own beside yours, with nothing to press, and yours stays as it is; a chat whose session was in yours goes on in a new one. Where the Studio cannot run its own, and on a cluster, press **Restart piko on** and the Studio's platform, in the chat, to switch it. If sessions are running, it says how many would end and asks first.
+
+### More about piko
+
+When piko on a machine is not signed in to ACTIVATE, see **Sign piko in on a machine**. How a piko chat works, from where it runs to its approvals, is under **A piko chat**.
 
 ## A piko chat
 
