@@ -475,6 +475,13 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 	})
 	if err != nil {
 		m.A.Log.Error("chat stream failed", "err", err.Error())
+		// Nothing was asked: the turn's messages are kept as not sent, so
+		// that a Retry sends them and what waited behind them is kept.
+		for _, id := range turnIDs {
+			if id != "" {
+				m.Conv.MarkUnsentIn(convID, id, deref(body.UserMessageID))
+			}
+		}
 		res.event("error", reqbody.O("message", fmt.Sprintf("The reply failed with an internal error (ref %s).", shortID()), "kind", "error"))
 		return nil
 	}

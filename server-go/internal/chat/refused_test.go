@@ -4,6 +4,8 @@ package chat
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -252,4 +254,32 @@ func TestNothingIsKeptForAResumeOrAnotherPersonsChat(t *testing.T) {
 			t.Errorf("the chat has %d messages", n)
 		}
 	})
+}
+
+// beginFails is the Studio's tools failing as a turn begins.
+type beginFails struct{ fakeTools }
+
+func (beginFails) Begin(*http.Request, map[string]any) (*Begin, error) {
+	return nil, errors.New("the tools did not begin")
+}
+
+// A turn whose tools fail to begin was asked of no model: it is kept as
+// not sent, and a message held behind it is kept after it.
+func TestATurnWhoseToolsFailToBeginIsKeptAsNotSent(t *testing.T) {
+	m, srv, gw, _ := newTestModule(t, nil)
+	m.Tools = beginFails{m.Tools.(fakeTools)}
+	c := m.Conv.Create(nil, "")
+	sse := post(t, srv.URL, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "model": "test-model",
+		"messages": []any{map[string]any{"role": "user", "content": "alpha one"}}})
+	if !strings.Contains(sse, "The reply failed with an internal error") {
+		t.Fatalf("not refused as before: %s", sse)
+	}
+	if !unsent(m, c.ID, "u1") {
+		t.Fatalf("the chat: %v", order(m, c.ID))
+	}
+	keepPost(t, srv.URL, c.ID, "q1", "bravo two", "u1")
+	heldCards(t, m, srv.URL, c.ID, "bravo two")
+	if len(gw.requests) != 0 {
+		t.Error("a model was called")
+	}
 }
