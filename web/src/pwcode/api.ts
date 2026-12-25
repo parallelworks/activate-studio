@@ -7,6 +7,7 @@ import { endpointStopOf, sessionKey, setEndpointStop } from './endpoints'
 import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
 import { feedClosed, markPikoGone, saysPikoGone, sessionOfPath } from './pikoGoneMark'
 import { STUDIO_MACHINE } from './newChatStart'
+import { heldAnswer, heldTry } from './session/heldSends'
 
 /**
  * pw code sessions over @parallelworks/piko, the client PW Code on the web
@@ -96,6 +97,14 @@ pwClient.use({
     const p = await response.clone().json().catch(() => null) as { detail?: string; error?: string } | null
     throw new Error(p?.detail ?? p?.error ?? `The session's commands could not be read (${response.status}). Try again in a moment.`)
   },
+})
+
+// A message the chat's session view sends is kept in the browser from its
+// first try until its send ends, so a page closed meanwhile does not lose
+// it (session/heldSends.ts).
+pwClient.use({
+  async onRequest({ request }) { await heldTry(request); return undefined },
+  async onResponse({ request, response }) { await heldAnswer(request, response); return undefined },
 })
 
 // A relayed chat whose session another pw code had open on its host moved

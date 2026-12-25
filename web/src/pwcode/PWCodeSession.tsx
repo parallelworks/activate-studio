@@ -37,6 +37,7 @@ import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
 import { DO_NOT_SEND, PIKO_STARTING, endWait, usePikoStarting, usePikoStartingWhile, watchStart } from './pikoStarting'
+import { heldWhile, useHeldSends } from './session/heldSends'
 import { canRestart, RestartPWCode } from './platform'
 import { ofMachine, useRefused } from './refused'
 import { type Owed, withEarlier, withoutCarried } from './carried'
@@ -358,7 +359,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const pageSend = page.send
   // One to this computer's piko asks meanwhile whether piko is being
   // started for it (pikoStarting.ts), which the composer then says.
-  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => whileSending(sessionId, machine === STUDIO_MACHINE ? watchStart(machine, sessionId, pageSend(...a)) : pageSend(...a)), [sessionId, machine, pageSend])
+  // Its words are kept in the browser until the send ends (heldSends.ts).
+  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => heldWhile(conversationId, machine, sessionId, whileSending(sessionId, machine === STUDIO_MACHINE ? watchStart(machine, sessionId, pageSend(...a)) : pageSend(...a))), [conversationId, sessionId, machine, pageSend])
   const uploads = useSyncExternalStore(composerImages.uploads.subscribe, composerImages.uploads.getSnapshot)
   usePikoStartingWhile(machine, sessionId, machine === STUDIO_MACHINE && (!!composerImages.taking || uploads.size > 0))
   const pikoStarting = usePikoStarting(machine, sessionId) && machine === STUDIO_MACHINE
@@ -386,6 +388,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     recall: keptRecall.recall,
     notify,
   })
+  // What a page closed before its send ended left: back in the box with a
+  // line where neither the chat nor piko has it (heldSends.ts).
+  const held = useHeldSends({ chat: conversationId, live: connected, transcript, drawn: !agent, putBack })
   const switcher = useSwitcherState()
   const agents = useSessionAgents(conversation)
   const [tasksOpen, setTasksOpen] = useState(tasksStartOpen)
@@ -755,6 +760,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   tasks: transcript?.todos,
                 }),
                 notices: <>
+                  {held.line && <NoticeCard testId="held-not-sent" onDismiss={held.dismiss}>{held.line}</NoticeCard>}
                   {pikoStarting && <NoticeCard testId="piko-starting"><span role="status">{PIKO_STARTING}</span>{' '}<Button size="sm" variant="secondary" onClick={() => { void endWait(machine, sessionId) }}>{DO_NOT_SEND}</Button></NoticeCard>}
                   {screen.untrusted && <NoticeCard tone="warning">{screen.untrusted}</NoticeCard>}
                   {pwUpdate.notice && (

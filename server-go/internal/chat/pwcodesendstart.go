@@ -242,9 +242,9 @@ func (m *Module) keepNotSent(c *conversations.Conversation, session, sendID stri
 	if cc := m.Conv.Get(c.ID); cc != nil && len(cc.Messages) > 0 {
 		after = cc.Messages[len(cc.Messages)-1].ID
 	}
-	note := "notrunning-" + sendID
+	note := conversations.NotRunningNote + sendID
 	if sendID == "" {
-		note = "notrunning-" + m.Conv.Now()
+		note = conversations.NotRunningNote + m.Conv.Now()
 	}
 	id := m.Conv.SteerUnsent(c.ID, conversations.PikoSteer{Session: session, Note: note, After: after, At: m.Conv.Now(), Text: text,
 		Pictures: len(jsonv.Arr(jsonv.Path(body, "images")))})

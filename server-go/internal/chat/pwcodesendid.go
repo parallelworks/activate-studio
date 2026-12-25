@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
 // piko's view sends a message or a steer again, under the name it gave the
@@ -127,4 +129,32 @@ func (m *Module) oneSend(ctx context.Context, k string) (release func(), err err
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// sendsKept answers, for the names (sendIds, comma separated in ids) of
+// messages piko's view sent from a page that went away before their sends
+// were settled, what the chat keeps of each: "sent", "kept" (as not sent,
+// with Retry, its page gone while piko started), or "none". The page puts
+// the words of none back in its box as it loads again.
+func (m *Module) sendsKept(w http.ResponseWriter, r *http.Request) error {
+	c, err := m.ownPWChat(r, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	out := map[string]string{}
+	for _, id := range strings.Split(r.URL.Query().Get("ids"), ",") {
+		if id = strings.TrimSpace(id); id == "" || len(out) >= 50 {
+			continue
+		}
+		kept := conversations.NotRunningID(c.ID, id)
+		switch {
+		case m.sentBefore(c.ID, id):
+			out[id] = "sent"
+		case slices.ContainsFunc(c.Messages, func(x conversations.Message) bool { return x.ID == kept }):
+			out[id] = "kept"
+		default:
+			out[id] = "none"
+		}
+	}
+	return reqbody.OK(w, out)
 }

@@ -54,6 +54,19 @@ type PikoSteer struct {
 // whichever way it came.
 const QueuedNote = "queue-"
 
+// NotRunningNote begins the note of a message piko's view sent while piko
+// was not running, whose page went away before it went (chat,
+// pwcodesendstart.go), by the view's name for it (its sendId). Its message
+// is found by that name (NotRunningID), as the page asks for it when it
+// loads again.
+const NotRunningNote = "notrunning-"
+
+// NotRunningID is the chat's id of the message kept as not sent under
+// NotRunningNote with this name.
+func NotRunningID(conversationID, sendID string) string {
+	return sentID(conversationID, "steer\x00"+NotRunningNote+sendID, 0)
+}
+
 // Same is whether two entries are one steer: the same session, note id,
 // turn, chat message it came after and time (and chat message, for one
 // that waits). piko counts its note ids from note-1 again with each daemon,
@@ -190,7 +203,7 @@ func (s *Store) SteerUnsent(conversationID string, p PikoSteer) string {
 		return ""
 	}
 	id := sentID(conversationID, strings.Join([]string{"steer", p.Session, p.Note, p.Turn, p.At}, "\x00"), 0)
-	if strings.HasPrefix(p.Note, QueuedNote) {
+	if strings.HasPrefix(p.Note, QueuedNote) || strings.HasPrefix(p.Note, NotRunningNote) {
 		id = sentID(conversationID, "steer\x00"+p.Note, 0)
 	}
 	if slices.ContainsFunc(c.Messages, func(m Message) bool { return m.ID == id }) {
