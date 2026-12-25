@@ -193,7 +193,7 @@ Where piko itself stopped during its tries (it was stopped, or the computer rest
 
 The Studio sends nothing to piko that runs on a different ACTIVATE platform from its own, or that does not say which; the menu and the chat name both platforms. piko that names no platform is taken to be on the Studio's where pw on that machine is signed in to the Studio's platform only.
 
-On your own computer the Studio then runs a piko of its own beside yours, with nothing to press, and yours stays as it is; a chat whose session was in yours goes on in a new one. Where the Studio cannot run its own, and on a cluster, press **Restart piko on** and the Studio's platform, in the chat, to switch it. If sessions are running, it says how many would end and asks first.
+On your own computer the Studio then runs a piko of its own beside yours, with nothing to press, and yours stays as it is; a chat whose session was in yours goes on in a new one. A chat that goes on in a new session keeps its title, and one without a title is named after your message, not the earlier messages the new session is given. Where the Studio cannot run its own, and on a cluster, press **Restart piko on** and the Studio's platform, in the chat, to switch it. If sessions are running, it says how many would end and asks first.
 
 ### More about piko
 
