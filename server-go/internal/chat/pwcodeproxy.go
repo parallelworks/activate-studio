@@ -1289,16 +1289,31 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 				return
 			}
 			for _, s := range sessionRows(list) {
-				if o := jsonv.Obj(s); o != nil && shown(o, false, directMachine) {
+				if o := jsonv.Obj(s); o != nil && shown(o, false, directMachine) && !onEndpoint(own[jsonv.String(jsonv.Path(o, "id"))]) {
 					o.Set("machineId", directMachine)
 					nearRows = append(nearRows, o)
 				}
 			}
 		})
 	}
+	// The sessions of chats on an endpoint, from the endpoint daemon
+	// (pwcodeendpointlist.go).
+	onEndpoints := map[string]bool{}
+	for id, c := range own {
+		if onEndpoint(c) {
+			onEndpoints[id] = true
+		}
+	}
+	var endpointRead []*jsonv.Object
+	if len(onEndpoints) > 0 {
+		wg.Go(func() { endpointRead = endpointRows(ctx, onEndpoints) })
+	}
 	wg.Wait()
 	machines = append(append(machines, farMachines...), nearMachines...)
 	rows = append(append(rows, farRows...), nearRows...)
+	for _, o := range endpointRead {
+		rows = append(rows, o)
+	}
 	for _, s := range rows {
 		m.sessionNamed(own[jsonv.String(jsonv.Path(s, "id"))], s)
 	}

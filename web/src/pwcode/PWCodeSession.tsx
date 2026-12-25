@@ -287,6 +287,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const listed = sessions.data?.sessions?.find(s => s.id === sessionId && s.machineId === machine)
   const read = pwCode.useSessionDetail(machine, sessionId, listed)
   const { data: detail, mutate, fresh } = read
+  // The conversation takes the session from the list, else from its
+  // transcript, which carries no machine for one the Studio reaches itself:
+  // a session not listed (just made, or its daemon ended) sent Stop to an
+  // unfilled machine. It is the machine the session is open on.
+  const detailOn = useMemo(() => detail && !detail.machineId ? { ...detail, machineId: machine } : detail, [detail, machine])
   const machineRead = pwCode.useMachine(machine)
 
   const goalNotice = useGoalNotice()
@@ -295,7 +300,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     machine,
     sessionId,
     sessions: { data: sessions.data, mutate: sessions.mutate },
-    detail: read,
+    detail: { ...read, data: detailOn },
     describeError,
     notify,
     onCleared,

@@ -58,6 +58,17 @@ function openSocket(path: string): WebSocket {
   ws.addEventListener('open', () => { if (feed === ws) tellPane() })
   return ws
 }
+// A path with a part left unfilled ({machine} with no machine) reaches no
+// session: it is sent nowhere, and answered here as a refusal the view says
+// in a sentence, as any other.
+export const UNFILLED_PATH = 'This was not sent: the page did not know which machine the session is on. Open the chat again and try once more.'
+pwClient.use({
+  onRequest({ request }) {
+    if (!/[{}]|%7[bd]/i.test(new URL(request.url).pathname)) return undefined
+    return new Response(JSON.stringify({ title: 'Not sent', status: 400, detail: UNFILLED_PATH, code: 'unfilled_path' }), { status: 400, headers: { 'Content-Type': 'application/problem+json' } })
+  },
+})
+
 pwClient.use({
   onRequest({ request }) {
     const url = new URL(request.url)
