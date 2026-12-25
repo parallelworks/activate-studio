@@ -523,6 +523,9 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 		ix.status.Scan = nil
 		ix.mu.Unlock()
 	}()
+	if ix.FollowsFiles() {
+		ix.gufiInStep(ctx)
+	}
 	// Before the folders are scanned and anything is indexed again, so one
 	// made narrower closes in the index first.
 	stale := ix.mirrorAll(ctx, log)

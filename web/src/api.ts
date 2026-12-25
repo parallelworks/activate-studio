@@ -836,6 +836,10 @@ export interface IndexAccess {
    *  data, could not be read or written again at start. The choice still
    *  decides; this is for the administrator to put right. */
   recordWhy?: string
+  /** While it is on: why people's own accounts have no GUFI to run on the
+   *  index; and what the read as the administrator who turned it on said
+   *  once its tree was in use, where it failed. Neither closes anything. */
+  gufi?: string; inUseCheck?: string
   /** Records of this library made for another INDEX_BASE: they decide
    *  nothing here, and are lines for the administrator. */
   elsewhere?: string[] }
@@ -843,6 +847,9 @@ export interface IndexAccessCheck {
   place?: string; tree: string; reached?: string; report?: IndexAccessReport; /** Bytes of the index in use. */ size?: number
   /** The place's file system, and where it is mounted. */
   fileSystem?: string
+  /** The bytes of the copy of GUFI every account runs, made beside the
+   *  tree, counted in size. */
+  gufiCopy?: number
   /** Why the setting's record outside the Studio's data cannot be written:
    *  turning it on is refused then. */
   recordWhy?: string

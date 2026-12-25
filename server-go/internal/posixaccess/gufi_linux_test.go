@@ -3,12 +3,14 @@ package posixaccess
 import (
 	"cmp"
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 var gufiBin = cmp.Or(os.Getenv("STUDIO_GUFI_BIN"), "/opt/gufi/bin")
@@ -145,8 +147,31 @@ func TestCopyGufi(t *testing.T) {
 	if changed, err := CopyGufi(ctx, from, to); err != nil || !changed {
 		t.Errorf("no stamp: %v %v", changed, err)
 	}
-	if left, _ := filepath.Glob(to + ".*"); len(left) != 0 {
+	if left := halfMade(to); len(left) != 0 {
 		t.Errorf("left: %v", left)
+	}
+	// The copy it took the place of is kept beside it, as a reading may
+	// have started from it.
+	if kept, _ := filepath.Glob(to + ".was-*"); len(kept) != 1 {
+		t.Errorf("kept: %v", kept)
+	}
+	// Folders 0755, programs 0755 and libraries 0644, all this account's.
+	filepath.WalkDir(to, func(p string, d fs.DirEntry, err error) error {
+		st, err := os.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := os.FileMode(0o644)
+		if d.IsDir() || strings.HasPrefix(p, filepath.Join(to, "bin")+"/") {
+			want = 0o755
+		}
+		if st.Mode().Perm() != want || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+			t.Errorf("%s: %o, owner %d", p, st.Mode().Perm(), st.Sys().(*syscall.Stat_t).Uid)
+		}
+		return nil
+	})
+	if !GufiCopyCurrent(from, to) {
+		t.Error("made now, the copy is not found in step")
 	}
 
 	// GUFI changed: made again, and swapped.
@@ -154,6 +179,9 @@ func TestCopyGufi(t *testing.T) {
 	f, _ := os.OpenFile(filepath.Join(from, "gufi_query"), os.O_APPEND|os.O_WRONLY, 0)
 	f.Write([]byte{0})
 	f.Close()
+	if GufiCopyCurrent(from, to) {
+		t.Error("GUFI changed, the copy is found in step")
+	}
 	if changed, err := CopyGufi(ctx, from, to); err != nil || !changed || ino() == second {
 		t.Errorf("changed: %v %v", changed, err)
 	}
@@ -172,10 +200,48 @@ func TestCopyGufi(t *testing.T) {
 	if changed, err := CopyGufi(ctx, from, to); err == nil || changed || ino() != third {
 		t.Errorf("failed check: %v %v", changed, err)
 	}
-	if left, _ := filepath.Glob(to + ".*"); len(left) != 0 {
+	if left := halfMade(to); len(left) != 0 {
 		t.Errorf("left: %v", left)
 	}
 	verifyCopy = RunnableByAll
+
+	// The same files, touched: the quick look finds them changed, and
+	// CopyGufi, reading them, leaves the copy and notes them. Here the
+	// byte the failed check's copy had is taken off, so the GUFI is the
+	// copy's again.
+	f, _ = os.OpenFile(filepath.Join(from, "gufi_query"), os.O_RDWR, 0)
+	st, _ := f.Stat()
+	f.Truncate(st.Size() - 1)
+	f.Close()
+	if GufiCopyCurrent(from, to) {
+		t.Error("changed and back, the copy is found in step by its time")
+	}
+	if changed, err := CopyGufi(ctx, from, to); err != nil || changed || ino() != third || !GufiCopyCurrent(from, to) {
+		t.Errorf("back as it was: %v %v", changed, err)
+	}
+	os.Chtimes(filepath.Join(from, "gufi_query"), time.Now(), time.Now())
+	if GufiCopyCurrent(from, to) {
+		t.Error("touched, the copy is found in step")
+	}
+	fourth := ino()
+	if changed, err := CopyGufi(ctx, from, to); err != nil || changed || ino() != fourth || !GufiCopyCurrent(from, to) {
+		t.Errorf("touched: %v %v %v", changed, err, GufiCopyCurrent(from, to))
+	}
+
+	// Kept copies older than gufiKeepOld go at the next copy; those newer
+	// stay.
+	kept, _ := filepath.Glob(to + ".was-*")
+	if len(kept) < 2 {
+		t.Fatalf("kept: %v", kept)
+	}
+	removeOld(to, time.Hour)
+	if now, _ := filepath.Glob(to + ".was-*"); len(now) != len(kept) {
+		t.Errorf("new ones removed: %v", now)
+	}
+	removeOld(to, 0)
+	if now, _ := filepath.Glob(to + ".was-*"); len(now) != 0 {
+		t.Errorf("old ones left: %v", now)
+	}
 
 	// Opened to others' writing: not used, and not made there.
 	os.Chmod(to, 0o777)
@@ -187,6 +253,27 @@ func TestCopyGufi(t *testing.T) {
 	if _, err := CopyGufi(ctx, from, to); err == nil {
 		t.Error("made in a folder others may write in")
 	}
+	if GufiCopyCurrent(from, to) {
+		t.Error("in a folder others may write in, the copy is found in step")
+	}
+	os.Chmod(place, 0o755)
+
+	// Removed whole, with what is beside it.
+	os.Mkdir(to+".new-9", 0o700)
+	os.Mkdir(to+".was-9", 0o700)
+	if err := RemoveGufiCopy(to); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(to + "*"); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+}
+
+// halfMade is what a CopyGufi stopped part way leaves beside to.
+func halfMade(to string) []string {
+	a, _ := filepath.Glob(to + ".new-*")
+	b, _ := filepath.Glob(to + ".old-*")
+	return append(a, b...)
 }
 
 // A GUFI whose own library others cannot read: the copy carries it, and
