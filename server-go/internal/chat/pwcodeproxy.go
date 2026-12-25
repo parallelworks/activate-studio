@@ -660,7 +660,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		m.studioToolsFor(ctx, r, c, t)
-		if d, err := pwcode.GetSession(ctx, t.client, id); err == nil {
+		// Where the session's events stand, which the reply is followed
+		// from: its transcript's end, not the whole session.
+		noTranscript := false
+		if d, err := sessionTail(ctx, t.client, id, &noTranscript); err == nil {
 			if n, ok := jsonv.Num(jsonv.Path(d, "lastSeq")); ok {
 				lastSeq = int64(n)
 			}
