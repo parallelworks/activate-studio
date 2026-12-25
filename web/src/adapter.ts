@@ -2,6 +2,7 @@ import { refreshNotices, setReplying } from './notices'
 import { SIGNIN_EVENT } from './pwcode/signIn'
 import { canRestart, type PWCodePlatform } from './pwcode/platform'
 import { clearRefused, ofChat, setRefused } from './pwcode/refused'
+import { setPikoMissing } from './pwcode/pikoMissing'
 import { setUnsent } from './pwcode/unsent'
 import { attachmentDownloadUrl, openAttachment } from './chatAttachments'
 import type { Allocation, ChatAdapter, GeneratingReply, ModelsList, StreamCompletion } from '@parallelworks/ui/ai'
@@ -144,6 +145,8 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
   let model: string | null = null
   let messageId = `local-${Date.now()}`
   let errorMessage: string | null = null
+  // The Studio answered in piko's place because piko is not installed.
+  let notInstalled = false
   // Set once pw code answers: Stop then interrupts its turn as well.
   let pwcodeSession = ''
   // The outside harness that answers, once it does.
@@ -250,6 +253,8 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
         // note after the reply, which the chat reads once the reply ends.
         if (req.conversationId) knowEngine(req.conversationId, 'studio')
         window.dispatchEvent(new CustomEvent('ade:engine-fallback', { detail: { conversationId: req.conversationId, note: payload.note } }))
+        // piko not installed here: Install piko over the box (pikoMissing.tsx).
+        if (payload.install === true) { notInstalled = true; setPikoMissing(req.conversationId, true) }
         break
       case 'steer':
         // The running reply took a message queued during it (SteerBridge).
@@ -259,7 +264,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
         finishReason = payload.finishReason ?? 'stop'
         // A reply pw code or an outside harness did not give is the Studio's.
         if (req.conversationId && !pwcodeSession && !harness && !errorMessage) knowEngine(req.conversationId, 'studio')
-        if (!errorMessage) clearRefused(ofChat(req.conversationId))
+        if (!errorMessage) { clearRefused(ofChat(req.conversationId)); if (!notInstalled) setPikoMissing(req.conversationId, false) }
         if (req.conversationId) window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: req.conversationId } }))
         model = payload.model ?? null
         if (payload.messageId) { messageId = payload.messageId; handlers.onMessageId?.(payload.messageId) }
@@ -278,6 +283,8 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
         errorMessage = payload.message ?? 'stream error'
         // piko gone from this computer: the chat's line says it (pikoGone.tsx).
         if (saysPikoGone(payload)) markPikoGone({ conversation: req.conversationId })
+        // piko not installed here: Install piko over the box (pikoMissing.tsx).
+        if (payload.install === true) setPikoMissing(req.conversationId, true)
         // What ssh said of a machine that took no connection.
         if (payload.detail) setUnsent(req.conversationId, String(payload.detail))
         if (payload.signIn) {
