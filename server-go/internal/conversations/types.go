@@ -613,6 +613,38 @@ type PWCodeLink struct {
 	// Owed: the chat's turns the session has not seen, which a command run
 	// in it did not bring and the next message there does.
 	Owed *PWCodeOwed `json:"owed,omitempty"`
+	// Filled is the session and the chat's last message, as a read of the
+	// session's history last found every turn ended and the chat filled
+	// from it (MarkFilled). piko adds to a chat's turns only before they
+	// end, and a new turn of the chat's is a new message of the chat's
+	// first: while that message is still the chat's last, the chat lacks
+	// nothing the history has (PikoFilled).
+	Filled string `json:"filled,omitempty"`
+}
+
+// MarkFilled marks the chat filled from its session as of tip, the chat's
+// last message.
+func (l *PWCodeLink) MarkFilled(tip string) { l.Filled = l.Session + " " + tip }
+
+// PikoFilled: the chat lacks nothing its session's history has, as of the
+// last read of it (PWCodeLink.Filled).
+func (c *Conversation) PikoFilled() bool {
+	if c == nil || c.PWCode == nil || c.PWCode.Filled == "" {
+		return false
+	}
+	tip := c.pikoTip()
+	return tip != "" && c.PWCode.Filled == c.PWCode.Session+" "+tip
+}
+
+// pikoTip is the chat's last message: the end of the thread it shows.
+func (c *Conversation) pikoTip() string {
+	if c.ActiveBranchID != nil && *c.ActiveBranchID != "" {
+		return *c.ActiveBranchID
+	}
+	if n := len(c.Messages); n > 0 {
+		return c.Messages[n-1].ID
+	}
+	return ""
 }
 
 // clone is a copy for one holder to change; nil for nil. What its fields

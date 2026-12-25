@@ -2065,14 +2065,22 @@ func (t *pwTurn) finish() {
 	// The messages the turn took after its first follow it, as the
 	// session's history has them, and the reply follows them.
 	parent := t.parent
-	if last := m.fillOwnTurn(t); last != nil {
+	last, done := m.fillOwnTurn(t)
+	if last != nil {
 		parent = last
 	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: parent, Timestamp: nowISO(),
 		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: finish,
 	})
-	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) { l.LastMessage = messageID })
+	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) {
+		l.LastMessage = messageID
+		// The reply is the chat's last message, and the chat lacks
+		// nothing the session's history has.
+		if done {
+			l.MarkFilled(messageID)
+		}
+	})
 	if t.failed != "" {
 		m.A.Log.Warn("piko chat turn did not finish", "session", t.link.Session, "why", t.failed)
 	}
