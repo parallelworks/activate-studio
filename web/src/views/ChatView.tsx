@@ -1,4 +1,5 @@
 import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ModelNotOffered } from '../components/ModelNotOffered'
 import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
 import { PWCodePlatformNotice } from '../pwcode/platform'
@@ -777,6 +778,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
               saidBelow={!!noCredential && !held && !activeId && !showAttachments && !showManage} />
           )}
           {!showAttachments && !showManage && !pw.shown && <PWCodeApprovals conversationId={activeId} />}
+          {!showAttachments && !showManage && !pw.shown && <ModelNotOffered conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeModelNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeGoneNotice conversationId={activeId} said={pw.gone} moved={pw.moved} />}
