@@ -122,6 +122,8 @@ func TestAMessageSentAgainUnderItsNameIsKeptOnce(t *testing.T) {
 	if n := keptAs(m, id, "and again"); n != 1 {
 		t.Errorf("a second message kept %d times", n)
 	}
+	answerTurn(f, "tn2", "Fine.", "")
+	until(t, "the second turn to end", func() bool { return !m.following(id) })
 }
 
 // The page gave up on a send that the Studio still waits on, and piko sent
@@ -150,6 +152,8 @@ func TestARepeatThatComesWhileTheFirstIsOnItsWayWaitsForIt(t *testing.T) {
 	if n := keptAs(m, c.ID, "slow one"); n != 1 {
 		t.Errorf("kept %d times", n)
 	}
+	answerTurn(f, "tn1", "Done.", "")
+	until(t, "the turn to end", func() bool { return !m.following(c.ID) })
 }
 
 // A steer sent again under its name is kept once.
