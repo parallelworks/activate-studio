@@ -1,0 +1,41 @@
+# Once a day, piko's install from the real platform on both kinds of Mac:
+# this Mac's pw from activate.parallel.works's public manifest, checked
+# with the release key, into a home of the test's own, then run. It tells
+# when the platform's manifest or binary breaks the install, between the
+# pull requests that change it (ci.yml's piko-install-macos runs it there).
+# No sign-in is used or made.
+#
+# No job on a macOS runner uses harden-runner: there it can only audit
+# egress, not block it.
+name: piko-real-install
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      - name: install from the real platform
+        working-directory: server-go
+        env:
+          PIKO_REAL_PLATFORM: activate.parallel.works
+          PIKO_REAL_KEYCHAIN: "1"
+        run: go test -v -count=1 -run '^TestRealPlatform$' ./internal/pikoinstall

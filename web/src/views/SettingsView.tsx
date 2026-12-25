@@ -29,6 +29,8 @@ import { AccentSwatches } from '../components/AccentSwatches'
 import { BrandIcons, IconWarning, type Branding, type IconProblems } from '../components/BrandIcons'
 import { ServerSection } from '../components/ServerSection'
 import { UpdatesSection } from '../components/UpdatesSection'
+import { PikoSection } from '../components/PikoSection'
+import { usePikoOffer } from '../pwcode/pikoOffer'
 import { NAV_WIDTHS, aiOn as aiOnIn, reloadAppConfig, saveNavWidth, saveAiEnabled, saveSections, saveSettings, useAppConfig } from '../config'
 import { type ThemeChoice, currentThemeChoice, setThemeChoice } from '../theme'
 import { useUpdateFlow } from '../updateFlow'
@@ -204,7 +206,7 @@ function Locked({ why, quiet, children }: { why?: string; quiet?: boolean; child
   )
 }
 
-type SectionId = 'general' | 'indexing' | 'transfers' | 'accounts' | 'access' | 'tools' | 'rag' | 'previews' | 'ext' | 'workflows'
+type SectionId = 'general' | 'indexing' | 'transfers' | 'accounts' | 'access' | 'piko' | 'tools' | 'rag' | 'previews' | 'ext' | 'workflows'
 
 /** The tabs of Settings, General, in order. Each has an address of its own
  *  (#view=settings:<tab>); #view=settings:general opens the first. Branding
@@ -241,7 +243,7 @@ export function settingsTarget(id: string | null | undefined): { section: Sectio
   if (id === 'indexing') return { section: 'indexing', tab: INDEXING_TABS[0].value }
   const indexing = INDEXING_TABS.find(t => t.value === id)
   if (indexing) return { section: 'indexing', tab: indexing.value }
-  const sections: SectionId[] = ['general', 'transfers', 'accounts', 'access', 'tools', 'rag', 'previews', 'ext', 'workflows']
+  const sections: SectionId[] = ['general', 'transfers', 'accounts', 'access', 'piko', 'tools', 'rag', 'previews', 'ext', 'workflows']
   return { section: sections.includes(id as SectionId) ? id as SectionId : 'general', tab: 'appearance' }
 }
 
@@ -252,7 +254,7 @@ export function settingsTarget(id: string | null | undefined): { section: Sectio
  *  Workflows page and ACTIVATE libraries use. Feature previews stays too: it
  *  is in the Studio group, and its GUFI switch is the index's. Model access,
  *  which says where models come from, opens Accounts. */
-export const AI_ONLY_SECTIONS: readonly SectionId[] = ['tools', 'ext']
+export const AI_ONLY_SECTIONS: readonly SectionId[] = ['tools', 'ext', 'piko']
 
 /** The section and tab to show for a target: an AI-only section, while AI
  *  features are off, is General, AI features; Model access is Accounts. */
@@ -271,7 +273,7 @@ export function shownSettingsTarget<T extends { section: SectionId; tab: Setting
  * appears when the Studio reaches the platform, and, where Accounts is,
  * also before anyone has signed in, to say so.
  */
-export function settingsSections(opts: { authEnabled: boolean; platform?: boolean; single?: boolean; aiEnabled?: boolean; transfers?: boolean }): { id: SectionId; label: string; group: string | null }[] {
+export function settingsSections(opts: { authEnabled: boolean; platform?: boolean; single?: boolean; aiEnabled?: boolean; transfers?: boolean; piko?: boolean }): { id: SectionId; label: string; group: string | null }[] {
   const accounts = opts.authEnabled || !!opts.single
   // Transfers, beside Indexing, where the server has transfers.
   const xfer = opts.transfers ? [{ id: 'transfers' as SectionId, label: 'Transfers', group: 'Studio' }] : []
@@ -291,6 +293,9 @@ export function settingsSections(opts: { authEnabled: boolean; platform?: boolea
   return [
     ...studio,
     ...(accounts ? [{ id: 'access' as SectionId, label: 'Model access', group: 'Assistant' }] : []),
+    // Where piko is offered for this computer (pikoOffer.ts): what it runs
+    // from, its update, and Remove.
+    ...(opts.piko ? [{ id: 'piko' as SectionId, label: 'piko', group: 'Assistant' }] : []),
     { id: 'tools', label: 'Assistant tools', group: 'Assistant' },
     { id: 'ext', label: 'Extensions', group: 'Assistant' },
     { id: 'rag', label: 'External access', group: null },
@@ -335,6 +340,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const cfg = useAppConfig()
   const main = libraryNames(cfg).main
   const [form, setForm] = useState<Effective | null>(null)
+  // Whether piko is offered for this computer: its section shows then.
+  const pikoOffer = usePikoOffer()
   // The GUFI preview as saved: its library list shows only once it is on.
   const [savedExtdb, setSavedExtdb] = useState(false)
   const [savedEmbedPreview, setSavedEmbedPreview] = useState(false)
@@ -596,7 +603,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
 
   const pickableModels = models.filter(m => !/studio-(agent|rag)/.test(m))
 
-  const sections = settingsSections({ authEnabled: !!me?.authEnabled, platform: !!cfg.platform, single: !!me?.single, aiEnabled, transfers: hasTransfers })
+  const sections = settingsSections({ authEnabled: !!me?.authEnabled, platform: !!cfg.platform, single: !!me?.single, aiEnabled, transfers: hasTransfers, piko: !!pikoOffer && ['missing', 'endpoint', 'no-model', 'ready'].includes(pikoOffer.state) })
 
   const mcpJson = JSON.stringify({ mcpServers: { 'studio-kb': { type: 'http', url: `${location.origin}/api/mcp`, ...(me?.authEnabled ? { headers: { Authorization: 'Bearer <platform token>' } } : {}) } } }, null, 2)
   // Each row reports its own save; the others wait while one runs.
@@ -980,6 +987,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
 
           {section === 'accounts' && <AccountsSection aiEnabled={aiEnabled} />}
           {section === 'access' && <ModelAccessSection requirePersonalKey={form.requirePersonalKey} />}
+          {section === 'piko' && <PikoSection />}
 
           {section === 'tools' && (
             <>

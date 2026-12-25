@@ -551,18 +551,21 @@ describe('My library on a cloud cluster', () => {
   })
 
   it('names no folder until the one it goes in is known, nor where that could not be told', async () => {
-    let tell = (_: Response) => {}
+    const asked: { tell?: (r: Response) => void } = {}
     stub((m, u) => {
       if (u.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Shared library', signIn: true, libraries: [] })
       if (u === '/api/user-libraries/space' && m === 'GET') return json(STATUS)
-      if (u.startsWith('/api/user-libraries/space/folder')) return new Promise<Response>(r => { tell = r }) as never
+      if (u.startsWith('/api/user-libraries/space/folder')) return new Promise<Response>(r => { asked.tell = r }) as never
       if (u === '/api/user-libraries/space/test') return json({ ...PASSED, create: [] })
     })
     render(<AddLibrary options={{ buildHere: false, ssh: false, pw: false, workflow: false, space: true, home: 'cluster-a' }} onAdded={() => {}} />)
     await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 20)) })
     await chooseHome()
     await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('Finding your folder…'))
-    await act(async () => { tell(json({ error: 'cluster-a could not be reached' }, 502)) })
+    // The line shows in the render whose effect then asks: answered only once
+    // it has been asked.
+    await waitFor(() => expect(asked.tell).toBeDefined())
+    await act(async () => { asked.tell!(json({ error: 'cluster-a could not be reached' }, 502)) })
     await waitFor(() => expect(screen.getByTestId('add-library-folder')).toHaveTextContent('Choose a folder'))
     expect(screen.getByText(/the Studio could not find out where yours goes on cluster-a/)).toBeInTheDocument()
   })

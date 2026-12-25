@@ -336,6 +336,26 @@ jobs:
       - name: the chat's relays on Windows
         working-directory: server-go
         run: go test -count=1 -v -run 'Relay|AMessage|SignInOffHasOne' ./internal/chat
+      # piko's offer on Windows: a pw.exe found for it where the platform's
+      # documented install puts it, the offer saying only an ACTIVATE
+      # sign-in answers, and the command to install pw yourself run in
+      # Windows PowerShell, started from this PowerShell 7 with its
+      # PSModulePath, against a stand-in release (the runner's own Path put
+      # back after).
+      - name: piko's offer on Windows
+        working-directory: server-go
+        run: go test -count=1 -v -run 'TestWindowsCLI|TestOfferOnWindows|TestWindowsByHand' ./internal/platform ./internal/pikoinstall
+      # The piko row's sentence on Windows, that piko answers with an ACTIVATE
+      # sign-in, held to a real pw: this machine's from the platform's public
+      # manifest, its SHA-256 the signed one, its code daemon started as the
+      # Studio starts it and its session list read by the Studio's own
+      # client, in a home and folders of the test's own. No sign-in or key
+      # is used or made, so a whole reply is not tried.
+      - name: piko's daemon on Windows, with a real pw
+        working-directory: server-go
+        env:
+          PIKO_REAL_PLATFORM: activate.parallel.works
+        run: go test -count=1 -v -run '^TestRealDaemonNoSignIn$' ./internal/pwcode
 
   # The app: the Go server, the web app and the window built here, with the
   # archives above, put together and checked (check_app.sh), for x64 and for

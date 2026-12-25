@@ -3,6 +3,12 @@ import { Combobox } from '@parallelworks/ui'
 import { AllocationSelector, type BoundSetting, EffortPicker, useChat, useChatConfig } from '@parallelworks/ui/ai'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { describeError } from '../pwcode/describeError'
+import { type EndpointModels, endpointGroups, endpointLabel, refreshEndpointModels } from '../pwcode/endpoints'
+
+/** The platform's models, whose refresh reads piko's list again too. */
+function withEndpoints<P extends { refresh: () => void }>(p: P): P {
+  return { ...p, refresh: () => { p.refresh(); void refreshEndpointModels() } }
+}
 import { useSavedPreference } from './parts'
 
 /** The model last chosen for a new session, kept in this browser. */
@@ -34,9 +40,9 @@ export function claudeNamed(entries: ReturnType<typeof useModelPicker>['entries'
  * Claude Code, through api. Used by the Code page's start and a pw code
  * chat's session composer.
  */
-export function AgentModelControls({ api, platform, machine, machineName, sessionId, claudeReady, canStart, model, modelNames, effort, allocation, account, panel, onPanelChange, onAccounts }: {
+export function AgentModelControls({ api, platform, machine, machineName, sessionId, claudeReady, canStart, model, modelNames, effort, allocation, account, panel, onPanelChange, onAccounts, endpoints, onEndpoint, onPick }: {
   /** The client whose claude-code/models route the picker reads. */
-  api: Pick<PwCodeApi, 'useClaudeModels'>
+  api: Pick<PwCodeApi, 'useClaudeModels' | 'useAntigravityModels'>
   /** The platform models pw code can run, in place of the surrounding
    *  ChatProvider's: a chat's are the Studio's, which may
    *  be an OpenAI-compatible endpoint's that pw code cannot use. */
@@ -60,6 +66,16 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   onPanelChange: (open: boolean) => void
   /** Opens the Claude account panel, where the host has one. */
   onAccounts?: () => void
+  /** The models of piko's own list of endpoints, listed under each
+   *  endpoint's host, below ACTIVATE's. */
+  endpoints?: EndpointModels | undefined
+  /** The session is the Studio's piko for endpoints': the chip names its
+   *  model with the endpoint's host, where its text goes; in the account's
+   *  piko, with its entry's name. */
+  onEndpoint?: boolean
+  /** Takes a pick first; true where it did, so the picker does nothing
+   *  more (a chat that moves to another model's owner says so first). */
+  onPick?: ((value: string) => boolean) | undefined
 }) {
   const { models, providerIssues, refreshModels, isLoadingModels, modelsError, currentUser } = useChat()
   const { strings } = useChatConfig()
@@ -68,22 +84,35 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
     machine,
     sessionId,
     claudeReady,
+    // Antigravity is not offered: the Studio passes no Antigravity route on
+    // and does not start a session on one of its models, so the picker
+    // neither asks the machine for them nor lists them.
+    antigravityReady: false,
     canStart,
     account,
     open: panel === 'models',
     model,
     allocation,
-    platform: platform ?? { models, providerIssues, isLoading: isLoadingModels, error: modelsError, refresh: refreshModels },
+    // Refresh models reads piko's list of endpoints again too, whose
+    // groups this picker shows below.
+    platform: withEndpoints(platform ?? { models, providerIssues, isLoading: isLoadingModels, error: modelsError, refresh: refreshModels }),
     reader: currentUser?.username ?? '',
     names: modelNames,
     errorMessage: describeError,
     remember,
     onAccounts: onAccounts ?? (() => {}),
   })
+  // The endpoints' groups go below ACTIVATE's, before the choice that reads
+  // the lists again.
+  const named = claudeNamed(picker.entries, machineName, !!onAccounts)
+  const groups = endpointGroups(endpoints?.models ?? [], endpoints?.failed)
+  const last = named.at(-1)
+  const items = !groups.length ? named : last && !('items' in last) ? [...named.slice(0, -1), ...groups, last] : [...named, ...groups]
+  const label = (model.value && endpointLabel(endpoints?.models ?? [], model.value, !!onEndpoint)) || picker.label
   return (
     <>
       <Combobox
-        items={claudeNamed(picker.entries, machineName, !!onAccounts)}
+        items={items}
         value={model.value}
         disabled={model.disabled}
         open={panel === 'models'}
@@ -91,12 +120,19 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
           if (open) picker.opened()
           onPanelChange(open)
         }}
-        onValueChange={value => picker.pick(value ?? '')}
+        onValueChange={value => {
+          const v = value ?? ''
+          if (onPick?.(v)) { onPanelChange(false); return }
+          // An endpoint's model is the package's to know nothing of: it is
+          // set as it is.
+          if (groups.some(g => g.items.some(i => i.value === v))) { model.onChange(v); onPanelChange(false); return }
+          picker.pick(v)
+        }}
         aria-label={strings.modelPicker.choose}
         placeholder={strings.modelPicker.search}
         trigger={
           <button type="button" data-testid="agents-model-chip" className="code-setting-chip">
-            <span className="code-chip-label">{picker.label}</span>
+            <span className="code-chip-label">{label}</span>
             <ChevronDownIcon className="code-chip-caret" aria-hidden />
           </button>
         }

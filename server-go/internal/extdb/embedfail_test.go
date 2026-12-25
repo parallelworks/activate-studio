@@ -31,7 +31,7 @@ func TestEmbedArtifactWithSkipsUnembeddablePassages(t *testing.T) {
 	}
 	var chunks int
 	for name, text := range texts {
-		k := Key{Inode: int64(len(name)), Mtime: 1, ExtraInfo: "fs1"}
+		k := Key{Inode: uint64(len(name)), Mtime: 1, ExtraInfo: "fs1"}
 		f := File{Key: k, Size: int64(len(text)), State: StateText, Reader: "text", Mimetype: "text/plain",
 			Provenance: `{"schema_version":1,"bm25":{"engine":"sqlite_fts5","tokenize":"unicode61","chunk_chars":2000}}`,
 			Metadata:   `{"chunks":1}`,

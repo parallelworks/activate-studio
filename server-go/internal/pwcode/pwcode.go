@@ -18,13 +18,16 @@ import (
 	"errors"
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"testing"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -54,9 +57,75 @@ type DaemonError struct {
 	// stale: it failed on a kept bridge whose proxy had gone, before it
 	// reached a daemon (bridge.go), so it may be sent again.
 	stale bool
+	// Gone: no daemon was started, as pw is not on this computer (removed
+	// by Remove piko or by hand); Message is PikoGone.
+	Gone bool
+	// Late: the daemon took the request and did not answer it in time, as
+	// a stalled one does (a loaded computer, one waking up, a slow disk).
+	Late bool
+}
+
+// Stalled reports whether err is a daemon that did not answer in time
+// (DaemonError.Late): it may answer again soon, so nothing is started in
+// its place and its failure is not kept for long.
+func Stalled(err error) bool {
+	var de *DaemonError
+	return errors.As(err, &de) && de.Unreached && de.Late
+}
+
+// answerWait is how long this host's daemon has to answer its status, and
+// callWait a request that names no time of its own.
+var (
+	answerWait = 5 * time.Second
+	callWait   = 30 * time.Second
+)
+
+// TestWaits sets answerWait and callWait in a package's tests, whose
+// stand-in daemons are frozen to stall, and gives the way to put them
+// back. It panics outside a test.
+func TestWaits(answer, call time.Duration) (restore func()) {
+	if !testing.Testing() {
+		panic("pwcode: TestWaits outside a test")
+	}
+	a, c := answerWait, callWait
+	answerWait, callWait = answer, call
+	return func() { answerWait, callWait = a, c }
 }
 
 func (e *DaemonError) Error() string { return e.Message }
+
+// PikoGone is what a chat on this computer is told where piko cannot start
+// as pw is not here any more, in place of what starting it said.
+const PikoGone = "piko is not on this computer any more."
+
+// Gone is the error of a daemon not started as pw is not on this computer.
+func Gone() error { return &DaemonError{Message: PikoGone, Gone: true} }
+
+// IsGone reports whether err is a daemon not started as pw is not on this
+// computer (PikoGone).
+func IsGone(err error) bool {
+	var de *DaemonError
+	return errors.As(err, &de) && de.Gone
+}
+
+// startCommand runs pw's command that starts a daemon. Where pw is not
+// where the Studio last found it, it is looked for again once, so one put
+// back since, by Install or by hand, is used with no restart; where it is
+// nowhere, the error is PikoGone.
+func (s *Service) startCommand(ctx context.Context, args []string, o platform.ExecOptions) error {
+	_, err := s.p.Exec(ctx, args, o)
+	if platform.IsMissing(err) {
+		if f, _ := s.p.FindCLI(); f != "" {
+			_, err = s.p.Exec(ctx, args, o)
+		}
+		if platform.IsMissing(err) {
+			s.pwGone.Store(true)
+			return Gone()
+		}
+	}
+	s.pwGone.Store(false)
+	return err
+}
 
 // Unwrap is the connection that was dropped, where one was.
 func (e *DaemonError) Unwrap() error {
@@ -91,6 +160,10 @@ type Service struct {
 	startMu  sync.Mutex
 	starting *startFlight
 
+	// pwGone is set where a start found pw nowhere, until pw is found
+	// again: this host's daemon not answering meanwhile is that (gone).
+	pwGone atomic.Bool
+
 	bridges *bridges
 
 	signInOnce sync.Once
@@ -106,6 +179,8 @@ type Service struct {
 	checkPlatform bool
 
 	ownFields
+	endpointFields
+	reapFields
 }
 
 type startFlight struct {
@@ -119,12 +194,20 @@ func New(p *platform.Platform) *Service {
 	s := &Service{p: p}
 	s.local = &localClient{s: s}
 	s.account, s.own = &localClient{s: s, at: accounts}, &localClient{s: s, at: studios}
+	s.endpoint = &localClient{s: s, at: endpoints}
 	s.bridges = newBridges(s)
 	return s
 }
 
 // Local is this host's daemon.
 func (s *Service) Local() Client { return s.local }
+
+// Account is this host's daemon of the account (pw's own state folder),
+// whichever platform it is on.
+func (s *Service) Account() Client { return s.account }
+
+// Own is the Studio's own daemon on this host (owndaemon.go), there or not.
+func (s *Service) Own() Client { return s.own }
 
 // IsLocal reports whether c is this host's daemon.
 func (s *Service) IsLocal(c Client) bool { _, ok := c.(*localClient); return ok }
@@ -137,6 +220,41 @@ type localClient struct {
 func (l *localClient) Site() string { return "local" }
 
 func (l *localClient) Call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
+	if l.at == endpoints {
+		if err := l.s.endpointRefused(ctx, method, route, body); err != nil {
+			return nil, err
+		}
+		v, err := l.call(ctx, method, route, body, timeout)
+		if err == nil {
+			l.s.keepMadeURL(method, route, body, v)
+		}
+		return v, l.gone(err)
+	} else if err := l.s.endpointElsewhere(method, route, body); err != nil {
+		return nil, err
+	}
+	v, err := l.call(ctx, method, route, body, timeout)
+	return v, l.gone(err)
+}
+
+// gone is err, or Gone where err is this host's daemon not reached after a
+// start of the Studio's found pw nowhere, and pw is still not on this
+// computer: none answers until pw is back, and a person is told that, not
+// what the socket said. A daemon not reached with no such start (one the
+// Studio does not start, say) is said as before.
+func (l *localClient) gone(err error) error {
+	var de *DaemonError
+	if !errors.As(err, &de) || !de.Unreached || !l.s.pwGone.Load() {
+		return err
+	}
+	if f, _ := l.s.p.FindCLI(); f != "" {
+		l.s.pwGone.Store(false)
+		return err
+	}
+	return Gone()
+}
+
+// call is Call without the endpoint daemon's rules.
+func (l *localClient) call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
 	if path, _, _ := strings.Cut(route, "?"); l.at == routed && method == http.MethodGet && path == "/v1/sessions" && l.s.ranOwn() {
 		return l.s.listBoth(ctx, route, timeout)
 	}
@@ -146,6 +264,9 @@ func (l *localClient) Call(ctx context.Context, method, route string, body any, 
 	v, err := Request(ctx, client, method, route, body, timeout)
 	if err == nil && used() == studios {
 		l.s.madeOwn(method, route, v)
+	}
+	if err == nil && used() == endpoints {
+		l.s.madeEndpoint(method, route, v)
 	}
 	return v, err
 }
@@ -159,7 +280,7 @@ type Doer interface {
 // daemon. The timeout (default 30 s) is a plain timer.
 func Request(ctx context.Context, client Doer, method, route string, body any, timeout time.Duration) (any, error) {
 	if timeout <= 0 {
-		timeout = 30 * time.Second
+		timeout = callWait
 	}
 	var payload []byte
 	if body != nil {
@@ -378,21 +499,23 @@ func (c cancelOnClose) Close() error {
 func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, error) {
 	tr, _ := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
-	return RequestStream(ctx, client, route)
+	st, err := RequestStream(ctx, client, route)
+	return st, l.gone(err)
 }
 
 func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*Bytes, error) {
 	tr, _ := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
-	return RequestBytes(ctx, client, route, max)
+	b, err := RequestBytes(ctx, client, route, max)
+	return b, l.gone(err)
 }
 
 // transportError is how Node's request reports a connection that failed:
 // its errno code, else its message.
 func transportError(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return &DaemonError{Message: "piko daemon did not answer in time", Unreached: true}
+		return &DaemonError{Message: "piko daemon did not answer in time", Unreached: true, Late: true}
 	}
 	var de *DaemonError
 	if errors.As(err, &de) {
@@ -401,8 +524,18 @@ func transportError(ctx context.Context, err error) error {
 	if pe := OnAnotherPlatform(err); pe != nil {
 		return pe
 	}
+	var ee *EndpointDaemonError
+	if errors.As(err, &ee) {
+		return ee
+	}
 	if d := pwssh.Of(err); d != nil {
 		return droppedError(d)
+	}
+	// The socket took the request and the daemon did not answer within
+	// the time its status is given (dialCheckedOnce).
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return &DaemonError{Message: "piko daemon did not answer in time", Unreached: true, Late: true}
 	}
 	var st *errStale
 	return &DaemonError{Message: "piko daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
@@ -444,24 +577,37 @@ func sliceRunes(s string, n int) string {
 // Status is daemonStatus: the daemon's status object, or nil when nothing
 // answers (5 s locally, 60 s over a bridge).
 func (s *Service) Status(ctx context.Context, c Client) *jsonv.Object {
+	st, _ := s.statusOf(ctx, c)
+	return st
+}
+
+// statusOf is Status, and why there is none: a daemon that did not answer
+// in time is Stalled.
+func (s *Service) statusOf(ctx context.Context, c Client) (*jsonv.Object, error) {
 	if c == nil {
 		c = s.local
 	}
 	t := 60 * time.Second
 	if s.IsLocal(c) {
-		t = 5 * time.Second
+		t = answerWait
 	}
 	v, err := c.Call(ctx, http.MethodGet, "/v1/status", nil, t)
 	if err != nil {
-		return nil
+		if s.IsLocal(c) {
+			s.reapDaemons(0)
+		}
+		return nil, err
 	}
 	o := jsonv.Obj(v)
+	if o != nil && s.IsLocal(c) {
+		s.noteDaemon(o)
+	}
 	if o == nil && v != nil {
 		// A daemon answering something other than an object: what the
 		// fields read as in Node (undefined) is no object at all here.
-		return jsonv.NewObject()
+		return jsonv.NewObject(), nil
 	}
-	return o
+	return o, nil
 }
 
 // UnusableReason is unusableReason: why the daemon cannot be used, or "".
@@ -564,15 +710,23 @@ func errStopped() error {
 // Studio's own environment, and gives its status, nil where it does not
 // answer. One already running is left as it is.
 func (s *Service) start(ctx context.Context, c *localClient, env map[string]string) (*jsonv.Object, error) {
-	if st := s.Status(ctx, c); st != nil {
+	st, err := s.statusOf(ctx, c)
+	if st != nil {
 		return st, nil
+	}
+	if Stalled(err) {
+		// One runs and does not answer: pw would wait on it as well, and
+		// say so in its own words.
+		return nil, err
 	}
 	args := append([]string{"code", "daemon", "start"}, s.p.DaemonTarget()...)
 	// pw waits out a daemon that is still stopping before it starts one.
-	if _, err := s.p.Exec(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Env: env}); err != nil {
+	if err := s.startCommand(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Env: env}); err != nil {
+		if IsGone(err) {
+			return nil, err
+		}
 		return nil, &DaemonError{Message: "could not start the piko daemon: " + sliceRunes(trimJS(platform.ErrText(err)), 300), Unreached: true}
 	}
-	var st *jsonv.Object
 	for i := 0; i < 40 && st == nil; i++ {
 		time.Sleep(250 * time.Millisecond)
 		st = s.Status(ctx, c)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -92,8 +93,16 @@ func TestEmbedEndpointWritesWholeChunks(t *testing.T) {
 	}
 }
 
+// It holds in a library folder whose name has % ? #, which a database
+// opened as "file:" plus its path would cut at the "?".
 func TestDropModelVectorsRemovesOnlyThatModel(t *testing.T) {
-	dir := t.TempDir()
+	for _, name := range []string{"lib", "a#b?c%d"} {
+		t.Run(name, func(t *testing.T) { dropModelVectorsIn(t, filepath.Join(t.TempDir(), name)) })
+	}
+}
+
+func dropModelVectorsIn(t *testing.T, dir string) {
+	os.MkdirAll(dir, 0o755)
 	artifact := filepath.Join(dir, "a.db")
 	a, err := Create(artifact)
 	if err != nil {

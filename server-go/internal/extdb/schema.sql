@@ -1,6 +1,9 @@
 -- The "ext" prefix family: GUFI's common external database schema, as
 -- GUFI main's examples and queries read it, table for table and view for
--- view. A file is joined back to its entry in db.db by inode and mtime;
+-- view. A file is joined back to its entry in db.db by inode and mtime.
+-- The inode is the unsigned number as decimal text, as GUFI keeps it in
+-- entries, so an inode above 2^63-1 is kept exactly; a db written before
+-- with INTEGER inodes is read the same way (internal/gufi/inode.go);
 -- extra_info qualifies the inode with the file system's id (fsid), the
 -- same for every file of one file system at a site. Each file has at
 -- least one ext_assets row, its own ('file', asset_id = outer_file_uuid),
@@ -11,7 +14,7 @@
 -- its view are in vectors.sql, run by gufi_sqlite3.
 
 CREATE TABLE IF NOT EXISTS ext_assets (
-    inode INTEGER NOT NULL,
+    inode TEXT NOT NULL,
     mtime INTEGER NOT NULL,
     extra_info TEXT,
     outer_file_uuid TEXT NOT NULL,

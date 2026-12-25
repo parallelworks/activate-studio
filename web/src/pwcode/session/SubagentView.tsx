@@ -22,6 +22,7 @@ import { type StatusActivity, SubagentBar } from './AgentSwitcher'
 import { ComposerImages } from './ComposerImages'
 import { type KeptImages, useComposerImages } from './useComposerImages'
 import { useTakeHandedBack } from './useTakeHandedBack'
+import { useSendNowProps } from './sendNow'
 import './SubagentView.css'
 
 type SubagentOptions = Parameters<typeof usePwCodeSubagent>[0]
@@ -95,6 +96,7 @@ export function SubagentView({
     onSent,
   })
   const { transcript, messages, composer, activity, historyId } = view
+  const sendNow = useSendNowProps(view.sendNow, machine)
   const history = useMemo(
     () => promptHistory(username, { id: historyId, messages: transcript?.messages }),
     [username, historyId, transcript?.messages],
@@ -112,6 +114,7 @@ export function SubagentView({
       queuedMessages={view.queued}
       canRemoveQueued={view.canRemoveQueued}
       queueDelivery={view.queueDelivery}
+      {...sendNow}
       turn={{ running: view.turn.running, onStop: () => void view.turn.stop(), stopping: view.turn.stopping }}
       onSend={(text, _ids, _meta, sent?: MessagePaste[]) => view.send(text, sent)}
       onApprovalAnswer={view.answerApproval}

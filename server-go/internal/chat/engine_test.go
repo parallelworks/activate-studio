@@ -17,7 +17,7 @@ import (
 // minute-old read of this Studio's own pw code would.
 func notOffered(m *Module, why string) {
 	m.pw.mu.Lock()
-	m.pw.avail = map[string]pwAvail{"": {why: why, at: time.Now(), ttl: time.Hour, cli: m.studioSignedIn()}}
+	m.pw.avail = map[string]pwAvail{"": {why: why, at: time.Now(), ttl: time.Hour, cli: m.studioSignedIn(), pw: m.pwStamp()}}
 	m.pw.mu.Unlock()
 }
 
@@ -135,7 +135,7 @@ func TestAChatKeepsTheEngineThatAnsweredIt(t *testing.T) {
 // answered it.
 func TestANewChatStartsWithTheLastChoice(t *testing.T) {
 	m, base := pwModule(t, &fakePW{script: helloTurn}, nil)
-	if menu := get(t, base+"/api/chat/engine?last=studio"); menu["current"] != "studio" || menu["default"] != "pwcode" {
+	if menu := get(t, base+"/api/chat/engine?last=studio"); menu["current"] != "studio" || menu["default"] != "studio" {
 		t.Errorf("new chat: %v", menu)
 	}
 	fresh := m.Conv.Create(nil, "")

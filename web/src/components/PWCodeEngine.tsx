@@ -11,19 +11,29 @@ import { announceModel, liveModel, onModel } from '../pwcode/liveModel'
 import { pikoReply } from '../pwcode/pikoReply'
 import { RestartPWCode } from '../pwcode/platform'
 import { cachedChat, readChat, takeReadAhead, type ChatRecord } from '../chatRecord'
+import { offered, PIKO_USE_ENDPOINT_EVENT, type PikoUseEndpoint, usePikoOffer, type PikoOffer } from '../pwcode/pikoOffer'
+import { pickModel } from '../pwcode/newChatPick'
+import { PikoOfferRow } from './PikoSetup'
+import { PikoUpdateLine } from './PikoUpdate'
+import { usePikoUpdate } from '../pwcode/pikoUpdate'
 
 /** How the Studio's tools stand in the conversation's pw code session. */
 interface ToolsState { connected: boolean; count: number; error?: string; relay?: boolean; has?: boolean; machineHas?: boolean }
 
 /** continued: the chat continues a session from the Code page, on the
  *  platform's machine `machine`. */
-interface SessionInfo { url?: string; session?: string; model?: string; modelNote?: string; modelFrom?: string; continued?: boolean; machine?: string; machineName?: string; relay?: boolean }
+/** endpoint: the entry the session is on where it is the Studio's piko for
+ *  endpoints' (server-go pwcode/endpointwho.go), none in the account's. */
+export interface SessionInfo { url?: string; session?: string; model?: string; modelNote?: string; modelFrom?: string; continued?: boolean; machine?: string; machineName?: string; relay?: boolean; endpoint?: string }
 
 /** A model id's last part, as the chat bar names it: "haiku" for
  *  claude-code/haiku, "gpt-6.2-sol" for owner:codex/gpt-6.2-sol. */
 export function shortModel(id?: string): string {
   return id ? id.slice(id.lastIndexOf('/') + 1) : ''
 }
+
+/** How often the chat bar asks again while piko stalls. */
+export const STALL_ASK_MS = 3000
 
 const ENGINES: { value: 'pwcode' | 'studio'; label: string; hint: string }[] = [
   { value: 'pwcode', label: 'piko', hint: 'The ACTIVATE agent harness: works in files, runs commands you approve, searches these libraries, and shows in piko on the web.' },
@@ -34,7 +44,7 @@ function sessionInfo(c: ChatRecord | undefined): SessionInfo {
   const p = c?.pwcode as Record<string, unknown> | undefined
   if (!p) return {}
   const str = (k: string) => (typeof p[k] === 'string' ? p[k] as string : undefined)
-  return { url: str('url'), session: str('session'), model: str('model'), modelNote: str('modelNote'), modelFrom: str('modelFrom'), continued: !!p.continued, machine: str('machine'), machineName: str('machineName'), relay: !!p.relay }
+  return { url: str('url'), session: str('session'), model: str('model'), modelNote: str('modelNote'), modelFrom: str('modelFrom'), continued: !!p.continued, machine: str('machine'), machineName: str('machineName'), relay: !!p.relay, endpoint: str('endpoint') }
 }
 
 /** The pw code session a conversation has, from the conversation itself
@@ -69,7 +79,9 @@ export function useSession(conversationId: string | null): SessionInfo {
       // The session moved to another model, or the chat to another session:
       // the model said last is no longer the one it runs on.
       if (d.model && (d.modelMoved || (had.current && d.session && d.session !== had.current))) announceModel(conversationId, d.model)
-      setS(prev => ({ ...prev, url: d.url, session: d.session, model: d.model, modelNote: d.modelNote, modelFrom: d.modelFrom }))
+      // The daemon is the chat's until a move: kept where the news does not
+      // say it.
+      setS(prev => ({ ...prev, url: d.url, session: d.session, model: d.model, modelNote: d.modelNote, modelFrom: d.modelFrom, endpoint: 'endpoint' in d ? d.endpoint : prev.endpoint }))
     }
     window.addEventListener('ade-pwcode-session', on)
     return () => { gone = true; window.removeEventListener('ade-pwcode-session', on) }
@@ -93,9 +105,28 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   const info = engine.info ?? null
   const [open, setOpen] = useState(false)
   const session = useSession(conversationId)
-  const { isStreaming } = useChat()
+  const { isStreaming, loadConversation } = useChat()
 
   const read = useCallback(() => { void readEngine(conversationId) }, [conversationId])
+  // Install and use is done (PikoSetup): this chat answers with piko from
+  // here on, on the entry the Studio handed it, and one with messages
+  // says so in a line of its own. Taken once, however many listen.
+  const load = useRef(loadConversation)
+  load.current = loadConversation
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<PikoUseEndpoint>).detail
+      if (!d || d.handled) return
+      d.handled = true
+      if (d.model) pickModel(conversationId, { model: d.model })
+      switchEngine('pwcode', conversationId, { say: true, model: d.model }).then(noted => {
+        read()
+        if (noted && conversationId) { takeReadAhead(conversationId); void load.current(conversationId) }
+      }, () => read())
+    }
+    window.addEventListener(PIKO_USE_ENDPOINT_EVENT, on)
+    return () => window.removeEventListener(PIKO_USE_ENDPOINT_EVENT, on)
+  }, [conversationId, read])
   useEffect(() => {
     read()
     // A sign-in (in this tab or another), or pw code failing to reach the
@@ -115,9 +146,9 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
       window.removeEventListener('focus', back)
     }
   }, [read])
-  // Read again each time the menu opens and when a reply ends: cheap, and
-  // never stale.
-  useEffect(() => { if (open) read() }, [open, read])
+  // Read again each time the menu opens, asked afresh (a press), and when a
+  // reply ends: cheap, and never stale.
+  useEffect(() => { if (open) void readEngine(conversationId, true) }, [open, conversationId])
   // Its links go to other pages, and the chat stays mounted behind them: the
   // menu goes as the address changes. (App routes those clicks itself, so
   // they never reach the links.)
@@ -128,6 +159,15 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
     return () => window.removeEventListener('hashchange', gone)
   }, [open])
   useEffect(() => { if (!isStreaming) read() }, [isStreaming, read])
+  // piko does not answer now (a stall): asked again every few seconds while
+  // the page is shown, so the menu has it back soon after it answers. A
+  // hidden page asks nothing, and reads once it is shown again (back).
+  const stalled = !!info?.stalled
+  useEffect(() => {
+    if (!stalled) return
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') read() }, STALL_ASK_MS)
+    return () => window.clearInterval(t)
+  }, [stalled, read])
   const [tools, setTools] = useState<ToolsState | null>(null)
   useEffect(() => {
     setTools(null)
@@ -143,15 +183,24 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   // Without ACTIVATE there is no pw code; signing in is under Settings,
   // Accounts.
   const cfg = useAppConfig()
-  const none = !!info && !info.pwcode && (needsActivate(info.reason) || (cfg.loaded && !hasActivate(cfg)))
+  const none = !!info && !info.pwcode && !info.stalled && (needsActivate(info.reason) || (cfg.loaded && !hasActivate(cfg)))
   // A sign-in made outside the Studio, learned here first: Code and the
   // Library's New pw code chat here show with it. One after which pw code
   // still cannot answer says another reason than the sign-in.
   const late = !!info && (info.pwcode || (!!info.reason && !needsActivate(info.reason))) && cfg.loaded && !hasActivate(cfg)
   useEffect(() => { if (late) reloadAppConfig() }, [late])
   const harnesses = info?.harnesses ?? []
-  const pwcode = !!info && !none && (info.pwcode || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url || info.current === 'pwcode')
-  const shown = pwcode || harnesses.length > 0
+  // A chat with piko on this computer keeps the menu where piko cannot
+  // answer any more (pw gone with the offer off, say): the Studio is the
+  // way on.
+  const here = !!session.session && !session.continued && !session.relay
+  // piko that only stalls stays in the menu, greyed with why, on a Studio
+  // with no ACTIVATE sign-in too (piko on an endpoint).
+  const pwcode = !!info && ((info.current === 'pwcode' && here) || (!none && (info.pwcode || !!info.stalled || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url)))
+  // piko where it cannot answer yet, greyed with its next step (pikoOffer.ts).
+  const offer = usePikoOffer()
+  const offerRow = !pwcode && offered(offer) ? offer : null
+  const shown = pwcode || harnesses.length > 0 || !!offerRow
   const current: Exclude<Engine, ''> = answersNow(engine)
   const codeHref = useChatSessionHref()(conversationId, session)
   if (!shown || !info) return null
@@ -162,7 +211,7 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
           <CodeIcon width={13} height={13} aria-hidden /><span className="persona-label">Open in Code</span>
         </a>
       )}
-      <EngineMenu {...{ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running: isStreaming, reread: read }} />
+      <EngineMenu {...{ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running: isStreaming, reread: read, offer: offerRow }} />
     </>
   )
 }
@@ -178,9 +227,9 @@ function ModelNote({ session }: { session: SessionInfo }) {
 }
 
 /** The chat bar's engine button and its menu. */
-function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running, reread }: {
+function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running, reread, offer }: {
   info: EngineInfo; current: Exclude<Engine, ''>; pwcode: boolean; session: SessionInfo; codeHref?: string; tools: ToolsState | null; open: boolean
-  setOpen: (v: boolean) => void; conversationId: string | null; running: boolean; reread: () => void
+  setOpen: (v: boolean) => void; conversationId: string | null; running: boolean; reread: () => void; offer: PikoOffer | null
 }) {
   // The canvas says what answers, so the composer's model picker, which
   // sets the Studio's model (and an outside harness's) only, is hidden
@@ -193,6 +242,8 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
   const [error, setError] = useState('')
   useEffect(() => { if (!open) setError('') }, [open])
   const close = () => setOpen(false)
+  // A newer pw for this computer, looked for while the menu is open.
+  const pikoUpdate = usePikoUpdate(open)
   // pw code answers with its own model, which the composer's picker does
   // not set; the picker is hidden while pw code answers (styles.css).
   const pwModel = session.modelNote
@@ -220,7 +271,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
   const harness = harnesses.find(h => h.id === current)
   const label = current === 'pwcode' ? (session.model ? `piko · ${shortModel(session.model)}` : 'piko')
     : harness ? harness.name : 'Studio'
-  const named = [...(pwcode ? ['piko'] : []), ...harnesses.map(h => h.name), 'the Studio']
+  const named = [...(pwcode || offer ? ['piko'] : []), ...harnesses.map(h => h.name), 'the Studio']
   const choices = `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`
   return (
     <Popover
@@ -252,6 +303,8 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
           <span className="muted">{h.reason ?? h.hint}</span>
         </button>
       ))}
+      {offer && <PikoOfferRow offer={offer} onStep={close} />}
+      <PikoUpdateLine compact {...pikoUpdate} />
       {pwcode && info.platform && <p className="engine-tools engine-tools-off"><RestartPWCode platform={info.platform} conversationId={conversationId} /></p>}
       {running && <p className="engine-tools engine-tools-off">{REPLY_RUNNING}</p>}
       {error && <p className="engine-tools engine-tools-off" role="alert">{error}</p>}
@@ -270,7 +323,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
           {session.continued && 'This chat continues a piko session. '}<a href={codeHref}>Open in Code</a>
         </p>
       )}
-      {session.url && (
+      {session.url && !session.endpoint && (
         <p className="engine-web">
           <ExternalLink href={session.url}>Open this chat in piko on the web</ExternalLink>
         </p>

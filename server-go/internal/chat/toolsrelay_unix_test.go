@@ -320,8 +320,7 @@ func TestTheRelayOpensAgain(t *testing.T) {
 	}
 	// The Studio stops, and while none runs a call waits; the same data
 	// folder's next run answers it from the person's first request.
-	m.toolsRelaysClose()
-	m.relays, m.toolsStudioID = nil, ""
+	relaysEnd(m)
 	s.n++
 	s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/list"}`, s.n))
 	time.Sleep(time.Second)
@@ -370,8 +369,7 @@ func TestAMessageLostWithTheRelayIsNotSentAgain(t *testing.T) {
 		p, _ := filepath.Glob(filepath.Join(dirs[0], "p.*"))
 		return len(w) == 1 && len(p) == 1
 	})
-	m.toolsRelaysClose()
-	m.relays = nil
+	relaysEnd(m)
 	m.toolsRelayTouch(r)
 	if v := s.read(); v["id"] != float64(7) || !strings.Contains(errorOf(v), "it may have run") {
 		t.Errorf("%v", v)
@@ -501,6 +499,16 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
+// relaysEnd ends m's run of the relays, so the next use of them is another
+// run's. A message the ended run was still taking in may read m.relays as
+// it goes, so it is cleared under the lock that guards it.
+func relaysEnd(m *Module) {
+	m.toolsRelaysClose()
+	m.bridgeMu.Lock()
+	defer m.bridgeMu.Unlock()
+	m.relays, m.toolsStudioID = nil, ""
+}
+
 // A chat the desktop app starts on a machine, and one it continues there,
 // have the relay up before the message goes, and say why where it is not.
 func TestAChatElsewhereWaitsForItsRelay(t *testing.T) {
@@ -508,8 +516,7 @@ func TestAChatElsewhereWaitsForItsRelay(t *testing.T) {
 	if code, out := localSetup(t, m, `{"machineId":"workspace"}`); code != 200 {
 		t.Fatalf("%d %v", code, out)
 	}
-	m.toolsRelaysClose()
-	m.relays = nil
+	relaysEnd(m)
 	r := httptest.NewRequest("POST", "/", nil)
 	link := &conversations.PWCodeLink{Relay: true, Machine: "workspace", MachineName: "workspace", Session: "s1", HasTools: true}
 	if why := m.relayedToolsReady(r.Context(), r, link); why != "" {
@@ -518,8 +525,7 @@ func TestAChatElsewhereWaitsForItsRelay(t *testing.T) {
 	if state, _ := m.toolsRelayOf(localViewer, "workspace").said(); state != "up" {
 		t.Fatalf("the relay is %s", state)
 	}
-	m.toolsRelaysClose()
-	m.relays = nil
+	relaysEnd(m)
 	f.setOff(true)
 	why := m.relayedToolsReady(r.Context(), r, link)
 	if !strings.Contains(why, "connection to workspace is not up (ssh: connect to host workspace: no route)") {

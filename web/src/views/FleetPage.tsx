@@ -5,6 +5,7 @@ import {
   type BadgeVariant,
 } from '@parallelworks/ui'
 import { Streamdown } from 'streamdown'
+import { markdownRehypePlugins } from '../ownOriginImages'
 import { PersonaIcon } from '../components/PersonaIcon'
 import { commandHead } from '../commandHead'
 import { NeedsActivate } from '../components/NeedsActivate'
@@ -292,7 +293,7 @@ export function FleetPage({ active = true, personas, onOpenTask }: { active?: bo
               <div key={i} className="task-msg">
                 <span className="task-msg-meta"><StatusBadge variant={topicVariant(e.kind)} className="task-topic">{e.kind}</StatusBadge>{journalTime(e.at)}{e.taskId ? <> · <Button variant="ghost" size="sm" onClick={() => onOpenTask(e.taskId!)}>task</Button></> : null}</span>
                 {e.kind === 'result'
-                  ? <div className="fleet-journal-text md-body"><Streamdown>{e.text}</Streamdown></div>
+                  ? <div className="fleet-journal-text md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{e.text}</Streamdown></div>
                   : <span className="fleet-journal-text">{e.text}</span>}
               </div>
             ))}

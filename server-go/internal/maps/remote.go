@@ -41,12 +41,16 @@ const (
 	HashRange = 2_147_483_648
 	extModels = "%all-MiniLM-L6-v2"
 	dirSQL    = "(SELECT rpath(sname, sroll) FROM vrsummary WHERE isroot = 1)"
-	entrySQL  = "JOIN vrpentries e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime"
+	commonVec = "x.vector_native_dimensions = 384"
+)
+
+var (
+	entrySQL = "JOIN vrpentries e ON " + gufi.InodeJoin("x.vinode", "x.vmtime", "e.inode", "e.mtime")
 	// commonSQL joins GUFI's common schema's ext_vectors (source "ext": a
 	// library written in GUFI's format, docs/EXTDB-PREVIEW.md) to its
-	// entries; its 384 native floats are the first of the 4096 stored.
-	commonSQL = "JOIN vrpentries e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime"
-	commonVec = "x.vector_native_dimensions = 384"
+	// entries by inode as unsigned text; its 384 native floats are the
+	// first of the 4096 stored.
+	commonSQL = "JOIN vrpentries e ON " + gufi.InodeJoin("x.inode", "x.mtime", "e.inode", "e.mtime")
 )
 
 var (
@@ -64,15 +68,23 @@ func remoteMapFiles() int {
 	return 50_000
 }
 
-// FileHash is fileHash: the hash a file is sampled by, from its inode.
-func FileHash(inode int64) int64 {
-	b := new(big.Int).Mod(big.NewInt(inode), big.NewInt(2147483647))
+// FileHash is fileHash: the hash a file is sampled by, from its inode
+// (unsigned, as GUFI keeps it).
+func FileHash(inode uint64) int64 {
+	b := new(big.Int).Mod(new(big.Int).SetUint64(inode), big.NewInt(2147483647))
 	b.Mul(b, big.NewInt(1103515245)).Add(b, big.NewInt(12345)).Mod(b, big.NewInt(HashRange))
 	return b.Int64()
 }
 
+// hashSQL is FileHash in SQL. The inode is read as unsigned text
+// (gufi.InodeText) and taken modulo 2^31-1 in two parts, the digits
+// before the last nine and the last nine, so no step leaves a signed
+// 64-bit integer: a CAST of the whole text makes every inode above
+// 2^63-1 that number, and every such file would hash alike.
 func hashSQL(inode string) string {
-	return fmt.Sprintf("((CAST(%s AS INTEGER) %% 2147483647) * 1103515245 + 12345) %% %d", inode, HashRange)
+	t := gufi.InodeText(inode)
+	mod := fmt.Sprintf("((CAST(substr(%s, 1, length(%s) - 9) AS INTEGER) %% 2147483647) * 1000000000 + CAST(substr(%s, -9) AS INTEGER)) %% 2147483647", t, t, t)
+	return fmt.Sprintf("((%s) * 1103515245 + 12345) %% %d", mod, HashRange)
 }
 
 func clean(sql string) string {

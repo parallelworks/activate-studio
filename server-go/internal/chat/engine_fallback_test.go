@@ -251,12 +251,15 @@ func TestARelayedChatsNoteSaysTheSessionRunsOn(t *testing.T) {
 	}
 }
 
-// On a Studio of one with no ACTIVATE, a pw code chat is answered by the
-// Studio assistant with the note too; where pw code is only down, a
+// On a Studio of one with no ACTIVATE and piko's install off, a pw code
+// chat is answered by the Studio assistant with the note too; where pw code is only down, a
 // message in a pw code chat gets the error, as before.
 func TestASingleUserStudioWithoutActivateFallsBackButNotWhenPWCodeIsDown(t *testing.T) {
 	f := &fakePW{script: helloTurn}
-	m, _ := pwModule(t, f, nil)
+	// piko's install off (an administrator's choice): piko needs ACTIVATE.
+	// With it on, see TestAPikoChatWithNoEndpointNorSignInFallsBack
+	// (pikoondefault_test.go).
+	m, _ := pwModule(t, f, map[string]string{"STUDIO_PIKO_OFFER": "off"})
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return false }
 	m.forgetPWCodeAvailability("")
 	c := pwChat(m, "")
@@ -267,9 +270,13 @@ func TestASingleUserStudioWithoutActivateFallsBackButNotWhenPWCodeIsDown(t *test
 		t.Errorf("no ACTIVATE note: %+v", notes)
 	}
 
-	// pw code did not start: not a fallback.
+	// pw code did not start (its daemon speaks another protocol): not a
+	// fallback. The message asks afresh, and pw code is still down.
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
-	notOffered(m, "piko did not start here: no daemon")
+	f.mu.Lock()
+	f.status = map[string]any{"protocolVersion": 0}
+	f.mu.Unlock()
+	m.forgetPWCodeAvailability("")
 	c2 := pwChat(m, "")
 	if out := sendAs(t, m, "", c2.ID, "u2", "pwc-1", ""); !strings.Contains(out, "event: error") || strings.Contains(out, "engine_fallback") {
 		t.Errorf("piko down: %.300s", out)

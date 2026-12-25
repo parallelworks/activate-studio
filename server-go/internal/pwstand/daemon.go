@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +59,33 @@ import (
 // unset), so a bed need not wait three minutes. Its "model" answers as the
 // platform stand-in says; a message that begins "use tool NAME {args}"
 // also calls that tool of the session's Studio MCP server, as a model
-// that chose it would.
+// that chose it would, and one that says "take Ns" waits N seconds before
+// its model call, so a test can steer a turn while it runs.
+//
+// ~/.pw-code-lacks makes it an older pw code's, without what it names:
+// direction-now (no such route, 404), turn-started (the detail of a
+// running session does not say when its turn began, so piko's page queues
+// what is typed in place of steering it) and stop (no such route, 404, so a
+// Stop does not reach it).
+//
+// Stop is piko's (/stop): the running turn ends as interrupt ends it, and
+// the session's goal, if one stands, is paused, so the goal starts no turn
+// of its own; with nothing running it answers as stopped. A goal here is
+// set, read, paused, resumed and cleared as /goal does (setting or
+// resuming it starts a turn), but it does not go on to more turns by
+// itself, as piko's checks would.
+//
+// Steering is pw code's: text steered into a running turn is read at its
+// next step, with a user_note event, or at once when asked (direction/now,
+// which ctrl+enter is in piko), cutting the step short and asking again
+// with it; until it is read it can be taken back. A message sent while a
+// turn runs is the next turn.
+//
+// A session's history is in piko's shape (0.13 to 0.18): no turn named on a
+// message of the person's or a reply, piko's id on each message of the
+// person's (as its user_message or user_note event names it) and the reply
+// it opens on what follows (replyId); a turn ends with a turn_end item, an
+// error with the turn named, or the mark of a stop with the turn named.
 
 // The real daemon's retry delays, as one run showed them.
 var retryDelays = []int{1, 2, 4, 8, 19, 29, 28, 30, 34, 31}
@@ -77,7 +104,11 @@ type dsession struct {
 	Mode      string `json:"permissionMode,omitempty"`
 
 	sign    *Identity
-	live    bool // loaded since the daemon started: its MCP servers run
+	live    bool         // loaded since the daemon started: its MCP servers run
+	notes   []dnote      // steered into the running turn, not read yet
+	queue   []queuedTurn // sent while a turn ran, in order
+	step    context.CancelFunc
+	turnAt  string
 	events  []event
 	status  string
 	turnID  string
@@ -85,7 +116,40 @@ type dsession struct {
 	mcp     map[string]*mcpConn
 	mcpDone chan struct{}
 	wake    chan struct{}
+	goal    *dgoal
+	// reply is the reply what is recorded next is drawn in: the last
+	// message of the person's (piko's replyId). turnFrom is where the
+	// running turn's items begin in History.
+	reply    string
+	turnFrom int
 }
+
+// said records a message of the person's as piko's history has it: with
+// piko's id for it, which opens a reply of its own, and no turn named.
+func (s *dsession) said(text, id string) {
+	s.reply = id
+	s.History = append(s.History, map[string]any{"kind": "user", "text": text, "messageId": id, "replyId": id})
+}
+
+// answered records a reply as piko's history has it, with no turn named.
+func (s *dsession) answered(text string) {
+	s.History = append(s.History, map[string]any{"kind": "assistant", "text": text, "replyId": s.reply})
+}
+
+// dgoal is a session's goal: what it asks for, and whether it is paused.
+type dgoal struct {
+	condition string
+	paused    bool
+	since     time.Time
+}
+
+func (g *dgoal) status() map[string]any {
+	return map[string]any{"active": !g.paused, "paused": g.paused, "checking": false, "elapsedMs": time.Since(g.since).Milliseconds()}
+}
+
+type dnote struct{ id, text string }
+
+type queuedTurn struct{ id, text string }
 
 type daemon struct {
 	mu       sync.Mutex
@@ -133,6 +197,15 @@ func RunDaemon(getenv func(string) string) error {
 	return http.Serve(l, d)
 }
 
+// Handler is the daemon's routes, for a test to serve on a socket of its
+// own: the state under getenv's HOME, as RunDaemon keeps it, and nothing
+// logged.
+func Handler(getenv func(string) string) http.Handler {
+	d := newDaemon(getenv)
+	d.log = func(string, ...any) {}
+	return d
+}
+
 // ceiling is the remote permission ceiling the daemon says it holds:
 // pw code's own, accept-edits, unless ~/.pw-remote-ceiling names another
 // (a bed scenario sets it).
@@ -143,6 +216,13 @@ func (d *daemon) ceiling() string {
 		}
 	}
 	return "accept-edits"
+}
+
+// lacks reports whether ~/.pw-code-lacks names feature: the daemon is then an
+// older pw code's, without it.
+func (d *daemon) lacks(feature string) bool {
+	b, _ := os.ReadFile(filepath.Join(d.home, ".pw-code-lacks"))
+	return contains(strings.Fields(string(b)), feature)
 }
 
 // newDaemon is the daemon's state, its saved sessions loaded.
@@ -215,6 +295,30 @@ func problem(w http.ResponseWriter, status int, title, detail, code string) {
 func send(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
+}
+
+// detail is a session as GET /v1/sessions/ID answers it (d.mu held).
+func (d *daemon) detail(s *dsession) map[string]any {
+	o := d.summary(s)
+	o["history"], o["lastSeq"] = s.History, d.seq
+	if s.status == "running" {
+		o["turnId"] = s.turnID
+		if !d.lacks("turn-started") {
+			o["turnStartedAt"] = s.turnAt
+		}
+		steered, queued := []any{}, []any{}
+		for _, n := range s.notes {
+			steered = append(steered, map[string]any{"text": n.text, "noteId": n.id})
+		}
+		for _, q := range s.queue {
+			queued = append(queued, map[string]any{"text": q.text, "turnId": q.id})
+		}
+		o["steered"], o["queued"] = steered, queued
+	}
+	if s.goal != nil {
+		o["goal"] = s.goal.status()
+	}
+	return o
 }
 
 func (d *daemon) summary(s *dsession) map[string]any {
@@ -332,13 +436,27 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case rest == "" && r.Method == http.MethodGet:
 		d.mu.Lock()
-		o := d.summary(s)
-		o["history"], o["lastSeq"] = s.History, d.seq
-		if s.status == "running" {
-			o["turnId"] = s.turnID
-		}
+		o := d.detail(s)
 		d.mu.Unlock()
 		send(w, o)
+	case rest == "transcript" && r.Method == http.MethodGet:
+		// piko's transcript: the session's detail with the end of its
+		// history (tail items, 200 unless asked), and the earlier history
+		// after it (older).
+		d.mu.Lock()
+		o := d.detail(s)
+		d.mu.Unlock()
+		n := 200
+		if q, err := strconv.Atoi(r.URL.Query().Get("tail")); err == nil && q > 0 {
+			n = q
+		}
+		history, _ := o["history"].([]any)
+		at := max(0, len(history)-n)
+		o["history"] = append([]any{}, history[at:]...)
+		if at > 0 {
+			o["historyStart"] = at
+		}
+		send(w, map[string]any{"tail": o, "older": append([]any{}, history[:at]...)})
 	case rest == "" && r.Method == http.MethodDelete, rest == "archive":
 		d.mu.Lock()
 		delete(d.sessions, id)
@@ -355,6 +473,44 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		d.goLive(s)
 		tid, queued := d.turn(s, q.Text)
 		send(w, map[string]any{"queued": queued, "turnId": tid})
+	case rest == "direction" && r.Method == http.MethodPost:
+		var q struct {
+			Text string `json:"text"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if s.status != "running" {
+			send(w, map[string]any{"delivered": false})
+			return
+		}
+		n := dnote{"nt-" + randomHex(6), q.Text}
+		s.notes = append(s.notes, n)
+		send(w, map[string]any{"delivered": true, "id": n.id})
+	case rest == "direction/withdraw" && r.Method == http.MethodPost:
+		var q struct {
+			IDs []string `json:"ids"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		withdrawn, kept := []string{}, s.notes[:0:0]
+		for _, n := range s.notes {
+			if contains(q.IDs, n.id) {
+				withdrawn = append(withdrawn, n.id)
+			} else {
+				kept = append(kept, n)
+			}
+		}
+		s.notes = kept
+		send(w, map[string]any{"withdrawn": withdrawn})
+	case rest == "direction/now" && r.Method == http.MethodPost && !d.lacks("direction-now"):
+		d.mu.Lock()
+		if len(s.notes) > 0 && s.step != nil {
+			s.step()
+		}
+		d.mu.Unlock()
+		w.WriteHeader(204)
 	case rest == "interrupt":
 		d.mu.Lock()
 		if s.cancel != nil {
@@ -362,6 +518,22 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 		}
 		d.mu.Unlock()
 		w.WriteHeader(204)
+	case rest == "stop" && r.Method == http.MethodPost && !d.lacks("stop"):
+		d.mu.Lock()
+		if s.cancel != nil {
+			s.cancel()
+		}
+		if s.goal != nil {
+			s.goal.paused = true
+		}
+		d.mu.Unlock()
+		w.WriteHeader(204)
+	case rest == "goal" && r.Method == http.MethodPost:
+		var q struct {
+			Args string `json:"args"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		send(w, d.setGoal(s, strings.TrimSpace(q.Args)))
 	case rest == "attach":
 		d.goLive(s)
 		send(w, d.summary(s))
@@ -544,23 +716,76 @@ func writeFrame(c net.Conn, b []byte) error {
 
 /* ---- a turn ---- */
 
-func (d *daemon) turn(s *dsession, text string) (string, bool) {
-	b := make([]byte, 8)
+func randomHex(n int) string {
+	b := make([]byte, n)
 	rand.Read(b)
-	tid := "tn-" + hex.EncodeToString(b)
+	return hex.EncodeToString(b)
+}
+
+// setGoal is /goal with args: a condition sets the goal and starts a turn
+// on it; "" reads it; pause, resume and clear do what they say.
+func (d *daemon) setGoal(s *dsession, args string) map[string]any {
 	d.mu.Lock()
+	g, out, start := s.goal, "", ""
+	switch {
+	case args == "" && g == nil, (args == "pause" || args == "resume" || args == "clear") && g == nil:
+		out = "No goal is set."
+	case args == "":
+		out = "Goal: " + g.condition
+		if g.paused {
+			out += " (paused; /goal resume to pick it back up)"
+		}
+	case args == "pause" && g.paused:
+		out = "The goal is already paused."
+	case args == "pause":
+		g.paused, out = true, "Goal paused; /goal resume to pick it back up."
+	case args == "resume" && !g.paused:
+		out = "This goal is still active: " + g.condition
+	case args == "resume":
+		g.paused, out, start = false, "Goal resumed: "+g.condition, g.condition
+	case args == "clear":
+		s.goal, out = nil, "Goal cleared."
+	default:
+		s.goal = &dgoal{condition: args, since: time.Now()}
+		out, start = "Goal set: "+args, args
+	}
+	res := map[string]any{"output": out}
+	if s.goal != nil {
+		res["condition"], res["status"] = s.goal.condition, s.goal.status()
+	}
+	d.mu.Unlock()
+	if start != "" {
+		d.goLive(s)
+		d.turn(s, start)
+	}
+	return res
+}
+
+// turn starts text as a turn, or queues it behind the one running.
+func (d *daemon) turn(s *dsession, text string) (string, bool) {
+	tid := "tn-" + randomHex(8)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if s.status == "running" {
-		d.mu.Unlock()
+		s.queue = append(s.queue, queuedTurn{tid, text})
 		return tid, true
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	s.status, s.turnID, s.cancel = "running", tid, cancel
-	d.add(s, event{"type": "user_message", "content": text, "turnId": tid})
-	s.History = append(s.History, map[string]any{"kind": "user", "text": text, "turnId": tid})
-	sign := s.sign
-	d.mu.Unlock()
-	go d.run(ctx, s, tid, text, sign)
+	d.start(s, tid, text)
 	return tid, false
+}
+
+// start runs text as turn tid (d.mu held).
+func (d *daemon) start(s *dsession, tid, text string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.status, s.turnID, s.cancel, s.turnAt = "running", tid, cancel, now()
+	id := "msg_" + randomHex(8)
+	d.add(s, event{"type": "user_message", "content": text, "turnId": tid, "messageId": id})
+	s.turnFrom = len(s.History)
+	s.said(text, id)
+	// The first step's, so Send now finds it from the start.
+	stepCtx, cut := context.WithCancel(ctx)
+	s.step = cut
+	go d.run(ctx, stepCtx, cut, s, tid, text, s.sign)
 }
 
 func (d *daemon) end(s *dsession, tid string, started time.Time, e event) {
@@ -568,12 +793,36 @@ func (d *daemon) end(s *dsession, tid string, started time.Time, e event) {
 	e["turnEnd"] = map[string]any{"durationMs": time.Since(started).Milliseconds(), "endedAt": now()}
 	d.mu.Lock()
 	d.add(s, e)
-	if c, _ := e["content"].(string); e["type"] == "done" {
-		s.History = append(s.History, map[string]any{"kind": "assistant", "text": c, "turnId": tid})
+	// A turn's end in its history, as piko records it: a turn_end after
+	// its last item; after an error, the error, which names the turn; a
+	// stop after something was recorded, the mark of a stop, which names
+	// the turn, and no turn_end; a stop before that, nothing, the prompt
+	// dropped with it.
+	c, _ := e["content"].(string)
+	turnEnd := map[string]any{"kind": "turn_end", "turnEnd": e["turnEnd"], "replyId": s.reply}
+	switch {
+	case e["type"] == "done":
+		s.answered(c)
+		s.History = append(s.History, turnEnd)
+	case e["interrupted"] == true && len(s.History) > s.turnFrom+1:
+		s.History = append(s.History, map[string]any{"kind": "assistant", "text": "[Request interrupted by the user.]", "turnId": tid, "replyId": s.reply})
+	case e["interrupted"] == true:
+		s.History = s.History[:s.turnFrom]
+	default:
+		s.History = append(s.History, map[string]any{"kind": "error", "text": c, "turnId": tid, "replyId": s.reply}, turnEnd)
 	}
-	s.History = append(s.History, map[string]any{"kind": "turn_end", "turnId": tid})
-	s.status, s.cancel, s.UpdatedAt = "idle", nil, now()
+	s.status, s.cancel, s.step, s.UpdatedAt = "idle", nil, nil, now()
 	d.save(s)
+	// What was steered too late for the turn is a turn of its own, next.
+	for _, n := range s.notes {
+		s.queue = append(s.queue, queuedTurn{"tn-" + randomHex(8), n.text})
+	}
+	s.notes = nil
+	if len(s.queue) > 0 {
+		q := s.queue[0]
+		s.queue = s.queue[1:]
+		d.start(s, q.id, q.text)
+	}
 	d.mu.Unlock()
 }
 
@@ -593,45 +842,98 @@ func (e *modelError) Error() string {
 	return fmt.Sprintf("API error %d %s: %s", e.status, http.StatusText(e.status), e.body)
 }
 
-func (d *daemon) run(ctx context.Context, s *dsession, tid, text string, sign *Identity) {
+// run is a turn: a step, then one more for each time text was steered into
+// it, as pw code's model reads it at its next step.
+func (d *daemon) run(ctx, stepCtx context.Context, cut context.CancelFunc, s *dsession, tid, text string, sign *Identity) {
 	started := time.Now()
-	var reply string
+	for {
+		reply, now, ended := d.runStep(ctx, stepCtx, s, tid, text, sign, started)
+		cut()
+		if ended {
+			return
+		}
+		d.mu.Lock()
+		notes := s.notes
+		s.notes, s.step = nil, nil
+		if len(notes) == 0 {
+			d.mu.Unlock()
+			d.note(s, event{"type": "chunk", "content": reply, "turnId": tid})
+			d.end(s, tid, started, event{"type": "done", "content": reply, "iters": 1, "turn": map[string]any{"iters": 1, "model": s.Model}})
+			return
+		}
+		// A step asked to read the steered text now is cut short, and its
+		// reply is not kept; one that ended keeps its reply.
+		if !now {
+			d.add(s, event{"type": "chunk", "content": reply, "turnId": tid})
+			s.answered(reply)
+		}
+		said := []string{}
+		for _, n := range notes {
+			id := "msg_" + randomHex(8)
+			d.add(s, event{"type": "user_note", "content": n.text, "noteId": n.id, "turnId": tid, "messageId": id})
+			s.said(n.text, id)
+			said = append(said, n.text)
+		}
+		text = strings.Join(said, "\n")
+		stepCtx, cut = context.WithCancel(ctx)
+		s.step = cut
+		d.mu.Unlock()
+	}
+}
+
+// takeAsked is how long a message that says "take Ns" waits for its model.
+var takeAsked = regexp.MustCompile(`\btake (\d{1,3})s\b`)
+
+// runStep is one model call. now reports it was cut short to read steered
+// text; ended, that it ended the turn, as an error or a stop does.
+func (d *daemon) runStep(ctx, stepCtx context.Context, s *dsession, tid, text string, sign *Identity, started time.Time) (reply string, now, ended bool) {
+	if m := takeAsked.FindStringSubmatch(text); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		select {
+		case <-stepCtx.Done():
+		case <-time.After(time.Duration(n) * time.Second):
+		}
+	}
 	for attempt := 1; ; attempt++ {
 		var err error
-		reply, err = d.complete(ctx, s, text, sign)
-		if err == nil {
-			break
+		if stepCtx.Err() == nil {
+			reply, err = d.complete(stepCtx, s, text, sign)
+			if err == nil {
+				break
+			}
 		}
 		if ctx.Err() != nil {
 			d.end(s, tid, started, event{"type": "error", "content": "stream error: context canceled", "interrupted": true})
-			return
+			return "", false, true
+		}
+		if stepCtx.Err() != nil {
+			return "", true, false
 		}
 		var me *modelError
 		if errors.As(err, &me) && (me.status == 401 || me.status == 403) {
 			d.note(s, event{"type": "notice", "content": "\n⚠️ Authentication failed: your sign-in, token or API key is expired or invalid.\nRun `/auth` to sign in again without leaving this session.\n", "recorded": true, "turnId": tid})
 			d.end(s, tid, started, event{"type": "error", "content": "authentication expired or invalid (run /auth to sign in again): " + me.Error()})
-			return
+			return "", false, true
 		}
 		if errors.As(err, &me) {
 			d.end(s, tid, started, event{"type": "error", "content": "stream error: " + me.Error()})
-			return
+			return "", false, true
 		}
 		if attempt > len(retryDelays) {
 			d.end(s, tid, started, event{"type": "error", "content": "stream error: " + err.Error()})
-			return
+			return "", false, true
 		}
 		wait := retryDelays[attempt-1]
 		d.note(s, event{"type": "notice", "content": fmt.Sprintf("\nConnection interrupted (%s).\nRetrying in about %ds… (attempt %d/%d)\n\n", err.Error(), wait, attempt, len(retryDelays)), "recorded": true, "turnId": tid})
 		select {
-		case <-ctx.Done():
+		case <-stepCtx.Done():
 		case <-time.After(time.Duration(float64(wait) * d.scale * float64(time.Second))):
 		}
 	}
 	if name, args, ok := toolAsked(text); ok {
 		d.callTool(ctx, s, tid, name, args)
 	}
-	d.note(s, event{"type": "chunk", "content": reply, "turnId": tid})
-	d.end(s, tid, started, event{"type": "done", "content": reply, "iters": 1, "turn": map[string]any{"iters": 1, "model": s.Model}})
+	return reply, false, false
 }
 
 // complete is one model call to the platform the sign-in names.
@@ -741,7 +1043,7 @@ func (d *daemon) callTool(ctx context.Context, s *dsession, tid, name string, ar
 	}
 	d.note(s, event{"type": "tool_end", "callId": call, "name": full, "result": result, "isError": isErr, "turnId": tid})
 	d.mu.Lock()
-	s.History = append(s.History, map[string]any{"kind": "tool_call", "toolName": full, "callId": call, "result": result, "isError": isErr, "turnId": tid})
+	s.History = append(s.History, map[string]any{"kind": "tool_call", "toolName": full, "callId": call, "result": result, "isError": isErr, "replyId": s.reply})
 	d.mu.Unlock()
 }
 

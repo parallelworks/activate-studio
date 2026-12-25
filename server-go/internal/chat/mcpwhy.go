@@ -31,12 +31,13 @@ var curlReasons = []curlReason{
 	{[]int{7}, "This machine cannot connect to $h: the connection was refused or there is no route to it (a firewall, or a proxy this machine needs)"},
 	{[]int{28}, "The connection to $h timed out (a firewall that drops it, or a proxy this machine needs)"},
 	{[]int{35, 51, 53, 54, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91}, tlsWhy},
-	{[]int{52, 56}, closedWhy},
+	{[]int{52, 55, 56}, closedWhy},
 }
 
-// closedWhy is a connection closed with no answer. curl's 56 is a TLS
-// failure when its message says so: TLS 1.3 refuses a missing client
-// certificate after the handshake, as a failure to receive.
+// closedWhy is a connection closed with no answer. curl's 56 and 55 are a
+// TLS failure when their message says so: TLS 1.3 refuses a missing client
+// certificate after the handshake, as a failure to receive (56), or to
+// send where curl writes its request before it reads the refusal (55).
 const closedWhy = "The connection to $h closed with no answer (a proxy or firewall in between)"
 
 // tlsSaid says curl's message is about TLS.
@@ -112,7 +113,7 @@ func curlUsed(used, tls, onPath string) string {
 // curlWhy is what curl's exit code x, with its message msg, says of host
 // (host[:port]).
 func curlWhy(x int, msg, host string) string {
-	if x == 56 && tlsSaid(msg) {
+	if (x == 55 || x == 56) && tlsSaid(msg) {
 		return fillHost(tlsWhy, host)
 	}
 	text := curlOther
@@ -140,7 +141,7 @@ func fillHost(text, host string) string {
 // does. The texts hold no double quote, backslash or $ but $h and $hp.
 func curlCase() string {
 	var b strings.Builder
-	b.WriteString(`case "$x" in 56) case "$e" in *[Ss][Ss][Ll]*|*[Tt][Ll][Ss]*|*alert*) w="` + tlsWhy + `" ;; *) w="` + closedWhy + `" ;; esac ;; `)
+	b.WriteString(`case "$x" in 55|56) case "$e" in *[Ss][Ss][Ll]*|*[Tt][Ll][Ss]*|*alert*) w="` + tlsWhy + `" ;; *) w="` + closedWhy + `" ;; esac ;; `)
 	for _, r := range curlReasons {
 		codes := make([]string, len(r.codes))
 		for i, c := range r.codes {

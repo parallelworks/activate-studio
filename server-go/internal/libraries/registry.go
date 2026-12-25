@@ -1117,9 +1117,11 @@ func (r *Registry) learnReached(defs []UserDef) {
 	if r.o.Learn == nil {
 		return
 	}
+	// Learn returns at once (Pool.Warm starts its own work, which the pool
+	// waits for at stop): called here, nothing of it runs untracked.
 	for _, d := range defs {
 		if site := r.SSHSiteOf(d); site != "" {
-			go r.o.Learn(site)
+			r.o.Learn(site)
 		}
 	}
 }

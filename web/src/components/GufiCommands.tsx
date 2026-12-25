@@ -254,25 +254,72 @@ export const GUFI_TOOL_RENDERERS = Object.fromEntries(GUFI_TOOLS.map(n => [n, Gu
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** How each GUFI tool's calls read, one and folded together. */
-const WORDS: Record<string, { label: (a: Record<string, unknown>) => string; rollup: (n: number) => string }> = {
+/** How each GUFI tool's calls read, one and folded together. A call still
+ *  running reads in the present ("Searching for ..."), one finished in the
+ *  past. */
+const WORDS: Record<string, { label: (a: Record<string, unknown>, running: boolean) => string; rollup: (n: number) => string }> = {
   search_kb: {
-    label: a => { const q = a.query || a.text || a.name; return q ? `Searched for ${String(q)}` : 'Searched' },
+    label: (a, running) => { const q = a.query || a.text || a.name; const verb = running ? 'Searching' : 'Searched'; return q ? `${verb} for ${String(q)}` : verb },
     rollup: n => `ran ${count(n, 'search', 'searches')}`,
   },
   query_corpus: {
-    label: a => (a.canned ? `Queried the index: ${String(a.canned)}` : 'Queried the index'),
+    label: (a, running) => { const verb = running ? 'Querying the index' : 'Queried the index'; return a.canned ? `${verb}: ${String(a.canned)}` : verb },
     rollup: n => `ran ${count(n, 'index query', 'index queries')}`,
   },
   list_kb_dir: {
-    label: a => (a.path ? `Listed ${String(a.path)}` : 'Listed the top folder'),
+    label: (a, running) => `${running ? 'Listing' : 'Listed'} ${a.path ? String(a.path) : 'the top folder'}`,
     rollup: n => `listed ${count(n, 'folder', 'folders')}`,
   },
   read_kb_file: {
-    label: a => (a.path ? `Read ${String(a.path)}` : 'Read a file'),
+    label: (a, running) => (a.path ? `${running ? 'Reading' : 'Read'} ${String(a.path)}` : running ? 'Reading a file' : 'Read a file'),
     rollup: n => `read ${count(n, 'file', 'files')}`,
   },
+  // Its own words, so a running call is not its raw arguments.
+  show_in_viewer: {
+    label: (a, running) => {
+      const target = String(a.target ?? '')
+      if (a.kind === 'workflow_dag') return `${running ? 'Opening' : 'Opened'} the ${target || 'workflow'} diagram`
+      const name = target.split('/').filter(Boolean).pop()
+      return `${running ? 'Opening' : 'Opened'} ${name || 'a file'}`
+    },
+    rollup: n => `opened ${count(n, 'file', 'files')}`,
+  },
 }
+
+/**
+ * What the server says of a file show_in_viewer did not show, in either
+ * form a finished call's part has it: the Studio's loop keeps the tool's
+ * summary, piko the whole answer written for the model. Anything else was
+ * shown, whatever words a shown file's summary has (and those of chats from
+ * before). The forms are what the server stores
+ * (web/test/fixtures/show-in-viewer-parts.json, written by a Go test).
+ */
+const NOT_SHOWN = /^(?:not found|could not be checked|outside this chat's scope|error|in \d+ libraries, nothing shown)$|^(?:Not found in |Could not check |Not searched: |Tool error: )| is in more than one of this chat's libraries/
+
+/** Whether a finished show_in_viewer call showed its file, and the words
+ *  after its row: the Studio's summary as it is, and for piko's whole
+ *  answer the kind of view it gives, or its first clause when nothing was
+ *  shown. */
+function viewerOutcome(part: ToolCallPart): { shown: boolean; summary: string } {
+  const result = part.result ?? ''
+  const first = result.split('\n')[0]
+  // piko's calls of the tool are named for the Studio's server, and their
+  // answer is the whole text: a file shown has its markdown in it.
+  const piko = part.name !== 'show_in_viewer'
+  const shown = part.status !== 'error' && !NOT_SHOWN.test(first) && (!piko || !result || result.includes(']('))
+  if (!piko) return { shown, summary: first.trim() }
+  if (!shown) return { shown, summary: first.split(/[;:]/)[0].trim() }
+  const view = /\]\(\/api\/kb\/pdf-page\?/.test(result) ? 'page 1'
+    : /\]\(\/api\/kb\/raw\?/.test(result) ? 'image'
+    : /\]\(\/\?embed=model&/.test(result) ? '3D model'
+    : /\]\(\/\?embed=dag&/.test(result) ? 'diagram'
+    : 'link only'
+  return { shown, summary: view }
+}
+
+/** A tool's own name, as the Studio's loop calls it or piko calls the
+ *  Studio's tools (mcp__studio__show_in_viewer). */
+const bareName = (name: string) => name.replace(/^mcp__[^_]+(?:[-_][^_]+)*?__/, '')
 
 /** A call's arguments, which are partial while they stream. */
 function argsOf(json: string): Record<string, unknown> {
@@ -287,12 +334,26 @@ function argsOf(json: string): Record<string, unknown> {
  * one and a failed one keep their own rows.
  */
 export function gufiToolPresentation(part: ToolCallPart): ToolPresentation | undefined {
-  const words = WORDS[part.name]
+  // piko's calls of the Studio's tools are named for their server; only
+  // show_in_viewer takes its words there, the others keep piko's rows.
+  const name = WORDS[part.name] ? part.name : bareName(part.name) === 'show_in_viewer' ? 'show_in_viewer' : ''
+  const words = WORDS[name]
   if (!words) return undefined
-  const rollup = words.rollup
+  const running = part.status === 'running'
+  let label = words.label(argsOf(part.args), running)
+  let rollup = words.rollup
+  let summary = name === 'show_in_viewer' ? '' : toolSummary(part.name, part.args, part.result ?? '', false)
+  if (name === 'show_in_viewer' && !running) {
+    const viewer = viewerOutcome(part)
+    summary = viewer.summary
+    if (!viewer.shown) {
+      label = label.replace(/^Opened /, 'Looked for ')
+      rollup = n => `looked for ${count(n, 'file', 'files')}`
+    }
+  }
   return {
-    label: words.label(argsOf(part.args)),
-    summary: toolSummary(part.name, part.args, part.result ?? '', false),
+    label,
+    summary,
     rollup,
     group: n => { const s = rollup(n); return s.charAt(0).toUpperCase() + s.slice(1) },
   }

@@ -159,6 +159,9 @@ func notRunning(err error) bool {
 
 // dialAt connects to the account's daemon or the Studio's own.
 func (s *Service) dialAt(ctx context.Context, at place) (net.Conn, error) {
+	if at == endpoints {
+		return s.dialEndpoint(ctx)
+	}
 	if at != studios {
 		return s.dial(ctx)
 	}
@@ -173,17 +176,39 @@ func (s *Service) dialAt(ctx context.Context, at place) (net.Conn, error) {
 // the daemon's status is asked on the connection, and one not on the
 // Studio's platform is refused.
 func (s *Service) dialCheckedAt(ctx context.Context, at place) (net.Conn, error) {
+	conn, err := s.dialCheckedOnce(ctx, at)
+	var ee *EndpointDaemonError
+	if at == endpoints && errors.As(err, &ee) && ee.Why == whyUnread && !noStart(ctx) {
+		// An endpoint daemon found running whose environment cannot be
+		// read is stopped and started again once (endpointours.go).
+		if _, err = s.EnsureEndpoint(ctx); err == nil {
+			conn, err = s.dialCheckedOnce(ctx, at)
+		}
+	}
+	return conn, err
+}
+
+func (s *Service) dialCheckedOnce(ctx context.Context, at place) (net.Conn, error) {
 	conn, err := s.dialAt(ctx, at)
+	if at == endpoints && notRunning(err) && !noStart(ctx) {
+		if _, err = s.EnsureEndpoint(ctx); err == nil {
+			conn, err = s.dialAt(ctx, at)
+		}
+	}
 	if err != nil || !s.checksPlatform() {
 		return conn, err
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	conn.SetDeadline(time.Now().Add(answerWait))
 	st, err := statusOn(conn, bufio.NewReader(conn))
 	if err == nil {
 		conn.SetDeadline(time.Time{})
-		err = s.allowed(ctx, daemonAt{own: at == studios}, st)
+		if at == endpoints {
+			err = s.allowedEndpoint(ctx, st)
+		} else {
+			err = s.allowed(ctx, daemonAt{own: at == studios}, st)
+		}
 	}
 	if err != nil {
 		conn.Close()
@@ -249,6 +274,10 @@ func (s *Service) sharesStart() bool {
 // tried again.
 const ownRetry = time.Minute
 
+// EnsureOwn is the status of the Studio's own daemon, started if need be,
+// whatever the account's daemon is.
+func (s *Service) EnsureOwn(ctx context.Context) (*jsonv.Object, error) { return s.ensureOwn(ctx) }
+
 // ensureOwn is the status of the Studio's own daemon, started if need be.
 func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 	s.ownStart.Lock()
@@ -258,7 +287,8 @@ func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 	}
 	st, err := s.startOwn(ctx)
 	s.ownFailed, s.ownFailedAt = nil, time.Time{}
-	if err != nil && ctx.Err() == nil {
+	// One that stalled may answer in a moment: it is asked again then.
+	if err != nil && ctx.Err() == nil && !IsGone(err) && !Stalled(err) {
 		s.ownFailed, s.ownFailedAt = err, time.Now()
 		if s.ownLog != nil {
 			s.ownLog.Warn("piko: the Studio's own did not start", "err", err.Error())
@@ -344,6 +374,9 @@ func (s *Service) ResumeCommand(id string) string {
 // Command is cmd, a pw command for a terminal on this host, as it reaches
 // the daemon session id is in.
 func (s *Service) Command(id, cmd string) string {
+	if s.EndpointHas(id) {
+		return "XDG_STATE_HOME=" + shellWord(s.endpointState()) + " PW_CREDENTIALS_DIR=" + shellWord(s.NoSignIn()) + " " + cmd
+	}
 	if s.ownHas(id) {
 		return "XDG_STATE_HOME=" + shellWord(s.ownState()) + " " + cmd
 	}

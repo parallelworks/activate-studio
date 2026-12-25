@@ -29,7 +29,10 @@ const DefaultDelim = '\x1e'
 
 // Entry is one line of a file list.
 type Entry struct {
-	Inode, Mtime int64
+	// Inode is unsigned, as GUFI keeps it (an inode above 2^63-1, as a
+	// Samba share gives on macOS, is read like any other).
+	Inode uint64
+	Mtime int64
 	// Size is -1 when the line leaves it empty.
 	Size int64
 	Path string
@@ -46,7 +49,7 @@ func ParseLine(line string, delim byte) (Entry, error) {
 	}
 	var e Entry
 	var err error
-	if e.Inode, err = strconv.ParseInt(strings.TrimSpace(f[0]), 10, 64); err != nil || e.Inode < 0 {
+	if e.Inode, err = parseInode(strings.TrimSpace(f[0])); err != nil {
 		return Entry{}, fmt.Errorf("bad inode %q", f[0])
 	}
 	if e.Mtime, err = strconv.ParseInt(strings.TrimSpace(f[1]), 10, 64); err != nil {
@@ -63,6 +66,17 @@ func ParseLine(line string, delim byte) (Entry, error) {
 	}
 	e.Path = f[3]
 	return e, nil
+}
+
+// parseInode reads an inode as gufi_query prints it: the unsigned number
+// GUFI keeps, or, from an index whose entries keep it in an INT64 column,
+// the signed 64-bit pattern of a large one.
+func parseInode(s string) (uint64, error) {
+	if strings.HasPrefix(s, "-") {
+		n, err := strconv.ParseInt(s, 10, 64)
+		return uint64(n), err
+	}
+	return strconv.ParseUint(s, 10, 64)
 }
 
 // Shard is one part of a list split by inode: the files whose inode
@@ -86,8 +100,8 @@ func ParseShard(s string) (Shard, error) {
 
 // Has reports whether the shard takes a file of this inode. The zero
 // Shard takes every file.
-func (s Shard) Has(inode int64) bool {
-	return s.Of <= 1 || uint64(inode)%uint64(s.Of) == uint64(s.Index)
+func (s Shard) Has(inode uint64) bool {
+	return s.Of <= 1 || inode%uint64(s.Of) == uint64(s.Index)
 }
 
 // ParseDelim reads a delimiter given as one character or as an escape

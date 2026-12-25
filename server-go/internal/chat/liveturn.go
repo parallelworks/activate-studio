@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -33,7 +34,22 @@ type liveTurn struct {
 	mu        sync.Mutex
 	content   strings.Builder
 	reasoning strings.Builder
+	// stopper asks what writes the reply to stop it (an outside harness's
+	// turn), before the Studio stops following it: nil when ending the
+	// request stops it. Its error is what the harness said.
+	stopper func(context.Context) error
 }
+
+// setStopper is setStopper on t.
+func (t *liveTurn) setStopper(f func(context.Context) error) {
+	t.mu.Lock()
+	t.stopper = f
+	t.mu.Unlock()
+}
+
+// stopFailed opens what a Stop that did not stop a reply says: the reply
+// runs on, and a second Stop may end it. What refused follows.
+const stopFailed = "The reply was not stopped and may still be running. Press Stop again."
 
 // record keeps what the reply has shown, from its stream's events.
 func (t *liveTurn) record(name string, data []byte) {
@@ -127,6 +143,9 @@ func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID string, an
 	return nil
 }
 
+// errNotYourReply refuses a Stop of another person's reply.
+var errNotYourReply = apierr.New(403, "only the person who asked for this reply can stop it")
+
 // liveRoutes: the reply running in a conversation, and Stop.
 func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
 	h("GET /api/chat/conversations/{id}/generating", func(w http.ResponseWriter, r *http.Request) error {
@@ -137,7 +156,7 @@ func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, 
 		if t := m.live.get(c.ID); t != nil {
 			return reqbody.OK(w, t.generating())
 		}
-		return reqbody.OK(w, nil)
+		return reqbody.OK(w, m.pikoAtWork(c.ID))
 	})
 	h("POST /api/chat/conversations/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		c, err := m.ownChat(r, r.PathValue("id"))
@@ -145,6 +164,19 @@ func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, 
 			return err
 		}
 		t := m.live.get(c.ID)
+		// A piko message on its way to its session: not sent, or its turn
+		// stopped.
+		if ok, err := m.stopStart(c.ID, userID(r)); ok {
+			if errors.Is(err, errNotYourReply) {
+				return err
+			}
+			if err != nil {
+				// A message sent as it was stopped, whose turn piko did not
+				// interrupt: as any Stop that failed.
+				return apierr.New(502, "%s %s", stopFailed, err.Error())
+			}
+			return reqbody.OK(w, reqbody.O("stopped", true))
+		}
 		if t == nil {
 			// A pw code turn is stopped by its interrupt, which the page
 			// sends beside this; the page reads the chat again once this
@@ -161,7 +193,24 @@ func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, 
 			return reqbody.OK(w, reqbody.O("stopped", false))
 		}
 		if t.who != "" && t.who != userID(r) {
-			return apierr.New(403, "only the person who asked for this reply can stop it")
+			return errNotYourReply
+		}
+		t.mu.Lock()
+		stop := t.stopper
+		t.mu.Unlock()
+		if stop != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			err := stop(ctx)
+			cancel()
+			if err != nil {
+				// The reply that had just ended needed no Stop.
+				select {
+				case <-t.done:
+					return reqbody.OK(w, reqbody.O("stopped", false))
+				case <-time.After(time.Second):
+				}
+				return apierr.New(502, "%s %s", stopFailed, err.Error())
+			}
 		}
 		t.cancel()
 		select {

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/extdb"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 )
@@ -143,7 +144,7 @@ func TestRemoteBuildInGUFIFormat(t *testing.T) {
 	}
 	dir := filepath.Join(filepath.Dir(root), ".extdb")
 	eq(t, d.Ext.Dir, dir, "its folder there")
-	for _, f := range []string{"extdb.json", "ext-text.db", "spread/ext"} {
+	for _, f := range []string{"extdb.json", extdb.ArtifactFile, "spread/ext"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("no %s there", f)
 		}

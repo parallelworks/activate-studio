@@ -104,6 +104,9 @@ func ExtdbMain(args []string, stdout, stderr io.Writer) int {
 	if rep.Left > len(rep.Kept) {
 		fmt.Fprintf(stdout, "text kept in the index's own tables: and %d more files\n", rep.Left-len(rep.Kept))
 	}
+	if rep.Note != "" {
+		fmt.Fprintf(stdout, "extdb: %s\n", rep.Note)
+	}
 	if rep.Error != "" {
 		fmt.Fprintln(stderr, rep.Error)
 	}

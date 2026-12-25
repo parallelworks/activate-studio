@@ -6,7 +6,7 @@ import {
   useComposerImages as usePwCodeComposerImages,
 } from '@parallelworks/piko'
 import type { ComposerFiles } from '@parallelworks/ui/ai'
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { pwCode } from '../api'
 import { describeError } from '../describeError'
 
@@ -56,6 +56,7 @@ const accept = IMAGE_TYPES.join(',')
 
 /** Images waiting in composers now closed, by what each composer is for. */
 export type KeptImages = Map<string, Promise<PwCodeSavedImage[]>>
+type Keep = { in: KeptImages; as: string; when?: () => boolean }
 
 /** Images for the next message, saved with the session (POST .../images) as
  *  they arrive, or kept here until there is a session to save them with
@@ -78,8 +79,9 @@ export function useComposerImages({
   /** The counter every composer on one session numbers its images from. */
   numbering?: { current: number }
   /** Where the images waiting here go while this composer is closed, and come
-   *  back from when one with the same key opens, as its typed draft does. */
-  keep?: { in: KeptImages; as: string }
+   *  back from when one with the same key opens, as its typed draft does;
+   *  with `when`, only where it says so as the composer closes. */
+  keep?: Keep
   onError: (text: string) => void
 }) {
   const images = usePwCodeComposerImages<File>({
@@ -94,22 +96,44 @@ export function useComposerImages({
     preview,
     release,
   })
-  useKeptImages(images, keep)
+  const take = useKeptImages(images, keep)
   const { add } = images
   const files = useMemo<ComposerFiles>(() => ({ accept, onAdd: add }), [add])
 
-  return { ...images, files }
+  return { ...images, take, files }
 }
 
 /** Puts the images kept under `keep.as` back in the composer as it opens, and
  *  keeps those waiting in it there as it closes. They are saved with the
- *  session already, so they come back without being saved again. */
+ *  session already, so they come back without being saved again. Returns
+ *  the composer's `take`, which notes the images a message refused puts
+ *  back: closed in the same render, as the chat's line takes the session's
+ *  place, the composer never held them in a render, and they are kept all
+ *  the same. */
 function useKeptImages(
-  images: Pick<ReturnType<typeof usePwCodeComposerImages>, 'take' | 'restore'>,
-  keep: { in: KeptImages; as: string } | undefined,
+  images: Pick<ReturnType<typeof usePwCodeComposerImages>, 'images' | 'take' | 'restore'>,
+  keep: Keep | undefined,
 ) {
   const latest = useRef(images)
   latest.current = images
+  const when = useRef(keep?.when)
+  when.current = keep?.when
+  const putBack = useRef<PwCodeSavedImage[]>([])
+  const shown = images.images
+  useEffect(() => {
+    putBack.current = putBack.current.filter(back => !shown.some(image => image.placeholder === back.ref.placeholder))
+  }, [shown])
+  const { take: takeImages } = images
+  const take = useCallback(async () => {
+    const taken = await takeImages()
+    return {
+      saved: taken.saved,
+      settle: (sent: boolean) => {
+        if (!sent) putBack.current.push(...taken.saved)
+        taken.settle(sent)
+      },
+    }
+  }, [takeImages])
   const store = keep?.in
   const key = keep?.as
   useEffect(() => {
@@ -125,11 +149,18 @@ function useKeptImages(
       // Closed again before they came back, they are kept with the rest.
       const earlier = unrestored
       unrestored = undefined
+      const unshown = putBack.current
+      putBack.current = []
+      if (when.current && !when.current()) {
+        if (earlier) store.set(key, earlier)
+        return
+      }
       const waiting = latest.current.take().then(({ saved, settle }) => {
         settle(true)
-        return saved
+        return [...unshown.filter(back => !saved.some(image => image.ref.placeholder === back.ref.placeholder)), ...saved]
       })
       store.set(key, earlier ? Promise.all([earlier, waiting]).then(sets => sets.flat()) : waiting)
     }
   }, [store, key])
+  return take
 }

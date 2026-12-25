@@ -112,7 +112,7 @@ func gufiSqlite3(t *testing.T) (bin, model string) {
 }
 
 // Vectors made in the artifact reach a shard's ext_vectors at unit length,
-// padded to 4096, in a column declared cosine, and the shard holds GUFI's
+// padded to 4096, in a column declared L2, and the shard holds GUFI's
 // schema alone.
 func TestVectorsToShards(t *testing.T) {
 	bin, model := gufiSqlite3(t)
@@ -152,8 +152,8 @@ func TestVectorsToShards(t *testing.T) {
 	if got := q("SELECT count(*) FROM sqlite_master WHERE name = 'studio_vectors';"); got != "0" {
 		t.Errorf("studio_vectors left in the shard: %s", got)
 	}
-	if got := q("SELECT sql LIKE '%distance_metric=cosine%' FROM sqlite_master WHERE name = 'ext_vectors';"); got != "1" {
-		t.Errorf("ext_vectors not declared cosine: %s", got)
+	if got := q("SELECT sql LIKE '%distance_metric=L2,%' FROM sqlite_master WHERE name = 'ext_vectors';"); got != "1" {
+		t.Errorf("ext_vectors not declared L2, as GUFI's schema declares it: %s", got)
 	}
 	// Two vectors reserve two rows' worth of chunks, not vec0's default
 	// thousand (about 16 MiB of a shard no reader uses).

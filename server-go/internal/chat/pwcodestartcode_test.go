@@ -153,6 +153,7 @@ func TestACodePageStartElsewhereBringsTheInstructions(t *testing.T) {
 func TestASessionElsewhereIsGivenTheToolsBeforeItsFirstTurn(t *testing.T) {
 	for _, fail := range []error{nil, pwErr(502, "no attach")} {
 		local, remote := &fakePW{script: helloTurn}, &fakePW{script: helloTurn}
+		named := (&renames{}).on(remote)
 		m, _, plat, _ := relayModule(t, local, remote)
 		canStart(plat, map[string]any{"sessionMCPAttach": true})
 		attached := toolsReach(m, fail)
@@ -166,6 +167,12 @@ func TestASessionElsewhereIsGivenTheToolsBeforeItsFirstTurn(t *testing.T) {
 		l := chatOf(m, "s1").PWCode
 		if l.HasTools != (fail == nil) || (l.ToolsError == "") != (fail == nil) || strings.Contains(remote.messages[0], relayInstructionsHead) != (fail == nil) || !strings.HasPrefix(remote.messages[0], "hello") {
 			t.Errorf("fail %v: %+v, sent %q", fail, l, remote.messages[0])
+		}
+		// A session told the instructions is named after the chat, in the
+		// background, through the relay, which reads pwSites: that is done
+		// before the next module sets pwSites.
+		if fail == nil {
+			waitFor(t, func() bool { return named.got() == "hello" })
 		}
 	}
 }

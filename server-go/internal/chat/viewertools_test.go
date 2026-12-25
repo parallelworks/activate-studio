@@ -41,7 +41,7 @@ func TestViewerAndLabelToolsRunInGo(t *testing.T) {
 		t.Errorf("unknown library: %+v", out)
 	}
 	out, ok = m.executeInGo(r, "show_in_viewer", `{"target":"notes/a.md"}`, ToolCtx{})
-	if !ok || out.Summary != "link for notes/a.md" {
+	if !ok || out.Summary != "link only" {
 		t.Errorf("show_in_viewer %+v", out)
 	}
 	out, _ = m.executeInGo(r, "show_in_viewer", `{"kind":"workflow_dag","target":"wf"}`, ToolCtx{})

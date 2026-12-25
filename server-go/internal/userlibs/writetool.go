@@ -25,7 +25,8 @@ const writeHelperName = "studio-write"
 type writeTools struct {
 	toolsMu sync.Mutex
 	tools   map[string]foundTool
-	// noWriteTool, in tests, is why no helper runs.
+	// noWriteTool, in tests, is why no helper runs. Under toolsMu: the
+	// background checks read it.
 	noWriteTool string
 }
 
@@ -106,8 +107,11 @@ func (m *Module) writeVersion(platform string) (version, path, sum string) {
 // canWrite is why the write helper cannot run on a system uname -sm names,
 // "" where it can.
 func (m *Module) canWrite(uname string) string {
-	if m.noWriteTool != "" {
-		return m.noWriteTool
+	m.toolsMu.Lock()
+	no := m.noWriteTool
+	m.toolsMu.Unlock()
+	if no != "" {
+		return no
 	}
 	p := helperPlatform(uname)
 	if v, _, _ := m.writeVersion(p); v == "" || !strings.HasPrefix(p, "linux-") {

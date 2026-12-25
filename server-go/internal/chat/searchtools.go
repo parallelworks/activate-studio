@@ -76,6 +76,18 @@ func queryLibrary(scope []string) any {
 	return scope
 }
 
+// hitsSummary is a search's row: its hits, and how many libraries were
+// searched, with how many of them had hits ("10 hits in 3 of 10 libraries
+// searched"). The libraries are the ones searched, not ones with hits.
+func hitsSummary(hits, with, searched int) string {
+	n := strconv.Itoa(hits) + map[bool]string{true: " hit", false: " hits"}[hits == 1]
+	libs := strconv.Itoa(searched) + map[bool]string{true: " library", false: " libraries"}[searched == 1] + " searched"
+	if hits == 0 || searched <= 1 || with == 0 || with == searched {
+		return n + ", " + libs
+	}
+	return n + " in " + strconv.Itoa(with) + " of " + libs
+}
+
 // namedLibrary is the library a read or a listing names, else the
 // conversation's one (defaultLibrary); "all" is for search and query only.
 func (m *Module) namedLibrary(v any, ctx ToolCtx) (libraries.Library, error) {
@@ -227,7 +239,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		// Without GUFI only the main library's files can be read, by grep;
 		// the chat's libraries may leave it out.
 		if !mainLib {
-			return &Outcome{Result: "No matches. GUFI is not installed here, so only the main library can be searched, and this chat does not search it.", Summary: "0 hits in " + strconv.Itoa(len(libs)) + " " + map[bool]string{true: "library", false: "libraries"}[len(libs) == 1]}, nil
+			return &Outcome{Result: "No matches. GUFI is not installed here, so only the main library can be searched, and this chat does not search it.", Summary: hitsSummary(0, 0, len(libs))}, nil
 		}
 		return traced(r, func(c context.Context) (*Outcome, error) {
 			q := query
@@ -305,11 +317,11 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			if len(hits) > 0 {
 				result = b.String() + "\nRead a hit with read_kb_file and its library id."
 			}
-			noun := "libraries"
-			if len(libs) == 1 {
-				noun = "library"
+			with := map[string]bool{}
+			for _, h := range hits {
+				with[h.Library.ID] = true
 			}
-			return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits in " + strconv.Itoa(len(libs)) + " " + noun, Files: citedFiles(files), Hits: rowHits(found)}, nil
+			return &Outcome{Result: result + late, Summary: hitsSummary(len(hits), len(with), len(libs)), Files: citedFiles(files), Hits: rowHits(found)}, nil
 		}
 		// The conversation's label scope holds whatever the model asked
 		// for; the model's tags narrow it only within the scope.

@@ -78,6 +78,8 @@ function stub(over: Partial<Server> = {}): Server {
       { id: 'kb', label: 'Notes', kind: 'folder', index: '/data/index/gufi/kb', spread: '/data/index/extdb/spread', extTree: '/data/index/extdb/spread/ext', artifact: '/data/index/extdb/ext-text.db', format: 'ext', fsid: 'laptop:/', files: 5, shards: 3, writing: false, writtenAt: '2026-12-01T10:00:00Z', extOnly: true },
       { id: 'hpc', label: 'HPC', kind: 'folder', index: '/data/index/libraries/hpc/index/HPC', spread: '/data/index/libraries/hpc/spread', extTree: '/data/index/libraries/hpc/spread/ext', artifact: '/data/index/libraries/hpc/ext-text.db', format: 'ext', fsid: '//ada@nas/share', files: 0, shards: 0, writing: false, extOnly: true, kept: 7, error: "7 files keep their text in the index's own tables: GUFI's external databases cannot key them (the index log says why)" },
       { id: 'papers', label: 'Papers', kind: 'folder', index: '/data/index/libraries/papers/index', spread: '/data/index/libraries/papers/spread', extTree: '/data/index/libraries/papers/spread/ext', artifact: '/data/index/libraries/papers/ext-text.db', format: 'studio', writing: false },
+      { id: 'cut', label: 'Cut', kind: 'folder', index: '/data/index/libraries/cut/index', spread: '/data/index/libraries/cut/spread', extTree: '/data/index/libraries/cut/spread/ext', artifact: '/data/index/libraries/cut/records-inode-text.db', format: 'studio', writing: false, stopped: 'Writing stopped partway. Press Write now to finish it.' },
+      { id: 'elsewhere', label: 'Elsewhere', kind: 'folder', index: '/data/index/libraries/elsewhere/index', spread: '/data/index/libraries/elsewhere/spread', extTree: '/data/index/libraries/elsewhere/spread/ext', artifact: '/data/index/libraries/elsewhere/records-inode-text.db', format: 'studio', writing: false, running: 'process 4242 on other-host.example since 2026-12-24T05:00:00.000Z' },
       { id: 'cluster-runs', label: 'runs', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/runs', spread: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/runs-1a2b3c4d/.extdb/ext-text.db', format: 'studio', writing: false, error: "gufi_query in /opt/gufi/bin cannot read GUFI's common external databases: unrecognized option" },
       { id: 'cluster-done', label: 'done', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/i/done', spread: '/home/ada/i/.extdb/spread', extTree: '/home/ada/i/.extdb/spread/ext', artifact: '/home/ada/i/.extdb/ext-text.db', format: 'ext', fsid: 'cluster.example.org:/home', files: 3, shards: 2, writing: false },
       { id: 'cluster-models', label: 'models', kind: 'remote', host: 'cluster.example.org', index: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/models', spread: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread', extTree: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/spread/ext', artifact: '/home/ada/.activate-studio/indexes/models-5e6f7a8b/.extdb/ext-text.db', format: 'studio', writing: false, building: true },
@@ -541,6 +543,34 @@ describe('Settings, General tabs', () => {
     fireEvent.click(within(papers).getByRole('button', { name: 'Write now' }))
     await waitFor(() => expect(s.posts.map(p => p.url)).toContain('/api/extdb/papers/write'))
     expect(screen.queryByTestId('extdb-no-vectors')).toBeNull()
+  })
+
+  it('Feature previews, GUFI on: a write stopped partway says so, and Write now finishes it', async () => {
+    const s = stub({ extdb: true })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const cut = await screen.findByTestId('extdb-cut')
+    expect(cut.textContent).toContain('Writing stopped partway. Press Write now to finish it.')
+    fireEvent.click(within(cut).getByRole('button', { name: 'Write now' }))
+    await waitFor(() => expect(s.posts.map(p => p.url)).toContain('/api/extdb/cut/write'))
+    expect(s.posts.find(p => p.url === '/api/extdb/cut/write')?.body).toBeUndefined()
+  })
+
+  it('Feature previews, GUFI on: a write that may still run elsewhere offers no Write now, and Write anyway only after a confirm', async () => {
+    const s = stub({ extdb: true })
+    at('#view=settings:previews')
+    render(<SettingsView />)
+    const row = await screen.findByTestId('extdb-elsewhere')
+    expect(row.textContent).toContain('Writing may still be running: process 4242 on other-host.example since 2026-12-24T05:00:00.000Z.')
+    expect(within(row).queryByRole('button', { name: 'Write now' })).toBeNull()
+    fireEvent.click(within(row).getByRole('button', { name: 'Write anyway' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('process 4242 on other-host.example since 2026-12-24T05:00:00.000Z')
+    expect(dialog).toHaveTextContent('Two writes at once can damage the index')
+    expect(s.posts.map(p => p.url)).not.toContain('/api/extdb/elsewhere/write')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Write anyway' }))
+    await waitFor(() => expect(s.posts.map(p => p.url)).toContain('/api/extdb/elsewhere/write'))
+    expect(s.posts.find(p => p.url === '/api/extdb/elsewhere/write')?.body).toEqual({ anyway: true })
   })
 
   it('Feature previews, GUFI on where the server sets EXTDB_VECTORS=0: says the text is written alone', async () => {

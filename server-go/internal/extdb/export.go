@@ -53,6 +53,11 @@ type ExportStats struct {
 	// PerDir counts each folder's files with text (as WalkIndex names
 	// it): its shards must hold as many before its own tables go.
 	PerDir map[string]int `json:"-"`
+	// ReadDirs are the folders the export walked and read (as WalkIndex
+	// names them). Only those may have their own tables dropped: a folder
+	// listed before the export but unreadable while it walked has text the
+	// artifact never got.
+	ReadDirs map[string]bool `json:"-"`
 }
 
 // LeftMax is how many files ExportStats.Kept names.
@@ -73,13 +78,18 @@ func (st *ExportStats) perDir(dir string) {
 }
 
 // Droppable are the folders of an index tree (absolute paths) whose own
-// tables may be dropped once an export's records are in their shards: not
-// one with text the export could not put (LeftDirs), nor one whose shards
-// hold fewer files than it had text for. held says why of each folder
-// kept for the second reason.
-func Droppable(tree string, dirs []string, ex ExportStats) (drop []string, held map[string]string) {
+// tables may be dropped once an export's records are in their shards: only
+// one the export read (ReadDirs), and not one with text the export could
+// not put (LeftDirs), nor one whose shards hold fewer files than it had
+// text for. held says why of each folder kept for the last reason; unread
+// are the folders kept since the export did not read them.
+func Droppable(tree string, dirs []string, ex ExportStats) (drop []string, held map[string]string, unread []string) {
 	for _, d := range dirs {
 		rel := IndexRel(tree, d)
+		if !ex.ReadDirs[rel] {
+			unread = append(unread, d)
+			continue
+		}
 		if ex.LeftDirs[rel] {
 			continue
 		}
@@ -94,7 +104,19 @@ func Droppable(tree string, dirs []string, ex ExportStats) (drop []string, held 
 		}
 		drop = append(drop, d)
 	}
-	return drop, held
+	return drop, held, unread
+}
+
+// WhyNotRead is why a folder an export did not read keeps its own tables.
+const WhyNotRead = "the folder keeps its own tables: the write could not read it"
+
+// UnreadNote says that n folders the write could not read keep the
+// Studio's own tables.
+func UnreadNote(n int) string {
+	if n == 1 {
+		return "1 folder keeps the Studio's own tables: the write could not read it; the next write moves its text"
+	}
+	return fmt.Sprintf("%d folders keep the Studio's own tables: the write could not read them; the next write moves their text", n)
 }
 
 // leave notes a file the export could not put.
@@ -113,10 +135,12 @@ func (st *ExportStats) leave(dir, name, why string) {
 	}
 }
 
-// Why a file's text stays in its folder's own tables.
+// Why a file's text stays in its folder's own tables. A file whose inode
+// is above 2^63-1 (a Samba share on macOS) was kept there too before the
+// inode became text in GUFI's common schema; it is written like any other
+// now.
 const (
-	WhyInodeTooLarge = "its inode number is too large for GUFI's external databases (above 2^63-1, as a Samba share can give on macOS)"
-	WhyInodeChanged  = "its inode is not the one its folder's index lists (it was replaced or renamed while it was indexed)"
+	WhyInodeChanged = "its inode is not the one its folder's index lists (it was replaced or renamed while it was indexed)"
 )
 
 // VectorModelName is the vector_model_name of a Studio index's vectors,
@@ -172,7 +196,7 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 	if route == nil {
 		route = func(string) string { return "document" }
 	}
-	err = walkIndex(tree, func(dir string, files []IndexEntry, unkeyed map[uint64]string) error {
+	err = walkIndex(tree, func(dir string, files []IndexEntry) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -185,12 +209,16 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 		if err != nil {
 			return fmt.Errorf("%s: %w", dbFile, err)
 		}
+		if st.ReadDirs == nil {
+			st.ReadDirs = map[string]bool{}
+		}
+		st.ReadDirs[dir] = true
 		texts, fileVecs := ft.texts, ft.vecs
 		// Text or vectors that no entry's record can carry stay where
 		// they are.
 		listed := make(map[uint64]bool, len(files))
 		for _, f := range files {
-			listed[uint64(f.Inode)] = true
+			listed[f.Inode] = true
 		}
 		for _, ino := range ft.order {
 			if listed[ino] {
@@ -199,19 +227,15 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 			if _, ok := texts[ino]; !ok && (!o.Vectors || len(fileVecs[ino]) == 0) {
 				continue
 			}
-			if name, ok := unkeyed[ino]; ok {
-				st.leave(dir, name, WhyInodeTooLarge)
-			} else {
-				st.leave(dir, ft.names[ino], WhyInodeChanged)
-			}
+			st.leave(dir, ft.names[ino], WhyInodeChanged)
 		}
 		for _, f := range files {
 			k := Key{Inode: f.Inode, Mtime: f.Mtime, ExtraInfo: o.Fsid}
 			var fv []Vector
 			if o.Vectors {
-				fv = fileVecs[uint64(f.Inode)]
+				fv = fileVecs[f.Inode]
 			}
-			text, ok := texts[uint64(f.Inode)]
+			text, ok := texts[f.Inode]
 			var chunks []Chunk
 			if !ok {
 				// A folder whose text is in its shards alone (its words
@@ -249,7 +273,7 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 				"bm25": map[string]any{"engine": "sqlite_fts5", "tokenize": "unicode61", "chunk_chars": ChunkChars}}
 			if len(fv) > 0 {
 				prov["semantic"] = map[string]any{"model_name": fv[0].ModelName, "native_dimensions": fv[0].Dims, "stored_dimensions": StoredDims,
-					"normalized": true, "distance_metric": "cosine", "chunks": "the passages search by meaning cut"}
+					"normalized": true, "distance_metric": VectorsMetric, "chunks": "the passages search by meaning cut"}
 			}
 			pj, _ := json.Marshal(prov)
 			if err := a.Put(File{Key: k, Size: f.Size, State: StateText, Reader: r, Mimetype: mime.TypeByExtension(ext),
@@ -498,7 +522,7 @@ func EmbedArtifactWith(ctx context.Context, artifact, modelName string, dims, ma
 		return st, err
 	}
 	provOf := map[string]any{"model_name": modelName, "native_dimensions": dims, "stored_dimensions": StoredDims,
-		"normalized": true, "distance_metric": "cosine", "embedded_chars": win.Cap, "passage_step": win.Step, "cut": embed.CutVersion(win)}
+		"normalized": true, "distance_metric": VectorsMetric, "embedded_chars": win.Cap, "passage_step": win.Step, "cut": embed.CutVersion(win)}
 	if head {
 		delete(provOf, "passage_step")
 		delete(provOf, "cut")

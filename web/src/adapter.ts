@@ -18,7 +18,11 @@ import { handFirstMessage } from './pwcode/firstMessage'
 import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ownModel'
 import { firstMessageStart } from './pwcode/newChatStart'
 import { askedAgent, askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
+import { chatMade } from './pwcode/session/carryComposer'
+import { firstFromStart, forgetSoon, keptFromStart, madeFromStart } from './chat/startDraft'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
+import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
+import { markPikoGone, saysPikoGone } from './pwcode/pikoGoneMark'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
@@ -48,6 +52,36 @@ async function listModels(): Promise<ModelsList> {
 const CUT_OFF = 'The reply was cut off before it arrived, for example by a restart of the Studio. Retry sends the message again.'
 /** The connection dropped while the reply runs on in the Studio. */
 const RUNS_ON = 'The connection to the reply was lost, but the Studio is still writing it. Open this chat again to follow it.'
+/** A piko message whose start ended without a session (server-go chat,
+ *  pwcodestarting.go): it is kept unsent, and Retry sends it. */
+const PIKO_NOT_TAKEN = 'piko did not take the message. Retry sends it again.'
+
+/** The page's connection to a new piko chat's first message dropped while
+ *  the Studio still sends it (server-go chat, pwcodestarting.go): the
+ *  chat waits for its session, as the stream would have said it, and then
+ *  shows it and piko at work, as when the stream stays. Ends with an abort
+ *  (no error card) once it is there, with PIKO_NOT_TAKEN where the start
+ *  ended without one. */
+async function pikoTakesOver(id: string, signal?: AbortSignal): Promise<never> {
+  const until = Date.now() + 10 * 60_000
+  while (Date.now() < until) {
+    if (signal?.aborted) break
+    const c = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { pwcode?: { session?: string; url?: string; model?: string; endpoint?: string } } | null
+    const link = c?.pwcode
+    if (link?.session) {
+      pwcodeAnswers(id)
+      window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: id, session: link.session, url: link.url, model: link.model, ...(link.endpoint ? { endpoint: link.endpoint } : {}) } }))
+      window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: id } }))
+      break
+    }
+    if (!(await replyRunning(id).catch(() => ({ piko: true })))) {
+      window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: id } }))
+      throw new Error(PIKO_NOT_TAKEN)
+    }
+    await new Promise(r => setTimeout(r, 500))
+  }
+  throw new DOMException('piko answers in its session', 'AbortError')
+}
 
 /** The conversation's effort; a conversation without one yet (a new
  *  chat's first turn) takes the last one chosen and keeps it from then on. */
@@ -57,7 +91,9 @@ function effortFor(conversationId: string | undefined): string {
   return e
 }
 
-const readReply: StreamCompletion = async (req, handlers, signal) => {
+/** fromStart: the first message of a chat made from the start screen,
+ *  whose words are the chat's once the stream opens (chat/startDraft.ts). */
+const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Parameters<StreamCompletion>[1], signal?: AbortSignal, fromStart = false): ReturnType<StreamCompletion> => {
   setUnsent(req.conversationId, '')
   const res = await fetch('/api/chat/stream', {
     method: 'POST',
@@ -96,6 +132,11 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
     signal,
   })
   if (!res.ok || !res.body) throw new Error(`chat stream: ${res.status} ${await res.text()}`)
+  // The Studio keeps the message from here, sent or not.
+  if (fromStart) {
+    const last = [...req.messages].reverse().find(m => m.role === 'user')
+    if (typeof last?.content === 'string') keptFromStart(last.content)
+  }
 
   let content = ''
   let reasoning = ''
@@ -223,6 +264,11 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         model = payload.model ?? null
         if (payload.messageId) { messageId = payload.messageId; handlers.onMessageId?.(payload.messageId) }
         break
+      case 'pwcode_endpoint_key':
+        // piko has no key for the chat's endpoint: the way to give it again
+        // is over the composer (EndpointStopNotice).
+        if (payload.name) setEndpointStop(req.conversationId, { kind: 'noKey', name: String(payload.name), ours: !!payload.ours, message: String(payload.message ?? ''), ...(payload.refused ? { refused: true } : {}), ...(payload.older ? { older: true } : {}) })
+        break
       case 'pwcode_signin':
         // pw code there is not signed in to ACTIVATE: the chat says what to
         // do, with Check again (PWCodeSignInNotice).
@@ -230,6 +276,8 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         break
       case 'error':
         errorMessage = payload.message ?? 'stream error'
+        // piko gone from this computer: the chat's line says it (pikoGone.tsx).
+        if (saysPikoGone(payload)) markPikoGone({ conversation: req.conversationId })
         // What ssh said of a machine that took no connection.
         if (payload.detail) setUnsent(req.conversationId, String(payload.detail))
         if (payload.signIn) {
@@ -237,6 +285,12 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
           // the composer; the error says it in a line.
           errorMessage = String(payload.message ?? '').split(/\n\s*\n/)[0] || errorMessage
           window.dispatchEvent(new CustomEvent(SIGNIN_EVENT, { detail: { conversationId: req.conversationId, signIn: payload.signIn } }))
+        }
+        {
+          // Not sent: the chat's endpoint moved in piko's list, or its
+          // daemon found a sign-in (EndpointStopNotice).
+          const stop = endpointStopOf(payload)
+          if (stop) setEndpointStop(req.conversationId, stop)
         }
         if (payload.platform) {
           // Not sent: pw code there is not on this Studio's platform. The
@@ -251,14 +305,23 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
         break
     }
   }
+  // The connection ended before the reply said anything: a reply that
+  // runs on is followed (piko's, until its session is there), otherwise
+  // the message gets the chat's Retry.
+  const cutOff = async (): Promise<never> => {
+    const running = req.conversationId ? await replyRunning(req.conversationId).catch(() => null) : null
+    if (running?.piko && req.conversationId) return pikoTakesOver(req.conversationId, signal)
+    if (running) throw new Error(RUNS_ON)
+    throw new Error(CUT_OFF)
+  }
   for (;;) {
     let chunk: ReadableStreamReadResult<Uint8Array>
     try { chunk = await reader.read() } catch (e) {
       // Stop aborts the read; anything else is the connection dropping.
       if (signal?.aborted) throw e
       if (content) break
-      if (req.conversationId && await replyRunning(req.conversationId).catch(() => null)) throw new Error(RUNS_ON)
-      throw new Error(CUT_OFF)
+      // cutOff never returns: it throws, or follows the reply and throws.
+      throw await cutOff()
     }
     const { done, value } = chunk
     if (done) break
@@ -274,7 +337,7 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
   // The server ends every turn with done or error. A stream that closed with
   // neither and said nothing was cut off (the Studio restarted, the network
   // dropped); an error here gives the message the chat's Retry button.
-  if (!finishReason && !content && !signal?.aborted) throw new Error(CUT_OFF)
+  if (!finishReason && !content && !signal?.aborted) throw await cutOff()
   // The package labels a reply with the picker's model when that model
   // takes the Responses API, and with the model the stream reports
   // otherwise. A reply pw code wrote is labelled with pw code's model, as
@@ -297,12 +360,14 @@ const readReply: StreamCompletion = async (req, handlers, signal) => {
 /** A reply, with its chat marked as being answered until it ends. */
 const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
   const id = req.conversationId
+  const fromStart = firstFromStart(id)
   if (id) setReplying(id, true)
   try {
-    return await readReply(req, handlers, signal)
+    return await readReply(req, handlers, signal, fromStart)
   } finally {
     if (id) setReplying(id, false)
     refreshNotices()
+    if (fromStart) forgetSoon()
   }
 }
 
@@ -386,17 +451,41 @@ export function markNotes<T extends { id?: string; messages?: NoteMessage[] }>(c
 
 /** The Studio's reply running in a conversation, as far as it
  *  has got: a reply runs on when its page goes (a closed tab, a reload),
- *  and the chat follows it from here until it ends. null when none runs. */
-export async function replyRunning(id: string): Promise<GeneratingReply | null> {
+ *  and the chat follows it from here until it ends. null when none runs.
+ *  piko: a piko message on its way or its turn, which has no words here
+ *  (the session's view shows them). */
+export async function replyRunning(id: string): Promise<(GeneratingReply & { piko?: boolean }) | null> {
   const res = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/generating`)
   if (res.status === 404) return null
-  return json<GeneratingReply | null>(res)
+  return json<(GeneratingReply & { piko?: boolean }) | null>(res)
 }
 
+/** What a Stop that did not stop a reply says first (server-go chat
+ *  stopFailed): the reply runs on, and Stop may be pressed again. */
+export const STOP_FAILED = 'The reply was not stopped and may still be running. Press Stop again.'
+
 /** Stops the reply running in a conversation: the only way it ends early,
- *  as closing the page leaves it running. */
+ *  as closing the page leaves it running. A Stop that fails says so, and
+ *  why; the chat then reads the reply again, which still runs with its
+ *  Stop. A reply that had ended needed no Stop, and that is no error. */
 async function stopReply(id: string): Promise<void> {
-  await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/stop`, { method: 'POST' }).then(r => json(r))
+  let res: Response
+  try {
+    res = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/stop`, { method: 'POST' })
+  } catch {
+    toast.error(`${STOP_FAILED} The Studio did not answer.`)
+    throw new Error('The Studio did not answer.')
+  }
+  if (res.ok) return
+  const text = await res.text().catch(() => '')
+  let said = text.trim()
+  try {
+    const body = JSON.parse(text) as { error?: unknown; message?: unknown; detail?: unknown }
+    for (const v of [body.error, body.detail, body.message]) if (typeof v === 'string' && v) { said = v; break }
+  } catch { /* not JSON: its text */ }
+  if (!said) said = `${res.status} ${res.statusText}`.trim()
+  toast.error(said.startsWith(STOP_FAILED) ? said : `${STOP_FAILED} The Studio said: ${said}`)
+  throw new Error(said)
 }
 
 /** Why an allocation cannot bill new usage, as the picker says it. */
@@ -460,7 +549,7 @@ export function createStudioAdapter(): ChatAdapter {
         }
         return json<Awaited<ReturnType<ChatAdapter['conversations']['create']>>>(r)
       }).then(c => {
-        if (c?.id) newConversation(c.id)
+        if (c?.id) { newConversation(c.id); chatMade(c.id); madeFromStart(c.id) }
         return c
       }),
       rename: async (id, title) => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, {

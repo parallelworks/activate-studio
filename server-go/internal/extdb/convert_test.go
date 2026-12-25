@@ -20,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/maps"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // convertBin is a GUFI bin folder with gufi_dir2index, gufi_query (with
@@ -52,6 +53,16 @@ func vecOf(d int) []byte {
 // names (a vector's one dimension by file name).
 func studioTree(t *testing.T, bin string, files map[string]string, modes map[string]os.FileMode, vecs map[string]int) (src, tree string) {
 	t.Helper()
+	bytes := map[string][]byte{}
+	for name, d := range vecs {
+		bytes[name] = vecOf(d)
+	}
+	return studioTreeVecs(t, bin, files, modes, bytes)
+}
+
+// studioTreeVecs is studioTree with each file's 384-float vector given.
+func studioTreeVecs(t *testing.T, bin string, files map[string]string, modes map[string]os.FileMode, vecs map[string][]byte) (src, tree string) {
+	t.Helper()
 	top := t.TempDir()
 	src = filepath.Join(top, "papers")
 	for name, text := range files {
@@ -75,8 +86,8 @@ func studioTree(t *testing.T, bin string, files map[string]string, modes map[str
 	}
 	sort.Strings(cases)
 	var vcases []string
-	for name, d := range vecs {
-		vcases = append(vcases, fmt.Sprintf("WHEN %s THEN X'%s'", quote(filepath.Base(name)), hex.EncodeToString(vecOf(d))))
+	for name, v := range vecs {
+		vcases = append(vcases, fmt.Sprintf("WHEN %s THEN X'%s'", quote(filepath.Base(name)), hex.EncodeToString(v)))
 	}
 	sort.Strings(vcases)
 	filepath.Walk(tree, func(p string, info os.FileInfo, err error) error {
@@ -582,6 +593,280 @@ func TestConvertedTreeBuilderText(t *testing.T) {
 		sort.Strings(got)
 		if strings.Join(got, " ") != c.want {
 			t.Errorf("%q: %v, want %q", c.q, got, c.want)
+		}
+	}
+}
+
+// A library converted before has its shards written again only in the
+// folders that hold the Studio's tables (an index pass wrote them) or no
+// shard yet: with nothing changed, no shard is written.
+func TestConvertTreeWritesOnlyTheFoldersThatChanged(t *testing.T) {
+	bin := convertBin(t)
+	files := map[string]string{"heron.txt": "the heron colony", "kestrel.txt": "kestrel survey", "sub/budget.txt": "budget for the observatory", "sub/plover.txt": "plover chicks"}
+	src, tree := studioTree(t, bin, files, nil, map[string]int{"heron.txt": 3, "sub/budget.txt": 7})
+	o := ConvertOptions{Dir: filepath.Join(t.TempDir(), ".extdb"), Source: src, GufiBin: bin, Vectors: true}
+	if rep, err := ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 4 {
+		t.Fatalf("%v (%+v)", err, rep)
+	}
+	sub := filepath.Join(tree, "sub")
+	shards := func() map[string]os.FileInfo {
+		out := map[string]os.FileInfo{}
+		for _, d := range []string{tree, sub} {
+			for _, s := range shardsIn(t, d) {
+				fi, err := os.Stat(filepath.Join(d, s))
+				if err != nil {
+					t.Fatal(err)
+				}
+				out[filepath.Join(d, s)] = fi
+			}
+		}
+		return out
+	}
+	before := shards()
+	rep, err := ConvertTree(context.Background(), tree, o)
+	if err != nil || rep.Files != 4 || rep.Shards != len(before) || rep.Vectors != 2 || rep.Error != "" {
+		t.Fatalf("nothing changed: %v (%+v)", err, rep)
+	}
+	for p, fi := range shards() {
+		if !os.SameFile(fi, before[p]) {
+			t.Errorf("nothing changed, yet %s was written again", p)
+		}
+	}
+	// A folder with no shard (gone, say) gets them; the other keeps its own.
+	for _, s := range shardsIn(t, sub) {
+		os.Remove(filepath.Join(sub, s))
+	}
+	rep, err = ConvertTree(context.Background(), tree, o)
+	if err != nil || rep.Files != 4 || rep.Vectors != 2 || rep.Error != "" {
+		t.Fatalf("one folder without shards: %v (%+v)", err, rep)
+	}
+	after := shards()
+	if len(shardsIn(t, sub)) == 0 {
+		t.Fatal("the folder without shards got none")
+	}
+	for _, s := range shardsIn(t, tree) {
+		p := filepath.Join(tree, s)
+		if !os.SameFile(after[p], before[p]) {
+			t.Errorf("%s was written again", p)
+		}
+	}
+	// A shard cut short by hand is written again, and the write ends well.
+	cut := filepath.Join(tree, shardsIn(t, tree)[0])
+	if err := os.Truncate(cut, 100); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = ConvertTree(context.Background(), tree, o)
+	if err != nil || rep.Files != 4 || rep.Vectors != 2 || rep.Error != "" {
+		t.Fatalf("a shard cut short: %v (%+v)", err, rep)
+	}
+	if _, _, ok := shardReads(cut); !ok {
+		t.Error("the shard cut short was not written again")
+	}
+	// One edited by hand so that it holds files but no text: written again.
+	db, err := sql.Open("sqlite", sqliteuri.File(cut, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DROP TABLE ext_bm25"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	rep, err = ConvertTree(context.Background(), tree, o)
+	if err != nil || rep.Files != 4 || rep.Vectors != 2 || rep.Error != "" {
+		t.Fatalf("a shard with no text: %v (%+v)", err, rep)
+	}
+	db, _ = sql.Open("sqlite", sqliteuri.File(cut, "mode=ro"))
+	var n int
+	db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_bm25'").Scan(&n)
+	db.Close()
+	if n != 1 {
+		t.Error("the shard with no text was not written again")
+	}
+	// One whose fts table is gone though the table of its chunks is there:
+	// search by words cannot read it, so it is written again.
+	db, _ = sql.Open("sqlite", sqliteuri.File(cut, ""))
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'ext_bm25'; PRAGMA writable_schema = OFF;"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, _ = sql.Open("sqlite", sqliteuri.File(cut, "mode=ro"))
+	var content int
+	db.QueryRow("SELECT count(*) FROM ext_bm25_content").Scan(&content)
+	db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_bm25'").Scan(&n)
+	db.Close()
+	if content == 0 || n != 0 {
+		t.Fatalf("the shard was not left with chunks (%d) and no fts table (%d)", content, n)
+	}
+	if rep, err = ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 4 || rep.Error != "" {
+		t.Fatalf("a shard without its fts table: %v (%+v)", err, rep)
+	}
+	db, _ = sql.Open("sqlite", sqliteuri.File(cut, "mode=ro"))
+	db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_bm25'").Scan(&n)
+	db.Close()
+	if n != 1 {
+		t.Error("the shard without its fts table was not written again")
+	}
+	// One whose vectors do not read: written again.
+	var vecShard string
+	for _, d := range []string{tree, sub} {
+		for _, s := range shardsIn(t, d) {
+			if _, v, _ := shardReads(filepath.Join(d, s)); v {
+				vecShard = filepath.Join(d, s)
+			}
+		}
+	}
+	if vecShard == "" {
+		t.Fatal("no shard with vectors")
+	}
+	db, _ = sql.Open("sqlite", sqliteuri.File(vecShard, ""))
+	if _, err := db.Exec("DROP TABLE ext_vectors_rowids"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	rep, err = ConvertTree(context.Background(), tree, o)
+	if err != nil || rep.Files != 4 || rep.Vectors != 2 || rep.Error != "" {
+		t.Fatalf("a shard whose vectors do not read: %v (%+v)", err, rep)
+	}
+	db, _ = sql.Open("sqlite", sqliteuri.File(vecShard, "mode=ro"))
+	db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name = 'ext_vectors_rowids'").Scan(&n)
+	db.Close()
+	if n != 1 {
+		t.Error("the shard whose vectors did not read was not written again")
+	}
+	// A record deleted from a shard by hand: written again.
+	db, _ = sql.Open("sqlite", sqliteuri.File(filepath.Join(sub, shardsIn(t, sub)[0]), ""))
+	if _, err := db.Exec("DELETE FROM ext_assets WHERE rowid = (SELECT min(rowid) FROM ext_assets)"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if rep, err = ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 4 || rep.Error != "" {
+		t.Fatalf("a record deleted from a shard: %v (%+v)", err, rep)
+	}
+	// One whose ext_vectors is gone whole, as v1.235 wrote shards without
+	// them: the spread tree has its files' vectors, so it gets them back.
+	if out, err := exec.Command(filepath.Join(bin, "gufi_sqlite3"), vecShard, "DROP VIEW IF EXISTS ext_vectors_v; DROP TABLE ext_vectors;").CombinedOutput(); err != nil || strings.Contains(string(out), "Error") {
+		t.Fatalf("dropping ext_vectors: %v %s", err, out)
+	}
+	if _, v, ok := shardReads(vecShard); v || !ok {
+		t.Fatalf("ext_vectors still there (%v) or the shard does not read (%v)", v, ok)
+	}
+	if rep, err = ConvertTree(context.Background(), tree, o); err != nil || rep.Vectors != 2 || rep.Error != "" {
+		t.Fatalf("a shard without ext_vectors: %v (%+v)", err, rep)
+	}
+	if _, v, _ := shardReads(vecShard); !v {
+		t.Error("the shard without ext_vectors did not get them back")
+	}
+	// db.db written again with no Studio tables (by GUFI alone, say): a
+	// mode that puts a file in another shard, an mtime that no longer
+	// matches its text, a file gone. The folder is written as db.db has it.
+	idx := filepath.Join(tree, "db.db")
+	db, _ = sql.Open("sqlite", sqliteuri.File(idx, ""))
+	for _, q := range []string{"UPDATE entries SET mode = (mode & ~511) WHERE name = 'heron.txt'", "UPDATE entries SET mtime = mtime + 60 WHERE name = 'kestrel.txt'"} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	if rep, err = ConvertTree(context.Background(), tree, o); err != nil || rep.Error != "" {
+		t.Fatalf("db.db changed: %v (%+v)", err, rep)
+	}
+	inShard := func(dir, shard, name string) bool {
+		db, _ := sql.Open("sqlite", sqliteuri.File(filepath.Join(dir, "db.db"), "mode=ro"))
+		var ino string
+		db.QueryRow("SELECT inode FROM entries WHERE name = ?", name).Scan(&ino)
+		db.Close()
+		db, _ = sql.Open("sqlite", sqliteuri.File(filepath.Join(dir, shard), "mode=ro"))
+		defer db.Close()
+		var k int
+		db.QueryRow("SELECT count(*) FROM ext_assets WHERE CAST(inode AS TEXT) = ?", ino).Scan(&k)
+		return k > 0
+	}
+	if inShard(tree, ShardName(Prefix, ReadUser, 0, 0), "heron.txt") {
+		t.Error("a file no one may read now is still in the shard its owner's folder may read")
+	}
+	moved := false
+	for _, s := range shardsIn(t, tree) {
+		moved = moved || (s != ShardName(Prefix, ReadUser, 0, 0) && inShard(tree, s, "heron.txt"))
+	}
+	if !moved {
+		t.Error("the file no one may read is in no shard of its own")
+	}
+	if inShard(tree, ShardName(Prefix, ReadUser, 0, 0), "kestrel.txt") {
+		t.Error("a file whose mtime changed keeps the text of the one before")
+	}
+	if rep.Files != 3 {
+		t.Errorf("%d files after db.db changed, want 3 (%+v)", rep.Files, rep)
+	}
+	db, _ = sql.Open("sqlite", sqliteuri.File(idx, ""))
+	db.Exec("DELETE FROM entries WHERE name = 'heron.txt'")
+	db.Close()
+	if rep, err = ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 2 || rep.Error != "" {
+		t.Fatalf("a file gone from db.db: %v (%+v)", err, rep)
+	}
+}
+
+// As root, where each shard is given the owner and group of its files: a
+// library of files of two owners and two groups has its shards so owned,
+// and a second write with nothing changed writes none of them.
+func TestConvertTreeAsRootKeepsShardsOfManyOwners(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root, to give shards away")
+	}
+	bin := convertBin(t)
+	files := map[string]string{"a.txt": "heron colony", "b.txt": "kestrel survey", "c.txt": "plover chicks", "d.txt": "budget for the observatory", "e.txt": "tern nesting"}
+	src, tree := studioTree(t, bin, files, nil, map[string]int{"a.txt": 1, "c.txt": 2})
+	// Two owners and two groups, as a GUFI run as root records them:
+	// owner-only files of each, one the folder's group may read, one
+	// anyone may.
+	var dgid int64
+	idx := filepath.Join(tree, "db.db")
+	db, _ := sql.Open("sqlite", sqliteuri.File(idx, ""))
+	db.QueryRow("SELECT gid FROM summary WHERE isroot = 1").Scan(&dgid)
+	for _, q := range []string{
+		"UPDATE entries SET uid = 4101, gid = 4201, mode = 33152 WHERE name = 'a.txt'",
+		"UPDATE entries SET uid = 4102, gid = 4202, mode = 33152 WHERE name = 'b.txt'",
+		fmt.Sprintf("UPDATE entries SET uid = 4101, gid = %d, mode = 33184 WHERE name = 'c.txt'", dgid),
+		"UPDATE entries SET uid = 4102, gid = 4202, mode = 33188 WHERE name IN ('d.txt', 'e.txt')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	o := ConvertOptions{Dir: filepath.Join(t.TempDir(), ".extdb"), Source: src, GufiBin: bin, Vectors: true}
+	if rep, err := ConvertTree(context.Background(), tree, o); err != nil || rep.Files != 5 || rep.Error != "" {
+		t.Fatalf("%v (%+v)", err, rep)
+	}
+	before := map[string]os.FileInfo{}
+	for _, s := range shardsIn(t, tree) {
+		fi, err := os.Stat(filepath.Join(tree, s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[s] = fi
+	}
+	want := map[string][2]int64{ShardName(Prefix, ReadNone, 4101, 4201): {4101, 4201}, ShardName(Prefix, ReadNone, 4102, 4202): {4102, 4202}, ShardName(Prefix, ReadGroup, 0, 0): {4101, dgid}, ShardName(Prefix, ReadOther, 0, 0): {4102, 4202}}
+	if len(before) != len(want) {
+		t.Fatalf("shards %v, want %v", before, want)
+	}
+	for s, ug := range want {
+		fi, ok := before[s]
+		if !ok {
+			t.Fatalf("no shard %s (%v)", s, before)
+		}
+		if uid, gid, _ := ownerOf(fi); uid != ug[0] || gid != ug[1] {
+			t.Errorf("%s is owned by %d:%d, want %d:%d", s, uid, gid, ug[0], ug[1])
+		}
+	}
+	rep, err := ConvertTree(context.Background(), tree, o)
+	if err != nil || rep.Files != 5 || rep.Shards != 4 || rep.Error != "" {
+		t.Fatalf("again: %v (%+v)", err, rep)
+	}
+	for s, fi := range before {
+		now, err := os.Stat(filepath.Join(tree, s))
+		if err != nil || !os.SameFile(now, fi) {
+			t.Errorf("nothing changed, yet %s was written again", s)
 		}
 	}
 }

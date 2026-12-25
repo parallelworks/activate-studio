@@ -2,6 +2,9 @@ import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
 import { PWCodePlatformNotice } from '../pwcode/platform'
+import { EndpointStopNotice, useEndpointDaemonFor } from '../pwcode/endpoints'
+import { PIKO_OFFER_EVENT } from '../pwcode/pikoOffer'
+import { useNewChatModel } from '../pwcode/useNewChatModel'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
 import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
 import {
@@ -9,7 +12,7 @@ import {
 } from '@parallelworks/ui'
 import { useEffectiveTheme } from '../theme'
 import { SlashPalette } from '../components/SlashPalette'
-import { ComposerEngineSlot } from '../pwcode/NewChatModel'
+import { ComposerEngineSlot, useAnsweredByPWCode } from '../pwcode/NewChatModel'
 import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwCodeOwnModel, useHeldModelCount, useModelHeld } from '../pwcode/ownModel'
 import { takeHanded, onFirstMessage } from '../pwcode/firstMessage'
 import { NewChatTargetSlot } from '../pwcode/NewChatTarget'
@@ -37,6 +40,7 @@ import { api, fetchModels, forgetModels, type ModelsResponse } from '../api'
 import { EFFORT_WORDS, setLabelScope, setPersona } from '../labelScope'
 import { LibraryTicks, scopeLabel } from '../components/LibraryScope'
 import { useChatScope } from '../chatScope'
+import { SteerBridge } from './SteerBridge'
 import type { Scope } from '../scope'
 import { useLabelVocabulary } from '../labelVocabulary'
 import { PersonaIcon } from '../components/PersonaIcon'
@@ -50,9 +54,11 @@ import { TransferNoteWatcher } from '../components/TransferNoteWatcher'
 import { GUFI_TOOL_RENDERERS, gufiToolPresentation } from '../components/GufiCommands'
 import { EmptyChatBrand } from '../components/EmptyChatBrand'
 import { SaveChatButton } from '../components/SaveChatButton'
-import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher } from '../components/PWCodeEngine'
+import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher, useSession } from '../components/PWCodeEngine'
 import { fitControls, watchNotices } from '../chatTop'
 import { PWCodeSession } from '../pwcode/PWCodeSession'
+import { CarryOnLeave } from '../pwcode/session/carryComposer'
+import { forgetSentStartDraft } from '../chat/startDraft'
 import { useNames } from '../pwcode/chatNames'
 import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
 import { BACKGROUND_TOOL } from '@parallelworks/piko'
@@ -247,10 +253,13 @@ function noModelsBody(cfg: AppConfig, noCredential: boolean): string {
 }
 
 /** The notice over the thread. A new chat that lists no model for want of
- *  an account says so itself (`saidBelow`), so the notice is not said twice. */
+ *  an account says so itself (`saidBelow`), so the notice is not said twice.
+ *  A key the endpoint refused opens the endpoint's row of Settings,
+ *  Accounts, where the key is put right, as piko's install dialog does. */
 function CredBanner({ note, row, stopped, saidBelow, onDismiss }: { note: string; row?: 'activate'; stopped?: boolean; saidBelow: boolean; onDismiss: () => void }) {
   const { models } = useChat()
   if (saidBelow && !models.length) return null
+  const at = /Put the right key in Settings, Accounts/.test(note) ? 'endpoint' : row
   return (
     <div className="cred-banner">
       <Callout
@@ -259,7 +268,7 @@ function CredBanner({ note, row, stopped, saidBelow, onDismiss }: { note: string
         live
         action={/Model access/.test(note)
           ? <Button variant="primary" size="sm" onClick={() => { location.hash = '#view=settings:access' }}>Open Model access</Button>
-          : <Button variant="primary" size="sm" onClick={() => { location.hash = accountsHref(row) }}>{stopped ? SIGN_IN_AGAIN : 'Open Accounts'}</Button>}
+          : <Button variant="primary" size="sm" onClick={() => { location.hash = accountsHref(at) }}>{stopped && at !== 'endpoint' ? SIGN_IN_AGAIN : 'Open Accounts'}</Button>}
         onDismiss={onDismiss}
       >
         {note}
@@ -389,6 +398,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     window.addEventListener('ade:model-access-changed', onAccessChange)
     return () => window.removeEventListener('ade:model-access-changed', onAccessChange)
   }, [])
+  // piko's list changed (a key the Studio gave piko put right, in Settings
+  // or through the API: pwcode/endpoints.tsx follows the count): the
+  // listing, which uses the same key, is read again.
+  useEffect(() => {
+    const onPiko = () => { forgetModels(); fetchModels({ refresh: true }).then(applyModels).catch(() => {}) }
+    window.addEventListener(PIKO_OFFER_EVENT, onPiko)
+    return () => window.removeEventListener(PIKO_OFFER_EVENT, onPiko)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // "Add to chat" from the Library hands a corpus path to the composer, the
   // way an editor drops a file reference into a prompt. The composer belongs
@@ -423,9 +441,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     }
     setCredNote(null)
   }
+  // The listing's own error, while it is the banner: a later listing that
+  // works takes it away (a key put right through the API, say), as no
+  // event comes for that.
+  const errorNote = useRef<string | null>(null)
   const applyModels = (d: ModelsResponse) => {
     setNoCredential(d.kind === 'credential')
-    if (d.error && !(d.models ?? []).length) { setCredNote(String(d.error)); return }
+    if (d.error && !(d.models ?? []).length) { errorNote.current = String(d.error); setCredNote(String(d.error)); return }
+    if (errorNote.current !== null && errorNote.current === credNoteRef.current) setCredNote(null)
+    errorNote.current = null
     const impaired = (d.impaired ?? []) as { id: string; locked: boolean; reason?: string }[]
     const marks = impaired.map(m => `${m.id}:${m.locked ? 'L' : 'U'}`).sort().join(',')
     if (impaired.length) {
@@ -528,6 +552,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // routed host; without interception it full-page navigates and loses the
   // SPA state, which read as "sessions do not load".
   const openNewChat = useCallback(() => {
+    // Not with the words of a first message a chat has kept (chat/startDraft.ts).
+    forgetSentStartDraft()
     setActiveId(null); setShowAttachments(false); setShowManage(false)
     // Land the cursor in the composer so typing starts immediately.
     const focus = (tries: number) => {
@@ -591,6 +617,10 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const pwSignInFirst = useSignInFirst()
   const choose = held && heldCount !== 0
   const keptSessions = useKeptSessions(activeId, pw)
+  // The chat open now, read as a thread goes (session/carryComposer.ts).
+  const openRef = useRef(activeId)
+  openRef.current = activeId
+  const openChat = useCallback(() => openRef.current, [])
   // The libraries the chat searches are part of its scope, ticked in the
   // same menu as the labels: every library until the user narrows it. The
   // button names the choice when there is more than one library.
@@ -704,7 +734,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         // and fold with the other finished calls.
         // A pw code session's running Bash step offers moving it to the
         // background (Ctrl+B); the hint draws nothing in other chats.
-        slots: { composerUsage: <><ComposerEngineSlot conversationId={activeId} hasSession={!!pw.link?.session} /><VoiceButton /></>, partRenderers: { approval: ToolApproval }, toolRenderers: GUFI_TOOL_RENDERERS, toolFooters: PWCODE_TOOL_FOOTERS, toolPresentation: gufiToolPresentation },
+        slots: { composerUsage: <><ComposerEngineSlot conversationId={activeId} hasSession={!!pw.link?.session} /><ComposerVoice conversationId={activeId} /></>, partRenderers: { approval: ToolApproval }, toolRenderers: GUFI_TOOL_RENDERERS, toolFooters: PWCODE_TOOL_FOOTERS, toolPresentation: gufiToolPresentation },
         strings: {
           effort: EFFORT_WORDS,
           thinking: {
@@ -753,7 +783,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
           {activeId && !signedOut && pw.shown && <OwnChat conversationId={activeId}><SignInAtOpen key={`${activeId}/${pw.machine}`} conversationId={activeId} machine={pw.machine} /></OwnChat>}
           {!showAttachments && !showManage && !pw.shown && <PWCodeUnsentDetail conversationId={activeId} />}
-          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /></OwnChat>}
+          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /><EndpointStopNotice conversationId={activeId} /></OwnChat>}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />
           <TransferNoteWatcher />
@@ -806,11 +836,16 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
                     notes={<PWCodeToolsNote conversationId={k.conversationId} link={k.link} />} />
                 </Activity>
               ))}
-              {!(pw.shown && pw.link?.session) && <StudioCited conversationId={activeId} scope={chatScope}><ChatThread conversationId={activeId} find={active} /></StudioCited>}
+              {!(pw.shown && pw.link?.session) && <>
+                {/* First, so that as the thread goes its box is still drawn. */}
+                <CarryOnLeave key={activeId} conversationId={activeId} open={openChat} />
+                <StudioCited conversationId={activeId} scope={chatScope}><ChatThread conversationId={activeId} find={active} /></StudioCited>
+              </>}
             </>) : (
               // Read live, so a theme toggle swaps a light and a dark icon.
               <EmptyChatBrand cfg={cfg} dark={effectiveTheme === 'dark'}>
                 <ChatEmptyState />
+                <CarryOnLeave conversationId={null} open={openChat} />
               </EmptyChatBrand>
             )}
           </StudioChatLayout>
@@ -994,34 +1029,14 @@ function StudioCited({ conversationId, scope, children }: { conversationId: stri
   )
 }
 
-/**
- * Steering: a message sent while a reply is running waits in the chat's
- * queue until the reply ends. This hands it to the running reply as well,
- * which takes it in before its next step (POST /api/chat/steer); once the
- * server says it did (a steer event), it leaves the queue. A message the
- * reply does not reach, or one with attachments, goes out from the queue
- * after the reply as before.
- */
-function SteerBridge() {
-  const { queuedMessages, isStreaming, currentConversation, removeQueuedMessage } = useChat()
-  const posted = useRef(new Set<string>())
-  useEffect(() => {
-    const on = (e: Event) => { const id = String((e as CustomEvent).detail ?? ''); if (id) removeQueuedMessage(id) }
-    window.addEventListener('ade-steer-applied', on)
-    return () => window.removeEventListener('ade-steer-applied', on)
-  }, [removeQueuedMessage])
-  const conversationId = currentConversation?.id
-  useEffect(() => {
-    if (!isStreaming || !conversationId) return
-    for (const m of queuedMessages ?? []) {
-      const text = typeof m.content === 'string' ? m.content.trim() : ''
-      if (posted.current.has(m.id) || !text || (m.attachments?.length ?? 0) > 0) continue
-      posted.current.add(m.id)
-      void fetch('/api/chat/steer', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversationId, id: m.id, text }),
-      }).catch(() => { /* it stays queued and goes out after the reply */ })
-    }
-  }, [queuedMessages, isStreaming, conversationId])
-  return null
+/** The voice button, but in a pw code chat on the Studio's piko for
+ *  endpoints, or about to start there (endpointDaemonFor): speech goes to a
+ *  voice service of its own, and such a chat sends its text nowhere else.
+ *  A chat in the account's piko keeps it, on an endpoint or not. */
+function ComposerVoice({ conversationId }: { conversationId: string | null }) {
+  const pwcode = useAnsweredByPWCode()
+  const { model } = useNewChatModel(conversationId)
+  const session = useSession(conversationId)
+  const next = useEndpointDaemonFor(model)
+  return pwcode && (session.session ? !!session.endpoint : next) ? null : <VoiceButton />
 }

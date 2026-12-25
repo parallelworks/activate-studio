@@ -19,7 +19,8 @@ var (
 	askTailRe   = regexp.MustCompile(`\?\s*$`)
 	completedRe = regexp.MustCompile(`(?i)completed`)
 	failedRe    = regexp.MustCompile(`(?i)\b(error|failed)\b`)
-	citeRe      = regexp.MustCompile(`(?i)\[([^\]]+\.(?:md|pdf|docx|pptx|xlsx|txt))\]\(#open=file:[^)]+\)`)
+	citeRe      = regexp.MustCompile(`(?i)\[([^\]]+\.(?:md|pdf|docx|pptx|xlsx|txt))\]\(#open=file:([^)]+)\)`)
+	citeLibRe   = regexp.MustCompile(`&lib=([a-z0-9_-]+)`)
 )
 
 type suggestion struct{ Text, Why string }
@@ -31,8 +32,10 @@ func firstGroup(re *regexp.Regexp, s string) string {
 	return ""
 }
 
-// SuggestNext is suggestNext(c).
-func SuggestNext(c *conversations.Conversation) *jsonobj.Object {
+// SuggestNext is suggestNext(c). label is a library's name as the viewer
+// sees it, by id, for a suggestion about a file in a library other than
+// the main one; nil uses the id.
+func SuggestNext(c *conversations.Conversation, label func(id string) string) *jsonobj.Object {
 	var m *conversations.Message
 	for i := len(c.Messages) - 1; i >= 0; i-- {
 		if c.Messages[i].Role == "assistant" {
@@ -156,8 +159,18 @@ func SuggestNext(c *conversations.Conversation) *jsonobj.Object {
 			push("Show me how the delegated agents are doing", "work was delegated")
 		}
 		if p.Name == "search_kb" {
-			if cite := firstGroup(citeRe, content); cite != "" {
-				push("Open "+cite+" and summarize it", "a search cited it")
+			if g := citeRe.FindStringSubmatch(content); g != nil {
+				// A file in another library is asked for in it: the same
+				// path may be in more than one.
+				in := ""
+				if id := firstGroup(citeLibRe, g[2]); id != "" && id != "kb" {
+					name := id
+					if label != nil {
+						name = label(id)
+					}
+					in = " in " + name
+				}
+				push("Open "+g[1]+in+" and summarize it", "a search cited it")
 			}
 		}
 	}

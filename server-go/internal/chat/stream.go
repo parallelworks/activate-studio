@@ -23,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -297,7 +298,11 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			if m.harnessNamed(deref(body.Engine)) != nil {
 				said, kind = apiMessage(err), "harness"
 			}
-			res.event("error", reqbody.O("message", said, "kind", kind))
+			out := reqbody.O("message", said, "kind", kind)
+			if pwcode.IsGone(err) {
+				out.SetValue("pikoGone", true)
+			}
+			res.event("error", out)
 			return nil
 		}
 		if note != "" {
@@ -315,6 +320,10 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			var down *studioToolsError
 			if !errors.As(err, &down) {
 				return err
+			}
+			if c := m.Conv.Get(convID); c != nil && c.PWCode != nil && c.PWCode.Endpoint != "" {
+				// A chat on an endpoint is answered there or not at all.
+				return pwErr(409, down.Error()+", so this chat on your endpoint "+c.PWCode.Endpoint+" was not answered. Try again.")
 			}
 			// pw code could not reach the Studio's tools: the Studio
 			// assistant answers this message with them, and says why.
@@ -370,20 +379,31 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 	if resume != nil && lastUserIdx >= 0 {
 		used = body.Messages[:lastUserIdx+1]
 	}
-	var lastUser *llm.Message
-	if lastUserIdx >= 0 {
-		lastUser = &raw[lastUserIdx]
-	}
+	// The messages this turn carries; a steer with the text of one of them
+	// is that message, which the page also posted to the reply before it.
+	var carried []string
+	// turnIDs is the person's messages this turn brings, its own last: not
+	// sent where the model fails before it says anything.
+	var turnIDs []string
 	if resume == nil {
-		content := ""
-		if lastUser != nil && lastUser.Content != nil && isJSONString(body.Messages[lastUserIdx], "content") {
-			content = *lastUser.Content
-		}
 		owner := ""
 		if u := user(r); u != nil {
 			owner = u.Username
 		}
-		m.Conv.RecordUserTurn(convID, deref(body.UserMessageID), content, body.ParentMessageID, owner)
+		own, kept := m.recordTurn(r, convID, &body, owner)
+		carried = append(m.Conv.Texts(convID, kept), own.content)
+		turnIDs = append(append(turnIDs, kept...), deref(body.UserMessageID))
+		// A message that was not sent is not told to the model as said.
+		used = m.withoutUnsent(convID, deref(body.UserMessageID), used)
+		lastUserIdx = -1
+		for i, b := range used {
+			var mm struct {
+				Role string `json:"role"`
+			}
+			if json.Unmarshal(b, &mm) == nil && mm.Role == "user" {
+				lastUserIdx = i
+			}
+		}
 	}
 
 	onSidecar := m.LLM.IsSidecarModel(model)
@@ -672,7 +692,7 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		markThinking: markThinking, flushCites: flushCites, finish: finish, resume: resume, resumedFrom: &resumedFrom,
 		viewer: viewer, changes: changes, kbChanges: kbChanges, changeKey: changeKey, platform: platform, meta: meta, readerTools: readerTools, hasReader: hasReader,
 		activeGroups: activeGroups, groupsMu: &groupsMu, groupList: groupList, labelScope: labelScope, library: library, pwToolKey: pwToolKey,
-		convID: convID, lastUser: lastUserMsg(messages), effort: effortOf(body.Effort),
+		convID: convID, lastUser: lastUserMsg(messages), carried: carried, carriedAt: time.Now(), effort: effortOf(body.Effort),
 		timing: func(kind string, ms int64, extra string) {
 			switch kind {
 			case "round":
@@ -731,6 +751,16 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 				text = *userMsg
 			}
 			res.event("error", reqbody.O("message", text, "kind", kind))
+			// Nothing was said: the messages are kept as not sent, so that
+			// the turns after them do not tell the model of them, and a
+			// Retry sends them.
+			if finalContent == "" && len(finalParts) == 0 {
+				for _, id := range turnIDs {
+					if id != "" {
+						m.Conv.MarkUnsentIn(convID, id, deref(body.UserMessageID))
+					}
+				}
+			}
 		}
 	}
 	if !recorded {

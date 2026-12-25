@@ -29,7 +29,13 @@ func hasObject(t *testing.T, db, name string) bool {
 
 // fakeIndexDir writes a db.db with the GUFI columns shards reads: one
 // folder of this account's files, readable by all.
-func fakeIndexDir(t *testing.T, dir string, files [][2]int64) {
+// fileKey is a file's inode and mtime.
+type fileKey struct {
+	ino   uint64
+	mtime int64
+}
+
+func fakeIndexDir(t *testing.T, dir string, files []fileKey) {
 	t.Helper()
 	os.MkdirAll(dir, 0o755)
 	db, err := sql.Open("sqlite", filepath.Join(dir, "db.db"))
@@ -48,7 +54,7 @@ func fakeIndexDir(t *testing.T, dir string, files [][2]int64) {
 		}
 	}
 	for _, f := range files { // inode, mtime
-		if _, err := db.Exec("INSERT INTO entries VALUES (?, 'f', ?, ?, ?, ?, ?, 10)", fmt.Sprintf("f%d", f[0]), f[0], 0o100644, uid, gid, f[1]); err != nil {
+		if _, err := db.Exec("INSERT INTO entries VALUES (?, 'f', ?, ?, ?, ?, ?, 10)", fmt.Sprintf("f%d", f.ino), fmt.Sprint(f.ino), 0o100644, uid, gid, f.mtime); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -65,10 +71,10 @@ func TestCLIDefaultIsExt(t *testing.T) {
 	root := t.TempDir()
 	lines := tree(t, root, map[string][]byte{"a.txt": []byte("alpha beta"), "b.md": []byte("# gamma delta")})
 	list := strings.Join(lines, "\n") + "\n"
-	var keys [][2]int64
+	var keys []fileKey
 	for _, l := range lines {
 		e, _ := ParseLine(l, DefaultDelim)
-		keys = append(keys, [2]int64{e.Inode, e.Mtime})
+		keys = append(keys, fileKey{e.Inode, e.Mtime})
 	}
 
 	for _, c := range []struct {
@@ -104,8 +110,8 @@ func TestCLIDefaultIsExt(t *testing.T) {
 			st, _ := a.States()
 			a.Close()
 			for _, k := range keys {
-				if got := st[extdb.Key{Inode: k[0], Mtime: k[1], ExtraInfo: extra}]; got != extdb.StateText {
-					t.Errorf("inode %d with extra_info %q: %q", k[0], extra, got)
+				if got := st[extdb.Key{Inode: k.ino, Mtime: k.mtime, ExtraInfo: extra}]; got != extdb.StateText {
+					t.Errorf("inode %d with extra_info %q: %q", k.ino, extra, got)
 				}
 			}
 
@@ -172,4 +178,43 @@ func TestCLIPrefixChecked(t *testing.T) {
 	if !strings.Contains(errb.String(), "--extra-info") {
 		t.Errorf("--socket without --extra-info: %s", errb.String())
 	}
+}
+
+// spread refuses an artifact with a record whose inode it cannot read:
+// it says so and exits 1, with nothing written. (v1.235's spread skipped
+// such records, wrote nothing of them and exited 0.)
+func TestSpreadRefusesAnUnreadableArtifact(t *testing.T) {
+	base := t.TempDir()
+	art := filepath.Join(base, "site.db")
+	a, err := extdb.Create(art)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := extdb.Key{Inode: 101, Mtime: 10, ExtraInfo: "local"}
+	if err := a.Put(extdb.File{Key: k, Size: 5, State: extdb.StateText, Reader: "text", Chunks: extdb.Split("heron colony", 100)}); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	d, err := sql.Open("sqlite", art)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec("INSERT INTO ext_assets (inode, mtime, extra_info, outer_file_uuid, asset_id, component_type, member_path_json) VALUES ('no inode', 5, 'local', 'u5', 'u5', 'file', '[]')"); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	spread := filepath.Join(base, "spread")
+	var out, errb bytes.Buffer
+	rc := Main([]string{"spread", "--spread", spread, "--fsid", "local", art}, nil, &out, &errb)
+	if rc != 1 || !strings.Contains(errb.String(), "1 of its records have an inode this version cannot read") || !strings.Contains(errb.String(), "nothing was loaded from it") {
+		t.Fatalf("spread %d: %q %q", rc, out.String(), errb.String())
+	}
+	if p := (extdb.Spread{Top: spread, Prefix: extdb.Prefix, Fsid: "local"}).Path(101); fileThere(p) {
+		t.Fatalf("%s was written", p)
+	}
+}
+
+func fileThere(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

@@ -37,12 +37,12 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 	m.Conv.RecordUserTurn(c.ID, msgID, text, openAt(m.Conv.Get(c.ID)), owner)
 	link := *c.PWCode
 	tctx, cancel := context.WithTimeout(context.Background(), pwcodeTurnLimit)
-	turn := &pwTurn{m: m, convID: c.ID, link: &link, parent: &msgID, started: time.Now(), done: make(chan struct{}),
+	turn := &pwTurn{m: m, convID: c.ID, link: &link, parent: &msgID, started: time.Now(), done: make(chan struct{}), reads: t.client,
 		id: jsonv.String(jsonv.Path(sent, "turnId")), waits: jsonv.Truthy(jsonv.Path(sent, "queued")), cancel: cancel}
 	m.follow(turn)
 	events := make(chan *jsonv.Object, 256)
 	followErr := make(chan error, 1)
-	go func() {
+	m.pw.bg.Go(func() {
 		followErr <- pwcode.Follow(tctx, t.client, link.Session, after, func(ev *jsonv.Object) bool {
 			select {
 			case events <- ev:
@@ -52,9 +52,9 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 			}
 		})
 		close(events)
-	}()
+	})
 	if turn.waits && turn.id != "" {
-		go m.watchWait(tctx, t.client, turn)
+		m.pw.bg.Go(func() { m.watchWait(tctx, t.client, turn) })
 	}
 	m.pw.bg.Go(func() {
 		defer cancel()

@@ -134,6 +134,29 @@ func newTwoDaemons(t *testing.T, cli string) *twoDaemons {
 	return b
 }
 
+// Account and Own each answer for the daemon they name, and EnsureOwn
+// starts the Studio's own and gives its status.
+func TestEachDaemonByName(t *testing.T) {
+	ctx := context.Background()
+	b := newTwoDaemons(t, "")
+	b.begin(t)
+	s := b.s
+	st, err := s.EnsureOwn(ctx)
+	if err != nil || jsonv.Path(st, "pid") != 4343.0 {
+		t.Fatal(st, err)
+	}
+	for name, want := range map[string]float64{"Account": 4242, "Own": 4343} {
+		c := s.Account()
+		if name == "Own" {
+			c = s.Own()
+		}
+		v, err := c.Call(ctx, "GET", "/v1/status", nil, 0)
+		if err != nil || jsonv.Path(v, "pid") != want {
+			t.Errorf("%s: %v %v", name, v, err)
+		}
+	}
+}
+
 // With the account's daemon on another platform the Studio runs its own,
 // unasked, and leaves that one as it is; both serve at once.
 func TestRunsItsOwnDaemon(t *testing.T) {

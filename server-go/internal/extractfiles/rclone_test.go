@@ -67,7 +67,7 @@ func TestRcloneSource(t *testing.T) {
 	want := map[int64]string{1: extdb.StateText, 2: extdb.StateChanged, 3: extdb.StateSkipped, 4: extdb.StateMissing, 5: extdb.StateSkipped}
 	for ino, st := range want {
 		// The Studio's own format: an empty extra_info.
-		if got := states[extdb.Key{Inode: ino, Mtime: ino * 10}]; got != st {
+		if got := states[extdb.Key{Inode: uint64(ino), Mtime: ino * 10}]; got != st {
 			t.Errorf("inode %d: %s, want %s", ino, got, st)
 		}
 	}
@@ -92,7 +92,7 @@ func TestRcloneSource(t *testing.T) {
 	extStates, _ := ea.States()
 	ea.Close()
 	for ino, st := range want {
-		if got := extStates[extdb.Key{Inode: ino, Mtime: ino * 10, ExtraInfo: "rclone:store:bkt/pre"}]; got != st {
+		if got := extStates[extdb.Key{Inode: uint64(ino), Mtime: ino * 10, ExtraInfo: "rclone:store:bkt/pre"}]; got != st {
 			t.Errorf("ext inode %d: %s, want %s", ino, got, st)
 		}
 	}
