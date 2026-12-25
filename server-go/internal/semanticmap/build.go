@@ -15,6 +15,7 @@ package semanticmap
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -40,6 +41,10 @@ type Options struct {
 	Of     *int
 	// Seed for the random choices (fit rows, k-means starts, cluster order).
 	Seed uint64
+	// Ctx, where set, stops the build once it ends: between files as they
+	// are read and between the steps after, with its error, and nothing of
+	// the build left (the map in place stays as it was).
+	Ctx context.Context
 }
 
 // MinSample and MinFit are the smallest Options.Sample and Options.Fit, the
@@ -138,6 +143,12 @@ func Build(src Source, out string, opt Options) (Summary, error) {
 	if err := opt.validate(); err != nil {
 		return Summary{}, err
 	}
+	stopped := func() error {
+		if opt.Ctx == nil {
+			return nil
+		}
+		return opt.Ctx.Err()
+	}
 	t0 := time.Now()
 	rng := rand.New(rand.NewPCG(opt.Seed, 0x5eed))
 	parent := filepath.Dir(out)
@@ -176,6 +187,9 @@ func Build(src Source, out string, opt Options) (Summary, error) {
 	var modelOrder []string
 	buf := make([]byte, vectorBytes)
 	dbs, err := src(func(f File) error {
+		if err := stopped(); err != nil {
+			return err
+		}
 		if _, ok := models[f.Model]; !ok {
 			modelOrder = append(modelOrder, f.Model)
 		}
@@ -254,6 +268,9 @@ func Build(src Source, out string, opt Options) (Summary, error) {
 			xf[r*Dims+j] = float64(v)
 		}
 	}
+	if err := stopped(); err != nil {
+		return Summary{}, err
+	}
 	mean, axes := pca(xf, len(fitRows), Dims, GroupDims)
 	xf = nil
 	nc := len(axes)
@@ -261,6 +278,9 @@ func Build(src Source, out string, opt Options) (Summary, error) {
 	// Sums of the means per file, block by block, are kept for the links
 	// once the clusters are known; the projection reads the file once here.
 	if _, err := means.Seek(0, io.SeekStart); err != nil {
+		return Summary{}, err
+	}
+	if err := stopped(); err != nil {
 		return Summary{}, err
 	}
 	br := bufio.NewReaderSize(means, 1<<20)
@@ -290,6 +310,9 @@ func Build(src Source, out string, opt Options) (Summary, error) {
 	fitPts := make([]float64, len(fitRows)*nc)
 	for r, i := range fitRows {
 		copy(fitPts[r*nc:(r+1)*nc], proj[i*nc:(i+1)*nc])
+	}
+	if err := stopped(); err != nil {
+		return Summary{}, err
 	}
 	cents := kmeans(fitPts, len(fitRows), nc, k, rng, 30)
 	fitPts = nil
@@ -325,6 +348,9 @@ func Build(src Source, out string, opt Options) (Summary, error) {
 	for i, a := range assign {
 		members[a] = append(members[a], i)
 	}
+	if err := stopped(); err != nil {
+		return Summary{}, err
+	}
 	folders := labelClusters(paths, members, k)
 	cands, err := clusterTerms(termsPath, assign, k, df, nText, 8)
 	if err != nil {
@@ -332,6 +358,9 @@ func Build(src Source, out string, opt Options) (Summary, error) {
 	}
 	labels, labelTerms := nameClusters(cands, folders, 26)
 
+	if err := stopped(); err != nil {
+		return Summary{}, err
+	}
 	// The links: each cluster's sum of its files' means, in the full space.
 	sums := make([][]float64, k)
 	for c := range sums {
@@ -350,6 +379,9 @@ func Build(src Source, out string, opt Options) (Summary, error) {
 		for j, v := range row {
 			s[j] += float64(v)
 		}
+	}
+	if err := stopped(); err != nil {
+		return Summary{}, err
 	}
 	links := clusterLinks(sums, k, LinksPerCluster)
 
@@ -421,6 +453,9 @@ func Build(src Source, out string, opt Options) (Summary, error) {
 	means.Close()
 	os.Remove(meansPath)
 	os.Remove(termsPath)
+	if err := stopped(); err != nil {
+		return Summary{}, err
+	}
 	// Swapped in whole: the old map stays readable until the new one is complete.
 	old := out + ".old"
 	os.RemoveAll(old)
