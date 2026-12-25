@@ -49,7 +49,9 @@ type Hooks struct {
 
 // Store is the module's state.
 type Store struct {
-	file   string
+	file string
+	// kept is endpoints.go's file beside it: what an older version drops.
+	kept   string
 	kbRoot string
 	hooks  Hooks
 	now    func() time.Time
@@ -59,6 +61,8 @@ type Store struct {
 	stamp string
 
 	writeMu sync.Mutex
+	// keptWritten is the kept file's content as last written or read.
+	keptWritten []byte
 	// writes counts the chats file's writes (under writeMu), for tests.
 	writes int
 
@@ -79,7 +83,7 @@ type Steer struct {
 
 // New is the store of indexBase's conversations.json.
 func New(indexBase, kbRoot string, hooks Hooks) *Store {
-	s := &Store{file: filepath.Join(indexBase, "conversations.json"), kbRoot: kbRoot, hooks: hooks, now: time.Now,
+	s := &Store{file: filepath.Join(indexBase, "conversations.json"), kept: filepath.Join(indexBase, keptName), kbRoot: kbRoot, hooks: hooks, now: time.Now,
 		answering: map[string]int{}, steers: map[string][]Steer{}}
 	s.close()
 	return s
@@ -93,7 +97,8 @@ const private = 0o600
 // write of its own that was cut short, back to the Studio's account.
 func (s *Store) close() {
 	left, _ := filepath.Glob(s.file + ".*.tmp")
-	for _, f := range append(left, s.file) {
+	keptLeft, _ := filepath.Glob(s.kept + ".*.tmp")
+	for _, f := range append(append(left, keptLeft...), s.file, s.kept) {
 		st, err := os.Lstat(f)
 		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&^private == 0 {
 			continue
@@ -126,6 +131,9 @@ func (s *Store) load() []*Conversation {
 	b, err := os.ReadFile(s.file)
 	var all []*Conversation
 	if err == nil && json.Unmarshal(b, &all) == nil {
+		// What an older version dropped from the links is put back before
+		// anything writes the file again from them.
+		s.restoreKept(all)
 		s.all = all
 	} else if s.all == nil || err == nil {
 		// an unreadable file is no conversations, as JSON.parse failing
@@ -164,6 +172,7 @@ func (s *Store) persist() {
 	if os.Rename(tmp, s.file) == nil {
 		s.stamp = st
 		s.writes++
+		s.writeKept()
 	}
 }
 
