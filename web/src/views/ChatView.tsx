@@ -100,6 +100,23 @@ function FilterReloader() {
   return null
 }
 
+/** Said when the set of models the listing marks locked or unavailable
+ *  changes. */
+const MARKS_CHANGED = 'ade:model-marks-changed'
+
+/** Has the picker read the model list again when the marks change, so it
+ *  says them at once, without drawing the chat again: what is in its box,
+ *  an open card, the place read to and a queued message stay. */
+function ModelsReloader() {
+  const { refreshModels } = useChat()
+  useEffect(() => {
+    const on = () => { void refreshModels() }
+    window.addEventListener(MARKS_CHANGED, on)
+    return () => window.removeEventListener(MARKS_CHANGED, on)
+  }, [refreshModels])
+  return null
+}
+
 /**
  * "Retry with" links under a reply the model could not give (an empty
  * reply, or a provider still rate limiting after the server's waits):
@@ -427,11 +444,12 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const [scopeFilter, setScopeFilter] = useState('')
 
   // What the listing says, applied wherever it came from: the banner above
-  // the thread, and a remount of the picker when the set of marked models
-  // changes, since the picker is the package's and only re-reads on mount.
-  // A remount mid-reply would drop the visible stream, so it waits for the
-  // next idle moment.
+  // the thread, and, when the set of marked models changes, the picker's
+  // list read again (ModelsReloader), the first mark included. The chat is
+  // not drawn again for it, which would drop what is in the box, open
+  // cards and the place read to.
   const marksRef = useRef<string>('')
+  const listedRef = useRef(false)
   // A dismissed availability notice stays dismissed for that exact set of
   // marked models. It returns only when the set changes: a model marked or
   // cleared, or a lock turning into an outage. Kept per browser.
@@ -476,7 +494,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       if (marksRef.current && marksNote.current?.text === credNoteRef.current) setCredNote(null)
       marksNote.current = null
     }
-    if (marksRef.current && marks !== marksRef.current) setChatEpoch(e => e + 1)
+    if (listedRef.current && marks !== marksRef.current) window.dispatchEvent(new Event(MARKS_CHANGED))
+    listedRef.current = true
     marksRef.current = marks
   }
   // Keep the status fresh without a reload: ask again when the tab comes
@@ -790,6 +809,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /><PikoMissingNotice conversationId={activeId} /><EndpointStopNotice conversationId={activeId} /></OwnChat>}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />
+          <ModelsReloader />
           <TransferNoteWatcher />
           <EngineNoteReader />
           {!pw.shown && <PWCodeWatcher />}
