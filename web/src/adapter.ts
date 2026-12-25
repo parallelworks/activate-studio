@@ -64,13 +64,20 @@ const RUNS_ON = 'The connection to the reply was lost, but the Studio is still w
 /** A reply the chat stores, as a stream's end gives it. */
 interface StoredReply { content: string; messageId: string; finishReason: string | null; model: string | null; reasoning: string }
 
-/** The chat's stored reply to message `to` that goes on from `shown`, what
- *  the page had shown of it before its stream was cut; null where there is
- *  none, or the chat was not read. */
-async function storedReply(id: string, to: string | undefined, shown: string): Promise<StoredReply | null> {
+/** The chat's stored reply to message `to` that this stream wrote: one
+ *  stored at or after `since`, the second the Studio answered the stream
+ *  (its Date header), since an older reply to the same message was stored
+ *  before it. Without that second, one that goes on from `shown`, what the
+ *  page had shown of it. Null where there is none, or the chat was not read. */
+async function storedReply(id: string, to: string | undefined, since: number, shown: string): Promise<StoredReply | null> {
   if (!to) return null
-  const c = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { messages?: { id?: string; role?: string; parentId?: string | null; content?: string | null; finishReason?: string; model?: string | null; reasoning?: string }[] } | null
-  const m = [...(c?.messages ?? [])].reverse().find(x => x.role === 'assistant' && x.parentId === to && typeof x.content === 'string' && x.content.startsWith(shown))
+  const dated = Number.isFinite(since)
+  if (!dated && !shown) return null
+  const c = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}`).then(r => (r.ok ? r.json() : null)).catch(() => null) as { messages?: { id?: string; role?: string; parentId?: string | null; content?: string | null; finishReason?: string; model?: string | null; reasoning?: string; timestamp?: string }[] } | null
+  const ours = (x: { content?: string | null; timestamp?: string }) => dated
+    ? Date.parse(x.timestamp ?? '') >= since
+    : typeof x.content === 'string' && x.content.startsWith(shown)
+  const m = [...(c?.messages ?? [])].reverse().find(x => x.role === 'assistant' && x.parentId === to && ours(x))
   if (!m?.id) return null
   window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId: id } }))
   return { content: m.content ?? '', messageId: m.id, finishReason: m.finishReason || 'stop', model: m.model ?? null, reasoning: m.reasoning ?? '' }
@@ -155,6 +162,9 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
     }),
     signal,
   })
+  // The second the Studio answered: a reply to this message stored at or
+  // after it is this stream's (storedReply).
+  const since = Date.parse(res.headers?.get('Date') ?? '')
   if (!res.ok || !res.body) throw new Error(`chat stream: ${res.status} ${await res.text()}`)
   // The Studio keeps the message from here, sent or not.
   if (fromStart) {
@@ -360,7 +370,9 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
     if (running === undefined) throw new Error(STUDIO_LOST)
     if (running?.piko) return pikoTakesOver(id, signal)
     if (running) throw new Error(RUNS_ON)
-    const stored = content ? await storedReply(id, req.userMessageId, content) : null
+    // Stored meanwhile, shown in part or not at all (a laptop closed while
+    // a long tool step ran): the reply, with no Retry.
+    const stored = await storedReply(id, req.userMessageId, since, content)
     if (stored) return stored
     throw new Error(content ? CUT_SHORT : CUT_OFF)
   }
