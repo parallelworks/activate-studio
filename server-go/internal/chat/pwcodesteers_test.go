@@ -538,6 +538,11 @@ func TestASteerLeftInTheChatsQueueIsKeptAsNotSentAfterItsTurn(t *testing.T) {
 					failed := down
 					f.mu.Unlock()
 					if failed {
+						// The page's own request after the reply is held past
+						// the queue's grace before it fails with no turn.
+						if tc.sentAfter {
+							time.Sleep(time.Second)
+						}
 						w.WriteHeader(http.StatusBadGateway)
 						return
 					}
@@ -574,7 +579,10 @@ func TestASteerLeftInTheChatsQueueIsKeptAsNotSentAfterItsTurn(t *testing.T) {
 				post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u2", "parentMessageId": "u1",
 					"messages": []any{map[string]any{"role": "user", "content": "take 15s alpha one"}, map[string]any{"role": "user", "content": "bravo two"}}})
 			}
-			time.Sleep(100 * time.Millisecond)
+			// Waits, with a deadline, until the queue holds nothing.
+			for deadline := time.Now().Add(10 * time.Second); m.Conv.HasPikoSteers(c.ID) && time.Now().Before(deadline); {
+				time.Sleep(20 * time.Millisecond)
+			}
 			settle(m)
 			got := order(m, c.ID)
 			n := strings.Count(strings.Join(got, "|"), "bravo two")
