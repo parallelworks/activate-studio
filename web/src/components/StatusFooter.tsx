@@ -9,7 +9,7 @@ import { elapsed, fmtDuration, indexSummary, kickIndexStatus, useIndexStatus } f
 import { IndexJobView, IndexLogButton, IndexLogHost, IndexScanView, jobOutcome } from './IndexActivity'
 import type { LibraryStats } from '../api'
 import { openAbout, openUpdates, openWhatsNew } from '../api'
-import { underWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
+import { rollbackFailed, underWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
 import { useAfterUpdate } from '../afterUpdate'
 import { ReopenApp } from './ReopenApp'
 import { changeCount, UpdateDetails } from './UpdateDetails'
@@ -633,9 +633,10 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
               Updating…
             </Button>
           ) : failed ? (
-            <Button variant="ghost" size="xs" className="footer-sync footer-update" title="The update was not installed. Opens the Build panel, which says why."
+            <Button variant="ghost" size="xs" className="footer-sync footer-update"
+              title={rollbackFailed(flow) ? 'Roll back did not happen. Opens the Build panel, which says why.' : 'The update was not installed. Opens the Build panel, which says why.'}
               onClick={() => setBuildOpen(true)}>
-              Update failed
+              {rollbackFailed(flow) ? 'Roll back failed' : 'Update failed'}
             </Button>
           ) : update ? (
             <Button variant="ghost" size="xs" className="footer-sync footer-update footer-update-available" title={`Version ${update} is available. Opens the Build panel${flow.status?.canInstall ? ', with Update now' : ''}.`}

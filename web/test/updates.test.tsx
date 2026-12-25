@@ -327,18 +327,38 @@ describe('the Updates section', () => {
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 
-  it('a rollback that cannot download says why', async () => {
+  it('a rollback that cannot download says why beside Roll back, and can be pressed again', async () => {
+    const why = 'Roll back could not download v1.139 (82.97 MB) from the release server: connection refused. Nothing was changed; this version is still installed. Try again once this computer is online.'
     const s = server({
-      updates: status({ available: false, previous: { version: 'v1.139', size: null } }),
+      updates: status({ available: false, previous: { version: 'v1.139', size: 87_000_000 } }),
       onPost: (url, srv) => {
-        if (url === '/api/updates/rollback') srv.updates = status({ state: 'error', available: false, error: 'Rolling back downloads v1.139 from the release server again, and the download failed: connection refused. This version is still installed; try again once this computer is online.', previous: { version: 'v1.139', size: null } })
+        if (url === '/api/updates/rollback') srv.updates = status({ state: 'error', available: false, error: why, rollbackFailed: true, previous: { version: 'v1.139', size: 87_000_000 } })
       },
     })
     stubServer(s)
     render(<UpdatesSection pollMs={5} reload={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Roll back to v1.139' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Roll back' }))
-    expect(await screen.findByText(/This version is still installed/)).toBeInTheDocument()
+    const said = await screen.findByText(why)
+    expect(screen.getAllByText(why)).toHaveLength(1)
+    const button = screen.getByRole('button', { name: 'Roll back to v1.139' })
+    expect(button.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(button).not.toBeDisabled()
+  })
+
+  it('a rollback refused at once (no network, never checked) says so beside Roll back', async () => {
+    const why = 'Roll back could not download v1.139: this computer could not reach the release server. Nothing was changed; this version is still installed. Try again once it is online.'
+    const s = server({ updates: status({ available: false, previous: { version: 'v1.139', size: null } }) })
+    stubServer(s)
+    render(<UpdatesSection pollMs={5} reload={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Roll back to v1.139' }))
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => String(input) === '/api/updates/rollback'
+      ? new Response(JSON.stringify({ error: why }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+      : new Response(JSON.stringify(s.updates), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    fireEvent.click(await screen.findByRole('button', { name: 'Roll back' }))
+    const said = await screen.findByText(why)
+    const button = screen.getByRole('button', { name: 'Roll back to v1.139' })
+    expect(button.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('on Stable while running a Preview: Move to Stable asks, then installs the older Stable by version', async () => {

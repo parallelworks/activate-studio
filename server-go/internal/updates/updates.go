@@ -165,6 +165,10 @@ type Updater struct {
 	idleStop   chan struct{}
 	changelogs changelogCache
 
+	// rollbackErr is the status's error where Roll back failed: the status
+	// says so while it is the error shown (RollbackFailed).
+	rollbackErr *string
+
 	// ownCopyNoted: the log has said once that this server runs from the
 	// copy kept beside the app, so it is kept.
 	ownCopyNoted bool
@@ -249,6 +253,46 @@ func isRefused(err error) bool {
 	var r *refusedErr
 	return errors.As(err, &r)
 }
+
+// downloadErr is a failure reading from the release server (the manifest,
+// its signature or the archive); writing on this computer is localErr.
+type downloadErr struct{ err error }
+
+func (e *downloadErr) Error() string { return e.err.Error() }
+func (e *downloadErr) Unwrap() error { return e.err }
+
+// localErr is a failure writing the download on this computer.
+type localErr struct{ err error }
+
+func (e *localErr) Error() string { return e.err.Error() }
+func (e *localErr) Unwrap() error { return e.err }
+
+// fromServer marks err as the release server's, unless it is a check that
+// failed or a write here.
+func fromServer(err error) error {
+	var l *localErr
+	if err == nil || isRefused(err) || errors.As(err, &l) {
+		return err
+	}
+	return &downloadErr{err}
+}
+
+// placedErr: the app was replaced, and what did not finish after that;
+// next is what the person does. whole, when set, is said instead (no
+// version is in place).
+type placedErr struct{ version, what, next, whole string }
+
+func (e *placedErr) Error() string { return e.what }
+
+func (e *placedErr) text(lead string) string {
+	if e.whole != "" {
+		return e.whole
+	}
+	return lead + " in place, but " + e.what + ". " + e.next
+}
+
+// renameDir is os.Rename for the swap's renames (tests make one fail).
+var renameDir = os.Rename
 
 // New is the updater; Start begins its background work.
 func New(o Options) *Updater {
@@ -1114,6 +1158,9 @@ type Status struct {
 	Offline     bool                  `json:"offline"`
 	Previous    any                   `json:"previous"`
 	Reopen      bool                  `json:"reopen"`
+	// RollbackFailed: Error is why Roll back failed, which the page says
+	// beside Roll back, and the sidebar as Roll back failed.
+	RollbackFailed bool `json:"rollbackFailed,omitempty"`
 	// Deployment: a hosted deployment that updates itself (deployment.go).
 	Deployment bool `json:"deployment,omitempty"`
 	// AdminsOnly: the person asking may not update this Studio; Reason says
@@ -1171,6 +1218,7 @@ func (u *Updater) status() Status {
 		}
 		s.CommandNote = strp("This copy was installed from " + what + ", so it does not update itself. To update, run " + these + " in a terminal, then quit and reopen ACTIVATE Studio:")
 	}
+	s.RollbackFailed = u.rollbackErr != nil && u.st.Error == u.rollbackErr && u.st.State == "error"
 	if s.Error == nil {
 		s.Error = u.rollback
 	}
@@ -1389,7 +1437,7 @@ func (u *Updater) fetchArchiveFrom(rawURL, accept, file string, man manifest) er
 	part := file + ".part"
 	fh, err := os.Create(part)
 	if err != nil {
-		return err
+		return &localErr{err}
 	}
 	closed := false
 	defer func() {
@@ -1429,7 +1477,7 @@ func (u *Updater) fetchArchiveFrom(rawURL, accept, file string, man manifest) er
 			}
 			h.Write(buf[:n])
 			if _, err := fh.Write(buf[:n]); err != nil {
-				return err
+				return &localErr{err}
 			}
 			u.mu.Lock()
 			u.st.Progress = &Progress{Bytes: bytesIn, Total: man.Size}
@@ -1447,7 +1495,7 @@ func (u *Updater) fetchArchiveFrom(rawURL, accept, file string, man manifest) er
 	}
 	closed = true
 	if err := fh.Close(); err != nil {
-		return err
+		return &localErr{err}
 	}
 	if bytesIn != man.Size {
 		return refuse("The download is %d bytes; the manifest says %d.", bytesIn, man.Size)
@@ -1455,7 +1503,10 @@ func (u *Updater) fetchArchiveFrom(rawURL, accept, file string, man manifest) er
 	if hex.EncodeToString(h.Sum(nil)) != man.SHA256 {
 		return refuse("The download's SHA-256 does not match the manifest.")
 	}
-	return os.Rename(part, file)
+	if err := os.Rename(part, file); err != nil {
+		return &localErr{err}
+	}
+	return nil
 }
 
 var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -1952,7 +2003,7 @@ func (u *Updater) prepare(rel release, o installOpts) (*prepared, error) {
 	}
 	man, err := u.verifiedManifest(rel, o.allowOlder)
 	if err != nil {
-		return nil, err
+		return nil, fromServer(err)
 	}
 	if u.losesFolderPermissions(man.Version) {
 		return nil, refuse("%s", folderPermissionsRefusal(man.Version))
@@ -1966,7 +2017,7 @@ func (u *Updater) prepare(rel release, o installOpts) (*prepared, error) {
 	}
 	archive := u.inUpdates(k.asset)
 	if err := u.fetchArchive(rel.Assets[k.asset], archive, man); err != nil {
-		return nil, err
+		return nil, fromServer(err)
 	}
 	u.mu.Lock()
 	u.st.State = "verifying"
@@ -2109,10 +2160,15 @@ func (u *Updater) swapIn(p *prepared, restoreState bool) error {
 		// app to end, moves the old folder aside and the new one in, and
 		// starts it again. The server then exits with RelaunchExitCode,
 		// which quits the window too.
-		if err := u.swapWindows(p); err != nil {
+		// pending.json goes first: the helper swaps once the app quits,
+		// and a swap without it is not put back when the new version
+		// keeps stopping.
+		pending := u.inUpdates("pending.json")
+		if err := writeJSON(pending, map[string]string{"from": p.From, "to": p.Version, "at": state.ISO(time.Now())}); err != nil {
 			return err
 		}
-		if err := writeJSON(u.inUpdates("pending.json"), map[string]string{"from": p.From, "to": p.Version, "at": state.ISO(time.Now())}); err != nil {
+		if err := u.swapWindows(p); err != nil {
+			os.Remove(pending)
 			return err
 		}
 		_ = writeJSON(u.inUpdates("relaunch.json"), map[string]string{"from": p.From, "to": p.Version, "at": state.ISO(time.Now())})
@@ -2132,18 +2188,28 @@ func (u *Updater) swapIn(p *prepared, restoreState bool) error {
 			return err
 		}
 	}
-	if err := os.Rename(app, prev); err != nil {
+	if err := renameDir(app, prev); err != nil {
 		os.Remove(journal)
 		return err
 	}
-	if err := os.Rename(next, app); err != nil {
-		_ = os.Rename(prev, app)
+	if err := renameDir(next, app); err != nil {
 		os.Remove(journal)
+		if berr := renameDir(prev, app); berr != nil {
+			return &placedErr{what: plain(err), whole: fmt.Sprintf("The new copy could not be moved in (%s), and this version could not be moved back (%s): it is at %s. Move it back to %s by hand, then start the Studio.", plain(err), plain(berr), prev, app)}
+		}
 		return err
 	}
 	u.refreshIcon(app)
 	if err := writeJSON(u.inUpdates("pending.json"), map[string]string{"from": p.From, "to": p.Version, "at": state.ISO(time.Now())}); err != nil {
-		return err
+		// Without the mark, the run loop would not put this version back
+		// if the new one keeps stopping, and the next start would retire
+		// this copy: the swap is undone.
+		os.Remove(journal)
+		if uerr := u.undoSwap(app, prev); uerr != nil {
+			return &placedErr{version: p.Version, what: fmt.Sprintf("updates/pending.json could not be written (%s) and this version could not be moved back (%s), so if %s keeps stopping at start this version is not put back by itself", plain(err), plain(uerr), p.Version),
+				next: u.reopenText() + " If it does not start, install the app again."}
+		}
+		return fmt.Errorf("updates/pending.json could not be written (%s), so the swap was undone", plain(err))
 	}
 	os.Remove(u.inUpdates("rolled-back.json"))
 	if p.ShellChanged || p.Relaunch {
@@ -2156,7 +2222,13 @@ func (u *Updater) swapIn(p *prepared, restoreState bool) error {
 	if !readable && snap != nil {
 		s, err := u.state.RestoreSnapshot(snap.ID, p.From)
 		if err != nil {
-			return err
+			// The state may be half put back. The new version puts the
+			// snapshot back when it starts (its state marker is still the
+			// newer format), and if it keeps stopping the run loop puts
+			// this version back; undoing the swap would leave this version
+			// on the half put back state.
+			return &placedErr{version: p.Version, what: fmt.Sprintf("the state saved %s could not be put back for it: %s", snap.At, plain(err)),
+				next: fmt.Sprintf("%s puts that state back when it starts: %s", p.Version, lowerFirst(u.reopenText()))}
 		}
 		u.log(fmt.Sprintf("update: the state saved %s (format %d) was put back for %s", s.At, s.Format, p.Version))
 	}
@@ -2168,8 +2240,11 @@ func (u *Updater) fail(err error) {
 	u.st.Progress = nil
 	u.wanted = false
 	var msg string
+	var pe *placedErr
 	if isRefused(err) {
 		msg = err.Error()
+	} else if errors.As(err, &pe) {
+		msg = pe.text(pe.version + " is")
 	} else if conn := netx.ConnectionProblem(err, "github.com", u.env); conn != "" {
 		msg = "The update failed. " + conn
 	} else {
@@ -2223,16 +2298,14 @@ func (u *Updater) install(rel release, o installOpts) {
 		}
 		u.cleanUp()
 		u.fail(err)
-		if o.rollback && !isRefused(err) {
-			size := ""
-			if a, ok := rel.Assets[u.kit().asset]; ok && a.Size > 0 {
-				size = fmt.Sprintf(" (%.0f MB)", float64(a.Size)/1e6)
+		if o.rollback {
+			if !isRefused(err) {
+				msg := u.rollbackFailure(rel, err)
+				u.st.Error = &msg
 			}
-			msg := fmt.Sprintf("Rolling back downloads %s%s from the release server again, and the download failed: %s. This version is still installed; try again once this computer is online.", rel.Tag, size, plain(err))
-			if conn := netx.ConnectionProblem(err, "github.com", u.env); conn != "" {
-				msg = fmt.Sprintf("Rolling back downloads %s%s from the release server again, and it could not be reached. %s This version is still installed.", rel.Tag, size, conn)
-			}
-			u.st.Error = &msg
+			u.rollbackErr = u.st.Error
+			u.log("update: roll back to " + rel.Tag + " not done: " + *u.st.Error)
+			return
 		}
 		u.log("update to " + rel.Tag + " not installed: " + *u.st.Error)
 		return
@@ -2261,6 +2334,64 @@ func (u *Updater) install(rel release, o installOpts) {
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// rollbackFailure says where a rollback stopped: the download (online
+// again helps only when the connection failed), the install before the app
+// was replaced (nothing changed), or after it (the version is in place).
+func (u *Updater) rollbackFailure(rel release, err error) string {
+	const unchanged = " Nothing was changed; this version is still installed."
+	var pe *placedErr
+	if errors.As(err, &pe) {
+		return pe.text("Roll back put " + pe.version)
+	}
+	var de *downloadErr
+	if !errors.As(err, &de) {
+		return fmt.Sprintf("Roll back could not install %s: %s.", rel.Tag, plain(err)) + unchanged
+	}
+	size := ""
+	if a, ok := rel.Assets[u.kit().asset]; ok && a.Size > 0 {
+		size = " (" + sizeText(a.Size) + ")"
+	}
+	if conn := netx.ConnectionProblem(err, "github.com", u.env); conn != "" {
+		return fmt.Sprintf("Roll back could not download %s%s: the release server could not be reached. %s", rel.Tag, size, conn) + unchanged
+	}
+	msg := fmt.Sprintf("Roll back could not download %s%s from the release server: %s.", rel.Tag, size, plain(err)) + unchanged
+	if netx.Code(err) != "" {
+		msg += " Try again once this computer is online."
+	}
+	return msg
+}
+
+// undoSwap puts the copy kept beside the app back in its place, the new
+// copy aside where cleanUp removes it.
+func (u *Updater) undoSwap(app, prev string) error {
+	failed := u.beside("failed")
+	_ = rmTree(failed)
+	if err := renameDir(app, failed); err != nil {
+		return err
+	}
+	if err := renameDir(prev, app); err != nil {
+		_ = renameDir(failed, app)
+		return err
+	}
+	u.refreshIcon(app)
+	return nil
+}
+
+// reopenText is how the Studio is started again here.
+func (u *Updater) reopenText() string {
+	if u.deployment() {
+		return "Start it again as it was started (launched by its workflow: launch the workflow again)."
+	}
+	return "Quit and reopen the app."
+}
+
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
+}
 
 // startInstall begins an install (the caller holds the lock).
 func (u *Updater) startInstall(rel release, o installOpts) {

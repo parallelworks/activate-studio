@@ -1575,6 +1575,8 @@ export interface UpdatesStatus {
    *  replaced, which Roll back downloads again (size: the download, null
    *  when the release is not known here). */
   previous: { version: string; size?: number | null } | null
+  /** `error` is why Roll back failed. */
+  rollbackFailed?: boolean
   /** The last update changed the app's own window, which reopening runs. */
   reopen?: boolean
   /** A hosted deployment that updates itself (docs/DEPLOY.md): no window to reopen. */
