@@ -101,12 +101,15 @@ func TestGuideSectionsFitOneAnswer(t *testing.T) {
 			}
 		}
 	}
-	// piko's chat and its sign-in on a machine are pages of their own after
-	// Assistant, and are still read by the names they had under it.
+	// Choosing what answers, piko's chat and its sign-in on a machine are
+	// pages of their own after Assistant, and are still read by the names
+	// they had under it.
 	for name, want := range map[string]string{
 		"A piko chat": "**Where it runs** shows over the message box", "Assistant, A piko chat": "**Where it runs** shows over the message box",
 		"Sign piko in on a machine": "Press **Sign piko in on**",
-		"Assistant":                 "see **Sign piko in on a machine**", "Assistant, Choose what answers": "see **Sign piko in on a machine**",
+		"Assistant":                 "is under **Choose what answers: piko or the Studio**, after this page",
+		"Choose what answers":       "see **Sign piko in on a machine**", "Assistant, Choose what answers": "see **Sign piko in on a machine**",
+		"Assistant, Choose what answers: piko or the Studio": "see **Sign piko in on a machine**",
 	} {
 		if got := Read(string(md), Request{Section: name}, 24_000); !strings.Contains(got, want) {
 			t.Errorf("section %q does not have %q", name, want)
