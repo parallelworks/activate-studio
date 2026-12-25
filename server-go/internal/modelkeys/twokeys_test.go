@@ -2,10 +2,13 @@ package modelkeys
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 )
 
 const (
@@ -146,5 +149,35 @@ func TestWhichKeyEachUses(t *testing.T) {
 	signedIn = ""
 	if got := s.ResolveOrSignIn("p1"); got == nil || got.Key != key {
 		t.Errorf("no endpoint: chat %+v", got)
+	}
+}
+
+// OnKey's listeners hear of each ACTIVATE key set in memory, saved or
+// back from the person's browser after a restart, and not of an endpoint.
+func TestOnKeyHearsOfEachActivateKey(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, func() bool { return true })
+	var heard []string
+	s.OnKey(func(sub string) { heard = append(heard, sub) })
+	u := base
+	s.Set("p1", endpoint, &u, nil)
+	if len(heard) != 0 {
+		t.Fatalf("heard of an endpoint: %v", heard)
+	}
+	s.Set("p1", key, nil, nil)
+	if len(heard) != 1 || heard[0] != "p1" {
+		t.Fatalf("saved: %v", heard)
+	}
+	var parts []string
+	for i, c := range s.Seal("p1") {
+		parts = append(parts, fmt.Sprintf("%s%d=%s", keycookie.Cookie, i, c))
+	}
+	cookie := strings.Join(parts, "; ")
+	again := New(dir, func() bool { return true })
+	var back []string
+	again.OnKey(func(sub string) { back = append(back, sub) })
+	again.Hydrate("p1", cookie)
+	if again.ResolveKey("p1") == nil || len(back) != 1 || back[0] != "p1" {
+		t.Fatalf("back from the browser: %v (key %v)", back, again.ResolveKey("p1") != nil)
 	}
 }

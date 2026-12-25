@@ -863,3 +863,26 @@ func TestFolderZipStopsWhereTheSystemDoes(t *testing.T) {
 		t.Errorf("the person left after a second; the download ran %v", took)
 	}
 }
+
+// The top of the shared library read as the person, before it is counted,
+// has no counts to show: it says they are not known, never 0 files and 0
+// folders. Counted, it has them.
+func TestSharedLibraryTopNotCountedIsNotZero(t *testing.T) {
+	b := newPersonBed(t)
+	code, out := b.as("ada", "/api/kb/details?path=")
+	var d map[string]any
+	if code != 200 || json.Unmarshal([]byte(out), &d) != nil {
+		t.Fatalf("%d %.300s", code, out)
+	}
+	if d["counted"] != false || d["unknown"] != true {
+		t.Fatalf("before it is counted: %.300s", out)
+	}
+	code, out = b.as("ada", "/api/kb/details?path=&count=1")
+	d = nil
+	if code != 200 || json.Unmarshal([]byte(out), &d) != nil {
+		t.Fatalf("%d %.300s", code, out)
+	}
+	if d["counted"] != true || d["unknown"] != nil || d["files"].(float64) == 0 {
+		t.Fatalf("counted: %.300s", out)
+	}
+}

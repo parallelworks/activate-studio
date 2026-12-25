@@ -131,6 +131,8 @@ type Store struct {
 	authEnabled func() bool
 	disabled    func() bool
 	now         func() time.Time
+	// onKey, under mu: OnKey's.
+	onKey []func(sub string)
 
 	// SignIn is the person's own platform sign-in token, "" for none
 	// (ResolveOrSignIn).
@@ -648,7 +650,13 @@ func (s *Store) SetPersist(sub, key string, baseURL *string, endpoint any, persi
 	}
 	s.mu.Lock()
 	s.slot(u != nil)[sub] = &session{key: trimmed, expiresAt: s.now().Add(sessionTTL), addedAt: addedAt, last4: last4, kind: kind, credExpiry: exp, baseURL: u, endpoint: opts, persist: persist}
+	hooks := s.onKey
 	s.mu.Unlock()
+	if u == nil {
+		for _, fn := range hooks {
+			fn(sub)
+		}
+	}
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
 	v := s.loadVault()
@@ -657,6 +665,16 @@ func (s *Store) SetPersist(sub, key string, baseURL *string, endpoint any, persi
 		return s.saveVault(v)
 	}
 	return nil
+}
+
+// OnKey calls fn with the person each time their own ACTIVATE key is set
+// in memory: saved by them, or back from their browser's cookie with a
+// request after a restart (Hydrate). fn runs on the caller's goroutine and
+// must not wait.
+func (s *Store) OnKey(fn func(sub string)) {
+	s.mu.Lock()
+	s.onKey = append(s.onKey, fn)
+	s.mu.Unlock()
 }
 
 // endpointValue turns stored options back into the decoded-JSON shape

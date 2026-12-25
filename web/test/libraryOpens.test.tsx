@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LibraryAccessSection } from '../src/components/LibraryAccess'
-import { opensNow, READ_FAILED, recheckText, whoLoses } from '../src/components/LibraryOpens'
+import { changingText, opensNow, READ_FAILED, recheckText, restartPoll, whoLoses } from '../src/components/LibraryOpens'
 
 if (!('PointerEvent' in window)) {
   class PointerEventShim extends MouseEvent {
@@ -14,6 +14,7 @@ if (!('PointerEvent' in window)) {
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const EVERYONE = 'Everyone who signs in can read it. Administrators change files.'
+const GOES = 'The folder is on overlay, a disk that goes with the container or the machine. When it goes, the index goes with it, and only administrators can open the library until you turn it on again or off. A folder on a disk that outlives it is better.'
 const OFF = { on: false, state: 'off', inUse: false, restarts: false, tree: '/data/index/gufi/kb' }
 
 /** The server: access as given, a check, and the last build. */
@@ -106,16 +107,26 @@ describe('the shared library’s card, Who can open it', () => {
     expect(within(modal).getByRole('button', { name: 'Check' })).toBeDisabled()
     fireEvent.change(within(modal).getByLabelText(/Folder to keep the index in/), { target: { value: '/shared/ix' } })
     fireEvent.click(within(modal).getByRole('button', { name: 'Check' }))
-    const what = await within(modal).findByRole('list')
-    const lines = within(what).getAllByRole('listitem').map(l => l.textContent)
-    expect(lines).toEqual(expect.arrayContaining([
-      expect.stringMatching(/built again at \/shared\/ix\/kb\. The last build took 14 minutes\. .*the one in use takes 2\.0 GB/),
-      expect.stringMatching(/^3 folders of the library are closed to some people\. They stop seeing them/),
-      'projects/budget: open to ada, group finance.',
-      expect.stringMatching(/login access to this cluster and their own ACTIVATE sign-in/),
-      'New folders and files get the access of the folder they are put in.',
-      expect.stringMatching(/in use from the next start\. Until then, everyone who signs in can still open every folder.*stop it and start it again from its workflow/),
-    ]))
+    const what = await within(modal).findByRole('list', { name: 'What happens' })
+    const top = [...what.querySelectorAll(':scope > li')]
+    const lines = top.map(l => l.textContent)
+    // What closes for everyone, by name, and what stays, first; then who
+    // stops seeing which folders, the folders by name folded; what each
+    // person needs; when.
+    expect(lines[0]).toMatch(/^For everyone, administrators included: the assistant and piko stop reading Notes, and transfers, Query’s runs, the meaning map, .* close\. Only administrators change files\. Search, the Library, My library and other libraries stay open\.$/)
+    expect(lines[1]).toMatch(/^3 folders of the library are closed to some people\. They stop seeing them/)
+    const which = top[1].querySelector('details')!
+    expect(which.open).toBe(false)
+    expect(which.querySelector('summary')!.textContent).toBe('Which')
+    expect([...which.querySelectorAll('li')].map(l => l.textContent)).toEqual(['projects/budget: open to ada, group finance.', 'And 2 more folders.'])
+    expect(lines[2]).toMatch(/login access to this cluster and their own ACTIVATE sign-in/)
+    expect(lines[3]).toMatch(/^The last build took 14 minutes\. Until it is built again and in use, everything is as before\. Restart the Studio to use it: stop it and start it again from its workflow/)
+    expect(lines).toHaveLength(4)
+    // The rest is folded under Details.
+    const more = within(modal).getByText('Details').closest('details')!
+    expect(more.open).toBe(false)
+    expect(more).toHaveTextContent(/built again at \/shared\/ix\/kb\..*the one in use takes 2\.0 GB/)
+    expect(more).toHaveTextContent('New folders and files get the access of the folder they are put in.')
     fireEvent.click(within(modal).getByRole('button', { name: 'Turn it on' }))
     expect(await screen.findByText(/^Not on yet\. .*everyone who signs in can still open every folder of the library, and the index is not synced\./)).toBeInTheDocument()
     expect(posts.filter(p => p.confirm)).toEqual([{ on: true, place: '/shared/ix', confirm: true }])
@@ -135,8 +146,10 @@ describe('the shared library’s card, Who can open it', () => {
     const modal = await screen.findByRole('dialog', { name: 'Only people the folder permissions allow' })
     fireEvent.change(within(modal).getByLabelText(/Folder to keep the index in/), { target: { value: '/shared/ix' } })
     fireEvent.click(within(modal).getByRole('button', { name: 'Check' }))
-    expect(await within(modal).findByText(/^Your account on here may not open the top of Notes\. Turning it on waits until you can read it as yourself\.$/)).toBeInTheDocument()
+    const why = await within(modal).findByText(/^Your account on here may not open the top of Notes\. Turning it on waits until you can read it as yourself\.$/)
     expect(within(modal).getByRole('button', { name: 'Turn it on' })).toBeDisabled()
+    // The greyed button's reason comes first in the dialog, before What happens.
+    expect(why.compareDocumentPosition(within(modal).getByRole('list', { name: 'What happens' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('holds turning it on while the Studio\'s GUFI could be changed by another account, and says which', async () => {
@@ -228,6 +241,11 @@ describe('the shared library’s card, Who can open it', () => {
     expect(whoLoses({ folders: 3, open: 0, closed: 0, narrowed: 0, restricted: 0 })).toEqual([expect.stringMatching(/no one loses sight/)])
     expect(whoLoses({ folders: 3, open: 0, closed: 0, narrowed: 0, restricted: 1, shut: [{ path: '', users: [] }] })).toEqual([
       expect.stringMatching(/^1 folder of the library is closed to some people\. They stop seeing it, and what is in it/), 'The top folder: open to no one but its owner.'])
+    // Cut at the first few, nearest the top: the rest is counted.
+    expect(whoLoses({ folders: 9, open: 0, closed: 0, narrowed: 0, restricted: 7, shut: [{ path: 'a', users: ['ada'] }, { path: 'b', groups: ['lab'] }] })).toEqual([
+      expect.stringMatching(/^7 folders/), 'a: open to ada.', 'b: open to group lab.', 'And 5 more folders.'])
+    expect(whoLoses({ folders: 9, open: 0, closed: 0, narrowed: 0, restricted: 2, shut: [{ path: 'a', users: ['ada'] }, { path: 'b/c', users: ['bo'] }] })).toEqual([
+      expect.stringMatching(/^2 folders/), 'a: open to ada.', 'b/c: open to bo.'])
     // Not known is not open to everyone.
     expect(whoLoses(undefined)).toEqual([expect.stringMatching(/^There is no index yet, so who may open which folder is not known/)])
     expect(whoLoses({ folders: 3, open: 0, closed: 2, unlisted: 2, narrowed: 0, restricted: 0 })).toEqual([
@@ -312,12 +330,12 @@ describe('the card when it is not known for a reason it can name', () => {
     expect(posts).toEqual([{ moved: true }, { moved: true, confirm: true, confirmOpens: true }])
   })
 
-  it('where INDEX_BASE has a disk of its own, says what a start without it does, and needs a second yes', async () => {
-    const mount = 'INDEX_BASE (/data/ix) is on a disk of its own, mounted at /data. Where the Studio starts without that disk, or with another disk there, it cannot know that the setting was on, and everyone who signs in can open the library. Launched with STUDIO_FOLDER_PERMISSIONS=required, it stays closed instead.'
+  it('where INDEX_BASE has a disk of its own, says what a start without it does before the button, and the one press is the yes', async () => {
+    const mount = 'INDEX_BASE (/data/ix) is on a disk of its own, mounted at /data. A start without that disk cannot tell the setting was on, so everyone who signs in opens the whole library. Launched with STUDIO_FOLDER_PERMISSIONS=required, it stays closed instead.'
     let access: unknown = OFF
     const { posts } = stub(() => access, body => {
       if (body.confirm) { access = { ...OFF, on: true, place: '/shared/ix', moved: true }; return reply({ job: { id: 4 }, moves: true, restarts: false }) }
-      return reply({ check: { tree: '/shared/ix/kb', reached: 'Every account on this system can get to it.', size: 1024, mount, report: { folders: 4, open: 0, closed: 0, narrowed: 0, restricted: 0 } } })
+      return reply({ check: { tree: '/shared/ix/kb', reached: 'Every account on this system can get to it.', size: 1024, mount, goes: GOES, report: { folders: 4, open: 0, closed: 0, narrowed: 0, restricted: 0 } } })
     })
     card()
     const u = userEvent.setup()
@@ -328,11 +346,18 @@ describe('the card when it is not known for a reason it can name', () => {
     const modal = await screen.findByRole('dialog')
     fireEvent.change(within(modal).getByLabelText(/Folder to keep the index in/), { target: { value: '/shared/ix' } })
     fireEvent.click(within(modal).getByRole('button', { name: 'Check' }))
-    expect(await within(modal).findByText(mount)).toBeInTheDocument()
+    const what = await within(modal).findByRole('list', { name: 'What happens' })
+    await within(what).findByText(/^If the Studio starts without this disk:/)
+    const lines = [...what.querySelectorAll(':scope > li')]
+    // The warnings the press says yes to are the second lines of What
+    // happens, before the folder field, and not folded away.
+    expect(lines[1].textContent).toBe(`If the Studio starts without this disk: ${mount}`)
+    expect(lines[2].textContent).toBe(GOES)
+    const field = within(modal).getByLabelText(/Folder to keep the index in/)
+    expect(lines[1].compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(lines[1].closest('details')).toBeNull()
+    expect(within(modal).queryByText(/Confirm again/)).toBeNull()
     fireEvent.click(within(modal).getByRole('button', { name: 'Turn it on' }))
-    expect(await within(modal).findByText(/Confirm again to turn it on all the same\.$/)).toBeInTheDocument()
-    expect(posts.filter(p => p.confirm)).toEqual([])
-    fireEvent.click(within(modal).getByRole('button', { name: 'Turn it on all the same' }))
     expect(await screen.findByText(/^Not on yet\./)).toBeInTheDocument()
     expect(posts.filter(p => p.confirm)).toEqual([{ on: true, place: '/shared/ix', confirm: true, confirmMount: true }])
   })
@@ -417,5 +442,157 @@ describe('the card when it is not known for a reason it can name', () => {
     card()
     expect(await screen.findByText(/The setting holds, but its record kept apart from the Studio’s data/)).toBeInTheDocument()
     expect(screen.getByText(/could not be written again/)).toBeInTheDocument()
+  })
+})
+
+describe('the card while a change is built, and the restart after', () => {
+  it('while it is turned on, shows what was chosen, Being turned on, and that the Studio restarts by itself after', async () => {
+    stub(() => ({ ...OFF, restarts: true, changing: 'on' }))
+    render(<LibraryAccessSection id="kb" name="Notes" who={EVERYONE} files={{ value: 'add', save: async () => {} }} opens={{ running: true }} onChanged={() => {}} />)
+    const select = await screen.findByRole('combobox', { name: 'Who can open Notes' })
+    expect(select).toHaveTextContent('Only people the folder permissions allow')
+    expect(select).toBeDisabled()
+    expect(screen.getByText(/^Being turned on\. The index is being built with the folders’ permissions\. The Studio restarts by itself once it is built\. Until then everything is as before\.$/)).toBeInTheDocument()
+    expect(screen.queryByText(/Wait for indexing to finish/)).toBeNull()
+  })
+
+  it('while it is turned off, the same', async () => {
+    stub(() => ({ on: true, state: 'on', inUse: true, restarts: true, tree: '/shared/ix/kb', changing: 'off' }))
+    render(<LibraryAccessSection id="kb" name="Notes" who={EVERYONE} opens={{ running: true }} onChanged={() => {}} />)
+    const select = await screen.findByRole('combobox', { name: 'Who can open Notes' })
+    expect(select).toHaveTextContent('Everyone who signs in')
+    expect(screen.getByText(/^Being turned off\. The index is being built again without the folders’ permissions\. The Studio restarts by itself once it is built\./)).toBeInTheDocument()
+    expect(screen.queryByText(/^On\./)).toBeNull()
+  })
+
+  it('the restart: says the Studio is restarting, reads again by itself, and is on after, never the line for a failed read', async () => {
+    restartPoll.ms = 20
+    let phase = 0
+    const waiting = { ...OFF, on: true, restarts: true, place: '/shared/ix', moved: true }
+    stub(() => waiting)
+    const real = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (!String(url).startsWith('/api/index/access')) return real(url, init)
+      phase++
+      if (phase === 1) return reply(waiting)
+      if (phase < 4) throw new TypeError('Failed to fetch')
+      return reply({ on: true, state: 'on', inUse: true, restarts: true, place: '/shared/ix', tree: '/shared/ix/kb', report: { folders: 9, open: 0, closed: 0, narrowed: 0 } })
+    })
+    card()
+    expect(await screen.findByText(/^Not on yet\./)).toBeInTheDocument()
+    expect(await screen.findByText(/^The Studio is restarting to put it in use\./)).toBeInTheDocument()
+    expect(screen.queryByText(READ_FAILED)).toBeNull()
+    expect(await screen.findByText(/^On\. Each person opens only the folders/)).toBeInTheDocument()
+    expect(screen.queryByText(/restarting/)).toBeNull()
+    restartPoll.ms = 3000
+  })
+
+  it('built, before the Studio restarts: says it is restarting, reads again by itself until it is on, and has the page read the library again', async () => {
+    restartPoll.ms = 20
+    let n = 0
+    stub(() => (++n < 4 ? { ...OFF, restarts: true, changing: 'on' } : { on: true, state: 'on', inUse: true, restarts: true, place: '/shared/ix', tree: '/shared/ix/kb', report: { folders: 9, open: 0, closed: 0, narrowed: 0 } }))
+    const changed = vi.fn()
+    const at = (running: boolean) => <LibraryAccessSection id="kb" name="Notes" who={EVERYONE} opens={{ running }} onChanged={changed} />
+    const { rerender } = render(at(false))
+    // Not seen building yet: being turned on, not built.
+    expect(await screen.findByText(/^Being turned on\./)).toBeInTheDocument()
+    rerender(at(true))
+    rerender(at(false))
+    expect(await screen.findByText('Built with the folders’ permissions. The Studio is restarting to put it in use.')).toBeInTheDocument()
+    expect(await screen.findByText(/^On\./)).toBeInTheDocument()
+    expect(changed).toHaveBeenCalled()
+    restartPoll.ms = 3000
+  })
+
+  it('a restart that does not come back in the usual time: the line for a failed read, with Retry', async () => {
+    restartPoll.ms = 10
+    restartPoll.giveUpMs = 60
+    let first = true
+    const waiting = { ...OFF, on: true, restarts: true, place: '/shared/ix', moved: true }
+    stub(() => waiting)
+    const real = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (!String(url).startsWith('/api/index/access')) return real(url, init)
+      if (first) { first = false; return reply(waiting) }
+      return reply({ error: 'bad gateway' }, 502)
+    })
+    card()
+    expect(await screen.findByText(/^The Studio is restarting/)).toBeInTheDocument()
+    expect(await screen.findByText(READ_FAILED, {}, { timeout: 2000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    restartPoll.ms = 3000
+    restartPoll.giveUpMs = 120_000
+  })
+
+  it('not known, turning it on or off says only administrators open the library until then, in the dialog and while it builds', async () => {
+    stub(() => ({ on: false, state: 'notKnown', inUse: false, restarts: true, tree: '/data/index/gufi/kb', lost: true, canTurnOn: true }))
+    card()
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn it on again…' }))
+    const modal = await screen.findByRole('dialog')
+    const lines = [...within(modal).getByRole('list', { name: 'What happens' }).querySelectorAll(':scope > li')].map(l => l.textContent)
+    expect(lines[lines.length - 1]).toMatch(/Until it is built again and in use, only administrators can open the library\./)
+    expect(changingText({ on: false, state: 'notKnown', tree: '', restarts: true, changing: 'on' })).toBe('Being turned on. The index is being built with the folders’ permissions. The Studio restarts by itself once it is built. Until then, only administrators can open the library.')
+    expect(changingText({ on: true, state: 'notKnown', tree: '', restarts: true, changing: 'off' })).toMatch(/^Being turned off\. .* Until then, only administrators can open the library\.$/)
+  })
+
+  it('while the start checks the index, the state line says it is on once the check is done, not in green', () => {
+    const v = opensNow({ on: true, state: 'on', inUse: true, tree: '', looking: 'The Studio is checking the index as it starts.' })
+    expect(v.tone).toBe('info')
+    expect(v.text).toMatch(/^On, from when the check above is done/)
+  })
+
+  it('the read once it is in use: tells the administrator it waits for that it is them, and says so while it is read, reading again until it is done', async () => {
+    restartPoll.ms = 20
+    let n = 0
+    const on = { on: true, state: 'on', inUse: true, restarts: true, place: '/shared/ix', tree: '/shared/ix/kb', report: { folders: 9, open: 0, closed: 0, narrowed: 0 } }
+    stub(() => (++n === 1 ? { ...on, inUseWaits: 'ada', inUseWaitsYou: true } : n < 4 ? { ...on, inUseReading: 'ada' } : on))
+    const { unmount } = card()
+    expect(await screen.findByText(/^The library is read once more as you, to check that it opens to you, once your ACTIVATE sign-in is back/)).toBeInTheDocument()
+    expect(screen.queryByText(/next opens the Studio/)).toBeNull()
+    unmount()
+    card()
+    expect(await screen.findByText('The library is being read once more as ada, to check that it opens to them.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(/being read once more/)).toBeNull())
+    restartPoll.ms = 3000
+  })
+
+  it('the read once it is in use: waits for the administrator’s sign-in, says so, and Check again reads it as you now', async () => {
+    let access: Record<string, unknown> = { on: true, state: 'on', inUse: true, restarts: true, place: '/shared/ix', tree: '/shared/ix/kb', report: { folders: 9, open: 0, closed: 0, narrowed: 0 }, inUseWaits: 'ada' }
+    const { posts } = stub(() => access, () => {
+      access = { ...access, inUseWaits: undefined, inUseCheck: 'Read as eve once this index was in use: Your account cannot read the top. Nothing was closed for it.' }
+      return reply(access)
+    })
+    card()
+    expect(await screen.findByText(/^The library is read once more as ada, to check that it opens to them, when ada next opens the Studio\./)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(await screen.findByText(/^Read as eve once this index was in use:/)).toBeInTheDocument()
+    expect(posts).toEqual([{ readAgain: true }])
+    // Wherever that warning stands, Check again is beside it.
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument()
+  })
+})
+
+describe('who may change files, while the library follows its folders’ permissions', () => {
+  it('shows Administrators only, and cannot be changed; the earlier choice is back once it is off', async () => {
+    let access: unknown = { on: true, state: 'on', inUse: true, restarts: true, place: '/shared/ix', tree: '/shared/ix/kb', report: { folders: 9, open: 0, closed: 0, narrowed: 0 } }
+    stub(() => access)
+    const { unmount } = card()
+    await screen.findByText(/^On\./)
+    const files = screen.getByRole('combobox', { name: 'Who may change files in Notes' })
+    expect(files).toHaveTextContent('Administrators only')
+    expect(files).toBeDisabled()
+    expect(screen.getByText(/^While Notes follows its folders’ permissions, only administrators change files\. The choice here, Everyone adds; administrators change, is back once that is off\.$/)).toBeInTheDocument()
+    unmount()
+    access = { ...OFF, state: 'notKnown', unknown: 'the record cannot be read' }
+    const second = card()
+    await screen.findByRole('combobox', { name: 'Who can open Notes' })
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Who may change files in Notes' })).toBeDisabled())
+    second.unmount()
+    access = OFF
+    card()
+    await screen.findByRole('combobox', { name: 'Who can open Notes' })
+    const back = screen.getByRole('combobox', { name: 'Who may change files in Notes' })
+    expect(back).toHaveTextContent('Everyone adds; administrators change')
+    expect(back).not.toBeDisabled()
   })
 })

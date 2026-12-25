@@ -91,6 +91,10 @@ type Providers struct {
 	// and making while it is being made. Owner: index. Default: nil, the
 	// Studio's own.
 	PeopleGufi func() (dir, why string, making bool)
+	// OnOwnKey calls fn with the person each time their own ACTIVATE key
+	// is set in this Studio's memory: saved, or back from their browser
+	// with a request after a restart. nil where keys are not kept here.
+	OnOwnKey func(fn func(owner string))
 	// SignInKey is the access token of the person's own pw CLI sign-in,
 	// made through the Studio (internal/personal), "" for none. Work on the
 	// person's clusters and their model calls prefer it to a pasted key; an
@@ -439,3 +443,11 @@ func (p *Providers) SessionsOf(r *http.Request) map[string]bool {
 	}
 	return out
 }
+
+// NoOwnKey is SharedReadCheck's failure where the person has no ACTIVATE key
+// of their own in this Studio's memory now: after a restart, one kept in
+// their browser comes back with their next request (Providers.OnOwnKey).
+type NoOwnKey struct{ Err error }
+
+func (e *NoOwnKey) Error() string { return e.Err.Error() }
+func (e *NoOwnKey) Unwrap() error { return e.Err }

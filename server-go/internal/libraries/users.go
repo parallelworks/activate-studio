@@ -644,7 +644,7 @@ func (u *Users) sharedTarget(root string, keys Keys) (*Target, bool, error) {
 	t := &Target{Owner: owner, Def: UserDef{ID: PrimaryID, Label: sr.Label, Site: sr.Site}, Site: sr.Site,
 		GufiBin: sr.GufiBin, IndexRoot: sr.IndexRoot, SourceRoot: sr.SourceRoot, BuiltAt: sr.BuiltAt, AsPerson: true}
 	if t.Key = keys.KeyOf(owner); t.Key == "" {
-		return nil, true, apierr.New(409, "%s is read as you, with your own ACTIVATE sign-in: add your ACTIVATE API key under Settings, Accounts, then open it again.", sr.Label)
+		return nil, true, apierr.New(409, "%s is read as you, with your own ACTIVATE sign-in: sign in with ACTIVATE under Settings, Accounts, or add your ACTIVATE API key there, then open it again.", sr.Label)
 	}
 	return t, true, nil
 }
