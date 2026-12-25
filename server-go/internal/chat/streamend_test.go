@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/harness"
@@ -152,7 +153,9 @@ func TestEveryWayATurnEndsSaysSoInItsStream(t *testing.T) {
 	t.Run("a second reply to the message the running one answers", func(t *testing.T) {
 		_, srv, gw, _ := newTestModule(t, nil)
 		release := make(chan struct{})
-		defer close(release)
+		var once sync.Once
+		free := func() { once.Do(func() { close(release) }) }
+		defer free()
 		r := text("First. ", "First end.")
 		r.wait = release
 		gw.load([]reply{r, text("Second.")})
@@ -162,6 +165,18 @@ func TestEveryWayATurnEndsSaysSoInItsStream(t *testing.T) {
 		<-gone
 		if data := ends(t, streamOf(t, srv.URL, "c1", "u1", "Write the long report."), "error"); data["message"] != answeringAlready {
 			t.Errorf("error %v", data)
+		}
+		// The first reply ends and is stored before the test's folder is removed.
+		free()
+		until(t, "the first reply to end", func() bool { return generatingOf(t, srv.URL, "c1") == nil })
+		var replies []any
+		for _, m := range reloaded(t, srv.URL, "c1") {
+			if m["role"] == "assistant" {
+				replies = append(replies, m["content"])
+			}
+		}
+		if len(replies) != 1 || replies[0] != "First. First end." {
+			t.Errorf("the chat's replies: %q", replies)
 		}
 	})
 
