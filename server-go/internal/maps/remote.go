@@ -629,7 +629,9 @@ func (m *Module) refreshRemote(key string) {
 	err := m.refreshRemoteNow(*t, force, st)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err != nil {
+	if err != nil && m.stopped {
+		m.Log.Info("semantic map ("+t.ID+"): cut off by the Studio's stop; the map in place stays as it was", "library", t.ID)
+	} else if err != nil {
 		msg := cut(errText(err), 400)
 		st.err = &msg
 		m.Log.Warn("semantic map ("+t.ID+"): "+msg, "library", t.ID)
@@ -660,7 +662,7 @@ func (m *Module) setProgress(st *state, p *jsonv.Object) {
 }
 
 func (m *Module) refreshRemoteNow(t Target, force bool, st *state) error {
-	ctx := background()
+	ctx := m.workCtx()
 	root, home := t.Remote.Root, t.Remote.Home
 	models, err := m.countRemoteVectors(ctx, root)
 	if err != nil {
