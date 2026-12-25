@@ -1,3 +1,5 @@
+//go:build !windows
+
 package chat
 
 import (
@@ -34,6 +36,15 @@ func TestPikoOnItsEndpointIsSaidAsTheStudiosWhetherItStartsOrNot(t *testing.T) {
 		// Asked again later, from what was kept: still so.
 		if again := get(t, base+"/api/chat/engine"); again["onEndpoint"] != true || again["reason"] != why {
 			t.Fatalf("read again: %v", again)
+		}
+		// Said once, in the menu and in the line under the Studio's reply.
+		if want := "piko for your endpoint did not start: pw: cannot load libfoo"; why != want {
+			t.Errorf("reason = %q, want %q", why, want)
+		}
+		c := m.Conv.Create(nil, "")
+		post(t, base, hello(c.ID, map[string]any{"newChatEngine": "pwcode", "model": "m"}))
+		if note := lastNote(m, c.ID); strings.Count(note, "piko for your endpoint") != 1 || !strings.Contains(note, "libfoo") {
+			t.Errorf("the line under the reply: %q", note)
 		}
 	})
 }

@@ -303,7 +303,7 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 				out.SetValue("pikoGone", true)
 			}
 			if apiMessage(err) == pikoNotInstalled {
-				// The chat offers Install piko over its box.
+				// The chat offers Install piko in a notice at its top.
 				out.SetValue("install", true)
 			}
 			m.keepRefused(r, convID, &body)
@@ -317,7 +317,7 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			body.engineNote = note
 			fell := reqbody.O("conversationId", convID, "note", note)
 			if strings.Contains(note, pikoNotInstalled) {
-				// The chat offers Install piko over its box.
+				// The chat offers Install piko in a notice at its top.
 				fell.SetValue("install", true)
 			}
 			res.event("engine_fallback", fell)

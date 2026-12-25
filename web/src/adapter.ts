@@ -253,7 +253,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
         // note after the reply, which the chat reads once the reply ends.
         if (req.conversationId) knowEngine(req.conversationId, 'studio')
         window.dispatchEvent(new CustomEvent('ade:engine-fallback', { detail: { conversationId: req.conversationId, note: payload.note } }))
-        // piko not installed here: Install piko over the box (pikoMissing.tsx).
+        // piko not installed here: Install piko at the top of the chat (pikoMissing.tsx).
         if (payload.install === true) { notInstalled = true; setPikoMissing(req.conversationId, true) }
         break
       case 'steer':
@@ -283,7 +283,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
         errorMessage = payload.message ?? 'stream error'
         // piko gone from this computer: the chat's line says it (pikoGone.tsx).
         if (saysPikoGone(payload)) markPikoGone({ conversation: req.conversationId })
-        // piko not installed here: Install piko over the box (pikoMissing.tsx).
+        // piko not installed here: Install piko at the top of the chat (pikoMissing.tsx).
         if (payload.install === true) setPikoMissing(req.conversationId, true)
         // What ssh said of a machine that took no connection.
         if (payload.detail) setUnsent(req.conversationId, String(payload.detail))

@@ -7,7 +7,9 @@ import { PikoNextStep } from '../components/PikoSetup'
  * A chat whose message for piko was refused, or answered by the Studio in
  * piko's place, because piko is not installed on this computer (server-go
  * chat pikoNotInstalled: the stream's error or engine_fallback carries
- * install). Over its box, Install piko, while the offer still says piko is
+ * install). At the top of the chat, where the chat view's other piko
+ * notices stand (the endpoint's key notice among them, EndpointStopNotice
+ * outside a session), Install piko, while the offer still says piko is
  * missing; a later reply that goes through without it takes it away.
  */
 const missing = new Set<string>()
@@ -25,7 +27,8 @@ function usePikoMissing(conversationId: string | null): boolean {
   return useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l) } }, () => !!conversationId && missing.has(conversationId))
 }
 
-/** Over the composer of a chat piko was refused in for not being here. */
+/** At the top of a chat piko was refused in, or answered for, for not
+ *  being here. */
 export function PikoMissingNotice({ conversationId }: { conversationId: string | null }) {
   return usePikoMissing(conversationId) ? <PikoMissingLine /> : null
 }

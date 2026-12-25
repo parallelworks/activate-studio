@@ -66,9 +66,23 @@ func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAn
 			m.A.Log.Warn("piko chat: piko for the endpoint did not answer", "err", err.Error())
 			return pikoAnswer{why: m.notAnswering(""), stalled: true, endpoint: true}, true
 		}
-		return pikoAnswer{why: "piko for your endpoint did not start: " + apiMessage(err), barred: true, endpoint: true}, true
+		return pikoAnswer{why: endpointStartWhy(err), barred: true, endpoint: true}, true
 	}
 	return pikoAnswer{endpoint: true}, true
+}
+
+// endpointStartWhy says once why piko for the endpoint did not start:
+// pwcode's error names piko for your endpoint already, which the chat's
+// menu and the line under a reply then said twice.
+func endpointStartWhy(err error) string {
+	msg := apiMessage(err)
+	if cause, ok := strings.CutPrefix(msg, "could not start piko for your endpoint: "); ok {
+		return "piko for your endpoint did not start: " + cause
+	}
+	if strings.HasPrefix(msg, "piko for your endpoint ") {
+		return msg
+	}
+	return "piko for your endpoint did not start: " + msg
 }
 
 // pikoNotInstalled is why piko does not answer on a Studio with no sign-in
