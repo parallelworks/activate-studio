@@ -10,6 +10,7 @@ import { insidePlatform, showsInStudio } from './SessionView'
 import { DesktopView, isDesktop } from './DesktopView'
 import { openBeside, openFullView } from '../sideBySide'
 import { setSideShown } from '../panelState'
+import { PartBoundary } from './PartBoundary'
 
 /**
  * The run the assistant launched, beside the conversation: the workflow's
@@ -167,12 +168,12 @@ export function RunPane({ slug, onClose }: { slug: string; onClose: () => void }
           <div className="run-pane-form">
             <p className={`run-executed${run ? ' on' : ''}`}>{run ? `Executed ${run.createdAt ? new Date(run.createdAt).toLocaleTimeString() : ''} from this conversation` : 'Submitting…'}</p>
             {doc?.form && Object.keys(doc.form).length
-              ? <Suspense fallback={<p className="muted">{loadingLine('Loading form…')}</p>}>
+              ? <PartBoundary><Suspense fallback={<p className="muted">{loadingLine('Loading form…')}</p>}>
                   <fieldset disabled className="run-pane-fieldset">
                     <DynamicForm key={`${slug}:${doc.displayName ?? ''}`} formJSONs={doc.form as any} initialValues={initial as any}
                       fields={fields} workflowForm labelPosition="left" contextKey={slug} allowLayoutCSS />
                   </fieldset>
-                </Suspense>
+                </Suspense></PartBoundary>
               : run?.inputs
                 ? <pre className="run-pane-inputs">{JSON.stringify(run.inputs, null, 2)}</pre>
                 : <p className="muted">{loadingLine('Loading the run…')}</p>}
@@ -180,7 +181,7 @@ export function RunPane({ slug, onClose }: { slug: string; onClose: () => void }
         )}
         {tab === 'graph' && (
           run?.executedJobs && Object.keys(run.executedJobs).length
-            ? <Suspense fallback={<p className="muted">{loadingLine('Loading graph…')}</p>}><div className="run-pane-graph"><DependencyGraph run={run as any} removeBorder /></div></Suspense>
+            ? <PartBoundary><Suspense fallback={<p className="muted">{loadingLine('Loading graph…')}</p>}><div className="run-pane-graph"><DependencyGraph run={run as any} removeBorder /></div></Suspense></PartBoundary>
             : <EmptyState variant="bare" title="The run's jobs appear here as the platform starts them." />
         )}
         {tab === 'session' && (

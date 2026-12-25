@@ -2,7 +2,7 @@
 import './install'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { UIProvider } from '@parallelworks/ui'
+import { UIProvider, preloadMarkdown } from '@parallelworks/ui'
 import { useRunFile } from './runFile'
 import App from './App'
 import { rememberHashChanges, restoreLastHash } from './lastLocation'
@@ -13,6 +13,8 @@ import { installDownloadNotices } from './downloadNotice'
 import { guardApiLinks } from './libraryDownload'
 import { guardDrops } from './dropGuard'
 import { registerShellWorker } from './shellWorker'
+import { catchPartLoads } from './partLoad'
+import { PartBoundary } from './components/PartBoundary'
 // Geist Sans and Geist Mono, the platform's typefaces, from the shared package.
 import '@parallelworks/ui/fonts.css'
 // The UI package's prebuilt stylesheet (chat rules included) loads before
@@ -37,6 +39,9 @@ guardApiLinks()
 // The app shell on the device, so the next open starts without waiting on
 // the network (web/shell/sw.js).
 registerShellWorker()
+// A part of the page that fails to load waits for the Studio, then loads
+// again or says it cannot come (partLoad.ts).
+catchPartLoads()
 
 // Before the first render: components read the hash while initializing.
 restoreLastHash()
@@ -54,7 +59,14 @@ guardDrops()
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <UIProvider engine={loadWorkflowEngine} data={{ useRunFile }}>
-      <App />
+      <PartBoundary page><App /></PartBoundary>
     </UIProvider>
   </React.StrictMode>,
 )
+
+// The Markdown renderer loads once the page has started rather than with the
+// first reply: a reply that arrives as the Studio drops, or after it was
+// updated with this page open, is then drawn as before.
+const loadRenderer = () => { preloadMarkdown().catch(() => { /* partLoad.ts says why */ }) }
+if ('requestIdleCallback' in window) requestIdleCallback(loadRenderer, { timeout: 4000 })
+else setTimeout(loadRenderer, 1500)
