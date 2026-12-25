@@ -178,10 +178,13 @@ func waitStatus(ctx context.Context, client pwcode.Client, id string, noTranscri
 
 // sessionTail is where session id stands (its status, lastSeq, what waits
 // in it), read from the end of its transcript: its last item, pictures by
-// reference, not the whole session with every picture's data. Where that
-// read fails, it is the session with its pictures by reference, as the
-// session was read before; where the machine's piko has no transcript
-// (noTranscript, then set, so the next read does not ask), the same.
+// reference, not the whole session with every picture's data. Where piko
+// refuses that read (it answers with an error), it is the session with its
+// pictures by reference, as the session was read before; where the
+// machine's piko has no transcript (noTranscript, then set, so the next
+// read does not ask), the same. Where piko does not answer (stalled, not
+// reached, the request ended), the read ends there, as one read of the
+// session did: the person is not kept waiting twice as long.
 func sessionTail(ctx context.Context, client pwcode.Client, id string, noTranscript *bool) (any, error) {
 	route := "/v1/sessions/" + url.PathEscape(id)
 	if !*noTranscript {
@@ -192,7 +195,11 @@ func sessionTail(ctx context.Context, client pwcode.Client, id string, noTranscr
 			}
 			return v, nil
 		}
-		if de := (*pwcode.DaemonError)(nil); errors.As(err, &de) && (de.Status == http.StatusNotFound || de.Status == http.StatusMethodNotAllowed) {
+		de := (*pwcode.DaemonError)(nil)
+		if !errors.As(err, &de) || de.Unreached || de.Status == 0 {
+			return nil, err
+		}
+		if de.Status == http.StatusNotFound || de.Status == http.StatusMethodNotAllowed {
 			*noTranscript = true
 		}
 	}
