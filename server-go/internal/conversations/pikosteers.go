@@ -40,7 +40,16 @@ type PikoSteer struct {
 	Pictures int    `json:"pictures,omitempty"`
 	Owner    string `json:"owner,omitempty"`
 	Message  string `json:"message,omitempty"`
+	// Attachments are the files of a message the page held, kept with it
+	// as not sent (the page shows them as a message's attachments).
+	Attachments json.RawMessage `json:"attachments,omitempty"`
 }
+
+// QueuedNote begins the note of a message the page held while a reply
+// ran, by the page's id for it: one the chat's own queue took, or one the
+// page says its reply failed for. Kept as not sent, it has one message,
+// whichever way it came.
+const QueuedNote = "queue-"
 
 // Same is whether two entries are one steer: the same session, note id,
 // turn, chat message it came after and time (and chat message, for one
@@ -178,10 +187,13 @@ func (s *Store) SteerUnsent(conversationID string, p PikoSteer) string {
 		return ""
 	}
 	id := sentID(conversationID, strings.Join([]string{"steer", p.Session, p.Note, p.Turn, p.At}, "\x00"), 0)
+	if strings.HasPrefix(p.Note, QueuedNote) {
+		id = sentID(conversationID, "steer\x00"+p.Note, 0)
+	}
 	if slices.ContainsFunc(c.Messages, func(m Message) bool { return m.ID == id }) {
 		return id
 	}
-	msg := Message{ID: id, Role: "user", Content: strp(p.Text), Timestamp: p.At, Unsent: true, UnsentIn: id, PicturesLeft: p.Pictures}
+	msg := Message{ID: id, Role: "user", Content: strp(p.Text), Timestamp: p.At, Unsent: true, UnsentIn: id, PicturesLeft: p.Pictures, Attachments: p.Attachments}
 	if msg.Timestamp == "" {
 		msg.Timestamp = iso(s.now())
 	}
@@ -219,6 +231,28 @@ func (s *Store) SteerUnsent(conversationID string, p PikoSteer) string {
 	c.UpdatedAt = iso(s.now())
 	s.persist()
 	return id
+}
+
+// KeepFailed keeps a message of the person's whose reply failed before
+// the chat had it (piko was refused before the turn was kept), by the
+// page's id and words, as not sent at the chat's end; true where the chat
+// has it now. A message the chat has already is left as it is.
+func (s *Store) KeepFailed(conversationID, id, text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil || id == "" || strings.TrimSpace(text) == "" {
+		return false
+	}
+	if slices.ContainsFunc(c.Messages, func(m Message) bool { return m.ID == id }) {
+		return true
+	}
+	now := iso(s.now())
+	c.Messages = append(c.Messages, Message{ID: id, Role: "user", Content: strp(text), ParentID: afterNotes(c, openAt(c)), Timestamp: now, Unsent: true, UnsentIn: id})
+	c.ActiveBranchID = strp(id)
+	c.UpdatedAt = now
+	s.persist()
+	return true
 }
 
 // openAt is the message a chat is open at, which the next one follows.

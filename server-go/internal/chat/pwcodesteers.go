@@ -231,7 +231,7 @@ func (m *Module) dropWaiting(convID, msgID string) {
 // record says the page sent it, or else as a message not sent, after its
 // turn (settleQueued). piko never had it, so no read of the session
 // settles it.
-const queuedNote = "queue-"
+const queuedNote = conversations.QueuedNote
 
 func queuedSteer(p conversations.PikoSteer) bool { return strings.HasPrefix(p.Note, queuedNote) }
 
@@ -294,6 +294,37 @@ func (m *Module) keepQueued(r *http.Request, convID, msgID string) {
 		time.Sleep(grace)
 		m.settleQueued(convID)
 	})
+}
+
+// keepUnsent keeps a message the page held for a reply that failed (after,
+// the person's message not sent, with its words afterText) as a message
+// not sent after it, with its files: the page will not send it after the
+// reply, and the chat's queue may not have it (a post that came after the
+// reply's request ended was refused). One the queue took and keepQueued
+// kept is the same message: its entry goes, and it is kept once, whichever
+// came first.
+func (m *Module) keepUnsent(r *http.Request, convID, id, text string, files []string, after, afterText string) bool {
+	// A failed message the chat does not have (piko was refused before the
+	// turn was kept) is kept first, so that the held one follows it.
+	if after != "" && afterText != "" && !m.Conv.Answering(convID) {
+		m.Conv.KeepFailed(convID, after, afterText)
+	}
+	c := m.Conv.Get(convID)
+	if c == nil || after == "" || !slices.ContainsFunc(c.Messages, func(x conversations.Message) bool { return x.ID == after && x.Role == "user" && x.Unsent }) {
+		return false
+	}
+	session := noSession
+	if c.PWCode != nil && c.PWCode.Session != "" {
+		session = c.PWCode.Session
+	}
+	owner := ""
+	if u := user(r); u != nil {
+		owner = u.Username
+	}
+	note := queuedNote + id
+	m.Conv.DropPikoSteers(convID, func(p conversations.PikoSteer) bool { return p.Note == note })
+	return m.Conv.SteerUnsent(convID, conversations.PikoSteer{Session: session, Note: note, After: after, At: m.Conv.Now(),
+		Text: text, Owner: owner, Attachments: m.attachmentRefs(r, files)}) != ""
 }
 
 // settleQueued settles the steers kept from the chat's queue, once no

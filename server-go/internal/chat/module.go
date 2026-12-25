@@ -380,6 +380,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		Store:         m.Conv,
 		AuthEnabled:   a.Cfg.AuthEnabled,
 		SharedHistory: func() bool { return m.eff().ChatSharedHistory },
+		KeepUnsent:    m.keepUnsent,
 		Held: func(r *http.Request, id string) []conversations.Holder {
 			hs, _ := m.Tools.Held(r, id)
 			return hs
