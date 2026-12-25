@@ -40,6 +40,8 @@ func gufiDir(t *testing.T, dir string, files map[string][2]int64) {
 			t.Fatal(err)
 		}
 	}
+	// One transaction, so the folder's database is written to disk once.
+	exec("BEGIN")
 	exec("CREATE TABLE entries(name TEXT, type TEXT, inode TEXT, size INT64, mtime INT64)")
 	exec("CREATE TABLE summary(name TEXT, isroot INT64, totfiles INT64, totsize INT64, minsize INT64, maxsize INT64, totzero INT64, totltk INT64, totmtk INT64, totltm INT64, totmtm INT64, totmtg INT64, totmtt INT64, minmtime INT64, maxmtime INT64, totmtime INT64)")
 	exec("INSERT INTO summary (name, isroot) VALUES (?, 1), ('kept', 0)", filepath.Base(dir))
@@ -47,6 +49,7 @@ func gufiDir(t *testing.T, dir string, files map[string][2]int64) {
 		exec("INSERT INTO entries VALUES (?, 'f', '1', ?, ?)", n, v[0], v[1])
 	}
 	exec(folderTotals)
+	exec("COMMIT")
 }
 
 func totalsOf(t *testing.T, dir string) string {
@@ -179,6 +182,7 @@ func TestLeaveOutOwnProgressCountsFolders(t *testing.T) {
 // database cannot be written warns, the count ends at the folders, and
 // warn and progress are never called at once.
 func TestLeaveOutOwnChecksManyFoldersAtOnce(t *testing.T) {
+	t.Parallel()
 	src, built := t.TempDir(), filepath.Join(t.TempDir(), "kb")
 	gufiDir(t, built, map[string][2]int64{})
 	const n = 300

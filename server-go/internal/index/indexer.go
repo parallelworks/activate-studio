@@ -955,12 +955,17 @@ func (ix *Indexer) CancelAll() int {
 // folders, and reports whether it got there: no job runs or waits, every
 // job of the queue has ended (a job's state is set before its lines are
 // logged and its run recorded), and no sync runs. A sync asked for and not
-// yet started is dropped. Idle twice in a row, 50 ms apart, so that a sync
-// its timer has just started, and not yet marked, is seen. A test's end
-// uses it, after CancelAll where what runs need not finish.
+// yet started is dropped. Where syncs run on a timer, idle twice in a row,
+// 50 ms apart, so that a sync its timer has just started, and not yet
+// marked, is seen; where they do not, once is enough. A test's end uses
+// it, after CancelAll where what runs need not finish.
 func (ix *Indexer) Quiet(d time.Duration) bool {
 	end := time.Now().Add(d)
 	for idle := 0; ; {
+		need := 1
+		if ix.sweepInterval() > 0 {
+			need = 2
+		}
 		ix.mu.Lock()
 		if ix.kickTimer != nil && ix.kickTimer.Stop() {
 			ix.kickTimer, ix.sweepWanted = nil, false
@@ -985,7 +990,7 @@ func (ix *Indexer) Quiet(d time.Duration) bool {
 		ix.mu.Unlock()
 		if busy {
 			idle = 0
-		} else if idle++; idle == 2 {
+		} else if idle++; idle >= need {
 			return true
 		}
 		if time.Now().After(end) {

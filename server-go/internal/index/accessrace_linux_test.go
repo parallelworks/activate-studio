@@ -41,6 +41,7 @@ func TestAnotherSiteCannotChangeTheAccess(t *testing.T) {
 // A pass over the index and a job putting a folder in it wait for each
 // other: what the pass read of a folder is not given to the one in its place.
 func TestAPassAndASwapDoNotOverlap(t *testing.T) {
+	apart(t)
 	f := withAccess(t, map[string]os.FileMode{"": 0o755, "alpha": 0o755})
 	jobs := map[string]func(c *jobCtx) error{
 		"a folder":       func(c *jobCtx) error { return c.indexSubtree("alpha") },

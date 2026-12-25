@@ -50,6 +50,7 @@ var switches = []string{"on", "off", "folder changed", "folder back", "killed tu
 // not off; off never comes from something that could not be read; and the
 // page has a way back to a working Studio.
 func TestEachPairOfSwitches(t *testing.T) {
+	apart(t)
 	if _, err := exec.LookPath("getfacl"); err != nil {
 		t.Skip(err)
 	}
