@@ -292,9 +292,19 @@ func (m *Module) keepQueued(r *http.Request, convID, msgID string) {
 	m.pw.mu.Unlock()
 	m.pw.bg.Go(func() {
 		time.Sleep(grace)
+		// A request the page made meanwhile (its own after the reply) is
+		// waited for, as steersAfter waits for a first reply's: one that
+		// ends with no turn begins nothing else that would settle these.
+		for end := time.Now().Add(queueAnsweredFor); m.Conv.Answering(convID) && time.Now().Before(end); {
+			time.Sleep(100 * time.Millisecond)
+		}
 		m.settleQueued(convID)
 	})
 }
+
+// queueAnsweredFor bounds how long keepQueued waits for a request that
+// answers in the chat as its grace ends: piko's start alone may take 20 s.
+const queueAnsweredFor = time.Minute
 
 // keepUnsent keeps a message the page held for a reply that failed (after,
 // the person's message not sent, with its words afterText) as a message
