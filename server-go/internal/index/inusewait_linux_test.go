@@ -45,6 +45,8 @@ type keyReads struct {
 	calls  []string
 	fail   error
 	listen []func(string)
+	// hold, where set, holds a read with the key until it is closed.
+	hold chan struct{}
 }
 
 func (k *keyReads) check(_ context.Context, owner, _, _, _ string) error {
@@ -53,6 +55,11 @@ func (k *keyReads) check(_ context.Context, owner, _, _, _ string) error {
 	k.calls = append(k.calls, owner)
 	if !k.keyed[owner] {
 		return &app.NoOwnKey{Err: apierr.New(409, "Notes is read as you, with your own ACTIVATE sign-in.")}
+	}
+	if h := k.hold; h != nil {
+		k.mu.Unlock()
+		<-h
+		k.mu.Lock()
 	}
 	return k.fail
 }
@@ -130,23 +137,52 @@ func TestTheReadOnceInUseWaitsForTheAdministratorsKey(t *testing.T) {
 	if k.count() != 1 {
 		t.Fatalf("read for another person's key: %d", k.count())
 	}
-	// Ada's next look at the card brings her key back from her browser.
+	// Ada looking, with no key in her request: the card tells her it is
+	// she it waits for; bob is not told so.
+	asView := func(u *auth.User, cookie string) accessView {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/index/access", nil)
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		r = auth.WithUser(r.WithContext(foldergate.Open(r.Context())), u)
+		w := httptest.NewRecorder()
+		g.mux.ServeHTTP(w, r)
+		var v accessView
+		json.Unmarshal(w.Body.Bytes(), &v)
+		return v
+	}
+	if v := asView(&auth.User{ID: "ada-id", Username: "ada"}, ""); v.InUseWaits != "ada" || !v.InUseWaitsYou || v.InUseReading != "" {
+		t.Fatalf("ada, no key: %+v", v)
+	}
+	if v := asView(&auth.User{ID: "bob-id", Username: "bob"}, ""); v.InUseWaits != "ada" || v.InUseWaitsYou {
+		t.Fatalf("bob: %+v", v)
+	}
+	// Ada's next look at the card brings her key back from her browser:
+	// the read runs, and the card says so while it does.
+	hold := make(chan struct{})
+	k.mu.Lock()
+	k.hold = hold
+	k.mu.Unlock()
 	g.a.Providers.PersonalCred = func(owner, cookie string) (string, string, bool) {
 		if cookie == "ade_mk=sealed" {
 			k.set(owner)
 		}
 		return "", "", false
 	}
-	r := httptest.NewRequest("GET", "/api/index/access", nil)
-	r.Header.Set("Cookie", "ade_mk=sealed")
-	r = auth.WithUser(r.WithContext(foldergate.Open(r.Context())), &auth.User{ID: "ada-id", Username: "ada"})
-	g.mux.ServeHTTP(httptest.NewRecorder(), r)
+	if v := asView(&auth.User{ID: "ada-id", Username: "ada"}, "ade_mk=sealed"); v.InUseWaits != "" || v.InUseWaitsYou || v.InUseReading != "ada" {
+		t.Fatalf("while it reads: %+v", v)
+	}
+	k.mu.Lock()
+	k.hold = nil
+	k.mu.Unlock()
+	close(hold)
 	end := time.Now().Add(10 * time.Second)
 	for time.Now().Before(end) && g.accessView().InUseCheck == "" {
 		time.Sleep(10 * time.Millisecond)
 	}
 	v = g.accessView()
-	if v.InUseWaits != "" || !strings.Contains(v.InUseCheck, "Read as ada once this index was in use: Your account cannot read the top") {
+	if v.InUseWaits != "" || v.InUseReading != "" || !strings.Contains(v.InUseCheck, "Read as ada once this index was in use: Your account cannot read the top") {
 		t.Fatalf("once the key is back: %q %q", v.InUseWaits, v.InUseCheck)
 	}
 	k.set("ada-id")

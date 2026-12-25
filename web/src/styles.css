@@ -2508,7 +2508,10 @@ a.identity-btn { text-decoration: none; }
 .lib-who { display: flex; flex-direction: column; gap: 8px; max-width: var(--settings-measure); }
 .lib-who > p { margin: 0; }
 .lib-opens { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.lib-opens-what { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+.lib-opens-what { margin: 0; padding-left: 1.2em; list-style: disc; }
+.lib-opens-what > li + li { margin-top: 4px; }
+.lib-opens-what details > ul { margin: 4px 0 0; padding-left: 1.2em; list-style: circle; }
+.lib-opens-what summary { cursor: pointer; }
 /* A folder's whole path, as long as it is, breaks anywhere in a narrow card. */
 .lib-opens-path { word-break: break-all; }
 .lib-shares { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }

@@ -47,6 +47,8 @@ export function changingText(info: IndexAccess, step = '', built = false): strin
   if (built && info.restarts) return `Built ${info.changing === 'on' ? 'with' : 'without'} the folders’ permissions. The Studio is restarting to put it in use.`
   const at = step ? `; now at ${step}` : ''
   const after = info.restarts ? 'The Studio restarts by itself once it is built.' : restartHow(false)
+  // Not known, only administrators open the library now, and until then.
+  if (info.state === 'notKnown') return `Being turned ${info.changing}. The index is being built ${info.changing === 'on' ? 'with' : 'without'} the folders’ permissions${at}. ${after} Until then, only administrators can open the library.`
   if (info.changing === 'on') return `Being turned on. The index is being built with the folders’ permissions${at}. ${after} Until then everything is as before.`
   const closed = info.inUse ? ' Until then the parts of the Studio that do not yet read the library as the person stay closed.' : ''
   return `Being turned off. The index is being built again without the folders’ permissions${at}. ${after}${closed}`
@@ -81,6 +83,10 @@ export function opensNow(info: IndexAccess): { text: string; tone: 'info' | 'war
     if (info.required && info.canTurnOn) return { text: `The Studio was launched asking that the library open only to the people its folder permissions allow, and that is not on yet. ${onlyAdmins}, and its index is not built or synced, until an administrator turns it on or off.`, tone: 'warning' }
     return { text: notKnownText(info), tone: 'warning' }
   }
+  if (info.inUse && info.on && info.looking) {
+    // The start's check runs: the library opens to people once it is done.
+    return { text: 'On, from when the check above is done: each person then opens only the folders their own account may open.', tone: 'info' }
+  }
   if (info.inUse && info.on) {
     return { text: 'On. Each person opens only the folders, and the part of the index, that their own account may open. Parts of the Studio that do not yet read the library as the person are closed while this is on.', tone: 'success' }
   }
@@ -100,6 +106,14 @@ export function recheckText(r: IndexAccessRecheck): string {
   if (r.state === 'notKnown') return `Still not known: ${r.why ?? ''}`.trim()
   if (r.restarts) return 'A start would find it now. The Studio restarts to use it.'
   return `A start would find it ${r.state === 'on' ? 'on' : 'off'} now. Restart the Studio to use it: stop it and start it again from its workflow, or quit and open the app.`
+}
+
+/** Who stops seeing which folders, from a check: what is said, and the
+ *  folders by name (the few nearest the top, and how many more). */
+export function whoLosesParts(r: IndexAccessReport | undefined): { said: string[]; folders: string[] } {
+  const all = whoLoses(r)
+  const named = r?.shut?.length ? r.shut.length + ((r.restricted ?? 0) > r.shut.length ? 1 : 0) : 0
+  return { said: all.slice(0, all.length - named), folders: all.slice(all.length - named) }
 }
 
 /** Who stops seeing which folders, from a check. */
@@ -185,7 +199,8 @@ export function LibraryOpens({ main, running, onGate, onChanged }: {
   }, [running, load])
   // Built and saved, the Studio restarts by itself: read again until the
   // change is in use.
-  const followRestart = restarting || (!!info && !running && restartsNext.current)
+  // And while the read once it is in use runs, until it is done.
+  const followRestart = restarting || (!!info && !running && restartsNext.current) || !!info?.inUseReading
   useEffect(() => {
     if (!followRestart) return
     const t = window.setInterval(() => void load(), restartPoll.ms)
@@ -283,9 +298,12 @@ export function LibraryOpens({ main, running, onGate, onChanged }: {
       {rechecked && <p className="muted" role="status">{recheckText(rechecked)}</p>}
       {error && !asking && <Callout tone="error">{error}</Callout>}
       {info.gufi && <Callout tone="error" title="People cannot read it as themselves now">Each person’s reading of {main} is refused, with a sentence saying so, until people’s own accounts have a GUFI to run on its index: {info.gufi}</Callout>}
+      {info.inUseReading && !info.changing && <p className="muted" role="status">The library is being read once more as {info.inUseReading}, to check that it opens to them.</p>}
       {info.inUseWaits && !info.inUseCheck && !info.changing && (
         <div className="lib-opens">
-          <p className="muted">The library is read once more as {info.inUseWaits}, to check that it opens to them, when {info.inUseWaits} next opens the Studio. Check again reads it as you now.</p>
+          <p className="muted">{info.inUseWaitsYou
+            ? 'The library is read once more as you, to check that it opens to you, once your ACTIVATE sign-in is back in the Studio since it restarted: sign in with ACTIVATE under Settings, Accounts, or add your ACTIVATE API key there again. Check again reads it as you now.'
+            : `The library is read once more as ${info.inUseWaits}, to check that it opens to them, when ${info.inUseWaits} next opens the Studio. Check again reads it as you now.`}</p>
           <Button variant="secondary" size="sm" loading={busy && !asking} disabled={running} onClick={() => void readAgain()}>Check again</Button>
         </div>
       )}
@@ -326,24 +344,38 @@ export function LibraryOpens({ main, running, onGate, onChanged }: {
           </>
         )}>
         <div className="ix-ask">
+          {/* What stops it first, so that the greyed button's reason is in sight. */}
+          {check?.readCheck && <Callout tone="error" title="It would close the library to you">{check.readCheck} Turning it on waits until you can read it as yourself.</Callout>}
+          {check?.gufiWhy && <Callout tone="error" title="It cannot be turned on with this GUFI">{check.gufiWhy}</Callout>}
+          {check?.recordWhy && <Callout tone="error">It cannot be turned on: the record of this setting, kept apart from the Studio’s data so that losing that folder does not turn it off, cannot be written. {check.recordWhy}</Callout>}
+          {error && <Callout tone="error">{error}</Callout>}
           <Callout tone="warning" title="What happens">
             <ul className="lib-opens-what" aria-label="What happens">
               <li>{closesForEveryone(main)}</li>
+              {/* What the press says yes to, second. */}
+              {check?.mount && <li><b>If the Studio starts without this disk:</b> {check.mount}</li>}
+              {check?.goes && <li>{check.goes}</li>}
+              {check?.report?.modesOnly && <li>{MODES_ONLY}</li>}
               {check
-                ? whoLoses(check.report).map(l => <li key={l}>{l}</li>)
+                ? (() => {
+                    const { said, folders } = whoLosesParts(check.report)
+                    return said.map((l, k) => (
+                      <li key={l}>{l}{k === 0 && folders.length > 0 && (
+                        <details>
+                          <summary>Which</summary>
+                          <ul>{folders.map(f => <li key={f}>{f}</li>)}</ul>
+                        </details>
+                      )}</li>
+                    ))
+                  })()
                 : <li>Which folders close to whom is shown once you check the folder to keep the index in, below.</li>}
               <li>Each person reads with their own account: they need login access to this cluster and their own ACTIVATE sign-in.</li>
-              <li>{lastBuild ? `The last build took ${took(lastBuild)}. ` : ''}Until it is built again and in use, everything is as before. {restartHow(info.restarts)}</li>
+              <li>{lastBuild ? `The last build took ${took(lastBuild)}. ` : ''}{notKnown ? 'Until it is built again and in use, only administrators can open the library.' : 'Until it is built again and in use, everything is as before.'} {restartHow(info.restarts)}</li>
             </ul>
           </Callout>
           <Field label="Folder to keep the index in" required help={`${NEEDS_PLACE} A folder people can reach, on this system.`}>
             <Input value={place} placeholder="/shared/studio-index" onChange={e => { setPlace(e.target.value); setCheck(null) }} />
           </Field>
-          {check?.goes && <Callout tone="warning">{check.goes}</Callout>}
-          {check?.report?.modesOnly && <Callout tone="warning">{MODES_ONLY}</Callout>}
-          {check?.readCheck && <Callout tone="error" title="It would close the library to you">{check.readCheck} Turning it on waits until you can read it as yourself.</Callout>}
-          {check?.gufiWhy && <Callout tone="error" title="It cannot be turned on with this GUFI">{check.gufiWhy}</Callout>}
-          {check?.recordWhy && <Callout tone="error">It cannot be turned on: the record of this setting, kept apart from the Studio’s data so that losing that folder does not turn it off, cannot be written. {check.recordWhy}</Callout>}
           {check && (
             <details className="lib-opens-more">
               <summary>Details</summary>
@@ -356,8 +388,6 @@ export function LibraryOpens({ main, running, onGate, onChanged }: {
               </ul>
             </details>
           )}
-          {error && <Callout tone="error">{error}</Callout>}
-          {check?.mount && <Callout tone="warning" title="If the Studio starts without this disk">{check.mount}</Callout>}
         </div>
       </Modal>
 

@@ -49,8 +49,9 @@ type accessState struct {
 	// (bringGufi), and inUse what the read as the administrator who turned
 	// it on said once the new tree was in use (checkInUse): lines on the
 	// page, never the state. inUseWaits is the administrator that read
-	// waits for, whose own key is not back yet (readInUse).
-	gufi, inUse, inUseWaits string
+	// waits for, whose own key is not back yet (readInUse), and
+	// inUseReading the one it is being read as, now that it is.
+	gufi, inUse, inUseWaits, inUseReading string
 }
 
 // dueRead is the read once the tree is in use, waiting for owner's own key.
@@ -625,7 +626,7 @@ func (ix *Indexer) readInUse(ctx context.Context, owner, name string, wait bool)
 		ix.Log.Write("index: " + line)
 	}
 	ix.mu.Lock()
-	ix.access.inUse, ix.access.inUseWaits = line, ""
+	ix.access.inUse, ix.access.inUseWaits, ix.access.inUseReading = line, "", ""
 	ix.inUseDue = nil
 	ix.mu.Unlock()
 }
@@ -641,6 +642,7 @@ func (ix *Indexer) ownKeyBack(owner string) {
 		return
 	}
 	ix.inUseDue = nil
+	ix.access.inUseWaits, ix.access.inUseReading = "", d.name
 	ix.mu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), inUseReadTime)
@@ -1171,7 +1173,7 @@ func (ix *Indexer) accessAnswer() *accessView {
 	v.Report, v.Failed, v.Rereading = ix.access.report, ix.access.failed, ix.access.rereading
 	v.Changing = ix.changingTo
 	if ix.protected {
-		v.Gufi, v.InUseCheck, v.InUseWaits = ix.access.gufi, ix.access.inUse, ix.access.inUseWaits
+		v.Gufi, v.InUseCheck, v.InUseWaits, v.InUseReading = ix.access.gufi, ix.access.inUse, ix.access.inUseWaits, ix.access.inUseReading
 	}
 	ix.mu.Unlock()
 	return v
@@ -1257,6 +1259,11 @@ type accessView struct {
 	// comes back with their next request after a restart (checkInUse); the
 	// name of the one it waits for.
 	InUseWaits string `json:"inUseWaits,omitempty"`
+	// InUseWaitsYou: the one it waits for is the administrator asking,
+	// whose request did not bring their key back. InUseReading: their key
+	// is back and the read is running, as the one named.
+	InUseWaitsYou bool   `json:"inUseWaitsYou,omitempty"`
+	InUseReading  string `json:"inUseReading,omitempty"`
 	// Changing is the choice a build under way is putting in place, "on" or
 	// "off": saved, and in use from the next start, once it is built.
 	Changing string `json:"changing,omitempty"`
@@ -1907,7 +1914,13 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 			return err
 		}
 		ix.keyBackFor(r)
-		return writeOK(w, ix.accessAnswer())
+		v := ix.accessAnswer()
+		if u := auth.UserOf(r); u != nil && v.InUseWaits != "" {
+			ix.mu.Lock()
+			v.InUseWaitsYou = ix.inUseDue != nil && ix.inUseDue.owner == u.ID
+			ix.mu.Unlock()
+		}
+		return writeOK(w, v)
 	}))
 	// Without confirm it answers what would change, and changes nothing.
 	mux.HandleFunc("POST /api/index/access", wrap(func(w http.ResponseWriter, r *http.Request) error {

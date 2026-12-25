@@ -138,12 +138,12 @@ func slug(raw string, n int) string {
 	return jsval.Slice(edgeUnder.ReplaceAllString(s, ""), n)
 }
 
-// putSettings is settings.ts's PUT /api/settings, field for field.
 // folderGateKeepsWhoChanges is putSettings' answer to a change of who adds
 // or changes files in the shared library while it follows its folders'
 // permissions.
 const folderGateKeepsWhoChanges = "Only administrators change files in the shared library while it follows its folders' permissions. Your choice comes back when that is turned off."
 
+// putSettings is settings.ts's PUT /api/settings, field for field.
 func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 	b, err := body(r)
 	if err != nil {

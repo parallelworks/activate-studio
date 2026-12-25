@@ -846,6 +846,9 @@ export interface IndexAccess {
   /** That read waits for the own ACTIVATE key of the administrator named,
    *  which comes back with their next request after a restart. */
   inUseWaits?: string
+  /** The one it waits for is the administrator asking; inUseReading, their
+   *  key is back and the read runs now, as the one named. */
+  inUseWaitsYou?: boolean; inUseReading?: string
   /** A change of the setting is being built: what was chosen. It is saved,
    *  and in use from the next start, once it is built. */
   changing?: 'on' | 'off'

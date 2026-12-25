@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LibraryAccessSection } from '../src/components/LibraryAccess'
-import { opensNow, READ_FAILED, recheckText, restartPoll, whoLoses } from '../src/components/LibraryOpens'
+import { changingText, opensNow, READ_FAILED, recheckText, restartPoll, whoLoses } from '../src/components/LibraryOpens'
 
 if (!('PointerEvent' in window)) {
   class PointerEventShim extends MouseEvent {
@@ -108,18 +108,20 @@ describe('the shared library’s card, Who can open it', () => {
     fireEvent.change(within(modal).getByLabelText(/Folder to keep the index in/), { target: { value: '/shared/ix' } })
     fireEvent.click(within(modal).getByRole('button', { name: 'Check' }))
     const what = await within(modal).findByRole('list', { name: 'What happens' })
-    const lines = within(what).getAllByRole('listitem').map(l => l.textContent)
+    const top = [...what.querySelectorAll(':scope > li')]
+    const lines = top.map(l => l.textContent)
     // What closes for everyone, by name, and what stays, first; then who
-    // stops seeing which folders; what each person needs; when.
+    // stops seeing which folders, the folders by name folded; what each
+    // person needs; when.
     expect(lines[0]).toMatch(/^For everyone, administrators included: the assistant and piko stop reading Notes, and transfers, Query’s runs, the meaning map, .* close\. Only administrators change files\. Search, the Library, My library and other libraries stay open\.$/)
-    expect(lines.slice(1, 4)).toEqual([
-      expect.stringMatching(/^3 folders of the library are closed to some people\. They stop seeing them/),
-      'projects/budget: open to ada, group finance.',
-      'And 2 more folders.',
-    ])
-    expect(lines[4]).toMatch(/login access to this cluster and their own ACTIVATE sign-in/)
-    expect(lines[5]).toMatch(/^The last build took 14 minutes\. Until it is built again and in use, everything is as before\. Restart the Studio to use it: stop it and start it again from its workflow/)
-    expect(lines).toHaveLength(6)
+    expect(lines[1]).toMatch(/^3 folders of the library are closed to some people\. They stop seeing them/)
+    const which = top[1].querySelector('details')!
+    expect(which.open).toBe(false)
+    expect(which.querySelector('summary')!.textContent).toBe('Which')
+    expect([...which.querySelectorAll('li')].map(l => l.textContent)).toEqual(['projects/budget: open to ada, group finance.', 'And 2 more folders.'])
+    expect(lines[2]).toMatch(/login access to this cluster and their own ACTIVATE sign-in/)
+    expect(lines[3]).toMatch(/^The last build took 14 minutes\. Until it is built again and in use, everything is as before\. Restart the Studio to use it: stop it and start it again from its workflow/)
+    expect(lines).toHaveLength(4)
     // The rest is folded under Details.
     const more = within(modal).getByText('Details').closest('details')!
     expect(more.open).toBe(false)
@@ -144,8 +146,10 @@ describe('the shared library’s card, Who can open it', () => {
     const modal = await screen.findByRole('dialog', { name: 'Only people the folder permissions allow' })
     fireEvent.change(within(modal).getByLabelText(/Folder to keep the index in/), { target: { value: '/shared/ix' } })
     fireEvent.click(within(modal).getByRole('button', { name: 'Check' }))
-    expect(await within(modal).findByText(/^Your account on here may not open the top of Notes\. Turning it on waits until you can read it as yourself\.$/)).toBeInTheDocument()
+    const why = await within(modal).findByText(/^Your account on here may not open the top of Notes\. Turning it on waits until you can read it as yourself\.$/)
     expect(within(modal).getByRole('button', { name: 'Turn it on' })).toBeDisabled()
+    // The greyed button's reason comes first in the dialog, before What happens.
+    expect(why.compareDocumentPosition(within(modal).getByRole('list', { name: 'What happens' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('holds turning it on while the Studio\'s GUFI could be changed by another account, and says which', async () => {
@@ -342,12 +346,17 @@ describe('the card when it is not known for a reason it can name', () => {
     const modal = await screen.findByRole('dialog')
     fireEvent.change(within(modal).getByLabelText(/Folder to keep the index in/), { target: { value: '/shared/ix' } })
     fireEvent.click(within(modal).getByRole('button', { name: 'Check' }))
-    const warning = await within(modal).findByText(mount)
-    // Last in the dialog, just above the button, and not folded away.
-    expect(warning.closest('details')).toBeNull()
+    const what = await within(modal).findByRole('list', { name: 'What happens' })
+    await within(what).findByText(/^If the Studio starts without this disk:/)
+    const lines = [...what.querySelectorAll(':scope > li')]
+    // The warnings the press says yes to are the second lines of What
+    // happens, before the folder field, and not folded away.
+    expect(lines[1].textContent).toBe(`If the Studio starts without this disk: ${mount}`)
+    expect(lines[2].textContent).toBe(GOES)
+    const field = within(modal).getByLabelText(/Folder to keep the index in/)
+    expect(lines[1].compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(lines[1].closest('details')).toBeNull()
     expect(within(modal).queryByText(/Confirm again/)).toBeNull()
-    // A folder on a disk that goes with the container: said, not folded.
-    expect(within(modal).getByText(GOES).closest('details')).toBeNull()
     fireEvent.click(within(modal).getByRole('button', { name: 'Turn it on' }))
     expect(await screen.findByText(/^Not on yet\./)).toBeInTheDocument()
     expect(posts.filter(p => p.confirm)).toEqual([{ on: true, place: '/shared/ix', confirm: true, confirmMount: true }])
@@ -513,6 +522,38 @@ describe('the card while a change is built, and the restart after', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
     restartPoll.ms = 3000
     restartPoll.giveUpMs = 120_000
+  })
+
+  it('not known, turning it on or off says only administrators open the library until then, in the dialog and while it builds', async () => {
+    stub(() => ({ on: false, state: 'notKnown', inUse: false, restarts: true, tree: '/data/index/gufi/kb', lost: true, canTurnOn: true }))
+    card()
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn it on again…' }))
+    const modal = await screen.findByRole('dialog')
+    const lines = [...within(modal).getByRole('list', { name: 'What happens' }).querySelectorAll(':scope > li')].map(l => l.textContent)
+    expect(lines[lines.length - 1]).toMatch(/Until it is built again and in use, only administrators can open the library\./)
+    expect(changingText({ on: false, state: 'notKnown', tree: '', restarts: true, changing: 'on' })).toBe('Being turned on. The index is being built with the folders’ permissions. The Studio restarts by itself once it is built. Until then, only administrators can open the library.')
+    expect(changingText({ on: true, state: 'notKnown', tree: '', restarts: true, changing: 'off' })).toMatch(/^Being turned off\. .* Until then, only administrators can open the library\.$/)
+  })
+
+  it('while the start checks the index, the state line says it is on once the check is done, not in green', () => {
+    const v = opensNow({ on: true, state: 'on', inUse: true, tree: '', looking: 'The Studio is checking the index as it starts.' })
+    expect(v.tone).toBe('info')
+    expect(v.text).toMatch(/^On, from when the check above is done/)
+  })
+
+  it('the read once it is in use: tells the administrator it waits for that it is them, and says so while it is read, reading again until it is done', async () => {
+    restartPoll.ms = 20
+    let n = 0
+    const on = { on: true, state: 'on', inUse: true, restarts: true, place: '/shared/ix', tree: '/shared/ix/kb', report: { folders: 9, open: 0, closed: 0, narrowed: 0 } }
+    stub(() => (++n === 1 ? { ...on, inUseWaits: 'ada', inUseWaitsYou: true } : n < 4 ? { ...on, inUseReading: 'ada' } : on))
+    const { unmount } = card()
+    expect(await screen.findByText(/^The library is read once more as you, to check that it opens to you, once your ACTIVATE sign-in is back/)).toBeInTheDocument()
+    expect(screen.queryByText(/next opens the Studio/)).toBeNull()
+    unmount()
+    card()
+    expect(await screen.findByText('The library is being read once more as ada, to check that it opens to them.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(/being read once more/)).toBeNull())
+    restartPoll.ms = 3000
   })
 
   it('the read once it is in use: waits for the administrator’s sign-in, says so, and Check again reads it as you now', async () => {
