@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -30,6 +31,32 @@ const (
 )
 
 func (p *Platform) cliChoiceFile() string { return filepath.Join(p.indexBase, "pw-cli.json") }
+
+// cliOS stands in for runtime.GOOS in tests.
+var cliOS = runtime.GOOS
+
+// WindowsCLI is pw.exe where a person put it on Windows: on the PATH, else
+// in the folder of the platform's documented install
+// (%LOCALAPPDATA%\Programs\pw); with whether it is on the PATH, where the
+// Studio runs it already by its name ("pw"). Only piko's offer asks it:
+// what the Studio runs is FindCLI's, as before, until the pw CLI has run on
+// Windows. "" elsewhere.
+func (p *Platform) WindowsCLI() (string, bool) {
+	if cliOS != "windows" {
+		return "", false
+	}
+	for _, d := range filepath.SplitList(p.Getenv("PATH")) {
+		if f := filepath.Join(d, "pw.exe"); d != "" && runnableFile(f) {
+			return f, true
+		}
+	}
+	if d := p.Getenv("LOCALAPPDATA"); filepath.IsAbs(d) {
+		if f := filepath.Join(d, "Programs", "pw", "pw.exe"); runnableFile(f) {
+			return f, false
+		}
+	}
+	return "", false
+}
 
 // CommonCLIDirs is pwCliCommonDirs.
 func (p *Platform) CommonCLIDirs() []string {
@@ -150,6 +177,9 @@ type ExecOptions struct {
 	MaxBuffer int
 	// Env is set over the environment Environ gives; "" removes a variable.
 	Env map[string]string
+	// Environ, where set, is the whole environment, in place of Env over
+	// EnvironFor's.
+	Environ []string
 	// Dir is the working directory.
 	Dir string
 	// Stdin, when set, is written to the CLI's standard input.
@@ -246,6 +276,9 @@ func (p *Platform) ExecFile(ctx context.Context, file string, args []string, o E
 	var killed atomic.Bool
 	cmd := exec.Command(file, args...)
 	cmd.Env = p.EnvironFor(o.Env, o.AsDeployment)
+	if o.Environ != nil {
+		cmd.Env = o.Environ
+	}
 	cmd.Dir = o.Dir
 	if o.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(o.Stdin)

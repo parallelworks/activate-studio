@@ -26,6 +26,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -72,8 +73,9 @@ type extRecord struct {
 	// Dropped counts the db.db files they were dropped from.
 	ExtOnly bool `json:"extOnly,omitempty"`
 	Dropped int  `json:"dropped,omitempty"`
-	// Kept counts the files whose text stays in the index's own tables,
-	// since GUFI's format cannot key them (extdb.ExportStats.Left).
+	// Kept counts the files whose text stays in the index's own tables
+	// (extdb.ExportStats.Left): a file replaced while it was indexed, or,
+	// in a write before TextInodes, one whose inode is above 2^63-1.
 	Kept int `json:"kept,omitempty"`
 	// EmbedModel and EmbedEndpoint name the endpoint model the library's
 	// vectors in its shards were made with, and where: a change to either
@@ -85,6 +87,23 @@ type extRecord struct {
 	// characters: the limit its server reports, the one set in Settings,
 	// the one a write learned, or the default.
 	EmbedChars int `json:"embedChars,omitempty"`
+	// TextInodes: its last write keyed records by inode as text, so a
+	// file whose inode is above 2^63-1 (a Samba share on macOS) went into
+	// its shards like any other. A write before kept such files' text in
+	// the index's own tables (Kept); extConvertEarlier writes them once.
+	TextInodes bool `json:"textInodes,omitempty"`
+	// Writer marks a write running: set as it begins, cleared as it ends
+	// or fails. One left where no write runs is a write stopped partway,
+	// or one running elsewhere (extWriterState).
+	Writer *extWriter `json:"writer,omitempty"`
+}
+
+// extWriter is the process writing a library, on which computer, and
+// since when.
+type extWriter struct {
+	Pid   int    `json:"pid"`
+	Host  string `json:"host"`
+	Since string `json:"since"`
 }
 
 // extWrites is the folder libraries' writes: one waiting or running per
@@ -94,6 +113,9 @@ type extWrites struct {
 	timers  map[string]*time.Timer
 	running map[string]bool
 	again   map[string]bool
+	// anyway: the next write of the library runs though another may
+	// still be running (Write anyway).
+	anyway map[string]bool
 }
 
 // extDelay is how long a folder library's write waits after a change to
@@ -172,7 +194,7 @@ func endpointBase(c *embed.OpenAI) string {
 func (b *builds) markExt(id, fsid string, sh extdb.ShardStats) {
 	rec := b.extRecordOf(id)
 	first := rec.Format != extdb.Prefix
-	rec.Format, rec.WrittenAt, rec.Error = extdb.Prefix, isoNow(), ""
+	rec.Format, rec.WrittenAt, rec.Error, rec.TextInodes = extdb.Prefix, isoNow(), "", true
 	if fsid != "" {
 		rec.Fsid = fsid
 	}
@@ -189,7 +211,7 @@ func (b *builds) markExt(id, fsid string, sh extdb.ShardStats) {
 }
 
 // extKept records and logs the files an export left in the index's own
-// tables, since GUFI's format cannot key them.
+// tables (a file replaced while it was indexed).
 func (b *builds) extKept(id string, ex extdb.ExportStats) {
 	rec := b.extRecordOf(id)
 	if rec.Kept == ex.Left && ex.Left == 0 {
@@ -293,7 +315,7 @@ func (b *builds) extSchedule(id string, delay time.Duration) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.timers == nil {
-		w.timers, w.running, w.again = map[string]*time.Timer{}, map[string]bool{}, map[string]bool{}
+		w.timers, w.running, w.again, w.anyway = map[string]*time.Timer{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	}
 	if w.running[id] {
 		w.again[id] = true
@@ -312,6 +334,40 @@ func (b *builds) extWriting(id string) bool {
 	defer w.mu.Unlock()
 	return w.running[id] || w.timers[id] != nil
 }
+
+// extMark marks id's record with this process as its writer, or clears
+// the mark.
+func (b *builds) extMark(id string, on bool) {
+	rec := b.extRecordOf(id)
+	if on {
+		host, _ := os.Hostname()
+		rec.Writer = &extWriter{Pid: os.Getpid(), Host: host, Since: isoNow()}
+	} else if rec.Writer == nil {
+		return
+	} else {
+		rec.Writer = nil
+	}
+	if err := b.saveExtRecord(id, rec); err != nil {
+		b.logLib(id, fmt.Sprintf("library %s: recording its write in GUFI's format: %s", b.libName(id), err))
+	}
+}
+
+// markState reads a write's mark where this process runs no write of the
+// library: stopped where its process, on this computer, is gone, is no
+// Studio, or is this one; otherwise it may still be running, and who says
+// by whom. A process on another computer cannot be told from here.
+func markState(m *extWriter) (stopped bool, who string) {
+	if m == nil {
+		return false, ""
+	}
+	if host, _ := os.Hostname(); m.Host == host && (m.Pid == os.Getpid() || !studioRuns(m.Pid)) {
+		return true, ""
+	}
+	return false, fmt.Sprintf("process %d on %s since %s", m.Pid, m.Host, m.Since)
+}
+
+// extStoppedNote is what a library's row says of a write stopped partway.
+const extStoppedNote = "Writing stopped partway. Press Write now to finish it."
 
 func (b *builds) extRun(id string) {
 	counted := b.begin()
@@ -351,11 +407,25 @@ func (b *builds) extRun(id string) {
 	}
 	unlock := b.lock(id)
 	defer unlock()
+	w.mu.Lock()
+	anyway := w.anyway[id]
+	delete(w.anyway, id)
+	w.mu.Unlock()
+	if _, who := markState(b.extRecordOf(id).Writer); who != "" && !anyway {
+		b.logLib(id, fmt.Sprintf("library %s: not written in GUFI's format: a write may still be running (%s); Write anyway in Feature previews writes it", b.libName(id), who))
+		return
+	}
+	b.extMark(id, true)
 	var err error
 	if l.Kind == "bucket" {
 		err = b.extWriteBucket(l)
 	} else {
 		err = b.extWriteFolder(l)
+	}
+	// A write the server's stop cut short keeps its mark, as one a crash
+	// ended does: the next start says it stopped partway.
+	if !b.stopping.Load() {
+		b.extMark(id, false)
 	}
 	if err != nil && !b.stopping.Load() {
 		b.extFailed(id, err)
@@ -412,6 +482,13 @@ var extEarlierDelay = 30 * time.Second
 // why. A library never converted, a bucket library (no tables to drop),
 // one being built (its build's write does it) and one on another system
 // (whose conversion there drops them, since v1.218) are left alone.
+//
+// It also writes, once, each folder library whose last write kept files'
+// text in its own tables (Kept) before records were keyed by inode as
+// text (TextInodes): files on a Samba share mounted on macOS, whose
+// inodes are above 2^63-1. Its records and shards written before keep
+// their INTEGER inodes, which search reads as they are; only the folders
+// that still hold the Studio's tables are written.
 func (b *builds) extConvertEarlier(ctx context.Context) {
 	select {
 	case <-ctx.Done():
@@ -422,6 +499,25 @@ func (b *builds) extConvertEarlier(ctx context.Context) {
 		if b.stopping.Load() || ctx.Err() != nil {
 			return
 		}
+		// A write stopped partway (a restart, a crash) is said. Where it
+		// got as far as writing the library in GUFI's format with the
+		// Studio's tables still there, it is finished now, as a library an
+		// earlier Studio left so is; otherwise Write now finishes it. One
+		// that may still be running elsewhere is left to it.
+		if b.extWriting(l.ID) {
+			// Its mark is this process's own write.
+		} else if stopped, who := markState(b.extRecordOf(l.ID).Writer); who != "" {
+			b.logLib(l.ID, fmt.Sprintf("library %s: a write in GUFI's format may still be running (%s); it is not written at start", b.libName(l.ID), who))
+			continue
+		} else if stopped {
+			if l.Kind == "folder" && !l.Building && b.extRecordOf(l.ID).Format == extdb.Prefix && hasOwnTables(l.Index) {
+				b.logLib(l.ID, fmt.Sprintf("library %s: writing it in GUFI's format stopped partway; finishing it now", b.libName(l.ID)))
+				b.extSchedule(l.ID, 0)
+			} else {
+				b.logLib(l.ID, fmt.Sprintf("library %s: writing it in GUFI's format stopped partway; Write now finishes it", b.libName(l.ID)))
+			}
+			continue
+		}
 		if l.Kind != "folder" || l.Building {
 			continue
 		}
@@ -430,10 +526,33 @@ func (b *builds) extConvertEarlier(ctx context.Context) {
 		if b.extRecordOf(l.ID).Format == extdb.Prefix {
 			b.extTextCheck(l)
 		}
-		if rec := b.extRecordOf(l.ID); rec.Format != extdb.Prefix || rec.ExtOnly || !hasOwnTables(l.Index) {
+		rec := b.extRecordOf(l.ID)
+		// Both artifacts: the Studio went back to a version that writes
+		// the earlier one (v1.235 and before) and came forward again. The
+		// write folds in what that version read (extdb.FoldEarlier), with
+		// no change to wait for. An earlier artifact alone (an update)
+		// becomes the artifact at the library's next write.
+		dir := b.extDir(l.ID)
+		if rec.Format == extdb.Prefix && exists(filepath.Join(dir, extdb.EarlierArtifactFile)) && exists(filepath.Join(dir, extdb.ArtifactFile)) {
+			b.logLib(l.ID, fmt.Sprintf("library %s: an earlier Studio wrote it since; taking what it read", b.libName(l.ID)))
+			b.extSchedule(l.ID, 0)
 			continue
 		}
-		b.logLib(l.ID, fmt.Sprintf("library %s: converted by an earlier Studio, it keeps its text in both formats; writing it in GUFI's format alone", b.libName(l.ID)))
+		if rec.Format != extdb.Prefix || !hasOwnTables(l.Index) {
+			continue
+		}
+		switch {
+		case !rec.ExtOnly:
+			b.logLib(l.ID, fmt.Sprintf("library %s: converted by an earlier Studio, it keeps its text in both formats; writing it in GUFI's format alone", b.libName(l.ID)))
+		case rec.Kept > 0 && !rec.TextInodes:
+			// Written before inodes were text in GUFI's format: the files
+			// whose inode is above 2^63-1 kept their text in the index's
+			// own tables, and go into its shards now. Only the folders
+			// that hold those tables are written (ExtOnly), once.
+			b.logLib(l.ID, fmt.Sprintf("library %s: %d files kept their text in the index's own tables when it was written in GUFI's format; writing them there now that GUFI's format keeps every inode", b.libName(l.ID), rec.Kept))
+		default:
+			continue
+		}
 		b.extSchedule(l.ID, 0)
 	}
 }
@@ -540,7 +659,23 @@ func hasShard(dir string) bool {
 	return false
 }
 
+// extWriteStep is called as extWriteFolderNow passes a step: "listed"
+// once the folders with the Studio's own tables are listed, "exported"
+// once their text is in the artifact, "filled" once its shards are in
+// place. Tests change what goes on between them.
+var extWriteStep = func(step string) {}
+
 func (b *builds) extWriteFolderNow(l extLib) error {
+	// One write of an index at a time, a Studio's or studio-remote's: a
+	// second says who holds it, and removes nothing of the first's.
+	lock, err := extdb.LockTree(l.Index)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	if lock.Missing != "" {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s", b.libName(l.ID), lock.Missing))
+	}
 	rec := b.extRecordOf(l.ID)
 	fsid := rec.Fsid
 	if fsid == "" {
@@ -558,8 +693,19 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	if err != nil {
 		return err
 	}
-	artifact := filepath.Join(dir, "ext-text.db")
-	spread := extdb.Spread{Top: filepath.Join(dir, "spread"), Prefix: extdb.Prefix, Fsid: fsidFolder(fsid)}
+	extWriteStep("listed")
+	artifact := filepath.Join(dir, extdb.ArtifactFile)
+	spread := extdb.Spread{Top: filepath.Join(dir, "spread"), Prefix: extdb.Prefix, Fsid: fsidFolder(fsid), Alone: true}
+	// The artifact an earlier Studio wrote (an update, or a step back to
+	// one and forward again) is folded into this one first.
+	earlier := filepath.Join(dir, extdb.EarlierArtifactFile)
+	fold, err := extdb.FoldEarlier(artifact, earlier, extdb.Prefix, l.Index)
+	if err != nil {
+		return err
+	}
+	if fold.Taken > 0 || fold.Dropped > 0 {
+		b.logLib(l.ID, fmt.Sprintf("library %s: an earlier Studio wrote it since; %d files' text taken from what it read, %d no longer listed dropped", b.libName(l.ID), fold.Taken, fold.Dropped))
+	}
 	// The library's embedding model: the endpoint's when one is chosen, the
 	// Studio's own otherwise. Its vectors are made in the artifact, so they
 	// go into the shards with the text; the index's own tables hold only
@@ -589,6 +735,7 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	if err != nil {
 		return err
 	}
+	extWriteStep("exported")
 	if wantModel != "" {
 		e := extdb.Embedder{Endpoint: client, ModelName: model, MaxChars: wantChars, Force: sameName, WindowFile: windowFile}
 		st, err := e.EmbedArtifact(b.ctx, artifact)
@@ -600,11 +747,20 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		}
 	}
 	// The endpoint's vectors of files the export passed by are new in the
-	// artifact too, so they are loaded as well.
-	if ex.Put > 0 || wantModel != "" {
-		if _, err := extdb.LoadSpreadSince(spread, artifact, ex.Since); err != nil {
-			return err
-		}
+	// artifact too, so they are loaded as well, as is what the earlier
+	// artifact gave.
+	since := ex.Since
+	if fold.Load > 0 {
+		since = min(since, fold.Since)
+	}
+	// Loaded always: the tree records what it may lack (a write stopped
+	// partway), and a load with nothing to put writes nothing.
+	ls, err := extdb.LoadSpreadSince(spread, artifact, since)
+	if ls.Note != "" {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s", b.libName(l.ID), ls.Note))
+	}
+	if err != nil {
+		return err
 	}
 	// Before the shards are written, so the folders they are written from
 	// no longer hold the old model's rows.
@@ -622,8 +778,20 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 			return own || !hasShard(d)
 		}
 	}
+	// Shards already in place (a write stopped partway, a write again) are
+	// kept where each is proven whole and what would be written now; the
+	// vectors of another model are not compared, so a change writes all.
+	opts.Keep = !changed
 	sh, err := extdb.FillShardsWith(spread, l.Index, fsid, opts)
 	if err != nil {
+		return err
+	}
+	extWriteStep("filled")
+	if sh.Reused > 0 {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %d of its %d shards were already in place, whole and as they would be written; kept", b.libName(l.ID), sh.Reused, sh.Shards))
+	}
+	// Its records are in the artifact, the spread tree and the shards.
+	if err := extdb.RemoveEarlier(earlier); err != nil {
 		return err
 	}
 	b.markExt(l.ID, fsid, sh)
@@ -666,9 +834,20 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 	for d := range owns {
 		dirs = append(dirs, d)
 	}
-	keep, held := extdb.Droppable(l.Index, dirs, ex)
+	keep, held, unread := extdb.Droppable(l.Index, dirs, ex)
 	for d, why := range held {
 		b.log(fmt.Sprintf("library %s: %s keeps its text in the index's own tables: %s", b.libName(l.ID), orStr(extdb.IndexRel(l.Index, d), "its top folder"), why))
+	}
+	// Folders listed before the export but not read in it (unreadable
+	// for a moment): their text is not in the artifact, so they keep it.
+	if len(unread) > 0 {
+		sort.Strings(unread)
+		first := orStr(extdb.IndexRel(l.Index, unread[0]), "its top folder")
+		if len(unread) == 1 {
+			b.logLib(l.ID, fmt.Sprintf("library %s: 1 folder keeps its text in the index's own tables: the write could not read it (%s); the next write moves it", b.libName(l.ID), first))
+		} else {
+			b.logLib(l.ID, fmt.Sprintf("library %s: %d folders keep their text in the index's own tables: the write could not read them (the first: %s); the next write moves it", b.libName(l.ID), len(unread), first))
+		}
 	}
 	// A db.db replaced since it was read (a sync that swapped its folder)
 	// holds text not written to the shards yet: it is left for the next
@@ -685,7 +864,10 @@ func (b *builds) extWriteFolderNow(l extLib) error {
 		vecs = vecs || o.tables["gvec"]
 	}
 	sort.Strings(dbs)
-	n, derr := extdb.DropStudioTables(b.ctx, opts.GufiSqlite3, dbs, drop)
+	n, busy, derr := extdb.DropStudioTables(b.ctx, opts.GufiSqlite3, dbs, drop)
+	if len(busy) > 0 {
+		b.logLib(l.ID, fmt.Sprintf("library %s: %s (the first: %s)", b.libName(l.ID), extdb.BusyNote(len(busy)), orStr(extdb.IndexRel(l.Index, filepath.Dir(busy[0])), "its top folder")))
+	}
 	rec = b.extRecordOf(l.ID)
 	rec.ExtOnly = true
 	rec.Dropped += n
@@ -764,6 +946,11 @@ type extdbLibrary struct {
 	ExtOnly bool `json:"extOnly,omitempty"`
 	// Kept counts the files whose text stays in its index's own tables.
 	Kept int `json:"kept,omitempty"`
+	// Stopped: a write stopped partway (extStoppedNote). Running: a write
+	// that may still be running elsewhere, by whom; Write now waits for
+	// it, and Write anyway does not.
+	Stopped string `json:"stopped,omitempty"`
+	Running string `json:"running,omitempty"`
 }
 
 // extdbStatus is GET /api/extdb: where each library's GUFI index and
@@ -781,7 +968,7 @@ func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
 		e := extdbLibrary{ID: l.ID, Label: l.Label, Kind: l.Kind, Index: l.Index, Spread: filepath.Join(dir, "spread"),
 			ExtTree: filepath.Join(dir, "spread", extdb.Prefix), Format: extdb.LegacyPrefix, Writing: b.extWriting(l.ID) || b.texts.isReading(l.ID),
 			Building: l.Building}
-		e.Artifact = filepath.Join(dir, "ext-text.db")
+		e.Artifact = filepath.Join(dir, extdb.ArtifactFile)
 		if l.Kind == "bucket" {
 			e.Artifact, _ = s.bucketTextPaths(l.ID)
 		}
@@ -790,6 +977,13 @@ func (s *Service) extdbStatus(w http.ResponseWriter, r *http.Request) error {
 			e.ExtOnly, e.Kept = rec.ExtOnly, rec.Kept
 		} else if rec.Error != "" {
 			e.Error = rec.Error
+		}
+		if !e.Writing {
+			if stopped, who := markState(rec.Writer); stopped {
+				e.Stopped = extStoppedNote
+			} else {
+				e.Running = who
+			}
 		}
 		libs = append(libs, e)
 	}
@@ -841,6 +1035,26 @@ func (s *Service) extdbWrite(w http.ResponseWriter, r *http.Request) error {
 	}
 	if l.Building {
 		return apierr.New(409, "%s is being built; it is written when its build ends.", l.Label)
+	}
+	// Write anyway: {"anyway": true} writes it though another write may
+	// still be running.
+	var body struct {
+		Anyway bool `json:"anyway"`
+	}
+	json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body)
+	if !b.extWriting(id) {
+		if _, who := markState(b.extRecordOf(id).Writer); who != "" && !body.Anyway {
+			return apierr.New(409, "Writing may still be running: %s. Write anyway starts a second write; two at once can damage the index.", who)
+		}
+	}
+	if body.Anyway {
+		x := &b.ext
+		x.mu.Lock()
+		if x.anyway == nil {
+			x.anyway = map[string]bool{}
+		}
+		x.anyway[id] = true
+		x.mu.Unlock()
 	}
 	b.extSchedule(id, 0)
 	return writeJSON(w, map[string]any{"writing": true})

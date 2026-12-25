@@ -61,6 +61,16 @@ var chatReadTools = map[string]bool{
 	"use_skill": true,
 }
 
+// endpointSendsOn are the Studio tools that send what they are given to a
+// model of the Studio's own, not the chat's: a chat on the person's own
+// endpoint (pwcode/endpointdaemon.go) does not run them, and the reason is
+// its answer. The other Studio tools read and write the library and the
+// platform and send no text to a model.
+var endpointSendsOn = map[string]string{
+	"suggest_labels": "the Studio's model, which reads the files it labels",
+	"delegate":       "a new piko session on ACTIVATE",
+}
+
 // chatDelegateTools are the agent tools a person's pw code chat gets: delegate,
 // which starts a delegated pw code session in a library folder through the
 // same path as the Studio assistant's call, and the tools that list and
@@ -182,6 +192,10 @@ type mcpCheck struct {
 	Unknown bool
 	Tools   int
 	Detail  string
+	// Stalled is piko not answering as it was asked (pwcode.DaemonError
+	// Unreached): nothing is known of the tools, and the message waits for
+	// piko, with Retry, never going to the Studio assistant.
+	Stalled error
 }
 
 // mcpServersOf is a session's MCP servers.
@@ -248,6 +262,9 @@ func ensureStudioMCP(ctx context.Context, c pwcode.Client, id string, want []str
 			var de *pwcode.DaemonError
 			if errors.As(err, &de) && de.Status == http.StatusNotFound {
 				return mcpCheck{OK: true, Unknown: true}
+			}
+			if _, ok := unreached(err); ok {
+				return mcpCheck{Detail: "piko did not answer: " + err.Error(), Stalled: err}
 			}
 			return mcpCheck{Detail: "piko did not say how its MCP servers stand: " + err.Error()}
 		}
@@ -398,6 +415,9 @@ func (m *Module) chatToolCtx(r *http.Request, conv string) (ToolCtx, *conversati
 // chatToolOff says why the person's chat does not let pw code call name
 // (a kind of tool they switched off), or "".
 func (m *Module) chatToolOff(name string, link *conversations.PWCodeLink) string {
+	if link != nil && link.Endpoint != "" && endpointSendsOn[name] != "" {
+		return "This chat runs on the person's own endpoint " + link.Endpoint + ", and " + name + " would send its text to another model (" + endpointSendsOn[name] + "), so it did not run. Say so: the person can move the chat to an ACTIVATE model with the model picker to use it."
+	}
 	if link == nil || link.Tools == nil {
 		return ""
 	}

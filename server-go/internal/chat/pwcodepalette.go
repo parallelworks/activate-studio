@@ -218,7 +218,9 @@ func (m *Module) learnAtStart(r *http.Request, c pwcode.Client, l *conversations
 	own := r.WithContext(ctx)
 	m.pw.bg.Go(func() {
 		defer cancel()
-		if machine == directMachine {
+		// A chat on an endpoint never has the account's daemon asked: its
+		// release is what is known of this computer's already.
+		if machine == directMachine && l.Endpoint == "" {
 			_, _ = m.pwcodeHereCached(ctx, own)
 		}
 		version := m.releaseOn(own, machine)
@@ -276,7 +278,7 @@ func (m *Module) startPalette(w http.ResponseWriter, r *http.Request) error {
 	}
 	client, err := m.machineTarget(r, machine)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	if q.Get("own") != "" {
 		return reqbody.OK(w, startListed(nil, m.ownList(r, machine), nil))

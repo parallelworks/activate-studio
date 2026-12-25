@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 )
 
 // StoredDims is how many floats ext_vectors stores per vector: a model's
@@ -376,6 +377,7 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 		return st, err
 	}
 	if len(parts) == 0 {
+		a.db.QueryRow("SELECT count(*) FROM studio_vectors WHERE vector_model_name = ?", e.ModelName).Scan(&st.Chunks)
 		a.Close()
 		return st, nil
 	}
@@ -394,10 +396,10 @@ func (e Embedder) EmbedArtifact(ctx context.Context, artifact string) (EmbedStat
 		return st, err
 	}
 	name, mech := quote(e.ModelName), quote(Mechanism)
-	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'passage_step', %d, 'cut', %s, 'pooling', %s, 'model_file', %s)",
+	prov := fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', '"+VectorsMetric+"', 'embedded_chars', %d, 'passage_step', %d, 'cut', %s, 'pooling', %s, 'model_file', %s)",
 		name, e.Dims, StoredDims, win.Cap, win.Step, quote(embed.CutVersion(win)), quote(e.pooling()), quote(e.Model))
 	if head {
-		prov = fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', 'cosine', 'embedded_chars', %d, 'pooling', %s, 'model_file', %s)",
+		prov = fmt.Sprintf("json_object('model_name', %s, 'native_dimensions', %d, 'stored_dimensions', %d, 'normalized', json('true'), 'distance_metric', '"+VectorsMetric+"', 'embedded_chars', %d, 'pooling', %s, 'model_file', %s)",
 			name, e.Dims, StoredDims, win.Cap, quote(e.pooling()), quote(e.Model))
 	}
 	err = runSqlite3(ctx, e.GufiSqlite3, artifact,
@@ -438,40 +440,62 @@ type ShardVectors struct {
 // folders' shards never use.
 func vecChunkSize(n int) int { return min(1024, max(8, (n+7)/8*8)) }
 
-// VecShards makes ext_vectors in shards written with their vectors in
-// studio_vectors (FillShardsWith), and drops studio_vectors, leaving each
-// with GUFI's schema alone. bin is gufi_sqlite3.
+// VecShards makes ext_vectors in waiting shards written with their vectors
+// in studio_vectors (FillShardsWith), and drops studio_vectors, leaving
+// each with GUFI's schema alone, in one gufi_sqlite3 (bin). It writes them
+// with no journal: a shard it fails in is to be written again, never put
+// in place.
 func VecShards(ctx context.Context, bin string, shards []ShardVectors) error {
 	if len(shards) == 0 {
 		return nil
 	}
+	// Each shard's chunk size is given in the declaration of its metric: a
+	// schema without it (exactly once) would make every shard reserve
+	// vec0's default, so no vectors are written.
+	if n := strings.Count(VectorsSchema, vectorsDecl); n != 1 {
+		return fmt.Errorf("extdb: ext_vectors' schema (vectors.sql) declares %q %d times, not once, so no shard's vectors are written", vectorsDecl, n)
+	}
 	var stmts []string
 	for _, f := range shards {
-		// Each shard is attached as d; the schema's statements name it.
-		schema := strings.Replace(VectorsSchema, "CREATE VIRTUAL TABLE IF NOT EXISTS ext_vectors ", "CREATE VIRTUAL TABLE IF NOT EXISTS d.ext_vectors ", 1)
-		schema = strings.Replace(schema, "CREATE VIEW IF NOT EXISTS ext_vectors_v ", "CREATE VIEW IF NOT EXISTS d.ext_vectors_v ", 1)
-		schema = strings.Replace(schema, "distance_metric=cosine", fmt.Sprintf("distance_metric=cosine, chunk_size=%d", vecChunkSize(f.Vectors)), 1)
-		stmts = append(stmts,
-			"ATTACH "+quote(f.Path)+" AS d;",
-			"BEGIN; "+schema+
-				" CREATE TEMP TABLE c AS SELECT asset_id, chunk_sequence, page_start, content FROM d.ext_bm25;"+
-				" CREATE INDEX temp.c_a ON c (asset_id, chunk_sequence);"+
-				" INSERT INTO d.ext_vectors (inode, mtime, extra_info, outer_file_uuid, asset_id, embedding_id, chunk_id, vector_mechanism, vector_model_name,"+
-				" vector_native_dimensions, vector_stored_dimensions, page_number, chunk_content, embedding)"+
-				" SELECT a.inode, a.mtime, a.extra_info, v.outer_file_uuid, v.asset_id, row_number() OVER (ORDER BY v.asset_id, v.chunk_id, v.passage), v.chunk_id,"+
-				fmt.Sprintf(" v.vector_mechanism, v.vector_model_name, v.vector_native_dimensions, %d, c.page_start, coalesce(v.chunk_content, c.content),", StoredDims)+
-				// || makes text of blobs; hex and unhex keep the bytes.
-				fmt.Sprintf(" vec_f32(unhex(hex(v.embedding) || hex(zeroblob(4 * (%d - v.vector_native_dimensions)))))", StoredDims)+
-				" FROM d.studio_vectors v JOIN d.ext_assets a ON a.asset_id = v.asset_id AND a.outer_file_uuid = v.outer_file_uuid"+
-				// passage -1 is a folder library's own passage, whose
-				// chunk_id is its gchunk sequence, not an ext_bm25 chunk.
-				" LEFT JOIN temp.c ON c.asset_id = v.asset_id AND c.chunk_sequence = v.chunk_id AND v.passage >= 0"+
-				" WHERE v.chunk_content IS NOT NULL OR c.asset_id IS NOT NULL;"+
-				" DROP TABLE d.studio_vectors; DROP TABLE temp.c; COMMIT;",
-			// studio_vectors' pages are given back.
-			"VACUUM d;",
-			"DETACH d;",
-		)
+		stmts = append(stmts, vecStatements(f)...)
 	}
 	return runSqlite3(ctx, bin, ":memory:", stmts...)
+}
+
+// vecStatements are the statements that give one waiting shard its
+// ext_vectors, in VecShards' one gufi_sqlite3, each an argument of it.
+func vecStatements(f ShardVectors) []string {
+	// Each shard is attached as d; the schema's statements name it.
+	schema := strings.Replace(VectorsSchema, "CREATE VIRTUAL TABLE IF NOT EXISTS ext_vectors ", "CREATE VIRTUAL TABLE IF NOT EXISTS d.ext_vectors ", 1)
+	schema = strings.Replace(schema, "CREATE VIEW IF NOT EXISTS ext_vectors_v ", "CREATE VIEW IF NOT EXISTS d.ext_vectors_v ", 1)
+	schema = strings.Replace(schema, vectorsDecl, fmt.Sprintf("%s, chunk_size=%d", vectorsDecl, vecChunkSize(f.Vectors)), 1)
+	return []string{
+		// A waiting shard nobody reads before its rename, which the
+		// fill syncs first: no journal and no syncs of its own (ten
+		// fsyncs a shard otherwise). A run that fails in it leaves it
+		// to be written again (FillShardsWith).
+		"ATTACH " + quote(f.Path) + " AS d; PRAGMA d.journal_mode = OFF; PRAGMA d.synchronous = OFF;",
+		"BEGIN; " + schema +
+			" CREATE TEMP TABLE c AS SELECT asset_id, chunk_sequence, page_start, content FROM d.ext_bm25;" +
+			" CREATE INDEX temp.c_a ON c (asset_id, chunk_sequence);" +
+			" INSERT INTO d.ext_vectors (inode, mtime, extra_info, outer_file_uuid, asset_id, embedding_id, chunk_id, vector_mechanism, vector_model_name," +
+			" vector_native_dimensions, vector_stored_dimensions, page_number, chunk_content, embedding)" +
+			" SELECT " + gufi.InodeText("a.inode") + ", a.mtime, a.extra_info, v.outer_file_uuid, v.asset_id, row_number() OVER (ORDER BY v.asset_id, v.chunk_id, v.passage), v.chunk_id," +
+			fmt.Sprintf(" v.vector_mechanism, v.vector_model_name, v.vector_native_dimensions, %d, c.page_start, coalesce(v.chunk_content, c.content),", StoredDims) +
+			// || makes text of blobs; hex and unhex keep the bytes.
+			fmt.Sprintf(" vec_f32(unhex(hex(v.embedding) || hex(zeroblob(4 * (%d - v.vector_native_dimensions)))))", StoredDims) +
+			" FROM d.studio_vectors v JOIN d.ext_assets a ON a.asset_id = v.asset_id AND a.outer_file_uuid = v.outer_file_uuid" +
+			// passage -1 is a folder library's own passage, whose
+			// chunk_id is its gchunk sequence, not an ext_bm25 chunk.
+			" LEFT JOIN temp.c ON c.asset_id = v.asset_id AND c.chunk_sequence = v.chunk_id AND v.passage >= 0" +
+			" WHERE v.chunk_content IS NOT NULL OR c.asset_id IS NOT NULL;" +
+			// Each file's provenance says what this shard's vectors
+			// were declared with, whatever its record said before.
+			" UPDATE d.ext_assets SET indexing_provenance = json_set(indexing_provenance, '$.semantic.distance_metric', " + declaredMetric + ")" +
+			" WHERE CASE WHEN json_valid(indexing_provenance) THEN json_type(indexing_provenance, '$.semantic') = 'object' END;" +
+			" DROP TABLE d.studio_vectors; DROP TABLE temp.c; COMMIT;",
+		// studio_vectors' pages are given back.
+		"VACUUM d;",
+		"DETACH d;",
+	}
 }

@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -183,22 +183,15 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 		res.event("error", reqbody.O("message", msg, "kind", kind))
 		return nil
 	}
-	content := ""
-	for i := len(body.Messages) - 1; i >= 0; i-- {
-		var mm struct {
-			Role    string `json:"role"`
-			Content any    `json:"content"`
-		}
-		if json.Unmarshal(body.Messages[i], &mm) == nil && mm.Role == "user" {
-			content, _ = mm.Content.(string)
-			break
-		}
-	}
 	owner := ""
 	if u := user(r); u != nil {
 		owner = u.Username
 	}
-	m.Conv.RecordUserTurn(convID, deref(body.UserMessageID), content, body.ParentMessageID, owner)
+	// The person's messages this turn brings are kept, and go to the
+	// harness as one message, in their order a blank line apart.
+	own, kept := m.recordTurn(r, convID, body, owner)
+	content, _, with := m.together(convID, deref(body.UserMessageID), own, kept)
+	turnIDs := append(with, deref(body.UserMessageID))
 	if strings.TrimSpace(content) == "" {
 		return fail("There is no message for "+in.Name+" to answer.", "harness")
 	}
@@ -275,7 +268,7 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	if fresh {
 		link.Session, link.LastMessage, link.ScopeNote = s.ID(), "", ""
 	}
-	text := m.harnessText(r, c, link, scope, content, deref(body.UserMessageID), fresh)
+	text := m.harnessText(r, c, link, scope, content, turnIDs, fresh)
 	link.ScopeNote = scope
 	m.Conv.UpdateHarness(convID, in.ID, func(l *conversations.HarnessLink) {
 		if fresh {
@@ -287,15 +280,37 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	before, _ := s.Files(ctx)
 	turn, err := s.Send(ctx, harness.Message{Text: text, Agent: agent.ID})
 	if err == nil {
-		halt := context.AfterFunc(ctx, func() {
+		// Stop asks the harness first, and the Studio stops following
+		// the turn only once it has stopped: a refused Stop leaves the
+		// reply running, with its Stop, to be pressed again.
+		var told atomic.Bool
+		if lt := m.live.get(convID); lt != nil {
+			lt.setStopper(func(sctx context.Context) error {
+				if err := s.Cancel(sctx, turn); err != nil {
+					return errors.New(refusedBy(in.Name, err))
+				}
+				told.Store(true)
+				return nil
+			})
+		}
+		tell := func() {
+			if told.Load() {
+				return
+			}
 			cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if err := s.Cancel(cctx, turn); err != nil {
 				m.A.Log.Warn("an outside harness's turn could not be stopped", "harness", in.ID, "err", err.Error())
 			}
-		})
+		}
+		halt := context.AfterFunc(ctx, tell)
 		err = s.Follow(ctx, turn, t.handle)
-		halt()
+		// Follow may see the Stop and return before ctx starts tell, and
+		// halt then keeps it from starting: the harness is told here, or
+		// its turn would run on.
+		if halt() && ctx.Err() != nil {
+			go tell()
+		}
 	}
 	if err != nil {
 		t.failed(ctx, err.Error())
@@ -377,7 +392,7 @@ func (m *Module) harnessFolder(r *http.Request, id, convID, message string, link
 // harnessText is the message as the harness gets it: what the Studio is, to
 // a new session; the chat's scope where it changed; the turns it has not
 // seen; and what the person wrote.
-func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, link *conversations.HarnessLink, scope, content, msgID string, fresh bool) string {
+func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, link *conversations.HarnessLink, scope, content string, turnIDs []string, fresh bool) string {
 	var b strings.Builder
 	if fresh {
 		if in := m.mcpInstructions(m.harnessTools(r), true, true); in != "" {
@@ -390,7 +405,7 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 		}
 		b.WriteString(scope + "\n\n")
 	}
-	before := contextBetween(c, link.LastMessage, "", msgID)
+	before := contextBetween(c, link.LastMessage, "", turnIDs...)
 	if before == "" && b.Len() > 0 {
 		before = "The person's message:\n\n"
 	}

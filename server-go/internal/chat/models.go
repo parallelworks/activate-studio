@@ -16,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
@@ -163,9 +164,13 @@ func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *ht
 				}
 				text := "Your provider key is locked or rejected by " + host + "."
 				if unlock != nil {
-					text += " Unlock it here and reload: " + *unlock
+					// Model access shows the provider's link, with a Re-check.
+					text += " Unlock it here and reload: " + *unlock + " The Settings, Model access page shows the same link and a Re-check."
+				} else {
+					// The key is put right where it is kept, as piko's
+					// install dialog says too.
+					text += " Put the right key in Settings, Accounts."
 				}
-				text += " The Settings, Model access page shows the same link and a Re-check."
 				return nil, &listingReply{reqbody.O("models", objs(sidecar), "unreachableSessions", []any{}, "error", text)}
 			}
 			if rejected401Re.MatchString(msg) {
@@ -734,6 +739,11 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		default:
 			return apierr.New(400, "which is endpoint or activate")
 		}
+		// The person removed the Studio's endpoint: piko's entry of it goes
+		// too.
+		if which != "activate" && owner == modelkeys.SingleOwner {
+			m.removePikoEndpoint()
+		}
 		m.LLM.InvalidateProbes()
 		m.listings.clear()
 		m.A.Providers.ForgetCredential(owner)
@@ -857,5 +867,13 @@ func (m *Module) suggestions(w http.ResponseWriter, r *http.Request) error {
 	if c == nil {
 		return reqbody.OK(w, reqbody.O("after", nil, "suggestions", []any{}))
 	}
-	return reqbody.OK(w, SuggestNext(c))
+	label := func(id string) string {
+		if m.Corpus != nil && m.Corpus.Reg != nil {
+			if l, err := m.Corpus.Reg.Get(id, m.primaryLabel(), libraries.ViewerOf(userID(r))); err == nil && l.Label != "" {
+				return l.Label
+			}
+		}
+		return id
+	}
+	return reqbody.OK(w, SuggestNext(c, label))
 }

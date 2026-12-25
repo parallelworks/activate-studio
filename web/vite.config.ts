@@ -72,6 +72,8 @@ function shellWorker(): Plugin {
   }
 }
 
+const SUPPORTED = { 'top-level-await': true, 'logical-assignment': true }
+
 export default defineConfig({
   plugins: [react(), pdfjsAssets(), novncLicenses(), shellWorker()],
   // The parser loads parseWorkflow.wasm from beside its own module (since
@@ -83,8 +85,14 @@ export default defineConfig({
   // (Safari 15 and the macOS 14 window, current WebKitGTK, Chromium 89);
   // the module is in the viewer's own chunk, loaded when a desktop first
   // shows, so the rest of the app does not depend on it.
-  esbuild: { supported: { 'top-level-await': true } },
-  optimizeDeps: { exclude: ['@parallelworks/workflow-parser'], esbuildOptions: { supported: { 'top-level-await': true } } },
+  // Logical assignment (||=, ??=, &&=) is kept as written: every engine
+  // with top-level await has it. Lowered, esbuild 0.25's minifier drops the
+  // declaration of a variable whose only uses are in one, so xterm's
+  // requestMode threw "n is not defined" when a program asked the terminal
+  // a mode (DECRQM), and the terminal drew nothing more.
+  // scripts/check-bundle.mjs fails the build's check on that shape.
+  esbuild: { supported: SUPPORTED },
+  optimizeDeps: { exclude: ['@parallelworks/workflow-parser'], esbuildOptions: { supported: SUPPORTED } },
   server: {
     port: 5173,
     proxy: {

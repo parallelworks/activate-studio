@@ -5,6 +5,7 @@ import path from 'node:path'
 import { GUFI_BIN, GUFI_INDEX, INDEX_BASE, gufiAvailable, gufiEnv, gufiIndexAvailable } from './config.js'
 import { onUserLibraryRemoved, REMOTE_PREFIX, remoteIndexRoot, remoteQuery, remoteQueryMany, remoteTarget } from './userLibraries.js'
 import { execRun, gufiSource, noteGufi } from './gufiTrace.js'
+import { inodeJoin } from './inode.js'
 import { withoutProvenance } from './textCleanup.js'
 import { ONNX_MODEL_ID, embedQueries, isOnnxModel, onnxModelPresent } from './embedWorker.js'
 
@@ -750,7 +751,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
     ext.push(
       `INSERT INTO t SELECT 'f', bm25(ext_bm25_by_file), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') ` +
-      `FROM extdb.ext_bm25_by_file JOIN ${entries} e ON CAST(binode AS INT64) = e.inode AND CAST(bmtime AS INT64) = e.mtime ` +
+      `FROM extdb.ext_bm25_by_file JOIN ${entries} e ON ${inodeJoin('binode', 'bmtime', 'e.inode', 'e.mtime')} ` +
       `WHERE ext_bm25_by_file MATCH ${q(expr)}${and('e.')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
   }
   if (external && vecs.length) {
@@ -758,7 +759,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
       `INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(substr(x.chunk_content, 1, ${PASSAGE_CHARS}), char(10), ' '), char(13), ' ') ` +
       `FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat ` +
-      `JOIN ${entries} e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime ` +
+      `JOIN ${entries} e ON ${inodeJoin('x.vinode', 'x.vmtime', 'e.inode', 'e.mtime')} ` +
       `WHERE length(x.embedding) >= 1536${and('e.')} ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`)
   }
   // GUFI's common external schema (ext_assets, the fts5 table ext_bm25 and
@@ -772,7 +773,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
     common.push(
       `INSERT INTO t SELECT 'f', bm25(ext_bm25), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') ` +
-      `FROM extdb.ext_bm25 JOIN ${entries} e ON CAST(ext_bm25.inode AS INT64) = e.inode AND CAST(ext_bm25.mtime AS INT64) = e.mtime ` +
+      `FROM extdb.ext_bm25 JOIN ${entries} e ON ${inodeJoin('ext_bm25.inode', 'ext_bm25.mtime', 'e.inode', 'e.mtime')} ` +
       `WHERE ext_bm25 MATCH ${q(expr)}${and('e.')} ORDER BY 2, 3 LIMIT ${lim.wordsPerDir};`)
   }
   if (external && vecs.length) {
@@ -780,7 +781,7 @@ export function onePassStages(queryText: string, lim: WalkLimits, roots: string[
       `INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, length(qv.qe)), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ` +
       `replace(replace(substr(x.chunk_content, 1, ${PASSAGE_CHARS}), char(10), ' '), char(13), ' ') ` +
       `FROM extdb.ext_vectors x JOIN qv ON x.vector_model_name LIKE qv.pat ` +
-      `JOIN ${entries} e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime ` +
+      `JOIN ${entries} e ON ${inodeJoin('x.inode', 'x.mtime', 'e.inode', 'e.mtime')} ` +
       `WHERE x.vector_native_dimensions * 4 = length(qv.qe)${and('e.')} ORDER BY 2, 3 LIMIT ${lim.vectorsPerDir};`)
   }
   if (studioVecs) {

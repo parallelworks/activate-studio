@@ -182,6 +182,10 @@ func (s *Store) Disabled() bool { return s.disabled() }
 
 func (s *Store) onDisk(sub string) bool { return sub == SingleOwner && !s.authEnabled() }
 
+// KeepsOnDisk reports whether sub's keys are kept on this computer (sealed,
+// in the Studio's folder), not only held while the Studio runs.
+func (s *Store) KeepsOnDisk(sub string) bool { return s.onDisk(sub) }
+
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 func expired(isoTime *string, now time.Time) bool {

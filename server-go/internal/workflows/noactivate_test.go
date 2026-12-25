@@ -45,7 +45,7 @@ func noActivateCall(t *testing.T, f *fixture, net *hosts, cliLog string) {
 		}
 	}
 	f.r.Runs.RecordRun(runs.RecordInput{Slug: "run-1", Workflow: "hello", Owner: sp("alex"), OwnerID: sp("u1")})
-	f.r.Runs.Stop()
+	f.stopWatching()
 	if calls := f.cliCalls(); len(calls) != 0 {
 		t.Errorf("the pw CLI ran: %v", calls)
 	}

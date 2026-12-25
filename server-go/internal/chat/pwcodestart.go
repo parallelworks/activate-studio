@@ -537,6 +537,21 @@ func (m *Module) ownStartMode(ctx context.Context, r *http.Request, deployed str
 	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
 }
 
+// endpointStartMode is ownStartMode for a chat on an endpoint, from the
+// endpoint daemon's status.
+func endpointStartMode(ctx context.Context, t *pwTarget, deployed string) string {
+	s := pwSites()
+	if s == nil || t.client == nil {
+		return deployed
+	}
+	st := s.Daemon.Status(ctx, t.client)
+	if st == nil {
+		return deployed
+	}
+	ceiling, _ := remoteCeiling(st)
+	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
+}
+
 // takesMode says whether mach's pw code lists mode; one that lists none is
 // older than auto.
 func takesMode(mach *jsonv.Object, mode string) bool {
@@ -698,11 +713,11 @@ func (m *Module) startHere(r *http.Request) <-chan *pwHere {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	// A request of its own: resolving the viewer writes to the request.
 	own := r.WithContext(ctx)
-	go func() {
+	m.pw.bg.Go(func() {
 		defer cancel()
 		h, _ := m.pwcodeHereCached(ctx, own)
 		got <- h
-	}()
+	})
 	go func() {
 		select {
 		case h := <-got:
@@ -774,7 +789,7 @@ func (m *Module) startDirectories(w http.ResponseWriter, r *http.Request) error 
 	}
 	client, err := m.machineTarget(r, machine)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	listsItself := machine != directMachine
 	if !listsItself {
@@ -785,13 +800,13 @@ func (m *Module) startDirectories(w http.ResponseWriter, r *http.Request) error 
 	if !listsItself {
 		v, err := m.listFolder(r, q.Get("path"), q.Get("filter"))
 		if err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 		return reqbody.OK(w, v)
 	}
 	v, err := client.Call(r.Context(), http.MethodGet, "/v1/directories?"+url.Values{"path": {q.Get("path")}, "filter": {q.Get("filter")}}.Encode(), nil, 30*time.Second)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	return reqbody.OK(w, v)
 }

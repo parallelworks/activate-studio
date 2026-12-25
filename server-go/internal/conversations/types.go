@@ -297,12 +297,37 @@ type Message struct {
 	// Unsent is a message of the person's that did not reach the pw code
 	// it was for: no session is told of it as a turn it missed.
 	Unsent bool
+	// UnsentIn is the turn an Unsent message was in: the id of that turn's
+	// own message (its own id for that message). Only a Retry of that turn
+	// sends it again.
+	UnsentIn string
+	// SentAgainAs is the id of the copy of an Unsent message that a Retry
+	// sent at the end of the chat, after the messages that followed it.
+	SentAgainAs string
+	// Dismissed is an Unsent message the person put away: the session's
+	// view offers it no more, on any browser, and it stays in the chat.
+	Dismissed bool
+	// NotSent is set on read only (WithUnanswered): an Unsent message sent
+	// again at the end of the chat, which stays where it was as history.
+	NotSent bool
+	// Attachments are the files a message of the person's came with, as
+	// the page shows them: [{id, filename, contentType, size, uploadedAt}].
+	Attachments json.RawMessage
+	// PikoTurn is the piko turn a message of the person's began or was
+	// part of, by piko's id for it: what the session's history is read
+	// against (FillPikoTurn).
+	PikoTurn string
+	// PikoMessage is piko's id for the message of the person's a turn
+	// began with, as the turn's user_message event named it: piko's
+	// history names no turn on a message of the person's, so a turn is
+	// found there by it.
+	PikoMessage string
 
 	// Extra is the stored message's other fields and key order.
 	Extra Extra
 }
 
-var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent")
+var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "sentAgainAs", "dismissed", "notSent", "attachments", "pikoTurn", "pikoMessage")
 
 // Text is the content, ” for null.
 func (m *Message) Text() string {
@@ -355,6 +380,27 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	}
 	if m.Unsent {
 		_ = o.SetValue("unsent", true)
+		if m.UnsentIn != "" {
+			_ = o.SetValue("unsentIn", m.UnsentIn)
+		}
+		if m.SentAgainAs != "" {
+			_ = o.SetValue("sentAgainAs", m.SentAgainAs)
+		}
+		if m.Dismissed {
+			_ = o.SetValue("dismissed", true)
+		}
+	}
+	if m.NotSent {
+		_ = o.SetValue("notSent", true)
+	}
+	if len(m.Attachments) > 0 {
+		o.Set("attachments", m.Attachments)
+	}
+	if m.PikoTurn != "" {
+		_ = o.SetValue("pikoTurn", m.PikoTurn)
+	}
+	if m.PikoMessage != "" {
+		_ = o.SetValue("pikoMessage", m.PikoMessage)
 	}
 	return jsonobj.Marshal(m.Extra.apply(o))
 }
@@ -378,14 +424,23 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		Parts             []Part          `json:"parts"`
 		FinishReason      string          `json:"finishReason"`
 		Unsent            bool            `json:"unsent"`
+		UnsentIn          string          `json:"unsentIn"`
+		SentAgainAs       string          `json:"sentAgainAs"`
+		Dismissed         bool            `json:"dismissed"`
+		Attachments       json.RawMessage `json:"attachments"`
+		PikoTurn          string          `json:"pikoTurn"`
+		PikoMessage       string          `json:"pikoMessage"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	*m = Message{ID: raw.ID, Role: raw.Role, Content: raw.Content, ParentID: raw.ParentID, Timestamp: raw.Timestamp, Model: raw.Model, HasModel: o.Has("model"),
-		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent}
+		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, SentAgainAs: raw.SentAgainAs, Dismissed: raw.Unsent && raw.Dismissed, PikoTurn: raw.PikoTurn, PikoMessage: raw.PikoMessage}
 	if t := bytes.TrimSpace(raw.TokensUsed); len(t) > 0 && string(t) != "null" {
 		m.TokensUsed = append(json.RawMessage(nil), t...)
+	}
+	if a := bytes.TrimSpace(raw.Attachments); len(a) > 0 && string(a) != "null" {
+		m.Attachments = append(json.RawMessage(nil), a...)
 	}
 	if m.Model != nil {
 		// What answered, by its name since the rename.
@@ -501,7 +556,15 @@ type PWCodeLink struct {
 	// Relay: the session runs on another of the person's machines and
 	// the chat drives it through the platform's relay as them, so it
 	// stays where it is (Site is then pwcode.RelaySite(Machine)).
-	Relay       bool   `json:"relay,omitempty"`
+	Relay bool `json:"relay,omitempty"`
+	// Endpoint is the endpoint of piko's list the session is on, by name,
+	// where the Studio's endpoint daemon holds it: the chat stays there,
+	// whatever the Studio's sign-in becomes, until the person picks
+	// another model in it.
+	Endpoint string `json:"endpoint,omitempty"`
+	// EndpointURL is the endpoint's address the chat is sent to: where its
+	// session was made, or where the person said to go on.
+	EndpointURL string `json:"endpointUrl,omitempty"`
 	Machine     string `json:"machine,omitempty"`
 	MachineName string `json:"machineName,omitempty"`
 	// HostOf is the machine a relayed chat started on, a resource, when the

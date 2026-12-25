@@ -609,12 +609,18 @@ func (f *signInFixture) row(who, id string) map[string]any {
 	return nil
 }
 
+// wait gives a library's row once its build has ended. The job is asked
+// first and the row read after: a row read before it may be the one from
+// before the build began, and a build that ends at once (a listing that
+// fails at its start) ends between the two.
 func (f *signInFixture) wait(who, id string) map[string]any {
 	f.t.Helper()
 	for range 600 {
-		if l := f.row(who, id); l != nil && f.s.builds.jobOf(id) == nil {
-			if st := l["build"].(map[string]any)["state"]; st == "ready" || st == "failed" {
-				return l
+		if f.s.builds.jobOf(id) == nil {
+			if l := f.row(who, id); l != nil {
+				if st := l["build"].(map[string]any)["state"]; st == "ready" || st == "failed" {
+					return l
+				}
 			}
 		}
 		time.Sleep(50 * time.Millisecond)

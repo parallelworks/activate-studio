@@ -109,12 +109,36 @@ jobs:
       # The walk's Playwright, from its own lockfile, installed outside the
       # workspace, which does not depend on it.
       - name: playwright
+        id: pw
         run: |
           mkdir -p "$RUNNER_TEMP/pw"
           cp testdata/multiuser-bed/walk-deps/package.json testdata/multiuser-bed/walk-deps/pnpm-lock.yaml "$RUNNER_TEMP/pw/"
           cd "$RUNNER_TEMP/pw"
           pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps ${ENGINES//,/ }
+          echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      # Its browsers are kept in the Actions cache under its version: their
+      # download once took 14 of the bed's 20 minutes. The nightly run on
+      # main fills the entry every pull request reads (both engines); a run
+      # that finds none fills its own. Playwright downloads only the
+      # engines the entry lacks.
+      - name: its browsers from an earlier run
+        id: browsers
+        # A cache that cannot be read means a download, not a failed run.
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ubuntu-24.04-${{ steps.pw.outputs.version }}
+      - name: its browsers and their system libraries
+        working-directory: ${{ runner.temp }}/pw
+        run: pnpm exec playwright install --with-deps ${ENGINES//,/ }
+      - name: keep its browsers
+        if: steps.browsers.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ubuntu-24.04-${{ steps.pw.outputs.version }}
       - name: the latest release's Linux build
         env:
           GH_TOKEN: ${{ github.token }}

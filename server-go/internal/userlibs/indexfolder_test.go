@@ -51,7 +51,7 @@ func warned(r answer, name string) string {
 // again is caught by the write itself, before any refresh.
 func TestAFolderOthersCouldChangeIsReadOnlyWithoutTheHelper(t *testing.T) {
 	h, homes := buildHarness(t)
-	h.m.noWriteTool = "The Studio's write helper is not built for Plan9."
+	h.m.noHelper("The Studio's write helper is not built for Plan9.", false)
 	t.Setenv("STUDIO_HOME_CLUSTER", "cluster-a")
 	h.m.GufiBin = fakeBundle(t, gufiBinDir())
 	home := homes["cluster-a"]
@@ -256,11 +256,11 @@ func TestAddingAFolderShared(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(home, "loose"), 0o755)
 	os.Chmod(filepath.Join(home, "loose"), 0o777)
-	h.m.noWriteTool = "none here"
+	h.m.noHelper("none here", false)
 	if r := add("~/loose", map[string]any{"kind": "everyone"}); r.Status != 409 {
 		t.Fatalf("a folder others can write in was shared: %v", r.Body)
 	}
-	h.m.noWriteTool = ""
+	h.m.noHelper("", false)
 	if r := h.post("/api/user-libraries/space", map[string]any{"destination": "me@linux-box", "sourceRoot": "~/mine", "create": true, "share": map[string]any{"kind": "everyone"}}); r.Status != 409 || !strings.Contains(r.Body["error"].(string), "nobody here to share it with") {
 		t.Fatalf("over ssh: %v", r.Body)
 	}
@@ -297,11 +297,11 @@ func TestAddingAFolderShared(t *testing.T) {
 	}
 	h.post("/api/user-libraries/"+id+"/refresh", nil)
 	match(t, h.waitFor(id)["othersWrite"], `lets another account or group write in it\.$`, "another account's entry")
-	h.m.noWriteTool, h.m.tools = "none here", nil
+	h.m.noHelper("none here", true)
 	if err := s.Put(req, lib, "b.txt", strings.NewReader("b"), 10); err == nil || !strings.Contains(err.Error(), "by its ACL") {
 		t.Fatalf("another account's entry, with no helper: %v", err)
 	}
-	h.m.noWriteTool, h.m.tools = "", nil
+	h.m.noHelper("", true)
 	for range 100 {
 		if d := find(h.m.load("single"), id); d.ReadOnly != nil {
 			break

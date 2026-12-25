@@ -124,7 +124,7 @@ func TestTextMadeAndSavedAsThePerson(t *testing.T) {
 // or a file changed.
 func TestTextIsNotWrittenInAFolderOthersCouldChangeWithoutTheHelper(t *testing.T) {
 	h, homes := buildHarness(t)
-	h.m.noWriteTool = "The Studio's write helper is not built for Plan9."
+	h.m.noHelper("The Studio's write helper is not built for Plan9.", false)
 	t.Setenv("STUDIO_HOME_CLUSTER", "cluster-a")
 	h.m.GufiBin = fakeBundle(t, gufiBinDir())
 	open := filepath.Join(homes["cluster-a"], "open")

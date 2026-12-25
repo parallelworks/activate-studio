@@ -1,6 +1,7 @@
 import { ReactElement, useEffect, useState } from 'react'
 import { Button, Disclosure } from '@parallelworks/ui'
 import { Streamdown } from 'streamdown'
+import { markdownRehypePlugins } from '../ownOriginImages'
 import { api, IndexStatus, onAbout, onWhatsNew } from '../api'
 import { aiOn, useAppConfig } from '../config'
 import { transfersPresent } from '../transferApi'
@@ -94,7 +95,8 @@ const ASSISTANT_SLUG = 'chat'
 const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? ABOUT_SLUG : t === ASSISTANT ? ASSISTANT_SLUG : t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
 
 /** The guide's pages about pages AI features off removes. */
-export const AI_HELP_PAGES = [ASSISTANT, 'Agents']
+// The pages a chat needs; piko's own were part of Assistant's.
+export const AI_HELP_PAGES = [ASSISTANT, 'A piko chat', 'Sign piko in on a machine', 'Agents']
 /** The guide's page about the Transfers page, shown where the server has it. */
 export const TRANSFERS_HELP_PAGE = 'Transfers'
 
@@ -117,7 +119,7 @@ export function HelpView() {
     api.indexStatus().then(setIdx).catch(() => {})
   }, [])
 
-  // With AI features off, the guide's Assistant and Agents pages describe pages
+  // With AI features off, the guide's Assistant, piko and Agents pages describe pages
   // that are not there, so they leave the rail with them.
   const aiEnabled = aiOn(cfg)
   const parsed = parseHelp(aiGuideText(md, aiEnabled))
@@ -202,13 +204,13 @@ export function HelpView() {
           ) : current === null ? (
             <>
               <h1>{cfg.appName}</h1>
-              <div className="md-body"><Streamdown>{intro}</Streamdown></div>
+              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{intro}</Streamdown></div>
               <p className="muted help-hint">Each section in the left rail covers one part of the application.{aiEnabled && ' The assistant reads this same guide, so asking it "how do I…" works too.'}</p>
             </>
           ) : (
             <>
               <h1>{current.title}</h1>
-              <div className="md-body"><Streamdown>{current.body}</Streamdown></div>
+              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{current.body}</Streamdown></div>
               {current.title === GETTING_STARTED_PAGE && <ShowChecklist />}
               {current.title.toLowerCase().includes('index') && (
                 <div className="help-stats">

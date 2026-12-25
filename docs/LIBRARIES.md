@@ -599,8 +599,7 @@ library in that format: each document the extract cache holds text for,
 that its folder's `db.db` lists, with no row in that folder's `words`
 and no record in its shards, is named in the index log ("library HPC:
 text: not in the index: Staffing Plans/plan.pptx: its folder in the
-index has no words table, and its inode number is too large for GUFI's
-external databases") and counted in `build.notIndexed`, with the same
+index has no words table") and counted in `build.notIndexed`, with the same
 card line. **Rebuild** puts the text back from what was read.
 
 The index log also has each phase's note when it ends, for a library's
@@ -644,10 +643,9 @@ the two write is the same byte for byte. A whole build of that folder
 (names, text and meaning) at 10 ms took 32 s.
 
 A Samba share mounted on macOS gives inodes above 2^63-1 (smbfs shows
-the server's file ids, whose top bit Samba sets). The names pass and the
-text pass keep them as unsigned text, so search reads them; a write in
-GUFI's common format cannot key them and leaves their text in the
-index's own tables (EXTDB-PREVIEW.md, Files GUFI's format cannot key).
+the server's file ids, whose top bit Samba sets). The names pass, the
+text pass and a write in GUFI's common format keep them as unsigned
+decimal text, so search reads them (EXTDB-PREVIEW.md, Inodes as text).
 `stat -f '%i %N'` on the share shows them.
 
 ### Cloud storage folders
@@ -1006,8 +1004,9 @@ files --prefix studio --rclone <remote>:<path> --max-size 104857600
 --no-ocr --jobs 8` (docs/EXTRACTION.md; for a library converted to
 GUFI's format, `--prefix ext --extra-info <fsid>`), the program beside studio-server
 (`STUDIO_INDEX_EXTRACT_BIN` to name another), one `rclone cat` request for
-each object. Its artifact, `INDEX_BASE/libraries/<id>/text.db`, keeps every
-object version's outcome, so an object is read once until it changes,
+each object. Its artifact, `INDEX_BASE/libraries/<id>/records-inode-text.db`
+(`text.db` before; docs/EXTDB-PREVIEW.md, "Going back to an earlier
+version"), keeps every object version's outcome, so an object is read once until it changes,
 and a stopped pass goes on from where it stopped. What a pass added goes
 into the library's spread tree (`INDEX_BASE/libraries/<id>/spread`, under
 the library's fsid), and from there into the index's permission shards,

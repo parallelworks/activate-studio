@@ -23,6 +23,21 @@ const api = async (method, p, body) => {
   return { status: r.status, body: await r.json().catch(() => null) }
 }
 
+// The texts the walk finds the form by, each beside the component that
+// writes it: change one there and change it here.
+const TEXTS = {
+  // FolderCheckCard.tsx: the card for a folder that is not there yet.
+  newFolder: 'New, made when you confirm',
+  // AddLibrary.tsx: the form's depth field. IndexingSection.tsx names the
+  // main library's own "Index depth of ...", hence exact.
+  depth: 'Index depth',
+  // AddLibrary.tsx, through makeLabel in LibraryFormParts.tsx: the button
+  // when the folder exists, and when it is to be made.
+  index: /^(Index|Make the folder and index)$/,
+  // LibraryFormParts.tsx, CreateConfirm: its confirm button.
+  confirm: 'Make it and build',
+}
+
 let failed = 0
 for (const [name, engine] of [['webkit', webkit], ['chromium', chromium]]) {
   // A clean start: bob has no library, and no ~/studio yet.
@@ -44,17 +59,17 @@ for (const [name, engine] of [['webkit', webkit], ['chromium', chromium]]) {
     // 3 of getting started).
     await page.getByText('Choose a place').first().click()
     await page.getByRole('menuitemcheckbox').filter({ hasText: 'Where this Studio runs' }).first().click()
-    const card = page.getByText('New, made when you index it')
+    const card = page.getByText(TEXTS.newFolder)
     await card.waitFor({ timeout: 90000 })
     await page.screenshot({ path: path.join(out, `${name}-1-checked.png`) })
     const form = await page.locator('main.content').innerText()
     const said = form.slice(form.indexOf('ADD A LIBRARY'))
     if (/did not open|Cluster not found|not shared|Illegal variable|Unmatched|could not be copied/i.test(said)) throw new Error(`the check: ${said.slice(0, 400)}`)
     // Names only: the bed has no model to index meaning with.
-    await page.getByLabel('Index depth').click()
+    await page.getByLabel(TEXTS.depth, { exact: true }).click()
     await page.getByRole('option', { name: 'Names', exact: true }).click()
-    await page.getByRole('button', { name: 'Index', exact: true }).click()
-    const create = page.getByRole('button', { name: 'Create it and build' })
+    await page.getByRole('button', { name: TEXTS.index }).click()
+    const create = page.getByRole('button', { name: TEXTS.confirm, exact: true })
     if (await create.isVisible({ timeout: 3000 }).catch(() => false)) await create.click()
     // The library is listed and built, from bob's own folder.
     let lib = null

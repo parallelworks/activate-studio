@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // Rekey moves the records of a db (an artifact or a spread tree db) from
@@ -16,7 +18,7 @@ func Rekey(file, from, to string) (int, error) {
 	if from == to {
 		return 0, nil
 	}
-	db, err := sql.Open("sqlite", "file:"+file+"?_pragma=busy_timeout(60000)&_txlock=immediate")
+	db, err := sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)&_txlock=immediate"))
 	if err != nil {
 		return 0, err
 	}
@@ -42,8 +44,9 @@ func Rekey(file, from, to string) (int, error) {
 	}
 	defer tx.Rollback()
 	type key struct {
-		inode, mtime int64
-		uuid         string
+		inode uint64
+		mtime int64
+		uuid  string
 	}
 	var keys []key
 	rows, err = tx.Query("SELECT DISTINCT inode, mtime, outer_file_uuid FROM ext_assets WHERE extra_info IS ?", from)
@@ -52,10 +55,16 @@ func Rekey(file, from, to string) (int, error) {
 	}
 	for rows.Next() {
 		var k key
-		if err := rows.Scan(&k.inode, &k.mtime, &k.uuid); err != nil {
+		var ino any
+		if err := rows.Scan(&ino, &k.mtime, &k.uuid); err != nil {
 			rows.Close()
 			return 0, err
 		}
+		n, ok := InodeOf(ino)
+		if !ok {
+			continue
+		}
+		k.inode = n
 		keys = append(keys, k)
 	}
 	rows.Close()

@@ -867,7 +867,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	var ext []string
 	if external != "" && expr != "" && !lim.CommonOnly {
-		ext = append(ext, bestWords("extdb.ext_bm25_by_file", "ext_bm25_by_file", "ext_bm25_by_file", -1, "CAST(binode AS INT64)", "CAST(bmtime AS INT64)", expr, lim.WordsPerDir, and, entries))
+		ext = append(ext, bestWords("extdb.ext_bm25_by_file", "ext_bm25_by_file", "ext_bm25_by_file", -1, InodeText("binode"), "CAST(bmtime AS INT64)", expr, lim.WordsPerDir, and, entries))
 	}
 	patternRestrict := ""
 	if len(per) > 0 {
@@ -877,7 +877,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		ext = append(ext, "INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, "+
 			fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
 			"FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat "+patternRestrict+
-			"JOIN "+entries+" e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
+			"JOIN "+entries+" e ON "+InodeJoin("x.vinode", "x.vmtime", "e.inode", "e.mtime")+" "+
 			fmt.Sprintf("WHERE length(x.embedding) >= 1536%s ORDER BY 2, 3 LIMIT %d;", and("e."), lim.VectorsPerDir))
 	}
 	if external != "" && !lim.CommonOnly {
@@ -888,7 +888,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			w := len(m.qv.Hex) / 2
 			ext = append(ext, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
 				fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
-				"FROM extdb.ext_vectors_by_file x JOIN "+entries+" e ON CAST(x.vinode AS INT64) = e.inode AND CAST(x.vmtime AS INT64) = e.mtime "+
+				"FROM extdb.ext_vectors_by_file x JOIN "+entries+" e ON "+InodeJoin("x.vinode", "x.vmtime", "e.inode", "e.mtime")+" "+
 				fmt.Sprintf("WHERE x.vector_model_name = %s AND length(x.embedding) >= %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
 		}
 	}
@@ -1052,11 +1052,12 @@ func bestWords(from, table, match string, column int, inode, mtime, expr string,
 // WordsInit makes the tables wordsBest gathers a folder's matches in, each
 // with an index on its file's keys: once per walk thread (-I). wm_t keys
 // a file by its inode as text, as the Studio's words table does; wm_n by
-// inode and mtime as integers, as GUFI's external databases do. wq holds
+// inode as unsigned decimal text (InodeText) and mtime as an integer, as
+// GUFI's external databases do. wq holds
 // the expression, so each statement carries it once: an argument to a
 // GUFI tool on Windows is cut at about 8 KB.
 const WordsInit = "CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); " +
-	"CREATE TEMP TABLE wm_n (r INTEGER, i INTEGER, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t);"
+	"CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t);"
 
 // wordsBest is the statements that write, after into, a folder's k best
 // rows of the fts5 table from by bm25, then path, each as sel then path,
@@ -1075,7 +1076,9 @@ const WordsInit = "CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTE
 func wordsBest(into, sel, from, table, match string, column int, inode, mtime, expr string, k int, filter, entries string) string {
 	m, keys, cols, on, same := "wm_t", "r, i, b", inode, "m.i = e.inode", inode+" = k.i"
 	if mtime != "" {
-		m, keys, cols, on, same = "wm_n", "r, i, t, b", inode+", "+mtime, on+" AND m.t = e.mtime", same+" AND "+mtime+" = k.t"
+		// GUFI's external databases: inode is InodeText on both sides,
+		// so an inode above 2^63-1 matches whichever type each holds.
+		m, keys, cols, on, same = "wm_n", "r, i, t, b", inode+", "+mtime, "m.i = "+InodeText("e.inode")+" AND m.t = e.mtime", same+" AND "+mtime+" = k.t"
 	}
 	kt := map[bool]string{true: "m.t, ", false: ""}[mtime != ""]
 	ex := "(SELECT e FROM wq)"
@@ -1107,7 +1110,7 @@ func commonExternal(external, expr string, combined []QueryVector, per []modelVe
 	}
 	var out []string
 	if expr != "" {
-		out = append(out, bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, "CAST(inode AS INT64)", "CAST(mtime AS INT64)", expr, lim.WordsPerDir, and, entries))
+		out = append(out, bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, InodeText("inode"), "CAST(mtime AS INT64)", expr, lim.WordsPerDir, and, entries))
 	}
 	// The patterns of one query vector are one search; they are one vector
 	// but in tests.
@@ -1157,18 +1160,27 @@ const standardVectors = "EXISTS (SELECT 1 FROM extdb.sqlite_master WHERE name = 
 // an ordinary table, which MATCH cannot search: the first statement fails
 // there and the second, which reads nothing from a standard table, works
 // out each distance, then matches the nearest to their files.
+//
+// The k rows are read once, into a table of their own (LIMIT -1), with
+// each inode as text, before they are matched to their files: matched
+// straight from ext_vectors, each row's inode was read from vec0 and made
+// text again for every entry of the folder (InodeIs).
 func nearestExternal(kind, query, model string, width, k int, and func(string) string, entries string) []string {
-	insert := fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), v.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(kind), width) +
-		fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars) +
-		"FROM " + query + " v CROSS JOIN extdb.ext_vectors x CROSS JOIN " + entries + " e ON CAST(x.inode AS INT64) = e.inode AND CAST(x.mtime AS INT64) = e.mtime WHERE "
+	near := fmt.Sprintf("SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), v.qe)) AS d, ", width) +
+		fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') AS s, ", PassageChars) +
+		"CAST(" + InodeText("x.inode") + " AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM " + query + " v CROSS JOIN extdb.ext_vectors x WHERE "
 	count := fmt.Sprintf("%s AND c.vector_native_dimensions * 4 = %d ", model, width) +
-		"AND (CAST(c.inode AS INT64), CAST(c.mtime AS INT64)) IN (SELECT e.inode, e.mtime FROM " + entries + " e WHERE 1" + and("e.") + ")"
-	end := fmt.Sprintf("%s ORDER BY 2, 3 LIMIT %d;", and("e."), k)
+		"AND (" + InodeText("c.inode") + ", CAST(c.mtime AS INT64)) IN (SELECT " + InodeText("e.inode") + ", e.mtime FROM " + entries + " e WHERE 1" + and("e.") + ")"
+	insert := func(nearest string) string {
+		return fmt.Sprintf("INSERT INTO t SELECT %s, x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s ", q(kind)) +
+			"FROM (" + near + nearest + " LIMIT -1) x CROSS JOIN " + entries + " e ON " + InodeIs("e.inode", "x.i") + " AND x.t = e.mtime " +
+			fmt.Sprintf("WHERE 1%s ORDER BY 2, 3 LIMIT %d;", and("e."), k)
+	}
 	return []string{
-		insert + fmt.Sprintf("x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(%d)))) AND x.k = %d ", max(0, extVectorBytes-width), k) +
-			"AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE " + count + ")" + end,
-		insert + "x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT " + standardVectors + " AND " + count +
-			fmt.Sprintf(" ORDER BY vec_distance_cosine(substr(c.embedding, 1, %d), %s), c.rowid LIMIT %d)", width, query, k) + end,
+		insert(fmt.Sprintf("x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(%d)))) AND x.k = %d ", max(0, extVectorBytes-width), k) +
+			"AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE " + count + ")"),
+		insert("x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT " + standardVectors + " AND " + count +
+			fmt.Sprintf(" ORDER BY vec_distance_cosine(substr(c.embedding, 1, %d), %s), c.rowid LIMIT %d)", width, query, k)),
 	}
 }
 

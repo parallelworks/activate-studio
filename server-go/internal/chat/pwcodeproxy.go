@@ -108,10 +108,10 @@ func (m *Module) proxyErr(w http.ResponseWriter, r *http.Request, c *conversatio
 	if c.ID != "" && !t.relay && pwcode.NotStored(err) {
 		if _, gerr := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session); pwcode.NotStored(gerr) {
 			w.Header().Set("X-Studio-Chat-Moved", c.ID)
-			return writeErr(w, m.viewGone(r.Context(), r, c, t))
+			return m.writeErr(w, m.viewGone(r.Context(), r, c, t))
 		}
 	}
-	return writeErr(w, asPage(c, err))
+	return m.writeErr(w, asPage(c, err))
 }
 
 // problemOf is an error's status and words for the reader.
@@ -258,7 +258,7 @@ func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
 	machine := r.PathValue("machine")
 	client, err := m.machineTarget(r, machine)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	var body any
 	if r.Method == http.MethodPost {
@@ -280,7 +280,7 @@ func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
 	}
 	v, err := client.Call(r.Context(), r.Method, route, body, 0)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	switch key {
 	case "DELETE /accounts/{name}", "POST /accounts/{name}/move", "POST /logins":
@@ -315,7 +315,7 @@ func (m *Module) codeImage(w http.ResponseWriter, r *http.Request, c *conversati
 	}
 	b, err := g.GetBytes(r.Context(), route, maxImage)
 	if err != nil {
-		return writeErr(w, asPage(c, err))
+		return m.writeErr(w, asPage(c, err))
 	}
 	typ, _, _ := strings.Cut(b.Type, ";")
 	typ = strings.ToLower(strings.TrimSpace(typ))
@@ -344,13 +344,16 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 		if errors.As(err, &de) && (de.Status == http.StatusNotFound || de.Status == http.StatusMethodNotAllowed) {
 			return m.transcriptFromDetail(w, r, c, t)
 		}
-		return writeErr(w, asPage(c, err))
+		return m.writeErr(w, asPage(c, err))
 	}
 	defer s.Body.Close()
 	typ, _, _ := strings.Cut(s.Type, ";")
 	if strings.ToLower(strings.TrimSpace(typ)) != "application/json" {
 		return writeProblem(w, http.StatusBadGateway, "The session's machine did not answer with a transcript.")
 	}
+	// The page opens a chat by its transcript: the chat is filled from its
+	// session, read past this answer.
+	m.fillOnTranscript(c, t.client)
 	writeStreamed(w, r, func(out io.Writer, flush func()) {
 		buf := make([]byte, 32<<10)
 		for {
@@ -391,6 +394,8 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	if o == nil {
 		return writeProblem(w, http.StatusBadGateway, "The session's machine did not answer with a transcript.")
 	}
+	// The chat opened is filled from what was read for it.
+	m.fillOnOpen(c, v)
 	if !t.relay {
 		o.Set("machineId", directMachine)
 	}
@@ -551,7 +556,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	}
 	c, t, err := m.proxiedSession(r)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	ctx := r.Context()
 	id := c.PWCode.Session
@@ -614,28 +619,28 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	switch key {
 	case "PATCH /settings":
 		if err := m.checkSettings(r, c, t, body); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 	case "POST /approvals/{approval}":
 		// A plan's answer names the mode the session leaves plan mode
 		// into: held to the same rules as a settings change.
 		if o := jsonv.Obj(body); o != nil && o.Has("mode") {
 			if err := m.checkMode(r, c, t, jsonv.String(jsonv.Path(o, "mode"))); err != nil {
-				return writeErr(w, err)
+				return m.writeErr(w, err)
 			}
 		}
 	case "POST /commands":
 		if err := m.checkCommand(r, c, t, body); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 	case "POST /direction", "POST /subagents/{sub}/messages", "POST /subagents/{sub}/direction":
 		if err := m.refusedLine(jsonv.String(jsonv.Path(body, "text"))); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 	case "POST /messages":
 		sentText = jsonv.String(jsonv.Path(body, "text"))
 		if err := m.refusedLine(sentText); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 		if o := jsonv.Obj(body); o != nil {
 			text := sentText
@@ -674,8 +679,16 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if err != nil && isNotLive(err) {
+			if key == "POST /stop" {
+				// Not taken up: no reply of it runs to stop.
+				w.WriteHeader(http.StatusNoContent)
+				return nil
+			}
 			return writeProblem(w, http.StatusConflict, notLiveYet)
 		}
+	}
+	if err != nil && stopped(key) != "" {
+		return m.stopRefused(w, r, c, t, key, err)
 	}
 	if err != nil {
 		return m.proxyErr(w, r, c, t, err)
@@ -686,6 +699,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			o.Set("machineId", directMachine)
 		}
 		m.sessionNamed(c, v)
+		m.fillOnOpen(c, v)
+	case "GET /transcript":
+		// Read whole where the machine does not stream it.
+		m.fillOnTranscript(c, t.client)
 	case "PATCH /settings":
 		if mode := jsonv.String(jsonv.Path(body, "permissionMode")); mode != "" {
 			m.logModeChange(r, c, t, mode, "settings")
@@ -1007,7 +1024,7 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	}
 	c, t, err := m.proxiedSession(r)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	q := r.URL.Query()
 	after, err := strconv.ParseInt(firstNonEmpty(q.Get("after"), "0"), 10, 64)
@@ -1024,7 +1041,7 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	defer cancel()
 	up, err := pwcode.OpenEvents(ctx, t.client, c.PWCode.Session, after)
 	if err != nil {
-		return writeErr(w, asPage(c, err))
+		return m.writeErr(w, asPage(c, err))
 	}
 	defer up.Close()
 	timed := pwcode.Heartbeats(t.client)
@@ -1128,11 +1145,30 @@ func apiStatus(err error) int {
 	return 0
 }
 
+// writeErr is writeErr for a daemon request of this Studio's: piko on the
+// Studio's machine not reached is said in the words a chat says it in
+// (unreachedWords), never by the socket's error, which goes to the log.
+func (m *Module) writeErr(w http.ResponseWriter, err error) error {
+	if site, ok := unreached(err); ok && site == "" && pwssh.Of(err) == nil {
+		m.A.Log.Warn("piko: piko did not answer", "err", err.Error())
+		return writeProblem(w, http.StatusBadGateway, m.unreachedWords("", err))
+	}
+	return writeErr(w, err)
+}
+
 // writeErr answers err as a problem.
 func writeErr(w http.ResponseWriter, err error) error {
 	status, msg := problemOf(err)
 	if pe := pwcode.OnAnotherPlatform(err); pe != nil {
 		return writeProblemWith(w, status, msg, "platform", pe.JSON())
+	}
+	if mv := pwcode.EndpointMoved(err); mv != nil {
+		return writeProblemWith(w, http.StatusConflict, mv.Error(), "endpoint", mv.JSON())
+	}
+	if pwcode.IsGone(err) {
+		// The chat says it in its own line, with Install piko, and asks
+		// piko nothing more until it is back (web pwcode/pikoGone.tsx).
+		return writeProblemWith(w, http.StatusServiceUnavailable, pwcode.PikoGone, "pikoGone", true)
 	}
 	return writeProblem(w, status, msg)
 }
@@ -1253,16 +1289,31 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 				return
 			}
 			for _, s := range sessionRows(list) {
-				if o := jsonv.Obj(s); o != nil && shown(o, false, directMachine) {
+				if o := jsonv.Obj(s); o != nil && shown(o, false, directMachine) && !onEndpoint(own[jsonv.String(jsonv.Path(o, "id"))]) {
 					o.Set("machineId", directMachine)
 					nearRows = append(nearRows, o)
 				}
 			}
 		})
 	}
+	// The sessions of chats on an endpoint, from the endpoint daemon
+	// (pwcodeendpointlist.go).
+	onEndpoints := map[string]bool{}
+	for id, c := range own {
+		if onEndpoint(c) {
+			onEndpoints[id] = true
+		}
+	}
+	var endpointRead []*jsonv.Object
+	if len(onEndpoints) > 0 {
+		wg.Go(func() { endpointRead = endpointRows(ctx, onEndpoints) })
+	}
 	wg.Wait()
 	machines = append(append(machines, farMachines...), nearMachines...)
 	rows = append(append(rows, farRows...), nearRows...)
+	for _, o := range endpointRead {
+		rows = append(rows, o)
+	}
 	for _, s := range rows {
 		m.sessionNamed(own[jsonv.String(jsonv.Path(s, "id"))], s)
 	}
@@ -1293,3 +1344,59 @@ func (b *bodyRecorder) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (b *bodyRecorder) WriteHeader(s int) { b.status = s }
+
+// stopped is what a Stop the page sends a session stops ("" for another
+// request): its reply, one subagent, or all of them.
+func stopped(key string) string {
+	switch key {
+	case "POST /stop":
+		return "The reply"
+	case "POST /subagents/{sub}/stop":
+		return "The subagent"
+	case "POST /subagents/stop-all":
+		return "The subagents"
+	}
+	return ""
+}
+
+// stopRefused answers a Stop the session did not take. A reply that had
+// just ended needed none, and that is no error. Otherwise it says that
+// what was to stop was not stopped and may still run, to press its Stop
+// again, and then what piko said, or that it was not reached.
+func (m *Module) stopRefused(w http.ResponseWriter, r *http.Request, c *conversations.Conversation, t *pwTarget, key string, err error) error {
+	d, gerr := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session)
+	if pwcode.NotStored(gerr) {
+		// The session is gone, as proxyErr then tells the page.
+		return m.proxyErr(w, r, c, t, err)
+	}
+	if st := jsonv.String(jsonv.Path(d, "status")); key == "POST /stop" && gerr == nil && st != "" && st != "running" && st != "awaiting_approval" {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	what, again := stopped(key), "Press Stop again."
+	switch key {
+	case "POST /subagents/{sub}/stop":
+		again = "Press its Stop again."
+	case "POST /subagents/stop-all":
+		again = "Press Stop all again."
+	}
+	who := "piko"
+	var de *pwcode.DaemonError
+	if errors.As(err, &de) && de.Site != "" {
+		who += " on " + de.Site
+	}
+	var why string
+	switch {
+	case errors.As(err, &de) && de.Unreached:
+		why = who + " could not be reached or did not answer in time."
+	case errors.As(err, &de):
+		why = refusedBy(who, errors.New(strings.TrimPrefix(de.Message, "piko daemon: ")))
+	default:
+		why = refusedBy(who, err)
+	}
+	verb := "was"
+	if key == "POST /subagents/stop-all" {
+		verb = "were"
+	}
+	return writeProblem(w, http.StatusBadGateway, what+" "+verb+" not stopped and may still be running. "+again+" "+why)
+}

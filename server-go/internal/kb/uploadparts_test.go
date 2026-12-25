@@ -3,6 +3,7 @@ package kb
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -480,10 +481,11 @@ func TestAFileStillArrivingIsNotRead(t *testing.T) {
 	}
 }
 
-// slowSpace takes a part at its own pace, and what came of it.
+// slowSpace takes half of a part, waits for hold where it has one, and says
+// what came of it.
 type slowSpace struct {
 	SpaceFS
-	wait time.Duration
+	hold chan struct{}
 	err  error
 }
 
@@ -494,7 +496,13 @@ func (s *slowSpace) DropParts(*http.Request, Library, string) error { return nil
 func (s *slowSpace) WritePart(_ *http.Request, _ Library, _ string, _, n int64, src io.Reader) error {
 	half := make([]byte, n/2)
 	io.ReadFull(src, half)
-	time.Sleep(s.wait)
+	if s.hold != nil {
+		select {
+		case <-s.hold:
+		case <-time.After(30 * time.Second):
+			return errors.New("the answer did not begin while the part was being written")
+		}
+	}
 	if s.err != nil {
 		return s.err
 	}
@@ -506,46 +514,50 @@ func (s *slowSpace) WritePart(_ *http.Request, _ Library, _ string, _, n int64, 
 // the Studio not to give up on it; its body says how it ended.
 func TestAPartSlowToWriteBeginsItsAnswer(t *testing.T) {
 	oldWait := partWait
-	partWait = 50 * time.Millisecond
 	defer func() { partWait = oldWait }()
 	for _, tc := range []struct {
 		name string
-		wait time.Duration
+		slow bool
 		err  error
 		code int
 		want string
 	}{
-		{"quick", 0, nil, 200, `{"part":0,"left":1}`},
-		{"quick, refused", 0, Error(403, "no"), 403, `{"error":"no"}`},
-		{"slow", 400 * time.Millisecond, nil, 200, `{"part":0,"left":1}`},
-		{"slow, refused", 400 * time.Millisecond, Error(403, "no"), 200, `{"error":"no","status":403}`},
-		{"slow, cut", 400 * time.Millisecond, io.ErrUnexpectedEOF, 200, `{"error":"the part did not arrive whole","status":503}`},
+		{"quick", false, nil, 200, `{"part":0,"left":1}`},
+		{"quick, refused", false, Error(403, "no"), 403, `{"error":"no"}`},
+		{"slow", true, nil, 200, `{"part":0,"left":1}`},
+		{"slow, refused", true, Error(403, "no"), 200, `{"error":"no","status":403}`},
+		{"slow, cut", true, io.ErrUnexpectedEOF, 200, `{"error":"the part did not arrive whole","status":503}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newPartsBed(t)
 			stub := &spaceStub{files: map[string]string{}}
 			oldR, oldS := LibraryResolver, SpaceFiles
-			LibraryResolver, SpaceFiles = stub, &slowSpace{SpaceFS: stub, wait: tc.wait, err: tc.err}
+			// A quick part is written well within partWait on any machine; a
+			// slow one is held until its answer has begun.
+			partWait = time.Minute
+			space := &slowSpace{SpaceFS: stub, err: tc.err}
+			if tc.slow {
+				partWait, space.hold = 50*time.Millisecond, make(chan struct{})
+			}
+			LibraryResolver, SpaceFiles = stub, space
 			defer func() { LibraryResolver, SpaceFiles = oldR, oldS }()
 			id := b.started("ada", "library=mine&dir=", "big.bin", UploadPart+9)
 			srv := httptest.NewServer(b.mux)
 			defer srv.Close()
 			req, _ := http.NewRequest("PUT", srv.URL+"/api/kb/upload-parts/"+id+"/0", bytes.NewReader(make([]byte, UploadPart)))
 			req.Header.Set("X-Test-Person", "ada")
-			began := time.Now()
 			res, err := http.DefaultClient.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
-			head := time.Since(began)
+			if tc.slow {
+				close(space.hold)
+			}
 			body, err := io.ReadAll(res.Body)
 			if err != nil || res.StatusCode != tc.code || strings.TrimSpace(string(body)) != tc.want {
 				t.Fatalf("%d %q %v", res.StatusCode, body, err)
 			}
-			if tc.wait > 0 && head >= tc.wait {
-				t.Fatalf("the answer began after %s", head)
-			}
-			if tc.wait > 0 && body[0] != ' ' {
+			if tc.slow && body[0] != ' ' {
 				t.Fatal("did not begin early")
 			}
 		})

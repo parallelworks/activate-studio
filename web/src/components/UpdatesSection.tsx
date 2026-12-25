@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Streamdown } from 'streamdown'
+import { markdownRehypePlugins } from '../ownOriginImages'
 import {
   Button, Callout, ConfirmModal, CopyCodeBlock, Field, Loader, ProgressBar, Select, type SelectItem, Switch,
   formatBytes, formatDateTime,
@@ -177,7 +178,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
             </div>
           ) : latest.notes?.trim() ? (
             <div className="md-body" style={{ maxHeight: 260, overflowY: 'auto', marginTop: 8, paddingRight: 8 }}>
-              <Streamdown>{latest.notes}</Streamdown>
+              <Streamdown rehypePlugins={markdownRehypePlugins}>{latest.notes}</Streamdown>
             </div>
           ) : null}
         </Callout>

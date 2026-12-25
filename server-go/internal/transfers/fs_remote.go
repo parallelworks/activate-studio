@@ -68,7 +68,11 @@ R=$(cd -P -- "$root" 2>/dev/null && pwd -P) || fail 3 "cannot open $root"
 cd -- "$R" || fail 3 "cannot open $root"
 Rp=${R%/}/
 inside() { local d; d=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1; case "$d/" in "$Rp"*) return 0;; esac; return 1; }
-dirof() { case "$1" in */*) printf '%s' "${1%/*}";; *) printf .;; esac; }
+# dirof is the folder of a path. One whose name ends in a line break is
+# given with /. after it, the same folder, since $(...) drops a trailing one;
+# the folder of that is the one above it.
+dirof() { local p=${1%/.}; case "$p" in */*) case "${p%/*}" in *'
+') printf '%s/.' "${p%/*}";; *) printf '%s' "${p%/*}";; esac;; *) printf .;; esac; }
 # plain: in a private location, or one written as its owner (LINKS=1), the
 # way to a folder a write changes goes through no link. A person a folder is shared with for writing can make
 # links in it, and the owner's writes must not follow one to another of

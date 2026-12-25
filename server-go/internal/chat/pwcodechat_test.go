@@ -40,8 +40,11 @@ type fakePW struct {
 	// fix makes a reconnect leave it "ok".
 	mcp string
 	fix bool
-	// calls counts the requests the daemon got.
+	// calls counts the requests the daemon got, and paths names each
+	// ("GET /v1/status"), so a request no test meant names itself; read
+	// both with took.
 	calls      int
+	paths      []string
 	reconnects int
 	archived   int
 	// status and detail add to what /v1/status and GET /v1/sessions/s1
@@ -65,6 +68,16 @@ type fakePW struct {
 	// rest, for a test's own routes; asked records the requests it took.
 	routes map[string]http.HandlerFunc
 	asked  []string
+	// before runs as each request comes, before it is answered ("POST
+	// /v1/sessions"), outside mu: a test holds the daemon there.
+	before func(route string)
+}
+
+// took is how many requests the daemon got, and what each asked.
+func (f *fakePW) took() (int, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls, append([]string(nil), f.paths...)
 }
 
 func (f *fakePW) add(ev map[string]any) {
@@ -101,7 +114,14 @@ func (f *fakePW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p := r.URL.Path
 	f.mu.Lock()
+	hold := f.before
+	f.mu.Unlock()
+	if hold != nil {
+		hold(r.Method + " " + p)
+	}
+	f.mu.Lock()
 	f.calls++
+	f.paths = append(f.paths, r.Method+" "+p)
 	h := f.routes[r.Method+" "+p]
 	if h != nil {
 		f.asked = append(f.asked, r.Method+" "+r.URL.RequestURI())
@@ -264,7 +284,12 @@ func pwModule(t *testing.T, f *fakePW, env map[string]string) (*Module, string) 
 
 // pwModuleGW is pwModule with the Studio's gateway, to set what it lists.
 func pwModuleGW(t *testing.T, f *fakePW, env map[string]string) (*Module, string, *fakeGateway) {
-	sock := pwcodetest.Socket(t, f)
+	return pwModuleOn(t, f, env)
+}
+
+// pwModuleOn is pwModuleGW with h as the machine's pw code daemon.
+func pwModuleOn(t *testing.T, h http.Handler, env map[string]string) (*Module, string, *fakeGateway) {
+	sock := pwcodetest.Socket(t, h)
 	e := map[string]string{"PW_CODE_SOCKET": sock}
 	for k, v := range env {
 		e[k] = v
@@ -273,20 +298,44 @@ func pwModuleGW(t *testing.T, f *fakePW, env map[string]string) (*Module, string
 	// The Studio runs under ACTIVATE: the platform is connected.
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
 	daemon := pwcode.New(m.pf)
+	// The work of the modules made before this one, past their requests,
+	// reads pwSites: it ends before pwSites names this one's daemon, so it
+	// never reaches this one's (a test that makes a module in a loop).
+	liveModules.Lock()
+	for _, o := range liveModules.ms {
+		settle(o)
+	}
+	liveModules.ms = append(liveModules.ms, m)
+	liveModules.Unlock()
 	was := pwSites
 	pwSites = func() *agentsites.Sites { return &agentsites.Sites{P: m.pf, Daemon: daemon} }
 	t.Cleanup(func() {
+		// What is still written to the test's folder, and asked of its
+		// daemon, before it goes; then pwSites is put back.
+		settle(m)
+		liveModules.Lock()
+		liveModules.ms = slices.DeleteFunc(liveModules.ms, func(o *Module) bool { return o == m })
+		liveModules.Unlock()
 		pwSites = was
-		// What is still written to the test's folder, before it goes; a turn
-		// the test left open does not end.
-		done := make(chan struct{})
-		go func() { m.pw.bg.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-		}
 	})
 	return m, srv.URL, gw
+}
+
+// liveModules are the modules pwModuleOn made that are not cleaned up yet.
+var liveModules struct {
+	sync.Mutex
+	ms []*Module
+}
+
+// settle waits for a module's work past its requests (pw.bg), up to 2 s:
+// a turn a test left open does not end.
+func settle(m *Module) {
+	done := make(chan struct{})
+	go func() { m.pw.bg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 var helloTurn = []map[string]any{

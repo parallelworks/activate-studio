@@ -124,6 +124,22 @@ func stand(t *testing.T) (*Service, *daemon, string, *httptest.Server) {
 	s := Default
 	s.Sites = func() *agentsites.Sites { return sites }
 	s.Poll = 20 * time.Millisecond
+	// The app runs and stops as the server's does: a record's watcher
+	// (Start's watch) is a job of the app's that saves the record in the
+	// index folder, so at the test's end the app's context ends and its
+	// jobs are waited for, before the daemon and the test's folder go.
+	ctx, stop := context.WithCancel(context.Background())
+	a.Start(ctx)
+	t.Cleanup(func() {
+		stop()
+		a.Wait(5 * time.Second)
+		a.Lock.Release()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(s.watching) > 0 {
+			t.Errorf("%d watcher(s) still running at the test's end", len(s.watching))
+		}
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return s, d, root, srv
@@ -417,5 +433,24 @@ func TestAPassingErrorBetweenAGoalsTurnsIsNotAFailure(t *testing.T) {
 	}
 	if g := s.get(rec.Session); g.State != "finished" || g.Error != "" {
 		t.Fatalf("record %+v", g)
+	}
+}
+
+// Start watches the record in the background, and the watcher saves it in
+// the index folder as the session settles. It has ended by the time the
+// test's cleanups ran, so nothing writes in the folder as it is removed.
+func TestARecordsWatcherEndsWithItsTest(t *testing.T) {
+	var s *Service
+	t.Run("start", func(t *testing.T) {
+		s, _, _, _ = stand(t)
+		if _, err := s.Start(httptest.NewRequest("POST", "/", nil), Start{Site: agentsites.Local, Objective: "List the notes", Folder: "notes"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	s.mu.Lock()
+	n := len(s.watching)
+	s.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d watcher(s) still running once the test's folder was removed", n)
 	}
 }

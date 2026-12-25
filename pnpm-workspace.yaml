@@ -15,16 +15,25 @@ overrides:
   fast-uri@3: ^3.1.9
   fast-uri@4: ^4.2.3
   js-yaml@4: ^4.3.2
-  dompurify@3: ^3.4.17
+  dompurify@3: ^3.5.0
+  ws@8: ^8.23.0
+  semver@6: ^6.3.2
+  semver@7: ^7.8.6
+  glob@13: ^13.0.7
+  # An exception to "within the major": jsdom 26, which only the web tests
+  # run in, asks for parse5 ^7, and no 7.x carries the fix
+  # (GHSA-wp8c-jm64-5g84). The app itself already had 8.1.1.
+  parse5@<8.1.1: ^8.1.1
   brace-expansion@5: ^5.0.12
   source-map-js@1: ^1.2.2
   '@fastify/busboy@3': ^3.2.2
-  # The one exception to "within the major": dependents ask for ^0.16 and
+  es-toolkit@1: ^1.53.1
+  # An exception to "within the major": dependents ask for ^0.16 and
   # no 0.16.x carries the prototype-pollution fix (GHSA-238p-pmpm-9mq7).
   katex@<0.18.2: ^0.18.2
 # parallelworks/foundation#842: in WebKit a transcript at its latest turn keeps
 # following through a send and an answered approval. No release has it yet
-# (0.160.0 included); drop that part on the release that has it.
+# (0.174.1 included); drop that part on the release that has it.
 # Streams kept by chat: in ChatProvider, useSSEStream and ChatMessageList, a
 # reply, its Stop and its queued messages belong to the chat they were sent in,
 # and a host's own session is not drawn with the provider's stream. No release
@@ -41,5 +50,15 @@ overrides:
 # math through mathDelimiters.js (web/src/mathDelimiters.ts is the same code,
 # for the Library viewer). Keep it until a release has it
 # (test/chatMath.test.tsx).
+# Picker search where the locale is POSIX (#1260): in components/search.js,
+# under the C locale (WebKitGTK with LANG=C.UTF-8) the default collator is in
+# code-point order, where case counts, so every picker searches with English
+# rules there. No release has it yet (test/pickerSearchPosix.test.tsx).
+# Images of the Studio's own address (ownOriginImages.js, in MarkdownImpl's
+# plugins just before rehype-harden): an image in an answer whose address is
+# relative or the Studio's makes no request and reads "[Image blocked: …]",
+# as rehype-harden did before 1.1.12. web/src/ownOriginImages.ts is the same
+# code, for the Markdown the Studio draws itself. Studio's own; keep it while
+# the package lets such an image through (test/ownOriginImages.test.tsx).
 patchedDependencies:
-  '@parallelworks/ui@0.160.0': patches/@parallelworks__ui@0.160.0.patch
+  '@parallelworks/ui@0.174.1': patches/@parallelworks__ui@0.174.1.patch

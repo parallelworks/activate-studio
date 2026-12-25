@@ -5,6 +5,7 @@ import {
 } from '@parallelworks/ui'
 import { DynamicForm, initializeValues } from '@parallelworks/ui/form'
 import { Streamdown } from 'streamdown'
+import { markdownRehypePlugins } from '../ownOriginImages'
 import { useWorkflowFields, forgetPlatformData } from '../components/WorkflowFields'
 import { openSessionWindow, sessionOfRun, showsInStudio, type SessionInfo } from '../components/SessionView'
 import { openInSideView, PageSideViewHost } from '../components/RunPane'
@@ -313,7 +314,7 @@ function WorkflowRunner({ name, kind, title, onBack, onLaunched }: { name: strin
             <span>README</span>
             {readme?.web && <a href={readme.web} target="_blank" rel="noopener noreferrer">View in repository</a>}
           </div>
-          <div className="md-body"><Streamdown>{readme!.markdown!}</Streamdown></div>
+          <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{readme!.markdown!}</Streamdown></div>
         </aside>
       )}
       </div>

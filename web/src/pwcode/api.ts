@@ -3,6 +3,10 @@ import { createPwCodeApi, type PwCodePaths } from '@parallelworks/piko'
 import { feedSocket } from '../live'
 import type { PWCodePlatform } from './platform'
 import { clearRefused, ofMachine, setRefused } from './refused'
+import { endpointStopOf, sessionKey, setEndpointStop } from './endpoints'
+import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
+import { feedClosed, markPikoGone, saysPikoGone, sessionOfPath } from './pikoGoneMark'
+import { STUDIO_MACHINE } from './newChatStart'
 
 /**
  * pw code sessions over @parallelworks/piko, the client PW Code on the web
@@ -37,13 +41,34 @@ function tellPane(): void {
   feed.send(JSON.stringify({ open: openPane }))
 }
 function openSocket(path: string): WebSocket {
-  if (!path.startsWith('/ws/code/sessions')) return new WebSocket(feedURL(path))
+  if (!path.startsWith('/ws/code/sessions')) {
+    const ws = new WebSocket(feedURL(path))
+    // A session's feed on this computer that closes, having opened, may be
+    // piko gone from it: the session is asked once (pikoGoneMark.ts).
+    if (path.startsWith(`/ws/code/machines/${STUDIO_MACHINE}/`)) {
+      let opened = false
+      ws.addEventListener('open', () => { opened = true })
+      ws.addEventListener('close', () => { if (opened) feedClosed(path) })
+    }
+    return ws
+  }
   told = openPane
   const ws = feedSocket(feedURL(path) + (openPane ? `&open=${encodeURIComponent(openPane)}` : ''))
   feed = ws
   ws.addEventListener('open', () => { if (feed === ws) tellPane() })
   return ws
 }
+// A path with a part left unfilled ({machine} with no machine) reaches no
+// session: it is sent nowhere, and answered here as a refusal the view says
+// in a sentence, as any other.
+export const UNFILLED_PATH = 'This was not sent: the page did not know which machine the session is on. Open the chat again and try once more.'
+pwClient.use({
+  onRequest({ request }) {
+    if (!/[{}]|%7[bd]/i.test(new URL(request.url).pathname)) return undefined
+    return new Response(JSON.stringify({ title: 'Not sent', status: 400, detail: UNFILLED_PATH, code: 'unfilled_path' }), { status: 400, headers: { 'Content-Type': 'application/problem+json' } })
+  },
+})
+
 pwClient.use({
   onRequest({ request }) {
     const url = new URL(request.url)
@@ -81,6 +106,36 @@ pwClient.use({
   },
 })
 
+// piko gone from this computer (server-go pwcode.PikoGone): its chats say
+// so in their own line and ask piko nothing more until pw is back
+// (pikoGone.tsx).
+pwClient.use({
+  async onResponse({ request, response }) {
+    if (response.status !== 503) return undefined
+    // Of the session it is said for: another daemon may answer its own.
+    const session = sessionOfPath(new URL(request.url, location.origin).pathname)
+    if (!session) return undefined
+    const p = await response.clone().json().catch(() => null)
+    if (saysPikoGone(p)) markPikoGone({ session })
+    return undefined
+  },
+})
+
+// A send on an endpoint that stopped (server-go pwcode/endpointurl.go): its
+// address changed in piko's list, or the endpoint is gone from it. The
+// chat that has the session says so over its composer.
+pwClient.use({
+  async onResponse({ request, response }) {
+    if (response.status !== 409) return undefined
+    const session = /\/sessions\/([^/]+)/.exec(new URL(request.url).pathname)?.[1]
+    if (!session) return undefined
+    const p = await response.clone().json().catch(() => null) as Parameters<typeof endpointStopOf>[0]
+    const stop = endpointStopOf(p)
+    if (stop) setEndpointStop(sessionKey(decodeURIComponent(session)), stop)
+    return undefined
+  },
+})
+
 // A session refused for the ACTIVATE platform its machine's pw code runs
 // on: the view offers to restart it there (PWCodeSession).
 pwClient.use({
@@ -94,6 +149,21 @@ pwClient.use({
       if (p?.platform) setRefused(key, p.platform)
     }
     return undefined
+  },
+})
+
+// Send now on a machine whose piko predates it: no such route there, so a
+// 404. The view says why in a sentence and offers it there no more
+// (session/sendNowSupport.ts).
+pwClient.use({
+  async onResponse({ request, response }) {
+    if (request.method !== 'POST' || response.status !== 404) return undefined
+    const machine = /\/machines\/([^/]+)\/sessions\/[^/]+(?:\/subagents\/[^/]+)?\/direction\/now$/.exec(new URL(request.url).pathname)?.[1]
+    if (!machine) return undefined
+    const p = await response.clone().json().catch(() => null) as { code?: string } | null
+    if (!sendNowMissing(response.status, p?.code)) return undefined
+    const detail = refusedSendNow(decodeURIComponent(machine))
+    return new Response(JSON.stringify({ title: 'Send now unavailable', status: 404, detail, code: 'send_now_unsupported' }), { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
   },
 })
 

@@ -2,6 +2,7 @@ package userlibs
 
 import (
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,10 +16,11 @@ import (
 // site. Another account on the host is another machine.
 func TestListingNamesOneMachine(t *testing.T) {
 	h := newHarness(t, nil)
-	asked := 0
+	// listDefs asks every machine at once.
+	var asked atomic.Int32
 	h.m.Pool = remote.New(remote.Options{IndexBase: h.m.IndexBase, Getenv: func(k string) string { return h.env[k] },
 		SSHLocal: func(args []string, _ time.Duration) remote.LocalResult {
-			asked++
+			asked.Add(1)
 			user := "me"
 			switch args[len(args)-1] {
 			case "other@host-a.example.org":
@@ -50,7 +52,7 @@ func TestListingNamesOneMachine(t *testing.T) {
 		"u-b1": {"host-b", "host-b"},
 	}, "site and machine")
 	// ssh -G once per site, kept for the next listing.
-	n := asked
+	n := asked.Load()
 	h.do(http.MethodGet, "/api/user-libraries", nil)
-	eq(t, asked, n, "ssh -G asked again")
+	eq(t, asked.Load(), n, "ssh -G asked again")
 }

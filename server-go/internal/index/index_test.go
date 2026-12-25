@@ -155,8 +155,10 @@ func words(t *testing.T, db string) [][3]string {
 
 func TestBuildSyncAndDelete(t *testing.T) {
 	f := newFixture(t)
+	// The answer is the build as it is then: queued, or already running
+	// where the queue took it up before the answer was written.
 	code, body, _ := f.do("POST", "/api/index/build", map[string]any{})
-	if code != 200 || body["kind"] != "build" || body["state"] != "queued" {
+	if code != 200 || body["kind"] != "build" || (body["state"] != "queued" && body["state"] != "running") {
 		t.Fatalf("%d %v", code, body)
 	}
 	job := f.finished(int(body["id"].(float64)))

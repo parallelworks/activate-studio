@@ -416,6 +416,8 @@ func TestTheSessionViewsRoutesReachTheSession(t *testing.T) {
 		"GET /claude-code/accounts", "GET /subagents/a1", "POST /subagents/a1/messages",
 		"POST /subagents/a1/direction", "POST /subagents/a1/direction/withdraw", "POST /subagents/a1/stop",
 		"POST /subagents/a1/dismiss", "POST /subagents/stop-all",
+		// Send now: the running turn reads what was steered into it at once.
+		"POST /direction/now", "POST /subagents/a1/direction/now",
 	}
 	remote.routes = map[string]http.HandlerFunc{}
 	for _, r := range routes {

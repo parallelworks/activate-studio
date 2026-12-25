@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
 // Converting an index tree in place, on the machine that holds it, from the
@@ -34,9 +35,10 @@ import (
 // Studio keeps one for each library written here (extdb.json).
 const RecordFile = "extdb.json"
 
-// ArtifactFile is the artifact a converted library's records are kept in,
-// in its folder.
-const ArtifactFile = "ext-text.db"
+// convertStep is called as ConvertTree passes a step: "listed" once the
+// folders with the Studio's own tables are listed, "exported" once their
+// text is in the artifact. Tests change what goes on between them.
+var convertStep = func(step string) {}
 
 // Record is a library's extdb.json: the format its external databases are
 // written in, and what its last write did.
@@ -154,11 +156,14 @@ type ConvertReport struct {
 	// characters.
 	EmbedChars int `json:"embedChars,omitempty"`
 	// Left counts the files whose text stays in their folders' own
-	// tables, since no record in GUFI's format can key them; Kept names
-	// the first of them, with why (ExportStats).
+	// tables (a file replaced while it was indexed); Kept names the first
+	// of them, with why (ExportStats).
 	Left      int        `json:"left,omitempty"`
 	Kept      []LeftFile `json:"kept,omitempty"`
 	WrittenAt string     `json:"writtenAt,omitempty"`
+	// Note says how its load into the spread tree went otherwise
+	// (written in place, for want of room).
+	Note string `json:"note,omitempty"`
 	// Error is a failure after the shards were read back (dropping the
 	// Studio's tables): the tree is in GUFI's format, with some of the
 	// Studio's tables left, which the next conversion drops.
@@ -182,7 +187,7 @@ func LeftNote(n int) string {
 	if n != 1 {
 		what = fmt.Sprintf("%d files keep their", n)
 	}
-	return what + " text in the index's own tables: GUFI's external databases cannot key them (the index log says why)"
+	return what + " text in the index's own tables: the index lists another inode for them now (the index log says why)"
 }
 
 // studioTables are the Studio's own text and vector tables in a db.db.
@@ -194,7 +199,7 @@ func StudioTables(dbFile string) (map[string]bool, error) { return ownTables(dbF
 
 // ownTables is a db.db's Studio tables.
 func ownTables(dbFile string) (map[string]bool, error) {
-	db, err := sql.Open("sqlite", "file:"+dbFile+"?mode=ro&_pragma=busy_timeout(30000)")
+	db, err := sql.Open("sqlite", sqliteuri.File(dbFile, "mode=ro&_pragma=busy_timeout(30000)"))
 	if err != nil {
 		return nil, err
 	}
@@ -218,10 +223,16 @@ func ownTables(dbFile string) (map[string]bool, error) {
 // in GUFI's common schema and drops the Studio's own tables that held
 // them. An error before the drop leaves the tree as it was (its new shards
 // removed) and the report says why in Why; the caller keeps the Studio's
-// format.
+// format. One stopped (its context ended: the helper's SIGTERM, the server
+// stopping) says so, whatever step it stopped.
 func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertReport, error) {
 	rep := ConvertReport{Format: LegacyPrefix, Dir: o.Dir}
 	fail := func(err error) (ConvertReport, error) {
+		// The step the stop found fails with what the stop did to it (a
+		// gufi_query killed, an endpoint call cut short): that is the stop.
+		if ctx.Err() != nil {
+			err = stopped(ctx, "the write")
+		}
 		rep.Why = oneLine(err.Error())
 		return rep, err
 	}
@@ -231,6 +242,13 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if o.Dir == "" {
 		return fail(errors.New("extdb: a conversion needs the library's folder"))
 	}
+	// One write of a tree at a time: a second says who holds it, and
+	// removes nothing of the first's.
+	lock, err := LockTree(tree)
+	if err != nil {
+		return fail(err)
+	}
+	defer lock.Unlock()
 	// The folders that still hold the Studio's tables, and whether any has
 	// vectors.
 	type own struct {
@@ -239,7 +257,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	var owns []own
 	gvec := false
-	err := filepath.WalkDir(tree, func(dir string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(tree, func(dir string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
@@ -260,6 +278,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if err != nil {
 		return fail(err)
 	}
+	convertStep("listed")
 	sqlite3 := filepath.Join(o.GufiBin, "gufi_sqlite3")
 	query := filepath.Join(o.GufiBin, "gufi_query")
 	if !executable(query) {
@@ -282,7 +301,13 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		return fail(err)
 	}
 	artifact := filepath.Join(o.Dir, ArtifactFile)
-	spread := Spread{Top: filepath.Join(o.Dir, "spread"), Prefix: Prefix, Fsid: FsidFolder(fsid)}
+	spread := Spread{Top: filepath.Join(o.Dir, "spread"), Prefix: Prefix, Fsid: FsidFolder(fsid), Alone: true}
+	// The artifact an earlier Studio wrote, before anything reads this one.
+	earlier := filepath.Join(o.Dir, EarlierArtifactFile)
+	fold, err := FoldEarlier(artifact, earlier, Prefix, tree)
+	if err != nil {
+		return fail(err)
+	}
 	// An earlier conversion's vectors are in the artifact, not in the
 	// index's own tables: they must be written to the shards again, or
 	// dropped, even where no table holds them now.
@@ -294,6 +319,9 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		// The text moves; the vectors stay where search reads them.
 		moveVecs = false
 		note = fmt.Sprintf("the vectors stay in the Studio's tables: there is no gufi_sqlite3 in %s to write GUFI's vector tables", o.GufiBin)
+	}
+	if lock.Missing != "" {
+		note = strings.TrimPrefix(note+"; "+lock.Missing, "; ")
 	}
 	base := endpointBase(o.Endpoint)
 	// A model the library no longer uses leaves vectors no query of the
@@ -309,6 +337,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	if err != nil {
 		return fail(err)
 	}
+	convertStep("exported")
 	if moveVecs && endpointing {
 		e := Embedder{Endpoint: o.Endpoint, ModelName: o.EmbedModel, MaxChars: o.EmbedChars, Force: sameName, WindowFile: o.WindowFile}
 		st, err := e.EmbedArtifact(ctx, artifact)
@@ -324,21 +353,43 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	}
 	// The endpoint's vectors of files the export passed by are new in the
 	// artifact too, so they are loaded as well.
-	if ex.Put > 0 || (moveVecs && endpointing) {
-		if _, err := LoadSpreadSince(spread, artifact, ex.Since); err != nil {
-			return fail(err)
-		}
+	// What the earlier artifact gave goes into the spread tree too.
+	since := ex.Since
+	if fold.Load > 0 {
+		since = min(since, fold.Since)
+	}
+	// Loaded always: the tree records what it may lack (a write stopped
+	// partway), and a load with nothing to put writes nothing.
+	ls, err := LoadSpreadSince(spread, artifact, since)
+	rep.Note = ls.Note
+	if err != nil {
+		return fail(err)
 	}
 	if stale {
 		if _, err := DropModelVectors(ctx, artifact, spread, prev); err != nil {
 			return fail(fmt.Errorf("removing the vectors of %s: %w", prev, err))
 		}
 	}
-	// Shards are written only in the folders that still hold the Studio's
-	// tables, where the text is: a folder converted before keeps its own.
-	opts := ShardOptions{Ctx: ctx}
+	// A folder it keeps is checked against its db.db (shardsCurrent).
+	opts := ShardOptions{Ctx: ctx, Artifact: artifact, Check: true, Threads: o.Threads}
 	if moveVecs {
 		opts.GufiSqlite3 = sqlite3
+	}
+	// A library converted before has its shards written again only in the
+	// folders an index pass wrote the Studio's tables into since, where the
+	// text changed, and in those with none yet, as the Studio's own write
+	// does: a folder converted before keeps its own. Writing every folder's
+	// took nearly all of a write that changed little (404 folders of 29,000
+	// files: two minutes and more with nothing changed). Every folder is
+	// written where the spread tree may hold what the folder's shards lack
+	// outside those: a new model, an endpoint's vectors, the records of an
+	// earlier Studio folded in.
+	if rec.Format == Prefix && !stale && !endpointing && fold.Load == 0 {
+		mine := map[string]bool{}
+		for _, w := range owns {
+			mine[w.dir] = true
+		}
+		opts.Only = func(dir string) bool { return mine[dir] || !hasShard(dir) }
 	}
 	undo := func() {
 		pat := ShardPattern(Prefix)
@@ -351,24 +402,48 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 			}
 		}
 	}
-	sh, err := FillShardsWith(spread, tree, fsid, opts)
-	if err != nil {
-		undo()
+	var sh ShardStats
+	var got readBackCounts
+	for {
+		sh, err = FillShardsWith(spread, tree, fsid, opts)
+		if err != nil {
+			undo()
+			return fail(err)
+		}
+		if moveVecs && sh.VectorError != "" {
+			undo()
+			return fail(fmt.Errorf("gufi_sqlite3 in %s could not write GUFI's vector tables: %s", o.GufiBin, oneLine(sh.VectorError)))
+		}
+		// gufi_query there must read what search will ask of it.
+		got, err = readBack(ctx, query, tree, o.Threads, sh.Vectors > 0)
+		short := err == nil && (got.files != sh.Files || (sh.Files > 0 && got.chunks == 0) || (sh.Vectors > 0 && got.vectors == 0))
+		if (err != nil || short) && opts.Only != nil {
+			// A shard kept as it was may be what cannot be read (cut short,
+			// or written by a GUFI this one cannot read): every folder's
+			// are written again, as before shards were kept.
+			opts.Only = nil
+			continue
+		}
+		if err != nil {
+			undo()
+			return fail(fmt.Errorf("gufi_query in %s cannot read GUFI's common external databases: %s", o.GufiBin, oneLine(err.Error())))
+		}
+		if short {
+			undo()
+			return fail(fmt.Errorf("gufi_query in %s read %d of the %d files written in GUFI's format", o.GufiBin, got.files, sh.Files))
+		}
+		break
+	}
+	// Its records are in the artifact and the spread tree now.
+	if err := RemoveEarlier(earlier); err != nil {
 		return fail(err)
 	}
-	if moveVecs && sh.VectorError != "" {
-		undo()
-		return fail(fmt.Errorf("gufi_sqlite3 in %s could not write GUFI's vector tables: %s", o.GufiBin, oneLine(sh.VectorError)))
-	}
-	// gufi_query there must read what search will ask of it.
-	got, err := readBack(ctx, query, tree, o.Threads, sh.Vectors > 0)
-	if err != nil {
-		undo()
-		return fail(fmt.Errorf("gufi_query in %s cannot read GUFI's common external databases: %s", o.GufiBin, oneLine(err.Error())))
-	}
-	if got.files != sh.Files || (sh.Files > 0 && got.chunks == 0) || (sh.Vectors > 0 && got.vectors == 0) {
-		undo()
-		return fail(fmt.Errorf("gufi_query in %s read %d of the %d files written in GUFI's format", o.GufiBin, got.files, sh.Files))
+	// Where its shards have vectors, a Studio before this one that writes it
+	// next keeps them.
+	if sh.Vectors > 0 {
+		if err := keepVectorsForEarlier(earlier); err != nil {
+			note = strings.TrimPrefix(note+"; going back to v1.235 or earlier would write its shards without vectors: "+oneLine(err.Error()), "; ")
+		}
 	}
 	rep.Format, rep.Files, rep.Shards, rep.Vectors, rep.Chunks = Prefix, sh.Files, sh.Shards, sh.Vectors, got.vectors
 	rep.VectorsKept = gvec && !moveVecs
@@ -384,7 +459,7 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	for i, w := range owns {
 		dirs[i] = w.dir
 	}
-	keep, held := Droppable(tree, dirs, ex)
+	keep, held, unread := Droppable(tree, dirs, ex)
 	var dbs []string
 	for _, d := range keep {
 		dbs = append(dbs, filepath.Join(d, "db.db"))
@@ -392,12 +467,32 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 	for d, why := range held {
 		rep.Kept = append(rep.Kept, LeftFile{Path: IndexRel(tree, d), Why: "the folder keeps its own tables: " + why})
 	}
+	for i, d := range unread {
+		if i == LeftMax {
+			break
+		}
+		rep.Kept = append(rep.Kept, LeftFile{Path: IndexRel(tree, d), Why: WhyNotRead})
+	}
 	if ex.Left > 0 {
 		note = strings.TrimPrefix(note+"; "+LeftNote(ex.Left), "; ")
 	}
-	n, derr := dropTables(ctx, sqlite3, dbs, drop)
+	if len(unread) > 0 {
+		note = strings.TrimPrefix(note+"; "+UnreadNote(len(unread)), "; ")
+	}
+	n, busy, derr := dropTables(ctx, sqlite3, dbs, drop, dropJobs(o.Threads))
 	rep.Dropped = n
-	if derr != nil {
+	for i, f := range busy {
+		if i == LeftMax {
+			break
+		}
+		rep.Kept = append(rep.Kept, LeftFile{Path: IndexRel(tree, filepath.Dir(f)), Why: WhyBusy})
+	}
+	if len(busy) > 0 {
+		note = strings.TrimPrefix(note+"; "+BusyNote(len(busy)), "; ")
+	}
+	if derr != nil && ctx.Err() != nil {
+		rep.Error = oneLine(stopped(ctx, "dropping the Studio's own tables").Error() + "; the next write drops the rest")
+	} else if derr != nil {
 		rep.Error = oneLine("dropping the Studio's own tables: " + derr.Error())
 	} else if note != "" {
 		rep.Error = note
@@ -415,6 +510,31 @@ func ConvertTree(ctx context.Context, tree string, o ConvertOptions) (ConvertRep
 		rep.Error = oneLine(err.Error())
 	}
 	return rep, nil
+}
+
+// stoppedError is a step its context stopped: what it was, and what
+// stopped it. errors.Is finds the context's error in it.
+type stoppedError struct {
+	what  string
+	cause error
+	err   error
+}
+
+func (e stoppedError) Error() string {
+	msg := e.what + " was stopped before it ended"
+	// A cause given (a signal's, which errors.Is also takes for
+	// context.Canceled) says what stopped it; a plain cancel says nothing.
+	if e.cause != nil && e.cause != context.Canceled {
+		msg += " (" + e.cause.Error() + ")"
+	}
+	return msg
+}
+
+func (e stoppedError) Unwrap() error { return e.err }
+
+// stopped is the error of what, stopped by ctx's end.
+func stopped(ctx context.Context, what string) error {
+	return stoppedError{what: what, cause: context.Cause(ctx), err: ctx.Err()}
 }
 
 var fsidUnsafe = regexp.MustCompile(`[^a-z0-9.-]+`)
@@ -469,9 +589,11 @@ func ReadBack(ctx context.Context, gufiQuery, tree string, threads int, vecs boo
 
 // DropStudioTables drops tables from each db.db and gives their pages
 // back, with gufi_sqlite3 where it is there (it alone drops gvec, a vec0
-// table), else here; it returns how many it did.
-func DropStudioTables(ctx context.Context, gufiSqlite3 string, dbs, tables []string) (int, error) {
-	return dropTables(ctx, gufiSqlite3, dbs, tables)
+// table), else here, a few batches side by side (dropTables); it returns
+// how many it did, those it left as they were being written (BusyNote),
+// and says those it could not do.
+func DropStudioTables(ctx context.Context, gufiSqlite3 string, dbs, tables []string) (int, []string, error) {
+	return dropTables(ctx, gufiSqlite3, dbs, tables, dropJobs(0))
 }
 
 // shardsPattern is the --external-copy pattern of the shards alone.
@@ -522,48 +644,4 @@ func readBack(ctx context.Context, query, tree string, threads int, vecs bool) (
 func lastLine(s string) string {
 	ls := strings.Split(strings.TrimSpace(s), "\n")
 	return strings.TrimSpace(ls[len(ls)-1])
-}
-
-// dropTables drops tables from each db.db and gives their pages back:
-// with gufi_sqlite3 (which carries sqlite-vec, for gvec) where it is
-// there, 50 files to a process, else here.
-func dropTables(ctx context.Context, sqlite3 string, dbs, tables []string) (int, error) {
-	stmts := func(prefix string) string {
-		var b strings.Builder
-		for _, t := range tables {
-			fmt.Fprintf(&b, "DROP TABLE IF EXISTS %s%s; ", prefix, t)
-		}
-		return b.String()
-	}
-	done := 0
-	if executable(sqlite3) {
-		for i := 0; i < len(dbs); i += 50 {
-			part := dbs[i:min(i+50, len(dbs))]
-			var lines []string
-			for _, f := range part {
-				lines = append(lines, "ATTACH "+quote(f)+" AS d;", "BEGIN; "+stmts("d.")+"COMMIT;", "VACUUM d;", "DETACH d;")
-			}
-			if err := runSqlite3(ctx, sqlite3, ":memory:", lines...); err != nil {
-				return done, err
-			}
-			done += len(part)
-		}
-		return done, nil
-	}
-	for _, f := range dbs {
-		db, err := sql.Open("sqlite", "file:"+f+"?_pragma=busy_timeout(60000)")
-		if err != nil {
-			return done, err
-		}
-		_, err = db.Exec("BEGIN; " + stmts("") + "COMMIT;")
-		if err == nil {
-			_, err = db.Exec("VACUUM")
-		}
-		db.Close()
-		if err != nil {
-			return done, fmt.Errorf("%s: %w", f, err)
-		}
-		done++
-	}
-	return done, nil
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -31,8 +32,11 @@ type fakeHarness struct {
 	specs     []harness.Spec
 	sent      []harness.Message
 	cancelled int
-	stopped   int
-	files     []harness.File
+	// refuse is what Cancel answers, one error a call, nil once used up.
+	refuse   []error
+	onCancel func()
+	stopped  int
+	files    []harness.File
 }
 
 type fakeSession struct {
@@ -67,6 +71,14 @@ func (s *fakeSession) Cancel(context.Context, string) error {
 	s.h.mu.Lock()
 	defer s.h.mu.Unlock()
 	s.h.cancelled++
+	if s.h.onCancel != nil {
+		s.h.onCancel()
+	}
+	if len(s.h.refuse) > 0 {
+		err := s.h.refuse[0]
+		s.h.refuse = s.h.refuse[1:]
+		return err
+	}
 	return nil
 }
 func (s *fakeSession) Files(context.Context) ([]harness.File, error) {
@@ -365,6 +377,37 @@ func TestStopEndsAnOutsideHarnesssTurn(t *testing.T) {
 	msgs := m.Conv.Get(c.ID).Messages
 	if last := msgs[len(msgs)-1]; last.Text() != "Stopped." || last.FinishReason != "stopped" {
 		t.Errorf("stored %q %q", last.Text(), last.FinishReason)
+	}
+}
+
+// The harness is told also where following its turn ends first: a context
+// says it is done before it starts what waits on it, and starts those one by
+// one. With many waiting, the turn has returned long before.
+func TestStopTellsAHarnessWhoseTurnReturnsFirst(t *testing.T) {
+	running := make(chan struct{})
+	f := &fakeHarness{run: func(ctx context.Context, _ *fakeSession, _ func(harness.Event)) error {
+		for range 100000 {
+			context.AfterFunc(ctx, func() {})
+		}
+		close(running)
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	m, base, _ := withHarness(t, f)
+	c := m.Conv.Create(nil, "")
+	done := make(chan string, 1)
+	go func() { done <- askIt(t, base, c.ID, "u1", "q", nil) }()
+	<-running
+	if st, out, _ := send(t, "POST", base+"/api/chat/conversations/"+c.ID+"/stop", ""); st != 200 {
+		t.Fatalf("stop: %d %v", st, out)
+	}
+	<-done
+	until(t, "the harness to be told", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.cancelled > 0 })
+	time.Sleep(50 * time.Millisecond)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cancelled != 1 {
+		t.Errorf("told %d times", f.cancelled)
 	}
 }
 

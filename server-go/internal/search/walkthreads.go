@@ -12,6 +12,11 @@ import (
 // that counting it again would cost more than a better thread count saves.
 const countedTTL = 5 * time.Minute
 
+// countedFloor is the fewest folders whose count is kept: a smaller tree is
+// counted again on every walk, in microseconds, so one that grows is never
+// walked with too few threads, however few processors set the limit.
+const countedFloor = 16
+
 type counted struct {
 	n  int
 	at time.Time
@@ -34,9 +39,9 @@ func walkThreads(roots []string) int {
 }
 
 // treeFolders counts the folders of an index tree, up to limit. A count of
-// at least a quarter of limit is kept for countedTTL; a smaller tree is
-// counted on every walk, for less than a millisecond, so it is never walked
-// with too few threads after it grows.
+// at least a quarter of limit, and at least countedFloor, is kept for
+// countedTTL; a smaller tree is counted on every walk, for less than a
+// millisecond, so it is never walked with too few threads after it grows.
 func treeFolders(root string, limit int) int {
 	if c, ok := folderCounts.Load(root); ok && time.Since(c.(counted).at) < countedTTL {
 		return min(c.(counted).n, limit)
@@ -57,7 +62,7 @@ func treeFolders(root string, limit int) int {
 			}
 		}
 	}
-	if n*4 >= limit {
+	if n >= countedFloor && n*4 >= limit {
 		folderCounts.Store(root, counted{n, time.Now()})
 	}
 	return n

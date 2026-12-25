@@ -109,6 +109,14 @@ type fixture struct {
 	calls  []cliCall
 	user   *auth.User
 	answer func(args []string, key string) (string, error)
+	// watchers is the run watchers started; stopWatching ends them and
+	// waits for them, so none runs on after the test.
+	watchers sync.WaitGroup
+}
+
+func (f *fixture) stopWatching() {
+	f.r.Runs.Stop()
+	f.watchers.Wait()
 }
 
 // newFixture is the routes over a platform at https://platform.test with
@@ -142,8 +150,12 @@ func newFixture(t *testing.T, env map[string]string, curated ...string) *fixture
 	}
 	r.Runs.Note = func(string, string) {}
 	r.Runs.Log = func(string) {}
-	t.Cleanup(r.Runs.Stop)
+	r.Runs.Go = func(_ string, fn func(ctx context.Context)) {
+		f.watchers.Add(1)
+		go func() { defer f.watchers.Done(); fn(context.Background()) }()
+	}
 	f.r = r
+	t.Cleanup(f.stopWatching)
 	f.mux = http.NewServeMux()
 	r.register(f.mux)
 	f.mux.HandleFunc("GET /api/kb/dag", platform.Handler(p.Log(), r.kbDag))

@@ -277,9 +277,11 @@ func (r *Registry) RecordRun(in RecordInput) *Record {
 	r.loadLocked()
 	r.setLocked(rec)
 	r.appendLocked(launchLine(rec))
+	// The copy is taken under the lock: the watch started next can end the
+	// run, and MarkEnded writes the record, at any time after it.
+	c := *rec
 	r.mu.Unlock()
 	r.Watch(rec.Slug)
-	c := *rec
 	return &c
 }
 
