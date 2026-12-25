@@ -631,10 +631,17 @@ func (ix *Indexer) removeLeftover() {
 	}
 	changed := false
 	if a.Pending != "" && a.Pending != ix.P.GufiIndex {
+		// The copies a stop cut off beside a place outside the index
+		// folder are removed in the background; the place stays in the
+		// record until a start finds none left there, since no other start
+		// looks beside it.
+		beside := false
 		if !within(ix.P.IndexDir, a.Pending) {
-			ix.removeAside(ix.setAsideIn(filepath.Dir(a.Pending)))
+			aside := ix.setAsideIn(filepath.Dir(a.Pending))
+			beside = len(aside) > 0
+			ix.removeAside(aside)
 		}
-		if ix.removeTree(a.Pending, "an index a stop cut off") {
+		if ix.removeTree(a.Pending, "an index a stop cut off") && !beside {
 			a.Pending, changed = "", true
 		}
 	}

@@ -397,6 +397,14 @@ func (p *Pool) Close() {
 // way, which open no shared connection once it has begun: when it returns
 // nothing of the pool is left to reach a host or write its sockets.
 func (p *Pool) Shutdown() {
+	p.Cut()
+	p.warms.Wait()
+}
+
+// Cut is Shutdown's first half, which the Studio's stop runs with the
+// other stop hooks (app.OnStopWait): no warm-up opens a shared connection
+// any more, the sessions are closed and the sweeper stops.
+func (p *Pool) Cut() {
 	p.mu.Lock()
 	p.closed = true
 	p.mu.Unlock()
@@ -406,7 +414,22 @@ func (p *Pool) Shutdown() {
 	default:
 		close(p.stop)
 	}
-	p.warms.Wait()
+}
+
+// WaitWarm is Shutdown's second half, up to d: false where a warm-up
+// still ran then (its ssh -N -f may take 30 s).
+func (p *Pool) WaitWarm(d time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		p.warms.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }
 
 // shut is whether Shutdown has begun.

@@ -42,19 +42,32 @@ func setAside(p string) (string, error) {
 }
 
 // dropStaging removes a job's staging copy of the index once the job is
-// over. Cut off by the Studio's stop, it sets the copy aside instead, at
-// once, and the next start removes it (removeStaging): the stop does not
-// wait for a large tree, and the name is free for that start's jobs.
+// over. It sets the copy aside first (setAside), so that the name is free
+// for the next job here, or for the next Studio's, whatever comes after.
+// Cut off by the Studio's stop, it leaves the copy there for the next
+// start (removeStaging), so the stop does not wait for a large tree;
+// otherwise it removes it from its new name before the job ends, and a
+// stop that comes meanwhile ends that removal between folders.
+//
+// A library's build (LibraryWork) removes its copy as before: no start
+// looks for copies in a library's folders.
 func (c *jobCtx) dropStaging(p string) {
-	if c.ix.App != nil && c.ix.App.Stopping() {
-		if _, err := os.Lstat(p); err != nil {
-			return
-		}
-		if _, err := setAside(p); err == nil {
-			return
-		}
+	if c.ix.library != "" {
+		rmTree(p)
+		return
 	}
-	rmTree(p)
+	if _, err := os.Lstat(p); err != nil {
+		return
+	}
+	q, err := setAside(p)
+	if err != nil {
+		rmTree(p)
+		return
+	}
+	if c.ix.App != nil && c.ix.App.Stopping() {
+		return
+	}
+	c.ix.removals.removeUntil(c.ix.removals.context(), q)
 }
 
 // removals is the removal of set aside trees in the background: the
@@ -66,9 +79,14 @@ type removals struct {
 	cancel  context.CancelFunc
 	stopped bool
 	wg      sync.WaitGroup
-	// between, for tests, is called before each folder is removed.
-	between func()
 }
+
+// removeBetween, for tests, is called before each folder or file is
+// removed (removeUntil); removeEntry removes one.
+var (
+	removeBetween func()
+	removeEntry   = os.Remove
+)
 
 // start runs fn in the background with a context that ends at the stop;
 // false, and fn does not run, once the stop has begun.
@@ -78,15 +96,30 @@ func (r *removals) start(fn func(ctx context.Context)) bool {
 	if r.stopped {
 		return false
 	}
-	if r.ctx == nil {
-		r.ctx, r.cancel = context.WithCancel(context.Background())
-	}
+	ctx := r.ctxLocked()
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		fn(r.ctx)
+		fn(ctx)
 	}()
 	return true
+}
+
+// context ends at the stop: already ended once it has begun.
+func (r *removals) context() context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ctxLocked()
+}
+
+func (r *removals) ctxLocked() context.Context {
+	if r.ctx == nil {
+		r.ctx, r.cancel = context.WithCancel(context.Background())
+		if r.stopped {
+			r.cancel()
+		}
+	}
+	return r.ctx
 }
 
 // stop ends the removals under way, between folders; none starts after.
@@ -101,52 +134,66 @@ func (r *removals) stop() {
 
 // removeUntil removes the tree p as rmTree does, one folder at a time,
 // and stops between folders once ctx ends, leaving the rest for the next
-// start. A folder its owner may not list or change is opened first.
+// start (it returns ctx's error then). A folder its owner may not list or
+// change is opened first. What cannot be removed (a file held open on a
+// file server, a folder another account owns) is left, the rest is
+// removed all the same, and the first such error is returned.
 func (r *removals) removeUntil(ctx context.Context, p string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if r.between != nil {
-		r.between()
-	}
-	st, err := os.Lstat(p)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	if !st.IsDir() {
-		return os.Remove(p)
-	}
-	entries, err := os.ReadDir(p)
-	if err != nil {
-		openDir(filepath.Dir(p))
-		openDir(p)
-		if entries, err = os.ReadDir(p); err != nil {
-			return err
+	var first error
+	keep := func(err error) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
+			first = err
 		}
 	}
-	for _, e := range entries {
-		q := filepath.Join(p, e.Name())
-		if e.IsDir() {
-			if err := r.removeUntil(ctx, q); err != nil {
-				return err
-			}
-			continue
+	var walk func(p string) bool
+	walk = func(p string) bool {
+		if ctx.Err() != nil {
+			return false
 		}
-		if err := os.Remove(q); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if removeBetween != nil {
+			removeBetween()
+		}
+		st, err := os.Lstat(p)
+		if err != nil {
+			keep(err)
+			return true
+		}
+		if !st.IsDir() {
+			keep(removeEntry(p))
+			return true
+		}
+		entries, err := os.ReadDir(p)
+		if err != nil {
+			openDir(filepath.Dir(p))
 			openDir(p)
-			if err := os.Remove(q); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
+			if entries, err = os.ReadDir(p); err != nil {
+				keep(err)
+				return true
 			}
 		}
+		for _, e := range entries {
+			q := filepath.Join(p, e.Name())
+			if e.IsDir() {
+				if !walk(q) {
+					return false
+				}
+				continue
+			}
+			if err := removeEntry(q); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				openDir(p)
+				keep(removeEntry(q))
+			}
+		}
+		if err := removeEntry(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			openDir(filepath.Dir(p))
+			keep(removeEntry(p))
+		}
+		return true
 	}
-	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		openDir(filepath.Dir(p))
-		return os.Remove(p)
+	if !walk(p) {
+		return ctx.Err()
 	}
-	return nil
+	return first
 }
 
 // removeAside removes the set aside trees in the background (removals),

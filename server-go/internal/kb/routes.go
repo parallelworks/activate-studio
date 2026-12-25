@@ -121,7 +121,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	a.AddBusy(m.Jobs.Running)
 	a.AddBusy(m.up.active)
-	a.OnStop("files: end uploads", func() int { m.stopUploads(); return 0 })
+	a.OnStopWait("files: end uploads", func() int { m.cutUploads(); return 0 }, m.waitUploads)
 	a.OnIndexWork("files: clear ended uploads", func(context.Context) { m.clearUploads() })
 	// An empty overlay beside an index that still carries labels is a lost
 	// overlay; recover once the index is up. With Node behind the Go
