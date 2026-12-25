@@ -454,7 +454,11 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     if (errorNote.current !== null && errorNote.current === credNoteRef.current) setCredNote(null)
     errorNote.current = null
     const impaired = (d.impaired ?? []) as { id: string; locked: boolean; reason?: string }[]
+    // Models kept as not answering count as marks too: one that answers
+    // again is listed plainly once the picker reads the list again.
+    const quiet = (d.models ?? []).filter(m => m.notAnswering).map(m => `${m.id}:N`)
     const marks = impaired.map(m => `${m.id}:${m.locked ? 'L' : 'U'}`).sort().join(',')
+    const picked = [marks, ...quiet.sort()].join(',')
     if (impaired.length) {
       // Say what the provider said. A lock gets the unlock step; anything
       // else is quoted, since guessing a cause misleads (this banner once
@@ -476,8 +480,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       if (marksRef.current && marksNote.current?.text === credNoteRef.current) setCredNote(null)
       marksNote.current = null
     }
-    if (marksRef.current && marks !== marksRef.current) setChatEpoch(e => e + 1)
-    marksRef.current = marks
+    if (marksRef.current && picked !== marksRef.current) setChatEpoch(e => e + 1)
+    marksRef.current = picked
   }
   // Keep the status fresh without a reload: ask again when the tab comes
   // back into view and every five minutes while it stays there. The

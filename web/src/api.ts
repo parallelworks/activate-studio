@@ -1743,9 +1743,14 @@ export interface IndexJob {
 // longer cache and refreshes in the background; this only stops the
 // client asking three times for one answer.
 export interface ModelsResponse {
-  models: { id: string; name?: string; callable?: boolean; [k: string]: unknown }[]
+  /** notAnswering: a model listed before whose list, or whose session's
+   *  part of it, cannot be read now; kept, and a message to it still sent. */
+  models: { id: string; name?: string; callable?: boolean; notAnswering?: boolean; [k: string]: unknown }[]
   impaired?: { id: string; locked: boolean; reason?: string; unlock_url: string | null }[]
   unreachableSessions?: unknown[]
+  /** The gateway's or the endpoint's list could not be read (why): the
+   *  models are not a list of what is offered. */
+  partial?: string
   error?: string
   /** 'credential': nothing is listed since there is no account to list with. */
   kind?: string

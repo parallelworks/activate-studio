@@ -27,12 +27,30 @@ import (
 const (
 	listingFresh = 60 * time.Second
 	listingKeep  = 30 * time.Minute
+	// A listing that could not be read in full (partial) is kept for a
+	// short while of its own, so an endpoint that is down is not asked
+	// again by every page and every message: asked again behind the
+	// answer after partialFresh, and waited for after partialKeep. A
+	// listing read in full replaces it at once.
+)
+
+// partialFresh and partialKeep are vars for tests.
+var (
+	partialFresh = 10 * time.Second
+	partialKeep  = time.Minute
 )
 
 type listing struct {
 	models      []*jsonobj.Object
 	impaired    []Impaired
 	unreachable json.RawMessage
+	// partial: the gateway's or the endpoint's list could not be read
+	// (why); models holds what could be, the Studio's local model or
+	// nothing. It is not a list of what is offered. failed is the error
+	// it could not be read with, and offline whether it was the network.
+	partial string
+	failed  error
+	offline bool
 }
 
 type listingHit struct {
@@ -50,16 +68,151 @@ type listingCache struct {
 	mu         sync.Mutex
 	hits       map[string]listingHit
 	refreshing map[string]*listingRun
+	// known is, per key, the models of the last listing read in full, and
+	// those of sessions not answering since: what is listed, marked as not
+	// answering now, where the list or a session's part of it cannot be
+	// read, so a chat on one keeps its model.
+	known map[string][]*jsonobj.Object
 }
 
 func newListingCache() *listingCache {
-	return &listingCache{hits: map[string]listingHit{}, refreshing: map[string]*listingRun{}}
+	return &listingCache{hits: map[string]listingHit{}, refreshing: map[string]*listingRun{}, known: map[string][]*jsonobj.Object{}}
 }
 
 func (c *listingCache) clear() {
 	c.mu.Lock()
 	c.hits = map[string]listingHit{}
+	c.known = map[string][]*jsonobj.Object{}
 	c.mu.Unlock()
+}
+
+// fresh and keep are how long a hit of l is used as it is, and at all.
+func (l *listing) fresh() time.Duration {
+	if l.partial != "" {
+		return partialFresh
+	}
+	return listingFresh
+}
+
+func (l *listing) keep() time.Duration {
+	if l.partial != "" {
+		return partialKeep
+	}
+	return listingKeep
+}
+
+// notAnsweringNow is whether model is one r's listing keeps as not
+// answering now: its list, or its session's part of it, could not be read.
+func (m *Module) notAnsweringNow(r *http.Request, model string) bool {
+	if model == "" {
+		return false
+	}
+	viewer := ""
+	if u := user(r); u != nil {
+		viewer = strings.ToLower(u.Username)
+	}
+	key := m.listingKey(m.cred(r), viewer)
+	c := m.listings
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	hit, ok := c.hits[key]
+	if !ok {
+		return false
+	}
+	for _, mo := range withKnown(hit.v, c.known[key]) {
+		if objStr(mo, "id") == model {
+			return jsTruthy(decode(mo.Get("notAnswering")))
+		}
+	}
+	return false
+}
+
+// plainErr is err's text in one line, at most 200 characters, without the
+// URL a request's error names.
+func plainErr(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		err = ue.Err
+	}
+	s := strings.Join(strings.Fields(err.Error()), " ")
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200])
+	}
+	return s
+}
+
+// unreachableSessions is the sessions the gateway names as not answering,
+// by "<owner>:<name>", the part of their models' ids
+// (session:<owner>:<name>/<model>).
+func unreachableSessions(raw json.RawMessage) map[string]bool {
+	var list []struct{ Owner, Name string }
+	_ = json.Unmarshal(raw, &list)
+	out := map[string]bool{}
+	for _, s := range list {
+		if s.Owner != "" && s.Name != "" {
+			out[s.Owner+":"+s.Name] = true
+		}
+	}
+	return out
+}
+
+// sessionOf is "<owner>:<name>" of a session model's id, else "".
+func sessionOf(id string) string {
+	rest, ok := strings.CutPrefix(id, "session:")
+	if !ok {
+		return ""
+	}
+	if i := strings.Index(rest, "/"); i > 0 {
+		return rest[:i]
+	}
+	return ""
+}
+
+// remember keeps what l lists in full as key's known models, with those
+// known before of sessions l names as not answering; a partial listing
+// changes nothing (the caller holds c.mu).
+func (c *listingCache) remember(key string, l *listing) {
+	if l == nil || l.partial != "" {
+		return
+	}
+	down := unreachableSessions(l.unreachable)
+	listed := map[string]bool{}
+	known := []*jsonobj.Object{}
+	for _, mo := range l.models {
+		listed[objStr(mo, "id")] = true
+		known = append(known, mo)
+	}
+	for _, mo := range c.known[key] {
+		id := objStr(mo, "id")
+		if !listed[id] && down[sessionOf(id)] {
+			known = append(known, mo)
+		}
+	}
+	c.known[key] = known
+}
+
+// withKnown is l's models with the known ones it leaves out because they
+// cannot be read now: all of them where l is partial, else those of the
+// sessions it names as not answering. Each is marked callable false and
+// notAnswering, and a message to it is still sent.
+func withKnown(l *listing, known []*jsonobj.Object) []*jsonobj.Object {
+	down := unreachableSessions(l.unreachable)
+	listed := map[string]bool{}
+	for _, mo := range l.models {
+		listed[objStr(mo, "id")] = true
+	}
+	out := append([]*jsonobj.Object{}, l.models...)
+	for _, mo := range known {
+		id := objStr(mo, "id")
+		if listed[id] || (l.partial == "" && !down[sessionOf(id)]) {
+			continue
+		}
+		c := mo.Clone()
+		_ = c.SetValue("callable", false)
+		_ = c.SetValue("notAnswering", true)
+		out = append(out, c)
+	}
+	return out
 }
 
 // listingReply is a listing failure answered as an ordinary payload.
@@ -146,6 +299,7 @@ func labelled(mo *jsonobj.Object, provider, engine string) *jsonobj.Object {
 func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *http.Request) (*listing, error) {
 	sidecar := m.LLM.SidecarModels(ctx)
 	var wire *llm.Listing
+	partial, failed, offline := "", error(nil), false
 	if m.deploymentModelsKey() != "" || cred != nil {
 		var err error
 		key, base := "", ""
@@ -195,15 +349,19 @@ func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *ht
 				return nil, &listingReply{reqbody.O("models", objs(sidecar), "unreachableSessions", []any{}, "credential", "rejected",
 					"error", CredentialRejectionMessage(owner, kind, exp, m.contextName(), time.Now()))}
 			}
+			// The list could not be read: what was listed before is kept
+			// (models), marked as not answering.
 			var un *llm.Unreachable
-			if errors.As(err, &un) && len(sidecar) == 0 {
-				return nil, &listingReply{reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", un.Msg, "offline", true)}
+			why := msg
+			if errors.As(err, &un) {
+				why = un.Msg
 			}
 			if len(sidecar) == 0 {
-				return nil, err
+				return &listing{models: []*jsonobj.Object{}, partial: why, failed: err, offline: un != nil}, nil
 			}
 			m.A.Log.Warn("gateway model listing failed; serving the local model only", "err", msg)
 			wire = nil
+			partial, failed, offline = why, err, un != nil
 		}
 	}
 	var models []*jsonobj.Object
@@ -321,7 +479,7 @@ func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *ht
 		verdicts = vs
 	}
 	marked, impaired := markImpaired(models, verdicts)
-	l := &listing{models: marked, impaired: impaired}
+	l := &listing{models: marked, impaired: impaired, partial: partial, failed: failed, offline: offline}
 	if wire != nil {
 		l.unreachable = wire.UnreachableSession
 	}
@@ -387,6 +545,7 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 			c.mu.Lock()
 			if err == nil {
 				c.hits[key] = listingHit{time.Now(), v}
+				c.remember(key, v)
 			}
 			delete(c.refreshing, key)
 			c.mu.Unlock()
@@ -399,9 +558,9 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 	hit, ok := c.hits[key]
 	var l *listing
 	var run *listingRun
-	if ok && time.Since(hit.at) < listingKeep {
+	if ok && time.Since(hit.at) < hit.v.keep() {
 		l = hit.v
-		if time.Since(hit.at) > listingFresh && c.refreshing[key] == nil {
+		if time.Since(hit.at) > hit.v.fresh() && c.refreshing[key] == nil {
 			compute()
 		}
 	} else if run = c.refreshing[key]; run == nil {
@@ -419,8 +578,18 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 		}
 		l = run.v
 	}
-	models := make([]*jsonobj.Object, len(l.models))
-	for i, mo := range l.models {
+	c.mu.Lock()
+	all := withKnown(l, c.known[key])
+	c.mu.Unlock()
+	if l.partial != "" && len(all) == 0 {
+		// Nothing known to keep: the listing's failure, as before.
+		if !l.offline {
+			return l.failed
+		}
+		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", l.partial, "offline", true))
+	}
+	models := make([]*jsonobj.Object, len(all))
+	for i, mo := range all {
 		if f, has := m.LLM.ModelFailure(m.callKey(cred, objStr(mo, "id")), objStr(mo, "id")); has {
 			c := mo.Clone()
 			_ = c.SetValue("callable", false)
@@ -446,7 +615,13 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 	if jsonobj.IsNullish(un) {
 		un = json.RawMessage("[]")
 	}
-	return reqbody.OK(w, reqbody.O("models", models, "impaired", imp, "unreachableSessions", un))
+	out := reqbody.O("models", models, "impaired", imp, "unreachableSessions", un)
+	if l.partial != "" {
+		// Not a list of what is offered: the page says nothing of a model
+		// it leaves out.
+		out.SetValue("partial", l.partial)
+	}
+	return reqbody.OK(w, out)
 }
 
 // retryChoices is the routes' retryChoices(req, failed).

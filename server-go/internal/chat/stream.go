@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -829,6 +830,19 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 				userMsg = sp(GatewayChatMessage(msg, orStr(model, "the model")))
 			} else if strings.HasPrefix(msg, "gateway ") {
 				userMsg = &msg
+			}
+			if !isAuth && m.notAnsweringNow(r, model) {
+				// The chat's model is one the listing keeps as not
+				// answering now (its list or its session could not be
+				// read): said by its name, and the chat keeps it.
+				why := plainErr(failErr)
+				switch {
+				case un != nil:
+					why = strings.TrimSuffix(un.Msg, ".")
+				case errors.Is(failErr, io.EOF) || errors.Is(failErr, io.ErrUnexpectedEOF):
+					why = "the connection closed before it answered"
+				}
+				userMsg = sp(lastSeg(model) + " is not answering now (" + why + "). Retry sends the message again.")
 			}
 			kind := "error"
 			if isAuth {

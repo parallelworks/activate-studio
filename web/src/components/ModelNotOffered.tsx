@@ -25,6 +25,24 @@ export function lastReplyModel(messages: readonly ChatMessage[] | undefined): st
   return null
 }
 
+/** Whether the last listing could not be read in full (the server's
+ *  partial): it is not a list of what is offered, so it says nothing of a
+ *  model it leaves out. */
+let listingPartial = false
+export function setListingPartial(partial: boolean): void { listingPartial = partial }
+
+/** Whether model is of a session the gateway names as not answering now
+ *  (session:<owner>:<name>/<model>): its models drop out of the list for
+ *  that while. */
+export function ofSessionNotAnswering(model: string, unreachable: readonly unknown[] | undefined): boolean {
+  const m = /^session:([^:]+):([^/]+)\//.exec(model)
+  if (!m) return false
+  return (unreachable ?? []).some(s => {
+    const x = s as { owner?: unknown; name?: unknown }
+    return x.owner === m[1] && x.name === m[2]
+  })
+}
+
 /** What a chat says where its box shows another model than the one that
  *  gave its last reply, since that one is not offered now. */
 export const notOfferedLine = (was: string, now: string) => `${was} is not offered now. This chat goes on with ${now}.`
@@ -33,18 +51,24 @@ export const notOfferedLine = (was: string, now: string) => `${was} is not offer
  * One quiet line in a chat whose last reply's model is not offered now (its
  * endpoint's address changed, the model was taken down), where the box
  * shows another model in its place: the chat goes on with that one, and
- * nothing else says so. Only for a reply the Studio's own assistant gave,
+ * nothing else says so. Not where the list could not be read in full, or
+ * the model's session is not answering now: the server keeps such a model
+ * listed, marked as not answering, so the chat keeps it. Only for a reply
+ * the Studio's own assistant gave,
  * and only in a chat of the viewer's, where it goes on. Not in a chat with
  * no reply yet, and not once the person picks a model in its box while the
  * line is up, or closes it; the next reply, by the model the box shows,
  * takes it away.
  */
 export function ModelNotOffered({ conversationId }: { conversationId: string | null }) {
-  const { currentConversation, models, hasLoadedModels, selectedProvider } = useChat()
+  const { currentConversation, models, hasLoadedModels, selectedProvider, unreachableSessions } = useChat()
   const open = conversationId && currentConversation?.id === conversationId && currentConversation.isOwner !== false ? currentConversation : null
   const was = lastReplyModel(open?.messages)
   const now = selectedProvider ? models.find(m => m.id === selectedProvider) : undefined
+  // A list not read in full, or a session not answering, is not a model
+  // taken down: nothing is said then.
   const shown = open && was && hasLoadedModels && now && now.id !== was && !models.some(m => m.id === was)
+    && !listingPartial && !ofSessionNotAnswering(was, unreachableSessions)
     ? { chat: open.id, was, now }
     : null
   // The box as the line first showed it in this chat: another model in it
