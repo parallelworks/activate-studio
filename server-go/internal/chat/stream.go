@@ -302,6 +302,7 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			if pwcode.IsGone(err) {
 				out.SetValue("pikoGone", true)
 			}
+			m.keepRefused(r, convID, &body)
 			res.event("error", out)
 			return nil
 		}
@@ -356,10 +357,12 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		m.refreshAccess(r, 15000)
 	}
 	if m.personalRequired(userCred) {
+		m.keepRefused(r, convID, &body)
 		res.event("error", reqbody.O("message", m.signInFirstFor(r), "kind", "credential"))
 		return nil
 	}
 	if m.deploymentModelsKey() == "" && userCred == nil && !m.LLM.SidecarConfigured() {
+		m.keepRefused(r, convID, &body)
 		res.event("error", reqbody.O("message", m.noCredential(r), "kind", "credential"))
 		return nil
 	}
@@ -472,6 +475,13 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 	})
 	if err != nil {
 		m.A.Log.Error("chat stream failed", "err", err.Error())
+		// Nothing was asked: the turn's messages are kept as not sent, so
+		// that a Retry sends them and what waited behind them is kept.
+		for _, id := range turnIDs {
+			if id != "" {
+				m.Conv.MarkUnsentIn(convID, id, deref(body.UserMessageID))
+			}
+		}
 		res.event("error", reqbody.O("message", fmt.Sprintf("The reply failed with an internal error (ref %s).", shortID()), "kind", "error"))
 		return nil
 	}

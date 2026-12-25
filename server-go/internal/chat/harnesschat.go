@@ -176,11 +176,8 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	ctx, in := r.Context(), h.Info()
 	// The engine was chosen by this rule too; here nothing gets past it.
 	if why := m.harnessBars(user(r), in.Name); why != "" {
+		m.keepRefused(r, convID, body)
 		res.event("error", reqbody.O("message", why, "kind", "harness"))
-		return nil
-	}
-	fail := func(msg, kind string) error {
-		res.event("error", reqbody.O("message", msg, "kind", kind))
 		return nil
 	}
 	owner := ""
@@ -190,6 +187,13 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	// The person's messages this turn brings are kept, and go to the
 	// harness as one message, in their order a blank line apart.
 	own, kept := m.recordTurn(r, convID, body, owner)
+	// Refused before the harness has the turn: its messages are kept as
+	// not sent, with Retry.
+	fail := func(msg, kind string) error {
+		m.markRefused(convID, deref(body.UserMessageID), kept)
+		res.event("error", reqbody.O("message", msg, "kind", kind))
+		return nil
+	}
 	content, _, with := m.together(convID, deref(body.UserMessageID), own, kept)
 	turnIDs := append(with, deref(body.UserMessageID))
 	if strings.TrimSpace(content) == "" {
@@ -247,6 +251,7 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 
 	token, err := m.issueHarnessChatToken(user(r), convID, in.ID)
 	if err != nil {
+		m.markRefused(convID, deref(body.UserMessageID), kept)
 		return err
 	}
 	self := m.mcpURLs(false)[0]
