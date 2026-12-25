@@ -51,6 +51,8 @@ async function listModels(): Promise<ModelsList> {
 
 /** Stream one completion from the server's tool-loop endpoint over SSE. */
 const CUT_OFF = 'The reply was cut off before it arrived, for example by a restart of the Studio. Retry sends the message again.'
+/** The same, after some of the reply had come. */
+const CUT_SHORT = 'The reply was cut off before it ended, for example by a restart of the Studio. Retry sends the message again.'
 /** The connection dropped while the reply runs on in the Studio. */
 const RUNS_ON = 'The connection to the reply was lost, but the Studio is still writing it. Open this chat again to follow it.'
 /** A piko message whose start ended without a session (server-go chat,
@@ -317,21 +319,22 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
         break
     }
   }
-  // The connection ended before the reply said anything: a reply that
-  // runs on is followed (piko's, until its session is there), otherwise
-  // the message gets the chat's Retry.
+  // The connection ended before the reply did: a reply that runs on is
+  // followed (piko's, until its session is there), otherwise the message
+  // gets the chat's Retry.
   const cutOff = async (): Promise<never> => {
     const running = req.conversationId ? await replyRunning(req.conversationId).catch(() => null) : null
     if (running?.piko && req.conversationId) return pikoTakesOver(req.conversationId, signal)
     if (running) throw new Error(RUNS_ON)
-    throw new Error(CUT_OFF)
+    throw new Error(content ? CUT_SHORT : CUT_OFF)
   }
   for (;;) {
     let chunk: ReadableStreamReadResult<Uint8Array>
     try { chunk = await reader.read() } catch (e) {
-      // Stop aborts the read; anything else is the connection dropping.
+      // Stop aborts the read; anything else is the connection dropping,
+      // which after the stream's last word (done or error) ends nothing.
       if (signal?.aborted) throw e
-      if (content) break
+      if (finishReason || errorMessage) break
       // cutOff never returns: it throws, or follows the reply and throws.
       throw await cutOff()
     }
@@ -347,9 +350,11 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
   if (buf.trim()) handleBlock(buf)
   if (errorMessage && !content) throw new Error(errorMessage)
   // The server ends every turn with done or error. A stream that closed with
-  // neither and said nothing was cut off (the Studio restarted, the network
-  // dropped); an error here gives the message the chat's Retry button.
-  if (!finishReason && !content && !signal?.aborted) throw await cutOff()
+  // neither was cut off (the Studio restarted, the network dropped), however
+  // much of the reply came: the Linux app's WebKitGTK ends the read cleanly
+  // where the connection dropped mid-body, as other browsers fail it. An
+  // error here gives the message the chat's Retry button.
+  if (!finishReason && !errorMessage && !signal?.aborted) throw await cutOff()
   // The package labels a reply with the picker's model when that model
   // takes the Responses API, and with the model the stream reports
   // otherwise. A reply pw code wrote is labelled with pw code's model, as
