@@ -2,6 +2,7 @@ import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
 import { PWCodePlatformNotice } from '../pwcode/platform'
+import { PikoMissingNotice } from '../pwcode/pikoMissing'
 import { EndpointStopNotice, useEndpointDaemonFor } from '../pwcode/endpoints'
 import { PIKO_OFFER_EVENT } from '../pwcode/pikoOffer'
 import { useNewChatModel } from '../pwcode/useNewChatModel'
@@ -784,7 +785,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
           {activeId && !signedOut && pw.shown && <OwnChat conversationId={activeId}><SignInAtOpen key={`${activeId}/${pw.machine}`} conversationId={activeId} machine={pw.machine} /></OwnChat>}
           {!showAttachments && !showManage && !pw.shown && <PWCodeUnsentDetail conversationId={activeId} />}
-          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /><EndpointStopNotice conversationId={activeId} /></OwnChat>}
+          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /><PikoMissingNotice conversationId={activeId} /><EndpointStopNotice conversationId={activeId} /></OwnChat>}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />
           <TransferNoteWatcher />

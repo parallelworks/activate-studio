@@ -36,8 +36,9 @@ func (m *Module) endpointOnlyHere(r *http.Request) bool {
 
 // endpointOnlyCheck is pwcodeCheck's answer for a viewer with no sign-in,
 // and whether it applies (piko's install on, on a Studio of one): "" where
-// the endpoint daemon answers; why it does not where piko has no entry of
-// its own, or its daemon is refused or did not start. Each of those bars
+// the endpoint daemon answers; why it does not where pw is not on this
+// computer, piko has no entry of its own, or its daemon is refused or did
+// not start. Each of those bars
 // the viewer, so a chat of piko's is answered by the Studio assistant with
 // a note that says why; a daemon that does not answer (stalled) does not.
 func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAnswer, bool) {
@@ -47,6 +48,10 @@ func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAn
 		return pikoAnswer{}, false
 	}
 	switch o := pk.State(r); {
+	case o.State == pikoinstall.StateMissing:
+		// pw is nowhere on this computer: what piko needs first is to be
+		// installed, whatever it would answer with after.
+		return pikoAnswer{why: pikoNotInstalled, barred: true}, true
 	case o.State == pikoinstall.StateNoModel || o.State == pikoinstall.StateEndpoint:
 		return pikoAnswer{why: "piko has no endpoint of its own on this computer now, and this Studio is not signed in to ACTIVATE: give piko an endpoint in Settings, piko, or sign in with ACTIVATE.", barred: true}, true
 	case o.State != pikoinstall.StateReady || o.SignIn != "endpoint":
@@ -59,12 +64,31 @@ func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAn
 			// It took the request and did not answer, or did not start in
 			// time: said plainly, and what it said goes to the log.
 			m.A.Log.Warn("piko chat: piko for the endpoint did not answer", "err", err.Error())
-			return pikoAnswer{why: m.notAnswering(""), stalled: true}, true
+			return pikoAnswer{why: m.notAnswering(""), stalled: true, endpoint: true}, true
 		}
-		return pikoAnswer{why: "piko for your endpoint did not start: " + apiMessage(err), barred: true}, true
+		return pikoAnswer{why: endpointStartWhy(err), barred: true, endpoint: true}, true
 	}
-	return pikoAnswer{}, true
+	return pikoAnswer{endpoint: true}, true
 }
+
+// endpointStartWhy says once why piko for the endpoint did not start:
+// pwcode's error names piko for your endpoint already, which the chat's
+// menu and the line under a reply then said twice.
+func endpointStartWhy(err error) string {
+	msg := apiMessage(err)
+	if cause, ok := strings.CutPrefix(msg, "could not start piko for your endpoint: "); ok {
+		return "piko for your endpoint did not start: " + cause
+	}
+	if strings.HasPrefix(msg, "piko for your endpoint ") {
+		return msg
+	}
+	return "piko for your endpoint did not start: " + msg
+}
+
+// pikoNotInstalled is why piko does not answer on a Studio with no sign-in
+// where pw is not on this computer: the chat offers Install piko with it
+// (the stream's error carries install).
+const pikoNotInstalled = "piko is not installed on this computer. Install piko, then try again."
 
 // endpointOnlyWhyFor is why piko cannot go on with c on a Studio that
 // answers with an endpoint and no sign-in: a chat whose session is the

@@ -302,6 +302,10 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			if pwcode.IsGone(err) {
 				out.SetValue("pikoGone", true)
 			}
+			if apiMessage(err) == pikoNotInstalled {
+				// The chat offers Install piko in a notice at its top.
+				out.SetValue("install", true)
+			}
 			m.keepRefused(r, convID, &body)
 			res.event("error", out)
 			return nil
@@ -311,7 +315,12 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			// answers, and a note after its reply says why (once: the chat
 			// is the Studio assistant's from now on).
 			body.engineNote = note
-			res.event("engine_fallback", reqbody.O("conversationId", convID, "note", note))
+			fell := reqbody.O("conversationId", convID, "note", note)
+			if strings.Contains(note, pikoNotInstalled) {
+				// The chat offers Install piko in a notice at its top.
+				fell.SetValue("install", true)
+			}
+			res.event("engine_fallback", fell)
 		}
 		if convID != "" {
 			outside = m.harnessNamed(engine)

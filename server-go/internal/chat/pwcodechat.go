@@ -191,7 +191,10 @@ type pwAvail struct {
 	// stalled: piko did not answer in time, or did not start in time
 	// (pikoAnswer.stalled).
 	stalled bool
-	at      time.Time
+	// endpoint: the answer is piko's on an endpoint of its own here
+	// (pikoAnswer.endpoint).
+	endpoint bool
+	at       time.Time
 	// ttl is how long the answer holds for the page's own reads: a minute;
 	// a failed start 15 seconds, or 5 minutes on a machine reached over pw
 	// ssh (keepOfFailure). A person's press asks afresh what failed.
@@ -355,9 +358,14 @@ func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (strin
 // time (stalled). A stall bars nobody: a chat of piko's waits for it, with
 // Retry, and the page asks again by itself. A pw that runs and fails to
 // start its daemon is not a stall: waiting does not mend it.
+//
+// endpoint: the answer is piko's on an endpoint of its own list, on a
+// Studio with no sign-in (endpointOnlyCheck), whether it answers now or
+// not: piko is this Studio's, and the chat's menu keeps it, greyed with
+// why where it does not answer.
 type pikoAnswer struct {
-	why             string
-	barred, stalled bool
+	why                       string
+	barred, stalled, endpoint bool
 }
 
 // pwcodeAnswer is pwcodeAvailability's answer, with whether it is a stall.
@@ -370,7 +378,7 @@ func (m *Module) pwcodeAnswer(ctx context.Context, r *http.Request) pikoAnswer {
 		m.pw.mu.Lock()
 		if a, ok := m.pw.avail[who]; ok && m.pwNowLocked().Sub(a.at) < a.ttl && a.cli == cli && a.ep == ep && a.pw == stamp && !(press && a.why != "") {
 			m.pw.mu.Unlock()
-			return pikoAnswer{why: a.why, barred: a.barred, stalled: a.stalled}
+			return pikoAnswer{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint}
 		}
 		if f := m.pw.checking[who]; f != nil {
 			m.pw.mu.Unlock()
@@ -413,7 +421,7 @@ func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *a
 	if m.pw.avail == nil {
 		m.pw.avail = map[string]pwAvail{}
 	}
-	m.pw.avail[who] = pwAvail{why: a.why, barred: a.barred, stalled: a.stalled, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
+	m.pw.avail[who] = pwAvail{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
 	f.answer, f.learned = a, ttl > 0
 	m.pw.mu.Unlock()
 	return a
@@ -672,6 +680,9 @@ type engineView struct {
 	// stalled, that it is piko not answering in time (pikoAnswer.stalled).
 	why     string
 	stalled bool
+	// endpoint: piko answers here on an endpoint of its own, or would but
+	// cannot now (pikoAnswer.endpoint).
+	endpoint bool
 	// toolsDown says why auto answers with the Studio assistant for now.
 	toolsDown string
 	// fallback is the note on a reply the Studio assistant gives in pw
@@ -722,7 +733,7 @@ const engineNoteMark = "note=engine"
 func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hint string) engineView {
 	a := m.pwcodeAnswerFor(r, c)
 	why, barred := a.why, a.barred
-	v := engineView{why: why, stalled: a.stalled}
+	v := engineView{why: why, stalled: a.stalled, endpoint: a.endpoint}
 	switch setting := m.eff().ChatEngine; {
 	case setting == engineStudio:
 		v.newChat = engineStudio
@@ -2132,7 +2143,9 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 	// message is sent by (engineState): default is what a new chat starts
 	// with, current what this one answers with, and pwcode whether pw
 	// code can answer it, with why not; stalled, that the reason is piko
-	// not answering now, which the page asks about again by itself.
+	// not answering now, which the page asks about again by itself;
+	// onEndpoint, that piko is this Studio's on an endpoint of its own,
+	// which the menu keeps where it cannot answer now.
 	h("GET /api/chat/engine", func(w http.ResponseWriter, r *http.Request) error {
 		var c *conversations.Conversation
 		if id := r.URL.Query().Get("conversation"); id != "" {
@@ -2163,7 +2176,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			agent = c.Harness.Agent
 		}
 		return reqbody.OK(w, reqbody.O("setting", m.eff().ChatEngine, "default", def, "current", current, "answered", conversationEngine(c) != "",
-			"pwcode", why == "", "reason", reason, "stalled", stalled, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
+			"pwcode", why == "", "reason", reason, "stalled", stalled, "onEndpoint", v.endpoint, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
 			"harnesses", m.harnessList(r), "harnessAgent", agent))
 	})
 	h("POST /api/chat/pwcode/restart", m.pwcodeRestart)
