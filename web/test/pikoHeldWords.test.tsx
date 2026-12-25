@@ -41,6 +41,10 @@ let tries: string[]
 let kept: Record<string, string>
 /** The user messages of piko's transcript, besides the first. */
 let inTranscript: string[]
+/** Messages piko holds in its queue, the session running. */
+let queuedInPiko: string[]
+/** What the chat keeps of each name once it was asked (then asked again). */
+let keptNext: Record<string, string>
 let asked: string[]
 /** Each test's own chat. */
 let chatN = 0
@@ -74,7 +78,7 @@ class FakeSocket extends EventTarget {
 let release: () => void
 
 function studio() {
-  answer = 'take'; got = []; tries = []; kept = {}; inTranscript = []; asked = []; feedOpens = true; release = () => {}
+  answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; feedOpens = true; release = () => {}
   vi.stubGlobal('WebSocket', FakeSocket)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
@@ -84,7 +88,8 @@ function studio() {
     const body = req.method === 'POST' ? await req.json().catch(() => ({})) as Record<string, unknown> : {}
     const history = [{ kind: 'user', text: 'alpha one' }, { kind: 'assistant', text: 'It says hello.' }, { kind: 'turn_end', turnEnd: { durationMs: 1000, endedAt: now } },
       ...inTranscript.map(text => ({ kind: 'user', text, at: now }))]
-    const detail = { id: 's1', machineId: 'studio', workspace: '/w', model: 'm', status: 'idle', permissionMode: 'default', createdAt: now, updatedAt: now, messages: history.length, lastSeq: history.length, history }
+    const detail = { id: 's1', machineId: 'studio', workspace: '/w', model: 'm', status: queuedInPiko.length ? 'running' : 'idle', permissionMode: 'default', createdAt: now, updatedAt: now, messages: history.length, lastSeq: history.length, history,
+      ...(queuedInPiko.length ? { turnId: 'tq', turnStartedAt: now, queued: queuedInPiko.map((text, i) => ({ text, turnId: `tq${i + 1}` })) } : {}) }
     switch (url.pathname) {
       case '/api/piko/offer': return json({ state: 'ready', signIn: 'endpoint', installed: { path: '/home/alex/.local/bin/pw', kind: 'pw', version: 'v8.5.0' }, ours: true })
       case '/api/code/sessions': return json({ machines: [machine], sessions: [{ ...detail, history: undefined, messageCount: history.length }] })
@@ -99,7 +104,7 @@ function studio() {
         return json({ turnId: `t${got.length + 1}`, queued: false })
       case `/api/chat/pwcode/${CHAT}/sends`:
         asked.push(url.searchParams.get('ids') ?? '')
-        return json(Object.fromEntries((url.searchParams.get('ids') ?? '').split(',').map(id => [id, kept[id] ?? 'none'])))
+        try { return json(Object.fromEntries((url.searchParams.get('ids') ?? '').split(',').map(id => [id, kept[id] ?? 'none']))) } finally { kept = { ...kept, ...keptNext }; keptNext = {} }
       case `/api/chat/conversations/${CHAT}`: return json({ id: CHAT, title: 't', pwcode: { session: 's1' }, messages: [] })
       case '/api/code/machines/studio/sessions/s1/palette': return json({ commands: [{ name: 'help' }], prompts: [], notListed: [] })
       default: return json({})
@@ -146,7 +151,7 @@ async function send(text: string) {
 }
 const held = () => JSON.parse(localStorage.getItem(KEY) ?? '[]') as { sendId: string; text: string; landed: boolean; chat: string }[]
 /** What a page that went left behind. */
-function left(e: { sendId: string; text: string; landed: boolean; pictures?: number }) {
+function left(e: { sendId: string; text: string; landed: boolean; pictures?: number; had?: number[]; hadElse?: number }) {
   localStorage.setItem(KEY, JSON.stringify([...held(), { chat: CHAT, machine: 'studio', session: 's1', pictures: 0, at: Date.now() - 1000, page: 'gone-page', ...e }]))
 }
 
@@ -281,6 +286,90 @@ describe('a message from a piko chat whose page goes before its send ends', () =
     expect(said('Its pictures were not kept; attach them again.')).toBe(1)
   })
 
+  it('that may have reached piko is not taken for a message that only holds its words', async () => {
+    // "ok" stands in "look at the token file": piko does not have it.
+    left({ sendId: 'p-1', text: 'ok', landed: true })
+    inTranscript = ['look at the token file']
+    await open()
+    await waitFor(() => expect(box().value).toBe('ok'), { timeout: 5000 })
+    expect(said(NOT_SENT)).toBe(1)
+    expect(held()).toEqual([])
+  })
+
+  it('that may have reached piko is not taken for the same words sent before it', async () => {
+    // "continue" was in the session at index 3 when this one was first tried.
+    left({ sendId: 'p-2', text: 'continue', landed: true, had: [3] })
+    inTranscript = ['continue']
+    await open()
+    await waitFor(() => expect(box().value).toBe('continue'), { timeout: 5000 })
+    expect(said(NOT_SENT)).toBe(1)
+  })
+
+  it('that may have reached piko is found where piko has it once more than before', async () => {
+    left({ sendId: 'p-3', text: 'continue', landed: true, had: [3] })
+    inTranscript = ['continue', 'continue']
+    await open()
+    await waitFor(() => expect(held()).toEqual([]), { timeout: 5000 })
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+  })
+
+  it('keeps, with a send, how many times the session had its words before it', async () => {
+    inTranscript = ['continue']
+    await open()
+    answer = 'hang'
+    await send('continue')
+    await waitFor(() => expect(held()).toHaveLength(1), { timeout: 5000 })
+    expect(held()[0]).toMatchObject({ text: 'continue', had: [3], hadElse: 0 })
+    release()
+    await waitFor(() => expect(held()).toEqual([]), { timeout: 5000 })
+  })
+
+  it('that piko holds in its queue is not said to be not sent', async () => {
+    left({ sendId: 'q-1', text: 'after this turn', landed: true })
+    queuedInPiko = ['after this turn']
+    await open()
+    await waitFor(() => expect(held()).toEqual([]), { timeout: 5000 })
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+  })
+
+  it('that may have reached piko is in sight while piko does not answer, not said to be not sent', async () => {
+    left({ sendId: 'u-1', text: 'did it get this', landed: true })
+    feedOpens = false
+    await open()
+    await waitFor(() => expect(screen.getByTestId('held-not-sent').textContent).toContain('"did it get this"'), { timeout: 5000 })
+    expect(screen.getByTestId('held-not-sent').textContent).toContain('comes back to the box')
+    expect(said(NOT_SENT)).toBe(0)
+    expect(box().value).toBe('')
+    expect(held()).toHaveLength(1)
+  })
+
+  it('is asked about again before its words go back', async () => {
+    // Kept as not sent by the time piko answers: the card has it, not the box.
+    left({ sendId: 'a-1', text: 'kept meanwhile', landed: true })
+    keptNext = { 'a-1': 'kept' }
+    await open()
+    await waitFor(() => expect(asked).toEqual(['a-1', 'a-1']), { timeout: 5000 })
+    await settle(300)
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+    expect(held()).toEqual([])
+  })
+
+  it('waits while the Studio still sends it', async () => {
+    left({ sendId: 'g-1', text: 'still going', landed: false })
+    kept = { 'g-1': 'going' }
+    keptNext = { 'g-1': 'none' }
+    await open()
+    await settle(500)
+    expect(box().value).toBe('')
+    expect(screen.getByTestId('held-not-sent').textContent).toContain('"still going"')
+    expect(said(NOT_SENT)).toBe(0)
+    await waitFor(() => expect(box().value).toBe('still going'), { timeout: 8000 })
+    expect(asked).toEqual(['g-1', 'g-1'])
+  })
+
   it('of another chat is left for that chat', async () => {
     left({ sendId: 'o-1', text: 'another chat', landed: false })
     localStorage.setItem(KEY, JSON.stringify(held().map(e => ({ ...e, chat: 'another' }))))
@@ -333,7 +422,7 @@ describe('the tries of a held send', () => {
 
   it('says whether its last try may have reached piko, read once the request has gone', async () => {
     let end!: () => void
-    const send = heldWhile(CHAT, 'studio', 's1', new Promise<void>(r => { end = r }))
+    const send = heldWhile(CHAT, 'studio', 's1', () => new Promise<void>(r => { end = r }))
     const first = tryOf('t-1')
     await heldTry(first)
     await first.text()

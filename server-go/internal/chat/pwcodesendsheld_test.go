@@ -8,7 +8,7 @@ import (
 
 // A page that went away while a message of piko's view was on its way
 // asks, as it loads again, what the chat keeps of it, by its name
-// (sendId): sent, kept as not sent, or nothing.
+// (sendId): sent, kept as not sent, still on its way, or nothing.
 
 func sendsKept(t *testing.T, p *stoppedPiko, ids string) map[string]any {
 	t.Helper()
@@ -31,12 +31,18 @@ func TestTheChatSaysAMessageThePikoTookIsSent(t *testing.T) {
 	}
 }
 
-// One whose page went away while piko started is kept as not sent.
+// One whose page went away while piko started is kept as not sent; one
+// still on its way is said to be.
 func TestTheChatSaysAMessageWhosePageWentAwayIsKept(t *testing.T) {
 	p := newStoppedPiko(t, false, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	go p.post(t, ctx, "/messages", `{"text":"keep this one","sendId":"1766700000103-0.5"}`)
 	until(t, "the page to read that piko is starting", func() bool { return p.isStarting(t) })
+	// Still on its way: a page that asks now is told so, not that the chat
+	// has nothing of it.
+	if got := sendsKept(t, p, "1766700000103-0.5")["1766700000103-0.5"]; got != "going" {
+		t.Fatalf("while piko starts: %v", got)
+	}
 	cancel()
 	until(t, "the message kept as not sent", func() bool {
 		return sendsKept(t, p, "1766700000103-0.5")["1766700000103-0.5"] == "kept"

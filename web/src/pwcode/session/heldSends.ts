@@ -1,5 +1,6 @@
 import { steerMayHaveLanded } from '@parallelworks/piko'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { typedPart } from '../carried'
 
 /**
  * A message piko's view sends is the page's alone until its send is
@@ -17,6 +18,9 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
  * with a line. One whose last try may have reached piko (no answer came)
  * is looked for in the session's transcript first, once the session
  * answers: piko may have taken it, and then it is not called not sent.
+ * It is found there where the session has its words more times than it
+ * had as the send began (as piko's own view tells a lost send), and the
+ * chat is asked again just before its words go back.
  */
 
 const KEY = 'studio.pwcode.held'
@@ -39,7 +43,15 @@ export interface HeldSend {
   /** When that page last said it was still open, where the browser has no
    *  locks (0 once it went). */
   beat?: number
+  /** Where the session had its words as the send began: the history
+   *  places of its messages with them, and how many others (not placed
+   *  yet, or waiting in piko's queue or as a steer). */
+  had?: number[]
+  hadElse?: number
 }
+
+/** Sends left longer than this are dropped unasked. */
+const KEEP_MS = 30 * 24 * 60 * 60_000
 
 /** This page, while it is open: a send it holds is not another page's to
  *  settle (the browser holds the lock until the page goes). */
@@ -68,7 +80,7 @@ function beat(): void {
 function read(): HeldSend[] {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? '[]') as unknown
-    return Array.isArray(v) ? v as HeldSend[] : []
+    return Array.isArray(v) ? (v as HeldSend[]).filter(e => !(Date.now() - e.at > KEEP_MS)) : []
   } catch { return [] }
 }
 function write(all: HeldSend[]): void {
@@ -87,17 +99,20 @@ export function forgetHeld(ids: Iterable<string>): void {
 
 // The sends under way from this page, by session: the names their tries
 // carried, let go of when each ends.
-interface Under { chat: string; ids: Set<string> }
+interface Under { chat: string; ids: Set<string>; seen: Seen | null | undefined }
 const under = new Map<string, Set<Under>>()
 const sessionKey = (machine: string, session: string) => `${machine}/${session}`
 
 /** heldWhile is send, a message from the chat's session view, its tries
- *  kept in the browser until it ends. */
-export function heldWhile<T>(chat: string | undefined, machine: string, session: string, send: Promise<T>): Promise<T> {
-  if (!chat) return send
-  setLine(chat, '')
+ *  kept in the browser until it ends, with the session as it stood before
+ *  it (its view's transcript). */
+export function heldWhile<T>(chat: string | undefined, machine: string, session: string, start: () => Promise<T>): Promise<T> {
+  if (!chat) return start()
+  const seen = views.get(chat)
+  const send = start()
+  setBack(chat, '')
   const key = sessionKey(machine, session)
-  const u: Under = { chat, ids: new Set() }
+  const u: Under = { chat, ids: new Set(), seen }
   let set = under.get(key)
   if (!set) under.set(key, set = new Set())
   set.add(u)
@@ -137,7 +152,8 @@ async function keepTry(request: Request): Promise<void> {
   change(all => {
     const was = all.find(e => e.sendId === sendId)
     if (was) return all.map(e => (e === was ? { ...e, landed: true, beat: Date.now() } : e))
-    return [...all, { sendId, chat: u.chat, machine: decodeURIComponent(m[1]), session: decodeURIComponent(m[2]), text, pictures: Array.isArray(body?.images) ? body.images.length : 0, at: Date.now(), landed: true, page: PAGE, beat: Date.now() }]
+    const had = u.seen ? counted(text, u.seen) : { at: [], other: 0 }
+    return [...all, { sendId, chat: u.chat, machine: decodeURIComponent(m[1]), session: decodeURIComponent(m[2]), text, pictures: Array.isArray(body?.images) ? body.images.length : 0, at: Date.now(), landed: true, page: PAGE, beat: Date.now(), had: had.at, hadElse: had.other }]
   })
 }
 
@@ -168,43 +184,102 @@ async function leftBehind(chat: string): Promise<HeldSend[]> {
     const q = await navigator.locks.query()
     open = new Set((q?.held ?? []).map(l => l.name ?? ''))
   } catch { /* the locks not read: as none held */ }
-  return mine.filter(e => e.page === PAGE || !open.has(`studio-page-${e.page}`))
+  // One whose page went (its pagehide) is left even while the browser
+  // still holds that page's lock.
+  return mine.filter(e => e.page === PAGE || e.beat === 0 || !open.has(`studio-page-${e.page}`))
 }
 
 /** The line over the box with words put back. */
 export const HELD_NOT_SENT = 'This message was not sent: the page was closed before it went. It is back in the box.'
 export const HELD_PICTURES = ' Its pictures were not kept; attach them again.'
+const quoted = (text: string) => {
+  const t = text.trim().replace(/\s+/g, ' ')
+  return `"${t.length > 80 ? t.slice(0, 80) + '…' : t}"`
+}
 /** The line for a message the chat keeps as not sent while piko does not
  *  answer, where the chat cannot show it yet. */
-export const heldKept = (text: string) => {
-  const t = text.trim().replace(/\s+/g, ' ')
-  return `This message was not sent, as piko did not start: "${t.length > 80 ? t.slice(0, 80) + '…' : t}". It shows in the chat with Retry once piko runs.`
+export const heldKept = (text: string) => `This message was not sent, as piko did not start: ${quoted(text)}. It shows in the chat with Retry once piko runs.`
+/** The line for a message piko may have, while piko does not answer. */
+export const heldUnknown = (text: string) => `piko has not answered, so it is not known yet whether it got this message: ${quoted(text)}. It comes back to the box if piko does not have it.`
+
+/** What the chat keeps of a send, as the Studio says: sent, kept as not
+ *  sent, nothing, or still on its way there. */
+type Said = 'sent' | 'kept' | 'none' | 'going'
+
+/** How long a send the Studio still has on its way is waited for before
+ *  it is asked about again. */
+const GOING_MS = 3000
+
+type Said2 = { role?: string; content?: unknown; historyIndex?: number }
+type Seen = {
+  messages?: readonly Said2[]
+  steered?: readonly Said2[]
+  queued?: readonly Said2[]
+  notes?: readonly Said2[]
+  paged?: number
+}
+const typedOf = (m: Said2) => (typeof m.content === 'string' ? typedPart(m.content).trim() : null)
+
+/** Where the session has text, as the person typed it: the history places
+ *  of its messages with it, and how many others have it (not placed yet,
+ *  or waiting in piko's queue or as a steer). */
+function counted(text: string, t: Seen): { at: number[]; other: number } {
+  const want = text.trim()
+  const at: number[] = []
+  let other = 0
+  const msgs = t.messages ?? []
+  for (let i = t.paged ?? 0; i < msgs.length; i++) {
+    const m = msgs[i]
+    if (m?.role !== 'user' || typedOf(m) !== want) continue
+    if (typeof m.historyIndex === 'number') at.push(m.historyIndex)
+    else other++
+  }
+  for (const m of [...(t.notes ?? []), ...(t.steered ?? []), ...(t.queued ?? [])]) if (typedOf(m) === want) other++
+  return { at, other }
 }
 
-type Said = 'sent' | 'kept' | 'none'
-
-/** How far before a send's first try a message of the transcript may be
- *  timed and still be it (the machine's clock and the page's differ). */
-const SKEW_MS = 5 * 60_000
-
-type Said2 = { role?: string; content?: unknown; timestamp?: string }
-/** Whether a user message of the transcript is the one sent: its words,
- *  not one with the same words from before. */
-const isIt = (e: HeldSend) => (m: Said2) => {
-  if (m.role !== 'user' || typeof m.content !== 'string' || !m.content.includes(e.text.trim())) return false
-  const at = m.timestamp ? Date.parse(m.timestamp) : NaN
-  return !Number.isFinite(at) || at >= e.at - SKEW_MS
+/** Whether piko has the send: the session has its words more times than
+ *  it had as the send began. A transcript read again may begin later in
+ *  the history (its last items only), so only the places it still holds
+ *  are compared. */
+function pikoHas(e: HeldSend, t: Seen): boolean {
+  const now = counted(e.text, t)
+  const msgs = (t.messages ?? []).slice(t.paged ?? 0)
+  const placed = msgs.flatMap(m => (typeof m.historyIndex === 'number' ? [m.historyIndex] : []))
+  const from = placed.length ? Math.min(...placed) : Infinity
+  const before = (e.had ?? []).filter(i => i >= from).length + (e.hadElse ?? 0)
+  return now.at.length + now.other > before
 }
 
-// The line over a chat's box once words are put back: the chat's, so a
-// view drawn again keeps it; it goes when dismissed, or as the chat sends.
+// The session as each chat's view last drew it: what a send began with.
+const views = new Map<string, Seen | null | undefined>()
+
+// The line over a chat's box: the chat's, so a view drawn again keeps it.
+// Words put back are said until dismissed or the chat sends; a send kept as
+// not sent, or one piko may have, while it waits for piko.
+interface Parts { back: string; kept: Map<string, string>; unknown: Map<string, string> }
+const parts = new Map<string, Parts>()
+const partsOf = (chat: string) => {
+  let p = parts.get(chat)
+  if (!p) parts.set(chat, p = { back: '', kept: new Map(), unknown: new Map() })
+  return p
+}
 const lines = new Map<string, string>()
 const lineListeners = new Set<() => void>()
-function setLine(chat: string, line: string): void {
+function show(chat: string): void {
+  const p = partsOf(chat)
+  const line = [p.back, ...p.kept.values(), ...p.unknown.values()].filter(Boolean).join(' ')
   if ((lines.get(chat) ?? '') === line) return
   if (line) lines.set(chat, line)
   else lines.delete(chat)
   for (const l of lineListeners) l()
+}
+function setBack(chat: string, line: string): void { partsOf(chat).back = line; show(chat) }
+function said(chat: string, kind: 'kept' | 'unknown', id: string, line: string): void {
+  const p = partsOf(chat)[kind]
+  if (line) p.set(id, line)
+  else p.delete(id)
+  show(chat)
 }
 const onLines = (l: () => void) => { lineListeners.add(l); return () => { lineListeners.delete(l) } }
 
@@ -212,103 +287,125 @@ const onLines = (l: () => void) => { lineListeners.add(l); return () => { lineLi
 // views drawn at once do not put the same words back twice.
 const deciding = new Set<string>()
 
+async function ask(chat: string, sends: HeldSend[]): Promise<Record<string, Said> | null> {
+  const res = await fetch(`/api/chat/pwcode/${encodeURIComponent(chat)}/sends?ids=${sends.map(e => encodeURIComponent(e.sendId)).join(',')}`).catch(() => null)
+  return res?.ok ? await res.json().catch(() => null) as Record<string, Said> | null : null
+}
+
 /**
  * What a chat's session view does with the sends a page left: let go of
  * the ones the chat keeps, and put the words of the others back in the box
  * with a line. Those that may have reached piko wait for the session to
- * answer (`live`, with its transcript), and are let go of where piko has
- * them.
+ * answer (`live`, with its transcript), said meanwhile in the line, and
+ * are let go of where piko has them; the chat is asked again just before
+ * the words of the others go back.
  */
 export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
   chat: string | undefined
-  /** The session's own view is drawn, with its box (not a subagent's). */
-  drawn: boolean
   /** The session's feed is connected: its transcript is piko's own. */
   live: boolean
-  transcript: { messages?: readonly Said2[]; steered?: readonly Said2[] } | null | undefined
+  transcript: Seen | null | undefined
+  /** The session's own view is drawn, with its box (not a subagent's). */
+  drawn: boolean
   putBack: (text: string) => void
 }): { line: string; dismiss: () => void } {
-  // Its own line over the box, which the view's other notices do not take
-  // the place of.
+  if (chat) views.set(chat, transcript)
   const line = useSyncExternalStore(onLines, () => (chat ? lines.get(chat) ?? '' : ''))
-  const dismiss = useCallback(() => { if (chat) setLine(chat, '') }, [chat])
-  // Those that may have reached piko, waiting for the session's answer.
-  const waiting = useRef<HeldSend[]>([])
-  // Those the chat keeps as not sent, in the line until the session answers.
-  const kept = useRef<{ chat: string; line: string; sends: HeldSend[] } | null>(null)
-  const answering = useRef(false)
-  answering.current = live && !!transcript
+  const dismiss = useCallback(() => {
+    if (!chat) return
+    const p = partsOf(chat)
+    p.back = ''
+    p.kept.clear()
+    p.unknown.clear()
+    show(chat)
+  }, [chat])
   const latest = useRef(putBack)
   latest.current = putBack
-  // Words for the box, until the session's own view is drawn with it.
+  const now = useRef({ live, transcript, drawn })
+  now.current = { live, transcript, drawn }
+  const answering = () => now.current.live && !!now.current.transcript
+  // Those that may have reached piko, waiting for the session's answer;
+  // those kept as not sent, in the line until it answers; words for the
+  // box, until the session's own view is drawn with it.
+  const waiting = useRef<HeldSend[]>([])
+  const kept = useRef<HeldSend[]>([])
   const toGive = useRef<HeldSend[]>([])
-  const shown = useRef(drawn)
-  shown.current = drawn
+  const off = useRef(false)
+  const letGo = (e: HeldSend) => {
+    forgetHeld([e.sendId])
+    deciding.delete(e.sendId)
+    said(e.chat, 'kept', e.sendId, '')
+    said(e.chat, 'unknown', e.sendId, '')
+  }
   const give = () => {
-    if (!shown.current) return
+    if (!now.current.drawn) return
     const all = toGive.current
     toGive.current = []
     for (const e of all) {
-      forgetHeld([e.sendId])
-      deciding.delete(e.sendId)
+      letGo(e)
       latest.current(e.text)
-      setLine(e.chat, HELD_NOT_SENT + (e.pictures ? HELD_PICTURES : ''))
+      setBack(e.chat, HELD_NOT_SENT + (e.pictures ? HELD_PICTURES : ''))
     }
   }
   const giveBack = (e: HeldSend) => { toGive.current.push(e); give() }
-  const letGo = (e: HeldSend) => { forgetHeld([e.sendId]); deciding.delete(e.sendId) }
+  // The Studio's answer for each send; again: asked just before its words
+  // go back, once piko was looked at.
+  const settle = (sends: HeldSend[], answer: Record<string, Said>, again: boolean) => {
+    for (const e of sends) {
+      const s = answer[e.sendId]
+      if (s === 'sent' || (s === 'kept' && answering())) letGo(e)
+      else if (s === 'kept') { kept.current.push(e); said(e.chat, 'kept', e.sendId, heldKept(e.text)) }
+      else if (s === 'going') {
+        said(e.chat, 'unknown', e.sendId, heldUnknown(e.text))
+        setTimeout(() => { if (!off.current) void asked([e], again) }, GOING_MS)
+      }
+      else if (s === 'none' && e.landed && !again) { waiting.current.push(e); said(e.chat, 'unknown', e.sendId, heldUnknown(e.text)) }
+      else if (s === 'none') giveBack(e)
+      // Not answered: asked again as the chat opens next.
+      else deciding.delete(e.sendId)
+    }
+    decide.current()
+  }
+  const asked = async (sends: HeldSend[], again: boolean) => {
+    if (!chat || !sends.length) return
+    const answer = await ask(chat, sends)
+    if (off.current) return
+    if (!answer) { for (const e of sends) deciding.delete(e.sendId); return }
+    settle(sends, answer, again)
+  }
   const decide = useRef<() => void>(() => {})
   decide.current = () => {
-    if (!live || !transcript) return
-    if (kept.current) {
-      if (lines.get(kept.current.chat) === kept.current.line) setLine(kept.current.chat, '')
-      for (const e of kept.current.sends) letGo(e)
-      kept.current = null
-    }
-    if (!waiting.current.length) return
-    const all = [...(transcript.messages ?? []), ...(transcript.steered ?? [])]
+    const t = now.current.transcript
+    if (!answering() || !t) return
+    for (const e of kept.current) letGo(e)
+    kept.current = []
     const left = waiting.current
     waiting.current = []
+    const notThere: HeldSend[] = []
     for (const e of left) {
-      if (all.some(isIt(e))) letGo(e)
-      else giveBack(e)
+      if (pikoHas(e, t)) letGo(e)
+      else notThere.push(e)
     }
+    void asked(notThere, true)
   }
   useEffect(() => {
     if (!chat) return
-    let off = false
+    off.current = false
     let mine: HeldSend[] = []
     void (async () => {
       const found = await leftBehind(chat)
-      if (off) return
+      if (off.current) return
       mine = found.filter(e => !deciding.has(e.sendId))
       for (const e of mine) deciding.add(e.sendId)
-      const left = mine
-      if (!left.length) return
-      const res = await fetch(`/api/chat/pwcode/${encodeURIComponent(chat)}/sends?ids=${left.map(e => encodeURIComponent(e.sendId)).join(',')}`).catch(() => null)
-      const said = res?.ok ? await res.json().catch(() => null) as Record<string, Said> | null : null
-      // Not asked: asked again as the chat opens next.
-      if (!said || off) return
-      const keptNow: HeldSend[] = []
-      for (const e of left) {
-        const s = said[e.sendId]
-        if (s === 'kept' && !answering.current) keptNow.push(e)
-        else if (s === 'sent' || s === 'kept') letGo(e)
-        else if (s === 'none' && e.landed) waiting.current.push(e)
-        else if (s === 'none') giveBack(e)
-        else deciding.delete(e.sendId)
-      }
-      // Kept as not sent while the session does not answer: in sight here,
-      // and kept in the browser, until it answers and the chat shows it
-      // with Retry.
-      if (keptNow.length) {
-        kept.current = { chat, line: keptNow.map(e => heldKept(e.text)).join(' '), sends: keptNow }
-        setLine(chat, kept.current.line)
-      }
-      decide.current()
+      await asked(mine, false)
     })()
     // Those not decided are the next view's to decide.
-    return () => { off = true; waiting.current = []; toGive.current = []; kept.current = null; for (const e of mine) deciding.delete(e.sendId) }
+    return () => {
+      off.current = true
+      for (const e of [...waiting.current, ...kept.current]) { said(e.chat, 'kept', e.sendId, ''); said(e.chat, 'unknown', e.sendId, '') }
+      waiting.current = []; kept.current = []; toGive.current = []
+      for (const e of mine) deciding.delete(e.sendId)
+    }
   }, [chat])
   useEffect(() => { decide.current() }, [live, transcript])
   useEffect(() => { give() }, [drawn])
