@@ -1,8 +1,13 @@
 import { useEffect, useRef } from 'react'
+import { toast } from '@parallelworks/ui'
 import { useChat } from '@parallelworks/ui/ai'
 
 /** How long a steer's post may take before the rest wait for the turn. */
 export const STEER_WITHIN_MS = 10_000
+
+/** Said where the reply refused a message as too long for its model and the
+ *  server gave no words of its own. */
+export const STEER_REFUSED = 'This message is too long to add to the reply while it works, so it is sent as its own message when the reply ends.'
 
 /** How long after a reply ends the page's chat can be read again: ui reads
  *  no chat it streamed to in the half second after (ChatProvider). */
@@ -33,9 +38,10 @@ function failedTurn(messages: readonly unknown[] | undefined): { id: string; tex
  * The messages go one at a time, in the queue's order, each once the one
  * before is answered, so the reply takes them in the order they were sent.
  * Where one cannot go (it has attachments, its post failed or took more
- * than STEER_WITHIN_MS, the reply ended, the person went to another chat),
- * it and those after it stay queued and go after the reply as a turn, in
- * their order. A message the person takes back after its post is taken
+ * than STEER_WITHIN_MS, the reply ended, the person went to another chat,
+ * or the reply refused it as too long for its model), it and those after it
+ * stay queued and go after the reply as a turn, in their order. A refusal
+ * is said once, in one line, with the server's why. A message the person takes back after its post is taken
  * back from the reply too, if it has not taken it in yet.
  *
  * Where the reply failed, nothing sends the queue after it, and the chat's
@@ -82,6 +88,24 @@ export function SteerBridge() {
     window.addEventListener('ade-steer-applied', on)
     return () => window.removeEventListener('ade-steer-applied', on)
   }, [removeQueuedMessage])
+
+  // The reply refused one as too long for its model: it stays queued, and
+  // the rest wait with it for the turn after the reply; said once a reply.
+  const said = useRef(-1)
+  useEffect(() => {
+    const on = (e: Event) => {
+      const { id, why } = ((e as CustomEvent).detail ?? {}) as { id?: string; why?: string }
+      if (!id) return
+      taken.current.delete(id)
+      const r = reply.current
+      r.halted = r.n
+      if (said.current === r.n) return
+      said.current = r.n
+      toast.info(why || STEER_REFUSED)
+    }
+    window.addEventListener('ade-steer-refused', on)
+    return () => window.removeEventListener('ade-steer-refused', on)
+  }, [])
 
   useEffect(() => {
     const r = reply.current

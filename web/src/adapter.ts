@@ -260,6 +260,11 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
         // The running reply took a message queued during it (SteerBridge).
         window.dispatchEvent(new CustomEvent('ade-steer-applied', { detail: String(payload.id ?? '') }))
         break
+      case 'steer_refused':
+        // The running reply did not take one, which goes after it as its
+        // own message (SteerBridge), with why.
+        window.dispatchEvent(new CustomEvent('ade-steer-refused', { detail: { id: String(payload.id ?? ''), why: String(payload.why ?? '') } }))
+        break
       case 'done':
         finishReason = payload.finishReason ?? 'stop'
         // A reply pw code or an outside harness did not give is the Studio's.
