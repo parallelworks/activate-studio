@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -37,6 +38,9 @@ type sseWriter struct {
 	w     http.ResponseWriter
 	f     http.Flusher
 	ended bool
+	// said is that the stream's last word, done or error, was given: the
+	// page takes a stream that ends without it as cut.
+	said bool
 	// tap sees every event, also once the page has gone (liveturn.go).
 	tap func(name string, data []byte)
 }
@@ -69,11 +73,37 @@ func (s *sseWriter) event(name string, data any) {
 	}
 	s.mu.Lock()
 	tap := s.tap
+	if name == "done" || name == "error" {
+		s.said = true
+	}
 	s.mu.Unlock()
 	if tap != nil {
 		tap(name, b)
 	}
 	s.raw("event: " + name + "\ndata: " + string(b) + "\n\n")
+}
+
+// saidEnd is whether the stream gave its last word, done or error.
+func (s *sseWriter) saidEnd() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.said
+}
+
+// lastSrvID is the last id a Studio assistant's reply was given (srvID).
+var lastSrvID atomic.Int64
+
+// srvID is a new id for a Studio assistant's reply, srv- and the time in
+// milliseconds: one later than the last where two come in one millisecond,
+// so no two replies share one.
+func srvID() string {
+	for {
+		last, now := lastSrvID.Load(), time.Now().UnixMilli()
+		next := max(now, last+1)
+		if lastSrvID.CompareAndSwap(last, next) {
+			return "srv-" + strconv.FormatInt(next, 10)
+		}
+	}
 }
 
 func (s *sseWriter) end() {
@@ -216,6 +246,26 @@ func lastSeg(model string) string {
 }
 
 func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
+	var res *sseWriter
+	err := m.streamTo(w, r, &res)
+	if res == nil {
+		return err
+	}
+	return sayError(res, err)
+}
+
+// sayError says err in the open stream res, where it gave no last word
+// yet: written after it as the route's JSON, the page would read a stream
+// that ended with neither done nor error, and take the reply as cut.
+func sayError(res *sseWriter, err error) error {
+	if err != nil && !res.saidEnd() {
+		res.event("error", reqbody.O("message", apiMessage(err), "kind", "error"))
+	}
+	return nil
+}
+
+// streamTo is stream; *out is the stream once it is open.
+func (m *Module) streamTo(w http.ResponseWriter, r *http.Request, out **sseWriter) error {
 	if !m.known() {
 		m.toNode(w, r, "the viewer is identified by Node")
 		return nil
@@ -257,6 +307,7 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	w.WriteHeader(200)
 	f, _ := w.(http.Flusher)
 	res := &sseWriter{w: w, f: f}
+	*out = res
 	if f != nil {
 		f.Flush()
 	}
@@ -353,7 +404,13 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	return m.answerOnPast(r, res, convID, func(r *http.Request) error {
+	// A resumed approval goes on with the reply it held, under no message
+	// of the person's.
+	answering := ""
+	if _, isResume := body.Resume.(map[string]any); !isResume {
+		answering = deref(body.UserMessageID)
+	}
+	return m.answerOnPast(r, res, convID, answering, func(r *http.Request) error {
 		if outside != nil {
 			return m.answerHarness(r, res, &body, convID, model, outside)
 		}
@@ -648,7 +705,7 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 			"seedMs", timing.seedMs, "firstModelMs", timing.firstModelMs, "perRound", timing.perRound, "totalMs", time.Since(requestStart).Milliseconds(), "finishReason", deref(finishReason))
 		messageID := id
 		if messageID == "" {
-			messageID = "srv-" + strconv.FormatInt(nowMS(), 10)
+			messageID = srvID()
 		}
 		paused := finishReason != nil && *finishReason == "tool_approval"
 		callCount := 0
@@ -794,6 +851,7 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 			}
 		}
 	}
+	storedID := ""
 	if !recorded {
 		citedMu.Lock()
 		finalContent += cites.Flush()
@@ -808,11 +866,23 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		if ctx.Err() != nil {
 			fr = "stopped"
 		}
+		storedID = srvID()
 		m.Conv.RecordAssistantTurn(convID, conversations.Message{
-			ID: "srv-" + strconv.FormatInt(nowMS(), 10), Role: "assistant", Content: sp(finalContent), ParentID: parent, Timestamp: nowISO(),
+			ID: storedID, Role: "assistant", Content: sp(finalContent), ParentID: parent, Timestamp: nowISO(),
 			Model: finalModel, HasModel: true, Reasoning: finalReasoning, ReasoningDuration: reasoningDur(),
 			TokensUsed: tokensUsed(), Parts: finalParts, FinishReason: fr,
 		})
+	}
+	if !recorded && ctx.Err() != nil {
+		// Stopped (from this page, another, or past replyLimit): the stream
+		// says so, with what was stored, so a page that still reads it, one
+		// whose Stop it was not, ends the reply there rather than taking
+		// it as cut.
+		done := reqbody.O("content", finalContent, "finishReason", "stopped", "model", finalModel)
+		if storedID != "" {
+			done.SetValue("messageId", storedID)
+		}
+		res.event("done", done)
 	}
 	return nil
 }
