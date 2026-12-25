@@ -453,3 +453,86 @@ func TestAWaitingMessageIsWatchedByItsSessionsStatusAlone(t *testing.T) {
 		}
 	}
 }
+
+// A message sent from a session's view reads where the session's events
+// stand, which its reply is followed from: from the end of the session's
+// transcript (its last item, pictures by reference), or where piko has no
+// transcript, from the session with its pictures by reference; never the
+// whole session, every picture's data with it, for each message sent. The
+// reply is followed from there: events before it, of a turn of the same
+// id, are not taken for its reply.
+func TestASendReadsWhereItsSessionStandsWithoutItsHistory(t *testing.T) {
+	// The transcript is answered; piko has none (404); it fails (502),
+	// which the session's read with pictures by reference stands in for.
+	for _, way := range []string{"transcript", "none", "fails"} {
+		transcript := way == "transcript"
+		f := &fakePW{}
+		m, base := pwModule(t, f, nil)
+		queues(f)
+		var reads []string
+		answer := func(w http.ResponseWriter, v any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		f.mu.Lock()
+		// What came before: events of a turn with the id the message's turn
+		// will have.
+		f.add(map[string]any{"type": "chunk", "content": "Stale.", "turnId": "tn1"})
+		f.add(map[string]any{"type": "done", "content": "Stale.", "turn": map[string]any{"model": "m1"}, "turnId": "tn1"})
+		sendIt := f.routes["POST /v1/sessions/s1/messages"]
+		f.routes["POST /v1/sessions/s1/messages"] = func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			reads = append(reads, "sent")
+			f.mu.Unlock()
+			sendIt(w, r)
+		}
+		f.routes["GET /v1/sessions/s1"] = func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			reads = append(reads, "session?"+r.URL.RawQuery)
+			d := map[string]any{"id": "s1", "lastSeq": f.seq, "status": f.detail["status"], "history": []any{}}
+			f.mu.Unlock()
+			answer(w, d)
+		}
+		switch way {
+		case "fails":
+			f.routes["GET /v1/sessions/s1/transcript"] = func(w http.ResponseWriter, r *http.Request) {
+				f.mu.Lock()
+				reads = append(reads, "failed?"+r.URL.RawQuery)
+				f.mu.Unlock()
+				http.Error(w, `{"error":"not now"}`, http.StatusBadGateway)
+			}
+		case "transcript":
+			f.routes["GET /v1/sessions/s1/transcript"] = func(w http.ResponseWriter, r *http.Request) {
+				f.mu.Lock()
+				reads = append(reads, "transcript?"+r.URL.RawQuery)
+				d := map[string]any{"tail": map[string]any{"id": "s1", "lastSeq": f.seq, "status": f.detail["status"], "history": []any{}}, "older": []any{}}
+				f.mu.Unlock()
+				answer(w, d)
+			}
+		}
+		f.mu.Unlock()
+		c := m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Site: "local", Session: "s1", Workspace: "/w"})
+		say(t, base, directMachine, "one")
+		answerTurn(f, "tn1", "First.", "")
+		until(t, "the turn to end", func() bool { return !m.following(c.ID) })
+		if got, _ := thread(m, c.ID); got != "one | First." {
+			t.Errorf("%s: chat: %s", way, got)
+		}
+		f.mu.Lock()
+		before := slices.Clone(reads[:max(0, slices.Index(reads, "sent"))])
+		f.mu.Unlock()
+		if len(before) == 0 {
+			t.Errorf("%s: the send read nothing (all: %q)", way, reads)
+		}
+		for _, read := range before {
+			what, query, _ := strings.Cut(read, "?")
+			q, _ := url.ParseQuery(query)
+			switch {
+			case (what == "transcript" && transcript || what == "failed" && way == "fails") && q.Get("tail") == "1" && q.Get("older") == "omit" && q.Get("previews") == "refs":
+			case what == "session" && !transcript && q.Get("previews") == "refs":
+			default:
+				t.Errorf("%s: the send read %q (all: %q)", way, read, before)
+			}
+		}
+	}
+}

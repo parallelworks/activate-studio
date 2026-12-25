@@ -167,30 +167,41 @@ func (m *Module) watchWait(ctx context.Context, client pwcode.Client, t *pwTurn)
 	}
 }
 
-// waitStatus is session id's status, as watchWait asks it: from the end
-// of its transcript (its last item, pictures by reference), not the whole
-// session with every picture's data. Where the machine's piko has no
-// transcript (noTranscript, then set, so the next look does not ask), it
-// is from the session with its pictures by reference.
+// waitStatus is session id's status, as watchWait asks it (sessionTail).
 func waitStatus(ctx context.Context, client pwcode.Client, id string, noTranscript *bool) (string, error) {
+	d, err := sessionTail(ctx, client, id, noTranscript)
+	if err != nil {
+		return "", err
+	}
+	return jsonv.String(jsonv.Path(d, "status")), nil
+}
+
+// sessionTail is where session id stands (its status, lastSeq, what waits
+// in it), read from the end of its transcript: its last item, pictures by
+// reference, not the whole session with every picture's data. Where piko
+// refuses that read (it answers with an error), it is the session with its
+// pictures by reference, as the session was read before; where the
+// machine's piko has no transcript (noTranscript, then set, so the next
+// read does not ask), the same. Where piko does not answer (stalled, not
+// reached, the request ended), the read ends there, as one read of the
+// session did: the person is not kept waiting twice as long.
+func sessionTail(ctx context.Context, client pwcode.Client, id string, noTranscript *bool) (any, error) {
 	route := "/v1/sessions/" + url.PathEscape(id)
 	if !*noTranscript {
 		v, err := client.Call(ctx, http.MethodGet, route+"/transcript?"+url.Values{"tail": {"1"}, "older": {"omit"}, "previews": {"refs"}}.Encode(), nil, 0)
-		var de *pwcode.DaemonError
 		if err == nil {
 			if tail := jsonv.Path(v, "tail"); tail != nil {
 				v = tail
 			}
-			return jsonv.String(jsonv.Path(v, "status")), nil
+			return v, nil
 		}
-		if !errors.As(err, &de) || (de.Status != http.StatusNotFound && de.Status != http.StatusMethodNotAllowed) {
-			return "", err
+		de := (*pwcode.DaemonError)(nil)
+		if !errors.As(err, &de) || de.Unreached || de.Status == 0 {
+			return nil, err
 		}
-		*noTranscript = true
+		if de.Status == http.StatusNotFound || de.Status == http.StatusMethodNotAllowed {
+			*noTranscript = true
+		}
 	}
-	v, err := client.Call(ctx, http.MethodGet, route+"?previews=refs", nil, 0)
-	if err != nil {
-		return "", err
-	}
-	return jsonv.String(jsonv.Path(v, "status")), nil
+	return client.Call(ctx, http.MethodGet, route+"?previews=refs", nil, 0)
 }
