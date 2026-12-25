@@ -1163,7 +1163,7 @@ def index_permissions():
         check("olivia: not kept in a person's folder", st == 400, f"{st} {b[:200]}")
         st, j, b = ip_call("olivia", "POST", "/api/index/access", {"on": True, "place": "/srv/ip-index", "confirm": True})
         check("olivia: INDEX_BASE on a disk of its own asks a second yes, which says that a start without it opens the library to everyone",
-              st == 409 and "everyone who signs in can open the library" in b and "STUDIO_FOLDER_PERMISSIONS=required" in b and root("teamcluster", f"test -e {IPB}/index-access.json")[0] != 0, f"{st} {b[:300]}")
+              st == 409 and "everyone who signs in opens the whole library" in b and "STUDIO_FOLDER_PERMISSIONS=required" in b and root("teamcluster", f"test -e {IPB}/index-access.json")[0] != 0, f"{st} {b[:300]}")
         st, j, b = ip_call("olivia", "POST", "/api/index/access", {"on": True, "place": "/srv/ip-index", "confirm": True, "confirmMount": True})
         done = ip_job(j["job"]) if st == 200 else {}
         if not check("olivia: it is built with the library's permissions", done.get("state") == "done", f"{st} {b[:200]} {done.get('error')}"):
