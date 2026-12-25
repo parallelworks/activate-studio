@@ -52,6 +52,7 @@ GET /api/kb/tags
 GET /api/kb/text
 GET /api/kb/topology
 GET /api/kb/tree
+GET /api/kb/which
 GET /api/libraries/{id}/bucket/count
 GET /api/libraries/{id}/bucket/text
 GET /api/libraries/{id}/log

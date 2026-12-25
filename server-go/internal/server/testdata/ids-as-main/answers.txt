@@ -52,6 +52,7 @@ false  GET /api/kb/tags	94521b7be2d9234fc272c2701aec52486c06389afa498a303d19c5e1
 false  GET /api/kb/text	8db47aac6a9d85bf6ff990de170195ae448d722a3d009fc44c9631edf219bdf5
 false  GET /api/kb/topology	2247b627b46b9ee6f1a56017bc77c1b0f58935cb93724953243ba4264bc37384
 false  GET /api/kb/tree	5e6753234f53788a1421163ff2b26724fd924a91cadc7bca4144080d2ca0a876
+false  GET /api/kb/which	6b4dc9475aabef8967a61ac6179b983cdace3a73238ccf9fcbecfca415d9b163
 false  GET /api/libraries/{id}/bucket/count	7833b12caba333665fd7877ad000b8ff3dfc026ca77a016d28569cb8f83b732f
 false  GET /api/libraries/{id}/bucket/text	b98b4cdf31a15ec2cd8d982032114eeb87f082203203a9375056bf2a032ba042
 false  GET /api/libraries/{id}/log	6569a7848376e533863266ff6ca898f2401ccb866ea0248bd5dea75fe140c275
@@ -308,6 +309,9 @@ true  GET /api/kb/topology	10fbd6b6310111f9d735b6617dc286d32aa3a3e9cc9b687163d5c
 true ada GET /api/kb/tree	039c1040602f529cb6e195ab90d3b97be5db6ee917c896a3369aa9bf0f0d033b
 true boss GET /api/kb/tree	91018be3d11eed61f023e2c0dbf7171ec0e682c033cf1e243c49a2b3e4a56516
 true  GET /api/kb/tree	c32f1abd67631bd77ca36cb4c1609dc1ed938191bd30868fce39e2ddf862ad5f
+true ada GET /api/kb/which	29b00a954a6252e55bd43d3e54f7cdb0b60e933acd56116f585484455d729a50
+true boss GET /api/kb/which	85c4b8e4e419743f72f9bb5646d41e47a66b8b2b5361c24bcebc4edcc967a87b
+true  GET /api/kb/which	10189d5acd2b3bf263bf87b4fb7558f090a75b786079240a2a2a70ce58a04577
 true ada GET /api/libraries/{id}/bucket/count	6b4e644394b1e88d4c40cb6704b9e1535db993296fda2bcea66d6dd646acbb33
 true boss GET /api/libraries/{id}/bucket/count	b873d87df72aea2093f2fc6adcecdbd93ec393c69ce849760e03cfbd066043a4
 true  GET /api/libraries/{id}/bucket/count	d4ea4516ebc2d2bcaf2d8b3617c9549b9c43a3788ac8c1d70a710ba17b9fff6e
