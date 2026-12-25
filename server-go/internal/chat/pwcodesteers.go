@@ -113,6 +113,10 @@ func (m *Module) noteSteer(r *http.Request, c *conversations.Conversation, body,
 	if note == "" || strings.TrimSpace(text) == "" {
 		return
 	}
+	// Sent again under the name of one kept: the same steer.
+	if id := jsonv.String(jsonv.Path(body, "sendId")); id != "" && !m.firstSteerSend(c.ID, id) {
+		return
+	}
 	session := c.PWCode.Session
 	m.Conv.WithdrawSteerText(c.ID, text)
 	m.dropQueuedText(c.ID, text)

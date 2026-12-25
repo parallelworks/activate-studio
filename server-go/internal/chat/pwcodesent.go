@@ -21,8 +21,9 @@ import (
 
 // recordSent keeps a message the view sent, and follows its reply: from
 // after, the session's last event before it, and by the turn pw code's
-// answer to it (sent) names, where it named one.
-func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *pwTarget, text string, after int64, sent any) {
+// answer to it (sent) names, where it named one. One the view named
+// (sendID) is kept under an id made from the name.
+func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *pwTarget, text, sendID string, after int64, sent any) {
 	// The Code page's own pane: no chat holds it.
 	if c.ID == "" {
 		return
@@ -35,7 +36,7 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 	if u := user(r); u != nil {
 		owner = u.Username
 	}
-	msgID := "pwu-" + m.pw.stamp()
+	msgID := sentMessageID(sendID, m.pw.stamp())
 	m.Conv.RecordUserTurn(c.ID, msgID, text, openAt(m.Conv.Get(c.ID)), owner)
 	link := *c.PWCode
 	tctx, cancel := context.WithTimeout(context.Background(), pwcodeTurnLimit)

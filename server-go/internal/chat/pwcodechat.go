@@ -79,6 +79,10 @@ type pwState struct {
 	// steerLanded is when each steer's frame said it landed or was taken
 	// back, by session, note id and turn, for a moment (pwcodesteers.go).
 	steerLanded map[string]time.Time
+	// sending is the sends under a name on their way, by chat and name;
+	// steerSends is when each named steer was kept (pwcodesendid.go).
+	sending    map[string]chan struct{}
+	steerSends map[string]time.Time
 	// queueGrace is how long a steer left in a chat's queue waits for the
 	// page to send it (pwcodesteers.go); 0 is queueGraceDefault.
 	queueGrace time.Duration

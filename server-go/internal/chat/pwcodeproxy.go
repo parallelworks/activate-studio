@@ -615,6 +615,20 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			return m.codeStream(w, r, c, t, g, route)
 		}
 	}
+	// A message or steer piko's view sends again under its name (sendId):
+	// one at a time, and a message the chat keeps already goes as it is,
+	// for the daemon's answer to the first, and is not kept again.
+	sendID, again := "", false
+	if key == "POST /messages" || key == "POST /direction" {
+		if sendID = jsonv.String(jsonv.Path(body, "sendId")); sendID != "" {
+			release, err := m.oneSend(ctx, c.ID, sendID)
+			if err != nil {
+				return err
+			}
+			defer release()
+			again = key == "POST /messages" && m.sentBefore(c.ID, sendID)
+		}
+	}
 	var lastSeq int64
 	// What the message brings the session besides the person's text: the
 	// turns it is owed, a scope it has not been told of, and the Studio's
@@ -645,6 +659,9 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		sentText = jsonv.String(jsonv.Path(body, "text"))
 		if err := m.refusedLine(sentText); err != nil {
 			return m.writeErr(w, err)
+		}
+		if again {
+			break
 		}
 		if o := jsonv.Obj(body); o != nil {
 			text := sentText
@@ -747,6 +764,9 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			o.Set("notListed", notListed(jsonv.Arr(jsonv.Path(v, "commands"))))
 		}
 	case "POST /messages":
+		if again {
+			break
+		}
 		if scope != "" || owed != "" || told {
 			m.changeLink(c, func(l *conversations.PWCodeLink) {
 				if scope != "" {
@@ -763,7 +783,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if told && c.PWCode.LastMessage == "" {
 			m.nameTold(r, c, t, sentText)
 		}
-		m.recordSent(r, c, t, sentText, lastSeq, v)
+		m.recordSent(r, c, t, sentText, sendID, lastSeq, v)
 	case "DELETE /queued/{turn}":
 		m.withdrawn(c.ID, r.PathValue("rest")[len("queued/"):])
 	case "POST /direction":
@@ -1032,8 +1052,9 @@ func (m *Module) ownMachine(r *http.Request, name string, st any) *jsonv.Object 
 
 // directFacts are the daemon's status fields the machine record passes on.
 // permissionModes is the modes the daemon accepts: without it the package
-// offers its older list, which has no auto.
-var directFacts = []string{"claudeCodeAllowed", "claudeInstalled", "claudeLogin", "claudeAccountRemove", "remoteStart", "remoteMaxPermissionMode", "permissionModes", "sessionImages", "version"}
+// offers its older list, which has no auto. sendIds is whether it answers
+// a send repeated under its name as it did the first (pwcodesendid.go).
+var directFacts = []string{"claudeCodeAllowed", "claudeInstalled", "claudeLogin", "claudeAccountRemove", "remoteStart", "remoteMaxPermissionMode", "permissionModes", "sessionImages", "sendIds", "version"}
 
 // feedHeartbeat is the frame the platform sends a feed that asked for a
 // heartbeat; seq 0 keeps it out of the reader's cursor.
