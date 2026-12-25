@@ -71,6 +71,36 @@ describe('DesktopView', () => {
     expect(c.pasted).toEqual(['to the desktop'])
   })
 
+  // At a plain http address the page has no clipboard to read, only the
+  // Studio's own copy (clipboard.ts), and a browser can refuse a read.
+  it('sends what this computer copied, or says why it cannot and where to paste it', async () => {
+    const SAYS = /does not let this page read what this computer copied. Paste it into the box/
+    const clipboard = (value: unknown) => Object.defineProperty(navigator, 'clipboard', { value, configurable: true })
+    try {
+      render(<DesktopView user="alex" name="desk" />)
+      const c = await client()
+      act(() => c.emit('connect'))
+      fireEvent.click(screen.getByRole('button', { name: 'Clipboard' }))
+      const button = await screen.findByRole('button', { name: 'Send what this computer copied' })
+      const press = () => act(async () => { fireEvent.click(button) })
+      for (const none of [undefined, { writeText: async () => {} }, { readText: async () => { throw new DOMException('no', 'NotAllowedError') } }]) {
+        clipboard({ readText: async () => 'copied here' })
+        await press()
+        expect(screen.queryByText(SAYS)).toBeNull()
+        clipboard(none)
+        await press()
+        expect(screen.getByText(SAYS)).toBeTruthy()
+        expect(document.activeElement).toBe(screen.getByLabelText('Send to the desktop'))
+      }
+      expect(c.pasted).toEqual(['copied here', 'copied here', 'copied here'])
+      // The line goes once text is sent from the box.
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(screen.queryByText(SAYS)).toBeNull()
+    } finally {
+      delete (navigator as unknown as Record<string, unknown>).clipboard
+    }
+  })
+
   it('waits for a desktop that is not running, without a socket', async () => {
     session = { status: 200, body: { name: 'desk', user: 'alex', type: 'desktop', status: 'starting' } }
     render(<DesktopView user="alex" name="desk" />)
