@@ -10,12 +10,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 )
 
-// recordsDir is where the tests' Studios keep the record of the setting
-// outside INDEX_BASE.
-func recordsDir() string {
-	return filepath.Join(os.Getenv("INDEX_TEST_CONFIG"), "activate-studio", "index-access")
-}
-
 // The choice lost with INDEX_BASE, while it was on: not known, never off,
 // and the library is not opened.
 func TestAChoiceLostWithINDEX_BASE(t *testing.T) {

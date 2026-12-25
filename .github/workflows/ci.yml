@@ -447,13 +447,17 @@ jobs:
       # permissions tests came in, and internal/server and internal/libapi
       # came near it, so the limit is 25 minutes until those tests are made
       # cheaper.
+      # -gcflags turns off checkptr, the pointer checks -race adds, in the
+      # modernc.org packages only (SQLite and its C library translated to
+      # Go), where they took over half the time; the race detector stays on
+      # everywhere, and checkptr in our own code.
       - name: go test -race
         working-directory: server-go
         env:
           STUDIO_TEST_SHELLS: all
           STUDIO_GUFI_BIN: /opt/gufi/bin
           CGO_ENABLED: "1"
-        run: go test -race -timeout 25m -p 4 ./...
+        run: go test -race -gcflags=modernc.org/...=-d=checkptr=0 -timeout 25m -p 4 ./...
 
   # go vet for each platform the desktop app targets (scripts/crossvet.sh,
   # six targets in series, the slowest part of the Go checks), beside the go

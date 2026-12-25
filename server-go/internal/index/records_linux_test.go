@@ -234,6 +234,11 @@ func TestARecordReadThatHangs(t *testing.T) {
 	if _, err := exec.LookPath("getfacl"); err != nil {
 		t.Skip(err)
 	}
+	// What is checked is that a read that hangs is given up on, not how
+	// long the Studio waits first.
+	was := config.RecordWait
+	config.RecordWait = 300 * time.Millisecond
+	t.Cleanup(func() { config.RecordWait = was })
 	hang := func(t *testing.T, dir string) {
 		os.MkdirAll(dir, 0o700)
 		fifo := filepath.Join(dir, "0-hangs.json")

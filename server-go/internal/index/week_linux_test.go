@@ -34,6 +34,7 @@ var weekEvents = []string{
 // and a start after it: the index stays on, is never built again whole
 // where nothing was lost, and opens no private text.
 func TestAWeekOfOrdinaryEvents(t *testing.T) {
+	apart(t)
 	if _, err := exec.LookPath("getfacl"); err != nil {
 		t.Skip(err)
 	}
@@ -46,7 +47,14 @@ func TestAWeekOfOrdinaryEvents(t *testing.T) {
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewSource(seed))
 	rebuilt := 0
-	for day := range 2 {
+	// The second day runs the events over what the first left. It costs
+	// most of a minute, so it runs in go-race (on main) and not in the
+	// checks of each pull request.
+	days := 1
+	if raceBuild {
+		days = 2
+	}
+	for day := range days {
 		for _, ev := range weekEvents {
 			// Something changes in the library each time: files closed or
 			// opened, one written.
@@ -103,7 +111,7 @@ func TestAWeekOfOrdinaryEvents(t *testing.T) {
 			safe(t, g, fmt.Sprintf("day %d, %s", day, ev))
 		}
 	}
-	t.Logf("%d events, built again whole %d times", 2*len(weekEvents), rebuilt)
+	t.Logf("%d events, built again whole %d times", days*len(weekEvents), rebuilt)
 }
 
 // TestWeekChild is a Studio that runs one event of the week.
@@ -160,6 +168,7 @@ func TestWeekChild(t *testing.T) {
 // never built again whole. And a sync stopped while it applies a raised
 // depth, after the state is written and before the depth record.
 func TestOrdinaryEventsKeepItOn(t *testing.T) {
+	apart(t)
 	if _, err := exec.LookPath("getfacl"); err != nil {
 		t.Skip(err)
 	}

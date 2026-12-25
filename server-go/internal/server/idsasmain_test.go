@@ -52,6 +52,57 @@ var idsAsMainTimed = map[string]bool{"POST /api/index/build": true, "POST /api/r
 	"POST /api/kb/semantic-map/refresh": true, "POST /api/libraries/{id}/semantic-map/refresh": true, "GET /api/libraries/{id}/semantic-map": true,
 	"POST /api/kb/history/prune": true, "GET /api/search": true, "POST /api/index/sweep": true}
 
+// idsAsMainStarted are routes that answer with a job they have just
+// started, as it is when the answer is written: by then the worker may
+// have taken it up (running, with a phase begun) or not. What moves with
+// time is left out of the job (idsAsMainStill); the rest of the answer,
+// its refusals and its code are compared.
+var idsAsMainStarted = map[string]bool{"POST /api/index/job": true, "POST /api/kb/delete": true, "POST /api/kb/rename": true}
+
+// idsAsMainMoving are what a job has that changes as it runs.
+var idsAsMainMoving = []string{"state", "runningAt", "finishedAt", "ms", "phases", "phase", "progress", "done", "total", "current", "result", "error",
+	"warnings", "warningCount", "unreadCount", "searchableAt"}
+
+// idsAsMainStill is the answer with what moves with time left out of each
+// job in it (an object with an id, a kind, a state and a start); the
+// answer as it is where it has none.
+func idsAsMainStill(body []byte) string {
+	var v any
+	if json.Unmarshal(body, &v) != nil {
+		return string(body)
+	}
+	found := false
+	var walk func(any)
+	walk = func(x any) {
+		switch x := x.(type) {
+		case map[string]any:
+			_, id := x["id"]
+			_, kind := x["kind"]
+			_, state := x["state"]
+			_, start := x["startedAt"]
+			if id && kind && state && start {
+				found = true
+				for _, k := range idsAsMainMoving {
+					delete(x, k)
+				}
+			}
+			for _, y := range x {
+				walk(y)
+			}
+		case []any:
+			for _, y := range x {
+				walk(y)
+			}
+		}
+	}
+	walk(v)
+	if !found {
+		return string(body)
+	}
+	out, _ := json.Marshal(v)
+	return string(out)
+}
+
 var idsAsMainRef = regexp.MustCompile(`\(ref [a-z0-9]+\)`)
 
 // idsAsMainGap is an index's absence as a query says it, in its error, its
@@ -164,17 +215,13 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 		}
 		// idle waits until no index job (a build, a sweep, a move) runs: a
 		// route that starts one leaves it running for the next, which then
-		// answers by when it ends ("Indexing is running").
+		// answers by when it ends ("Indexing is running"). It asks the
+		// index itself, as its status page does, without the page's cost
+		// before each of the many asks.
+		jobs := index.Of(a)
 		idle := func() {
-			for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-				rec := httptest.NewRecorder()
-				r := httptest.NewRequest("GET", "/api/index/status", nil)
-				if signin {
-					r = auth.WithUser(r, &auth.User{ID: "boss", Username: "boss"})
-				}
-				s.ServeHTTP(rec, r)
-				var st struct{ Running bool }
-				if json.Unmarshal(rec.Body.Bytes(), &st) == nil && !st.Running {
+			for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+				if !jobs.Running() {
 					return
 				}
 			}
@@ -196,6 +243,9 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 			b := norm(idsAsMainRef.ReplaceAllString(rec.Body.String(), "(ref #)"))
 			if strings.HasPrefix(rec.Body.String(), "PK") {
 				b = fmt.Sprint("zip ", rec.Body.Len())
+			}
+			if idsAsMainStarted[route] {
+				b = norm(idsAsMainRef.ReplaceAllString(idsAsMainStill(rec.Body.Bytes()), "(ref #)"))
 			}
 			if route == "POST /api/query" {
 				b = norm(idsAsMainRef.ReplaceAllString(idsAsMainSortRows(rec.Body.Bytes()), "(ref #)"))

@@ -110,6 +110,7 @@ func hasText(t *testing.T, root, word string) bool {
 // Studio killed at each, followed by a start and by a sync after it: the
 // index in use is protected exactly where the App says so.
 func TestTurningItOnOrOffStoppedAtEachStep(t *testing.T) {
+	apart(t)
 	if _, err := exec.LookPath("getfacl"); err != nil {
 		t.Skip(err)
 	}

@@ -49,6 +49,12 @@ for pkg in server chat; do
 			cp "$from/testdata/ids-as-main/$list" "$to/testdata/ids-as-main/"
 		fi
 	done
+	# The test ends with quietAtEnd (quiet_test.go), which waits for what
+	# the Studio runs in the background now; the Studio before the setting
+	# is given one that waits for nothing.
+	if grep -q quietAtEnd "$to/idsasmain_test.go" && ! grep -q 'func quietAtEnd' "$to"/*_test.go; then
+		printf 'package %s\n\nimport (\n\t"testing"\n\n\t"github.com/parallelworks/activate-studio/server-go/internal/app"\n)\n\nfunc quietAtEnd(*testing.T, *app.App) {}\n' "$pkg" >"$to/quietatbase_test.go"
+	fi
 done
 cd "$tree/server-go"
 # No network but loopback, and the tests run as this account: a user

@@ -17,7 +17,7 @@ func (f *fixture) settled() *fixture {
 	f.t.Helper()
 	end := time.Now().Add(90 * time.Second)
 	for f.ix.Running() && time.Now().Before(end) {
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	return f
 }
@@ -33,6 +33,7 @@ func (f *fixture) sync() { f.ix.Sweep(context.Background(), func(string) {}) }
 // every account can read, with the state saying on. Each must come out
 // closed, built whole, and on only once it is.
 func TestASyncStateNotOfItsTree(t *testing.T) {
+	apart(t)
 	if _, err := exec.LookPath("getfacl"); err != nil {
 		t.Skip(err)
 	}
@@ -117,6 +118,7 @@ func TestASyncStateNotOfItsTree(t *testing.T) {
 // Syncs with the setting on keep it on: each leaves its record of what it
 // saw sealed, so a start after it agrees, and nothing is built again.
 func TestSyncsKeepItOn(t *testing.T) {
+	apart(t)
 	if _, err := exec.LookPath("getfacl"); err != nil {
 		t.Skip(err)
 	}
@@ -139,6 +141,7 @@ func TestSyncsKeepItOn(t *testing.T) {
 // not open in it before, and the first sync of that start, which it asks
 // for at once, reads it again, as after any stop.
 func TestARebuildOpensOnlyWhenInUse(t *testing.T) {
+	apart(t)
 	if _, err := exec.LookPath("getfacl"); err != nil {
 		t.Skip(err)
 	}
@@ -178,6 +181,7 @@ func TestARebuildOpensOnlyWhenInUse(t *testing.T) {
 // the job ended (settled, a page asking Running) sees it moved, with no
 // gap after it in which it seems built and not in use from the next start.
 func TestARebuildIsMovedTheMomentItEnds(t *testing.T) {
+	apart(t)
 	if _, err := exec.LookPath("getfacl"); err != nil {
 		t.Skip(err)
 	}

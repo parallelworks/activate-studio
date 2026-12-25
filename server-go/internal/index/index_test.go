@@ -52,7 +52,21 @@ func TestMain(m *testing.M) {
 	case "embed":
 		os.Exit(embedcli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	// The fixtures' extraction child, this test binary by a wrapper, and no
+	// embedder: set once here, not by each fixture.
+	tools, err := os.MkdirTemp("", "index-test-tools-")
+	if err != nil {
+		panic(err)
+	}
+	exe, _ := os.Executable()
+	wrapper := filepath.Join(tools, "extract")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nINDEX_TEST_CHILD=extract exec '"+exe+"' \"$@\"\n"), 0o755); err != nil {
+		panic(err)
+	}
+	os.Setenv("STUDIO_EXTRACT_BIN", wrapper)
+	os.Setenv("STUDIO_EMBED_BIN", filepath.Join(tools, "no-embedder"))
 	code := offlinetest.Run(m)
+	os.RemoveAll(tools)
 	if mine != "" {
 		os.RemoveAll(mine)
 	}
@@ -111,13 +125,7 @@ func fixtureOf(t *testing.T, signedIn bool) *fixture {
 		write(t, filepath.Join(f.kb, d, "note.md"), "notes in "+d+" about a wombatfish\n")
 	}
 	write(t, filepath.Join(f.kb, "node_modules", "x", "skip.md"), "never indexed\n")
-	// The extraction child: this test binary, by a wrapper.
-	exe, _ := os.Executable()
-	wrapper := filepath.Join(dir, "extract")
-	write(t, wrapper, "#!/bin/sh\nINDEX_TEST_CHILD=extract exec '"+exe+"' \"$@\"\n")
-	os.Chmod(wrapper, 0o755)
-	t.Setenv("STUDIO_EXTRACT_BIN", wrapper)
-	t.Setenv("STUDIO_EMBED_BIN", filepath.Join(dir, "no-embedder"))
+	// The extraction child and the embedder are TestMain's.
 	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": gufiBin, "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0"}
 	for k, v := range testEnv {
 		env[k] = v
@@ -135,6 +143,10 @@ func fixtureOf(t *testing.T, signedIn bool) *fixture {
 	f.ix = Of(f.a)
 	// Registered after the folders, so it runs before they are removed.
 	t.Cleanup(f.quiet)
+	// The records of the setting this test's Studios wrote in the config
+	// folder all the tests share go with it, so that the folder holds only
+	// those of the tests running now.
+	t.Cleanup(func() { forgetRecordsUnder(dir) })
 	// No search by meaning here: the embedder is tested in internal/embed.
 	if _, err := f.ix.Settings.Save("kb", map[string]any{"depth": "text"}); err != nil {
 		t.Fatal(err)
@@ -148,6 +160,29 @@ func (f *fixture) quiet() {
 	f.t.Helper()
 	if !f.ix.Quiet(60 * time.Second) {
 		f.t.Error("the indexer was still at work 60 s after the test ended")
+	}
+}
+
+// recordsDir is where the tests' Studios keep the record of the setting
+// outside INDEX_BASE.
+func recordsDir() string {
+	return filepath.Join(os.Getenv("INDEX_TEST_CONFIG"), "activate-studio", "index-access")
+}
+
+// forgetRecordsUnder removes the records of the setting kept outside
+// INDEX_BASE whose INDEX_BASE is under dir.
+func forgetRecordsUnder(dir string) {
+	entries, _ := os.ReadDir(recordsDir())
+	for _, e := range entries {
+		file := filepath.Join(recordsDir(), e.Name())
+		b, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		var r config.IndexRecord
+		if json.Unmarshal(b, &r) == nil && strings.HasPrefix(r.IndexBase, dir+string(filepath.Separator)) {
+			os.Remove(file)
+		}
 	}
 }
 
@@ -187,7 +222,7 @@ func (f *fixture) finished(id int) IndexJob {
 			}
 			return j
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	f.t.Fatal("job did not finish")
 	return IndexJob{}

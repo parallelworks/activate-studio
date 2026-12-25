@@ -108,6 +108,17 @@ func (b *partsBed) left(what string) {
 	}
 }
 
+// gone waits, up to two seconds, until an upload that ends in the
+// background has left nothing: neither in the library nor a record of it.
+// Its parts go first and its record after, so both are waited for.
+func (b *partsBed) gone() {
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if e, _ := os.ReadDir(filepath.Join(b.ix, "uploads")); len(b.staged()) == 0 && len(e) == 0 {
+			return
+		}
+	}
+}
+
 func randomBytes(n int) []byte {
 	b := make([]byte, n)
 	rand.New(rand.NewSource(int64(n))).Read(b)
@@ -284,9 +295,7 @@ func TestAnUploadThatStopsComingIsRemoved(t *testing.T) {
 	UploadIdle = 100 * time.Millisecond
 	defer func() { UploadIdle = old }()
 	id := b.started("", "dir=", "a.bin", over200MB)
-	for i := 0; i < 100 && len(b.staged()) > 0; i++ {
-		time.Sleep(20 * time.Millisecond)
-	}
+	b.gone()
 	b.left("an upload that stopped coming")
 	if c, _ := b.part("", id, 0, randomBytes(UploadPart)); c != 404 {
 		t.Fatalf("a part after: %d", c)
