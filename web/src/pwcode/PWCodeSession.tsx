@@ -358,10 +358,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const pageSend = page.send
   // One to this computer's piko asks meanwhile whether piko is being
   // started for it (pikoStarting.ts), which the composer then says.
-  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => whileSending(sessionId, machine === STUDIO_MACHINE ? watchStart(pageSend(...a)) : pageSend(...a)), [sessionId, machine, pageSend])
+  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => whileSending(sessionId, machine === STUDIO_MACHINE ? watchStart(machine, sessionId, pageSend(...a)) : pageSend(...a)), [sessionId, machine, pageSend])
   const uploads = useSyncExternalStore(composerImages.uploads.subscribe, composerImages.uploads.getSnapshot)
-  usePikoStartingWhile(machine === STUDIO_MACHINE && (!!composerImages.taking || uploads.size > 0))
-  const pikoStarting = usePikoStarting() && machine === STUDIO_MACHINE
+  usePikoStartingWhile(machine, sessionId, machine === STUDIO_MACHINE && (!!composerImages.taking || uploads.size > 0))
+  const pikoStarting = usePikoStarting(machine, sessionId) && machine === STUDIO_MACHINE
   // Stop while piko starts ends the wait, as Do not send does: piko's own
   // Stop waits for the send it would end, which then goes and is stopped.
   const pageStop = page.turn.stop

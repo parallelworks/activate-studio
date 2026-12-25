@@ -66,15 +66,13 @@ type pwState struct {
 	seal     *keycookie.Sealer
 
 	// sendStarts are the sends waiting for this computer's daemon to
-	// start, by session, all of them (two windows can each send one), and
-	// starting how many (pwcodesendstart.go).
+	// start, by session, all of them (two windows can each send one)
+	// (pwcodesendstart.go).
 	startsMu   sync.Mutex
 	sendStarts map[string][]*startWait
-	// notSending are the sessions whose waits Do not send ended, until the
-	// start they waited for ends: piko's view sends a refused steer on as
-	// a message, which is not sent either.
-	notSending map[string]bool
-	starting   atomic.Int32
+	// heldSteers are the steers whose wait was ended, by session: piko's
+	// view sends a refused steer on as a message, which is refused once.
+	heldSteers map[string][]heldSteer
 
 	mu    sync.Mutex
 	avail map[string]pwAvail

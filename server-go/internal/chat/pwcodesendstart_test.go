@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -80,35 +79,53 @@ func newStoppedPiko(t *testing.T, come, once bool) *stoppedPiko {
 	return p
 }
 
-// endStart lets a start the test left waiting end before the next test:
-// pwcode's start goes on after the send that asked for it is answered,
-// asking the socket for its status every 250 ms, and the socket's path is
-// read from the environment, which is the next test's by then. The daemon
-// comes, and the first status it is asked ends the start (none asked
-// within 2s: no start was left).
+// endStart ends a start the test left going before the next test:
+// pwcode's start goes on after the sends that asked for it are answered,
+// asking the socket for its status every 250 ms for 10 s, and the
+// socket's path is read from the environment, the next test's by then.
+// The daemon comes, and the start is joined (one start for every caller)
+// and waited for, as #1437 does for its own; with the daemon answering,
+// none is begun here.
 func (p *stoppedPiko) endStart() {
 	if p.starts() == 0 {
 		return
 	}
-	l, err := net.Listen("unix", p.sock)
-	if err != nil {
+	// The daemon answers first (a daemon of the test may still be going
+	// away), so the call below joins a start and never begins one.
+	var l net.Listener
+	for i := 0; i < 100 && l == nil; i++ {
+		if l, _ = net.Listen("unix", p.sock); l == nil {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if l == nil {
 		return
 	}
-	asked := make(chan struct{})
-	var o sync.Once
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p.f.ServeHTTP(w, r)
-		if r.URL.Path == "/v1/status" {
-			o.Do(func() { close(asked) })
-		}
-	})}
+	srv := &http.Server{Handler: p.f}
 	go srv.Serve(l)
-	select {
-	case <-asked:
-		time.Sleep(50 * time.Millisecond)
-	case <-time.After(2 * time.Second):
-	}
-	srv.Close()
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, _ = pwSites().Daemon.EnsureDaemon(ctx)
+}
+
+// newGatedPiko is a stoppedPiko whose daemon comes, once pw's start ran,
+// only when come is called.
+func newGatedPiko(t *testing.T) (*stoppedPiko, func()) {
+	t.Helper()
+	p := newStoppedPiko(t, false, false)
+	gate, stop := make(chan struct{}), make(chan struct{})
+	var o sync.Once
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		select {
+		case <-gate:
+		case <-stop:
+			return
+		}
+		p.comeWhenStarted(stop, false)
+	}()
+	return p, func() { o.Do(func() { close(gate) }) }
 }
 
 // comeWhenStarted serves the daemon on the socket once pw's start command
@@ -169,8 +186,45 @@ func (p *stoppedPiko) post(t *testing.T, ctx context.Context, route, body string
 
 // isStarting is what the page reads while it waits.
 func (p *stoppedPiko) isStarting(t *testing.T) bool {
-	_, out, _ := send(t, http.MethodGet, p.base+"/api/chat/pwcode/starting", "")
+	return p.startingFor(t, "s1")
+}
+
+// startingFor is what the page of session reads.
+func (p *stoppedPiko) startingFor(t *testing.T, session string) bool {
+	_, out, _ := send(t, http.MethodGet, p.base+"/api/chat/pwcode/starting?machine="+directMachine+"&session="+session, "")
 	return out["starting"] == true
+}
+
+// waiting is how many sends to s1 wait for piko to start.
+func (p *stoppedPiko) waiting() int {
+	p.m.pw.startsMu.Lock()
+	defer p.m.pw.startsMu.Unlock()
+	return len(p.m.pw.sendStarts[directMachine+"/s1"])
+}
+
+// postAsync posts as post does, its answer (status in "status") on the
+// channel.
+func (p *stoppedPiko) postAsync(t *testing.T, route, body string) chan map[string]any {
+	done := make(chan map[string]any, 1)
+	go func() {
+		code, out := p.post(t, context.Background(), route, body)
+		if out == nil {
+			out = map[string]any{}
+		}
+		out["status"] = code
+		done <- out
+	}()
+	return done
+}
+
+// doNotSend is the page's Do not send for s1.
+func (p *stoppedPiko) doNotSend(t *testing.T) any {
+	t.Helper()
+	code, out, _ := send(t, http.MethodPost, p.base+"/api/chat/pwcode/starting/end", `{"machine":"`+directMachine+`","session":"s1"}`)
+	if code != 200 {
+		t.Fatalf("do not send: %d %v", code, out)
+	}
+	return out["ended"]
 }
 
 // A message sent while piko is not running starts it, waits for it and
@@ -261,46 +315,101 @@ func TestStopWhileAMessageWaitsForPikoEndsItNotSent(t *testing.T) {
 
 // Do not send ends every send to the session that waits for piko (two
 // windows can each have one): neither goes, then or once piko runs. The
-// route stops no turn.
+// page of another session is not told piko is starting for it.
 func TestDoNotSendEndsEveryWaitOfTheSession(t *testing.T) {
-	p := newStoppedPiko(t, false, false)
-	done := make(chan map[string]any, 2)
-	for i, text := range []string{"from one window", "from another"} {
-		go func() {
-			code, out := p.post(t, context.Background(), "/messages", `{"text":"`+text+`","sendId":"1766700000009-0.`+strconv.Itoa(i)+`"}`)
-			if out == nil {
-				out = map[string]any{}
-			}
-			out["status"] = code
-			done <- out
-		}()
+	p, come := newGatedPiko(t)
+	a := p.postAsync(t, "/messages", `{"text":"from one window","sendId":"1766700000009-0.1"}`)
+	b := p.postAsync(t, "/messages", `{"text":"from another","sendId":"1766700000009-0.2"}`)
+	until(t, "both to wait", func() bool { return p.waiting() == 2 })
+	if !p.startingFor(t, "s1") || p.startingFor(t, "s2") {
+		t.Fatalf("starting: s1 %v, s2 %v", p.startingFor(t, "s1"), p.startingFor(t, "s2"))
 	}
-	until(t, "both to wait", func() bool {
-		p.m.pw.startsMu.Lock()
-		defer p.m.pw.startsMu.Unlock()
-		return len(p.m.pw.sendStarts[directMachine+"/s1"]) == 2
-	})
-	code, out, _ := send(t, http.MethodPost, p.base+"/api/chat/pwcode/starting/end", `{"machine":"`+directMachine+`","session":"s1"}`)
-	if code != 200 || out["ended"] != true {
-		t.Fatalf("do not send: %d %v", code, out)
+	if p.doNotSend(t) != true {
+		t.Fatal("ended nothing")
 	}
-	for range 2 {
-		if out := <-done; out["status"] != http.StatusServiceUnavailable || out["code"] != notRunningCode || out["detail"] != waitEndedWhy {
+	for _, d := range []chan map[string]any{a, b} {
+		if out := <-d; out["status"] != http.StatusServiceUnavailable || out["code"] != notRunningCode || out["detail"] != waitEndedWhy {
 			t.Fatalf("a message: %v", out)
 		}
 	}
-	// piko's view sends a steer it was refused on as a message: while the
-	// same start goes on, that is not sent either, and starts nothing.
-	at := time.Now()
-	if code, out := p.post(t, context.Background(), "/messages", `{"text":"a steer sent on","sendId":"1766700000009-0.7"}`); code != http.StatusServiceUnavailable || out["detail"] != waitEndedWhy || time.Since(at) > 2*time.Second {
-		t.Fatalf("sent on: %d %v in %v", code, out, time.Since(at))
-	}
+	come()
+	until(t, "piko to run", func() bool { return !p.isStarting(t) })
 	if got, _ := p.sent(); len(got) != 0 || p.starts() != 1 {
 		t.Errorf("sent %v, pw started %d times", got, p.starts())
 	}
-	// With nothing waiting, it ends nothing, and asks the daemon nothing.
-	if code, out, _ := send(t, http.MethodPost, p.base+"/api/chat/pwcode/starting/end", `{"machine":"`+directMachine+`","session":"s1"}`); code != 200 || out["ended"] != false {
-		t.Fatalf("again: %d %v", code, out)
+	// With nothing waiting, it ends nothing.
+	if p.doNotSend(t) != false {
+		t.Fatal("ended something")
+	}
+}
+
+// Do not send on a message, then another at once, while pw still starts
+// piko: the other waits and goes when piko runs.
+func TestAMessageAfterDoNotSendWaitsAndGoes(t *testing.T) {
+	p, come := newGatedPiko(t)
+	first := p.postAsync(t, "/messages", `{"text":"not this","sendId":"1766700000010-0.1"}`)
+	until(t, "the first to wait", func() bool { return p.waiting() == 1 })
+	p.doNotSend(t)
+	if out := <-first; out["detail"] != waitEndedWhy {
+		t.Fatalf("the first: %v", out)
+	}
+	next := p.postAsync(t, "/messages", `{"text":"this instead","sendId":"1766700000010-0.2"}`)
+	until(t, "the next to wait", func() bool { return p.waiting() == 1 })
+	come()
+	if out := <-next; out["status"] != 200 {
+		t.Fatalf("the next: %v", out)
+	}
+	if got, _ := p.sent(); len(got) != 1 || !strings.HasSuffix(got[0]["text"].(string), "this instead") || p.starts() != 1 {
+		t.Errorf("sent %v, pw started %d times", got, p.starts())
+	}
+}
+
+// Do not send on a steer: piko's view sends its text on as a message,
+// which is refused once, at once; the same text sent again, and any other
+// message, wait for piko as usual and go.
+func TestASteerEndedByDoNotSendIsNotSentOnAsAMessage(t *testing.T) {
+	p, come := newGatedPiko(t)
+	steer := p.postAsync(t, "/direction", `{"text":"use the second inlet","sendId":"1766700000011-0.1"}`)
+	until(t, "the steer to wait", func() bool { return p.waiting() == 1 })
+	p.doNotSend(t)
+	if out := <-steer; out["detail"] != waitEndedWhy {
+		t.Fatalf("the steer: %v", out)
+	}
+	at := time.Now()
+	if code, out := p.post(t, context.Background(), "/messages", `{"text":"use the second inlet","sendId":"1766700000011-0.2"}`); code != http.StatusServiceUnavailable || out["detail"] != waitEndedWhy || time.Since(at) > 2*time.Second {
+		t.Fatalf("sent on: %d %v in %v", code, out, time.Since(at))
+	}
+	again := p.postAsync(t, "/messages", `{"text":"use the second inlet","sendId":"1766700000011-0.3"}`)
+	other := p.postAsync(t, "/messages", `{"text":"and the margin?","sendId":"1766700000011-0.4"}`)
+	until(t, "both to wait", func() bool { return p.waiting() == 2 })
+	come()
+	for _, d := range []chan map[string]any{again, other} {
+		if out := <-d; out["status"] != 200 {
+			t.Fatalf("a message: %v", out)
+		}
+	}
+	if got, steers := p.sent(); len(got) != 2 || steers != 0 {
+		t.Errorf("sent %v, %d steers", got, steers)
+	}
+}
+
+// A held steer is forgotten after its while where piko's view never sends
+// it on: the same text then waits for piko as any message does.
+func TestAHeldSteerIsForgottenAfterItsWhile(t *testing.T) {
+	was := steerHoldFor
+	steerHoldFor = 100 * time.Millisecond
+	t.Cleanup(func() { steerHoldFor = was })
+	p, come := newGatedPiko(t)
+	steer := p.postAsync(t, "/direction", `{"text":"use the second inlet","sendId":"1766700000012-0.1"}`)
+	until(t, "the steer to wait", func() bool { return p.waiting() == 1 })
+	p.doNotSend(t)
+	<-steer
+	time.Sleep(200 * time.Millisecond)
+	later := p.postAsync(t, "/messages", `{"text":"use the second inlet","sendId":"1766700000012-0.2"}`)
+	until(t, "it to wait", func() bool { return p.waiting() == 1 })
+	come()
+	if out := <-later; out["status"] != 200 {
+		t.Fatalf("later: %v", out)
 	}
 }
 

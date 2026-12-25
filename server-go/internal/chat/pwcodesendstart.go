@@ -31,11 +31,13 @@ import (
 //     message, to the daemon now running (a client of the route alone sees
 //     the refusal).
 //   - The wait has a bound (sendStartWait); the page asks whether piko is
-//     starting (GET /api/chat/pwcode/starting) and says so meanwhile, with
+//     starting for the session (GET /api/chat/pwcode/starting) and says so
+//     meanwhile, with
 //     Do not send (POST /api/chat/pwcode/starting/end), which ends every
-//     wait of the session; the sends are not sent, and what is sent to the
-//     session for the same start after it is not sent either (holdSends).
-//     Stop on the session ends them too.
+//     wait of the session; the sends are not sent. A steer among them is
+//     held (holdSteer): piko's view sends a refused steer on as a message
+//     with the same text, which is refused once. Anything else waits for
+//     piko as usual. Stop on the session ends them too.
 //   - A page that goes away meanwhile ends its wait: nothing is sent, and
 //     the chat keeps the message as not sent, with Retry.
 //   - A daemon that starts and stops at once is started once for a
@@ -87,18 +89,12 @@ func (m *Module) startForSend(ctx context.Context, session string) (why string, 
 	defer cancel()
 	w := &startWait{cancel: cancel}
 	m.pw.startsMu.Lock()
-	if m.pw.notSending[session] {
-		m.pw.startsMu.Unlock()
-		return waitEndedWhy, false
-	}
 	if m.pw.sendStarts == nil {
 		m.pw.sendStarts = map[string][]*startWait{}
 	}
 	m.pw.sendStarts[session] = append(m.pw.sendStarts[session], w)
 	m.pw.startsMu.Unlock()
-	m.pw.starting.Add(1)
 	defer func() {
-		m.pw.starting.Add(-1)
 		m.pw.startsMu.Lock()
 		left := slices.DeleteFunc(m.pw.sendStarts[session], func(o *startWait) bool { return o == w })
 		if len(left) == 0 {
@@ -162,39 +158,58 @@ func (m *Module) endSendWait(w http.ResponseWriter, r *http.Request) error {
 	if machine == "" || session == "" {
 		return writeProblem(w, http.StatusBadRequest, "Name the machine and the session.")
 	}
-	at := machine + "/" + session
-	ended := m.stopWaitingSend(at)
-	if ended {
-		m.holdSends(at)
-	}
-	return reqbody.OK(w, reqbody.O("ended", ended))
+	return reqbody.OK(w, reqbody.O("ended", m.stopWaitingSend(machine+"/"+session)))
 }
 
-// holdSends refuses what is sent to the session at (machine and id) for
-// piko to start, as not sent, until the start the ended sends waited for
-// ends (bounded as they were): piko's view sends a steer it was refused
-// on as a message, which Do not send covers too. Once piko runs, a send
-// goes as before.
-func (m *Module) holdSends(at string) {
-	m.pw.startsMu.Lock()
-	if m.pw.notSending == nil {
-		m.pw.notSending = map[string]bool{}
-	}
-	held := !m.pw.notSending[at]
-	m.pw.notSending[at] = true
-	m.pw.startsMu.Unlock()
-	if !held {
+// steerHoldFor is how long a steer whose wait was ended is held for the
+// message piko's view sends it on as, which comes at once.
+var steerHoldFor = 5 * time.Second
+
+// heldSteer is the text of a steer whose wait was ended, and until when.
+type heldSteer struct {
+	text  string
+	until time.Time
+}
+
+// holdSteer holds the text of a steer to the session at (machine and id)
+// whose wait was ended: piko's view, refused a steer, sends the same text
+// on as a message, which tookHeldSteer refuses once.
+func (m *Module) holdSteer(at, text string) {
+	if text == "" {
 		return
 	}
-	daemon := pwSites().Daemon
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), sendStartWait)
-		_, _ = daemon.EnsureDaemon(ctx)
-		cancel()
-		m.pw.startsMu.Lock()
-		delete(m.pw.notSending, at)
-		m.pw.startsMu.Unlock()
-	}()
+	m.pw.startsMu.Lock()
+	defer m.pw.startsMu.Unlock()
+	if m.pw.heldSteers == nil {
+		m.pw.heldSteers = map[string][]heldSteer{}
+	}
+	m.pw.heldSteers[at] = append(m.pw.heldSteers[at], heldSteer{text: text, until: time.Now().Add(steerHoldFor)})
+}
+
+// tookHeldSteer is whether a message of text to the session at is a steer
+// held by holdSteer: then it is forgotten, so the same text sent again
+// later waits for piko as any message does. Held texts past their time
+// are forgotten too.
+func (m *Module) tookHeldSteer(at, text string) bool {
+	m.pw.startsMu.Lock()
+	defer m.pw.startsMu.Unlock()
+	now, took := time.Now(), false
+	left := m.pw.heldSteers[at][:0]
+	for _, h := range m.pw.heldSteers[at] {
+		switch {
+		case now.After(h.until):
+		case !took && h.text == text:
+			took = true
+		default:
+			left = append(left, h)
+		}
+	}
+	if len(left) == 0 {
+		delete(m.pw.heldSteers, at)
+	} else {
+		m.pw.heldSteers[at] = left
+	}
+	return took
 }
 
 // notRunningProblem answers a message or steer not sent as piko was not
@@ -236,10 +251,19 @@ func (m *Module) keepNotSent(c *conversations.Conversation, session, sendID stri
 	m.A.Log.Info("piko chat: a message sent while piko was not running, whose page went away, is kept as not sent", "conversation", c.ID, "message", id)
 }
 
-// pikoStarting answers whether a send is waiting for this computer's piko
-// to start (the page says so while it lasts).
+// pikoStarting answers whether a send to the session (machine and session
+// in the query) is waiting for this computer's piko to start (the page
+// says so while it lasts).
 func (m *Module) pikoStarting(w http.ResponseWriter, r *http.Request) error {
-	return reqbody.OK(w, reqbody.O("starting", m.pw.starting.Load() > 0))
+	q := r.URL.Query()
+	machine, session := q.Get("machine"), q.Get("session")
+	if machine == "" || session == "" {
+		return writeProblem(w, http.StatusBadRequest, "Name the machine and the session.")
+	}
+	m.pw.startsMu.Lock()
+	n := len(m.pw.sendStarts[machine+"/"+session])
+	m.pw.startsMu.Unlock()
+	return reqbody.OK(w, reqbody.O("starting", n > 0))
 }
 
 // daemonTakes is whether t's daemon takes a connection now: false only
@@ -262,6 +286,9 @@ func (m *Module) startedForSend(ctx context.Context, w http.ResponseWriter, c *c
 		m.keepNotSent(c, c.PWCode.Session, sendID, body)
 		return true, nil
 	case why != "":
+		if why == waitEndedWhy && key == "POST /direction" {
+			m.holdSteer(waitAt, jsonv.Str(jsonv.Path(body, "text")))
+		}
 		return true, notRunningProblem(w, why)
 	case key != "POST /messages" && key != "POST /images":
 		// A steer, or a subagent's message: what it was for ended with

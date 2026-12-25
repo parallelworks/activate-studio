@@ -638,6 +638,11 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	// A message or steer to this computer's piko whose daemon is not
 	// running starts it, and waits, before anything is asked of it
 	// (pwcodesendstart.go).
+	if key == "POST /messages" && m.startsForSend(t) && m.tookHeldSteer(waitAt, jsonv.Str(jsonv.Path(body, "text"))) {
+		// The steer whose wait was ended, sent on as a message by piko's
+		// view: not sent either, once.
+		return notRunningProblem(w, waitEndedWhy)
+	}
 	started := false
 	if sendsWork(key) && m.startsForSend(t) && !m.daemonTakes(ctx, t) {
 		if done, werr := m.startedForSend(ctx, w, c, key, waitAt, sendID, body); done {
