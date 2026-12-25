@@ -99,10 +99,14 @@ func TestAMessageFromTheSessionsViewWithPWGoneSaysSo(t *testing.T) {
 			// The chat's line says piko is gone, with Install: the
 			// session's tools, which no piko can take now, say nothing more.
 			t.Errorf("pw gone, a note on the tools as well: %q", m.Conv.Get(conv).PWCode.ToolsError)
-		case pw != "gone" && (code != http.StatusBadGateway || out["detail"] != pikoNotStartedHere || out["pikoGone"] != nil):
+		case pw == "there" && (code != http.StatusServiceUnavailable || out["detail"] != pikoNotStartedForSend || out["code"] != notRunningCode || out["pikoGone"] != nil):
+			// A start was made for the message, and pw did not start its
+			// daemon: the message was not sent, and says so.
+			t.Errorf("pw %s, the message: %d %v", pw, code, out)
+		case pw == "never" && (code != http.StatusBadGateway || out["detail"] != pikoNotStartedHere || out["pikoGone"] != nil):
 			t.Errorf("pw %s, the message: %d %v", pw, code, out)
 		}
-		// The session's read the same, with no start made either.
+		// The session's read as before: a read starts nothing.
 		code, out, _ = send(t, http.MethodGet, base+"/api/code/machines/"+directMachine+"/sessions/s-1", "")
 		if gone := out["pikoGone"] == true; gone != (pw == "gone") || (pw != "gone" && code != http.StatusBadGateway) {
 			t.Errorf("pw %s, the session's read: %d %v", pw, code, out)

@@ -35,6 +35,7 @@ import { describeError } from './describeError'
 import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
+import { PIKO_STARTING, usePikoStarting, watchStart } from './pikoStarting'
 import { canRestart, RestartPWCode } from './platform'
 import { ofMachine, useRefused } from './refused'
 import { type Owed, withEarlier, withoutCarried } from './carried'
@@ -354,7 +355,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // What is sent keeps this view until it is answered, so what piko gone
   // refuses comes back to this box before the chat's line takes its place.
   const pageSend = page.send
-  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => whileSending(sessionId, pageSend(...a)), [sessionId, pageSend])
+  // One to this computer's piko asks meanwhile whether piko is being
+  // started for it (pikoStarting.ts), which the composer then says.
+  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => whileSending(sessionId, machine === STUDIO_MACHINE ? watchStart(pageSend(...a)) : pageSend(...a)), [sessionId, machine, pageSend])
+  const pikoStarting = usePikoStarting() && machine === STUDIO_MACHINE
 
   // A subagent is shown in place of the main transcript, as PW Code on the
   // web shows one picked in its status row.
@@ -744,6 +748,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   tasks: transcript?.todos,
                 }),
                 notices: <>
+                  {pikoStarting && <NoticeCard><span role="status">{PIKO_STARTING}</span></NoticeCard>}
                   {screen.untrusted && <NoticeCard tone="warning">{screen.untrusted}</NoticeCard>}
                   {pwUpdate.notice && (
                     <PwUpdateNotice notice={pwUpdate.notice} starting={pwUpdate.starting} onUpdate={pwUpdate.update} onDismiss={pwUpdate.dismiss} />

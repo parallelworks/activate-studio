@@ -217,6 +217,7 @@ func (m *Module) pwcodeProxyRoutes(h func(pattern string, fn func(http.ResponseW
 	}
 	h("GET /api/pwcode-feed/machines/{machine}/sessions/{id}/events", m.codeFeed)
 	h("GET /api/chat/pwcode/{id}/machine", m.codeMachine)
+	h("GET /api/chat/pwcode/starting", m.pikoStarting)
 	h("GET /api/code/sessions", m.codeListing)
 	h("POST /api/chat/pwcode/{id}/follow", m.codeFollow)
 	h("POST /api/chat/pwcode/names", m.codeNames)
@@ -620,6 +621,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	// kept for the first; with none kept, a message the chat keeps already
 	// (the Studio restarted between) goes as it is, for the daemon's answer
 	// to the first, and is not kept again.
+	waitAt := r.PathValue("machine") + "/" + id
 	sendID, sendAt, again := "", "", false
 	if key == "POST /messages" || key == "POST /direction" {
 		if sendID = jsonv.String(jsonv.Path(body, "sendId")); sendID != "" {
@@ -631,6 +633,16 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			defer release()
 			again = key == "POST /messages" && m.sentBefore(c.ID, sendID)
 		}
+	}
+	// A message or steer to this computer's piko whose daemon is not
+	// running starts it, and waits, before anything is asked of it
+	// (pwcodesendstart.go).
+	started := false
+	if sendsWork(key) && m.startsForSend(t) && !m.daemonTakes(ctx, t) {
+		if done, werr := m.startedForSend(ctx, w, c, key, waitAt, sendID, body); done {
+			return werr
+		}
+		started = true
 	}
 	var lastSeq int64
 	// What the message brings the session besides the person's text: the
@@ -699,7 +711,26 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		route += "?" + q
 	}
 	readAt := time.Now()
+	if key == "POST /stop" && m.stopWaitingSend(waitAt) {
+		// A message waits for piko to start: Stop ends the wait, and it is
+		// not sent. No turn runs to stop.
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
 	v, err := t.client.Call(ctx, r.Method, route, body, 0)
+	if err != nil && pwcode.NotSent(err) && sendsWork(key) && m.startsForSend(t) {
+		// The daemon stopped since it was asked above: started once for
+		// a message, which is sent once more (pwcodesendstart.go).
+		if started {
+			return notRunningProblem(w, startedAndStoppedWhy)
+		}
+		if done, werr := m.startedForSend(ctx, w, c, key, waitAt, sendID, body); done {
+			return werr
+		}
+		if v, err = t.client.Call(ctx, r.Method, route, body, 0); err != nil && pwcode.NotSent(err) {
+			return notRunningProblem(w, startedAndStoppedWhy)
+		}
+	}
 	if err != nil && takesSessionUp(r.Method, key) && isNotLive(err) {
 		// A saved session the daemon has not taken up yet (the chat was
 		// just opened, or the daemon let it go while idle): the palette

@@ -65,6 +65,11 @@ type pwState struct {
 	sealOnce sync.Once
 	seal     *keycookie.Sealer
 
+	// sendStarts are the sends waiting for this computer's daemon to
+	// start, by session (pwcodesendstart.go), and starting how many.
+	sendStarts sync.Map
+	starting   atomic.Int32
+
 	mu    sync.Mutex
 	avail map[string]pwAvail
 	// now is the clock the kept answers are timed by; nil is time.Now.
