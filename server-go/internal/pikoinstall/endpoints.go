@@ -41,6 +41,10 @@ type Endpoint struct {
 	// raw is URL as the list has it, a name and password in it included;
 	// URL leaves those out.
 	raw string
+	// keyFile and keyEnv are where piko reads its key: a file's path, an
+	// environment variable's name; keychain, the account of a key piko
+	// keeps in the OS credential store (pw's --api-key). Never the key.
+	keyFile, keyEnv, keychain string
 }
 
 // StudioEndpoint is the Studio's own endpoint as piko can take it.
@@ -173,6 +177,7 @@ func (m *Module) Endpoints() ([]Endpoint, error) {
 		URL        string `json:"url"`
 		APIKeyFile string `json:"apiKeyFile"`
 		APIKeyEnv  string `json:"apiKeyEnv"`
+		Keychain   string `json:"keychainAccount"`
 		Models     []struct {
 			ID string `json:"id"`
 		} `json:"models"`
@@ -183,7 +188,7 @@ func (m *Module) Endpoints() ([]Endpoint, error) {
 	ours := m.readHanded()
 	out := make([]Endpoint, 0, len(raw))
 	for name, r := range raw {
-		e := Endpoint{Name: name, URL: withoutUser(r.URL), Host: hostOf(r.URL), raw: r.URL}
+		e := Endpoint{Name: name, URL: withoutUser(r.URL), Host: hostOf(r.URL), raw: r.URL, keyFile: r.APIKeyFile, keyEnv: r.APIKeyEnv, keychain: r.Keychain}
 		for _, md := range r.Models {
 			if md.ID != "" {
 				e.Models = append(e.Models, md.ID)

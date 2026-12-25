@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { ChatMessage } from '@parallelworks/ui/ai'
 import { clearKeyStop, setEndpointStop, type EndpointStop } from './endpoints'
+import { type GoneContext, goneParts, goneWords } from './modelGone'
 
 type Part = NonNullable<ChatMessage['parts']>[number]
 
 /** The entry of piko's list a session's model is on, and whether the Studio
  *  made it (then the Studio gives its key again); older: piko holds an
  *  older key for it than the one saved in Settings, Accounts. */
-export interface KeyOwner { name: string; ours: boolean; older?: boolean }
+export interface KeyOwner {
+  name: string; ours: boolean; older?: boolean
+  /** What the page knows of a reply's model, by the reply's id, where a
+   *  failure may be its endpoint not serving it (modelGone.ts). */
+  gone?: (replyId: string) => GoneContext | undefined
+}
 
 /** What a chat says where the endpoint refused the key of an entry the
  *  Studio handed piko (pikoinstall.Refused). piko's own advice, its
@@ -81,7 +87,8 @@ function said(text: string, owner: KeyOwner | undefined): string {
 /**
  * A reply's parts as the session view draws them: a failed turn says what
  * failed once (piko writes the same words as a line and as an error; the
- * error stays), in the Studio's words where the key is the matter. piko's
+ * error stays), in the Studio's words where the key is the matter or the
+ * endpoint does not serve the model (modelGone.ts). piko's
  * lines before each try again are one line, replaced and not stacked,
  * while they end the reply, with piko's latest line as its detail. In the
  * reply running now (live), on a session of an endpoint, a call that did
@@ -91,7 +98,7 @@ function said(text: string, owner: KeyOwner | undefined): string {
  * (told). Once anything comes after them (the reply, or the turn's end)
  * they are not drawn. The parts themselves where nothing changes.
  */
-export function shownParts(parts: readonly Part[], owner?: KeyOwner, { live = false, told = false }: Shown = {}): readonly Part[] {
+export function shownParts(parts: readonly Part[], owner?: KeyOwner, { live = false, told = false, id = '' }: Shown = {}): readonly Part[] {
   const errors = new Set(parts.filter(p => p.kind === 'error').map(p => (p as { text: string }).text.trim()))
   let changed = false
   const out: Part[] = []
@@ -110,6 +117,10 @@ export function shownParts(parts: readonly Part[], owner?: KeyOwner, { live = fa
       return
     }
     if (p.kind === 'error') {
+      // The endpoint does not serve the reply's model: said first, with
+      // what the endpoint answered under Details as it came.
+      const gone = goneWords(p.text, owner?.gone?.(id))
+      if (gone) { changed = true; out.push(...goneParts(p.text, gone)); return }
       const text = said(p.text, owner)
       if (text !== p.text) { changed = true; out.push({ ...p, text }); return }
     }
@@ -120,15 +131,16 @@ export function shownParts(parts: readonly Part[], owner?: KeyOwner, { live = fa
 
 /** How a reply is drawn: live, the reply running now (the view's
  *  streaming message); told, a reply that is over whose end the view says
- *  apart (the line over the message box of a turn piko's daemon ended). */
-export interface Shown { live?: boolean; told?: boolean }
+ *  apart (the line over the message box of a turn piko's daemon ended);
+ *  id, the reply's. */
+export interface Shown { live?: boolean; told?: boolean; id?: string }
 
 const TOLD: Shown = { told: true }
 
 /** A message as the session view draws it (shownParts). */
 export function shownMessage<M extends ChatMessage | null | undefined>(m: M, owner?: KeyOwner, shown?: Shown): M {
   if (!m || m.role === 'user' || !m.parts?.length) return m
-  const parts = shownParts(m.parts, owner, shown)
+  const parts = shownParts(m.parts, owner, { ...shown, id: m.id })
   return (parts === m.parts ? m : { ...m, parts }) as M
 }
 

@@ -1961,6 +1961,9 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 	case "error":
 		if t.mine(ev) {
 			t.failed = firstNonEmpty(str("content"), str("message"), "piko reported an error")
+			if s := jsonv.String(jsonv.Path(ev, "turn", "model")); s != "" {
+				t.model = s
+			}
 			if failed, expired := pwcode.SignInFailure(t.failed); failed {
 				t.sawSignIn(t.failed, expired, false)
 			}
@@ -2054,6 +2057,14 @@ func (t *pwTurn) finish() {
 			t.emit("pwcode_endpoint_key", reqbody.O("conversationId", t.convID, "name", t.link.Endpoint, "ours", true, "refused", true, "older", older, "message", content))
 		}
 	}
+	gone := ""
+	if entry, model := pikoinstall.ModelName(firstNonEmpty(t.model, t.link.Model)); t.failed != "" && strings.TrimSpace(content) == "" && model != "" && pikoinstall.ModelGone(t.failed, model) {
+		// The endpoint does not serve the chat's model: said first, with
+		// where to pick another, and the endpoint's answer as it came
+		// behind the reply's details.
+		gone, t.failed, content = t.failed, "", m.pikoModelGone(entry, model)
+		t.emit("content", reqbody.O("text", content))
+	}
 	if t.failed != "" && strings.TrimSpace(content) == "" {
 		content = PikoUnfinished + t.failed
 		t.emit("content", reqbody.O("text", content))
@@ -2092,6 +2103,15 @@ func (t *pwTurn) finish() {
 		reasoning += strings.TrimPrefix(said, "\n\n")
 		t.emit("reasoning", reqbody.O("text", said))
 		m.A.Log.Warn("piko chat turn did not finish: piko there is not signed in to ACTIVATE", "session", t.link.Session, "machine", t.machine, "why", raw)
+	}
+	if gone != "" {
+		said := "What the endpoint answered: " + gone
+		if reasoning != "" {
+			said = "\n\n" + said
+		}
+		reasoning += said
+		t.emit("reasoning", reqbody.O("text", said))
+		m.A.Log.Warn("piko chat turn did not finish: the endpoint does not serve the chat's model", "session", t.link.Session, "model", t.link.Model)
 	}
 	if noKey != "" {
 		said := "What piko said: " + noKey

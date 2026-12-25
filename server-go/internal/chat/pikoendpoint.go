@@ -59,6 +59,23 @@ func (m *Module) pikoNoKey(name string) (string, bool) {
 	return pikoinstall.NoKey(name, ours), ours
 }
 
+// pikoModelGone is what a chat says for a reply on model of piko's entry
+// name that the endpoint does not serve: the sentence first, then, where
+// the entry's list of models is fixed, where to change it.
+func (m *Module) pikoModelGone(name, model string) string {
+	said := pikoinstall.ModelGoneSaid(model, name)
+	if list, err := pikoinstall.Of(m.A).Endpoints(); err == nil {
+		for _, e := range list {
+			if e.Name == name {
+				if line := pikoinstall.FixedLine(e, model); line != "" {
+					said += "\n\n" + line
+				}
+			}
+		}
+	}
+	return said
+}
+
 func (m *Module) removePikoEndpoint() {
 	pk := pikoinstall.Of(m.A)
 	if m.A.Cfg.AuthEnabled() || !pk.On() || pk.Handed() == "" {

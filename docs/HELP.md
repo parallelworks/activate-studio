@@ -154,6 +154,7 @@ Switching keeps the conversation: piko is given the turns it did not see, and th
 - A chat on the endpoint the Studio gave piko (**Install and use my endpoint**, or **Settings**, **piko**) goes to your endpoint and nowhere else, with or without a sign-in. It has no voice button and no link to piko on the web.
 - A chat on an endpoint you added to piko yourself is answered by your own piko where you are signed in, as before, with **Open in Code** and its web link. Without a sign-in, the Studio's piko for endpoints answers it. That piko is not given your environment, so an endpoint you added with its key in a variable says so and sends nothing: give the key in **Settings**, **piko**, or keep it in a file.
 - A chat stays with the piko it began with, whether you sign in or out later.
+- A model your endpoint no longer lists is marked **not offered now** in the message box, where piko reads the endpoint's list. A reply that fails because the endpoint does not serve its model says so, with **Pick another model** above the message box and **Retry** once you pick one; where the model list is fixed, the line says where to change it.
 
 **The key.** Your endpoint's key goes in **Settings**, **Accounts**.
 

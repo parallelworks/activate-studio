@@ -4,6 +4,7 @@ import { Button, Callout } from '@parallelworks/ui'
 import { readNow, watch } from '../live'
 import { accountsHref } from '../accounts'
 import { PIKO_OFFER_EVENT, type PikoOffer, usePikoOffer } from './pikoOffer'
+import type { FixedList } from './modelGone'
 
 /**
  * A pw code chat on an endpoint of piko's own list (server-go
@@ -48,10 +49,17 @@ export function useEndpointDaemonFor(model: string | null | undefined): boolean 
 /** An endpoint of piko's list that did not list its models. */
 export interface EndpointFailure { endpoint: string; host: string; error: string; olderKey?: boolean }
 
-/** What piko's list gave: its models, and the endpoints that did not answer. */
-export interface EndpointModels { models: EndpointModel[]; failed: EndpointFailure[] }
+/** Of an entry of piko's list (pikoinstall.EntryNote): read, its models
+ *  were read from its endpoint just now and it listed some, so a model of
+ *  it missing from them is not served; fixed, the line a reply on a model
+ *  it does not serve says, where its list of models is fixed. */
+export interface EntryNote { endpoint: string; read?: boolean; fixed?: FixedList }
 
-const NONE: EndpointModels = { models: [], failed: [] }
+/** What piko's list gave: its models, the endpoints that did not answer,
+ *  and a note of each entry. */
+export interface EndpointModels { models: EndpointModel[]; failed: EndpointFailure[]; entries?: EntryNote[] }
+
+const NONE: EndpointModels = { models: [], failed: [], entries: [] }
 let known: EndpointModels = NONE
 let readAt = 0
 let reading: Promise<void> | null = null
@@ -68,7 +76,7 @@ function read(force = false): Promise<void> {
   reading ??= fetch('/api/piko/models', { signal: AbortSignal.timeout(READ_MS) })
     .then(r => (r.ok ? r.json() : NONE))
     .then((d: Partial<EndpointModels>) => {
-      known = { models: d.models ?? [], failed: d.failed ?? [] }
+      known = { models: d.models ?? [], failed: d.failed ?? [], entries: d.entries ?? [] }
       readAt = Date.now()
       for (const l of [...listeners]) l()
     })
@@ -143,6 +151,23 @@ export function endpointGroups(list: readonly EndpointModel[], failed: readonly 
     byHost.set(f.host, g)
   }
   return [...byHost.values()]
+}
+
+/** Whether a chat's endpoint model is one its endpoint does not serve, as
+ *  piko's list read it just now: its entry's models were read from the
+ *  endpoint, which listed some, and not that one. A list that could not be
+ *  read, or a fixed one, says nothing of it. */
+export function notServed(list: EndpointModels | undefined, model: string | null | undefined): boolean {
+  const name = endpointOf(model)
+  if (!name || !list) return false
+  return !!list.entries?.some(e => e.endpoint === name && e.read) && !list.models.some(m => m.id === model)
+}
+
+/** How entry name's fixed list of models is changed, for the line of a
+ *  reply on a model it does not serve; undefined where its models are read
+ *  from the endpoint, or the page has no word of the entry. */
+export function fixedOf(list: EndpointModels | undefined, name: string): FixedList | undefined {
+  return list?.entries?.find(x => x.endpoint === name)?.fixed
 }
 
 /** A model's name as the chip shows it: with its endpoint's host in the

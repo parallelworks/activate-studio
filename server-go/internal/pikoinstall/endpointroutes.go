@@ -156,8 +156,11 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 			failed[i].OlderKey = m.OlderKey(failed[i].Endpoint)
 		}
 		// failed: each endpoint that did not list its models, said in its
-		// own group of the picker.
-		apierr.JSON(w, http.StatusOK, map[string]any{"models": models, "failed": failed})
+		// own group of the picker. entries: of each entry, whether its
+		// models were read from its endpoint now, and the line a reply on a
+		// model it does not serve says where its list is fixed.
+		list, _ := m.Endpoints()
+		apierr.JSON(w, http.StatusOK, map[string]any{"models": models, "failed": failed, "entries": Notes(list, models, failed)})
 	})
 	mux.HandleFunc("POST /api/piko/endpoints", func(w http.ResponseWriter, r *http.Request) {
 		if m.otherSite(r) {
