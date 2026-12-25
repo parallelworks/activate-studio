@@ -830,6 +830,16 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 			} else if strings.HasPrefix(msg, "gateway ") {
 				userMsg = &msg
 			}
+			if !isAuth && finalContent == "" && len(finalParts) == 0 && m.notAnsweringNow(r, model) {
+				// The chat's model is one the listing keeps as not
+				// answering now (its list or its session could not be
+				// read), no answer came and nothing of the reply was
+				// shown: said by its name, and the chat keeps it. Any
+				// other failure keeps its own words.
+				if why := noAnswer(failErr, un); why != "" {
+					userMsg = sp(lastSeg(model) + " is not answering now (" + why + "). Retry sends the message again.")
+				}
+			}
 			kind := "error"
 			if isAuth {
 				kind = "credential"

@@ -77,9 +77,10 @@ func (m *Module) enabledModels(r *http.Request) (enabled []string, failing map[s
 	c := m.listings
 	c.mu.Lock()
 	hit, has := c.hits[key]
+	kept := has && time.Since(hit.at) < c.keepFor(key, hit.v)
 	c.mu.Unlock()
 	l := hit.v
-	if !has || time.Since(hit.at) >= listingKeep {
+	if !kept {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 		defer cancel()
 		v, err := m.computeListing(ctx, cred, r)
@@ -88,11 +89,20 @@ func (m *Module) enabledModels(r *http.Request) (enabled []string, failing map[s
 		}
 		c.mu.Lock()
 		c.hits[key] = listingHit{time.Now(), v}
+		c.remember(key, v)
 		c.mu.Unlock()
 		l = v
 	}
+	// A list not read in full says nothing of what is offered.
+	if l.partial != "" {
+		return nil, nil, false
+	}
+	// A model of a session not answering now is still offered.
+	c.mu.Lock()
+	all := withKnown(l, c.known[key])
+	c.mu.Unlock()
 	enabled, failing = []string{}, map[string]bool{}
-	for _, mo := range l.models {
+	for _, mo := range all {
 		id := objStr(mo, "id")
 		if id == "" {
 			continue

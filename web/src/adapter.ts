@@ -14,6 +14,7 @@ import { setCacheViewer } from './viewerCache'
 import { getChatLibrary, getEffort, getLabelScope, getLastEngine, getPersona, hasEffort, knowEngine, setEffort } from './labelScope'
 import { GOES_TO, GOES_TO_SESSION } from './chatLinks'
 import { fetchModels } from './api'
+import { setListingPartial } from './components/ModelNotOffered'
 import { firstMessagePick } from './pwcode/newChatPick'
 import { handFirstMessage } from './pwcode/firstMessage'
 import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ownModel'
@@ -44,9 +45,21 @@ async function listModels(): Promise<ModelsList> {
   // provider key fails at call time while listing fine). The picker
   // component is upstream, so the signal rides the display name; it
   // disappears on the first successful call.
+  // A model kept while its list cannot be read says so the same way.
   const models = (data.models ?? []).map(m =>
-    (m as { callable?: boolean }).callable === false ? { ...m, name: `${m.name || m.id} · last call failed` } : m)
-  return { models, unreachableSessions: data.unreachableSessions ?? [], providerIssues: data.providerIssues ?? [] }
+    (m as { notAnswering?: boolean }).notAnswering ? { ...m, name: `${m.name || m.id} · not answering now` }
+      : (m as { callable?: boolean }).callable === false ? { ...m, name: `${m.name || m.id} · last call failed` } : m)
+  setListingPartial(!!(data as { partial?: string }).partial)
+  // A session whose models are kept (marked as not answering) is shown by
+  // them, under its own heading: the picker's "Not responding" heading for
+  // it as well would name it twice, the first with nothing under it.
+  const kept = new Set((data.models ?? []).filter(m => (m as { notAnswering?: boolean }).notAnswering)
+    .map(m => /^session:([^/]+)\//.exec(m.id)?.[1]).filter(Boolean))
+  const unreachableSessions = (data.unreachableSessions ?? []).filter(s => {
+    const x = s as { owner?: unknown; name?: unknown }
+    return !kept.has(`${String(x.owner)}:${String(x.name)}`)
+  })
+  return { models, unreachableSessions, providerIssues: data.providerIssues ?? [] }
 }
 
 /** Stream one completion from the server's tool-loop endpoint over SSE. */
