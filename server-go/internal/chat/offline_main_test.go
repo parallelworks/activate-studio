@@ -9,9 +9,14 @@ import (
 
 // The tests stay on this machine (offlinetest): the platform's address,
 // which a bed that sets none would take from the default, is a closed
-// local port.
+// local port. A run that asks for the real pw (PIKO_REAL_PW=fetch, in CI)
+// downloads it from the platform it names, so that run is not kept here;
+// the test then runs that pw in a network of its own.
 func TestMain(m *testing.M) {
 	os.Setenv("PW_GATEWAY_URL", "http://"+offlinetest.ClosedAddr()+"/api/openai/v1")
+	if os.Getenv("PIKO_REAL_PW") == "fetch" {
+		os.Exit(m.Run())
+	}
 	offlinetest.Main(m)
 }
 
