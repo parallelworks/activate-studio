@@ -194,6 +194,12 @@ type Indexer struct {
 	inUse config.IndexInUse
 	// passing, for tests, is called as a pass over the index begins.
 	passing func()
+	// recording, for tests, is called as a job's run is written, before
+	// it is put in place (recordRun).
+	recording func()
+	// published, under mu, counts the jobs ended and runs recorded: Status
+	// reads the record again where it changed while the record was read.
+	published int64
 	// gufiDone, for tests, is called once GUFI has read what a job indexes.
 	gufiDone func()
 
@@ -648,26 +654,29 @@ func (ix *Indexer) pump() {
 		if err == nil && rec.ctx.Err() != nil {
 			err = ErrCancelled
 		}
+		// The job's end is made on a copy: its lines are logged and its
+		// run recorded before anyone sees it ended, so that a page that
+		// sees it done reads its run in the record (Status, PrimaryBuilt)
+		// and no next job starts before. It shows as running until then.
 		ix.mu.Lock()
+		fin := job.clone()
+		ix.mu.Unlock()
 		switch {
 		case err == nil:
-			job.State = "done"
-			if rec.doneLocked != nil {
-				rec.doneLocked()
-			}
+			fin.State = "done"
 		case rec.ctx.Err() != nil || errors.Is(err, ErrCancelled):
-			job.State = "cancelled"
-			for _, p := range job.Phases {
+			fin.State = "cancelled"
+			for _, p := range fin.Phases {
 				if p.State == "running" {
 					p.State = "failed"
 					p.Note = strp("stopped")
 				}
 			}
 		default:
-			job.State = "error"
+			fin.State = "error"
 			e := truncRunes(err.Error(), 600)
-			job.Error = &e
-			for _, p := range job.Phases {
+			fin.Error = &e
+			for _, p := range fin.Phases {
 				if p.State == "running" {
 					p.State = "failed"
 				}
@@ -675,27 +684,26 @@ func (ix *Indexer) pump() {
 		}
 		ms := time.Since(t0).Milliseconds()
 		f := isoNow()
-		job.MS, job.FinishedAt = &ms, &f
-		if job.Progress != nil {
-			if job.State == "done" {
-				job.Progress.Phase = "done"
+		fin.MS, fin.FinishedAt = &ms, &f
+		if fin.Progress != nil {
+			if fin.State == "done" {
+				fin.Progress.Phase = "done"
 			} else {
-				job.Progress.Phase = job.State
+				fin.Progress.Phase = fin.State
 			}
-			job.Progress.Current = nil
+			fin.Progress.Current = nil
 		}
-		line := fmt.Sprintf("%s: %s in %s", job.Label, job.State, fmtMs(ms))
-		if job.Error != nil {
-			line += ": " + *job.Error
+		line := fmt.Sprintf("%s: %s in %s", fin.Label, fin.State, fmtMs(ms))
+		if fin.Error != nil {
+			line += ": " + *fin.Error
 		}
-		if job.WarningCount > 0 {
-			line += fmt.Sprintf(" (%d files could not be read)", job.WarningCount)
+		if fin.WarningCount > 0 {
+			line += fmt.Sprintf(" (%d files could not be read)", fin.WarningCount)
 		}
-		routine := job.Kind == "folder" && job.State == "done"
-		var lines []string
-		lines = append(lines, line)
+		routine := fin.Kind == "folder" && fin.State == "done"
+		lines := []string{line}
 		if !routine {
-			for _, p := range job.Phases {
+			for _, p := range fin.Phases {
 				if p.MS != nil || p.State == "skipped" {
 					l := "  " + p.ID + ": " + p.State
 					if p.MS != nil {
@@ -711,6 +719,31 @@ func (ix *Indexer) pump() {
 				}
 			}
 		}
+		for _, l := range lines {
+			c.log(l)
+		}
+		var put func() error
+		if !routine {
+			var werr error
+			if werr = safeErr(func() (e error) { put, e = ix.recordRun(fin); return e }); werr != nil {
+				put = nil
+				c.log(fin.Label + ": its run could not be recorded: " + werr.Error())
+			}
+		}
+		ix.mu.Lock()
+		// The record is put in place as the job ends, under the lock:
+		// Status sees both or neither.
+		if put != nil {
+			if werr := put(); werr != nil {
+				ix.mu.Unlock()
+				c.log(fin.Label + ": its run could not be recorded: " + werr.Error())
+				ix.mu.Lock()
+			}
+		}
+		*job = fin
+		if job.State == "done" && rec.doneLocked != nil {
+			rec.doneLocked()
+		}
 		snap := job.clone()
 		ix.lastFinished = &snap
 		if job.State == "error" {
@@ -720,6 +753,7 @@ func (ix *Indexer) pump() {
 			ix.status.LastError = nil
 		}
 		ix.current = nil
+		ix.published++
 		if job.State != "done" {
 			if job.State == "cancelled" {
 				rec.err = ErrCancelled
@@ -729,12 +763,6 @@ func (ix *Indexer) pump() {
 		}
 		wantSweep := ix.sweepWanted && len(ix.queue) == 0
 		ix.mu.Unlock()
-		for _, l := range lines {
-			c.log(l)
-		}
-		if !routine {
-			ix.recordRun(snap)
-		}
 		close(rec.done)
 		go ix.pump()
 		if wantSweep {
@@ -904,16 +932,25 @@ func (ix *Indexer) Cancel(id int) (IndexJob, bool) {
 		ix.mu.Unlock()
 		return IndexJob{}, false
 	}
-	var msg string
 	if i := indexOf(ix.queue, rec); i >= 0 {
+		// Out of the queue at once, so it never starts; its line is logged
+		// before it shows as stopped, as at the end of a job that ran.
 		ix.queue = append(ix.queue[:i], ix.queue[i+1:]...)
+		msg := fmt.Sprintf("[%d %s] %s: dropped from the queue", rec.pub.ID, rec.pub.Kind, rec.pub.Label)
+		ix.mu.Unlock()
+		ix.Log.Write(msg)
+		ix.mu.Lock()
 		now := isoNow()
 		var zero int64
 		rec.pub.State, rec.pub.FinishedAt, rec.pub.MS = "cancelled", &now, &zero
-		msg = fmt.Sprintf("[%d %s] %s: dropped from the queue", rec.pub.ID, rec.pub.Kind, rec.pub.Label)
 		rec.err = ErrCancelled
 		close(rec.done)
-	} else if rec == ix.current && rec.ctx.Err() == nil {
+		snap := rec.pub.clone()
+		ix.mu.Unlock()
+		return snap, true
+	}
+	var msg string
+	if rec == ix.current && rec.ctx.Err() == nil {
 		msg = fmt.Sprintf("[%d %s] %s: stopping", rec.pub.ID, rec.pub.Kind, rec.pub.Label)
 		rec.cancel()
 	}
@@ -953,9 +990,8 @@ func (ix *Indexer) CancelAll() int {
 
 // Quiet waits, up to d, until the indexer writes nothing more in its
 // folders, and reports whether it got there: no job runs or waits, every
-// job of the queue has ended (a job's state is set before its lines are
-// logged and its run recorded), and no sync runs. A sync asked for and not
-// yet started is dropped. Where syncs run on a timer, idle twice in a row,
+// job of the queue has ended (its done closed), and no sync runs. A sync
+// asked for and not yet started is dropped. Where syncs run on a timer, idle twice in a row,
 // 50 ms apart, so that a sync its timer has just started, and not yet
 // marked, is seen; where they do not, once is enough. A test's end uses
 // it, after CancelAll where what runs need not finish.
@@ -1052,7 +1088,11 @@ func runRecord(j IndexJob, root string) json.RawMessage {
 	return append(append(b[:len(b)-1], []byte(`,"root":`)...), append(r, '}')...)
 }
 
-func (ix *Indexer) recordRun(j IndexJob) {
+// recordRun writes the record with j's run first, beside the record,
+// and returns what puts it in place (a rename), which the job's end calls
+// as it shows the job ended. The record is never half written: where it
+// cannot be written, the last one stays.
+func (ix *Indexer) recordRun(j IndexJob) (put func() error, err error) {
 	r := ix.loadRuns()
 	kept := runRecord(j, ix.P.KBRoot)
 	r.Runs = append([]json.RawMessage{kept}, r.Runs...)
@@ -1062,9 +1102,28 @@ func (ix *Indexer) recordRun(j IndexJob) {
 	if j.Kind == "build" || j.Kind == "delete" {
 		r.LastBuild = kept
 	}
-	os.MkdirAll(filepath.Dir(ix.P.RunsFile), 0o755)
-	b, _ := json.Marshal(r)
-	os.WriteFile(ix.P.RunsFile, b, posixaccess.OwnFile(0o644))
+	if ix.recording != nil {
+		ix.recording()
+	}
+	if err := os.MkdirAll(filepath.Dir(ix.P.RunsFile), 0o755); err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	tmp := fmt.Sprintf("%s.%d.tmp", ix.P.RunsFile, os.Getpid())
+	if err := os.WriteFile(tmp, b, posixaccess.OwnFile(0o644)); err != nil {
+		os.Remove(tmp)
+		return nil, err
+	}
+	return func() error {
+		if err := os.Rename(tmp, ix.P.RunsFile); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		return nil
+	}, nil
 }
 
 type runHead struct {
@@ -1105,20 +1164,22 @@ func (ix *Indexer) PrimaryIndexing() bool {
 
 // Status is indexStatus(), in Node's key order.
 func (ix *Indexer) Status() map[string]any {
-	r := ix.loadRuns()
-	lastBuild := json.RawMessage("null")
-	if ix.mine(r.LastBuild) {
-		lastBuild = r.LastBuild
-	}
-	runs := []json.RawMessage{}
-	for _, x := range r.Runs {
-		if ix.mine(x) && len(runs) < 10 {
-			runs = append(runs, x)
-		}
-	}
-	var lb runHead
-	json.Unmarshal(lastBuild, &lb)
+	// The record and the job are read as of one moment: where a job ended
+	// (and its run was put in the record) while the record was read, it is
+	// read again.
 	ix.mu.Lock()
+	seen := ix.published
+	ix.mu.Unlock()
+	var r runsFile
+	for {
+		r = ix.loadRuns()
+		ix.mu.Lock()
+		if ix.published == seen {
+			break
+		}
+		seen = ix.published
+		ix.mu.Unlock()
+	}
 	var job any = nil
 	if ix.current != nil {
 		c := ix.current.pub.clone()
@@ -1136,6 +1197,18 @@ func (ix *Indexer) Status() map[string]any {
 	st.LastChanges = append([]string{}, st.LastChanges...)
 	running := ix.current != nil || len(ix.queue) > 0
 	ix.mu.Unlock()
+	lastBuild := json.RawMessage("null")
+	if ix.mine(r.LastBuild) {
+		lastBuild = r.LastBuild
+	}
+	runs := []json.RawMessage{}
+	for _, x := range r.Runs {
+		if ix.mine(x) && len(runs) < 10 {
+			runs = append(runs, x)
+		}
+	}
+	var lb runHead
+	json.Unmarshal(lastBuild, &lb)
 	changes := ix.Changes()
 	_, err := os.Stat(filepath.Join(ix.P.GufiIndex, "db.db"))
 	return ordered{

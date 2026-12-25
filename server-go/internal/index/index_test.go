@@ -210,8 +210,7 @@ func (f *fixture) finished(id int) IndexJob {
 	end := time.Now().Add(60 * time.Second)
 	for time.Now().Before(end) {
 		if j, ok := f.ix.Job(id); ok && j.State != "queued" && j.State != "running" {
-			// And its end: its run recorded and its lines logged, which
-			// come after its state.
+			// And its end: its done closed.
 			f.ix.mu.Lock()
 			rec := f.ix.recs[id]
 			f.ix.mu.Unlock()
