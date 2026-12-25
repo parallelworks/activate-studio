@@ -98,19 +98,20 @@ describe("a Studio chat whose last reply's model is not offered now", () => {
     expect(screen.queryByText(/is not offered now/)).toBeNull()
   })
 
-  it('says nothing where the list could not be read in full', async () => {
+  it('says the model is not answering where the list could not be read in full', async () => {
     partial = 'The endpoint did not answer.'
     await draw()
     expect(await screen.findByText("Hello from the bed's model.", {}, { timeout: 5000 })).toBeInTheDocument()
-    await act(async () => { await new Promise(r => setTimeout(r, 300)) })
+    await waitFor(() => expect(screen.getByText(/is not answering now\. This chat goes on with /)).toBeInTheDocument(), { timeout: 5000 })
+    expect(screen.getAllByText(/is not answering now\. This chat goes on with /)).toHaveLength(1)
     expect(screen.queryByText(/is not offered now/)).toBeNull()
   })
 
-  it("says nothing where the model's session is not answering", async () => {
+  it("says the model is not answering where its session is not answering", async () => {
     lastModel = 'session:ada:lab/coder'; unreachable = [{ owner: 'ada', name: 'lab' }]
     await draw()
     expect(await screen.findByText("Hello from the bed's model.", {}, { timeout: 5000 })).toBeInTheDocument()
-    await act(async () => { await new Promise(r => setTimeout(r, 300)) })
+    await waitFor(() => expect(screen.getByText(/is not answering now\. This chat goes on with /)).toBeInTheDocument(), { timeout: 5000 })
     expect(screen.queryByText(/is not offered now/)).toBeNull()
   })
 
@@ -119,7 +120,7 @@ describe("a Studio chat whose last reply's model is not offered now", () => {
     await draw()
     expect(await screen.findByText("Hello from the bed's model.", {}, { timeout: 5000 })).toBeInTheDocument()
     await act(async () => { await new Promise(r => setTimeout(r, 300)) })
-    expect(screen.queryByText(/is not offered now/)).toBeNull()
+    expect(screen.queryByText(/is not offered now|This chat goes on with/)).toBeNull()
     await waitFor(() => expect(screen.getAllByText(/bed-coder · not answering now/).length).toBeGreaterThan(0), { timeout: 5000 })
     const box = screen.getByRole('textbox') as HTMLTextAreaElement
     await act(async () => {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -101,6 +104,18 @@ func (l *listing) keep() time.Duration {
 	return listingKeep
 }
 
+// keepFor is how long a hit of l under key is used at all: a listing
+// that could not be read, with nothing known for key (a Studio started
+// while its endpoint is down), only until it is asked again, so a
+// person who starts their server and reloads the page gets the new list
+// and not the failure (the caller holds c.mu).
+func (c *listingCache) keepFor(key string, l *listing) time.Duration {
+	if l.partial != "" && len(c.known[key]) == 0 {
+		return partialFresh
+	}
+	return l.keep()
+}
+
 // notAnsweringNow is whether model is one r's listing keeps as not
 // answering now: its list, or its session's part of it, could not be read.
 func (m *Module) notAnsweringNow(r *http.Request, model string) bool {
@@ -125,6 +140,29 @@ func (m *Module) notAnsweringNow(r *http.Request, model string) bool {
 		}
 	}
 	return false
+}
+
+// noAnswer is why no answer came to a request that failed with err (un
+// where it is Unreachable): the gateway or endpoint not reached, a
+// connection refused, reset or closed before an answer, a timeout, or
+// the gateway's own 502, 503 or 504. "" for any other failure, which
+// was an answer.
+func noAnswer(err error, un *llm.Unreachable) string {
+	var ne net.Error
+	switch {
+	case un != nil:
+		return strings.TrimSuffix(un.Msg, ".")
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return "the connection closed before it answered"
+	case errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET):
+		return plainErr(err)
+	case errors.As(err, &ne) && ne.Timeout():
+		return "it did not answer in time"
+	}
+	if m := chatStatusRe.FindStringSubmatch(err.Error()); m != nil && (m[1] == "502" || m[1] == "503" || m[1] == "504") {
+		return "the gateway answered " + m[1]
+	}
+	return ""
 }
 
 // plainErr is err's text in one line, at most 200 characters, without the
@@ -558,7 +596,7 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 	hit, ok := c.hits[key]
 	var l *listing
 	var run *listingRun
-	if ok && time.Since(hit.at) < hit.v.keep() {
+	if ok && time.Since(hit.at) < c.keepFor(key, hit.v) {
 		l = hit.v
 		if time.Since(hit.at) > hit.v.fresh() && c.refreshing[key] == nil {
 			compute()

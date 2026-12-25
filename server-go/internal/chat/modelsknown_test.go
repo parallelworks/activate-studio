@@ -150,3 +150,48 @@ func viewerReq() *http.Request {
 	r, _ := http.NewRequest("GET", "http://studio.test/", nil)
 	return r
 }
+
+// A model kept as not answering that answers again, with a failure of its
+// own (here a 400), is said in that failure's words, not as one that is
+// not answering: the listing is not read again first.
+func TestAModelKeptAsNotAnsweringThatAnswersKeepsItsWords(t *testing.T) {
+	m, srv, gw, _ := newTestModule(t, nil)
+	setModels(gw, `{"data":[{"id":"bed-coder"}]}`)
+	get(t, srv.URL+"/api/chat/models")
+	setDown(gw, true)
+	get(t, srv.URL+"/api/chat/models?refresh=1")
+	setDown(gw, false)
+	body := map[string]any{"error": map[string]any{"message": "the prompt is too long for this model"}}
+	gw.mu.Lock()
+	gw.queue = append(gw.queue, reply{status: 400, body: body})
+	gw.mu.Unlock()
+	c := m.Conv.Create(nil, "")
+	sse := post(t, srv.URL, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "model": "bed-coder", "messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
+	if strings.Contains(sse, "not answering now") {
+		t.Fatalf("a 400 was said as no answer: %s", sse)
+	}
+	if !strings.Contains(sse, "the prompt is too long for this model") {
+		t.Fatalf("the gateway's words are lost: %s", sse)
+	}
+}
+
+// With nothing known (a Studio started while the endpoint is down), a list
+// that could not be read is not served past its short while: the person
+// starts their server and reloads the page once, and that one ask, after
+// partialFresh, gives the models.
+func TestNothingKnownAListThatComesUpIsReadAtTheNextAsk(t *testing.T) {
+	was, wasKeep := partialFresh, partialKeep
+	partialFresh, partialKeep = 300*time.Millisecond, 10*time.Second
+	t.Cleanup(func() { partialFresh, partialKeep = was, wasKeep })
+	_, srv, gw, _ := newTestModule(t, nil)
+	setDown(gw, true)
+	if out := get(t, srv.URL+"/api/chat/models"); len(keptIDs(out)) != 0 || out["error"] == nil {
+		t.Fatalf("down, nothing known: %v", out)
+	}
+	setDown(gw, false)
+	setModels(gw, `{"data":[{"id":"bed-coder"}]}`)
+	time.Sleep(400 * time.Millisecond)
+	if out := get(t, srv.URL+"/api/chat/models"); strings.Join(keptIDs(out), ",") != "bed-coder" || out["error"] != nil {
+		t.Fatalf("up, one ask after the short while: %v", out)
+	}
+}

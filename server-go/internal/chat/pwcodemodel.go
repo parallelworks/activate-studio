@@ -77,9 +77,10 @@ func (m *Module) enabledModels(r *http.Request) (enabled []string, failing map[s
 	c := m.listings
 	c.mu.Lock()
 	hit, has := c.hits[key]
+	kept := has && time.Since(hit.at) < c.keepFor(key, hit.v)
 	c.mu.Unlock()
 	l := hit.v
-	if !has || time.Since(hit.at) >= hit.v.keep() {
+	if !kept {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 		defer cancel()
 		v, err := m.computeListing(ctx, cred, r)

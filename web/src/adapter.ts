@@ -50,7 +50,16 @@ async function listModels(): Promise<ModelsList> {
     (m as { notAnswering?: boolean }).notAnswering ? { ...m, name: `${m.name || m.id} · not answering now` }
       : (m as { callable?: boolean }).callable === false ? { ...m, name: `${m.name || m.id} · last call failed` } : m)
   setListingPartial(!!(data as { partial?: string }).partial)
-  return { models, unreachableSessions: data.unreachableSessions ?? [], providerIssues: data.providerIssues ?? [] }
+  // A session whose models are kept (marked as not answering) is shown by
+  // them, under its own heading: the picker's "Not responding" heading for
+  // it as well would name it twice, the first with nothing under it.
+  const kept = new Set((data.models ?? []).filter(m => (m as { notAnswering?: boolean }).notAnswering)
+    .map(m => /^session:([^/]+)\//.exec(m.id)?.[1]).filter(Boolean))
+  const unreachableSessions = (data.unreachableSessions ?? []).filter(s => {
+    const x = s as { owner?: unknown; name?: unknown }
+    return !kept.has(`${String(x.owner)}:${String(x.name)}`)
+  })
+  return { models, unreachableSessions, providerIssues: data.providerIssues ?? [] }
 }
 
 /** Stream one completion from the server's tool-loop endpoint over SSE. */

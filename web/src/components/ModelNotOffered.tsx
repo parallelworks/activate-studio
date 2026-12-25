@@ -47,13 +47,20 @@ export function ofSessionNotAnswering(model: string, unreachable: readonly unkno
  *  gave its last reply, since that one is not offered now. */
 export const notOfferedLine = (was: string, now: string) => `${was} is not offered now. This chat goes on with ${now}.`
 
+/** The same line where the list could not be read in full, or the model's
+ *  session is not answering, and the box shows another model: a model the
+ *  server knew from before stays listed instead, and no line is said. */
+export const notAnsweringLine = (was: string, now: string) => `${was} is not answering now. This chat goes on with ${now}.`
+
 /**
  * One quiet line in a chat whose last reply's model is not offered now (its
  * endpoint's address changed, the model was taken down), where the box
  * shows another model in its place: the chat goes on with that one, and
- * nothing else says so. Not where the list could not be read in full, or
- * the model's session is not answering now: the server keeps such a model
- * listed, marked as not answering, so the chat keeps it. Only for a reply
+ * nothing else says so. Where the list could not be read in full, or the
+ * model's session is not answering now, the server keeps a model it knew
+ * listed, marked as not answering, so the chat keeps it and nothing is
+ * said; one it did not know yet (the Studio started while it was down)
+ * gets notAnsweringLine. Only for a reply
  * the Studio's own assistant gave,
  * and only in a chat of the viewer's, where it goes on. Not in a chat with
  * no reply yet, and not once the person picks a model in its box while the
@@ -66,10 +73,9 @@ export function ModelNotOffered({ conversationId }: { conversationId: string | n
   const was = lastReplyModel(open?.messages)
   const now = selectedProvider ? models.find(m => m.id === selectedProvider) : undefined
   // A list not read in full, or a session not answering, is not a model
-  // taken down: nothing is said then.
+  // taken down: said as not answering (quiet).
   const shown = open && was && hasLoadedModels && now && now.id !== was && !models.some(m => m.id === was)
-    && !listingPartial && !ofSessionNotAnswering(was, unreachableSessions)
-    ? { chat: open.id, was, now }
+    ? { chat: open.id, was, now, quiet: listingPartial || ofSessionNotAnswering(was, unreachableSessions) }
     : null
   // The box as the line first showed it in this chat: another model in it
   // since, while the line is up, is the person's pick.
@@ -86,7 +92,7 @@ export function ModelNotOffered({ conversationId }: { conversationId: string | n
   return (
     <div className="cred-banner" data-testid="model-not-offered">
       <Callout variant="bar" tone="muted" icon={<InfoIcon />} onDismiss={() => setClosed(c => new Set(c).add(shown.chat))}>
-        {notOfferedLine(modelLabel({ id: shown.was }), modelLabel(shown.now))}
+        {(shown.quiet ? notAnsweringLine : notOfferedLine)(modelLabel({ id: shown.was }), modelLabel(shown.now))}
       </Callout>
     </div>
   )
