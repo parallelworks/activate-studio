@@ -153,16 +153,23 @@ func (m *Module) steerWithdrawn(c *conversations.Conversation, answer any) {
 		// turn (one begun in a terminal, on the web, or before the Studio
 		// started), or knew the steer by another, the newest of that note
 		// goes, whatever its turn.
-		var newest *conversations.PikoSteer
-		for _, p := range m.Conv.PikoSteers(c.ID) {
-			if p.Session == session && p.Note == note && p.Message == "" {
-				q := p
-				newest = &q
-			}
+		m.dropNewestNote(c.ID, session, note)
+	}
+}
+
+// dropNewestNote takes the newest steer of the session with this note off
+// the list, whatever its turn: piko's note ids are its daemon's, so the
+// newest is the one this daemon gave.
+func (m *Module) dropNewestNote(convID, session, note string) {
+	var newest *conversations.PikoSteer
+	for _, p := range m.Conv.PikoSteers(convID) {
+		if p.Session == session && p.Note == note && p.Message == "" {
+			q := p
+			newest = &q
 		}
-		if newest != nil {
-			m.Conv.DropPikoSteers(c.ID, newest.Same)
-		}
+	}
+	if newest != nil {
+		m.Conv.DropPikoSteers(convID, newest.Same)
 	}
 }
 
@@ -467,16 +474,59 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 	if n, ok := jsonv.Num(jsonv.Path(d, "historyStart")); ok && n > 0 {
 		whole = false
 	}
+	// stoppedGone is whether the chat's message at i began a turn the
+	// person stopped before piko's first word, which piko drops whole (its
+	// message too) and whose waiting steers it keeps for the next turn.
+	stoppedGone := func(i int) bool {
+		if i < 0 || c.Messages[i].PikoMessage == "" || !whole {
+			return false
+		}
+		if _, in := at[c.Messages[i].PikoMessage]; in {
+			return false
+		}
+		return stoppedBeforeWords(c, i)
+	}
+	// goneWithDaemon is whether the turn of the chat's message after is
+	// not in a whole history though piko named its message, and was not
+	// stopped before piko's first word: a daemon's end lost it whole.
+	goneWithDaemon := func(after string) bool {
+		i := slices.IndexFunc(c.Messages, func(u conversations.Message) bool { return u.ID == after })
+		if i < 0 || c.Messages[i].PikoMessage == "" || !whole {
+			return false
+		}
+		_, in := at[c.Messages[i].PikoMessage]
+		return !in && !stoppedBeforeWords(c, i)
+	}
+	// turnAfter is the end of the turn after the chat's message at i: of
+	// the first of the chat's later messages that piko named and the
+	// history has; the history's end where there is none.
+	turnAfter := func(i int) int {
+		for _, v := range c.Messages[i+1:] {
+			if v.Role != "user" || v.PikoMessage == "" {
+				continue
+			}
+			if k, in := at[v.PikoMessage]; in {
+				return turnEndAt(history, k+1, current)
+			}
+		}
+		return len(history)
+	}
 	// within is where in the history a message given after the chat's
 	// message after may be (lo up to hi), and whether the read can say:
 	// after the last of the chat's messages up to after that piko named and
-	// the history has; where after is the turn's own message (own), only
-	// up to that turn's end. piko writes a turn's messages at its end, so a
+	// the history has. Where after is the turn's own message (own), only
+	// up to that turn's end (its turn_end, or the mark of its stop or its
+	// error, never past it into the next turn) and the person's messages
+	// the next turn begins with, ahead of which piko puts a steer still
+	// waiting at a stop. piko writes a turn's messages at its end, so a
 	// turn whose own message piko named and a whole history lacks is not
-	// there, nor anything given to it. A read that has only the end of the
-	// history and reaches none of them says nothing.
+	// there, nor anything given to it; unless the person stopped it before
+	// piko's first word, when piko drops it whole and keeps its steers for
+	// the next turn, whose end is then the bound. A read that has only the
+	// end of the history and reaches none of them says nothing.
 	within := func(after string, own bool) (lo, hi int, ok bool) {
 		i := slices.IndexFunc(c.Messages, func(u conversations.Message) bool { return u.ID == after })
+		hi = len(history)
 		for ; i >= 0; i-- {
 			u := c.Messages[i]
 			if u.Role != "user" || u.PikoMessage == "" {
@@ -484,33 +534,34 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 			}
 			k, in := at[u.PikoMessage]
 			if !in {
-				if own && whole && u.ID == after {
-					return 0, 0, true
+				if own && u.ID == after {
+					if stoppedGone(i) {
+						hi = turnAfter(i)
+						continue
+					}
+					if whole {
+						return 0, 0, true
+					}
 				}
 				continue
 			}
-			hi = len(history)
 			if own && u.ID == after {
-				for j := k + 1; j < len(history); j++ {
-					if jsonv.String(jsonv.Path(history[j], "kind")) == "turn_end" {
-						hi = j
-						break
-					}
-				}
+				hi = turnHead(history, turnEndAt(history, k+1, current))
 			}
 			return k + 1, hi, true
 		}
-		return 0, len(history), whole
+		return 0, hi, whole
 	}
 	// turnThere is whether the history has the turn of the chat's message
-	// after, by piko's id for it.
+	// after, by piko's id for it, or the person stopped it before piko's
+	// first word (piko keeps its steers for the next turn).
 	turnThere := func(after string) bool {
 		i := slices.IndexFunc(c.Messages, func(u conversations.Message) bool { return u.ID == after })
 		if i < 0 || c.Messages[i].PikoMessage == "" {
 			return false
 		}
 		_, in := at[c.Messages[i].PikoMessage]
-		return in
+		return in || stoppedGone(i)
 	}
 	steers := m.Conv.PikoSteers(convID)
 	settled := map[int]bool{}
@@ -556,7 +607,13 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 		}
 		ownTurn := p.Turn != "" && p.Turn == current
 		mayBeOwn := p.Message == "" && (ownTurn || p.Turn == "")
-		if running && mayBeOwn && waiting[p.Note] {
+		// Listed as waiting: for the turn that runs, or, while idle, for
+		// the next (one still waiting when the person stopped its turn),
+		// unless its turn went with a daemon's end, whose notes went too
+		// (the next daemon counts from note-1 again). A held-over steer
+		// lands as the next turn begins, so while another turn runs the
+		// note is another steer's.
+		if p.Message == "" && waiting[p.Note] && (mayBeOwn || !running && !goneWithDaemon(p.After)) {
 			continue
 		}
 		// Taken back: in the turn that runs, by the note; while idle, piko
@@ -590,9 +647,11 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 			settled[k] = true
 			continue
 		}
-		if running && mayBeOwn || !sure {
+		if running && mayBeOwn || !sure || running && p.Message == "" && turnThere(p.After) {
 			// Not in the turn's list nor in its history while it runs: left
-			// for its end; and where the read did not reach its turn, for a
+			// for its end; so is one whose turn ended while a later turn runs
+			// (piko may have kept it for that turn, whose messages it writes
+			// at its end); and where the read did not reach its turn, for a
 			// read that does.
 			continue
 		}
@@ -626,4 +685,37 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 		id := m.Conv.SteerUnsent(convID, p)
 		m.A.Log.Info("piko chat: a steer piko lost is kept as not sent", "conversation", convID, "session", p.Session, "message", id)
 	}
+}
+
+// turnEndAt is the index of the item that ends the turn whose items begin
+// at from: its turn_end, or the mark of a stop or an error (an assistant or
+// error item naming a turn other than live, as pikoTurns reads them) with
+// the turn_end that may follow it; len(history) where the history does not
+// show its end.
+func turnEndAt(history []any, from int, live string) int {
+	for j := from; j < len(history); j++ {
+		kind := jsonv.String(jsonv.Path(history[j], "kind"))
+		tid := jsonv.String(jsonv.Path(history[j], "turnId"))
+		if kind == "turn_end" {
+			return j
+		}
+		if (kind == "assistant" || kind == "error") && tid != "" && tid != live {
+			if j+1 < len(history) && jsonv.String(jsonv.Path(history[j+1], "kind")) == "turn_end" {
+				return j + 1
+			}
+			return j
+		}
+	}
+	return len(history)
+}
+
+// turnHead is the end of the person's messages that begin the turn after
+// the item at end, which ends a turn: the bound of a search for a steer
+// piko kept for that turn.
+func turnHead(history []any, end int) int {
+	j := end + 1
+	for j < len(history) && jsonv.String(jsonv.Path(history[j], "kind")) == "user" {
+		j++
+	}
+	return min(j, len(history))
 }

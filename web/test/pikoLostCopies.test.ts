@@ -37,4 +37,14 @@ describe('a Not sent card claims the view\'s own copy that is there when the car
     expect(withoutClaimed(again, claimLostCopies('c1', [card('f1', 'bravo two')], again)).map(x => x.id)).toEqual(['own-2'])
     expect(claimLostCopies('c2', [card('f1', 'bravo two')], []).size).toBe(0)
   })
+  it('gives a new set with each claim, and the same one where nothing was claimed', () => {
+    const queued = [{ id: 'own-1', role: 'user', content: 'alpha one' }, { id: 'own-2', role: 'user', content: 'bravo two' }]
+    const first = claimLostCopies('c1', [card('a1', 'alpha one')], queued)
+    const same = claimLostCopies('c1', [card('a1', 'alpha one')], queued)
+    expect(same).toBe(first)
+    // bravo's card comes with a later read, the view's waiting messages as they were.
+    const second = claimLostCopies('c1', [card('a1', 'alpha one'), card('b1', 'bravo two')], queued)
+    expect(second).not.toBe(first)
+    expect(withoutClaimed(queued, second)).toEqual([])
+  })
 })

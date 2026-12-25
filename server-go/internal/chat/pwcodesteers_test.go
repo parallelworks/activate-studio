@@ -888,3 +888,144 @@ func heldThroughAStop(t *testing.T, named bool) {
 		t.Fatalf("piko got it %d times; cards left %d (%v)", got(), cards(m, c.ID, "bravo two"), order(m, c.ID))
 	}
 }
+
+// A steer still waiting when the person stopped its turn, and that nobody
+// took back (another window, piko's web, a take-back that failed, a page
+// closed), is piko's for the next turn (pw 8.6.0, measured):
+//   - a, Stop before piko's first word: piko drops the stopped turn whole,
+//     its message too; the idle detail (no turnId) lists the steer in
+//     steered[]; with the next message it lands ahead of it, in the new turn.
+//   - b, Stop while the reply is written: the turn stays, ended by the mark
+//     of the stop (no turn_end); the steer as in a.
+//   - c, Stop while a tool runs: the steer lands in the stopped turn at
+//     once, after the tool's result, before the mark.
+//   - d, as a with two steers, both ahead of the next message, in order.
+//
+// None of that is a steer piko lost: a card for it would send it twice.
+func TestASteerWaitingWhenThePersonStopsIsNotSaidLost(t *testing.T) {
+	now := time.Now()
+	at := now.Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	first := []any{userItem("msg-f", "first"), lostItemText("msg-f", "an answer"), turnEnd("msg-f")}
+	mark := map[string]any{"kind": "assistant", "text": "[Request interrupted by the user.]", "turnId": "tn-a", "replyId": "msg-a"}
+	steer := func(n int, text string) map[string]any {
+		return map[string]any{"kind": "user", "text": text, "messageId": fmt.Sprintf("msg-s%d", n)}
+	}
+	h := func(parts ...[]any) []any {
+		out := append([]any{}, first...)
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	// The chat: "alpha" (piko's msg-a), stopped; then "charlie" (msg-c),
+	// given after the Stop, where next is true.
+	chat := func(t *testing.T, stoppedReply string, steers []string, next bool) (*Module, string) {
+		m, _ := pwModule(t, &fakePW{}, nil)
+		piko := "piko · m1"
+		msgs := []conversations.Message{
+			{ID: "u1", Role: "user", Content: sp("first"), Timestamp: at, PikoMessage: "msg-f"},
+			{ID: "a1", Role: "assistant", Content: sp("an answer"), ParentID: sp("u1"), Model: &piko, HasModel: true, Timestamp: at},
+			{ID: "u2", Role: "user", Content: sp("alpha"), ParentID: sp("a1"), Timestamp: at, PikoMessage: "msg-a", PikoTurn: "tn-a"},
+			{ID: "a2", Role: "assistant", Content: sp(stoppedReply), ParentID: sp("u2"), Model: &piko, HasModel: true, Timestamp: at},
+		}
+		if next {
+			msgs = append(msgs,
+				conversations.Message{ID: "u3", Role: "user", Content: sp("charlie"), ParentID: sp("a2"), Timestamp: at, PikoMessage: "msg-c", PikoTurn: "tn-c"},
+				conversations.Message{ID: "a3", Role: "assistant", Content: sp("done"), ParentID: sp("u3"), Model: &piko, HasModel: true, Timestamp: at})
+		}
+		conv := m.Conv.CreateWith(nil, "", msgs, &conversations.PWCodeLink{Site: "local", Session: "s1", Model: "m1", CreatedAt: at}).ID
+		for n, text := range steers {
+			m.Conv.AddPikoSteer(conv, conversations.PikoSteer{Session: "s1", Note: fmt.Sprintf("note-%d", n+1), Turn: "tn-a", After: "u2", At: at, Text: text})
+		}
+		return m, conv
+	}
+	listed := func(steers []string) []any {
+		var out []any
+		for n, text := range steers {
+			out = append(out, map[string]any{"noteId": fmt.Sprintf("note-%d", n+1), "text": text})
+		}
+		return out
+	}
+	settle := func(t *testing.T, m *Module, conv string, d map[string]any, stage string, left int) {
+		t.Helper()
+		m.settleSteers(conv, detailOf(t, d), now)
+		if u := unsentTexts(m, conv); len(u) > 0 {
+			t.Fatalf("%s: cards %q (chat %v)", stage, u, order(m, conv))
+		}
+		if got := m.Conv.PikoSteers(conv); len(got) != left {
+			t.Fatalf("%s: kept %+v, want %d", stage, got, left)
+		}
+	}
+	nextTurn := []any{userItem("msg-c", "charlie"), lostItemText("msg-c", "done"), turnEnd("msg-c")}
+	runningNext := []any{map[string]any{"kind": "user", "text": "charlie", "messageId": "msg-c", "turnId": "tn-c"}}
+	for _, c := range []struct {
+		name    string
+		reply   string
+		steers  []string
+		stopped []any // the stopped turn in the history after the Stop
+		listed  bool  // the idle detail lists the steers in steered[]
+		after   []any // the history the next turn adds, once it ended
+	}{
+		{"a, stopped before the first word", "Stopped.", []string{"bravo"}, nil, true,
+			append([]any{steer(1, "bravo")}, nextTurn...)},
+		{"b, stopped while the reply is written", "eight words of a", []string{"bravo"},
+			[]any{userItem("msg-a", "alpha"), lostItemText("msg-a", "eight words of a"), mark}, true,
+			append([]any{steer(1, "bravo")}, nextTurn...)},
+		{"c, stopped while a tool runs", "Stopped.", []string{"bravo"},
+			[]any{userItem("msg-a", "alpha"), map[string]any{"kind": "tool_call"}, map[string]any{"kind": "tool_result", "text": "Exit code: -1"}, steer(1, "bravo"), mark}, false,
+			nextTurn},
+		{"d, two steers, stopped before the first word", "Stopped.", []string{"bravo", "delta"}, nil, true,
+			append([]any{steer(1, "bravo"), steer(2, "delta")}, nextTurn...)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			left := len(c.steers)
+			if !c.listed {
+				left = 0 // c: landed in the stopped turn, in the history at once
+			}
+			// Right after the Stop: idle, no turnId.
+			m, conv := chat(t, c.reply, c.steers, false)
+			idle := map[string]any{"status": "idle", "history": h(c.stopped)}
+			if c.listed {
+				idle["steered"] = listed(c.steers)
+			}
+			settle(t, m, conv, idle, "idle after the Stop", left)
+			// The next turn runs: piko writes its messages at its end.
+			m, conv = chat(t, c.reply, c.steers, true)
+			settle(t, m, conv, map[string]any{"status": "running", "turnId": "tn-c", "history": h(c.stopped, runningNext)}, "the next turn running", left)
+			// The next turn ended, no frame heard.
+			m, conv = chat(t, c.reply, c.steers, true)
+			settle(t, m, conv, map[string]any{"status": "idle", "history": h(c.stopped, c.after)}, "after the next turn", 0)
+		})
+	}
+	// The stopped turn's mark ends it: the same words given in the next
+	// turn, after its first message, are not the steer, which piko lost.
+	t.Run("the words after the next turn's head are not it", func(t *testing.T) {
+		m, conv := chat(t, "eight words of a", []string{"bravo"}, true)
+		stopped := []any{userItem("msg-a", "alpha"), lostItemText("msg-a", "eight words of a"), mark}
+		later := []any{userItem("msg-c", "charlie"), lostItemText("msg-c", "on it"), steer(9, "bravo"), lostItemText("msg-c", "done"), turnEnd("msg-c")}
+		m.settleSteers(conv, detailOf(t, map[string]any{"status": "idle", "history": h(stopped, later)}), now)
+		if u := unsentTexts(m, conv); len(u) != 1 || u[0] != "bravo" {
+			t.Fatalf("cards %q (chat %v)", u, order(m, conv))
+		}
+	})
+}
+
+// With the next message, a held-over steer lands ahead of it in the new
+// turn, and its frame says so: user_note with "before" (the new message's
+// id) and the new turn's id, while the steer's entry names the stopped
+// turn. The newest entry of that session and note goes, as for a take-back.
+func TestAHeldOverSteersFrameInTheNextTurnDropsIt(t *testing.T) {
+	m, _ := pwModule(t, &fakePW{}, nil)
+	conv := steerChat(m, unfinishedReply(), time.Now(), "bravo")
+	c := m.Conv.Get(conv)
+	turn := &pwTurn{m: m, convID: conv, id: "tn-c", link: c.PWCode, done: make(chan struct{})}
+	// Without "before", a frame of another turn's note leaves it.
+	turn.handle(jsonv.NewObject("type", "user_note", "noteId", "note-1", "messageId", "msg-x", "turnId", "tn-c"))
+	if !m.Conv.HasPikoSteers(conv) {
+		t.Fatalf("a frame without before dropped the stopped turn's steer")
+	}
+	turn.handle(jsonv.NewObject("type", "user_note", "noteId", "note-1", "messageId", "msg-s1", "before", "msg-c", "turnId", "tn-c"))
+	if m.Conv.HasPikoSteers(conv) {
+		t.Fatalf("kept after its frame in the next turn: %+v", m.Conv.PikoSteers(conv))
+	}
+}

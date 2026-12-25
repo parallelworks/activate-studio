@@ -271,6 +271,7 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
 
 /** What a command typed in the composer opens here in place of being sent. */
 const PANELS = ['models', 'claude'] as const
+const NO_CARDS: Unsent[] = []
 
 function SessionPane({ conversationId, machine, sessionId, username, notes, settingsExtra, first, onMoved }: PWCodeSessionProps) {
   const [note, setNote] = useState('')
@@ -439,7 +440,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // A steer or a queued message piko's daemon lost before it landed is the
   // chat's own Not sent card's; the view's own copy of it, which no daemon
   // will take, is not shown as waiting too, nor later as a message.
-  const claimed = useMemo(() => claimLostCopies(conversationId ?? sessionKey(sessionId), unsent, queued, messages), [conversationId, sessionId, unsent, queued, messages])
+  const copiesThere = !!transcript
+  // The view's copies come with its transcript: until it is there (a chat
+  // opened again shows its record's cards first), no card is counted seen.
+  const claimed = useMemo(() => claimLostCopies(conversationId ?? sessionKey(sessionId), copiesThere ? unsent : NO_CARDS, queued, messages), [conversationId, sessionId, copiesThere, unsent, queued, messages])
   const shownQueued = useMemo(() => withoutClaimed(queued, claimed), [queued, claimed])
   // A message sent here changes the chat's record: one listed as not sent
   // is named sent again (by its Retry, or from the box with its words), and

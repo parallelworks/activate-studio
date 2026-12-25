@@ -86,9 +86,11 @@ const LOST_COPIES_CHATS = 200
  * copy stays, as waiting and then as a message piko never had. The chat's
  * Not sent card shows it instead.
  *
- * So the first time the page sees a card of the chat's (unsentOf), the card
- * claims at most one copy of its words that is there at that moment, for
- * good; one first seen with no copy there claims none. Only claimed copies
+ * So the first time the page sees a card of the chat's (unsentOf) with the
+ * view's transcript there (the copies come with it, so the caller passes no
+ * cards until then), the card claims at most one copy of its words that is
+ * there at that moment, for good; one first seen with no copy there claims
+ * none. Only claimed copies
  * are left out (withoutClaimed): a message sent from this page after the
  * card was seen (its Retry, or its words typed anew) is never hidden.
  */
@@ -109,7 +111,8 @@ export function claimLostCopies(chat: string | undefined, cards: readonly Unsent
     for (const list of lists) {
       const copy = list.find(q => typeof q.id === 'string' && q.id.startsWith('own-') && (q.role === undefined || q.role === 'user') && !c.claimed.has(q.id)
         && typeof q.content === 'string' && q.content.trim() === want)
-      if (copy) { c.claimed.add(copy.id as string); break }
+      // A new set with each claim, so what is drawn from it is drawn anew.
+      if (copy) { c.claimed = new Set(c.claimed).add(copy.id as string); break }
     }
   }
   return c.claimed
