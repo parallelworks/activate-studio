@@ -138,6 +138,11 @@ func (s *Service) transport(at place, route string) (tr *http.Transport, used fu
 			conn, err = s.dialAt(ctx, to)
 		}
 		went.Store(int32(to))
+		if err != nil && notRunning(err) {
+			// No daemon took the connection: nothing of the request went
+			// out (NotSent).
+			err = &notReached{err}
+		}
 		return conn, err
 	}
 	return &http.Transport{DialContext: dial, DisableKeepAlives: true}, func() place { return place(went.Load()) }
