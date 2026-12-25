@@ -77,6 +77,7 @@ import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
 import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
+import { useKeptWords, withKeptWords } from './keptWords'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
 import { askPiko, pikoGoneImages, pikoSaid, usePikoSaid, whileSending } from './pikoGoneMark'
 import type { PikoOffer } from './pikoOffer'
@@ -272,6 +273,8 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
 /** What a command typed in the composer opens here in place of being sent. */
 const PANELS = ['models', 'claude'] as const
 const NO_CARDS: Unsent[] = []
+// The reply running now, as turnFailure.ts draws it.
+const LIVE = { live: true }
 
 function SessionPane({ conversationId, machine, sessionId, username, notes, settingsExtra, first, onMoved }: PWCodeSessionProps) {
   const [note, setNote] = useState('')
@@ -310,6 +313,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     goalNotice,
   })
   const { liveState, transcript, messages, streaming, queued, notice, dismissNotice, showError, addDirs, allowedDirs } = conversation
+  // The words of a reply piko takes back to try its model again stay on
+  // screen while it tries (keptWords.ts).
+  const keptWords = useKeptWords(conversation.onEvent)
 
   const imageNumbers = useRef(0)
   // A subagent's composer closes whenever another conversation is in view.
@@ -322,7 +328,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const said = usePikoSaid(sessionId, conversationId)
   const keepGone = useCallback(() => pikoSaid(sessionId, conversationId) === 'gone', [sessionId, conversationId])
   const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: { in: pikoGoneImages, as: sessionId, when: keepGone }, onError: notify })
-  const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, conversation.onEvent)
+  const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, keptWords.onEvent)
   const staleFor = useStaleFor(detail, connected)
   const page = usePwCodeComposer({
     api: pwCode,
@@ -505,8 +511,25 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const keyOlder = endpoints.models.some(m => m.endpoint === keyEntry && m.olderKey) || endpoints.failed.some(f => f.endpoint === keyEntry && f.olderKey)
   const keyOurs = keyOlder || endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
   const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}) } : undefined), [keyEntry, keyOurs, keyOlder])
-  const shownMessages = useMemo(() => drawnMessages(withoutCarried(stored ?? withEarlier(withoutClaimed(messages, claimed), record, owed)), owner), [stored, messages, claimed, record, owed, owner])
-  const shownStreaming = useMemo(() => shownMessage(streaming, owner), [streaming, owner])
+  const kept = keptWords.kept
+  // They belong to the reply running as piko took them back: a turn that
+  // ended without its reply keeps them on that reply, by its id, also once
+  // another turn follows, and nowhere where piko did not keep the reply.
+  const streamingId = streaming?.id
+  const [keptReply, setKeptReply] = useState<{ id: string; text: string } | null>(null)
+  useEffect(() => {
+    if (!streamingId) return
+    if (kept) setKeptReply(was => (was?.id === streamingId && was.text === kept ? was : { id: streamingId, text: kept }))
+    else setKeptReply(was => (was?.id === streamingId ? null : was))
+  }, [streamingId, kept])
+  // The line over the message box says why the last turn did not finish.
+  const endTold = !!(detail && unfinished && !running && pikoKeptItSilently(transcript?.messages, unfinished.text))
+  const shownMessages = useMemo(() => {
+    const list = withoutCarried(stored ?? withEarlier(withoutClaimed(messages, claimed), record, owed))
+    const withKept = keptReply && list ? list.map(m => (m.id === keptReply.id ? withKeptWords(m, keptReply.text) : m)) : list
+    return drawnMessages(withKept, owner, endTold)
+  }, [stored, messages, claimed, record, owed, owner, keptReply, endTold])
+  const shownStreaming = useMemo(() => shownMessage(withKeptWords(streaming, kept), owner, LIVE), [streaming, kept, owner])
   useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
   // Voice mode's way into this chat (voice/answer.ts): the person's words
   // go out as this composer sends a message, and the reply is read from
