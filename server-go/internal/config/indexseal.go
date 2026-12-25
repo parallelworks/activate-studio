@@ -507,8 +507,9 @@ func findRecord(records, root, indexBase string) recordsFound {
 
 // findRecordFile reads the records of the library at root: this
 // Studio's own (isOwn), and others' of the same library. A folder of
-// records that is not there is none, in one read; a record that cannot be
-// read, or is not a record, is passed over, and said.
+// records that is not there is none, in one read, and so is a record
+// removed between the listing and its read; a record that cannot be read,
+// or is not a record, is passed over, and said.
 func findRecordFile(records, root, indexBase string) recordsFound {
 	var out recordsFound
 	if records == "" {
@@ -529,6 +530,11 @@ func findRecordFile(records, root, indexBase string) recordsFound {
 		}
 		file := filepath.Join(records, e.Name())
 		b, err := os.ReadFile(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			// Removed since the folder was listed, as another Studio of
+			// the account removes its own record: none.
+			continue
+		}
 		if err != nil {
 			if out.err == nil {
 				out.err = err
