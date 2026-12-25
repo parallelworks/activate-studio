@@ -312,3 +312,72 @@ func TestARemoveThatEndsAfterTheStopIsWaitedFor(t *testing.T) {
 	}
 	b.holdsMoved(t, next)
 }
+
+// failingPW is a pw whose `piko inference-servers remove` fails, leaving
+// piko's list as it is, while the file fail is there.
+func failingPW(t *testing.T, fail string) string {
+	t.Helper()
+	dir := t.TempDir()
+	stand := filepath.Join(dir, "stand")
+	if err := os.WriteFile(stand, []byte(standPW), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pw := filepath.Join(dir, "pw")
+	script := "#!/bin/sh\nif [ \"$3\" = remove ] && [ -f " + fail + " ]; then echo 'piko is not answering' >&2; exit 1; fi\nexec " + stand + " \"$@\"\n"
+	if err := os.WriteFile(pw, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return pw
+}
+
+// A remove of piko's that fails leaves the entry in piko's list, and the
+// receipt does not say the Studio is making it again: an entry the person
+// then takes out in a terminal stays out at the next start. The change is
+// still noted, so with the entry left as it was, the start makes it.
+func TestARemoveThatFailsLeavesNoMark(t *testing.T) {
+	skipWindows(t)
+	for _, then := range []string{"taken out in a terminal", "left"} {
+		t.Run(then, func(t *testing.T) {
+			fail := filepath.Join(t.TempDir(), "fail")
+			if err := os.WriteFile(fail, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			b := newEndpointBed(t, failingPW(t, fail))
+			keyWay(b, "file")
+			if _, err := b.m.Hand(context.Background(), lab, ""); err != nil {
+				t.Fatal(err)
+			}
+			b.m.StudioEndpoint = func() *StudioEndpoint { c := moved; return &c }
+			b.m.FollowLater(b.m.StudioEndpoint)
+			if !b.m.Settled(10 * time.Second) {
+				t.Fatal("the change did not end")
+			}
+			if b.m.FollowError() == "" {
+				t.Fatal("piko's remove failed and nothing said so")
+			}
+			if got, ok := b.list(t)["lab"]; !ok || got["url"] != lab.URL {
+				t.Fatalf("piko's list after the failed remove: %v", b.list(t))
+			}
+			h := b.m.readHanded()["lab"]
+			if h.Remaking || h.Pid != 0 || !h.Pending {
+				t.Errorf("the receipt's row after the failed remove: %+v", h)
+			}
+			os.Remove(fail)
+			if then == "left" {
+				b.holdsMoved(t, b.startedAgain(t, &moved))
+				return
+			}
+			if err := b.m.inference(context.Background(), "", "remove", "lab"); err != nil {
+				t.Fatal(err)
+			}
+			n := b.ranCount()
+			b.startedAgain(t, &moved)
+			if ran := b.ranSince(n); len(ran) != 0 {
+				t.Errorf("piko commands ran for an entry removed in a terminal: %q", ran)
+			}
+			if _, ok := b.list(t)["lab"]; ok {
+				t.Errorf("the entry came back: %v", b.list(t))
+			}
+		})
+	}
+}

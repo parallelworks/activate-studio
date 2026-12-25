@@ -736,7 +736,11 @@ func (m *Module) remake(ctx context.Context, name string, e StudioEndpoint, sinc
 	running := whenStarted(ctx, func(pid int) { m.editRow(name, func(h *handed) { h.Pid = pid }) })
 	if there {
 		if err := m.remove(running, name, true); err != nil {
-			m.editRow(name, func(h *handed) { h.Pid = 0 })
+			// piko's list still has the entry: nothing is being made again,
+			// so an entry taken out in a terminal from here on stays out.
+			// Pending stays, and the change is followed later.
+			still := slices.ContainsFunc(m.listNow(), func(l Endpoint) bool { return l.Name == name })
+			m.editRow(name, func(h *handed) { h.Pid, h.Remaking = 0, h.Remaking && !still })
 			return fmt.Errorf("piko still has this endpoint as it was before: %w", err)
 		}
 	}
