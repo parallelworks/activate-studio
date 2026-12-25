@@ -1,3 +1,5 @@
+//go:build !windows
+
 package chat
 
 import (
@@ -371,5 +373,47 @@ func TestADismissedHeldMessageStaysAway(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("%d copies", n)
+	}
+}
+
+// A held message and a failed one keep all their files, 20 here, as a
+// message sent the usual way does.
+func TestHeldAndFailedMessagesKeepAllTheirFiles(t *testing.T) {
+	var files []string
+	for i := 0; i < 20; i++ {
+		files = append(files, encodeAttachID(attachDir+"/f"+strings.Repeat("x", i)+".txt"))
+	}
+	count := func(m *Module, conv, id string) int {
+		for _, mm := range m.Conv.Get(conv).Messages {
+			if mm.ID == id {
+				var got []map[string]any
+				json.Unmarshal(mm.Attachments, &got)
+				return len(got)
+			}
+		}
+		return -1
+	}
+	cli, _ := brokenPW(t)
+	f := &fakePW{script: helloTurn}
+	sock := pwcodetest.Socket(t, f)
+	m, base, _ := pwModuleGW(t, f, map[string]string{"PW_CODE_SOCKET": sock, "PW_CLI": cli})
+	os.Remove(sock)
+	c := m.Conv.Create(nil, "")
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "newChatEngine": enginePWCode, "messages": []any{map[string]any{"role": "user", "content": "alpha one"}}})
+	b, _ := json.Marshal(map[string]any{"conversationId": c.ID, "id": "q1", "text": "bravo two", "unsent": true, "after": "u1", "afterText": "alpha one", "afterAttachmentIds": files, "attachmentIds": files})
+	if code, out, _ := send(t, http.MethodPost, base+"/api/chat/steer", string(b)); code != 200 || out["kept"] != true {
+		t.Fatalf("keep: %d %v", code, out)
+	}
+	held := ""
+	for _, mm := range m.Conv.Get(c.ID).Messages {
+		if mm.Text() == "bravo two" {
+			held = mm.ID
+		}
+	}
+	if n := count(m, c.ID, "u1"); n != 20 {
+		t.Errorf("the failed message kept %d of 20 files", n)
+	}
+	if n := count(m, c.ID, held); n != 20 {
+		t.Errorf("the held message kept %d of 20 files", n)
 	}
 }

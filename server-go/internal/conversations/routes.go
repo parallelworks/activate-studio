@@ -324,12 +324,13 @@ func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
 	return reqbody.OK(w, reqbody.O("queued", rt.Store.QueueSteer(cid, id, text)))
 }
 
-// attachIDs is a list of a message's attachment ids, up to 16.
+// attachIDs is a list of a message's attachment ids, all of them, as a
+// message sent the usual way keeps them.
 func attachIDs(v any) []string {
 	var files []string
 	if list, ok := v.([]any); ok {
 		for _, x := range list {
-			if f, ok := x.(string); ok && f != "" && len(files) < 16 {
+			if f, ok := x.(string); ok && f != "" {
 				files = append(files, f)
 			}
 		}
