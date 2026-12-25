@@ -2,10 +2,13 @@ package kb
 
 import (
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -48,6 +51,23 @@ type LinkPlaces interface {
 	// one trip; ok false where the files cannot be looked at and only the
 	// library's index says what is there.
 	Look(r *http.Request, lib Library, rels []string) (found map[string]LinkStat, ok bool, err error)
+	// NamesAsPerson, for the shared library read as the person (lib), is
+	// each way down its top folder by inos (inode numbers, one a level)
+	// that their account finds itself; top where there is no number and
+	// it may open the top folder. Nothing is sent but the top folder and
+	// the numbers, in the same form for every link.
+	NamesAsPerson(r *http.Request, lib Library, inos []string) (ways []LinkWay, top bool, err error)
+}
+
+// LinkWay is one way down the shared library's top folder that a person's
+// account found: the names it took, and what it says the last is.
+type LinkWay struct {
+	Names []string
+	// Kind is the last entry's: 'f' a file, 'd' a folder, 'o' anything
+	// else.
+	Kind byte
+	// Open: the account may read the file, or list and enter the folder.
+	Open bool
 }
 
 // Links is set by the libraries track; nil, and only this host's libraries
@@ -165,6 +185,16 @@ func (m *Module) makeLink(w http.ResponseWriter, r *http.Request) error {
 		m.logLink("made", "", name, "404")
 		return Error(404, "That item is not there any more, or it is not open to you.")
 	}
+	if lib.AsPerson {
+		// Read as the person, what tells the item from another that takes
+		// its path is the Studio's own look, as when the link is opened.
+		st.Same = links.Same{}
+		if prim, ok, err := m.Libs.Get(PrimaryID); err == nil && ok && prim.SourceRoot != "" {
+			if abs, err := Resolve(rel, prim.SourceRoot); err == nil {
+				st.Same = LocalSame(abs)
+			}
+		}
+	}
 	place, err := m.placeOf(r, lib, rel)
 	if err != nil {
 		return err
@@ -184,6 +214,12 @@ func (m *Module) makeLink(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) placeOf(r *http.Request, lib Library, rel string) (links.Place, error) {
+	if lib.AsPerson {
+		// The shared library read as the person: kept where a link made
+		// with the setting off is, so either opens for whoever may open
+		// the item (findLink).
+		return links.Place{Lib: PrimaryID, Rel: rel}, nil
+	}
 	if strings.HasPrefix(lib.IndexRoot, remotePrefix) {
 		if Links == nil {
 			return links.Place{}, Error(409, "%s has no links here", lib.Label)
@@ -223,6 +259,29 @@ func (m *Module) openLink(w http.ResponseWriter, r *http.Request) error {
 	}
 	deleted, unreached := false, ""
 	for _, x := range at {
+		if x.Lib.AsPerson && Links != nil {
+			st, how, err := m.followAsPerson(r, x, rec.Deleted != "")
+			switch {
+			case err != nil:
+				unreached = unreachedText(x.Lib, err)
+			case how == lookGone:
+				deleted = true
+			case how == lookOpen:
+				replaced := st.Dir != rec.Dir || !st.Same.Is(rec.Same)
+				typ := "file"
+				if st.Dir {
+					typ = "dir"
+				}
+				outcome := "opened"
+				if replaced {
+					outcome = "replaced"
+				}
+				m.logLink("opened", id, name, outcome)
+				writeJSON(w, 200, O("id", id, "library", x.Lib.ID, "path", x.Rel, "type", typ, "replaced", replaced))
+				return nil
+			}
+			continue
+		}
 		if rec.Deleted != "" {
 			// Said to someone who can list the folder it was in.
 			if _, how, err := m.lookFolder(r, x.Lib, path.Dir("/" + x.Rel)[1:]); err == nil && how == lookOpen {
@@ -262,6 +321,119 @@ func (m *Module) openLink(w http.ResponseWriter, r *http.Request) error {
 	return answer(404, "404", linkNone, "none")
 }
 
+// followAsPerson is look for the shared library read as the person (at):
+// by inode numbers, never by the path. The Studio looks, as itself, at
+// each folder on the way to the item and at the item as they are now, and
+// sends their numbers alone; the person's account goes down by itself and
+// names what it finds, and the link opens only where those names are the
+// record's, one for one (a number says nothing of a name, and only a
+// listing gives the names). Replaced is the Studio's own look against the
+// record. An item gone, or deleted by the Studio (gone), is said where the
+// names down to the folder it was in are the record's. A link on the way,
+// or a folder they may enter but not list, opens nothing.
+func (m *Module) followAsPerson(r *http.Request, at LinkAt, gone bool) (LinkStat, lookResult, error) {
+	prim, ok, err := m.Libs.Get(PrimaryID)
+	if err != nil || !ok || prim.SourceRoot == "" {
+		return LinkStat{}, lookNone, err
+	}
+	var parts []string
+	if at.Rel != "" {
+		parts = strings.Split(at.Rel, "/")
+	}
+	inos := make([]string, 0, len(parts))
+	// nothing is the answer of a link that opens nothing, after a walk as
+	// one that may open takes, so that the time says nothing either.
+	// Where the account cannot be reached, it is said as for any link.
+	nothing := func() (LinkStat, lookResult, error) {
+		_, _, err := Links.NamesAsPerson(r, at.Lib, inos)
+		return LinkStat{}, lookNone, err
+	}
+	cur := prim.SourceRoot
+	var item os.FileInfo
+	for i, p := range parts {
+		if p == "" || p == "." || p == ".." || Excluded(p, i < len(parts)-1) {
+			return nothing()
+		}
+		next := filepath.Join(cur, p)
+		fi, err := os.Lstat(next)
+		if err != nil {
+			if missing(err) {
+				break
+			}
+			return nothing()
+		}
+		if fi.Mode()&os.ModeSymlink != 0 || (i < len(parts)-1 && !fi.IsDir()) {
+			return nothing()
+		}
+		key, _, _, ok := identity(next)
+		_, ino, _ := strings.Cut(key, ".")
+		if !ok || ino == "" {
+			return nothing()
+		}
+		inos = append(inos, ino)
+		cur = next
+		if i == len(parts)-1 {
+			item = fi
+		}
+	}
+	// same: the account found want by its own names, as what the Studio
+	// found (a folder, or a file), and may open it.
+	same := func(ways []LinkWay, top bool, want []string, dir bool) bool {
+		if len(want) == 0 {
+			return top
+		}
+		kind := byte('f')
+		if dir {
+			kind = 'd'
+		}
+		for _, w := range ways {
+			if w.Open && w.Kind == kind && slices.Equal(w.Names, want) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(parts) == 0 {
+		if gone {
+			return nothing()
+		}
+		ways, top, err := Links.NamesAsPerson(r, at.Lib, nil)
+		if err != nil {
+			return LinkStat{}, lookNone, err
+		}
+		if !same(ways, top, nil, true) {
+			return LinkStat{}, lookNone, nil
+		}
+		return LinkStat{Dir: true, Readable: true, Same: LocalSame(cur)}, lookOpen, nil
+	}
+	if item != nil && !gone {
+		if !item.IsDir() && !item.Mode().IsRegular() {
+			return nothing()
+		}
+		ways, top, err := Links.NamesAsPerson(r, at.Lib, inos)
+		if err != nil {
+			return LinkStat{}, lookNone, err
+		}
+		if !same(ways, top, parts, item.IsDir()) {
+			return LinkStat{}, lookNone, nil
+		}
+		return LinkStat{Dir: item.IsDir(), Readable: true, Same: LocalSame(cur)}, lookOpen, nil
+	}
+	// The folder it was in: the nearest that is still there. The account
+	// can count from the numbers how many levels of the way are still
+	// there; the Studio's own look decides that, and it tells nothing of
+	// what they hold.
+	in := min(len(inos), len(parts)-1)
+	ways, top, err := Links.NamesAsPerson(r, at.Lib, inos[:in])
+	if err != nil {
+		return LinkStat{}, lookNone, err
+	}
+	if !same(ways, top, parts[:in], true) {
+		return LinkStat{}, lookNone, nil
+	}
+	return LinkStat{}, lookGone, nil
+}
+
 // LinkUnreached is why a library could not be looked in, in words that
 // name nothing in it. Any other error of a look may hold the item's path,
 // which its viewer may have no access to.
@@ -294,6 +466,16 @@ func (m *Module) findLink(r *http.Request, p links.Place) ([]LinkAt, error) {
 	}
 	if err != nil || !ok {
 		return nil, nil
+	}
+	if lib.Primary {
+		if err := foldergate.Require(r.Context(), m.A.FolderGateOn()); err != nil {
+			return nil, err
+		}
+		l, err := m.sharedFor(r, lib)
+		if err != nil {
+			return nil, err
+		}
+		return []LinkAt{{l, p.Rel}}, nil
 	}
 	return []LinkAt{{ForRequest(r, lib), p.Rel}}, nil
 }

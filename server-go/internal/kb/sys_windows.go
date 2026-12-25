@@ -77,3 +77,6 @@ func noSpaceLeft(err error) bool {
 
 // umask: Windows has none, so a new file keeps the mode it is given.
 func umask() os.FileMode { return 0 }
+
+// fileIno is the file index of the file at abs, as GUFI records it.
+func fileIno(abs string, _ os.FileInfo) uint64 { return FileIndex(abs, true) }

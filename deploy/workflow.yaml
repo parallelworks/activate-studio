@@ -505,6 +505,11 @@ permissions:
             default: ''
             optional: true
             tooltip: That application's client secret. Empty, the Studio signs in as a public client with PKCE alone.
+          folder_permissions:
+            label: Folder Permissions Required
+            type: boolean
+            default: false
+            tooltip: The shared library's index must follow its folders' permissions, or the Studio opens none of it, and no version older than the first that knows them is launched. Off, the choice under Settings, Indexing, Libraries decides. Sets STUDIO_FOLDER_PERMISSIONS=required.
           custom_tools:
             label: Custom tools
             type: boolean
@@ -560,6 +565,32 @@ jobs:
           fi
           echo "WORKDIR=$WORKDIR" >> $OUTPUTS
           echo "KB_ROOT=$KB_ROOT" >> $OUTPUTS
+          # Folder permissions: docs/DEPLOY.md, Folder permissions.
+          cat > "$WORKDIR/.folder-permissions.sh" << 'FP_EOF'
+          FIRST=
+          fpb() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1; }
+          fpv() { "$RUNTIME" exec "$1" cat /app/app/build-info.json 2>/dev/null | fpb; }
+          # The folder as the Studio's JSON writes it.
+          fpj() { readlink -f "$1" | sed 's/[\\"]/\\&/g;s/&/\\u0026/g;s/</\\u003c/g;s/>/\\u003e/g;s/\xe2\x80\xa8/\\u2028/g;s/\xe2\x80\xa9/\\u2029/g'; }
+          fp() { # $1 the version coming in, $2 the one in place, $3 INDEX_BASE, $4 KB_ROOT
+            W= B=${FIRST:-$2} D="turn them off first, under Settings, Indexing, Libraries"
+            if [ '${{ inputs.access_settings.folder_permissions }}' = true ]; then W="are required at launch" D="launch without Folder Permissions Required"
+            elif ! timeout 5 ls "$3" >/dev/null 2>&1; then [ ! -e "$3" ] || W="cannot be read"
+            elif [ -e "$3/index-access.json" ]; then
+              C=$(timeout 5 cat "$3/index-access.json" 2>/dev/null) || C=
+              case "$C" in
+                *'"on": true'*) case "$C" in *"\"root\": \"$(fpj "$4")\""*) W="are on" ;; esac ;;
+                *'"on": false'*) ;;
+                *) W="cannot be read" ;;
+              esac
+            fi
+            [ -n "$W" ] || return 0
+            if [ -z "$1" ] || [ -z "$B" ]; then echo "Folder permissions $W; which version ${1:-comes in} or ${B:-was in place} cannot be told: launched."; return 0; fi
+            [ "$1" != "$B" ] && [ "$(printf '%s\n' "$1" "$B" | sort -V | head -n 1)" = "$1" ] || return 0
+            echo "ERROR: $1 does not know the shared library's folder permissions, which $W: it would open the whole library to everyone who signs in. Launch $B or later, or $D."
+            return 1
+          }
+          FP_EOF
   get_ports:
     if: ${{ inputs.resource_and_execution.scheduler != true }}
     outputs:
@@ -600,6 +631,8 @@ jobs:
             command -v apptainer >/dev/null 2>&1 || command -v singularity >/dev/null 2>&1 || \
               { echo "ERROR: neither apptainer nor singularity is on the resource"; exit 1; }
             RUNTIME="$(command -v apptainer || command -v singularity)"
+            . "${{ needs.setup.outputs.WORKDIR }}/.folder-permissions.sh"
+            HAVE="$(fpv "$(cat "${{ needs.setup.outputs.WORKDIR }}/.image" 2>/dev/null)")"
             case "$IMG" in
               pw://*|s3://*|gs://*|az://*)
                 echo "Staging image from bucket: $IMG"
@@ -616,7 +649,7 @@ jobs:
             [ -f "$IMG" ] || { echo "ERROR: container image not found: $IMG"; exit 1; }
             # Some login nodes cannot mount a SIF (no squashfs): expand it once to a sandbox.
             if "$RUNTIME" exec "$IMG" true 2>/dev/null; then
-              echo "$IMG" > .image
+              NI="$IMG"
             else
               echo "Runtime cannot mount the image directly (no squashfs); expanding to a sandbox."
               command -v unsquashfs >/dev/null 2>&1 || { echo "ERROR: no squashfs support and unsquashfs is unavailable"; exit 1; }
@@ -632,11 +665,16 @@ jobs:
                 rm -f rootfs.squash
                 echo "$IMG:$(stat -c %Y "$IMG")" > .sandbox-src
               fi
-              echo "$PWD/sandbox" > .image
+              NI="$PWD/sandbox"
               case "${{ inputs.app_settings.image_path }}" in
                 *://*) rm -f "$IMG" ;;
               esac
             fi
+            IB='${{ inputs.kb_settings.index_base }}'
+            # Refused: nothing older is left to start.
+            fp "$(fpv "$NI")" "$HAVE" "${IB:-${{ needs.setup.outputs.WORKDIR }}/data/index}" "${{ needs.setup.outputs.KB_ROOT }}" || \
+              { [ "$NI" != "$PWD/sandbox" ] || rm -rf sandbox .sandbox-src; case "${{ inputs.app_settings.image_path }}" in *://*) rm -f studio.sif ;; esac; exit 1; }
+            echo "$NI" > .image
             cp .image "${{ needs.setup.outputs.WORKDIR }}/.image"
             echo "container: $(cat .image) ($("$RUNTIME" --version))"
             exit 0
@@ -692,6 +730,9 @@ jobs:
               echo "A bundle made before the Go version carries the Node server; make one with deploy/make_bundle.sh."
               exit 1
             fi
+            . ./.folder-permissions.sh
+            IB='${{ inputs.kb_settings.index_base }}'
+            fp "$(tar -xzOf incoming.tar.gz activate-studio/app/build-info.json | fpb)" "$HAVE" "${IB:-$PWD/data/index}" "${{ needs.setup.outputs.KB_ROOT }}" || { rm -f incoming.tar.gz; exit 1; }
             rm -rf payload.new
             mkdir payload.new
             tar -xzf incoming.tar.gz -C payload.new --strip-components=1
@@ -989,6 +1030,7 @@ jobs:
           if [ -n '${{ inputs.access_settings.admins }}' ]; then
             printf 'export STUDIO_ADMINS=%q\n' '${{ inputs.access_settings.admins }}' >> ${SCRIPT}
           fi
+          if [ '${{ inputs.access_settings.folder_permissions }}' = true ]; then echo "export STUDIO_FOLDER_PERMISSIONS=required" >> ${SCRIPT}; fi
           if [ -n '${{ inputs.access_settings.bucket_endpoints }}' ]; then
             printf 'export STUDIO_BUCKET_ENDPOINTS=%q\n' '${{ inputs.access_settings.bucket_endpoints }}' >> ${SCRIPT}
           fi
@@ -1068,6 +1110,7 @@ jobs:
             ${DISABLE_PERSONAL_KEYS:+--env DISABLE_PERSONAL_KEYS="${DISABLE_PERSONAL_KEYS}"} \
             ${REQUIRE_PERSONAL_KEY:+--env REQUIRE_PERSONAL_KEY="${REQUIRE_PERSONAL_KEY}"} \
             ${STUDIO_ADMINS:+--env STUDIO_ADMINS="${STUDIO_ADMINS}"} \
+            ${STUDIO_FOLDER_PERMISSIONS:+--env STUDIO_FOLDER_PERMISSIONS=required} \
             ${STUDIO_BUCKET_ENDPOINTS:+--env STUDIO_BUCKET_ENDPOINTS="${STUDIO_BUCKET_ENDPOINTS}"} \
             ${CHAT_SHARED_HISTORY:+--env CHAT_SHARED_HISTORY="${CHAT_SHARED_HISTORY}"} \
             ${STUDIO_CUSTOM_TOOLS:+--env STUDIO_CUSTOM_TOOLS="${STUDIO_CUSTOM_TOOLS}"} \
@@ -1355,9 +1398,13 @@ jobs:
             return 1
           }
           cd "$RUNDIR"
+          RUNTIME="$(command -v apptainer || command -v singularity)"
+          . "$WORKDIR/.folder-permissions.sh"
+          HAVE="$(. ./images.env 2>/dev/null && fpv "$SSIF")"
           # resolve runs in a subshell, so a failure shows only as an empty result.
           SSIF="$(resolve "${{ inputs.app_settings.image_path }}" "$WORKDIR/containers/studio.sif")"
           [ -n "$SSIF" ] || { echo "ERROR: Studio image unavailable: ${{ inputs.app_settings.image_path }}"; exit 1; }
+          fp "$(fpv "$SSIF")" "$HAVE" "$IDX" "$KB" || { [ "$SSIF" != "$WORKDIR/containers/studio.sif" ] || rm -f "$SSIF"; exit 1; }
           VSIF="$WORKDIR/containers/vllm.sif"
           if [ "${{ inputs.model_settings.serve }}" = "true" ]; then
             VSIF="$(resolve "${{ inputs.model_settings.vllm_image }}" "$WORKDIR/containers/vllm.sif")"
@@ -1480,6 +1527,7 @@ jobs:
             printf 'DISABLE_KEYS=%q\n'   "$DISABLE_KEYS"
             printf 'REQUIRE_KEY=%q\n'    "$REQUIRE_KEY"
             printf 'ADMINS=%q\n'         '${{ inputs.access_settings.admins }}'
+            [ '${{ inputs.access_settings.folder_permissions }}' != true ] || echo FOLDER_PERMS=required
             printf 'BUCKET_ENDPOINTS=%q\n' '${{ inputs.access_settings.bucket_endpoints }}'
             printf 'SHARED_HISTORY=%q\n' "$SHARED_HISTORY"
             printf 'CUSTOM_TOOLS=%q\n'   "$CUSTOM_TOOLS"
@@ -1584,6 +1632,7 @@ jobs:
             ${DISABLE_KEYS:+--env DISABLE_PERSONAL_KEYS="$DISABLE_KEYS"} \
             ${REQUIRE_KEY:+--env REQUIRE_PERSONAL_KEY="$REQUIRE_KEY"} \
             ${ADMINS:+--env STUDIO_ADMINS="$ADMINS"} \
+            ${FOLDER_PERMS:+--env STUDIO_FOLDER_PERMISSIONS=required} \
             ${BUCKET_ENDPOINTS:+--env STUDIO_BUCKET_ENDPOINTS="$BUCKET_ENDPOINTS"} \
             ${SHARED_HISTORY:+--env CHAT_SHARED_HISTORY="$SHARED_HISTORY"} \
             ${CUSTOM_TOOLS:+--env STUDIO_CUSTOM_TOOLS="$CUSTOM_TOOLS"} \

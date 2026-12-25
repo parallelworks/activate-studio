@@ -236,7 +236,7 @@ func placeChat(abs, body string, replace bool) error {
 // chat-session and with its owner, and indexes the folder. Unless replace,
 // a file already at rel stays and the error is fs.ErrExist.
 func (m *Module) saveChatHere(ctx context.Context, c *conversations.Conversation, rel, body string, replace bool) error {
-	abs, err := kb.Resolve(rel, m.A.Cfg.KBRoot)
+	abs, err := kb.ResolveShared(ctx, m.foldersOn(), rel, m.A.Cfg.KBRoot)
 	if err != nil {
 		return err
 	}

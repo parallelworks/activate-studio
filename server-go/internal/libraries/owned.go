@@ -1,6 +1,7 @@
 package libraries
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"os"
@@ -198,7 +199,8 @@ func (r *Registry) AddOwned(owner string, make func(id, dir string) Def) (Librar
 	if err != nil {
 		return Library{}, err
 	}
-	return r.Get(id, "", ViewerOf(owner))
+	// A bucket library of the owner's: never the shared one.
+	return r.Get(context.Background(), id, "", ViewerOf(owner))
 }
 
 // RemoveOwned removes an owner's bucket library and its index.

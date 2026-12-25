@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"io"
 	"math/big"
 	"mime"
@@ -43,7 +44,7 @@ func (s *Service) query(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ctx, commands := gufitrace.Start(search.WithKeptAnswers(s.asAdmin(r)), "query")
+	ctx, commands := gufitrace.Start(s.personReason(search.WithKeptAnswers(s.asAdmin(r)), r), "query")
 	res, err := s.Engine.QueryScope(ctx, body, viewer, s.kbLabel())
 	cmds := commands()
 	if cmds == nil {
@@ -121,10 +122,10 @@ func (s *Service) queryExport(w http.ResponseWriter, r *http.Request) error {
 	// who may not export learns nothing of either. A saved query's payload
 	// can name the library of whoever saved it, so a refusal is asked again
 	// over the payload, and answered with the first one.
-	refusal := s.Engine.ExportPermit(body, viewer, s.kbLabel(), access)
+	refusal := s.Engine.ExportPermit(r.Context(), body, viewer, s.kbLabel(), access)
 	merged, mergeErr := s.withSaved(body)
 	if refusal != nil {
-		if mergeErr != nil || s.Engine.ExportPermit(merged, viewer, s.kbLabel(), access) != nil {
+		if mergeErr != nil || s.Engine.ExportPermit(r.Context(), merged, viewer, s.kbLabel(), access) != nil {
 			return refusal
 		}
 	} else if mergeErr != nil {
@@ -329,7 +330,7 @@ func (s *Service) loadSaved() []json.RawMessage {
 		var seeded []json.RawMessage
 		json.Unmarshal([]byte(raw), &seeded)
 		if b, err := indent1(seeded); err == nil {
-			os.WriteFile(f, b, 0o644)
+			os.WriteFile(f, b, posixaccess.OwnFile(0o644))
 		}
 		return seeded
 	}
@@ -417,7 +418,7 @@ func (s *Service) savedAdd(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(s.savedFile(), out, 0o644); err != nil {
+	if err := os.WriteFile(s.savedFile(), out, posixaccess.OwnFile(0o644)); err != nil {
 		return err
 	}
 	writeRaw(w, 200, eb)
@@ -443,7 +444,7 @@ func (s *Service) savedDelete(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(s.savedFile(), out, 0o644); err != nil {
+	if err := os.WriteFile(s.savedFile(), out, posixaccess.OwnFile(0o644)); err != nil {
 		return err
 	}
 	apierr.JSON(w, 200, map[string]string{"deleted": id})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"net/http"
 	"os/exec"
 	"slices"
@@ -294,6 +295,16 @@ func (t goTools) Execute(r *http.Request, name, args string, ctx ToolCtx) (*Outc
 
 func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepared, error) {
 	m := t.m
+	// The shared library's gate before anything is looked at, so a card
+	// says nothing of it that the tool would not (foldergate). A request
+	// the chat loop marked already keeps its mark.
+	if !foldergate.Marked(r.Context()) {
+		gr, _, refused := m.gateCall(r, name, args, ToolCtx{})
+		if refused != nil {
+			return &Prepared{Problem: refused.Result + " Nothing ran."}, nil
+		}
+		r = gr
+	}
 	if isTransferAsksFirst(name) {
 		return m.prepareTransfer(r, name, args), nil
 	}

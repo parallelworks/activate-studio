@@ -384,6 +384,9 @@ func (m *Module) headText(t labelTarget, rel string) string {
 	if !t.primary() && kb.Default != nil {
 		return jsval.Slice(m.libraryHead(t, rel), labelHeadChars)
 	}
+	if m.mainGate(t.r) != nil {
+		return ""
+	}
 	if _, err := kb.Resolve(rel, m.A.Cfg.KBRoot); err != nil {
 		return ""
 	}
@@ -425,6 +428,9 @@ type labelEntry struct {
 func (m *Module) labelEntries(t labelTarget, rel string) ([]labelEntry, error) {
 	var out []labelEntry
 	if t.primary() || kb.Default == nil {
+		if err := m.mainGate(t.r); err != nil {
+			return nil, err
+		}
 		abs, err := kb.Resolve(rel, m.A.Cfg.KBRoot)
 		if err != nil {
 			return nil, err

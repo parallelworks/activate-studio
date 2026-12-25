@@ -135,7 +135,9 @@ func (m *Module) FactsOf(r *http.Request) Facts {
 		}
 	}
 	if f.Single {
-		f.MainFiles = hasFile(a.Cfg.KBRoot)
+		// Whether the shared library holds a file: not looked at while it
+		// follows its folders' permissions.
+		f.MainFiles = !a.FolderGateOn() && hasFile(a.Cfg.KBRoot)
 		for _, l := range reg.List(a.Settings.Effective().KbLabel, libraries.ViewerOf("")) {
 			if !l.Primary {
 				f.Libraries++

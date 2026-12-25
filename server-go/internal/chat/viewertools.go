@@ -124,6 +124,10 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 		}
 		found = f
 	} else if kind == "file" {
+		// Whether the path is in the shared library: the second line.
+		if err := m.mainGate(r); err != nil {
+			return nil, err
+		}
 		if fc, err := readFileContent(m, target); err != nil || fc == nil {
 			if _, err := kb.ListDir(target, m.A.Cfg.KBRoot, false); err != nil {
 				return &Outcome{Result: "Not found in the knowledge base: " + target, Summary: "not found"}, nil

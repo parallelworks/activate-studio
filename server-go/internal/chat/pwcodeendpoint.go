@@ -33,8 +33,8 @@ func (m *Module) endpointDaemonFor(r *http.Request, model string) bool {
 }
 
 // endpointTarget is the target of a chat on model, an endpoint's: the
-// endpoint daemon, in the chat's folder.
-func (m *Module) endpointTarget(link *conversations.PWCodeLink, folder, model string) (*pwTarget, error) {
+// endpoint daemon, in the chat's folder, for r.
+func (m *Module) endpointTarget(r *http.Request, link *conversations.PWCodeLink, folder, model string) (*pwTarget, error) {
 	s := pwSites()
 	if s == nil {
 		return nil, pwErr(409, "piko is not set up on this Studio.")
@@ -50,6 +50,11 @@ func (m *Module) endpointTarget(link *conversations.PWCodeLink, folder, model st
 	// variables, so the Studio says so, and piko is sent nothing.
 	if env := s.Daemon.EndpointKeyEnv(server); env != "" {
 		return nil, pwErr(409, pwcode.KeyInVariable(server, env))
+	}
+	// The session works in the shared library's folder as the Studio, as
+	// pwcodeTargetIn's on a Studio of one: the same second line.
+	if err := m.mainGate(r); err != nil {
+		return nil, err
 	}
 	s.Daemon.SetLinkedEndpointURL(m.linkedEndpointURL)
 	t := &pwTarget{client: s.Daemon.Endpoint(), site: agentsites.Local, workspace: m.A.Cfg.KBRoot, endpoint: server, endpointModel: model}

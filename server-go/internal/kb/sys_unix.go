@@ -31,6 +31,10 @@ func inodeOfInfo(st os.FileInfo) uint64 {
 	return 0
 }
 
+// fileIno is the inode of the file at abs whose stat is st, as GUFI
+// records it.
+func fileIno(_ string, st os.FileInfo) uint64 { return inodeOfInfo(st) }
+
 // processUmask is the umask at start, read once (setting it back at once).
 var processUmask = func() os.FileMode {
 	m := syscall.Umask(0)

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -101,7 +102,8 @@ func (a *App) SeedKnowledgeBase(ctx context.Context, log func(string)) {
 	}
 	for _, d := range clean {
 		if label := dirLabel[d]; label != "" {
-			a.Providers.ApplyLabels(ctx, nil, []string{d}, []string{label}, nil)
+			// The Studio laying out its own empty library at start.
+			a.Providers.ApplyLabels(foldergate.Open(ctx), nil, []string{d}, []string{label}, nil)
 		}
 	}
 }

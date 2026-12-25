@@ -122,9 +122,12 @@ type Deps struct {
 
 // Service is transfers for one server.
 type Service struct {
-	d      Deps
-	store  *store
-	movers []Mover
+	// FoldersOn reports whether the shared library follows its folders'
+	// permissions (internal/foldergate); nil for never.
+	FoldersOn func() bool
+	d         Deps
+	store     *store
+	movers    []Mover
 
 	mu        sync.Mutex
 	plans     map[string]*planRec

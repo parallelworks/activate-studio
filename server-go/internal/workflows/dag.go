@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -12,7 +13,9 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows/wfparser"
@@ -217,6 +220,32 @@ func readError(abs string, err error) string {
 // without being registered, with the schema's verdict.
 func (r *Routes) kbDag(w http.ResponseWriter, req *http.Request) (any, error) {
 	rel := platform.Q(req, "path")
+	if foldergate.ReadsAsPerson(req.Context()) {
+		// The shared library read as the person: its file comes through
+		// kb, read on its system as them.
+		if kb.Default == nil {
+			return nil, platform.KbError(503, "the file view is not available")
+		}
+		src, err := kb.Default.SourceFile(req)
+		if err != nil {
+			return nil, err
+		}
+		defer src.Close()
+		b, err := os.ReadFile(src.Path())
+		if err != nil {
+			return nil, platform.KbError(422, "Not parseable as workflow YAML: "+sliceJS(err.Error(), 160))
+		}
+		doc, err := jsonv.ParseYAML(string(b))
+		if err != nil {
+			return nil, platform.KbError(422, "Not parseable as workflow YAML: "+sliceJS(err.Error(), 160))
+		}
+		return r.dagOf(req.Context(), rel, doc)
+	}
+	// Read with the Studio's account: refused for a request the gate
+	// closed (its second line).
+	if err := foldergate.Require(req.Context(), r.p.FoldersOn()); err != nil {
+		return nil, err
+	}
 	base := r.p.KBRoot()
 	abs := filepath.Join(base, leadSlashes.ReplaceAllString(rel, ""))
 	if !filepath.IsAbs(abs) {

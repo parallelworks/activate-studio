@@ -608,6 +608,9 @@ func (b *builds) extWriteFolder(l extLib) error {
 		return nil
 	}
 	if l.Primary {
+		if b.ix().FollowsFiles() {
+			return fmt.Errorf("the main library's index takes its folders' permissions, which GUFI's common format does not carry yet")
+		}
 		return b.ix().RunOtherJob(b.ctx, index.KindExtdb, "Writing GUFI's format", func(log func(string)) error {
 			return b.extWriteFolderNow(l)
 		})

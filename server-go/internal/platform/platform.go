@@ -51,6 +51,7 @@ type Platform struct {
 	log               *slog.Logger
 	home              string
 	authEnabled       func() bool
+	foldersOn         func() bool
 
 	// SignInKey is the access token of a person's own sign-in made through
 	// the Studio, "" for none (internal/personal sets it).

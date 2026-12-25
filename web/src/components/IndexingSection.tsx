@@ -299,6 +299,7 @@ export function IndexStorageSettings() {
         {moveNote && !moving && <Callout tone="info">{moveNote}</Callout>}
       </IndexGroup>
 
+
       <Modal open={moving} onClose={() => { if (!restarting) setMoving(false) }} dismissible={!restarting} size="lg"
         title="Keep the index somewhere else"
         description="The index and its caches move to the folder you choose, and the Studio restarts there. Not inside the folder being indexed."

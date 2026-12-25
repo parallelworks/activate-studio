@@ -852,7 +852,7 @@ func (s *Service) bucketCount(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	l, err := s.Reg.Get(id, s.kbLabel(), v)
+	l, err := s.Reg.Get(r.Context(), id, s.kbLabel(), v)
 	if err != nil {
 		return err
 	}

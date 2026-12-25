@@ -40,11 +40,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
@@ -102,6 +105,9 @@ type Hooks struct {
 	// RequestAllLibrarySyncs is libraryBuild.ts's: the libraries built
 	// here follow the main folder's speed of search by meaning.
 	RequestAllLibrarySyncs func()
+	// OtherFormat reports whether the main library's text is kept in GUFI's
+	// common format, whose databases carry no permissions of their own yet.
+	OtherFormat func() bool
 	// SofficeFound is LibreOffice's soffice, or "" (extractors.ts).
 	SofficeFound func() string
 	// InvalidateContext drops the assistant's cached view of the folder
@@ -114,7 +120,10 @@ type Hooks struct {
 
 // Indexer is the main folder's index jobs and sync.
 type Indexer struct {
-	App      *app.App
+	App *app.App
+	// choice is the main library's config.IndexAccess, read once: this
+	// package alone saves it (saveAccess).
+	choice   atomic.Pointer[config.IndexAccess]
 	P        Paths
 	Settings *SettingsStore
 	Log      *Log
@@ -150,6 +159,43 @@ type Indexer struct {
 
 	reconcileMu sync.Mutex
 	mapState    mapState
+
+	// access is the administrator's choice about the index's permissions,
+	// moved true once the index was built somewhere this process does not
+	// read it from: nothing more is indexed until the next start.
+	access accessState
+	// looking: a start without what is noted of the tree's databases,
+	// until a pass has looked in every one (rollup.go).
+	looking, lookAll bool
+	// rolls finds the databases of the tree in use that GUFI's rollup
+	// wrote in (rollup.go).
+	rolls rollGuard
+	// treeMu keeps a pass over the index in use (mirrorAll) and a job putting
+	// folders in it (jobCtx.placing) from overlapping: each reads a source
+	// folder's access and gives it to what is in the index by then.
+	treeMu turn
+	// reliedMu is over the file of the groups the index rests on
+	// (keepRelied).
+	reliedMu sync.Mutex
+	// accessStep, for tests, is called at each step of turning the
+	// index's permissions on or off (startAccess); an error fails it there.
+	accessStep func(step string) error
+	// changingAccess, under mu: a change of the setting is under way, from
+	// its claim (claimAccessChange) to its job's end, or to its refusal.
+	// One at a time: a second, sent with the first, is refused outright.
+	changingAccess bool
+	// protected: the index in use is the main library's, built with its
+	// folders' permissions; unknown, why that cannot be told. Both are fixed
+	// as the server starts (config.Load), as is the tree in use.
+	protected bool
+	unknown   string
+	// inUse is config.ResolveIndex's answer for the main library, which
+	// all of the above follow; the zero value for another library.
+	inUse config.IndexInUse
+	// passing, for tests, is called as a pass over the index begins.
+	passing func()
+	// gufiDone, for tests, is called once GUFI has read what a job indexes.
+	gufiDone func()
 
 	// deniedTo, when set, takes the folders gufi_dir2index could not read
 	// or index in place of the main folder's record (a library's work).
@@ -198,6 +244,45 @@ func Of(a *app.App) *Indexer {
 // New is an indexer over p.
 func New(a *app.App, p Paths) *Indexer {
 	ix := &Indexer{App: a, P: p, Settings: NewSettingsStore(p.IndexBase), Log: NewLog(p.LogDir), recs: map[int]*jobRec{}}
+	if a != nil && p.GufiIndex == a.Cfg.GufiIndex {
+		// The main library's: what config.Load found its tree to be.
+		// What config.ResolveIndex found, alone; the choice read once.
+		ix.inUse = a.Cfg.IndexInUse
+		choice := ix.inUse.Choice
+		ix.choice.Store(&choice)
+		// On, or not known: the Studio's own files beside the tree are its
+		// account's alone, before anything is written. Off, as without the
+		// setting.
+		ix.closeOwn(ix.inUse.State != config.IndexOff)
+		state := app.FoldersOff
+		switch ix.inUse.State {
+		case config.IndexNotKnown:
+			state, ix.unknown = app.FoldersNotKnown, ix.inUse.Why
+			if ix.inUse.Rebuild {
+				// Built whole with the permissions at the start, and on
+				// once it is (rebuildAtStart).
+				ix.protected = true
+				ix.Log.Write("index: " + ix.unknown + "; until then only administrators can open the library")
+			} else {
+				ix.Log.Write("index: whether the main library's index follows its folders' permissions is not known, so it is not built or synced until an administrator turns that off: " + ix.unknown)
+			}
+		case config.IndexOn:
+			// Only administrators open the library until it is known whether
+			// this process does the index work (holds the index lock): if it
+			// does, until its start's pass has looked in each database
+			// changed while the Studio was stopped (beginLooking, at Start);
+			// if another does, at once (othersIndex). Nothing is closed or
+			// looked in before then.
+			ix.protected = true
+			state = app.FoldersNotKnown
+			a.SetFolderChecking(true)
+		}
+		if why := ix.inUse.RecordWhy; why != "" && !ix.inUse.Chosen && a.Log != nil {
+			// Also where the index log, in INDEX_BASE, cannot be written.
+			a.Log.Warn("index: " + why)
+		}
+		a.SetFolderState(state)
+	}
 	ix.status.LastChanges = []string{}
 	ix.status.SweepIntervalSec = 300
 	if v := os.Getenv("SWEEP_INTERVAL_SEC"); v != "" {
@@ -217,6 +302,7 @@ func New(a *app.App, p Paths) *Indexer {
 		RequestAllLibrarySyncs: func() {},
 		SofficeFound:           findSoffice,
 		InvalidateContext:      func() {},
+		OtherFormat:            func() bool { return false },
 	}
 	ix.Hooks.ScheduleMapRebuild = ix.scheduleMap
 	return ix
@@ -365,6 +451,10 @@ type jobRec struct {
 	done   chan struct{}
 	err    error
 	key    string
+	// doneLocked, set by the job's own run, is called with ix.mu held as
+	// the job is marked done: what it sets is seen as soon as Running
+	// says the job ended, never after.
+	doneLocked func()
 }
 
 // jobCtx is what a running job's work gets.
@@ -383,6 +473,12 @@ type jobCtx struct {
 	// whole: folders are written anew, with nothing kept of their index
 	// before (applyLinks).
 	whole bool
+	// mirror, when set, gives the index this job writes its source's
+	// permissions (access.go).
+	// apart: the tree this job builds is not the one in use until the next
+	// start (startAccess), so it is closed to other accounts until then.
+	apart  bool
+	mirror *posixaccess.Mirror
 	// read: what the last documents pass of a LibraryWork said.
 	read *DocumentsRead
 }
@@ -443,15 +539,44 @@ func (c *jobCtx) addUnread(count int, list []extract.Unread) {
 func (c *jobCtx) aborted() bool { return c.ctx.Err() != nil }
 
 func (ix *Indexer) requireIndexWork() error {
-	if ix.App != nil && ix.App.Lock != nil {
-		return ix.App.Lock.RequireIndexWork()
+	if ix.App == nil || ix.App.Lock == nil {
+		return nil
+	}
+	if err := ix.App.Lock.RequireIndexWork(); err != nil {
+		return err
+	}
+	// Where the setting is on, or not known, nothing changes the index
+	// until it is known whether this process does the index work.
+	if ix.library == "" && ix.inUse.State != config.IndexOff && ix.App.Lock.Waiting() {
+		return apierr.New(409, "%s", lockWaitLine)
 	}
 	return nil
+}
+
+// lockWaitLine refuses index work in the first seconds of a start, while
+// it is not yet known whether another Studio on the same INDEX_BASE does it.
+const lockWaitLine = "The Studio is finding out whether another Studio on the same index folder does the index work, for up to 20 seconds after it starts. Try again in a moment."
+
+// refusesIndexWork is requireIndexWork's refusal where the setting is on:
+// a process that does not do the index work neither looks in nor writes
+// the tree another keeps. Off, as on main, a sync goes as far as its job.
+func (ix *Indexer) refusesIndexWork() error {
+	if ix.library != "" || !ix.protected {
+		return nil
+	}
+	return ix.requireIndexWork()
 }
 
 func (ix *Indexer) enqueue(kind, dir, label string, run func(c *jobCtx) error, key string) (*jobRec, error) {
 	if err := ix.requireIndexWork(); err != nil {
 		return nil, err
+	}
+	if ix.movedAway() {
+		return nil, apierr.New(409, "The index was built in its new place. Restart the Studio to use it there.")
+	}
+	if ix.unknown != "" && ix.library == "" && key != "access" && key != "rebuild" {
+		// Only turning it off, which builds the plain index anew.
+		return nil, apierr.New(409, "%s", notKnown)
 	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
@@ -505,7 +630,10 @@ func (ix *Indexer) pump() {
 	now := isoNow()
 	job.RunningAt = &now
 	job.Threads = ix.Settings.Threads("kb")
-	c := &jobCtx{ix: ix, rec: rec, ctx: rec.ctx, threads: job.Threads, settings: ix.Settings.Get("kb")}
+	c := &jobCtx{ix: ix, rec: rec, ctx: rec.ctx, threads: job.Threads, settings: ix.Settings.Get("kb"), mirror: ix.mirror()}
+	if c.mirror != nil {
+		c.mirror.Ctx = c.ctx
+	}
 	label := job.Label
 	ix.mu.Unlock()
 	t0 := time.Now()
@@ -524,6 +652,9 @@ func (ix *Indexer) pump() {
 		switch {
 		case err == nil:
 			job.State = "done"
+			if rec.doneLocked != nil {
+				rec.doneLocked()
+			}
 		case rec.ctx.Err() != nil || errors.Is(err, ErrCancelled):
 			job.State = "cancelled"
 			for _, p := range job.Phases {
@@ -884,7 +1015,7 @@ func (ix *Indexer) recordRun(j IndexJob) {
 	}
 	os.MkdirAll(filepath.Dir(ix.P.RunsFile), 0o755)
 	b, _ := json.Marshal(r)
-	os.WriteFile(ix.P.RunsFile, b, 0o644)
+	os.WriteFile(ix.P.RunsFile, b, posixaccess.OwnFile(0o644))
 }
 
 type runHead struct {

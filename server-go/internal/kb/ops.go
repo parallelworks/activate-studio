@@ -3,6 +3,7 @@ package kb
 import (
 	"context"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +23,16 @@ type Files struct {
 	Indexer  Indexer
 	// Links are the IDs of items here, which follow what is done to them.
 	Links *links.Store
+	// FoldersOn is whether the shared library follows its folders'
+	// permissions, or it is not known whether it does; nil for neither.
+	FoldersOn func() bool
+}
+
+// reach is nil, or the refusal where ctx may not reach the shared library
+// (internal/foldergate): every change these make is to it, so each asks,
+// whatever its caller checked before.
+func (f *Files) reach(ctx context.Context) error {
+	return foldergate.Require(ctx, f.FoldersOn != nil && f.FoldersOn())
 }
 
 // Moved is one item a move, copy or rename did.
@@ -187,7 +198,10 @@ func (f *Files) checkDest(destRaw string) (string, error) {
 
 // Move is movePaths: each path into dest, skipping (with the reason) what
 // cannot go.
-func (f *Files) Move(paths []string, destRaw string, progress ProgressFunc) (*Outcome, error) {
+func (f *Files) Move(ctx context.Context, paths []string, destRaw string, progress ProgressFunc) (*Outcome, error) {
+	if err := f.reach(ctx); err != nil {
+		return nil, err
+	}
 	if len(paths) == 0 {
 		return nil, Error(400, "paths required")
 	}
@@ -256,7 +270,10 @@ func (f *Files) moveOne(cleaned, dest string, out *Outcome) error {
 }
 
 // Rename is renamePath: a file or folder renamed where it is.
-func (f *Files) Rename(rel, nameRaw string) (*Outcome, error) {
+func (f *Files) Rename(ctx context.Context, rel, nameRaw string) (*Outcome, error) {
+	if err := f.reach(ctx); err != nil {
+		return nil, err
+	}
 	cleaned := trimSlashes(rel)
 	trimmed := JSTrim(nameRaw)
 	name := jsBasename(trimmed)
@@ -324,7 +341,10 @@ func jsBasename(p string) string {
 
 // Copy is copyPaths: each path into dest, named "<stem> copy<ext>" (then
 // " copy 2" and on) where the name is taken. Caches are not copied.
-func (f *Files) Copy(paths []string, destRaw string, progress ProgressFunc) (*Outcome, error) {
+func (f *Files) Copy(ctx context.Context, paths []string, destRaw string, progress ProgressFunc) (*Outcome, error) {
+	if err := f.reach(ctx); err != nil {
+		return nil, err
+	}
 	if len(paths) == 0 {
 		return nil, Error(400, "paths required")
 	}
@@ -505,7 +525,10 @@ type Deleted struct {
 }
 
 // DeletePaths is the routes' deletePaths: files only, with their caches.
-func (f *Files) DeletePaths(paths []string, progress ProgressFunc) *Deleted {
+func (f *Files) DeletePaths(ctx context.Context, paths []string, progress ProgressFunc) (*Deleted, error) {
+	if err := f.reach(ctx); err != nil {
+		return nil, err
+	}
 	out := &Deleted{Deleted: []string{}, Skipped: []Skipped{}}
 	o := &Outcome{}
 	for i, rel := range paths {
@@ -522,7 +545,7 @@ func (f *Files) DeletePaths(paths []string, progress ProgressFunc) *Deleted {
 		o.touch(cleaned)
 	}
 	out.Roots, out.RootDB = o.Roots, o.RootDB
-	return out
+	return out, nil
 }
 
 func (f *Files) deleteOne(cleaned string) (string, error) {
@@ -558,6 +581,9 @@ func (f *Files) dropCaches(rel string) {
 // DeleteDir is DELETE /api/kb/dir's removal: the subtree, its caches and
 // its slice of the index, then the caches built from the index are told.
 func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
+	if err := f.reach(ctx); err != nil {
+		return err
+	}
 	if err := f.change(abs, os.RemoveAll); err != nil {
 		return err
 	}
@@ -571,7 +597,10 @@ func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
 
 // DeleteFile removes one file and its caches. What covers it in the index
 // is the caller's to re-index (indexAfter).
-func (f *Files) DeleteFile(rel, abs string) error {
+func (f *Files) DeleteFile(ctx context.Context, rel, abs string) error {
+	if err := f.reach(ctx); err != nil {
+		return err
+	}
 	if err := f.change(abs, os.Remove); err != nil {
 		return err
 	}

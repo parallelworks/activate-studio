@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 	"io"
 	"log/slog"
 	"net/http"
@@ -290,5 +291,80 @@ func TestSeed(t *testing.T) {
 	a.SeedKnowledgeBase(context.Background(), func(string) {})
 	if b, _ := os.ReadFile(filepath.Join(a.Cfg.KBRoot, "README.md")); string(b) != "mine" {
 		t.Fatal("seeded a folder with files in it")
+	}
+}
+
+// Where another Studio holds the index lock, the hooks for a process
+// without index work run and the index hooks do not; where none does, the
+// reverse. Node behind, this process asks for no lock and does none.
+func TestNoIndexWorkWhereAnotherHoldsTheLock(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	was := lockWait
+	lockWait = 400 * time.Millisecond
+	t.Cleanup(func() { lockWait = was })
+	run := func(a *App) (indexed, others int32) {
+		var i, o atomic.Int32
+		a.OnIndexWork("i", func(context.Context) { i.Add(1) })
+		a.OnNoIndexWork("o", func(context.Context) { o.Add(1) })
+		a.Start(context.Background())
+		a.Wait(time.Second)
+		// Registered after the start: as the start found it.
+		a.OnNoIndexWork("o", func(context.Context) { o.Add(1) })
+		a.Wait(time.Second)
+		return i.Load(), o.Load()
+	}
+	if i, o := run(testApp(t, map[string]string{"STUDIO_NODE": "off"}, nil)); i != 1 || o != 0 {
+		t.Errorf("the lock free: index work %d, without %d", i, o)
+	}
+	if i, o := run(testApp(t, nil, nil)); i != 0 || o != 2 {
+		t.Errorf("Node behind: index work %d, without %d", i, o)
+	}
+	other := exec.Command(bash, "-c", "exec -a studio-server sleep 30")
+	other.Start()
+	defer other.Process.Kill()
+	time.Sleep(100 * time.Millisecond)
+	a := testApp(t, map[string]string{"STUDIO_NODE": "off"}, nil)
+	os.WriteFile(filepath.Join(a.Cfg.IndexBase, ".studio-instance"), []byte(`{"pid":`+strconv.Itoa(other.Process.Pid)+`,"port":4090,"startedAt":"x"}`), 0o644)
+	if i, o := run(a); i != 0 || o != 2 {
+		t.Errorf("another holds it: index work %d, without %d", i, o)
+	}
+}
+
+// What the not known state waits for: an ordinary start's check, an
+// administrator, or a sync, the next on its own or one asked for, by the
+// interval syncs run at now.
+func TestWhatTheFoldersWaitFor(t *testing.T) {
+	a := &App{}
+	if a.FolderWait() != WaitAdministrator || a.FolderChecking() {
+		t.Errorf("at first: %v", a.FolderWait())
+	}
+	a.SetFolderChecking(true)
+	if a.FolderWait() != WaitChecking || !a.FolderChecking() {
+		t.Errorf("checking: %v", a.FolderWait())
+	}
+	a.SetFolderWaitsForSync()
+	if a.FolderWait() != WaitSyncByHand || a.FolderChecking() {
+		t.Errorf("no settings: %v", a.FolderWait())
+	}
+	for _, c := range []struct {
+		sec  string
+		want FolderWait
+	}{{"0", WaitSyncByHand}, {"300", WaitNextSync}} {
+		a.Settings = settings.Open(t.TempDir(), t.TempDir(), false, func(k string) (string, bool) {
+			if k == "SWEEP_INTERVAL_SEC" {
+				return c.sec, true
+			}
+			return "", false
+		})
+		if got := a.FolderWait(); got != c.want {
+			t.Errorf("syncs every %s s: %v", c.sec, got)
+		}
+	}
+	a.SetFolderChecking(false)
+	if a.FolderWait() != WaitAdministrator {
+		t.Errorf("after: %v", a.FolderWait())
 	}
 }

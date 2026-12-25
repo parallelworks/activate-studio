@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IndexJob, IndexStatus } from '../src/api'
 import { fmtDuration, indexSummary, jobPercent, phaseLine } from '../src/indexActivity'
+import { IndexScanView } from '../src/components/IndexActivity'
 
 // The footer's index line, the status panel, Settings, Indexing, Libraries and
 // Statistics read one status, once per poll, so they say the same thing,
@@ -61,6 +62,25 @@ describe('what is said about the index', () => {
   it('the sync walking the folder: folders read so far, before any job runs', () => {
     const s = status({ scan: { folders: 12345, since: new Date().toISOString() } })
     expect(indexSummary(s)).toMatchObject({ tone: 'info', pulse: true, running: true, text: 'Looking for changes: 12,345 folders checked' })
+  })
+
+  it('every brief answer the server gives someone who does not administer, while folders decide', () => {
+    // GET /api/index/status then holds running, indexed, lastSweepAt,
+    // sweepIntervalSec and scan: null, or a scan with no count or time.
+    const brief = (over: Record<string, unknown>) => ({ running: false, indexed: true, lastSweepAt: null, sweepIntervalSec: 300, scan: null, ...over }) as unknown as IndexStatus
+    const cases: [Record<string, unknown>, string][] = [
+      [{}, 'Indexed'],
+      [{ lastSweepAt: new Date().toISOString() }, 'Indexed'],
+      [{ indexed: false }, 'Not indexed'],
+      [{ running: true }, 'Indexing…'],
+      [{ scan: { folders: null, since: null } }, 'Looking for changes'],
+      [{ running: true, scan: { folders: null, since: null } }, 'Looking for changes'],
+      [{ indexed: false, scan: { folders: null, since: null } }, 'Looking for changes'],
+    ]
+    for (const [over, text] of cases) expect(indexSummary(brief(over))).toMatchObject({ text })
+    render(<IndexScanView scan={{ folders: null, since: null }} />)
+    expect(screen.getByText('Looking for changes')).toBeInTheDocument()
+    expect(screen.queryByText(/folders checked/)).toBeNull()
   })
 
   it('a phase that counts before it knows the total still shows the whole job\'s percent', () => {
@@ -163,6 +183,96 @@ describe('one status for every view', () => {
     // Its own waits allow 5 s each, after loading both views afresh: the
     // test's limit is above them, not vitest's 5 s default, which a busy
     // full run went past.
+  }, 20_000)
+})
+
+describe('the brief status in every view that shows the index', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  for (const scan of [null, { folders: null, since: null }]) {
+    it(`the footer, its panel and the status panel read a scan of ${JSON.stringify(scan)}`, async () => {
+      const errors: unknown[] = []
+      const onError = (e: ErrorEvent) => { errors.push(e.error) }
+      window.addEventListener('error', onError)
+      vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+        const path = String(input).split('?')[0]
+        const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        if (path === '/api/index/status') return json({ running: false, indexed: true, lastSweepAt: null, sweepIntervalSec: 300, scan })
+        if (path === '/api/kb/stats') return json({ available: true, files: 12, dirs: 2, totalBytes: 1000 })
+        if (path === '/api/version') return json({ version: 'v1.0', commit: 'abc', builtAt: null, startedAt: 'x', source: 'git' })
+        if (path === '/healthz') return json({ ok: true, gufi: true })
+        if (path === '/api/whoami') return json({ authEnabled: true, header: 'x', verified: true, user: 'eve', token: null, claims: null })
+        return new Response('{}', { status: 404 })
+      }))
+      vi.resetModules()
+      ;(await import('../src/indexActivity')).setIndexPollingForTests(30, 60_000)
+      const { StatusFooter } = await import('../src/components/StatusFooter')
+      render(<StatusFooter />)
+      const line = scan ? /Looking for changes/ : /Indexed|indexed/
+      fireEvent.click(await screen.findByRole('button', { name: line }, { timeout: 5000 }))
+      const panel = await screen.findByRole('dialog', { name: 'Index health' }, { timeout: 5000 })
+      if (scan) expect(within(panel).getAllByText('Looking for changes').length).toBeGreaterThan(0)
+      expect(within(panel).queryByText(/folders checked/)).toBeNull()
+      window.removeEventListener('error', onError)
+      expect(errors).toEqual([])
+    })
+  }
+})
+
+describe('the footer\'s index panel where the counts are refused', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  // While the shared library follows its folders' permissions, or that is
+  // not known, /api/kb/stats can be refused; the panel says why, and never
+  // shows that as loading.
+  for (const [status, why] of [
+    [403, 'Only administrators can open the shared library until its access setting is checked.'],
+    [503, 'This Studio does not know which system Shared library is on, so it cannot read it as you.'],
+  ] as const) {
+    it(`a ${status} from the counts is shown as its sentence`, async () => {
+      vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+        const path = String(input).split('?')[0]
+        const json = (b: unknown, code = 200) => new Response(JSON.stringify(b), { status: code, headers: { 'Content-Type': 'application/json' } })
+        if (path === '/api/index/status') return json({ running: false, indexed: true, lastSweepAt: null, sweepIntervalSec: 0, scan: null })
+        if (path === '/api/kb/stats') return json({ error: why, folderPermissions: true }, status)
+        if (path === '/api/version') return json({ version: 'v1.0', commit: 'abc', builtAt: null, startedAt: 'x', source: 'git' })
+        if (path === '/healthz') return json({ ok: true, gufi: true })
+        if (path === '/api/whoami') return json({ authEnabled: true, header: 'x', verified: true, user: 'eve', token: null, claims: null })
+        return new Response('{}', { status: 404 })
+      }))
+      vi.resetModules()
+      ;(await import('../src/indexActivity')).setIndexPollingForTests(30, 60_000)
+      const { StatusFooter } = await import('../src/components/StatusFooter')
+      render(<StatusFooter />)
+      fireEvent.click(await screen.findByRole('button', { name: /Indexed|indexed/ }, { timeout: 5000 }))
+      const panel = await screen.findByRole('dialog', { name: 'Index health' }, { timeout: 5000 })
+      expect(await within(panel).findByText(why, {}, { timeout: 5000 })).toBeInTheDocument()
+      expect(within(panel).queryByText('loading…')).toBeNull()
+    }, 20_000)
+  }
+
+  // A refusal that is not the folder permissions' is as before the setting:
+  // its sentence is not shown in the panel.
+  it('a 403 that is not the folder permissions\' says nothing of it', async () => {
+    const why = 'Something else refused this.'
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const path = String(input).split('?')[0]
+      const json = (b: unknown, code = 200) => new Response(JSON.stringify(b), { status: code, headers: { 'Content-Type': 'application/json' } })
+      if (path === '/api/index/status') return json({ running: false, indexed: true, lastSweepAt: null, sweepIntervalSec: 0, scan: null })
+      if (path === '/api/kb/stats') return json({ error: why }, 403)
+      if (path === '/api/version') return json({ version: 'v1.0', commit: 'abc', builtAt: null, startedAt: 'x', source: 'git' })
+      if (path === '/healthz') return json({ ok: true, gufi: true })
+      if (path === '/api/whoami') return json({ authEnabled: true, header: 'x', verified: true, user: 'eve', token: null, claims: null })
+      return new Response('{}', { status: 404 })
+    }))
+    vi.resetModules()
+    ;(await import('../src/indexActivity')).setIndexPollingForTests(30, 60_000)
+    const { StatusFooter } = await import('../src/components/StatusFooter')
+    render(<StatusFooter />)
+    fireEvent.click(await screen.findByRole('button', { name: /Indexed|indexed/ }, { timeout: 5000 }))
+    const panel = await screen.findByRole('dialog', { name: 'Index health' }, { timeout: 5000 })
+    await new Promise(r => setTimeout(r, 200))
+    expect(within(panel).queryByText(why)).toBeNull()
   }, 20_000)
 })
 

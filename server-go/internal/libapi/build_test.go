@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/extractfiles"
+	"github.com/parallelworks/activate-studio/server-go/internal/offlinetest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,7 +43,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("LIBAPI_TEST_CHILD") == "index-extract" {
 		os.Exit(extractfiles.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	os.Exit(offlinetest.Run(m))
 }
 
 // testGufi is GUFI's programs: STUDIO_GUFI_BIN, else /opt/gufi/bin.

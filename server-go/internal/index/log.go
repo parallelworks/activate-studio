@@ -1,6 +1,7 @@
 package index
 
 import (
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"io"
 	"os"
 	"path/filepath"
@@ -40,7 +41,7 @@ func (l *Log) Write(msg string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(l.File), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(l.File), posixaccess.OwnDir(0o755)); err != nil {
 		return
 	}
 	if l.size < 0 {
@@ -54,7 +55,7 @@ func (l *Log) Write(msg string) {
 		os.Rename(l.File, l.File+".1")
 		l.size = 0
 	}
-	f, err := os.OpenFile(l.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(l.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, posixaccess.OwnFile(0o644))
 	if err != nil {
 		return
 	}

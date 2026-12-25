@@ -348,7 +348,7 @@ func TestNoFullExportOnAGufiQueryOnlyHost(t *testing.T) {
 	e, _ := exportRemoteEngine(t, 10)
 	single := libraries.ViewerOf("")
 	body := []byte(`{"sql":"SELECT name FROM vrpentries","library":"u-remote","name":"x.tsv","format":"tsv"}`)
-	libs, _, err := e.Reg.Scope([]string{"u-remote"}, single, "kb")
+	libs, _, err := e.Reg.Scope(context.Background(), []string{"u-remote"}, single, "kb")
 	if err != nil || len(libs) != 1 || !libs[0].Remote() {
 		t.Fatalf("library: %+v %v", libs, err)
 	}
@@ -1049,17 +1049,17 @@ func TestExportPermitIsTheLibrariesOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := []byte(`{"library":"u-mine","name":"mine.tsv"}`)
-	if err := e.ExportPermit(body, libraries.ViewerOf(""), "kb", ExportAccess{}); err != nil {
+	if err := e.ExportPermit(context.Background(), body, libraries.ViewerOf(""), "kb", ExportAccess{}); err != nil {
 		t.Fatalf("its owner: %v", err)
 	}
 	// Another person neither owns it nor can see it: refused either way.
-	if err := e.ExportPermit(body, libraries.ViewerOf("eve"), "kb", ExportAccess{}); err == nil {
+	if err := e.ExportPermit(context.Background(), body, libraries.ViewerOf("eve"), "kb", ExportAccess{}); err == nil {
 		t.Fatal("another person was allowed")
 	}
-	if err := e.ExportPermit(body, libraries.ViewerOf("eve"), "kb", ExportAccess{Admin: true}); err != nil {
+	if err := e.ExportPermit(context.Background(), body, libraries.ViewerOf("eve"), "kb", ExportAccess{Admin: true}); err != nil {
 		t.Fatalf("an administrator: %v", err)
 	}
-	if err := e.ExportPermit(body, libraries.ViewerOf("eve"), "kb", ExportAccess{Everyone: true}); err != nil {
+	if err := e.ExportPermit(context.Background(), body, libraries.ViewerOf("eve"), "kb", ExportAccess{Everyone: true}); err != nil {
 		t.Fatalf("everyone by setting: %v", err)
 	}
 }

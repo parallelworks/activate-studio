@@ -12,6 +12,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"log/slog"
 	"math"
 	"net/http"
@@ -94,11 +96,14 @@ type clusterEntry struct {
 
 // Module is the maps of one server.
 type Module struct {
-	Reg      *libraries.Registry
-	Eng      *search.Engine
-	Pool     *remote.Pool
-	Local    *gufi.Runner
-	Settings *libraries.FileIndexSettings
+	// FoldersOn reports whether the shared library follows its folders'
+	// permissions (internal/foldergate).
+	FoldersOn func() bool
+	Reg       *libraries.Registry
+	Eng       *search.Engine
+	Pool      *remote.Pool
+	Local     *gufi.Runner
+	Settings  *libraries.FileIndexSettings
 	// Keys is the platform key a remote library's owner acts with.
 	Keys                                         libraries.Keys
 	KBRoot, GufiIndex, SemanticMapDir, IndexBase string
@@ -195,6 +200,7 @@ func viewerOf(a *app.App, r *http.Request) (libraries.Viewer, error) {
 }
 
 func Register(mux *http.ServeMux, a *app.App) {
+	Of(a).FoldersOn = a.FolderGateOn
 	m := Of(a)
 	m.Routes(mux, a.Log)
 }
@@ -234,7 +240,7 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 			if s, ok := q(r, "limit"); ok {
 				limit = jsNumber(s)
 			}
-			return m.Cluster(jsNumber(r.PathValue("c")), off, limit, lib, v)
+			return m.Cluster(r.Context(), jsNumber(r.PathValue("c")), off, limit, lib, v)
 		}
 	}
 	neighbors := func(id string) func(r *http.Request, v libraries.Viewer) (any, error) {
@@ -252,7 +258,7 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		}
 	}
 	mux.HandleFunc("GET /api/kb/semantic-map", h(func(r *http.Request, v libraries.Viewer) (any, error) {
-		return m.Overview(kb, v, true)
+		return m.Overview(r.Context(), kb, v, true)
 	}))
 	mux.HandleFunc("GET /api/kb/semantic-map/cluster/{c}", h(cluster(kb)))
 	mux.HandleFunc("GET /api/kb/semantic-map/neighbors", h(neighbors(kb)))
@@ -261,18 +267,18 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		if m.MainLabel != nil {
 			label = m.MainLabel()
 		}
-		return jsonv.NewObject("maps", m.List(m.Reg.List(label, v), v)), nil
+		return jsonv.NewObject("maps", m.List(r.Context(), m.Reg.List(label, v), v)), nil
 	}))
 	mux.HandleFunc("GET /api/libraries/{id}/semantic-map", h(func(r *http.Request, v libraries.Viewer) (any, error) {
-		return m.Overview(r.PathValue("id"), v, true)
+		return m.Overview(r.Context(), r.PathValue("id"), v, true)
 	}))
 	mux.HandleFunc("GET /api/libraries/{id}/semantic-map/cluster/{c}", h(cluster("")))
 	mux.HandleFunc("GET /api/libraries/{id}/semantic-map/neighbors", h(neighbors("")))
 	mux.HandleFunc("POST /api/libraries/{id}/semantic-map/refresh", h(func(r *http.Request, v libraries.Viewer) (any, error) {
-		return m.Refresh(r.PathValue("id"), v)
+		return m.Refresh(r.Context(), r.PathValue("id"), v)
 	}))
 	mux.HandleFunc("POST /api/kb/semantic-map/refresh", h(func(r *http.Request, v libraries.Viewer) (any, error) {
-		return m.Refresh(kb, v)
+		return m.Refresh(r.Context(), kb, v)
 	}))
 
 	// Node, beside: a map to make again (indexing.ts, libraryBuild.ts), a
@@ -434,7 +440,16 @@ func (m *Module) mapDir(id string) string {
 
 // libraryOf is the library a map would be of, and what it can be made
 // from: its MapLibrary as the page reads it.
-func (m *Module) libraryOf(id string, viewer libraries.Viewer) (*jsonv.Object, Target, bool, error) {
+//
+// ctx is the request's: where it may not reach the shared library
+// (internal/foldergate), the shared library is refused here, where an id
+// becomes it.
+func (m *Module) libraryOf(ctx context.Context, id string, viewer libraries.Viewer) (*jsonv.Object, Target, bool, error) {
+	if foldergate.MayNameShared(id) {
+		if err := foldergate.Require(ctx, m.FoldersOn != nil && m.FoldersOn()); err != nil {
+			return nil, Target{}, false, err
+		}
+	}
 	if id == libraries.PrimaryID {
 		meaningOff := m.Settings.Meaning(libraries.PrimaryID) == "off"
 		label := filepath.Base(m.KBRoot)
@@ -450,7 +465,7 @@ func (m *Module) libraryOf(id string, viewer libraries.Viewer) (*jsonv.Object, T
 		}
 		return lib, Target{ID: id, Key: id, Index: m.GufiIndex, Out: m.SemanticMapDir, ExtVectors: ext}, meaningOff, nil
 	}
-	l, err := m.Reg.Get(id, "", viewer)
+	l, err := m.Reg.Get(ctx, id, "", viewer)
 	if err != nil {
 		return nil, Target{}, false, err
 	}
@@ -519,14 +534,14 @@ func (m *Module) localExtSource(t Target) (semanticmap.Source, int, error) {
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return nil, 0, err
 	}
-	if err := os.WriteFile(file+".tmp", []byte(sb.String()), 0o644); err != nil {
+	if err := os.WriteFile(file+".tmp", []byte(sb.String()), posixaccess.OwnFile(0o644)); err != nil {
 		return nil, 0, err
 	}
 	if err := os.Rename(file+".tmp", file); err != nil {
 		return nil, 0, err
 	}
 	rec, _ := json.Marshal(map[string]any{"model": best.Model, "source": best.Source, "of": best.Files})
-	os.WriteFile(file+".json", rec, 0o644)
+	os.WriteFile(file+".json", rec, posixaccess.OwnFile(0o644))
 	return semanticmap.VectorsSource(file, best.Model), int(best.Files), nil
 }
 
@@ -570,8 +585,8 @@ func errOrNil(s *string) any {
 
 // Overview is semanticMapOverview: kick false (the picker's list) starts
 // no fetch from another system.
-func (m *Module) Overview(id string, viewer libraries.Viewer, kick bool) (*jsonv.Object, error) {
-	lib, t, meaningOff, err := m.libraryOf(id, viewer)
+func (m *Module) Overview(ctx context.Context, id string, viewer libraries.Viewer, kick bool) (*jsonv.Object, error) {
+	lib, t, meaningOff, err := m.libraryOf(ctx, id, viewer)
 	if err != nil {
 		return nil, err
 	}
@@ -613,10 +628,10 @@ func (m *Module) Overview(id string, viewer libraries.Viewer, kick bool) (*jsonv
 }
 
 // List is semanticMapList: every library's map at a glance.
-func (m *Module) List(libs []libraries.Library, viewer libraries.Viewer) []any {
+func (m *Module) List(ctx context.Context, libs []libraries.Library, viewer libraries.Viewer) []any {
 	out := []any{}
 	for _, l := range libs {
-		o, err := m.Overview(l.ID, viewer, false)
+		o, err := m.Overview(ctx, l.ID, viewer, false)
 		if err != nil {
 			out = append(out, jsonv.NewObject("id", l.ID, "label", l.Label, "available", false, "files", float64(0), "reason", "none", "building", false))
 			continue
@@ -639,11 +654,11 @@ func (m *Module) List(libs []libraries.Library, viewer libraries.Viewer) []any {
 const ClusterPageMax = 5000
 
 // Cluster is semanticMapCluster: one cluster's files, a page at a time.
-func (m *Module) Cluster(c, offset, limit float64, id string, viewer libraries.Viewer) (any, error) {
+func (m *Module) Cluster(ctx context.Context, c, offset, limit float64, id string, viewer libraries.Viewer) (any, error) {
 	if math.IsNaN(c) || math.IsInf(c, 0) || c != math.Trunc(c) || c < 0 {
 		return nil, apierr.New(400, "cluster: a number from 0")
 	}
-	_, t, _, err := m.libraryOf(id, viewer)
+	_, t, _, err := m.libraryOf(ctx, id, viewer)
 	if err != nil {
 		return nil, err
 	}
@@ -739,7 +754,8 @@ func (m *Module) rebuild(id string) {
 		return
 	}
 	m.mu.Unlock()
-	_, t, meaningOff, err := m.libraryOf(id, libraries.Deployment)
+	// The Studio's own work, made in the background.
+	_, t, meaningOff, err := m.libraryOf(foldergate.Open(context.Background()), id, libraries.Deployment)
 	if err != nil || meaningOff || t.Remote != nil {
 		return // removed meanwhile, or not one made from an index here
 	}
@@ -823,8 +839,8 @@ func (m *Module) build(t Target) error {
 
 // Refresh is refreshSemanticMap: a library's map made again now; for one
 // on another system, its vectors fetched again.
-func (m *Module) Refresh(id string, viewer libraries.Viewer) (any, error) {
-	_, t, meaningOff, err := m.libraryOf(id, viewer)
+func (m *Module) Refresh(ctx context.Context, id string, viewer libraries.Viewer) (any, error) {
+	_, t, meaningOff, err := m.libraryOf(ctx, id, viewer)
 	if err != nil {
 		return nil, err
 	}
@@ -846,7 +862,7 @@ func (m *Module) Refresh(id string, viewer libraries.Viewer) (any, error) {
 	} else {
 		m.Schedule(id, 0)
 	}
-	return m.Overview(id, viewer, true)
+	return m.Overview(ctx, id, viewer, true)
 }
 
 // background is the context the work a route starts runs in.

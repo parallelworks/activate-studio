@@ -1,6 +1,7 @@
 package libraries
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -307,8 +308,8 @@ type NameTarget struct {
 // their name for the main library or a deployment library is everyone's.
 // Anyone else's is their own, as is every name for a library of theirs or
 // one shared with them.
-func (r *Registry) NameTargetOf(id, primaryLabel string, viewer Viewer, admin bool) (NameTarget, error) {
-	l, err := r.Get(id, primaryLabel, viewer)
+func (r *Registry) NameTargetOf(ctx context.Context, id, primaryLabel string, viewer Viewer, admin bool) (NameTarget, error) {
+	l, err := r.Get(ctx, id, primaryLabel, viewer)
 	if err != nil {
 		return NameTarget{}, err
 	}

@@ -59,11 +59,13 @@ function CloseButton() {
   return <PopoverClose render={<Button variant="secondary" size="sm" />}>Close</PopoverClose>
 }
 
-function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing, canSync }: {
+function IndexPanel({ trigger, idx, gufi, stats, statsWhy, onSync, syncing, canSync }: {
   trigger: ReactElement
   idx: IndexStatus | null
   gufi: boolean | null
   stats: { files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[]; lib?: string } | null
+  /** Why the counts were refused, as the server said it, or null. */
+  statsWhy: string | null
   onSync: () => void
   syncing: boolean
   /** The viewer may sync the main library, and stop its jobs. */
@@ -86,7 +88,7 @@ function IndexPanel({ trigger, idx, gufi, stats, onSync, syncing, canSync }: {
   // A row marked in its last field is a library's, indented under the total.
   const rows: [string, string, Dot | null, boolean?, ReactNode?][] = [
     ['GUFI engine', gufi === null ? 'checking…' : gufi ? 'available' : 'unavailable (search falls back to grep)', gufi === null ? 'off' : gufi ? 'ok' : 'warn'],
-    ['Indexed', stats?.files ? `${plural(stats.files, 'file')} in ${plural(stats.dirs ?? 0, 'directory', 'directories')}, ${gb}${stats.libraries ? `, across ${stats.libraries.length} libraries` : ''}` : idx?.indexed === false ? 'not indexed yet' : 'loading…', null],
+    ['Indexed', stats?.files ? `${plural(stats.files, 'file')} in ${plural(stats.dirs ?? 0, 'directory', 'directories')}, ${gb}${stats.libraries ? `, across ${stats.libraries.length} libraries` : ''}` : statsWhy ?? (idx?.indexed === false ? 'not indexed yet' : 'loading…'), statsWhy ? 'warn' : null],
     ...(stats?.libraries ?? []).map(l => [libraryLabel(statLib(l), signIn), l.available ? `${plural(l.files ?? 0, 'file')} in ${plural(l.dirs ?? 0, 'directory', 'directories')}` : (l.error ?? 'not available'), l.available ? 'ok' : 'warn', true,
       <LibraryLabel library={statLib(l)} />] as [string, string, Dot | null, boolean, ReactNode]),
     ...(last ? [['Last build', `${jobOutcome(last)}${last.finishedAt ? ` ${ago(last.finishedAt)}` : ''}`, last.state === 'done' ? 'ok' : 'warn'] as [string, string, Dot | null]] : []),
@@ -425,11 +427,20 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   // health and counts without asking the server again.
   const [lib, setLib] = useState(currentLibrary)
   const statsPath = withLibrary('/api/kb/stats')
+  // Why the counts were refused by the shared library's folder permissions
+  // (on, or not known), so the panel says that, not loading; any other
+  // error is as before.
+  const [statsWhy, setStatsWhy] = useState<string | null>(null)
   useWatch<KbStats>(statsPath, 60_000, true, s => {
     // An answer for a library no longer selected is dropped.
-    if (lib === currentLibrary()) { setStats({ ...s, lib }); share({ stats: s }) }
+    if (lib === currentLibrary()) { setStats({ ...s, lib }); setStatsWhy(null); share({ stats: s }) }
     done('stats')
-  }, () => done('stats'))
+  }, e => {
+    const b = e.body as { error?: unknown; folderPermissions?: unknown } | undefined
+    const said = b?.error
+    if (b?.folderPermissions === true && (e.status === 403 || e.status === 503) && typeof said === 'string' && lib === currentLibrary()) { setStats(null); setStatsWhy(said) }
+    done('stats')
+  })
   const takeWho = (w: WhoAmI) => {
     setWho(w); share({ authEnabled: !!w.authEnabled })
     // A sign-in that ended while the page was open, on a Studio that
@@ -650,6 +661,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
           idx={idx}
           gufi={gufi}
           stats={stats}
+          statsWhy={statsWhy}
           onSync={() => { void sync() }}
           syncing={syncing}
           canSync={canSync}
