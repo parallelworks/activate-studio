@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -378,5 +380,76 @@ func TestStopIsForTheTurnThatRuns(t *testing.T) {
 	until(t, "the turns to end", func() bool { return !m.following(c.ID) })
 	if got, _ := thread(m, c.ID); got != "one | Stopped. | two | Second." {
 		t.Errorf("chat: %s", got)
+	}
+}
+
+// A message that waits for its turn is watched by its session's status
+// alone: read from the end of the session's transcript (its last item,
+// pictures by reference), or where piko has no transcript, from the
+// session with its pictures by reference; never the whole session, every
+// picture's data with it, each time it is looked at.
+func TestAWaitingMessageIsWatchedByItsSessionsStatusAlone(t *testing.T) {
+	for _, transcript := range []bool{true, false} {
+		f := &fakePW{}
+		m, base := pwModule(t, f, nil)
+		m.pw.waitCheck = 30 * time.Millisecond
+		queues(f)
+		var reads []string
+		status := func() string {
+			s, _ := f.detail["status"].(string)
+			return s
+		}
+		answer := func(w http.ResponseWriter, v any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		f.mu.Lock()
+		f.routes["GET /v1/sessions/s1"] = func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			reads = append(reads, "session?"+r.URL.RawQuery)
+			d := map[string]any{"id": "s1", "lastSeq": f.seq, "status": status(), "history": []any{}}
+			f.mu.Unlock()
+			answer(w, d)
+		}
+		if transcript {
+			f.routes["GET /v1/sessions/s1/transcript"] = func(w http.ResponseWriter, r *http.Request) {
+				f.mu.Lock()
+				reads = append(reads, "transcript?"+r.URL.RawQuery)
+				d := map[string]any{"tail": map[string]any{"id": "s1", "status": status(), "history": []any{}}, "older": []any{}}
+				f.mu.Unlock()
+				answer(w, d)
+			}
+		}
+		f.mu.Unlock()
+		c := m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Site: "local", Session: "s1", Workspace: "/w"})
+		say(t, base, directMachine, "one")
+		say(t, base, directMachine, "two")
+		// What a send reads is its own; what follows, while the second
+		// waits, is the watch's.
+		f.mu.Lock()
+		sent := len(reads)
+		f.mu.Unlock()
+		time.Sleep(5 * m.pw.waitCheck)
+		f.mu.Lock()
+		waited := slices.Clone(reads[sent:])
+		f.mu.Unlock()
+		answerTurn(f, "tn1", "First.", "")
+		until(t, "the waiting to end", func() bool { return !m.following(c.ID) })
+		if got, _ := thread(m, c.ID); got != "one | First. | two" {
+			t.Errorf("transcript %v: chat: %s", transcript, got)
+		}
+		if len(waited) == 0 {
+			t.Errorf("transcript %v: the waiting message was not looked at", transcript)
+		}
+		for _, read := range waited {
+			what, query, _ := strings.Cut(read, "?")
+			q, _ := url.ParseQuery(query)
+			switch {
+			case what == "transcript" && transcript && q.Get("tail") == "1" && q.Get("older") == "omit" && q.Get("previews") == "refs":
+			case what == "session" && !transcript && q.Get("previews") == "refs":
+			default:
+				t.Errorf("transcript %v: looked at by %q (all: %q)", transcript, read, waited)
+			}
+		}
 	}
 }
