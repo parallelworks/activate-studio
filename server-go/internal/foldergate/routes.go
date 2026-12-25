@@ -415,6 +415,7 @@ var Routes = map[string]Entry{
 	"GET /api/chat/pwcode/signin":                                      {},
 	"GET /api/chat/pwcode/signin/device":                               {},
 	"GET /api/chat/pwcode/starting":                                    {},
+	"POST /api/chat/pwcode/starting/end":                               {},
 	"GET /api/chat/pwcode/signin/now":                                  {},
 	"GET /api/chat/pwcode/start":                                       {},
 	"GET /api/chat/pwcode/start/machines/{machine}/directories":        {},

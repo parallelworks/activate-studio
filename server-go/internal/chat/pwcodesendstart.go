@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -12,27 +13,31 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
-// A message or steer sent to this computer's piko while its daemon is not
-// running (its connection refused, or no socket) starts the daemon and
-// waits for it, as a chat on an endpoint does, on a Studio of one only: the
-// daemon is the local account's, which the Studio already starts for a new
-// chat. pwcode's EnsureDaemon decides whether one may run (Stop using the
-// pw CLI, a daemon on another platform, the Studio's own beside it) and
-// starts one for every caller at once.
+// A message, steer or picture sent to this computer's piko while its
+// daemon is not running (its connection refused, or no socket) starts the
+// daemon and waits for it, as a chat on an endpoint does, on a Studio of
+// one only: the daemon is the local account's, which the Studio already
+// starts for a new chat. pwcode's EnsureDaemon decides whether one may run
+// (Stop using the pw CLI, a daemon on another platform, the Studio's own
+// beside it) and starts one for every caller at once.
 //
-//   - A message is sent once more, as it was (its body, sendId and
-//     pictures), once the daemon answers. Only where nothing went out: a
-//     reset or a timeout after the connection was made keeps its words.
+//   - A message, or a picture, is sent once more, as it was (its body,
+//     sendId and pictures), once the daemon answers. Only where nothing
+//     went out: a reset or a timeout after the connection was made keeps
+//     its words.
 //   - A steer is not sent again as a steer: the turn it was for ended with
 //     the daemon. It is refused with notRunningCode and words that say so;
 //     piko's view, given a refused steer, sends the same text as its next
 //     message, to the daemon now running (a client of the route alone sees
 //     the refusal).
 //   - The wait has a bound (sendStartWait); the page asks whether piko is
-//     starting (GET /api/chat/pwcode/starting) and says so meanwhile. Stop
-//     on the session ends the wait, and the message is not sent.
-//   - A page that goes away meanwhile ends the wait too: nothing is sent,
-//     and the chat keeps the message as not sent, with Retry.
+//     starting (GET /api/chat/pwcode/starting) and says so meanwhile, with
+//     Do not send (POST /api/chat/pwcode/starting/end), which ends every
+//     wait of the session; the sends are not sent, and what is sent to the
+//     session for the same start after it is not sent either (holdSends).
+//     Stop on the session ends them too.
+//   - A page that goes away meanwhile ends its wait: nothing is sent, and
+//     the chat keeps the message as not sent, with Retry.
 //   - A daemon that starts and stops at once is started once for a
 //     message, and the message is sent once more at most.
 
@@ -65,10 +70,10 @@ func (m *Module) startsForSend(t *pwTarget) bool {
 }
 
 // sendsWork is whether key sends the person's words to the session: a
-// message, or a steer (the main turn's or a subagent's).
+// message, a steer (the main turn's or a subagent's), or a picture for one.
 func sendsWork(key string) bool {
 	switch key {
-	case "POST /messages", "POST /direction", "POST /subagents/{sub}/messages", "POST /subagents/{sub}/direction":
+	case "POST /messages", "POST /direction", "POST /subagents/{sub}/messages", "POST /subagents/{sub}/direction", "POST /images":
 		return true
 	}
 	return false
@@ -81,16 +86,32 @@ func (m *Module) startForSend(ctx context.Context, session string) (why string, 
 	wctx, cancel := context.WithTimeout(ctx, sendStartWait)
 	defer cancel()
 	w := &startWait{cancel: cancel}
-	m.pw.sendStarts.Store(session, w)
+	m.pw.startsMu.Lock()
+	if m.pw.notSending[session] {
+		m.pw.startsMu.Unlock()
+		return waitEndedWhy, false
+	}
+	if m.pw.sendStarts == nil {
+		m.pw.sendStarts = map[string][]*startWait{}
+	}
+	m.pw.sendStarts[session] = append(m.pw.sendStarts[session], w)
+	m.pw.startsMu.Unlock()
 	m.pw.starting.Add(1)
 	defer func() {
 		m.pw.starting.Add(-1)
-		m.pw.sendStarts.CompareAndDelete(session, w)
+		m.pw.startsMu.Lock()
+		left := slices.DeleteFunc(m.pw.sendStarts[session], func(o *startWait) bool { return o == w })
+		if len(left) == 0 {
+			delete(m.pw.sendStarts, session)
+		} else {
+			m.pw.sendStarts[session] = left
+		}
+		m.pw.startsMu.Unlock()
 	}()
 	_, err := pwSites().Daemon.EnsureDaemon(wctx)
 	switch {
 	case w.stopped.Load():
-		return "Stopped before piko started, so this was not sent.", false
+		return waitEndedWhy, false
 	case ctx.Err() != nil:
 		return "The page went away before piko started, so this was not sent.", true
 	case err == nil:
@@ -111,17 +132,69 @@ func (m *Module) startForSend(ctx context.Context, session string) (why string, 
 // sent for.
 const pikoNotStartedForSend = "piko did not start on this computer, so this was not sent. Check that pw runs in a terminal, then try again; the Studio's log has what pw said."
 
-// stopWaitingSend ends a send to session waiting for the daemon, as Stop on
-// it does: true where one was.
+// waitEndedWhy is a send whose wait for piko was ended (Do not send, or
+// Stop on the session) before piko started.
+const waitEndedWhy = "Not sent: the wait for piko to start was ended."
+
+// stopWaitingSend ends every send to session waiting for the daemon (two
+// windows can each have one): true where one was.
 func (m *Module) stopWaitingSend(session string) bool {
-	v, ok := m.pw.sendStarts.Load(session)
-	if !ok {
-		return false
+	m.pw.startsMu.Lock()
+	ws := slices.Clone(m.pw.sendStarts[session])
+	m.pw.startsMu.Unlock()
+	for _, w := range ws {
+		w.stopped.Store(true)
+		w.cancel()
 	}
-	w := v.(*startWait)
-	w.stopped.Store(true)
-	w.cancel()
-	return true
+	return len(ws) > 0
+}
+
+// endSendWait is the page's Do not send: it ends every send to the session
+// (machine and session in the body) that waits for piko to start, which is
+// then not sent. Nothing else: a turn that runs is not stopped.
+func (m *Module) endSendWait(w http.ResponseWriter, r *http.Request) error {
+	rb, err := reqbody.ReadUpTo(r, reqbody.Limit)
+	if err != nil {
+		return writeProblem(w, http.StatusBadRequest, apiMessage(err))
+	}
+	body, _ := jsonv.Decode(rb.Raw)
+	machine, session := jsonv.Str(jsonv.Path(body, "machine")), jsonv.Str(jsonv.Path(body, "session"))
+	if machine == "" || session == "" {
+		return writeProblem(w, http.StatusBadRequest, "Name the machine and the session.")
+	}
+	at := machine + "/" + session
+	ended := m.stopWaitingSend(at)
+	if ended {
+		m.holdSends(at)
+	}
+	return reqbody.OK(w, reqbody.O("ended", ended))
+}
+
+// holdSends refuses what is sent to the session at (machine and id) for
+// piko to start, as not sent, until the start the ended sends waited for
+// ends (bounded as they were): piko's view sends a steer it was refused
+// on as a message, which Do not send covers too. Once piko runs, a send
+// goes as before.
+func (m *Module) holdSends(at string) {
+	m.pw.startsMu.Lock()
+	if m.pw.notSending == nil {
+		m.pw.notSending = map[string]bool{}
+	}
+	held := !m.pw.notSending[at]
+	m.pw.notSending[at] = true
+	m.pw.startsMu.Unlock()
+	if !held {
+		return
+	}
+	daemon := pwSites().Daemon
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), sendStartWait)
+		_, _ = daemon.EnsureDaemon(ctx)
+		cancel()
+		m.pw.startsMu.Lock()
+		delete(m.pw.notSending, at)
+		m.pw.startsMu.Unlock()
+	}()
 }
 
 // notRunningProblem answers a message or steer not sent as piko was not
@@ -190,7 +263,9 @@ func (m *Module) startedForSend(ctx context.Context, w http.ResponseWriter, c *c
 		return true, nil
 	case why != "":
 		return true, notRunningProblem(w, why)
-	case key != "POST /messages":
+	case key != "POST /messages" && key != "POST /images":
+		// A steer, or a subagent's message: what it was for ended with
+		// the daemon.
 		return true, notRunningProblem(w, steerNotSentWhy)
 	}
 	return false, nil

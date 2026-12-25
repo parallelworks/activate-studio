@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,15 +22,16 @@ import (
 // With come, the daemon comes up on the socket as pw starts it; once,
 // it stops again after its first answer.
 type stoppedPiko struct {
-	m      *Module
-	base   string
-	f      *fakePW
-	conv   string
-	dir    string
-	sock   string
-	mu     sync.Mutex
-	bodies []map[string]any
-	steers int
+	m        *Module
+	base     string
+	f        *fakePW
+	conv     string
+	dir      string
+	sock     string
+	mu       sync.Mutex
+	bodies   []map[string]any
+	steers   int
+	pictures int
 }
 
 func newStoppedPiko(t *testing.T, come, once bool) *stoppedPiko {
@@ -52,6 +54,12 @@ func newStoppedPiko(t *testing.T, come, once bool) *stoppedPiko {
 			n := len(p.bodies)
 			p.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"turnId": "tn" + string(rune('0'+n)), "queued": false})
+		},
+		"POST /v1/sessions/s1/images": func(w http.ResponseWriter, r *http.Request) {
+			p.mu.Lock()
+			p.pictures++
+			p.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"path": "/tmp/s1-1.png"})
 		},
 		"POST /v1/sessions/s1/direction": func(w http.ResponseWriter, r *http.Request) {
 			p.mu.Lock()
@@ -243,11 +251,72 @@ func TestStopWhileAMessageWaitsForPikoEndsItNotSent(t *testing.T) {
 		t.Fatalf("stop: %d", code)
 	}
 	out := <-done
-	if out["status"] != http.StatusServiceUnavailable || out["code"] != notRunningCode || out["detail"] != "Stopped before piko started, so this was not sent." {
+	if out["status"] != http.StatusServiceUnavailable || out["code"] != notRunningCode || out["detail"] != waitEndedWhy {
 		t.Fatalf("the message: %v", out)
 	}
 	if got, _ := p.sent(); len(got) != 0 {
 		t.Errorf("sent %v", got)
+	}
+}
+
+// Do not send ends every send to the session that waits for piko (two
+// windows can each have one): neither goes, then or once piko runs. The
+// route stops no turn.
+func TestDoNotSendEndsEveryWaitOfTheSession(t *testing.T) {
+	p := newStoppedPiko(t, false, false)
+	done := make(chan map[string]any, 2)
+	for i, text := range []string{"from one window", "from another"} {
+		go func() {
+			code, out := p.post(t, context.Background(), "/messages", `{"text":"`+text+`","sendId":"1766700000009-0.`+strconv.Itoa(i)+`"}`)
+			if out == nil {
+				out = map[string]any{}
+			}
+			out["status"] = code
+			done <- out
+		}()
+	}
+	until(t, "both to wait", func() bool {
+		p.m.pw.startsMu.Lock()
+		defer p.m.pw.startsMu.Unlock()
+		return len(p.m.pw.sendStarts[directMachine+"/s1"]) == 2
+	})
+	code, out, _ := send(t, http.MethodPost, p.base+"/api/chat/pwcode/starting/end", `{"machine":"`+directMachine+`","session":"s1"}`)
+	if code != 200 || out["ended"] != true {
+		t.Fatalf("do not send: %d %v", code, out)
+	}
+	for range 2 {
+		if out := <-done; out["status"] != http.StatusServiceUnavailable || out["code"] != notRunningCode || out["detail"] != waitEndedWhy {
+			t.Fatalf("a message: %v", out)
+		}
+	}
+	// piko's view sends a steer it was refused on as a message: while the
+	// same start goes on, that is not sent either, and starts nothing.
+	at := time.Now()
+	if code, out := p.post(t, context.Background(), "/messages", `{"text":"a steer sent on","sendId":"1766700000009-0.7"}`); code != http.StatusServiceUnavailable || out["detail"] != waitEndedWhy || time.Since(at) > 2*time.Second {
+		t.Fatalf("sent on: %d %v in %v", code, out, time.Since(at))
+	}
+	if got, _ := p.sent(); len(got) != 0 || p.starts() != 1 {
+		t.Errorf("sent %v, pw started %d times", got, p.starts())
+	}
+	// With nothing waiting, it ends nothing, and asks the daemon nothing.
+	if code, out, _ := send(t, http.MethodPost, p.base+"/api/chat/pwcode/starting/end", `{"machine":"`+directMachine+`","session":"s1"}`); code != 200 || out["ended"] != false {
+		t.Fatalf("again: %d %v", code, out)
+	}
+}
+
+// A picture attached while piko is not running starts it and is saved
+// with the session once it runs, as a message is sent.
+func TestAPictureToPikoNotRunningStartsIt(t *testing.T) {
+	p := newStoppedPiko(t, true, false)
+	code, out := p.post(t, context.Background(), "/images", `{"seq":1,"mime":"image/png","data":"iVBORw0KGgo="}`)
+	if code != 200 || out["path"] == nil {
+		t.Fatalf("the picture: %d %v", code, out)
+	}
+	p.mu.Lock()
+	n := p.pictures
+	p.mu.Unlock()
+	if n != 1 || p.starts() != 1 {
+		t.Errorf("saved %d times, pw started %d times", n, p.starts())
 	}
 }
 

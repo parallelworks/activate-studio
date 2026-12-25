@@ -218,6 +218,7 @@ func (m *Module) pwcodeProxyRoutes(h func(pattern string, fn func(http.ResponseW
 	h("GET /api/pwcode-feed/machines/{machine}/sessions/{id}/events", m.codeFeed)
 	h("GET /api/chat/pwcode/{id}/machine", m.codeMachine)
 	h("GET /api/chat/pwcode/starting", m.pikoStarting)
+	h("POST /api/chat/pwcode/starting/end", m.endSendWait)
 	h("GET /api/code/sessions", m.codeListing)
 	h("POST /api/chat/pwcode/{id}/follow", m.codeFollow)
 	h("POST /api/chat/pwcode/names", m.codeNames)
