@@ -15,6 +15,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/harness"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
 // The messages a person sends while a new chat is made wait for its first
@@ -846,4 +847,84 @@ func short(l []string) []string {
 		out[i] = s
 	}
 	return out
+}
+
+// A refused steer whose next send goes to piko, gone from this computer:
+// it stands once, as piko's refusal says, with Install, whether the page
+// sent it at once or the chat had kept it as not sent and its Retry went;
+// never as not sent and refused both.
+func TestARefusedSteerSentToPikoGoneStandsOnceAsPikosRefusal(t *testing.T) {
+	long := "LONG " + strings.Repeat("x ", 60000) + "END"
+	for _, tc := range []string{"sent at once", "kept, then Retry"} {
+		t.Run(tc, func(t *testing.T) {
+			dir := t.TempDir()
+			m, base, gw := pwModuleOn(t, http.NotFoundHandler(), map[string]string{
+				"PW_CODE_SOCKET": dir + "/none.sock", "PW_CLI": dir + "/pw", "CHAT_MODEL_WINDOWS": `{"test-model":30000}`,
+			})
+			m.pw.mu.Lock()
+			m.pw.queueGrace = 50 * time.Millisecond
+			m.pw.mu.Unlock()
+			gw.load([]reply{text("the first reply"), text("Done.")})
+			studio := map[string]any{"model": "test-model", "conversationId": "c1", "engine": engineStudio}
+			with := func(extra map[string]any) map[string]any {
+				b := map[string]any{}
+				for k, v := range studio {
+					b[k] = v
+				}
+				for k, v := range extra {
+					b[k] = v
+				}
+				return b
+			}
+			post(t, base, with(map[string]any{"userMessageId": "u1", "messages": []any{userMsg("message 1")}}))
+			first := lastReplyID(t, m, "c1")
+			end := m.Conv.BeginAnswer("c1")
+			if code, out, _ := send(t, http.MethodPost, base+"/api/chat/steer", `{"conversationId":"c1","id":"q1","text":"`+long+`"}`); code != 200 || out["queued"] != true {
+				t.Fatalf("steer: %d %v", code, out)
+			}
+			if sse := post(t, base, with(map[string]any{"userMessageId": "u3", "parentMessageId": first,
+				"messages": []any{userMsg("message 1"), replyMsg("the first reply"), userMsg("message 3")}})); !strings.Contains(sse, "event: steer_refused") {
+				t.Fatalf("not refused: %.300s", sse)
+			}
+			end()
+			reply := lastReplyID(t, m, "c1")
+			history := []any{userMsg("message 1"), replyMsg("the first reply"), userMsg("message 3"), replyMsg("Done."), userMsg(long)}
+			toPiko := map[string]any{"engine": enginePWCode, "messages": history}
+			if tc == "kept, then Retry" {
+				time.Sleep(150 * time.Millisecond)
+				settle(m)
+				for _, mm := range reloaded(t, base, "c1") {
+					if mm["content"] == strings.TrimSpace(long) && (mm["error"] != conversations.NotSentNote || mm["install"] != nil) {
+						t.Fatalf("kept, it reads %q, install %v", mm["error"], mm["install"])
+					}
+				}
+				c := m.Conv.Get("c1")
+				toPiko["parentMessageId"] = deref(c.Messages[len(c.Messages)-1].ParentID)
+			} else {
+				toPiko["parentMessageId"] = reply
+			}
+			toPiko["userMessageId"] = "u7"
+			if sse := post(t, base, with(toPiko)); !strings.Contains(sse, `"pikoGone":true`) || !strings.Contains(sse, `"install":true`) {
+				t.Fatalf("piko did not refuse it: %.300s", sse)
+			}
+			time.Sleep(150 * time.Millisecond)
+			settle(m)
+			n := 0
+			for _, mm := range reloaded(t, base, "c1") {
+				if mm["content"] != strings.TrimSpace(long) {
+					if mm["install"] != nil {
+						t.Errorf("%.40q has install", mm["content"])
+					}
+					continue
+				}
+				n++
+				if mm["error"] != pwcode.PikoGone || mm["install"] != true {
+					t.Errorf("it reads %q, install %v; want piko's refusal with install", mm["error"], mm["install"])
+				}
+			}
+			if n != 1 {
+				t.Errorf("it stands %d times", n)
+			}
+		})
+	}
 }
