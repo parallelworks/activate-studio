@@ -417,7 +417,7 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 		}
 		b.WriteString(scope + "\n\n")
 	}
-	before := contextBetween(c, link.LastMessage, "", turnIDs...)
+	before := contextBetween(c, forHarness, link.LastMessage, "", turnIDs...)
 	if before == "" && b.Len() > 0 {
 		before = "The person's message:\n\n"
 	}
