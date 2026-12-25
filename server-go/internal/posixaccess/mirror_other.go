@@ -109,6 +109,10 @@ func Named(context.Context, *Report) {}
 // GufiPrograms are the GUFI programs people run themselves on the index.
 var GufiPrograms = []string{"gufi_query", "gufi_sqlite3"}
 
+// GufiChangeable is Linux's: elsewhere no loader is run to list what a
+// program loads.
+func GufiChangeable(string) string { return "" }
+
 // RunnableByAll is Linux's: elsewhere no index is read by people's own
 // accounts.
 func RunnableByAll(dir string) string { return errNotHere.Error() }
