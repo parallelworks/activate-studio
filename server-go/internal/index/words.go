@@ -19,6 +19,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
@@ -637,7 +638,7 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 	if !extract.Of(entry, abs, f.st) || !stillListed(abs, f, o) {
 		return "", false
 	}
-	b, err := os.ReadFile(entry)
+	b, err := cacheentry.Read(entry)
 	if err != nil {
 		return "", false
 	}

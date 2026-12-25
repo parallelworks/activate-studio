@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/semanticmap"
 )
@@ -35,15 +36,30 @@ const pruneAllEvery = time.Hour
 // pruneCaches prunes the extract, preview and model caches of the folder
 // rel, and of every folder below it where deep.
 func (ix *Indexer) pruneCaches(ctx context.Context, rel string, deep bool) {
+	// The first tidy of the whole extract cache compresses the entries
+	// written before compression (extract.CompressEntry), once: a marker
+	// file says it is done, so later tidies read no entry. A tidy cut
+	// short by ctx leaves no marker, so the next one finishes the job.
+	marker := filepath.Join(ix.P.ExtractCache, compressedMarker)
+	compress := rel == "" && deep && !exists(marker)
+	ix.pruneCache(ctx, ix.P.ExtractCache, ".txt", rel, deep, compress)
+	if compress && ctx.Err() == nil {
+		if f, err := os.Create(marker); err == nil {
+			f.Close()
+		}
+	}
 	made := kb.Roots{IndexBase: ix.P.IndexBase}.Renderings("")
-	ix.pruneCache(ctx, ix.P.ExtractCache, ".txt", rel, deep)
-	ix.pruneCache(ctx, filepath.Join(made, "office"), ".pdf", rel, deep)
-	ix.pruneCache(ctx, filepath.Join(made, "models"), ".json", rel, deep)
+	ix.pruneCache(ctx, filepath.Join(made, "office"), ".pdf", rel, deep, false)
+	ix.pruneCache(ctx, filepath.Join(made, "models"), ".json", rel, deep, false)
 }
 
+// compressedMarker is the file in the extract cache that says its entries
+// from before compression have been compressed.
+const compressedMarker = ".compressed"
+
 // pruneCache removes cache entries whose source file no longer exists,
-// until ctx ends.
-func (ix *Indexer) pruneCache(ctx context.Context, cacheRoot, kind, rel string, deep bool) {
+// compressing those it keeps where compress is set, until ctx ends.
+func (ix *Indexer) pruneCache(ctx context.Context, cacheRoot, kind, rel string, deep, compress bool) {
 	var walk func(dir, rel string)
 	walk = func(dir, rel string) {
 		if ctx.Err() != nil {
@@ -97,6 +113,9 @@ func (ix *Indexer) pruneCache(ctx context.Context, cacheRoot, kind, rel string, 
 				keep = age < time.Hour
 			case kind == ".txt" && strings.HasSuffix(e.Name(), ".txt"):
 				keep = hasSource(e.Name())
+				if keep && compress {
+					extract.CompressEntry(abs)
+				}
 			case kind == ".pdf" && strings.HasSuffix(e.Name(), ".pdf"):
 				base := filepath.Join(ix.P.KBRoot, filepath.Dir(childRel), strings.TrimSuffix(e.Name(), ".pdf"))
 				for _, ext := range []string{".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".odt", ".odp", ".ods"} {

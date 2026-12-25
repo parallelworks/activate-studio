@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { brotliDecompressSync } from 'node:zlib'
 import {
   KB_ROOT, EXTRACT_CACHE, EXCLUDE_DIRS, EXCLUDE_FILE_SUFFIXES,
   TEXT_SUFFIXES, EXTRACTED_SUFFIXES, IMAGE_SUFFIXES, MODEL_SUFFIXES, MAX_PREVIEW_BYTES,
@@ -11,6 +12,24 @@ import { PROVENANCE_PREFIX } from './preextract.js'
  *  content: a downmark entry carries it after the provenance line, so
  *  skipping that line skips it; another entry has it as its first line. */
 const STAMP_PREFIX = '<!-- studio source '
+
+/** An extract cache entry's text. The Go server writes the text after the
+ *  stamp line brotli-compressed when that saves space, and says so on the
+ *  line: `<!-- studio source <size> <mtime> <ctime> <sha256> br <length> -->`
+ *  (cacheentry.go). The line itself stays plain. An encoding this version
+ *  does not know reads as no text. */
+export function decodeEntry(b: Buffer): string | null {
+  const nl = b.indexOf(10)
+  const line = b.subarray(0, nl < 0 || nl > 512 ? 0 : nl).toString('utf8')
+  const at = line.indexOf(STAMP_PREFIX)
+  const end = at < 0 ? -1 : line.indexOf(' -->', at)
+  const f = end < 0 ? [] : line.slice(at + STAMP_PREFIX.length, end).trim().split(/\s+/)
+  if (f.length !== 6) return b.toString('utf8')
+  if (f[4] !== 'br') return null
+  // The plain entry it stands for: the stamp without the encoding.
+  const plain = line.slice(0, at + STAMP_PREFIX.length) + f.slice(0, 4).join(' ') + line.slice(end)
+  return plain + '\n' + brotliDecompressSync(b.subarray(nl + 1)).toString('utf8')
+}
 
 export interface KbEntry {
   name: string
@@ -130,8 +149,8 @@ export interface FileContent {
 export async function cachedText(rel: string, cacheRoot: string = EXTRACT_CACHE): Promise<{ content: string; truncated: boolean; format: 'markdown' | 'text' } | null> {
   const file = resolveKb(rel + '.txt', cacheRoot) // refuses a path that leaves the cache
   try {
-    const raw = await fs.readFile(file, 'utf8')
-    if (!raw.trim()) return null
+    const raw = decodeEntry(await fs.readFile(file))
+    if (raw === null || !raw.trim()) return null
     // The provenance line is metadata, not content: it decides how the
     // text is rendered and is then dropped from what the reader sees. A
     // stamp line of the entry's own is metadata too.
