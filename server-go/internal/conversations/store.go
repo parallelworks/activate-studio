@@ -875,7 +875,9 @@ func (s *Store) withUnanswered(c *Conversation) *Conversation {
 			parents[*m.ParentID] = true
 		}
 	}
-	studios := c.PWCode == nil
+	// A piko chat's session view gives its messages not sent their cards;
+	// one moved to the Studio's assistant is drawn as the Studio's are.
+	studios := c.PWCode == nil || c.Engine == "studio"
 	// A message kept as not sent after another of the person's not sent
 	// waited behind it, for a reply that failed: it was not sent, and was
 	// not stopped either.
