@@ -3418,6 +3418,10 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .code-chip:focus-visible, .code-setting-chip:focus-visible { outline: 2px solid var(--pw-link); outline-offset: 1px; }
 .code-chip[disabled], .code-setting-chip:is([disabled], [aria-disabled='true']) { opacity: .5; cursor: not-allowed; }
 .code-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A model its endpoint does not serve now: the mark after its name is
+   never cut, the name is. */
+.code-setting-chip.code-chip-gone { max-width: 18rem; }
+.code-chip-mark { flex: none; white-space: nowrap; }
 .code-chip-group { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-group-blocked { padding: 6px 8px; font-size: 12px; max-width: 20rem; }
 .code-chip-icon, .code-chip-caret { width: 12px; height: 12px; flex: none; }

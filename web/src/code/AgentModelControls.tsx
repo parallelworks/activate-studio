@@ -3,7 +3,8 @@ import { Combobox } from '@parallelworks/ui'
 import { AllocationSelector, type BoundSetting, EffortPicker, useChat, useChatConfig } from '@parallelworks/ui/ai'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { describeError } from '../pwcode/describeError'
-import { type EndpointModels, endpointGroups, endpointLabel, refreshEndpointModels } from '../pwcode/endpoints'
+import { type EndpointModels, endpointGroups, endpointLabel, notServed, refreshEndpointModels } from '../pwcode/endpoints'
+import { NOT_OFFERED } from '../pwcode/modelGone'
 
 /** The platform's models, whose refresh reads piko's list again too. */
 function withEndpoints<P extends { refresh: () => void }>(p: P): P {
@@ -109,6 +110,10 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   const last = named.at(-1)
   const items = !groups.length ? named : last && !('items' in last) ? [...named.slice(0, -1), ...groups, last] : [...named, ...groups]
   const label = (model.value && endpointLabel(endpoints?.models ?? [], model.value, !!onEndpoint)) || picker.label
+  // An endpoint's model its endpoint's list, read just now, does not have
+  // is marked after its name, as the Studio marks a model it keeps that
+  // does not answer; the chat keeps it until the person picks another.
+  const gone = notServed(endpoints, model.value)
   return (
     <>
       <Combobox
@@ -131,8 +136,9 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
         aria-label={strings.modelPicker.choose}
         placeholder={strings.modelPicker.search}
         trigger={
-          <button type="button" data-testid="agents-model-chip" className="code-setting-chip">
+          <button type="button" data-testid="agents-model-chip" className={gone ? 'code-setting-chip code-chip-gone' : 'code-setting-chip'} {...(gone ? { 'data-gone': 'true' } : {})}>
             <span className="code-chip-label">{label}</span>
+            {gone && <span className="code-chip-mark">· {NOT_OFFERED}</span>}
             <ChevronDownIcon className="code-chip-caret" aria-hidden />
           </button>
         }

@@ -76,7 +76,8 @@ import { useSendNowProps } from './session/sendNow'
 import { noteMachineName } from './session/sendNowSupport'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
-import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
+import { endpointOf, EndpointStopNotice, fixedLineOf, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
+import { goneReplyOf, ModelGoneNotice } from './ModelGoneNotice'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
 import { useKeptWords, withKeptWords } from './keptWords'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
@@ -529,7 +530,17 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // own, listed or not (its endpoint may refuse the older key).
   const keyOlder = endpoints.models.some(m => m.endpoint === keyEntry && m.olderKey) || endpoints.failed.some(f => f.endpoint === keyEntry && f.olderKey)
   const keyOurs = keyOlder || endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
-  const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}) } : undefined), [keyEntry, keyOurs, keyOlder])
+  // The endpoint model the session was last on, also once another kind of
+  // model is picked: a reply on it that the endpoint did not serve says so
+  // still (modelGone.ts), with the entry's line where its list is fixed.
+  const [lastOnEndpoint, setLastOnEndpoint] = useState('')
+  useEffect(() => { if (keyEntry) setLastOnEndpoint(settings.model.value ?? '') }, [keyEntry, settings.model.value])
+  const goneId = keyEntry ? settings.model.value ?? '' : lastOnEndpoint
+  const goneFixed = fixedLineOf(endpoints, endpointOf(goneId))
+  const gone = useMemo(() => (goneId ? { id: goneId, fixed: goneFixed } : undefined), [goneId, goneFixed])
+  const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}), ...(gone ? { gone } : {}) } : gone ? { name: '', ours: false, gone } : undefined), [keyEntry, keyOurs, keyOlder, gone])
+  const goneReply = useMemo(() => goneReplyOf(messages, gone), [messages, gone])
+  const goneOurs = !!goneFixed && endpoints.models.some(m => m.endpoint === endpointOf(goneId) && m.ours)
   const kept = keptWords.kept
   // They belong to the reply running as piko took them back: a turn that
   // ended without its reply keeps them on that reply, by its id, also once
@@ -750,6 +761,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   )}
                   {noticeCard}
                   <EndpointStopNotice conversationId={conversationId} sessionId={sessionId} inComposer onRetry={send} />
+                  {!running && <ModelGoneNotice reply={goneReply} current={settings.model.value} ours={goneOurs} onRetry={send} />}
                   {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
                   {detail && <NotSent messages={unsent} send={sendInOrder} resend={resend} dismiss={dismiss} disabled={state.disabled} />}
