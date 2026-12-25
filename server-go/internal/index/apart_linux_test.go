@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -64,6 +65,10 @@ func TestApart(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			// The kernel ends the child with the thread that started it
+			// (Pdeathsig), so this one is kept until the child has ended.
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
 			args := []string{"-test.run=" + run, "-test.v", "-test.count=1"}
 			if testing.Short() {
 				args = append(args, "-test.short")
