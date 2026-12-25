@@ -57,8 +57,11 @@ type accessState struct {
 // dueRead is the read once the tree is in use, waiting for owner's own key.
 type dueRead struct{ owner, name string }
 
-// inUseReadTime is how long that read, run once the key is back, may take.
-const inUseReadTime = 2 * time.Minute
+// inUseReadTime is how long that read, run once the key is back, may take
+// (inUseReadSaid, on the card); a test shortens it.
+var inUseReadTime = 2 * time.Minute
+
+const inUseReadSaid = "two minutes"
 
 // turn is a lock whose wait ends with a context.
 type turn struct {
@@ -599,7 +602,12 @@ func (ix *Indexer) checkInUse(ctx context.Context) {
 func (ix *Indexer) readInUse(ctx context.Context, owner, name string, wait bool) {
 	dir, why := ix.PeopleGufi()
 	err := ix.App.Providers.SharedReadCheck(ctx, owner, dir, why, ix.P.GufiIndex)
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// No answer in its time, as where the person's login on the
+		// cluster hangs: said, so the card has its warning and Check again.
+		err = fmt.Errorf("The cluster did not answer in %s.", inUseReadSaid)
+	} else if ctx.Err() != nil {
+		// The Studio stops: the next start looks again.
 		return
 	}
 	var noKey *app.NoOwnKey

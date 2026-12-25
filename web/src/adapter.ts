@@ -189,7 +189,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
   // The second the Studio answered: a reply to this message stored at or
   // after it is this stream's (storedReply).
   const since = Date.parse(res.headers?.get('Date') ?? '')
-  if (!res.ok || !res.body) throw new Error(`chat stream: ${res.status} ${await res.text()}`)
+  if (!res.ok || !res.body) throw new Error(await streamRefusal(res))
   // The Studio keeps the message from here, sent or not.
   if (fromStart) {
     const last = [...req.messages].reverse().find(m => m.role === 'user')
@@ -721,4 +721,16 @@ export function createStudioAdapter(): ChatAdapter {
       downloadUrl: attachmentDownloadUrl,
     } as ChatAdapter['attachments'],
   }
+}
+
+/** What a stream the Studio did not open says: a refusal by the shared
+ *  library's folder permissions in its own words, which say what to do;
+ *  anything else as it always did. */
+async function streamRefusal(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '')
+  try {
+    const b = JSON.parse(text) as { error?: unknown; folderPermissions?: unknown } | null
+    if (b?.folderPermissions === true && typeof b.error === 'string' && b.error) return b.error
+  } catch { /* not JSON */ }
+  return `chat stream: ${res.status} ${text}`
 }

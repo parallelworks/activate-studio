@@ -1,4 +1,4 @@
-import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ModelNotOffered } from '../components/ModelNotOffered'
 import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
@@ -18,7 +18,8 @@ import { ComposerEngineSlot, useAnsweredByPWCode } from '../pwcode/NewChatModel'
 import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwCodeOwnModel, useHeldModelCount, useModelHeld } from '../pwcode/ownModel'
 import { takeHanded, onFirstMessage } from '../pwcode/firstMessage'
 import { NewChatTargetSlot } from '../pwcode/NewChatTarget'
-import { dropLibraryStart } from '../pwcode/newChatStart'
+import { dropLibraryStart, onStart, startOf } from '../pwcode/newChatStart'
+import { assistantClosed } from '../assistantFolders'
 import { CHAT_HERE_EVENT } from '../pwcode/chatHere'
 import { setNewChatEngine } from '../chatEngine'
 import { MentionPalette } from '../components/MentionPalette'
@@ -664,6 +665,11 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const hasLibraries = libraries.length > 1
   const [chatScope, setChatScope] = useChatScope(cfg.libraries)
   const libLabel = scopeLabel(libraries, chatScope, cfg.signIn)
+  // Where a message would read a library the assistant does not read now
+  // (the shared library while it follows its folders' permissions), the
+  // empty chat says so in place of its starters, which would be refused.
+  const startLibrary = useSyncExternalStore(onStart, () => startOf(null).library?.id)
+  const closed = assistantClosed(libraries, chatScope, startLibrary)
 
   const canvasRef = useRef<HTMLDivElement>(null)
   // The Persona and Scope buttons float over the top right of the thread,
@@ -755,7 +761,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       }}
       activeConversationId={activeId}
       config={{
-        suggestedPrompts: cfg.suggestedPrompts,
+        suggestedPrompts: closed ? [] : cfg.suggestedPrompts,
         LinkComponent,
         // The model picker's Manage link and the no-model empty state's button.
         extraLinks: { manageProviders: '#view=settings:access', addProvider: signedOut ? place || undefined : held && pwSignInFirst ? SIGN_PWCODE_IN : choose ? CHOOSE_MODEL : accountsHref(held ? undefined : signInFirst || stopped ? 'activate' : 'endpoint') },
@@ -785,6 +791,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
             feedbackPlaceholder: 'Tell the assistant what to do instead…',
           },
           emptyState: {
+            ...(closed ? { modernSubtitle: closed } : {}),
             noProvidersTitle: signedOut ? 'Sign in to chat' : stopped ? SIGN_IN_STOPPED : signInFirst && !held ? 'Sign in with ACTIVATE first' : held && pwSignInFirst ? 'Sign piko in first' : held ? HELD_TITLE : 'A model is needed',
             noProvidersBody: signedOut ? (place ? 'Each chat belongs to the person who started it.' : SIGN_IN_ELSEWHERE) : held && pwSignInFirst ? 'The one step it needs is over the message box.' : held ? (choose ? HELD_SAY : HELD_NONE_SAY) : noModelsBody(cfg, noCredential !== false),
             addProvider: signedOut ? 'Sign in' : held && pwSignInFirst ? 'Sign piko in' : choose ? 'Choose a model' : stopped ? SIGN_IN_AGAIN : 'Open Accounts',
@@ -882,7 +889,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
             </>) : (
               // Read live, so a theme toggle swaps a light and a dark icon.
               <EmptyChatBrand cfg={cfg} dark={effectiveTheme === 'dark'}>
-                <ChatEmptyState />
+                {/* It picks its starters as it mounts: drawn again as the line comes or goes. */}
+                <ChatEmptyState key={closed ? 'closed' : 'open'} />
                 <CarryOnLeave conversationId={null} open={openChat} />
               </EmptyChatBrand>
             )}

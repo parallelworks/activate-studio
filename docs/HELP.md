@@ -342,7 +342,7 @@ To turn it on:
 
 ##### What closes while it is on
 
-For everyone, administrators included, each saying why: the assistant and its tools, attachments, personas and label suggestions, and the Studio's MCP and harness tools; piko on the library; the meaning map; the move menu and the labels to add; Query's runs, saved queries and `/v1`; transfers, AGENTS.md, agents and past tasks. Only administrators change files. Search, the Library, My library and other libraries stay open. To use what is closed, turn the setting off.
+For everyone, administrators included, each saying why: the assistant and its tools, attachments, personas and label suggestions, and the Studio's MCP and harness tools; piko on the library; the meaning map; the move menu and the labels to add; Query's runs, saved queries and `/v1`; transfers, AGENTS.md, agents and past tasks. Only administrators change files. Search, the Library, My library and other libraries stay open. To use what is closed, turn the setting off. In the chat, before anything is typed, a line says the assistant does not read the shared library where the chat would read it, a piko chat started in it included, and no starters are offered; with other libraries, leave it out under **Scope** and the assistant reads them.
 
 ##### What each person sees
 
@@ -366,6 +366,7 @@ Where the setting or its index cannot be read at a start, only administrators op
 - **A record that differs only by the index folder's disk:** everyone can open the library now; the card says how to close it. **Keep it off** ends the warning on a Studio that never had it on.
 - **Looking in every database of the index:** wait; it opens by itself.
 - **Made for another main folder:** off for this one; **Remove it…** removes the old folder's index.
+- **Read as an administrator once it was in use, and what failed**, as when the cluster did not answer in two minutes: nothing is closed for it. **Check again** reads it as you now.
 
 ##### Groups
 

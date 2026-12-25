@@ -87,6 +87,10 @@ export interface PublicLibrary {
   nameSeenBy?: 'everyone' | 'shared' | 'you'
   /** The name it is shown by once the viewer's name for it is cleared. */
   nameBase?: string
+  /** On the shared library while the assistant does not read it for the
+   *  viewer (it follows its folders' permissions): the line the empty chat
+   *  shows where a message would read it, since one would be refused. */
+  assistantWhy?: string
 }
 /** How much of a library search by meaning covers; follows the depth. */
 export type MeaningLevel = 'off' | 'documents' | 'full' | 'whole'

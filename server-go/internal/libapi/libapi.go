@@ -109,6 +109,13 @@ func Register(mux *http.ServeMux, a *app.App) {
 			p := libraries.Public(s.forRequest(r, l))
 			p.FullExport = s.mayFullExport(r, l, v)
 			p.FullDownload = p.FullExport && !s.authEnabled(r)
+			if l.ID == libraries.PrimaryID && a.FolderGateOn() {
+				admin := false
+				if r != nil {
+					admin, _ = mainlib.AdminRequest(a, r)
+				}
+				p.AssistantWhy = foldergate.AssistantWhy(true, a.FolderState() == app.FoldersNotKnown, admin)
+			}
 			b, err := json.Marshal(p)
 			if err != nil {
 				return nil, err
