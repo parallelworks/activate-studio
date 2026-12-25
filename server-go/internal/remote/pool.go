@@ -982,6 +982,9 @@ type pending struct {
 	sent    time.Time
 	// wrote is closed once the request is written to the session.
 	wrote chan struct{}
+	// again: a person's reading made again after its session lost its
+	// folder (goneOnceKey); a second loss rests the account.
+	again bool
 }
 
 // answerSettle is how long an answer to a request waits for the request's
@@ -1517,6 +1520,11 @@ func (p *Pool) answer(ch *channel, line string) bool {
 	return true
 }
 
+// endHeld, where set, is called with the pool as a session's end is
+// noted, before what it means for the account is settled: tests hold the
+// end there.
+var endHeld atomic.Pointer[func(*Pool)]
+
 func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 	ch.mu.Lock()
 	if ch.dead {
@@ -1528,14 +1536,22 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 	// host's mark is set.
 	defer ch.markReady()
 	defer ch.sayFree()
+	// The session stays among the account's until what its end means is
+	// settled (a rest set, or none): a person's reading meanwhile waits
+	// for it, and opens no login (pickPerson).
+	defer func() {
+		p.mu.Lock()
+		p.dropLocked(id, ch)
+		p.mu.Unlock()
+	}()
 	waiting := ch.queue
 	ch.queue = nil
 	started := ch.started
 	stderr := ch.stderr
 	ch.mu.Unlock()
-	p.mu.Lock()
-	p.dropLocked(id, ch)
-	p.mu.Unlock()
+	if f := endHeld.Load(); f != nil {
+		(*f)(p)
+	}
 	said := ""
 	for _, l := range strings.Split(strings.TrimSpace(QuietStderr(stderr)), "\n") {
 		if l != "" {
@@ -1570,6 +1586,16 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 	ch.mu.Unlock()
 	if loud {
 		p.setRest(id, loginTooLoud(site))
+	}
+	if gone {
+		// A reading that lost its session's folder a second time is told
+		// to look at the folder (run), and the account rests.
+		for _, pd := range waiting {
+			if pd.again {
+				p.setRest(id, LoopFolderGone(site, folder))
+				break
+			}
+		}
 	}
 	loginErr := apierr.New(502, "%s", siteSaid(site, said))
 	if strings.HasSuffix(id, personChannel) && !started && !killed && !loud && !gone {
@@ -1872,8 +1898,14 @@ func (p *Pool) pickPerson(id, site, key string, me *turn) (*channel, <-chan stru
 	var fresh, stale []*channel
 	var opening *channel
 	young := 0
+	// ending: a session ended, or dropped for printing too much, whose
+	// end is not settled yet: it may rest the account, so no login is
+	// opened until it is (fail). A login that hung, a command past its
+	// limit and a retiring session rest nothing: another opens at once.
+	ending := false
 	for _, c := range p.channels[id] {
 		c.mu.Lock()
+		ending = ending || c.dead || (c.killed && c.loud)
 		gone := c.dead || c.killed || c.retiring
 		started, old := c.started, time.Since(c.born)
 		hung := !gone && !started && time.Since(c.heard) >= personOpenLimit
@@ -1943,7 +1975,7 @@ func (p *Pool) pickPerson(id, site, key string, me *turn) (*channel, <-chan stru
 		}
 		p.channels[id] = append(all, ch)
 	}
-	if opening == nil && young < p.poolMax {
+	if opening == nil && young < p.poolMax && !ending {
 		ch, err := p.open(id, site, key)
 		if err != nil {
 			if len(fresh)+len(stale) == 0 {
@@ -2068,7 +2100,7 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 	if err != nil {
 		return Result{}, err
 	}
-	pd := &pending{argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), id: requestID.Add(1), wrote: make(chan struct{})}
+	pd := &pending{argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), id: requestID.Add(1), wrote: make(chan struct{}), again: ctx.Value(goneOnceKey{}) != nil}
 	enc := make([]string, 0, len(argv)+len(hidden)+1)
 	if person {
 		enc = append(enc, "i"+strconv.FormatUint(pd.id, 10))
@@ -2175,9 +2207,9 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 			// A second time the folder is said to look at, and the
 			// account rests on the system.
 			if ctx.Value(goneOnceKey{}) != nil {
-				err := LoopFolderGone(site, lg.folder)
-				p.setRest(id, err)
-				return Result{}, err
+				// The account's rest is set as the session's end is
+				// settled (fail).
+				return Result{}, LoopFolderGone(site, lg.folder)
 			}
 			left := timeout - time.Since(start)
 			if left <= 0 {
