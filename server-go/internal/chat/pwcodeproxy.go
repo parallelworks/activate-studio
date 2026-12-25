@@ -616,12 +616,15 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	// A message or steer piko's view sends again under its name (sendId):
-	// one at a time, and a message the chat keeps already goes as it is,
-	// for the daemon's answer to the first, and is not kept again.
-	sendID, again := "", false
+	// one at a time. Once the checks below pass, a repeat gets the answer
+	// kept for the first; with none kept, a message the chat keeps already
+	// (the Studio restarted between) goes as it is, for the daemon's answer
+	// to the first, and is not kept again.
+	sendID, sendAt, again := "", "", false
 	if key == "POST /messages" || key == "POST /direction" {
 		if sendID = jsonv.String(jsonv.Path(body, "sendId")); sendID != "" {
-			release, err := m.oneSend(ctx, c.ID, sendID)
+			sendAt = sendKey(r, c, key, sendID)
+			release, err := m.oneSend(ctx, sendAt)
 			if err != nil {
 				return err
 			}
@@ -684,6 +687,11 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			if n, ok := jsonv.Num(jsonv.Path(d, "lastSeq")); ok {
 				lastSeq = int64(n)
 			}
+		}
+	}
+	if sendAt != "" {
+		if v, ok := m.answerKept(sendAt); ok {
+			return reqbody.OK(w, v)
 		}
 	}
 	route := "/v1/sessions/" + url.PathEscape(id) + suffix
@@ -790,6 +798,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		m.noteSteer(r, c, body, v)
 	case "POST /direction/withdraw":
 		m.steerWithdrawn(c, v)
+	}
+	if sendAt != "" && v != nil {
+		// Kept before release: a repeat waiting in oneSend finds it.
+		m.keepAnswer(sendAt, v)
 	}
 	if v == nil {
 		w.WriteHeader(http.StatusNoContent)
