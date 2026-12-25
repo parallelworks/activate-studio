@@ -165,6 +165,10 @@ type Updater struct {
 	idleStop   chan struct{}
 	changelogs changelogCache
 
+	// rollbackErr is the status's error where Roll back failed: the status
+	// says so while it is the error shown (RollbackFailed).
+	rollbackErr *string
+
 	// ownCopyNoted: the log has said once that this server runs from the
 	// copy kept beside the app, so it is kept.
 	ownCopyNoted bool
@@ -1114,6 +1118,9 @@ type Status struct {
 	Offline     bool                  `json:"offline"`
 	Previous    any                   `json:"previous"`
 	Reopen      bool                  `json:"reopen"`
+	// RollbackFailed: Error is why Roll back failed, which the page says
+	// beside Roll back, and the sidebar as Roll back failed.
+	RollbackFailed bool `json:"rollbackFailed,omitempty"`
 	// Deployment: a hosted deployment that updates itself (deployment.go).
 	Deployment bool `json:"deployment,omitempty"`
 	// AdminsOnly: the person asking may not update this Studio; Reason says
@@ -1171,6 +1178,7 @@ func (u *Updater) status() Status {
 		}
 		s.CommandNote = strp("This copy was installed from " + what + ", so it does not update itself. To update, run " + these + " in a terminal, then quit and reopen ACTIVATE Studio:")
 	}
+	s.RollbackFailed = u.rollbackErr != nil && u.st.Error == u.rollbackErr && u.st.State == "error"
 	if s.Error == nil {
 		s.Error = u.rollback
 	}
@@ -2223,16 +2231,21 @@ func (u *Updater) install(rel release, o installOpts) {
 		}
 		u.cleanUp()
 		u.fail(err)
-		if o.rollback && !isRefused(err) {
-			size := ""
-			if a, ok := rel.Assets[u.kit().asset]; ok && a.Size > 0 {
-				size = fmt.Sprintf(" (%.0f MB)", float64(a.Size)/1e6)
+		if o.rollback {
+			if !isRefused(err) {
+				size := ""
+				if a, ok := rel.Assets[u.kit().asset]; ok && a.Size > 0 {
+					size = " (" + sizeText(a.Size) + ")"
+				}
+				msg := fmt.Sprintf("Roll back could not download %s%s from the release server: %s. Nothing was changed; this version is still installed. Try again once this computer is online.", rel.Tag, size, plain(err))
+				if conn := netx.ConnectionProblem(err, "github.com", u.env); conn != "" {
+					msg = fmt.Sprintf("Roll back could not download %s%s: the release server could not be reached. %s Nothing was changed; this version is still installed.", rel.Tag, size, conn)
+				}
+				u.st.Error = &msg
 			}
-			msg := fmt.Sprintf("Rolling back downloads %s%s from the release server again, and the download failed: %s. This version is still installed; try again once this computer is online.", rel.Tag, size, plain(err))
-			if conn := netx.ConnectionProblem(err, "github.com", u.env); conn != "" {
-				msg = fmt.Sprintf("Rolling back downloads %s%s from the release server again, and it could not be reached. %s This version is still installed.", rel.Tag, size, conn)
-			}
-			u.st.Error = &msg
+			u.rollbackErr = u.st.Error
+			u.log("update: roll back to " + rel.Tag + " not done: " + *u.st.Error)
+			return
 		}
 		u.log("update to " + rel.Tag + " not installed: " + *u.st.Error)
 		return

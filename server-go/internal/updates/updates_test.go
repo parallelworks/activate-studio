@@ -132,6 +132,9 @@ type feed struct {
 	api     map[string]string
 	fail    int
 	apiHits []string
+	// down: the download addresses drop the connection, as with no
+	// network; the release list still answers.
+	down bool
 }
 
 func newFeed(t *testing.T) *feed {
@@ -139,6 +142,12 @@ func newFeed(t *testing.T) *feed {
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.down && !strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/releases") {
+			if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+				conn.Close()
+			}
+			return
+		}
 		if id, ok := strings.CutPrefix(r.URL.Path, "/repos/parallelworks/activate-studio/releases/assets/"); ok {
 			// GitHub answers JSON here unless the bytes are asked for.
 			p, known := f.api[id]
@@ -668,7 +677,7 @@ func TestRollbackOffline(t *testing.T) {
 		t.Fatalf("rollback %d %s", code, body)
 	}
 	s := fx.settle()
-	if s.State != "error" || !strings.Contains(deref(s.Error), "Rolling back downloads v1.139") || !strings.Contains(deref(s.Error), "still installed") {
+	if s.State != "error" || !strings.Contains(deref(s.Error), "Roll back could not download v1.139") || !strings.Contains(deref(s.Error), "Nothing was changed") || !s.RollbackFailed {
 		t.Fatalf("state %s error %q", s.State, deref(s.Error))
 	}
 	if v := fx.versionIn(fx.app); v != "v1.140" {
@@ -688,8 +697,81 @@ func TestRollbackOffline(t *testing.T) {
 	os.Remove(filepath.Join(fx2.data, "updates", "state.json"))
 	fx2.feed.srv.Close()
 	code, body := call(fx2, "POST", "/api/updates/rollback", nil)
-	if code != 409 || !strings.Contains(body, "Rolling back downloads v1.139") {
+	if code != 409 || !strings.Contains(body, "Roll back could not download v1.139") || !strings.Contains(body, "Nothing was changed") {
 		t.Fatalf("offline, never checked: %d %s", code, body)
+	}
+}
+
+// With no network, Roll back says it could not download the version, at
+// the size the page shows, that nothing changed, and that the error is Roll
+// back's; the log says what was done. Pressed again once the network is
+// back, it works.
+func TestRollbackOfflineThenOnline(t *testing.T) {
+	fx := updated(t, "linux")
+	fx.u.o.InUse = func(string) []int { return nil }
+	os.Remove(filepath.Join(fx.data, "updates", "pending.json"))
+	fx.u.retirePrevious()
+	var logMu sync.Mutex
+	var logged []string
+	fx.u.log = func(m string) { logMu.Lock(); logged = append(logged, m); logMu.Unlock() }
+	before, _ := fx.u.Status().Previous.(*previousInfo)
+	if before == nil || before.Size == nil {
+		t.Fatal("no previous version before the rollback")
+	}
+	size := before.Size
+	fx.feed.mu.Lock()
+	fx.feed.down = true
+	fx.feed.mu.Unlock()
+	if code, body := call(fx, "POST", "/api/updates/rollback", nil); code != 200 {
+		t.Fatalf("rollback %d %s", code, body)
+	}
+	s := fx.settle()
+	// Roll back is still offered, to press again.
+	if p, _ := s.Previous.(*previousInfo); p == nil || p.Version != "v1.139" {
+		t.Fatalf("Roll back not offered after it failed: %+v", s.Previous)
+	}
+	if s.State != "error" || !s.RollbackFailed || !strings.HasPrefix(deref(s.Error), "Roll back could not download v1.139 ("+sizeText(*size)+")") || !strings.Contains(deref(s.Error), "Nothing was changed") {
+		t.Fatalf("offline: %s %v %q", s.State, s.RollbackFailed, deref(s.Error))
+	}
+	if v := fx.versionIn(fx.app); v != "v1.140" {
+		t.Fatalf("the app changed to %s", v)
+	}
+	logMu.Lock()
+	all := strings.Join(logged, "\n")
+	logMu.Unlock()
+	if !strings.Contains(all, "update: downloading v1.139 to roll back") || strings.Contains(all, "kept") {
+		t.Errorf("log:\n%s", all)
+	}
+	// A check that fails after it is not said as Roll back's.
+	fx.u.mu.Lock()
+	other := "The check for updates failed: something else."
+	fx.u.st.Error = &other
+	fx.u.mu.Unlock()
+	if fx.u.Status().RollbackFailed {
+		t.Error("another error said as Roll back's")
+	}
+
+	fx.feed.mu.Lock()
+	fx.feed.down = false
+	fx.feed.mu.Unlock()
+	if code, body := call(fx, "POST", "/api/updates/rollback", nil); code != 200 {
+		t.Fatalf("rollback again %d %s", code, body)
+	}
+	if s := fx.settle(); s.State != "restarting" || s.RollbackFailed {
+		t.Fatalf("online again: %s %q", s.State, deref(s.Error))
+	}
+	if v := fx.versionIn(fx.app); v != "v1.139" {
+		t.Fatalf("rolled back to %s", v)
+	}
+}
+
+// Sizes read as the page's formatBytes gives them: counted in 1024s.
+func TestSizeTextIsThePagesCount(t *testing.T) {
+	for n, want := range map[int64]string{0: "0 B", 512: "512 B", 1536: "1.5 KB", 147520375: "140.69 MB", 1048576: "1 MB",
+		1023 * 1024: "1,023 KB", 2415919104: "2.25 GB"} {
+		if got := sizeText(n); got != want {
+			t.Errorf("%d: %q, want %q", n, got, want)
+		}
 	}
 }
 
