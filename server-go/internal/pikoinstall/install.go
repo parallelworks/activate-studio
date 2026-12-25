@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -68,7 +68,7 @@ func (s *Source) Manifest(ctx context.Context) (*Manifest, error) {
 	}
 	resp, err := s.Client.Do(req)
 	if err != nil {
-		return nil, plainNetError(err)
+		return nil, plainNetError(s.host(), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -102,24 +102,57 @@ func (s *Source) WireSize(ctx context.Context, name string) int64 {
 	return resp.ContentLength
 }
 
-// plainNetError says in a sentence why the platform could not be reached.
-func plainNetError(err error) error {
+// Unreachable is the platform not reached at all: its name not found, no
+// answer at it, or none in time. It says so with the host it tried, and
+// the way out; Err is what the network said, for Details.
+type Unreachable struct {
+	Host string
+	Err  error
+}
+
+func (u *Unreachable) Error() string {
+	return u.Host + " could not be reached. Check the connection."
+}
+
+func (u *Unreachable) Unwrap() error { return u.Err }
+
+// withoutCredentials is text (an error as Go gives it) with any name and
+// password in an address taken out: a proxy address with them, such as a
+// malformed HTTPS_PROXY that Go quotes whole, says "user:pass@" no more.
+func withoutCredentials(text string) string {
+	text = schemeUser.ReplaceAllString(text, "$1")
+	return quotedUser.ReplaceAllString(text, "$1")
+}
+
+var (
+	// scheme://name:password@ (or scheme://name@)
+	schemeUser = regexp.MustCompile(`(://)[^\s"'/@]*@`)
+	// "name:password@host…, an address written without its scheme
+	quotedUser = regexp.MustCompile(`(["'\s])[^\s"'/@:]+:[^\s"'/@]*@`)
+)
+
+// host is the platform's name, as the Studio dials it.
+func (s *Source) host() string {
+	if u, err := url.Parse(s.Base); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return s.Base
+}
+
+// plainNetError says in a sentence why the platform at host could not be
+// read.
+func plainNetError(host string, err error) error {
 	var unknown x509.UnknownAuthorityError
 	var invalid x509.CertificateInvalidError
-	var host x509.HostnameError
-	var dns *net.DNSError
+	var hostErr x509.HostnameError
 	var redirect *url.Error
 	switch {
-	case errors.As(err, &unknown) || errors.As(err, &invalid) || errors.As(err, &host):
+	case errors.As(err, &unknown) || errors.As(err, &invalid) || errors.As(err, &hostErr):
 		return errors.New("its certificate is not one this computer trusts. A network that inspects HTTPS needs its certificate given to the Studio (Help, Networks that inspect HTTPS, and proxies)")
-	case errors.As(err, &dns):
-		return errors.New("its name could not be found; this computer may be offline")
-	case errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err):
-		return errors.New("it did not answer in time")
 	case errors.As(err, &redirect) && strings.Contains(redirect.Err.Error(), "which is not"):
 		return redirect.Err
 	}
-	return fmt.Errorf("it could not be reached: %w", err)
+	return &Unreachable{Host: host, Err: err}
 }
 
 // Progress is what an install has done.
@@ -132,6 +165,10 @@ type Progress struct {
 	Step string `json:"step,omitempty"`
 	// Clean: a failed install left nothing behind.
 	Clean bool `json:"clean,omitempty"`
+	// Same: the failed step meets the same again however often it is tried
+	// (no folder with room for piko's socket), so the dialog offers no Try
+	// again.
+	Same bool `json:"same,omitempty"`
 	// Version is the release being installed, which may be newer than the
 	// one the dialog showed.
 	Version string `json:"version,omitempty"`
@@ -145,6 +182,10 @@ type Progress struct {
 	// Model is the model the open chat answers on once piko has the
 	// Studio's endpoint (HandedModel): the dialog's Done puts it there.
 	Model string `json:"model,omitempty"`
+	// Accounts: the install gave piko the Studio's endpoint and piko's
+	// list gives none of its models (its key refused, say); the way out is
+	// the endpoint's settings, in Settings, Accounts, and not Try again.
+	Accounts bool `json:"accounts,omitempty"`
 }
 
 // Note is one thing an install did not do, and why.
@@ -278,7 +319,7 @@ func download(ctx context.Context, s *Source, name string, b Binary, f *os.File,
 		if ctx.Err() != nil {
 			return errors.New("the install was stopped")
 		}
-		return fmt.Errorf("the download did not start: %w", plainNetError(err))
+		return fmt.Errorf("the download did not start: %w", plainNetError(s.host(), err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

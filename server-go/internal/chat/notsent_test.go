@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,8 +72,8 @@ func replyMsg(s string) map[string]any { return map[string]any{"role": "assistan
 
 // A message the model failed on stays in the chat as history: the turns
 // after it do not tell the model of it, and its Retry, sent at the end of
-// the chat, is told once. It reads back as not sent: with Retry until it is
-// sent again, then with the quiet mark, no error.
+// the chat, is told once. It reads back as not sent, with Retry, until it
+// is sent again; then the chat shows only its copy.
 func TestAFailedMessageIsToldToTheModelOnlyByItsRetry(t *testing.T) {
 	m, srv, gw, _ := newTestModule(t, nil)
 	gw.load([]reply{failing(), text("bravo answered"), text("retry answered")})
@@ -93,7 +94,7 @@ func TestAFailedMessageIsToldToTheModelOnlyByItsRetry(t *testing.T) {
 	if got := asked(t, gw); strings.Join(got, "|") != "bravo after it|fail-me alpha" {
 		t.Fatalf("the model was told, with the Retry: %q", got)
 	}
-	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "fail-me alpha [not sent]|bravo after it|fail-me alpha" {
+	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "bravo after it|fail-me alpha" {
 		t.Fatalf("after the Retry, read back: %q", got)
 	}
 }
@@ -333,5 +334,189 @@ func TestAFailedMessageInAnotherBranchLeavesTheShownOneWhole(t *testing.T) {
 				t.Fatalf("the model was told: %q", got)
 			}
 		})
+	}
+}
+
+// After the Retry of a message the model failed on, the chat shows its
+// copy at the end and not the message in place: every other message stays
+// where it was, and the one kept as not sent behind it keeps its Retry.
+// The record keeps both.
+func TestTheChatShowsARetriedMessageOnceWhereItWasSent(t *testing.T) {
+	m, srv, gw, _ := newTestModule(t, nil)
+	gw.load([]reply{text("the first reply"), {status: 500, body: map[string]any{"error": "model down"}}, text("Alpha answered.")})
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u0", "messages": []any{userMsg("first")}})
+	a0 := lastReplyID(t, m, "c1")
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "parentMessageId": a0,
+		"messages": []any{userMsg("first"), replyMsg("the first reply"), userMsg("alpha one")}})
+	// bravo, sent while alpha's reply ran, kept as not sent behind it, as
+	// the page asks.
+	if code, out, _ := send(t, http.MethodPost, srv.URL+"/api/chat/steer", `{"conversationId":"c1","id":"q1","text":"bravo two","unsent":true,"after":"u1"}`); code != 200 || out["kept"] != true {
+		t.Fatalf("keep: %d %v", code, out)
+	}
+	before := ids(reloaded(t, srv.URL, "c1"))
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u9", "parentMessageId": a0,
+		"messages": []any{userMsg("first"), replyMsg("the first reply"), userMsg("alpha one")}})
+	settle(m)
+	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "first|bravo two [error: "+conversations.NotSentNote+"]|alpha one" {
+		t.Fatalf("read back: %q", got)
+	}
+	shown := ids(reloaded(t, srv.URL, "c1"))
+	if want := append(slices.DeleteFunc(slices.Clone(before), func(id string) bool { return id == "u1" }), "u9"); !slices.Equal(shown[:len(want)], want) || len(shown) != len(want)+1 {
+		t.Errorf("shown %v, want %v and the reply", shown, want)
+	}
+	if c := m.Conv.Get("c1"); !slices.ContainsFunc(c.Messages, func(x conversations.Message) bool { return x.ID == "u1" && x.SentAgainAs == "u9" }) {
+		t.Errorf("the record lost the message in place")
+	}
+}
+
+// ids is the messages' ids, in order.
+func ids(l []map[string]any) []string {
+	out := make([]string, len(l))
+	for i, mm := range l {
+		out[i], _ = mm["id"].(string)
+	}
+	return out
+}
+
+// A message sent again shows once in every chat, whatever shows it: a chat
+// whose session the Studio answers now, one whose session view draws its
+// Not sent cards from the chat (one sent again, one still not sent), and
+// one another person reads.
+func TestEveryChatShowsARetriedMessageOnce(t *testing.T) {
+	m, srv, _, _ := newTestModule(t, nil)
+	piko := sp("piko/model")
+	chat := func() []conversations.Message {
+		return []conversations.Message{
+			{ID: "u0", Role: "user", Content: sp("first")},
+			{ID: "a0", Role: "assistant", Content: sp("the first reply"), ParentID: sp("u0"), Model: piko},
+			// alpha did not reach piko: its turn's failure line, then it was
+			// kept as not sent, and its Retry sent it again as u9.
+			{ID: "u1", Role: "user", Content: sp("alpha one"), ParentID: sp("a0"), Unsent: true, SentAgainAs: "u9", PikoMessage: "pm1"},
+			{ID: "n1", Role: "assistant", Content: sp("The session ended before it answered."), ParentID: sp("u1"), Model: piko},
+			{ID: "q1", Role: "user", Content: sp("bravo two"), ParentID: sp("n1"), Unsent: true},
+			{ID: "u9", Role: "user", Content: sp("alpha one"), ParentID: sp("q1")},
+			{ID: "a9", Role: "assistant", Content: sp("Alpha answered."), ParentID: sp("u9"), Model: sp("test-model")},
+		}
+	}
+	link := func() *conversations.PWCodeLink {
+		return &conversations.PWCodeLink{Site: "local", Session: "s1", CreatedAt: m.Conv.Now()}
+	}
+	read := func(who, id string) []map[string]any {
+		t.Helper()
+		code, out := asWho(t, srv)(who, http.MethodGet, "/api/chat/conversations/"+id, "")
+		var c struct {
+			IsOwner  *bool            `json:"isOwner"`
+			Messages []map[string]any `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte(out), &c); code != http.StatusOK || err != nil {
+			t.Fatalf("%d %s", code, out)
+		}
+		if who != "" && (c.IsOwner == nil || *c.IsOwner) {
+			t.Fatalf("%s read it as the owner: %s", who, out)
+		}
+		return c.Messages
+	}
+	check := func(name string, got []map[string]any) {
+		t.Helper()
+		if want := []string{"u0", "a0", "q1", "u9", "a9"}; !slices.Equal(ids(got), want) {
+			t.Errorf("%s: shown %v, want %v", name, ids(got), want)
+		}
+		for _, mm := range got {
+			if mm["id"] == "q1" && mm["unsent"] != true {
+				t.Errorf("%s: bravo is not kept as not sent: %v", name, mm)
+			}
+		}
+	}
+
+	// The Studio answers it now, its link kept; its last reply the Studio's.
+	studio := m.Conv.CreateWith(nil, "", chat(), link()).ID
+	m.Conv.SetEngine(studio, "studio")
+	check("the Studio's", read("", studio))
+
+	// piko's, its session view drawing the cards from the chat as it reads.
+	pw := m.Conv.CreateWith(nil, "", chat(), link()).ID
+	m.Conv.SetEngine(pw, "pwcode")
+	check("piko's", read("", pw))
+	for _, id := range []string{studio, pw} {
+		if c := m.Conv.Get(id); len(c.Messages) != 7 || c.Messages[2].SentAgainAs != "u9" {
+			t.Errorf("the record lost the message in place: %+v", c.Messages)
+		}
+	}
+
+	// Another person's, with a link: read as a thread.
+	m.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
+	m.A.Cfg.FrontAuth = true
+	m.Convs.AuthEnabled = func() bool { return true }
+	m.Convs.SharedHistory = func() bool { return true }
+	theirsID := m.Conv.CreateWith(nil, "ada", chat(), link()).ID
+	check("another's", read("bob", theirsID))
+}
+
+// A message no reply was saved for (the Studio stopped as it was answered)
+// is not kept as not sent. Its Retry, with messages after it, is a copy at
+// the end of the chat, which stands for it from then on: the chat, its
+// saved copy and the model have the message once. A page that does not
+// name the message it retries leaves the record as it was.
+func TestARetryOfAMessageNoReplyWasSavedForStandsOnce(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		t.Run(fmt.Sprintf("named %v", named), func(t *testing.T) {
+			m, srv, gw, _ := newTestModule(t, nil)
+			gw.load([]reply{text("hello answered"), text("bravo answered"), text("alpha answered"), text("continue answered")})
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("hello first")}})
+			r1 := lastReplyID(t, m, "c1")
+			// Kept, then the Studio stopped before any reply.
+			m.Conv.RecordUserTurnWith("c1", "u2", "alpha one", &r1, "", nil)
+			if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "hello first|alpha one [error: "+conversations.NoReplyNote+"]" {
+				t.Fatalf("cut: %q", got)
+			}
+			before := []any{hist("hello first", "u1"), replyMsg("hello answered"), hist("alpha one", "u2")}
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u3", "parentMessageId": "u2",
+				"messages": append(slices.Clone(before), userMsg("bravo two"))})
+			r3 := lastReplyID(t, m, "c1")
+			retry := map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u4", "parentMessageId": r3,
+				"messages": append(slices.Clone(before), hist("bravo two", "u3"), replyMsg("bravo answered"), userMsg("alpha one"))}
+			if named {
+				retry["retryOf"] = "u2"
+			}
+			post(t, srv.URL, retry)
+			r4 := lastReplyID(t, m, "c1")
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u5", "parentMessageId": r4,
+				"messages": append(slices.Clone(before), hist("bravo two", "u3"), replyMsg("bravo answered"), hist("alpha one", "u4"), replyMsg("alpha answered"), userMsg("continue"))})
+			want, told, saved := "hello first|bravo two|alpha one|continue", "hello first|bravo two|alpha one|continue", 1
+			if !named {
+				want, told, saved = "hello first|alpha one|bravo two|alpha one|continue", "hello first|alpha one|bravo two|alpha one|continue", 2
+			}
+			if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != want {
+				t.Errorf("read back: %q", got)
+			}
+			if got := asked(t, gw); strings.Join(got, "|") != told {
+				t.Errorf("the model was told: %q", got)
+			}
+			if n := strings.Count(conversations.Transcript(m.Conv.Get("c1")), "alpha one\n"); n != saved {
+				t.Errorf("the saved copy has it %d times", n)
+			}
+		})
+	}
+}
+
+// A Retry the page held while a reply was written goes with the next turn,
+// before its own message, and names the message it stands for: that
+// message is then shown once, at the end, as a Retry sent at once is.
+func TestAHeldRetryStandsForItsMessage(t *testing.T) {
+	m, srv, gw, _ := newTestModule(t, nil)
+	gw.load([]reply{text("hello answered"), text("bravo answered"), text("both answered")})
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("hello first")}})
+	r1 := lastReplyID(t, m, "c1")
+	m.Conv.RecordUserTurnWith("c1", "u2", "alpha one", &r1, "", nil)
+	before := []any{hist("hello first", "u1"), replyMsg("hello answered"), hist("alpha one", "u2")}
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u3", "parentMessageId": "u2",
+		"messages": append(slices.Clone(before), userMsg("bravo two"))})
+	r3 := lastReplyID(t, m, "c1")
+	const u4 = "9d3c2b1a-0e4f-4a5b-8c6d-7e8f9a0b1c2d"
+	held := map[string]any{"role": "user", "content": "alpha one", "id": u4, "parent_id": r3, "retry_of": "u2"}
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u5", "parentMessageId": u4,
+		"messages": append(slices.Clone(before), hist("bravo two", "u3"), replyMsg("bravo answered"), held, userMsg("charlie"))})
+	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "hello first|bravo two|alpha one|charlie" {
+		t.Errorf("read back: %q", got)
 	}
 }

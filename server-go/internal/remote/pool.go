@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -72,9 +73,154 @@ var loop = strings.Join([]string{
 	`rm -rf "$t"`,
 }, "\n")
 
+// personLoop is loop for a person's readings (AsPersonReading), whose
+// requests carry an id and may carry hidden values, and whose reader takes
+// stop lines. Other sessions keep loop, as Node's.
+var personLoop = strings.Join([]string{
+	"set -f",
+	// Out of POSIX mode (POSIXLY_CORRECT set on the system, for one): there
+	// a failed redirection of exec ends the shell before it can say why.
+	"set +o posix 2>/dev/null",
+	// No cd of a command the loop runs goes by the login's CDPATH.
+	"unset CDPATH",
+	// The session's folder holds the values a reading is made with: only
+	// the person's account may open it. Where mktemp fails, a folder of a
+	// name anyone could guess is made new or not at all, and without it
+	// there is no session.
+	"umask 077",
+	`d=-d; [ "$(printf eA== | base64 -d 2>/dev/null)" = x ] || d=-D`,
+	"os=$(uname -s 2>/dev/null)",
+	// A session killed outright leaves its folder: each new one removes
+	// the account's own folders of that name, on this host and in this
+	// process space (a container sharing the folder has its own), whose
+	// loop is gone. One that lives for days is never touched, nor one
+	// that does not say its process space where this one has one. The
+	// name carries the folder's format (studio-loop1), so a session of
+	// another version never takes one for its own, and only a pid file of
+	// exactly this format's fields is read.
+	`tb="${TMPDIR:-/tmp}"; h=$(hostname 2>/dev/null || uname -n); ns=$(readlink /proc/self/ns/pid 2>/dev/null)`,
+	`set +f; for o in "$tb"/studio-loop1.*; do [ ! -L "$o" ] && [ -d "$o" ] && [ -O "$o" ] && [ ! -L "$o/pid" ] && [ -f "$o/pid" ] || continue; read -r oh op ons more <"$o/pid" 2>/dev/null || continue; case $op in ''|*[!0-9]*) continue ;; esac; [ -z "$more" ] && [ "$oh" = "$h" ] && [ "$ons" = "$ns" ] && ! kill -0 "$op" 2>/dev/null && rm -rf "$o"; done; set -f`,
+	`t=$(mktemp -d "$tb/studio-loop1.XXXXXX" 2>/dev/null) || { t="$tb/studio-loop1.$$"; mkdir -m 700 "$t" 2>/dev/null || { echo "a folder for the session could not be made in $tb" >&2; exit 70; }; }`,
+	`me="$h $$ $ns"; printf '%s\n' "$me" >"$t/pid"`,
+	// A session whose folder is gone (a /tmp cleaner, or a session that
+	// took it for a dead one's, or a full one where its pid file could
+	// not be written) ends and does not answer: it says so with the
+	// folder it was in, stops its reader, which holds the session's
+	// stderr, and the Studio makes the reading once more on a new session.
+	`rp=; gone() { echo "` + loopGone + `: $tb" >&2; [ -z "$rp" ] || kill "$rp" 2>/dev/null; exit 71; }`,
+	`mine() { local got; { IFS= read -r got <"$t/pid"; } 2>/dev/null && [ "$got" = "$me" ]; }`,
+	// Requests reach the loop through a fifo. When the session ends, its
+	// input closes: the reader stops the command that is running and the
+	// loop, so nothing it started runs on after it. The reader is given
+	// the input on fd 3, since a background job without job control reads
+	// /dev/null unless told otherwise.
+	`if mkfifo "$t/q" 2>/dev/null; then`,
+	`  exec 3<&0`,
+	// A line "!k <id>" is for the reader alone: the request with that id
+	// is stopped where it runs, and skipped where it has not started
+	// ($t/x), so a reading given up on ends on the host while the session
+	// stays. $t/p holds the running request's id and process.
+	`  (while IFS= read -r l; do case $l in '!k '*) k=${l#!k }; printf '%s\n' "$k" >>"$t/x"; set -- $(cat "$t/p" 2>/dev/null); [ "$1" != "$k" ] || [ -z "$2" ] || kill "$2" 2>/dev/null ;; *) printf '%s\n' "$l" ;; esac; done; set -- $(cat "$t/p" 2>/dev/null); [ -z "$2" ] || kill "$2" 2>/dev/null; kill $$ 2>/dev/null; rm -rf "$t") <&3 >"$t/q" & rp=$!`,
+	`  exec 3<&- <"$t/q"`,
+	"fi",
+	// The ready line and each answer begin a line of their own, whatever
+	// a startup file or a job it left printed without a newline (echo -n,
+	// a terminal's title, a prompt).
+	"echo; echo " + readyLine,
+	"while IFS= read -r line; do",
+	// Without the reader (no fifo) a stop line reaches the loop: it is
+	// not a request.
+	`  case $line in '!'*) continue ;; esac`,
+	`  mine || gone`,
+	// x: an argument; i: the request's id; h: a value, written to a file
+	// in the session's folder, whose path the command reads from
+	// STUDIO_HF1, STUDIO_HF2, ...: every account can read a command's
+	// arguments, and the environment holds 128 KiB a value. The files go
+	// when the command ends, and with the folder when the session does.
+	`  args=(); hn=0; id=-; for a in $line; do case $a in i*) id=${a#i} ;; h*) hn=$((hn+1)); printf %s "${a#h}" | base64 $d >"$t/h$hn" ;; *) args+=("$(printf %s "${a#x}" | base64 $d)") ;; esac; done`,
+	`  if [ "$os" = Darwin ]; then`,
+	`    case "${args[0]}" in /*/*/*) case "${args[0]##*/}" in gufi_*) args=(env "DYLD_FALLBACK_LIBRARY_PATH=${args[0]%/*/*}/lib:/usr/local/lib:/usr/lib" "${args[@]}") ;; esac ;; esac`,
+	"  fi",
+	`  if [ -f "$t/x" ] && grep -qxF -- "$id" "$t/x" 2>/dev/null; then : >"$t/o"; : >"$t/e"; rc=143; else`,
+	`  ( n=0; while [ $n -lt $hn ]; do n=$((n+1)); export "STUDIO_HF$n=$t/h$n"; done; exec "${args[@]}" ) </dev/null >"$t/o" 2>"$t/e" & echo "$id $!" >"$t/p"`,
+	`  if [ -f "$t/x" ] && grep -qxF -- "$id" "$t/x" 2>/dev/null; then kill $! 2>/dev/null; fi`,
+	`  wait $!; rc=$?; : >"$t/p"; fi`,
+	`  n=0; while [ $n -lt $hn ]; do n=$((n+1)); rm -f "$t/h$n"; done`,
+	// Both output files are opened before the check and read from there:
+	// a cleaner that takes them after it would make an empty answer. A
+	// failed open is a folder gone; command keeps it from ending a shell
+	// in POSIX mode all the same.
+	`  { command exec 4<"$t/o" 5<"$t/e"; } 2>/dev/null || gone`,
+	`  mine || gone`,
+	"  printf '\\n%s o%s e%s\\n' \"$rc\" \"$(base64 <&4 | tr -d '\\n')\" \"$(tail -c " + strconv.Itoa(stderrTail) + " <&5 | base64 | tr -d '\\n')\"",
+	`  exec 4<&- 5<&-`,
+	"done",
+	`rm -rf "$t"`,
+}, "\n")
+
+// loopGone is what a person's session says on stderr as it ends because
+// its folder is gone.
+const loopGone = "studio-loop-gone: the session's folder is gone"
+
+// errLoopGone is a request on a person's session that ended because its
+// folder was gone: it is made again once on a new session.
+var errLoopGone = errors.New(loopGone)
+
+// loopGoneError is errLoopGone with the temporary folder the session was
+// in, as its loop said it, "" where that was not a plain path.
+type loopGoneError struct{ folder string }
+
+func (e loopGoneError) Error() string        { return loopGone }
+func (e loopGoneError) Is(target error) bool { return target == errLoopGone }
+
+var goneFolder = regexp.MustCompile(regexp.QuoteMeta(loopGone) + `: (/[A-Za-z0-9._/+-]{0,200})\s*$`)
+
+// ErrLoopFolderGone is a person's reading whose session lost its folder
+// twice running.
+var ErrLoopFolderGone = errors.New("the session's folder is gone")
+
+// folderError is ErrLoopFolderGone, in the sentence a person is shown,
+// with the folder ("" where it is not known).
+type folderError struct {
+	ae     *apierr.Error
+	folder string
+}
+
+func (e folderError) Error() string        { return e.ae.Error() }
+func (e folderError) Unwrap() error        { return e.ae }
+func (e folderError) Is(target error) bool { return target == ErrLoopFolderGone }
+
+// LoopFolderGone is the error of a reading on site whose session lost its
+// folder, in the temporary folder folder, twice running.
+func LoopFolderGone(site, folder string) error {
+	return folderError{apierr.New(502, "Your account's session on %s could not keep its folder in %s", SiteName(site), LoopFolderWords(folder)), folder}
+}
+
+// LoopFolderWords is what a sentence of ErrLoopFolderGone says after
+// "could not keep its folder in ": the folder, and what to look at.
+func LoopFolderWords(folder string) string {
+	where := "its temporary folder ($TMPDIR, else /tmp)"
+	if folder != "" {
+		where = "the temporary folder " + folder
+	}
+	return where + ": look at whether that folder is full, or is cleaned while it is in use."
+}
+
+// GoneFolder is the temporary folder of an ErrLoopFolderGone, "" where it
+// is not known.
+func GoneFolder(err error) string {
+	var fe folderError
+	if errors.As(err, &fe) {
+		return fe.folder
+	}
+	return ""
+}
+
 // BootstrapCommand is bootstrapCommand: the command that starts the loop.
-func BootstrapCommand(site string) string {
-	b64 := base64.StdEncoding.EncodeToString([]byte(loop))
+func BootstrapCommand(site string) string { return bootstrap(site, loop) }
+
+func bootstrap(site, script string) string {
+	b64 := base64.StdEncoding.EncodeToString([]byte(script))
 	// The whole script is in single quotes, so the login shell expands
 	// nothing: csh and tcsh refuse $( with "Illegal variable name".
 	if IsSSH(site) {
@@ -136,7 +282,29 @@ type Pool struct {
 	reached  map[string]reachedEntry
 	warming  map[string]*warmEntry
 	stop     chan struct{}
+	// A person's readings wait their turn here, not on the host: turns is
+	// each person's line, and freed is closed (and made again) when one
+	// of their sessions may have come free.
+	turns map[string][]*turn
+	// rests: a person's account on a system resting after a drop
+	// (setRest); closes counts Close's calls, and a reading waiting as
+	// one is made ends; closed: Shutdown was called, so no reading opens
+	// a session and no warm-up starts.
+	rests map[string]rest
+	// refused counts, for a person's account on a system, its logins in
+	// a row that ended before their ready line; one that starts ends it.
+	refused map[string]refusals
+	closes  int
+	closed  bool
+	freed   chan struct{}
+	// warms are the warm-ups under way, which Shutdown waits for.
+	warms sync.WaitGroup
 }
+
+// turn is a person's reading waiting for a session of theirs, with the
+// pool's count of closes as it began (a field also gives each turn an
+// address of its own: pointers to values of size zero may all be equal).
+type turn struct{ closes int }
 
 type cpuEntry struct {
 	done chan struct{}
@@ -168,7 +336,7 @@ func New(o Options) *Pool {
 	if err != nil || n == 0 {
 		n = 3
 	}
-	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{},
+	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, freed: make(chan struct{}),
 		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
 	p.loadDirect()
 	go p.sweep()
@@ -183,19 +351,24 @@ func (p *Pool) sweep() {
 		case <-p.stop:
 			return
 		case <-t.C:
-			p.mu.Lock()
-			for id, pool := range p.channels {
-				for _, c := range pool {
-					c.mu.Lock()
-					idle := time.Since(c.last) > idleTimeout && len(c.queue) == 0 && c.picked == 0
-					c.mu.Unlock()
-					if idle {
-						c.kill()
-						p.dropLocked(id, c)
-					}
-				}
+			p.sweepOnce(idleTimeout)
+		}
+	}
+}
+
+// sweepOnce ends the sessions idle for longer than idle.
+func (p *Pool) sweepOnce(idle time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id, pool := range p.channels {
+		for _, c := range pool {
+			c.mu.Lock()
+			old := time.Since(c.last) > idle && len(c.queue) == 0 && c.picked == 0
+			c.mu.Unlock()
+			if old {
+				c.kill()
+				p.dropLocked(id, c)
 			}
-			p.mu.Unlock()
 		}
 	}
 }
@@ -203,7 +376,12 @@ func (p *Pool) sweep() {
 // Close ends every session and forgets what was learned of the hosts
 // (closeRemoteChannels).
 func (p *Pool) Close() {
+	defer p.signalFree()
 	p.mu.Lock()
+	// Readings that wait for a session end, and open none. The rests and
+	// counts of refused logins go with what was learned of the systems.
+	p.closes++
+	p.rests, p.refused = map[string]rest{}, map[string]refusals{}
 	for _, pool := range p.channels {
 		for _, c := range pool {
 			c.kill()
@@ -215,14 +393,50 @@ func (p *Pool) Close() {
 	p.mu.Unlock()
 }
 
-// Shutdown is Close and stops the sweeper.
+// Shutdown is Close, stops the sweeper, and waits for the warm-ups under
+// way, which open no shared connection once it has begun: when it returns
+// nothing of the pool is left to reach a host or write its sockets.
 func (p *Pool) Shutdown() {
+	p.Cut()
+	p.warms.Wait()
+}
+
+// Cut is Shutdown's first half, which the Studio's stop runs with the
+// other stop hooks (app.OnStopWait): no warm-up opens a shared connection
+// any more, the sessions are closed and the sweeper stops.
+func (p *Pool) Cut() {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
 	p.Close()
 	select {
 	case <-p.stop:
 	default:
 		close(p.stop)
 	}
+}
+
+// WaitWarm is Shutdown's second half, up to d: false where a warm-up
+// still ran then (its ssh -N -f may take 30 s).
+func (p *Pool) WaitWarm(d time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		p.warms.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// shut is whether Shutdown has begun.
+func (p *Pool) shut() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closed
 }
 
 // ---- connection sharing ----
@@ -312,6 +526,10 @@ func (p *Pool) ControlArgs(h SSHHost) []string {
 }
 
 func (p *Pool) sshBase(site string, extra ...string) ([]string, error) {
+	return p.sshBaseWith(site, p.ControlArgs, extra...)
+}
+
+func (p *Pool) sshBaseWith(site string, control func(SSHHost) []string, extra ...string) ([]string, error) {
 	h, err := ParseSSHSite(site)
 	if err != nil {
 		return nil, err
@@ -321,7 +539,7 @@ func (p *Pool) sshBase(site string, extra ...string) ([]string, error) {
 	}
 	out := append([]string{"-T"}, h.Options...)
 	out = append(out, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "Compression=yes")
-	out = append(out, p.ControlArgs(*h)...)
+	out = append(out, control(*h)...)
 	out = append(out, extra...)
 	if h.Port != 0 {
 		out = append(out, "-p", strconv.Itoa(h.Port))
@@ -338,9 +556,74 @@ func (p *Pool) SSHArgv(site, command string) ([]string, error) {
 	return append(b, command), nil
 }
 
+// personControlArgs is ssh's connection sharing for login, a person's
+// login: a connection of its own, named for that login, which ends
+// personPersist after the last session on it. Its master is a process of
+// its own (ControlPersist), so a download, preview or zip riding on it
+// finishes when the session that opened it ends: retired, given up on or
+// swept. A new login never rides on an older one (youngLogin gives only
+// young logins), so nothing new comes onto a retired login's connection.
+func (p *Pool) personControlArgs(h SSHHost, login string) []string {
+	shared := p.ControlArgs(h)
+	if len(shared) == 0 {
+		return []string{"-o", "ControlMaster=no", "-o", "ControlPath=none"}
+	}
+	dir := SocketDir(p.SocketDirs(), os.Getuid())
+	id := h.Destination + ":" + strconv.Itoa(h.Port) + ":" + strings.Join(h.Options, "\x00") + "\x00" + login
+	sum := sha1.Sum([]byte(id))
+	sock := filepath.Join(dir, "p-"+hex.EncodeToString(sum[:])[:socketName-2])
+	return []string{"-o", "ControlMaster=auto", "-o", `ControlPath="` + sock + `"`, "-o", "ControlPersist=" + strconv.Itoa(int(personPersist/time.Second))}
+}
+
+// personPersist is how long a person's login's connection outlives its
+// last session.
+var personPersist = 15 * time.Second
+
+// personSSHArgv is SSHArgv for a reading as a person over login.
+func (p *Pool) personSSHArgv(site, command, login string) ([]string, error) {
+	b, err := p.sshBaseWith(site, func(h SSHHost) []string { return p.personControlArgs(h, login) })
+	if err != nil {
+		return nil, err
+	}
+	return append(b, command), nil
+}
+
+// personLoginAge, when set, is a person's login's age in place of
+// STUDIO_PERSON_LOGIN_SEC (tests).
+var personLoginAge time.Duration
+
+// personAge is how long a login carries readings as a person:
+// STUDIO_PERSON_LOGIN_SEC, default 300, from 30 to 3600. The groups a
+// person had when they logged in are those of every reading over it, so
+// nothing is read over an older one.
+func (p *Pool) personAge() time.Duration {
+	if personLoginAge > 0 {
+		return personLoginAge
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(p.o.Getenv("STUDIO_PERSON_LOGIN_SEC")))
+	if err != nil || n <= 0 {
+		n = 300
+	}
+	return time.Duration(min(max(n, 30), 3600)) * time.Second
+}
+
+var loginSeq atomic.Uint64
+
+// newLogin names a new login of a person.
+func newLogin() string {
+	return strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + strconv.FormatUint(loginSeq.Add(1), 36)
+}
+
 // ---- spawning ----
 
 func (p *Pool) spawn(site, key, command string) (*exec.Cmd, error) {
+	return p.spawnLogin(site, key, command, "")
+}
+
+// spawnLogin is spawn, for a reading as a person when login is set: over
+// plain ssh on login's own connection (personControlArgs). pw ssh makes a
+// login of each call.
+func (p *Pool) spawnLogin(site, key, command, login string) (*exec.Cmd, error) {
 	if p.o.Spawn != nil {
 		return p.o.Spawn(site, key, command), nil
 	}
@@ -351,6 +634,9 @@ func (p *Pool) spawn(site, key, command string) (*exec.Cmd, error) {
 	}
 	if IsSSH(site) {
 		argv, err := p.SSHArgv(site, command)
+		if login != "" {
+			argv, err = p.personSSHArgv(site, command, login)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -524,6 +810,29 @@ func (p *Pool) SetDirect(site, key string, on bool) {
 	p.saveDirectLocked()
 }
 
+// asPersonReadingKey marks a context reading the shared library as the
+// person it belongs to.
+type asPersonReadingKey struct{}
+
+// AsPersonReading is ctx for a reading of the shared library as the
+// person: it runs in sessions of its own, apart from those reading the
+// person's own libraries with the same key, and the mark of a login that
+// runs only gufi_query is never set or read for it, since a refused
+// sign-in could be taken for one and would then be kept.
+func AsPersonReading(ctx context.Context) context.Context {
+	return context.WithValue(ctx, asPersonReadingKey{}, true)
+}
+
+func asPersonReading(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(asPersonReadingKey{}) != nil
+}
+
+// ReadsAsPerson is whether ctx was made by AsPersonReading.
+func ReadsAsPerson(ctx context.Context) bool { return asPersonReading(ctx) }
+
+// personChannel ends the channel id of a reading as the person.
+const personChannel = "|as-person"
+
 // IsDirect reports whether the site runs only gufi_query for the key's
 // account.
 func (p *Pool) IsDirect(site, key string) bool {
@@ -621,7 +930,15 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
-	cmd, err := p.spawn(site, key, DirectCommand(argv))
+	login := ""
+	if asPersonReading(ctx) {
+		// On the person's login under way while it is young, else one of
+		// its own.
+		if login = p.youngLogin(channelID(site, key) + personChannel); login == "" {
+			login = newLogin()
+		}
+	}
+	cmd, err := p.spawnLogin(site, key, DirectCommand(argv), login)
 	if err != nil {
 		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
@@ -680,6 +997,7 @@ func refusedLoop(site string, code int, stderr string) bool {
 // ---- sessions ----
 
 type pending struct {
+	id      uint64
 	argv    []string
 	timeout time.Duration
 	ch      chan pendingResult
@@ -687,6 +1005,9 @@ type pending struct {
 	sent    time.Time
 	// wrote is closed once the request is written to the session.
 	wrote chan struct{}
+	// again: a person's reading made again after its session lost its
+	// folder (goneOnceKey); a second loss rests the account.
+	again bool
 }
 
 // answerSettle is how long an answer to a request waits for the request's
@@ -700,10 +1021,17 @@ var answerSettle = time.Second
 // there and its answer is dropped, which costs less than a new session.
 var stopAfter = time.Second
 
+// stopGrace is how long a person's reading past its time limit has to end
+// on the host after its stop line before its session is dropped.
+var stopGrace = 5 * time.Second
+
 // writeGrace is how long a request given up on may still take to be
 // written before its session is dropped, as a system that stopped reading
-// holds the write.
+// holds the write; and so for a person's stop line.
 var writeGrace = 5 * time.Second
+
+// stopLine is the loop's line that stops pd on the host.
+func stopLine(pd *pending) []byte { return []byte("!k " + strconv.FormatUint(pd.id, 10) + "\n") }
 
 type pendingResult struct {
 	r   Result
@@ -744,9 +1072,71 @@ type channel struct {
 	// killed: a command outlived its timeout and the session is being
 	// ended; no new request goes to it.
 	killed bool
+	// loud: a person's session dropped for printing too much of its own
+	// (readPersonLine).
+	loud bool
+	// For a person's session: noise, all it has sent on either stream
+	// that is no answer waited for (personNoiseMax); heard, when it last
+	// sent anything; rest, its account and system (Pool.rests).
+	noise int
+	heard time.Time
+	rest  string
+	// For a person's session: its login, when it began, and retiring once
+	// it is past personAge: no new request goes to it, and it ends when
+	// the last on it is answered.
+	login    string
+	born     time.Time
+	retiring bool
+	// freed, for a person's session, says a reading may now have it.
+	freed func()
 }
 
-func (c *channel) markReady() { c.readyOnce.Do(func() { close(c.ready) }) }
+// endIfRetiredLocked marks a retiring session with nothing on it killed,
+// and says whether to end it; c.mu is held.
+func (c *channel) endIfRetiredLocked() bool {
+	if c.retiring && !c.killed && !c.dead && len(c.queue) == 0 && c.picked == 0 {
+		c.killed = true
+		return true
+	}
+	return false
+}
+
+// freeLocked is the channel a person's reading waiting for a session
+// waits on; p.mu is held.
+func (p *Pool) freeLocked() <-chan struct{} { return p.freed }
+
+// signalFree wakes the person's readings waiting for a session.
+func (p *Pool) signalFree() {
+	p.mu.Lock()
+	close(p.freed)
+	p.freed = make(chan struct{})
+	p.mu.Unlock()
+}
+
+func (c *channel) sayFree() {
+	if c.freed != nil {
+		c.freed()
+	}
+}
+
+// retire takes c, a person's session past its login's age, from new
+// requests, and ends it now if nothing is on it.
+func (c *channel) retire() {
+	c.mu.Lock()
+	c.retiring = true
+	end := c.endIfRetiredLocked()
+	c.mu.Unlock()
+	if end {
+		c.kill()
+	}
+}
+
+func (c *channel) markReady() {
+	c.readyOnce.Do(func() {
+		close(c.ready)
+		c.sayFree()
+	})
+}
 
 // lockWrite takes the session's write lock, or gives up when stop is
 // closed first.
@@ -760,6 +1150,36 @@ func (c *channel) lockWrite(stop <-chan struct{}) bool {
 }
 
 func (c *channel) unlockWrite() { <-c.wlock }
+
+// writeWithin writes b to the session's input, after any request being
+// written, and reports whether that was done within d. A system that stops
+// reading holds the write; the caller then drops the session, which closes
+// the input and so ends the write (and any behind it).
+func (c *channel) writeWithin(b []byte, d time.Duration) bool {
+	done, stop := make(chan struct{}), make(chan struct{})
+	go func() {
+		if !c.lockWrite(stop) {
+			return
+		}
+		defer close(done)
+		defer c.unlockWrite()
+		c.mu.Lock()
+		live := !c.dead && !c.killed
+		c.mu.Unlock()
+		if live {
+			c.stdin.Write(b)
+		}
+	}()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		close(stop)
+		return false
+	}
+}
 
 // kill ends the session. Its input is closed first, which the loop on
 // the host reads as the end: it stops the command it runs and exits.
@@ -789,7 +1209,15 @@ func (p *Pool) dropLocked(id string, ch *channel) {
 var answerRe = regexp.MustCompile(`^(\d+) o(\S*) e(\S*)$`)
 
 func (p *Pool) open(id, site, key string) (*channel, error) {
-	cmd, err := p.spawn(site, key, BootstrapCommand(site))
+	boot := BootstrapCommand(site)
+	person := strings.HasSuffix(id, personChannel)
+	login := ""
+	if person {
+		boot = bootstrap(site, personLoop)
+		login = newLogin()
+	}
+	born := time.Now()
+	cmd, err := p.spawnLogin(site, key, boot, login)
 	if err != nil {
 		return nil, err
 	}
@@ -799,7 +1227,22 @@ func (p *Pool) open(id, site, key string) (*channel, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
-	ch := &channel{cmd: cmd, stdin: stdin, last: time.Now(), ready: make(chan struct{}), wlock: make(chan struct{}, 1)}
+	ch := &channel{cmd: cmd, stdin: stdin, last: time.Now(), ready: make(chan struct{}), wlock: make(chan struct{}, 1), login: login, born: born, heard: born}
+	if person {
+		ch.freed = p.signalFree
+		ch.rest = id
+	}
+	// tooLoud drops a person's session that has sent too much of its own:
+	// every request on it fails, and whatever the login left writing has
+	// its next write refused, as neither stream is read further.
+	tooLoud := func() {
+		ch.kill()
+		stdout.Close()
+		stderr.Close()
+	}
+	if person {
+		time.AfterFunc(max(p.personAge()-time.Since(born), 0), ch.retire)
+	}
 	errDone := make(chan struct{})
 	go func() {
 		defer close(errDone)
@@ -812,18 +1255,93 @@ func (p *Pool) open(id, site, key string) (*channel, error) {
 				if len(ch.stderr) > 2000 {
 					ch.stderr = ch.stderr[len(ch.stderr)-2000:]
 				}
+				over := false
+				if person {
+					ch.heard = time.Now()
+					ch.noise += n
+					over = ch.noise > personNoiseMax && !ch.killed
+					if over {
+						ch.killed, ch.loud = true, true
+					}
+				}
 				ch.mu.Unlock()
+				if over {
+					tooLoud()
+					return
+				}
 			}
 			if err != nil {
 				return
 			}
 		}
 	}()
+	max := personAnswerMax
 	go func() {
-		r := bufio.NewReaderSize(stdout, 64<<10)
+		var in io.Reader = stdout
+		if person {
+			// Whatever comes shows the login is alive, a line or not.
+			in = heardReader{stdout, ch}
+		}
+		r := bufio.NewReaderSize(in, 64<<10)
+		why := ""
+		ready := false
+		// blank: the length of the line before, where it was empty: the
+		// loop's own newline before an answer is not counted.
+		blank := 0
 		for {
-			line, err := r.ReadString('\n')
-			if line != "" && strings.HasSuffix(line, "\n") {
+			var line string
+			var err error
+			if person {
+				ch.mu.Lock()
+				noise := ch.noise
+				ch.mu.Unlock()
+				line, err = readPersonLine(r, max, ready, noise)
+				if err == nil || err == io.EOF {
+					// Everything that is not the first ready line or an
+					// answer to a request on the session counts as noise.
+					counted := 0
+					t := strings.TrimSpace(line)
+					switch {
+					case line == "":
+					case !ready && t == readyLine:
+						ready = true
+						p.answer(ch, t)
+					case ready && t != readyLine && answerRe.MatchString(t) && p.answer(ch, t):
+						counted = -blank
+					default:
+						counted = len(line)
+					}
+					blank = 0
+					if line != "" && t == "" {
+						blank = len(line)
+					}
+					ch.mu.Lock()
+					if line != "" {
+						ch.heard = time.Now()
+					}
+					ch.noise += counted
+					if ch.noise > personNoiseMax {
+						err = errPrintsTooMuch
+					}
+					ch.mu.Unlock()
+				}
+			} else {
+				line, err = readLine(r, 0)
+			}
+			if err == errAnswerTooLong || err == errPrintsTooMuch {
+				// Not held here: the session is dropped, and every
+				// request on it fails.
+				why = "an answer larger than the Studio takes"
+				ch.mu.Lock()
+				ch.killed = true
+				// A line past the cap with nothing asked on the session
+				// is the login's own, as one that is no answer.
+				ch.loud = ch.loud || err == errPrintsTooMuch || (person && len(ch.queue) == 0)
+				ch.mu.Unlock()
+				tooLoud()
+				break
+			}
+			if !person && line != "" && strings.HasSuffix(line, "\n") {
 				p.answer(ch, strings.TrimSpace(line))
 			}
 			if err != nil {
@@ -837,29 +1355,149 @@ func (p *Pool) open(id, site, key string) (*channel, error) {
 			code = cmd.ProcessState.ExitCode()
 		}
 		_ = werr
-		p.fail(id, site, key, ch, fmt.Sprintf("the ssh session ended (%d)", code), code)
+		if why == "" {
+			why = fmt.Sprintf("the ssh session ended (%d)", code)
+		}
+		p.fail(id, site, key, ch, why, code)
 	}()
 	return ch, nil
 }
 
-func (p *Pool) answer(ch *channel, line string) {
+// heardReader is a person's session's stdout, which marks when it last
+// sent anything.
+type heardReader struct {
+	r  io.Reader
+	ch *channel
+}
+
+func (h heardReader) Read(b []byte) (int, error) {
+	n, err := h.r.Read(b)
+	if n > 0 {
+		h.ch.mu.Lock()
+		h.ch.heard = time.Now()
+		h.ch.mu.Unlock()
+	}
+	return n, err
+}
+
+// personAnswerMax is the most one answer of a person's session may hold,
+// as sent: the largest honest one is a download of the largest file the
+// Studio sends (search.DownloadMax, 50 MB), 66.7 MB as sent. A label walk
+// is about 140 bytes a row of it (3,000 labelled files, 416 KB), a listing
+// of one folder about 76 bytes an entry (200,000 entries, 15.2 MB).
+var personAnswerMax = 68 << 20
+
+var errAnswerTooLong = errors.New("an answer past the most the Studio takes")
+
+// What a person's session may send of its own before it is dropped: at
+// most personNoiseMax in all of what is no answer waited for, on either
+// stream (a site's banner and what startup files print, of which the
+// longest plausible is a few KB and 20 KB at the most; answers nobody
+// asked for; the ready line again; a job the startup files left
+// printing), and once the loop runs no line that is no answer longer
+// than personNoiseLineMax.
+const (
+	personNoiseLineMax = 64 << 10
+	personNoiseMax     = 1 << 20
+)
+
+var errPrintsTooMuch = errors.New("the login printed too much")
+
+// ErrLoginPrintsTooMuch is a person's reading whose session was dropped
+// because its login printed too much of its own.
+var ErrLoginPrintsTooMuch = errors.New("the login prints too much")
+
+// loudError is ErrLoginPrintsTooMuch, in the sentence a person is shown.
+type loudError struct{ ae *apierr.Error }
+
+func (e loudError) Error() string        { return e.ae.Error() }
+func (e loudError) Unwrap() error        { return e.ae }
+func (e loudError) Is(target error) bool { return target == ErrLoginPrintsTooMuch }
+
+func loginTooLoud(site string) error {
+	return loudError{apierr.New(502, "Your account's login on %s prints too much for the Studio to read: look at the system's login banner and at startup files, such as .bashrc and .profile, for anything that prints.", SiteName(site))}
+}
+
+// answerHead is how an answer begins: a line past personNoiseLineMax is
+// one only if its first personNoiseLineMax bytes are the start of one,
+// wherever they end: in the code, the output, or the error text.
+var answerHead = regexp.MustCompile(`^\d{1,20}( (o[A-Za-z0-9+/=]*( (e[A-Za-z0-9+/=]*)?)?)?)?$`)
+
+// readPersonLine is readLine for a person's session: errPrintsTooMuch
+// past personNoiseMax before the ready line (noise, what the session has
+// sent of its own so far), or for a line after it that is no answer and
+// is longer than personNoiseLineMax, as soon as that shows;
+// errAnswerTooLong past max (personAnswerMax as the session opened).
+func readPersonLine(r *bufio.Reader, max int, ready bool, noise int) (string, error) {
+	var buf []byte
+	looked := false
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > max {
+			return "", errAnswerTooLong
+		}
+		buf = append(buf, frag...)
+		if !ready && noise+len(buf) > personNoiseMax {
+			return "", errPrintsTooMuch
+		}
+		if ready && !looked && len(buf) > personNoiseLineMax {
+			looked = true
+			if !answerHead.Match(buf[:personNoiseLineMax]) {
+				return "", errPrintsTooMuch
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return string(buf), err
+	}
+}
+
+// readLine is the next line of r, at most max bytes (0: any length).
+func readLine(r *bufio.Reader, max int) (string, error) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if max > 0 && len(buf)+len(frag) > max {
+			return "", errAnswerTooLong
+		}
+		buf = append(buf, frag...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return string(buf), err
+	}
+}
+
+// answer takes a line of a session: the ready line, or an answer to the
+// request first in its queue. It says whether the line was either.
+func (p *Pool) answer(ch *channel, line string) bool {
 	if line == readyLine {
 		ch.mu.Lock()
 		ch.started = true
 		ch.mu.Unlock()
+		if ch.rest != "" {
+			// A login begun since the first refusal of the run ends it;
+			// an older one says nothing of whether a login is taken now.
+			p.mu.Lock()
+			if r, ok := p.refused[ch.rest]; ok && ch.born.After(r.since) {
+				delete(p.refused, ch.rest)
+			}
+			p.mu.Unlock()
+		}
 		ch.markReady()
-		return
+		return true
 	}
 	m := answerRe.FindStringSubmatch(line)
 	if m == nil {
-		return // a login banner or motd before the loop starts
+		return false // a login banner or motd before the loop starts
 	}
 	ch.mu.Lock()
 	ch.started = true
 	defer ch.markReady()
 	if len(ch.queue) == 0 {
 		ch.mu.Unlock()
-		return
+		return false
 	}
 	pd := ch.queue[0]
 	ch.mu.Unlock()
@@ -873,21 +1511,42 @@ func (p *Pool) answer(ch *channel, line string) {
 		ch.killed = true
 		ch.mu.Unlock()
 		ch.kill()
-		return
+		return false
 	}
 	ch.mu.Lock()
 	if len(ch.queue) == 0 || ch.queue[0] != pd {
 		ch.mu.Unlock()
-		return
+		return false
 	}
 	ch.queue = ch.queue[1:]
+	end := ch.endIfRetiredLocked()
 	ch.mu.Unlock()
+	if end {
+		defer ch.kill()
+	}
+	defer ch.sayFree()
 	pd.timer.Stop()
 	raw, _ := base64.StdEncoding.DecodeString(m[2])
 	e, _ := base64.StdEncoding.DecodeString(m[3])
 	code, _ := strconv.Atoi(m[1])
+	if ch.rest != "" {
+		// A good answer ends the account's rest on the system, from a
+		// session whose login began after the rest did: an older one says
+		// nothing of whether a new login is taken.
+		p.mu.Lock()
+		if r, ok := p.rests[ch.rest]; ok && ch.born.After(r.since) {
+			delete(p.rests, ch.rest)
+		}
+		p.mu.Unlock()
+	}
 	deliver(pd, pendingResult{r: Result{Code: code, Stdout: string(raw), Raw: raw, Stderr: string(e), StderrCut: len(e) >= stderrTail}})
+	return true
 }
+
+// endHeld, where set, is called with the pool as a session's end is
+// noted, before what it means for the account is settled: tests hold the
+// end there.
+var endHeld atomic.Pointer[func(*Pool)]
 
 func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 	ch.mu.Lock()
@@ -899,21 +1558,30 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 	// Requests waiting for the session to open look again once the
 	// host's mark is set.
 	defer ch.markReady()
+	defer ch.sayFree()
+	// The session stays among the account's until what its end means is
+	// settled (a rest set, or none): a person's reading meanwhile waits
+	// for it, and opens no login (pickPerson).
+	defer func() {
+		p.mu.Lock()
+		p.dropLocked(id, ch)
+		p.mu.Unlock()
+	}()
 	waiting := ch.queue
 	ch.queue = nil
 	started := ch.started
 	stderr := ch.stderr
 	ch.mu.Unlock()
-	p.mu.Lock()
-	p.dropLocked(id, ch)
-	p.mu.Unlock()
+	if f := endHeld.Load(); f != nil {
+		(*f)(p)
+	}
 	said := ""
 	for _, l := range strings.Split(strings.TrimSpace(QuietStderr(stderr)), "\n") {
 		if l != "" {
 			said = l
 		}
 	}
-	if !started && refusedLoop(site, code, stderr) {
+	if !started && !strings.HasSuffix(id, personChannel) && refusedLoop(site, code, stderr) {
 		p.SetDirect(site, key, true)
 		for _, pd := range waiting {
 			pd.timer.Stop()
@@ -931,9 +1599,57 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 	if said == "" {
 		said = why
 	}
+	gone := strings.HasSuffix(id, personChannel) && strings.Contains(stderr, loopGone)
+	folder := ""
+	if m := goneFolder.FindStringSubmatch(stderr); m != nil {
+		folder = m[1]
+	}
+	ch.mu.Lock()
+	loud, killed := ch.loud, ch.killed
+	ch.mu.Unlock()
+	if loud {
+		p.setRest(id, loginTooLoud(site))
+	}
+	if gone {
+		// A reading that lost its session's folder a second time is told
+		// to look at the folder (run), and the account rests.
+		for _, pd := range waiting {
+			if pd.again {
+				p.setRest(id, LoopFolderGone(site, folder))
+				break
+			}
+		}
+	}
+	loginErr := apierr.New(502, "%s", siteSaid(site, said))
+	if strings.HasSuffix(id, personChannel) && !started && !killed && !loud && !gone {
+		// A login that ended on its own before its ready line (refused,
+		// or failing): from the second in a row, the account rests on
+		// the system, so readings at once do not make one login each
+		// where a system locks an account after a few refused logins.
+		p.mu.Lock()
+		r, ok := p.refused[id]
+		if !ok {
+			r.since = time.Now()
+		}
+		r.n++
+		p.refused[id] = r
+		again := r.n >= 2
+		p.mu.Unlock()
+		if again {
+			p.setRest(id, loginErr)
+		}
+	}
 	for _, pd := range waiting {
 		pd.timer.Stop()
-		deliver(pd, pendingResult{err: apierr.New(502, "%s", siteSaid(site, said))})
+		if loud {
+			deliver(pd, pendingResult{err: loginTooLoud(site)})
+			continue
+		}
+		if gone {
+			deliver(pd, pendingResult{err: loopGoneError{folder}})
+			continue
+		}
+		deliver(pd, pendingResult{err: loginErr})
 	}
 }
 
@@ -960,6 +1676,9 @@ func (p *Pool) Live(site, key string) bool {
 // pick is a session for the next request: an idle one, else a new one
 // while the host has fewer than the pool's most, else the shortest queue.
 func (p *Pool) pick(ctx context.Context, id, site, key string, limit <-chan time.Time) (*channel, error) {
+	if strings.HasSuffix(id, personChannel) {
+		return p.pickForPerson(ctx, id, site, key, limit)
+	}
 	for {
 		c, wait, err := p.pickNow(id, site, key)
 		if wait == nil {
@@ -978,6 +1697,138 @@ func (p *Pool) pick(ctx context.Context, id, site, key string, limit <-chan time
 			return nil, errNowDirect
 		}
 	}
+}
+
+// pickForPerson is pick for a person's reading: a session of theirs with
+// nothing on it, so each carries one reading at a time. What waits, waits
+// here, in the order asked, within its limit and its caller's, and a
+// session is picked as the reading starts, so its login's age is looked
+// at then; a reading given up on while it waits is never sent.
+func (p *Pool) pickForPerson(ctx context.Context, id, site, key string, limit <-chan time.Time) (*channel, error) {
+	me := &turn{}
+	p.mu.Lock()
+	me.closes = p.closes
+	p.turns[id] = append(p.turns[id], me)
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		q := p.turns[id]
+		for i, x := range q {
+			if x == me {
+				q = append(q[:i:i], q[i+1:]...)
+				break
+			}
+		}
+		if len(q) == 0 {
+			delete(p.turns, id)
+		} else {
+			p.turns[id] = q
+		}
+		p.mu.Unlock()
+		p.signalFree()
+	}()
+	look := time.NewTicker(50 * time.Millisecond)
+	defer look.Stop()
+	for {
+		c, wait, err := p.pickPerson(id, site, key, me)
+		if wait == nil {
+			return c, err
+		}
+		select {
+		case <-wait:
+		case <-look.C:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-limit:
+			return nil, errLimit
+		}
+	}
+}
+
+// personOpenLimit is how long a person's login that has not started may
+// show nothing at all, on either stream, before it is dropped and another
+// may open. A slow login that prints as it goes is bounded by its age and
+// by personNoiseMax.
+var personOpenLimit = 30 * time.Second
+
+// errPoolClosed is a reading that waited for a session as the pool closed.
+var errPoolClosed = apierr.New(503, "the Studio is stopping")
+
+// rest is a pause after a person's session was dropped for printing too
+// much or for losing its folder, or after the second login in a row that
+// ended before its ready line: until is when it ends, step how long it
+// was, since when it began, err what readings meanwhile are told at once.
+type rest struct {
+	until time.Time
+	step  time.Duration
+	since time.Time
+	err   error
+}
+
+// refusals counts a person's logins in a row on a system that ended
+// before their ready line, since the first of them.
+type refusals struct {
+	n     int
+	since time.Time
+}
+
+// restingError is a reading told the sentence of a rest: err, the reason,
+// and when the Studio logs in again.
+type restingError struct {
+	err  error
+	left time.Duration
+	ae   *apierr.Error
+}
+
+func newRestingError(err error, left time.Duration) restingError {
+	status := 502
+	var ae *apierr.Error
+	if errors.As(err, &ae) {
+		status = ae.Status
+	}
+	return restingError{err, left, apierr.New(status, "%s %s", err.Error(), LogsInAgain(left))}
+}
+
+func (e restingError) Error() string   { return e.ae.Message }
+func (e restingError) Unwrap() []error { return []error{e.ae, e.err} }
+
+// RestingError is the error of a reading told a rest's sentence: err, the
+// reason, and the time left of the rest (for callers' tests).
+func RestingError(err error, left time.Duration) error { return newRestingError(err, left) }
+
+// LogsInAgain is the sentence that says when the Studio logs in again,
+// after left.
+func LogsInAgain(left time.Duration) string {
+	n := int(math.Ceil(left.Seconds()))
+	if n <= 1 {
+		return "The Studio logs in again in 1 second."
+	}
+	return fmt.Sprintf("The Studio logs in again in %d seconds.", n)
+}
+
+// Resting is the reason of a reading told a rest's sentence, and the time
+// left of the rest; ok false for any other error.
+func Resting(err error) (reason error, left time.Duration, ok bool) {
+	var re restingError
+	if errors.As(err, &re) {
+		return re.err, re.left, true
+	}
+	return nil, 0, false
+}
+
+// setRest starts or lengthens the rest of id's account on its system:
+// 1 s, then twice the last, to a minute. A drop while it rests does not
+// lengthen it. A good answer ends it (answer).
+func (p *Pool) setRest(id string, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, now := p.rests[id], time.Now()
+	if now.Before(r.until) {
+		return
+	}
+	r.step = min(max(2*r.step, time.Second), time.Minute)
+	r.until, r.since, r.err = now.Add(r.step), now, err
+	p.rests[id] = r
 }
 
 // errNowDirect is a request that waited for the first session to a host,
@@ -1045,24 +1896,215 @@ func (p *Pool) pickNow(id, site, key string) (*channel, <-chan struct{}, error) 
 	return take(best), nil, nil
 }
 
+// pickPerson is pickNow for a reading as a person. A session whose login
+// is past personAge takes no new reading and ends once what runs on it is
+// answered. Past four fifths of it, the next login is opened beside it,
+// and readings go to the new one once it is ready, so none waits for a
+// login at the change.
+func (p *Pool) pickPerson(id, site, key string, me *turn) (*channel, <-chan struct{}, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.closes != me.closes {
+		return nil, nil, errPoolClosed
+	}
+	// In a rest no login is opened: a reading takes an idle session that
+	// is well, or is told the rest's sentence at once.
+	var resting error
+	if r, ok := p.rests[id]; ok && time.Now().Before(r.until) {
+		resting = newRestingError(r.err, time.Until(r.until))
+	}
+	// Readings take sessions in the order they were asked for.
+	if q := p.turns[id]; resting == nil && len(q) > 0 && q[0] != me {
+		return nil, p.freeLocked(), nil
+	}
+	age := p.personAge()
+	var fresh, stale []*channel
+	var opening *channel
+	young := 0
+	// ending: a session ended, or dropped for printing too much, whose
+	// end is not settled yet: it may rest the account, so no login is
+	// opened until it is (fail). A login that hung, a command past its
+	// limit and a retiring session rest nothing: another opens at once.
+	ending := false
+	for _, c := range p.channels[id] {
+		c.mu.Lock()
+		ending = ending || c.dead || (c.killed && c.loud)
+		gone := c.dead || c.killed || c.retiring
+		started, old := c.started, time.Since(c.born)
+		hung := !gone && !started && time.Since(c.heard) >= personOpenLimit
+		if hung {
+			c.killed = true
+		}
+		c.mu.Unlock()
+		switch {
+		case hung:
+			// A login that does not start within its own limit is
+			// dropped, so another may open.
+			c.kill()
+		case gone:
+		case old >= age:
+			c.retire()
+		case old >= age*4/5:
+			if started {
+				stale = append(stale, c)
+			}
+		case !started:
+			young++
+			if opening == nil {
+				opening = c
+			}
+		default:
+			young++
+			fresh = append(fresh, c)
+		}
+	}
+	idle := func(c *channel) bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return len(c.queue) == 0 && c.picked == 0
+	}
+	take := func(c *channel) *channel {
+		c.mu.Lock()
+		c.picked++
+		c.mu.Unlock()
+		return c
+	}
+	for _, c := range fresh {
+		if idle(c) {
+			return take(c), nil, nil
+		}
+	}
+	if resting != nil {
+		for _, c := range stale {
+			if idle(c) {
+				return take(c), nil, nil
+			}
+		}
+		if len(fresh)+len(stale) > 0 {
+			// Its sessions that are well are busy: it waits for one, and
+			// is told the rest's sentence where they end meanwhile.
+			return nil, p.freeLocked(), nil
+		}
+		return nil, nil, resting
+	}
+	keep := func(ch *channel) {
+		var all []*channel
+		for _, c := range p.channels[id] {
+			c.mu.Lock()
+			if !c.dead && !c.killed {
+				all = append(all, c)
+			}
+			c.mu.Unlock()
+		}
+		p.channels[id] = append(all, ch)
+	}
+	if opening == nil && young < p.poolMax && !ending {
+		ch, err := p.open(id, site, key)
+		if err != nil {
+			if len(fresh)+len(stale) == 0 {
+				return nil, nil, err
+			}
+		} else {
+			keep(ch)
+			if len(stale) == 0 || len(fresh) > 0 {
+				// More readings than free sessions: the new one.
+				return take(ch), nil, nil
+			}
+			// A change of login: the old one, up to its age, until the
+			// new one has started.
+			opening = ch
+		}
+	}
+	for _, c := range stale {
+		if idle(c) {
+			return take(c), nil, nil
+		}
+	}
+	if opening != nil && len(fresh)+len(stale) == 0 {
+		return nil, opening.ready, nil
+	}
+	return nil, p.freeLocked(), nil
+}
+
+// youngLogin is the login of a person's session under way at id that is
+// past none of personAge, "" for none.
+func (p *Pool) youngLogin(id string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.channels[id] {
+		c.mu.Lock()
+		ok := !c.dead && !c.killed && !c.retiring && c.started && time.Since(c.born) < p.personAge()*4/5
+		login := c.login
+		c.mu.Unlock()
+		if ok && login != "" {
+			return login
+		}
+	}
+	return ""
+}
+
 // Run is remoteRun: argv on the site as the key's user (or the ssh login).
 // An error is the session failing, not the command exiting nonzero. On a
 // host that runs only gufi_query, a query tool runs as its own call and
 // anything else is refused.
 func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout time.Duration) (Result, error) {
+	return p.run(ctx, site, key, argv, nil, timeout)
+}
+
+// RunHidden is Run for a reading as the person (AsPersonReading) with
+// values (bytes) the command reads from files, whose paths are in
+// STUDIO_HF1, STUDIO_HF2, ... in its environment: words and paths a person
+// reads by, which every account on the host could read in a command's
+// arguments. The files are in the session's own folder, which only the
+// person's account may open, and are removed when the command ends.
+// Given up on, the command is stopped on the host and the session stays.
+func (p *Pool) RunHidden(ctx context.Context, site, key string, argv, hidden []string, timeout time.Duration) (Result, error) {
+	if !asPersonReading(ctx) {
+		return Result{}, apierr.New(500, "hidden values are only for a reading as the person")
+	}
+	return p.run(ctx, site, key, argv, hidden, timeout)
+}
+
+// retireBefore retires id's sessions whose login began before t.
+func (p *Pool) retireBefore(id string, t time.Time) {
+	p.mu.Lock()
+	cs := append([]*channel(nil), p.channels[id]...)
+	p.mu.Unlock()
+	for _, c := range cs {
+		c.mu.Lock()
+		old := c.born.Before(t)
+		c.mu.Unlock()
+		if old {
+			c.retire()
+		}
+	}
+}
+
+// goneOnceKey marks a reading made again after its session lost its folder.
+type goneOnceKey struct{}
+
+// requestID numbers requests, so a stop names the one it is for.
+var requestID atomic.Uint64
+
+func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string, timeout time.Duration) (Result, error) {
+	grace := writeGrace
 	if len(argv) == 0 {
 		return Result{}, apierr.New(400, "no command")
 	}
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
-	if p.IsDirect(site, key) {
+	person := asPersonReading(ctx)
+	if !person && p.IsDirect(site, key) {
 		if queryTool.MatchString(argv[0]) {
 			return p.RunOnce(ctx, site, key, argv, timeout, nil)
 		}
 		return Result{}, apierr.New(409, "%s", NoShell(site))
 	}
 	id := channelID(site, key)
+	if person {
+		id += personChannel
+	}
 	// Every wait before the request is sent (a session opening, the
 	// session's write lock) ends with the request's limit and its caller.
 	start := time.Now()
@@ -1073,7 +2115,7 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 	}
 	c, err := p.pick(ctx, id, site, key, limit.C)
 	if err == errNowDirect {
-		return p.Run(ctx, site, key, argv, timeout)
+		return p.run(ctx, site, key, argv, hidden, timeout)
 	}
 	if err == errLimit {
 		return Result{}, timedOut()
@@ -1081,10 +2123,16 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 	if err != nil {
 		return Result{}, err
 	}
-	pd := &pending{argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), wrote: make(chan struct{})}
-	enc := make([]string, len(argv))
-	for i, a := range argv {
-		enc[i] = "x" + base64.StdEncoding.EncodeToString([]byte(a))
+	pd := &pending{argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), id: requestID.Add(1), wrote: make(chan struct{}), again: ctx.Value(goneOnceKey{}) != nil}
+	enc := make([]string, 0, len(argv)+len(hidden)+1)
+	if person {
+		enc = append(enc, "i"+strconv.FormatUint(pd.id, 10))
+	}
+	for _, a := range argv {
+		enc = append(enc, "x"+base64.StdEncoding.EncodeToString([]byte(a)))
+	}
+	for _, h := range hidden {
+		enc = append(enc, "h"+base64.StdEncoding.EncodeToString([]byte(h)))
 	}
 	stop := make(chan struct{})
 	ended := sync.OnceFunc(func() { close(stop) })
@@ -1101,6 +2149,9 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 	c.mu.Lock()
 	c.picked--
 	if !locked {
+		if c.endIfRetiredLocked() {
+			defer c.kill()
+		}
 		c.mu.Unlock()
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
@@ -1115,9 +2166,8 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		if left <= 0 {
 			return Result{}, timedOut()
 		}
-		return p.Run(ctx, site, key, argv, left)
+		return p.run(ctx, site, key, argv, hidden, left)
 	}
-	grace := writeGrace
 	drop := func() {
 		// A command that hangs leaves the loop busy: drop the session, and
 		// every request behind it with it.
@@ -1133,7 +2183,32 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		deliver(pd, pendingResult{err: apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))})
 		c.kill()
 	}
-	pd.timer = time.AfterFunc(max(timeout-time.Since(start), 0), drop)
+	pd.timer = time.AfterFunc(max(timeout-time.Since(start), 0), func() {
+		if !person {
+			drop()
+			return
+		}
+		// A person's reading is stopped on the host by its stop line:
+		// ending the session alone leaves it running where pw ssh carries
+		// the session. Its answer still comes and is dropped; a loop that
+		// does not give it within stopGrace is dropped with its session.
+		deliver(pd, pendingResult{err: apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))})
+		if !c.writeWithin(stopLine(pd), grace) {
+			drop()
+			return
+		}
+		time.AfterFunc(stopGrace, func() {
+			c.mu.Lock()
+			waiting := false
+			for _, x := range c.queue {
+				waiting = waiting || x == pd
+			}
+			c.mu.Unlock()
+			if waiting {
+				drop()
+			}
+		})
+	})
 	pd.sent = time.Now()
 	c.queue = append(c.queue, pd)
 	c.mu.Unlock()
@@ -1148,8 +2223,43 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 	}()
 	select {
 	case r := <-pd.ch:
+		var lg loopGoneError
+		if errors.As(r.err, &lg) {
+			// The session ended without answering, its folder gone: the
+			// reading is made again once on a new one, within its limit.
+			// A second time the folder is said to look at, and the
+			// account rests on the system.
+			if ctx.Value(goneOnceKey{}) != nil {
+				// The account's rest is set as the session's end is
+				// settled (fail).
+				return Result{}, LoopFolderGone(site, lg.folder)
+			}
+			left := timeout - time.Since(start)
+			if left <= 0 {
+				return Result{}, timedOut()
+			}
+			// A cleaner of the temporary folder takes the folders of
+			// every session at once: the reading goes to a login newer
+			// than itself, and those older retire.
+			p.retireBefore(id, start)
+			return p.run(context.WithValue(ctx, goneOnceKey{}, true), site, key, argv, hidden, left)
+		}
 		return r.r, r.err
 	case <-ctx.Done():
+		if person {
+			// A reading as the person is stopped on the host by the loop's
+			// reader, where it runs or before it starts: ending the session
+			// would not stop it where pw ssh carries the session, and the
+			// person's next reading would wait for a new one. Its answer
+			// still comes, and is dropped. Where the stop line cannot be
+			// written within writeGrace, the session is dropped.
+			go func() {
+				if !c.writeWithin(stopLine(pd), grace) {
+					drop()
+				}
+			}()
+			return Result{}, ctx.Err()
+		}
 		// Given up on, as when a search is stopped or passes its time
 		// limit. A command that has been running a while is stopped: its
 		// session ends, the loop stops what it runs when its input closes,
@@ -1160,7 +2270,8 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 		default:
 			// Still being written, which may be only that the write has
 			// not run yet: the caller goes now, and the session is dropped
-			// only where the request is not written within the grace.
+			// only where the request is not written within the grace, as a
+			// system that stopped reading holds it.
 			go func() {
 				select {
 				case <-wrote:
@@ -1171,9 +2282,14 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 			return Result{}, ctx.Err()
 		}
 		c.mu.Lock()
-		stop := len(c.queue) > 0 && c.queue[0] == pd && !c.killed && time.Since(pd.sent) >= stopAfter
+		stop := !c.killed && len(c.queue) > 0 && c.queue[0] == pd && time.Since(pd.sent) >= stopAfter
 		if stop {
-			c.queue = c.queue[1:]
+			for i, x := range c.queue {
+				if x == pd {
+					c.queue = append(c.queue[:i:i], c.queue[i+1:]...)
+					break
+				}
+			}
 			c.killed = true
 		}
 		c.mu.Unlock()
@@ -1190,17 +2306,25 @@ func (p *Pool) Run(ctx context.Context, site, key string, argv []string, timeout
 // CPUs is remoteCpus: nproc, else getconf, else sysctl; 4 when none can be
 // read (asked again next time) and on a host that runs only gufi_query.
 func (p *Pool) CPUs(ctx context.Context, site, key string) int {
-	if p.IsDirect(site, key) {
+	person := asPersonReading(ctx)
+	if !person && p.IsDirect(site, key) {
 		return 4
 	}
 	id := channelID(site, key)
+	bg := context.Background()
+	if person {
+		// A reading as the person asks no longer than it is asked for:
+		// a count not found is asked again next time.
+		id += personChannel
+		bg = ctx
+	}
 	p.mu.Lock()
 	e := p.cpus[id]
 	if e == nil {
 		e = &cpuEntry{done: make(chan struct{})}
 		p.cpus[id] = e
 		p.mu.Unlock()
-		r, err := p.Run(context.Background(), site, key, []string{"sh", "-c", "nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null"}, 30*time.Second)
+		r, err := p.Run(bg, site, key, []string{"sh", "-c", "nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null"}, 30*time.Second)
 		n := 0
 		if err == nil {
 			n = leadingInt(strings.Split(strings.TrimSpace(r.Stdout), "\n")[0])
@@ -1373,24 +2497,41 @@ type warmEntry struct {
 // Warm is warmSsh: opens a site's shared connection ahead of a search,
 // at most once a minute per site. "open", "opened", "failed" or "off".
 // It returns at once; wait reports the outcome.
+// After Shutdown it is "off" and does nothing.
 func (p *Pool) Warm(site string) (wait func() string) {
+	off := func() string { return "off" }
+	if p.shut() {
+		return off
+	}
 	h, err := ParseSSHSite(site)
 	if err != nil || h == nil || len(p.ControlArgs(*h)) == 0 || p.PersistSeconds() == 0 {
-		return func() string { return "off" }
+		return off
 	}
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return off
+	}
 	if e, ok := p.warming[site]; ok && time.Since(e.at) < time.Minute {
 		p.mu.Unlock()
 		return func() string { <-e.done; return e.v }
 	}
 	e := &warmEntry{at: time.Now(), done: make(chan struct{})}
 	p.warming[site] = e
+	// Added under mu, as Shutdown sets closed: none is added once it waits.
+	p.warms.Add(1)
 	p.mu.Unlock()
 	go func() {
+		defer p.warms.Done()
 		defer close(e.done)
 		check, _ := p.sshBase(site, "-O", "check")
 		if p.o.SSHLocal(check, 5*time.Second).Code == 0 {
 			e.v = "open"
+			return
+		}
+		// A connection opened now would outlive the Studio stopping.
+		if p.shut() {
+			e.v = "off"
 			return
 		}
 		up, _ := p.sshBase(site, "-N", "-f")

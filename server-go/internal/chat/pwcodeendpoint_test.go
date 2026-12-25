@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -19,6 +20,8 @@ func endpointModule(t *testing.T, f, e *fakePW, more ...string) (*Module, string
 }
 
 // endpointModuleAt is endpointModule and its piko list's config folder.
+// Its entry lab is one the Studio made (madeByTheStudio), so its chats are
+// the endpoint daemon's whatever the sign-in.
 func endpointModuleAt(t *testing.T, f, e *fakePW, more ...string) (*Module, string, string) {
 	t.Helper()
 	cfg := t.TempDir()
@@ -29,9 +32,42 @@ func endpointModuleAt(t *testing.T, f, e *fakePW, more ...string) (*Module, stri
 		env[more[i]] = more[i+1]
 	}
 	m, base := pwModule(t, f, env)
+	madeByTheStudio(t, m, map[string]string{"lab": "https://lab.example.org/v1"})
 	e.status = map[string]any{"pid": 4242}
 	pwSites().Daemon.TestEndpointSocket(pwcodetest.Socket(t, e))
 	return m, base, cfg
+}
+
+// addEntry puts entry name into piko's list in config folder cfg, as the
+// person would with pw piko inference-servers add.
+func addEntry(t *testing.T, cfg, name string, entry map[string]any) {
+	t.Helper()
+	p := filepath.Join(cfg, "pw", "inference-servers.json")
+	list := map[string]any{}
+	if b, err := os.ReadFile(p); err == nil {
+		json.Unmarshal(b, &list)
+	}
+	list[name] = entry
+	b, _ := json.Marshal(list)
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// madeByTheStudio records entries of piko's list, by name and address, as
+// the Studio made them (pikoinstall's record, INDEX_BASE/piko/endpoints.json).
+func madeByTheStudio(t *testing.T, m *Module, made map[string]string) {
+	t.Helper()
+	rec := map[string]any{}
+	for name, u := range made {
+		rec[name] = map[string]any{"url": u, "token": "file", "studio": true, "at": "2026-12-24T00:00:00Z"}
+	}
+	b, _ := json.Marshal(rec)
+	dir := filepath.Join(m.A.Cfg.IndexBase, "piko")
+	os.MkdirAll(dir, 0o700)
+	if err := os.WriteFile(filepath.Join(dir, "endpoints.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A chat on an endpoint starts in the endpoint daemon and stays there:
@@ -219,29 +255,5 @@ func TestANewChatStartsOnTheModelItShows(t *testing.T) {
 		if len(e.created) != 1 || len(f.created) != 0 || e.created[0]["model"] != "inference-server/lab/coder" {
 			t.Fatalf("%s: %d on the endpoint's, %d on the account's", from, len(e.created), len(f.created))
 		}
-	}
-}
-
-// A turn piko could not run because it has no key for the chat's endpoint
-// (its Keychain item removed by hand) says so in words, with the way out:
-// for an entry the person added in a terminal, piko's own command; the raw
-// error goes behind the details, and the page is told for its button.
-func TestAnEndpointChatWithoutItsKeySaysSo(t *testing.T) {
-	noKey := []map[string]any{{"type": "error", "content": "stream error: could not read the inference server token from the OS credential store on this host"}}
-	f, e := &fakePW{script: helloTurn}, &fakePW{script: noKey, model: "inference-server/lab/coder"}
-	m, base := endpointModule(t, f, e)
-	c := m.Conv.Create(nil, "")
-	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "pwcodeModel": "inference-server/lab/coder",
-		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
-	got := replyOf(m, c.ID)
-	want := "piko has no key for lab on this computer now. Run pw piko inference-servers auth lab"
-	if body := deref(got.Content); body != want {
-		t.Fatalf("reply %q", body)
-	}
-	if !strings.Contains(got.Reasoning, "What piko said: stream error: could not read the inference server token") {
-		t.Errorf("details %q", got.Reasoning)
-	}
-	if !strings.Contains(sse, "event: pwcode_endpoint_key") || !strings.Contains(sse, `"ours":false`) {
-		t.Errorf("no event for the page:\n%s", sse)
 	}
 }

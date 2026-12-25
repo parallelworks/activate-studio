@@ -1545,14 +1545,22 @@ Set-Content -LiteralPath '$probeLog.port' -Value `$l.LocalEndpoint.Port
 `$page = [Text.Encoding]::UTF8.GetBytes(@'
 $probePage
 '@)
+# The test reads the log as it is written: a line that meets a read is tried again.
+function Put([string]`$text) {
+  foreach (`$n in 1..40) { try { Add-Content -LiteralPath '$probeLog' -Value `$text -ErrorAction Stop; return } catch { Start-Sleep -Milliseconds 50 } }
+}
 `$deadline = (Get-Date).AddMinutes(3)
 while ((Get-Date) -lt `$deadline) {
   if (-not `$l.Pending()) { Start-Sleep -Milliseconds 100; continue }
   `$c = `$l.AcceptTcpClient()
+  # One connection is served at a time, and a browser may open one it sends
+  # nothing on: that one is let go after two seconds.
+  `$c.ReceiveTimeout = 2000
   try {
     `$s = `$c.GetStream()
-    `$line = (New-Object IO.StreamReader(`$s)).ReadLine()
-    Add-Content -LiteralPath '$probeLog' -Value `$line
+    try { `$line = (New-Object IO.StreamReader(`$s)).ReadLine() } catch { `$line = `$null }
+    if (-not `$line) { Put '(a connection with no request)'; continue }
+    Put `$line
     `$head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK``r``nContent-Type: text/html``r``nContent-Length: `$(`$page.Length)``r``nConnection: close``r``n``r``n")
     `$s.Write(`$head, 0, `$head.Length); `$s.Write(`$page, 0, `$page.Length); `$s.Flush()
   } catch { } finally { `$c.Close() }
@@ -1570,6 +1578,7 @@ while ((Get-Date) -lt `$deadline) {
       $script:said = 'nothing'
       [void](Wait-Until 30 { $t = Get-Content -Raw -LiteralPath $probeLog -ErrorAction SilentlyContinue; if ($t -match 'GET /done\?r=(\S+)') { $script:said = $Matches[1]; $true } else { $false } })
       $said = $script:said
+      if ($said -ne 'posted') { Note "the probe server was asked: $(@(Get-Content -LiteralPath $probeLog -ErrorAction SilentlyContinue) -join '; ')" }
       Check "a page from elsewhere in a pop-up ran and posted to the shell ($said)" { $said -eq 'posted' }
       Start-Sleep -Seconds 5
       Check 'its call to save a file in Downloads was not answered' { -not (Test-Path -LiteralPath (Join-Path $downloads $probeName)) }

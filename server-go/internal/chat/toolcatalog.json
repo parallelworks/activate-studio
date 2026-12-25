@@ -1167,7 +1167,7 @@
   },
   {
    "name": "show_in_viewer",
-   "description": "Get a link that opens something in the library viewer: a knowledge base file (images render as images, PDFs as PDFs, STL and STEP models in a 3D viewer) or a workflow DAG diagram. Returns a markdown link; include it verbatim in your reply so the user can click through. Use whenever the user asks to see, show, open, or display a file, image, document, or workflow graph.",
+   "description": "Get a link that opens something in the library viewer: a knowledge base file (images render as images, PDFs as PDFs, STL and STEP models in a 3D viewer) or a workflow DAG diagram. Returns a markdown link; include it verbatim in your reply so the user can click through. Use whenever the user asks to see, show, open, or display a file, image, document, or workflow graph. A file is looked for in the library named, else in this conversation's libraries; when more than one has the path, the result says so and asks for the library.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1182,6 +1182,10 @@
      "target": {
       "type": "string",
       "description": "KB-relative file path, or workflow name for workflow_dag"
+     },
+     "library": {
+      "type": "string",
+      "description": "Which library the file is in: an id from list_libraries, as a search result names it; default the one of this conversation's libraries that has the path"
      }
     },
     "required": [

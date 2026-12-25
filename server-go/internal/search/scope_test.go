@@ -92,11 +92,11 @@ func ids(ls []libraries.Library) []string {
 func TestScopeAcrossUserLibraries(t *testing.T) {
 	e := scopeEngine(t)
 	single := libraries.ViewerOf("")
-	all, _, err := e.Reg.Scope([]string{"all"}, single, "kb")
+	all, _, err := e.Reg.Scope(context.Background(), []string{"all"}, single, "kb")
 	if err != nil || !reflect.DeepEqual(ids(all), []string{"kb", "u-a", "u-b"}) {
 		t.Fatalf("all: %v %v", ids(all), err)
 	}
-	one, _, _ := e.Reg.Scope([]string{"u-b"}, single, "kb")
+	one, _, _ := e.Reg.Scope(context.Background(), []string{"u-b"}, single, "kb")
 	if !reflect.DeepEqual(ids(one), []string{"u-b"}) {
 		t.Fatalf("one: %v", ids(one))
 	}
@@ -137,7 +137,7 @@ func TestScopeAcrossUserLibraries(t *testing.T) {
 	}
 
 	for _, scope := range [][]string{{"u-a", "u-b"}, {"u-a,u-b"}} {
-		libs, _, err := e.Reg.Scope(scope, single, "kb")
+		libs, _, err := e.Reg.Scope(context.Background(), scope, single, "kb")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +155,7 @@ func TestScopeAcrossUserLibraries(t *testing.T) {
 	if len(refined) != 2 {
 		t.Fatalf("refined: %+v", refined)
 	}
-	if _, _, err := e.Reg.Scope([]string{"u-a,u-nope"}, single, "kb"); err == nil {
+	if _, _, err := e.Reg.Scope(context.Background(), []string{"u-a,u-nope"}, single, "kb"); err == nil {
 		t.Fatal("an unknown id is a 404")
 	}
 }

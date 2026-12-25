@@ -18,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsmd"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
@@ -124,6 +125,22 @@ func stand(t *testing.T) (*Service, *daemon, string, *httptest.Server) {
 	s := Default
 	s.Sites = func() *agentsites.Sites { return sites }
 	s.Poll = 20 * time.Millisecond
+	// The app runs and stops as the server's does: a record's watcher
+	// (Start's watch) is a job of the app's that saves the record in the
+	// index folder, so at the test's end the app's context ends and its
+	// jobs are waited for, before the daemon and the test's folder go.
+	ctx, stop := context.WithCancel(context.Background())
+	a.Start(ctx)
+	t.Cleanup(func() {
+		stop()
+		a.Wait(5 * time.Second)
+		a.Lock.Release()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(s.watching) > 0 {
+			t.Errorf("%d watcher(s) still running at the test's end", len(s.watching))
+		}
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return s, d, root, srv
@@ -417,5 +434,51 @@ func TestAPassingErrorBetweenAGoalsTurnsIsNotAFailure(t *testing.T) {
 	}
 	if g := s.get(rec.Session); g.State != "finished" || g.Error != "" {
 		t.Fatalf("record %+v", g)
+	}
+}
+
+// Start watches the record in the background, and the watcher saves it in
+// the index folder as the session settles. It has ended by the time the
+// test's cleanups ran, so nothing writes in the folder as it is removed.
+func TestARecordsWatcherEndsWithItsTest(t *testing.T) {
+	var s *Service
+	t.Run("start", func(t *testing.T) {
+		s, _, _, _ = stand(t)
+		if _, err := s.Start(httptest.NewRequest("POST", "/", nil), Start{Site: agentsites.Local, Objective: "List the notes", Folder: "notes"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	s.mu.Lock()
+	n := len(s.watching)
+	s.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d watcher(s) still running once the test's folder was removed", n)
+	}
+}
+
+// A delegation works in the shared library's folder: with the setting on,
+// one is not started, and a finished one's folder is neither listed nor
+// indexed from the poll, which has no request behind it. With the setting
+// off both are as before (TestDelegateToAFolder).
+func TestDelegationReadsNoSharedFolderWithFolderPermissions(t *testing.T) {
+	s, _, root, _ := stand(t)
+	os.MkdirAll(filepath.Join(root, "work"), 0o755)
+	os.WriteFile(filepath.Join(root, "work", "out.md"), []byte("x"), 0o644)
+	rec := &Record{Folder: "work"}
+	s.finish(context.Background(), rec, jsonv.NewObject())
+	if len(rec.Files) == 0 {
+		t.Fatal("setting off: the folder's files were not listed")
+	}
+	for _, st := range []app.FolderState{app.FoldersOn, app.FoldersNotKnown} {
+		s.A.SetFolderState(st)
+		rec := &Record{Folder: "work"}
+		s.finish(context.Background(), rec, jsonv.NewObject())
+		if len(rec.Files) != 0 {
+			t.Errorf("%v: the folder's files were listed: %v", st, rec.Files)
+		}
+		r := httptest.NewRequest("POST", "/api/delegations", nil)
+		if _, err := s.Start(r, Start{Objective: "x", Folder: "work"}); err == nil || !strings.Contains(err.Error(), "folders' permissions") && !strings.Contains(err.Error(), "access setting") {
+			t.Errorf("%v: started: %v", st, err)
+		}
 	}
 }

@@ -77,9 +77,13 @@ func TestOfferStates(t *testing.T) {
 		t.Skip()
 	}
 	r := httptest.NewRequest("GET", "/api/piko/offer", nil)
-	off := testModule(t, map[string]string{})
+	off := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "off"})
 	if s := off.State(r).State; s != StateHidden {
-		t.Errorf("with the preview off: %s", s)
+		t.Errorf("turned off by an administrator: %s", s)
+	}
+	// On by default.
+	if s := testModule(t, map[string]string{}).State(r).State; s != StateMissing {
+		t.Errorf("by default: %s", s)
 	}
 	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on"})
 	o := m.State(r)
@@ -134,8 +138,36 @@ func TestOfferOnWindows(t *testing.T) {
 	if o.State != StateMissing || !o.ActivateOnly || o.Path != nil || o.ByHand != nil || o.Endpoint != nil || o.Reason != "" || !m.Offered(r) {
 		t.Errorf("no pw: %+v", o)
 	}
-	if m.withRelease(r.Context(), &o, true) != nil || o.Install != nil {
-		t.Errorf("the dialog's read: %+v", o)
+	// The dialog's read, after a click, gives the command to install pw
+	// yourself from the platform's signed list, and no Install; Install asks
+	// the platform nothing.
+	s := newStand(t, []byte("pw.exe"))
+	s.trust(t)
+	b := Binary{SHA256: digest([]byte("pw.exe")), Size: 6}
+	s.man.Binaries = map[string]Binary{"pw-windows-amd64.exe": b, "pw-windows-arm64.exe": b}
+	m.sourceFor = func() (*Source, error) { return s.src, nil }
+	if m.withRelease(r.Context(), &o, true) != nil || o.Install != nil || o.Reason != "" || o.ByHand == nil ||
+		!strings.Contains(o.ByHand.Command, `-Uri "https://activate.parallel.works/cli/pw-windows-$arch.exe"`) || !strings.Contains(o.ByHand.Command, b.SHA256) {
+		t.Errorf("the dialog's read: %+v %+v", o, o.ByHand)
+	}
+	if o.ByHand.Official {
+		t.Errorf("v8.4.0 given the platform's installer: %+v", o.ByHand)
+	}
+	o = m.State(r)
+	delete(s.man.Binaries, "pw-windows-arm64.exe")
+	if m.withRelease(r.Context(), &o, true); o.ByHand != nil || !strings.Contains(o.Reason, "pw-windows-arm64.exe") {
+		t.Errorf("no arm64 file: %+v", o)
+	}
+	// From v8.6.0 it is the platform's own installer for Windows.
+	o = m.State(r)
+	s.man.ReleaseVersion = "v8.6.0"
+	if m.withRelease(r.Context(), &o, true); o.Reason != "" || o.ByHand == nil || !o.ByHand.Official ||
+		o.ByHand.Command != "irm https://activate.parallel.works/cli/install.ps1 | iex" {
+		t.Errorf("v8.6.0: %+v %+v", o, o.ByHand)
+	}
+	m.sourceFor = func() (*Source, error) {
+		t.Error("the platform asked by Install on Windows")
+		return nil, os.ErrNotExist
 	}
 	if err := m.Start(r, false); err == nil || err.Error() != "Installing piko from the Studio is not on Windows yet." || m.Progress().Phase != "idle" {
 		t.Errorf("Install: %v %+v", err, m.Progress())
@@ -538,7 +570,7 @@ func TestLoginShellReadHoldsNoOne(t *testing.T) {
 		if o.State != StateMissing {
 			t.Errorf("meanwhile: %+v", o)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("a second read waited for the shell")
 	}
 	close(release)

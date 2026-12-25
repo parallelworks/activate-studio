@@ -61,16 +61,25 @@ export interface PikoOffer {
   /** Another program called piko that comes first on the PATH. */
   otherPiko?: string | null
   /** Installing by hand on this computer's system: the one command, and
-   *  the release page. */
-  byHand?: { command: string; page?: string } | null
+   *  the release page; on Windows, `official` where the command runs the
+   *  platform's own installer (install.ps1). */
+  byHand?: { command: string; page?: string; official?: boolean } | null
   /** Why Install cannot run here, where it cannot. */
   reason?: string
+  /** reason is the platform not read now (not reached, say), which a
+   *  second look may find otherwise: the dialog offers Try again. */
+  again?: boolean
+  /** What the network said, where reason says it in a sentence: under the
+   *  dialog's Details. */
+  detail?: string
   /** On this computer (Windows) only an ACTIVATE sign-in lets piko answer
    *  for now: nothing is installed, and no endpoint offered. */
   activateOnly?: boolean
   /** installed is a pw.exe the Studio does not run until it is chosen in
    *  Settings, Accounts, pw CLI (Windows, in the documented folder). */
   notUsed?: boolean
+  /** Why piko for endpoints cannot start here, where pw is installed. */
+  notStarted?: string
 }
 
 /** Where an install has got to (GET /api/piko/install). */
@@ -83,6 +92,9 @@ export interface PikoInstallProgress {
   step?: string
   /** A failed install left nothing behind. */
   clean?: boolean
+  /** The failed step meets the same however often it is tried (no folder
+   *  with room for piko's socket): no Try again. */
+  same?: boolean
   /** The release being installed: the platform's when Install was pressed. */
   version?: string
   /** What did not happen as asked, by phase. */
@@ -90,6 +102,10 @@ export interface PikoInstallProgress {
   /** The login file (~/.profile and the like) a login shell reads where,
    *  with the line in ~/.bashrc, it still does not find piko. */
   loginFile?: string
+  /** piko has the Studio's endpoint and its list gives none of its models
+   *  (its key refused, say): the way out is Settings, Accounts, not Try
+   *  again. */
+  accounts?: boolean
   /** The model the open chat answers on once piko has the Studio's
    *  endpoint. */
   model?: string
@@ -98,14 +114,41 @@ export interface PikoInstallProgress {
 /** Sent when the state may have changed: an install, an endpoint saved. */
 export const PIKO_OFFER_EVENT = 'ade:piko-offer-changed'
 
+let last: PikoOffer | null = null
+/** The offer as last read on this page, or null before any read. */
+export const lastPikoOffer = (): PikoOffer | null => last
+
+// Each offer read, numbered as it is asked, so what the server says of a
+// chat after it (pikoGoneMark.ts) wins over an offer asked before.
+let reads = 0
+const readAt = new WeakMap<PikoOffer, number>()
+/** How many offer reads this page has begun. */
+export const pikoOfferReads = (): number => reads
+/** Which read gave this offer (0 for none). */
+export const pikoOfferReadAt = (o: PikoOffer | null): number => (o && readAt.get(o)) || 0
+
+// The offer read again for every place that shows it, once at a time.
+const told = new Set<(o: PikoOffer) => void>()
+let again: Promise<PikoOffer> | null = null
+/** Reads the offer again and gives it to every usePikoOffer: one read,
+ *  however often it is asked for while it runs. */
+export function readPikoOfferAgain(): Promise<PikoOffer> {
+  again ??= readPikoOffer().then(o => { again = null; for (const t of [...told]) t(o); return o })
+  return again
+}
+
 export async function readPikoOffer(withInstall = false, look = false): Promise<PikoOffer> {
+  const n = ++reads
   try {
     // The platform is asked what it would install only for the dialog, and
     // for a newer pw only while Settings' piko page or the menu is open.
     const q = [withInstall && 'install=1', look && 'look=1'].filter(Boolean).join('&')
     const r = await fetch(q ? `/api/piko/offer?${q}` : '/api/piko/offer')
     if (!r.ok) return { state: 'hidden' }
-    return await r.json() as PikoOffer
+    const o = await r.json() as PikoOffer
+    last = o
+    readAt.set(o, n)
+    return o
   } catch {
     return { state: 'hidden' }
   }
@@ -120,13 +163,16 @@ export function usePikoOffer(): PikoOffer | null {
     // Back in front, the Studio looks again: piko may have been installed
     // in a terminal meanwhile.
     const back = () => { if (document.visibilityState === 'visible') read() }
+    const given = (o: PikoOffer) => { if (!gone) setOffer(o) }
     read()
+    told.add(given)
     window.addEventListener(PIKO_OFFER_EVENT, read)
     window.addEventListener('ade:model-access-changed', read)
     window.addEventListener('focus', read)
     document.addEventListener('visibilitychange', back)
     return () => {
       gone = true
+      told.delete(given)
       window.removeEventListener(PIKO_OFFER_EVENT, read); window.removeEventListener('ade:model-access-changed', read)
       window.removeEventListener('focus', read); document.removeEventListener('visibilitychange', back)
     }
@@ -173,6 +219,8 @@ export function pikoLinks(version?: string): { docs: string; release?: string } 
 /** Opens the setup dialog wherever the page mounts it. */
 export const PIKO_SETUP_EVENT = 'ade:piko-setup'
 export function openPikoSetup(): void { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) }
+/** Sent as the setup dialog closes, by Done, Escape or its X. */
+export const PIKO_SETUP_CLOSED_EVENT = 'ade:piko-setup-closed'
 
 /** Install and use is done: the open chat answers with piko, on model, the
  *  entry the Studio handed it. The first listener (the chat's engine

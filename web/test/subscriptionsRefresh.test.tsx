@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { platformCredential } from '../src/components/accessShared'
 import { SubscriptionsPanel } from '../src/components/AccountsSection'
@@ -56,5 +56,28 @@ describe('subscriptions through the platform', () => {
     rerender(<SubscriptionsPanel platformOrigin={null} host="platform.example" credential={SIGNIN} onChanged={() => {}} />)
     await new Promise(r => setTimeout(r, 20))
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+  // The platform refuses a credential that acts for the person (a workflow's
+  // delegated sign-in) with requires_own_sign_in; the Studio says where the
+  // person's own sign-in is made, and offers the button only then.
+  const OWN = 'Sign in yourself for this, under Settings, Accounts: the credential the Studio used acts for you, and ACTIVATE does not let it do this.'
+  const BROWSER = 'Do this in ACTIVATE in your browser, signed in yourself: the credential the Studio used acts for you, and ACTIVATE does not let it do this.'
+  const connectRefusedWith = (message: string) => vi.fn(async (url: string) =>
+    String(url).includes('/api/access/codex') ? answer(403, { error: message }) : answer(200, String(url).includes('/api/access/subscriptions') ? AVAILABLE : {}))
+
+  it('offers Open Accounts when connecting is refused until the person signs in themselves', async () => {
+    vi.stubGlobal('fetch', connectRefusedWith(OWN))
+    render(<SubscriptionsPanel platformOrigin={null} host="platform.example" credential={KEY} onChanged={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }))
+    expect(await screen.findByText(OWN)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open Accounts' })).toBeInTheDocument()
+  })
+
+  it('offers no button where signing in here would not change the answer', async () => {
+    vi.stubGlobal('fetch', connectRefusedWith(BROWSER))
+    render(<SubscriptionsPanel platformOrigin={null} host="platform.example" credential={KEY} onChanged={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }))
+    expect(await screen.findByText(BROWSER)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Accounts' })).toBeNull()
   })
 })

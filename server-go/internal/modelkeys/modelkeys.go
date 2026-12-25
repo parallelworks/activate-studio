@@ -229,6 +229,11 @@ func padB64(s string) string {
 	return s
 }
 
+// NoKey is the key the Settings page and the setup wizard save for an
+// endpoint that takes none (a model server on this computer): no key of
+// the person's is sent with it, only this marker as the bearer token.
+const NoKey = "none"
+
 func last4Of(key string) string {
 	t := strings.TrimRight(key, "=")
 	r := []rune(t)

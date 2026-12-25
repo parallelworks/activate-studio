@@ -111,6 +111,58 @@ describe('a step after the install that failed', () => {
     })
   }
 
+  // The endpoint refused the key the install gave piko: piko's list gives
+  // none of its models, so the dialog ends there, in one sentence, with
+  // Settings, Accounts as the way out, and does not tick its last steps or
+  // offer Try again, which would change nothing.
+  it('where the endpoint refused the key, ends there with the way to Settings, Accounts', async () => {
+    const REFUSED = 'lab.example.org refused the key. Put the right key in Settings, Accounts: piko is given it as you save it.'
+    let offer: Record<string, unknown> = offerWith(ENDPOINT)
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const body = url.startsWith('/api/piko/offer') ? { ...offer, ...(offer.state === 'missing' && url.includes('install=1') ? { install: INSTALL } : {}) }
+        : url === '/api/piko/install' && init?.method === 'POST' ? { phase: 'endpoint' }
+        : url === '/api/piko/install' ? { phase: 'failed', step: 'endpoint', accounts: true, error: REFUSED } : {}
+      return new Response(JSON.stringify(body), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const dialog = await opened()
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and use my endpoint' }))
+    offer = { state: 'ready', signIn: 'endpoint' }
+    await waitFor(() => expect(dialog).toHaveTextContent(REFUSED))
+    const state = (id: string) => screen.getByTestId('piko-install-steps').querySelector(`[data-phase="${id}"]`)?.getAttribute('data-step-state')
+    expect(state('install')).toBe('done')
+    expect(state('endpoint')).toBe('failed')
+    expect(state('start')).toBe('later')
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+    expect(dialog).not.toHaveTextContent('piko answers this chat next')
+    // Once the key is right the offer is ready: nothing is left to press,
+    // and the dialog asks for no press.
+    expect(dialog).not.toHaveTextContent(/press Install|Install again/)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Settings, Accounts' }))
+    expect(location.hash).toBe('#view=settings:accounts?open=endpoint')
+  })
+
+  // No folder has room for piko's socket, even the short link, because the
+  // computer's name takes it: trying again meets the same, so only Close.
+  it('where piko cannot start for a path that has no room, says why and offers only Close', async () => {
+    const NO_ROOM = "piko could not start: this computer's name (a-build-node-with-a-very-long-name.cluster.example.org, 54 characters) is part of the path of piko's socket, and leaves no room for it even in /run/user/1000/e1a2b3c4d (105 characters, 103 at most)."
+    let offer: Record<string, unknown> = offerWith(ENDPOINT)
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const body = url.startsWith('/api/piko/offer') ? { ...offer, ...(offer.state === 'missing' && url.includes('install=1') ? { install: INSTALL } : {}) }
+        : url === '/api/piko/install' && init?.method === 'POST' ? { phase: 'endpoint' }
+        : url === '/api/piko/install' ? { phase: 'failed', step: 'start', same: true, error: NO_ROOM } : {}
+      return new Response(JSON.stringify(body), { status: init?.method === 'POST' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const dialog = await opened()
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and use my endpoint' }))
+    offer = { state: 'ready', signIn: 'endpoint', endpoint: ENDPOINT, notStarted: NO_ROOM }
+    await waitFor(() => expect(dialog).toHaveTextContent(NO_ROOM))
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Use this endpoint' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByTestId('piko-setup-dialog')).toBeNull())
+  })
+
   it('where only the endpoint is given, says it sets piko up', async () => {
     serve(offerWith(ENDPOINT, 'endpoint'), [{ phase: 'start' }, { phase: 'start' }, { phase: 'done' }])
     await opened()
@@ -126,7 +178,7 @@ describe('Details', () => {
     await opened()
     fireEvent.click(await screen.findByText('Details'))
     const d = await screen.findByTestId('piko-endpoint-details')
-    expect(d).toHaveTextContent('With this endpoint and no sign-in, piko sends your chats to lab.example.org and nowhere else.')
+    expect(d).toHaveTextContent('piko sends chats on this endpoint to lab.example.org and nowhere else, with an ACTIVATE sign-in or without.')
     expect(d).toHaveTextContent('In a terminal, piko can also read web pages, without asking.')
     // Details is in parts, each with its heading.
     expect(d).toHaveTextContent(/^Where your chats go/)

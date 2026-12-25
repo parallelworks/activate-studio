@@ -42,6 +42,8 @@ export interface UpdateFlow {
   error: string
   /** The last install or rollback failed; `error` or the status says why. */
   failed: boolean
+  /** That was a roll back: said as Roll back, beside it. */
+  rollbackFailed: boolean
   waiting: Waiting | null
 }
 
@@ -85,7 +87,7 @@ export function setUpdateFlowOptions(o: Partial<typeof DEFAULTS>): void {
   for (const [k, v] of Object.entries(o)) if (v !== undefined) Object.assign(options, { [k]: v })
 }
 
-const EMPTY: UpdateFlow = { status: null, none: false, readError: '', busy: null, error: '', failed: false, waiting: null }
+const EMPTY: UpdateFlow = { status: null, none: false, readError: '', busy: null, error: '', failed: false, rollbackFailed: false, waiting: null }
 let flow: UpdateFlow = EMPTY
 const listeners = new Set<() => void>()
 /** Bumped on reset, so an answer to a forgotten request is dropped. */
@@ -279,13 +281,13 @@ export function useUpdateFlow(): UpdateFlow {
 }
 
 async function act(kind: 'check' | 'install' | 'rollback', call: () => Promise<UpdatesStatus>): Promise<boolean> {
-  set({ busy: kind, error: '', failed: false })
+  set({ busy: kind, error: '', failed: false, rollbackFailed: false })
   try {
     apply(await call())
     return true
   } catch (e) {
     if (kind !== 'check') { target = null; asked = false }
-    set({ error: errText(e), failed: kind !== 'check' })
+    set({ error: errText(e), failed: kind !== 'check', rollbackFailed: kind === 'rollback' })
     return false
   } finally {
     set({ busy: null })
@@ -317,3 +319,8 @@ export const updateActions = {
     if (flow.status) set({ status: { ...flow.status, policy } })
   },
 }
+
+/** The update error shown is Roll back's: from the server's status, or from
+ *  the page's own press of Roll back. */
+export const rollbackFailed = (f: UpdateFlow): boolean =>
+  f.error ? f.rollbackFailed : (f.status?.state === 'error' && !!f.status.rollbackFailed)

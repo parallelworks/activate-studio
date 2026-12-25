@@ -126,7 +126,7 @@ func TestScopedChatLoopKeepsTheScope(t *testing.T) {
 	gw.load([]reply{call("search_kb", `{"query":"reservoir","library":"all"}`), text("Nothing in those two.")})
 	first := post(t, srv.URL, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "library": scope,
 		"messages": []any{map[string]any{"role": "user", "content": "Find the reservoir survey."}}})
-	if !strings.Contains(first, `0 hits in 2 libraries`) {
+	if !strings.Contains(first, `0 hits, 2 libraries searched`) {
 		t.Errorf("first turn's tool line: %s", first)
 	}
 	gw.load([]reply{call("read_kb_file", `{"path":"reservoir-projects.txt","library":"projects"}`), text("Not in scope.")})
@@ -315,7 +315,7 @@ func TestScopedChatToolsEndToEnd(t *testing.T) {
 	// chat does not search it.
 	for _, args := range []string{`{"query":"reservoir"}`, `{"query":"reservoir","library":"all"}`} {
 		o := exec("search_kb", args, scope)
-		if o.Summary != "0 hits in 2 libraries" || strings.Contains(o.Result, "reservoir-kb") {
+		if o.Summary != "0 hits, 2 libraries searched" || strings.Contains(o.Result, "reservoir-kb") {
 			t.Errorf("search_kb %s: %s\n%s", args, o.Summary, o.Result)
 		}
 	}
@@ -373,10 +373,10 @@ func TestScopedSearchRunsGUFIOnlyThere(t *testing.T) {
 		args, summary string
 		want          []string
 	}{
-		{`{"query":"reservoir"}`, "2 hits in 2 libraries", scope},
-		{`{"query":"reservoir","library":"all"}`, "2 hits in 2 libraries", scope},
-		{`{"query":"reservoir","library":["all"]}`, "2 hits in 2 libraries", scope},
-		{`{"query":"reservoir","library":"papers,projects"}`, "1 hits in 1 library", []string{"papers"}},
+		{`{"query":"reservoir"}`, "2 hits, 2 libraries searched", scope},
+		{`{"query":"reservoir","library":"all"}`, "2 hits, 2 libraries searched", scope},
+		{`{"query":"reservoir","library":["all"]}`, "2 hits, 2 libraries searched", scope},
+		{`{"query":"reservoir","library":"papers,projects"}`, "1 hit, 1 library searched", []string{"papers"}},
 	} {
 		o, _ := m.executeInGo(r, "search_kb", c.args, ToolCtx{Library: scope})
 		check("search_kb "+c.args, o, c.want...)

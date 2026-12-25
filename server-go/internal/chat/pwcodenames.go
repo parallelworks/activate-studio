@@ -98,11 +98,11 @@ func (m *Module) giveWaitingName(r *http.Request, c *conversations.Conversation,
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
-	go func() {
+	m.pw.bg.Go(func() {
 		if err := m.renameSession(ctx, t, now, title); err != nil {
 			m.A.Log.Warn("piko chat: the session did not take the chat's name", "conversation", now.ID, "session", now.PWCode.Session, "error", err)
 		}
-	}()
+	})
 }
 
 // nameTold names a session whose first message brought the Studio's
@@ -121,7 +121,7 @@ func (m *Module) nameTold(r *http.Request, c *conversations.Conversation, t *pwT
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
-	go func() {
+	m.pw.bg.Go(func() {
 		if err := m.renameSession(ctx, t, now, title); err != nil {
 			m.A.Log.Warn("piko chat: the session did not take the chat's name", "conversation", now.ID, "session", now.PWCode.Session, "error", err)
 			return
@@ -130,7 +130,7 @@ func (m *Module) nameTold(r *http.Request, c *conversations.Conversation, t *pwT
 		if cur := m.Conv.Get(now.ID); cur != nil && deref(cur.Title) == deref(now.Title) {
 			m.Conv.SetTitle(now.ID, title)
 		}
-	}()
+	})
 }
 
 // pageListed keeps the names of the viewer's chats' sessions as the Code

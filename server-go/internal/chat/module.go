@@ -153,6 +153,7 @@ func New(a *app.App) *Module {
 	m.Tools = goTools{m: m}
 	m.access = *envAccess()
 	m.Ext = extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)
+	m.Ext.LeaveCorpus = a.FolderGateOn
 	m.mcp = mcpclient.New(func() []json.RawMessage { return m.eff().McpServers })
 	m.MCP = remoteTools{m.mcp}
 	m.pf = platform.Of(a)
@@ -189,6 +190,12 @@ func New(a *app.App) *Module {
 		_, err := s.Daemon.EnsureEndpoint(ctx)
 		return err
 	}
+	pikoinstall.Of(a).EndpointNotStarted = func() string {
+		if s := pwSites(); s != nil {
+			return s.Daemon.EndpointNotStarted()
+		}
+		return ""
+	}
 	pikoinstall.Of(a).EndpointIdle = func(ctx context.Context) bool {
 		s := pwSites()
 		return s == nil || s.Daemon.EndpointSessionsIdle(ctx)
@@ -196,6 +203,9 @@ func New(a *app.App) *Module {
 	// A removal of piko's entry that a stop came before is done now.
 	if pk := pikoinstall.Of(a); pk.On() && !a.Cfg.AuthEnabled() {
 		pk.RemoveNoted()
+		// A key saved while its change could not reach piko (a stop came
+		// before it) reaches piko now.
+		pk.FollowAtStart(m.studioEndpointForPiko)
 	}
 	m.Keys.SignIn = func(sub string) string {
 		if f := a.Providers.SignInKey; f != nil {
@@ -371,6 +381,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		Store:         m.Conv,
 		AuthEnabled:   a.Cfg.AuthEnabled,
 		SharedHistory: func() bool { return m.eff().ChatSharedHistory },
+		KeepUnsent:    m.keepUnsent,
 		Held: func(r *http.Request, id string) []conversations.Holder {
 			hs, _ := m.Tools.Held(r, id)
 			return hs

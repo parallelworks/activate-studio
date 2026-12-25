@@ -1,7 +1,9 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PwCodeModelGroup } from '@parallelworks/piko'
 import { Button, Callout } from '@parallelworks/ui'
-import { PIKO_OFFER_EVENT } from './pikoOffer'
+import { readNow, watch } from '../live'
+import { accountsHref } from '../accounts'
+import { PIKO_OFFER_EVENT, type PikoOffer, usePikoOffer } from './pikoOffer'
 
 /**
  * A pw code chat on an endpoint of piko's own list (server-go
@@ -11,8 +13,10 @@ import { PIKO_OFFER_EVENT } from './pikoOffer'
  */
 
 /** One model of piko's list (GET /api/piko/models). */
-/** ours: an entry the Studio made, whose key the Studio gives again. */
-export interface EndpointModel { id: string; model: string; endpoint: string; host: string; ours?: boolean }
+/** ours: an entry the Studio made, whose key the Studio gives again;
+ *  olderKey: piko holds an older key for it than the one saved in Settings,
+ *  Accounts (pikoinstall OlderKey). */
+export interface EndpointModel { id: string; model: string; endpoint: string; host: string; ours?: boolean; olderKey?: boolean }
 
 const PREFIX = 'inference-server/'
 
@@ -23,8 +27,26 @@ export function endpointOf(model: string | null | undefined): string {
   return model.length > PREFIX.length + name.length + 1 ? name : ''
 }
 
+/** Whether a new chat's first message on model goes to the Studio's piko
+ *  for endpoints, as the Studio decides it (server-go chat,
+ *  endpointDaemonFor): on an entry the Studio made, whatever the ACTIVATE
+ *  sign-in, or where no sign-in lets the account's piko answer. A chat on
+ *  an entry the person made, signed in, is the account's piko's, as before
+ *  the Studio had one for endpoints. */
+export function endpointDaemonFor(model: string | null | undefined, models: EndpointModel[], offer: PikoOffer | null | undefined): boolean {
+  const name = endpointOf(model)
+  if (!name) return false
+  return models.some(m => m.endpoint === name && m.ours) || (offer?.state === 'ready' && offer.signIn === 'endpoint')
+}
+
+/** endpointDaemonFor with piko's list and offer as the page has them. */
+export function useEndpointDaemonFor(model: string | null | undefined): boolean {
+  const { models } = useEndpointModels()
+  return endpointDaemonFor(model, models, usePikoOffer())
+}
+
 /** An endpoint of piko's list that did not list its models. */
-export interface EndpointFailure { endpoint: string; host: string; error: string }
+export interface EndpointFailure { endpoint: string; host: string; error: string; olderKey?: boolean }
 
 /** What piko's list gave: its models, and the endpoints that did not answer. */
 export interface EndpointModels { models: EndpointModel[]; failed: EndpointFailure[] }
@@ -56,7 +78,27 @@ function read(force = false): Promise<void> {
 }
 
 /** Forgets the kept answer (tests). */
-export function forgetEndpointModels(): void { known = NONE; readAt = 0 }
+export function forgetEndpointModels(): void { known = NONE; readAt = 0; seenChanges = null }
+
+/** Reads piko's list again now: Refresh models in a picker. */
+export function refreshEndpointModels(): Promise<void> { return read(true) }
+
+/** How often the count of the Studio's changes to piko's list is followed
+ *  (GET /api/piko/changes, over the live socket: a few bytes where it says
+ *  the same). */
+const CHANGES_MS = 5_000
+let seenChanges: number | null = null
+
+/** A new count: the Studio changed piko's list (a key put right in
+ *  Settings, Accounts or through the API reached piko), so what shows it
+ *  is read again, piko's offer and the chat's listing too. */
+function onChanges(v: { changes?: number } | null): void {
+  const n = v?.changes
+  if (typeof n !== 'number') return
+  const was = seenChanges
+  seenChanges = n
+  if (was !== null && n !== was) window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT))
+}
 
 /** The models of piko's list, read again when piko's state may have
  *  changed (an endpoint handed over, removed), and when the page is back in
@@ -69,8 +111,17 @@ export function useEndpointModels(): EndpointModels {
     const again = () => { void read(true) }
     const back = () => { if (document.visibilityState === 'visible') void read() }
     window.addEventListener(PIKO_OFFER_EVENT, again)
+    // A key changed in Settings: piko's entry follows it, and the count
+    // says when that is done; read now too.
+    window.addEventListener('ade:model-access-changed', again)
     document.addEventListener('visibilitychange', back)
-    return () => { window.removeEventListener(PIKO_OFFER_EVENT, again); document.removeEventListener('visibilitychange', back) }
+    const changes = watch<{ changes?: number }>('/api/piko/changes', CHANGES_MS, onChanges, () => {})
+    return () => {
+      changes.stop()
+      window.removeEventListener(PIKO_OFFER_EVENT, again)
+      window.removeEventListener('ade:model-access-changed', again)
+      document.removeEventListener('visibilitychange', back)
+    }
   }, [])
   return list
 }
@@ -94,8 +145,12 @@ export function endpointGroups(list: readonly EndpointModel[], failed: readonly 
   return [...byHost.values()]
 }
 
-/** A model's name as the chip shows it, with its endpoint's host. */
-export function endpointLabel(list: readonly EndpointModel[], model: string): string | undefined {
+/** A model's name as the chip shows it: with its endpoint's host in the
+ *  Studio's piko for endpoints (onEndpoint), where the chat's text goes;
+ *  in the account's piko, by its entry's name (`<name>/<model>`), as v1.236
+ *  named it. */
+export function endpointLabel(list: readonly EndpointModel[], model: string, onEndpoint = true): string | undefined {
+  if (!onEndpoint) return endpointOf(model) ? model.slice(PREFIX.length) : undefined
   const m = list.find(x => x.id === model)
   return m ? `${m.model} · ${m.host}` : undefined
 }
@@ -120,7 +175,10 @@ export async function moveChat(conversationId: string, model: string, to?: strin
 export type EndpointStop =
   | { kind: 'moved'; session?: string; name: string; wasName?: string; was: string; now: string; to: string; message: string }
   | { kind: 'signIn'; message: string }
-  | { kind: 'noKey'; name: string; ours: boolean; message: string; refused?: boolean }
+  // retry: the words of the message the endpoint refused, which Retry
+  // sends again; older: piko holds an older key than the one saved in
+  // Settings, Accounts, so giving it again mends it.
+  | { kind: 'noKey'; name: string; ours: boolean; message: string; refused?: boolean; older?: boolean; retry?: string }
 
 const stops = new Map<string, EndpointStop>()
 const stopListeners = new Set<() => void>()
@@ -134,6 +192,19 @@ export function setEndpointStop(conversationId: string | null | undefined, stop:
 
 export function clearEndpointStop(conversationId: string | null | undefined): void {
   if (conversationId && stops.delete(conversationId)) tellStops()
+}
+
+/** A key's way out taken away (a reply answered since): other stops stay. */
+export function clearKeyStop(key: string): void {
+  if (stops.get(key)?.kind === 'noKey') clearEndpointStop(key)
+}
+
+/** The key works again: the model's state under Status and in the corner
+ *  is asked for afresh, and piko's models and the chat's listing read
+ *  again (PIKO_OFFER_EVENT), so none still says the key is refused. */
+function keyWorks(): void {
+  void fetch('/api/ai/health?fresh=1').catch(() => {}).finally(() => { readNow('/api/ai/health').catch(() => {}) })
+  window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT))
 }
 
 /** A stop met by a session's own view, which knows its session, not its
@@ -177,44 +248,75 @@ const IN_COMPOSER = 'pwcode-notice pwcode-notice-flow'
  *  says so; a sign-in in the endpoint daemon's folder starts piko again
  *  with a new, empty one. In a session's view it is in the composer
  *  (inComposer); in the chat view, over the thread. */
-export function EndpointStopNotice({ conversationId, sessionId, inComposer }: { conversationId: string | null | undefined; sessionId?: string; inComposer?: boolean }) {
+export function EndpointStopNotice({ conversationId, sessionId, inComposer, onRetry }: {
+  conversationId: string | null | undefined; sessionId?: string; inComposer?: boolean
+  /** Sends a message again, as the composer does: whether the session took it. */
+  onRetry?: (text: string) => Promise<boolean>
+}) {
   const stop = useEndpointStop(conversationId, sessionId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => { setError('') }, [stop])
+  // The Studio's answer named Settings, Accounts as the way out.
+  const [accounts, setAccounts] = useState(false)
+  // The key given again and taken: the refused message may be sent again.
+  const [given, setGiven] = useState(false)
+  const retried = useRef(false)
+  useEffect(() => { setError(''); setAccounts(false); setGiven(false); retried.current = false }, [stop])
   if (!stop || !conversationId) return null
   const box = inComposer ? IN_COMPOSER : 'cred-banner pwcode-notice'
   const clear = () => { clearEndpointStop(conversationId); if (sessionId) clearEndpointStop(sessionKey(sessionId)) }
-  const run = async (url: string, body: unknown, after: () => void) => {
-    setBusy(true); setError('')
+  const run = async (url: string, body: unknown, after: () => void, keep = false) => {
+    setBusy(true); setError(''); setAccounts(false)
     try {
       const r = await fetch(url, { method: 'POST', ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
-      const d = (await r.json().catch(() => ({}))) as Parameters<typeof endpointStopOf>[0] & { error?: string }
+      const d = (await r.json().catch(() => ({}))) as Parameters<typeof endpointStopOf>[0] & { error?: string; accounts?: boolean }
       // The list has another address by now: that one is said, and asked.
       const again = r.status === 409 ? endpointStopOf(d) : undefined
       if (again) { setEndpointStop(conversationId, again); return }
-      if (!r.ok) throw new Error(d?.error ?? `The Studio answered ${r.status}.`)
+      if (!r.ok) { setAccounts(!!d?.accounts); throw new Error(d?.error ?? `The Studio answered ${r.status}.`) }
       after()
-      clear()
+      if (keep) setGiven(true)
+      else clear()
     } catch (e) { setError(String((e as Error).message ?? e)) } finally { setBusy(false) }
+  }
+  // Sends the refused message again, once: the notice goes when the
+  // session takes it.
+  const retry = async (text: string) => {
+    if (!onRetry || retried.current) return
+    retried.current = true
+    setBusy(true)
+    const took = await onRetry(text).catch(() => false)
+    setBusy(false)
+    if (took) clear()
+    else retried.current = false
   }
   if (stop.kind === 'noKey') {
     // piko could not read the endpoint's key (its Keychain item removed by
-    // hand): the Studio gives it again where it handed it over; an entry
-    // the person added is piko's own command's.
+    // hand), or the endpoint refused an older key than the one saved in
+    // Settings, Accounts (older: a change that did not reach piko): the
+    // Studio gives it again where it handed it over, and says it worked
+    // only once the endpoint lists its models with it ("check"); an entry
+    // the person added is piko's own command's. The endpoint refused the
+    // key saved in Settings, Accounts, which piko has: that is where it is
+    // put right, as the line above says. The refused message is sent again
+    // by Retry, once.
+    const again = stop.refused && stop.retry && onRetry ? stop.retry : ''
+    const giveAgain = stop.ours && (!stop.refused || !!stop.older)
     return (
       <div className={box} data-testid="pwcode-endpoint-nokey">
-        <Callout variant="bar" tone="warning" title={stop.refused ? `${stop.name} refused piko's key` : `piko has no key for ${stop.name}`}>
+        <Callout variant="bar" tone={given ? 'success' : 'warning'} title={given ? `piko has the key for ${stop.name} again` : stop.refused ? `${stop.name} refused piko's key` : `piko has no key for ${stop.name}`}>
           {stop.refused || stop.ours
             // The title and the reply above say it; here is only the way
             // out, which for an entry of piko's own is its command.
             ? null
             : <p>piko has no key for {stop.name} on this computer now. Run <code>pw piko inference-servers auth {stop.name}</code></p>}
+          {error && <p role="alert">{error}</p>}
           <span className="pwcode-restart">
-            {stop.ours && <Button variant="secondary" size="sm" disabled={busy}
-              onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name }, () => {})}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}
+            {giveAgain && !given && <Button variant="secondary" size="sm" disabled={busy}
+              onClick={() => void run('/api/piko/endpoints', { use: 'studio', name: stop.name, check: true }, keyWorks, !!again)}>{busy ? 'Giving it…' : 'Give it the key again'}</Button>}
+            {(accounts || (stop.refused && !stop.older)) && <Button variant="secondary" size="sm" onClick={() => { location.hash = accountsHref('endpoint') }}>Open Settings, Accounts</Button>}
+            {again && <Button variant={given ? 'secondary' : 'ghost'} size="sm" disabled={busy} onClick={() => void retry(again)}>Retry</Button>}
             <Button variant="ghost" size="sm" disabled={busy} onClick={clear}>Not now</Button>
-            {error && <span className="muted" role="alert">{error}</span>}
           </span>
         </Callout>
       </div>
@@ -260,15 +362,22 @@ export function chatMoved(conversationId: string): void {
   window.dispatchEvent(new CustomEvent('ade:chat-answered', { detail: { conversationId } }))
 }
 
-/** A pick in a chat with a session (its notice in the composer): one on the same owner (the same
- *  endpoint, or none) is the session's to take; one that
- *  crosses moves the chat, and says first what that sends. */
-export function useMovePick(conversationId: string | null | undefined, current: string | null | undefined) {
+/** A pick in a chat with a session (its notice in the composer): one the
+ *  session's daemon takes is the session's to take; one that crosses to
+ *  the other daemon moves the chat, and says first what that sends. In the
+ *  Studio's piko for endpoints (onEndpoint) a session takes models of its
+ *  own endpoint; in the account's, every model but one of an entry the
+ *  Studio made (ours in models, piko's list), which only the Studio's
+ *  piko for endpoints answers. */
+export function useMovePick(conversationId: string | null | undefined, current: string | null | undefined, onEndpoint: boolean, models: readonly EndpointModel[]) {
   const [asked, setAsked] = useState<{ model: string; sentence: string; to: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const crosses = (model: string) => onEndpoint
+    ? endpointOf(model) !== endpointOf(current)
+    : !!endpointOf(model) && models.some(m => m.endpoint === endpointOf(model) && m.ours)
   const onPick = (model: string): boolean => {
-    if (!conversationId || !model || endpointOf(model) === endpointOf(current)) return false
+    if (!conversationId || !model || !crosses(model)) return false
     setError('')
     void moveChat(conversationId, model).then(r => {
       if (r.sentence) setAsked({ model, sentence: r.sentence, to: r.to ?? '' })

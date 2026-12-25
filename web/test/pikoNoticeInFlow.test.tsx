@@ -55,7 +55,7 @@ describe('a notice in a session\'s composer', () => {
 
   it('asking to move the chat stands there too', async () => {
     function Picker() {
-      const move = useMovePick('c1', 'inference-server/lab/coder')
+      const move = useMovePick('c1', 'inference-server/lab/coder', true, [])
       return <Composer>{move.notice}<button onClick={() => move.onPick('org:openai/gpt-5')}>pick</button></Composer>
     }
     const fetch0 = globalThis.fetch

@@ -193,7 +193,12 @@ func Of(a *app.App) *Module {
 			prev(owner)
 		}
 	}
-	a.OnStop("user libraries: ssh sessions", func() int { pool.Close(); return 0 })
+	// The stop waits for the warm-ups under way, up to stopWait.
+	a.OnStopWait("user libraries: ssh sessions", func() int { pool.Cut(); return 0 }, func() {
+		if !pool.WaitWarm(stopWait) {
+			a.Log.Warn("user libraries: an ssh warm-up was still running " + stopWait.String() + " after the stop")
+		}
+	})
 	inst[a] = m
 	return m
 }
@@ -1506,3 +1511,7 @@ func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
 }
+
+// stopWait is how long the Studio's stop waits for the ssh warm-ups under
+// way: past it the index lock is released all the same.
+const stopWait = 20 * time.Second

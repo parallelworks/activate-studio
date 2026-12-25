@@ -87,6 +87,10 @@ type handBody struct {
 	// Use is what to hand over: "studio", the Studio's endpoint.
 	Use  string `json:"use"`
 	Name string `json:"name"`
+	// Check: piko's list is asked for the entry's models after, and the
+	// hand-over answers as done only where it gives one (CheckEntry), as
+	// Give it the key again asks.
+	Check bool `json:"check"`
 }
 
 // endpointRoutes serves GET and POST /api/piko/endpoints and DELETE
@@ -116,6 +120,19 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 			view(w, http.StatusOK)
 		}
 	})
+	// How many changes the Studio has made to piko's list (Changes): a page
+	// follows it (the live socket) and reads the list again when it moves,
+	// as when a key put right in Settings, Accounts or through the API
+	// reaches piko. Read every few seconds, it asks nothing of piko or the
+	// platform: only whether piko's install is offered here.
+	mux.HandleFunc("GET /api/piko/changes", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !m.On() || m.Shown == nil || !m.Shown(r) {
+			apierr.JSON(w, http.StatusNotFound, map[string]string{"error": "piko's install is not offered on this Studio."})
+			return
+		}
+		apierr.JSON(w, http.StatusOK, map[string]int64{"changes": m.Changes()})
+	})
 	// The models of piko's list, for a new chat's picker: under each
 	// endpoint's host.
 	mux.HandleFunc("GET /api/piko/models", func(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +148,12 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 		}
 		if models == nil {
 			models = []EndpointModel{}
+		}
+		for i := range models {
+			models[i].OlderKey = models[i].Ours && m.OlderKey(models[i].Endpoint)
+		}
+		for i := range failed {
+			failed[i].OlderKey = m.OlderKey(failed[i].Endpoint)
 		}
 		// failed: each endpoint that did not list its models, said in its
 		// own group of the picker.
@@ -149,17 +172,22 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 			apierr.JSON(w, http.StatusBadRequest, map[string]string{"error": `Nothing was asked for: send {"use": "studio"}.`})
 			return
 		}
-		var e *StudioEndpoint
-		if m.StudioEndpoint != nil {
-			e = m.StudioEndpoint()
-		}
+		now := m.studioReading()
+		e := now.e
 		if e == nil {
 			apierr.JSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "This Studio has no endpoint of its own to give piko: set one in Settings, Model."})
 			return
 		}
-		if _, err := m.Hand(r.Context(), *e, b.Name); err != nil {
+		name, err := m.hand(r.Context(), now, b.Name)
+		if err != nil {
 			apierr.JSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 			return
+		}
+		if b.Check {
+			if why, refused := m.CheckEntry(r.Context(), name); why != "" {
+				apierr.JSON(w, http.StatusUnprocessableEntity, map[string]any{"error": why, "refused": refused, "accounts": true})
+				return
+			}
 		}
 		view(w, http.StatusCreated)
 	})

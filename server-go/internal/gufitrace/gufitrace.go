@@ -8,6 +8,7 @@ package gufitrace
 import (
 	"context"
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -269,7 +270,7 @@ func (l *Log) append(c Command, source string) {
 	b = append(b, '\n')
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	os.MkdirAll(filepath.Dir(l.File), 0o755)
+	os.MkdirAll(filepath.Dir(l.File), posixaccess.OwnDir(0o755))
 	if l.size < 0 {
 		if st, err := os.Stat(l.File); err == nil {
 			l.size = st.Size()
@@ -281,7 +282,7 @@ func (l *Log) append(c Command, source string) {
 		os.Rename(l.File, l.File+".1")
 		l.size = 0
 	}
-	f, err := os.OpenFile(l.File, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(l.File, os.O_APPEND|os.O_CREATE|os.O_WRONLY, posixaccess.OwnFile(0o644))
 	if err != nil {
 		return
 	}

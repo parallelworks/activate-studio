@@ -32,7 +32,7 @@ func (k kbResolver) full(r *http.Request, lib kb.Library) (libraries.Library, li
 	if err != nil {
 		return libraries.Library{}, nil, err
 	}
-	l, err := k.s.Reg.Get(lib.ID, k.s.kbLabel(), viewer)
+	l, err := k.s.Reg.Get(r.Context(), lib.ID, k.s.kbLabel(), viewer)
 	return l, viewer, err
 }
 
@@ -41,7 +41,7 @@ func (k kbResolver) Library(r *http.Request, id string) (kb.Library, error) {
 	if err != nil {
 		return kb.Library{}, err
 	}
-	l, err := k.s.Reg.Get(id, k.s.kbLabel(), viewer)
+	l, err := k.s.Reg.Get(r.Context(), id, k.s.kbLabel(), viewer)
 	if err != nil {
 		return kb.Library{}, err
 	}
@@ -53,7 +53,7 @@ func (k kbResolver) All(r *http.Request) ([]kb.Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	libs, _, err := k.s.Reg.Scope([]string{"all"}, viewer, k.s.kbLabel())
+	libs, _, err := k.s.Reg.Scope(r.Context(), []string{"all"}, viewer, k.s.kbLabel())
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +65,10 @@ func (k kbResolver) All(r *http.Request) ([]kb.Library, error) {
 }
 
 func (k kbResolver) Tree(r *http.Request, lib kb.Library, rel string) ([]kb.Entry, error) {
+	if lib.AsPerson {
+		es, err := k.s.Engine.RemoteTree(r.Context(), lib.IndexRoot, rel)
+		return es, k.s.asPersonErr(r, lib, err)
+	}
 	if lib.Bucket {
 		return k.s.Engine.LocalTree(r.Context(), lib.IndexRoot, rel)
 	}
@@ -72,6 +76,10 @@ func (k kbResolver) Tree(r *http.Request, lib kb.Library, rel string) ([]kb.Entr
 }
 
 func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, error) {
+	if lib.AsPerson {
+		o, err := k.s.Engine.RemoteFile(r.Context(), lib.IndexRoot, rel)
+		return o, k.s.asPersonErr(r, lib, err)
+	}
 	l, viewer, err := k.full(r, lib)
 	if err != nil {
 		return nil, err
@@ -98,6 +106,10 @@ func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, 
 }
 
 func (k kbResolver) Download(r *http.Request, lib kb.Library, rel string) (string, []byte, error) {
+	if lib.AsPerson {
+		name, b, err := k.s.Engine.RemoteDownload(r.Context(), lib.IndexRoot, rel)
+		return name, b, k.s.asPersonErr(r, lib, err)
+	}
 	l, viewer, err := k.full(r, lib)
 	if err != nil {
 		return "", nil, err
@@ -122,21 +134,33 @@ func (k kbResolver) Stat(r *http.Request, lib kb.Library, rel string) (int64, in
 	}
 	t, err := k.s.Engine.Target(lib.IndexRoot)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, k.s.asPersonErr(r, lib, err)
 	}
-	if t == nil || t.SourceRoot == "" || k.s.Engine.Pool.IsDirect(t.Site, t.Key) {
+	if t == nil || t.SourceRoot == "" || !t.AsPerson && k.s.Engine.Pool.IsDirect(t.Site, t.Key) {
 		return -1, 0, nil
 	}
-	o, err := k.s.Engine.StatRemoteFile(r.Context(), t.Site, t.Key, t.SourceRoot, rel, 60*time.Second)
+	o, err := k.s.Engine.StatRemoteFile(r.Context(), t.Site, t.Key, t.SourceRoot, rel, 60*time.Second, lib.AsPerson)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, k.s.asPersonErr(r, lib, err)
 	}
 	return o.Size, o.Mtime, nil
 }
 
 func (k kbResolver) Aggregate(ctx context.Context, indexRoot string, stages []string) (string, error) {
 	args := append([]string{"-n", strconv.Itoa(search.LocalThreads()), "-d", search.Delim, "-a", "1"}, stages...)
-	return k.s.Engine.RemoteQuery(ctx, indexRoot, args, "")
+	out, err := k.s.Engine.RemoteQuery(ctx, indexRoot, args, "")
+	if err != nil {
+		// Read as the person, said in a sentence here too; the stats
+		// route, which knows who asks, adds what the system said for an
+		// administrator.
+		if t, terr := k.s.Engine.Target(indexRoot); terr == nil && t != nil && t.AsPerson {
+			return "", k.s.asPersonErrFor(kb.Library{AsPerson: true, Site: t.Site, Label: t.Def.Label}, err, false)
+		}
+		if k.s.Engine.AsPersonRoot(indexRoot) {
+			return "", k.s.asPersonErrFor(kb.Library{AsPerson: true, Site: libraries.HomeCluster(), Label: k.s.kbLabel()}, err, false)
+		}
+	}
+	return out, err
 }
 
 func (k kbResolver) BuiltAt(indexRoot string) string {

@@ -174,6 +174,10 @@ func Headers(key string, ep *modelkeys.Endpoint) http.Header {
 	return h
 }
 
+// NoKeySent is what an endpoint saved with no key (modelkeys.NoKey) that
+// answers 401 or 403 is said as: it asks for one, and none was sent.
+func NoKeySent(host string) string { return host + " asks for a key, and none was sent." }
+
 // WithQuery is withQuery(url, endpoint).
 func WithQuery(u string, ep *modelkeys.Endpoint) string {
 	if ep == nil || ep.Query == "" {
@@ -779,6 +783,10 @@ func (c *Client) Health(ctx context.Context, key, baseURL string, ids bool, endp
 		switch {
 		case unlock != nil:
 			msg = "The provider locked this API key (it does so on a schedule); unlock it and re-check."
+		case auth && baseURL != "" && key == modelkeys.NoKey:
+			// Saved with no key, as a server on this computer is: none
+			// was refused.
+			msg = NoKeySent(h.GatewayHost) + " Type its key and save again."
 		case auth && baseURL != "":
 			msg = fmt.Sprintf("%s rejected this credential (%d). Check the key, and under Advanced the header the endpoint expects it in.", h.GatewayHost, status)
 		case auth:

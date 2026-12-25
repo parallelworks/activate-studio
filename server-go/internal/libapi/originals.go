@@ -396,7 +396,7 @@ func (s *Service) settable(r *http.Request) (libraries.Library, libraries.Viewer
 	if !s.sshAllowed(viewer) {
 		return libraries.Library{}, nil, apierr.New(403, ReadThroughSingleUser)
 	}
-	l, err := s.Reg.Get(r.PathValue("id"), "", viewer)
+	l, err := s.Reg.Get(r.Context(), r.PathValue("id"), "", viewer)
 	if err != nil {
 		return libraries.Library{}, nil, err
 	}

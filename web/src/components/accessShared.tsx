@@ -16,7 +16,11 @@ import { Button, Callout, type CalloutTone, CopyButton, ExternalLink, Loader, ty
 
 export type Source = 'endpoint' | 'key' | 'signin' | 'shared' | 'env' | 'cli' | 'sidecar' | 'admin-endpoint' | 'env-endpoint' | 'none'
 export type CliSource = 'env' | 'chosen' | 'path' | 'common' | 'none'
-export interface SourceInfo { source: Source; host: string | null; context: string | null; baseUrl?: string | null; last4?: string | null; kind?: string | null }
+export interface SourceInfo {
+  source: Source; host: string | null; context: string | null; baseUrl?: string | null; last4?: string | null; kind?: string | null
+  /** An endpoint saved with no key (NO_KEY), as a server on this computer is. */
+  noKey?: boolean
+}
 export interface CliContext { name: string; server: string; organization: string | null; kind: 'sign-in' | 'api-key' | 'token' | null; expiresAt: string | null; expired: boolean; current: boolean; renewError: string | null }
 export interface LoginState { host: string; state: 'starting' | 'waiting' | 'done' | 'failed' | 'canceled'; url: string | null; code: string | null; context: string | null; message: string | null }
 export interface AccessStatus {

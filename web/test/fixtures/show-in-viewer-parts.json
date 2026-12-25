@@ -1,0 +1,373 @@
+{
+ "about": "Written by TestShowInViewerStoredParts (server-go/internal/chat/viewerrows_test.go); STUDIO_WRITE_FIXTURES=1 writes it again.",
+ "parts": [
+  {
+   "case": "image in another library",
+   "engine": "studio",
+   "shown": true,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"specs/plot.png\"}",
+    "status": "ok",
+    "result": "image, from Papers",
+    "files": [
+     {
+      "path": "specs/plot.png",
+      "library": "papers"
+     }
+    ]
+   }
+  },
+  {
+   "case": "image in another library",
+   "engine": "piko",
+   "shown": true,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"specs/plot.png\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "This is an image; show it inline in your reply with this markdown, then the link:\n![plot.png](/api/kb/raw?path=specs%2Fplot.png\u0026library=papers)\n[Open plot.png in Papers](#open=file:specs%2Fplot.png\u0026lib=papers)",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "PDF page in another library",
+   "engine": "studio",
+   "shown": true,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"specs/pump.pdf\"}",
+    "status": "ok",
+    "result": "page 1, from Papers",
+    "files": [
+     {
+      "path": "specs/pump.pdf",
+      "library": "papers"
+     }
+    ]
+   }
+  },
+  {
+   "case": "PDF page in another library",
+   "engine": "piko",
+   "shown": true,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"specs/pump.pdf\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "This document renders as page images; you can show its first page inline with this markdown, then the link:\n![pump.pdf page 1](/api/kb/pdf-page?path=specs%2Fpump.pdf\u0026page=1\u0026library=papers)\n[Open pump.pdf in Papers](#open=file:specs%2Fpump.pdf\u0026lib=papers)",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "Office page in another library",
+   "engine": "studio",
+   "shown": true,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"specs/pump notes.docx\"}",
+    "status": "ok",
+    "result": "page 1, from Papers",
+    "files": [
+     {
+      "path": "specs/pump notes.docx",
+      "library": "papers"
+     }
+    ]
+   }
+  },
+  {
+   "case": "Office page in another library",
+   "engine": "piko",
+   "shown": true,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"specs/pump notes.docx\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "This document renders as page images; you can show its first page inline with this markdown, then the link:\n![pump notes.docx page 1](/api/kb/pdf-page?path=specs%2Fpump%20notes.docx\u0026page=1\u0026library=papers)\n[Open pump notes.docx in Papers](#open=file:specs%2Fpump%20notes.docx\u0026lib=papers)",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "3D model in another library",
+   "engine": "studio",
+   "shown": true,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"specs/part.stl\"}",
+    "status": "ok",
+    "result": "3D model, from Papers",
+    "files": [
+     {
+      "path": "specs/part.stl",
+      "library": "papers"
+     }
+    ]
+   }
+  },
+  {
+   "case": "3D model in another library",
+   "engine": "piko",
+   "shown": true,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"specs/part.stl\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "Show the interactive 3D model inline in your reply with this markdown, then the link:\n![part.stl](/?embed=model\u0026path=specs%2Fpart.stl\u0026lib=papers)\n[Open part.stl in Papers](#open=file:specs%2Fpart.stl\u0026lib=papers)",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "link only in another library",
+   "engine": "studio",
+   "shown": true,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"specs/readme.md\"}",
+    "status": "ok",
+    "result": "link only, from Papers",
+    "files": [
+     {
+      "path": "specs/readme.md",
+      "library": "papers"
+     }
+    ]
+   }
+  },
+  {
+   "case": "link only in another library",
+   "engine": "piko",
+   "shown": true,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"specs/readme.md\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "Link ready. Include this markdown link verbatim in your reply so the user can open it (the Library viewer opens the file and reveals it in its directory): [Open readme.md in Papers](#open=file:specs%2Freadme.md\u0026lib=papers)",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "PDF page in the main library",
+   "engine": "studio",
+   "shown": true,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"notes/pump.pdf\"}",
+    "status": "ok",
+    "result": "page 1"
+   }
+  },
+  {
+   "case": "PDF page in the main library",
+   "engine": "piko",
+   "shown": true,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"notes/pump.pdf\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "This document renders as page images; you can show its first page inline with this markdown, then the link:\n![pump.pdf page 1](/api/kb/pdf-page?path=notes%2Fpump.pdf\u0026page=1)\n[Open pump.pdf in the Library](#open=file:notes%2Fpump.pdf)",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "workflow diagram",
+   "engine": "studio",
+   "shown": true,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"workflow_dag\",\"target\":\"mesh\"}",
+    "status": "ok",
+    "result": "diagram"
+   }
+  },
+  {
+   "case": "workflow diagram",
+   "engine": "piko",
+   "shown": true,
+   "part": {
+    "args": "{\"kind\":\"workflow_dag\",\"target\":\"mesh\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "Show the interactive DAG inline in your reply with this markdown, then the link:\n![mesh DAG](/?embed=dag\u0026workflow=mesh)\n[Open the mesh DAG in the Library](#open=workflow_dag:mesh)",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "not found",
+   "engine": "studio",
+   "shown": false,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"specs/gone.pdf\"}",
+    "status": "ok",
+    "result": "not found"
+   }
+  },
+  {
+   "case": "not found",
+   "engine": "piko",
+   "shown": false,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"specs/gone.pdf\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "Not found in this chat's libraries (My library, Papers, Scans): specs/gone.pdf. Could not be checked: Scans (specs/gone.pdf could not be opened. Tried only pw://me/scans: pw: not here.).",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "not found in the library named",
+   "engine": "studio",
+   "shown": false,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"specs/gone.pdf\",\"library\":\"papers\"}",
+    "status": "ok",
+    "result": "not found"
+   }
+  },
+  {
+   "case": "not found in the library named",
+   "engine": "piko",
+   "shown": false,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"specs/gone.pdf\",\"library\":\"papers\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "Not found in Papers: specs/gone.pdf",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "in more than one library",
+   "engine": "studio",
+   "shown": false,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"shared/report.pdf\"}",
+    "status": "ok",
+    "result": "in 2 libraries, nothing shown"
+   }
+  },
+  {
+   "case": "in more than one library",
+   "engine": "piko",
+   "shown": false,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"shared/report.pdf\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "shared/report.pdf is in more than one of this chat's libraries: My library (library kb), Papers (library papers). Nothing was shown. Call show_in_viewer again with library set to the one meant; if it is not clear which, ask the user.",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "could not be checked",
+   "engine": "studio",
+   "shown": false,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"specs/pump.pdf\",\"library\":\"scans\"}",
+    "status": "ok",
+    "result": "could not be checked"
+   }
+  },
+  {
+   "case": "could not be checked",
+   "engine": "piko",
+   "shown": false,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"specs/pump.pdf\",\"library\":\"scans\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "Could not check specs/pump.pdf in Scans: specs/pump.pdf could not be opened. Tried only pw://me/scans: pw: not here. Say that it cannot be shown now; do not show it.",
+    "status": "ok"
+   }
+  },
+  {
+   "case": "outside the chat's scope",
+   "engine": "studio",
+   "shown": false,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"file\",\"target\":\"specs/pump.pdf\",\"library\":\"projects\"}",
+    "status": "error",
+    "result": "outside this chat's scope"
+   }
+  },
+  {
+   "case": "outside the chat's scope",
+   "engine": "piko",
+   "shown": false,
+   "part": {
+    "args": "{\"kind\":\"file\",\"target\":\"specs/pump.pdf\",\"library\":\"projects\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "Not searched: projects is outside this chat's scope. The person chose kb, papers, scans in the chat's Scope menu; only they can change it.",
+    "status": "error"
+   }
+  },
+  {
+   "case": "workflow that does not exist",
+   "engine": "studio",
+   "shown": false,
+   "part": {
+    "kind": "tool_call",
+    "id": "call_show_in_viewer",
+    "name": "show_in_viewer",
+    "args": "{\"kind\":\"workflow_dag\",\"target\":\"nosuch\"}",
+    "status": "ok",
+    "result": "error"
+   }
+  },
+  {
+   "case": "workflow that does not exist",
+   "engine": "piko",
+   "shown": false,
+   "part": {
+    "args": "{\"kind\":\"workflow_dag\",\"target\":\"nosuch\"}",
+    "id": "call_1",
+    "kind": "tool_call",
+    "name": "mcp__studio__show_in_viewer",
+    "result": "Tool error: pw: not here",
+    "status": "ok"
+   }
+  }
+ ]
+}

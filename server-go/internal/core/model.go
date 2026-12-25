@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"math"
 	"net/http"
@@ -176,7 +177,9 @@ func (c *Core) model(w http.ResponseWriter, r *http.Request) error {
 	}
 	var src *kb.Source
 	var err error
-	if lib := r.URL.Query().Get("library"); lib != "" && lib != kb.PrimaryID && kb.Default != nil {
+	// The shared library read as the person (foldergate) comes through
+	// kb as another library's file does.
+	if lib := r.URL.Query().Get("library"); (lib != "" && lib != kb.PrimaryID || foldergate.ReadsAsPerson(r.Context())) && kb.Default != nil {
 		src, err = kb.Default.SourceFile(r)
 	} else {
 		src, err = kb.MainSource(rel, c.a.Cfg.KBRoot)

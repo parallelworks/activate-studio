@@ -57,15 +57,17 @@ type builds struct {
 	phases   map[string][]index.Phase
 	syncOn   bool
 	stopping atomic.Bool
-	runs     sync.WaitGroup // the work stop waits for (begin)
-	ctx      context.Context
-	cancel   context.CancelFunc
-	copies   copies
-	buckets  buckets
-	texts    bucketTexts
-	pwb      pwBuckets
-	ext      extWrites
-	bw       bucketWriting
+	// cutAt, under mu: when cut ran, from which waitCut counts stopWait.
+	cutAt   time.Time
+	runs    sync.WaitGroup // the work stop waits for (begin)
+	ctx     context.Context
+	cancel  context.CancelFunc
+	copies  copies
+	buckets buckets
+	texts   bucketTexts
+	pwb     pwBuckets
+	ext     extWrites
+	bw      bucketWriting
 }
 
 func newBuilds(s *Service) *builds {
@@ -482,8 +484,8 @@ type libraryAndJob struct {
 	Job     index.IndexJob            `json:"job"`
 }
 
-func (s *Service) settingsLibrary(id string) (libraries.SettingsLibrary, error) {
-	l, err := s.Reg.Get(id, s.kbLabel(), libraries.Deployment)
+func (s *Service) settingsLibrary(ctx context.Context, id string) (libraries.SettingsLibrary, error) {
+	l, err := s.Reg.Get(ctx, id, s.kbLabel(), libraries.Deployment)
 	if err != nil {
 		return libraries.SettingsLibrary{}, err
 	}
@@ -563,7 +565,7 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	lib, err := s.settingsLibrary(c.ID)
+	lib, err := s.settingsLibrary(r.Context(), c.ID)
 	if err != nil {
 		return err
 	}
@@ -592,7 +594,7 @@ func (s *Service) rebuild(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	lib, err := s.settingsLibrary(id)
+	lib, err := s.settingsLibrary(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -633,7 +635,7 @@ func (s *Service) setDownload(w http.ResponseWriter, r *http.Request) error {
 		}
 		job = &j
 	}
-	lib, err := s.settingsLibrary(id)
+	lib, err := s.settingsLibrary(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -1515,7 +1517,7 @@ func (b *builds) sync(id string) ([]string, error) {
 		}
 	}
 	if tidy {
-		if _, rows, err := index.CleanIndexedText(d.IndexRoot, func() bool { return b.stopping.Load() }); err != nil {
+		if _, rows, err := index.CleanIndexedText(d.IndexRoot, false, func() bool { return b.stopping.Load() }); err != nil {
 			failed = append(failed, "tidying the indexed text: "+err.Error())
 		} else {
 			index.MarkTextClean(d.IndexRoot)
@@ -1740,12 +1742,23 @@ func (b *builds) goWork(fn func()) bool {
 // 'building' or 'updating', so the next start resumes them. Returns how
 // many builds were running.
 func (b *builds) stop() int {
+	n := b.cut()
+	b.waitCut()
+	return n
+}
+
+// cut is stop's first half, which the Studio's stop runs with the other
+// stop hooks (app.OnStopWait): no build starts any more, those running
+// are cut off, and the registry starts no probe or count. Returns how many
+// builds were running.
+func (b *builds) cut() int {
 	b.mu.Lock()
 	b.stopping.Store(true)
 	for _, t := range b.kicks {
 		t.Stop()
 	}
 	b.kicks = map[string]*time.Timer{}
+	b.cutAt = time.Now()
 	b.mu.Unlock()
 	n := 0
 	for _, id := range b.builtIDs() {
@@ -1759,7 +1772,16 @@ func (b *builds) stop() int {
 		}
 	}
 	b.cancel()
-	deadline := time.Now().Add(stopWait)
+	b.s.Reg.StopBackground()
+	return n
+}
+
+// waitCut is stop's second half: it waits, up to stopWait from cut, for
+// the work cut off and the registry's probes and counts to end.
+func (b *builds) waitCut() {
+	b.mu.Lock()
+	deadline := b.cutAt.Add(stopWait)
+	b.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		b.runs.Wait()
@@ -1768,12 +1790,11 @@ func (b *builds) stop() int {
 	ended := true
 	select {
 	case <-done:
-	case <-time.After(stopWait):
+	case <-time.After(time.Until(deadline)):
 		ended = false
 	}
 	// The probes and counts a build or sync started write library-caps.json.
 	if !b.s.Reg.Close(time.Until(deadline)) || !ended {
 		b.s.a.Log.Warn("libraries: work in the library folders was still running " + stopWait.String() + " after the stop")
 	}
-	return n
 }

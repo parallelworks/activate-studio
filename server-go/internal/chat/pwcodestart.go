@@ -398,7 +398,7 @@ func (m *Module) startFromCode(r *http.Request, machine string, mach, body *json
 		}
 		c := m.Conv.CreateWith(title, owner, nil, l)
 		if p.prompt != "" {
-			m.recordSent(r, c, &pwTarget{client: client, site: l.Site, workspace: l.Workspace, relay: true}, p.prompt, 0, nil)
+			m.recordSent(r, c, &pwTarget{client: client, site: l.Site, workspace: l.Workspace, relay: true}, p.prompt, "", 0, nil)
 			m.nameTold(r, c, &pwTarget{client: client, site: l.Site, workspace: l.Workspace, relay: true}, p.prompt)
 		}
 		return answer(c, l), true, nil
@@ -434,7 +434,7 @@ func (m *Module) startFromCode(r *http.Request, machine string, mach, body *json
 			gone()
 			return nil, false, pwErr(502, "The session started, but it did not take the message: "+apiMessage(err))
 		}
-		m.recordSent(r, c, t, p.prompt, 0, sent)
+		m.recordSent(r, c, t, p.prompt, "", 0, sent)
 	}
 	return answer(c, l), true, nil
 }
@@ -713,11 +713,11 @@ func (m *Module) startHere(r *http.Request) <-chan *pwHere {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	// A request of its own: resolving the viewer writes to the request.
 	own := r.WithContext(ctx)
-	go func() {
+	m.pw.bg.Go(func() {
 		defer cancel()
 		h, _ := m.pwcodeHereCached(ctx, own)
 		got <- h
-	}()
+	})
 	go func() {
 		select {
 		case h := <-got:
@@ -789,7 +789,7 @@ func (m *Module) startDirectories(w http.ResponseWriter, r *http.Request) error 
 	}
 	client, err := m.machineTarget(r, machine)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	listsItself := machine != directMachine
 	if !listsItself {
@@ -800,13 +800,13 @@ func (m *Module) startDirectories(w http.ResponseWriter, r *http.Request) error 
 	if !listsItself {
 		v, err := m.listFolder(r, q.Get("path"), q.Get("filter"))
 		if err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 		return reqbody.OK(w, v)
 	}
 	v, err := client.Call(r.Context(), http.MethodGet, "/v1/directories?"+url.Values{"path": {q.Get("path")}, "filter": {q.Get("filter")}}.Encode(), nil, 30*time.Second)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	return reqbody.OK(w, v)
 }

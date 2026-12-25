@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -56,11 +57,11 @@ func TestAFolderRenamedOrMovedCarriesTheCachesOfItsFiles(t *testing.T) {
 		}
 	}
 
-	if _, err := f.Rename("papers", "articles"); err != nil {
+	if _, err := f.Rename(context.Background(), "papers", "articles"); err != nil {
 		t.Fatal(err)
 	}
 	check("papers", "articles")
-	out, err := f.Move([]string{"articles"}, "archive", nil)
+	out, err := f.Move(context.Background(), []string{"articles"}, "archive", nil)
 	if err != nil || len(out.Moved) != 1 {
 		t.Fatalf("move: %v %+v", err, out)
 	}

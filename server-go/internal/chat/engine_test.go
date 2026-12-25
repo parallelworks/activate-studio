@@ -135,7 +135,7 @@ func TestAChatKeepsTheEngineThatAnsweredIt(t *testing.T) {
 // answered it.
 func TestANewChatStartsWithTheLastChoice(t *testing.T) {
 	m, base := pwModule(t, &fakePW{script: helloTurn}, nil)
-	if menu := get(t, base+"/api/chat/engine?last=studio"); menu["current"] != "studio" || menu["default"] != "pwcode" {
+	if menu := get(t, base+"/api/chat/engine?last=studio"); menu["current"] != "studio" || menu["default"] != "studio" {
 		t.Errorf("new chat: %v", menu)
 	}
 	fresh := m.Conv.Create(nil, "")
@@ -209,6 +209,7 @@ func TestARelayedChatStartsANewSessionThere(t *testing.T) {
 // so the kept answer and the kept credential must not hide it. A sign-out
 // there does too.
 func TestATerminalSignInIsSeenByTheNextRead(t *testing.T) {
+	platformFromCLI(t)
 	creds := t.TempDir()
 	m, base := pwModule(t, &fakePW{script: helloTurn}, map[string]string{"PW_API_KEY": "", "PW_CREDENTIALS_DIR": creds})
 	// The credential is the Studio's own, read from the CLI as it runs.

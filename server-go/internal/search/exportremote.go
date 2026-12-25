@@ -492,7 +492,7 @@ type ExportDownloadResult struct {
 // row the query matches, brought to this computer to be sent to the person,
 // as body's format. Nothing is kept in the export folder.
 func (e *Engine) ExportDownload(ctx context.Context, body []byte, viewer libraries.Viewer, label string, access ExportAccess) (*ExportDownloadResult, error) {
-	if err := e.ExportPermit(body, viewer, label, access); err != nil {
+	if err := e.ExportPermit(ctx, body, viewer, label, access); err != nil {
 		return nil, err
 	}
 	o, l, p, plan, res, err := e.exportSetup(ctx, body, viewer, label, ExportDownload)

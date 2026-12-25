@@ -27,11 +27,33 @@ func unreached(err error) (site string, ok bool) {
 // notAnswering is the reason pw code is not offered at site ("" for the
 // machine the Studio drives for the viewer).
 func (m *Module) notAnswering(site string) string {
+	if (site == "" || site == m.pwSite()) && !m.A.Cfg.AuthEnabled() {
+		// The person runs this Studio: nobody else is there to tell.
+		return pikoNotAnsweringHere
+	}
 	if site == "" || site == m.pwSite() {
 		return "piko does not answer for you on this Studio's machine now. Try again in a moment; if it goes on, tell the Studio's administrator."
 	}
 	return "piko on " + remote.ShortName(site) + " does not answer for you now. Check that it runs there, then try again."
 }
+
+// pikoNotAnsweringHere is notAnswering on a Studio a person runs for
+// themselves, with what they can do.
+const pikoNotAnsweringHere = "piko on this computer is not answering now. It may be busy, or the computer may have just woken up. Try again in a moment; if it still does not answer after a few minutes, restart the computer."
+
+// notStarted is why piko is not offered where pw ran and its daemon did
+// not start: nothing a moment's wait mends. On a Studio a person runs for
+// themselves, what they can do; elsewhere notAnswering.
+func (m *Module) notStarted() string {
+	if !m.A.Cfg.AuthEnabled() {
+		return pikoNotStartedHere
+	}
+	return m.notAnswering("")
+}
+
+// pikoNotStartedHere is notStarted on a Studio a person runs for
+// themselves.
+const pikoNotStartedHere = "piko did not start on this computer. Check that pw runs in a terminal, then try again; the Studio's log has what pw said."
 
 // plainReach is err, or the plain reason where it is pw code not being
 // reached, which is logged as it was.
@@ -41,7 +63,20 @@ func (m *Module) plainReach(err error, what string) error {
 		return err
 	}
 	m.A.Log.Warn("piko chat: "+what, "site", site, "err", err.Error())
-	return pwErr(502, m.notAnswering(site))
+	return pwErr(502, m.unreachedWords(site, err))
+}
+
+// unreachedWords is how err, piko at site not reached ("" for the machine
+// the Studio drives for the viewer), is said: on this Studio's machine, a
+// daemon that took the request and did not answer in time (a stall) is
+// notAnswering, and any other (refused, or pw did not start its daemon,
+// which no wait mends) notStarted. The same error has the same words in a
+// chat, in the menu and from the routes (writeErr).
+func (m *Module) unreachedWords(site string, err error) string {
+	if (site == "" || site == m.pwSite()) && !pwcode.Stalled(err) {
+		return m.notStarted()
+	}
+	return m.notAnswering(site)
 }
 
 // failure is a message's failure as the chat shows it, and what ssh said of

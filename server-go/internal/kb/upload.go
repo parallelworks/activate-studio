@@ -75,7 +75,10 @@ func SanitizeRelPath(name string) (string, error) {
 }
 
 // TargetDir resolves and creates an upload's directory.
-func (f *Files) TargetDir(rel string) (abs, cleaned string, err error) {
+func (f *Files) TargetDir(ctx context.Context, rel string) (abs, cleaned string, err error) {
+	if err := f.reach(ctx); err != nil {
+		return "", "", err
+	}
 	if abs, cleaned, err = f.uploadDir(rel); err != nil {
 		return "", "", err
 	}
@@ -110,7 +113,7 @@ func (f *Files) Upload(r *http.Request, dir string) (saved []string, cleaned str
 // upload is Upload; with noReplace, a file whose name is taken is refused
 // (NoReplace) rather than written over.
 func (f *Files) upload(r *http.Request, dir string, noReplace bool) (saved []string, cleaned string, err error) {
-	abs, cleaned, err := f.TargetDir(dir)
+	abs, cleaned, err := f.TargetDir(r.Context(), dir)
 	if err != nil {
 		return nil, "", err
 	}
@@ -297,6 +300,9 @@ func slugFromURL(u *url.URL) string {
 // followed, 30 seconds, at most 50 MB. A PDF is saved as it is, a page
 // reduced to text with where it came from, other text with a suffix.
 func (f *Files) FetchURL(ctx context.Context, raw, dir string, client *http.Client) (string, string, error) {
+	if err := f.reach(ctx); err != nil {
+		return "", "", err
+	}
 	return f.fetchURL(ctx, raw, dir, client, false)
 }
 
@@ -314,7 +320,7 @@ func (f *Files) fetchURL(ctx context.Context, raw, dir string, client *http.Clie
 	if u.Path == "" {
 		u.Path = "/" // as the URL parser's href has it
 	}
-	abs, cleaned, err := f.TargetDir(dir)
+	abs, cleaned, err := f.TargetDir(ctx, dir)
 	if err != nil {
 		return "", "", err
 	}

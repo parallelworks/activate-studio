@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/offlinetest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	embedcli "github.com/parallelworks/activate-studio/server-go/internal/embed/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
@@ -32,14 +34,47 @@ func TestMain(m *testing.M) {
 	// The tests are of the tiling cut (the embedding endpoint preview);
 	// legacy_cut_test.go turns it off where it tests the cut before.
 	os.Setenv("STUDIO_EMBED_TILE", "1")
+	// The record of the index's setting kept outside INDEX_BASE goes in
+	// the account's config folder: one of the tests' own.
+	mine := ""
+	if os.Getenv("INDEX_TEST_CONFIG") == "" {
+		d, err := os.MkdirTemp("", "index-test-config-")
+		if err != nil {
+			panic(err)
+		}
+		mine = d
+		os.Setenv("INDEX_TEST_CONFIG", d)
+	}
+	os.Setenv("XDG_CONFIG_HOME", os.Getenv("INDEX_TEST_CONFIG"))
 	switch os.Getenv("INDEX_TEST_CHILD") {
 	case "extract":
 		os.Exit(cli.Main(os.Args[1:], os.Stdout, os.Stderr))
 	case "embed":
 		os.Exit(embedcli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	// The fixtures' extraction child, this test binary by a wrapper, and no
+	// embedder: set once here, not by each fixture.
+	tools, err := os.MkdirTemp("", "index-test-tools-")
+	if err != nil {
+		panic(err)
+	}
+	exe, _ := os.Executable()
+	wrapper := filepath.Join(tools, "extract")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nINDEX_TEST_CHILD=extract exec '"+exe+"' \"$@\"\n"), 0o755); err != nil {
+		panic(err)
+	}
+	os.Setenv("STUDIO_EXTRACT_BIN", wrapper)
+	os.Setenv("STUDIO_EMBED_BIN", filepath.Join(tools, "no-embedder"))
+	code := offlinetest.Run(m)
+	os.RemoveAll(tools)
+	if mine != "" {
+		os.RemoveAll(mine)
+	}
+	os.Exit(code)
 }
+
+// testEnv is more of the Studio's environment for the fixtures' starts.
+var testEnv = map[string]string{}
 
 // gufiBin is GUFI's tools: STUDIO_GUFI_BIN, as the search tests read, or
 // where a Linux install puts them.
@@ -69,7 +104,16 @@ func write(t *testing.T, file, text string) {
 	}
 }
 
-func newFixture(t *testing.T) *fixture {
+// signIn is the sign-in the fixtures' Studio names; nothing is asked of it.
+const signIn = "http://127.0.0.1:9/jwks"
+
+func newFixture(t *testing.T) *fixture { return fixtureOf(t, false) }
+
+// newSignedIn is a fixture of a Studio people sign in to, as the index's
+// permissions want one.
+func newSignedIn(t *testing.T) *fixture { return fixtureOf(t, true) }
+
+func fixtureOf(t *testing.T, signedIn bool) *fixture {
 	t.Helper()
 	if runtime.GOOS == "windows" || !haveGufi() {
 		t.Skip("needs GUFI's tools and a POSIX shell")
@@ -81,27 +125,66 @@ func newFixture(t *testing.T) *fixture {
 		write(t, filepath.Join(f.kb, d, "note.md"), "notes in "+d+" about a wombatfish\n")
 	}
 	write(t, filepath.Join(f.kb, "node_modules", "x", "skip.md"), "never indexed\n")
-	// The extraction child: this test binary, by a wrapper.
-	exe, _ := os.Executable()
-	wrapper := filepath.Join(dir, "extract")
-	write(t, wrapper, "#!/bin/sh\nINDEX_TEST_CHILD=extract exec '"+exe+"' \"$@\"\n")
-	os.Chmod(wrapper, 0o755)
-	t.Setenv("STUDIO_EXTRACT_BIN", wrapper)
-	t.Setenv("STUDIO_EMBED_BIN", filepath.Join(dir, "no-embedder"))
+	// The extraction child and the embedder are TestMain's.
 	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": gufiBin, "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0"}
+	for k, v := range testEnv {
+		env[k] = v
+	}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
+	}
+	if signedIn {
+		cfg.Auth.JWKSURL = signIn
 	}
 	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
 	f.mux = http.NewServeMux()
 	Register(f.mux, f.a)
 	f.ix = Of(f.a)
+	// The records of the setting this test's Studios wrote in the config
+	// folder all the tests share go with it, so that the folder holds only
+	// those of the tests running now. Registered before quiet, so it runs
+	// after the Studio has stopped writing them.
+	t.Cleanup(func() { forgetRecordsUnder(dir) })
+	// Registered after the folders, so it runs before they are removed.
+	t.Cleanup(f.quiet)
 	// No search by meaning here: the embedder is tested in internal/embed.
 	if _, err := f.ix.Settings.Save("kb", map[string]any{"depth": "text"}); err != nil {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// quiet waits, as the test ends, for the indexer to write nothing more
+// in the folders (Indexer.Quiet).
+func (f *fixture) quiet() {
+	f.t.Helper()
+	if !f.ix.Quiet(60 * time.Second) {
+		f.t.Error("the indexer was still at work 60 s after the test ended")
+	}
+}
+
+// recordsDir is where the tests' Studios keep the record of the setting
+// outside INDEX_BASE.
+func recordsDir() string {
+	return filepath.Join(os.Getenv("INDEX_TEST_CONFIG"), "activate-studio", "index-access")
+}
+
+// forgetRecordsUnder removes the records of the setting kept outside
+// INDEX_BASE whose INDEX_BASE is under dir.
+func forgetRecordsUnder(dir string) {
+	entries, _ := os.ReadDir(recordsDir())
+	for _, e := range entries {
+		file := filepath.Join(recordsDir(), e.Name())
+		b, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		var r config.IndexRecord
+		if json.Unmarshal(b, &r) == nil && strings.HasPrefix(r.IndexBase, dir+string(filepath.Separator)) {
+			os.Remove(file)
+		}
+	}
 }
 
 func (f *fixture) do(method, url string, body any) (int, map[string]any, string) {
@@ -112,6 +195,9 @@ func (f *fixture) do(method, url string, body any) (int, map[string]any, string)
 		rd = bytes.NewReader(b)
 	}
 	r := httptest.NewRequest(method, url, rd)
+	// As the server's route table lets through an administrator's request
+	// (here, a Studio without sign-in), which the routes check again.
+	r = r.WithContext(foldergate.Open(r.Context()))
 	w := httptest.NewRecorder()
 	f.mux.ServeHTTP(w, r)
 	var m map[string]any
@@ -124,9 +210,19 @@ func (f *fixture) finished(id int) IndexJob {
 	end := time.Now().Add(60 * time.Second)
 	for time.Now().Before(end) {
 		if j, ok := f.ix.Job(id); ok && j.State != "queued" && j.State != "running" {
+			// And its end: its done closed.
+			f.ix.mu.Lock()
+			rec := f.ix.recs[id]
+			f.ix.mu.Unlock()
+			if rec != nil {
+				select {
+				case <-rec.done:
+				case <-time.After(time.Until(end)):
+				}
+			}
 			return j
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	f.t.Fatal("job did not finish")
 	return IndexJob{}
@@ -155,8 +251,10 @@ func words(t *testing.T, db string) [][3]string {
 
 func TestBuildSyncAndDelete(t *testing.T) {
 	f := newFixture(t)
+	// The answer is the build as it is then: queued, or already running
+	// where the queue took it up before the answer was written.
 	code, body, _ := f.do("POST", "/api/index/build", map[string]any{})
-	if code != 200 || body["kind"] != "build" || body["state"] != "queued" {
+	if code != 200 || body["kind"] != "build" || (body["state"] != "queued" && body["state"] != "running") {
 		t.Fatalf("%d %v", code, body)
 	}
 	job := f.finished(int(body["id"].(float64)))

@@ -192,6 +192,10 @@ type mcpCheck struct {
 	Unknown bool
 	Tools   int
 	Detail  string
+	// Stalled is piko not answering as it was asked (pwcode.DaemonError
+	// Unreached): nothing is known of the tools, and the message waits for
+	// piko, with Retry, never going to the Studio assistant.
+	Stalled error
 }
 
 // mcpServersOf is a session's MCP servers.
@@ -258,6 +262,9 @@ func ensureStudioMCP(ctx context.Context, c pwcode.Client, id string, want []str
 			var de *pwcode.DaemonError
 			if errors.As(err, &de) && de.Status == http.StatusNotFound {
 				return mcpCheck{OK: true, Unknown: true}
+			}
+			if _, ok := unreached(err); ok {
+				return mcpCheck{Detail: "piko did not answer: " + err.Error(), Stalled: err}
 			}
 			return mcpCheck{Detail: "piko did not say how its MCP servers stand: " + err.Error()}
 		}

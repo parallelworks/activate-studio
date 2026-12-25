@@ -927,6 +927,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
                       <dt>Access</dt>
                       <dd>
                         <LibraryAccessSection id={r.key} name={name} who={who} files={main?.primary ? mainFiles : undefined}
+                          opens={main?.primary && mainFiles ? { running: indexing } : undefined}
                           shares={!!own && own.transport !== 'ssh' && !!(own.space || own.own)}
                           onChanged={() => { void loadLibs(); void loadUser(); reloadAppConfig() }} />
                       </dd>

@@ -16,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/tryagain"
 )
 
 // TestRealEndpointDaemon starts the endpoint daemon with a real pw: the one
@@ -151,13 +152,11 @@ func installReal(t *testing.T, host string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := src.Manifest(context.Background())
-	if err != nil {
-		t.Fatalf("the manifest: %v", err)
-	}
-	in, err := pikoinstall.Install(context.Background(), src, m, t.TempDir(), func(pikoinstall.Progress) {})
-	if err != nil {
-		t.Fatalf("the install: %v", err)
-	}
+	// Each read tried again where the platform fails for a moment
+	// (internal/tryagain).
+	m := tryagain.Read(t, "the manifest", func() (*pikoinstall.Manifest, error) { return src.Manifest(context.Background()) })
+	in := tryagain.Read(t, "the install", func() (*pikoinstall.Installed, error) {
+		return pikoinstall.Install(context.Background(), src, m, t.TempDir(), func(pikoinstall.Progress) {})
+	})
 	return in.PW
 }

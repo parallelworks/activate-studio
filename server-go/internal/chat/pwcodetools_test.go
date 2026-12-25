@@ -192,9 +192,11 @@ func TestMCPURLsReachThisStudio(t *testing.T) {
 func TestAStudioWithoutACTIVATEAnswersWithTheStudioAssistant(t *testing.T) {
 	// A Studio run on its own, with no platform connected: the chat is the
 	// Studio assistant's, pw code is not offered, and its daemon is never
-	// asked.
+	// asked. Here piko's install is off (an administrator's choice), so
+	// piko needs ACTIVATE; with it on, as by default, see
+	// TestAStudioOnByDefaultWithNoEndpointNorSignIn.
 	f := &fakePW{script: helloTurn, mcp: "ok"}
-	m, base := pwModule(t, f, nil)
+	m, base := pwModule(t, f, map[string]string{"STUDIO_PIKO_OFFER": "off"})
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return false }
 	out := get(t, base+"/api/chat/engine")
 	if out["default"] != "studio" || out["pwcode"] != false || !strings.Contains(fmt.Sprint(out["reason"]), "piko needs ACTIVATE") {
@@ -203,8 +205,8 @@ func TestAStudioWithoutACTIVATEAnswersWithTheStudioAssistant(t *testing.T) {
 	c := m.Conv.Create(nil, "")
 	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "model": "m",
 		"messages": []any{map[string]any{"role": "user", "content": "What is the budget?"}}})
-	if strings.Contains(sse, "event: pwcode") || f.calls != 0 || m.Conv.Get(c.ID).PWCode != nil {
-		t.Errorf("piko was asked: %d daemon requests\n%s", f.calls, sse)
+	if calls, paths := f.took(); strings.Contains(sse, "event: pwcode") || calls != 0 || m.Conv.Get(c.ID).PWCode != nil {
+		t.Errorf("piko was asked: %d daemon requests %q\n%s", calls, paths, sse)
 	}
 }
 

@@ -73,6 +73,24 @@ type Providers struct {
 	// cookieHeader rehydrates the session first, as main.ts's onRequest hook
 	// does. Owner: chat track. Default: nil, none known.
 	PersonalCred func(sub, cookieHeader string) (key, baseURL string, ok bool)
+	// SharedReadCheck reads the top of the shared library as owner (an
+	// administrator), on its system through their own sign-in, and runs
+	// GUFI from gufiDir there; with indexRoot, it reads the index's top
+	// with it too. nil for a reading that works; else an error with the
+	// sentence that says which part failed and what to do. gufiWhy is why
+	// there is no gufiDir, when it is ""; with neither, GUFI and the index
+	// are left out of the reading. Owner: libraries track
+	// (internal/libapi), for the shared library following its folders'
+	// permissions. Default: nil, none.
+	SharedReadCheck func(ctx context.Context, owner, gufiDir, gufiWhy, indexRoot string) error
+	// PeopleGufi is the folder of the GUFI programs people's own accounts
+	// run on the shared library's index while it follows its folders'
+	// permissions, asked at each reading: the Studio's own where every
+	// account may run it, else the copy beside the index once it is made
+	// and in step. "" where there is none, with why (for administrators),
+	// and making while it is being made. Owner: index. Default: nil, the
+	// Studio's own.
+	PeopleGufi func() (dir, why string, making bool)
 	// SignInKey is the access token of the person's own pw CLI sign-in,
 	// made through the Studio (internal/personal), "" for none. Work on the
 	// person's clusters and their model calls prefer it to a pasted key; an

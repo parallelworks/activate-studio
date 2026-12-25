@@ -102,6 +102,7 @@ func (m *Module) FactsOf(r *http.Request) Facts {
 	p := platform.Of(a)
 	f.PWCodeOff = a.Settings.Effective().ChatEngine == "studio"
 	f.PikoOffered, f.PikoReady = pikoinstall.Of(a).Offered(r), pikoinstall.Of(a).ReadyHere(r)
+	f.PikoTurnedOff = pikoinstall.Of(a).TurnedOff()
 	localCode := a.Providers.LocalCode != nil && a.Providers.LocalCode(r)
 	if f.Single {
 		f.Platform = (a.Providers.PlatformAvailable != nil && a.Providers.PlatformAvailable(r, "")) || localCode
@@ -134,7 +135,9 @@ func (m *Module) FactsOf(r *http.Request) Facts {
 		}
 	}
 	if f.Single {
-		f.MainFiles = hasFile(a.Cfg.KBRoot)
+		// Whether the shared library holds a file: not looked at while it
+		// follows its folders' permissions.
+		f.MainFiles = !a.FolderGateOn() && hasFile(a.Cfg.KBRoot)
 		for _, l := range reg.List(a.Settings.Effective().KbLabel, libraries.ViewerOf("")) {
 			if !l.Primary {
 				f.Libraries++

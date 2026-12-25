@@ -30,6 +30,7 @@ import (
 // a 401, writes nothing for a notification, and answers a request the
 // Studio refused with a JSON-RPC error, so pw code is not left waiting.
 func TestTheEntryUsesTheMachinesOwnSignIn(t *testing.T) {
+	platformFromCLI(t)
 	for _, tool := range []string{"sh", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(tool + " is not installed")

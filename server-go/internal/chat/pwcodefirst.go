@@ -62,7 +62,7 @@ func owedContext(c *conversations.Conversation, text string) string {
 	if c.PWCode == nil || c.PWCode.Owed == nil || text == "" || slashLine.MatchString(text) {
 		return ""
 	}
-	return contextBetween(c, c.PWCode.Owed.After, c.PWCode.Owed.Upto, "")
+	return contextBetween(c, forPiko, c.PWCode.Owed.After, c.PWCode.Owed.Upto, "")
 }
 
 // untoldScope is the scope a session has not been told of, with the first

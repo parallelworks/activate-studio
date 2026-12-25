@@ -141,6 +141,13 @@ func one(secs []section, name string) (string, bool) {
 	for _, same := range []func(section) bool{
 		func(s section) bool { return fold(s.title) == want || fold(s.name()) == want },
 		func(s section) bool { return strings.Contains(fold(s.title), want) },
+		// A page's name and the start of a title: "Assistant, Choose what
+		// answers" is the page Choose what answers: piko or the Studio, once
+		// a part of Assistant.
+		func(s section) bool {
+			_, part, ok := strings.Cut(want, ", ")
+			return ok && s.level == 2 && part != "" && strings.HasPrefix(fold(s.title), part)
+		},
 		func(s section) bool { return len(want) > 3 && strings.Contains(want, fold(s.title)) },
 	} {
 		i := slices.IndexFunc(secs, func(s section) bool { return s.level > 0 && same(s) })

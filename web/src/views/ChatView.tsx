@@ -1,8 +1,11 @@
 import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ModelNotOffered } from '../components/ModelNotOffered'
 import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
 import { PWCodePlatformNotice } from '../pwcode/platform'
-import { EndpointStopNotice, endpointOf } from '../pwcode/endpoints'
+import { PikoMissingNotice } from '../pwcode/pikoMissing'
+import { EndpointStopNotice, useEndpointDaemonFor } from '../pwcode/endpoints'
+import { PIKO_OFFER_EVENT } from '../pwcode/pikoOffer'
 import { useNewChatModel } from '../pwcode/useNewChatModel'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
 import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
@@ -35,7 +38,7 @@ import { ManageChatsRailItem } from '../components/ManageChatsRailItem'
 import { createStudioAdapter, getChatListFilter, setChatListFilter, setViewerUsername } from '../adapter'
 import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
-import { api, fetchModels, forgetModels, type ModelsResponse } from '../api'
+import { api, fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
 import { EFFORT_WORDS, setLabelScope, setPersona } from '../labelScope'
 import { LibraryTicks, scopeLabel } from '../components/LibraryScope'
 import { useChatScope } from '../chatScope'
@@ -53,10 +56,11 @@ import { TransferNoteWatcher } from '../components/TransferNoteWatcher'
 import { GUFI_TOOL_RENDERERS, gufiToolPresentation } from '../components/GufiCommands'
 import { EmptyChatBrand } from '../components/EmptyChatBrand'
 import { SaveChatButton } from '../components/SaveChatButton'
-import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher } from '../components/PWCodeEngine'
+import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher, useSession } from '../components/PWCodeEngine'
 import { fitControls, watchNotices } from '../chatTop'
 import { PWCodeSession } from '../pwcode/PWCodeSession'
 import { CarryOnLeave } from '../pwcode/session/carryComposer'
+import { forgetSentStartDraft } from '../chat/startDraft'
 import { useNames } from '../pwcode/chatNames'
 import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
 import { BACKGROUND_TOOL } from '@parallelworks/piko'
@@ -96,6 +100,23 @@ function FilterReloader() {
   return null
 }
 
+/** Said when the set of models the listing marks locked or unavailable
+ *  changes. */
+const MARKS_CHANGED = 'ade:model-marks-changed'
+
+/** Has the picker read the model list again when the marks change, so it
+ *  says them at once, without drawing the chat again: what is in its box,
+ *  an open card, the place read to and a queued message stay. */
+function ModelsReloader() {
+  const { refreshModels } = useChat()
+  useEffect(() => {
+    const on = () => { void refreshModels() }
+    window.addEventListener(MARKS_CHANGED, on)
+    return () => window.removeEventListener(MARKS_CHANGED, on)
+  }, [refreshModels])
+  return null
+}
+
 /**
  * "Retry with" links under a reply the model could not give (an empty
  * reply, or a provider still rate limiting after the server's waits):
@@ -120,7 +141,8 @@ export function RetryWithModel() {
       const replyTo = m[2] ? decodeURIComponent(m[2]) : null
       const asked = (replyTo && msgs.find(x => x.id === replyTo && x.role === 'user')) || [...msgs].reverse().find(x => x.role === 'user')
       if (!asked) return
-      const model = decodeURIComponent(m[1])
+      // The server's link may name a marked model by its marked id.
+      const model = unmarkedModelId(decodeURIComponent(m[1]))
       setPending({ model, content: asked.content || '', attachmentIds: asked.attachments?.map(x => x.id), parentId: asked.parentId || undefined })
       setSelectedProvider(model)
     }
@@ -171,6 +193,18 @@ function migrateRememberedModel(): void {
     if (legacy && !localStorage.getItem('aiChatSelectedModel')) localStorage.setItem('aiChatSelectedModel', legacy)
     if (legacy) localStorage.removeItem(MODEL_STORAGE_KEY)
   } catch { /* storage unavailable */ }
+}
+
+/** The package's last chosen model. One chosen while the listing put a
+ *  mark on its id (" [unavailable]") is kept without it, since the picker
+ *  lists that model by its own id now. Done before the chat is drawn,
+ *  which reads it. */
+const KEPT_MODEL_KEY = 'aiChat.model'
+function unmarkKeptModel(): void {
+  try {
+    const kept = JSON.parse(localStorage.getItem(KEPT_MODEL_KEY) ?? 'null') as unknown
+    if (typeof kept === 'string' && unmarkedModelId(kept) !== kept) localStorage.setItem(KEPT_MODEL_KEY, JSON.stringify(unmarkedModelId(kept)))
+  } catch { /* storage unavailable, or not the package's */ }
 }
 
 // The phone layout's breakpoint in styles.css; the conversations list turns
@@ -251,10 +285,14 @@ function noModelsBody(cfg: AppConfig, noCredential: boolean): string {
 }
 
 /** The notice over the thread. A new chat that lists no model for want of
- *  an account says so itself (`saidBelow`), so the notice is not said twice. */
+ *  an account says so itself (`saidBelow`), so the notice is not said twice.
+ *  A key the endpoint refused, or one it asks for where none was sent,
+ *  opens the endpoint's row of Settings, Accounts, where the key is put
+ *  right, as piko's install dialog does. */
 function CredBanner({ note, row, stopped, saidBelow, onDismiss }: { note: string; row?: 'activate'; stopped?: boolean; saidBelow: boolean; onDismiss: () => void }) {
   const { models } = useChat()
   if (saidBelow && !models.length) return null
+  const at = /Put the right key in Settings, Accounts|Type its key in Settings, Accounts/.test(note) ? 'endpoint' : row
   return (
     <div className="cred-banner">
       <Callout
@@ -263,7 +301,7 @@ function CredBanner({ note, row, stopped, saidBelow, onDismiss }: { note: string
         live
         action={/Model access/.test(note)
           ? <Button variant="primary" size="sm" onClick={() => { location.hash = '#view=settings:access' }}>Open Model access</Button>
-          : <Button variant="primary" size="sm" onClick={() => { location.hash = accountsHref(row) }}>{stopped ? SIGN_IN_AGAIN : 'Open Accounts'}</Button>}
+          : <Button variant="primary" size="sm" onClick={() => { location.hash = accountsHref(at) }}>{stopped && at !== 'endpoint' ? SIGN_IN_AGAIN : 'Open Accounts'}</Button>}
         onDismiss={onDismiss}
       >
         {note}
@@ -298,6 +336,7 @@ const SIGN_IN_ELSEWHERE = 'Open this Studio from ACTIVATE to sign in.'
  *  for ⌘F / Ctrl+F on the whole page, so a hidden chat leaves the key to
  *  the view that is showing. */
 export function ChatView({ active = true }: { active?: boolean } = {}) {
+  useState(unmarkKeptModel)
   // The open conversation lives in the URL, so a refresh (or a shared link)
   // returns to the same session instead of an empty chat.
   const [chosenId, setActiveIdState] = useState<string | null>(() => {
@@ -393,6 +432,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     window.addEventListener('ade:model-access-changed', onAccessChange)
     return () => window.removeEventListener('ade:model-access-changed', onAccessChange)
   }, [])
+  // piko's list changed (a key the Studio gave piko put right, in Settings
+  // or through the API: pwcode/endpoints.tsx follows the count): the
+  // listing, which uses the same key, is read again.
+  useEffect(() => {
+    const onPiko = () => { forgetModels(); fetchModels({ refresh: true }).then(applyModels).catch(() => {}) }
+    window.addEventListener(PIKO_OFFER_EVENT, onPiko)
+    return () => window.removeEventListener(PIKO_OFFER_EVENT, onPiko)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // "Add to chat" from the Library hands a corpus path to the composer, the
   // way an editor drops a file reference into a prompt. The composer belongs
@@ -410,11 +458,12 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const [scopeFilter, setScopeFilter] = useState('')
 
   // What the listing says, applied wherever it came from: the banner above
-  // the thread, and a remount of the picker when the set of marked models
-  // changes, since the picker is the package's and only re-reads on mount.
-  // A remount mid-reply would drop the visible stream, so it waits for the
-  // next idle moment.
+  // the thread, and, when the set of marked models changes, the picker's
+  // list read again (ModelsReloader), the first mark included. The chat is
+  // not drawn again for it, which would drop what is in the box, open
+  // cards and the place read to.
   const marksRef = useRef<string>('')
+  const listedRef = useRef(false)
   // A dismissed availability notice stays dismissed for that exact set of
   // marked models. It returns only when the set changes: a model marked or
   // cleared, or a lock turning into an outage. Kept per browser.
@@ -427,9 +476,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     }
     setCredNote(null)
   }
+  // The listing's own error, while it is the banner: a later listing that
+  // works takes it away (a key put right through the API, say), as no
+  // event comes for that.
+  const errorNote = useRef<string | null>(null)
   const applyModels = (d: ModelsResponse) => {
     setNoCredential(d.kind === 'credential')
-    if (d.error && !(d.models ?? []).length) { setCredNote(String(d.error)); return }
+    if (d.error && !(d.models ?? []).length) { errorNote.current = String(d.error); setCredNote(String(d.error)); return }
+    if (errorNote.current !== null && errorNote.current === credNoteRef.current) setCredNote(null)
+    errorNote.current = null
     const impaired = (d.impaired ?? []) as { id: string; locked: boolean; reason?: string }[]
     const marks = impaired.map(m => `${m.id}:${m.locked ? 'L' : 'U'}`).sort().join(',')
     if (impaired.length) {
@@ -453,7 +508,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       if (marksRef.current && marksNote.current?.text === credNoteRef.current) setCredNote(null)
       marksNote.current = null
     }
-    if (marksRef.current && marks !== marksRef.current) setChatEpoch(e => e + 1)
+    if (listedRef.current && marks !== marksRef.current) window.dispatchEvent(new Event(MARKS_CHANGED))
+    listedRef.current = true
     marksRef.current = marks
   }
   // Keep the status fresh without a reload: ask again when the tab comes
@@ -532,6 +588,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // routed host; without interception it full-page navigates and loses the
   // SPA state, which read as "sessions do not load".
   const openNewChat = useCallback(() => {
+    // Not with the words of a first message a chat has kept (chat/startDraft.ts).
+    forgetSentStartDraft()
     setActiveId(null); setShowAttachments(false); setShowManage(false)
     // Land the cursor in the composer so typing starts immediately.
     const focus = (tries: number) => {
@@ -755,15 +813,17 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
               saidBelow={!!noCredential && !held && !activeId && !showAttachments && !showManage} />
           )}
           {!showAttachments && !showManage && !pw.shown && <PWCodeApprovals conversationId={activeId} />}
+          {!showAttachments && !showManage && !pw.shown && <ModelNotOffered conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeModelNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeGoneNotice conversationId={activeId} said={pw.gone} moved={pw.moved} />}
           {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
           {activeId && !signedOut && pw.shown && <OwnChat conversationId={activeId}><SignInAtOpen key={`${activeId}/${pw.machine}`} conversationId={activeId} machine={pw.machine} /></OwnChat>}
           {!showAttachments && !showManage && !pw.shown && <PWCodeUnsentDetail conversationId={activeId} />}
-          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /><EndpointStopNotice conversationId={activeId} /></OwnChat>}
+          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /><PikoMissingNotice conversationId={activeId} /><EndpointStopNotice conversationId={activeId} /></OwnChat>}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />
+          <ModelsReloader />
           <TransferNoteWatcher />
           <EngineNoteReader />
           {!pw.shown && <PWCodeWatcher />}
@@ -1007,11 +1067,14 @@ function StudioCited({ conversationId, scope, children }: { conversationId: stri
   )
 }
 
-/** The voice button, but in a pw code chat about to start on the person's
- *  own endpoint: speech goes to a voice service of its own, and such a chat
- *  sends its text nowhere else. */
+/** The voice button, but in a pw code chat on the Studio's piko for
+ *  endpoints, or about to start there (endpointDaemonFor): speech goes to a
+ *  voice service of its own, and such a chat sends its text nowhere else.
+ *  A chat in the account's piko keeps it, on an endpoint or not. */
 function ComposerVoice({ conversationId }: { conversationId: string | null }) {
   const pwcode = useAnsweredByPWCode()
   const { model } = useNewChatModel(conversationId)
-  return pwcode && endpointOf(model) ? null : <VoiceButton />
+  const session = useSession(conversationId)
+  const next = useEndpointDaemonFor(model)
+  return pwcode && (session.session ? !!session.endpoint : next) ? null : <VoiceButton />
 }

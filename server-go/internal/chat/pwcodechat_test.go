@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode/pwcodetest"
 )
@@ -27,6 +30,8 @@ type fakePW struct {
 	mu       sync.Mutex
 	created  []map[string]any
 	messages []string
+	// posts is the text of every message POST, a repeat under a name too.
+	posts []string
 	// images are the images each message was sent with.
 	images  [][]map[string]any
 	answers []string
@@ -40,8 +45,11 @@ type fakePW struct {
 	// fix makes a reconnect leave it "ok".
 	mcp string
 	fix bool
-	// calls counts the requests the daemon got.
+	// calls counts the requests the daemon got, and paths names each
+	// ("GET /v1/status"), so a request no test meant names itself; read
+	// both with took.
 	calls      int
+	paths      []string
 	reconnects int
 	archived   int
 	// status and detail add to what /v1/status and GET /v1/sessions/s1
@@ -68,6 +76,13 @@ type fakePW struct {
 	// before runs as each request comes, before it is answered ("POST
 	// /v1/sessions"), outside mu: a test holds the daemon there.
 	before func(route string)
+}
+
+// took is how many requests the daemon got, and what each asked.
+func (f *fakePW) took() (int, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls, append([]string(nil), f.paths...)
 }
 
 func (f *fakePW) add(ev map[string]any) {
@@ -111,6 +126,7 @@ func (f *fakePW) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	f.calls++
+	f.paths = append(f.paths, r.Method+" "+p)
 	h := f.routes[r.Method+" "+p]
 	if h != nil {
 		f.asked = append(f.asked, r.Method+" "+r.URL.RequestURI())
@@ -286,21 +302,54 @@ func pwModuleOn(t *testing.T, h http.Handler, env map[string]string) (*Module, s
 	m, srv, gw, _ := newTestModule(t, e)
 	// The Studio runs under ACTIVATE: the platform is connected.
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
+	if e["PW_CLI"] == "" && os.Getenv("PW_CLI") == "" {
+		// pw is on this computer for piko's install state, whatever the
+		// host has; a test of a missing pw says so itself.
+		standIn := filepath.Join(t.TempDir(), "pw")
+		if err := os.WriteFile(standIn, []byte("#!/bin/sh\necho 'pw version v8.6.0'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pikoinstall.Of(m.A).FindPW = func() string { return standIn }
+	}
 	daemon := pwcode.New(m.pf)
+	// The work of the modules made before this one, past their requests,
+	// reads pwSites: it ends before pwSites names this one's daemon, so it
+	// never reaches this one's (a test that makes a module in a loop).
+	liveModules.Lock()
+	for _, o := range liveModules.ms {
+		settle(o)
+	}
+	liveModules.ms = append(liveModules.ms, m)
+	liveModules.Unlock()
 	was := pwSites
 	pwSites = func() *agentsites.Sites { return &agentsites.Sites{P: m.pf, Daemon: daemon} }
 	t.Cleanup(func() {
+		// What is still written to the test's folder, and asked of its
+		// daemon, before it goes; then pwSites is put back.
+		settle(m)
+		liveModules.Lock()
+		liveModules.ms = slices.DeleteFunc(liveModules.ms, func(o *Module) bool { return o == m })
+		liveModules.Unlock()
 		pwSites = was
-		// What is still written to the test's folder, before it goes; a turn
-		// the test left open does not end.
-		done := make(chan struct{})
-		go func() { m.pw.bg.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-		}
 	})
 	return m, srv.URL, gw
+}
+
+// liveModules are the modules pwModuleOn made that are not cleaned up yet.
+var liveModules struct {
+	sync.Mutex
+	ms []*Module
+}
+
+// settle waits for a module's work past its requests (pw.bg), up to 2 s:
+// a turn a test left open does not end.
+func settle(m *Module) {
+	done := make(chan struct{})
+	go func() { m.pw.bg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 var helloTurn = []map[string]any{
@@ -389,6 +438,25 @@ func TestPWCodeSessionHearsWhatItMissed(t *testing.T) {
 	c.PWCode.LastMessage = "a2"
 	if none := pwcodeContext(c, false, "u3"); none != "" {
 		t.Errorf("nothing missed: %q", none)
+	}
+}
+
+// A message of the person's that the session took into one of its turns
+// (its history gave it to the chat) is not told to that session again,
+// wherever the chat has it; a new session hears it with the rest.
+func TestPWCodeSessionIsNotToldWhatItTook(t *testing.T) {
+	c := &conversations.Conversation{Messages: []conversations.Message{
+		{ID: "u1", Role: "user", Content: sp("first question"), PikoTurn: "t1"},
+		{ID: "a1", Role: "assistant", Content: sp("piko's answer")},
+		{ID: "s1", Role: "user", Content: sp("steered in"), PikoTurn: "t1"},
+		{ID: "u2", Role: "user", Content: sp("second question")},
+		{ID: "u3", Role: "user", Content: sp("third")},
+	}, PWCode: &conversations.PWCodeLink{LastMessage: "a1"}}
+	if got := pwcodeContext(c, false, "u3"); !strings.Contains(got, "The person: second question") || strings.Contains(got, "steered in") {
+		t.Errorf("%q", got)
+	}
+	if all := pwcodeContext(c, true, "u3"); !strings.Contains(all, "steered in") || !strings.Contains(all, "first question") {
+		t.Errorf("a new session hears everything: %q", all)
 	}
 }
 

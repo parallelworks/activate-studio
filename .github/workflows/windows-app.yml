@@ -136,7 +136,8 @@ jobs:
           RELEASE: ${{ steps.key.outputs.release }}
         run: |
           set -euo pipefail
-          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p gufi-windows-x64.zip -D "$RUNNER_TEMP/out"
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p gufi-windows-x64.zip -D "$RUNNER_TEMP/out"
           cd "$RUNNER_TEMP/out"
           echo "$GUFI_WINDOWS_SHA256  gufi-windows-x64.zip" >gufi-windows-x64.zip.sha256
           sha256sum -c gufi-windows-x64.zip.sha256
@@ -313,6 +314,11 @@ jobs:
         with:
           go-version-file: desktop/wails/go.mod
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh desktop/wails server-go
       - name: go vet
         working-directory: desktop/wails
         run: go vet -tags desktop,production ./...
@@ -328,20 +334,24 @@ jobs:
         working-directory: server-go
         run: go test -count=1 -run 'TestConPTY|TestEnvBlock|TestExplorerSelect|TestInstalledSoffice|TestInstallCommandOnWindows|TestSwapScript|TestSaveLauncherSettingWhileOpen' ./internal/terminal ./internal/index ./internal/kb ./internal/updates ./internal/app
       # pw code as ci.yml's macOS job checks it: the daemon's sockets by the
-      # hardware's key and the hostname's, reading a process, and the chat's
-      # relays, against stand-in daemons (no pw CLI is installed).
+      # hardware's key and the hostname's, reading a process, a request to a
+      # socket a daemon left behind or to none at all read as not sent, and
+      # the chat's relays, against stand-in daemons (no pw CLI is installed).
       - name: pw code on Windows
         working-directory: server-go
-        run: go test -count=1 -v -run 'TestHostKey|TestSocketPaths|TestDaemonOnEitherSocket|TestReadsAProcess' ./internal/pwcode
+        run: go test -count=1 -v -run 'TestHostKey|TestSocketPaths|TestDaemonOnEitherSocket|TestReadsAProcess|TestNotSent' ./internal/pwcode
       - name: the chat's relays on Windows
         working-directory: server-go
         run: go test -count=1 -v -run 'Relay|AMessage|SignInOffHasOne' ./internal/chat
       # piko's offer on Windows: a pw.exe found for it where the platform's
-      # documented install puts it, and the offer saying only an ACTIVATE
-      # sign-in answers.
+      # documented install puts it, the offer saying only an ACTIVATE
+      # sign-in answers, and the command to install pw yourself run in
+      # Windows PowerShell, started from this PowerShell 7 with its
+      # PSModulePath, against a stand-in release (the runner's own Path put
+      # back after).
       - name: piko's offer on Windows
         working-directory: server-go
-        run: go test -count=1 -v -run 'TestWindowsCLI|TestOfferOnWindows' ./internal/platform ./internal/pikoinstall
+        run: go test -count=1 -v -run 'TestWindowsCLI|TestOfferOnWindows|TestWindowsByHand' ./internal/platform ./internal/pikoinstall
       # The piko row's sentence on Windows, that piko answers with an ACTIVATE
       # sign-in, held to a real pw: this machine's from the platform's public
       # manifest, its SHA-256 the signed one, its code daemon started as the
@@ -394,6 +404,11 @@ jobs:
           go-version-file: server-go/go.mod
           # No cache: this job's output is what a release would ship.
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: native-*
@@ -523,7 +538,41 @@ jobs:
           $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
           $sha = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
           $exe = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
-          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $exe
+          # Tried again where the host fails for a moment, as
+          # deploy/common/download.sh does: an answer of 5xx or 429, or the
+          # connection (no name, refused, reset, timed out, a TLS failure on
+          # the way). A 404 or any other answer, a certificate not trusted
+          # and a wrong hash fail at once.
+          $waits = 5, 10, 20, 40, 80, 80
+          for ($i = 0; ; $i++) {
+            try {
+              Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri $url -OutFile $exe
+              break
+            } catch {
+              # Windows PowerShell 5.1 (this step) throws a WebException,
+              # with Status and, for an answer, Response; pwsh throws
+              # HttpResponseException for an answer, HttpRequestException
+              # for the connection (a certificate under it as an
+              # AuthenticationException), and TaskCanceledException for a
+              # timeout. Type names as text: 5.1 may not have loaded
+              # System.Net.Http.
+              $e = $_.Exception
+              $type = $e.GetType().FullName
+              $code = 0
+              if ($e.Response) { $code = [int]$e.Response.StatusCode }
+              $status = ''
+              if ($type -eq 'System.Net.WebException') { $status = "$($e.Status)" }
+              elseif ($type -eq 'System.Net.Http.HttpRequestException' -and $code -eq 0 -and
+                  -not ($e.InnerException -is [System.Security.Authentication.AuthenticationException])) { $status = 'ConnectFailure' }
+              elseif ($type -eq 'System.Threading.Tasks.TaskCanceledException') { $status = 'Timeout' }
+              $moment = ($code -ge 500 -and $code -le 599) -or $code -eq 429 -or ($code -eq 0 -and $status -in @(
+                  'NameResolutionFailure', 'ConnectFailure', 'ReceiveFailure', 'SendFailure', 'ConnectionClosed',
+                  'KeepAliveFailure', 'PipelineFailure', 'Timeout', 'SecureChannelFailure'))
+              if (-not $moment -or $i -ge $waits.Count) { throw }
+              Write-Host "$url failed for now ($code $status); trying again in $($waits[$i]) s"
+              Start-Sleep -Seconds $waits[$i]
+            }
+          }
           $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
           if ($got -ne $sha) { throw "innosetup-7.1.1-x64.exe is $got, not $sha" }
           $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
@@ -579,9 +628,12 @@ jobs:
         run: |
           & deploy/windows/test_install.ps1 -Setup "$env:RUNNER_TEMP\setup\ACTIVATE-Studio-Setup.exe" -Part $env:PART -Out "$env:RUNNER_TEMP\out"
           exit $LASTEXITCODE
+      # The screenshots and the log are for reading after: an upload that
+      # fails (the artifact service timing out) does not fail the install.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: shots
         if: always()
+        continue-on-error: true
         with:
           name: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}${{ matrix.part == 'update' && '-update' || '' }}
           path: ${{ runner.temp }}/out/*.png
@@ -589,6 +641,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        continue-on-error: true
         with:
           name: windows-install-log-${{ matrix.platform }}${{ env.SUFFIX }}
           path: ${{ runner.temp }}/out

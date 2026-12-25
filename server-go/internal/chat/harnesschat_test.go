@@ -645,3 +645,30 @@ func TestCheckingAnOutsideHarness(t *testing.T) {
 		t.Errorf("switched off: %d", st)
 	}
 }
+
+// A harness back in a chat after a piko turn with a steer in it hears the
+// steer (piko had it, the harness did not) and piko's reply as piko's.
+func TestAHarnessHearsASteerPikoTook(t *testing.T) {
+	c := &conversations.Conversation{Messages: []conversations.Message{
+		{ID: "u1", Role: "user", Content: sp("for ursa")},
+		{ID: harnessReplyPrefix + "1", Role: "assistant", Content: sp("ursa's answer"), Model: sp("URSA · m")},
+		{ID: "u2", Role: "user", Content: sp("for piko"), PikoTurn: "t1"},
+		{ID: "s1", Role: "user", Content: sp("use the winter data instead"), PikoTurn: "t1"},
+		{ID: "a2", Role: "assistant", Content: sp("piko's answer"), Model: sp("piko · x")},
+		{ID: "u3", Role: "user", Content: sp("back to ursa")},
+	}}
+	got := contextBetween(c, forHarness, harnessReplyPrefix+"1", "", "u3")
+	for _, want := range []string{"The person: for piko", "The person: use the winter data instead", "piko: piko's answer"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "earlier session") {
+		t.Errorf("a harness is told piko's reply as its own: %q", got)
+	}
+	// The same chat as piko's session would read it after its own reply.
+	c.Messages = append(c.Messages, conversations.Message{ID: "s2", Role: "user", Content: sp("and the spring data"), PikoTurn: "t2"})
+	if piko := contextBetween(c, forPiko, "a2", "", "u3"); strings.Contains(piko, "spring") {
+		t.Errorf("piko is told a steer it took: %q", piko)
+	}
+}

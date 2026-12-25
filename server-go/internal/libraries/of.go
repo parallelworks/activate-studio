@@ -55,6 +55,7 @@ func Of(a *app.App) *Registry {
 			pool.Warm(site)
 		},
 		MainDefault: func() string { return a.Settings.MainDefaultLabel() },
+		FoldersOn:   a.FolderGateOn,
 	})
 	r.o.Users.OnRemoved(r.forgetUserName)
 	ofs[a] = r

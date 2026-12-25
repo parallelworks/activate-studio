@@ -364,9 +364,16 @@ func OwnerHash(owner string) string { return ownerHash(owner) }
 type Users struct {
 	IndexBase   string
 	AuthEnabled bool
-	mu          sync.Mutex
-	removed     []func(root string)
-	built       []func(root string)
+	// Shared is the shared library as it is read as a person, while it
+	// follows its folders' permissions; nil, or a func answering nil,
+	// while it does not (set by the libraries track).
+	Shared func() *SharedReading
+	// sharedOwners are the people whose reading of the shared library
+	// was asked for, by owner hash.
+	sharedOwners sync.Map
+	mu           sync.Mutex
+	removed      []func(root string)
+	built        []func(root string)
 }
 
 func (u *Users) fileFor(owner string) string {
@@ -416,6 +423,33 @@ func PrivateDir(dir string) error {
 	return os.Chmod(dir, 0o700)
 }
 
+// KeepOwner names dir, a person's folder in the Studio's data, as owner's
+// (its file owner, which OwnerOfRoot and a person's bucket libraries are
+// read by). It is written once, whole: a file that says so already is left
+// alone, and one being written is never read empty, which would take the
+// person's libraries for nobody's.
+func KeepOwner(dir, owner string) error {
+	file := filepath.Join(dir, "owner")
+	if b, err := os.ReadFile(file); err == nil && string(b) == owner {
+		return nil
+	}
+	tmp, err := os.CreateTemp(dir, "owner.*.tmp") // 0600
+	if err != nil {
+		return err
+	}
+	_, err = tmp.WriteString(owner)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), file)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
+	return err
+}
+
 // Save is saveUserLibraries.
 func (u *Users) Save(owner string, defs []UserDef) error {
 	f := u.fileFor(owner)
@@ -425,7 +459,7 @@ func (u *Users) Save(owner string, defs []UserDef) error {
 	if err := PrivateDir(filepath.Dir(f)); err != nil {
 		return err
 	}
-	os.WriteFile(filepath.Join(filepath.Dir(f), "owner"), []byte(owner), 0o600)
+	_ = KeepOwner(filepath.Dir(f), owner)
 	if defs == nil {
 		defs = []UserDef{}
 	}
@@ -520,6 +554,10 @@ type Target struct {
 	SourceRoot string
 	BuiltAt    string
 	DyldLib    string
+	// AsPerson: the shared library read as Owner, on its system with
+	// their key. A reading that did not run to its end is a failure, and
+	// an empty one is checked against the top (internal/search).
+	AsPerson bool
 }
 
 // SSHSingleUser is why libraries over ssh are offered only with sign-in off.
@@ -564,6 +602,53 @@ func (u *Users) FindRoot(root string) (string, *UserDef, error) {
 	return owner, nil, nil
 }
 
+// SharedReading is the shared library as a person reads it on the system
+// it is on: its index tree and folder there, and the GUFI there.
+type SharedReading struct {
+	Label, Site, IndexRoot, SourceRoot, GufiBin, BuiltAt string
+	// NoGufi is the sentence a reading is refused with where there is no
+	// GufiBin people may run: never GUFI from the person's own PATH.
+	NoGufi string
+}
+
+// SharedRootOf is the index root of owner's reading of the shared library,
+// remote:<owner hash>:kb: what the Studio keeps of it is named by its
+// owner, as a person's library is.
+func (u *Users) SharedRootOf(owner string) string {
+	u.sharedOwners.Store(ownerHash(owner), owner)
+	return RemoteRootOf(owner, PrimaryID)
+}
+
+// sharedTarget is the Target of a person's reading of the shared library;
+// ok false for every other root.
+func (u *Users) sharedTarget(root string, keys Keys) (*Target, bool, error) {
+	hash, id, _ := splitRoot(root)
+	if id != PrimaryID {
+		return nil, false, nil
+	}
+	o, known := u.sharedOwners.Load(hash)
+	if !known {
+		return nil, false, nil
+	}
+	var sr *SharedReading
+	if u.Shared != nil {
+		sr = u.Shared()
+	}
+	if sr == nil {
+		return nil, true, apierr.New(409, "The shared library no longer follows its folders' permissions: open it again.")
+	}
+	if sr.GufiBin == "" {
+		return nil, true, apierr.New(503, "%s", sr.NoGufi)
+	}
+	owner := o.(string)
+	t := &Target{Owner: owner, Def: UserDef{ID: PrimaryID, Label: sr.Label, Site: sr.Site}, Site: sr.Site,
+		GufiBin: sr.GufiBin, IndexRoot: sr.IndexRoot, SourceRoot: sr.SourceRoot, BuiltAt: sr.BuiltAt, AsPerson: true}
+	if t.Key = keys.KeyOf(owner); t.Key == "" {
+		return nil, true, apierr.New(409, "%s is read as you, with your own ACTIVATE sign-in: add your ACTIVATE API key under Settings, Accounts, then open it again.", sr.Label)
+	}
+	return t, true, nil
+}
+
 // SiteFn makes a site from an ssh library's destination, port and options
 // (remote.SSHSite); set by the server, so this package does not import
 // internal/remote.
@@ -573,6 +658,9 @@ type SiteFn func(destination string, port int, options []string) (string, error)
 func (u *Users) Target(root string, keys Keys, sshSite SiteFn) (*Target, error) {
 	if !strings.HasPrefix(root, RemotePrefix) {
 		return nil, nil
+	}
+	if t, ok, err := u.sharedTarget(root, keys); ok {
+		return t, err
 	}
 	owner, d, err := u.FindRoot(root)
 	if err != nil {

@@ -55,6 +55,37 @@ func IsNewer(candidate, running string) bool {
 // replaced back, Node's included, when the new one keeps failing to start.
 const LastNodeRelease = "v1.188"
 
+// FirstFolderPermissionsRelease is the first release that knows the
+// setting of the shared library's index (its folders' permissions). A
+// version before it uses the plain index whatever the setting says: the
+// whole library opens to everyone who signs in, and the index with the
+// permissions is left unsynced. "" until a release carries the setting:
+// until then every version older than the one running is taken not to
+// know it.
+const FirstFolderPermissionsRelease = ""
+
+// losesFolderPermissions: installing tag would drop the folders'
+// permissions that are on here, or not known.
+func (u *Updater) losesFolderPermissions(tag string) bool {
+	if u.o.FolderPermissions == nil || !u.o.FolderPermissions() {
+		return false
+	}
+	first := u.o.FirstFolderPermissionsRelease
+	if first == "" {
+		first = u.running().Version
+	}
+	if _, ok := ParseVersion(first); !ok {
+		return true
+	}
+	return CompareVersions(tag, first) < 0
+}
+
+// folderPermissionsRefusal is why tag is not installed while the folders'
+// permissions are on, or not known.
+func folderPermissionsRefusal(tag string) string {
+	return tag + " does not know the shared library's folder permissions, which are on here, or not known: it would open the whole library to everyone who signs in. Turn them off first, under Settings, Indexing, Libraries, then install it."
+}
+
 // goRelease: tag is a release of the Go version, one this updater may install.
 func (u *Updater) goRelease(tag string) bool {
 	return IsNewer(tag, u.o.LastNodeRelease)

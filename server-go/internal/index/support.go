@@ -1,10 +1,12 @@
 package index
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"io/fs"
 	"math"
 	"os"
@@ -67,6 +69,12 @@ func ScanLatest(root string, skip []string) Scan {
 // progress runs on a goroutine of its own and returns before ScanLatestProgress
 // does.
 func ScanLatestProgress(root string, skip []string, progress func(done int)) Scan {
+	return ScanLatestUntil(context.Background(), root, skip, progress)
+}
+
+// ScanLatestUntil is ScanLatestProgress, which reads no folder more once
+// ctx ends: the scan it returns then is cut short, and is not to be used.
+func ScanLatestUntil(ctx context.Context, root string, skip []string, progress func(done int)) Scan {
 	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
 	// cluster or network filesystem each stat waits on a server; the
@@ -102,6 +110,9 @@ func ScanLatestProgress(root string, skip []string, progress func(done int)) Sca
 	}
 	var visit func(abs, rel string) *folder
 	visit = func(abs, rel string) *folder {
+		if ctx.Err() != nil {
+			return &folder{rel: rel}
+		}
 		read.Add(1)
 		if scanVisit != nil {
 			scanVisit()
@@ -518,7 +529,7 @@ func RecordDeniedFile(file string, folders []string, files int) {
 	}
 	os.MkdirAll(filepath.Dir(file), 0o755)
 	b, _ := json.Marshal(DeniedRecord{Folders: uniq, Files: files, At: isoNow()})
-	os.WriteFile(file, b, 0o644)
+	os.WriteFile(file, b, posixaccess.OwnFile(0o644))
 }
 
 func (ix *Indexer) recordDenied(folders []string) { RecordDeniedFile(ix.deniedFile(), folders, 0) }
@@ -604,8 +615,9 @@ var cleanSQL = "UPDATE words SET wordf = ltrim(substr(wordf, instr(wordf, char(1
 	"WHERE wordf LIKE '" + strings.ReplaceAll(ProvenancePrefix, "'", "''") + "%' AND instr(wordf, char(10)) > 0"
 
 // CleanIndexedText takes the provenance line off the start of every words
-// row under an index root, in place.
-func CleanIndexedText(indexRoot string, stop func() bool) (dbs, rows int, err error) {
+// row under an index root, in place. private is an index other accounts read
+// by access lists: the journals are this account's alone.
+func CleanIndexedText(indexRoot string, private bool, stop func() bool) (dbs, rows int, err error) {
 	var files []string
 	stack := []string{indexRoot}
 	for len(stack) > 0 {
@@ -628,7 +640,12 @@ func CleanIndexedText(indexRoot string, stop func() bool) (dbs, rows int, err er
 			return dbs, rows, ErrCancelled
 		}
 		func() {
-			db, err := sql.Open("sqlite", sqliteuri.File(f, "_pragma=busy_timeout(30000)"))
+			opts := "_pragma=busy_timeout(30000)"
+			if private {
+				// The write lock is taken at once, for PrivateJournal.
+				opts += "&" + sqliteuri.Immediate
+			}
+			db, err := sql.Open("sqlite", sqliteuri.File(f, opts))
 			if err != nil {
 				return
 			}
@@ -637,7 +654,20 @@ func CleanIndexedText(indexRoot string, stop func() bool) (dbs, rows int, err er
 			if db.QueryRow("SELECT 1 FROM sqlite_master WHERE name = 'words'").Scan(&one) != nil {
 				return
 			}
-			if r, err := db.Exec(cleanSQL); err == nil {
+			tx, err := db.Begin()
+			if err != nil {
+				return
+			}
+			defer tx.Rollback()
+			unused := func() {}
+			if private {
+				if unused, err = sqliteuri.PrivateJournal(f); err != nil {
+					return
+				}
+			}
+			r, err := tx.Exec(cleanSQL)
+			unused()
+			if err == nil && tx.Commit() == nil {
 				n, _ := r.RowsAffected()
 				rows += int(n)
 			}

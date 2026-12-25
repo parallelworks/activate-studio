@@ -116,7 +116,7 @@ func (m *Module) startShortcuts(w http.ResponseWriter, r *http.Request) error {
 	}
 	roots, err := kb.Default.LibraryRoots(r)
 	if err != nil && len(roots) == 0 {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	if len(roots) == 0 {
 		return none()
@@ -138,7 +138,7 @@ func (m *Module) startShortcuts(w http.ResponseWriter, r *http.Request) error {
 		}
 		o, err := codesessions.PlatformMachine(r, m.pf, id)
 		if err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 		b := machOf(o)
 		mach.kind, mach.name, mach.owner, mach.daemon = b.Kind, b.Name, b.Owner, jsonv.String(jsonv.Path(o, "daemonId"))

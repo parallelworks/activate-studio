@@ -80,6 +80,12 @@ import (
 // which ctrl+enter is in piko), cutting the step short and asking again
 // with it; until it is read it can be taken back. A message sent while a
 // turn runs is the next turn.
+//
+// A session's history is in piko's shape (0.13 to 0.18): no turn named on a
+// message of the person's or a reply, piko's id on each message of the
+// person's (as its user_message or user_note event names it) and the reply
+// it opens on what follows (replyId); a turn ends with a turn_end item, an
+// error with the turn named, or the mark of a stop with the turn named.
 
 // The real daemon's retry delays, as one run showed them.
 var retryDelays = []int{1, 2, 4, 8, 19, 29, 28, 30, 34, 31}
@@ -111,6 +117,23 @@ type dsession struct {
 	mcpDone chan struct{}
 	wake    chan struct{}
 	goal    *dgoal
+	// reply is the reply what is recorded next is drawn in: the last
+	// message of the person's (piko's replyId). turnFrom is where the
+	// running turn's items begin in History.
+	reply    string
+	turnFrom int
+}
+
+// said records a message of the person's as piko's history has it: with
+// piko's id for it, which opens a reply of its own, and no turn named.
+func (s *dsession) said(text, id string) {
+	s.reply = id
+	s.History = append(s.History, map[string]any{"kind": "user", "text": text, "messageId": id, "replyId": id})
+}
+
+// answered records a reply as piko's history has it, with no turn named.
+func (s *dsession) answered(text string) {
+	s.History = append(s.History, map[string]any{"kind": "assistant", "text": text, "replyId": s.reply})
 }
 
 // dgoal is a session's goal: what it asks for, and whether it is paused.
@@ -274,6 +297,30 @@ func send(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// detail is a session as GET /v1/sessions/ID answers it (d.mu held).
+func (d *daemon) detail(s *dsession) map[string]any {
+	o := d.summary(s)
+	o["history"], o["lastSeq"] = s.History, d.seq
+	if s.status == "running" {
+		o["turnId"] = s.turnID
+		if !d.lacks("turn-started") {
+			o["turnStartedAt"] = s.turnAt
+		}
+		steered, queued := []any{}, []any{}
+		for _, n := range s.notes {
+			steered = append(steered, map[string]any{"text": n.text, "noteId": n.id})
+		}
+		for _, q := range s.queue {
+			queued = append(queued, map[string]any{"text": q.text, "turnId": q.id})
+		}
+		o["steered"], o["queued"] = steered, queued
+	}
+	if s.goal != nil {
+		o["goal"] = s.goal.status()
+	}
+	return o
+}
+
 func (d *daemon) summary(s *dsession) map[string]any {
 	return map[string]any{"id": s.ID, "workspace": s.Workspace, "model": s.Model, "name": s.Name, "createdAt": s.CreatedAt, "updatedAt": s.UpdatedAt,
 		"messages": len(s.History), "status": s.status, "permissionMode": firstOf(s.Mode, "accept-edits"), "liveHost": hostName()}
@@ -389,27 +436,27 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case rest == "" && r.Method == http.MethodGet:
 		d.mu.Lock()
-		o := d.summary(s)
-		o["history"], o["lastSeq"] = s.History, d.seq
-		if s.status == "running" {
-			o["turnId"] = s.turnID
-			if !d.lacks("turn-started") {
-				o["turnStartedAt"] = s.turnAt
-			}
-			steered, queued := []any{}, []any{}
-			for _, n := range s.notes {
-				steered = append(steered, map[string]any{"text": n.text, "noteId": n.id})
-			}
-			for _, q := range s.queue {
-				queued = append(queued, map[string]any{"text": q.text, "turnId": q.id})
-			}
-			o["steered"], o["queued"] = steered, queued
-		}
-		if s.goal != nil {
-			o["goal"] = s.goal.status()
-		}
+		o := d.detail(s)
 		d.mu.Unlock()
 		send(w, o)
+	case rest == "transcript" && r.Method == http.MethodGet:
+		// piko's transcript: the session's detail with the end of its
+		// history (tail items, 200 unless asked), and the earlier history
+		// after it (older).
+		d.mu.Lock()
+		o := d.detail(s)
+		d.mu.Unlock()
+		n := 200
+		if q, err := strconv.Atoi(r.URL.Query().Get("tail")); err == nil && q > 0 {
+			n = q
+		}
+		history, _ := o["history"].([]any)
+		at := max(0, len(history)-n)
+		o["history"] = append([]any{}, history[at:]...)
+		if at > 0 {
+			o["historyStart"] = at
+		}
+		send(w, map[string]any{"tail": o, "older": append([]any{}, history[:at]...)})
 	case rest == "" && r.Method == http.MethodDelete, rest == "archive":
 		d.mu.Lock()
 		delete(d.sessions, id)
@@ -731,8 +778,10 @@ func (d *daemon) turn(s *dsession, text string) (string, bool) {
 func (d *daemon) start(s *dsession, tid, text string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.status, s.turnID, s.cancel, s.turnAt = "running", tid, cancel, now()
-	d.add(s, event{"type": "user_message", "content": text, "turnId": tid})
-	s.History = append(s.History, map[string]any{"kind": "user", "text": text, "turnId": tid, "messageId": "msg-" + randomHex(8)})
+	id := "msg_" + randomHex(8)
+	d.add(s, event{"type": "user_message", "content": text, "turnId": tid, "messageId": id})
+	s.turnFrom = len(s.History)
+	s.said(text, id)
 	// The first step's, so Send now finds it from the start.
 	stepCtx, cut := context.WithCancel(ctx)
 	s.step = cut
@@ -744,10 +793,24 @@ func (d *daemon) end(s *dsession, tid string, started time.Time, e event) {
 	e["turnEnd"] = map[string]any{"durationMs": time.Since(started).Milliseconds(), "endedAt": now()}
 	d.mu.Lock()
 	d.add(s, e)
-	if c, _ := e["content"].(string); e["type"] == "done" {
-		s.History = append(s.History, map[string]any{"kind": "assistant", "text": c, "turnId": tid})
+	// A turn's end in its history, as piko records it: a turn_end after
+	// its last item; after an error, the error, which names the turn; a
+	// stop after something was recorded, the mark of a stop, which names
+	// the turn, and no turn_end; a stop before that, nothing, the prompt
+	// dropped with it.
+	c, _ := e["content"].(string)
+	turnEnd := map[string]any{"kind": "turn_end", "turnEnd": e["turnEnd"], "replyId": s.reply}
+	switch {
+	case e["type"] == "done":
+		s.answered(c)
+		s.History = append(s.History, turnEnd)
+	case e["interrupted"] == true && len(s.History) > s.turnFrom+1:
+		s.History = append(s.History, map[string]any{"kind": "assistant", "text": "[Request interrupted by the user.]", "turnId": tid, "replyId": s.reply})
+	case e["interrupted"] == true:
+		s.History = s.History[:s.turnFrom]
+	default:
+		s.History = append(s.History, map[string]any{"kind": "error", "text": c, "turnId": tid, "replyId": s.reply}, turnEnd)
 	}
-	s.History = append(s.History, map[string]any{"kind": "turn_end", "turnId": tid})
 	s.status, s.cancel, s.step, s.UpdatedAt = "idle", nil, nil, now()
 	d.save(s)
 	// What was steered too late for the turn is a turn of its own, next.
@@ -802,12 +865,13 @@ func (d *daemon) run(ctx, stepCtx context.Context, cut context.CancelFunc, s *ds
 		// reply is not kept; one that ended keeps its reply.
 		if !now {
 			d.add(s, event{"type": "chunk", "content": reply, "turnId": tid})
-			s.History = append(s.History, map[string]any{"kind": "assistant", "text": reply, "turnId": tid})
+			s.answered(reply)
 		}
 		said := []string{}
 		for _, n := range notes {
-			d.add(s, event{"type": "user_note", "content": n.text, "noteId": n.id, "turnId": tid})
-			s.History = append(s.History, map[string]any{"kind": "user", "text": n.text, "turnId": tid, "messageId": "msg-" + randomHex(8)})
+			id := "msg_" + randomHex(8)
+			d.add(s, event{"type": "user_note", "content": n.text, "noteId": n.id, "turnId": tid, "messageId": id})
+			s.said(n.text, id)
 			said = append(said, n.text)
 		}
 		text = strings.Join(said, "\n")
@@ -979,7 +1043,7 @@ func (d *daemon) callTool(ctx context.Context, s *dsession, tid, name string, ar
 	}
 	d.note(s, event{"type": "tool_end", "callId": call, "name": full, "result": result, "isError": isErr, "turnId": tid})
 	d.mu.Lock()
-	s.History = append(s.History, map[string]any{"kind": "tool_call", "toolName": full, "callId": call, "result": result, "isError": isErr, "turnId": tid})
+	s.History = append(s.History, map[string]any{"kind": "tool_call", "toolName": full, "callId": call, "result": result, "isError": isErr, "replyId": s.reply})
 	d.mu.Unlock()
 }
 

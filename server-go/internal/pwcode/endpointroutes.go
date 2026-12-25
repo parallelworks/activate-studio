@@ -221,8 +221,10 @@ func endpointKey(method, suffix string) string {
 	return ""
 }
 
-// endpointElsewhere refuses a session on an endpoint for the account's
-// daemon or the Studio's own: such a session is the endpoint daemon's.
+// endpointElsewhere refuses a session on an entry the Studio made for the
+// account's daemon or the Studio's own: such a session is the endpoint
+// daemon's (EndpointOurs). One on an entry the person made goes there as
+// before the endpoint daemon.
 func (s *Service) endpointElsewhere(method, route string, body any) error {
 	if !s.EndpointsOn() {
 		return nil
@@ -235,7 +237,7 @@ func (s *Service) endpointElsewhere(method, route string, body any) error {
 	case method == http.MethodPatch && strings.HasPrefix(path, "/v1/sessions/") && strings.HasSuffix(path, "/settings"):
 		model = jsonv.String(jsonv.Path(body, "model"))
 	}
-	if _, ok := EndpointModel(model); ok {
+	if name, ok := EndpointModel(model); ok && s.EndpointOurs(name) {
 		return apierr.New(http.StatusConflict, "A chat on %s goes to the Studio's piko for endpoints, never to one signed in to ACTIVATE.", model)
 	}
 	return nil

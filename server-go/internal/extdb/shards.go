@@ -155,6 +155,9 @@ type ShardStats struct {
 	// first failure to make one; such a shard keeps its text alone.
 	Vectors     int    `json:"vectors,omitempty"`
 	VectorError string `json:"vectorError,omitempty"`
+	// Reused counts the shards kept as they were (Keep): whole, and
+	// holding what the fill would write.
+	Reused int `json:"reused,omitempty"`
 }
 
 // vecRunBytes is the most statement text one gufi_sqlite3 run of a
@@ -165,6 +168,10 @@ var vecRunBytes = 512 << 10
 
 // ShardOptions are FillShardsWith's options.
 type ShardOptions struct {
+	// Keep keeps a folder's shards already in place where they are whole
+	// and hold what the fill would write now (shardsProven), as a write
+	// stopped partway leaves them; any other is written again.
+	Keep bool
 	// GufiSqlite3, when set, gives each shard whose files have vectors in
 	// the spread tree an ext_vectors (VecShards); without it shards hold
 	// text alone.
@@ -310,6 +317,9 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 	// the shards are on the disk under their names when the fill ends.
 	var group []pendingFolder
 	syncs := dropJobs(o.Threads)
+	// The schema of a shard written now, for Keep, made at its first use.
+	var ref shardRef
+	var refErr error
 	// noVectors, once set, is why the rest of the fill writes text alone.
 	noVectors := ""
 	// vectors gives the group's shards with vectors their ext_vectors, in
@@ -523,6 +533,24 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 			names = append(names, n)
 		}
 		sort.Strings(names)
+		// Shards a stopped write put in place are kept where they are
+		// proven to be what this fill would write.
+		if o.Keep && !legacy {
+			if ref == nil && refErr == nil {
+				ref, refErr = makeShardRef(s.Prefix, spread, extraInfo)
+			}
+			if refErr == nil {
+				shardModes := make(map[string]os.FileMode, len(names))
+				for _, name := range names {
+					shardModes[name] = modeOf(s.Prefix, classes[name], modes[name])
+				}
+				if kept, ok := shardsProven(dir, s.Prefix, mine, want, shardModes, spread, extraInfo, vec, ref); ok {
+					st.Shards, st.Files, st.Vectors = st.Shards+kept.Shards, st.Files+kept.Files, st.Vectors+kept.Vectors
+					st.Reused += kept.Shards
+					return nil
+				}
+			}
+		}
 		var tmps []pendingShard
 		for _, name := range names {
 			ps, err := writeShard(filepath.Join(dir, name), s.Prefix, want[name], spread, extraInfo, modeOf(s.Prefix, classes[name], modes[name]), vec && noVectors == "")

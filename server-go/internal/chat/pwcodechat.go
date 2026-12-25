@@ -65,6 +65,15 @@ type pwState struct {
 	sealOnce sync.Once
 	seal     *keycookie.Sealer
 
+	// sendStarts are the sends waiting for this computer's daemon to
+	// start, by session, all of them (two windows can each send one)
+	// (pwcodesendstart.go).
+	startsMu   sync.Mutex
+	sendStarts map[string][]*startWait
+	// heldSteers are the steers whose wait was ended, by session: piko's
+	// view sends a refused steer on as a message, which is refused once.
+	heldSteers map[string][]heldSteer
+
 	mu    sync.Mutex
 	avail map[string]pwAvail
 	// now is the clock the kept answers are timed by; nil is time.Now.
@@ -76,6 +85,18 @@ type pwState struct {
 	// turns is the turns the Studio follows in each conversation that has
 	// any: the one that runs, then those whose messages wait for it.
 	turns map[string][]*pwTurn
+	// steerLanded is when each steer's frame said it landed or was taken
+	// back, by session, note id and turn, for a moment (pwcodesteers.go).
+	steerLanded map[string]time.Time
+	// sending is the sends under a name on their way, and answers the
+	// daemon's answers to them, by chat and name (pwcodesendid.go).
+	sending map[string]chan struct{}
+	answers map[string]sentAnswer
+	// queueGrace is how long a steer left in a chat's queue waits for the
+	// page to send it (pwcodesteers.go); 0 is queueGraceDefault.
+	queueGrace time.Duration
+	// queuedAt is when each chat's queue of steers was last kept.
+	queuedAt map[string]time.Time
 	// here is, by viewer, the daemon their pw code chat reached a moment
 	// ago, for the Code page's reads.
 	here map[string]pwHereAt
@@ -100,7 +121,9 @@ type pwState struct {
 	stamped atomic.Int64
 	// waitCheck is watchWait's, for a test.
 	waitCheck time.Duration
-	// bg is what writes to the chats past the request that began it.
+	// bg is the work past the request that began it: what writes to the
+	// chats, and what asks piko (a turn's events, a rename, an interrupt,
+	// who a daemon is).
 	bg sync.WaitGroup
 	// starts is the messages on their way to their session, by
 	// conversation, in their order (pwcodestarting.go); order keeps a
@@ -108,8 +131,16 @@ type pwState struct {
 	starts map[string][]*pwStart
 	order  sync.Mutex
 	// filled is when each chat was last filled from its session as it was
-	// opened (fillOnOpen), by chat and session.
-	filled map[string]time.Time
+	// opened (fillOnOpen), by chat and session; filling, the fills on
+	// their way, by chat, each closed when it is done.
+	filled  map[string]time.Time
+	filling map[string]chan struct{}
+	// feedTold is when each page and cursor was told its session's feed
+	// cannot be replayed from it (pwcodefeedtold.go).
+	feedTold map[string]time.Time
+	// lostRead is the chats' last turns the session was read for as the
+	// chat was opened, by chat and message (settleLostOnOpen).
+	lostRead map[string]bool
 }
 
 // following: the Studio still follows a turn in the conversation.
@@ -170,7 +201,13 @@ type pwAvail struct {
 	// theirs, or none set up for this Studio), as against pw code being
 	// down or failing, which the Studio assistant does not answer for.
 	barred bool
-	at     time.Time
+	// stalled: piko did not answer in time, or did not start in time
+	// (pikoAnswer.stalled).
+	stalled bool
+	// endpoint: the answer is piko's on an endpoint of its own here
+	// (pikoAnswer.endpoint).
+	endpoint bool
+	at       time.Time
 	// ttl is how long the answer holds for the page's own reads: a minute;
 	// a failed start 15 seconds, or 5 minutes on a machine reached over pw
 	// ssh (keepOfFailure). A person's press asks afresh what failed.
@@ -290,7 +327,21 @@ type pwTarget struct {
 	moved bool
 }
 
-func pwErr(status int, msg string) error { return &apierr.Error{Status: status, Message: msg} }
+func pwErr(status int, msg string) error {
+	kb := &apierr.Error{Status: status, Message: msg}
+	if msg == pwcode.PikoGone {
+		// A kept answer that piko is gone stays flagged so (pikoGone),
+		// and a route that returns it answers with its status still.
+		return goneErr{kb}
+	}
+	return kb
+}
+
+// goneErr is an API error that is also piko gone from this computer.
+type goneErr struct{ kb *apierr.Error }
+
+func (e goneErr) Error() string   { return e.kb.Message }
+func (e goneErr) Unwrap() []error { return []error{e.kb, pwcode.Gone()} }
 
 // pwSites is the agent sites service, or nil where agents are not set up
 // (a test seam).
@@ -310,6 +361,28 @@ func (m *Module) pwcodeUnavailable(ctx context.Context, r *http.Request) string 
 // A person's press (withPress) is not answered from a kept failure: it
 // asks afresh. Asks at once share one check.
 func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (string, bool) {
+	a := m.pwcodeAnswer(ctx, r)
+	return a.why, a.barred
+}
+
+// pikoAnswer is whether piko answers a viewer here: why not ("" where it
+// does), whether that bars them (pwAvail.barred), and whether it is piko
+// that took a request and did not answer in time, or did not start in
+// time (stalled). A stall bars nobody: a chat of piko's waits for it, with
+// Retry, and the page asks again by itself. A pw that runs and fails to
+// start its daemon is not a stall: waiting does not mend it.
+//
+// endpoint: the answer is piko's on an endpoint of its own list, on a
+// Studio with no sign-in (endpointOnlyCheck), whether it answers now or
+// not: piko is this Studio's, and the chat's menu keeps it, greyed with
+// why where it does not answer.
+type pikoAnswer struct {
+	why                       string
+	barred, stalled, endpoint bool
+}
+
+// pwcodeAnswer is pwcodeAvailability's answer, with whether it is a stall.
+func (m *Module) pwcodeAnswer(ctx context.Context, r *http.Request) pikoAnswer {
 	who := userID(r)
 	cli, ep := m.studioSignedIn(), m.endpointOnlyHere(r)
 	stamp := m.pwStamp()
@@ -318,17 +391,17 @@ func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (strin
 		m.pw.mu.Lock()
 		if a, ok := m.pw.avail[who]; ok && m.pwNowLocked().Sub(a.at) < a.ttl && a.cli == cli && a.ep == ep && a.pw == stamp && !(press && a.why != "") {
 			m.pw.mu.Unlock()
-			return a.why, a.barred
+			return pikoAnswer{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint}
 		}
 		if f := m.pw.checking[who]; f != nil {
 			m.pw.mu.Unlock()
 			select {
 			case <-f.done:
 			case <-ctx.Done():
-				return m.notAnswering(""), false
+				return pikoAnswer{why: m.notAnswering("")}
 			}
 			if f.learned {
-				return f.why, f.barred
+				return f.answer
 			}
 			// That ask learned nothing (its page went away): this one asks.
 			continue
@@ -347,7 +420,7 @@ func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (strin
 // answer. However it ends, a panic included, f is taken out and those who
 // wait for it are let go; one that learned nothing (learned false) leaves
 // the next to ask itself.
-func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *availFlight, cli, ep bool, stamp string) (string, bool) {
+func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *availFlight, cli, ep bool, stamp string) pikoAnswer {
 	defer func() {
 		m.pw.mu.Lock()
 		if m.pw.checking[who] == f {
@@ -356,23 +429,22 @@ func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *a
 		m.pw.mu.Unlock()
 		close(f.done)
 	}()
-	why, barred, ttl := m.pwcodeCheck(ctx, r)
+	a, ttl := m.pwcodeCheck(ctx, r)
 	m.pw.mu.Lock()
 	if m.pw.avail == nil {
 		m.pw.avail = map[string]pwAvail{}
 	}
-	m.pw.avail[who] = pwAvail{why: why, barred: barred, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
-	f.why, f.barred, f.learned = why, barred, ttl > 0
+	m.pw.avail[who] = pwAvail{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
+	f.answer, f.learned = a, ttl > 0
 	m.pw.mu.Unlock()
-	return why, barred
+	return a
 }
 
 // availFlight is one check of whether piko answers a viewer, which the
 // asks that come while it runs wait for.
 type availFlight struct {
 	done    chan struct{}
-	why     string
-	barred  bool
+	answer  pikoAnswer
 	learned bool
 }
 
@@ -402,6 +474,11 @@ const (
 	// reachKeep is the same for a machine reached over pw ssh, where each
 	// ask costs a login.
 	reachKeep = 5 * time.Minute
+	// stallKeep is the same for piko on this computer that did not answer
+	// in time: the page asks again every few seconds while it stalls
+	// (web PWCodeEngine), and each ask waits at most the daemon's time to
+	// answer its status.
+	stallKeep = 2 * time.Second
 )
 
 // keepOfFailure is how long a failed start of piko is kept for the page's
@@ -409,6 +486,9 @@ const (
 func keepOfFailure(err error) time.Duration {
 	if site, ok := unreached(err); ok && site != "" {
 		return reachKeep
+	}
+	if pwcode.Stalled(err) || errors.Is(err, context.DeadlineExceeded) {
+		return stallKeep
 	}
 	return failKeep
 }
@@ -464,26 +544,29 @@ func (m *Module) chatSignedIn(r *http.Request) bool {
 // ACTIVATE: a Studio with no platform connected (one run on its own, with
 // any OpenAI-compatible endpoint) answers with the Studio assistant, and
 // asks nothing of pw code.
-func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool, time.Duration) {
+func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (pikoAnswer, time.Duration) {
+	no := func(why string, barred bool, ttl time.Duration) (pikoAnswer, time.Duration) {
+		return pikoAnswer{why: why, barred: barred}, ttl
+	}
 	s := pwSites()
 	if s == nil {
-		return "piko is not set up on this Studio.", true, time.Minute
+		return no("piko is not set up on this Studio.", true, time.Minute)
 	}
 	if m.A.Cfg.AuthEnabled() {
 		if user(r) == nil {
-			return "Sign in to use piko.", true, time.Minute
+			return no("Sign in to use piko.", true, time.Minute)
 		}
 		if m.viewerPlatformKey(r) == "" {
-			return "piko runs as you: sign in with ACTIVATE under Settings, Accounts.", true, time.Minute
+			return no("piko runs as you: sign in with ACTIVATE under Settings, Accounts.", true, time.Minute)
 		}
 		if userlibs.HomeCluster() == "" {
-			return "This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your piko.", true, time.Minute
+			return no("This Studio does not know the cluster it runs on (STUDIO_HOME_CLUSTER), so it cannot reach your piko.", true, time.Minute)
 		}
 		// Its daemon is not asked; what it said last is kept.
 		if pe := s.Daemon.LastRefused(s.Daemon.Remote(m.pwSite(), m.viewerPlatformKey(r))); pe != nil {
-			return pe.Error(), false, platformWhyTTL
+			return no(pe.Error(), false, platformWhyTTL)
 		}
-		return "", false, time.Minute
+		return no("", false, time.Minute)
 	}
 	needs := "piko needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts."
 	signedIn := func() bool { return m.chatSignedIn(r) }
@@ -495,36 +578,54 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (string, bool
 	if !signedIn() {
 		// With no sign-in, piko answers only with an endpoint of its own,
 		// through the endpoint daemon (pwcodeendpointonly.go).
-		if why, ok := m.endpointOnlyCheck(ctx, r); ok {
-			return why, why != "", time.Minute
+		if a, ok := m.endpointOnlyCheck(ctx, r); ok {
+			switch {
+			case a.stalled && ctx.Err() != nil:
+				// Asked by a page that went away, nothing was learned.
+				return a, 0
+			case a.stalled:
+				return a, stallKeep
+			}
+			return a, time.Minute
 		}
-		return needs, true, time.Minute
+		return no(needs, true, time.Minute)
 	}
 	if err := m.localPWCodeRefused(); err != nil {
-		return apiMessage(err), true, time.Minute
+		return no(apiMessage(err), true, time.Minute)
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	st, err := s.Daemon.EnsureDaemon(cctx)
 	if err != nil {
 		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
-			return pe.Error(), false, platformWhyTTL
+			return no(pe.Error(), false, platformWhyTTL)
+		}
+		if pwcode.IsGone(err) {
+			// Kept until pw is back (pwStamp), said as it is.
+			return no(pwcode.PikoGone, false, keepOfFailure(err))
 		}
 		if _, ok := unreached(err); ok || cctx.Err() != nil {
 			m.A.Log.Warn("piko chat: piko did not start here", "err", err.Error())
 			// Asked by a page that went away, nothing was learned: it is
 			// not kept for the next ask.
 			if ctx.Err() != nil {
-				return m.notAnswering(""), false, 0
+				return no(m.notAnswering(""), false, 0)
 			}
-			return m.notAnswering(""), false, keepOfFailure(err)
+			if pwcode.Stalled(err) || cctx.Err() != nil {
+				// It took the request and did not answer, or did not
+				// start in time: a stall.
+				return pikoAnswer{why: m.notAnswering(""), stalled: true}, stallKeep
+			}
+			// pw ran and its daemon did not start: said plainly, what pw
+			// said in the log.
+			return no(m.notStarted(), false, keepOfFailure(err))
 		}
-		return "piko did not start here: " + err.Error(), false, keepOfFailure(err)
+		return no("piko did not start here: "+err.Error(), false, keepOfFailure(err))
 	}
 	if why := pwcode.UnusableReason(st); why != "" {
-		return why, false, failKeep
+		return no(why, false, failKeep)
 	}
-	return "", false, time.Minute
+	return no("", false, time.Minute)
 }
 
 // viewerPlatformKey is the viewer's own ACTIVATE credential (their sign-in
@@ -555,24 +656,31 @@ func conversationEngine(c *conversations.Conversation) string {
 // and the viewer's own ACTIVATE credential make, any other this Studio's
 // own pw code.
 func (m *Module) pwcodeWhyFor(r *http.Request, c *conversations.Conversation) (string, bool) {
+	a := m.pwcodeAnswerFor(r, c)
+	return a.why, a.barred
+}
+
+// pwcodeAnswerFor is pwcodeWhyFor's answer, with whether it is a stall of
+// piko on this Studio's machine (pikoAnswer.stalled).
+func (m *Module) pwcodeAnswerFor(r *http.Request, c *conversations.Conversation) pikoAnswer {
 	if c != nil && c.PWCode != nil && c.PWCode.Endpoint != "" {
 		// Never barred, so never answered in piko's place: a chat on an
 		// endpoint goes nowhere else.
-		return endpointWhy(c.PWCode), false
+		return pikoAnswer{why: endpointWhy(c.PWCode)}
 	}
 	if c != nil && c.PWCode != nil && c.PWCode.Relay {
 		why := m.relayUnavailable(r)
 		if why == "" {
 			if pe := m.relayRefused(r, c.PWCode.Machine); pe != nil {
-				return pe.Error(), false
+				return pikoAnswer{why: pe.Error()}
 			}
 		}
-		return why, why != ""
+		return pikoAnswer{why: why, barred: why != ""}
 	}
 	if why := m.endpointOnlyWhyFor(r, c); why != "" {
-		return why, true
+		return pikoAnswer{why: why, barred: true}
 	}
-	return m.pwcodeAvailability(r.Context(), r)
+	return m.pwcodeAnswer(r.Context(), r)
 }
 
 // engineView is how a conversation stands for the chat bar and for its
@@ -581,8 +689,13 @@ type engineView struct {
 	// newChat is the engine a new chat starts with, current the one this
 	// conversation answers with when the message picks none.
 	newChat, current string
-	// why says why pw code cannot answer the conversation, "" when it can.
-	why string
+	// why says why pw code cannot answer the conversation, "" when it can;
+	// stalled, that it is piko not answering in time (pikoAnswer.stalled).
+	why     string
+	stalled bool
+	// endpoint: piko answers here on an endpoint of its own, or would but
+	// cannot now (pikoAnswer.endpoint).
+	endpoint bool
 	// toolsDown says why auto answers with the Studio assistant for now.
 	toolsDown string
 	// fallback is the note on a reply the Studio assistant gives in pw
@@ -631,14 +744,17 @@ const engineNoteMark = "note=engine"
 // no ACTIVATE sign-in of theirs, say), the Studio assistant answers
 // instead, with a note; where pw code is only down, it does not.
 func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hint string) engineView {
-	why, barred := m.pwcodeWhyFor(r, c)
-	v := engineView{why: why}
+	a := m.pwcodeAnswerFor(r, c)
+	why, barred := a.why, a.barred
+	v := engineView{why: why, stalled: a.stalled, endpoint: a.endpoint}
 	switch setting := m.eff().ChatEngine; {
 	case setting == engineStudio:
 		v.newChat = engineStudio
 	case setting == enginePWCode:
 		v.newChat = enginePWCode
-	case why != "":
+	case why != "" && !a.stalled:
+		// piko that only stalls is still what a new chat starts with: its
+		// first message waits for it, with Retry.
 		v.newChat = engineStudio
 	default:
 		v.newChat = enginePWCode
@@ -647,20 +763,22 @@ func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hin
 			v.newChat = engineStudio
 		}
 	}
-	if why == "" && m.endpointOnlyHere(r) {
+	if (why == "" || a.stalled) && m.endpointOnlyHere(r) {
 		// piko with an endpoint and no sign-in answers only a person who
 		// chose it: a new chat starts with the Studio assistant unless the
 		// last choice (hint) was piko.
 		v.newChat, v.toolsDown = engineStudio, ""
 	}
+	// A new chat starts with the last choice made in the person's browser
+	// (hint), where it is one that may answer; the menu marks it default.
+	if hint == enginePWCode || hint == engineStudio {
+		v.newChat = hint
+	} else if h := m.harnessNamed(hint); h != nil && m.harnessWhy(user(r), h) == "" {
+		v.newChat = hint
+	}
 	v.current = conversationEngine(c)
 	if v.current == "" {
 		v.current = v.newChat
-		if hint == enginePWCode || hint == engineStudio {
-			v.current = hint
-		} else if h := m.harnessNamed(hint); h != nil && m.harnessWhy(user(r), h) == "" {
-			v.current = hint
-		}
 	} else if v.current != enginePWCode && v.current != engineStudio {
 		// An outside harness's chat, where it does not answer now.
 		if gone := m.harnessGone(r, v.current); gone != "" {
@@ -750,7 +868,7 @@ func (m *Module) pwcodeTargetIn(ctx context.Context, r *http.Request, link *conv
 		return m.relayTarget(r, link)
 	}
 	if link != nil && link.Endpoint != "" {
-		return m.endpointTarget(link, folder, link.Model)
+		return m.endpointTarget(r, link, folder, link.Model)
 	}
 	s := pwSites()
 	if s == nil {
@@ -758,6 +876,12 @@ func (m *Module) pwcodeTargetIn(ctx context.Context, r *http.Request, link *conv
 	}
 	if !m.A.Cfg.AuthEnabled() {
 		if err := m.localPWCodeRefused(); err != nil {
+			return nil, err
+		}
+		// The session works in the shared library's folder as the Studio:
+		// the second line, for a Studio whose setting was turned on when
+		// it had sign-in.
+		if err := m.mainGate(r); err != nil {
 			return nil, err
 		}
 		if link != nil && link.Site == agentsites.Local && link.Workspace != "" {
@@ -845,7 +969,9 @@ func (m *Module) pwcodePromptFor(entry string, tools []ToolSpec, folder folderKi
 	b.WriteString(g.read())
 	if g.has["write_kb_file"] {
 		b.WriteString(g.write() + " Its description gives the document layout and writing style, and its result reports a check of the writing.")
-		if _, err := os.Stat(filepath.Join(m.A.Cfg.KBRoot, conventionsFile)); err == nil {
+		// Whether the shared library's top holds the file names it: not
+		// looked at while the library follows its folders' permissions.
+		if _, err := os.Stat(filepath.Join(m.A.Cfg.KBRoot, conventionsFile)); err == nil && !m.foldersOn() {
 			b.WriteString(" This library's conventions, " + conventionsFile + " at its top, set its own writing and document style; read it with " + t("read_kb_file") + " before you write a document, and follow it where it differs.")
 		}
 	}
@@ -884,6 +1010,10 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	planning := false
 	if l := c.PWCode; l != nil && l.Site == t.site && l.Session != "" {
 		d, err := pwcode.GetSession(ctx, t.client, l.Session)
+		if _, ok := unreached(err); ok {
+			// piko did not answer: the chat waits for it, in its session.
+			return nil, false, err
+		}
 		if pwcode.NotStored(err) && !t.relay {
 			if err := m.sessionGone(ctx, r, t, l); err != nil {
 				return nil, false, err
@@ -893,6 +1023,9 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 		planning = err == nil && jsonv.String(jsonv.Path(d, "permissionMode")) == pwcode.PlanMode
 		if err == nil && l.Persona == t.persona && pwFresh(l.CreatedAt) && jsonv.String(jsonv.Path(d, "archivedAt")) == "" {
 			ck := ensureStudioMCP(ctx, t.client, l.Session, want)
+			if ck.Stalled != nil {
+				return nil, false, ck.Stalled
+			}
 			if ck.OK {
 				m.setToolsDown(t.site, "")
 				m.pwcodeModel(ctx, r, t, l)
@@ -934,14 +1067,9 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			mode = m.ownStartMode(ctx, r, mode)
 		}
 	}
-	model := e.PWCodeModel
-	if t.picked != "" {
-		model = t.picked
-	}
-	if t.endpointModel != "" {
-		model = t.endpointModel
-	}
-	_, onEndpoint := pwcode.EndpointModel(model)
+	// Only the endpoint daemon's chats start without WebFetch: one on the
+	// person's own entry in the account's daemon has it as they have it.
+	onEndpoint := t.endpoint != ""
 	var tried []string
 	for _, url := range m.mcpURLs(t.site != agentsites.Local) {
 		studio := jsonv.NewObject(
@@ -1006,7 +1134,16 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 		if id == "" {
 			return nil, false, errors.New("piko made no session")
 		}
-		if ck := ensureStudioMCP(ctx, t.client, id, want); !ck.OK {
+		if ck := ensureStudioMCP(ctx, t.client, id, want); ck.Stalled != nil {
+			// piko stalled as the session was made: nothing says the tools
+			// are out of its reach, so the Studio assistant does not take
+			// the message, and new chats stay piko's. The session is
+			// archived once piko answers again; the message waits, with
+			// Retry, and makes a session of its own then.
+			m.A.Log.Warn("piko chat: piko did not answer as the session was made", "session", id, "detail", ck.Detail)
+			m.archiveLater(t.client, id)
+			return nil, false, ck.Stalled
+		} else if !ck.OK {
 			m.A.Log.Warn("piko chat: the session could not reach the Studio's tools", "url", url, "detail", ck.Detail)
 			tried = append(tried, url+" ("+shortMCPError(ck.Detail)+")")
 			_, _ = pwcode.ArchiveSession(ctx, t.client, id)
@@ -1034,6 +1171,25 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	return nil, false, &studioToolsError{detail: why}
 }
 
+// archiveLater archives session id once its daemon answers, within a few
+// minutes: piko stalled as it was made, and nothing of the chat is in it.
+func (m *Module) archiveLater(c pwcode.Client, id string) {
+	m.pw.bg.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		for ctx.Err() == nil {
+			_, err := pwcode.ArchiveSession(ctx, c, id)
+			if _, ok := unreached(err); !ok {
+				return
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
+}
+
 // pwFresh: a session made at created still has a day of its token left.
 func pwFresh(created string) bool {
 	at, err := time.Parse(time.RFC3339Nano, created)
@@ -1044,7 +1200,7 @@ func pwFresh(created string) bool {
 // person's new message: every earlier turn for a new session, else those
 // after its last reply.
 func pwcodeContext(c *conversations.Conversation, fresh bool, current ...string) string {
-	return contextBetween(c, contextAfter(c, fresh), "", current...)
+	return contextBetween(c, forPiko, contextAfter(c, fresh), "", current...)
 }
 
 // contextAfter is the id of the last message the session has seen, "" for
@@ -1059,9 +1215,18 @@ func contextAfter(c *conversations.Conversation, fresh bool) string {
 	return c.PWCode.LastMessage
 }
 
+// recapReader is who reads a recap: the chat's piko session, or an outside
+// harness (harnessText).
+type recapReader int
+
+const (
+	forPiko recapReader = iota
+	forHarness
+)
+
 // contextBetween is pwcodeContext for the messages after one, up to
-// another ("" for all there are).
-func contextBetween(c *conversations.Conversation, after, upto string, current ...string) string {
+// another ("" for all there are), as the reader is to hear them.
+func contextBetween(c *conversations.Conversation, reader recapReader, after, upto string, current ...string) string {
 	msgs := c.Messages
 	at := func(id string) int {
 		return slices.IndexFunc(msgs, func(mm conversations.Message) bool { return mm.ID == id })
@@ -1082,11 +1247,22 @@ func contextBetween(c *conversations.Conversation, after, upto string, current .
 		if slices.Contains(current, mm.ID) || mm.Unsent || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
 			continue
 		}
+		// A message of the person's that is part of one of the session's
+		// turns (a steer it took, or another message its history gave the
+		// chat) is one the session has, wherever it stands now: as a turn
+		// ends, the chat has it before it notes the session saw it. A
+		// harness has not seen it.
+		if reader == forPiko && start > 0 && mm.Role == "user" && mm.PikoTurn != "" {
+			continue
+		}
 		who := "The person"
 		if mm.Role == "assistant" {
 			who = "The Studio"
 			if mm.Model != nil && conversations.PikoReply(*mm.Model) {
 				who = "You, in an earlier session"
+				if reader == forHarness {
+					who = "piko"
+				}
 			} else if mm.Model != nil && strings.HasPrefix(mm.ID, harnessReplyPrefix) {
 				who, _, _ = strings.Cut(*mm.Model, " · ")
 			}
@@ -1165,6 +1341,15 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		return nil
 	}
 	content, attached, with := m.together(convID, msgID, own, kept)
+	// A message kept with this turn that does not go with it (one the page
+	// held, brought by a Retry of a failed message in its place, which the
+	// chat keeps after it) goes nowhere: kept as not sent, with a Retry of
+	// its own.
+	for _, id := range kept {
+		if id != msgID && !slices.Contains(with, id) {
+			m.Conv.MarkUnsentOnce(convID, id)
+		}
+	}
 	turnIDs := append(with, msgID)
 	m.Conv.SentAgain(convID, with)
 	// machine is the one a first message was to start on, which the chat
@@ -1213,10 +1398,19 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			res.event("error", reqbody.O("message", pe.Error(), "kind", "pwcode", "platform", where))
 			return nil
 		}
+		if _, ok := unreached(err); ok {
+			// piko did not answer this message: what was kept of it
+			// answering a moment ago is not, so the page's next look
+			// finds it stalled and keeps asking until it answers.
+			m.forgetPWCodeAvailability(userID(r))
+		}
 		said, detail := m.failure(err)
 		out := reqbody.O("message", said, "kind", "pwcode")
 		if detail != "" {
 			out.SetValue("detail", detail)
+		}
+		if pwcode.IsGone(err) {
+			out.SetValue("pikoGone", true)
 		}
 		res.event("error", out)
 		return nil
@@ -1277,8 +1471,8 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		}
 	}
 	var t *pwTarget
-	if em := m.newEndpointModel(prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel)), m.startModel(r).Model); em != "" {
-		t, err = m.endpointTarget(prior, start.folder, em)
+	if em := m.newEndpointModel(r, prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel)), m.startModel(r).Model); em != "" {
+		t, err = m.endpointTarget(r, prior, start.folder, em)
 	} else if (prior == nil || prior.Endpoint == "") && m.endpointOnlyHere(r) {
 		// No sign-in: never the account's daemon. (A chat on an endpoint
 		// goes on in the endpoint daemon, pwcodeTargetIn.)
@@ -1368,7 +1562,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	if fresh || start.machine != "" {
 		m.learnAtStart(r, t.client, link)
 	}
-	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone, "moved", t.moved))
+	res.event("pwcode", reqbody.O("session", link.Session, "url", link.URL, "site", link.Site, "workspace", link.Workspace, "model", link.Model, "modelNote", link.ModelNote, "modelFrom", link.ModelFrom, "modelMoved", t.modelMoved, "modelStuck", t.modelStuck, "gone", t.gone, "moved", t.moved, "endpoint", link.Endpoint))
 	// What is handed to the page goes to it only while it has the
 	// request: once it has let go, nobody would run it, and it is kept in
 	// the chat, unsent, with Retry, as a message piko did not take is.
@@ -1413,7 +1607,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	events := make(chan *jsonv.Object, 256)
 	followErr := make(chan error, 1)
-	go func() {
+	m.pw.bg.Go(func() {
 		followErr <- pwcode.Follow(tctx, t.client, link.Session, after, func(ev *jsonv.Object) bool {
 			select {
 			case events <- ev:
@@ -1423,7 +1617,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			}
 		})
 		close(events)
-	}()
+	})
 	if m.startSends(st) {
 		cancel()
 		return fail(context.Canceled)
@@ -1518,6 +1712,13 @@ type pwTurn struct {
 	cancel         context.CancelFunc
 	// ahead is the turn followed before it, nil for none.
 	ahead *pwTurn
+	// pikoMsg is piko's id for the message the turn began with, as its
+	// user_message event named it ("" until then).
+	pikoMsg string
+	// heardTurn is piko's id for the turn as that event named it, where
+	// the answer that began the turn named none (under m.pw.mu): what a
+	// steer given to it is kept by.
+	heardTurn string
 }
 
 // machineID is the id Check again names the turn's machine by.
@@ -1553,11 +1754,11 @@ func (t *pwTurn) sawSignIn(said string, expired, stop bool) {
 	if stop && !t.told && t.client != nil && t.link != nil {
 		t.told = true
 		client, session := t.client, t.link.Session
-		go func() {
+		t.m.pw.bg.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			_, _ = pwcode.InterruptSession(ctx, client, session)
-		}()
+		})
 	}
 }
 
@@ -1597,6 +1798,8 @@ func (t *pwTurn) mine(ev *jsonv.Object) bool {
 }
 
 func (t *pwTurn) run(events <-chan *jsonv.Object, followErr <-chan error) {
+	// Last of all, the chat's steers not seen landing are settled.
+	defer t.m.steersAfter(t)
 	// The turn stops being followed before done is closed, so a status read
 	// as soon as the reply ends does not still say answering.
 	defer close(t.done)
@@ -1617,7 +1820,7 @@ func (t *pwTurn) run(events <-chan *jsonv.Object, followErr <-chan error) {
 		t.failed = t.lostReply(err)
 	}
 	if t.failed == "" {
-		t.failed = "the session's events ended before the reply did"
+		t.failed = "the connection to piko ended first"
 	}
 	t.afterAhead()
 	t.finish()
@@ -1646,6 +1849,42 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 		t.begun()
 	}
 	switch str("type") {
+	case "user_message":
+		if t.id == "" && str("turnId") != "" {
+			t.m.pw.mu.Lock()
+			if t.heardTurn == "" {
+				t.heardTurn = str("turnId")
+			}
+			t.m.pw.mu.Unlock()
+		}
+		// The chat's message is marked with piko's id for it, by which the
+		// session's history is read for what else the turn took.
+		if id := str("messageId"); id != "" && t.id != "" && str("turnId") == t.id && t.pikoMsg == "" && t.parent != nil {
+			t.pikoMsg = id
+			t.m.Conv.MarkPikoTurn(t.convID, *t.parent, conversations.PikoMark{Turn: t.id, Message: id})
+		}
+	case "user_note", "user_note_withdrawn":
+		// A steer landed in the turn, or was taken back: the Studio's list
+		// of steers waiting leaves it.
+		own := t.id
+		if own == "" {
+			t.m.pw.mu.Lock()
+			own = t.heardTurn
+			t.m.pw.mu.Unlock()
+		}
+		turn := str("turnId")
+		if turn == "" && str("type") == "user_note_withdrawn" {
+			turn = own
+		}
+		if t.link != nil && turn != "" && turn == own {
+			dropped := t.m.steerSeen(t.convID, t.link.Session, str("noteId"), turn)
+			// One with "before" (the message it lands ahead of) was held
+			// over from a turn of this daemon's that was stopped while it
+			// waited, under that turn: the newest of its note goes.
+			if !dropped && str("type") == "user_note" && str("before") != "" {
+				t.m.dropNewestNote(t.convID, t.link.Session, str("noteId"))
+			}
+		}
 	case "state":
 		t.m.Conv.SessionNamed(t.convID, t.link.Session, jsonv.String(jsonv.Path(ev, "state", "name")), jsonv.String(jsonv.Path(ev, "state", "autoName")))
 		if u := jsonv.String(jsonv.Path(ev, "state", "remoteUrl")); u != "" && u != t.link.URL {
@@ -1800,14 +2039,22 @@ func (t *pwTurn) finish() {
 		// The endpoint refused the key of an entry the Studio handed piko:
 		// said in the Studio's words, with the way to give it again; an
 		// entry the person made keeps piko's own advice.
+		// piko holding an older key than the saved one is mended by giving
+		// it again; else the saved key is the one refused, put right in
+		// Settings, Accounts.
 		if _, ours := m.pikoNoKey(t.link.Endpoint); ours {
-			noKey, t.failed, content = t.failed, "", pikoinstall.Refused
+			older := pikoinstall.Of(m.A).OlderKey(t.link.Endpoint)
+			said := pikoinstall.Refused
+			if older {
+				said = pikoinstall.RefusedOlder
+			}
+			noKey, t.failed, content = t.failed, "", said
 			t.emit("content", reqbody.O("text", content))
-			t.emit("pwcode_endpoint_key", reqbody.O("conversationId", t.convID, "name", t.link.Endpoint, "ours", true, "refused", true, "message", content))
+			t.emit("pwcode_endpoint_key", reqbody.O("conversationId", t.convID, "name", t.link.Endpoint, "ours", true, "refused", true, "older", older, "message", content))
 		}
 	}
 	if t.failed != "" && strings.TrimSpace(content) == "" {
-		content = "piko did not finish this reply: " + t.failed
+		content = PikoUnfinished + t.failed
 		t.emit("content", reqbody.O("text", content))
 	}
 	model := t.model
@@ -1854,17 +2101,44 @@ func (t *pwTurn) finish() {
 		t.emit("reasoning", reqbody.O("text", said))
 		m.A.Log.Warn("piko chat turn did not finish: piko has no key for the endpoint, or the endpoint refused it", "session", t.link.Session, "endpoint", t.link.Endpoint)
 	}
+	// A turn that did not finish is kept so (UnfinishedReason), and where
+	// piko's first words are its reply, the chat's words for why follow
+	// them behind the reply's details.
+	finish := "stop"
+	if t.failed != "" {
+		finish = UnfinishedReason
+		if !strings.HasPrefix(content, PikoUnfinished) {
+			if reasoning != "" {
+				reasoning += "\n\n"
+			}
+			reasoning += PikoUnfinished + t.failed
+		}
+	}
 	// The messages the turn took after its first follow it, as the
 	// session's history has them, and the reply follows them.
 	parent := t.parent
-	if last := m.fillOwnTurn(t); last != nil {
+	last, done := m.fillOwnTurn(t)
+	if last != nil {
 		parent = last
+	}
+	if turnSettling != nil {
+		turnSettling(t.convID, "filled")
 	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: parent, Timestamp: nowISO(),
-		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: "stop",
+		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: finish,
 	})
-	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) { l.LastMessage = messageID })
+	if turnSettling != nil {
+		turnSettling(t.convID, "recorded")
+	}
+	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) {
+		l.LastMessage = messageID
+		// The reply is the chat's last message, and the chat lacks
+		// nothing the session's history has.
+		if done {
+			l.MarkFilled(messageID)
+		}
+	})
 	if t.failed != "" {
 		m.A.Log.Warn("piko chat turn did not finish", "session", t.link.Session, "why", t.failed)
 	}
@@ -1873,6 +2147,11 @@ func (t *pwTurn) finish() {
 		t.res.end()
 	}
 }
+
+// turnSettling, set by tests only, is called as a turn's end puts its
+// messages in the chat ("filled") and records its reply ("recorded"),
+// before the chat says the session has seen them.
+var turnSettling func(convID, stage string)
 
 // sliceRunes is s cut to n runes.
 func sliceRunes(s string, n int) string {
@@ -1915,7 +2194,10 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 	// For a conversation (?conversation=), by the same rule its next
 	// message is sent by (engineState): default is what a new chat starts
 	// with, current what this one answers with, and pwcode whether pw
-	// code can answer it, with why not.
+	// code can answer it, with why not; stalled, that the reason is piko
+	// not answering now, which the page asks about again by itself;
+	// onEndpoint, that piko is this Studio's on an endpoint of its own,
+	// which the menu keeps where it cannot answer now.
 	h("GET /api/chat/engine", func(w http.ResponseWriter, r *http.Request) error {
 		var c *conversations.Conversation
 		if id := r.URL.Query().Get("conversation"); id != "" {
@@ -1928,7 +2210,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			r = r.WithContext(withPress(r.Context()))
 		}
 		v := m.engineState(r, c, r.URL.Query().Get("last"))
-		def, current, why, down := v.newChat, v.current, v.why, v.toolsDown
+		def, current, why, down, stalled := v.newChat, v.current, v.why, v.toolsDown, v.stalled
 		var reason, tools any
 		if why != "" {
 			reason = why
@@ -1946,7 +2228,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			agent = c.Harness.Agent
 		}
 		return reqbody.OK(w, reqbody.O("setting", m.eff().ChatEngine, "default", def, "current", current, "answered", conversationEngine(c) != "",
-			"pwcode", why == "", "reason", reason, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
+			"pwcode", why == "", "reason", reason, "stalled", stalled, "onEndpoint", v.endpoint, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
 			"harnesses", m.harnessList(r), "harnessAgent", agent))
 	})
 	h("POST /api/chat/pwcode/restart", m.pwcodeRestart)
@@ -2009,6 +2291,9 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			return err
 		}
 		d, err := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session)
+		if pwcode.IsGone(err) {
+			return pwErr(http.StatusServiceUnavailable, pwcode.PikoGone)
+		}
 		if err != nil {
 			return err
 		}

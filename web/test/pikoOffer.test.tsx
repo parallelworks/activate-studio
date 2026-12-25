@@ -10,9 +10,11 @@ vi.mock('../src/code/AgentModelControls', () => ({ AgentModelControls: () => nul
 
 import { PWCodeEngine } from '../src/components/PWCodeEngine'
 import { PikoSetupDialog } from '../src/components/PikoSetup'
+import { openInstallPW, PikoWindowsDialog } from '../src/components/PikoWindows'
 import { forgetEngines } from '../src/chatEngine'
 import { PIKO_SETUP_EVENT, PIKO_WHAT, WINDOWS, WINDOWS_NO_PW, windowsNotUsed } from '../src/pwcode/pikoOffer'
 import { pickedModel } from '../src/pwcode/newChatPick'
+import { PIKO_GONE } from '../src/pwcode/pikoGone'
 
 // A checkbox forwards its press to its hidden input as a PointerEvent, which
 // jsdom does not define.
@@ -34,7 +36,7 @@ const MISSING = {
 const flat = (s: string) => s.replace(/\s+/g, ' ')
 const INSTALL = { version: 'v8.3.0', size: 34532534, from: 'activate.parallel.works', to: '~/.local/bin', kind: 'pw', sha256: '717f80' }
 
-function serve(offer: Record<string, unknown>, more: Partial<typeof engine> = {}, progress: Record<string, unknown>[] = []) {
+function serve(offer: Record<string, unknown>, more: Partial<typeof engine> = {}, progress: Record<string, unknown>[] = [], chat: Record<string, unknown> = {}) {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? 'GET'} ${url}${init?.body ? ' ' + String(init.body) : ''}`)
@@ -44,7 +46,8 @@ function serve(offer: Record<string, unknown>, more: Partial<typeof engine> = {}
       : url === '/api/piko/offer?install=1' ? { ...offer, install: INSTALL }
       : url === '/api/piko/install' && init?.method === 'POST' ? { phase: 'download', total: INSTALL.size }
       : url === '/api/piko/install' ? (progress.shift() ?? { phase: 'done' })
-      : url === '/api/config' ? { platform: false } : {}
+      : url === '/api/config' ? { platform: false }
+      : url === '/api/chat/conversations/c1' ? chat : {}
     return new Response(JSON.stringify(body), { status: init?.method === 'POST' && url === '/api/piko/install' ? 202 : 200, headers: { 'Content-Type': 'application/json' } })
   }))
   return calls
@@ -81,6 +84,20 @@ describe('piko where it is missing', () => {
     expect(container.querySelector('.engine-btn')).toBeNull()
   })
 
+  it('keeps the menu on a piko chat where piko cannot answer and is not offered, so the Studio can take it on', async () => {
+    const calls = serve({ state: 'hidden' }, { current: 'pwcode' as never, answered: true as never, reason: PIKO_GONE }, [],
+      { id: 'c1', messages: [], pwcode: { session: 's1', endpoint: 'llm' } })
+    render(<PWCodeEngine conversationId="c1" />)
+    fireEvent.click(await screen.findByTitle('What answers this conversation: piko or the Studio'))
+    const piko = (await screen.findAllByRole('button', { name: /^piko/ })).find(b => b.classList.contains('persona-row'))!
+    expect(piko).toBeDisabled()
+    expect(piko).toHaveTextContent(PIKO_GONE)
+    const studio = (await screen.findAllByRole('button', { name: /^Studio/ })).find(b => b.classList.contains('persona-row'))!
+    expect(studio).toBeEnabled()
+    fireEvent.click(studio)
+    await waitFor(() => expect(calls).toContain('PUT /api/chat/conversations/c1/engine {"engine":"studio"}'))
+  })
+
   it('changes nothing where piko answers already under a sign-in', async () => {
     serve({ state: 'ready' }, { pwcode: true, reason: null as unknown as string })
     render(<PWCodeEngine conversationId="c1" />)
@@ -100,6 +117,57 @@ describe('piko on Windows, where only an ACTIVATE sign-in lets it answer', () =>
     expect(row.querySelector('.piko-offer-name')).toHaveAccessibleDescription(WINDOWS_NO_PW)
     expect(screen.queryByRole('button', { name: 'Install piko' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add an endpoint' })).toBeNull()
+  })
+
+  it('opens the command to install pw yourself, asking the platform for it only then', async () => {
+    const COMMAND = "# pw v8.5.0 from activate.parallel.works\n$sum = @{ amd64 = 'ab'; arm64 = 'cd' }[$arch]"
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      calls.push(url)
+      const body = url.startsWith('/api/chat/engine') ? engine
+        : url === '/api/piko/offer' ? { state: 'missing', activateOnly: true }
+        : url === '/api/piko/offer?install=1' ? { state: 'missing', activateOnly: true, byHand: { command: COMMAND } } : {}
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    render(<><PWCodeEngine conversationId="c1" /><PikoWindowsDialog /></>)
+    fireEvent.click(await screen.findByTitle('What answers this conversation: piko or the Studio'))
+    await screen.findByTestId('piko-offer-row')
+    expect(calls).not.toContain('/api/piko/offer?install=1')
+    fireEvent.click(screen.getByRole('button', { name: 'Install pw yourself' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Install pw yourself' })
+    await waitFor(() => expect(dialog.querySelector('pre')?.textContent).toBe(COMMAND))
+    expect(calls).toContain('/api/piko/offer?install=1')
+    expect(dialog).toHaveTextContent('open PowerShell, paste this and press Enter')
+    expect(dialog).toHaveTextContent('%LOCALAPPDATA%\\Programs\\pw')
+    expect(screen.getByTestId('piko-windows-how')).toHaveTextContent('It keeps the file only if its SHA-256 is the one the platform signed.')
+    expect(screen.getByTestId('piko-windows-bash')).toHaveTextContent('piko on Windows needs bash, which comes with Git for Windows.')
+    expect(dialog).toHaveTextContent('Then sign in with ACTIVATE')
+  })
+
+  it("gives the platform's own installer where the platform has it, without the signed check's words", async () => {
+    const COMMAND = 'irm https://activate.parallel.works/cli/install.ps1 | iex'
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      url === '/api/piko/offer?install=1' ? { state: 'missing', activateOnly: true, byHand: { command: COMMAND, official: true } } : {}),
+    { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    render(<PikoWindowsDialog />)
+    act(() => openInstallPW())
+    const dialog = await screen.findByRole('dialog', { name: 'Install pw yourself' })
+    await waitFor(() => expect(dialog.querySelector('pre')?.textContent).toBe(COMMAND))
+    expect(screen.getByTestId('piko-windows-how')).toHaveTextContent("It runs your ACTIVATE platform's own installer for Windows (install.ps1), from the platform's address.")
+    expect(dialog).not.toHaveTextContent('signed')
+    expect(screen.getByTestId('piko-windows-bash')).toHaveTextContent('piko on Windows needs bash, which comes with Git for Windows.')
+  })
+
+  it("says why where the platform's list could not be read", async () => {
+    serve({ state: 'missing', activateOnly: true })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      url === '/api/piko/offer?install=1' ? { state: 'missing', activateOnly: true, reason: 'pw could not be read from activate.parallel.works: no route.' } : {}),
+    { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    render(<PikoWindowsDialog />)
+    act(() => openInstallPW())
+    const dialog = await screen.findByRole('dialog', { name: 'Install pw yourself' })
+    await waitFor(() => expect(dialog).toHaveTextContent('pw could not be read from activate.parallel.works: no route.'))
+    expect(dialog.querySelector('pre')).toBeNull()
   })
 
   it('offers the ACTIVATE sign-in alone where the Studio runs pw', async () => {
@@ -164,7 +232,7 @@ describe('The install dialog', () => {
     act(() => { window.dispatchEvent(new CustomEvent(PIKO_SETUP_EVENT)) })
     await waitFor(() => expect(screen.getByTestId('piko-setup-dialog')).toHaveTextContent('32.93 MB'))
     fireEvent.click(screen.getByRole('button', { name: 'Install' }))
-    expect(await screen.findByText(/does not match the digest in the signed manifest: it was not kept Nothing was left half installed\./, {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(await screen.findByText(/does not match the digest in the signed manifest: it was not kept\. Nothing was left half installed\. Press Install again: it starts over\./, {}, { timeout: 4000 })).toBeInTheDocument()
     const state = (phase: string) => screen.getByTestId('piko-install-steps').querySelector(`[data-phase=${phase}]`)?.getAttribute('data-step-state')
     expect([state('download'), state('verify'), state('install')]).toEqual(['done', 'failed', 'later'])
   })

@@ -200,6 +200,16 @@ describe('Settings, Indexing', () => {
     await waitFor(() => expect(s.puts.at(-1)?.gufiLog).toBe(true))
   })
 
+  it('a Studio for one person has no choice of who opens the index\'s folders, and asks nothing of it', async () => {
+    stub()
+    at('#view=settings:storage')
+    render(<SettingsView />)
+    expect(await screen.findByText('/data/index')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2, name: "Who can open the index's folders" })).toBeNull()
+    const asked = vi.mocked(fetch).mock.calls.map(([u]) => String(u).split('?')[0])
+    expect(asked).not.toContain('/api/index/access')
+  })
+
   it('Storage and logs says how to move the Studio off home on the cloud cluster it runs on', async () => {
     const work = { field: 'Work Directory', from: '/home/u/studio-work', to: '/shared/u/studio-work' }
     const kb = { field: 'Knowledge Base Directory', from: '/home/u/knowledge-base', to: '/shared/u/knowledge-base' }

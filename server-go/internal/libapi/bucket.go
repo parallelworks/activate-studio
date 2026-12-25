@@ -604,7 +604,7 @@ func (s *Service) bucketView(r *http.Request, id string) (libraries.SettingsLibr
 	if err != nil {
 		return libraries.SettingsLibrary{}, err
 	}
-	l, err := s.Reg.Get(id, s.kbLabel(), v)
+	l, err := s.Reg.Get(r.Context(), id, s.kbLabel(), v)
 	if err != nil {
 		return libraries.SettingsLibrary{}, err
 	}

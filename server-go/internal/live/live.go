@@ -48,6 +48,7 @@ var paths = map[string]bool{
 	"/api/libraries":            true,
 	"/api/me/platform-sign-in":  true,
 	"/api/notices":              true,
+	"/api/piko/changes":         true,
 	"/api/runs":                 true,
 	"/api/sessions":             true,
 	"/api/settings/mcp-servers": true,

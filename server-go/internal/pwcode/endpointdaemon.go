@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,7 +43,7 @@ import (
 // endpointRoutes, for sessions on an endpoint. The other two daemons are
 // never sent a session on an endpoint. It runs only on a Studio of one
 // (AuthEnabled false): on a Studio several people use it would run as the
-// service account. It is off unless piko's install is (STUDIO_PIKO_SETUP).
+// service account. It is on where piko's install is (platform.PikoOff).
 
 // endpoints is the endpoint daemon, as a place of this host's.
 const endpoints = studios + 1
@@ -50,8 +51,7 @@ const endpoints = studios + 1
 // EndpointsOn reports whether chats on an endpoint have a daemon of their
 // own here.
 func (s *Service) EndpointsOn() bool {
-	return s.p.Getenv("STUDIO_PIKO_SETUP") == "on" && s.p.Getenv("STUDIO_PIKO_OFFER") != "off" &&
-		!s.p.AuthEnabled() && runtime.GOOS != "windows" && s.p.IndexBase() != ""
+	return platform.PikoOff(s.p.Getenv, s.p.AuthEnabled()) == "" && runtime.GOOS != "windows" && s.p.IndexBase() != ""
 }
 
 // Endpoint is the endpoint daemon: what a chat on an endpoint is sent to.
@@ -66,18 +66,40 @@ func (s *Service) endpointBase() string {
 	return filepath.Join(base, "piko")
 }
 
-// EndpointPathError is an endpoint daemon that cannot start because the
-// Studio's folder for it, and the home folder too, have too long a path
-// for its socket (a socket's path may have 103 bytes): a cluster's home
-// can be that long.
-type EndpointPathError struct{ N, Max int }
+// EndpointPathError is an endpoint daemon that cannot start because no
+// folder for its socket has a short enough path (a socket's path may have
+// 103 bytes): the Studio's, the home folder, and the short link
+// (shortState) all have too long a one, or the link's folder is not the
+// Studio's own.
+type EndpointPathError struct {
+	N, Max int
+	// Why the short link could not be made, where it was the reason.
+	Why string
+	// Link is the short link's path, where even it has no room, and Host
+	// the computer's name that piko's socket carries (HostKey): where the
+	// name takes more of the path than the link, it is what is said.
+	Link, Host string
+}
 
 func (e *EndpointPathError) Error() string {
+	if e.Why != "" {
+		return "piko could not start: this Studio's folder has too long a path, and " + e.Why + "."
+	}
+	if e.Link != "" && len(e.Host) > len(e.Link) {
+		return fmt.Sprintf("piko could not start: this computer's name (%s, %d characters) is part of the path of piko's socket, and leaves no room for it even in %s (%d characters, 103 at most).",
+			e.Host, len(e.Host), e.Link, len(e.Link)+103-e.Max)
+	}
+	if e.Link != "" {
+		// The last folder tried is the short link's: it is named too, as
+		// the one that has no room either.
+		return fmt.Sprintf("piko could not start: this Studio's folder has too long a path (%d characters, %d at most), and so has the short link it tried instead, %s (%d characters).", e.N, e.Max, e.Link, len(e.Link))
+	}
 	return fmt.Sprintf("piko could not start: this Studio's folder has too long a path (%d characters, %d at most).", e.N, e.Max)
 }
 
 // endpointState is the endpoint daemon's state folder, where its socket has
-// room, else in the home folder; "" where there is none.
+// room: the Studio's folder, else one in the home folder, else the short
+// link to the Studio's folder (shortState); "" where there is none.
 func (s *Service) endpointState() string {
 	if !s.EndpointsOn() {
 		return ""
@@ -92,6 +114,100 @@ func (s *Service) endpointState() string {
 		if filepath.IsAbs(dir) && len(dir) <= maxOwnState() {
 			return dir
 		}
+	}
+	if l := s.shortState(); l != "" && len(l) <= maxOwnState() {
+		return l
+	}
+	return ""
+}
+
+// shortState is a short path that leads to the endpoint daemon's state
+// folder in the Studio's (INDEX_BASE/piko/endpoint), for a Studio whose
+// folder and home both have too long a path for a socket, as at a site
+// whose accounts have long names: a link, e<8 hex> of the Studio's folder
+// (two Studios of one account with different folders have two), in a folder only
+// this account can open, XDG_RUNTIME_DIR where it is one and the link's
+// path there has room for the socket, else /tmp/pws-<uid>, which is
+// short, for a host with a long name. pw binds its socket at the path it is given,
+// through the link, and the state itself stays in the Studio's folder, so
+// sessions outlive a logout, which takes XDG_RUNTIME_DIR away; the link is
+// made again at the next start (ensureShortState). The checks of whose
+// daemon it is read its process and its socket's peer, not this path.
+// Where neither has room it is the /tmp one, which the start names.
+func (s *Service) shortState() string {
+	b := s.endpointBase()
+	if b == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(b))
+	name := "e" + hex.EncodeToString(sum[:4])
+	if d := s.runtimeDir(); d != "" {
+		if l := filepath.Join(d, name); len(l) <= maxOwnState() {
+			return l
+		}
+	}
+	return filepath.Join(shortRoot, "pws-"+strconv.Itoa(os.Getuid()), name)
+}
+
+// runtimeDir is XDG_RUNTIME_DIR where it is a folder of this account's
+// that no other can open, else "".
+func (s *Service) runtimeDir() string {
+	if d := s.p.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(d) && privateDir(d, false) == "" {
+		return filepath.Clean(d)
+	}
+	return ""
+}
+
+// shortRoot is where the short link's folder is made without
+// XDG_RUNTIME_DIR; a test's own folder in tests.
+var shortRoot = "/tmp"
+
+// ensureShortState makes the short link, or finds it as it must be: in a
+// folder of this account's that no other can open (one in /tmp made 0700
+// and found so on each start, never followed where it is a link), leading
+// to the state folder. Anything else there is replaced: no one else can
+// write in that folder.
+func (s *Service) ensureShortState(link string) string {
+	dir, target := filepath.Dir(link), filepath.Join(s.endpointBase(), "endpoint")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		return "its folder could not be made: " + err.Error()
+	}
+	exact := dir != filepath.Clean(s.p.Getenv("XDG_RUNTIME_DIR"))
+	if exact {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return dir + " could not be made: " + err.Error()
+		}
+	}
+	if why := privateDir(dir, exact); why != "" {
+		return why
+	}
+	if to, err := os.Readlink(link); err == nil && to == target {
+		return ""
+	}
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return link + " could not be replaced: " + err.Error()
+	}
+	if err := os.Symlink(target, link); err != nil {
+		return link + " could not be made: " + err.Error()
+	}
+	return ""
+}
+
+// privateDir is why d is not a folder of this account's that no other can
+// open (exactly 0700 where exact), "" where it is. A link is not followed.
+func privateDir(d string, exact bool) string {
+	fi, err := os.Lstat(d)
+	if err != nil {
+		return d + " is not there"
+	}
+	owner, ok := fileOwner(fi)
+	switch {
+	case !fi.IsDir():
+		return d + " is not a folder"
+	case !ok || owner != os.Geteuid():
+		return d + " is another account's"
+	case exact && fi.Mode().Perm() != 0o700, fi.Mode().Perm()&0o077 != 0:
+		return fmt.Sprintf("%s can be opened by other accounts (%04o)", d, fi.Mode().Perm())
 	}
 	return ""
 }
@@ -184,6 +300,9 @@ type endpointFields struct {
 	endpointStart    sync.Mutex
 	endpointFailed   error
 	endpointFailedAt time.Time
+	// endpointSaid is why the endpoint daemon's last start failed, "" since
+	// one worked (EndpointNotStarted), read without waiting for a start.
+	endpointSaid atomic.Pointer[string]
 
 	// endpointSock is the endpoint daemon's socket in another package's
 	// tests (TestEndpointSocket).
@@ -273,6 +392,22 @@ func (s *Service) madeEndpoint(method, route string, v any) {
 	s.endpointMade[id] = true
 }
 
+// EndpointNotStarted is why the endpoint daemon cannot answer, as its last
+// start said, or, before any, where no folder has room for its socket: ""
+// where neither, or the Studio runs none.
+func (s *Service) EndpointNotStarted() string {
+	if !s.EndpointsOn() {
+		return ""
+	}
+	if said := s.endpointSaid.Load(); said != nil {
+		return *said
+	}
+	if s.endpointBase() != "" && s.endpointState() == "" {
+		return (&EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState(), Link: s.shortState(), Host: HostKey()}).Error()
+	}
+	return ""
+}
+
 // EnsureEndpoint is the endpoint daemon's status, started if need be.
 func (s *Service) EnsureEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	s.endpointStart.Lock()
@@ -282,8 +417,16 @@ func (s *Service) EnsureEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	}
 	st, err := s.startEndpoint(ctx)
 	s.endpointFailed, s.endpointFailedAt = nil, time.Time{}
-	if err != nil && ctx.Err() == nil {
+	if err == nil {
+		s.endpointSaid.Store(nil)
+	}
+	// pw not here started nothing, so it is looked for again at the next
+	// ask: one put back meanwhile starts at once. One that stalled may
+	// answer in a moment, so it is asked again then too.
+	if err != nil && ctx.Err() == nil && !IsGone(err) && !Stalled(err) {
 		s.endpointFailed, s.endpointFailedAt = err, time.Now()
+		said := err.Error()
+		s.endpointSaid.Store(&said)
 		if s.ownLog != nil {
 			s.ownLog.Warn("piko: the endpoint's did not start", "err", err.Error())
 		}
@@ -296,12 +439,17 @@ func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	if state == "" {
 		if s.EndpointsOn() && s.endpointBase() != "" {
 			// On, with no folder whose socket path has room.
-			return nil, &EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState()}
+			return nil, &EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState(), Link: s.shortState(), Host: HostKey()}
 		}
 		return nil, &EndpointDaemonError{Why: "this Studio runs none"}
 	}
 	if s.p.Stopped() {
 		return nil, errStopped()
+	}
+	if state == s.shortState() {
+		if why := s.ensureShortState(state); why != "" {
+			return nil, &EndpointPathError{N: len(filepath.Join(s.endpointBase(), "endpoint")), Max: maxOwnState(), Why: why}
+		}
 	}
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, &EndpointDaemonError{Why: "its folder could not be made: " + err.Error()}
@@ -309,7 +457,12 @@ func (s *Service) startEndpoint(ctx context.Context) (*jsonv.Object, error) {
 	if err := s.emptySignIn(); err != nil {
 		return nil, err
 	}
-	st := s.Status(ctx, s.endpoint)
+	st, serr := s.statusOf(ctx, s.endpoint)
+	if st == nil && Stalled(serr) {
+		// One runs and does not answer: pw would wait on it as well, and
+		// say so in its own words.
+		return nil, serr
+	}
 	if st == nil {
 		var err error
 		if st, err = s.startAndProve(ctx); err != nil {
@@ -363,7 +516,7 @@ func (s *Service) StartEndpointAgain(ctx context.Context) (*jsonv.Object, error)
 		}
 	}
 	if old > 1 {
-		for until := time.Now().Add(stopLimit); processAlive(old); {
+		for until := time.Now().Add(stopLimit); s.daemonAlive(old); {
 			if time.Now().After(until) || ctx.Err() != nil {
 				return nil, &EndpointDaemonError{Why: fmt.Sprintf("the one before it (pid %d) did not end, so it was not started again", old)}
 			}

@@ -228,7 +228,10 @@ func endpointStarted(f process) string {
 // that is proved.
 func (s *Service) startAndProve(ctx context.Context) (*jsonv.Object, error) {
 	called, clockErr := s.startNow()
-	if _, err := s.p.Exec(ctx, []string{"code", "daemon", "start"}, endpointStartOptions(s)); err != nil {
+	if err := s.startCommand(ctx, []string{"code", "daemon", "start"}, endpointStartOptions(s)); err != nil {
+		if IsGone(err) {
+			return nil, err
+		}
 		return nil, &DaemonError{Message: "could not start piko for your endpoint: " + sliceRunes(trimJS(errText(err)), 300), Unreached: true}
 	}
 	var st *jsonv.Object
@@ -253,7 +256,7 @@ func (s *Service) startUnreadAgain(ctx context.Context, st *jsonv.Object, refuse
 	old := pidOf(st)
 	// A process that is gone does not answer: one that says it is is not
 	// sent anything.
-	if old <= 1 || !processAlive(old) {
+	if old <= 1 || !s.daemonAlive(old) {
 		return nil, refused
 	}
 	if _, err := s.endpoint.Call(ctx, http.MethodPost, "/v1/shutdown", nil, stopLimit); err != nil && !notRunning(err) {
@@ -263,7 +266,7 @@ func (s *Service) startUnreadAgain(ctx context.Context, st *jsonv.Object, refuse
 		}
 	}
 	for until := time.Now().Add(stopLimit); ; {
-		alive := processAlive(old)
+		alive := s.daemonAlive(old)
 		answers := s.Status(ctx, s.endpoint) != nil
 		if !answers && !alive {
 			break

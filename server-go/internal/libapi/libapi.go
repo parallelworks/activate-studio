@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"math"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
@@ -66,6 +68,13 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
+	kb.SharedAsPerson = s.sharedAsPerson
+	kb.AsPersonErr = s.asPersonErr
+	kb.FilesAsPerson = s.filesAsPerson
+	kb.PersonLabelsOf = s.personLabelsOf
+	kb.AsPersonCacheKey = s.Engine.AsPersonCacheKey
+	a.Providers.SharedReadCheck = s.sharedReadCheck
+	s.Reg.Users().Shared = s.sharedReading
 	kb.BucketFiles, kb.BucketText = bucketFiles{s}, bucketFiles{s}
 	kb.BucketWritable = func(id string) (bool, string) {
 		if d := s.Reg.BuiltDef(id); d != nil && d.Bucket != nil {
@@ -111,6 +120,29 @@ func Register(mux *http.ServeMux, a *app.App) {
 	h := func(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
 		return apierr.Handler(a.Log, fn)
 	}
+	// manage is h for a route that manages a library: while the shared
+	// library follows its folders' permissions, a request the route table
+	// closed does not manage it (its id, or no library named) here either.
+	manage := func(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+		return h(func(w http.ResponseWriter, r *http.Request) error {
+			if foldergate.MayNameShared(r.PathValue("id")) {
+				if err := foldergate.Require(r.Context(), a.FolderGateOn()); err != nil {
+					return err
+				}
+			}
+			return fn(w, r)
+		})
+	}
+	// shared is h for a route of the shared library alone (its common
+	// external database), checked as manage checks it.
+	shared := func(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+		return h(func(w http.ResponseWriter, r *http.Request) error {
+			if err := foldergate.Require(r.Context(), a.FolderGateOn()); err != nil {
+				return err
+			}
+			return fn(w, r)
+		})
+	}
 	mux.HandleFunc("GET /api/search", h(s.search))
 	mux.HandleFunc("GET /api/libraries", h(s.list))
 	mux.HandleFunc("POST /api/libraries/cited", h(s.citedPaths))
@@ -129,16 +161,16 @@ func Register(mux *http.ServeMux, a *app.App) {
 	mux.HandleFunc("GET /api/query/saved", h(s.savedList))
 	mux.HandleFunc("POST /api/query/saved", h(s.savedAdd))
 	mux.HandleFunc("DELETE /api/query/saved/{id}", h(s.savedDelete))
-	mux.HandleFunc("PUT /api/libraries/{id}/name", h(s.setName))
+	mux.HandleFunc("PUT /api/libraries/{id}/name", manage(s.setName))
 	// The library write routes, builds and read-through settings: Go's in
 	// Node-free mode. With Node beside, they stay Node's, which keeps the
 	// libraries it builds and syncs in its own memory.
 	kb.LocalIndexing = s.localIndexing
 	if a.NodeFree() {
-		mux.HandleFunc("POST /api/libraries", h(s.addLibrary))
-		mux.HandleFunc("DELETE /api/libraries/{id}", h(s.removeLibrary))
-		mux.HandleFunc("PUT /api/libraries/{id}/depth", h(s.setDepth))
-		mux.HandleFunc("PUT /api/libraries/{id}/meaning", h(s.setMeaning))
+		mux.HandleFunc("POST /api/libraries", manage(s.addLibrary))
+		mux.HandleFunc("DELETE /api/libraries/{id}", manage(s.removeLibrary))
+		mux.HandleFunc("PUT /api/libraries/{id}/depth", manage(s.setDepth))
+		mux.HandleFunc("PUT /api/libraries/{id}/meaning", manage(s.setMeaning))
 		mux.HandleFunc("POST /api/libraries/build/check", h(s.buildCheck))
 		mux.HandleFunc("POST /api/libraries/build/count", h(s.localCount))
 		mux.HandleFunc("GET /api/libraries/folders", h(s.localFolders))
@@ -146,29 +178,32 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("POST /api/libraries/build", h(s.buildAdd))
 		mux.HandleFunc("GET /api/libraries/suggestions", h(s.suggestions))
 		mux.HandleFunc("POST /api/libraries/suggestions/full-disk-access", h(s.openFullDiskAccess))
-		mux.HandleFunc("POST /api/libraries/{id}/rebuild", h(s.rebuild))
-		mux.HandleFunc("PUT /api/libraries/{id}/download", h(s.setDownload))
-		mux.HandleFunc("GET /api/libraries/{id}/skip", h(s.skipGet))
-		mux.HandleFunc("PUT /api/libraries/{id}/skip", h(s.skipPut))
-		mux.HandleFunc("GET /api/libraries/{id}/log", h(s.libraryLog))
-		mux.HandleFunc("GET /api/libraries/{id}/support", h(s.librarySupport))
+		mux.HandleFunc("POST /api/libraries/{id}/rebuild", manage(s.rebuild))
+		mux.HandleFunc("PUT /api/libraries/{id}/download", manage(s.setDownload))
+		mux.HandleFunc("GET /api/libraries/{id}/skip", manage(s.skipGet))
+		mux.HandleFunc("PUT /api/libraries/{id}/skip", manage(s.skipPut))
+		mux.HandleFunc("GET /api/libraries/{id}/log", manage(s.libraryLog))
+		mux.HandleFunc("GET /api/libraries/{id}/support", manage(s.librarySupport))
 		mux.HandleFunc("POST /api/libraries/copy", h(s.copyAdd))
-		mux.HandleFunc("POST /api/libraries/{id}/update", h(s.copyUpdate))
-		mux.HandleFunc("PUT /api/libraries/{id}/copy", h(s.copySettings))
+		mux.HandleFunc("POST /api/libraries/{id}/update", manage(s.copyUpdate))
+		mux.HandleFunc("PUT /api/libraries/{id}/copy", manage(s.copySettings))
 		mux.HandleFunc("POST /api/libraries/bucket", h(s.bucketAdd))
 		mux.HandleFunc("GET /api/libraries/buckets", h(s.pwBucketsList))
 		mux.HandleFunc("POST /api/libraries/buckets/folders", h(s.pwBucketFolders))
-		mux.HandleFunc("PUT /api/libraries/{id}/bucket", h(s.bucketSettings))
-		mux.HandleFunc("GET /api/libraries/{id}/bucket/text", h(s.bucketTextEstimate))
-		mux.HandleFunc("GET /api/libraries/{id}/bucket/count", h(s.bucketCount))
-		mux.HandleFunc("POST /api/libraries/{id}/bucket/text/stop", h(s.bucketTextStop))
-		mux.HandleFunc("PUT /api/libraries/{id}/read-through", h(s.readThroughSave))
-		mux.HandleFunc("POST /api/libraries/{id}/read-through/test", h(s.readThroughTest))
+		mux.HandleFunc("PUT /api/libraries/{id}/bucket", manage(s.bucketSettings))
+		mux.HandleFunc("GET /api/libraries/{id}/bucket/text", manage(s.bucketTextEstimate))
+		mux.HandleFunc("GET /api/libraries/{id}/bucket/count", manage(s.bucketCount))
+		mux.HandleFunc("POST /api/libraries/{id}/bucket/text/stop", manage(s.bucketTextStop))
+		mux.HandleFunc("PUT /api/libraries/{id}/read-through", manage(s.readThroughSave))
+		mux.HandleFunc("POST /api/libraries/{id}/read-through/test", manage(s.readThroughTest))
 		// The GUFI common external database preview (extdbpreview.go).
-		mux.HandleFunc("GET /api/extdb", h(s.extdbStatus))
-		mux.HandleFunc("POST /api/extdb/{id}/write", h(s.extdbWrite))
+		mux.HandleFunc("GET /api/extdb", shared(s.extdbStatus))
+		mux.HandleFunc("POST /api/extdb/{id}/write", shared(s.extdbWrite))
 		index.Of(a).OnChange(func(string) { s.builds.extChanged(libraries.PrimaryID) })
 		index.Of(a).Hooks.RequestAllLibrarySyncs = s.builds.requestAllSyncs
+		index.Of(a).Hooks.OtherFormat = func() bool {
+			return s.builds.extOn("kb") || s.builds.extRecordOf("kb").Format == "ext"
+		}
 		index.Of(a).Hooks.JobAllowed = s.jobAllowed
 		changed := a.Providers.CredentialChanged
 		a.Providers.CredentialChanged = func(owner string) {
@@ -182,7 +217,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		a.OnIndexWork("libraries: copies", s.builds.startCopies)
 		a.OnIndexWork("libraries: buckets", s.builds.startBuckets)
 		a.OnIndexWork("libraries: GUFI's format, for those an earlier Studio converted", s.builds.extConvertEarlier)
-		a.OnStop("libraries: stop builds", s.builds.stop)
+		a.OnStopWait("libraries: stop builds", s.builds.cut, s.builds.waitCut)
 	}
 	logLibraryStates(a, s)
 }
@@ -309,8 +344,13 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	libs, omitted, err := s.Reg.Scope(qs["library"], viewer, s.kbLabel())
+	libs, omitted, err := s.Reg.Scope(r.Context(), qs["library"], viewer, s.kbLabel())
 	if err != nil {
+		return err
+	}
+	om := &libraries.Omissions{}
+	om.Set(omitted)
+	if libs, err = s.sharedInScope(r, libs, om); err != nil {
 		return err
 	}
 	if !s.Engine.GufiInstalled() {
@@ -323,8 +363,6 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 	}
-	om := &libraries.Omissions{}
-	om.Set(omitted)
 	var semantic bool
 	if refine != nil {
 		semantic = refine.Text != "" && gufi.WantsSemantic(search.MeaningPhrase(refine.Text))
@@ -336,7 +374,8 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 		text = ""
 	}
 	slow := []string{}
-	ctx, commands := gufitrace.Start(r.Context(), "search")
+	started := time.Now()
+	ctx, commands := gufitrace.Start(s.personReason(r.Context(), r), "search")
 	hits := s.Engine.SearchScope(ctx, libs, text, n, search.ScopeOpts{Semantic: semantic, Slow: &slow, Omitted: om, Refine: refine})
 	cmds := commands()
 	var filter []string
@@ -347,7 +386,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	hits = s.Engine.Annotate(r.Context(), hits, filter)
+	hits = s.Engine.AnnotateOmitting(ctx, hits, filter, om, started)
 	if cmds == nil {
 		cmds = []gufitrace.Command{}
 	}
@@ -377,7 +416,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	s.bucketVisit(r)
 	if v := viewer; verr == nil && v != nil {
 		for _, d := range s.Reg.Owned(s.Reg.Users().OwnerOf(*v)) {
-			if l, err := s.Reg.Get(d.ID, s.kbLabel(), v); err == nil {
+			if l, err := s.Reg.Get(r.Context(), d.ID, s.kbLabel(), v); err == nil {
 				out = append(out, s.Reg.SettingsView(l))
 			}
 		}

@@ -2,7 +2,9 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -19,8 +21,9 @@ import (
 
 // recordSent keeps a message the view sent, and follows its reply: from
 // after, the session's last event before it, and by the turn pw code's
-// answer to it (sent) names, where it named one.
-func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *pwTarget, text string, after int64, sent any) {
+// answer to it (sent) names, where it named one. One the view named
+// (sendID) is kept under an id made from the name.
+func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *pwTarget, text, sendID string, after int64, sent any) {
 	// The Code page's own pane: no chat holds it.
 	if c.ID == "" {
 		return
@@ -33,7 +36,7 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 	if u := user(r); u != nil {
 		owner = u.Username
 	}
-	msgID := "pwu-" + m.pw.stamp()
+	msgID := sentMessageID(sendID, m.pw.stamp())
 	m.Conv.RecordUserTurn(c.ID, msgID, text, openAt(m.Conv.Get(c.ID)), owner)
 	link := *c.PWCode
 	tctx, cancel := context.WithTimeout(context.Background(), pwcodeTurnLimit)
@@ -42,7 +45,7 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 	m.follow(turn)
 	events := make(chan *jsonv.Object, 256)
 	followErr := make(chan error, 1)
-	go func() {
+	m.pw.bg.Go(func() {
 		followErr <- pwcode.Follow(tctx, t.client, link.Session, after, func(ev *jsonv.Object) bool {
 			select {
 			case events <- ev:
@@ -52,9 +55,12 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 			}
 		})
 		close(events)
-	}()
+	})
 	if turn.waits && turn.id != "" {
-		go m.watchWait(tctx, t.client, turn)
+		// Kept as a steer is until its turn begins: a daemon that ends
+		// first loses it, with no word (pwcodesteers.go).
+		m.Conv.AddPikoSteer(c.ID, conversations.PikoSteer{Session: link.Session, Turn: turn.id, After: msgID, Message: msgID, At: m.Conv.Now(), Text: text, Owner: owner})
+		m.pw.bg.Go(func() { m.watchWait(tctx, t.client, turn) })
 	}
 	m.pw.bg.Go(func() {
 		defer cancel()
@@ -79,9 +85,13 @@ func openAt(c *conversations.Conversation) *string {
 // begun: an event of the turn's own came.
 func (t *pwTurn) begun() {
 	t.m.pw.mu.Lock()
-	defer t.m.pw.mu.Unlock()
+	waited := t.waits
 	if t.waits {
 		t.waits, t.started = false, time.Now()
+	}
+	t.m.pw.mu.Unlock()
+	if waited && t.parent != nil {
+		t.m.dropWaiting(t.convID, *t.parent)
 	}
 }
 
@@ -105,6 +115,7 @@ func (m *Module) withdrawn(convID, turnID string) {
 	t.dropped = true
 	m.pw.mu.Unlock()
 	m.Conv.WithdrawUserTurn(convID, *t.parent)
+	m.dropWaiting(convID, *t.parent)
 	t.cancel()
 }
 
@@ -124,6 +135,7 @@ func (m *Module) watchWait(ctx context.Context, client pwcode.Client, t *pwTurn)
 	}
 	tick := time.NewTicker(every)
 	defer tick.Stop()
+	noTranscript := false
 	for rest := 0; rest < 2; {
 		select {
 		case <-ctx.Done():
@@ -136,11 +148,11 @@ func (m *Module) watchWait(ctx context.Context, client pwcode.Client, t *pwTurn)
 		if !waits {
 			return
 		}
-		d, err := pwcode.GetSession(ctx, client, t.link.Session)
+		s, err := waitStatus(ctx, client, t.link.Session, &noTranscript)
 		if err != nil {
 			continue
 		}
-		if s := jsonv.String(jsonv.Path(d, "status")); s == "idle" || s == "live_elsewhere" {
+		if s == "idle" || s == "live_elsewhere" {
 			rest++
 		} else {
 			rest = 0
@@ -154,4 +166,43 @@ func (m *Module) watchWait(ctx context.Context, client pwcode.Client, t *pwTurn)
 		m.A.Log.Info("piko chat: a message that waited for its turn will have none", "conversation", t.convID, "session", t.link.Session)
 		t.cancel()
 	}
+}
+
+// waitStatus is session id's status, as watchWait asks it (sessionTail).
+func waitStatus(ctx context.Context, client pwcode.Client, id string, noTranscript *bool) (string, error) {
+	d, err := sessionTail(ctx, client, id, noTranscript)
+	if err != nil {
+		return "", err
+	}
+	return jsonv.String(jsonv.Path(d, "status")), nil
+}
+
+// sessionTail is where session id stands (its status, lastSeq, what waits
+// in it), read from the end of its transcript: its last item, pictures by
+// reference, not the whole session with every picture's data. Where piko
+// refuses that read (it answers with an error), it is the session with its
+// pictures by reference, as the session was read before; where the
+// machine's piko has no transcript (noTranscript, then set, so the next
+// read does not ask), the same. Where piko does not answer (stalled, not
+// reached, the request ended), the read ends there, as one read of the
+// session did: the person is not kept waiting twice as long.
+func sessionTail(ctx context.Context, client pwcode.Client, id string, noTranscript *bool) (any, error) {
+	route := "/v1/sessions/" + url.PathEscape(id)
+	if !*noTranscript {
+		v, err := client.Call(ctx, http.MethodGet, route+"/transcript?"+url.Values{"tail": {"1"}, "older": {"omit"}, "previews": {"refs"}}.Encode(), nil, 0)
+		if err == nil {
+			if tail := jsonv.Path(v, "tail"); tail != nil {
+				v = tail
+			}
+			return v, nil
+		}
+		de := (*pwcode.DaemonError)(nil)
+		if !errors.As(err, &de) || de.Unreached || de.Status == 0 {
+			return nil, err
+		}
+		if de.Status == http.StatusNotFound || de.Status == http.StatusMethodNotAllowed {
+			*noTranscript = true
+		}
+	}
+	return client.Call(ctx, http.MethodGet, route+"?previews=refs", nil, 0)
 }

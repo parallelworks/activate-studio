@@ -307,9 +307,23 @@ type Message struct {
 	// Dismissed is an Unsent message the person put away: the session's
 	// view offers it no more, on any browser, and it stays in the chat.
 	Dismissed bool
+	// Queued is an Unsent message of a chat the Studio answers that waited
+	// for a reply in the chat's queue, which the reply refused and the page
+	// did not send after it: it went to nothing.
+	Queued bool
 	// NotSent is set on read only (WithUnanswered): an Unsent message sent
 	// again at the end of the chat, which stays where it was as history.
 	NotSent bool
+	// Refused is why the Studio refused the turn an Unsent message began,
+	// before it kept it: what the page was told then, which it says again
+	// on read (WithUnanswered). RefusedInstall: the way on is Install
+	// piko (it is not installed here, or gone from this computer).
+	Refused        string
+	RefusedInstall bool
+	// Install is set on read only (WithUnanswered): the message says it
+	// was refused for piko not being on this computer, and the chat offers
+	// Install piko.
+	Install bool
 	// Attachments are the files a message of the person's came with, as
 	// the page shows them: [{id, filename, contentType, size, uploadedAt}].
 	Attachments json.RawMessage
@@ -317,12 +331,22 @@ type Message struct {
 	// part of, by piko's id for it: what the session's history is read
 	// against (FillPikoTurn).
 	PikoTurn string
+	// PikoMessage is piko's id for the message of the person's a turn
+	// began with, as the turn's user_message event named it: piko's
+	// history names no turn on a message of the person's, so a turn is
+	// found there by it.
+	PikoMessage string
+	// PicturesLeft is how many pictures a message of the person's that was
+	// kept as not sent from piko's direction (a steer) had that the Studio
+	// does not hold: a Retry sends its words without them, and the chat
+	// says so.
+	PicturesLeft int
 
 	// Extra is the stored message's other fields and key order.
 	Extra Extra
 }
 
-var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "sentAgainAs", "dismissed", "notSent", "attachments", "pikoTurn")
+var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "sentAgainAs", "dismissed", "refused", "refusedInstall", "queued", "notSent", "install", "attachments", "pikoTurn", "pikoMessage", "picturesLeft")
 
 // Text is the content, ” for null.
 func (m *Message) Text() string {
@@ -384,15 +408,33 @@ func (m Message) MarshalJSON() ([]byte, error) {
 		if m.Dismissed {
 			_ = o.SetValue("dismissed", true)
 		}
+		if m.Refused != "" {
+			_ = o.SetValue("refused", m.Refused)
+			if m.RefusedInstall {
+				_ = o.SetValue("refusedInstall", true)
+			}
+		}
+		if m.Queued {
+			_ = o.SetValue("queued", true)
+		}
 	}
 	if m.NotSent {
 		_ = o.SetValue("notSent", true)
+	}
+	if m.Install {
+		_ = o.SetValue("install", true)
 	}
 	if len(m.Attachments) > 0 {
 		o.Set("attachments", m.Attachments)
 	}
 	if m.PikoTurn != "" {
 		_ = o.SetValue("pikoTurn", m.PikoTurn)
+	}
+	if m.PikoMessage != "" {
+		_ = o.SetValue("pikoMessage", m.PikoMessage)
+	}
+	if m.PicturesLeft > 0 {
+		_ = o.SetValue("picturesLeft", m.PicturesLeft)
 	}
 	return jsonobj.Marshal(m.Extra.apply(o))
 }
@@ -419,14 +461,19 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		UnsentIn          string          `json:"unsentIn"`
 		SentAgainAs       string          `json:"sentAgainAs"`
 		Dismissed         bool            `json:"dismissed"`
+		Refused           string          `json:"refused"`
+		RefusedInstall    bool            `json:"refusedInstall"`
+		Queued            bool            `json:"queued"`
 		Attachments       json.RawMessage `json:"attachments"`
 		PikoTurn          string          `json:"pikoTurn"`
+		PikoMessage       string          `json:"pikoMessage"`
+		PicturesLeft      int             `json:"picturesLeft"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
 	*m = Message{ID: raw.ID, Role: raw.Role, Content: raw.Content, ParentID: raw.ParentID, Timestamp: raw.Timestamp, Model: raw.Model, HasModel: o.Has("model"),
-		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, SentAgainAs: raw.SentAgainAs, Dismissed: raw.Unsent && raw.Dismissed, PikoTurn: raw.PikoTurn}
+		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, SentAgainAs: raw.SentAgainAs, Dismissed: raw.Unsent && raw.Dismissed, Refused: refusedIf(raw.Unsent, raw.Refused), RefusedInstall: raw.Unsent && raw.Refused != "" && raw.RefusedInstall, Queued: raw.Unsent && raw.Queued, PikoTurn: raw.PikoTurn, PikoMessage: raw.PikoMessage, PicturesLeft: raw.PicturesLeft}
 	if t := bytes.TrimSpace(raw.TokensUsed); len(t) > 0 && string(t) != "null" {
 		m.TokensUsed = append(json.RawMessage(nil), t...)
 	}
@@ -443,6 +490,14 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 	x, err := readExtra(b, messageKeys)
 	m.Extra = x
 	return err
+}
+
+// refusedIf is why a message was refused, kept only on one not sent.
+func refusedIf(unsent bool, why string) string {
+	if !unsent {
+		return ""
+	}
+	return why
 }
 
 // Conversation is StoredConversation.
@@ -513,6 +568,8 @@ type HarnessLink struct {
 // holds it ("local" for this host's), its id, the folder it works in,
 // its PW Code on the web address, and when the Studio made it.
 type PWCodeLink struct {
+	// Extra is the stored link's other fields and key order (linkextra.go).
+	Extra     Extra  `json:"-"`
 	Site      string `json:"site"`
 	Session   string `json:"session"`
 	Workspace string `json:"workspace,omitempty"`
@@ -595,6 +652,38 @@ type PWCodeLink struct {
 	// Owed: the chat's turns the session has not seen, which a command run
 	// in it did not bring and the next message there does.
 	Owed *PWCodeOwed `json:"owed,omitempty"`
+	// Filled is the session and the chat's last message, as a read of the
+	// session's history last found every turn ended and the chat filled
+	// from it (MarkFilled). piko adds to a chat's turns only before they
+	// end, and a new turn of the chat's is a new message of the chat's
+	// first: while that message is still the chat's last, the chat lacks
+	// nothing the history has (PikoFilled).
+	Filled string `json:"filled,omitempty"`
+}
+
+// MarkFilled marks the chat filled from its session as of tip, the chat's
+// last message.
+func (l *PWCodeLink) MarkFilled(tip string) { l.Filled = l.Session + " " + tip }
+
+// PikoFilled: the chat lacks nothing its session's history has, as of the
+// last read of it (PWCodeLink.Filled).
+func (c *Conversation) PikoFilled() bool {
+	if c == nil || c.PWCode == nil || c.PWCode.Filled == "" {
+		return false
+	}
+	tip := c.pikoTip()
+	return tip != "" && c.PWCode.Filled == c.PWCode.Session+" "+tip
+}
+
+// pikoTip is the chat's last message: the end of the thread it shows.
+func (c *Conversation) pikoTip() string {
+	if c.ActiveBranchID != nil && *c.ActiveBranchID != "" {
+		return *c.ActiveBranchID
+	}
+	if n := len(c.Messages); n > 0 {
+		return c.Messages[n-1].ID
+	}
+	return ""
 }
 
 // clone is a copy for one holder to change; nil for nil. What its fields

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"io"
 	"net/http"
 	"os"
@@ -333,7 +334,7 @@ func (h *History) Capture(ctx context.Context) (*SnapshotMeta, error) {
 	}
 	takenAt := time.Now().Unix()
 	snap := snapshot{SnapshotMeta: SnapshotMeta{ID: strconv.FormatInt(takenAt, 10), TakenAt: takenAt, Files: len(entries), Bytes: total}, Entries: entries}
-	if err := os.MkdirAll(h.dir, 0o755); err != nil {
+	if err := os.MkdirAll(h.dir, posixaccess.OwnDir(0o755)); err != nil {
 		return nil, err
 	}
 	b, _ := json.Marshal(snap)
@@ -341,7 +342,7 @@ func (h *History) Capture(ctx context.Context) (*SnapshotMeta, error) {
 	zw := gzip.NewWriter(&gz)
 	zw.Write(b)
 	zw.Close()
-	if err := os.WriteFile(h.fileFor(snap.ID), gz.Bytes(), 0o644); err != nil {
+	if err := os.WriteFile(h.fileFor(snap.ID), gz.Bytes(), posixaccess.OwnFile(0o644)); err != nil {
 		return nil, err
 	}
 	h.prune()
@@ -411,7 +412,7 @@ func (h *History) recordCheck() {
 			return
 		}
 	}
-	os.MkdirAll(h.dir, 0o755)
+	os.MkdirAll(h.dir, posixaccess.OwnDir(0o755))
 	kept := append(checks, Check{At: now.Unix()})
 	if len(kept) > 60 {
 		kept = kept[len(kept)-60:]
@@ -422,7 +423,7 @@ func (h *History) recordCheck() {
 		b.Write(j)
 		b.WriteByte('\n')
 	}
-	os.WriteFile(h.checksFile(), []byte(b.String()), 0o644)
+	os.WriteFile(h.checksFile(), []byte(b.String()), posixaccess.OwnFile(0o644))
 }
 
 // CaptureIfStale captures when the index has changed and the cadence has

@@ -85,6 +85,10 @@ describe('what the Studio itself puts in an answer', () => {
       '![figure](/api/kb/raw?path=figures%2Fdrag.png)',
       '![page 1](/api/kb/pdf-page?path=manual.pdf&page=1)',
       '![model](/?embed=model&path=parts%2Fbracket.stl)',
+      // A file in another library names it.
+      '![other](/api/kb/raw?path=plot.png&library=papers)',
+      '![other page](/api/kb/pdf-page?path=a.pdf&page=1&library=papers)',
+      '![other model](/?embed=model&path=part.stl&lib=papers)',
       'The end.',
     ].join('\n\n')
     const { container } = render(<Markdown components={CHAT_MARKDOWN}>{md}</Markdown>)
@@ -93,6 +97,9 @@ describe('what the Studio itself puts in an answer', () => {
     expect(container.querySelector('img[src="/api/kb/raw?path=figures%2Fdrag.png"]')).not.toBeNull()
     expect(container.querySelector('img[src="/api/kb/pdf-page?path=manual.pdf&page=1"]')).not.toBeNull()
     expect(container.querySelector('iframe[src^="/?embed=model&path=parts%2Fbracket.stl"]')).not.toBeNull()
+    expect(container.querySelector('img[src="/api/kb/raw?path=plot.png&library=papers"]')).not.toBeNull()
+    expect(container.querySelector('img[src="/api/kb/pdf-page?path=a.pdf&page=1&library=papers"]')).not.toBeNull()
+    expect(container.querySelector('iframe[src^="/?embed=model&path=part.stl&lib=papers"]')).not.toBeNull()
   })
 
   it('reads each address as the browser would, without rehype-harden behind it', () => {

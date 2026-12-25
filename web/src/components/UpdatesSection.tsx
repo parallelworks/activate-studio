@@ -6,7 +6,7 @@ import {
   formatBytes, formatDateTime,
 } from '@parallelworks/ui'
 import { onUpdatesFocus, openWhatsNew, updatesApi, type UpdatePolicy, type UpdatesStatus, type VersionCheck } from '../api'
-import { installTarget, reloadPage, setUpdateFlowOptions, underWay as isUnderWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
+import { installTarget, reloadPage, rollbackFailed, setUpdateFlowOptions, underWay as isUnderWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
 import { ReleaseList } from './ChangeList'
 import { ReopenApp } from './ReopenApp'
 
@@ -128,6 +128,8 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
   const underWay = isUnderWay(flow)
   const checking = busy === 'check' || status.state === 'checking'
   const error = flow.error || policyError
+  // Roll back's failure is said beside Roll back, not at the top.
+  const rolledBack = rollbackFailed(flow)
   const releases = status.releases ?? []
   const others = (status.versions ?? []).filter(v => !v.current)
   const pickItems: SelectItem<string>[] = others.map(v => ({ value: v.version, label: `${v.version}${v.channel === 'preview' ? ' (Preview)' : ''}${v.newer ? '' : ', older'}` }))
@@ -188,8 +190,8 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
 
       <UpdateProgress flow={flow} />
 
-      {status.state === 'error' && status.error && <Callout className="rag-banner" tone="error">{status.error}</Callout>}
-      {error && <Callout className="rag-banner" tone="error" live>{error}</Callout>}
+      {!rolledBack && status.state === 'error' && status.error && <Callout className="rag-banner" tone="error">{status.error}</Callout>}
+      {(error && !(rolledBack && flow.error)) && <Callout className="rag-banner" tone="error" live>{error}</Callout>}
 
       {status.mode === 'hosted' && status.reason
         ? <Callout className="rag-banner" tone="info" title="Updates cannot be installed from here">{status.reason}</Callout>
@@ -251,6 +253,8 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
           </Button>
         </div>
       )}
+      {/* Why Roll back did not happen, beside it, where it was pressed. */}
+      {rolledBack && (flow.error || status.error) && <Callout className="rag-banner" tone="error" live>{flow.error || status.error}</Callout>}
       {status.previous && (
         <ConfirmModal open={confirmRollback} onClose={() => setConfirmRollback(false)}
           title={`Roll back to ${status.previous.version}?`}

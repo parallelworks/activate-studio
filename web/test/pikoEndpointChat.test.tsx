@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PIKO_OFFER_EVENT } from '../src/pwcode/pikoOffer'
+import { REFUSED, REFUSED_OLDER } from '../src/pwcode/turnFailure'
 import {
-  clearEndpointStop, forgetEndpointModels, useEndpointModels, endpointGroups, endpointOf, endpointStopOf, EndpointStopNotice, sessionKey, setEndpointStop, useMovePick,
+  type EndpointModel, clearEndpointStop, forgetEndpointModels, useEndpointModels, endpointGroups, endpointOf, endpointStopOf, EndpointStopNotice, sessionKey, setEndpointStop, useMovePick,
 } from '../src/pwcode/endpoints'
 
 afterEach(() => { vi.unstubAllGlobals(); clearEndpointStop('c1'); clearEndpointStop(sessionKey('s1')) })
@@ -54,10 +55,38 @@ describe('the picker\'s list of them', () => {
     render(<Shown />)
     await waitFor(() => expect(screen.getByTestId('n')).toHaveTextContent('1'))
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
-    expect(calls).toEqual(['GET /api/piko/models'])
+    const listed = () => calls.filter(c => c === 'GET /api/piko/models')
+    expect(listed()).toEqual(['GET /api/piko/models'])
     act(() => { window.dispatchEvent(new Event(PIKO_OFFER_EVENT)) })
-    await waitFor(() => expect(calls).toHaveLength(2))
+    await waitFor(() => expect(listed()).toHaveLength(2))
   })
+
+  // A key put right in Settings, Accounts, or through the API, reaches piko
+  // in the background; the count of the Studio's changes to piko's list
+  // moves then, and the list is read again (piko's offer and the chat's
+  // listing too, on the same event), with nothing restarted.
+  it('is read again when the Studio has changed piko\'s list, and when a key changes in Settings', async () => {
+    forgetEndpointModels()
+    let changes = 1
+    const calls = serve(url => (url === '/api/piko/changes'
+      ? { status: 200, body: { changes } }
+      : { status: 200, body: { models: changes > 1 ? [{ id: 'inference-server/lab/coder', model: 'coder', endpoint: 'lab', host: 'lab.example.org' }] : [], failed: [] } }))
+    const told = vi.fn()
+    window.addEventListener(PIKO_OFFER_EVENT, told)
+    function Shown() { const e = useEndpointModels(); return <span data-testid="n">{e.models.length}</span> }
+    render(<Shown />)
+    const listed = () => calls.filter(c => c === 'GET /api/piko/models').length
+    await waitFor(() => expect(calls).toContain('GET /api/piko/changes'))
+    await waitFor(() => expect(listed()).toBe(1))
+    expect(told).not.toHaveBeenCalled()
+    changes = 2
+    await waitFor(() => expect(screen.getByTestId('n')).toHaveTextContent('1'), { timeout: 9000 })
+    expect(told).toHaveBeenCalledTimes(1)
+    const before = listed()
+    act(() => { window.dispatchEvent(new Event('ade:model-access-changed')) })
+    await waitFor(() => expect(listed()).toBe(before + 1))
+    window.removeEventListener(PIKO_OFFER_EVENT, told)
+  }, 15_000)
 })
 
 describe('a stop on an endpoint', () => {
@@ -127,7 +156,7 @@ describe('a stop on an endpoint', () => {
     expect(nokey).not.toHaveTextContent('on this computer now')
     fireEvent.click(screen.getByRole('button', { name: 'Give it the key again' }))
     await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-nokey')).toBeNull())
-    expect(calls).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab"}'])
+    expect(calls.filter(c => c.startsWith('POST'))).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab","check":true}'])
     unmount()
     render(<EndpointStopNotice conversationId="c1" />)
     act(() => setEndpointStop('c1', { kind: 'noKey', name: 'mine', ours: false, message: '' }))
@@ -136,8 +165,79 @@ describe('a stop on an endpoint', () => {
   })
 })
 
-function Picker({ current, pick }: { current: string; pick: (onPick: (m: string) => boolean) => void }) {
-  const move = useMovePick('c1', current)
+describe('a key the endpoint refused', () => {
+  it('where piko has the saved key, gives one way out, the line\'s: Settings, Accounts, with no Give it the key again, which hands piko the same refused key', async () => {
+    const calls = serve(() => ({ status: 200, body: {} }))
+    const retry = vi.fn(async () => true)
+    render(<><p>{REFUSED}</p><EndpointStopNotice conversationId="c1" inComposer onRetry={retry} /></>)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: REFUSED, retry: 'Read fan.txt' }))
+    const nokey = await screen.findByTestId('pwcode-endpoint-nokey')
+    expect(nokey).toHaveTextContent("lab refused piko's key")
+    expect(REFUSED).toBe('The endpoint refused the key. Put the right key in Settings, Accounts.')
+    expect(document.body).not.toHaveTextContent(/Give it the key again|Settings, piko|does not help/)
+    expect(screen.queryByRole('button', { name: 'Give it the key again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Settings, Accounts' }))
+    expect(location.hash).toBe('#view=settings:accounts?open=endpoint')
+    expect(calls).toEqual([])
+    expect(retry).not.toHaveBeenCalled()
+    location.hash = ''
+  })
+
+  // piko holds an older key than the one saved in Settings, Accounts (a
+  // change that did not reach it): giving it again mends it, and the line
+  // names that button.
+  it('where piko has an older key, gives it again; taken, it says so, asks the model\'s state afresh, and Retry sends the refused message once', async () => {
+    const calls = serve(url => (url.startsWith('/api/ai/health') ? { status: 200, body: { status: 'ok', models: 1 } } : { status: 201, body: { endpoints: [] } }))
+    const offerRead = vi.fn()
+    window.addEventListener(PIKO_OFFER_EVENT, offerRead)
+    let took!: (v: boolean) => void
+    const retry = vi.fn(() => new Promise<boolean>(r => { took = r }))
+    render(<><p>{REFUSED_OLDER}</p><EndpointStopNotice conversationId="c1" inComposer onRetry={retry} /></>)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, older: true, message: REFUSED_OLDER, retry: 'Read fan.txt' }))
+    expect(REFUSED_OLDER).toBe('The endpoint refused the key piko has, an older one than the key saved in Settings, Accounts. Press Give it the key again in the notice on this chat.')
+    expect(screen.queryByRole('button', { name: 'Open Settings, Accounts' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Give it the key again' }))
+    expect(await screen.findByText('piko has the key for lab again')).toBeInTheDocument()
+    expect(calls.filter(c => c.startsWith('POST'))).toEqual(['POST /api/piko/endpoints {"use":"studio","name":"lab","check":true}'])
+    expect(screen.queryByRole('button', { name: 'Give it the key again' })).toBeNull()
+    await waitFor(() => expect(calls).toContain('GET /api/ai/health?fresh=1'))
+    expect(offerRead).toHaveBeenCalled()
+    const again = screen.getByRole('button', { name: 'Retry' })
+    fireEvent.click(again)
+    fireEvent.click(again)
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(retry).toHaveBeenCalledWith('Read fan.txt')
+    await act(async () => { took(true) })
+    await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-nokey')).toBeNull())
+    window.removeEventListener(PIKO_OFFER_EVENT, offerRead)
+  })
+
+  it('offers Retry once the key is put right, and none where the chat cannot send', async () => {
+    serve(() => ({ status: 200, body: {} }))
+    const retry = vi.fn(async () => true)
+    const { unmount } = render(<EndpointStopNotice conversationId="c1" inComposer onRetry={retry} />)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: '', retry: 'Read fan.txt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByTestId('pwcode-endpoint-nokey')).toBeNull())
+    expect(retry).toHaveBeenCalledTimes(1)
+    unmount()
+    render(<EndpointStopNotice conversationId="c1" />)
+    act(() => setEndpointStop('c1', { kind: 'noKey', name: 'lab', ours: true, refused: true, message: '', retry: 'Read fan.txt' }))
+    await screen.findByTestId('pwcode-endpoint-nokey')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+})
+
+/** lab is the entry the Studio made; mine, one the person made. */
+const LISTED: EndpointModel[] = [
+  { id: 'inference-server/lab/coder', model: 'coder', endpoint: 'lab', host: 'lab.example.org', ours: true },
+  { id: 'inference-server/mine/tiny', model: 'tiny', endpoint: 'mine', host: 'mine.example.net' },
+]
+
+/** A session's picker: in the Studio's piko for endpoints where its model
+ *  is an endpoint's, unless onEndpoint says otherwise. */
+function Picker({ current, pick, onEndpoint = !!endpointOf(current) }: { current: string; pick: (onPick: (m: string) => boolean) => void; onEndpoint?: boolean }) {
+  const move = useMovePick('c1', current, onEndpoint, LISTED)
   return <>{move.notice}<button onClick={() => pick(move.onPick)}>pick</button></>
 }
 
@@ -193,6 +293,18 @@ describe('a pick that crosses to another model\'s owner', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByTestId('pwcode-move')).toBeNull()
     expect(calls).toHaveLength(1)
+  })
+
+  it('in the account\'s piko, one of the person\'s own entries or of ACTIVATE is the session\'s own, and asks nothing', () => {
+    const calls = serve(() => ({ status: 500, body: {} }))
+    const taken: boolean[] = []
+    const { unmount } = render(<Picker current="gpt-oss-120b" pick={p => { taken.push(p('inference-server/mine/tiny')) }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'pick' }))
+    unmount()
+    render(<Picker current="inference-server/mine/tiny" onEndpoint={false} pick={p => { taken.push(p('gpt-oss-120b')) }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'pick' }))
+    expect(taken).toEqual([false, false])
+    expect(calls).toEqual([])
   })
 
   it('on the same endpoint is the session\'s own, and asks nothing', () => {

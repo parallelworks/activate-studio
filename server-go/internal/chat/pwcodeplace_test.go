@@ -420,7 +420,9 @@ func TestPWCodeThatDoesNotStartHereIsSaidPlainlyAndComesBack(t *testing.T) {
 	m, base := pwModule(t, f, map[string]string{"PW_CODE_SOCKET": sock, "PW_CLI": cli})
 	withLibraries(t, m, nil)
 	os.MkdirAll(filepath.Join(m.A.Cfg.KBRoot, "runs"), 0o755)
-	const plain = "piko does not answer for you on this Studio's machine now. Try again in a moment; if it goes on, tell the Studio's administrator."
+	// A Studio of one: what its person can do, nobody to tell. pw ran and
+	// did not start its daemon, which no wait mends: no stall.
+	const plain = pikoNotStartedHere
 	if code, out := askPlace(t, base, "kb", "runs"); code != 409 || out["detail"] != plain {
 		t.Fatalf("not started: %d %v", code, out)
 	}
@@ -445,13 +447,19 @@ func TestPWCodeThatDoesNotStartHereIsSaidPlainlyAndComesBack(t *testing.T) {
 func TestALookGivenUpOnIsNotKept(t *testing.T) {
 	dir := t.TempDir()
 	cli := filepath.Join(dir, "pw")
-	os.WriteFile(cli, []byte("#!/bin/sh\nsleep 5\n"), 0o755)
+	os.WriteFile(cli, []byte("#!/bin/sh\nwhile [ ! -e \"$0.end\" ]; do sleep 0.05; done\nexit 1\n"), 0o755)
 	m, _ := pwModule(t, &fakePW{}, map[string]string{"PW_CODE_SOCKET": filepath.Join(dir, "pw.sock"), "PW_CLI": cli})
+	// The start it began goes on without it: it is ended here, not left
+	// running into the tests after this one.
+	t.Cleanup(func() {
+		os.WriteFile(cli+".end", nil, 0o644)
+		pwSites().Daemon.EnsureDaemon(context.Background())
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	r := httptest.NewRequest(http.MethodGet, "/api/chat/pwcode/start/library", nil).WithContext(ctx)
 	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
 	why, _ := m.pwcodeAvailability(ctx, r)
-	if why != "piko does not answer for you on this Studio's machine now. Try again in a moment; if it goes on, tell the Studio's administrator." {
+	if why != pikoNotAnsweringHere {
 		t.Errorf("said %q", why)
 	}
 	m.pw.mu.Lock()

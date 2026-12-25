@@ -34,7 +34,7 @@ func (s *Service) setName(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	admin, _ := mainlib.AdminRequest(s.a, r)
-	t, err := s.Reg.NameTargetOf(r.PathValue("id"), s.kbLabel(), viewer, admin)
+	t, err := s.Reg.NameTargetOf(r.Context(), r.PathValue("id"), s.kbLabel(), viewer, admin)
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func (s *Service) setName(w http.ResponseWriter, r *http.Request) error {
 	} else if err := s.Reg.SetName(t, viewer, name); err != nil {
 		return err
 	}
-	l, err := s.Reg.Get(t.Library.ID, s.kbLabel(), viewer)
+	l, err := s.Reg.Get(r.Context(), t.Library.ID, s.kbLabel(), viewer)
 	if err != nil {
 		return err
 	}

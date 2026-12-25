@@ -12,10 +12,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
@@ -46,6 +48,12 @@ type Offer struct {
 	Path      *PathLine `json:"path,omitempty"`
 	OtherPiko string    `json:"otherPiko,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
+	// Again: Reason is the platform not read now (not reached, say), which
+	// a second look may find otherwise, so the dialog offers Try again.
+	Again bool `json:"again,omitempty"`
+	// Detail is what the network said, where Reason says it in a sentence:
+	// for the dialog's Details.
+	Detail string `json:"detail,omitempty"`
 	// SignIn is how piko answers once ready: "pw" (the pw CLI's ACTIVATE
 	// sign-in) or "endpoint" (an entry of its own list).
 	SignIn string `json:"signIn,omitempty"`
@@ -67,6 +75,9 @@ type Offer struct {
 	// platform's documented folder, not on its PATH) until the person
 	// chooses it in Settings, Accounts, pw CLI.
 	NotUsed bool `json:"notUsed,omitempty"`
+	// NotStarted is why piko for endpoints cannot start here, where pw is
+	// installed (EndpointNotStarted): Settings, piko says it.
+	NotStarted string `json:"notStarted,omitempty"`
 }
 
 // Found is a pw the Studio uses.
@@ -76,6 +87,9 @@ type Found struct {
 	Version string `json:"version,omitempty"`
 	// PikoVersion is the piko it carries, where its program says.
 	PikoVersion string `json:"pikoVersion,omitempty"`
+	// CannotRun is why it does not run, from the same run of pw as
+	// Version: "" where it runs or did not answer in time.
+	CannotRun string `json:"-"`
 }
 
 // Release is what Install would put here.
@@ -91,6 +105,10 @@ type Release struct {
 // ByHand is the one command to install it in a terminal instead.
 type ByHand struct {
 	Command string `json:"command"`
+	// Official is a command that runs the platform's own installer for
+	// Windows (install.ps1), not the Studio's checked against the signed
+	// list (WindowsByHand).
+	Official bool `json:"official,omitempty"`
 }
 
 // Module is the offer of one Studio.
@@ -109,6 +127,10 @@ type Module struct {
 	// EndpointIdle is whether no session of the endpoint daemon is running,
 	// which the chat module gives: piko's entry changes address only then.
 	EndpointIdle func(ctx context.Context) bool
+	// EndpointNotStarted is why the endpoint daemon cannot answer, as its
+	// last start said, "" where nothing stops it: the chat module gives it,
+	// and the offer carries it (NotStarted).
+	EndpointNotStarted func() string
 
 	// The background changes to piko's entry of the Studio's endpoint.
 	followMu   sync.Mutex
@@ -118,8 +140,24 @@ type Module struct {
 	followRemoving bool
 	followIdle     chan struct{}
 	followErr      string
-	followWaiting  string
-	sums           map[string]string
+	// changes counts the Studio's changes to piko's list (Changes).
+	changes       atomic.Int64
+	followWaiting string
+	sums          map[string]string
+	// receiptMu holds the receipt (endpoints.json) while it is read and
+	// written again (editHanded): briefly, never over a piko command, so a
+	// save that notes its change does not wait for one. Where listMu, which
+	// a change holds while piko runs, is held too, it is taken first.
+	receiptMu sync.Mutex
+	// pendingGen counts the changes noted as pending, under receiptMu: a
+	// change takes the note away only where none was noted since it read
+	// the endpoint (reading).
+	pendingGen uint64
+	// out: a change has the Studio's entry out of the receipt (made again
+	// at a new address, or made the first time), under receiptMu. What is
+	// noted meanwhile waits here and goes into the entry it writes.
+	out                   bool
+	outPending, outRemove bool
 
 	// Shown, FindPW and Connected read the Studio; tests replace them.
 	Shown  func(r *http.Request) bool
@@ -147,6 +185,10 @@ type Module struct {
 	Processes   func() []Proc
 	// StudioCLI is the pw this Studio runs for clusters and its sign-in.
 	StudioCLI func() string
+	// ThroughPW is whether this Studio has something that goes through
+	// that pw: an ACTIVATE sign-in, or a library on a cluster. nil: taken
+	// as so.
+	ThroughPW func() bool
 	// HandedName and ForgetHanded stand in, in tests, for the endpoint the
 	// Studio handed to piko: the name of its entry in piko's list, and its
 	// removal (the entry and its key, in the Keychain or a file), which
@@ -224,16 +266,34 @@ func Of(a *app.App) *Module {
 	}
 	m.Log = a.Log.Info
 	m.StudioCLI = func() string { return platform.Of(a).CLI() }
+	m.ThroughPW = func() bool {
+		if platform.Of(a).HasActivate() {
+			return true
+		}
+		u := libraries.Of(a).Users()
+		for _, d := range u.Load(u.OwnerOf("")) {
+			if d.Site != "" {
+				return true
+			}
+		}
+		return false
+	}
 	m.Choose = func(path string) error { _, _, err := platform.Of(a).ChooseCLI(path); return err }
 	inst[a] = m
 	return m
 }
 
-// On is whether the install offer is built in: off until it is complete
-// (STUDIO_PIKO_SETUP=on), and never where an administrator turned it off
-// (STUDIO_PIKO_OFFER=off).
+// On is whether the install offer is on here: by default on a Studio of
+// one person run as their own account (platform.PikoOff says where not).
 func (m *Module) On() bool {
-	return m.Getenv("STUDIO_PIKO_SETUP") == "on" && m.Getenv("STUDIO_PIKO_OFFER") != "off"
+	return platform.PikoOff(m.Getenv, m.A != nil && m.A.Cfg.AuthEnabled()) == ""
+}
+
+// TurnedOff is whether an administrator turned piko's offer off here
+// (STUDIO_PIKO_OFFER=off or STUDIO_PIKO_SETUP=off), as Getting started
+// says it.
+func (m *Module) TurnedOff() bool {
+	return platform.PikoOff(m.Getenv, m.A != nil && m.A.Cfg.AuthEnabled()) == platform.PikoOffAdministrator
 }
 
 // Dir is where the Studio puts pw: $XDG_BIN_HOME, else ~/.local/bin, as
@@ -262,14 +322,40 @@ func (m *Module) Host() string {
 
 // State is the offer for r without asking the platform anything.
 func (m *Module) State(r *http.Request) Offer {
-	if !m.On() || m.Shown == nil || !m.Shown(r) {
+	if !m.On() || !m.ShownTo(r) {
 		return Offer{State: StateHidden}
 	}
+	return m.offer(r, true)
+}
+
+// ShownTo is whether r's viewer is offered piko: the Studio answers chats
+// with piko by choice or by default (not set to the Studio itself).
+func (m *Module) ShownTo(r *http.Request) bool { return m.Shown != nil && m.Shown(r) }
+
+// Look is piko's state here for r whether or not piko is offered to them
+// (ShownTo): what the chat says of piko where a chat of piko's goes on, and
+// nothing in it is offered. It changes nothing: a pw only a login shell
+// finds is not taken up, as the offer does. Hidden where the install is off.
+func (m *Module) Look(r *http.Request) Offer {
+	if !m.On() {
+		return Offer{State: StateHidden}
+	}
+	return m.offer(r, false)
+}
+
+// offer is State past its gate; adopt takes up a pw only a login shell
+// finds.
+func (m *Module) offer(r *http.Request, adopt bool) (o Offer) {
+	defer func() {
+		if o.State != StateHidden && o.State != StateMissing && !o.ActivateOnly && m.EndpointNotStarted != nil {
+			o.NotStarted = m.EndpointNotStarted()
+		}
+	}()
 	found := m.FindPW()
 	if m.goos() == "windows" {
 		return m.windowsOffer(r, found)
 	}
-	if found == "" {
+	if found == "" && adopt {
 		// One the person installed where only a login shell looks, as a
 		// line in ~/.profile puts it: the Studio uses it, as if chosen in
 		// Settings, Accounts, pw CLI, and offers no second one.
@@ -291,7 +377,8 @@ func (m *Module) State(r *http.Request) Offer {
 		}
 		return o
 	}
-	o := Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: versionOf(found)}}
+	v, why := runPW(found)
+	o = Offer{State: StateNoModel, Installed: &Found{Path: found, Kind: "pw", Version: v, CannotRun: why}}
 	_, o.Ours = m.ours(found)
 	// Whether a new terminal finds it: the line for its folder, and whether
 	// the Studio's line is in that file already.
@@ -336,7 +423,7 @@ func (m *Module) windowsOffer(r *http.Request, found string) Offer {
 		o.NotUsed = true
 		return o
 	}
-	o.Installed.Version = versionOf(found)
+	o.Installed.Version, o.Installed.CannotRun = runPW(found)
 	if m.Connected(r) {
 		o.State, o.SignIn = StateReady, "pw"
 		return o
@@ -417,7 +504,7 @@ func (m *Module) pathLine() PathLine {
 // withRelease adds what Install would put here, from the platform's
 // verified manifest: kept an hour for the dialog, read again where fresh.
 func (m *Module) withRelease(ctx context.Context, o *Offer, fresh bool) *Manifest {
-	if o.State != StateMissing || o.ActivateOnly {
+	if o.State != StateMissing {
 		return nil
 	}
 	host := m.Host()
@@ -432,13 +519,32 @@ func (m *Module) withRelease(ctx context.Context, o *Offer, fresh bool) *Manifes
 		}
 		man, err := src.Manifest(ctx)
 		if err != nil {
-			o.Reason = "pw could not be read from " + host + ": " + err.Error()
+			var u *Unreachable
+			if errors.As(err, &u) {
+				o.Reason, o.Detail = u.Error(), withoutCredentials(u.Err.Error())
+			} else {
+				o.Reason = "pw could not be read from " + host + ": " + withoutCredentials(err.Error())
+			}
+			o.Again = true
 			return nil
 		}
 		c = &cachedRelease{at: time.Now(), host: host, m: man, wire: src.WireSize(ctx, BinaryName(runtime.GOOS, runtime.GOARCH))}
 		m.mu.Lock()
 		m.release = c
 		m.mu.Unlock()
+	}
+	if o.ActivateOnly {
+		// Windows: the person installs pw, with the platform's installer or,
+		// on a platform before it, the command that checks it against the
+		// signed list; the Studio installs nothing.
+		if OlderThan(c.m.ReleaseVersion, Oldest.PW) {
+			o.Reason = host + " has pw " + c.m.ReleaseVersion + ", and piko in this Studio needs pw " + Oldest.PW + " or newer."
+		} else if by, err := WindowsByHand("https://"+host+"/cli", c.m); err != nil {
+			o.Reason = err.Error()
+		} else {
+			o.ByHand = &by
+		}
+		return nil
 	}
 	b, err := c.m.For(BinaryName(runtime.GOOS, runtime.GOARCH))
 	if err != nil {
@@ -580,20 +686,47 @@ func (m *Module) StartWith(r *http.Request, install, addPath, useEndpoint bool) 
 			m.setProgress(Progress{Phase: PhaseEndpoint, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
 			m.mu.Unlock()
 			step, err := m.useEndpoint(ctx)
+			var said *EndpointError
 			if err == nil {
-				model = m.LearnHandedModel(ctx)
+				model, said = m.learnHanded(ctx)
 			}
 			m.mu.Lock()
 			if err != nil {
 				// piko stays installed: what failed is said, by its step.
-				m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
+				m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step, Same: sameAgain(err), Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
 				m.log("piko: installed, and the endpoint not given", "err", err.Error())
+				return
+			}
+			if why := noModel(said); why != "" {
+				m.setProgress(Progress{Phase: PhaseFailed, Error: why, Step: PhaseEndpoint, Accounts: true, Version: man.ReleaseVersion, Notes: notes, LoginFile: login})
+				m.log("piko: installed, and its endpoint answers with no model", "err", why)
 				return
 			}
 		}
 		m.setProgress(Progress{Phase: PhaseDone, Version: man.ReleaseVersion, Notes: notes, LoginFile: login, Model: model})
 	}()
 	return nil
+}
+
+// noModel is why an install that gave piko the Studio's endpoint does not
+// end as done: piko's list gave none of its models, and said (its words of
+// the entry) why; "" where it gave one, or the entry has fixed models.
+// The way out is the endpoint's settings, in Settings, Accounts.
+func noModel(said *EndpointError) string {
+	switch {
+	case said == nil:
+		return ""
+	case ListRefused(*said):
+		return RefusedAtInstall(said.Host)
+	}
+	return strings.TrimSuffix(said.Error, ".") + ". Check the endpoint in Settings, Accounts: piko is given what you save there."
+}
+
+// sameAgain is whether a failed step meets the same however often it is
+// tried: no folder has room for the endpoint daemon's socket.
+func sameAgain(err error) bool {
+	pe := (*pwcode.EndpointPathError)(nil)
+	return errors.As(err, &pe)
 }
 
 // startEndpointOnly gives piko, which is here, the Studio's endpoint, in the
@@ -612,14 +745,19 @@ func (m *Module) startEndpointOnly() error {
 		defer cancel()
 		step, err := m.useEndpoint(ctx)
 		model := ""
+		var said *EndpointError
 		if err == nil {
-			model = m.LearnHandedModel(ctx)
+			model, said = m.learnHanded(ctx)
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.cancel = nil
 		if err != nil {
-			m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step})
+			m.setProgress(Progress{Phase: PhaseFailed, Error: err.Error(), Step: step, Same: sameAgain(err)})
+			return
+		}
+		if why := noModel(said); why != "" {
+			m.setProgress(Progress{Phase: PhaseFailed, Error: why, Step: PhaseEndpoint, Accounts: true})
 			return
 		}
 		m.setProgress(Progress{Phase: PhaseDone, Model: model})
@@ -632,17 +770,15 @@ func (m *Module) startEndpointOnly() error {
 // read when its step comes, not at the press: a key changed in Settings
 // during the download is the one piko gets.
 func (m *Module) useEndpoint(ctx context.Context) (string, error) {
-	var e *StudioEndpoint
-	if m.StudioEndpoint != nil {
-		e = m.StudioEndpoint()
-	}
+	r := m.studioReading()
+	e := r.e
 	switch {
 	case e == nil:
 		return PhaseEndpoint, errors.New("this Studio has no endpoint to give piko now")
 	case e.Why != "":
 		return PhaseEndpoint, fmt.Errorf("piko cannot take this endpoint: %s", e.Why)
 	}
-	if _, err := m.Hand(ctx, *e, ""); err != nil {
+	if _, err := m.hand(ctx, r, ""); err != nil {
 		return PhaseEndpoint, err
 	}
 	m.mu.Lock()

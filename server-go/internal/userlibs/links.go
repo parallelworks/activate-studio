@@ -2,6 +2,7 @@ package userlibs
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path"
 	"strings"
@@ -116,6 +117,9 @@ const lookWait = 60 * time.Second
 // Look is kb.LinkPlaces': the paths as the viewer's own session finds them.
 func (s spaceFiles) Look(r *http.Request, lib kb.Library, rels []string) (map[string]kb.LinkStat, bool, error) {
 	m := s.m
+	if lib.AsPerson {
+		return m.lookAsPerson(r, lib, rels)
+	}
 	w, err := m.whoOf(r)
 	if err != nil {
 		return nil, false, err
@@ -155,6 +159,47 @@ func (s spaceFiles) Look(r *http.Request, lib kb.Library, rels []string) (map[st
 		out[p] = kb.LinkStat{Dir: x.Type == 'd', Readable: x.Readable && x.Type != 'o', Same: sameOf(x)}
 	}
 	return out, true, nil
+}
+
+// lookAsPerson is Look for the shared library read as the person: the
+// paths as their account finds them on its system, with their key, in the
+// sessions kept for that reading.
+func (m *Module) lookAsPerson(r *http.Request, lib kb.Library, rels []string) (map[string]kb.LinkStat, bool, error) {
+	unreached := func(err error) error { return m.personUnreached(r, lib, err) }
+	t, err := m.engine().Target(lib.IndexRoot)
+	if err != nil {
+		return nil, false, unreached(err)
+	}
+	if t == nil || !t.AsPerson || !strings.HasPrefix(t.SourceRoot, "/") {
+		return nil, false, nil
+	}
+	fs := &transfers.RemoteFS{R: transfers.PoolRunner{P: m.Pool}, SiteID: t.Site, KeyText: t.Key, Dir: t.SourceRoot, Name: lib.Label, Timeout: lookWait, Kept: true}
+	got, ok, err := fs.Ident(remote.AsPersonReading(r.Context()), rels)
+	if err != nil {
+		return nil, false, unreached(err)
+	}
+	if !ok {
+		return nil, false, nil
+	}
+	out := map[string]kb.LinkStat{}
+	for p, x := range got {
+		out[p] = kb.LinkStat{Dir: x.Type == 'd', Readable: x.Readable && x.Type != 'o', Same: sameOf(x)}
+	}
+	return out, true, nil
+}
+
+// personUnreached is err of a reading of lib as the person, said in the
+// sentence the person's reading has for it, which names nothing in the
+// library.
+func (m *Module) personUnreached(r *http.Request, lib kb.Library, err error) error {
+	if kb.AsPersonErr != nil {
+		err = kb.AsPersonErr(r, lib, err)
+	}
+	var ae *apierr.Error
+	if errors.As(err, &ae) {
+		return &kb.LinkUnreached{Message: ae.Message}
+	}
+	return &kb.LinkUnreached{Message: lib.Label + " could not be read as you just now. Try again in a moment."}
 }
 
 func sameOf(x transfers.PathIdent) links.Same {

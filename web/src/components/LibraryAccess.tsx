@@ -4,6 +4,7 @@ import { api, type FolderShare } from '../api'
 import type { MainLibraryAccess } from '../mainLibraryAccess'
 import { errText } from './PrimaryFolder'
 import { ShareDialog, shareWhom } from './ShareDialog'
+import { LibraryOpens } from './LibraryOpens'
 
 /** Who may change files in the main library, and saving another choice. */
 export interface MainFiles { value: MainLibraryAccess; save: (v: MainLibraryAccess) => Promise<void> }
@@ -21,12 +22,15 @@ const CHOICES: SelectItem<MainLibraryAccess>[] = [
  * library of the viewer's own, the folders shared from it, each with Stop
  * sharing, and Share….
  */
-export function LibraryAccessSection({ id, name, who, files, shares, onChanged }: {
+export function LibraryAccessSection({ id, name, who, files, opens, shares, onChanged }: {
   id: string
   name: string
   who: string
   /** The main library, for its administrators. */
   files?: MainFiles
+  /** The main library, for its administrators: who can open it, with
+   *  whether indexing runs. */
+  opens?: { running: boolean }
   /** The library is the viewer's to share folders of. */
   shares?: boolean
   onChanged: () => void
@@ -43,6 +47,7 @@ export function LibraryAccessSection({ id, name, who, files, shares, onChanged }
   return (
     <div className="lib-who">
       <p>{who}</p>
+      {opens && <LibraryOpens main={name} running={opens.running} />}
       {files && (
         <Field label="Who may change files" description="Administrators always may. Each change is in the app log with the account that made it.">
           <Select items={CHOICES} value={files.value} disabled={saving} size="sm" width="content" aria-label={`Who may change files in ${name}`}
