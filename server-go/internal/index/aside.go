@@ -23,6 +23,23 @@ const stopKillGrace = 2 * time.Second
 // there: a set aside tree an earlier stop left keeps its name, and p is
 // free for the next job that builds there. It returns the new name.
 func setAside(p string) (string, error) {
+	return setAsideAs(p, p)
+}
+
+// setAsideAs is setAside, with the new name made from like (freeAside).
+func setAsideAs(p, like string) (string, error) {
+	q, err := freeAside(like)
+	if err != nil {
+		return "", err
+	}
+	if err := renameTree(p, q); err != nil {
+		return "", err
+	}
+	return q, nil
+}
+
+// freeAside is the first of p.gone, p.gone-1, p.gone-2, ... not there.
+func freeAside(p string) (string, error) {
 	for n := 0; n < 10000; n++ {
 		q := p + ".gone"
 		if n > 0 {
@@ -31,9 +48,6 @@ func setAside(p string) (string, error) {
 		if _, err := os.Lstat(q); err == nil {
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		if err := os.Rename(p, q); err != nil {
 			return "", err
 		}
 		return q, nil
@@ -82,10 +96,13 @@ type removals struct {
 }
 
 // removeBetween, for tests, is called before each folder or file is
-// removed (removeUntil); removeEntry removes one.
+// removed (removeUntil); removeEntry removes one, renameTree sets a tree
+// aside, and removeWhole removes one at once (removeTree).
 var (
 	removeBetween func()
 	removeEntry   = os.Remove
+	renameTree    = os.Rename
+	removeWhole   = rmTree
 )
 
 // start runs fn in the background with a context that ends at the stop;
@@ -198,8 +215,8 @@ func (r *removals) removeUntil(ctx context.Context, p string) error {
 
 // removeAside removes the set aside trees in the background (removals),
 // with this process holding the index lock, and says in the index log what
-// it removed, or that the stop cut it off.
-func (ix *Indexer) removeAside(trees []string) {
+// it removed, or that the stop cut it off; what names them there.
+func (ix *Indexer) removeAside(trees []string, what string) {
 	if len(trees) == 0 {
 		return
 	}
@@ -208,16 +225,16 @@ func (ix *Indexer) removeAside(trees []string) {
 		for _, p := range trees {
 			if err := ix.removals.removeUntil(ctx, p); err != nil {
 				if ctx.Err() != nil {
-					ix.Log.Write(fmt.Sprintf("index: the Studio stopped while the staging copies of jobs a stop cut off were removed; the next start goes on (%s)", strings.Join(names(trees), ", ")))
+					ix.Log.Write(fmt.Sprintf("index: the Studio stopped while %s were removed; the next start goes on (%s)", what, strings.Join(names(trees), ", ")))
 					return
 				}
-				ix.Log.Write(fmt.Sprintf("index: a staging copy of a job a stop cut off could not be removed: %s: %v", filepath.Base(p), err))
+				ix.Log.Write(fmt.Sprintf("index: of %s, %s could not be removed: %v", what, filepath.Base(p), err))
 				continue
 			}
 			gone = append(gone, stagingBase(p))
 		}
 		if len(gone) > 0 {
-			ix.Log.Write(fmt.Sprintf("index: removed the staging copies of jobs a stop cut off: %s", strings.Join(gone, ", ")))
+			ix.Log.Write(fmt.Sprintf("index: removed %s: %s", what, strings.Join(gone, ", ")))
 		}
 	})
 }

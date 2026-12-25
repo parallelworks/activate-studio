@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -291,5 +292,135 @@ func TestARemovalGoesOnPastWhatItCannotRemove(t *testing.T) {
 	})
 	if want := []string{"copy", "copy/d000", "copy/d000/held.nfs"}; strings.Join(left, " ") != strings.Join(want, " ") {
 		t.Errorf("left: %v, want %v", left, want)
+	}
+}
+
+// A tree a stop cut off at a pending place outside the index folder, after
+// it was put there: it is set aside in its own folder and removed in the
+// background, so the start is not held, and the place stays in the record
+// until a start finds neither it nor anything beside it, through a stop in
+// the middle of the removal; the same where the setting was turned off.
+func TestAPendingTreeIsSetAsideAndRemovedInTheBackground(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		t.Run(fmt.Sprintf("on %v", on), func(t *testing.T) {
+			f := withAccess(t, map[string]os.FileMode{"": 0o755})
+			if !on {
+				f.setAccess(false, "")
+			}
+			half := filepath.Join(filepath.Dir(f.kb), "half")
+			tree := filepath.Join(half, "kb")
+			for i := range 300 {
+				write(t, filepath.Join(tree, fmt.Sprintf("d%03d", i), "db.db"), "")
+			}
+			write(t, filepath.Join(tree, "db.db"), "")
+			os.Chmod(tree, 0o755)
+			was := readAccess(t, f.base)
+			was.Pending = tree
+			if err := config.SaveIndexAccess(f.base, was); err != nil {
+				t.Fatal(err)
+			}
+			release := make(chan struct{})
+			held := make(chan struct{})
+			n := 0
+			removeBetween = func() {
+				if n++; n == 10 {
+					close(held)
+					<-release
+				}
+			}
+			t.Cleanup(func() { removeBetween = nil })
+			g := f.again()
+			select {
+			case <-held:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the tree at the place was not removed in the background")
+			}
+			gone, _ := filepath.Glob(filepath.Join(half, ".gufi.staging-0.gone*"))
+			if exists(tree) || len(gone) != 1 {
+				t.Fatalf("while it is removed, the tree is there %v, set aside as %v", exists(tree), gone)
+			}
+			if st, err := os.Stat(gone[0]); err != nil || st.Mode().Perm() != 0o700 {
+				t.Errorf("the set aside tree is not closed: %v %v", st, err)
+			}
+			if a := readAccess(t, f.base); a.Pending != tree {
+				t.Errorf("while the tree is removed, the record's place: %q", a.Pending)
+			}
+			drained := make(chan struct{})
+			go func() {
+				if !g.a.Lock.Acquire(context.Background(), func(string) {}, 0) {
+					t.Error("no index lock")
+				}
+				g.a.Drain("the test stops the Studio", 0)
+				close(drained)
+			}()
+			time.Sleep(100 * time.Millisecond)
+			close(release)
+			<-drained
+			if !exists(gone[0]) {
+				t.Fatal("the stop removed the whole tree rather than ending between folders")
+			}
+			if !strings.Contains(g.logText(), "the Studio stopped while what a stop cut off at and beside "+tree+" were removed; the next start goes on (.gufi.staging-0)") {
+				t.Errorf("the log:\n%s", g.logText())
+			}
+			if a := readAccess(t, f.base); a.Pending != tree {
+				t.Errorf("after a stop in the middle of the removal, the record's place: %q", a.Pending)
+			}
+			h := f.again()
+			h.ix.removals.wg.Wait()
+			if exists(gone[0]) {
+				t.Fatal("the next start left the rest of the tree")
+			}
+			if a := readAccess(t, f.base); a.Pending != tree {
+				t.Errorf("the start that removed the rest cleared the place already: %q", a.Pending)
+			}
+			f.again()
+			a := readAccess(t, f.base)
+			if a.Pending != "" {
+				t.Errorf("with nothing left there, the record's place: %q", a.Pending)
+			}
+			if !on && (a.On || a.Tree != "" || a.Leftover != "") {
+				t.Errorf("turned off, the record once nothing is left: %+v", a)
+			}
+		})
+	}
+}
+
+// A pending tree that cannot be set aside (its disk read-only or full) is
+// removed at once, as before; one that cannot be removed either stays,
+// closed, its place kept in the record, and the log says so.
+func TestAPendingTreeThatCannotBeSetAside(t *testing.T) {
+	f := withAccess(t, map[string]os.FileMode{"": 0o755})
+	tree := filepath.Join(filepath.Dir(f.kb), "half", "kb")
+	write(t, filepath.Join(tree, "d000", "db.db"), "")
+	was := readAccess(t, f.base)
+	was.Pending = tree
+	if err := config.SaveIndexAccess(f.base, was); err != nil {
+		t.Fatal(err)
+	}
+	renameTree = func(p, q string) error { return &os.LinkError{Op: "rename", Old: p, New: q, Err: syscall.EROFS} }
+	t.Cleanup(func() { renameTree = os.Rename })
+	removeWhole = func(p string) error { return &os.PathError{Op: "unlinkat", Path: p, Err: syscall.EROFS} }
+	t.Cleanup(func() { removeWhole = rmTree })
+	g := f.again()
+	g.ix.removals.wg.Wait()
+	if !exists(tree) || readAccess(t, f.base).Pending != tree {
+		t.Fatalf("refused both, the tree is there %v, the record's place %q", exists(tree), readAccess(t, f.base).Pending)
+	}
+	if st, _ := os.Stat(tree); st.Mode().Perm() != 0o700 {
+		t.Errorf("the tree left is not closed: %v", st.Mode())
+	}
+	for _, line := range []string{"an index a stop cut off at " + tree + " could not be set aside, so it is removed now", "an index a stop cut off could not be removed, and is closed to other accounts"} {
+		if !strings.Contains(g.logText(), line) {
+			t.Errorf("the log has not %q:\n%s", line, g.logText())
+		}
+	}
+	removeWhole = rmTree
+	h := f.again()
+	h.ix.removals.wg.Wait()
+	if exists(tree) || readAccess(t, f.base).Pending != "" {
+		t.Errorf("refused the rename only, the tree is there %v, the record's place %q", exists(tree), readAccess(t, f.base).Pending)
+	}
+	if !strings.Contains(h.logText(), "removed an index a stop cut off at "+tree) {
+		t.Errorf("the log:\n%s", h.logText())
 	}
 }

@@ -139,7 +139,9 @@ type Indexer struct {
 	stopped bool
 	cutAt   time.Time
 	// removals removes set aside staging copies in the background.
-	removals     removals
+	removals removals
+	// syncs are the syncs running, and what comes with them (syncing).
+	syncs        sync.WaitGroup
 	seq          int
 	recs         map[int]*jobRec
 	order        []int
@@ -1063,6 +1065,17 @@ func (ix *Indexer) waitJobs() {
 	case <-removed:
 	case <-end:
 		ix.stillRunning("index: the removal of a set aside staging copy was still ending " + jobStopWait.String() + " after the Studio began to stop; the stop goes on without it")
+		return
+	}
+	synced := make(chan struct{})
+	go func() {
+		ix.syncs.Wait()
+		close(synced)
+	}()
+	select {
+	case <-synced:
+	case <-end:
+		ix.stillRunning("index: the sync was still ending " + jobStopWait.String() + " after the Studio began to stop; the stop goes on without it")
 	}
 }
 

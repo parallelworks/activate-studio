@@ -545,6 +545,10 @@ func (ix *Indexer) openAtStart(ctx context.Context) {
 	ix.holdLook(ctx)
 	if ix.FollowsFiles() && ix.unknown == "" {
 		ix.mirrorAll(ctx, ix.Log.Write)
+		if ctx.Err() != nil {
+			// The Studio stops: the next start looks again.
+			return
+		}
 		ix.removeOpened()
 		ix.RequestSweep(0)
 	}
@@ -630,20 +634,8 @@ func (ix *Indexer) removeLeftover() {
 		}
 	}
 	changed := false
-	if a.Pending != "" && a.Pending != ix.P.GufiIndex {
-		// The copies a stop cut off beside a place outside the index
-		// folder are removed in the background; the place stays in the
-		// record until a start finds none left there, since no other start
-		// looks beside it.
-		beside := false
-		if !within(ix.P.IndexDir, a.Pending) {
-			aside := ix.setAsideIn(filepath.Dir(a.Pending))
-			beside = len(aside) > 0
-			ix.removeAside(aside)
-		}
-		if ix.removeTree(a.Pending, "an index a stop cut off") && !beside {
-			a.Pending, changed = "", true
-		}
+	if a.Pending != "" && a.Pending != ix.P.GufiIndex && ix.pendingGone(a.Pending) {
+		a.Pending, changed = "", true
 	}
 	if a.On {
 		// The plain trees of this folder hold text its folders do not
@@ -697,6 +689,50 @@ func (ix *Indexer) removeLeftover() {
 			ix.Log.Write("index: " + err.Error())
 		}
 	}
+}
+
+// pendingGone sets aside the tree a stop cut off at p, a place not in use,
+// closed first, under a free name the staging copies' pattern matches in
+// its own folder, and the copies beside it, and removes them in the
+// background (removeAside): a large tree does not hold the start. It
+// answers whether nothing of it is left there, so that the place stays in
+// the record until a start finds neither it nor a copy beside it, since no
+// other start looks there (removeStaging looks in the index folder and
+// beside the tree in use at every start). Where the tree cannot be set
+// aside (a disk that is read-only or full), it is removed now, as before;
+// where that fails too, it stays, closed, and the log says so.
+func (ix *Indexer) pendingGone(p string) bool {
+	dir := filepath.Dir(p)
+	left := false
+	if exists(p) {
+		like := ".gufi.staging-0"
+		if dir == ix.P.IndexDir {
+			like = "gufi.staging-0"
+		}
+		ix.closeTree(p)
+		if _, err := setAsideAs(p, filepath.Join(dir, like)); err != nil {
+			ix.Log.Write("index: an index a stop cut off at " + p + " could not be set aside, so it is removed now: " + err.Error())
+			left = !ix.removeTree(p, "an index a stop cut off")
+		}
+	}
+	if slices.Contains(ix.stagingDirs(), dir) {
+		return !left
+	}
+	aside := ix.setAsideIn(dir)
+	left = left || stagingIn(dir)
+	ix.removeAside(aside, "what a stop cut off at and beside "+p)
+	return !left
+}
+
+// stagingIn is whether a staging copy, set aside or not, is in dir.
+func stagingIn(dir string) bool {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.IsDir() && stagingName.MatchString(e.Name()) {
+			return true
+		}
+	}
+	return false
 }
 
 // placeAway is whether the tree at p is not there and its place is not
@@ -756,7 +792,7 @@ func (ix *Indexer) removeTree(p, what string) bool {
 		return true
 	}
 	ix.closeTree(p)
-	if err := rmTree(p); err != nil {
+	if err := removeWhole(p); err != nil {
 		ix.Log.Write("index: " + what + " could not be removed, and is closed to other accounts: " + err.Error())
 		return false
 	}
