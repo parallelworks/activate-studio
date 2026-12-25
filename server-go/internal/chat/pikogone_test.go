@@ -76,11 +76,18 @@ func TestAPikoChatWithPWGoneSaysSo(t *testing.T) {
 // a computer pw was never found on, from which nothing has gone.
 func TestAMessageFromTheSessionsViewWithPWGoneSaysSo(t *testing.T) {
 	for _, pw := range []string{"gone", "there", "never"} {
-		dir := t.TempDir()
+		// A short folder: a socket's path past 104 characters (t.TempDir
+		// on a Mac) fails to dial with an invalid argument, neither
+		// refused nor missing.
+		dir, err := os.MkdirTemp("", "pwg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
 		cli := filepath.Join(dir, "pw")
 		if pw != "never" {
 			// pw is there as the Studio starts; its daemon is not running.
-			os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+			cli = startsPW(t, dir, 1)
 		}
 		m, base, _ := pwModuleOn(t, http.NotFoundHandler(), map[string]string{
 			"PW_CODE_SOCKET": filepath.Join(dir, "none.sock"),

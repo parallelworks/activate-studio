@@ -41,8 +41,7 @@ func newStoppedPiko(t *testing.T, come, once bool) *stoppedPiko {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	p := &stoppedPiko{dir: dir, sock: filepath.Join(dir, "code.sock")}
-	cli := filepath.Join(dir, "pw")
-	os.WriteFile(cli, []byte("#!/bin/sh\necho \"$*\" >> "+filepath.Join(dir, "starts")+"\n"), 0o755)
+	cli := startsPW(t, dir, 0)
 	p.f = &fakePW{status: map[string]any{"machineId": "d1", "sendIds": true}, detail: map[string]any{"status": "idle"}}
 	p.f.routes = map[string]http.HandlerFunc{
 		"POST /v1/sessions/s1/messages": func(w http.ResponseWriter, r *http.Request) {
