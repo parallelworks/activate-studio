@@ -816,8 +816,28 @@ func (s *Store) isAnswering(id string) bool {
 // where the way on is Install piko.
 func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	if s.isAnswering(c.ID) {
-		return c
+		return withoutSentAgain(c, c)
 	}
+	return withoutSentAgain(c, s.withUnanswered(c))
+}
+
+// withoutSentAgain is d, read from c, less, in a chat the Studio answers,
+// the messages of the person's not sent whose copy c holds (sentAgain): the
+// chat shows the copy, where its Retry sent it, and every other message
+// where it was. The record keeps them. A piko chat's are left, for its
+// session's view.
+func withoutSentAgain(c, d *Conversation) *Conversation {
+	if c.PWCode != nil || !slices.ContainsFunc(c.Messages, func(m Message) bool { return sentAgain(c, m) }) {
+		return d
+	}
+	if d == c {
+		d = c.Clone()
+	}
+	d.Messages = slices.DeleteFunc(d.Messages, func(m Message) bool { return sentAgain(c, m) })
+	return d
+}
+
+func (s *Store) withUnanswered(c *Conversation) *Conversation {
 	parents := map[string]bool{}
 	for _, m := range c.Messages {
 		if m.ParentID != nil && *m.ParentID != "" {
@@ -839,7 +859,7 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 		if m.Role != "user" {
 			return "", false
 		}
-		if m.Unsent && m.SentAgainAs != "" && slices.ContainsFunc(c.Messages, func(x Message) bool { return x.ID == m.SentAgainAs }) {
+		if sentAgain(c, m) {
 			return "", true
 		}
 		if m.Unsent && m.Refused != "" && !parents[m.ID] {
@@ -964,8 +984,34 @@ func sliceRunes(s string, n int) string {
 	return s
 }
 
+// sentAgain is whether m is a message of the person's that was not sent
+// and whose copy, which its Retry sent at the end of the chat, c holds.
+func sentAgain(c *Conversation, m Message) bool {
+	return m.Role == "user" && m.Unsent && m.SentAgainAs != "" && slices.ContainsFunc(c.Messages, func(x Message) bool { return x.ID == m.SentAgainAs })
+}
+
+// notSaid is, by id, the messages a copy of the chat leaves out: one of the
+// person's that was not sent whose copy the chat holds (sentAgain), one put
+// away with Dismiss, and what answers either.
+func notSaid(c *Conversation) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range c.Messages {
+		if sentAgain(c, m) || m.Role == "user" && m.Unsent && m.Dismissed {
+			out[m.ID] = true
+		}
+	}
+	for _, m := range c.Messages {
+		if m.Role == "assistant" && m.ParentID != nil && out[*m.ParentID] {
+			out[m.ID] = true
+		}
+	}
+	return out
+}
+
 // Transcript is a conversation as Markdown: its title, who started it and
-// when, then each message of the user and the assistant.
+// when, then each message of the user and the assistant, less what was not
+// said (notSaid). A message of the person's that was not sent, and not
+// sent again, is marked (not sent).
 func Transcript(c *Conversation) string {
 	firstUser := ""
 	for _, m := range c.Messages {
@@ -990,11 +1036,15 @@ func Transcript(c *Conversation) string {
 		by = " by " + c.OwnerName()
 	}
 	lines := []string{"# " + title, "", fmt.Sprintf("Chat session %s, started %s%s.", c.ID, started, by), ""}
+	out := notSaid(c)
 	for _, m := range c.Messages {
-		if m.Role != "user" && m.Role != "assistant" {
+		if m.Role != "user" && m.Role != "assistant" || out[m.ID] {
 			continue
 		}
 		head := "User"
+		if m.Role == "user" && m.Unsent {
+			head = "User (not sent)"
+		}
 		if m.Role == "assistant" {
 			head = "Assistant"
 			if m.Model != nil && *m.Model != "" {
