@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode/pwcodetest"
 )
@@ -297,6 +300,15 @@ func pwModuleOn(t *testing.T, h http.Handler, env map[string]string) (*Module, s
 	m, srv, gw, _ := newTestModule(t, e)
 	// The Studio runs under ACTIVATE: the platform is connected.
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
+	if e["PW_CLI"] == "" && os.Getenv("PW_CLI") == "" {
+		// pw is on this computer for piko's install state, whatever the
+		// host has; a test of a missing pw says so itself.
+		standIn := filepath.Join(t.TempDir(), "pw")
+		if err := os.WriteFile(standIn, []byte("#!/bin/sh\necho 'pw version v8.6.0'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pikoinstall.Of(m.A).FindPW = func() string { return standIn }
+	}
 	daemon := pwcode.New(m.pf)
 	// The work of the modules made before this one, past their requests,
 	// reads pwSites: it ends before pwSites names this one's daemon, so it
