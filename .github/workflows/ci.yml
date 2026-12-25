@@ -383,7 +383,9 @@ jobs:
     # here (at its restore) rather than this check being skipped.
     if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Room for go test's own limit below (25 minutes for one package), the
+    # build and the steps before it.
+    timeout-minutes: 45
     steps:
       # GitHub (setup-go's version manifest and Go's archives), Go's own
       # download host, the module proxy and checksum database, and the
@@ -440,14 +442,18 @@ jobs:
           sha256sum -c gufi-vec-linux-x86_64.tar.gz.sha256
           sudo tar -xzf gufi-vec-linux-x86_64.tar.gz -C /opt
           cat /opt/gufi/manifest.json
-      # The race detector needs cgo.
+      # The race detector needs cgo. Under it, internal/index went past go
+      # test's default limit of 10 minutes for one package once the folder
+      # permissions tests came in, and internal/server and internal/libapi
+      # came near it, so the limit is 25 minutes until those tests are made
+      # cheaper.
       - name: go test -race
         working-directory: server-go
         env:
           STUDIO_TEST_SHELLS: all
           STUDIO_GUFI_BIN: /opt/gufi/bin
           CGO_ENABLED: "1"
-        run: go test -race -p 4 ./...
+        run: go test -race -timeout 25m -p 4 ./...
 
   # go vet for each platform the desktop app targets (scripts/crossvet.sh,
   # six targets in series, the slowest part of the Go checks), beside the go
