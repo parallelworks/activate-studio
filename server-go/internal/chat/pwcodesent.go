@@ -2,7 +2,9 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -132,6 +134,7 @@ func (m *Module) watchWait(ctx context.Context, client pwcode.Client, t *pwTurn)
 	}
 	tick := time.NewTicker(every)
 	defer tick.Stop()
+	noTranscript := false
 	for rest := 0; rest < 2; {
 		select {
 		case <-ctx.Done():
@@ -144,11 +147,11 @@ func (m *Module) watchWait(ctx context.Context, client pwcode.Client, t *pwTurn)
 		if !waits {
 			return
 		}
-		d, err := pwcode.GetSession(ctx, client, t.link.Session)
+		s, err := waitStatus(ctx, client, t.link.Session, &noTranscript)
 		if err != nil {
 			continue
 		}
-		if s := jsonv.String(jsonv.Path(d, "status")); s == "idle" || s == "live_elsewhere" {
+		if s == "idle" || s == "live_elsewhere" {
 			rest++
 		} else {
 			rest = 0
@@ -162,4 +165,32 @@ func (m *Module) watchWait(ctx context.Context, client pwcode.Client, t *pwTurn)
 		m.A.Log.Info("piko chat: a message that waited for its turn will have none", "conversation", t.convID, "session", t.link.Session)
 		t.cancel()
 	}
+}
+
+// waitStatus is session id's status, as watchWait asks it: from the end
+// of its transcript (its last item, pictures by reference), not the whole
+// session with every picture's data. Where the machine's piko has no
+// transcript (noTranscript, then set, so the next look does not ask), it
+// is from the session with its pictures by reference.
+func waitStatus(ctx context.Context, client pwcode.Client, id string, noTranscript *bool) (string, error) {
+	route := "/v1/sessions/" + url.PathEscape(id)
+	if !*noTranscript {
+		v, err := client.Call(ctx, http.MethodGet, route+"/transcript?"+url.Values{"tail": {"1"}, "older": {"omit"}, "previews": {"refs"}}.Encode(), nil, 0)
+		var de *pwcode.DaemonError
+		if err == nil {
+			if tail := jsonv.Path(v, "tail"); tail != nil {
+				v = tail
+			}
+			return jsonv.String(jsonv.Path(v, "status")), nil
+		}
+		if !errors.As(err, &de) || (de.Status != http.StatusNotFound && de.Status != http.StatusMethodNotAllowed) {
+			return "", err
+		}
+		*noTranscript = true
+	}
+	v, err := client.Call(ctx, http.MethodGet, route+"?previews=refs", nil, 0)
+	if err != nil {
+		return "", err
+	}
+	return jsonv.String(jsonv.Path(v, "status")), nil
 }
