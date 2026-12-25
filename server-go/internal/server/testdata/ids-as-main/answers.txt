@@ -11,7 +11,7 @@ false  GET /api/agents-md	d5ab846ac4b357d5025d58c17148015781b340611d2d4738dae191
 false  GET /api/agents-md/folders	46168e9051c9e34726978555284fac3499aa1a7e72a92a9db2d4d8424cdcc15f
 false  GET /api/chat/attachments	014aea428e544e7594a5ac1c9220d766f166d226b3ce418b342279c672706037
 false  GET /api/chat/attachments/{id}/download	b7b25adca83858209f536d585e0ba272098a0387ebcbefb1eaa533353689b58c
-false  GET /api/chat/pwcode/start/library	060ff65223483acb4f06af46e7c968989eaed3fba208d9a5c70374201a363bfb
+false  GET /api/chat/pwcode/start/library	af841065e112af0bcf9aa5669f159c86ff38fabd7cda75b3e0b852674d7d0081
 false  GET /api/delegated	46551057b7f972970febe6c3ee83faf8659e2ff7171e4d0806407f5a84cdb816
 false  GET /api/extdb	59063c17ae75b3612538ba8226669da77676e765cdd8777c342bcef5996b4bfa
 false  GET /api/extensions/persona	93ab7b80c09e27e6d3c2f894dc2abee81aab9e6692900d93809b67eb490ef470
@@ -80,7 +80,7 @@ false  POST /api/agents-md/apply	3166080c58d5ab663dcc07375c56fda6424f64cff78f209
 false  POST /api/agents-md/remove	17980d391cb7c7f8079036123fec0db567a9a96a8f9edb346efe80df361d07a2
 false  POST /api/chat/attachments	46aeac865afa755e9c13e1259f0dbb43785b8868b5cc67d2f04c6d7193843ca8
 false  POST /api/chat/conversations/{id}/save	053b664d43eadb3f6fccf57ddac8abaf162d56fd037260020c1e37b1632757b9
-false  POST /api/chat/pwcode/continue	3d3454d5335ff9db1f38e72828e50bb2be86a66dab3b43c80aa27910fdfe2820
+false  POST /api/chat/pwcode/continue	a156aa0b762d389fabdbe66ee29fc6705211f66dc3ecd36cbde7613544af8aa0
 false  POST /api/extdb/{id}/write	9a49511f5298c09a0ca7b19a56ebc16586e2f4d20f1b3057ecad59a46d92fd96
 false  POST /api/extensions/persona	2d15e1192e93979951263aee9d5c9cb1417acea0291cd981150870c77ea22ad8
 false  POST /api/extensions/persona-icon	a242baa6018b431bda526059817a179ceb222c4b6f5fd93c6a003e14192ef83c
