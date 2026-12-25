@@ -27,7 +27,6 @@ function ReloadButton() {
   return <Button size="xs" variant="secondary" onClick={() => { void reloadOntoNewest() }}>Reload</Button>
 }
 
-/** The notice in place of a part that cannot load. */
 /** What the page's own boundary says of an error that is not a part's
  *  load: what is kept over a reload, and what is not. */
 export const PAGE_BROKE = {
@@ -46,6 +45,7 @@ export function PageBroke() {
   )
 }
 
+/** The notice in place of a part that cannot load. */
 export function PartNotice({ trouble, page, inline }: { trouble: PartTrouble; page?: boolean; inline?: boolean }) {
   const words = PART_WORDS[trouble]
   if (inline) {
