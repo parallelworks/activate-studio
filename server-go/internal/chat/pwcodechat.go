@@ -65,6 +65,15 @@ type pwState struct {
 	sealOnce sync.Once
 	seal     *keycookie.Sealer
 
+	// sendStarts are the sends waiting for this computer's daemon to
+	// start, by session, all of them (two windows can each send one)
+	// (pwcodesendstart.go).
+	startsMu   sync.Mutex
+	sendStarts map[string][]*startWait
+	// heldSteers are the steers whose wait was ended, by session: piko's
+	// view sends a refused steer on as a message, which is refused once.
+	heldSteers map[string][]heldSteer
+
 	mu    sync.Mutex
 	avail map[string]pwAvail
 	// now is the clock the kept answers are timed by; nil is time.Now.

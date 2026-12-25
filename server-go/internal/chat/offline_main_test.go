@@ -14,10 +14,14 @@ import (
 // the test then runs that pw in a network of its own.
 func TestMain(m *testing.M) {
 	os.Setenv("PW_GATEWAY_URL", "http://"+offlinetest.ClosedAddr()+"/api/openai/v1")
+	var code int
 	if os.Getenv("PIKO_REAL_PW") == "fetch" {
-		os.Exit(m.Run())
+		code = m.Run()
+	} else {
+		code = offlinetest.Run(m)
 	}
-	offlinetest.Main(m)
+	removeStartsPW()
+	os.Exit(code)
 }
 
 // platformFromCLI takes the gateway setting away for the test, so the

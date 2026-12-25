@@ -8,13 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 )
 
-// The GUFI people run: the Studio's where all may run it; else the copy in
-// the place, only once it is made and only while the setting is on; else
-// none, with why.
+// The GUFI people run: the Studio's where all may run it; else, while it
+// is on, the copy beside the index once it is made and in step, found by
+// the start (gufiAtStart, bringGufi); else none, with why.
 func TestPeopleGufi(t *testing.T) {
 	f := newSignedIn(t)
 	sys := f.ix.P.GufiBin
@@ -24,6 +23,14 @@ func TestPeopleGufi(t *testing.T) {
 	if dir, why := f.ix.PeopleGufi(); dir != sys || why != "" {
 		t.Errorf("open: %q %q", dir, why)
 	}
+	// On, in a process that does not keep the index, so whose start never
+	// looked: the Studio's own, which every account may run.
+	f.ix.protected = true
+	if dir, why := f.ix.PeopleGufi(); dir != sys || why != "" {
+		t.Errorf("on, in a process that does not keep the index: %q %q", dir, why)
+	}
+	f.ix.protected = false
+	f.ix.people.Store(nil)
 
 	shut := t.TempDir()
 	passed(shut)
@@ -37,20 +44,26 @@ func TestPeopleGufi(t *testing.T) {
 	}
 	place := f.place()
 	os.MkdirAll(place, 0o755)
-	f.ix.inUse = config.IndexInUse{State: config.IndexOn, Tree: filepath.Join(place, "kb")}
-	if dir, why := f.ix.PeopleGufi(); dir != "" || !strings.Contains(why, "no copy") {
+	f.ix.protected, f.ix.P.GufiIndex = true, filepath.Join(place, "kb")
+	if dir, why := f.ix.PeopleGufi(); dir != "" || why != gufiMaking {
+		t.Errorf("on, before the start looked, no copy: %q %q", dir, why)
+	}
+	f.ix.gufiAtStart()
+	if dir, why := f.ix.PeopleGufi(); dir != "" || why != gufiMaking {
 		t.Errorf("on, no copy: %q %q", dir, why)
 	}
 	to := filepath.Join(place, posixaccess.GufiCopyName)
-	if _, err := posixaccess.CopyGufi(context.Background(), f.ix.P.GufiBin, to); err != nil {
-		t.Fatal(err)
-	}
+	f.ix.bringGufi(context.Background())
 	if dir, why := f.ix.PeopleGufi(); dir != filepath.Join(to, "bin") || why != "" {
 		t.Errorf("on, copied: %q %q", dir, why)
 	}
-	f.ix.inUse.State = config.IndexNotKnown
-	if dir, _ := f.ix.PeopleGufi(); dir != "" {
-		t.Errorf("not known: %q", dir)
+	// Made by another process meanwhile: found when asked, whether this
+	// one's start looked before or never did.
+	for _, st := range []*gufiState{{why: gufiMaking}, nil} {
+		f.ix.people.Store(st)
+		if dir, _ := f.ix.PeopleGufi(); dir != filepath.Join(to, "bin") {
+			t.Errorf("made meanwhile (%v): %q", st, dir)
+		}
 	}
 	f.ix.P.GufiBin = ""
 	if _, why := f.ix.PeopleGufi(); why != "this Studio has no GUFI" {

@@ -63,6 +63,24 @@ type DaemonError struct {
 	// Late: the daemon took the request and did not answer it in time, as
 	// a stalled one does (a loaded computer, one waking up, a slow disk).
 	Late bool
+	// NotSent: the connection itself was not made (refused, or no
+	// socket), so nothing of the request went out.
+	NotSent bool
+}
+
+// notReached is a dial that found no daemon: refused, or no socket.
+type notReached struct{ err error }
+
+func (n *notReached) Error() string { return n.err.Error() }
+func (n *notReached) Unwrap() error { return n.err }
+
+// NotSent reports whether err is a request to this host's daemon whose
+// connection was not made (refused, or no socket), so nothing of it went
+// out and it may be sent again as it is. A reset or a timeout after the
+// connection was made is not.
+func NotSent(err error) bool {
+	var de *DaemonError
+	return errors.As(err, &de) && de.NotSent
 }
 
 // Stalled reports whether err is a daemon that did not answer in time
@@ -544,7 +562,8 @@ func transportError(ctx context.Context, err error) error {
 		return &DaemonError{Message: "piko daemon did not answer in time", Unreached: true, Late: true}
 	}
 	var st *errStale
-	return &DaemonError{Message: "piko daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
+	var nr *notReached
+	return &DaemonError{Message: "piko daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st), NotSent: errors.As(err, &nr)}
 }
 
 func errCode(err error) string {

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -364,6 +365,91 @@ const gufiStampName = ".studio-gufi.json"
 type gufiStamp struct {
 	From  string            `json:"from"`
 	Files map[string]string `json:"files"` // bin/… and lib/…: sha256
+	// Seen is, by the same names, the file each was copied from and its
+	// size and time then (seenOf), for GufiCopyCurrent.
+	Seen map[string]string `json:"seen,omitempty"`
+}
+
+// gufiKeepOld is how long a copy that another took the place of is kept
+// beside it: a reading that started from it ends well within that.
+const gufiKeepOld = time.Hour
+
+// seenOf is the file at p as GufiCopyCurrent compares it: its size, its
+// time and its path, "" where it cannot be read.
+func seenOf(p string) string {
+	st, err := os.Stat(p)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d %d %s", st.Size(), st.ModTime().UnixNano(), p)
+}
+
+// seenPath is the path seenOf put last.
+func seenPath(seen string) string {
+	f := strings.SplitN(seen, " ", 3)
+	if len(f) < 3 {
+		return ""
+	}
+	return f[2]
+}
+
+// GufiCopyCurrent is whether the finished copy at to, closed to others'
+// writing, was made from the GUFI in from as it is now, as far as a look
+// at the files tells without reading them: the same programs, and each
+// file it was made of at the same path, of the same size and time. It
+// runs nothing; CopyGufi reads every file.
+func GufiCopyCurrent(from, to string) bool {
+	b, err := os.ReadFile(filepath.Join(to, gufiStampName))
+	if err != nil {
+		return false
+	}
+	var had gufiStamp
+	if json.Unmarshal(b, &had) != nil || had.From != from || len(had.Seen) == 0 || len(had.Seen) != len(had.Files) {
+		return false
+	}
+	if _, why := Loose(to); why != "" {
+		return false
+	}
+	for _, name := range GufiPrograms {
+		seen, has := had.Seen["bin/"+name]
+		p, err := filepath.EvalSymlinks(filepath.Join(from, name))
+		if errors.Is(err, fs.ErrNotExist) && !has {
+			continue
+		}
+		if err != nil || !has || seenPath(seen) != p {
+			return false
+		}
+	}
+	for _, seen := range had.Seen {
+		if seenOf(seenPath(seen)) != seen {
+			return false
+		}
+	}
+	return true
+}
+
+// GufiCopySize is the bytes a copy of the GUFI in from takes, 0 where
+// what it would hold cannot be read.
+func GufiCopySize(from string) int64 {
+	files, err := gufiFiles(from)
+	if err != nil {
+		return 0
+	}
+	var n int64
+	for _, p := range files {
+		if st, err := os.Stat(p); err == nil {
+			n += st.Size()
+		}
+	}
+	return n
+}
+
+// RemoveGufiCopy removes the copy at to, those it took the place of and
+// what a CopyGufi stopped part way left beside it.
+func RemoveGufiCopy(to string) error {
+	removeHalfMade(to)
+	removeOld(to, 0)
+	return os.RemoveAll(to)
 }
 
 // verifyCopy is RunnableByAll, apart for the tests.
@@ -387,14 +473,21 @@ func CopyGufi(ctx context.Context, from, to string) (changed bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	stamp := gufiStamp{From: from, Files: map[string]string{}}
+	stamp := gufiStamp{From: from, Files: map[string]string{}, Seen: map[string]string{}}
 	for rel, src := range files {
+		stamp.Seen[rel] = seenOf(src)
 		if stamp.Files[rel], err = sumOf(src); err != nil {
 			return false, err
 		}
 	}
 	removeHalfMade(to)
+	removeOld(to, gufiKeepOld)
 	if GufiCopied(to) == "" && sameStamp(to, stamp) {
+		if !maps.Equal(stampOf(to).Seen, stamp.Seen) {
+			// The same files, touched: noted, so that the quick look
+			// finds it as it is.
+			rewriteStamp(to, stamp)
+		}
 		return false, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -491,6 +584,29 @@ func sameStamp(to string, want gufiStamp) bool {
 	return json.Unmarshal(b, &had) == nil && had.From == want.From && maps.Equal(had.Files, want.Files)
 }
 
+func stampOf(to string) gufiStamp {
+	var had gufiStamp
+	if b, err := os.ReadFile(filepath.Join(to, gufiStampName)); err == nil {
+		json.Unmarshal(b, &had)
+	}
+	return had
+}
+
+// rewriteStamp puts stamp in the copy at to, written beside and renamed
+// over the one there.
+func rewriteStamp(to string, stamp gufiStamp) {
+	b, err := json.MarshalIndent(stamp, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := filepath.Join(to, gufiStampName+".new")
+	os.Remove(tmp)
+	if writeSynced(tmp, b, 0o644) == nil {
+		os.Rename(tmp, filepath.Join(to, gufiStampName))
+	}
+	os.Remove(tmp)
+}
+
 // writeCopy writes files into stage, programs 0755 and libraries 0644 in
 // folders 0755, then the stamp.
 func writeCopy(stage string, files map[string]string, stamp gufiStamp) error {
@@ -564,15 +680,17 @@ func writeSynced(p string, b []byte, mode os.FileMode) error {
 }
 
 // swapIn puts stage at to: in one exchange where there is a copy there
-// already, the old one then removed; else a rename. A file system without
-// the exchange has no copy at to between two renames.
+// already, else a rename. A file system without the exchange has no copy
+// at to between two renames. The copy that was there is kept beside it
+// (oldName) for gufiKeepOld, as a reading may have started from it, and
+// removed by a later CopyGufi.
 func swapIn(stage, to string) error {
 	if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
 		return os.Rename(stage, to)
 	}
 	err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, to, unix.RENAME_EXCHANGE)
 	if err != nil {
-		old := to + ".old-" + filepath.Base(stage)
+		old := oldName(to)
 		if err := os.Rename(to, old); err != nil {
 			return err
 		}
@@ -580,10 +698,28 @@ func swapIn(stage, to string) error {
 			os.Rename(old, to)
 			return err
 		}
-		return os.RemoveAll(old)
+		return nil
 	}
-	// stage now holds the old copy, which the caller removes.
-	return nil
+	// stage now holds the old copy.
+	return os.Rename(stage, oldName(to))
+}
+
+// oldName is the name a copy at to is kept under once another has taken
+// its place: when that was, in nanoseconds.
+func oldName(to string) string {
+	return to + ".was-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+}
+
+// removeOld removes the copies kept beside to (oldName) longer than keep.
+func removeOld(to string, keep time.Duration) {
+	left, _ := filepath.Glob(to + ".was-*")
+	for _, p := range left {
+		ns, err := strconv.ParseInt(strings.TrimPrefix(p, to+".was-"), 10, 64)
+		if err == nil && time.Since(time.Unix(0, ns)) < keep {
+			continue
+		}
+		os.RemoveAll(p)
+	}
 }
 
 // removeHalfMade removes what a CopyGufi stopped part way left beside to.

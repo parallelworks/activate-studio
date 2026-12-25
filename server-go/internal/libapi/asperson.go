@@ -3,6 +3,7 @@ package libapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -31,8 +32,29 @@ func (s *Service) sharedReading() *libraries.SharedReading {
 		return nil
 	}
 	cfg := s.a.Cfg
-	return &libraries.SharedReading{Label: s.kbLabel(), Site: libraries.HomeCluster(),
-		IndexRoot: cfg.GufiIndex, SourceRoot: cfg.KBRoot, GufiBin: cfg.GufiBin}
+	bin, why, making := cfg.GufiBin, "", false
+	if people := s.a.Providers.PeopleGufi; people != nil {
+		bin, why, making = people()
+	}
+	sr := &libraries.SharedReading{Label: s.kbLabel(), Site: libraries.HomeCluster(),
+		IndexRoot: cfg.GufiIndex, SourceRoot: cfg.KBRoot, GufiBin: bin}
+	if bin == "" {
+		sr.NoGufi = noGufi(sr.Label, why, making, false)
+	}
+	return sr
+}
+
+// noGufi is the sentence a reading of the shared library as the person is
+// refused with where people's own accounts have no GUFI to run on its
+// index: why, to administrators.
+func noGufi(label, why string, making, admin bool) string {
+	switch {
+	case making:
+		return fmt.Sprintf("%s cannot be read as each person here: the copy of GUFI that every account runs is being made ready. Try again in a moment.", label)
+	case admin && why != "":
+		return fmt.Sprintf("%s cannot be read as each person here: %s.", label, strings.TrimSuffix(why, "."))
+	}
+	return fmt.Sprintf("%s cannot be read as each person here: the GUFI each person runs on its index is not ready. An administrator can see why on its card under Settings, Indexing, Libraries.", label)
 }
 
 // sharedAsPerson is kb.SharedAsPerson.
@@ -50,6 +72,14 @@ func (s *Service) sharedAsPerson(r *http.Request, lib kb.Library) (kb.Library, e
 	}
 	if sr.Site == "" {
 		return kb.Library{}, apierr.New(503, "This Studio does not know which system %s is on, so it cannot read it as you. An administrator can turn off following its folders' permissions under Settings, Indexing, Libraries.", lib.Label)
+	}
+	if sr.GufiBin == "" {
+		why, making := "", false
+		if people := s.a.Providers.PeopleGufi; people != nil {
+			_, why, making = people()
+		}
+		admin, _ := mainlib.AdminRequest(s.a, r)
+		return kb.Library{}, apierr.New(503, "%s", noGufi(lib.Label, why, making, admin))
 	}
 	out := lib
 	out.IndexRoot = s.Reg.Users().SharedRootOf(*viewer)

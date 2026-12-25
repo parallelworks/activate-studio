@@ -192,6 +192,8 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
       )}
       {rechecked && <p className="muted" role="status">{recheckText(rechecked)}</p>}
       {error && !asking && <Callout tone="error">{error}</Callout>}
+      {info.gufi && <Callout tone="error" title="People cannot read it as themselves now">Each person’s reading of {main} is refused, with a sentence saying so, until people’s own accounts have a GUFI to run on its index: {info.gufi}</Callout>}
+      {info.inUseCheck && <Callout tone="warning">{info.inUseCheck}</Callout>}
       {info.recordWhy && <Callout tone="warning">The setting holds, but its record kept apart from the Studio’s data, which notices the setting being lost with that data, is not kept now. {info.recordWhy}</Callout>}
       {(info.elsewhere ?? []).map(l => <p key={l} className="muted">{l}</p>)}
       {info.awaited && <p className="muted">The index at <code className="lib-opens-path">{info.awaited}</code> is not there now, as when its disk is not mounted. It is closed and removed at the first start that finds it.</p>}
