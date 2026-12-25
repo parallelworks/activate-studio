@@ -278,7 +278,7 @@ func (m *Module) startPalette(w http.ResponseWriter, r *http.Request) error {
 	}
 	client, err := m.machineTarget(r, machine)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	if q.Get("own") != "" {
 		return reqbody.OK(w, startListed(nil, m.ownList(r, machine), nil))

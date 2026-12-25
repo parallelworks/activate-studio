@@ -227,5 +227,5 @@ func startContext(c *conversations.Conversation, fresh bool, s *pwStart, msgID s
 	case i > 0:
 		upto = c.Messages[i-1].ID
 	}
-	return contextBetween(c, after, upto, current...)
+	return contextBetween(c, forPiko, after, upto, current...)
 }

@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"log/slog"
 	"net/http"
@@ -43,6 +44,7 @@ func Register(mux *http.ServeMux, a *app.App) { register(mux, a) }
 
 func register(mux *http.ServeMux, a *app.App) *Core {
 	c := &Core{a: a, log: a.Log, icons: newIconCache(), exts: extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)}
+	c.exts.LeaveCorpus = a.FolderGateOn
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
 		mux.Handle(pattern, apierr.Handler(a.Log, fn))
 	}
@@ -59,14 +61,15 @@ func register(mux *http.ServeMux, a *app.App) *Core {
 	h("GET /api/settings", c.getSettings)
 	h("PUT /api/settings", c.putSettings)
 
-	h("GET /api/setup/status", c.setupStatus)
-	h("GET /api/setup/browse", c.setupBrowse)
-	h("POST /api/setup/primary-folder", c.setupPrimaryFolder)
-	h("POST /api/setup/port", c.setupPort)
-	h("POST /api/setup/index", c.setupIndex)
-	h("POST /api/setup/icon", c.setupIcon)
-	h("DELETE /api/setup/icon", c.setupIconDelete)
-	h("POST /api/setup/complete", c.setupComplete)
+	// Setting the Studio up is its administrators' (internal/foldergate).
+	h("GET /api/setup/status", c.managed(c.setupStatus))
+	h("GET /api/setup/browse", c.managed(c.setupBrowse))
+	h("POST /api/setup/primary-folder", c.managed(c.setupPrimaryFolder))
+	h("POST /api/setup/port", c.managed(c.setupPort))
+	h("POST /api/setup/index", c.managed(c.setupIndex))
+	h("POST /api/setup/icon", c.managed(c.setupIcon))
+	h("DELETE /api/setup/icon", c.managed(c.setupIconDelete))
+	h("POST /api/setup/complete", c.managed(c.setupComplete))
 
 	h("POST /api/extensions/persona", c.extPersonaWrite)
 	h("POST /api/extensions/skill", c.extSkillWrite)
@@ -81,7 +84,8 @@ func register(mux *http.ServeMux, a *app.App) *Core {
 	if a.NodeFree() {
 		c.exts.Seed(func(m string) { a.Log.Info(m) })
 		a.OnStart("personas: label", func(ctx context.Context) {
-			if n := c.labelPersonas(ctx, nil); n > 0 {
+			// The Studio labeling its own personas at start.
+			if n := c.labelPersonas(foldergate.Open(ctx), nil); n > 0 {
 				a.Log.Info("personas: labeled definitions", "n", n)
 			}
 		})
@@ -149,4 +153,16 @@ func lookupEnv(k, d string) string {
 		return v
 	}
 	return d
+}
+
+// managed is fn for a route that sets up or manages the shared library:
+// while it follows its folders' permissions, a request the route table
+// closed is refused here too (internal/foldergate).
+func (c *Core) managed(fn func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if err := foldergate.Require(r.Context(), c.a.FolderGateOn()); err != nil {
+			return err
+		}
+		return fn(w, r)
+	}
 }

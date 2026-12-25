@@ -64,7 +64,7 @@ func remoteEngineFor(t *testing.T, bin, tree string, edit func(*libraries.UserDe
 	e := &search.Engine{Reg: reg, Keys: libraries.DeploymentKeys{Getenv: getenv}, GufiBin: filepath.Join(dir, "no-local-gufi"),
 		GufiIndex: filepath.Join(ix, "gufi", "kb"), KBRoot: kb, IndexBase: ix, Pool: pool, Remote: &remote.Runners{Pool: pool}, Getenv: getenv,
 		Embed: oneVector{query}}
-	libs, _, err := reg.Scope([]string{"u-papers"}, libraries.ViewerOf(""), "kb")
+	libs, _, err := reg.Scope(context.Background(), []string{"u-papers"}, libraries.ViewerOf(""), "kb")
 	if err != nil || len(libs) != 1 {
 		t.Fatalf("scope: %v %v", libs, err)
 	}

@@ -108,10 +108,10 @@ func (m *Module) proxyErr(w http.ResponseWriter, r *http.Request, c *conversatio
 	if c.ID != "" && !t.relay && pwcode.NotStored(err) {
 		if _, gerr := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session); pwcode.NotStored(gerr) {
 			w.Header().Set("X-Studio-Chat-Moved", c.ID)
-			return writeErr(w, m.viewGone(r.Context(), r, c, t))
+			return m.writeErr(w, m.viewGone(r.Context(), r, c, t))
 		}
 	}
-	return writeErr(w, asPage(c, err))
+	return m.writeErr(w, asPage(c, err))
 }
 
 // problemOf is an error's status and words for the reader.
@@ -217,6 +217,8 @@ func (m *Module) pwcodeProxyRoutes(h func(pattern string, fn func(http.ResponseW
 	}
 	h("GET /api/pwcode-feed/machines/{machine}/sessions/{id}/events", m.codeFeed)
 	h("GET /api/chat/pwcode/{id}/machine", m.codeMachine)
+	h("GET /api/chat/pwcode/starting", m.pikoStarting)
+	h("POST /api/chat/pwcode/starting/end", m.endSendWait)
 	h("GET /api/code/sessions", m.codeListing)
 	h("POST /api/chat/pwcode/{id}/follow", m.codeFollow)
 	h("POST /api/chat/pwcode/names", m.codeNames)
@@ -258,7 +260,7 @@ func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
 	machine := r.PathValue("machine")
 	client, err := m.machineTarget(r, machine)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	var body any
 	if r.Method == http.MethodPost {
@@ -280,7 +282,7 @@ func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
 	}
 	v, err := client.Call(r.Context(), r.Method, route, body, 0)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	switch key {
 	case "DELETE /accounts/{name}", "POST /accounts/{name}/move", "POST /logins":
@@ -315,7 +317,7 @@ func (m *Module) codeImage(w http.ResponseWriter, r *http.Request, c *conversati
 	}
 	b, err := g.GetBytes(r.Context(), route, maxImage)
 	if err != nil {
-		return writeErr(w, asPage(c, err))
+		return m.writeErr(w, asPage(c, err))
 	}
 	typ, _, _ := strings.Cut(b.Type, ";")
 	typ = strings.ToLower(strings.TrimSpace(typ))
@@ -344,13 +346,17 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 		if errors.As(err, &de) && (de.Status == http.StatusNotFound || de.Status == http.StatusMethodNotAllowed) {
 			return m.transcriptFromDetail(w, r, c, t)
 		}
-		return writeErr(w, asPage(c, err))
+		return m.writeErr(w, asPage(c, err))
 	}
 	defer s.Body.Close()
 	typ, _, _ := strings.Cut(s.Type, ";")
 	if strings.ToLower(strings.TrimSpace(typ)) != "application/json" {
 		return writeProblem(w, http.StatusBadGateway, "The session's machine did not answer with a transcript.")
 	}
+	// The page opens a chat by its transcript: the chat is filled from its
+	// session, read past this answer.
+	m.fillOnTranscript(c, t.client)
+	m.settleLostOnOpen(r.Context(), c, t.client)
 	writeStreamed(w, r, func(out io.Writer, flush func()) {
 		buf := make([]byte, 32<<10)
 		for {
@@ -383,6 +389,7 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	if p := r.URL.Query().Get("previews"); p != "" {
 		route += "?" + url.Values{"previews": {p}}.Encode()
 	}
+	readAt := time.Now()
 	v, err := t.client.Call(r.Context(), http.MethodGet, route, nil, 0)
 	if err != nil {
 		return m.proxyErr(w, r, c, t, err)
@@ -391,6 +398,10 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	if o == nil {
 		return writeProblem(w, http.StatusBadGateway, "The session's machine did not answer with a transcript.")
 	}
+	// The chat opened is filled from what was read for it.
+	m.fillOnOpen(c, v)
+	m.settleLost(c.ID, v, readAt)
+	m.settleSteers(c.ID, v, readAt)
 	if !t.relay {
 		o.Set("machineId", directMachine)
 	}
@@ -551,7 +562,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	}
 	c, t, err := m.proxiedSession(r)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	ctx := r.Context()
 	id := c.PWCode.Session
@@ -606,6 +617,39 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			return m.codeStream(w, r, c, t, g, route)
 		}
 	}
+	// A message or steer piko's view sends again under its name (sendId):
+	// one at a time. Once the checks below pass, a repeat gets the answer
+	// kept for the first; with none kept, a message the chat keeps already
+	// (the Studio restarted between) goes as it is, for the daemon's answer
+	// to the first, and is not kept again.
+	waitAt := r.PathValue("machine") + "/" + id
+	sendID, sendAt, again := "", "", false
+	if key == "POST /messages" || key == "POST /direction" {
+		if sendID = jsonv.String(jsonv.Path(body, "sendId")); sendID != "" {
+			sendAt = sendKey(r, c, key, sendID)
+			release, err := m.oneSend(ctx, sendAt)
+			if err != nil {
+				return err
+			}
+			defer release()
+			again = key == "POST /messages" && m.sentBefore(c.ID, sendID)
+		}
+	}
+	// A message or steer to this computer's piko whose daemon is not
+	// running starts it, and waits, before anything is asked of it
+	// (pwcodesendstart.go).
+	if key == "POST /messages" && m.startsForSend(t) && m.tookHeldSteer(waitAt, jsonv.Str(jsonv.Path(body, "text"))) {
+		// The steer whose wait was ended, sent on as a message by piko's
+		// view: not sent either, once.
+		return notRunningProblem(w, waitEndedWhy)
+	}
+	started := false
+	if sendsWork(key) && m.startsForSend(t) && !m.daemonTakes(ctx, t) {
+		if done, werr := m.startedForSend(ctx, w, c, key, waitAt, sendID, body); done {
+			return werr
+		}
+		started = true
+	}
 	var lastSeq int64
 	// What the message brings the session besides the person's text: the
 	// turns it is owed, a scope it has not been told of, and the Studio's
@@ -614,28 +658,31 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	switch key {
 	case "PATCH /settings":
 		if err := m.checkSettings(r, c, t, body); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 	case "POST /approvals/{approval}":
 		// A plan's answer names the mode the session leaves plan mode
 		// into: held to the same rules as a settings change.
 		if o := jsonv.Obj(body); o != nil && o.Has("mode") {
 			if err := m.checkMode(r, c, t, jsonv.String(jsonv.Path(o, "mode"))); err != nil {
-				return writeErr(w, err)
+				return m.writeErr(w, err)
 			}
 		}
 	case "POST /commands":
 		if err := m.checkCommand(r, c, t, body); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 	case "POST /direction", "POST /subagents/{sub}/messages", "POST /subagents/{sub}/direction":
 		if err := m.refusedLine(jsonv.String(jsonv.Path(body, "text"))); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
 		}
 	case "POST /messages":
 		sentText = jsonv.String(jsonv.Path(body, "text"))
 		if err := m.refusedLine(sentText); err != nil {
-			return writeErr(w, err)
+			return m.writeErr(w, err)
+		}
+		if again {
+			break
 		}
 		if o := jsonv.Obj(body); o != nil {
 			text := sentText
@@ -651,17 +698,45 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		m.studioToolsFor(ctx, r, c, t)
-		if d, err := pwcode.GetSession(ctx, t.client, id); err == nil {
+		// Where the session's events stand, which the reply is followed
+		// from: its transcript's end, not the whole session.
+		noTranscript := false
+		if d, err := sessionTail(ctx, t.client, id, &noTranscript); err == nil {
 			if n, ok := jsonv.Num(jsonv.Path(d, "lastSeq")); ok {
 				lastSeq = int64(n)
 			}
+		}
+	}
+	if sendAt != "" {
+		if v, ok := m.answerKept(sendAt); ok {
+			return reqbody.OK(w, v)
 		}
 	}
 	route := "/v1/sessions/" + url.PathEscape(id) + suffix
 	if q := r.URL.RawQuery; q != "" {
 		route += "?" + q
 	}
+	readAt := time.Now()
+	if key == "POST /stop" && m.stopWaitingSend(waitAt) {
+		// A message waits for piko to start: Stop ends the wait, and it is
+		// not sent. No turn runs to stop.
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
 	v, err := t.client.Call(ctx, r.Method, route, body, 0)
+	if err != nil && pwcode.NotSent(err) && sendsWork(key) && m.startsForSend(t) {
+		// The daemon stopped since it was asked above: started once for
+		// a message, which is sent once more (pwcodesendstart.go).
+		if started {
+			return notRunningProblem(w, startedAndStoppedWhy)
+		}
+		if done, werr := m.startedForSend(ctx, w, c, key, waitAt, sendID, body); done {
+			return werr
+		}
+		if v, err = t.client.Call(ctx, r.Method, route, body, 0); err != nil && pwcode.NotSent(err) {
+			return notRunningProblem(w, startedAndStoppedWhy)
+		}
+	}
 	if err != nil && takesSessionUp(r.Method, key) && isNotLive(err) {
 		// A saved session the daemon has not taken up yet (the chat was
 		// just opened, or the daemon let it go while idle): the palette
@@ -695,6 +770,17 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		}
 		m.sessionNamed(c, v)
 		m.fillOnOpen(c, v)
+		m.settleLost(c.ID, v, readAt)
+		m.settleSteers(c.ID, v, readAt)
+	case "GET /transcript":
+		// Read whole where the machine does not stream it.
+		m.fillOnTranscript(c, t.client)
+		tail := jsonv.Path(v, "tail")
+		if tail == nil {
+			tail = v
+		}
+		m.settleLost(c.ID, tail, readAt)
+		m.settleSteers(c.ID, tail, readAt)
 	case "PATCH /settings":
 		if mode := jsonv.String(jsonv.Path(body, "permissionMode")); mode != "" {
 			m.logModeChange(r, c, t, mode, "settings")
@@ -723,6 +809,9 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			o.Set("notListed", notListed(jsonv.Arr(jsonv.Path(v, "commands"))))
 		}
 	case "POST /messages":
+		if again {
+			break
+		}
 		if scope != "" || owed != "" || told {
 			m.changeLink(c, func(l *conversations.PWCodeLink) {
 				if scope != "" {
@@ -739,9 +828,17 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if told && c.PWCode.LastMessage == "" {
 			m.nameTold(r, c, t, sentText)
 		}
-		m.recordSent(r, c, t, sentText, lastSeq, v)
+		m.recordSent(r, c, t, sentText, sendID, lastSeq, v)
 	case "DELETE /queued/{turn}":
 		m.withdrawn(c.ID, r.PathValue("rest")[len("queued/"):])
+	case "POST /direction":
+		m.noteSteer(r, c, body, v)
+	case "POST /direction/withdraw":
+		m.steerWithdrawn(c, v)
+	}
+	if sendAt != "" && v != nil {
+		// Kept before release: a repeat waiting in oneSend finds it.
+		m.keepAnswer(sendAt, v)
 	}
 	if v == nil {
 		w.WriteHeader(http.StatusNoContent)
@@ -880,6 +977,11 @@ func (m *Module) studioToolsFor(ctx context.Context, r *http.Request, c *convers
 		return
 	}
 	if _, err := pwcode.SessionMCP(ctx, t.client, l.Session); err != nil {
+		if pwcode.IsGone(err) {
+			// piko is not on this computer: the message is refused with
+			// that, and Install (pikoGone); its tools say nothing more.
+			return
+		}
 		var de *pwcode.DaemonError
 		if errors.As(err, &de) && notLiveMessage(de.Message) {
 			if _, err := pwcode.AttachSession(ctx, t.client, l.Session); err != nil {
@@ -999,8 +1101,9 @@ func (m *Module) ownMachine(r *http.Request, name string, st any) *jsonv.Object 
 
 // directFacts are the daemon's status fields the machine record passes on.
 // permissionModes is the modes the daemon accepts: without it the package
-// offers its older list, which has no auto.
-var directFacts = []string{"claudeCodeAllowed", "claudeInstalled", "claudeLogin", "claudeAccountRemove", "remoteStart", "remoteMaxPermissionMode", "permissionModes", "sessionImages", "version"}
+// offers its older list, which has no auto. sendIds is whether it answers
+// a send repeated under its name as it did the first (pwcodesendid.go).
+var directFacts = []string{"claudeCodeAllowed", "claudeInstalled", "claudeLogin", "claudeAccountRemove", "remoteStart", "remoteMaxPermissionMode", "permissionModes", "sessionImages", "sendIds", "version"}
 
 // feedHeartbeat is the frame the platform sends a feed that asked for a
 // heartbeat; seq 0 keeps it out of the reader's cursor.
@@ -1016,7 +1119,7 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	}
 	c, t, err := m.proxiedSession(r)
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	q := r.URL.Query()
 	after, err := strconv.ParseInt(firstNonEmpty(q.Get("after"), "0"), 10, 64)
@@ -1031,9 +1134,17 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	// A cursor the daemon cannot replay from is said first, read beside the
+	// feed's opening (pwcodefeedtold.go).
+	var first chan string
+	if after > 0 {
+		first = make(chan string, 1)
+		session, page := c.PWCode.Session, q.Get("page")
+		go func() { first <- m.staleFeedFrame(ctx, t.client, session, page, after) }()
+	}
 	up, err := pwcode.OpenEvents(ctx, t.client, c.PWCode.Session, after)
 	if err != nil {
-		return writeErr(w, asPage(c, err))
+		return m.writeErr(w, asPage(c, err))
 	}
 	defer up.Close()
 	timed := pwcode.Heartbeats(t.client)
@@ -1041,7 +1152,7 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 		// The origin was checked above, against the host the page was sent from.
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
 		Handler: func(ws *websocket.Conn) {
-			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed)
+			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed, first)
 		},
 	}
 	srv.ServeHTTP(hijacker{w}, r)
@@ -1059,8 +1170,9 @@ func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // pipeFeed passes up's frames to ws until either ends: up's own
 // heartbeats are dropped and ws is sent its own every beat. With timed, an
 // up that says nothing for three of its heartbeats is taken as lost, so the
-// view reconnects.
-func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool) {
+// view reconnects. What first gives, where not "", is sent unless one of
+// up's frames was sent before it (then the daemon holds the session).
+func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string) {
 	ws.PayloadType = websocket.TextFrame
 	up.MaxPayloadBytes = 32 << 20
 	ws.MaxPayloadBytes = 4 << 10
@@ -1075,11 +1187,34 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 	}
 	defer stop()
 	var wmu sync.Mutex
+	upSent := false
+	sendLocked := func(s string) error {
+		_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		return websocket.Message.Send(ws, s)
+	}
 	send := func(s string) error {
 		wmu.Lock()
 		defer wmu.Unlock()
-		_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return websocket.Message.Send(ws, s)
+		return sendLocked(s)
+	}
+	sendUp := func(s string) error {
+		wmu.Lock()
+		defer wmu.Unlock()
+		upSent = true
+		return sendLocked(s)
+	}
+	if first != nil {
+		go func() {
+			select {
+			case s := <-first:
+				wmu.Lock()
+				defer wmu.Unlock()
+				if s != "" && !upSent && sendLocked(s) != nil {
+					go stop()
+				}
+			case <-done:
+			}
+		}()
 	}
 	// The view sends nothing; a read ends when it goes.
 	go func() {
@@ -1103,7 +1238,7 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 					continue
 				}
 			}
-			if send(s) != nil {
+			if sendUp(s) != nil {
 				return
 			}
 		}
@@ -1135,6 +1270,17 @@ func apiStatus(err error) int {
 		return ae.Status
 	}
 	return 0
+}
+
+// writeErr is writeErr for a daemon request of this Studio's: piko on the
+// Studio's machine not reached is said in the words a chat says it in
+// (unreachedWords), never by the socket's error, which goes to the log.
+func (m *Module) writeErr(w http.ResponseWriter, err error) error {
+	if site, ok := unreached(err); ok && site == "" && pwssh.Of(err) == nil {
+		m.A.Log.Warn("piko: piko did not answer", "err", err.Error())
+		return writeProblem(w, http.StatusBadGateway, m.unreachedWords("", err))
+	}
+	return writeErr(w, err)
 }
 
 // writeErr answers err as a problem.
@@ -1270,16 +1416,31 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 				return
 			}
 			for _, s := range sessionRows(list) {
-				if o := jsonv.Obj(s); o != nil && shown(o, false, directMachine) {
+				if o := jsonv.Obj(s); o != nil && shown(o, false, directMachine) && !onEndpoint(own[jsonv.String(jsonv.Path(o, "id"))]) {
 					o.Set("machineId", directMachine)
 					nearRows = append(nearRows, o)
 				}
 			}
 		})
 	}
+	// The sessions of chats on an endpoint, from the endpoint daemon
+	// (pwcodeendpointlist.go).
+	onEndpoints := map[string]bool{}
+	for id, c := range own {
+		if onEndpoint(c) {
+			onEndpoints[id] = true
+		}
+	}
+	var endpointRead []*jsonv.Object
+	if len(onEndpoints) > 0 {
+		wg.Go(func() { endpointRead = endpointRows(ctx, onEndpoints) })
+	}
 	wg.Wait()
 	machines = append(append(machines, farMachines...), nearMachines...)
 	rows = append(append(rows, farRows...), nearRows...)
+	for _, o := range endpointRead {
+		rows = append(rows, o)
+	}
 	for _, s := range rows {
 		m.sessionNamed(own[jsonv.String(jsonv.Path(s, "id"))], s)
 	}
@@ -1325,11 +1486,20 @@ func stopped(key string) string {
 	return ""
 }
 
+// pikoGoneNothingRuns is what a Stop says where piko is gone from this
+// computer: nothing of it runs to stop.
+const pikoGoneNothingRuns = "piko is not on this computer any more, so nothing is running."
+
 // stopRefused answers a Stop the session did not take. A reply that had
-// just ended needed none, and that is no error. Otherwise it says that
-// what was to stop was not stopped and may still run, to press its Stop
-// again, and then what piko said, or that it was not reached.
+// just ended needed none, and that is no error. Where piko is gone from
+// this computer nothing runs, and it says so (flagged pikoGone, for the
+// chat's own line). Otherwise it says that what was to stop was not
+// stopped and may still run, to press its Stop again, and then what piko
+// said, or that it was not reached.
 func (m *Module) stopRefused(w http.ResponseWriter, r *http.Request, c *conversations.Conversation, t *pwTarget, key string, err error) error {
+	if pwcode.IsGone(err) {
+		return writeProblemWith(w, http.StatusServiceUnavailable, pikoGoneNothingRuns, "pikoGone", true)
+	}
 	d, gerr := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session)
 	if pwcode.NotStored(gerr) {
 		// The session is gone, as proxyErr then tells the page.

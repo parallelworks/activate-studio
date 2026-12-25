@@ -76,7 +76,7 @@ func BlendHits(fts, names, vec []gufi.SearchHit, limit int) []gufi.SearchHit {
 // one gufi_vt statement each, meaning per library, blended by BlendHits.
 func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q string, limit int, o ScopeOpts) []ScopedHit {
 	failed := func(l libraries.Library, err error, partial bool, what string) {
-		o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + libraries.FailureReason(l, err), Partial: partial})
+		o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + e.failureReason(ctx, l, err), Partial: partial})
 	}
 	const sep = "\x01"
 	nameLimit := o.NameLimit
@@ -254,7 +254,7 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 		i := strings.Index(h.Path, sep)
 		l := byID[h.Path[:i]]
 		h.Path = h.Path[i+1:]
-		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot)}})
+		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot), root: l.IndexRoot}})
 	}
 	return out
 }

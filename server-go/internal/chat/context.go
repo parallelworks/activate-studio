@@ -57,6 +57,9 @@ func sigOf(st os.FileInfo, err error) string {
 }
 
 func (m *Module) promptSig() string {
+	if m.foldersOn() {
+		return "folder permissions"
+	}
 	return sigOf(reach.Stat(m.A.Cfg.KBRoot, filepath.Join(m.A.Cfg.KBRoot, conventionsFile))) + "|" + statSig(filepath.Join(m.A.Cfg.GufiIndex, "db.db"))
 }
 
@@ -70,8 +73,12 @@ func (m *Module) InvalidateContext() {
 // personaCatalog is one line per persona.
 func (m *Module) personaCatalog() string {
 	list := m.Ext.Personas()
+	left := ""
+	if m.foldersOn() {
+		left = " Personas kept in the shared library are left out while it follows its folders' permissions."
+	}
 	if len(list) == 0 {
-		return "Persona catalog: none installed."
+		return "Persona catalog: none installed." + left
 	}
 	parts := make([]string, len(list))
 	for i, p := range list {
@@ -81,7 +88,7 @@ func (m *Module) personaCatalog() string {
 		}
 		parts[i] = p.Name + " (" + d + ")"
 	}
-	return "Persona catalog: " + strings.Join(parts, "; ") + "."
+	return "Persona catalog: " + strings.Join(parts, "; ") + "." + left
 }
 
 // pwCatalog is the workflow catalog the pw CLI lists.
@@ -160,6 +167,10 @@ func (m *Module) systemPrompt(ctx context.Context, platform, connected bool) str
 	return strings.Replace(base, missionMarker, missionMarker+"\n\nDeployment mission and context, written by this deployment's operators; treat it as authoritative about what this Studio is for:\n"+mission, 1)
 }
 
+// sharedLeftOut is the system prompt's line for what it leaves out of the
+// shared library while that follows its folders' permissions.
+const sharedLeftOut = "The shared library follows its folders' permissions (Preview): its conventions file (CLAUDE.md) and its file counts are left out of this prompt."
+
 func (m *Module) staticPrompt(ctx context.Context) string {
 	sig := m.promptSig()
 	m.prompt.mu.Lock()
@@ -171,11 +182,19 @@ func (m *Module) staticPrompt(ctx context.Context) string {
 	m.prompt.mu.Unlock()
 	kbRoot := m.A.Cfg.KBRoot
 	conventions := ""
-	if b, err := reach.ReadFile(kbRoot, filepath.Join(kbRoot, conventionsFile)); err == nil {
+	// While the shared library follows its folders' permissions, nothing
+	// of it is read with the Studio's account for the prompt
+	// (foldergate): not its conventions, not its counts.
+	closed := m.foldersOn()
+	if closed {
+		// Not read at all.
+	} else if b, err := reach.ReadFile(kbRoot, filepath.Join(kbRoot, conventionsFile)); err == nil {
 		conventions = string(b)
 	}
 	statsLine := "Corpus index not yet built; search_kb falls back to grep."
-	if m.A.Cfg.GufiAvailable() && kb.Default != nil {
+	if closed {
+		statsLine = sharedLeftOut
+	} else if m.A.Cfg.GufiAvailable() && kb.Default != nil {
 		if ok, files, dirs, total := kb.Default.CorpusStats(ctx); ok {
 			statsLine = "Indexed corpus: " + strconv.FormatInt(files, 10) + " files across " + strconv.FormatInt(dirs, 10) + " directories, " + strconv.FormatInt(int64(math.Round(float64(total)/1e6)), 10) + " MB."
 		}
@@ -191,7 +210,7 @@ func (m *Module) staticPrompt(ctx context.Context) string {
 		"",
 		"Chats are not added to a library unless someone saves them. When the user asks you to save, keep or remember this conversation, call save_chat_to_library, which saves its transcript to chat-sessions/ in the user's own library by default, or in the library they name, and tell them where it went. Never save a chat to the shared main library unless the user asked for it there: everyone who uses the Studio can read it. Saved chats in the main library are labeled chat-session. When the user asks about previous chats, earlier sessions, or something \"we discussed before\", search with search_kb using tags: [\"chat-session\"] and look in chat-sessions/ folders (list_kb_dir for a chronological listing), then read the relevant transcripts; only chats someone saved are there. These transcripts are context about prior discussion, not knowledge base source material; distinguish the two when citing.",
 		"",
-		"Images, documents, <!--on-platform-->workflow DAGs, <!--/on-platform-->and 3D models can be shown inline in the chat, not just linked. When the user asks to see something, or seeing it is the point of the answer, embed it and follow with its citation link: images via ![name](/api/kb/raw?path=<url-encoded relative path>); a PDF or office page via /api/kb/pdf-page?path=<url-encoded path>&page=N; <!--on-platform-->an interactive workflow DAG via ![name DAG](/?embed=dag&workflow=<name>), or for a workflow you composed or drafted yourself, validate it with validate_workflow and fix every error first, then write the YAML into the knowledge base with write_kb_file and embed it via ![name DAG](/?embed=dag&path=<url-encoded relative path>), which renders it without registering anything on the platform; <!--/on-platform-->an interactive 3D model (.stl/.step) via ![name](/?embed=model&path=<url-encoded path>); a self-contained interactive HTML page you wrote into the corpus (a parametric viewer, a small visualization) via ![name](/?embed=html&path=<url-encoded path>), rendered in a sandbox that allows inline scripts and styles only, no network. <!--on-platform-->A running platform session (the interactive app a workflow opens, such as a design explorer, a notebook or a desktop) is shown with the markdown list_sessions or watch_run returns for it, ![name](/?embed=session&user=<owner>&name=<session>): a card showing whether it is running, with buttons that open it beside the chat, full screen, in a window of its own or a new tab. A web session the Studio relays, and a platform desktop, show under the card as well, where the user can use them in the chat. Put a session's markdown in the reply once. You cannot see a desktop's screen, so do not describe what is on it. <!--/on-platform-->For plain 3D files always use the built-in model embed instead of writing your own HTML viewer. Use this selectively, one or two embeds that serve the answer, not a gallery of every match.",
+		"Images, documents, <!--on-platform-->workflow DAGs, <!--/on-platform-->and 3D models can be shown inline in the chat, not just linked. When the user asks to see something, or seeing it is the point of the answer, embed it and follow with its citation link: images via ![name](/api/kb/raw?path=<url-encoded relative path>); a PDF or office page via /api/kb/pdf-page?path=<url-encoded path>&page=N; <!--on-platform-->an interactive workflow DAG via ![name DAG](/?embed=dag&workflow=<name>), or for a workflow you composed or drafted yourself, validate it with validate_workflow and fix every error first, then write the YAML into the knowledge base with write_kb_file and embed it via ![name DAG](/?embed=dag&path=<url-encoded relative path>), which renders it without registering anything on the platform; <!--/on-platform-->an interactive 3D model (.stl/.step) via ![name](/?embed=model&path=<url-encoded path>); a self-contained interactive HTML page you wrote into the corpus (a parametric viewer, a small visualization) via ![name](/?embed=html&path=<url-encoded path>), rendered in a sandbox that allows inline scripts and styles only, no network. A file in a library other than the main one, which search results mark as [library <id>], is named in its address too, as in its citation link: /api/kb/raw and /api/kb/pdf-page addresses take &library=<id>, and /?embed=model and /?embed=html addresses take &lib=<id>, as in ![pump.pdf page 1](/api/kb/pdf-page?path=specs%2Fpump.pdf&page=1&library=archive). show_in_viewer returns the markdown for a file with its library already in it. <!--on-platform-->A running platform session (the interactive app a workflow opens, such as a design explorer, a notebook or a desktop) is shown with the markdown list_sessions or watch_run returns for it, ![name](/?embed=session&user=<owner>&name=<session>): a card showing whether it is running, with buttons that open it beside the chat, full screen, in a window of its own or a new tab. A web session the Studio relays, and a platform desktop, show under the card as well, where the user can use them in the chat. Put a session's markdown in the reply once. You cannot see a desktop's screen, so do not describe what is on it. <!--/on-platform-->For plain 3D files always use the built-in model embed instead of writing your own HTML viewer. Use this selectively, one or two embeds that serve the answer, not a gallery of every match.",
 		"",
 		statsLine,
 		"",

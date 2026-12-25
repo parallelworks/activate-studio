@@ -59,9 +59,20 @@ type fakeGateway struct {
 	models string
 	// allocations is the X-Allocation of each model call.
 	allocations []string
+	// down drops every connection, as a gateway that is not answering.
+	down bool
 }
 
 func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	down := g.down
+	g.mu.Unlock()
+	if down {
+		if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			c.Close()
+		}
+		return
+	}
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/models"):
 		w.Header().Set("Content-Type", "application/json")

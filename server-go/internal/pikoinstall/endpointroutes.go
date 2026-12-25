@@ -172,15 +172,13 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 			apierr.JSON(w, http.StatusBadRequest, map[string]string{"error": `Nothing was asked for: send {"use": "studio"}.`})
 			return
 		}
-		var e *StudioEndpoint
-		if m.StudioEndpoint != nil {
-			e = m.StudioEndpoint()
-		}
+		now := m.studioReading()
+		e := now.e
 		if e == nil {
 			apierr.JSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "This Studio has no endpoint of its own to give piko: set one in Settings, Model."})
 			return
 		}
-		name, err := m.Hand(r.Context(), *e, b.Name)
+		name, err := m.hand(r.Context(), now, b.Name)
 		if err != nil {
 			apierr.JSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 			return

@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { cpSync, createReadStream, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fillShell, shellOf } from './shell/build'
+import { partRetry } from './shell/partRetry'
 import { dirname, join, normalize, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 
@@ -75,7 +76,7 @@ function shellWorker(): Plugin {
 const SUPPORTED = { 'top-level-await': true, 'logical-assignment': true }
 
 export default defineConfig({
-  plugins: [react(), pdfjsAssets(), novncLicenses(), shellWorker()],
+  plugins: [react(), pdfjsAssets(), novncLicenses(), shellWorker(), partRetry()],
   // The parser loads parseWorkflow.wasm from beside its own module (since
   // 0.6.1). Pre-bundling moves the module into .vite/deps without the
   // file, so dev served the SPA's HTML in its place and the workflow form

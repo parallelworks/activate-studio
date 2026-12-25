@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { lastPikoOffer, PIKO_OFFER_EVENT, pikoOfferReads, readPikoOfferAgain, type PikoOffer } from './pikoOffer'
 import { STUDIO_MACHINE } from './newChatStart'
+import type { KeptImages } from './session/useComposerImages'
 
 /**
  * What the server said of a piko chat on this computer whose piko may be
@@ -116,6 +117,11 @@ export function whileSending<T>(session: string, send: Promise<T>): Promise<T> {
 export function usePikoSending(session: string): boolean {
   return useSyncExternalStore(subscribe, () => sending.has(session))
 }
+
+/** Pictures waiting in a session's box as piko went from this computer,
+ *  and those of a message refused, by session, until its view opens again:
+ *  the chat's line shows them meanwhile (pikoGone.tsx). */
+export const pikoGoneImages: KeptImages = new Map()
 
 /** What is known of a chat: gone where its session or the chat was said
  *  gone, else its session's ask. */

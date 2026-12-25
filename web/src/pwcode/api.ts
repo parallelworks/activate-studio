@@ -40,9 +40,15 @@ function tellPane(): void {
   told = openPane
   feed.send(JSON.stringify({ open: openPane }))
 }
+// This page's own id for itself, on each session feed it opens: a page
+// reopening a feed from a cursor its session's daemon cannot replay from
+// is told so once (server-go chat/pwcodefeedtold.go), and another window
+// with the same cursor is told too.
+const PAGE_ID = Math.random().toString(36).slice(2, 12)
+const withPage = (path: string) => (/\/sessions\/[^/]+\/events\?/.test(path) ? `${path}&page=${PAGE_ID}` : path)
 function openSocket(path: string): WebSocket {
   if (!path.startsWith('/ws/code/sessions')) {
-    const ws = new WebSocket(feedURL(path))
+    const ws = new WebSocket(feedURL(withPage(path)))
     // A session's feed on this computer that closes, having opened, may be
     // piko gone from it: the session is asked once (pikoGoneMark.ts).
     if (path.startsWith(`/ws/code/machines/${STUDIO_MACHINE}/`)) {
@@ -58,6 +64,17 @@ function openSocket(path: string): WebSocket {
   ws.addEventListener('open', () => { if (feed === ws) tellPane() })
   return ws
 }
+// A path with a part left unfilled ({machine} with no machine) reaches no
+// session: it is sent nowhere, and answered here as a refusal the view says
+// in a sentence, as any other.
+export const UNFILLED_PATH = 'This was not sent: the page did not know which machine the session is on. Open the chat again and try once more.'
+pwClient.use({
+  onRequest({ request }) {
+    if (!/[{}]|%7[bd]/i.test(new URL(request.url).pathname)) return undefined
+    return new Response(JSON.stringify({ title: 'Not sent', status: 400, detail: UNFILLED_PATH, code: 'unfilled_path' }), { status: 400, headers: { 'Content-Type': 'application/problem+json' } })
+  },
+})
+
 pwClient.use({
   onRequest({ request }) {
     const url = new URL(request.url)

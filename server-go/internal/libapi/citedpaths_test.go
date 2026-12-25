@@ -2,6 +2,7 @@ package libapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -194,16 +196,44 @@ func TestCitedPathsOnlyInTheViewersLibraries(t *testing.T) {
 	b := newCitedBed(t)
 	ps := []citedAsk{{Path: filepath.Join(b.proj, "run/results.csv")}, {Path: "Runs/run/results.csv"}, {Path: "u-runs:run/results.csv"}, {Path: "results.csv", Also: []citedAlso{{"run/results.csv", "u-runs"}}}}
 	body := citedBody{Paths: ps, Machine: &citedMachine{ID: "m2", Name: "box"}, Cwd: filepath.Join(b.proj, "run")}
-	if got := b.s.citing(body, libraries.ViewerOf("someone-else")).find(t.Context()); len(got) != 0 {
+	if got := b.s.citing(t.Context(), body, libraries.ViewerOf("someone-else")).find(t.Context()); len(got) != 0 {
 		t.Errorf("another person got %v", got)
 	}
-	if got := b.s.citing(body, libraries.Deployment).find(t.Context()); len(got) != 0 {
+	if got := b.s.citing(t.Context(), body, libraries.Deployment).find(t.Context()); len(got) != 0 {
 		t.Errorf("nobody got %v", got)
 	}
 	if n := b.remoteCalls.Load(); n != 0 {
 		t.Errorf("%d connections for a library that is not theirs", n)
 	}
-	if got := b.s.citing(body, libraries.ViewerOf("")).find(t.Context()); len(got) != 4 {
+	if got := b.s.citing(t.Context(), body, libraries.ViewerOf("")).find(t.Context()); len(got) != 4 {
 		t.Errorf("its owner got %v", got)
+	}
+}
+
+// Where the request may not reach the shared library, a path cited there
+// is not found, as one that is not there; the other libraries still are.
+// With the gate's leave, or with the setting off, it is found as before.
+func TestCitedPathsWhereTheSharedLibraryIsClosed(t *testing.T) {
+	b := newCitedBed(t)
+	body := citedBody{Paths: []citedAsk{{Path: "notes.md"}, {Path: "zq-not-there.md"}, {Path: "docs/plan/one.md"}}}
+	closed := foldergate.Close(t.Context(), &foldergate.Refusal{Status: 403, Reason: "closed for the test"})
+	for _, st := range []app.FolderState{app.FoldersOn, app.FoldersNotKnown} {
+		b.s.a.SetFolderState(st)
+		for label, ctx := range map[string]context.Context{"closed": closed, "unmarked": t.Context()} {
+			got := b.s.citing(ctx, body, libraries.ViewerOf("")).find(ctx)
+			if _, ok := got["notes.md"]; ok {
+				t.Errorf("%v %s: a file of the shared library is found: %v", st, label, got)
+			}
+			if _, ok := got["docs/plan/one.md"]; !ok {
+				t.Errorf("%v %s: another library's file is not found: %v", st, label, got)
+			}
+		}
+		if got := b.s.citing(foldergate.Open(t.Context()), body, libraries.ViewerOf("")).find(t.Context()); got["notes.md"].rel == "" {
+			t.Errorf("%v let through: the shared library's file is not found: %v", st, got)
+		}
+	}
+	b.s.a.SetFolderState(app.FoldersOff)
+	if got := b.s.citing(t.Context(), body, libraries.ViewerOf("")).find(t.Context()); len(got) != 2 {
+		t.Errorf("off: got %v, want notes.md and docs/plan/one.md", got)
 	}
 }

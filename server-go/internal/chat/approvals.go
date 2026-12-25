@@ -438,6 +438,10 @@ func (m *Module) attachmentContext(r *http.Request, ids []string) string {
 			blocks = append(blocks, m.spaceAttachmentContext(r, id, lib, rel))
 			continue
 		}
+		if m.foldersOn() {
+			blocks = append(blocks, "[Attachment left out: "+filepath.Base(rel)+" is in the shared library, which follows its folders' permissions (Preview), and is not read for the assistant yet.]")
+			continue
+		}
 		fc, err := readFileContent(m, rel)
 		if err != nil || fc == nil {
 			blocks = append(blocks, "[Attachment not found: "+id+"]")

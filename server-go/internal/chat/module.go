@@ -153,6 +153,7 @@ func New(a *app.App) *Module {
 	m.Tools = goTools{m: m}
 	m.access = *envAccess()
 	m.Ext = extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)
+	m.Ext.LeaveCorpus = a.FolderGateOn
 	m.mcp = mcpclient.New(func() []json.RawMessage { return m.eff().McpServers })
 	m.MCP = remoteTools{m.mcp}
 	m.pf = platform.Of(a)
@@ -380,6 +381,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		Store:         m.Conv,
 		AuthEnabled:   a.Cfg.AuthEnabled,
 		SharedHistory: func() bool { return m.eff().ChatSharedHistory },
+		KeepUnsent:    m.keepUnsent,
 		Held: func(r *http.Request, id string) []conversations.Holder {
 			hs, _ := m.Tools.Held(r, id)
 			return hs

@@ -15,3 +15,16 @@ func canWrite(f string) bool {
 
 // ownSession: a Windows process has no terminal to take.
 func ownSession(*exec.Cmd) {}
+
+// stillRunning is whether process pid is still running.
+func stillRunning(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	p.Release()
+	return true
+}

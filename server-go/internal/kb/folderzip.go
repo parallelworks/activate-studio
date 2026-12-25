@@ -3,6 +3,8 @@ package kb
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
@@ -163,33 +166,109 @@ func (m *Module) zipOrSize(w http.ResponseWriter, r *http.Request, lib Library, 
 
 // sendZip writes files as a zip named name.zip. Once the first byte is
 // sent the status stands, so a file that cannot be read then is left out
-// and the zip is finished without it.
+// and the zip is finished without it. Read as the person (AsPerson), the
+// files are first checked as them in one call on their system, within
+// FirstFileLimit; the zip is refused with the first file's reason where
+// none may be read, and otherwise holds those that open, with a note at
+// its end naming each file left out and why. A failure of the system or
+// the connection, where the file's own failure would say it may not be
+// read or is not there, stops the download there: the files after it are
+// not tried.
 func (m *Module) sendZip(w http.ResponseWriter, r *http.Request, lib Library, name string, files []zipFile) error {
+	open := func(f zipFile) (io.ReadCloser, Library, error) {
+		from := lib
+		if f.lib != nil {
+			from = *f.lib
+		}
+		if f.abs != "" {
+			fh, err := reach.Open(f.root, f.abs)
+			if err != nil {
+				return nil, from, err
+			}
+			return fh, from, nil
+		}
+		_, data, err := LibraryResolver.Download(r, from, f.rel)
+		if err != nil {
+			return nil, from, err
+		}
+		return io.NopCloser(bytes.NewReader(data)), from, nil
+	}
+	personal := lib.AsPerson
+	for _, f := range files {
+		personal = personal || f.lib != nil && f.lib.AsPerson
+	}
+	var first io.ReadCloser
+	var left []string
+	if personal && len(files) > 0 {
+		// firstSaid is what a folder none of whose files open is refused
+		// with: its first file's reason.
+		var firstSaid error
+		said, err := m.filesAsPerson(r, lib, name, files)
+		if err != nil {
+			return err
+		}
+		keep := files[:0:0]
+		for i, f := range files {
+			if said[i] == nil {
+				keep = append(keep, f)
+				continue
+			}
+			if firstSaid == nil {
+				firstSaid = said[i]
+			}
+			left = append(left, f.name+": "+leftOutWhy(said[i]))
+		}
+		files = keep
+		for first == nil && len(files) > 0 {
+			src, from, err := open(files[0])
+			if err == nil {
+				first = src
+				break
+			}
+			if r.Context().Err() != nil {
+				return r.Context().Err()
+			}
+			said := asPersonErr(r, from, notFound(err))
+			if !fileFailure(said) {
+				return said // the system, not the file
+			}
+			if firstSaid == nil {
+				firstSaid = said
+			}
+			left = append(left, files[0].name+": "+leftOutWhy(said))
+			files = files[1:]
+		}
+		if first == nil {
+			return firstSaid
+		}
+	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", contentDisposition(name+".zip"))
 	w.WriteHeader(200)
 	z := zip.NewWriter(w)
-	for _, f := range files {
+	for i, f := range files {
 		if r.Context().Err() != nil {
 			break
 		}
-		var src io.ReadCloser
-		if f.abs != "" {
-			fh, err := reach.Open(f.root, f.abs)
-			if err != nil {
+		src := first
+		if i > 0 || src == nil {
+			var from Library
+			var err error
+			if src, from, err = open(f); err != nil {
+				if !personal {
+					continue
+				}
+				said := asPersonErr(r, from, notFound(err))
+				left = append(left, f.name+": "+leftOutWhy(said))
+				if !fileFailure(said) {
+					// The system, not the file: the rest are not tried.
+					for _, g := range files[i+1:] {
+						left = append(left, g.name+": not tried, as the system stopped answering")
+					}
+					break
+				}
 				continue
 			}
-			src = fh
-		} else {
-			from := lib
-			if f.lib != nil {
-				from = *f.lib
-			}
-			_, data, err := LibraryResolver.Download(r, from, f.rel)
-			if err != nil {
-				continue
-			}
-			src = io.NopCloser(bytes.NewReader(data))
 		}
 		hdr := &zip.FileHeader{Name: f.name, Method: zip.Deflate}
 		if !f.mod.IsZero() {
@@ -204,5 +283,105 @@ func (m *Module) sendZip(w http.ResponseWriter, r *http.Request, lib Library, na
 			break
 		}
 	}
+	if len(left) > 0 {
+		if dst, err := z.Create(leftOutName); err == nil {
+			io.WriteString(dst, "These files are in the folder but could not be read as you, so they are not in this download:\n\n"+strings.Join(left, "\n")+"\n")
+		}
+	}
 	return z.Close()
+}
+
+// FirstFileLimit is how long the check of a download's files as the
+// person may take before the download is refused.
+var FirstFileLimit = 30 * time.Second
+
+// filesAsPerson is, for each of files, why it is left out of a download
+// read as the person before any is tried: nil where it may be read, or
+// is not checked (a file of this server, a library read as the Studio).
+// The files of each library read as the person are checked in one call
+// on their system (FilesAsPerson) within FirstFileLimit; an error is a
+// check that failed, which refuses the download.
+func (m *Module) filesAsPerson(r *http.Request, lib Library, name string, files []zipFile) ([]error, error) {
+	said := make([]error, len(files))
+	if FilesAsPerson == nil {
+		return said, nil
+	}
+	type group struct {
+		lib  Library
+		at   []int
+		rels []string
+	}
+	var groups []*group
+	byRoot := map[string]*group{}
+	for i, f := range files {
+		from := lib
+		if f.lib != nil {
+			from = *f.lib
+		}
+		if f.abs != "" || !from.AsPerson {
+			continue
+		}
+		g := byRoot[from.IndexRoot]
+		if g == nil {
+			g = &group{lib: from}
+			byRoot[from.IndexRoot] = g
+			groups = append(groups, g)
+		}
+		g.at = append(g.at, i)
+		g.rels = append(g.rels, f.rel)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), FirstFileLimit)
+	defer cancel()
+	in := r.WithContext(ctx)
+	for _, g := range groups {
+		got, err := FilesAsPerson(in, g.lib, g.rels)
+		switch {
+		case err == nil && len(got) != len(g.rels):
+			return nil, apierr.New(http.StatusBadGateway, "The files of %s could not be checked as you, so nothing was sent. Try again in a moment.", name)
+		case err == nil:
+		case r.Context().Err() != nil:
+			return nil, r.Context().Err()
+		case ctx.Err() != nil:
+			return nil, apierr.New(http.StatusGatewayTimeout, "The files of %s could not be checked as you within %d seconds, so nothing was sent. Try again in a moment.", name, int(FirstFileLimit/time.Second))
+		default:
+			return nil, err
+		}
+		for j, i := range g.at {
+			switch got[j] {
+			case 'r':
+			case 'd':
+				said[i] = asPersonErr(r, g.lib, Error(http.StatusForbidden, "permission denied"))
+			default:
+				said[i] = asPersonErr(r, g.lib, Error(http.StatusNotFound, "no such file"))
+			}
+		}
+	}
+	return said, nil
+}
+
+// fileFailure is whether said, a reading as the person's sentence, is the
+// file's (it may not be read, it is not there) and not the system's or
+// the connection's.
+func fileFailure(said error) bool {
+	var ae *apierr.Error
+	return errors.As(said, &ae) && (ae.Status == http.StatusForbidden || ae.Status == http.StatusNotFound)
+}
+
+// leftOutName is the note at the end of a zip read as the person that
+// names the files left out of it.
+const leftOutName = "Left out of this download.txt"
+
+// leftOutWhy is why a file was left out of a zip read as the person, from
+// asPersonErr's sentence for it.
+func leftOutWhy(err error) string {
+	var ae *apierr.Error
+	if errors.As(err, &ae) {
+		switch ae.Status {
+		case http.StatusNotFound:
+			return "it is no longer there"
+		case http.StatusForbidden:
+			return "you may not read it"
+		}
+	}
+	return err.Error()
 }

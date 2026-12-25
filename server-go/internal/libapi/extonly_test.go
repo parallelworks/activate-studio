@@ -204,7 +204,7 @@ func TestExtdbPreviewFolderKeepsItsTextInItsShardsAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.s.Reg.CountedForTests()
-		libs, _, err := f.s.Reg.Scope([]string{id}, libraries.ViewerOf(""), "kb")
+		libs, _, err := f.s.Reg.Scope(context.Background(), []string{id}, libraries.ViewerOf(""), "kb")
 		if err != nil || len(libs) != 1 {
 			t.Fatalf("scope: %v %v", libs, err)
 		}

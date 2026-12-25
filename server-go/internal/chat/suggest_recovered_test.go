@@ -15,7 +15,7 @@ func suggestionTexts(t *testing.T, parts ...conversations.Part) []string {
 		{ID: "u1", Role: "user"},
 		{ID: "a1", Role: "assistant", Content: &answer, Parts: parts},
 	}}
-	b, err := json.Marshal(SuggestNext(c))
+	b, err := json.Marshal(SuggestNext(c, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -230,7 +230,8 @@ func TestEndpointOnlySaysWhyPikoDoesNotAnswer(t *testing.T) {
 		if len(e.created) != 0 || f.calls != 0 || studioAsked(gw) != 1 {
 			t.Fatalf("endpoint's made %d; account's asked %d; Studio asked %d\n%s", len(e.created), f.calls, studioAsked(gw), sse)
 		}
-		if note := lastNote(m, c.ID); !strings.Contains(note, "piko for your endpoint did not start") || !strings.Contains(note, "it does not say which process it is") {
+		// Said once: piko for your endpoint, and why it is not used.
+		if note := lastNote(m, c.ID); strings.Count(note, "piko for your endpoint") != 1 || !strings.Contains(note, "piko for your endpoint is not used: it does not say which process it is") {
 			t.Fatalf("note %q", note)
 		}
 	})

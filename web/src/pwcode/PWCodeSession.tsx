@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Button } from '@parallelworks/ui'
 import {
   EffortPicker,
   NoticeBar,
@@ -35,6 +36,7 @@ import { describeError } from './describeError'
 import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
+import { DO_NOT_SEND, PIKO_STARTING, endWait, usePikoStarting, usePikoStartingWhile, watchStart } from './pikoStarting'
 import { canRestart, RestartPWCode } from './platform'
 import { ofMachine, useRefused } from './refused'
 import { type Owed, withEarlier, withoutCarried } from './carried'
@@ -57,11 +59,12 @@ import { type KeptImages, useComposerImages } from './session/useComposerImages'
 import { useFirstMessage } from './session/useFirstMessage'
 import { useQueuedToSession } from './session/queuedToSession'
 import { useTakeHandedBack } from './session/useTakeHandedBack'
+import { type StopNote, type StoppedTurn, stoppedTurnsOf, useKeptRecall, useStopHold, useStopSeen, withStopped } from './session/stoppedTurns'
 import { usePlatformModels } from './session/usePlatformModels'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { useSession } from '../components/PWCodeEngine'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
-import { NotSent, unsentOf, type Unsent } from './session/NotSent'
+import { claimLostCopies, mayBeLost, NotSent, pikoKeptItSilently, Unfinished, unfinishedOf, unsentOf, withoutClaimed, type Unsent } from './session/NotSent'
 import { dismissUnsent, resendThroughStream } from './session/resendUnsent'
 
 import { needsActivate } from '../accounts'
@@ -77,8 +80,9 @@ import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
 import { endpointOf, EndpointStopNotice, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
-import { PIKO_GONE, PikoGoneLine, usePikoGone } from './pikoGone'
-import { askPiko, usePikoSaid, whileSending } from './pikoGoneMark'
+import { useKeptWords, withKeptWords } from './keptWords'
+import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
+import { askPiko, pikoGoneImages, pikoSaid, usePikoSaid, whileSending } from './pikoGoneMark'
 import type { PikoOffer } from './pikoOffer'
 
 export { describeError }
@@ -110,12 +114,15 @@ export function PWCodeSession(props: PWCodeSessionProps) {
  * Install piko where the offer has it), and the composer with what was
  * typed in it, kept by the session's draft key. Nothing is sent to piko
  * and nothing reconnects; a send leaves the words in the box and asks
- * the session once more, and the chat goes on where it answers. The chat's
- * menu stays, where the Studio can answer the chat instead. `asking`: the
- * same, without the line, while the session is asked whether it answers.
+ * the session once more, and the chat goes on where it answers. The
+ * pictures that were to go with the words are shown under the line, kept
+ * to go with them. The chat's menu stays, where the Studio can answer the
+ * chat instead. `asking`: the same, without the line, while the session is
+ * asked whether it answers.
  */
 function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offer, asking }: PWCodeSessionProps & { offer: PikoOffer | null; asking: boolean }) {
   const { record } = useChatMessages(conversationId)
+  const kept = useKeptWhileGone(sessionId)
   const messages = useMemo(() => withoutCarried(record ?? (first ? [{ id: 'pw-first', role: 'user' as const, content: first }] as ChatMessage[] : [])) ?? [], [record, first])
   return (
     <div className="pwcode-session pwcode-session-gone" data-session={sessionId} data-conversation={conversationId}>
@@ -136,7 +143,7 @@ function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offe
             requireModel: false,
             inputLabel: 'Message to this session',
             sendLabel: 'Send',
-            notices: <>{!asking && <PikoGoneLine offer={offer} session={sessionId} conversation={conversationId} />}{notes}</>,
+            notices: <>{!asking && <PikoGoneLine offer={offer} session={sessionId} conversation={conversationId} />}<ComposerImages images={kept.images} onRemove={kept.remove} />{notes}</>,
             settingsLeft: <>{settingsExtra}</>,
           }}
         />
@@ -248,7 +255,7 @@ function storedMessages(list: unknown[] | undefined): ChatMessage[] | undefined 
  *  chat's open first, then read here, since what it says of the messages
  *  not sent may have changed since (a new chat's first message is marked
  *  so once the Studio gives up starting piko, after the chat was read). */
-function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; reread: () => void } {
+function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; unfinished: Unsent | null; lostMaybe: string | null; stopped: StoppedTurn[]; reread: () => void } {
   const [record, setRecord] = useState(() => cachedChat(conversationId))
   const [reads, setReads] = useState(0)
   useEffect(() => {
@@ -263,15 +270,14 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
     if (conversationId) forgetChat(conversationId)
     setReads(n => n + 1)
   }, [conversationId])
-  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), reread }), [record, reread])
+  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), unfinished: unfinishedOf(record?.messages), lostMaybe: mayBeLost(record?.messages), stopped: stoppedTurnsOf(record?.messages), reread }), [record, reread])
 }
-
-/** Pictures waiting in a session's box as piko went from this computer,
- *  by session, until its view opens again. */
-const goneImages: KeptImages = new Map()
 
 /** What a command typed in the composer opens here in place of being sent. */
 const PANELS = ['models', 'claude'] as const
+const NO_CARDS: Unsent[] = []
+// The reply running now, as turnFailure.ts draws it.
+const LIVE = { live: true }
 
 function SessionPane({ conversationId, machine, sessionId, username, notes, settingsExtra, first, onMoved }: PWCodeSessionProps) {
   const [note, setNote] = useState('')
@@ -288,6 +294,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const listed = sessions.data?.sessions?.find(s => s.id === sessionId && s.machineId === machine)
   const read = pwCode.useSessionDetail(machine, sessionId, listed)
   const { data: detail, mutate, fresh } = read
+  // The conversation takes the session from the list, else from its
+  // transcript, which carries no machine for one the Studio reaches itself:
+  // a session not listed (just made, or its daemon ended) sent Stop to an
+  // unfilled machine. It is the machine the session is open on.
+  const detailOn = useMemo(() => detail && !detail.machineId ? { ...detail, machineId: machine } : detail, [detail, machine])
   const machineRead = pwCode.useMachine(machine)
 
   const goalNotice = useGoalNotice()
@@ -296,7 +307,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     machine,
     sessionId,
     sessions: { data: sessions.data, mutate: sessions.mutate },
-    detail: read,
+    detail: { ...read, data: detailOn },
     describeError,
     notify,
     onCleared,
@@ -305,18 +316,27 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     goalNotice,
   })
   const { liveState, transcript, messages, streaming, queued, notice, dismissNotice, showError, addDirs, allowedDirs } = conversation
+  // The words of a reply piko takes back to try its model again stay on
+  // screen while it tries (keptWords.ts).
+  const keptWords = useKeptWords(conversation.onEvent)
+  // A turn stopped before piko's first word: the chat keeps its message,
+  // which then stays there and not in the box (stoppedTurns.ts).
+  const [stop, setStop] = useState<StopNote | null>(null)
+  const clearStop = useCallback(() => setStop(null), [])
+  const onFeed = useStopSeen(keptWords.onEvent, messages, setStop)
 
   const imageNumbers = useRef(0)
   // A subagent's composer closes whenever another conversation is in view.
   const [keptImages] = useState<KeptImages>(() => new Map())
   // piko gone from this computer: the pictures waiting in the box, and
   // those of a message refused, are kept while the chat shows its line, and
-  // come back with the session's view once piko is (pikoGone.tsx).
+  // come back with the session's view once piko is (pikoGone.tsx). Said
+  // gone as the view closes (the line takes its place in the same render
+  // that learns it), not as it was last drawn.
   const said = usePikoSaid(sessionId, conversationId)
-  const keepGone = useRef(false)
-  keepGone.current ||= said === 'gone' || goneImages.has(sessionId)
-  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: keepGone.current ? { in: goneImages, as: sessionId } : undefined, onError: notify })
-  const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, conversation.onEvent)
+  const keepGone = useCallback(() => pikoSaid(sessionId, conversationId) === 'gone', [sessionId, conversationId])
+  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: { in: pikoGoneImages, as: sessionId, when: keepGone }, onError: notify })
+  const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, onFeed)
   const staleFor = useStaleFor(detail, connected)
   const page = usePwCodeComposer({
     api: pwCode,
@@ -336,7 +356,16 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // What is sent keeps this view until it is answered, so what piko gone
   // refuses comes back to this box before the chat's line takes its place.
   const pageSend = page.send
-  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => whileSending(sessionId, pageSend(...a)), [sessionId, pageSend])
+  // One to this computer's piko asks meanwhile whether piko is being
+  // started for it (pikoStarting.ts), which the composer then says.
+  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => whileSending(sessionId, machine === STUDIO_MACHINE ? watchStart(machine, sessionId, pageSend(...a)) : pageSend(...a)), [sessionId, machine, pageSend])
+  const uploads = useSyncExternalStore(composerImages.uploads.subscribe, composerImages.uploads.getSnapshot)
+  usePikoStartingWhile(machine, sessionId, machine === STUDIO_MACHINE && (!!composerImages.taking || uploads.size > 0))
+  const pikoStarting = usePikoStarting(machine, sessionId) && machine === STUDIO_MACHINE
+  // Stop while piko starts ends the wait, as Do not send does: piko's own
+  // Stop waits for the send it would end, which then goes and is stopped.
+  const pageStop = page.turn.stop
+  const stopTurn = useCallback(() => { void (pikoStarting ? endWait(machine, sessionId) : pageStop()) }, [pikoStarting, machine, sessionId, pageStop])
 
   // A subagent is shown in place of the main transcript, as PW Code on the
   // web shows one picked in its status row.
@@ -346,8 +375,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const sessionView = useRef<SessionViewHandle>(null)
   const sendNow = useSendNowProps(page.sendNow, machine)
   useEffect(() => { noteMachineName(machine, page.machineName) }, [machine, page.machineName])
-  // While a subagent shows, what came back waits for the main composer's return.
-  useTakeHandedBack(sessionView, page, { shown: !agent, holdsImages: composerImages.images.length > 0 })
+  const keptRecall = useKeptRecall(page.recall)
   // The message the chat started with, where it is the session's to run.
   const { pending, recall, putBack } = useFirstMessage({
     conversationId,
@@ -355,7 +383,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     read: !!detail || !!read.error,
     open: !!detail && fresh && !!transcript && !state.disabled,
     send: sendHeld,
-    recall: page.recall,
+    recall: keptRecall.recall,
     notify,
   })
   const switcher = useSwitcherState()
@@ -430,7 +458,22 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // Until the session's transcript first arrives, the chat's own record of
   // it (read as this person, chatRecord.ts) is drawn, as before the session
   // view: a first open over a slow relay shows the conversation at once.
-  const { record, owed, unsent, reread } = useChatMessages(conversationId)
+  const { record, owed, unsent, unfinished, lostMaybe, stopped, reread } = useChatMessages(conversationId)
+  // A steer or a queued message piko's daemon lost before it landed is the
+  // chat's own Not sent card's; the view's own copy of it, which no daemon
+  // will take, is not shown as waiting too, nor later as a message.
+  const copiesThere = !!transcript
+  // The view's copies come with its transcript: until it is there (a chat
+  // opened again shows its record's cards first), no card is counted seen.
+  // A message still in this window while its pictures upload never reached
+  // piko's daemon, so no card is of it: none claims it, whatever its words.
+  const going = conversation.unsent
+  const claimed = useMemo(() => {
+    const inWindow = new Set(going.map(u => u.id))
+    const sent = <T extends { id?: unknown }>(list: readonly T[]) => inWindow.size ? list.filter(q => typeof q.id !== 'string' || !inWindow.has(q.id)) : list
+    return claimLostCopies(conversationId ?? sessionKey(sessionId), copiesThere ? unsent : NO_CARDS, sent(queued), sent(messages))
+  }, [conversationId, sessionId, copiesThere, unsent, queued, messages, going])
+  const shownQueued = useMemo(() => withoutClaimed(queued, claimed), [queued, claimed])
   // A message sent here changes the chat's record: one listed as not sent
   // is named sent again (by its Retry, or from the box with its words), and
   // one marked not sent since the record was read shows. It is read anew
@@ -448,6 +491,23 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     if (wasRunning.current && !running) reread()
     wasRunning.current = running
   }, [running, reread])
+  // The chat keeps a stopped turn's reply as its turn ends, which may come
+  // after the record was read anew: the message the stop gave back is held
+  // aside while it is read again, and goes back into the box where the
+  // record does not draw it. While a subagent shows, what came back waits
+  // for the main composer's return.
+  const stopHold = useStopHold({ stop, clear: clearStop, conversationId, sessionId, running, turns: stopped, record, reread, handedBack: page.handedBack, putBack })
+  useTakeHandedBack(sessionView, page, { shown: !agent, holdsImages: composerImages.images.length > 0, hold: stopHold.hold, letGo: stopHold.letGo ? keptRecall.letGoNext : undefined })
+  // The Studio marks a turn piko kept nothing of as the session is read on
+  // the chat's open (with its transcript), which may come after the record
+  // was read: where the record's last turn may be such a one, it is read
+  // once more when the session's transcript first arrives.
+  const lostRead = useRef(false)
+  useEffect(() => {
+    if (!detail || !transcript || lostRead.current) return
+    lostRead.current = true
+    if (lostMaybe) reread()
+  }, [detail, transcript, lostMaybe, reread])
   // A message with files goes through the chat's stream with them; one
   // put away is kept so by the chat. Either way the record is read anew.
   const resend = useCallback(async (m: Unsent) => {
@@ -456,6 +516,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     reread()
     return took
   }, [conversationId, reread])
+  // The last turn did not finish where piko kept its message: Retry sends
+  // the message again, as the Not sent card's does.
+  const retryUnfinished = useCallback((m: Unsent) => (m.files.length ? resend(m) : sendInOrder(m.text)), [resend, sendInOrder])
   const dismiss = useCallback(async (m: Unsent) => {
     if (!conversationId) return false
     const done = await dismissUnsent(conversationId, m.id)
@@ -478,8 +541,25 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const keyOlder = endpoints.models.some(m => m.endpoint === keyEntry && m.olderKey) || endpoints.failed.some(f => f.endpoint === keyEntry && f.olderKey)
   const keyOurs = keyOlder || endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
   const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}) } : undefined), [keyEntry, keyOurs, keyOlder])
-  const shownMessages = useMemo(() => drawnMessages(withoutCarried(stored ?? withEarlier(messages, record, owed)), owner), [stored, messages, record, owed, owner])
-  const shownStreaming = useMemo(() => shownMessage(streaming, owner), [streaming, owner])
+  const kept = keptWords.kept
+  // They belong to the reply running as piko took them back: a turn that
+  // ended without its reply keeps them on that reply, by its id, also once
+  // another turn follows, and nowhere where piko did not keep the reply.
+  const streamingId = streaming?.id
+  const [keptReply, setKeptReply] = useState<{ id: string; text: string } | null>(null)
+  useEffect(() => {
+    if (!streamingId) return
+    if (kept) setKeptReply(was => (was?.id === streamingId && was.text === kept ? was : { id: streamingId, text: kept }))
+    else setKeptReply(was => (was?.id === streamingId ? null : was))
+  }, [streamingId, kept])
+  // The line over the message box says why the last turn did not finish.
+  const endTold = !!(detail && unfinished && !running && pikoKeptItSilently(transcript?.messages, unfinished.text))
+  const shownMessages = useMemo(() => {
+    const list = withoutCarried(stored ?? withStopped(withEarlier(withoutClaimed(messages, claimed), record, owed), stopped))
+    const withKept = keptReply && list ? list.map(m => (m.id === keptReply.id ? withKeptWords(m, keptReply.text) : m)) : list
+    return drawnMessages(withKept, owner, endTold)
+  }, [stored, messages, claimed, record, owed, stopped, owner, keptReply, endTold])
+  const shownStreaming = useMemo(() => shownMessage(withKeptWords(streaming, kept), owner, LIVE), [streaming, kept, owner])
   useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
   // Voice mode's way into this chat (voice/answer.ts): the person's words
   // go out as this composer sends a message, and the reply is read from
@@ -491,7 +571,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
       busy: running,
       messages: shownMessages ?? [],
       send: text => { void sendInOrder(text) },
-      stop: () => { void page.turn.stop() },
+      stop: stopTurn,
     }
     setAnswerer('pwcode', voiceAnswerer.current)
   })
@@ -613,11 +693,18 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               foldEveryRun
               messages={shownMessages}
               streamingMessage={stored ? null : shownStreaming}
-              queuedMessages={queued}
+              queuedMessages={shownQueued}
               canRemoveQueued={conversation.canRemoveQueued}
               queueDelivery={conversation.queueDelivery}
+              // A message whose pictures are still uploading is drawn as
+              // the newest row with "Uploading" under it, and one whose
+              // pictures failed comes back to the box with its warning
+              // (showsUnsent is left false), so no message looks sent
+              // before piko has it.
+              unsent={page.unsent}
+              onRetryUnsent={page.retryUnsent}
               {...sendNow}
-              turn={{ running: page.turn.running, onStop: () => void page.turn.stop(), stopping: page.turn.stopping }}
+              turn={{ running: page.turn.running, onStop: stopTurn, stopping: page.turn.stopping }}
               onSend={sendInOrder}
               addsToTranscript={addsToTranscript}
               onApprovalAnswer={conversation.answerApproval}
@@ -668,6 +755,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   tasks: transcript?.todos,
                 }),
                 notices: <>
+                  {pikoStarting && <NoticeCard testId="piko-starting"><span role="status">{PIKO_STARTING}</span>{' '}<Button size="sm" variant="secondary" onClick={() => { void endWait(machine, sessionId) }}>{DO_NOT_SEND}</Button></NoticeCard>}
                   {screen.untrusted && <NoticeCard tone="warning">{screen.untrusted}</NoticeCard>}
                   {pwUpdate.notice && (
                     <PwUpdateNotice notice={pwUpdate.notice} starting={pwUpdate.starting} onUpdate={pwUpdate.update} onDismiss={pwUpdate.dismiss} />
@@ -677,6 +765,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
                   {detail && <NotSent messages={unsent} send={sendInOrder} resend={resend} dismiss={dismiss} disabled={state.disabled} />}
+                  {detail && unfinished && !running && pikoKeptItSilently(transcript?.messages, unfinished.text) && (
+                    <Unfinished key={unfinished.id} turn={unfinished} retry={retryUnfinished} disabled={state.disabled} />
+                  )}
                   <ComposerImages images={composerImages.images} onRemove={composerImages.remove} />
                   {notes}
                 </>,

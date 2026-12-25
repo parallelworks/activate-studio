@@ -49,7 +49,7 @@ func TestSearchTimeLimitStopsTheLibrary(t *testing.T) {
 	hangOn(t, e, "43.5")
 	e.TimeLimitSec = func() float64 { return 2 }
 	single := libraries.ViewerOf("")
-	both, _, _ := e.Reg.Scope([]string{"u-a,u-b"}, single, "kb")
+	both, _, _ := e.Reg.Scope(context.Background(), []string{"u-a,u-b"}, single, "kb")
 	om := &libraries.Omissions{}
 	var slow []string
 	t0 := time.Now()
@@ -66,7 +66,7 @@ func TestSearchTimeLimitStopsTheLibrary(t *testing.T) {
 	}
 	endsSoon(t, "sleep 43.5")
 
-	one, _, _ := e.Reg.Scope([]string{"u-b"}, single, "kb")
+	one, _, _ := e.Reg.Scope(context.Background(), []string{"u-b"}, single, "kb")
 	om = &libraries.Omissions{}
 	e.SearchScope(context.Background(), one, "report", 10, ScopeOpts{Omitted: om})
 	if items := om.Items(); len(items) != 1 || !items[0].TimeLimit {
@@ -85,7 +85,7 @@ func TestStoppedSearchStopsItsQueries(t *testing.T) {
 		t.Fatal("0 is no limit")
 	}
 	single := libraries.ViewerOf("")
-	one, _, _ := e.Reg.Scope([]string{"u-b"}, single, "kb")
+	one, _, _ := e.Reg.Scope(context.Background(), []string{"u-b"}, single, "kb")
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(2*time.Second, cancel)
 	om := &libraries.Omissions{}

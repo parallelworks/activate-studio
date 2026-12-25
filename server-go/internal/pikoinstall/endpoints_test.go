@@ -105,6 +105,13 @@ func newEndpointBed(t *testing.T, pw string) *endpointBed {
 		"PW_API_KEY": "pwt_studio", "OPENAI_API_KEY": "sk-studio", "STUDIO_SESSION_SECRET": "s",
 	}
 	b.m = &Module{Home: b.home, Base: base, Getenv: func(k string) string { return env[k] }, FindPW: func() string { return pw }}
+	// A change still running when the test ends (one that failed early)
+	// ends before the bed's folders go, not with them gone under it.
+	t.Cleanup(func() {
+		if !b.m.Settled(30 * time.Second) {
+			t.Error("a change of piko's entry ran on past the test")
+		}
+	})
 	return b
 }
 
@@ -781,6 +788,9 @@ func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
 	if !got.Models[0].Ours || got.Models[1].Ours {
 		t.Errorf("ours: %+v", got.Models)
 	}
+	// The limit is short only for the part that waits for it: the parts
+	// after it have the Studio's, as a slow computer can take longer than
+	// a second only to start the stand-in pw.
 	was := ListLimit
 	ListLimit = time.Second
 	t.Cleanup(func() { ListLimit = was })
@@ -794,6 +804,7 @@ func TestEndpointModelsWhereOneDoesNotAnswer(t *testing.T) {
 	if len(got.Models) != 1 || got.Models[0].ID != "inference-server/pin/fixed" || len(got.Failed) != 1 || !strings.Contains(got.Failed[0].Error, "lab.slow.example did not list its models within 1s") {
 		t.Fatalf("slow: %+v", got)
 	}
+	ListLimit = was
 	// piko's list stops whole at an endpoint whose key it cannot read: that
 	// one says how to give it again (in Settings where the Studio gave it,
 	// piko's command where the person added it), the endpoints before it

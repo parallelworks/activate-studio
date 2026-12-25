@@ -11,6 +11,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
@@ -27,7 +28,9 @@ type Service struct {
 
 // New is the service for a Studio.
 func New(a *app.App) *Service {
-	return &Service{A: a, Exts: extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)}
+	exts := extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)
+	exts.LeaveCorpus = a.FolderGateOn
+	return &Service{A: a, Exts: exts}
 }
 
 // Target is a folder as the routes report it.
@@ -76,6 +79,11 @@ func (s *Service) Folder(r *http.Request, id, rel string) (Folder, Target, error
 		return nil, t, err
 	}
 	id = strings.TrimSpace(id)
+	if foldergate.MayNameShared(id) {
+		if err := foldergate.Require(r.Context(), s.A.FolderGateOn()); err != nil {
+			return nil, t, err
+		}
+	}
 	if id == "" || (ok && id == main.ID) {
 		if !ok {
 			return nil, t, apierr.New(409, "the main library is not set up here")

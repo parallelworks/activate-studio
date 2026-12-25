@@ -15,7 +15,8 @@ import {
   withProtocol,
 } from './accessShared'
 import { useAppConfig } from '../config'
-import { type AccountRowId, OPEN_ACCOUNT, SIGN_IN_STOPPED, accountInHash } from '../accounts'
+import { type AccountRowId, OPEN_ACCOUNT, SIGN_IN_STOPPED, accountInHash, needsActivate } from '../accounts'
+import { NeedsActivate } from './NeedsActivate'
 
 /**
  * Settings, Accounts: the connections the Studio makes for the person, in
@@ -424,6 +425,9 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
   // else needs a key.
   const sameEndpoint = endpointStored && (access.models.baseUrl ?? '') === baseUrl.trim().replace(/\/+$/, '')
   const endpointKey = endpointInput.trim() || (sameEndpoint ? '' : local || auth === 'none' ? NO_KEY : null)
+  // An endpoint saved with no key (the no-key marker) has no key of the
+  // person's stored.
+  const keyKept = sameEndpoint && !access.models.noKey
   const canSaveEndpoint = !!baseUrl.trim() && endpointKey !== null
   const typedHost = readPlatformHost(keyHost)
   // What Advanced holds, on its folded line, so a stored endpoint's
@@ -515,7 +519,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
               <div className="key-row">
                 <div className="grow">
                   <Input type="password" aria-label="Endpoint key" value={endpointInput} autoComplete="off"
-                    placeholder={auth === 'none' ? 'No key is sent (Advanced, Key header)' : sameEndpoint ? 'Stored; type a new key to replace it' : local ? 'API key, if the server asks for one' : 'API key'}
+                    placeholder={auth === 'none' ? 'No key is sent (Advanced, Key header)' : keyKept ? 'Stored; type a new key to replace it' : local ? 'API key, if the server asks for one' : 'API key'}
                     onChange={e => setEndpointInput(e.target.value)} />
                 </div>
               </div>
@@ -1015,7 +1019,11 @@ export function SubscriptionsPanel({ platformOrigin, host, credential, onChanged
       )}
       {device && <DeviceCode device={device} what="Connect a ChatGPT plan" onCancel={cancel} />}
       {done && <Callout className="rag-banner" tone="success" live onDismiss={() => setDone('')}>{done}</Callout>}
-      {error && <Callout className="rag-banner" tone={/Could not reach/.test(error) ? 'warning' : 'error'} live>{error}</Callout>}
+      {error && (needsActivate(error)
+        // The platform wants the person's own sign-in, made here (a
+        // credential acting for them was refused): the button opens it.
+        ? <NeedsActivate className="rag-banner">{error}</NeedsActivate>
+        : <Callout className="rag-banner" tone={/Could not reach/.test(error) ? 'warning' : 'error'} live>{error}</Callout>)}
     </div>
   )
 }

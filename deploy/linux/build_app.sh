@@ -60,6 +60,10 @@ PROJECT_ROOT="$(cd "$HERE/../.." && pwd)"
 NAME=build_app
 # shellcheck source=../common/lib.sh
 . "$HERE/../common/lib.sh"
+# download, and a fetch that tries again where a host fails for a moment;
+# it replaces lib.sh's.
+# shellcheck source=../common/download.sh
+. "$HERE/../common/download.sh"
 # shellcheck source=../common/pins.sh
 . "$HERE/../common/pins.sh"
 OUT_DIR="${OUT_DIR:-$HERE/out}"
@@ -200,7 +204,7 @@ mkdir -p "$APP/node/lib"
 echo "Node $NODE_VERSION for Linux x64..."
 NODE_DIST="node-$NODE_VERSION-linux-x64"
 SUMS="$CACHE_DIR/node-$NODE_VERSION-SHASUMS256.txt"
-[ -f "$SUMS" ] || curl -fsSL -o "$SUMS" "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt"
+[ -f "$SUMS" ] || download "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt" "$SUMS" || die "could not fetch SHASUMS256.txt for Node $NODE_VERSION"
 LISTED="$(awk -v f="$NODE_DIST.tar.gz" '$2 == f {print $1}' "$SUMS")"
 [ "$LISTED" = "$NODE_SHA256" ] || die "SHASUMS256.txt lists $LISTED for $NODE_DIST.tar.gz; pinned is $NODE_SHA256"
 fetch "https://nodejs.org/dist/$NODE_VERSION/$NODE_DIST.tar.gz" "$CACHE_DIR/$NODE_DIST.tar.gz" "$NODE_SHA256"

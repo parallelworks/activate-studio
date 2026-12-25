@@ -1,6 +1,7 @@
 package userlibs
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,7 +75,7 @@ func (h *harness) libraryOf(id string) libraries.Library {
 	ix := filepath.Join(h.dir, "ix")
 	reg := libraries.New(libraries.Options{KBRoot: filepath.Join(h.dir, "kb"), IndexBase: ix, GufiIndex: filepath.Join(ix, "gufi", "kb"),
 		GufiBin: filepath.Join(h.dir, "no-local-gufi"), Getenv: func(string) string { return "" }, SSHSite: remote.SSHSite})
-	libs, _, err := reg.Scope([]string{id}, libraries.ViewerOf(""), "kb")
+	libs, _, err := reg.Scope(context.Background(), []string{id}, libraries.ViewerOf(""), "kb")
 	if err != nil || len(libs) != 1 {
 		h.t.Fatalf("scope: %v %v", libs, err)
 	}

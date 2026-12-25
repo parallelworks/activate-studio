@@ -97,6 +97,9 @@ func (m *Module) ownStart(r *http.Request, out *libraryStart) error {
 			return pwErr(409, ae.Message)
 		}
 		m.A.Log.Warn("piko chat here: piko did not answer", "err", err.Error())
+		if _, ok := unreached(err); ok {
+			return pwErr(409, m.unreachedWords("", err))
+		}
 		return pwErr(409, m.notAnswering(""))
 	}
 	if st := jsonv.Obj(here.status); st != nil {
@@ -282,7 +285,7 @@ func (m *Module) startInLibrary(w http.ResponseWriter, r *http.Request) error {
 	}
 	s, err := m.libraryStart(r, strings.TrimSpace(firstNonEmpty(q.Get("library"), libraries.PrimaryID)), q.Get("path"))
 	if err != nil {
-		return writeErr(w, err)
+		return m.writeErr(w, err)
 	}
 	return reqbody.OK(w, reqbody.O("machine", firstNonEmpty(s.machine, directMachine), "machineName", s.name, "folder", s.folder,
 		"library", s.library, "path", s.rel, "file", s.file,

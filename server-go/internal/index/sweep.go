@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/semanticmap"
 )
@@ -124,7 +127,16 @@ func (ix *Indexer) scanKbDirs() Scan {
 // scanKbDirsProgress is scanKbDirs, reporting how many folders the walk has
 // read as it goes.
 func (ix *Indexer) scanKbDirsProgress(progress func(done int)) Scan {
-	s := ScanLatestProgress(ix.P.KBRoot, ix.SkipDirs(), progress)
+	return ix.scanKbDirsUntil(context.Background(), progress)
+}
+
+// scanKbDirsUntil is scanKbDirsProgress, cut short once ctx ends: nothing
+// of such a scan is noted, and it is not to be used.
+func (ix *Indexer) scanKbDirsUntil(ctx context.Context, progress func(done int)) Scan {
+	s := ScanLatestUntil(ctx, ix.P.KBRoot, ix.SkipDirs(), progress)
+	if ctx.Err() != nil {
+		return s
+	}
 	ix.mu.Lock()
 	ix.kbDenied = s.Denied
 	ix.mu.Unlock()
@@ -238,14 +250,85 @@ func (ix *Indexer) sweepSnapshot() (sweepState, Scan) {
 }
 
 func (ix *Indexer) saveSweepState(s sweepState, scan Scan) error {
-	if err := os.MkdirAll(ix.P.IndexBase, 0o755); err != nil {
+	return ix.writeSyncState(sweepWrite(s, LoadCtimes(ix.P.SweepState), scan, nil))
+}
+
+// nextSyncDir holds the sync state of a tree built apart (jobCtx.apart)
+// until the start that puts it in use: kept over the tree in use, it would
+// say that tree has what only the new one has.
+func (ix *Indexer) nextSyncDir() string { return filepath.Join(ix.P.IndexBase, "sync-next") }
+
+// syncFiles are the sync state's files in dir, by their names there, with
+// where the tree in use keeps each.
+func (ix *Indexer) syncFiles(dir string) [][2]string {
+	state := filepath.Join(dir, "sweep-state.json")
+	return [][2]string{
+		{state, ix.P.SweepState},
+		{CtimePath(state), CtimePath(ix.P.SweepState)},
+		{InoPath(state), InoPath(ix.P.SweepState)},
+		{filepath.Join(dir, "index-depth.json"), ix.P.DepthState},
+		{filepath.Join(dir, config.IndexSealName), filepath.Join(ix.P.IndexBase, config.IndexSealName)},
+	}
+}
+
+// saveNextSync keeps the sync state w of the tree being built for tree;
+// with gen, sealed with it at gen (the tree with the folders'
+// permissions, whose mark carries gen once it is built).
+func (ix *Indexer) saveNextSync(tree string, gen int64, w syncWrite) error {
+	d := ix.nextSyncDir()
+	if err := rmTree(d); err != nil {
 		return err
 	}
-	b, _ := s.MarshalJSON()
-	if err := os.WriteFile(ix.P.SweepState, b, 0o644); err != nil {
+	var err error
+	if gen != 0 {
+		err = ix.sealedWrite(d, tree, gen, w)
+	} else {
+		err = w.writePlain(filepath.Join(d, "sweep-state.json"), filepath.Join(d, "index-depth.json"))
+	}
+	if err != nil {
 		return err
 	}
-	return LoadCtimes(ix.P.SweepState).Save(scan, nil)
+	return os.WriteFile(filepath.Join(d, "tree"), []byte(tree+"\n"), posixaccess.OwnFile(0o644))
+}
+
+// settleNextSync, as the server starts, puts in place the sync state of
+// the tree built apart where that tree is the one now in use, and drops it
+// otherwise. The protected tree's, where it cannot all be put in place, is
+// kept for the next start, and this run is not known (notKnownNow): a sync
+// on the state in INDEX_BASE would trust a record that is not the tree's.
+// The seal goes last, so it never comes in without the rest.
+func (ix *Indexer) settleNextSync() {
+	d := ix.nextSyncDir()
+	b, err := os.ReadFile(filepath.Join(d, "tree"))
+	// The protected tree's comes in only where config.ResolveIndex found it
+	// sealed for that tree there; the plain tree's where it is that tree's.
+	mine := ix.inUse.SyncFrom == d
+	if ix.inUse.State == config.IndexOff {
+		mine = err == nil && strings.TrimSpace(string(b)) == ix.P.GufiIndex
+	}
+	if mine {
+		// Both in INDEX_BASE: each file is replaced whole.
+		for _, f := range ix.syncFiles(d) {
+			err := os.Rename(f[0], f[1])
+			if errors.Is(err, fs.ErrNotExist) {
+				err = os.Remove(f[1])
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				ix.Log.Write("index: the sync state of the index now in use could not be put in place: " + err.Error())
+				if ix.inUse.SyncFrom == d {
+					ix.notKnownNow("the record of what the index's syncs have seen could not be put in place: " + err.Error())
+					return
+				}
+			}
+		}
+	} else if ix.inUse.State == config.IndexNotKnown || ix.inUse.Other {
+		// Kept for the start that puts its tree in use: one whose place's
+		// disk is not mounted yet, or after another main folder.
+		return
+	}
+	if err := rmTree(d); err != nil {
+		ix.Log.Write("index: " + err.Error())
+	}
 }
 
 // pendingDepthChange is the depth change the next sync applies; nil when
@@ -261,7 +344,9 @@ func (ix *Indexer) pendingDepthChange(s Settings) *DepthChange {
 		ch = DepthChangeOf(*was, now)
 	}
 	if was == nil || (ch != nil && !ch.Work()) {
-		WriteDepthRecord(ix.P.DepthState, now)
+		if err := ix.writeSyncState(depthWrite(now)); err != nil {
+			ix.Log.Write("index: the depth record could not be written: " + err.Error())
+		}
 	}
 	if ch.Work() {
 		return ch
@@ -288,6 +373,11 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		c.log(fmt.Sprintf("left out: applying %s over the whole folder", ch.Label))
 	} else {
 		c.log(fmt.Sprintf("depth: applying %s (%s) over the whole folder", c.settings.Depth, ch.Label))
+	}
+	if c.mirror != nil {
+		// Built beside and swapped in: its databases are not written in place,
+		// where a new file would not have its folder's permissions yet.
+		return ch, c.buildWholeFolder()
 	}
 	if len(ch.LeftOut) > 0 {
 		if n, found := PruneLeftOut(ix.P.GufiIndex, ch.LeftOut); n > 0 {
@@ -317,7 +407,7 @@ func (c *jobCtx) applyDepthChange() (*DepthChange, error) {
 		return nil, ErrCancelled
 	}
 	ix.afterChange("")
-	return ch, WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes()))
+	return ch, ix.writeSyncState(depthWrite(DepthRecordOf(c.settings, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes())))
 }
 
 func (ix *Indexer) sweepInterval() float64 {
@@ -360,10 +450,40 @@ func (ix *Indexer) runWantedSweep() {
 
 // Sweep is sweep(): re-indexes the folders whose content is newer than the
 // last sync, and applies a change of depth since. Skipped while another
-// index job is running or waiting.
+// index job is running or waiting, and once the Studio's stop has begun,
+// which ends one that runs (syncing).
 func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
+	out := []string{}
+	ix.syncing(ctx, func(ctx context.Context) { out = ix.sweepOnce(ctx, log) })
+	return out
+}
+
+// syncing runs fn, a sync or what comes with it, with ctx ended at the
+// Studio's stop too (cutJobs), which waits for it (waitJobs); false, and fn
+// does not run, once the stop has begun.
+func (ix *Indexer) syncing(ctx context.Context, fn func(ctx context.Context)) bool {
 	ix.mu.Lock()
-	if ix.sweeping || ix.current != nil || len(ix.queue) > 0 {
+	if ix.stopped {
+		ix.mu.Unlock()
+		return false
+	}
+	ix.syncs.Add(1)
+	ix.mu.Unlock()
+	defer ix.syncs.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(ix.removals.context(), cancel)()
+	fn(ctx)
+	return true
+}
+
+func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
+	ix.mu.Lock()
+	if ix.sweeping || ix.access.moved || ix.unknown != "" || ix.current != nil || len(ix.queue) > 0 {
+		ix.mu.Unlock()
+		return []string{}
+	}
+	if err := ix.refusesIndexWork(); err != nil {
 		ix.mu.Unlock()
 		return []string{}
 	}
@@ -389,6 +509,10 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 			go ix.runWantedSweep()
 		}
 	}()
+	if why := ix.treeBehind(); why != "" {
+		ix.treePutBack(why)
+		return []string{}
+	}
 	state := ix.loadSweepState()
 	ctimes := LoadCtimes(ix.P.SweepState)
 	ix.mu.Lock()
@@ -399,13 +523,22 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		ix.status.Scan = nil
 		ix.mu.Unlock()
 	}()
-	scan := ix.scanKbDirsProgress(func(done int) {
+	if ix.FollowsFiles() {
+		ix.gufiInStep(ctx)
+	}
+	// Before the folders are scanned and anything is indexed again, so one
+	// made narrower closes in the index first.
+	stale := ix.mirrorAll(ctx, log)
+	scan := ix.scanKbDirsUntil(ctx, func(done int) {
 		ix.mu.Lock()
 		if ix.status.Scan != nil {
 			ix.status.Scan.Folders = done
 		}
 		ix.mu.Unlock()
 	})
+	if ctx.Err() != nil {
+		return []string{}
+	}
 	rootChanged := false
 	var changed []string
 	for _, rel := range scan.Order {
@@ -413,7 +546,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		if k == "" {
 			k = "."
 		}
-		if state.m[k] < float64(scan.Latest[rel]) || ctimes.Moved(scan, rel) {
+		if state.m[k] < float64(scan.Latest[rel]) || ctimes.Moved(scan, rel) || stale[rel] {
 			if rel == "" {
 				rootChanged = true
 			} else {
@@ -442,7 +575,10 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 	tidy := TextCleanNeeded(ix.P.GufiIndex)
 	if !filesChanged && depth == nil && !tidy {
 		if !ctimes.Recorded() {
-			ctimes.Save(scan, nil)
+			ct, ino := ctimes.encode(scan, nil)
+			if err := ix.writeSyncState(syncWrite{ctime: ct, ino: ino}); err != nil {
+				ix.Log.Write("index: the sync state could not be written: " + err.Error())
+			}
 		}
 		ix.mu.Lock()
 		ix.status.LastChanges = []string{}
@@ -618,11 +754,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 					next.set(rel, state.m[rel])
 				}
 			}
-			b, _ := next.MarshalJSON()
-			if err := os.WriteFile(ix.P.SweepState, b, 0o644); err != nil {
-				return err
-			}
-			if err := ctimes.Save(scan, keepOld); err != nil {
+			if err := ix.writeSyncState(sweepWrite(next, ctimes, scan, keepOld)); err != nil {
 				return err
 			}
 		}
@@ -638,7 +770,7 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 		}
 		if tidy && TextCleanNeeded(ix.P.GufiIndex) {
 			c.with(func(j *IndexJob) { j.Label = "Tidying the indexed text" })
-			dbs, rows, err := CleanIndexedText(ix.P.GufiIndex, c.aborted)
+			dbs, rows, err := CleanIndexedText(ix.P.GufiIndex, c.mirror != nil, c.aborted)
 			if err != nil {
 				return err
 			}
@@ -830,6 +962,46 @@ func SyncSteps(changed []string, hasIndex func(rel string) bool) []SyncStep {
 	return steps
 }
 
+// atStart is what Start does before the sync timer: a swap a stop cut off
+// restored, what turning the permissions on or off left settled, the
+// staging copies of the jobs it cut off set aside and removed in the
+// background, the folder reconciled, the
+// sync state and the depth record primed, links applied, and the launch's
+// build started.
+func (ix *Indexer) atStart(ctx context.Context) {
+	log := ix.Log.Write
+	ix.beginLooking()
+	if back := recoverSwap(ix.P.GufiIndex, swapLeftovers(ix.P.GufiIndex)); back != "" {
+		log(fmt.Sprintf("index: restored the index from %s, a swap that a stop cut off", filepath.Base(back)))
+	}
+	ix.writeRecord()
+	ix.removeLeftover()
+	ix.removeStaging()
+	if err := ix.ReconcileFolder(nil); err != nil {
+		log("index: " + err.Error())
+		if ix.protected && ix.unknown == "" {
+			// What the syncs have seen may be another folder's, or part of
+			// it: a sync would seal it with this tree, and a file closed
+			// meanwhile would not be read again.
+			ix.notKnownNow("the main folders could not be reconciled as the Studio started (" + err.Error() + "), so the record of what the syncs have seen may not be this folder's")
+		}
+	}
+	if !exists(ix.P.SweepState) && ix.unknown == "" {
+		// Never for a protected tree: its state is sealed with it, and one
+		// not there is not of it (config.ResolveIndex).
+		ix.saveSweepState(ix.sweepSnapshot())
+	}
+	if !exists(ix.P.DepthState) && ix.unknown == "" {
+		ix.pendingDepthChange(ix.Settings.Get("kb"))
+	}
+	// First, so it does not wait for a long sync.
+	if err := ix.applyLinks(ctx); err != nil {
+		log("index: links that lead outside the library: " + err.Error())
+	}
+	ix.rebuildAtStart()
+	ix.indexOnLaunch()
+}
+
 // Start is startSweepTimer, run where this process holds the index lock:
 // a swap a stop cut off restored and the staging copies of the jobs it cut
 // off removed, the folder reconciled, the sync state and the depth record
@@ -840,26 +1012,8 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	ix.sweepTimerOn = true
 	ix.mu.Unlock()
 	log := ix.Log.Write
-	if back := recoverSwap(ix.P.GufiIndex, swapLeftovers(ix.P.GufiIndex)); back != "" {
-		log(fmt.Sprintf("index: restored the index from %s, a swap that a stop cut off", filepath.Base(back)))
-	}
-	if gone := ix.removeStaging(); len(gone) > 0 {
-		log(fmt.Sprintf("index: removed the staging copies of jobs a stop cut off: %s", strings.Join(gone, ", ")))
-	}
-	if err := ix.ReconcileFolder(nil); err != nil {
-		log("index: " + err.Error())
-	}
-	if !exists(ix.P.SweepState) {
-		ix.saveSweepState(ix.sweepSnapshot())
-	}
-	if !exists(ix.P.DepthState) {
-		ix.pendingDepthChange(ix.Settings.Get("kb"))
-	}
-	// First, so it does not wait for a long sync.
-	if err := ix.applyLinks(ctx); err != nil {
-		log("index: links that lead outside the library: " + err.Error())
-	}
-	ix.indexOnLaunch()
+	ix.atStart(ctx)
+	go ix.syncing(ctx, ix.openAtStart)
 	wait := func() time.Duration { return time.Duration(max(ix.sweepInterval(), 60) * float64(time.Second)) }
 	ix.mu.Lock()
 	ix.status.SweepIntervalSec = ix.sweepInterval()
@@ -876,29 +1030,42 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 		ix.mu.Lock()
 		ix.status.SweepIntervalSec = sec
 		ix.mu.Unlock()
-		// Again, where a folder could not be written at the start.
-		if err := ix.applyLinks(ctx); err != nil {
-			log("index: links that lead outside the library: " + err.Error())
-		}
-		if sec > 0 && !ix.Running() {
-			ix.Sweep(ctx, log)
-			if afterSweep != nil {
-				afterSweep(ctx, log)
+		ix.syncing(ctx, func(ctx context.Context) {
+			// Again, where a folder could not be written at the start.
+			if err := ix.applyLinks(ctx); err != nil {
+				log("index: links that lead outside the library: " + err.Error())
 			}
-		}
+			if sec > 0 && !ix.Running() {
+				ix.Sweep(ctx, log)
+				if afterSweep != nil && ctx.Err() == nil {
+					afterSweep(ctx, log)
+				}
+			}
+		})
 		t.Reset(wait())
 	}
 }
 
 // stagingName is a copy of the index a job builds before it swaps it in
 // (indexSubtree, indexAlone, buildWholeFolder), named by the job's id, or
-// one removeStaging set aside (".gone").
-var stagingName = regexp.MustCompile(`^(?:inc-(?:alone-)?(\d+)-\d+|gufi\.staging-(\d+))(\.gone)?$`)
+// one set aside (setAside: ".gone", or ".gone-N" where that was taken).
+// One beside a tree outside the index folder begins with a dot
+// (stagingAt); in the index folder none does.
+var stagingName = regexp.MustCompile(`^\.?(?:inc-(?:alone-)?(\d+)-\d+|gufi\.staging-(\d+))(\.gone(?:-\d+)?)?$`)
 
-// removeStaging removes the staging copies in the index folder that no job
-// queued or running here owns, and returns their names.
-func (ix *Indexer) removeStaging() []string {
-	entries, err := os.ReadDir(ix.P.IndexDir)
+// removeStaging sets aside, at once, the staging copies in the index
+// folder that no job queued or running here owns, and removes them in the
+// background (removeAside), so that a large one does not hold the start.
+func (ix *Indexer) removeStaging() {
+	var aside []string
+	for _, dir := range ix.stagingDirs() {
+		aside = append(aside, ix.setAsideIn(dir)...)
+	}
+	ix.removeAside(aside, "the staging copies of jobs a stop cut off")
+}
+
+func (ix *Indexer) setAsideIn(dir string) []string {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -906,12 +1073,13 @@ func (ix *Indexer) removeStaging() []string {
 	// Set aside under the lock: a job that takes an id after the check
 	// builds in a copy of its own.
 	ix.mu.Lock()
+	defer ix.mu.Unlock()
 	for _, e := range entries {
 		m := stagingName.FindStringSubmatch(e.Name())
-		if m == nil || !e.IsDir() {
+		if m == nil || !e.IsDir() || dir == ix.P.IndexDir && strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		p := filepath.Join(ix.P.IndexDir, e.Name())
+		p := filepath.Join(dir, e.Name())
 		if m[3] != "" {
 			aside = append(aside, p)
 			continue
@@ -920,18 +1088,11 @@ func (ix *Indexer) removeStaging() []string {
 		if r := ix.recs[id]; r != nil && (r.pub.State == "queued" || r.pub.State == "running") {
 			continue
 		}
-		if os.Rename(p, p+".gone") == nil {
-			aside = append(aside, p+".gone")
+		if q, err := setAside(p); err == nil {
+			aside = append(aside, q)
 		}
 	}
-	ix.mu.Unlock()
-	var gone []string
-	for _, p := range aside {
-		if rmTree(p) == nil {
-			gone = append(gone, strings.TrimSuffix(filepath.Base(p), ".gone"))
-		}
-	}
-	return gone
+	return aside
 }
 
 // ---- the semantic map, by default ----

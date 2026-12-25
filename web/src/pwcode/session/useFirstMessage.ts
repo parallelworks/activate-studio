@@ -1,13 +1,16 @@
 import type { usePwCodeComposer } from '@parallelworks/piko'
 import type { SessionViewHandle } from '@parallelworks/ui/ai'
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
-import { firstMessage, onFirstMessage, takeFirstMessage } from '../firstMessage'
+import { firstMessage, keepRefused, onFirstMessage, takeFirstMessage } from '../firstMessage'
 
 type Recall = ReturnType<typeof usePwCodeComposer>['recall']
 
 /** How long a session that takes nothing, such as one on a machine gone out
  *  of reach, is waited for before the text goes to its box. */
 const LOCKED_MS = 8_000
+
+/** Said over the box with text the session refused after its view closed. */
+const REFUSED_WHILE_AWAY = 'This message did not reach piko, so it is back in the box. Send it again when you are ready.'
 
 /**
  * The chat's first message, where the Studio left it to the session's view
@@ -29,10 +32,21 @@ export function useFirstMessage({ conversationId, view, read, open, send, recall
 }): { pending: string | undefined; recall: Recall; putBack: (text: string) => void } {
   const first = useSyncExternalStore(onFirstMessage, () => firstMessage(conversationId))
   const back = useRef('')
+  // Refused once the view has closed (another chat opened), the text is
+  // kept with the chat, and back in its box as the view opens again.
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => { shown.current = false }
+  }, [])
   const putBack = useCallback((text: string) => {
+    if (!shown.current && conversationId) {
+      keepRefused(conversationId, text, REFUSED_WHILE_AWAY)
+      return
+    }
     back.current = back.current ? `${back.current}\n\n${text}` : text
     void view.current?.recall()
-  }, [view])
+  }, [view, conversationId])
   const latest = useRef({ send, notify })
   latest.current = { send, notify }
   useEffect(() => {

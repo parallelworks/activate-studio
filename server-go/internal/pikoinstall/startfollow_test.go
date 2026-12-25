@@ -178,7 +178,7 @@ func TestAStartGivesAPendingChangeOnce(t *testing.T) {
 			// Another save noted, and the Studio stopped before it ran.
 			later := lab
 			later.Token = "tok-later"
-			b.m.notePending(true)
+			b.m.notePending()
 
 			// A start that cannot read the endpoint, or has no key: left as
 			// it is, the note kept.

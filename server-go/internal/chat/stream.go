@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -36,6 +38,9 @@ type sseWriter struct {
 	w     http.ResponseWriter
 	f     http.Flusher
 	ended bool
+	// said is that the stream's last word, done or error, was given: the
+	// page takes a stream that ends without it as cut.
+	said bool
 	// tap sees every event, also once the page has gone (liveturn.go).
 	tap func(name string, data []byte)
 }
@@ -68,11 +73,37 @@ func (s *sseWriter) event(name string, data any) {
 	}
 	s.mu.Lock()
 	tap := s.tap
+	if name == "done" || name == "error" {
+		s.said = true
+	}
 	s.mu.Unlock()
 	if tap != nil {
 		tap(name, b)
 	}
 	s.raw("event: " + name + "\ndata: " + string(b) + "\n\n")
+}
+
+// saidEnd is whether the stream gave its last word, done or error.
+func (s *sseWriter) saidEnd() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.said
+}
+
+// lastSrvID is the last id a Studio assistant's reply was given (srvID).
+var lastSrvID atomic.Int64
+
+// srvID is a new id for a Studio assistant's reply, srv- and the time in
+// milliseconds: one later than the last where two come in one millisecond,
+// so no two replies share one.
+func srvID() string {
+	for {
+		last, now := lastSrvID.Load(), time.Now().UnixMilli()
+		next := max(now, last+1)
+		if lastSrvID.CompareAndSwap(last, next) {
+			return "srv-" + strconv.FormatInt(next, 10)
+		}
+	}
 }
 
 func (s *sseWriter) end() {
@@ -105,6 +136,10 @@ type streamBody struct {
 	// Effort is the composer's reasoning effort for this turn; empty
 	// leaves it to the model (and chatTemplateKwargs).
 	Effort *string `json:"effort"`
+	// RetryOf is the failed message of the person's whose Retry, with
+	// messages after it, this turn's message is: a copy at the end of the
+	// chat, which stands for it from now on (conversations.RetriedAs).
+	RetryOf *string `json:"retryOf"`
 	// Engine is the composer's choice of what answers: "pwcode",
 	// "studio", an outside harness's id, or empty for the deployment's (pwcodechat.go).
 	Engine *string `json:"engine"`
@@ -215,6 +250,26 @@ func lastSeg(model string) string {
 }
 
 func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
+	var res *sseWriter
+	err := m.streamTo(w, r, &res)
+	if res == nil {
+		return err
+	}
+	return sayError(res, err)
+}
+
+// sayError says err in the open stream res, where it gave no last word
+// yet: written after it as the route's JSON, the page would read a stream
+// that ended with neither done nor error, and take the reply as cut.
+func sayError(res *sseWriter, err error) error {
+	if err != nil && !res.saidEnd() {
+		res.event("error", reqbody.O("message", apiMessage(err), "kind", "error"))
+	}
+	return nil
+}
+
+// streamTo is stream; *out is the stream once it is open.
+func (m *Module) streamTo(w http.ResponseWriter, r *http.Request, out **sseWriter) error {
 	if !m.known() {
 		m.toNode(w, r, "the viewer is identified by Node")
 		return nil
@@ -256,6 +311,7 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 	w.WriteHeader(200)
 	f, _ := w.(http.Flusher)
 	res := &sseWriter{w: w, f: f}
+	*out = res
 	if f != nil {
 		f.Flush()
 	}
@@ -302,6 +358,14 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			if pwcode.IsGone(err) {
 				out.SetValue("pikoGone", true)
 			}
+			// piko not installed here, or gone from this computer: the
+			// chat offers Install piko in a notice at its top, after it is
+			// opened again too (keepRefused).
+			install := apiMessage(err) == pikoNotInstalled || pwcode.IsGone(err)
+			if install {
+				out.SetValue("install", true)
+			}
+			m.keepRefused(r, convID, &body, said, install)
 			res.event("error", out)
 			return nil
 		}
@@ -310,7 +374,12 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			// answers, and a note after its reply says why (once: the chat
 			// is the Studio assistant's from now on).
 			body.engineNote = note
-			res.event("engine_fallback", reqbody.O("conversationId", convID, "note", note))
+			fell := reqbody.O("conversationId", convID, "note", note)
+			if strings.Contains(note, pikoNotInstalled) {
+				// The chat offers Install piko in a notice at its top.
+				fell.SetValue("install", true)
+			}
+			res.event("engine_fallback", fell)
 		}
 		if convID != "" {
 			outside = m.harnessNamed(engine)
@@ -319,6 +388,9 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			err := m.streamPWCode(r, res, &body, convID)
 			var down *studioToolsError
 			if !errors.As(err, &down) {
+				// What the chat's queue of steers still holds goes with
+				// this answer: kept (pwcodesteers.go).
+				m.keepQueued(r, convID, deref(body.UserMessageID))
 				return err
 			}
 			if c := m.Conv.Get(convID); c != nil && c.PWCode != nil && c.PWCode.Endpoint != "" {
@@ -336,7 +408,13 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	return m.answerOnPast(r, res, convID, func(r *http.Request) error {
+	// A resumed approval goes on with the reply it held, under no message
+	// of the person's.
+	answering := ""
+	if _, isResume := body.Resume.(map[string]any); !isResume {
+		answering = deref(body.UserMessageID)
+	}
+	return m.answerOnPast(r, res, convID, answering, func(r *http.Request) error {
 		if outside != nil {
 			return m.answerHarness(r, res, &body, convID, model, outside)
 		}
@@ -353,11 +431,15 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		m.refreshAccess(r, 15000)
 	}
 	if m.personalRequired(userCred) {
-		res.event("error", reqbody.O("message", m.signInFirstFor(r), "kind", "credential"))
+		said := m.signInFirstFor(r)
+		m.keepRefused(r, convID, &body, said, false)
+		res.event("error", reqbody.O("message", said, "kind", "credential"))
 		return nil
 	}
 	if m.deploymentModelsKey() == "" && userCred == nil && !m.LLM.SidecarConfigured() {
-		res.event("error", reqbody.O("message", m.noCredential(r), "kind", "credential"))
+		said := m.noCredential(r)
+		m.keepRefused(r, convID, &body, said, false)
+		res.event("error", reqbody.O("message", said, "kind", "credential"))
 		return nil
 	}
 
@@ -469,6 +551,13 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 	})
 	if err != nil {
 		m.A.Log.Error("chat stream failed", "err", err.Error())
+		// Nothing was asked: the turn's messages are kept as not sent, so
+		// that a Retry sends them and what waited behind them is kept.
+		for _, id := range turnIDs {
+			if id != "" {
+				m.Conv.MarkUnsentIn(convID, id, deref(body.UserMessageID))
+			}
+		}
 		res.event("error", reqbody.O("message", fmt.Sprintf("The reply failed with an internal error (ref %s).", shortID()), "kind", "error"))
 		return nil
 	}
@@ -620,7 +709,7 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 			"seedMs", timing.seedMs, "firstModelMs", timing.firstModelMs, "perRound", timing.perRound, "totalMs", time.Since(requestStart).Milliseconds(), "finishReason", deref(finishReason))
 		messageID := id
 		if messageID == "" {
-			messageID = "srv-" + strconv.FormatInt(nowMS(), 10)
+			messageID = srvID()
 		}
 		paused := finishReason != nil && *finishReason == "tool_approval"
 		callCount := 0
@@ -685,6 +774,9 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		return nil
 	}
 
+	// A steer the reply refused goes after it, from the page; where the
+	// page went before it could, it is kept (keepRefusedSteers).
+	defer func() { m.keepRefusedSteers(r, convID, cmp.Or(deref(body.UserMessageID), deref(resumedFrom))) }()
 	failErr := m.loop(ctx, r, &loopState{
 		model: model, body: &body, messages: &messages, baseLen: baseLen, callbacks: callbacks, res: res, cites: cites, citedMu: &citedMu, cited: cited,
 		allocation: allocation, userKey: userKey, userBase: userBase, userEndpoint: userEndpoint, finalContent: &finalContent,
@@ -742,6 +834,16 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 			} else if strings.HasPrefix(msg, "gateway ") {
 				userMsg = &msg
 			}
+			if !isAuth && finalContent == "" && len(finalParts) == 0 && m.notAnsweringNow(r, model) {
+				// The chat's model is one the listing keeps as not
+				// answering now (its list or its session could not be
+				// read), no answer came and nothing of the reply was
+				// shown: said by its name, and the chat keeps it. Any
+				// other failure keeps its own words.
+				if why := noAnswer(failErr, un); why != "" {
+					userMsg = sp(lastSeg(model) + " is not answering now (" + why + "). Retry sends the message again.")
+				}
+			}
 			kind := "error"
 			if isAuth {
 				kind = "credential"
@@ -763,6 +865,7 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 			}
 		}
 	}
+	storedID := ""
 	if !recorded {
 		citedMu.Lock()
 		finalContent += cites.Flush()
@@ -777,11 +880,23 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		if ctx.Err() != nil {
 			fr = "stopped"
 		}
+		storedID = srvID()
 		m.Conv.RecordAssistantTurn(convID, conversations.Message{
-			ID: "srv-" + strconv.FormatInt(nowMS(), 10), Role: "assistant", Content: sp(finalContent), ParentID: parent, Timestamp: nowISO(),
+			ID: storedID, Role: "assistant", Content: sp(finalContent), ParentID: parent, Timestamp: nowISO(),
 			Model: finalModel, HasModel: true, Reasoning: finalReasoning, ReasoningDuration: reasoningDur(),
 			TokensUsed: tokensUsed(), Parts: finalParts, FinishReason: fr,
 		})
+	}
+	if !recorded && ctx.Err() != nil {
+		// Stopped (from this page, another, or past replyLimit): the stream
+		// says so, with what was stored, so a page that still reads it, one
+		// whose Stop it was not, ends the reply there rather than taking
+		// it as cut.
+		done := reqbody.O("content", finalContent, "finishReason", "stopped", "model", finalModel)
+		if storedID != "" {
+			done.SetValue("messageId", storedID)
+		}
+		res.event("done", done)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/tryagain"
 )
 
 // TestRealDaemonNoSignIn starts a real pw's code daemon as the Studio
@@ -107,24 +109,27 @@ func fetchRealFile(t *testing.T, host string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := src.Manifest(context.Background())
-	if err != nil {
-		t.Fatalf("the manifest: %v", err)
-	}
+	// Each read tried again where the platform fails for a moment
+	// (internal/tryagain).
+	m := tryagain.Read(t, "the manifest", func() (*pikoinstall.Manifest, error) { return src.Manifest(context.Background()) })
 	name := pikoinstall.BinaryName(runtime.GOOS, runtime.GOARCH)
 	b, err := m.For(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("pw %s from %s: %s, SHA-256 %s", m.ReleaseVersion, host, name, b.SHA256)
-	resp, err := src.Client.Get(src.Base + "/" + name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	resp := tryagain.Read(t, name, func() (*http.Response, error) {
+		resp, err := src.Client.Get(src.Base + "/" + name)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, fmt.Errorf("the platform answered %s", resp.Status)
+		}
+		return resp, nil
+	})
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("%s: %s", name, resp.Status)
-	}
 	dir := t.TempDir()
 	part := filepath.Join(dir, "pw.download")
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o700)

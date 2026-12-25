@@ -47,6 +47,7 @@ func TestSharedStudioModelsAndToolsNeverUseTheDeploymentCredential(t *testing.T)
 // An OpenAI-compatible endpoint the administrator set (a gateway that is
 // not an ACTIVATE platform's) may serve everyone's models.
 func TestSharedStudioMayUseTheAdministratorsEndpointForModels(t *testing.T) {
+	platformFromCLI(t)
 	m, _, _, _ := newTestModule(t, map[string]string{"AUTH_JWKS_URL": "http://127.0.0.1:9/jwks", "OPENAI_BASE_URL": "https://models.example.org/v1"})
 	if m.pf.PlatformGateway() {
 		t.Fatal("no platform here")

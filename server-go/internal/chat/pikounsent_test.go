@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,8 +11,8 @@ import (
 
 // A message of a piko chat that did not reach piko, sent again from the
 // session's view (its Retry there sends its words as the view sends a
-// message), is named sent again: it reads back as not sent, with no error
-// and no Retry, and the view no longer offers it.
+// message), is named sent again: the chat reads back the copy alone, and
+// the record keeps the one not sent, named.
 func TestAMessageNotSentToPikoIsSentAgainFromTheSessionsView(t *testing.T) {
 	f := &fakePW{}
 	m, base := pwModule(t, f, nil)
@@ -28,26 +29,24 @@ func TestAMessageNotSentToPikoIsSentAgainFromTheSessionsView(t *testing.T) {
 	if got := lastSent(f); got != "fail-me alpha" {
 		t.Fatalf("piko was sent %q", got)
 	}
-	read := m.Conv.WithUnanswered(m.Conv.Get(c.ID))
-	n := 0
-	for _, mm := range read.Messages {
-		if mm.Role != "user" || mm.Text() != "fail-me alpha" {
-			continue
+	for name, l := range map[string][]conversations.Message{"read": m.Conv.WithUnanswered(m.Conv.Get(c.ID)).Messages, "record": m.Conv.Get(c.ID).Messages} {
+		n, f1 := 0, false
+		for _, mm := range l {
+			if mm.Role == "user" && mm.Text() == "fail-me alpha" {
+				n++
+				f1 = f1 || mm.ID == "f1" && mm.Unsent && mm.SentAgainAs != ""
+			}
 		}
-		n++
-		if mm.ID == "f1" && (!mm.NotSent || mm.Error != "" || mm.SentAgainAs == "") {
-			t.Errorf("the one not sent reads back: notSent %v, error %q, sent again as %q", mm.NotSent, mm.Error, mm.SentAgainAs)
+		if want := map[string]int{"read": 1, "record": 2}[name]; n != want || f1 != (name == "record") {
+			t.Errorf("the chat's %s holds it %d times, the one not sent named sent again: %v", name, n, f1)
 		}
-	}
-	if n != 2 {
-		t.Fatalf("the chat holds it %d times", n)
 	}
 }
 
 // One with files is sent again through the chat's stream, as the session
 // view's Retry sends it: its words and its files reach piko in one
 // message, at the end of the chat, and the one not sent is named sent
-// again, so it reads back as history.
+// again: the chat reads back the copy alone.
 func TestAMessageWithFilesNotSentToPikoIsSentAgainThroughTheStream(t *testing.T) {
 	f := &fakePW{script: helloTurn}
 	m, base := pwModule(t, f, nil)
@@ -69,14 +68,15 @@ func TestAMessageWithFilesNotSentToPikoIsSentAgainThroughTheStream(t *testing.T)
 		!strings.Contains(f.messages[1], "[Attached file: notes.txt; stored in the knowledge base at uploads/chat/notes.txt]") {
 		t.Fatalf("piko was sent %q", f.messages)
 	}
+	if c := m.Conv.Get(c.ID); !slices.ContainsFunc(c.Messages, func(x conversations.Message) bool { return x.ID == "f1" && x.SentAgainAs == "r1" }) {
+		t.Errorf("the record does not name the one not sent sent again: %+v", c.Messages)
+	}
 	read := m.Conv.WithUnanswered(m.Conv.Get(c.ID))
 	var again *conversations.Message
 	for i, mm := range read.Messages {
 		switch mm.ID {
 		case "f1":
-			if mm.SentAgainAs != "r1" || !mm.NotSent || mm.Error != "" {
-				t.Errorf("the one not sent reads back: sent again as %q, notSent %v, error %q", mm.SentAgainAs, mm.NotSent, mm.Error)
-			}
+			t.Errorf("the one not sent reads back: %+v", mm)
 		case "r1":
 			again = &read.Messages[i]
 		}

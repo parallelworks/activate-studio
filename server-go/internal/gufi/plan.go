@@ -134,6 +134,11 @@ type Planner struct {
 	IndexRoot string
 	// Labels for label conditions.
 	Labels LabelMaps
+	// OneList puts the labelled folders of a label condition in one
+	// literal (a JSON list), for a reading whose literals are hidden
+	// (HideValues): one lookup there, where a lookup for each folder
+	// would pass the 128 KiB Linux allows each argument.
+	OneList bool
 	// Now is the time in seconds the canned "recent" and relative dates
 	// count from; nil is the clock.
 	Now func() int64
@@ -544,10 +549,19 @@ func (p *Planner) filterSQL(f BuilderFilter, labels LabelMaps, fields map[string
 		own := fmt.Sprintf("EXISTS (SELECT 1 FROM xattrs_pwd xt WHERE xt.inode = vrpentries.inode AND CAST(xt.name AS TEXT) = 'user.studio.tags' AND (','||lower(CAST(xt.value AS TEXT))||',') LIKE '%s')", pat)
 		root := p.RootPath()
 		parts := []string{own}
+		var under []string
 		for _, d := range labels.Dirs {
 			if d.Rel != "" && match(d.Tags) {
+				if p.OneList {
+					under = append(under, likeEsc.ReplaceAllString(root+"/"+d.Rel, `\$1`)+"/%")
+					continue
+				}
 				parts = append(parts, fmt.Sprintf(`(%s) LIKE '%s/%%' ESCAPE '\'`, pathExpr, likeEsc.ReplaceAllString(esc(root+"/"+d.Rel), `\$1`)))
 			}
+		}
+		if len(under) > 0 {
+			js, _ := json.Marshal(under)
+			parts = append(parts, fmt.Sprintf(`EXISTS (SELECT 1 FROM json_each('%s') WHERE (%s) LIKE json_each.value ESCAPE '\')`, esc(string(js)), pathExpr))
 		}
 		var kept []string
 		for _, e := range labels.Files {

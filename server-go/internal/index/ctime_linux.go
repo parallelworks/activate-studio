@@ -13,3 +13,11 @@ func ctimeMs(st os.FileInfo) int64 {
 	}
 	return 0
 }
+
+// stampOf is a file's inode and change time, to the nanosecond.
+func stampOf(st os.FileInfo) (ino uint64, ctime int64, ok bool) {
+	if s, ok := st.Sys().(*syscall.Stat_t); ok {
+		return s.Ino, s.Ctim.Nano(), true
+	}
+	return 0, 0, false
+}

@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -468,7 +469,10 @@ func (f *Fleet) Create(in Input, owner *auth.User) (*Agent, error) {
 }
 
 func (f *Fleet) newestMtime(rel string, skip ...string) float64 {
-	if rel == "" {
+	// Read as the Studio, from a poll with no request behind it: not while
+	// the shared library follows its folders' permissions
+	// (internal/foldergate).
+	if rel == "" || foldergate.Require(context.Background(), f.A.FolderGateOn()) != nil {
 		return 0
 	}
 	skipped := map[string]bool{}

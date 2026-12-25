@@ -114,6 +114,8 @@ export function SubagentView({
       queuedMessages={view.queued}
       canRemoveQueued={view.canRemoveQueued}
       queueDelivery={view.queueDelivery}
+      unsent={view.unsent}
+      onRetryUnsent={view.retryUnsent}
       {...sendNow}
       turn={{ running: view.turn.running, onStop: () => void view.turn.stop(), stopping: view.turn.stopping }}
       onSend={(text, _ids, _meta, sent?: MessagePaste[]) => view.send(text, sent)}

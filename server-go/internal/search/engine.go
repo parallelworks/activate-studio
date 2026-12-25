@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -39,6 +40,15 @@ const Delim = gufi.Delim
 
 // Engine holds what a search needs.
 type Engine struct {
+	// personMaps are people's label maps of the shared library
+	// (PersonLabels).
+	personMaps personMapStore
+	// places0 are the places people's walks share (places).
+	placesOnce sync.Once
+	places0    *personPlaces
+	// FoldersOn reports whether the shared library follows its folders'
+	// permissions (internal/foldergate); nil for never.
+	FoldersOn func() bool
 	Reg       *libraries.Registry
 	Keys      libraries.Keys
 	Local     *gufi.Runner
@@ -261,10 +271,24 @@ func (e *Engine) RemoteQuery(ctx context.Context, root string, args []string, su
 		}
 		target = path.Join(t.IndexRoot, s)
 	}
-	args = withThreads(args, e.Pool.Threads(ctx, t.Site, t.Key))
-	r, err := e.RemoteGufi(ctx, t.Site, t.Key, append(append([]string{libraries.GufiTool(t.GufiBin, "")}, args...), target), GufiOpts{})
+	var r remote.Result
+	if t.AsPerson {
+		ctx = remote.AsPersonReading(ctx)
+		r, err = e.personGufi(ctx, t, args, []string{target})
+	} else {
+		args = withThreads(args, e.Pool.Threads(ctx, t.Site, t.Key))
+		r, err = e.RemoteGufi(ctx, t.Site, t.Key, append(append([]string{libraries.GufiTool(t.GufiBin, "")}, args...), target), GufiOpts{})
+	}
 	if err != nil {
 		return "", err
+	}
+	// A GUFI that does not know an option fails (below); an answer that
+	// did not fail is read as the person's whatever its stderr says, which
+	// may name a folder called "unknown option".
+	if t.AsPerson && !(r.Code != 0 && unknownOptionRe.MatchString(r.Stderr)) {
+		if err := e.asPersonRead(ctx, t, target, r, r.Stdout == ""); err != nil {
+			return "", err
+		}
 	}
 	// A GUFI that does not know an option prints its usage on stdout:
 	// that is no answer, so its caller can ask again without it.
@@ -301,9 +325,16 @@ func (e *Engine) RemoteQueryMany(ctx context.Context, roots, args []string) (str
 	}
 	t := ts[0]
 	for _, x := range ts {
-		if e.hostOf(x.Site) != e.hostOf(t.Site) || x.Key != t.Key || x.GufiBin != t.GufiBin {
+		if e.hostOf(x.Site) != e.hostOf(t.Site) || x.Key != t.Key || x.GufiBin != t.GufiBin || x.AsPerson != t.AsPerson {
 			return "", apierr.New(400, "indexes on different hosts cannot share a query")
 		}
+	}
+	if t.AsPerson {
+		// A person's reading is never one walk with another library's.
+		if len(ts) != 1 {
+			return "", apierr.New(400, "a reading as the person is a query of its own")
+		}
+		return e.RemoteQuery(ctx, roots[0], args, "")
 	}
 	args = withThreads(args, e.Pool.Threads(ctx, t.Site, t.Key))
 	cmd := append([]string{libraries.GufiTool(t.GufiBin, "")}, args...)
@@ -478,4 +509,33 @@ func budget(ctx context.Context, d time.Duration) time.Duration {
 		return max(d, 24*time.Hour)
 	}
 	return max(d, time.Duration(ms)*time.Millisecond+10*time.Second)
+}
+
+// foldersOn is FoldersOn's answer, false where it has none.
+func (e *Engine) foldersOn() bool { return e != nil && e.FoldersOn != nil && e.FoldersOn() }
+
+// asPersonRead is nil where a gufi_query of the shared library, read as
+// the person (t.AsPerson), ran to its end and, where it answered nothing
+// (empty), the person may open target's index: an error saying which
+// otherwise. gufi_query exits 0 where it cannot open a folder, so an empty
+// answer is not taken for an empty folder until the top is checked, with
+// nothing but gufi_query.
+func (e *Engine) asPersonRead(ctx context.Context, t *libraries.Target, target string, r remote.Result, empty bool) error {
+	if r.Code != 0 {
+		return apierr.New(502, "gufi_query on %s did not finish (exit %d): %s", remote.SiteName(t.Site), r.Code, lastLine(r.Stderr))
+	}
+	if !empty {
+		return nil
+	}
+	top, err := e.RemoteGufi(ctx, t.Site, t.Key, []string{libraries.GufiTool(t.GufiBin, ""), "-n", "1", "--min-level", "0", "--max-level", "0", "-S", "SELECT 1;", target}, GufiOpts{Timeout: 60 * time.Second, Hide: true})
+	if err != nil {
+		return err
+	}
+	if top.Code != 0 {
+		return e.asPersonRead(ctx, t, target, top, false)
+	}
+	if strings.TrimSpace(top.Stdout) == "" {
+		return apierr.New(403, "Your account on %s may not open this folder.", remote.ShortName(t.Site))
+	}
+	return nil
 }

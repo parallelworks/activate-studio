@@ -257,7 +257,8 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
       {hits && (
         <div className={`search-results card ${sel.size ? 'has-sel' : ''}`}>
           <div className="results-head results-toolbar">
-            <span>{hits.length} result{hits.length === 1 ? '' : 's'}</span>
+            {/* An empty earlier answer is not this search's: it says it is searching. */}
+            <span>{busy && hits.length === 0 ? 'Searching…' : `${hits.length} result${hits.length === 1 ? '' : 's'}`}</span>
             {hits.length > 0 && (
               <span className="results-actions">
                 <Button size="sm" onClick={() => setSel(allSelected ? new Set() : new Set(hits.map(keyOf)))}>
@@ -282,7 +283,7 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
             )}
           </div>
           <OmittedLine omitted={omitted} />
-          {hits.length === 0 && <EmptyState variant="bare" title="No matches." />}
+          {hits.length === 0 && (busy ? <p className="muted pad">Searching…</p> : <EmptyState variant="bare" title="No matches." />)}
           {hits.map(h => (
             <div key={`${h.library?.id ?? ''}/${h.path}`} className={`result-row ${sel.has(keyOf(h)) ? 'multi' : ''}`}
               onClick={() => openInLibrary(p => onOpen(p, findFor(h, refineOpen ? text : q)), h.library?.id, h.path)}>

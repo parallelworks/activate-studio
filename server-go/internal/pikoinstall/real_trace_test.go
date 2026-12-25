@@ -25,6 +25,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/tryagain"
 )
 
 // TestAnEndpointsChatsGoNowhereElse holds the dialog's sentence ("With this
@@ -90,9 +92,16 @@ func fetchPW(t *testing.T) string {
 	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on", "STUDIO_PIKO_PLATFORM_URL": "https://" + host})
 	mux := http.NewServeMux()
 	m.Routes(mux)
-	if w := call(mux, "POST", "/api/piko/install", `{"install":true}`); w.Code != http.StatusAccepted {
-		t.Fatalf("pw: %d %s", w.Code, w.Body)
+	src, err := m.source()
+	if err != nil {
+		t.Fatal(err)
 	}
+	untilRead(t, src, "pw", func() error {
+		if w := call(mux, "POST", "/api/piko/install", `{"install":true}`); w.Code != http.StatusAccepted {
+			return dialogError{w.Code, w.Body.String(), w.Code == http.StatusUnprocessableEntity}
+		}
+		return nil
+	})
 	deadline := time.Now().Add(10 * time.Minute)
 	for p := m.Progress(); p.Phase != PhaseDone; p = m.Progress() {
 		if p.Phase == PhaseFailed || time.Now().After(deadline) {
@@ -127,18 +136,18 @@ func fetchPiko014(t *testing.T) string {
 		}
 		return nil
 	}}
-	r, err := c.Get("https://github.com/parallelworks/piko/releases/download/v0.14.0/piko_0.14.0_linux_" + runtime.GOARCH + ".tar.gz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Body.Close()
-	if r.StatusCode != http.StatusOK {
-		t.Fatalf("piko 0.14.0: %s", r.Status)
-	}
-	b, err := io.ReadAll(io.LimitReader(r.Body, 200<<20))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Tried again where GitHub fails for a moment (internal/tryagain).
+	b := tryagain.Read(t, "piko 0.14.0", func() ([]byte, error) {
+		r, err := c.Get("https://github.com/parallelworks/piko/releases/download/v0.14.0/piko_0.14.0_linux_" + runtime.GOARCH + ".tar.gz")
+		if err != nil {
+			return nil, err
+		}
+		defer r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("GitHub answered %s", r.Status)
+		}
+		return io.ReadAll(io.LimitReader(r.Body, 200<<20))
+	})
 	if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != sum {
 		t.Fatalf("piko 0.14.0's SHA-256 is %s, not %s", got, sum)
 	}

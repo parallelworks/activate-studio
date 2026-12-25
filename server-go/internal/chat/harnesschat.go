@@ -155,7 +155,15 @@ func (m *Module) harnessRoutes(h func(pattern string, fn func(http.ResponseWrite
 		}
 		return reqbody.OK(w, reqbody.O("ok", true, "detail", where))
 	})
-	m.A.OnStop("outside harnesses", func() int { m.stopHarnesses(true); return 0 })
+	// Each harness ends in a goroutine of its own, started with the other
+	// stop hooks; its own stop bounds it (5 s for URSA's dashboard).
+	var ending sync.WaitGroup
+	m.A.OnStopWait("outside harnesses", func() int {
+		for _, e := range m.harnesses {
+			ending.Go(e.h.Stop)
+		}
+		return 0
+	}, ending.Wait)
 	m.A.OnStart("outside harnesses", func(ctx context.Context) {
 		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
@@ -176,11 +184,8 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	ctx, in := r.Context(), h.Info()
 	// The engine was chosen by this rule too; here nothing gets past it.
 	if why := m.harnessBars(user(r), in.Name); why != "" {
+		m.keepRefused(r, convID, body, why, false)
 		res.event("error", reqbody.O("message", why, "kind", "harness"))
-		return nil
-	}
-	fail := func(msg, kind string) error {
-		res.event("error", reqbody.O("message", msg, "kind", kind))
 		return nil
 	}
 	owner := ""
@@ -190,6 +195,13 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	// The person's messages this turn brings are kept, and go to the
 	// harness as one message, in their order a blank line apart.
 	own, kept := m.recordTurn(r, convID, body, owner)
+	// Refused before the harness has the turn: its messages are kept as
+	// not sent, with Retry.
+	fail := func(msg, kind string) error {
+		m.markRefused(convID, deref(body.UserMessageID), kept, msg, false)
+		res.event("error", reqbody.O("message", msg, "kind", kind))
+		return nil
+	}
 	content, _, with := m.together(convID, deref(body.UserMessageID), own, kept)
 	turnIDs := append(with, deref(body.UserMessageID))
 	if strings.TrimSpace(content) == "" {
@@ -247,6 +259,7 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 
 	token, err := m.issueHarnessChatToken(user(r), convID, in.ID)
 	if err != nil {
+		m.markRefused(convID, deref(body.UserMessageID), kept, "", false)
 		return err
 	}
 	self := m.mcpURLs(false)[0]
@@ -345,7 +358,14 @@ func (m *Module) harnessFolder(r *http.Request, id, convID, message string, link
 	if link.Folder != "" {
 		mk := func() error { return os.MkdirAll(link.Folder, 0o755) }
 		if link.Path != "" {
-			mk = func() error { return reach.MkdirAll(m.kbRoot(), link.Folder, 0o755) }
+			mk = func() error {
+				// Where r may not reach the shared library, its folder there
+				// is not made again (foldergate); otherwise as before.
+				if err := m.mainGate(r); err != nil {
+					return err
+				}
+				return reach.MkdirAll(m.kbRoot(), link.Folder, 0o755)
+			}
 		}
 		if err := mk(); err == nil {
 			return nil
@@ -405,7 +425,7 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 		}
 		b.WriteString(scope + "\n\n")
 	}
-	before := contextBetween(c, link.LastMessage, "", turnIDs...)
+	before := contextBetween(c, forHarness, link.LastMessage, "", turnIDs...)
 	if before == "" && b.Len() > 0 {
 		before = "The person's message:\n\n"
 	}

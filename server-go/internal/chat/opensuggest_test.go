@@ -22,7 +22,7 @@ func suggestionsOf(t *testing.T, parts ...conversations.Part) (said []string, op
 		{ID: "u1", Role: "user"},
 		{ID: "a1", Role: "assistant", Content: &answer, Parts: parts},
 	}}
-	b, err := json.Marshal(SuggestNext(c))
+	b, err := json.Marshal(SuggestNext(c, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

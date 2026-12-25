@@ -125,7 +125,7 @@ func (p place) check(rel string) error {
 		}
 	}
 	if !p.space {
-		if _, err := kb.Resolve(rel, p.m.A.Cfg.KBRoot); err != nil {
+		if _, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot); err != nil {
 			return &toolError{err.Error()}
 		}
 	}
@@ -135,7 +135,7 @@ func (p place) check(rel string) error {
 // read is rel's bytes; a missing file is os.ErrNotExist.
 func (p place) read(rel string, max int64) ([]byte, error) {
 	if !p.space {
-		abs, err := kb.Resolve(rel, p.m.A.Cfg.KBRoot)
+		abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +190,7 @@ func (p place) exists(rel string) bool {
 // write puts data at rel whole, making its folder.
 func (p place) write(rel string, data []byte) error {
 	if !p.space {
-		abs, err := kb.Resolve(rel, p.m.A.Cfg.KBRoot)
+		abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
 		if err != nil {
 			return err
 		}
@@ -217,7 +217,7 @@ func (p place) writeNew(rel string, data []byte) error {
 	if p.space {
 		return p.write(rel, data)
 	}
-	abs, err := kb.Resolve(rel, p.m.A.Cfg.KBRoot)
+	abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
 	if err != nil {
 		return err
 	}
@@ -235,7 +235,7 @@ func (p place) mkdirs(dir string) error {
 		return nil
 	}
 	if !p.space {
-		return p.m.ensureFolder(dir)
+		return p.m.ensureFolder(p.r, dir)
 	}
 	// A bucket's folders are the start of its objects' names.
 	if p.lib.Bucket {
@@ -271,10 +271,15 @@ func (p place) reindex(ctx context.Context, rels ...string) int64 {
 
 // images finds a document's images in this library.
 func (p place) images(dir string) docwrite.ImageSource {
-	if !p.space {
-		return libraryImages(p.m.A.Cfg.KBRoot, dir)
-	}
 	main := libraryImages(p.m.A.Cfg.KBRoot, dir)
+	if err := p.m.mainGate(p.r); err != nil {
+		// The shared library's images are not read for this request
+		// (foldergate): a web image or one in a space still is.
+		main = func(string) ([]byte, error) { return nil, err }
+	}
+	if !p.space {
+		return main
+	}
 	return func(ref string) ([]byte, error) {
 		low := strings.ToLower(strings.TrimSpace(ref))
 		if strings.HasPrefix(low, "data:") || strings.HasPrefix(low, "http") || strings.HasPrefix(low, "//") {
@@ -308,7 +313,7 @@ func (p place) lockKey(rel string) string {
 	if p.space {
 		return p.key(rel)
 	}
-	if abs, err := kb.Resolve(rel, p.m.A.Cfg.KBRoot); err == nil {
+	if abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot); err == nil {
 		return abs
 	}
 	return rel
@@ -325,6 +330,9 @@ func (p place) file(rel string) conversations.File {
 // beside this one.
 func (p place) text(rel string, wait time.Duration) (string, string) {
 	if !p.space {
+		if err := p.m.mainGate(p.r); err != nil {
+			return "", err.Error()
+		}
 		return p.m.libraryText(rel, wait)
 	}
 	if p.check(rel) != nil {
@@ -400,7 +408,7 @@ func (m *Module) toolPlace(r *http.Request, ctx ToolCtx, args map[string]any, re
 // folderAt says whether rel is a folder, in the main library or a space.
 func (p place) folderAt(rel string) bool {
 	if !p.space {
-		abs, err := kb.Resolve(rel, p.m.A.Cfg.KBRoot)
+		abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
 		if err != nil {
 			return false
 		}

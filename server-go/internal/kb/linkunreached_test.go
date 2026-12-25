@@ -27,6 +27,9 @@ func (unreachedLinks) Find(*http.Request, links.Place) ([]LinkAt, error) { retur
 func (unreachedLinks) Look(*http.Request, Library, []string) (map[string]LinkStat, bool, error) {
 	return nil, false, &LinkUnreached{Message: "Far could not be read on host-a now. Try again in a moment."}
 }
+func (unreachedLinks) NamesAsPerson(*http.Request, Library, []string) ([]LinkWay, bool, error) {
+	return nil, false, &LinkUnreached{Message: "Far could not be read on host-a now. Try again in a moment."}
+}
 
 // Making a link where the library cannot be looked in answers as opening
 // one does: 502, in words that name nothing in it.

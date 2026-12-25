@@ -18,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsmd"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
@@ -452,5 +453,32 @@ func TestARecordsWatcherEndsWithItsTest(t *testing.T) {
 	s.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d watcher(s) still running once the test's folder was removed", n)
+	}
+}
+
+// A delegation works in the shared library's folder: with the setting on,
+// one is not started, and a finished one's folder is neither listed nor
+// indexed from the poll, which has no request behind it. With the setting
+// off both are as before (TestDelegateToAFolder).
+func TestDelegationReadsNoSharedFolderWithFolderPermissions(t *testing.T) {
+	s, _, root, _ := stand(t)
+	os.MkdirAll(filepath.Join(root, "work"), 0o755)
+	os.WriteFile(filepath.Join(root, "work", "out.md"), []byte("x"), 0o644)
+	rec := &Record{Folder: "work"}
+	s.finish(context.Background(), rec, jsonv.NewObject())
+	if len(rec.Files) == 0 {
+		t.Fatal("setting off: the folder's files were not listed")
+	}
+	for _, st := range []app.FolderState{app.FoldersOn, app.FoldersNotKnown} {
+		s.A.SetFolderState(st)
+		rec := &Record{Folder: "work"}
+		s.finish(context.Background(), rec, jsonv.NewObject())
+		if len(rec.Files) != 0 {
+			t.Errorf("%v: the folder's files were listed: %v", st, rec.Files)
+		}
+		r := httptest.NewRequest("POST", "/api/delegations", nil)
+		if _, err := s.Start(r, Start{Objective: "x", Folder: "work"}); err == nil || !strings.Contains(err.Error(), "folders' permissions") && !strings.Contains(err.Error(), "access setting") {
+			t.Errorf("%v: started: %v", st, err)
+		}
 	}
 }

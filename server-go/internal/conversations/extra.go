@@ -2,6 +2,8 @@ package conversations
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 )
@@ -23,6 +25,18 @@ func keys(ks ...string) keySet {
 	s := keySet{}
 	for _, k := range ks {
 		s[k] = true
+	}
+	return s
+}
+
+// tagKeys is the JSON keys of struct type t's fields, from their tags.
+func tagKeys(t reflect.Type) keySet {
+	s := keySet{}
+	for i := 0; i < t.NumField(); i++ {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			s[name] = true
+		}
 	}
 	return s
 }

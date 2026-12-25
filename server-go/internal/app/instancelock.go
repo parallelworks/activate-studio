@@ -28,9 +28,10 @@ type IndexLock struct {
 	file string
 	port int
 
-	mu    sync.Mutex
-	held  bool
-	other *Holder
+	mu      sync.Mutex
+	held    bool
+	other   *Holder
+	waiting bool
 }
 
 // Holder is the lock file's contents.
@@ -97,6 +98,14 @@ func (l *IndexLock) Acquire(ctx context.Context, log func(string), wait time.Dur
 	}
 	mine, _ := json.Marshal(Holder{PID: me, Port: port, StartedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z")})
 	deadline := time.Now().Add(wait)
+	l.mu.Lock()
+	l.waiting = true
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.waiting = false
+		l.mu.Unlock()
+	}()
 	os.MkdirAll(filepath.Dir(l.file), 0o755)
 	for {
 		h := l.read()
@@ -152,6 +161,14 @@ func (l *IndexLock) set(held bool, other *Holder) {
 }
 
 // Held reports whether this process holds the folder.
+// Waiting reports whether Acquire is still waiting to know whether this
+// process may do the index work.
+func (l *IndexLock) Waiting() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.waiting
+}
+
 func (l *IndexLock) Held() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

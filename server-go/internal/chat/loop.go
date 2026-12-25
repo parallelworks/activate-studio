@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -13,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/docwrite"
@@ -71,8 +71,11 @@ type loopState struct {
 	carried []string
 	// carriedAt is when the turn began.
 	carriedAt time.Time
-	effort    string
-	timing    func(kind string, ms int64, extra string)
+	// steerRefused: a steer did not fit the model's window, so it and each
+	// after it go after the reply.
+	steerRefused bool
+	effort       string
+	timing       func(kind string, ms int64, extra string)
 }
 
 func (st *loopState) readerAllows(name string, names *Names) bool {
@@ -524,6 +527,13 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 	}
 	for iter := 0; iter < maxRounds; iter++ {
 		*st.turnBreak = true
+		specs, err := m.Tools.Specs(r, st.readerTools, st.hasReader, st.platform, st.changes.OK, st.groupList())
+		if err != nil {
+			return err
+		}
+		available := specs.Available
+		selected := orEmptySpecs(specs.Selected)
+		sb, _ := jsonobj.Marshal(selected)
 		for _, s := range m.Conv.TakeSteers(st.convID) {
 			// One this turn carries as a message already: the page posted it
 			// to the reply before, which ended before it got there.
@@ -534,19 +544,22 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 				res.event("steer", reqbody.O("id", s.ID))
 				continue
 			}
-			push(llm.Message{Role: "user", Content: sp("I am adding this while you work; take it into account from here on: " + s.Text)})
+			// Whole, where the model's window has room for it with what
+			// the turn holds; otherwise refused, and the page sends it after
+			// the reply as its own message, whole, with each steer after it.
+			added := llm.Message{Role: "user", Content: sp("I am adding this while you work; take it into account from here on: " + s.Text)}
+			if st.steerRefused || !m.steerFits(*messages, model, jsval.Len(string(sb)), added) {
+				st.steerRefused = true
+				m.Conv.RefuseSteer(st.convID, s)
+				res.event("steer_refused", reqbody.O("id", s.ID, "why", steerTooLong))
+				continue
+			}
+			push(added)
 			note := "\n\n*You added:* " + spaceRunRe.ReplaceAllString(s.Text, " ") + "\n\n"
 			*st.finalContent += note
 			res.event("content", reqbody.O("text", note))
 			res.event("steer", reqbody.O("id", s.ID))
 		}
-		specs, err := m.Tools.Specs(r, st.readerTools, st.hasReader, st.platform, st.changes.OK, st.groupList())
-		if err != nil {
-			return err
-		}
-		available := specs.Available
-		selected := orEmptySpecs(specs.Selected)
-		sb, _ := jsonobj.Marshal(selected)
 		maxTokens := m.fitWindow(*messages, model, jsval.Len(string(sb)))
 		modelStart := time.Now()
 		turn, err := turnWithRetry(payload{model: model, messages: *messages, tools: selected, hasTools: true, maxTokens: maxTokens, kwargs: m.templateKwargsFor(model), effort: st.effort})
@@ -629,10 +642,18 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			notRun := map[int]*Outcome{}
 			for i, tc := range calls {
 				name := tc.Function.Name
+				// The shared library's gate first: what runs before the
+				// tool (where it writes, its card) answers nothing it
+				// would not (foldergate).
+				gr, _, refused := m.gateCall(r, name, tc.Function.Arguments, toolCtx())
+				if refused != nil && (name == "write_kb_file" || names.AsksFirst[name]) {
+					notRun[i] = refused
+					continue
+				}
 				// A new file whose library is not clear waits for the
 				// person to say where (where.go).
 				if name == "write_kb_file" && held == nil && st.convID != "" && st.kbChanges.OK && st.readerAllows(name, names) {
-					if d := m.writeAsks(r, toolCtx(), tc.Function.Arguments); d != nil {
+					if d := m.writeAsks(gr, toolCtx(), tc.Function.Arguments); d != nil {
 						held, heldWhere = &heldCall{i, name, json.RawMessage(tc.Function.Arguments), tc.Function.Arguments}, d
 						continue
 					}
@@ -659,7 +680,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 					notRun[i] = &Outcome{Result: why, Summary: "not run", Failed: true}
 					continue
 				}
-				prep, err := m.Tools.Prepare(r, name, tc.Function.Arguments, deref(st.changeKey))
+				prep, err := m.Tools.Prepare(gr, name, tc.Function.Arguments, deref(st.changeKey))
 				if err != nil {
 					return err
 				}
@@ -792,7 +813,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			}
 			if held != nil && st.viewer != nil && st.convID != "" {
 				id := parts[held.i].ID
-				messageID := "srv-" + strconv.FormatInt(time.Now().UnixMilli(), 10)
+				messageID := srvID()
 				turnMsgs := append([]llm.Message{}, (*messages)[st.baseLen:]...)
 				in := map[string]any{
 					"conversationId": st.convID, "messageId": messageID, "toolCallId": id, "tool": held.tool, "canonical": held.canonical,
@@ -1520,9 +1541,27 @@ func carriedSteer(began, at time.Time) bool {
 	return !at.IsZero() && d < steerWithin && d > -steerWithin
 }
 
+// steerTooLong is why a steer was refused, which the page shows.
+const steerTooLong = "This message is too long to add to the reply while it works, so it is sent as its own message when the reply ends."
+
+// steerFits: the model has room in its window for a steer (added) with
+// what the turn holds, once that is trimmed as a round trims it
+// (fitWindow), with the tools (overheadChars) and the least a reply needs.
+// A model whose window the Studio does not know takes it, as it takes a
+// message of any length.
+func (m *Module) steerFits(messages []llm.Message, model string, overheadChars int, added llm.Message) bool {
+	window := m.windowFor(model)
+	if window == 0 {
+		return true
+	}
+	trial := append(slices.Clone(messages), added)
+	m.fitWindow(trial, model, overheadChars)
+	overhead := int(math.Ceil(float64(overheadChars)/3)) + 512
+	return estimateTokens(trial) <= window-minCompletionTokens-overhead
+}
+
 // sameSteer is whether a steer's text is the message text: the steer is
-// the message trimmed, cut at 4000 characters.
+// the message trimmed.
 func sameSteer(text, steer string) bool {
-	t := strings.TrimSpace(text)
-	return t == steer || utf8.RuneCountInString(steer) == 4000 && strings.HasPrefix(t, steer)
+	return strings.TrimSpace(text) == steer
 }

@@ -27,6 +27,7 @@ import { TargetIcon, addChoices, firstTarget, targetKey, targetMenu, targetName,
 import { useCheck } from './useCheck'
 import { knowSystems } from '../machines'
 import { clusterDiskFate, lastingWhy, storageFolderFor, useCloudHome, useMyFolder } from '../cloudHome'
+import { PartBoundary } from './PartBoundary'
 
 export type { AddOptions } from './addLibraryTarget'
 
@@ -260,9 +261,9 @@ function FolderField({ place, sshOptions, value, empty, label, anew, onPick }: {
     </button>
   )
   return (
-    <Suspense fallback={trigger}>
+    <PartBoundary inline><Suspense fallback={trigger}>
       <FolderChoice place={place} sshOptions={sshOptions} value={value} label={label} trigger={trigger} anew={anew} onPick={onPick} />
-    </Suspense>
+    </Suspense></PartBoundary>
   )
 }
 
@@ -273,10 +274,10 @@ function PathOption({ label, description, placeholder, place, value, onChange }:
   return (
     <div className="lib-path-option">
       <Input label={label} hint="optional" size="sm" mono spellCheck={false} placeholder={placeholder} description={description} value={value} onChange={e => onChange(e.target.value)} />
-      <Suspense fallback={null}>
+      <PartBoundary inline><Suspense fallback={null}>
         <FolderChoice place={place} value={value} label={`Choose the ${label.toLowerCase()}`} anew onPick={onChange}
           trigger={<button type="button" className="code-chip" aria-label={`Browse for the ${label.toLowerCase()}`}><FolderIcon aria-hidden className="code-chip-icon" />Browse</button>} />
-      </Suspense>
+      </Suspense></PartBoundary>
     </div>
   )
 }
@@ -605,10 +606,10 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
               ? 'An empty or new folder, outside the folder to index.' : 'Where the index is written, closed to other accounts.')}>
               <div className="lib-review-row lib-index-folder">
                 <Input size="sm" mono spellCheck={false} aria-label="Index folder" placeholder={check.busy ? 'Finding where it goes…' : ''} value={indexDir} onChange={e => set({ indexRoot: e.target.value })} />
-                <Suspense fallback={null}>
+                <PartBoundary inline><Suspense fallback={null}>
                   <FolderChoice place={target!} sshOptions={sshOptions} value={indexDir} label="Choose the index folder" anew onPick={p => set({ indexRoot: p })}
                     trigger={<button type="button" className="code-chip" aria-label="Browse for the index folder"><FolderIcon aria-hidden className="code-chip-icon" />Browse</button>} />
-                </Suspense>
+                </Suspense></PartBoundary>
                 {form.indexRoot && <Button size="sm" variant="ghost" onClick={() => set({ indexRoot: '' })}>Use the default</Button>}
               </div>
             </Field>

@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -50,6 +52,52 @@ func (m *Module) lib(r *http.Request, b body) (Library, error) {
 	return m.libByID(r, id)
 }
 
+// SharedAsPerson is the shared library as the person in r reads it (set by
+// the libraries track): on their system, through their own session, or an
+// error that says what they lack. Used while the shared library follows
+// its folders' permissions, for a read the route table built for it.
+var SharedAsPerson func(r *http.Request, lib Library) (Library, error)
+
+// FilesAsPerson is, for each of rels in lib read as the person in r, a
+// verdict as search.FilesAs gives it ('r' a file they may read, 'o' a
+// folder they may open, 'd' closed, 'm' not there), from one call on their
+// system (set by the libraries track). It is for downloads alone (a
+// folder's zip), where what is then sent is read as the person too: its
+// verdicts are the person's account's word, and nothing the Studio holds
+// is unlocked by them (foldergate's rule; TestFilesAsIsForDownloadsAlone).
+var FilesAsPerson func(r *http.Request, lib Library, rels []string) (string, error)
+
+// AsPersonErr says, for a reading of the shared library as the person,
+// which of the things it needs failed and what to do (set by the libraries
+// track); nil leaves errors as they are.
+var AsPersonErr func(r *http.Request, lib Library, err error) error
+
+func asPersonErr(r *http.Request, lib Library, err error) error {
+	if err == nil || !lib.AsPerson || AsPersonErr == nil {
+		return err
+	}
+	return AsPersonErr(r, lib, err)
+}
+
+// sharedFor is the shared library for r: the person's reading of it where
+// r is a read built for that (foldergate.ReadsAsPerson), else lib as the
+// Studio reads it, for the request's viewer. A read that should be the
+// person's and cannot be is refused, never answered as the Studio reads.
+func (m *Module) sharedFor(r *http.Request, lib Library) (Library, error) {
+	if !m.A.FolderGateOn() || !foldergate.ReadsAsPerson(r.Context()) {
+		return ForRequest(r, lib), nil
+	}
+	if SharedAsPerson == nil {
+		return Library{}, Error(503, "The shared library cannot be read as you on this Studio.")
+	}
+	l, err := SharedAsPerson(r, lib)
+	if err != nil {
+		return Library{}, err
+	}
+	l.AsPerson, l.Primary, l.SourceRoot, l.Writable = true, true, "", false
+	return l, nil
+}
+
 // libByID is getLibrary(id) for the request's viewer.
 func (m *Module) libByID(r *http.Request, id string) (Library, error) {
 	lib, ok, err := m.Libs.Get(id)
@@ -57,6 +105,14 @@ func (m *Module) libByID(r *http.Request, id string) (Library, error) {
 		return Library{}, err
 	}
 	if ok {
+		if lib.Primary {
+			// Where the request may not reach the shared library
+			// (foldergate), this is where it would.
+			if err := foldergate.Require(r.Context(), m.A.FolderGateOn()); err != nil {
+				return Library{}, err
+			}
+			return m.sharedFor(r, lib)
+		}
 		return ForRequest(r, lib), nil
 	}
 	if LibraryResolver != nil {
@@ -83,6 +139,17 @@ func (m *Module) allLibs(r *http.Request) ([]Library, error) {
 		libs = m.Libs.ScopeAll()
 	}
 	for i := range libs {
+		if libs[i].Primary {
+			if err := foldergate.Require(r.Context(), m.A.FolderGateOn()); err != nil {
+				return nil, err
+			}
+			l, err := m.sharedFor(r, libs[i])
+			if err != nil {
+				return nil, err
+			}
+			libs[i] = l
+			continue
+		}
 		libs[i] = ForRequest(r, libs[i])
 	}
 	return libs, err
@@ -239,11 +306,54 @@ func (k *remoteStats) save(file string) {
 	os.WriteFile(file, buf, 0o644)
 }
 
+// AsPersonCacheKey is search's Engine.AsPersonCacheKey: for the shared
+// library read as the person, the index's place there and true once their
+// key is found, or an error; set by the server.
+var AsPersonCacheKey func(root string) (string, bool, error)
+
+// AsPersonTTL is how long counts read as the person are kept.
+const AsPersonTTL = 90 * time.Second
+
 // remoteCorpus is corpusStats for a library on another system: counted
-// there in one aggregate, kept until its index is built again.
+// there in one aggregate, kept until its index is built again. Read as the
+// person, the counts are kept here only, 90 seconds, after their key is
+// found: never in remote-stats.json.
 func (m *Module) remoteCorpus(ctx context.Context, indexRoot string, args []string) (corpus, error) {
 	if LibraryResolver == nil {
 		return corpus{}, nil
+	}
+	if AsPersonCacheKey != nil {
+		where, person, err := AsPersonCacheKey(indexRoot)
+		if err != nil {
+			return corpus{}, err
+		}
+		if person {
+			key := indexRoot + "\x00" + where
+			m.stats.mu.Lock()
+			hit, ok := m.stats.m[key]
+			m.stats.mu.Unlock()
+			if ok && time.Since(hit.at) < AsPersonTTL {
+				return hit.c, nil
+			}
+			stdout, err := LibraryResolver.Aggregate(ctx, indexRoot, args)
+			if err != nil {
+				return corpus{}, err
+			}
+			c := parseCorpus(stdout)
+			m.stats.mu.Lock()
+			if m.stats.m == nil {
+				m.stats.m = map[string]struct {
+					at time.Time
+					c  corpus
+				}{}
+			}
+			m.stats.m[key] = struct {
+				at time.Time
+				c  corpus
+			}{time.Now(), c}
+			m.stats.mu.Unlock()
+			return c, nil
+		}
 	}
 	file := m.remoteStatsFile()
 	keptRemote.mu.Lock()
@@ -317,6 +427,11 @@ func (m *Module) remoteTree(r *http.Request, lib Library, rel string, showHidden
 		if (showHidden || !HiddenName(e.Name)) && !staging.Name(e.Name) && (showHidden || !m.ownInSpace(r, lib, e)) {
 			out = append(out, e)
 		}
+	}
+	// The shared library read as the person takes no label kept by the
+	// Studio for a path their account listed (foldergate's rule).
+	if lib.AsPerson {
+		return out, nil
 	}
 	kept := m.Tags.Library.Map(lib.StateKey())
 	if len(kept) == 0 {

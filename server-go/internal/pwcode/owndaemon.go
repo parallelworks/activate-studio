@@ -178,7 +178,7 @@ func (s *Service) dialAt(ctx context.Context, at place) (net.Conn, error) {
 func (s *Service) dialCheckedAt(ctx context.Context, at place) (net.Conn, error) {
 	conn, err := s.dialCheckedOnce(ctx, at)
 	var ee *EndpointDaemonError
-	if at == endpoints && errors.As(err, &ee) && ee.Why == whyUnread {
+	if at == endpoints && errors.As(err, &ee) && ee.Why == whyUnread && !noStart(ctx) {
 		// An endpoint daemon found running whose environment cannot be
 		// read is stopped and started again once (endpointours.go).
 		if _, err = s.EnsureEndpoint(ctx); err == nil {
@@ -190,7 +190,7 @@ func (s *Service) dialCheckedAt(ctx context.Context, at place) (net.Conn, error)
 
 func (s *Service) dialCheckedOnce(ctx context.Context, at place) (net.Conn, error) {
 	conn, err := s.dialAt(ctx, at)
-	if at == endpoints && notRunning(err) {
+	if at == endpoints && notRunning(err) && !noStart(ctx) {
 		if _, err = s.EnsureEndpoint(ctx); err == nil {
 			conn, err = s.dialAt(ctx, at)
 		}
@@ -200,7 +200,7 @@ func (s *Service) dialCheckedOnce(ctx context.Context, at place) (net.Conn, erro
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	conn.SetDeadline(time.Now().Add(answerWait))
 	st, err := statusOn(conn, bufio.NewReader(conn))
 	if err == nil {
 		conn.SetDeadline(time.Time{})
@@ -287,7 +287,8 @@ func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 	}
 	st, err := s.startOwn(ctx)
 	s.ownFailed, s.ownFailedAt = nil, time.Time{}
-	if err != nil && ctx.Err() == nil && !IsGone(err) {
+	// One that stalled may answer in a moment: it is asked again then.
+	if err != nil && ctx.Err() == nil && !IsGone(err) && !Stalled(err) {
 		s.ownFailed, s.ownFailedAt = err, time.Now()
 		if s.ownLog != nil {
 			s.ownLog.Warn("piko: the Studio's own did not start", "err", err.Error())
@@ -346,8 +347,9 @@ func (s *Service) listBoth(ctx context.Context, route string, timeout time.Durat
 		return theirs, err
 	}
 	if err != nil {
+		// Not reached, or not there as pw is gone (gone): passed over.
 		var de *DaemonError
-		if OnAnotherPlatform(err) == nil && !(errors.As(err, &de) && de.Unreached) {
+		if OnAnotherPlatform(err) == nil && !(errors.As(err, &de) && (de.Unreached || de.Gone)) {
 			return nil, err
 		}
 		return ours, nil

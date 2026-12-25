@@ -28,10 +28,16 @@ const selectionTTL = 5 * time.Minute
 
 // selection is a listed selection waiting for its download.
 type selection struct {
-	owner   string
-	name    string
-	files   []zipFile
-	expires time.Time
+	owner string
+	// shared: a file of the shared library is in it (foldergate).
+	shared bool
+	// sharedHere: one of them is read on this host, with the Studio's
+	// account, as before the shared library followed its folders'
+	// permissions.
+	sharedHere bool
+	name       string
+	files      []zipFile
+	expires    time.Time
 }
 
 type selections struct {
@@ -203,7 +209,12 @@ func (m *Module) downloadItems(w http.ResponseWriter, r *http.Request) error {
 			break
 		}
 	}
-	key := m.sel.put(&selection{owner: uploadOwner(r), name: name, files: files, expires: time.Now().Add(selectionTTL)})
+	shared, here := false, false
+	for _, it := range items {
+		shared = shared || it.lib.Primary
+		here = here || it.lib.Primary && !it.lib.AsPerson
+	}
+	key := m.sel.put(&selection{owner: uploadOwner(r), shared: shared, sharedHere: here, name: name, files: files, expires: time.Now().Add(selectionTTL)})
 	writeJSON(w, 200, map[string]any{"id": key, "name": name + ".zip", "files": len(files), "bytes": localBytes + remoteBytes})
 	return nil
 }
@@ -214,6 +225,11 @@ func (m *Module) downloadSelection(w http.ResponseWriter, r *http.Request) error
 	sel := m.sel.get(r.PathValue("id"), uploadOwner(r))
 	if sel == nil {
 		return Error(404, "this download has expired; download the items again")
+	}
+	if sel.sharedHere && m.A.FolderGateOn() {
+		// Listed before the shared library followed its folders'
+		// permissions: its files were found with the Studio's account.
+		return Error(409, "This download was listed before the shared library followed its folders' permissions: download the items again.")
 	}
 	return m.sendZip(w, r, Library{}, sel.name, sel.files)
 }

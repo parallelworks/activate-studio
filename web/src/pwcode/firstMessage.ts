@@ -30,6 +30,15 @@ export function takeFirstMessage(conversationId: string | undefined): FirstMessa
   return first
 }
 
+/** Text the chat's session refused once its view had closed (another chat
+ *  opened meanwhile): kept as a refused first message is, and put back in
+ *  the box with why as the view opens again, after any text kept before. */
+export function keepRefused(conversationId: string, text: string, refused: string): void {
+  const kept = waiting.get(conversationId)
+  waiting.set(conversationId, kept ? { text: `${kept.text}\n\n${text}`, refused: kept.refused || refused } : { text, refused })
+  window.dispatchEvent(new CustomEvent(EVENT))
+}
+
 /** Whether the chat package's copy of the chat still holds the message;
  *  asking again for the same chat says no. */
 export function takeHanded(conversationId: string): boolean {

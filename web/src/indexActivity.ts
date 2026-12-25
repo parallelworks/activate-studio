@@ -188,7 +188,10 @@ export function indexSummary(s: IndexStatus | null, files?: number, of?: string)
       : `${what}${pct != null ? ` ${pct}%` : '…'}`
     return { tone: 'info', pulse: true, text, detail: job.label ?? null, percent: pct, running: true }
   }
-  if (s.scan) return { ...base, tone: 'info', pulse: true, text: `Looking for changes: ${s.scan.folders.toLocaleString()} folders checked`, detail: 'Looking for what changed since the last sync.', running: true }
+  if (s.scan) {
+    const text = typeof s.scan.folders === 'number' ? `Looking for changes: ${s.scan.folders.toLocaleString()} folders checked` : 'Looking for changes'
+    return { ...base, tone: 'info', pulse: true, text, detail: 'Looking for what changed since the last sync.', running: true }
+  }
   if (s.running || (s.queued?.length ?? 0) > 0) return { ...base, tone: 'info', pulse: true, text: 'Indexing…', running: true }
   if (s.lastError) return { ...base, tone: 'warning', text: 'Index needs attention', detail: s.lastError }
   if (s.incomplete) {

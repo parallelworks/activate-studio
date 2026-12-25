@@ -69,7 +69,7 @@ export function IndexScanView({ scan }: { scan: IndexScan }) {
   return (
     <div className="ix-job" aria-live="polite">
       <ProgressBar label="Looking for changes" value={null} max={1}
-        detail={`${n(scan.folders)} folders checked so far`} />
+        detail={typeof scan.folders === 'number' ? `${n(scan.folders)} folders checked so far` : undefined} />
     </div>
   )
 }

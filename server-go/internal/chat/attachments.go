@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
@@ -150,13 +151,12 @@ func (m *Module) attachSpace(r *http.Request) (kb.Library, bool, error) {
 // mayAttach refuses an attachment the person in r may not put or take out
 // of the main library.
 func (m *Module) mayAttach(r *http.Request) error {
-	if !m.A.Cfg.AuthEnabled() {
-		return nil
+	if m.A.Cfg.AuthEnabled() {
+		if ok, _ := mainlib.AdminRequest(m.A, r); !ok {
+			return apierr.New(403, "%s", mainlib.Attach)
+		}
 	}
-	if ok, _ := mainlib.AdminRequest(m.A, r); !ok {
-		return apierr.New(403, "%s", mainlib.Attach)
-	}
-	return nil
+	return foldergate.Require(r.Context(), m.foldersOn())
 }
 
 // spaceNamed is the person's own space whose library id is id.
@@ -238,7 +238,7 @@ func (m *Module) attachmentBytes(r *http.Request, lib, rel string, max int64) []
 		}
 		return b
 	}
-	abs, err := kb.Resolve(rel, m.kbRoot())
+	abs, err := kb.ResolveShared(reqCtx(r), m.foldersOn(), rel, m.kbRoot())
 	if err != nil {
 		return nil
 	}
@@ -293,7 +293,7 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 			}
 			return reqbody.OK(w, ref.obj)
 		}
-		dirAbs, err := kb.Resolve(attachDir, m.kbRoot())
+		dirAbs, err := kb.ResolveShared(reqCtx(r), m.foldersOn(), attachDir, m.kbRoot())
 		if err != nil {
 			return err
 		}
@@ -337,7 +337,9 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 		if inSpace {
 			refs = append(refs, spaceAttachments(r, space)...)
 		}
-		if !m.A.Cfg.AuthEnabled() || m.mayAttach(r) == nil {
+		// The shared library's part is left out where the request may not
+		// reach it (foldergate).
+		if (!m.A.Cfg.AuthEnabled() || m.mayAttach(r) == nil) && foldergate.Closed(r.Context()) == nil {
 			ents, _ := reach.ReadDir(m.kbRoot(), dirAbs)
 			for _, e := range ents {
 				if ref := m.refFor(attachDir + "/" + e.Name()); ref != nil {
@@ -384,7 +386,7 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 			_, err = w.Write(b)
 			return err
 		}
-		abs, err := kb.Resolve(rel, m.kbRoot())
+		abs, err := kb.ResolveShared(reqCtx(r), m.foldersOn(), rel, m.kbRoot())
 		if err != nil {
 			return err
 		}
@@ -418,7 +420,7 @@ func (m *Module) attachmentRoutes(h func(string, func(http.ResponseWriter, *http
 		if err := m.mayAttach(r); err != nil {
 			return err
 		}
-		abs, err := kb.Resolve(rel, m.kbRoot())
+		abs, err := kb.ResolveShared(reqCtx(r), m.foldersOn(), rel, m.kbRoot())
 		if err != nil {
 			return err
 		}

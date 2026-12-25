@@ -297,6 +297,30 @@ func send(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// detail is a session as GET /v1/sessions/ID answers it (d.mu held).
+func (d *daemon) detail(s *dsession) map[string]any {
+	o := d.summary(s)
+	o["history"], o["lastSeq"] = s.History, d.seq
+	if s.status == "running" {
+		o["turnId"] = s.turnID
+		if !d.lacks("turn-started") {
+			o["turnStartedAt"] = s.turnAt
+		}
+		steered, queued := []any{}, []any{}
+		for _, n := range s.notes {
+			steered = append(steered, map[string]any{"text": n.text, "noteId": n.id})
+		}
+		for _, q := range s.queue {
+			queued = append(queued, map[string]any{"text": q.text, "turnId": q.id})
+		}
+		o["steered"], o["queued"] = steered, queued
+	}
+	if s.goal != nil {
+		o["goal"] = s.goal.status()
+	}
+	return o
+}
+
 func (d *daemon) summary(s *dsession) map[string]any {
 	return map[string]any{"id": s.ID, "workspace": s.Workspace, "model": s.Model, "name": s.Name, "createdAt": s.CreatedAt, "updatedAt": s.UpdatedAt,
 		"messages": len(s.History), "status": s.status, "permissionMode": firstOf(s.Mode, "accept-edits"), "liveHost": hostName()}
@@ -412,27 +436,27 @@ func (d *daemon) route(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case rest == "" && r.Method == http.MethodGet:
 		d.mu.Lock()
-		o := d.summary(s)
-		o["history"], o["lastSeq"] = s.History, d.seq
-		if s.status == "running" {
-			o["turnId"] = s.turnID
-			if !d.lacks("turn-started") {
-				o["turnStartedAt"] = s.turnAt
-			}
-			steered, queued := []any{}, []any{}
-			for _, n := range s.notes {
-				steered = append(steered, map[string]any{"text": n.text, "noteId": n.id})
-			}
-			for _, q := range s.queue {
-				queued = append(queued, map[string]any{"text": q.text, "turnId": q.id})
-			}
-			o["steered"], o["queued"] = steered, queued
-		}
-		if s.goal != nil {
-			o["goal"] = s.goal.status()
-		}
+		o := d.detail(s)
 		d.mu.Unlock()
 		send(w, o)
+	case rest == "transcript" && r.Method == http.MethodGet:
+		// piko's transcript: the session's detail with the end of its
+		// history (tail items, 200 unless asked), and the earlier history
+		// after it (older).
+		d.mu.Lock()
+		o := d.detail(s)
+		d.mu.Unlock()
+		n := 200
+		if q, err := strconv.Atoi(r.URL.Query().Get("tail")); err == nil && q > 0 {
+			n = q
+		}
+		history, _ := o["history"].([]any)
+		at := max(0, len(history)-n)
+		o["history"] = append([]any{}, history[at:]...)
+		if at > 0 {
+			o["historyStart"] = at
+		}
+		send(w, map[string]any{"tail": o, "older": append([]any{}, history[:at]...)})
 	case rest == "" && r.Method == http.MethodDelete, rest == "archive":
 		d.mu.Lock()
 		delete(d.sessions, id)

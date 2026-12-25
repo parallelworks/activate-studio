@@ -346,7 +346,7 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	lib, err := s.settingsLibrary(id)
+	lib, err := s.settingsLibrary(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -376,7 +376,7 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	if !started {
 		s.builds.copies.look(id, -1)
 	}
-	lib, err := s.settingsLibrary(id)
+	lib, err := s.settingsLibrary(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -407,7 +407,7 @@ func (s *Service) copySettings(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(400, "every: %s minutes", joinInts(libraries.CopyEvery))
 	}
 	s.Reg.SetCopyEvery(id, int(n))
-	lib, err := s.settingsLibrary(id)
+	lib, err := s.settingsLibrary(r.Context(), id)
 	if err != nil {
 		return err
 	}

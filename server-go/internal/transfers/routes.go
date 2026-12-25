@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -19,6 +21,22 @@ import (
 func Register(mux *http.ServeMux, a *app.App) {
 	s := Of(a)
 	s.Routes(mux, a.Log, func(r *http.Request) (Viewer, error) { return ViewerOf(a, r) })
+	// For the shared library's first line (foldergate): the library a
+	// "library:<id>" location of the person in r is, known where it is
+	// one of theirs.
+	foldergate.SetLookup(foldergate.Location, func(r *http.Request, loc string) (string, bool) {
+		id, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(loc), "library:"), "/")
+		v, err := ViewerOf(a, r)
+		if err != nil || s.d.Libraries == nil {
+			return "", false
+		}
+		for _, l := range s.d.Libraries(r.Context(), v) {
+			if l.ID == id {
+				return l.ID, true
+			}
+		}
+		return "", false
+	})
 	a.AddBusy(s.Active)
 	a.OnStart("transfers: interrupted jobs", func(ctx context.Context) { s.Restore(ctx) })
 	a.OnStop("transfers", s.Stop)

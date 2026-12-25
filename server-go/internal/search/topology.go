@@ -149,6 +149,14 @@ func (e *Engine) Topology(ctx context.Context, lib *libraries.Library, dir strin
 	ttl := 2 * time.Minute
 	if remoteLib {
 		ttl = 10 * time.Minute
+		// Read as the person: their key first, the index's place in the
+		// key, and kept for less.
+		if where, person, err := e.AsPersonCacheKey(root); err != nil {
+			return Topology{}, err
+		} else if person {
+			key += "\x00" + where
+			ttl = AsPersonTTL
+		}
 	}
 	topoCache.Lock()
 	hit, ok := topoCache.m[key]
