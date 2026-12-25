@@ -141,12 +141,13 @@ func fixtureOf(t *testing.T, signedIn bool) *fixture {
 	f.mux = http.NewServeMux()
 	Register(f.mux, f.a)
 	f.ix = Of(f.a)
-	// Registered after the folders, so it runs before they are removed.
-	t.Cleanup(f.quiet)
 	// The records of the setting this test's Studios wrote in the config
 	// folder all the tests share go with it, so that the folder holds only
-	// those of the tests running now.
+	// those of the tests running now. Registered before quiet, so it runs
+	// after the Studio has stopped writing them.
 	t.Cleanup(func() { forgetRecordsUnder(dir) })
+	// Registered after the folders, so it runs before they are removed.
+	t.Cleanup(f.quiet)
 	// No search by meaning here: the embedder is tested in internal/embed.
 	if _, err := f.ix.Settings.Save("kb", map[string]any{"depth": "text"}); err != nil {
 		t.Fatal(err)
