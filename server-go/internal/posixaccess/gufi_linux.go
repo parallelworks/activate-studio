@@ -77,6 +77,13 @@ func Loads(p string) ([]Lib, error) {
 	if interp == "" {
 		return nil, nil
 	}
+	// The loader is run as the Studio's account, and the program names it:
+	// neither may be one another account could change.
+	for _, q := range []string{p, interp} {
+		if why := othersMayChange(q); why != "" {
+			return nil, fmt.Errorf("%s, so the Studio does not run it", why)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	// The loader lists what it would load and runs nothing of the program;
@@ -113,6 +120,63 @@ func Loads(p string) ([]Lib, error) {
 		libs = append(libs, Lib{Name: name, Path: path})
 	}
 	return libs, nil
+}
+
+// othersMayChange is why an account other than the Studio's and root could
+// change the file at p, or put another in its place; "" where none could.
+// The file, and each folder on the way to it as named and with links
+// followed, must be the Studio's account's or root's, and written by no one
+// else: neither by everyone, nor by another account or group its access
+// list names. The Studio's own group and root's may write, as the Studio
+// writes its own files for its group. A folder that is sticky keeps what
+// is in it to who owns it, so others' writing there is let be.
+func othersMayChange(p string) string {
+	me, myGroup := uint32(os.Geteuid()), uint32(os.Getegid())
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return fmt.Sprintf("%s cannot be read: %v", p, err)
+	}
+	seen := map[string]bool{}
+	for _, q := range []string{p, real} {
+		for d := q; !seen[d]; d = filepath.Dir(d) {
+			seen[d] = true
+			st, err := os.Lstat(d)
+			if err != nil {
+				return fmt.Sprintf("who may change %s cannot be read: %v", d, err)
+			}
+			uid, _, _, ok := idsOf(st)
+			if !ok {
+				return fmt.Sprintf("who may change %s cannot be read", d)
+			}
+			if uid != me && uid != 0 {
+				return fmt.Sprintf("%s belongs to another account", d)
+			}
+			if st.Mode()&os.ModeSymlink == 0 && st.Mode()&os.ModeSticky == 0 {
+				a, err := OfStat(d, st)
+				if err != nil {
+					return fmt.Sprintf("who may change %s cannot be read: %v", d, err)
+				}
+				write := a.Other
+				for id, perm := range a.Users {
+					if id != me && id != 0 {
+						write |= perm
+					}
+				}
+				for id, perm := range a.Groups {
+					if id != myGroup && id != 0 {
+						write |= perm
+					}
+				}
+				if write&2 != 0 {
+					return fmt.Sprintf("other accounts can change %s", d)
+				}
+			}
+			if d == filepath.Dir(d) {
+				break
+			}
+		}
+	}
+	return ""
 }
 
 // forAll is why not every account may have want of the file at p; "" where

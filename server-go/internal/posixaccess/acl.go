@@ -77,7 +77,16 @@ func decode(b []byte) ([]entry, error) {
 	}
 	var out []entry
 	for b = b[4:]; len(b) > 0; b = b[8:] {
-		out = append(out, entry{binary.LittleEndian.Uint16(b), binary.LittleEndian.Uint16(b[2:]), binary.LittleEndian.Uint32(b[4:])})
+		e := entry{binary.LittleEndian.Uint16(b), binary.LittleEndian.Uint16(b[2:]), binary.LittleEndian.Uint32(b[4:])}
+		switch e.tag {
+		case tagUserObj, tagUser, tagGroupObj, tagGroup, tagMask, tagOther:
+		default:
+			// An entry of a kind not known says who else it lets in in a
+			// way not read here: the list is not read, and what it is on
+			// stays closed, as for any list that cannot be read.
+			return nil, errACL
+		}
+		out = append(out, e)
 	}
 	return out, nil
 }
