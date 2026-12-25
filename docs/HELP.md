@@ -632,6 +632,8 @@ On a hosted Studio, one people sign in to or that the ACTIVATE workflow launched
 
 **Settings**, **General**, **Updates** also has **Roll back**, **Check for updates automatically**, and **Install updates automatically when idle**. Before every change of version Studio saves your settings, conversations and credentials, and puts them back if an older version cannot read them. A version before v1.236.1 does not know piko's endpoint. Rolled back to one, piko chats on your own endpoint lose their piko session there, and their pictures and messages not sent may not show. From the next update on, chats you did not write in there are as they were, and one the Studio answered there goes back to piko when you choose piko in its menu. **Channel** is **Stable** or **Preview**, which gets new versions first. If a new version fails to start three times, the app puts the earlier one back.
 
+A window left open while the Studio is updated, or while it cannot be reached, keeps working. A part of the page that loads the first time it is used, such as a viewer, a form or the folder picker, waits while the Studio cannot be reached and loads once it answers. Where it cannot come, because the Studio was updated since the window was opened or because the browser keeps a download that failed until the page reloads, that part says so with **Reload**, a line above the page says it too, and the rest of the page stays, with the message box and what you typed in it. A reply whose formatting cannot load shows as written.
+
 To remove the macOS app, choose **Uninstall ACTIVATE Studio…** in its app menu; on Windows, uninstall it from **Settings**, **Apps**, **Installed apps**. Neither removes your documents.
 
 ## The index

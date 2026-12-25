@@ -4150,6 +4150,12 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 
 /* ---- Terminal: a panel pulled up from the bottom of any page ---- */
 .content-views { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+/* A part of the page that cannot load until a reload (PartBoundary.tsx):
+   the strip above the views, and the notice in the part's own place. */
+.part-strip { flex: none; }
+.part-notice { padding: 16px; max-width: 640px; }
+.part-notice-page { margin: 48px auto; }
+.part-notice-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 /* The panel is the terminal's own dark surface in both page themes, as
    ACTIVATE's is; the tokens below are the ones the panel and xterm read. */
 .terminal-panel {

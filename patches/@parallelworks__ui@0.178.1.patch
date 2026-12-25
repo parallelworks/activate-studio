@@ -1199,6 +1199,71 @@ index 1368574..b54465d 100644
      timestamp?: string | undefined;
      tokensUsed?: TokenUsage | undefined;
      toolCallId?: string | undefined;
+diff --git a/dist/components/Markdown.js b/dist/components/Markdown.js
+index 8c450b5..b424cb7 100644
+--- a/dist/components/Markdown.js
++++ b/dist/components/Markdown.js
+@@ -1,4 +1,4 @@
+-import { Suspense, lazy, useEffect, useState } from "react";
++import { Component, Suspense, lazy, useEffect, useState } from "react";
+ import { cx } from "../cx.js";
+ import { jsx } from "react/jsx-runtime";
+ // src/components/Markdown.tsx
+@@ -16,7 +16,30 @@ function preloadMarkdown() {
+ 	});
+ 	return loading;
+ }
+-var LazyMarkdownImpl = lazy(preloadMarkdown);
++// Studio patch (partLoad): a renderer that cannot load leaves the text as
++// written in its place, as while it loads, rather than taking the page down
++// to the host's nearest boundary. An error drawing it once loaded is the
++// host's, as before.
++var RendererLoadFailure = class extends Error {
++	constructor(cause) {
++		super("The Markdown renderer did not load", { cause });
++	}
++};
++var LazyMarkdownImpl = lazy(() => preloadMarkdown().catch((error) => {
++	throw new RendererLoadFailure(error);
++}));
++var AsWrittenOnFailure = class extends Component {
++	state = { error: void 0 };
++	static getDerivedStateFromError(error) {
++		return { error: error ?? /* @__PURE__ */ new Error("Markdown failed to draw") };
++	}
++	render() {
++		const { error } = this.state;
++		if (error === void 0) return this.props.children;
++		if (error instanceof RendererLoadFailure) return this.props.fallback;
++		throw error;
++	}
++};
+ /** True once the renderer has loaded or failed, or `waitMs` has passed, so a
+ *  host can hold markdown back rather than show it as plain text that then
+ *  reflows. Starts the load. */
+@@ -41,12 +64,16 @@ function useMarkdownReady(waitMs) {
+ *  new tab, and inline code breaks after path separators. */
+ function Markdown(props) {
+ 	const [MarkdownImpl] = useState(() => loaded?.default ?? LazyMarkdownImpl);
+-	return /* @__PURE__ */ jsx(Suspense, {
+-		fallback: /* @__PURE__ */ jsx("div", {
+-			className: cx("markdown whitespace-pre-wrap text-start w-full", props.compact && "markdown-compact"),
+-			children: props.children
+-		}),
+-		children: /* @__PURE__ */ jsx(MarkdownImpl, { ...props })
++	const asWritten = /* @__PURE__ */ jsx("div", {
++		className: cx("markdown whitespace-pre-wrap text-start w-full", props.compact && "markdown-compact"),
++		children: props.children
++	});
++	return /* @__PURE__ */ jsx(AsWrittenOnFailure, {
++		fallback: asWritten,
++		children: /* @__PURE__ */ jsx(Suspense, {
++			fallback: asWritten,
++			children: /* @__PURE__ */ jsx(MarkdownImpl, { ...props })
++		})
+ 	});
+ }
+ export { Markdown as default, preloadMarkdown, useMarkdownReady };
 diff --git a/dist/components/MarkdownImpl.js b/dist/components/MarkdownImpl.js
 index 8474e59..bd7417e 100644
 --- a/dist/components/MarkdownImpl.js

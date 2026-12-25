@@ -3,6 +3,7 @@ import { Button, Callout, IconButton, Loader, Table, Tabs, type TabItem } from '
 import { Editor } from '@parallelworks/ui/editor'
 import { DependencyGraphPreview } from '@parallelworks/ui/graph'
 import { ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
+import { PartBoundary } from './PartBoundary'
 
 interface DagData {
   name: string
@@ -185,7 +186,7 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
           {/* The platform's own graph. Its run view (per-step status icons)
               needs an actual run; a definition renders as job cards, which
               is what ACTIVATE shows for a workflow too. */}
-          <Suspense fallback={null}><DependencyGraphPreview yml={dag.yaml} removeBorder /></Suspense>
+          <PartBoundary><Suspense fallback={null}><DependencyGraphPreview yml={dag.yaml} removeBorder /></Suspense></PartBoundary>
         </div>
       ) : (
       <div className="dag-canvas own-dag">

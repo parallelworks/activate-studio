@@ -5,6 +5,7 @@ import { buildOpenHash, parseOpenHash } from './nav'
 import { currentLibrary, linkTarget, setLibrary, settleLibraries } from './api'
 import { rememberHash } from './lastLocation'
 import { dropItem, itemInAddress, openItem, replacedText } from './itemLinks'
+import { PartBoundary, PartTroubleStrip } from './components/PartBoundary'
 import { LinkNotice, LinkToCopy, type LinkState } from './components/LinkNotice'
 import { leaveUnsaved, unsavedPath } from './unsaved'
 import { ChatView } from './views/ChatView'
@@ -821,6 +822,9 @@ export default function App() {
       {!navCollapsed && <NavResize width={cfg.navWidth} />}
       <main className="content">
         <div className="content-views">
+        {/* A part of the page that cannot load until a reload says so here,
+            and in its own place (PartBoundary); the rest of the page stays. */}
+        <PartTroubleStrip />
         {view in PAGE_NOTES && (
           <header className="page-head">
             <h1>{NAV.find(n => n.id === view)?.label}</h1>
@@ -834,37 +838,37 @@ export default function App() {
             their top right. */}
         {/* With AI features off, Assistant and Agents are not mounted at all, so
             nothing of theirs polls the server or reads a model. */}
-        {aiPagesMounted(cfg) && <div className={`view view-chat${view === 'chat' ? '' : ' hidden'}`}><ChatView active={view === 'chat'} /></div>}
+        {aiPagesMounted(cfg) && <div className={`view view-chat${view === 'chat' ? '' : ' hidden'}`}><PartBoundary><ChatView active={view === 'chat'} /></PartBoundary></div>}
         <div className={view === 'library' ? 'view with-toggle' : 'view hidden'}>
-          <LibraryView display={display} onDisplay={showDisplay} reveal={reveal} replaced={replaced} onReplacedRead={() => setReplaced(null)} />
+          <PartBoundary><LibraryView display={display} onDisplay={showDisplay} reveal={reveal} replaced={replaced} onReplacedRead={() => setReplaced(null)} /></PartBoundary>
           {view === 'library' && <PanelToggle className="panel-toggle-float" />}
         </div>
-        {view === 'transfers' && hasTransfers && <div className="view"><TransfersView /></div>}
-        <div className={view === 'search' ? 'view' : 'view hidden'}><SearchView onOpen={openFile} /></div>
-        <div className={view === 'query' ? 'view' : 'view hidden'}><QueryView onOpen={openFile} /></div>
-        <div className={view === 'overview' ? 'view' : 'view hidden'}><OverviewView active={view === 'overview'} onOpen={openFile} /></div>
-        <div className={view === 'history' ? 'view' : 'view hidden'}><HistoryView onOpen={openFile} /></div>
-        {aiPagesMounted(cfg) && <div className={view === 'agents' ? 'view' : 'view hidden'}><AgentsView active={view === 'agents'} onOpen={openFile} /></div>}
+        {view === 'transfers' && hasTransfers && <div className="view"><PartBoundary><TransfersView /></PartBoundary></div>}
+        <div className={view === 'search' ? 'view' : 'view hidden'}><PartBoundary><SearchView onOpen={openFile} /></PartBoundary></div>
+        <div className={view === 'query' ? 'view' : 'view hidden'}><PartBoundary><QueryView onOpen={openFile} /></PartBoundary></div>
+        <div className={view === 'overview' ? 'view' : 'view hidden'}><PartBoundary><OverviewView active={view === 'overview'} onOpen={openFile} /></PartBoundary></div>
+        <div className={view === 'history' ? 'view' : 'view hidden'}><PartBoundary><HistoryView onOpen={openFile} /></PartBoundary></div>
+        {aiPagesMounted(cfg) && <div className={view === 'agents' ? 'view' : 'view hidden'}><PartBoundary><AgentsView active={view === 'agents'} onOpen={openFile} /></PartBoundary></div>}
         {/* Without ACTIVATE, where Accounts can sign in to it, these ask to sign in. */}
-        {allowed('workflows') && view === 'workflows' && <div className="view"><WorkflowsView /></div>}
-        {allowed('code') && view === 'code' && <div className="view"><CodePage /></div>}
-        {view === 'notices' && <div className="view"><NoticesView /></div>}
+        {allowed('workflows') && view === 'workflows' && <div className="view"><PartBoundary><WorkflowsView /></PartBoundary></div>}
+        {allowed('code') && view === 'code' && <div className="view"><PartBoundary><CodePage /></PartBoundary></div>}
+        {view === 'notices' && <div className="view"><PartBoundary><NoticesView /></PartBoundary></div>}
         <div className={view === 'settings' ? 'view with-toggle' : 'view hidden'}>
-          <SettingsView active={view === 'settings'} />
+          <PartBoundary><SettingsView active={view === 'settings'} /></PartBoundary>
           {view === 'settings' && <PanelToggle className="panel-toggle-float" />}
         </div>
         <div className={view === 'help' ? 'view with-toggle' : 'view hidden'}>
-          <HelpView />
+          <PartBoundary><HelpView /></PartBoundary>
           {view === 'help' && <PanelToggle className="panel-toggle-float" />}
         </div>
         <GettingStarted />
         <PikoSetupDialog />
         <PikoWindowsDialog />
         </div>
-        {terminalOn && <TerminalPanel />}
+        {terminalOn && <PartBoundary><TerminalPanel /></PartBoundary>}
       </main>
-      <StatusPanel view={view} cfg={cfg} />
-      <FullViewHost />
+      <PartBoundary><StatusPanel view={view} cfg={cfg} /></PartBoundary>
+      <PartBoundary><FullViewHost /></PartBoundary>
       </div>
       {setupOpen && <SetupWizard onClose={changed => { setSetupOpen(false); if (changed) location.reload() }} />}
     </div>
@@ -920,5 +924,5 @@ function ModelEmbed({ path, lib }: { path: string; lib: string | null }) {
   const { library, note } = useEmbedLibrary(path, lib)
   if (note) return <p className="library-image-gone muted pad">{note}</p>
   if (!library) return null
-  return <Suspense fallback={null}><ModelViewer path={path} library={library} /></Suspense>
+  return <PartBoundary><Suspense fallback={null}><ModelViewer path={path} library={library} /></Suspense></PartBoundary>
 }
