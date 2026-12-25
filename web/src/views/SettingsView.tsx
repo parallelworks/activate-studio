@@ -566,6 +566,26 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
     if (!res.ok) throw new Error(data.error ?? `${res.status}`)
     setForm(f => f && { ...f, ...patch })
   }
+  // Save settings reloads the page 600 ms after it saved, so "Saved.
+  // Reloading…" can be read. Leaving Settings before then reloads at once:
+  // the reload is never lost, and no timer outlives the view.
+  const reloadSoon = useRef<{ timer?: ReturnType<typeof setTimeout>, gone?: boolean }>({})
+  useEffect(() => {
+    const r = reloadSoon.current
+    r.gone = false
+    return () => {
+      r.gone = true
+      if (r.timer === undefined) return
+      clearTimeout(r.timer)
+      r.timer = undefined
+      location.reload()
+    }
+  }, [])
+  const reloadAfterSave = () => {
+    const r = reloadSoon.current
+    if (r.gone) { location.reload(); return }
+    r.timer = setTimeout(() => { r.timer = undefined; location.reload() }, 600)
+  }
   const save = async (where: string, reload = true) => {
     if (!form) return
     setBusy(true)
@@ -581,7 +601,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
       if (!res.ok) throw new Error(data.error ?? `${res.status}`)
       if (reload) {
         setNote('Saved. Reloading…')
-        setTimeout(() => location.reload(), 600)
+        reloadAfterSave()
       } else {
         setNote('Saved.')
         setBusy(false)

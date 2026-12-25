@@ -164,3 +164,33 @@ describe('Save on a Settings tab with several Save rows', () => {
     expect(screen.getAllByText('Saved.')).toHaveLength(1)
   })
 })
+
+describe('Save settings that reloads the page', () => {
+  // jsdom cannot reload, and its location.reload cannot be replaced: the
+  // page's location is stood in for once it has saved, reload alone counted.
+  const savedAndReloading = async () => {
+    stub(false)
+    at('#view=settings:tools')
+    const view = render(<SettingsView />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Save settings' }))
+    expect(await screen.findByText('Saved. Reloading…')).toBeInTheDocument()
+    const real = window.location
+    const reload = vi.fn()
+    vi.stubGlobal('location', new Proxy({}, { get: (_, k) => k === 'reload' ? reload : Reflect.get(real, k) }))
+    return { view, reload }
+  }
+
+  it('reloads 600 ms after it saved', async () => {
+    const { reload } = await savedAndReloading()
+    expect(reload).not.toHaveBeenCalled()
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: 2000 })
+  })
+
+  it('reloads at once where Settings is left before then, and leaves no timer behind', async () => {
+    const { view, reload } = await savedAndReloading()
+    view.unmount()
+    expect(reload).toHaveBeenCalledTimes(1)
+    await new Promise(r => setTimeout(r, 800))
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+})
