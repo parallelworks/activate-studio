@@ -7,12 +7,18 @@ import (
 )
 
 // UnmarshalJSON reads a link as stored, with a model note an earlier build
-// wrote put the short way (ShortModelNote).
+// wrote put the short way (ShortModelNote), and the fields this version
+// does not know kept (Extra).
 func (l *PWCodeLink) UnmarshalJSON(b []byte) error {
 	type plain PWCodeLink
 	if err := json.Unmarshal(b, (*plain)(l)); err != nil {
 		return err
 	}
+	x, err := readExtra(b, pwcodeLinkKeys)
+	if err != nil {
+		return err
+	}
+	l.Extra = x
 	if note, from, ok := ShortModelNote(l.ModelNote); ok {
 		l.ModelNote = note
 		if l.ModelFrom == "" {

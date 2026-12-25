@@ -531,6 +531,8 @@ type HarnessLink struct {
 // holds it ("local" for this host's), its id, the folder it works in,
 // its PW Code on the web address, and when the Studio made it.
 type PWCodeLink struct {
+	// Extra is the stored link's other fields and key order (linkextra.go).
+	Extra     Extra  `json:"-"`
 	Site      string `json:"site"`
 	Session   string `json:"session"`
 	Workspace string `json:"workspace,omitempty"`
