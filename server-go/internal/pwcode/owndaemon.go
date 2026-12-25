@@ -347,8 +347,9 @@ func (s *Service) listBoth(ctx context.Context, route string, timeout time.Durat
 		return theirs, err
 	}
 	if err != nil {
+		// Not reached, or not there as pw is gone (gone): passed over.
 		var de *DaemonError
-		if OnAnotherPlatform(err) == nil && !(errors.As(err, &de) && de.Unreached) {
+		if OnAnotherPlatform(err) == nil && !(errors.As(err, &de) && (de.Unreached || de.Gone)) {
 			return nil, err
 		}
 		return ours, nil

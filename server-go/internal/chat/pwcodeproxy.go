@@ -905,6 +905,11 @@ func (m *Module) studioToolsFor(ctx context.Context, r *http.Request, c *convers
 		return
 	}
 	if _, err := pwcode.SessionMCP(ctx, t.client, l.Session); err != nil {
+		if pwcode.IsGone(err) {
+			// piko is not on this computer: the message is refused with
+			// that, and Install (pikoGone); its tools say nothing more.
+			return
+		}
 		var de *pwcode.DaemonError
 		if errors.As(err, &de) && notLiveMessage(de.Message) {
 			if _, err := pwcode.AttachSession(ctx, t.client, l.Session); err != nil {

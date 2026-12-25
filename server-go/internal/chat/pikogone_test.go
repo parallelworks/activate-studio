@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,5 +65,47 @@ func TestAPikoChatWithPWGoneSaysSo(t *testing.T) {
 	}
 	if code, out, _ = send(t, http.MethodPut, base+"/api/chat/conversations/"+conv+"/engine", `{"engine":"pwcode"}`); code != http.StatusConflict || out["error"] != pwcode.PikoGone {
 		t.Errorf("piko again: %d %v", code, out)
+	}
+}
+
+// An ACTIVATE chat open as pw goes and its daemon ends: the next message,
+// sent from the session's view with no start of piko made since, says
+// PikoGone, flagged pikoGone so the chat's line offers Install piko, as an
+// endpoint chat's does; not that piko did not start here. A pw that is
+// there and whose daemon does not answer keeps today's words, and so does
+// a computer pw was never found on, from which nothing has gone.
+func TestAMessageFromTheSessionsViewWithPWGoneSaysSo(t *testing.T) {
+	for _, pw := range []string{"gone", "there", "never"} {
+		dir := t.TempDir()
+		cli := filepath.Join(dir, "pw")
+		if pw != "never" {
+			// pw is there as the Studio starts; its daemon is not running.
+			os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0o755)
+		}
+		m, base, _ := pwModuleOn(t, http.NotFoundHandler(), map[string]string{
+			"PW_CODE_SOCKET": filepath.Join(dir, "none.sock"),
+			"PW_CLI":         cli,
+		})
+		if pw == "gone" {
+			// Then it goes, as its daemon ended.
+			os.Remove(cli)
+		}
+		conv := m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Site: "local", Session: "s-1", Workspace: dir, Model: "stand/model-a"}).ID
+		code, out, _ := send(t, http.MethodPost, base+"/api/code/machines/"+directMachine+"/sessions/s-1/messages", `{"text":"here is the pump curve"}`)
+		switch {
+		case pw == "gone" && (code != http.StatusServiceUnavailable || out["detail"] != pwcode.PikoGone || out["pikoGone"] != true):
+			t.Errorf("pw gone, the message: %d %v", code, out)
+		case pw == "gone" && m.Conv.Get(conv).PWCode.ToolsError != "":
+			// The chat's line says piko is gone, with Install: the
+			// session's tools, which no piko can take now, say nothing more.
+			t.Errorf("pw gone, a note on the tools as well: %q", m.Conv.Get(conv).PWCode.ToolsError)
+		case pw != "gone" && (code != http.StatusBadGateway || out["detail"] != pikoNotStartedHere || out["pikoGone"] != nil):
+			t.Errorf("pw %s, the message: %d %v", pw, code, out)
+		}
+		// The session's read the same, with no start made either.
+		code, out, _ = send(t, http.MethodGet, base+"/api/code/machines/"+directMachine+"/sessions/s-1", "")
+		if gone := out["pikoGone"] == true; gone != (pw == "gone") || (pw != "gone" && code != http.StatusBadGateway) {
+			t.Errorf("pw %s, the session's read: %d %v", pw, code, out)
+		}
 	}
 }

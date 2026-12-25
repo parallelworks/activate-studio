@@ -76,7 +76,9 @@ type Platform struct {
 	// pw CLI location: findPwCli's PW_CLI and PW_CLI_SOURCE.
 	cliPath   string
 	cliSource string
-	cliInfo   *cliInfoCache
+	// cliFound: pw was found once since the Studio started (FindCLI).
+	cliFound bool
+	cliInfo  *cliInfoCache
 	// The chosen context (access.json), read at start and written by Choose.
 	chosen string
 	// Stop using the pw CLI (access.json's stopped).
