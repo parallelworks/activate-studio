@@ -41,7 +41,27 @@ type liveTurn struct {
 	// turn), before the Studio stops following it: nil when ending the
 	// request stops it. Its error is what the harness said.
 	stopper func(context.Context) error
+	// stopping: a Stop is ending the reply, and a reply to the same message
+	// waits for its end rather than being refused (begin).
+	stopping bool
 }
+
+// setStopping is whether a Stop is ending t.
+func (t *liveTurn) setStopping(v bool) {
+	t.mu.Lock()
+	t.stopping = v
+	t.mu.Unlock()
+}
+
+func (t *liveTurn) isStopping() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.stopping
+}
+
+// stopWait is how long a Stop waits for the reply it stops to end, and a
+// reply to the same message sent meanwhile (Retry, regenerate) for it.
+const stopWait = 10 * time.Second
 
 // setStopper is setStopper on t.
 func (t *liveTurn) setStopper(f func(context.Context) error) {
@@ -87,19 +107,37 @@ type liveTurns struct {
 }
 
 // begin keeps a new reply to msg as the conversation's; false, and none,
-// where msg is the message the reply running there answers already.
-func (l *liveTurns) begin(convID, msg, who string, cancel context.CancelFunc) (*liveTurn, bool) {
+// where msg is the message the reply running there answers already. Where
+// that reply is being stopped, it waits for its end, as long as the Stop
+// itself does, and then begins: a Retry or regenerate pressed right after
+// Stop is answered once the stopped reply has ended. ctx ends the wait.
+func (l *liveTurns) begin(ctx context.Context, convID, msg, who string, cancel context.CancelFunc) (*liveTurn, bool) {
 	t := &liveTurn{id: "live-" + strconv.FormatInt(time.Now().UnixNano(), 36), convID: convID, msg: msg, who: who, cancel: cancel, done: make(chan struct{})}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.turns == nil {
-		l.turns = map[string]*liveTurn{}
+	until := time.NewTimer(stopWait)
+	defer until.Stop()
+	for {
+		l.mu.Lock()
+		if l.turns == nil {
+			l.turns = map[string]*liveTurn{}
+		}
+		old := l.turns[convID]
+		if old == nil || msg == "" || old.msg != msg {
+			l.turns[convID] = t
+			l.mu.Unlock()
+			return t, true
+		}
+		l.mu.Unlock()
+		if !old.isStopping() {
+			return nil, false
+		}
+		select {
+		case <-old.done:
+		case <-until.C:
+			return nil, false
+		case <-ctx.Done():
+			return nil, false
+		}
 	}
-	if old := l.turns[convID]; old != nil && msg != "" && old.msg == msg {
-		return nil, false
-	}
-	l.turns[convID] = t
-	return t, true
 }
 
 // answeringAlready is what a message gets that the conversation's running
@@ -132,7 +170,7 @@ func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID, msg strin
 		return answer(r)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), replyLimit)
-	t, ok := m.live.begin(convID, msg, userID(r), cancel)
+	t, ok := m.live.begin(r.Context(), convID, msg, userID(r), cancel)
 	if !ok {
 		// A second reply to the same message would take the first's place
 		// (its Stop and what a page follows), and both would be stored.
@@ -221,14 +259,18 @@ func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, 
 		if t.who != "" && t.who != userID(r) {
 			return errNotYourReply
 		}
+		t.setStopping(true)
 		t.mu.Lock()
 		stop := t.stopper
 		t.mu.Unlock()
 		if stop != nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(r.Context(), stopWait)
 			err := stop(ctx)
 			cancel()
 			if err != nil {
+				// Not stopped: the reply runs on, and a second reply to its
+				// message is refused again.
+				t.setStopping(false)
 				// The reply that had just ended needed no Stop.
 				select {
 				case <-t.done:
@@ -241,7 +283,7 @@ func (m *Module) liveRoutes(h func(pattern string, fn func(http.ResponseWriter, 
 		t.cancel()
 		select {
 		case <-t.done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(stopWait):
 		}
 		return reqbody.OK(w, reqbody.O("stopped", true))
 	})
