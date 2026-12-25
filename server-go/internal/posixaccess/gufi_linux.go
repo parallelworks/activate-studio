@@ -212,7 +212,7 @@ func mayChange(p string) string {
 	if overflow := overflowUID(); (uid != me && uid != 0) || (uid == overflow && !rootMapped()) {
 		return ownerWhy(p, uid, overflow, rootMapped())
 	}
-	if st.Mode()&os.ModeSymlink != 0 || st.Mode()&os.ModeSticky != 0 {
+	if st.Mode()&os.ModeSymlink != 0 || (st.IsDir() && st.Mode()&os.ModeSticky != 0) {
 		return ""
 	}
 	a, err := OfStat(p, st)

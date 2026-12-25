@@ -118,6 +118,22 @@ func TestAFolderALinkPassesThroughIsChecked(t *testing.T) {
 	if got := othersMayChange(filepath.Join(x, "loop")); !strings.Contains(got, "more than 40 links") {
 		t.Errorf("a loop of links: %q", got)
 	}
+	// The sticky bit keeps what is in a folder to who owns it; on a file
+	// it does nothing.
+	sticky := filepath.Join(dir, "sticky")
+	os.Mkdir(sticky, 0o755)
+	own := filepath.Join(sticky, "prog")
+	os.WriteFile(own, []byte("x"), 0o755)
+	os.Chmod(own, os.ModeSticky|0o757)
+	if got := othersMayChange(own); got != "other accounts can change "+own {
+		t.Errorf("a sticky file everyone may write: %q", got)
+	}
+	os.Chmod(own, 0o755)
+	os.Chmod(sticky, os.ModeSticky|0o777)
+	t.Cleanup(func() { os.Chmod(sticky, 0o755) })
+	if got := othersMayChange(own); got != "" {
+		t.Errorf("the Studio's own file in a sticky folder everyone may write in: %q", got)
+	}
 }
 
 // Where the user namespace does not map root, a file of an account it does
