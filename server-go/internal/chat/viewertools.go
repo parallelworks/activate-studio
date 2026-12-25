@@ -113,6 +113,12 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 	// the chat's that has it. Its addresses name it, so the picture, the
 	// viewer and the link all open that library's file.
 	var found viewerFound
+	if kind == "file" {
+		// Whether the path is in the shared library: the second line.
+		if err := m.mainGate(r); err != nil {
+			return nil, err
+		}
+	}
 	if kind == "file" && m.Corpus != nil && m.Corpus.Reg != nil {
 		target = edgeSlashes.ReplaceAllString(target, "")
 		f, err := m.findForViewer(r, target, jsTrim(argString(args, "library")), ctx)
@@ -124,10 +130,6 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 		}
 		found = f
 	} else if kind == "file" {
-		// Whether the path is in the shared library: the second line.
-		if err := m.mainGate(r); err != nil {
-			return nil, err
-		}
 		if fc, err := readFileContent(m, target); err != nil || fc == nil {
 			if _, err := kb.ListDir(target, m.A.Cfg.KBRoot, false); err != nil {
 				return &Outcome{Result: "Not found in the knowledge base: " + target, Summary: "not found"}, nil

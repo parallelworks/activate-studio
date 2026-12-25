@@ -30,6 +30,9 @@ var Routes = map[string]Entry{
 	"GET /api/kb/text":                {Reach: Reads, Target: LibParam, Piece: 2, What: "the file view"},
 	"GET /api/kb/topology":            {Reach: Reads, Target: Shared, Piece: 2, What: "folder sizes"},
 	"GET /api/kb/tree":                {Reach: Reads, Target: LibParam, Piece: 2, What: "the file view"},
+	// Which libraries have a path: the shared library's answer is whether
+	// the person's own account may open it (kb's sharedHas).
+	"GET /api/kb/which": {Reach: Reads, Target: Scope, Piece: 2, What: "the file view"},
 	// The index's state for everyone: whether it runs, is built, and when
 	// it last synced; its route leaves out names, counts and errors for
 	// all but administrators while folders' permissions apply.
