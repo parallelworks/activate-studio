@@ -423,6 +423,33 @@ func PrivateDir(dir string) error {
 	return os.Chmod(dir, 0o700)
 }
 
+// KeepOwner names dir, a person's folder in the Studio's data, as owner's
+// (its file owner, which OwnerOfRoot and a person's bucket libraries are
+// read by). It is written once, whole: a file that says so already is left
+// alone, and one being written is never read empty, which would take the
+// person's libraries for nobody's.
+func KeepOwner(dir, owner string) error {
+	file := filepath.Join(dir, "owner")
+	if b, err := os.ReadFile(file); err == nil && string(b) == owner {
+		return nil
+	}
+	tmp, err := os.CreateTemp(dir, "owner.*.tmp") // 0600
+	if err != nil {
+		return err
+	}
+	_, err = tmp.WriteString(owner)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), file)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
+	return err
+}
+
 // Save is saveUserLibraries.
 func (u *Users) Save(owner string, defs []UserDef) error {
 	f := u.fileFor(owner)
@@ -432,7 +459,7 @@ func (u *Users) Save(owner string, defs []UserDef) error {
 	if err := PrivateDir(filepath.Dir(f)); err != nil {
 		return err
 	}
-	os.WriteFile(filepath.Join(filepath.Dir(f), "owner"), []byte(owner), 0o600)
+	_ = KeepOwner(filepath.Dir(f), owner)
 	if defs == nil {
 		defs = []UserDef{}
 	}
