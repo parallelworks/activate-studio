@@ -3,6 +3,7 @@ package pikoinstall
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -145,4 +147,64 @@ func versionOf(path string) string {
 	}
 	versions.Store(path, versionSeen{fi: fi, mod: fi.ModTime(), size: fi.Size(), v: v})
 	return v
+}
+
+// CannotRun says in plain words why the pw at path does not run, as `pw
+// --version` finds: "" where it runs (whether or not it prints a version).
+// Read again only when the file changes.
+func CannotRun(path string) string {
+	if path == "" {
+		return ""
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "is not there"
+	}
+	// A chmod changes the mode only, so the mode is compared too.
+	if s, ok := cannotRun.Load(path); ok && s.(versionSeen).same(fi) && s.(versionSeen).fi.Mode() == fi.Mode() {
+		return s.(versionSeen).v
+	}
+	why := cannotRunNow(path)
+	cannotRun.Store(path, versionSeen{fi: fi, mod: fi.ModTime(), size: fi.Size(), v: why})
+	return why
+}
+
+var cannotRun sync.Map // path -> versionSeen, v being CannotRun's answer
+
+func cannotRunNow(path string) string {
+	start := time.Now()
+	_, err := bounded(5*time.Second, "", path, "--version")
+	if err == nil {
+		return ""
+	}
+	var exit *exec.ExitError
+	switch {
+	case time.Since(start) >= 5*time.Second:
+		return "did not answer pw --version within 5 seconds"
+	case errors.Is(err, fs.ErrPermission):
+		return "is not marked as a program this computer may run"
+	case errors.Is(err, syscall.ENOEXEC):
+		return "is not a program for this computer"
+	case errors.Is(err, fs.ErrNotExist):
+		return "is not there"
+	case errors.As(err, &exit):
+		if line := firstLine(string(exit.Stderr)); line != "" {
+			return "stops as it starts: " + line
+		}
+		return "stops as it starts (" + exit.ProcessState.String() + ")"
+	}
+	return "does not start: " + err.Error()
+}
+
+// firstLine is the first line of s with text, cut at 200 characters.
+func firstLine(s string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			if len(l) > 200 {
+				l = l[:200]
+			}
+			return l
+		}
+	}
+	return ""
 }

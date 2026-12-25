@@ -133,7 +133,7 @@ piko was called pw code before. Its commands in a terminal still start with `pw 
 
 ### About switching
 
-A conversation keeps what answered it last, in any browser, until you switch it. A new chat starts with your last choice in this browser, marked **default** in the menu.
+A conversation keeps what answered it last, in any browser, until you switch it. A new chat starts with your last choice in this browser, marked **default** in the menu. With **Engine** set to **The Studio** (**Settings**, **External access**, **What answers in Assistant**), new chats start with the Studio unless you choose piko in the chat's menu where it is listed, and a chat that already has a piko session goes on with piko, through ACTIVATE or your endpoint.
 
 Switching keeps the conversation: piko is given the turns it did not see, and the Studio reads them all. In a chat both have answered, each reply names which one gave it. You cannot switch while a reply is being written.
 
@@ -168,6 +168,7 @@ Switching keeps the conversation: piko is given the turns it did not see, and th
 ### When piko cannot start or is not installed
 
 - Without a sign-in and with pw not on this computer, a message for piko says that piko is not installed, with **Install piko** in a notice at the top of the chat.
+- Without a sign-in, a pw that cannot run here, or one older than the Studio needs, is named with its path and what is wrong. Where the Studio installed it, **Settings**, **piko** mends it (**Update**, or **Remove piko** and install it again); a pw you installed yourself is left as it is.
 - If piko is installed but cannot start on this computer, the **Install and use my endpoint** dialog says why, and **Settings**, **piko** says it too. Where trying again would meet the same, the dialog offers only **Close**. The menu keeps piko, greyed out with why.
 
 ### When piko does not answer

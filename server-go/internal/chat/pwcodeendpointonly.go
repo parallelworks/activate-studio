@@ -37,25 +37,36 @@ func (m *Module) endpointOnlyHere(r *http.Request) bool {
 // endpointOnlyCheck is pwcodeCheck's answer for a viewer with no sign-in,
 // and whether it applies (piko's install on, on a Studio of one): "" where
 // the endpoint daemon answers; why it does not where pw is not on this
-// computer, piko has no entry of its own, or its daemon is refused or did
-// not start. Each of those bars
-// the viewer, so a chat of piko's is answered by the Studio assistant with
-// a note that says why; a daemon that does not answer (stalled) does not.
+// computer or cannot run, is older than this Studio needs, piko has no
+// entry of its own, or its daemon is refused or did not start. Each of
+// those bars the viewer, so a chat of piko's is answered by the Studio
+// assistant with a note that says why; a daemon that does not answer
+// (stalled) does not. piko's state is read whether or not piko is offered
+// to the viewer; where it is not (Engine set to the Studio), nothing is
+// offered and the endpoint daemon is not started from here.
 func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAnswer, bool) {
 	s := pwSites()
 	pk := pikoinstall.Of(m.A)
 	if m.A.Cfg.AuthEnabled() || s == nil || !s.Daemon.EndpointsOn() || !pk.On() {
 		return pikoAnswer{}, false
 	}
-	switch o := pk.State(r); {
-	case o.State == pikoinstall.StateMissing:
-		// pw is nowhere on this computer: what piko needs first is to be
-		// installed, whatever it would answer with after.
-		return pikoAnswer{why: pikoNotInstalled, barred: true}, true
+	shown := pk.ShownTo(r)
+	o := pk.Look(r)
+	if why := pikoHereWhy(o, shown); why != "" {
+		return pikoAnswer{why: why, barred: true}, true
+	}
+	switch {
 	case o.State == pikoinstall.StateNoModel || o.State == pikoinstall.StateEndpoint:
+		if !shown {
+			return pikoAnswer{why: engineStudioWhy, barred: true}, true
+		}
 		return pikoAnswer{why: "piko has no endpoint of its own on this computer now, and this Studio is not signed in to ACTIVATE: give piko an endpoint in Settings, piko, or sign in with ACTIVATE.", barred: true}, true
 	case o.State != pikoinstall.StateReady || o.SignIn != "endpoint":
 		return pikoAnswer{}, false
+	case !shown:
+		// Ready, but new chats are the Studio's by the setting: the daemon
+		// is started by a message in a chat that has a piko session.
+		return pikoAnswer{why: engineStudioWhy, barred: true}, true
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -69,6 +80,56 @@ func (m *Module) endpointOnlyCheck(ctx context.Context, r *http.Request) (pikoAn
 		return pikoAnswer{why: endpointStartWhy(err), barred: true, endpoint: true}, true
 	}
 	return pikoAnswer{endpoint: true}, true
+}
+
+// engineStudioWhy is why a new chat is not piko's where Engine is set to
+// the Studio and piko could answer on its endpoint.
+const engineStudioWhy = "New chats start with the Studio: Engine is set to The Studio in Settings, External access, What answers in Assistant."
+
+// pikoHereWhy is what is wrong with piko on this computer, as o (Look)
+// finds it, with what mends it: pw missing, a pw that cannot run, or one
+// older than this Studio needs. "" where none of those. What the Studio
+// offers (Install piko, Settings, piko) is named only where piko is
+// offered (shown); a pw the Studio did not put there is named by its path
+// and left as it is.
+func pikoHereWhy(o pikoinstall.Offer, shown bool) string {
+	if o.State == pikoinstall.StateMissing {
+		if shown {
+			// pw is nowhere on this computer: what piko needs first is to
+			// be installed, whatever it would answer with after.
+			return pikoNotInstalled
+		}
+		return "piko is not installed on this computer."
+	}
+	if o.Installed == nil || o.Installed.Path == "" {
+		return ""
+	}
+	path := o.Installed.Path
+	yours := " This pw is not one the Studio installed, so the Studio leaves it as it is."
+	if o.Installed.Version == "" {
+		what := pikoinstall.CannotRun(path)
+		if what == "" {
+			return ""
+		}
+		why := "piko cannot start on this computer: the pw at " + path + " " + what + "."
+		switch {
+		case !o.Ours:
+			return why + yours
+		case shown:
+			return why + " Remove piko in Settings, piko, then Install piko again."
+		}
+		return why
+	}
+	if o.Reason != "" {
+		switch {
+		case !o.Ours:
+			return o.Reason + yours
+		case shown:
+			return o.Reason + " Update it in Settings, piko."
+		}
+		return o.Reason
+	}
+	return ""
 }
 
 // endpointStartWhy says once why piko for the endpoint did not start:

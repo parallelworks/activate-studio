@@ -318,10 +318,31 @@ func (m *Module) Host() string {
 }
 
 // State is the offer for r without asking the platform anything.
-func (m *Module) State(r *http.Request) (o Offer) {
-	if !m.On() || m.Shown == nil || !m.Shown(r) {
+func (m *Module) State(r *http.Request) Offer {
+	if !m.On() || !m.ShownTo(r) {
 		return Offer{State: StateHidden}
 	}
+	return m.offer(r, true)
+}
+
+// ShownTo is whether r's viewer is offered piko: the Studio answers chats
+// with piko by choice or by default (not set to the Studio itself).
+func (m *Module) ShownTo(r *http.Request) bool { return m.Shown != nil && m.Shown(r) }
+
+// Look is piko's state here for r whether or not piko is offered to them
+// (ShownTo): what the chat says of piko where a chat of piko's goes on, and
+// nothing in it is offered. It changes nothing: a pw only a login shell
+// finds is not taken up, as the offer does. Hidden where the install is off.
+func (m *Module) Look(r *http.Request) Offer {
+	if !m.On() {
+		return Offer{State: StateHidden}
+	}
+	return m.offer(r, false)
+}
+
+// offer is State past its gate; adopt takes up a pw only a login shell
+// finds.
+func (m *Module) offer(r *http.Request, adopt bool) (o Offer) {
 	defer func() {
 		if o.State != StateHidden && o.State != StateMissing && !o.ActivateOnly && m.EndpointNotStarted != nil {
 			o.NotStarted = m.EndpointNotStarted()
@@ -331,7 +352,7 @@ func (m *Module) State(r *http.Request) (o Offer) {
 	if m.goos() == "windows" {
 		return m.windowsOffer(r, found)
 	}
-	if found == "" {
+	if found == "" && adopt {
 		// One the person installed where only a login shell looks, as a
 		// line in ~/.profile puts it: the Studio uses it, as if chosen in
 		// Settings, Accounts, pw CLI, and offers no second one.
