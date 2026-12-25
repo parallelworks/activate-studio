@@ -923,7 +923,8 @@ func SyncSteps(changed []string, hasIndex func(rel string) bool) []SyncStep {
 
 // atStart is what Start does before the sync timer: a swap a stop cut off
 // restored, what turning the permissions on or off left settled, the
-// staging copies of the jobs it cut off removed, the folder reconciled, the
+// staging copies of the jobs it cut off set aside and removed in the
+// background, the folder reconciled, the
 // sync state and the depth record primed, links applied, and the launch's
 // build started.
 func (ix *Indexer) atStart(ctx context.Context) {
@@ -934,9 +935,7 @@ func (ix *Indexer) atStart(ctx context.Context) {
 	}
 	ix.writeRecord()
 	ix.removeLeftover()
-	if gone := ix.removeStaging(); len(gone) > 0 {
-		log(fmt.Sprintf("index: removed the staging copies of jobs a stop cut off: %s", strings.Join(gone, ", ")))
-	}
+	ix.removeStaging()
 	if err := ix.ReconcileFolder(nil); err != nil {
 		log("index: " + err.Error())
 		if ix.protected && ix.unknown == "" {
@@ -1006,22 +1005,23 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 
 // stagingName is a copy of the index a job builds before it swaps it in
 // (indexSubtree, indexAlone, buildWholeFolder), named by the job's id, or
-// one removeStaging set aside (".gone"). One beside a tree outside the
-// index folder begins with a dot (stagingAt); in the index folder none
-// does.
-var stagingName = regexp.MustCompile(`^\.?(?:inc-(?:alone-)?(\d+)-\d+|gufi\.staging-(\d+))(\.gone)?$`)
+// one set aside (setAside: ".gone", or ".gone-N" where that was taken).
+// One beside a tree outside the index folder begins with a dot
+// (stagingAt); in the index folder none does.
+var stagingName = regexp.MustCompile(`^\.?(?:inc-(?:alone-)?(\d+)-\d+|gufi\.staging-(\d+))(\.gone(?:-\d+)?)?$`)
 
-// removeStaging removes the staging copies in the index folder that no job
-// queued or running here owns, and returns their names.
-func (ix *Indexer) removeStaging() []string {
-	var gone []string
+// removeStaging sets aside, at once, the staging copies in the index
+// folder that no job queued or running here owns, and removes them in the
+// background (removeAside), so that a large one does not hold the start.
+func (ix *Indexer) removeStaging() {
+	var aside []string
 	for _, dir := range ix.stagingDirs() {
-		gone = append(gone, ix.removeStagingIn(dir)...)
+		aside = append(aside, ix.setAsideIn(dir)...)
 	}
-	return gone
+	ix.removeAside(aside)
 }
 
-func (ix *Indexer) removeStagingIn(dir string) []string {
+func (ix *Indexer) setAsideIn(dir string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -1030,6 +1030,7 @@ func (ix *Indexer) removeStagingIn(dir string) []string {
 	// Set aside under the lock: a job that takes an id after the check
 	// builds in a copy of its own.
 	ix.mu.Lock()
+	defer ix.mu.Unlock()
 	for _, e := range entries {
 		m := stagingName.FindStringSubmatch(e.Name())
 		if m == nil || !e.IsDir() || dir == ix.P.IndexDir && strings.HasPrefix(e.Name(), ".") {
@@ -1044,18 +1045,11 @@ func (ix *Indexer) removeStagingIn(dir string) []string {
 		if r := ix.recs[id]; r != nil && (r.pub.State == "queued" || r.pub.State == "running") {
 			continue
 		}
-		if os.Rename(p, p+".gone") == nil {
-			aside = append(aside, p+".gone")
+		if q, err := setAside(p); err == nil {
+			aside = append(aside, q)
 		}
 	}
-	ix.mu.Unlock()
-	var gone []string
-	for _, p := range aside {
-		if rmTree(p) == nil {
-			gone = append(gone, strings.TrimSuffix(filepath.Base(p), ".gone"))
-		}
-	}
-	return gone
+	return aside
 }
 
 // ---- the semantic map, by default ----

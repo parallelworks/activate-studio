@@ -323,6 +323,7 @@ func TestTheIndexWithItsFoldersPermissions(t *testing.T) {
 	}
 	f = f.again()
 	f.ix.removeStaging()
+	f.ix.removals.wg.Wait()
 	if e, _ := os.ReadDir(place); len(e) != 1 || !exists(filepath.Join(tree, "db.db")) {
 		t.Errorf("after a stop, in the place: %v", e)
 	}

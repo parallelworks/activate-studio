@@ -632,7 +632,7 @@ func (ix *Indexer) removeLeftover() {
 	changed := false
 	if a.Pending != "" && a.Pending != ix.P.GufiIndex {
 		if !within(ix.P.IndexDir, a.Pending) {
-			ix.removeStagingIn(filepath.Dir(a.Pending))
+			ix.removeAside(ix.setAsideIn(filepath.Dir(a.Pending)))
 		}
 		if ix.removeTree(a.Pending, "an index a stop cut off") {
 			a.Pending, changed = "", true

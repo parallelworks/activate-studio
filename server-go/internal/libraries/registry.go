@@ -182,14 +182,20 @@ func (r *Registry) background(fn func()) bool {
 	return true
 }
 
-// Close is the server's stop: no probe or count starts in the background
-// any more, the counts running end, and it waits up to d for the probes
-// and counts to finish writing. False when some still ran at d.
-func (r *Registry) Close(d time.Duration) bool {
+// StopBackground is Close's first half: no probe or count starts in the
+// background any more, and the counts running end.
+func (r *Registry) StopBackground() {
 	r.bgMu.Lock()
 	r.bgClosed = true
 	r.bgMu.Unlock()
 	r.bgCancel()
+}
+
+// Close is the server's stop: no probe or count starts in the background
+// any more, the counts running end, and it waits up to d for the probes
+// and counts to finish writing. False when some still ran at d.
+func (r *Registry) Close(d time.Duration) bool {
+	r.StopBackground()
 	done := make(chan struct{})
 	go func() {
 		r.bg.Wait()
