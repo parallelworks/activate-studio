@@ -163,7 +163,11 @@ func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *ht
 					host = u.Host
 				}
 				text := "Your provider key is locked or rejected by " + host + "."
-				if unlock != nil {
+				if unlock == nil && cred.Key == modelkeys.NoKey && rejected401Re.MatchString(msg) {
+					// Saved with no key, as a server on this computer is:
+					// none was refused.
+					text = llm.NoKeySent(host) + " Type its key in Settings, Accounts and save again."
+				} else if unlock != nil {
 					// Model access shows the provider's link, with a Re-check.
 					text += " Unlock it here and reload: " + *unlock + " The Settings, Model access page shows the same link and a Re-check."
 				} else {

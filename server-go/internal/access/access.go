@@ -19,6 +19,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -150,6 +151,10 @@ func (s *Routes) sources(v *platform.Viewer) (models, plat *jsonv.Object) {
 	switch {
 	case endpoint != nil:
 		models = mine("endpoint", hostOf(endpoint.BaseURL), endpoint)
+		if endpoint.Key == modelkeys.NoKey {
+			// Saved with no key, as a server on this computer is.
+			models.Set("noKey", true)
+		}
 	case v.SignIn != "":
 		models = signIn
 	case key != nil:
