@@ -132,6 +132,12 @@ type Module struct {
 	// still runs (Quiet).
 	pending   int
 	neighbors map[string]*neighborCache
+	// stopped, from the Studio's stop (cut): no map is asked for any more;
+	// work ends then, cutAt is when.
+	stopped bool
+	work    context.Context
+	endWork context.CancelFunc
+	cutAt   time.Time
 }
 
 var (
@@ -158,7 +164,7 @@ func Of(a *app.App) *Module {
 	// A library removed here takes its map with it.
 	e.Reg.OnRemoved(m.LibraryRemoved)
 	m.MainLabel = func() string { return a.Settings.Effective().KbLabel }
-	a.OnStop("semantic maps: timers", func() int { m.stopTimers(); return 0 })
+	a.OnStopWait("semantic maps", m.cut, m.waitCut)
 	ofs[a] = m
 	return m
 }
@@ -395,6 +401,9 @@ func (m *Module) stopTimerLocked(st *state) {
 // afterLocked sets st's timer to run fn after delay, counted in pending
 // from now until fn returns or the timer is stopped before it fires.
 func (m *Module) afterLocked(st *state, delay time.Duration, fn func()) {
+	if m.stopped {
+		return
+	}
 	m.pending++
 	var tm *time.Timer
 	tm = time.AfterFunc(delay, func() {
@@ -810,7 +819,9 @@ func (m *Module) rebuild(id string) {
 	berr := m.build(t)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if berr != nil {
+	if berr != nil && m.stopped {
+		m.Log.Info("semantic map ("+id+"): cut off by the Studio's stop; the map in place stays as it was", "library", id)
+	} else if berr != nil {
 		msg := cut(berr.Error(), 400)
 		st.err = &msg
 		m.Log.Warn("semantic map ("+id+"): "+msg, "library", id)
@@ -846,8 +857,9 @@ func (m *Module) build(t Target) error {
 	if m.Build != nil {
 		return m.Build(t)
 	}
+	m.removeScratch(t.Out)
 	var src semanticmap.Source
-	opt := semanticmap.Options{Sample: 3000, Fit: 20000}
+	opt := semanticmap.Options{Sample: 3000, Fit: 20000, Ctx: m.workCtx()}
 	if t.Remote != nil && t.Remote.Vectors != "" {
 		src = semanticmap.VectorsSource(t.Remote.Vectors, t.Remote.Model)
 		if t.Remote.Of > 0 {
@@ -866,6 +878,9 @@ func (m *Module) build(t Target) error {
 		}
 	} else {
 		src = semanticmap.IndexSource(t.Index)
+	}
+	if testSource != nil {
+		src = testSource
 	}
 	sum, err := semanticmap.Build(src, t.Out, opt)
 	if err != nil {

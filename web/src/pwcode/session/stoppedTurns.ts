@@ -247,23 +247,32 @@ export function useStopHold({ stop, clear, conversationId, sessionId, running, t
     window.addEventListener('pagehide', keep)
     return () => window.removeEventListener('pagehide', keep)
   }, [holding, key])
+  // They stay kept until they are back in the box or the record, read,
+  // draws the turn: a page left again before that keeps them still.
   const [left] = useState(() => heldFrom(key))
   const back = useRef(false)
   useEffect(() => {
     if (!left || back.current || record === undefined) return
     back.current = true
     if (!stopDrawn(turns, left)) putBack(left.words)
-  }, [left, record, turns, putBack])
+    forget(key)
+  }, [left, record, turns, putBack, key])
   return { hold, letGo }
 }
 
-/** The words a page left held aside, taken from where it kept them. */
+/** The words a page left held aside, where they are kept; kept words too
+ *  old, or not words, are let go. */
 function heldFrom(key: string): StopNote | null {
   try {
     const raw = localStorage.getItem(key)
     if (!raw) return null
-    localStorage.removeItem(key)
     const v = JSON.parse(raw) as StopNote & { at?: number }
-    return typeof v.words === 'string' && v.words && Date.now() - (v.at ?? 0) < 24 * 3600_000 ? { id: v.id, words: v.words, carries: false } : null
-  } catch { return null }
+    if (typeof v.words === 'string' && v.words && Date.now() - (v.at ?? 0) < 24 * 3600_000) return { id: v.id, words: v.words, carries: false }
+  } catch { /* not words */ }
+  forget(key)
+  return null
+}
+
+function forget(key: string) {
+  try { localStorage.removeItem(key) } catch { /* unavailable */ }
 }

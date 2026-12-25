@@ -859,6 +859,9 @@ export interface IndexAccessCheck {
   mount?: string
   /** Why the administrator cannot read the library as themselves. */
   readCheck?: string
+  /** Why the Studio's GUFI programs, their folders or their loader could
+   *  be changed by another account: it is not turned on then. */
+  gufiWhy?: string
 }
 export interface IndexAccessRecheck { state: 'off' | 'on' | 'notKnown'; why?: string; restarts?: boolean }
 

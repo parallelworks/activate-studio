@@ -545,6 +545,10 @@ func (ix *Indexer) openAtStart(ctx context.Context) {
 	ix.holdLook(ctx)
 	if ix.FollowsFiles() && ix.unknown == "" {
 		ix.mirrorAll(ctx, ix.Log.Write)
+		if ctx.Err() != nil {
+			// The Studio stops: the next start looks again.
+			return
+		}
 		ix.removeOpened()
 		ix.RequestSweep(0)
 	}
@@ -630,20 +634,8 @@ func (ix *Indexer) removeLeftover() {
 		}
 	}
 	changed := false
-	if a.Pending != "" && a.Pending != ix.P.GufiIndex {
-		// The copies a stop cut off beside a place outside the index
-		// folder are removed in the background; the place stays in the
-		// record until a start finds none left there, since no other start
-		// looks beside it.
-		beside := false
-		if !within(ix.P.IndexDir, a.Pending) {
-			aside := ix.setAsideIn(filepath.Dir(a.Pending))
-			beside = len(aside) > 0
-			ix.removeAside(aside)
-		}
-		if ix.removeTree(a.Pending, "an index a stop cut off") && !beside {
-			a.Pending, changed = "", true
-		}
+	if a.Pending != "" && a.Pending != ix.P.GufiIndex && ix.pendingGone(a.Pending) {
+		a.Pending, changed = "", true
 	}
 	if a.On {
 		// The plain trees of this folder hold text its folders do not
@@ -697,6 +689,50 @@ func (ix *Indexer) removeLeftover() {
 			ix.Log.Write("index: " + err.Error())
 		}
 	}
+}
+
+// pendingGone sets aside the tree a stop cut off at p, a place not in use,
+// closed first, under a free name the staging copies' pattern matches in
+// its own folder, and the copies beside it, and removes them in the
+// background (removeAside): a large tree does not hold the start. It
+// answers whether nothing of it is left there, so that the place stays in
+// the record until a start finds neither it nor a copy beside it, since no
+// other start looks there (removeStaging looks in the index folder and
+// beside the tree in use at every start). Where the tree cannot be set
+// aside (a disk that is read-only or full), it is removed now, as before;
+// where that fails too, it stays, closed, and the log says so.
+func (ix *Indexer) pendingGone(p string) bool {
+	dir := filepath.Dir(p)
+	left := false
+	if exists(p) {
+		like := ".gufi.staging-0"
+		if dir == ix.P.IndexDir {
+			like = "gufi.staging-0"
+		}
+		ix.closeTree(p)
+		if _, err := setAsideAs(p, filepath.Join(dir, like)); err != nil {
+			ix.Log.Write("index: an index a stop cut off at " + p + " could not be set aside, so it is removed now: " + err.Error())
+			left = !ix.removeTree(p, "an index a stop cut off")
+		}
+	}
+	if slices.Contains(ix.stagingDirs(), dir) {
+		return !left
+	}
+	aside := ix.setAsideIn(dir)
+	left = left || stagingIn(dir)
+	ix.removeAside(aside, "what a stop cut off at and beside "+p)
+	return !left
+}
+
+// stagingIn is whether a staging copy, set aside or not, is in dir.
+func stagingIn(dir string) bool {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.IsDir() && stagingName.MatchString(e.Name()) {
+			return true
+		}
+	}
+	return false
 }
 
 // placeAway is whether the tree at p is not there and its place is not
@@ -756,7 +792,7 @@ func (ix *Indexer) removeTree(p, what string) bool {
 		return true
 	}
 	ix.closeTree(p)
-	if err := rmTree(p); err != nil {
+	if err := removeWhole(p); err != nil {
 		ix.Log.Write("index: " + what + " could not be removed, and is closed to other accounts: " + err.Error())
 		return false
 	}
@@ -1114,6 +1150,7 @@ func (ix *Indexer) checkAccess(ctx context.Context, raw string, moved bool) (*ac
 	if err := config.RecordsWritable(ix.records()); err != nil {
 		out.RecordWhy = recordWhy(ix.records(), err)
 	}
+	out.GufiWhy = ix.gufiWhy()
 	// The index the folders are read against: for the library moved, the
 	// tree the choice names, which had its folders' permissions; the
 	// default plain tree is not there.
@@ -1320,6 +1357,26 @@ type accessCheck struct {
 	// as themselves, which turning it on would close to them: "" where
 	// they can, or where there is no such check.
 	ReadCheck string `json:"readCheck,omitempty"`
+	// GufiWhy is why the Studio's GUFI programs, the folders on the way to
+	// them or the loader they name could be changed by another account
+	// than the Studio's and root (gufiWhy), which refuses turning it on.
+	GufiWhy string `json:"gufiWhy,omitempty"`
+}
+
+// gufiWhy is why the setting is not turned on with the Studio's GUFI: the
+// Studio runs the loader its programs name to list what they load, so the
+// programs, the folders on the way to them and the loader must be ones
+// only the Studio's account or root can change. "" where they are, or
+// where there is no GUFI.
+func (ix *Indexer) gufiWhy() string {
+	if ix.P.GufiBin == "" {
+		return ""
+	}
+	why := posixaccess.GufiChangeable(ix.P.GufiBin)
+	if why == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s%s. The setting needs GUFI programs, folders on the way to them and a loader they name that only the Studio's account or root can change, since the Studio runs that loader.", strings.ToUpper(why[:1]), why[1:])
 }
 
 // recordWhy says why the record cannot be kept in records.
@@ -1733,6 +1790,9 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 					return apierr.New(409, "%s Confirm again to build it all the same.", c.Opens)
 				}
 			}
+			if why := ix.gufiWhy(); why != "" {
+				return apierr.New(409, "%s", why)
+			}
 			if why := ix.readCheck(r.Context(), r); why != "" {
 				return apierr.New(409, "%s", why)
 			}
@@ -1822,6 +1882,9 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 			return writeOK(w, map[string]any{"check": c})
 		}
 		if on {
+			if why := ix.gufiWhy(); why != "" {
+				return apierr.New(409, "%s", why)
+			}
 			if why := ix.readCheck(r.Context(), r); why != "" {
 				return apierr.New(409, "%s", why)
 			}

@@ -334,8 +334,9 @@ const queueAnsweredFor = time.Minute
 // reply, and the chat's queue may not have it (a post that came after the
 // reply's request ended was refused). One the queue took and keepQueued
 // kept is the same message: its entry goes, and it is kept once, whichever
-// came first.
-func (m *Module) keepUnsent(r *http.Request, convID, id, text string, files []string, after, afterText string, afterFiles []string) bool {
+// came first. One that is the Retry of a failed message (retryOf) stands
+// for it (conversations.RetriedAs).
+func (m *Module) keepUnsent(r *http.Request, convID, id, text string, files []string, after, afterText string, afterFiles []string, retryOf string) bool {
 	// A failed message the chat does not have (piko was refused before the
 	// turn was kept) is kept first, with its files, so that the held one
 	// follows it.
@@ -356,8 +357,12 @@ func (m *Module) keepUnsent(r *http.Request, convID, id, text string, files []st
 	}
 	note := queuedNote + id
 	m.Conv.DropPikoSteers(convID, func(p conversations.PikoSteer) bool { return p.Note == note })
-	return m.Conv.SteerUnsent(convID, conversations.PikoSteer{Session: session, Note: note, After: after, At: m.Conv.Now(),
-		Text: text, Owner: owner, Attachments: m.attachmentRefs(r, files)}) != ""
+	kept := m.Conv.SteerUnsent(convID, conversations.PikoSteer{Session: session, Note: note, After: after, At: m.Conv.Now(),
+		Text: text, Owner: owner, Attachments: m.attachmentRefs(r, files)})
+	if kept != "" && retryOf != "" {
+		m.Conv.RetriedAs(convID, retryOf, kept)
+	}
+	return kept != ""
 }
 
 // settleQueued settles the steers kept from the chat's queue, once no

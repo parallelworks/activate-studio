@@ -3,9 +3,11 @@ package index
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -223,5 +225,67 @@ func TestTheStopGoesOnWithoutAJobThatDoesNotEnd(t *testing.T) {
 	}
 	if f.a.Lock.Held() {
 		t.Error("the index lock is still held after the stop")
+	}
+}
+
+// A sync in the middle of its walk of the library ends at the Studio's
+// stop, which waits for it before it lets go of the index lock; the walk
+// reads no folder more, and no sync starts after.
+func TestTheStopEndsTheSyncAndWaitsForIt(t *testing.T) {
+	f := newFixture(t)
+	for i := range 300 {
+		write(t, filepath.Join(f.kb, "many", fmt.Sprintf("d%03d", i), "n.md"), "x\n")
+	}
+	var visits atomic.Int64
+	held := make(chan struct{})
+	release := make(chan struct{})
+	scanVisit = func() {
+		if visits.Add(1) == 5 {
+			close(held)
+			<-release
+		}
+	}
+	t.Cleanup(func() { scanVisit = nil })
+	synced := make(chan struct{})
+	go func() {
+		f.ix.Sweep(context.Background(), func(string) {})
+		close(synced)
+	}()
+	select {
+	case <-held:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the sync did not walk the library")
+	}
+	drained := f.drain()
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case <-drained:
+		t.Fatal("the stop was over while the sync still walked the library")
+	default:
+	}
+	if !f.a.Lock.Held() {
+		t.Error("the index lock was let go while the sync still ran")
+	}
+	close(release)
+	select {
+	case <-drained:
+	case <-time.After(jobStopWait):
+		t.Fatal("the stop did not end once the sync did")
+	}
+	select {
+	case <-synced:
+	default:
+		t.Error("the stop was over before the sync")
+	}
+	if n := visits.Load(); n > 100 {
+		t.Errorf("the walk read %d folders after the stop began", n)
+	}
+	if f.ix.Running() {
+		t.Error("a job of the sync runs after the stop")
+	}
+	before := visits.Load()
+	f.ix.Sweep(context.Background(), func(string) {})
+	if visits.Load() != before {
+		t.Error("a sync ran after the stop")
 	}
 }

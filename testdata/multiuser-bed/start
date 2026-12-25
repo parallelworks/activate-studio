@@ -74,6 +74,11 @@ echo 'TEAM-HANDBOOK-4410 for everyone here' > /srv/studio/kb/team-handbook.txt
 # The embedding model the package holds, as studio-run.sh links it.
 if [ -d /opt/studio/models/minilm-l6 ] && [ ! -e /srv/studio/index/models/minilm-l6 ]; then mkdir -p /srv/studio/index/models && ln -s /opt/studio/models/minilm-l6 /srv/studio/index/models/minilm-l6; fi
 chown -R olivia:olivia /srv/studio; chmod 700 /srv/studio
+# The Studio's GUFI as root installs it. The payload is mounted, and its
+# files are of the account that unpacked it on the host, neither olivia's
+# nor root's; the folder permissions setting takes only a GUFI that no
+# other account can change.
+[ -e /opt/gufi ] || { cp -r /opt/studio/gufi /opt/gufi && chmod -R go-w /opt/gufi; }
 sleep 0.5
 
 cat > /srv/studio/env <<EOV
@@ -87,7 +92,7 @@ INDEX_BASE=/srv/studio/index
 STUDIO_DATA_DIR=/srv/studio/data
 STUDIO_NODE=off
 STUDIO_PROJECT_ROOT=/opt/studio/app
-GUFI_BIN=/opt/studio/gufi/bin
+GUFI_BIN=/opt/gufi/bin
 STUDIO_SEMANTIC_MAP_BIN=/opt/studio/app/bin/semantic-map
 AUTH_JWKS_URL=http://127.0.0.1:7701/jwks
 AUTH_ISSUER=stand-issuer

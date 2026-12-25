@@ -218,7 +218,7 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
           <>
             <Button variant="secondary" onClick={() => setAsking(null)}>Cancel</Button>
             {check
-              ? <Button variant="primary" loading={busy} disabled={!!check.recordWhy || !!check.readCheck} onClick={() => void apply(true)}>{mountSure ? 'Turn it on all the same' : 'Turn it on'}</Button>
+              ? <Button variant="primary" loading={busy} disabled={!!check.recordWhy || !!check.readCheck || !!check.gufiWhy} onClick={() => void apply(true)}>{mountSure ? 'Turn it on all the same' : 'Turn it on'}</Button>
               : <Button variant="primary" loading={busy} disabled={!place.trim()} onClick={() => void look()}>Check</Button>}
           </>
         )}>
@@ -227,6 +227,7 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
             <Input value={place} placeholder="/shared/studio-index" onChange={e => { setPlace(e.target.value); setCheck(null); setMountSure(false) }} />
           </Field>
           {check?.readCheck && <Callout tone="error" title="It would close the library to you">{check.readCheck} Turning it on waits until you can read it as yourself.</Callout>}
+          {check?.gufiWhy && <Callout tone="error" title="It cannot be turned on with this GUFI">{check.gufiWhy}</Callout>}
           {check?.mount && <Callout tone="warning">{check.mount}{mountSure ? ' Confirm again to turn it on all the same.' : ''}</Callout>}
           {check && (
             <Callout tone={check.report && (check.report.open > 0 || check.report.modesOnly || (check.report.restricted ?? 0) > 0) ? 'warning' : 'info'} title="What happens">
@@ -268,7 +269,7 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
         footer={(
           <>
             <Button variant="secondary" onClick={() => setAsking(null)}>Cancel</Button>
-            <Button variant="primary" loading={busy} disabled={!check || !!check.recordWhy || !!check.readCheck} onClick={() => void moved()}>{opensSure ? 'Build it again all the same' : 'Build it again'}</Button>
+            <Button variant="primary" loading={busy} disabled={!check || !!check.recordWhy || !!check.readCheck || !!check.gufiWhy} onClick={() => void moved()}>{opensSure ? 'Build it again all the same' : 'Build it again'}</Button>
           </>
         )}>
         <div className="ix-ask">
@@ -288,6 +289,7 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
             </Callout>
           )}
           {check?.readCheck && <Callout tone="error" title="It would close the library to you">{check.readCheck} Building it again waits until you can read it as yourself.</Callout>}
+          {check?.gufiWhy && <Callout tone="error" title="It cannot be built again with this GUFI">{check.gufiWhy}</Callout>}
           {check?.recordWhy && <Callout tone="error">It cannot be built again: the record of this setting, kept apart from the Studio’s data so that losing that folder does not turn it off, cannot be written. {check.recordWhy}</Callout>}
           {error && <Callout tone="error">{error}</Callout>}
         </div>

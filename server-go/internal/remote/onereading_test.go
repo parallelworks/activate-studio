@@ -97,7 +97,10 @@ func TestAPersonsReadingsWaitInTheStudioInOrder(t *testing.T) {
 
 // A login that is opening and does not start has a limit of its own,
 // then it is dropped and another opens; while it opens, the old login is
-// used up to its age.
+// used up to its age. Each reading has a long limit, so that a machine
+// that stalls makes it slow, never failed: a reading that started well
+// before the age must end before the login that did not start is
+// dropped, since one that waited for a new login could not.
 func TestALoginThatDoesNotOpenIsDropped(t *testing.T) {
 	age := 6 * time.Second
 	withLoginAge(t, age)
@@ -108,11 +111,13 @@ func TestALoginThatDoesNotOpenIsDropped(t *testing.T) {
 	var mu sync.Mutex
 	n := 0
 	var hungAt time.Time
+	t0 := time.Now()
 	p := New(Options{Getenv: func(string) string { return "" }, IndexBase: t.TempDir(), Spawn: func(site, key, command string) *exec.Cmd {
 		mu.Lock()
 		defer mu.Unlock()
 		n++
-		if n == 2 {
+		// The login opened for the change of login, at 4/5 of the age.
+		if n > 1 && hungAt.IsZero() && time.Since(t0) >= age/2 {
 			hungAt = time.Now()
 			return exec.Command("bash", "-c", "echo $$ >"+pidFile+"; exec sleep 300")
 		}
@@ -120,38 +125,59 @@ func TestALoginThatDoesNotOpenIsDropped(t *testing.T) {
 	}})
 	t.Cleanup(p.Shutdown)
 	ctx := AsPersonReading(context.Background())
-	t0 := time.Now()
-	var failed []float64
-	var hungEnded time.Duration
+	type reading struct {
+		at, took time.Duration
+		err      error
+	}
+	var readings []reading
+	// When the login that did not start was last seen running, and first
+	// seen ended, after it began: looked at between readings, so the
+	// first is what tells whether it was dropped in time.
+	var hungAlive, hungEnded time.Duration
 	for time.Since(t0) < 9*time.Second {
 		at := time.Since(t0)
-		if _, err := p.Run(ctx, "cluster", "k", []string{"true"}, 500*time.Millisecond); err != nil {
-			failed = append(failed, at.Seconds())
-		}
+		_, err := p.Run(ctx, "cluster", "k", []string{"true"}, 5*time.Second)
+		readings = append(readings, reading{at, time.Since(t0) - at, err})
 		if b, err := os.ReadFile(pidFile); err == nil && hungEnded == 0 {
-			if exec.Command("kill", "-0", strings.TrimSpace(string(b))).Run() != nil {
-				mu.Lock()
+			alive := exec.Command("kill", "-0", strings.TrimSpace(string(b))).Run() == nil
+			mu.Lock()
+			if alive {
+				hungAlive = time.Since(hungAt)
+			} else {
 				hungEnded = time.Since(hungAt)
-				mu.Unlock()
 			}
+			mu.Unlock()
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	mu.Lock()
-	logins := n
+	logins, hung := n, hungAt.Sub(t0)
 	mu.Unlock()
-	t.Logf("age %s, opening limit %s: readings failed at %v; %d logins; the login that did not start ended %s after it began", age, personOpenLimit, failed, logins, hungEnded.Round(100*time.Millisecond))
-	if hungEnded == 0 || hungEnded > personOpenLimit+time.Second {
+	slowest := time.Duration(0)
+	for _, r := range readings {
+		slowest = max(slowest, r.took)
+	}
+	t.Logf("age %s, opening limit %s: %d readings, the slowest %s; %d logins; the login that did not start began at %s, was last seen running %s after and seen ended %s after", age, personOpenLimit, len(readings), slowest.Round(10*time.Millisecond), logins, hung.Round(100*time.Millisecond), hungAlive.Round(100*time.Millisecond), hungEnded.Round(100*time.Millisecond))
+	if hungEnded == 0 || hungAlive > personOpenLimit+time.Second {
 		t.Errorf("the login that did not start was not dropped within its limit")
 	}
-	for _, f := range failed {
-		// Before the age the old login answers; after the age, the next
-		// login's limit and a new login's start, a new one does.
-		if f < age.Seconds()-0.1 || f > (age*4/5+personOpenLimit).Seconds()+1.5 {
-			t.Errorf("a reading failed at %.1f s", f)
+	dropped := hung + personOpenLimit
+	after := 0
+	for _, r := range readings {
+		if r.err != nil {
+			t.Errorf("a reading at %.1f s failed after %s: %v", r.at.Seconds(), r.took.Round(10*time.Millisecond), r.err)
+		}
+		// Before the age the old login answers; the next one answers only
+		// once the login that did not start has been dropped.
+		if r.at < age-500*time.Millisecond && r.at+r.took >= dropped {
+			t.Errorf("a reading at %.1f s waited for a new login: it ended at %.1f s", r.at.Seconds(), (r.at + r.took).Seconds())
+		}
+		// Answered after the drop: by the login that followed it.
+		if r.at+r.took >= dropped && r.err == nil {
+			after++
 		}
 	}
-	if logins < 3 {
-		t.Errorf("%d logins: the one that did not start was not followed by another", logins)
+	if logins < 3 || after == 0 {
+		t.Errorf("%d logins, %d readings answered after the drop: the one that did not start was not followed by another", logins, after)
 	}
 }

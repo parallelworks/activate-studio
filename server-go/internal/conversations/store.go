@@ -303,6 +303,49 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 	s.persist()
 }
 
+// RetriedAs keeps that the message of the person's id was sent again as
+// the message as, at the end of the chat, by its Retry: it is marked as
+// not sent with its copy named (SentAgainAs), as a message not sent whose
+// Retry sent it at the end is, so the chat, its copies and the model have
+// the copy alone. Only a message with the copy's words and attachments
+// that no reply answers is marked: a failed reply's steps (parts, with no
+// words) answer it, and it stays with them, a tool may have changed a
+// file. Where the message names a copy the chat holds, the Retry was of
+// that copy (a copy's own Retry names the first message): the names are
+// followed to the last.
+func (s *Store) RetriedAs(conversationID, id, as string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return
+	}
+	at := func(id string) int {
+		return slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == id && m.Role == "user" })
+	}
+	i, j := at(id), at(as)
+	for n := 0; i >= 0 && n < len(c.Messages); n++ {
+		next := c.Messages[i].SentAgainAs
+		k := at(next)
+		if next == "" || k < 0 || k == j {
+			break
+		}
+		i, id = k, next
+	}
+	if i < 0 || j < 0 || i == j {
+		return
+	}
+	m, copied := &c.Messages[i], c.Messages[j]
+	replied := slices.ContainsFunc(c.Messages, func(x Message) bool {
+		return x.Role == "assistant" && x.ParentID != nil && *x.ParentID == id && (x.Text() != "" || len(x.Parts) > 0)
+	})
+	if replied || m.SentAgainAs == as || m.Text() != copied.Text() || !sameAttachments(m.Attachments, copied.Attachments) {
+		return
+	}
+	m.Unsent, m.SentAgainAs, m.Queued = true, as, false
+	s.persist()
+}
+
 // dropQueued takes out of c the first message kept as not sent from the
 // chat's queue (Queued) with these words and files: the page sent it after
 // all (it was on another chat as the reply ended), or its Retry did, so it
@@ -845,7 +888,9 @@ func (s *Store) withUnanswered(c *Conversation) *Conversation {
 			parents[*m.ParentID] = true
 		}
 	}
-	studios := c.PWCode == nil
+	// A piko chat's session view gives its messages not sent their cards;
+	// one moved to the Studio's assistant is drawn as the Studio's are.
+	studios := c.PWCode == nil || c.Engine == "studio"
 	// A message kept as not sent after another of the person's not sent
 	// waited behind it, for a reply that failed: it was not sent, and was
 	// not stopped either.

@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -68,6 +69,12 @@ func ScanLatest(root string, skip []string) Scan {
 // progress runs on a goroutine of its own and returns before ScanLatestProgress
 // does.
 func ScanLatestProgress(root string, skip []string, progress func(done int)) Scan {
+	return ScanLatestUntil(context.Background(), root, skip, progress)
+}
+
+// ScanLatestUntil is ScanLatestProgress, which reads no folder more once
+// ctx ends: the scan it returns then is cut short, and is not to be used.
+func ScanLatestUntil(ctx context.Context, root string, skip []string, progress func(done int)) Scan {
 	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
 	// cluster or network filesystem each stat waits on a server; the
@@ -103,6 +110,9 @@ func ScanLatestProgress(root string, skip []string, progress func(done int)) Sca
 	}
 	var visit func(abs, rel string) *folder
 	visit = func(abs, rel string) *folder {
+		if ctx.Err() != nil {
+			return &folder{rel: rel}
+		}
 		read.Add(1)
 		if scanVisit != nil {
 			scanVisit()

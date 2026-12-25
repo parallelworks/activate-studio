@@ -150,9 +150,13 @@ func ofFD(fd int) (Access, Folder, os.FileInfo, error) {
 	if unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_BTIME, &x) == nil && x.Mask&unix.STATX_BTIME != 0 {
 		f.Born = x.Btime.Sec
 	}
-	a, err := ofStat(st, func(name string) ([]byte, error) { return readxattr(unix.Getxattr, at, name) })
+	a, err := ofStat(st, func(name string) ([]byte, error) { return listAt(at, name) })
 	return a, f, st, err
 }
+
+// listAt is the attribute name of what at, a path in /proc/self/fd, names:
+// apart for the tests, which give lists the kernel would not keep.
+var listAt = func(at, name string) ([]byte, error) { return readxattr(unix.Getxattr, at, name) }
 
 func ofStat(st os.FileInfo, get func(name string) ([]byte, error)) (Access, error) {
 	uid, gid, mode, ok := idsOf(st)
@@ -261,7 +265,7 @@ func (w putter) put(p string, st os.FileInfo, a Access, own uint16) (changed, na
 			return true, false, bare(p, has, own, bits)
 		}
 		// Closed until the list is whole: the group bits are its mask.
-		if err := unix.Chmod(p, uint32(own)<<6); err != nil {
+		if err := chmodHere(p, uint32(own)<<6); err != nil {
 			return true, false, err
 		}
 		err := unix.Lsetxattr(p, aclAccess, want, 0)
@@ -298,7 +302,7 @@ func (w putter) put(p string, st os.FileInfo, a Access, own uint16) (changed, na
 	if err := w.own(p, uid, me); err != nil {
 		return true, narrowed, err
 	}
-	if err := unix.Chmod(p, uint32(own)<<6); err != nil {
+	if err := chmodHere(p, uint32(own)<<6); err != nil {
 		return true, narrowed, err
 	}
 	if err := unix.Lchown(p, -1, int(to)); err != nil {
@@ -322,14 +326,36 @@ func (putter) own(p string, uid, me uint32) error {
 // gone: closed between the two.
 func bare(p string, has []byte, own uint16, bits uint32) error {
 	if has != nil {
-		if err := unix.Chmod(p, uint32(own)<<6); err != nil {
+		if err := chmodHere(p, uint32(own)<<6); err != nil {
 			return err
 		}
 		if err := unix.Lremovexattr(p, aclAccess); err != nil && !noSuch(err) {
 			return err
 		}
 	}
-	return unix.Chmod(p, bits)
+	return chmodHere(p, bits)
+}
+
+// chmodHere changes the mode of p itself, through a descriptor opened on p
+// without following a link: where a link has taken p's place it is refused,
+// and what it points at is left as it is.
+func chmodHere(p string, mode uint32) error {
+	fd, err := unix.Open(p, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "chmod", Path: p, Err: err}
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return &os.PathError{Op: "chmod", Path: p, Err: err}
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		return &os.PathError{Op: "chmod", Path: p, Err: unix.ELOOP}
+	}
+	if err := unix.Chmod("/proc/self/fd/"+strconv.Itoa(fd), mode); err != nil {
+		return &os.PathError{Op: "chmod", Path: p, Err: err}
+	}
+	return nil
 }
 
 // listOf is p's access list, nil for none, and whether its file system
