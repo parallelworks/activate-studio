@@ -139,6 +139,33 @@ describe('the shared library’s card, Who can open it', () => {
     expect(within(modal).getByRole('button', { name: 'Turn it on' })).toBeDisabled()
   })
 
+  it('holds turning it on while the Studio\'s GUFI could be changed by another account, and says which', async () => {
+    stub(() => OFF, () => reply({ check: { tree: '/shared/ix/kb', reached: 'Only the accounts /shared lets in can get to it.', size: 1,
+      gufiWhy: 'Other accounts can change /opt/gufi/bin. The setting needs GUFI programs that only the Studio\'s account or root can change.', report: { folders: 1, open: 0, closed: 0, narrowed: 0 } } }))
+    card()
+    const u = userEvent.setup()
+    ;(await screen.findByRole('combobox', { name: 'Who can open Notes' })).focus()
+    await u.keyboard('{Enter}')
+    await screen.findByRole('option', { name: 'Only people the folder permissions allow' })
+    await u.keyboard('{ArrowDown}{Enter}')
+    const modal = await screen.findByRole('dialog', { name: 'Only people the folder permissions allow' })
+    fireEvent.change(within(modal).getByLabelText(/Folder to keep the index in/), { target: { value: '/shared/ix' } })
+    fireEvent.click(within(modal).getByRole('button', { name: 'Check' }))
+    expect(await within(modal).findByText(/^Other accounts can change \/opt\/gufi\/bin\./)).toBeInTheDocument()
+    expect(within(modal).getByText('It cannot be turned on with this GUFI')).toBeInTheDocument()
+    expect(within(modal).getByRole('button', { name: 'Turn it on' })).toBeDisabled()
+  })
+
+  it('says while it is on that people have no GUFI to run, and what the read once the index was in use said', async () => {
+    stub(() => ({ on: true, state: 'on', inUse: true, place: '/shared/ix', tree: '/shared/ix/kb', report: { folders: 9, open: 0, closed: 0, narrowed: 0 },
+      gufi: 'the Studio\'s GUFI cannot be run by every account (not every account may pass /home/studio), and a copy that every account may run could not be made at /shared/ix/gufi-bin: no room',
+      inUseCheck: 'Read as ada once this index was in use: Your account on teamcluster cannot read the top of Notes\'s index with GUFI. Nothing was closed for it.' }), () => reply({}))
+    card()
+    expect(await screen.findByText('People cannot read it as themselves now')).toBeInTheDocument()
+    expect(screen.getByText(/is refused, with a sentence saying so, until people’s own accounts have a GUFI to run on its index: the Studio's GUFI cannot be run by every account .* could not be made at \/shared\/ix\/gufi-bin: no room$/)).toBeInTheDocument()
+    expect(screen.getByText(/^Read as ada once this index was in use: .* Nothing was closed for it\.$/)).toBeInTheDocument()
+  })
+
   it('says when protection is on, and that an older version needs it off first; turning it off says what happens', async () => {
     let access: unknown = { on: true, state: 'on', inUse: true, restarts: true, place: '/shared/ix', tree: '/shared/ix/kb', report: { folders: 9, open: 0, closed: 0, narrowed: 0 } }
     const { posts } = stub(() => access, () => { access = { ...(access as object), on: false, moved: true }; return reply({ job: { id: 5 }, moves: true, restarts: true }) })

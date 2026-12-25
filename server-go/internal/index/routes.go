@@ -80,6 +80,15 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		return out, nil
 	}
+	a.Providers.PeopleGufi = func() (string, string, bool) {
+		if !ix.FollowsFiles() {
+			// The index in use does not follow its folders: the Studio's
+			// own, as before.
+			return a.Cfg.GufiBin, "", false
+		}
+		dir, why := ix.PeopleGufi()
+		return dir, why, why == gufiMaking
+	}
 	a.Providers.IndexDirMS = func(ctx context.Context, rel string) (int64, error) { return ix.IndexDir(ctx, rel) }
 	a.Providers.IndexRootDB = func(ctx context.Context) (int64, error) { return ix.IndexRootDb(ctx) }
 	// afterChange: the folder list and the assistant's view of the folder

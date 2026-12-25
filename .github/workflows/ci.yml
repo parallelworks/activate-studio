@@ -358,6 +358,9 @@ jobs:
           cd "$RUNNER_TEMP/gufi"
           sha256sum -c gufi-vec-linux-x86_64.tar.gz.sha256
           sudo tar -xzf gufi-vec-linux-x86_64.tar.gz -C /opt
+          # The runner's /opt is open to everyone's writing, and the folder
+          # permissions setting takes only a GUFI no other account can change.
+          sudo chmod o-w /opt
           cat /opt/gufi/manifest.json
       - name: go test
         working-directory: server-go
@@ -456,6 +459,9 @@ jobs:
           cd "$RUNNER_TEMP/gufi"
           sha256sum -c gufi-vec-linux-x86_64.tar.gz.sha256
           sudo tar -xzf gufi-vec-linux-x86_64.tar.gz -C /opt
+          # The runner's /opt is open to everyone's writing, and the folder
+          # permissions setting takes only a GUFI no other account can change.
+          sudo chmod o-w /opt
           cat /opt/gufi/manifest.json
       # The race detector needs cgo. Under it, internal/index went past go
       # test's default limit of 10 minutes for one package once the folder

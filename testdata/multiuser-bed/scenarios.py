@@ -1763,6 +1763,95 @@ def folder_permissions():
         print(f"\n{sum(1 for x in FP_LINES if x[2])} of {len(FP_LINES)} lines pass")
 
 
+@scenario("gufi-for-people", "the Studio's GUFI in a home closed to others, and the shared library following its folders' permissions: on main bob's search cannot run it; here a copy every account may run is made beside the index, each person finds only what they may, an update of the GUFI between two starts reaches the copy, and turning it off removes it", checks=22)
+def gufi_for_people():
+    main_server = os.environ.get("MAIN_SERVER", "")
+    branch = "/opt/studio/app/bin/studio-server"
+    own = f"{FP}/home/gufi"
+    copy = f"{FPP}/gufi-bin"
+    if not check("the library is laid out", fp_lay()[0] == 0):
+        return
+    # The Studio's GUFI in olivia's home, which no other account may pass.
+    if not check("the Studio's GUFI is in a folder only its account may pass",
+                 root("teamcluster", f"cp -a /opt/gufi {own} && chown -R olivia:olivia {own} && chmod 700 {FP}/home && "
+                      f"! setpriv --reuid=bob --regid=bob --init-groups test -x {own}/bin/gufi_query")[0] == 0):
+        return
+    gufi = f"GUFI_BIN={own}/bin"
+
+    def turned_on(server):
+        root("teamcluster", f"rm -rf {FPB}/* {FPP}/* {FP}/data/* {FP}/home/.config; mkdir -p {FPB}/models && ln -s /opt/studio/models/minilm-l6 {FPB}/models/minilm-l6 && chown -R olivia:olivia {FPB}")
+        if not fp_start(server, gufi):
+            return False
+        st, j, b = fp_json("olivia", "POST", "/api/index/build", {})
+        done = fp_job(j) if st == 200 else {}
+        if done.get("state") != "done":
+            fp_stop()
+            return False
+        st, j, b = fp_json("olivia", "POST", "/api/index/access", {"on": True, "place": FPP, "confirm": True, "confirmMount": True})
+        done = fp_job(j["job"]) if st == 200 and (j or {}).get("job") else {}
+        fp_stop()
+        if done.get("state") != "done":
+            check("turned on", False, f"{st} {b[:300]} {done.get('error')}")
+            return False
+        fp_start(server, gufi)
+        st, j, b = fp_json("olivia", "GET", "/api/index/access")
+        return (j or {}).get("state") == "on"
+
+    try:
+        if main_server and sh("docker", "cp", main_server, f"{HOSTS['teamcluster']}:/srv/fp-main-server")[0] == 0:
+            root("teamcluster", "chmod 755 /srv/fp-main-server")
+            if check("main: turned on, and on after a start", turned_on("/srv/fp-main-server")):
+                st, j, b = fp_json("bob", "GET", "/api/search?text=fpwordopen")
+                check("main: bob's search cannot run the Studio's GUFI, and finds nothing", "fp-open.md" not in b and "GUFI could not be run as you" in b, b[:300])
+            fp_stop()
+        else:
+            check("main's server is there to compare with (MAIN_SERVER)", False, main_server)
+            check("main: bob's search cannot run the Studio's GUFI", False)
+
+        if not check("turned on, and on after a start", turned_on(branch), root("teamcluster", f"tail -c 600 {FP}/server-{FP_PORT}.log")[1]):
+            return
+        _, out, _ = root("teamcluster", f"stat -c '%U %a %n' {FPP} {copy} {copy}/bin {copy}/lib {copy}/bin/gufi_query && find {copy} -type f -perm /022 && find {copy} ! -user olivia")
+        lines = out.split("\n")
+        check("the copy is beside the tree: olivia's, folders and programs 0755, written by no one else",
+              all(l.startswith("olivia 755") for l in lines[:5]) and not "".join(lines[5:]).strip(), out)
+        check("bob may run the copy", root("teamcluster", f"setpriv --reuid=bob --regid=bob --init-groups {copy}/bin/gufi_query -h >/dev/null 2>&1; r=$?; [ $r -ne 126 ] && [ $r -ne 127 ]")[0] == 0)
+        for u, word, sees in (("bob", "fpwordopen", True), ("bob", "fpwordgroup", False), ("bob", "fpwordone", False), ("bob", "fpwordshut", False),
+                              ("ada", "fpwordgroup", True), ("ada", "fpwordone", True), ("ada", "fpwordshut", False)):
+            st, j, b = fp_json(u, "GET", f"/api/search?text={word}")
+            check(f"{u} {'finds' if sees else 'does not find'} {word}", (word in b and st == 200 and "could not be run" not in b) == sees, b[:300])
+
+        # An update of the Studio's GUFI between two starts.
+        fp_stop()
+        root("teamcluster", f"printf '\\0' >> {own}/bin/gufi_query")
+        fp_start(branch, gufi)
+        same = lambda: root("teamcluster", f"cmp -s {own}/bin/gufi_query {copy}/bin/gufi_query")[0] == 0
+        for _ in range(60):
+            if same():
+                break
+            time.sleep(0.5)
+        check("after an update between two starts, the copy is the new GUFI's", same())
+        check("the copy before is kept beside it", root("teamcluster", f"ls -d {copy}.was-*")[0] == 0)
+        st, j, b = fp_json("bob", "GET", "/api/search?text=fpwordopen")
+        check("bob finds the open file from the new copy", "fp-open.md" in b, b[:300])
+        st, j, b = fp_json("bob", "GET", "/api/search?text=fpwordshut")
+        check("bob does not find the closed file", "fp-shut.md" not in b, b[:300])
+        st, j, b = fp_json("olivia", "GET", "/api/index/access")
+        check("the card says nothing is wrong with GUFI", st == 200 and not (j or {}).get("gufi"), b[:300])
+
+        # Off: the copy goes with the tree.
+        st, j, b = fp_json("olivia", "POST", "/api/index/access", {"on": False, "confirm": True})
+        done = fp_job(j["job"]) if st == 200 and (j or {}).get("job") else {}
+        check("turned off", st == 200 and (not (j or {}).get("job") or done.get("state") == "done"), f"{st} {b[:300]} {done.get('error')}")
+        fp_stop()
+        fp_start(branch, gufi)
+        check("after the start that turns it off, the copy is gone with the tree", root("teamcluster", f"ls -d {copy}* {FPP}/kb 2>/dev/null | wc -l")[1].strip() == "0",
+              root("teamcluster", f"ls -la {FPP}")[1])
+        st, j, b = fp_json("bob", "GET", "/api/search?text=fpwordshut")
+        check("off: bob's search is as before the setting", st == 200 and "fp-shut.md" in b, b[:300])
+    finally:
+        fp_stop()
+
+
 @scenario("make-folder", "a folder to index that is not there: made by the account, made with sudo where it has it, refused where it has not, and one a letter or two off offered", fast=True, checks=13)
 def make_folder():
     root("teamcluster", "mkdir -p /lab/projects/shared-notes && chmod 755 /lab /lab/projects")

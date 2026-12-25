@@ -836,6 +836,10 @@ export interface IndexAccess {
    *  data, could not be read or written again at start. The choice still
    *  decides; this is for the administrator to put right. */
   recordWhy?: string
+  /** While it is on: why people's own accounts have no GUFI to run on the
+   *  index; and what the read as the administrator who turned it on said
+   *  once its tree was in use, where it failed. Neither closes anything. */
+  gufi?: string; inUseCheck?: string
   /** Records of this library made for another INDEX_BASE: they decide
    *  nothing here, and are lines for the administrator. */
   elsewhere?: string[] }
@@ -843,6 +847,9 @@ export interface IndexAccessCheck {
   place?: string; tree: string; reached?: string; report?: IndexAccessReport; /** Bytes of the index in use. */ size?: number
   /** The place's file system, and where it is mounted. */
   fileSystem?: string
+  /** The bytes of the copy of GUFI every account runs, made beside the
+   *  tree, counted in size. */
+  gufiCopy?: number
   /** Why the setting's record outside the Studio's data cannot be written:
    *  turning it on is refused then. */
   recordWhy?: string
@@ -859,6 +866,9 @@ export interface IndexAccessCheck {
   mount?: string
   /** Why the administrator cannot read the library as themselves. */
   readCheck?: string
+  /** Why the Studio's GUFI programs, their folders or their loader could
+   *  be changed by another account: it is not turned on then. */
+  gufiWhy?: string
 }
 export interface IndexAccessRecheck { state: 'off' | 'on' | 'notKnown'; why?: string; restarts?: boolean }
 
@@ -1756,6 +1766,14 @@ export interface ModelsResponse {
   kind?: string
   credential?: string
 }
+/** The mark the listing puts on the id and the name of a model whose
+ *  provider refused the Studio's test request. The server takes it off a
+ *  message's model; the model is the same one. */
+const AVAILABILITY_MARK = / \[(locked|unavailable)\]$/
+/** A model's id without its mark. */
+export const unmarkedModelId = (id: string): string => id.replace(AVAILABILITY_MARK, '')
+/** The mark on a model's id (" [unavailable]"), or ''. */
+export const availabilityMark = (id: string): string => AVAILABILITY_MARK.exec(id)?.[0] ?? ''
 const MODELS_REUSE_MS = 15_000
 let modelsAt = 0
 let modelsLast: ModelsResponse | null = null

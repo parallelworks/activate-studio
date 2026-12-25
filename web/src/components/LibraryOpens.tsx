@@ -192,6 +192,8 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
       )}
       {rechecked && <p className="muted" role="status">{recheckText(rechecked)}</p>}
       {error && !asking && <Callout tone="error">{error}</Callout>}
+      {info.gufi && <Callout tone="error" title="People cannot read it as themselves now">Each person’s reading of {main} is refused, with a sentence saying so, until people’s own accounts have a GUFI to run on its index: {info.gufi}</Callout>}
+      {info.inUseCheck && <Callout tone="warning">{info.inUseCheck}</Callout>}
       {info.recordWhy && <Callout tone="warning">The setting holds, but its record kept apart from the Studio’s data, which notices the setting being lost with that data, is not kept now. {info.recordWhy}</Callout>}
       {(info.elsewhere ?? []).map(l => <p key={l} className="muted">{l}</p>)}
       {info.awaited && <p className="muted">The index at <code className="lib-opens-path">{info.awaited}</code> is not there now, as when its disk is not mounted. It is closed and removed at the first start that finds it.</p>}
@@ -218,7 +220,7 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
           <>
             <Button variant="secondary" onClick={() => setAsking(null)}>Cancel</Button>
             {check
-              ? <Button variant="primary" loading={busy} disabled={!!check.recordWhy || !!check.readCheck} onClick={() => void apply(true)}>{mountSure ? 'Turn it on all the same' : 'Turn it on'}</Button>
+              ? <Button variant="primary" loading={busy} disabled={!!check.recordWhy || !!check.readCheck || !!check.gufiWhy} onClick={() => void apply(true)}>{mountSure ? 'Turn it on all the same' : 'Turn it on'}</Button>
               : <Button variant="primary" loading={busy} disabled={!place.trim()} onClick={() => void look()}>Check</Button>}
           </>
         )}>
@@ -227,6 +229,7 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
             <Input value={place} placeholder="/shared/studio-index" onChange={e => { setPlace(e.target.value); setCheck(null); setMountSure(false) }} />
           </Field>
           {check?.readCheck && <Callout tone="error" title="It would close the library to you">{check.readCheck} Turning it on waits until you can read it as yourself.</Callout>}
+          {check?.gufiWhy && <Callout tone="error" title="It cannot be turned on with this GUFI">{check.gufiWhy}</Callout>}
           {check?.mount && <Callout tone="warning">{check.mount}{mountSure ? ' Confirm again to turn it on all the same.' : ''}</Callout>}
           {check && (
             <Callout tone={check.report && (check.report.open > 0 || check.report.modesOnly || (check.report.restricted ?? 0) > 0) ? 'warning' : 'info'} title="What happens">
@@ -268,7 +271,7 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
         footer={(
           <>
             <Button variant="secondary" onClick={() => setAsking(null)}>Cancel</Button>
-            <Button variant="primary" loading={busy} disabled={!check || !!check.recordWhy || !!check.readCheck} onClick={() => void moved()}>{opensSure ? 'Build it again all the same' : 'Build it again'}</Button>
+            <Button variant="primary" loading={busy} disabled={!check || !!check.recordWhy || !!check.readCheck || !!check.gufiWhy} onClick={() => void moved()}>{opensSure ? 'Build it again all the same' : 'Build it again'}</Button>
           </>
         )}>
         <div className="ix-ask">
@@ -288,6 +291,7 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
             </Callout>
           )}
           {check?.readCheck && <Callout tone="error" title="It would close the library to you">{check.readCheck} Building it again waits until you can read it as yourself.</Callout>}
+          {check?.gufiWhy && <Callout tone="error" title="It cannot be built again with this GUFI">{check.gufiWhy}</Callout>}
           {check?.recordWhy && <Callout tone="error">It cannot be built again: the record of this setting, kept apart from the Studio’s data so that losing that folder does not turn it off, cannot be written. {check.recordWhy}</Callout>}
           {error && <Callout tone="error">{error}</Callout>}
         </div>

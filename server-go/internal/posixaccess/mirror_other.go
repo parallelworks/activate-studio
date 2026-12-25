@@ -109,6 +109,10 @@ func Named(context.Context, *Report) {}
 // GufiPrograms are the GUFI programs people run themselves on the index.
 var GufiPrograms = []string{"gufi_query", "gufi_sqlite3"}
 
+// GufiChangeable is Linux's: elsewhere no loader is run to list what a
+// program loads.
+func GufiChangeable(string) string { return "" }
+
 // RunnableByAll is Linux's: elsewhere no index is read by people's own
 // accounts.
 func RunnableByAll(dir string) string { return errNotHere.Error() }
@@ -124,6 +128,15 @@ const GufiCopyName = "gufi-bin"
 
 // CopyGufi is Linux's.
 func CopyGufi(context.Context, string, string) (bool, error) { return false, errNotHere }
+
+// GufiCopyCurrent is Linux's.
+func GufiCopyCurrent(string, string) bool { return false }
+
+// GufiCopySize is Linux's.
+func GufiCopySize(string) int64 { return 0 }
+
+// RemoveGufiCopy is Linux's.
+func RemoveGufiCopy(string) error { return nil }
 
 // GufiCopied is Linux's.
 func GufiCopied(string) string { return errNotHere.Error() }

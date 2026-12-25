@@ -172,6 +172,10 @@ type Indexer struct {
 	// moved true once the index was built somewhere this process does not
 	// read it from: nothing more is indexed until the next start.
 	access accessState
+	// people is the GUFI people run while it is on (PeopleGufi), and
+	// gufiMu keeps one write of its copy at a time.
+	people atomic.Pointer[gufiState]
+	gufiMu sync.Mutex
 	// looking: a start without what is noted of the tree's databases,
 	// until a pass has looked in every one (rollup.go).
 	looking, lookAll bool

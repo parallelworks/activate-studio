@@ -17,7 +17,7 @@ import { UrsaPreview } from '../components/UrsaPreview'
 import { VoicePreview } from '../components/VoicePreview'
 import { EmbedEndpointPreview } from '../components/EmbedEndpointPreview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { okJSON } from '../api'
+import { okJSON, unmarkedModelId } from '../api'
 import {
   ActionMenu, Autocomplete, Button, Callout, type CalloutTone, Checkbox, CopyButton, CopyCodeBlock,
   DescriptionList, DescriptionListItem, DisclosurePanel, EmptyState, Field, Input, Loader, NumberInput,
@@ -509,7 +509,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   // changes, which Model access announces.
   const refreshModels = () => {
     fetch('/api/chat/models?config=1').then(r => r.json())
-      .then(d => setModels((d.models ?? []).map((m: { id: string }) => m.id)))
+      // A marked model (" [unavailable]") is suggested by its own id.
+      .then(d => setModels((d.models ?? []).map((m: { id: string }) => unmarkedModelId(m.id))))
       .catch(() => {})
   }
   useEffect(() => {
