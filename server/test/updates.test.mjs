@@ -439,6 +439,16 @@ test('after an update the server clears the mark once up, and reports a rollback
   U.resetUpdatesForTests()
 })
 
+// The updates state once a check has finished with this latest version.
+async function checkDone(version) {
+  let body
+  assert.ok(await until(async () => {
+    body = (await j('GET', '/api/updates')).body
+    return body.state === 'idle' && body.latest?.version === version
+  }), `the check finished with ${version}`)
+  return body
+}
+
 test('the app takes the newest release that carries the signed app, and checks again soon while a newer one waits for it', async () => {
   await fresh('v1.139', { timings: { firstCheckMs: 20, soonMs: 150, intervalMs: 3_600_000, pollMs: 20 } })
   // v1.141 was just published; its macOS build has not attached the app yet.
@@ -446,7 +456,8 @@ test('the app takes the newest release that carries the signed app, and checks a
   const before = apiRequests.length
   U.startUpdates(() => {})
   assert.ok(await until(() => apiRequests.length > before), 'the first check')
-  const s = (await j('GET', '/api/updates')).body
+  // The request arrives while the check is still running: read it once done.
+  const s = await checkDone('v1.140')
   assert.equal(s.latest.version, 'v1.140')
   assert.equal(s.available, true)
   assert.equal(s.canInstall, true, s.reason)
@@ -462,7 +473,7 @@ test('a release the macOS build was not asked for, published hours ago, does not
   const before = apiRequests.length
   U.startUpdates(() => {})
   assert.ok(await until(() => apiRequests.length > before), 'the first check')
-  assert.equal((await j('GET', '/api/updates')).body.latest.version, 'v1.140')
+  assert.equal((await checkDone('v1.140')).latest.version, 'v1.140')
   await sleep(300)
   assert.equal(apiRequests.length, before + 1, 'no sooner check')
   U.resetUpdatesForTests()
