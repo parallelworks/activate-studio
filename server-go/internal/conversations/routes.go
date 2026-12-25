@@ -39,8 +39,9 @@ type Routes struct {
 	// files, once; false where after is no message of the chat's that was
 	// not sent. afterText and afterFiles are that message's words and
 	// attachment ids, which keep it as not sent where the chat does not
-	// have it.
-	KeepUnsent func(r *http.Request, conversationID, id, text string, attachmentIDs []string, after, afterText string, afterFiles []string) bool
+	// have it. retryOf is the failed message whose Retry it is
+	// (RetriedAs), "" for none.
+	KeepUnsent func(r *http.Request, conversationID, id, text string, attachmentIDs []string, after, afterText string, afterFiles []string, retryOf string) bool
 }
 
 // VisibleTo says whether who may read c. With sign-in, a visitor who has
@@ -309,8 +310,9 @@ func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
 		}
 		after, _ := b.Get("after").(string)
 		afterText, _ := b.Get("afterText").(string)
+		retryOf, _ := b.Get("retryOf").(string)
 		// Whole words: the page's queue leaves the message once it is kept.
-		kept := rt.KeepUnsent != nil && len(after) <= 200 && rt.KeepUnsent(r, cid, id, text, files, after, jsTrim(afterText), afterFiles)
+		kept := rt.KeepUnsent != nil && len(after) <= 200 && len(retryOf) <= 200 && rt.KeepUnsent(r, cid, id, text, files, after, jsTrim(afterText), afterFiles, retryOf)
 		return reqbody.OK(w, reqbody.O("kept", kept))
 	}
 	if !reqbody.Truthy(conv) || id == "" || text == "" {

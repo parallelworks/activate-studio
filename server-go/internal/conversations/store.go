@@ -308,8 +308,9 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 // not sent with its copy named (SentAgainAs), as a message not sent whose
 // Retry sent it at the end is, so the chat, its copies and the model have
 // the copy alone. Only a message with the copy's words and attachments
-// that no reply with words answers is marked; one that names a copy
-// already keeps it.
+// that no reply answers is marked: a failed reply's steps (parts, with no
+// words) answer it, and it stays with them, a tool may have changed a
+// file. One that names a copy already keeps it.
 func (s *Store) RetriedAs(conversationID, id, as string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -324,7 +325,7 @@ func (s *Store) RetriedAs(conversationID, id, as string) {
 	}
 	m, copied := &c.Messages[i], c.Messages[j]
 	replied := slices.ContainsFunc(c.Messages, func(x Message) bool {
-		return x.Role == "assistant" && x.ParentID != nil && *x.ParentID == id && x.Text() != ""
+		return x.Role == "assistant" && x.ParentID != nil && *x.ParentID == id && (x.Text() != "" || len(x.Parts) > 0)
 	})
 	if replied || m.SentAgainAs != "" || m.Text() != copied.Text() || !sameAttachments(m.Attachments, copied.Attachments) {
 		return

@@ -13,7 +13,7 @@ export const STEER_REFUSED = 'This message is too long to add to the reply while
  *  no chat it streamed to in the half second after (ChatProvider). */
 export const REREAD_AFTER_MS = 700
 
-type Queued = { id: string; content?: unknown; attachments?: unknown[] }
+type Queued = { id: string; content?: unknown; attachments?: unknown[]; retryOf?: unknown }
 type Shown = { id?: unknown; role?: unknown; error?: unknown; content?: unknown; attachments?: unknown[] }
 
 /** The attachment ids of a message's files. */
@@ -143,8 +143,9 @@ export function SteerBridge() {
           const next = now.current.queued.find(q => !posted.current.has(q.id))
           if (!next) return
           const text = typeof next.content === 'string' ? next.content.trim() : ''
-          // It goes as a turn, and those after it with it.
-          if (!text || (next.attachments?.length ?? 0) > 0) { reply.current.halted = mine; return }
+          // It goes as a turn, and those after it with it: so does a
+          // Retry, which names the message it stands for.
+          if (!text || (next.attachments?.length ?? 0) > 0 || typeof next.retryOf === 'string') { reply.current.halted = mine; return }
           posted.current.add(next.id)
           if (await postSteer(conversationId, next.id, text)) taken.current.set(next.id, conversationId)
           else { reply.current.halted = mine; return }
@@ -168,7 +169,8 @@ export function SteerBridge() {
       let kept = 0
       for (const q of held) {
         const text = typeof q.content === 'string' ? q.content.trim() : ''
-        if (!(await keepUnsent(chat, q.id, text, fileIds(q.attachments), { id: failed, text: failedText, files: failedFiles }))) break
+        const retryOf = typeof q.retryOf === 'string' ? q.retryOf : undefined
+        if (!(await keepUnsent(chat, q.id, text, fileIds(q.attachments), { id: failed, text: failedText, files: failedFiles }, retryOf))) break
         removeQueuedMessage(q.id)
         kept++
       }
@@ -182,14 +184,16 @@ export function SteerBridge() {
 
 /** Keeps a queued message as not sent after the failed message after
  *  (whose words and files keep it too where the chat does not have it),
- *  true when the chat has it. */
-async function keepUnsent(conversationId: string, id: string, text: string, attachmentIds: string[], after: { id: string; text: string; files: string[] }): Promise<boolean> {
+ *  true when the chat has it. A Retry names the message it stands for
+ *  (retryOf). */
+async function keepUnsent(conversationId: string, id: string, text: string, attachmentIds: string[], after: { id: string; text: string; files: string[] }, retryOf?: string): Promise<boolean> {
   try {
     const res = await fetch('/api/chat/steer', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         conversationId, id, text, unsent: true, after: after.id, afterText: after.text,
         ...(attachmentIds.length ? { attachmentIds } : {}), ...(after.files.length ? { afterAttachmentIds: after.files } : {}),
+        ...(retryOf ? { retryOf } : {}),
       }),
     })
     if (!res.ok) return false

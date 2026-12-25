@@ -498,3 +498,25 @@ func TestARetryOfAMessageNoReplyWasSavedForStandsOnce(t *testing.T) {
 		})
 	}
 }
+
+// A Retry the page held while a reply was written goes with the next turn,
+// before its own message, and names the message it stands for: that
+// message is then shown once, at the end, as a Retry sent at once is.
+func TestAHeldRetryStandsForItsMessage(t *testing.T) {
+	m, srv, gw, _ := newTestModule(t, nil)
+	gw.load([]reply{text("hello answered"), text("bravo answered"), text("both answered")})
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("hello first")}})
+	r1 := lastReplyID(t, m, "c1")
+	m.Conv.RecordUserTurnWith("c1", "u2", "alpha one", &r1, "", nil)
+	before := []any{hist("hello first", "u1"), replyMsg("hello answered"), hist("alpha one", "u2")}
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u3", "parentMessageId": "u2",
+		"messages": append(slices.Clone(before), userMsg("bravo two"))})
+	r3 := lastReplyID(t, m, "c1")
+	const u4 = "9d3c2b1a-0e4f-4a5b-8c6d-7e8f9a0b1c2d"
+	held := map[string]any{"role": "user", "content": "alpha one", "id": u4, "parent_id": r3, "retry_of": "u2"}
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u5", "parentMessageId": u4,
+		"messages": append(slices.Clone(before), hist("bravo two", "u3"), replyMsg("bravo answered"), held, userMsg("charlie"))})
+	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "hello first|bravo two|alpha one|charlie" {
+		t.Errorf("read back: %q", got)
+	}
+}

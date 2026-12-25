@@ -12,11 +12,9 @@ func TestAPikoChatMovedToTheStudioSaysItsMessageWasNotSent(t *testing.T) {
 			s := New(dir, dir, Hooks{})
 			s.RecordUserTurn("c1", "u1", "hello", nil, "cy")
 			s.SetPWCode("c1", &PWCodeLink{Session: "s1"})
-			p := "u1"
-			s.RecordUserTurn("c1", "u2", "bravo", &p, "cy")
+			s.RecordUserTurn("c1", "u2", "bravo", strp("u1"), "cy")
 			s.MarkUnsent("c1", "u2")
-			p = "u2"
-			s.RecordUserTurn("c1", "u3", "charlie", &p, "cy")
+			s.RecordUserTurn("c1", "u3", "charlie", strp("u2"), "cy")
 			s.SetEngine("c1", engine)
 			want := ""
 			if engine == "studio" {

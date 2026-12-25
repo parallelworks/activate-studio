@@ -147,3 +147,130 @@ describe('Retry of a message that was not sent', () => {
     expect(ids(sent[0])).toEqual(['h', 's', undefined])
   })
 })
+
+type Handlers = { onContent: (t: string) => void; onPart?: (d: unknown) => void }
+type Stream = (req: Sent, h: Handlers) => Promise<unknown>
+const answered = (n: number) => ({ content: 'answered', messageId: `r${n}`, toolCalls: [], finishReason: 'stop', model: 'm', reasoning: '', responsesOutput: [] })
+
+/** A chat whose turns stream reads; read is what the server gives it. */
+function chatOver(messages: ChatMessage[], stream: Stream, read?: () => ChatMessage[]) {
+  const sent: Sent[] = []
+  const conv = (ms: ChatMessage[]) => ({ id: 'c1', title: 't', activeBranchId: ms[ms.length - 1].id, createdAt: now, updatedAt: now, isOwner: true, canCollaborate: true, messages: ms })
+  const reads = { n: 0 }
+  const adapter = {
+    conversations: {
+      list: async () => [{ id: 'c1', title: 't', createdAt: now, updatedAt: now, isOwner: true, canCollaborate: true }],
+      get: async () => { reads.n++; return conv(read?.() ?? messages) }, create: async () => ({ id: 'c2' }), rename: async () => {}, remove: async () => {},
+    },
+    models: { list: async () => ({ models: [{ id: 'm', name: 'Model' }], unreachableSessions: [], providerIssues: [] }) },
+    streamCompletion: async (req: Sent, h: Handlers) => { sent.push(req); return stream(req, h) },
+  } as unknown as ChatAdapter
+  render(
+    <ChatProvider adapter={adapter} currentUser={user} navigation={navigation} activeConversationId="c1">
+      <ChatThread conversationId="c1" />
+    </ChatProvider>,
+  )
+  return { sent, reads }
+}
+
+const type = async (text: string) => {
+  const box = screen.getAllByRole('textbox').at(-1)!
+  fireEvent.change(box, { target: { value: text } })
+  fireEvent.keyDown(box, { key: 'Enter' })
+}
+const shownTheirs = () => screen.getAllByText(/^(fail-me alpha|bravo after it|write the note|charlie)$/).map(e => e.textContent)
+
+describe('Retry of a message that was not sent, with messages after it', () => {
+  it('where its failed reply took steps, it stays with them, with no failure, as the chat read again shows it; the copy goes at the end', async () => {
+    let server: ChatMessage[] | undefined
+    const { sent, reads } = chatOver([msg('h', 'user', 'hello first', null), msg('rh', 'assistant', 'hello answered', 'h', { model: 'm' })], async (req, h) => {
+      if (req.messages.at(-1)?.content === 'write the note' && !req.retryOf) {
+        h.onPart?.({ type: 'tool_start', id: 't1', name: 'kb_write', args: '{}' })
+        throw new Error('the provider failed this one')
+      }
+      return answered(sent.length)
+    }, () => server ?? [msg('h', 'user', 'hello first', null), msg('rh', 'assistant', 'hello answered', 'h', { model: 'm' })])
+    await screen.findByText('hello answered')
+    await type('write the note')
+    await screen.findByRole('button', { name: /Retry/ })
+    await type('bravo after it')
+    await waitFor(() => expect(sent).toHaveLength(2))
+    await screen.findAllByText('answered')
+    const f = sent[0].userMessageId
+    // The record: its steps stay under it, with no error on it.
+    server = [
+      msg('h', 'user', 'hello first', null), msg('rh', 'assistant', 'hello answered', 'h', { model: 'm' }),
+      msg(f, 'user', 'write the note', 'rh'),
+      msg('s1', 'assistant', null as unknown as string, f, { model: 'm', parts: [{ kind: 'tool_call', id: 't1', name: 'kb_write', args: '{}', status: 'done' }] }),
+      msg(sent[1].userMessageId, 'user', 'bravo after it', f), msg('r2', 'assistant', 'answered', sent[1].userMessageId, { model: 'm' }),
+    ]
+    const before = reads.n
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    await waitFor(() => expect(sent).toHaveLength(3))
+    expect(sent[2].retryOf).toBe(f)
+    expect(reads.n).toBeGreaterThan(before)
+    await waitFor(() => expect(shownTheirs()).toEqual(['write the note', 'bravo after it', 'write the note']))
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull()
+    expect(screen.queryByText('the provider failed this one')).toBeNull()
+  })
+
+  it('a copy whose request failed keeps what it stands for: its own Retry says so again', async () => {
+    const { sent } = chatOver([
+      msg('f', 'user', 'fail-me alpha', null, { error: failed }),
+      msg('b', 'user', 'bravo after it', 'f'),
+      msg('rb', 'assistant', 'bravo answered', 'b', { model: 'm' }),
+    ], async () => {
+      if (sent.length === 1) throw new TypeError('Failed to fetch')
+      return answered(sent.length)
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /Retry/ }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0].retryOf).toBe('f')
+    fireEvent.click(await screen.findByRole('button', { name: /Retry/ }))
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1].retryOf).toBe('f')
+    expect(sent[1].userMessageId).toBe(sent[0].userMessageId)
+    await waitFor(() => expect(shownTheirs()).toEqual(['bravo after it', 'fail-me alpha']))
+  })
+
+  it('pressed while a reply is written: it waits in the queue with what it stands for, and leaves its place once queued', async () => {
+    let release = () => {}
+    const { sent } = chatOver([
+      msg('f', 'user', 'fail-me alpha', null, { error: failed }),
+      msg('b', 'user', 'bravo after it', 'f'),
+      msg('rb', 'assistant', 'bravo answered', 'b', { model: 'm' }),
+    ], async () => {
+      if (sent.length === 1) await new Promise<void>(r => { release = r })
+      return answered(sent.length)
+    })
+    await screen.findByText('bravo answered')
+    await type('charlie')
+    await waitFor(() => expect(sent).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    // Queued, so taken: it leaves its place, and shows once, in the queue.
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull())
+    expect(screen.getAllByText('fail-me alpha')).toHaveLength(1)
+    release()
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1].retryOf).toBe('f')
+    expect(theirs(sent[1]).at(-1)).toBe('fail-me alpha')
+  })
+
+  it('pressed with the queue full: nothing is sent, and it stays where it was, with its Retry', async () => {
+    const { sent } = chatOver([
+      msg('f', 'user', 'fail-me alpha', null, { error: failed }),
+      msg('b', 'user', 'bravo after it', 'f'),
+      msg('rb', 'assistant', 'bravo answered', 'b', { model: 'm' }),
+    ], () => new Promise(() => {}))
+    await screen.findByText('bravo answered')
+    await type('charlie')
+    await waitFor(() => expect(sent).toHaveLength(1))
+    for (let i = 0; i < 10; i++) await type(`queued ${i}`)
+    await screen.findByText('queued 9')
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    await new Promise(r => setTimeout(r, 100))
+    expect(screen.getByRole('button', { name: /Retry/ })).toBeTruthy()
+    expect(screen.getByText(failed)).toBeTruthy()
+    expect(sent).toHaveLength(1)
+  })
+})

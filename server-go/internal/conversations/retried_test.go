@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +25,11 @@ func TestRetriedAsNamesTheCopyOnTheMessageRetriedOnly(t *testing.T) {
 		{"answered", func(s *Store) {
 			p := "u2"
 			s.RecordAssistantTurn("c1", Message{ID: "r2", Role: "assistant", Content: strp("alpha answered"), ParentID: &p})
+			s.RecordUserTurn("c1", "u4", "alpha", nil, "cy")
+		}, "u4", ""},
+		{"answered by its steps", func(s *Store) {
+			p := "u2"
+			s.RecordAssistantTurn("c1", Message{ID: "r2", Role: "assistant", ParentID: &p, Parts: []Part{{Kind: "tool_call", ID: "t1", Name: "kb_write", Status: "done"}}})
 			s.RecordUserTurn("c1", "u4", "alpha", nil, "cy")
 		}, "u4", ""},
 		{"named already", func(s *Store) {
@@ -63,5 +69,28 @@ func TestTheCountLeavesOutAMessageSentAgain(t *testing.T) {
 	s.RetriedAs("c1", "u1", "u3")
 	if n := string(Summary(s.Get("c1"), true).Get("messageCount")); n != "2" {
 		t.Errorf("counted %s", n)
+	}
+}
+
+// A message whose failed reply ran a tool keeps its place and its steps
+// after its Retry at the end: the chat shows that the tool ran, and the
+// message has no error left; the copy follows at the end.
+func TestARetryKeepsAMessageAndTheStepsItsFailedReplyTook(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, dir, Hooks{})
+	s.RecordUserTurn("c1", "u1", "write the note", nil, "cy")
+	s.RecordAssistantTurn("c1", Message{ID: "r1", Role: "assistant", ParentID: strp("u1"), Parts: []Part{{Kind: "tool_call", ID: "t1", Name: "kb_write", Status: "done"}}})
+	s.RecordUserTurn("c1", "u2", "bravo", strp("r1"), "cy")
+	s.RecordUserTurn("c1", "u3", "write the note", strp("u2"), "cy")
+	s.RetriedAs("c1", "u1", "u3")
+	var got []string
+	for _, m := range s.WithUnanswered(s.Get("c1")).Messages {
+		got = append(got, m.ID)
+		if m.ID == "u1" && (m.Error != "" || m.Unsent || m.SentAgainAs != "") {
+			t.Errorf("u1: error %q, unsent %v, sent again as %q", m.Error, m.Unsent, m.SentAgainAs)
+		}
+	}
+	if want := "u1 r1 u2 u3"; strings.Join(got, " ") != want {
+		t.Errorf("read back: %v, want %s", got, want)
 	}
 }

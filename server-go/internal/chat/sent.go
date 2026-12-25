@@ -20,6 +20,9 @@ type sentMessage struct {
 	// content is "" for content that is not text.
 	content  string
 	attached []string
+	// retryOf is the failed message whose Retry, held while a reply was
+	// written, this is (conversations.RetriedAs).
+	retryOf string
 }
 
 // sentWith reads the person's messages a turn brings: its own (the last
@@ -35,11 +38,12 @@ func sentWith(msgs []json.RawMessage) (before []sentMessage, own sentMessage, af
 			AttachmentIDs []string        `json:"attachment_ids"`
 			ID            string          `json:"id"`
 			ParentID      json.RawMessage `json:"parent_id"`
+			RetryOf       string          `json:"retry_of"`
 		}
 		if json.Unmarshal(b, &mm) != nil {
 			return sentMessage{}, ""
 		}
-		s := sentMessage{id: mm.ID, attached: mm.AttachmentIDs, hasParent: len(mm.ParentID) > 0}
+		s := sentMessage{id: mm.ID, attached: mm.AttachmentIDs, hasParent: len(mm.ParentID) > 0, retryOf: mm.RetryOf}
 		s.content, _ = mm.Content.(string)
 		if s.hasParent {
 			var p *string
@@ -81,6 +85,11 @@ func (m *Module) recordTurn(r *http.Request, convID string, body *streamBody, ow
 	m.Conv.RecordUserTurnWith(convID, ownID, own.content, parent, owner, m.attachmentRefs(r, own.attached))
 	if again := deref(body.RetryOf); again != "" && ownID != "" && again != ownID {
 		m.Conv.RetriedAs(convID, again, ownID)
+	}
+	for _, s := range before {
+		if s.retryOf != "" && s.id != "" && s.retryOf != s.id {
+			m.Conv.RetriedAs(convID, s.retryOf, s.id)
+		}
 	}
 	return own, kept
 }
