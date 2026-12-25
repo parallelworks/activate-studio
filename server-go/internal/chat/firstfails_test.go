@@ -5,13 +5,11 @@ package chat
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
-	"github.com/parallelworks/activate-studio/server-go/internal/pwcode/pwcodetest"
 )
 
 // failingFirst is a new piko chat whose first message ("alpha one", u1)
@@ -251,23 +249,11 @@ func TestAMessageHeldBehindAStudioReplyThatFailedIsKept(t *testing.T) {
 	heldCards(t, m, base, conv, "bravo two")
 }
 
-// piko was refused before the turn was kept (the Studio asked pw to start
-// its daemon, and it failed): the chat has nothing of the first message.
-// The page's word for the held message brings the failed one's words,
+// The first message's request never reached the Studio: the chat has
+// nothing of it. The page's word for the held message brings the failed one's words,
 // which keep it first, both not sent, each with its Retry.
 func TestAHeldMessageKeepsTheFailedFirstTheChatDoesNotHave(t *testing.T) {
-	cli, _ := brokenPW(t)
-	f := &fakePW{script: helloTurn}
-	sock := pwcodetest.Socket(t, f)
-	m, base, _ := pwModuleGW(t, f, map[string]string{"PW_CODE_SOCKET": sock, "PW_CLI": cli})
-	os.Remove(sock)
-	c := m.Conv.Create(nil, "")
-	if sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "newChatEngine": enginePWCode, "messages": []any{map[string]any{"role": "user", "content": "alpha one"}}}); !strings.Contains(sse, "event: error") || strings.Contains(sse, "fallback") {
-		t.Fatalf("the first message did not fail: %s", sse)
-	}
-	if n := len(m.Conv.Get(c.ID).Messages); n != 0 {
-		t.Fatalf("the chat has %d messages", n)
-	}
+	m, base, c := neverReached(t)
 	b, _ := json.Marshal(map[string]any{"conversationId": c.ID, "id": "q1", "text": "bravo two", "unsent": true, "after": "u1", "afterText": "alpha one"})
 	if code, out, _ := send(t, http.MethodPost, base+"/api/chat/steer", string(b)); code != 200 || out["kept"] != true {
 		t.Fatalf("keep: %d %v", code, out)
@@ -318,16 +304,7 @@ func TestALongHeldMessageIsKeptWhole(t *testing.T) {
 func TestAFailedFirstTheChatDoesNotHaveIsKeptWholeWithItsFiles(t *testing.T) {
 	long := "alpha " + strings.Repeat("y", 6000)
 	const file = "dXBsb2Fkcy9jaGF0L25vdGVzLnR4dA"
-	cli, _ := brokenPW(t)
-	f := &fakePW{script: helloTurn}
-	sock := pwcodetest.Socket(t, f)
-	m, base, _ := pwModuleGW(t, f, map[string]string{"PW_CODE_SOCKET": sock, "PW_CLI": cli})
-	os.Remove(sock)
-	c := m.Conv.Create(nil, "")
-	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "newChatEngine": enginePWCode, "messages": []any{map[string]any{"role": "user", "content": long}}})
-	if n := len(m.Conv.Get(c.ID).Messages); n != 0 {
-		t.Fatalf("the chat has %d messages", n)
-	}
+	m, base, c := neverReached(t)
 	b, _ := json.Marshal(map[string]any{"conversationId": c.ID, "id": "q1", "text": "bravo two", "unsent": true, "after": "u1", "afterText": long, "afterAttachmentIds": []string{file}})
 	if code, out, _ := send(t, http.MethodPost, base+"/api/chat/steer", string(b)); code != 200 || out["kept"] != true {
 		t.Fatalf("keep: %d %v", code, out)
@@ -393,13 +370,7 @@ func TestHeldAndFailedMessagesKeepAllTheirFiles(t *testing.T) {
 		}
 		return -1
 	}
-	cli, _ := brokenPW(t)
-	f := &fakePW{script: helloTurn}
-	sock := pwcodetest.Socket(t, f)
-	m, base, _ := pwModuleGW(t, f, map[string]string{"PW_CODE_SOCKET": sock, "PW_CLI": cli})
-	os.Remove(sock)
-	c := m.Conv.Create(nil, "")
-	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "newChatEngine": enginePWCode, "messages": []any{map[string]any{"role": "user", "content": "alpha one"}}})
+	m, base, c := neverReached(t)
 	b, _ := json.Marshal(map[string]any{"conversationId": c.ID, "id": "q1", "text": "bravo two", "unsent": true, "after": "u1", "afterText": "alpha one", "afterAttachmentIds": files, "attachmentIds": files})
 	if code, out, _ := send(t, http.MethodPost, base+"/api/chat/steer", string(b)); code != 200 || out["kept"] != true {
 		t.Fatalf("keep: %d %v", code, out)
@@ -416,4 +387,18 @@ func TestHeldAndFailedMessagesKeepAllTheirFiles(t *testing.T) {
 	if n := count(m, c.ID, held); n != 20 {
 		t.Errorf("the held message kept %d of 20 files", n)
 	}
+}
+
+// neverReached is a new chat whose first message (u1) failed before its
+// request reached the Studio: the chat does not have it, and the page's
+// keep request brings its words and files.
+func neverReached(t *testing.T) (*Module, string, *conversations.Conversation) {
+	t.Helper()
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	if n := len(m.Conv.Get(c.ID).Messages); n != 0 {
+		t.Fatalf("the chat has %d messages", n)
+	}
+	return m, base, c
 }

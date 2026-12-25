@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -79,6 +80,36 @@ func (m *Module) recordTurn(r *http.Request, convID string, body *streamBody, ow
 	kept, parent := m.Conv.RecordSent(convID, ownID, own.content, body.ParentMessageID, sent, afterReply, owner)
 	m.Conv.RecordUserTurnWith(convID, ownID, own.content, parent, owner, m.attachmentRefs(r, own.attached))
 	return own, kept
+}
+
+// keepRefused keeps the person's messages a turn brings, as recordTurn
+// does, each as not sent, where the Studio refuses the turn before it is
+// kept (piko or a harness cannot answer, sign-in is needed): the chat
+// then has them, with Retry, after the person leaves it or closes the
+// window. The chat's engine is left as it was. A resumed approval brings
+// no message, and the request was refused already where the chat is not
+// the person's (stream).
+func (m *Module) keepRefused(r *http.Request, convID string, body *streamBody) {
+	ownID := deref(body.UserMessageID)
+	if _, isResume := body.Resume.(map[string]any); isResume || convID == "" || ownID == "" {
+		return
+	}
+	owner := ""
+	if u := user(r); u != nil {
+		owner = u.Username
+	}
+	_, kept := m.recordTurn(r, convID, body, owner)
+	m.markRefused(convID, ownID, kept)
+}
+
+// markRefused keeps a turn's messages (kept, then its own, ownID) as not
+// sent, in that turn.
+func (m *Module) markRefused(convID, ownID string, kept []string) {
+	for _, id := range append(slices.Clone(kept), ownID) {
+		if id != "" {
+			m.Conv.MarkUnsentIn(convID, id, ownID)
+		}
+	}
 }
 
 // together is the text and attachments of the person's messages that go
