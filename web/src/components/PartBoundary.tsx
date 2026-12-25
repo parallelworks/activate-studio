@@ -28,6 +28,24 @@ function ReloadButton() {
 }
 
 /** The notice in place of a part that cannot load. */
+/** What the page's own boundary says of an error that is not a part's
+ *  load: what is kept over a reload, and what is not. */
+export const PAGE_BROKE = {
+  title: 'Something on this page stopped working',
+  body: 'Reload to open the page again. Words typed in a chat\'s message box are kept. Other changes not yet saved, such as a form being filled in or a file being edited, are not.',
+}
+
+/** The page's notice for an error drawing it. */
+export function PageBroke() {
+  return (
+    <div className="part-notice part-notice-page" data-testid="page-broke">
+      <Callout tone="warning" title={PAGE_BROKE.title} action={<ReloadButton />} live>
+        {PAGE_BROKE.body}
+      </Callout>
+    </div>
+  )
+}
+
 export function PartNotice({ trouble, page, inline }: { trouble: PartTrouble; page?: boolean; inline?: boolean }) {
   const words = PART_WORDS[trouble]
   if (inline) {
@@ -61,7 +79,8 @@ export function PartTroubleStrip() {
 
 interface Props {
   children: ReactNode
-  /** The whole page's boundary, the last before the page would go blank. */
+  /** The whole page's boundary, the last before the page would go blank:
+   *  any error, a part's load or not, shows a notice with Reload here. */
   page?: boolean
   /** A part within a line, such as a button in a form: a short notice. */
   inline?: boolean
@@ -71,7 +90,8 @@ interface Props {
  * Holds a part of the page that loads on first use and failed to (see
  * partLoad.ts): its notice, with a way to reload, takes its place, and the
  * rest of the page stays as it was. An error drawing a part that did load
- * is passed on, as it would be without the boundary.
+ * is passed on, up to the page's own boundary, which says the page stopped
+ * working, with Reload, rather than leaving the window blank.
  */
 export class PartBoundary extends Component<Props, { error: unknown }> {
   state: { error: unknown } = { error: undefined }
@@ -80,10 +100,18 @@ export class PartBoundary extends Component<Props, { error: unknown }> {
     return { error: error ?? new Error('A part of the page failed to draw') }
   }
 
+  componentDidCatch(error: unknown) {
+    // The page's own: the error stays in the console, as without it.
+    if (this.props.page && !isLoadFailure(error)) console.error(error)
+  }
+
   render() {
     const { error } = this.state
     if (error === undefined) return this.props.children
-    if (!isLoadFailure(error)) throw error
+    if (!isLoadFailure(error)) {
+      if (this.props.page) return <PageBroke />
+      throw error
+    }
     return <PartNotice trouble={error instanceof PartFailed ? error.trouble : 'failed'} page={this.props.page} inline={this.props.inline} />
   }
 }

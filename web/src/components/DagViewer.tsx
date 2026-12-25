@@ -157,8 +157,10 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
       {dag.yamlText && <Tabs label="Workflow views" items={tabs} value={tab} onValueChange={setTab} sticky className="dag-tabs" />}
       {tab === 'yaml' && dag.yamlText ? (
         <div className="viewer-body">
-          <Editor value={dag.yamlText} language="yaml" readOnly height={yamlHeight(dag.yamlText)}
-            fontSize={13} lineHeight={YAML_LINE} minimap={{ enabled: false }} />
+          <PartBoundary>
+            <Editor value={dag.yamlText} language="yaml" readOnly height={yamlHeight(dag.yamlText)}
+              fontSize={13} lineHeight={YAML_LINE} minimap={{ enabled: false }} />
+          </PartBoundary>
         </div>
       ) : tab === 'inputs' && dag.form ? (
         // What a run of this workflow asks for, as the platform's parser

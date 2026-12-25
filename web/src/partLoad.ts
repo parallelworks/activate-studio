@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { pageEntries, runsBuild } from './shellWorker'
 
 /**
  * Parts of the page that load on first use: the Markdown renderer, the
@@ -15,6 +16,9 @@ import { useSyncExternalStore } from 'react'
  *   page opened, and the new build's files have other names), or the file
  *   came and still did not load, the load fails with PartFailed, and the
  *   place the part belongs to says so with a way to reload (PartBoundary).
+ * - A part's stylesheet that fails to load (Vite loads it before the part's
+ *   script) is let go, so the script loads or fails as above, and the
+ *   stylesheet is put back once the Studio has it.
  */
 
 /** Why a part could not load: the Studio no longer has its file, or it
@@ -44,37 +48,42 @@ export function isLoadFailure(e: unknown): boolean {
   return e.cause !== undefined && e.cause !== e && isLoadFailure(e.cause)
 }
 
-/** What the Studio has of a file: it cannot be reached, it serves the
- *  file, or it answers without it (the page in its place, or a 404). */
-export type FileState = 'away' | 'there' | 'gone'
+/** What the Studio has of a file: it cannot be reached (or something else
+ *  answers in its place), it serves the file, it was updated (its page, of
+ *  another build, answers in the file's place), or the file is missing from
+ *  this page's own build. */
+export type FileState = 'away' | 'there' | 'updated' | 'missing'
 
 /** Asks the Studio for `url`, past the browser's caches and the service
- *  worker (which leaves an address with a query to the network). */
-export async function fileState(url: string, f: typeof fetch = fetch): Promise<FileState> {
+ *  worker (which leaves an address with a query to the network). Every
+ *  version of the Studio answers a missing file under /assets/ with its own
+ *  page, which names its entry files there; anything else, such as a
+ *  platform's sign-in page, a 403 or 404, or a proxy's 502 while the Studio
+ *  restarts, is not the Studio's answer, and is asked again. */
+export async function fileState(url: string, f: typeof fetch = fetch, page: string[] = pageEntries()): Promise<FileState> {
   let res: Response
   try {
     res = await f(`${url}${url.includes('?') ? '&' : '?'}check=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' })
   } catch {
     return 'away'
   }
-  res.body?.cancel().catch(() => {})
-  // A proxy in front of a Studio that is down or restarting.
-  if (res.status >= 500 || res.status === 408 || res.status === 429) return 'away'
   const type = res.headers.get('Content-Type') ?? ''
-  return res.ok && !type.startsWith('text/html') ? 'there' : 'gone'
+  if (res.status !== 200) { res.body?.cancel().catch(() => {}); return 'away' }
+  if (!type.startsWith('text/html')) { res.body?.cancel().catch(() => {}); return 'there' }
+  const text = await res.text().catch(() => '')
+  const served = pageEntries(new DOMParser().parseFromString(text, 'text/html'))
+  if (served.length === 0) return 'away'
+  return runsBuild(served, page) ? 'missing' : 'updated'
 }
 
 /** How long to wait between asks while the Studio cannot be reached. */
 export const ASK_EVERY_MS = [1000, 2000, 4000, 8000]
 
-let waiting = 0
 let trouble: PartTrouble | null = null
 const listeners = new Set<() => void>()
 const tell = () => { for (const l of [...listeners]) l() }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 
-/** A part waits for the Studio to answer. */
-export const useAPartWaits = (): boolean => useSyncExternalStore(subscribe, () => waiting > 0, () => false)
 /** Why a part of the page cannot load until a reload, or null. */
 export const usePartTrouble = (): PartTrouble | null => useSyncExternalStore(subscribe, () => trouble, () => null)
 
@@ -127,19 +136,24 @@ export function partAgain(error: unknown, spec: string, base: string, deps: Agai
   return load
 }
 
-async function again(error: unknown, url: string, file: string, deps: AgainDeps): Promise<unknown> {
+/** Waits while the Studio cannot be reached; then what it has of `url`. */
+async function settled(url: string, deps: AgainDeps): Promise<Exclude<FileState, 'away'>> {
   const state = deps.state ?? fileState
-  const load = deps.load ?? ((u: string) => import(/* @vite-ignore */ u))
   const wait = deps.wait ?? pause
-  waiting++
-  tell()
+  for (let i = 0; ; i++) {
+    const s = await state(url)
+    if (s !== 'away') return s
+    await wait(ASK_EVERY_MS[Math.min(i, ASK_EVERY_MS.length - 1)])
+  }
+}
+
+async function again(error: unknown, url: string, file: string, deps: AgainDeps): Promise<unknown> {
+  const load = deps.load ?? ((u: string) => import(/* @vite-ignore */ u))
   try {
-    for (let i = 0; ; i++) {
-      const s = await state(url)
-      if (s === 'gone') throw new PartFailed('updated', file, error)
-      if (s === 'there') break
-      await wait(ASK_EVERY_MS[Math.min(i, ASK_EVERY_MS.length - 1)])
-    }
+    const s = await settled(url, deps)
+    if (s === 'updated') throw new PartFailed('updated', file, error)
+    // In this page's own build and not served: nothing to wait for.
+    if (s === 'missing') throw new PartFailed('failed', file, error)
     try {
       return await load(`${url}?again=${++tries}`)
     } catch (e) {
@@ -150,10 +164,45 @@ async function again(error: unknown, url: string, file: string, deps: AgainDeps)
   } catch (e) {
     if (e instanceof PartFailed) sayTrouble(e.trouble)
     throw e
-  } finally {
-    waiting--
-    tell()
   }
+}
+
+const CSS_FAILED = /^Unable to preload CSS for (\S+)/
+const styles = new Map<string, Promise<void>>()
+
+/** A part's stylesheet that failed to load: once the Studio has it, it is
+ *  put back, under another address; where it cannot come, the page says
+ *  why as for a script. */
+export function styleAgain(href: string, deps: AgainDeps & { put?: (url: string) => void } = {}): Promise<void> {
+  const url = new URL(href, document.baseURI).href
+  let p = styles.get(url)
+  if (!p) {
+    p = (async () => {
+      const s = await settled(url, deps)
+      if (s === 'updated') return sayTrouble('updated')
+      if (s === 'missing') return sayTrouble('failed')
+      const put = deps.put ?? ((u: string) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = u
+        document.head.appendChild(link)
+      })
+      put(`${url}?again=${++tries}`)
+    })()
+    styles.set(url, p)
+  }
+  return p
+}
+
+/** Vite loads a part's stylesheets before its script, and gives up on the
+ *  part where one fails, before the script's own way back is reached. The
+ *  stylesheet is let go here (the part loads, or waits and fails as its
+ *  script does) and put back once the Studio has it. */
+export function onPreloadError(e: Event & { payload?: unknown }): void {
+  const m = e.payload instanceof Error ? CSS_FAILED.exec(e.payload.message) : null
+  if (!m) return
+  e.preventDefault()
+  void styleAgain(m[1]!)
 }
 
 declare global {
@@ -164,12 +213,13 @@ declare global {
 /** Makes partAgain the place web/vite.config.ts's partRetry sends a failed load. */
 export function catchPartLoads(): void {
   globalThis.__studioPartAgain = partAgain
+  window.addEventListener('vite:preloadError', onPreloadError)
 }
 
 /** For tests: forgets what has loaded and what failed. */
 export function resetPartLoads(): void {
   loads.clear()
-  waiting = 0
+  styles.clear()
   trouble = null
   tries = 0
   tell()

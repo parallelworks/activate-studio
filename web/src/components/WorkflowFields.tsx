@@ -4,6 +4,13 @@ import { Field, Input, Select } from '@parallelworks/ui'
 import { EditorField } from '@parallelworks/ui/editor'
 import { fieldFrame, useFieldValue, type FieldComponent } from '@parallelworks/ui/form'
 import { MachineGlyph } from './MachineLabel'
+import { PartBoundary } from './PartBoundary'
+
+/** A code field whose editor cannot load says so in its own place, and the
+ *  rest of the form stays as it is being filled in. */
+function BoundedEditorField(props: ComponentProps<typeof EditorField>) {
+  return <PartBoundary inline><EditorField {...props} /></PartBoundary>
+}
 
 /**
  * Field components the platform's DynamicForm leaves to the host: the
@@ -147,7 +154,7 @@ export function useWorkflowFields(): Record<string, FieldComponent> {
     'kubernetes-namespaces': textField('text'),
     'kubernetes-pvc': textField('text'),
     instances: textField('text'),
-    editor: EditorField,
+    editor: BoundedEditorField,
     password: textField('password'),
   }), [])
 }
