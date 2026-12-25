@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -772,6 +773,137 @@ func TestSizeTextIsThePagesCount(t *testing.T) {
 		if got := sizeText(n); got != want {
 			t.Errorf("%d: %q, want %q", n, got, want)
 		}
+	}
+}
+
+// rolledBackFixture is an updated Studio (v1.140, v1.139 kept beside it)
+// whose kept copy is retired, so Roll back downloads v1.139.
+func rolledBackFixture(t *testing.T) *fixture {
+	t.Helper()
+	fx := updated(t, "linux")
+	fx.u.o.InUse = func(string) []int { return nil }
+	os.Remove(filepath.Join(fx.data, "updates", "pending.json"))
+	fx.u.retirePrevious()
+	return fx
+}
+
+func (fx *fixture) rollBack(t *testing.T) Status {
+	t.Helper()
+	if code, body := call(fx, "POST", "/api/updates/rollback", nil); code != 200 {
+		t.Fatalf("rollback %d %s", code, body)
+	}
+	return fx.settle()
+}
+
+// A write that fails here while the download is saved is not the release
+// server's: it says Roll back could not install, nothing changed, and does
+// not send the person online.
+func TestRollbackDiskFailureSaysInstall(t *testing.T) {
+	fx := rolledBackFixture(t)
+	// The download's file cannot be created.
+	part := filepath.Join(fx.data, "updates", fx.u.kit().asset+".part")
+	write(t, filepath.Join(part, "x"), "x", 0o644)
+	s := fx.rollBack(t)
+	e := deref(s.Error)
+	if s.State != "error" || !s.RollbackFailed || !strings.HasPrefix(e, "Roll back could not install v1.139: ") ||
+		!strings.HasSuffix(e, "Nothing was changed; this version is still installed.") || strings.Contains(e, "online") || strings.Contains(e, "download") {
+		t.Fatalf("%s %q", s.State, e)
+	}
+	if v := fx.versionIn(fx.app); v != "v1.140" {
+		t.Fatalf("the app changed to %s", v)
+	}
+}
+
+// A rename of the swap that fails leaves the app as it was, and says so.
+func TestRollbackRenameFailureSaysInstall(t *testing.T) {
+	fx := rolledBackFixture(t)
+	defer func() { renameDir = os.Rename }()
+	renameDir = func(from, to string) error {
+		if from == fx.app {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EACCES}
+		}
+		return os.Rename(from, to)
+	}
+	s := fx.rollBack(t)
+	e := deref(s.Error)
+	if s.State != "error" || !strings.HasPrefix(e, "Roll back could not install v1.139: ") || !strings.Contains(e, "permission denied") ||
+		!strings.HasSuffix(e, "Nothing was changed; this version is still installed.") {
+		t.Fatalf("%s %q", s.State, e)
+	}
+	if v := fx.versionIn(fx.app); v != "v1.140" {
+		t.Fatalf("the app changed to %s", v)
+	}
+	if exists(filepath.Join(fx.data, "updates", "swap.json")) {
+		t.Error("the swap journal was left")
+	}
+}
+
+// pending.json not written after the app was replaced: the swap is undone,
+// since without it a version that keeps stopping is not put back and the
+// next start retires this copy.
+func TestRollbackWithoutPendingMarkIsUndone(t *testing.T) {
+	fx := rolledBackFixture(t)
+	write(t, filepath.Join(fx.data, "updates", "pending.json", "x"), "x", 0o644)
+	s := fx.rollBack(t)
+	e := deref(s.Error)
+	if s.State != "error" || !strings.HasPrefix(e, "Roll back could not install v1.139: updates/pending.json could not be written") ||
+		!strings.Contains(e, "so the swap was undone") || !strings.HasSuffix(e, "Nothing was changed; this version is still installed.") {
+		t.Fatalf("%s %q", s.State, e)
+	}
+	if v := fx.versionIn(fx.app); v != "v1.140" {
+		t.Fatalf("the app is %s", v)
+	}
+	dir := filepath.Dir(fx.app)
+	for _, left := range []string{".activate-studio.new", ".activate-studio.failed"} {
+		if exists(filepath.Join(dir, left)) {
+			t.Errorf("%s left", left)
+		}
+	}
+	if exists(filepath.Join(fx.data, "updates", "swap.json")) {
+		t.Error("the swap journal was left")
+	}
+}
+
+// The snapshot the older version needs not put back after the app was
+// replaced: the version is in place, said without "Nothing was changed",
+// with what the next start does; an update says the same.
+func TestStateNotPutBackAfterTheSwap(t *testing.T) {
+	fx := rolledBackFixture(t)
+	idx := fx.u.o.IndexBase
+	write(t, filepath.Join(idx, "conversations.json"), `{"v":1}`, 0o644)
+	fx.u.state.WriteMarker(1, "v1.140")
+	old, err := fx.u.state.TakeSnapshot(state.SnapshotOpts{From: "v1.139", To: strp("v1.140"), Reason: "before an update"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(idx, "conversations.json"), `{"v":2}`, 0o644)
+	fx.u.state.WriteMarker(2, "v1.140")
+	// The snapshot lost a file, so putting it back fails part way.
+	if err := os.Remove(filepath.Join(fx.u.state.SnapshotsDir(), old.ID, "files", "conversations.json")); err != nil {
+		t.Fatal(err)
+	}
+	s := fx.rollBack(t)
+	e := deref(s.Error)
+	if s.State != "error" || !strings.HasPrefix(e, "Roll back put v1.139 in place, but the state saved "+old.At+" could not be put back for it: ") ||
+		!strings.HasSuffix(e, "v1.139 puts that state back when it starts: quit and reopen the app.") || strings.Contains(e, "Nothing was changed") {
+		t.Fatalf("%s %q", s.State, e)
+	}
+	if v := fx.versionIn(fx.app); v != "v1.139" {
+		t.Fatalf("the app is %s", v)
+	}
+	// The next start finds the mark, so a version that keeps stopping is
+	// put back by the run loop.
+	if !exists(filepath.Join(fx.data, "updates", "pending.json")) {
+		t.Error("no pending.json after the swap")
+	}
+	// And the plain update's words for the same.
+	msg := (&placedErr{version: "v1.141", what: "the state saved X could not be put back for it: gone", next: "v1.141 puts that state back when it starts: quit and reopen the app."}).text("v1.141 is")
+	fx.u.mu.Lock()
+	fx.u.fail(&placedErr{version: "v1.141", what: "the state saved X could not be put back for it: gone", next: "v1.141 puts that state back when it starts: quit and reopen the app."})
+	got := deref(fx.u.st.Error)
+	fx.u.mu.Unlock()
+	if got != msg || got != "v1.141 is in place, but the state saved X could not be put back for it: gone. v1.141 puts that state back when it starts: quit and reopen the app." {
+		t.Fatalf("update words %q", got)
 	}
 }
 
