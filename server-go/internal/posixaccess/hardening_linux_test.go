@@ -66,6 +66,75 @@ func TestAGufiProgramAnotherAccountCouldChangeIsNotRun(t *testing.T) {
 	}
 }
 
+// Links are followed one part of the path at a time, so a folder a chain
+// of links passes through is checked though neither the path as named nor
+// its final target is in it: z/prog is closed to others; y, which everyone
+// may write in, holds link2 -> z; x holds link1 -> y/link2.
+func TestAFolderALinkPassesThroughIsChecked(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may change everything")
+	}
+	if !rootMapped() {
+		t.Skip("this user namespace does not map root, so who owns the system's folders is not known")
+	}
+	dir := t.TempDir()
+	x, y, z := filepath.Join(dir, "x"), filepath.Join(dir, "y"), filepath.Join(dir, "z")
+	for _, d := range []string{x, y, z} {
+		os.Mkdir(d, 0o755)
+	}
+	prog := filepath.Join(z, "prog")
+	os.WriteFile(prog, []byte("x"), 0o755)
+	os.Chmod(prog, 0o755)
+	os.Symlink(z, filepath.Join(y, "link2"))
+	os.Symlink(filepath.Join(y, "link2"), filepath.Join(x, "link1"))
+	os.Symlink(filepath.Join(y, "link2", "prog"), filepath.Join(x, "p1"))
+	// Relative, from its own folder.
+	os.Symlink("../y/link2", filepath.Join(x, "rel"))
+	os.Symlink("../z/prog", filepath.Join(x, "relz"))
+	// ".." after link1, so in the folder link1 leads to (z's parent): the
+	// path passes through y on the way.
+	os.Symlink("link1/../z/prog", filepath.Join(x, "up"))
+	os.Chmod(y, 0o777)
+	t.Cleanup(func() { os.Chmod(y, 0o755) })
+	for _, c := range []struct{ path, why string }{
+		{prog, ""},
+		{filepath.Join(x, "relz"), ""},
+		{filepath.Join(y, "link2", "prog"), y},
+		{filepath.Join(x, "link1", "prog"), y},
+		{filepath.Join(x, "p1"), y},
+		{filepath.Join(x, "rel", "prog"), y},
+		{filepath.Join(x, "up"), y},
+	} {
+		got := othersMayChange(c.path)
+		switch {
+		case c.why == "" && got != "":
+			t.Errorf("%s: refused: %s", c.path, got)
+		case c.why != "" && got != "other accounts can change "+c.why:
+			t.Errorf("%s: %q, not that other accounts can change %s", c.path, got, c.why)
+		}
+	}
+	// A loop of links ends.
+	os.Symlink("loop", filepath.Join(x, "loop"))
+	if got := othersMayChange(filepath.Join(x, "loop")); !strings.Contains(got, "more than 40 links") {
+		t.Errorf("a loop of links: %q", got)
+	}
+}
+
+// Where the user namespace does not map root, a file of an account it does
+// not map shows as the overflow account, and the reason says its owner is
+// not known here; elsewhere that it belongs to another account.
+func TestAnOwnerNotKnownHereIsSaid(t *testing.T) {
+	if got := ownerWhy("/bin/ls", 65534, 65534, false); got != "the account that owns /bin/ls is not known here, as in a container with accounts of its own" {
+		t.Errorf("root not mapped: %q", got)
+	}
+	if got := ownerWhy("/bin/ls", 65534, 65534, true); got != "/bin/ls belongs to another account" {
+		t.Errorf("root mapped: %q", got)
+	}
+	if got := ownerWhy("/bin/ls", 1001, 65534, false); got != "/bin/ls belongs to another account" {
+		t.Errorf("an account of its own: %q", got)
+	}
+}
+
 // An access list with an entry of a kind the Studio does not know is not
 // read: who it lets in is not known, so what it is on stays closed, as for
 // any list that cannot be read.

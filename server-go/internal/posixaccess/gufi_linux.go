@@ -124,59 +124,157 @@ func Loads(p string) ([]Lib, error) {
 
 // othersMayChange is why an account other than the Studio's and root could
 // change the file at p, or put another in its place; "" where none could.
-// The file, and each folder on the way to it as named and with links
-// followed, must be the Studio's account's or root's, and written by no one
-// else: neither by everyone, nor by another account or group its access
-// list names. The Studio's own group and root's may write, as the Studio
-// writes its own files for its group. A folder that is sticky keeps what
-// is in it to who owns it, so others' writing there is let be.
+// The path is walked one part at a time as the kernel does, each link
+// followed where it comes (a relative one from its own folder, and ".."
+// taken after the links before it), up to maxLinks links. Every folder on
+// the way, every link and the file itself must be the Studio's account's
+// or root's, and written by no one else: neither by everyone, nor by
+// another account or group its access list names. The Studio's own group
+// and root's may write, as the Studio writes its own files for its group.
+// A folder that is sticky keeps what is in it to who owns it, so others'
+// writing there is let be.
 func othersMayChange(p string) string {
-	me, myGroup := uint32(os.Geteuid()), uint32(os.Getegid())
-	real, err := filepath.EvalSymlinks(p)
+	abs, err := filepath.Abs(p)
 	if err != nil {
 		return fmt.Sprintf("%s cannot be read: %v", p, err)
 	}
-	seen := map[string]bool{}
-	for _, q := range []string{p, real} {
-		for d := q; !seen[d]; d = filepath.Dir(d) {
-			seen[d] = true
-			st, err := os.Lstat(d)
-			if err != nil {
-				return fmt.Sprintf("who may change %s cannot be read: %v", d, err)
-			}
-			uid, _, _, ok := idsOf(st)
-			if !ok {
-				return fmt.Sprintf("who may change %s cannot be read", d)
-			}
-			if uid != me && uid != 0 {
-				return fmt.Sprintf("%s belongs to another account", d)
-			}
-			if st.Mode()&os.ModeSymlink == 0 && st.Mode()&os.ModeSticky == 0 {
-				a, err := OfStat(d, st)
-				if err != nil {
-					return fmt.Sprintf("who may change %s cannot be read: %v", d, err)
-				}
-				write := a.Other
-				for id, perm := range a.Users {
-					if id != me && id != 0 {
-						write |= perm
-					}
-				}
-				for id, perm := range a.Groups {
-					if id != myGroup && id != 0 {
-						write |= perm
-					}
-				}
-				if write&2 != 0 {
-					return fmt.Sprintf("other accounts can change %s", d)
-				}
-			}
-			if d == filepath.Dir(d) {
-				break
-			}
+	if why := mayChange("/"); why != "" {
+		return why
+	}
+	at, rest, links := "/", parts(abs), 0
+	for len(rest) > 0 {
+		name := rest[0]
+		rest = rest[1:]
+		if name == ".." {
+			at = filepath.Dir(at)
+			continue
 		}
+		next := filepath.Join(at, name)
+		if why := mayChange(next); why != "" {
+			return why
+		}
+		st, err := os.Lstat(next)
+		if err != nil {
+			return fmt.Sprintf("who may change %s cannot be read: %v", next, err)
+		}
+		if st.Mode()&os.ModeSymlink == 0 {
+			if len(rest) > 0 && !st.IsDir() {
+				return fmt.Sprintf("%s is not a folder", next)
+			}
+			at = next
+			continue
+		}
+		if links++; links > maxLinks {
+			return fmt.Sprintf("%s passes through more than %d links", p, maxLinks)
+		}
+		to, err := os.Readlink(next)
+		if err != nil {
+			return fmt.Sprintf("who may change %s cannot be read: %v", next, err)
+		}
+		if filepath.IsAbs(to) {
+			at = "/"
+		}
+		rest = append(parts(to), rest...)
 	}
 	return ""
+}
+
+// maxLinks is how many links a path may pass through, as the kernel's
+// limit.
+const maxLinks = 40
+
+// parts is the names of p, without empty ones and ".".
+func parts(p string) []string {
+	var out []string
+	for _, n := range strings.Split(p, "/") {
+		if n != "" && n != "." {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// mayChange is why an account other than the Studio's and root could change
+// the folder, link or file at p itself; "" where none could.
+func mayChange(p string) string {
+	me, myGroup := uint32(os.Geteuid()), uint32(os.Getegid())
+	st, err := os.Lstat(p)
+	if err != nil {
+		return fmt.Sprintf("who may change %s cannot be read: %v", p, err)
+	}
+	uid, _, _, ok := idsOf(st)
+	if !ok {
+		return fmt.Sprintf("who may change %s cannot be read", p)
+	}
+	// Where the user namespace does not map root, a file of an account it
+	// does not map shows as the overflow account, whichever account this
+	// process is: its owner is not known.
+	if overflow := overflowUID(); (uid != me && uid != 0) || (uid == overflow && !rootMapped()) {
+		return ownerWhy(p, uid, overflow, rootMapped())
+	}
+	if st.Mode()&os.ModeSymlink != 0 || st.Mode()&os.ModeSticky != 0 {
+		return ""
+	}
+	a, err := OfStat(p, st)
+	if err != nil {
+		return fmt.Sprintf("who may change %s cannot be read: %v", p, err)
+	}
+	write := a.Other
+	for id, perm := range a.Users {
+		if id != me && id != 0 {
+			write |= perm
+		}
+	}
+	for id, perm := range a.Groups {
+		if id != myGroup && id != 0 {
+			write |= perm
+		}
+	}
+	if write&2 != 0 {
+		return fmt.Sprintf("other accounts can change %s", p)
+	}
+	return ""
+}
+
+// ownerWhy is why p, owned by uid, which is neither the Studio's account
+// nor root, is refused. In a user namespace that does not map root, as in
+// a container with accounts of its own, every file of an account it does
+// not map shows as the overflow account: who owns it is not known.
+func ownerWhy(p string, uid, overflow uint32, rootMapped bool) string {
+	if uid == overflow && !rootMapped {
+		return fmt.Sprintf("the account that owns %s is not known here, as in a container with accounts of its own", p)
+	}
+	return fmt.Sprintf("%s belongs to another account", p)
+}
+
+// overflowUID is the account a file shows as whose owner the user
+// namespace does not map.
+func overflowUID() uint32 {
+	b, err := os.ReadFile("/proc/sys/kernel/overflowuid")
+	if err != nil {
+		return 65534
+	}
+	var n uint32
+	if _, err := fmt.Sscan(string(b), &n); err != nil {
+		return 65534
+	}
+	return n
+}
+
+// rootMapped reports whether this process's user namespace maps root of
+// the system: true where it cannot be read.
+func rootMapped() bool {
+	b, err := os.ReadFile("/proc/self/uid_map")
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		var inside, outside, count uint64
+		if n, _ := fmt.Sscan(line, &inside, &outside, &count); n == 3 && outside == 0 && count > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // forAll is why not every account may have want of the file at p; "" where
