@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@fastify/multipart": "^10.1.10",
-    "@fastify/static": "^10.1.5",
+    "@fastify/static": "^11.0.0",
     "@giraffesyo/downmark": "0.10.0",
     "@parallelworks/workflow-parser": "^0.9.1",
     "ajv": "^8.20.0",
