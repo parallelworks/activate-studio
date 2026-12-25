@@ -789,24 +789,22 @@ func TestARefusedSteerThePageDidNotSendIsKeptNotSent(t *testing.T) {
 				post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u5", "parentMessageId": heldID(4),
 					"messages": []any{userMsg("message 1"), replyMsg("the first reply"), userMsg("message 3"), replyMsg("Done."), queued, userMsg("next")}})
 			}
-			if tc == "page sent it" {
-				sendQueue()
-			}
-			time.Sleep(150 * time.Millisecond)
-			settle(m)
 			switch tc {
-			case "page sent it late":
+			case "page sent it":
 				sendQueue()
-				settle(m)
+			case "page went":
+				keptNotSent(t, srv.URL, "c1", strings.TrimSpace(long))
+			case "page sent it late":
+				keptNotSent(t, srv.URL, "c1", strings.TrimSpace(long))
+				sendQueue()
 			case "retried":
 				// Retry on the kept one, as the ui sends it: its words, a new
 				// id, its parent.
-				c := m.Conv.Get("c1")
-				kept := c.Messages[len(c.Messages)-1]
-				post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u7", "parentMessageId": deref(kept.ParentID),
+				kept := keptNotSent(t, srv.URL, "c1", strings.TrimSpace(long))
+				post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u7", "parentMessageId": kept["parentId"],
 					"messages": []any{userMsg("message 1"), replyMsg("the first reply"), userMsg("message 3"), replyMsg("Done."), userMsg(long)}})
-				settle(m)
 			}
+			pastRequests(t, m)
 			got := theirs(t, srv.URL, "c1")
 			n := 0
 			for _, s := range got {
@@ -891,15 +889,11 @@ func TestARefusedSteerSentToPikoGoneStandsOnceAsPikosRefusal(t *testing.T) {
 			history := []any{userMsg("message 1"), replyMsg("the first reply"), userMsg("message 3"), replyMsg("Done."), userMsg(long)}
 			toPiko := map[string]any{"engine": enginePWCode, "messages": history}
 			if tc == "kept, then Retry" {
-				time.Sleep(150 * time.Millisecond)
-				settle(m)
-				for _, mm := range reloaded(t, base, "c1") {
-					if mm["content"] == strings.TrimSpace(long) && (mm["error"] != conversations.NotSentNote || mm["install"] != nil) {
-						t.Fatalf("kept, it reads %q, install %v", mm["error"], mm["install"])
-					}
+				kept := keptNotSent(t, base, "c1", strings.TrimSpace(long))
+				if kept["install"] != nil {
+					t.Fatalf("kept, it has install")
 				}
-				c := m.Conv.Get("c1")
-				toPiko["parentMessageId"] = deref(c.Messages[len(c.Messages)-1].ParentID)
+				toPiko["parentMessageId"] = kept["parentId"]
 			} else {
 				toPiko["parentMessageId"] = reply
 			}
@@ -907,8 +901,7 @@ func TestARefusedSteerSentToPikoGoneStandsOnceAsPikosRefusal(t *testing.T) {
 			if sse := post(t, base, with(toPiko)); !strings.Contains(sse, `"pikoGone":true`) || !strings.Contains(sse, `"install":true`) {
 				t.Fatalf("piko did not refuse it: %.300s", sse)
 			}
-			time.Sleep(150 * time.Millisecond)
-			settle(m)
+			pastRequests(t, m)
 			n := 0
 			for _, mm := range reloaded(t, base, "c1") {
 				if mm["content"] != strings.TrimSpace(long) {
@@ -926,5 +919,36 @@ func TestARefusedSteerSentToPikoGoneStandsOnceAsPikosRefusal(t *testing.T) {
 				t.Errorf("it stands %d times", n)
 			}
 		})
+	}
+}
+
+// keptNotSent waits until the chat reads back a message with these words
+// kept as not sent, and answers it as the page reads it; it fails after
+// 10 s.
+func keptNotSent(t *testing.T, base, conv, text string) map[string]any {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); ; {
+		for _, mm := range reloaded(t, base, conv) {
+			if mm["content"] == text && mm["error"] == conversations.NotSentNote {
+				return mm
+			}
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the chat did not keep it as not sent: %q", short(theirs(t, base, conv)))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// pastRequests waits for the Studio's work past its requests to end, the
+// queue's timer among it (keepSteers); it fails after 10 s.
+func pastRequests(t *testing.T, m *Module) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { m.pw.bg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the work past the requests did not end")
 	}
 }
