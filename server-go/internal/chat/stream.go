@@ -302,11 +302,14 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			if pwcode.IsGone(err) {
 				out.SetValue("pikoGone", true)
 			}
-			if apiMessage(err) == pikoNotInstalled {
-				// The chat offers Install piko in a notice at its top.
+			// piko not installed here, or gone from this computer: the
+			// chat offers Install piko in a notice at its top, after it is
+			// opened again too (keepRefused).
+			install := apiMessage(err) == pikoNotInstalled || pwcode.IsGone(err)
+			if install {
 				out.SetValue("install", true)
 			}
-			m.keepRefused(r, convID, &body)
+			m.keepRefused(r, convID, &body, said, install)
 			res.event("error", out)
 			return nil
 		}
@@ -366,13 +369,15 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		m.refreshAccess(r, 15000)
 	}
 	if m.personalRequired(userCred) {
-		m.keepRefused(r, convID, &body)
-		res.event("error", reqbody.O("message", m.signInFirstFor(r), "kind", "credential"))
+		said := m.signInFirstFor(r)
+		m.keepRefused(r, convID, &body, said, false)
+		res.event("error", reqbody.O("message", said, "kind", "credential"))
 		return nil
 	}
 	if m.deploymentModelsKey() == "" && userCred == nil && !m.LLM.SidecarConfigured() {
-		m.keepRefused(r, convID, &body)
-		res.event("error", reqbody.O("message", m.noCredential(r), "kind", "credential"))
+		said := m.noCredential(r)
+		m.keepRefused(r, convID, &body, said, false)
+		res.event("error", reqbody.O("message", said, "kind", "credential"))
 		return nil
 	}
 

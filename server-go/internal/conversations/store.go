@@ -248,7 +248,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 				// Sent again (a Retry in its place): it may get there now.
 				changed := false
 				if m.Unsent {
-					m.Unsent, m.UnsentIn, m.SentAgainAs, m.Dismissed, changed = false, "", "", false, true
+					m.Unsent, m.UnsentIn, m.SentAgainAs, m.Dismissed, m.Refused, m.RefusedInstall, changed = false, "", "", false, "", false, true
 				}
 				// Edited before anything answered it: its words are the
 				// ones sent now, in its place.
@@ -373,6 +373,23 @@ func (s *Store) MarkUnsentIn(conversationID, messageID, turn string) {
 	}
 	if i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" }); i >= 0 && (!c.Messages[i].Unsent || c.Messages[i].UnsentIn != turn) {
 		c.Messages[i].Unsent, c.Messages[i].UnsentIn = true, turn
+		s.persist()
+	}
+}
+
+// MarkRefused keeps why the Studio refused the turn a message not sent
+// began (what the page was told), and whether the way on is Install piko,
+// for the message to say again on read (WithUnanswered).
+func (s *Store) MarkRefused(conversationID, messageID, why string, install bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil || messageID == "" {
+		return
+	}
+	install = install && why != ""
+	if i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" && m.Unsent }); i >= 0 && (c.Messages[i].Refused != why || c.Messages[i].RefusedInstall != install) {
+		c.Messages[i].Refused, c.Messages[i].RefusedInstall = why, install
 		s.persist()
 	}
 }
@@ -716,7 +733,9 @@ func (s *Store) isAnswering(id string) bool {
 // that was not sent says so too, with the Retry that sends it at the end
 // of the chat (NotSentNote), once messages came after it; one sent again
 // so is marked NotSent, with no error: its copy at the end is the one that
-// counts.
+// counts. One the Studio refused before it kept its turn, with nothing
+// after it, says why (Refused) in place of NoReplyNote, flagged Install
+// where the way on is Install piko.
 func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	if s.isAnswering(c.ID) {
 		return c
@@ -745,6 +764,10 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 		if m.Unsent && m.SentAgainAs != "" && slices.ContainsFunc(c.Messages, func(x Message) bool { return x.ID == m.SentAgainAs }) {
 			return "", true
 		}
+		if m.Unsent && m.Refused != "" && !parents[m.ID] {
+			// Refused before its turn was kept: why, as the page was told.
+			return m.Refused, false
+		}
 		if !parents[m.ID] && !(m.Unsent && studios && heldBehind(m)) {
 			return NoReplyNote, false
 		}
@@ -764,7 +787,9 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	}
 	d := c.Clone()
 	for i := range d.Messages {
-		d.Messages[i].Error, d.Messages[i].NotSent = mark(d.Messages[i])
+		x := &d.Messages[i]
+		x.Error, x.NotSent = mark(*x)
+		x.Install = x.RefusedInstall && x.Error != "" && x.Error == x.Refused
 	}
 	return d
 }

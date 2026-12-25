@@ -310,6 +310,16 @@ type Message struct {
 	// NotSent is set on read only (WithUnanswered): an Unsent message sent
 	// again at the end of the chat, which stays where it was as history.
 	NotSent bool
+	// Refused is why the Studio refused the turn an Unsent message began,
+	// before it kept it: what the page was told then, which it says again
+	// on read (WithUnanswered). RefusedInstall: the way on is Install
+	// piko (it is not installed here, or gone from this computer).
+	Refused        string
+	RefusedInstall bool
+	// Install is set on read only (WithUnanswered): the message says it
+	// was refused for piko not being on this computer, and the chat offers
+	// Install piko.
+	Install bool
 	// Attachments are the files a message of the person's came with, as
 	// the page shows them: [{id, filename, contentType, size, uploadedAt}].
 	Attachments json.RawMessage
@@ -332,7 +342,7 @@ type Message struct {
 	Extra Extra
 }
 
-var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "sentAgainAs", "dismissed", "notSent", "attachments", "pikoTurn", "pikoMessage", "picturesLeft")
+var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "sentAgainAs", "dismissed", "refused", "refusedInstall", "notSent", "install", "attachments", "pikoTurn", "pikoMessage", "picturesLeft")
 
 // Text is the content, ” for null.
 func (m *Message) Text() string {
@@ -394,9 +404,18 @@ func (m Message) MarshalJSON() ([]byte, error) {
 		if m.Dismissed {
 			_ = o.SetValue("dismissed", true)
 		}
+		if m.Refused != "" {
+			_ = o.SetValue("refused", m.Refused)
+			if m.RefusedInstall {
+				_ = o.SetValue("refusedInstall", true)
+			}
+		}
 	}
 	if m.NotSent {
 		_ = o.SetValue("notSent", true)
+	}
+	if m.Install {
+		_ = o.SetValue("install", true)
 	}
 	if len(m.Attachments) > 0 {
 		o.Set("attachments", m.Attachments)
@@ -435,6 +454,8 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		UnsentIn          string          `json:"unsentIn"`
 		SentAgainAs       string          `json:"sentAgainAs"`
 		Dismissed         bool            `json:"dismissed"`
+		Refused           string          `json:"refused"`
+		RefusedInstall    bool            `json:"refusedInstall"`
 		Attachments       json.RawMessage `json:"attachments"`
 		PikoTurn          string          `json:"pikoTurn"`
 		PikoMessage       string          `json:"pikoMessage"`
@@ -444,7 +465,7 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*m = Message{ID: raw.ID, Role: raw.Role, Content: raw.Content, ParentID: raw.ParentID, Timestamp: raw.Timestamp, Model: raw.Model, HasModel: o.Has("model"),
-		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, SentAgainAs: raw.SentAgainAs, Dismissed: raw.Unsent && raw.Dismissed, PikoTurn: raw.PikoTurn, PikoMessage: raw.PikoMessage, PicturesLeft: raw.PicturesLeft}
+		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, SentAgainAs: raw.SentAgainAs, Dismissed: raw.Unsent && raw.Dismissed, Refused: refusedIf(raw.Unsent, raw.Refused), RefusedInstall: raw.Unsent && raw.Refused != "" && raw.RefusedInstall, PikoTurn: raw.PikoTurn, PikoMessage: raw.PikoMessage, PicturesLeft: raw.PicturesLeft}
 	if t := bytes.TrimSpace(raw.TokensUsed); len(t) > 0 && string(t) != "null" {
 		m.TokensUsed = append(json.RawMessage(nil), t...)
 	}
@@ -461,6 +482,14 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 	x, err := readExtra(b, messageKeys)
 	m.Extra = x
 	return err
+}
+
+// refusedIf is why a message was refused, kept only on one not sent.
+func refusedIf(unsent bool, why string) string {
+	if !unsent {
+		return ""
+	}
+	return why
 }
 
 // Conversation is StoredConversation.
