@@ -77,10 +77,10 @@ func (s *Store) restoreKept(all []*Conversation) {
 }
 
 // writeKept writes the kept file from the links, as conversations.json was
-// just written: an entry goes with its chat, and with its link's endpoint
-// (the person moved the chat to another model, or another session). It is
-// written only where it changes, through a rename, with the chats' mode.
-// Call with mu and writeMu.
+// just written or read: an entry goes with its chat, and with its link's
+// endpoint (the person moved the chat to another model, or another
+// session). It is written only where it changes, through a rename, with
+// the chats' mode. Call with mu, then writeMu, as persist takes them.
 func (s *Store) writeKept() {
 	kept := map[string]keptEndpoint{}
 	for _, c := range s.all {

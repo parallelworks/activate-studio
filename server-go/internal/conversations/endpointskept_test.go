@@ -260,3 +260,37 @@ func TestALinkKeepsWhatALaterVersionAdds(t *testing.T) {
 		t.Errorf("after a write:\n%s", disk)
 	}
 }
+
+// A chats file as v1.236.1 left it, with no kept file: the first read
+// writes it, so a roll back before any chat is written keeps the endpoints.
+func TestTheFirstReadKeepsTheEndpoints(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, dir, Hooks{})
+	a := onEndpoint(s, "", "s1")
+	os.Remove(filepath.Join(dir, keptFile))
+	if New(dir, dir, Hooks{}).Get(a) == nil {
+		t.Fatal("the chat did not load")
+	}
+	writtenByV1236(t, dir, nil)
+	if l := New(dir, dir, Hooks{}).Get(a).PWCode; l.Endpoint != "lab" || l.EndpointURL != "https://lab.example.org/v1" {
+		t.Errorf("after a roll back with no write before it: %+v", l)
+	}
+}
+
+// A chats file that cannot be read leaves the kept file as it is.
+func TestAnUnreadableChatsFileLeavesTheKeptFile(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, dir, Hooks{})
+	onEndpoint(s, "", "s1")
+	before, _ := os.ReadFile(filepath.Join(dir, keptFile))
+	if !strings.Contains(string(before), `"endpoint":"lab"`) {
+		t.Fatalf("kept: %s", before)
+	}
+	for _, broken := range []string{"{not json", "", "[]"} {
+		os.WriteFile(filepath.Join(dir, "conversations.json"), []byte(broken), 0o600)
+		New(dir, dir, Hooks{}).List()
+		if after, _ := os.ReadFile(filepath.Join(dir, keptFile)); string(after) != string(before) {
+			t.Errorf("chats file %q: the kept file became %s", broken, after)
+		}
+	}
+}

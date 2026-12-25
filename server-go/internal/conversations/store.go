@@ -135,6 +135,13 @@ func (s *Store) load() []*Conversation {
 		// anything writes the file again from them.
 		s.restoreKept(all)
 		s.all = all
+		// Kept from the first read on, not only from a chat's write: a
+		// roll back before any write would leave nothing to restore from.
+		if slices.ContainsFunc(all, func(c *Conversation) bool { return keepable(c.PWCode) }) {
+			s.writeMu.Lock()
+			s.writeKept()
+			s.writeMu.Unlock()
+		}
 	} else if s.all == nil || err == nil {
 		// an unreadable file is no conversations, as JSON.parse failing
 		// is; a file gone after a read keeps what is in memory
