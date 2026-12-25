@@ -64,7 +64,11 @@ type Details struct {
 	Types    []TypeCount    `json:"types"`
 	Labels   DetailsLabels  `json:"labels"`
 	Counted  bool           `json:"counted"`
-	MS       int64          `json:"ms"`
+	// Unknown: not counted, and nothing else says how many files and
+	// folders it holds (no connection test, as for the shared library read
+	// as the person): Files and Dirs are 0 then, and not to be shown.
+	Unknown bool  `json:"unknown,omitempty"`
+	MS      int64 `json:"ms"`
 }
 
 // TreeStats is gufi.ts's TreeStats.
@@ -579,6 +583,7 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 	case unknown:
 		d := e.userDef(viewer, l.ID)
 		files, dirs := 0.0, 0.0
+		v.Unknown = d == nil || d.Files == nil
 		if d != nil {
 			if d.Files != nil {
 				files = float64(*d.Files)

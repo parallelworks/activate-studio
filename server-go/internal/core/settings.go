@@ -139,6 +139,11 @@ func slug(raw string, n int) string {
 }
 
 // putSettings is settings.ts's PUT /api/settings, field for field.
+// folderGateKeepsWhoChanges is putSettings' answer to a change of who adds
+// or changes files in the shared library while it follows its folders'
+// permissions.
+const folderGateKeepsWhoChanges = "Only administrators change files in the shared library while it follows its folders' permissions. Your choice comes back when that is turned off."
+
 func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 	b, err := body(r)
 	if err != nil {
@@ -501,10 +506,19 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		}
 		set(f.key, raw)
 	}
+	// While the shared library follows its folders' permissions, or it is
+	// not known whether it does, only administrators change it (mainlib.RuleOf):
+	// the saved choice stays as it is, to be in force again with the setting
+	// off, and a save naming it again is no change.
+	gate := c.a.FolderGateOn()
+	eff := c.a.Settings.Effective()
 	if _, ok := in("mainLibraryAdders"); ok {
 		v := jsval.Trim(str("mainLibraryAdders"))
 		if !slices.Contains(settings.MainLibraryAdderModes, v) {
 			return bad("mainLibraryAdders must be everyone or admins")
+		}
+		if gate && v != eff.MainLibraryAdders {
+			return apierr.New(409, "%s", folderGateKeepsWhoChanges)
 		}
 		set("mainLibraryAdders", v)
 	}
@@ -512,6 +526,9 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		v := jsval.Trim(str("mainLibraryEditors"))
 		if !slices.Contains(settings.MainLibraryEditorModes, v) {
 			return bad("mainLibraryEditors must be everyone or admins")
+		}
+		if gate && v != eff.MainLibraryEditors {
+			return apierr.New(409, "%s", folderGateKeepsWhoChanges)
 		}
 		set("mainLibraryEditors", v)
 	}

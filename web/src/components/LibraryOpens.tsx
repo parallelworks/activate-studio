@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Callout, Field, Input, Modal, Select, type SelectItem, StatusBadge } from '@parallelworks/ui'
-import { api, type IndexAccess, type IndexAccessCheck, type IndexAccessRecheck, type IndexAccessReport } from '../api'
+import { api, type IndexAccess, type IndexAccessCheck, type IndexAccessRecheck, type IndexAccessReport, type IndexJob } from '../api'
+import { useIndexStatus } from '../indexActivity'
 import { accessGaps, accessLine, bytes, MODES_ONLY, NEEDS_PLACE, notKnownText, otherText, restartHow } from './IndexAccess'
 import { errText } from './PrimaryFolder'
 
@@ -18,6 +19,38 @@ type Who = 'everyone' | 'folders'
 
 /** The card's line where the setting could not be read. */
 export const READ_FAILED = 'Could not read whether the library follows its folders’ permissions.'
+
+/** How often the card reads again while the Studio restarts to put a
+ *  change in use, and how long before it takes the Studio not to be coming
+ *  back (READ_FAILED). Tests shorten them. */
+export const restartPoll = { ms: 3000, giveUpMs: 120_000 }
+
+/** What closes for everyone while it is on, and what stays: the dialog's
+ *  first line. */
+export const closesForEveryone = (main: string) =>
+  `For everyone, administrators included: the assistant and piko stop reading ${main}, and transfers, Query’s runs, the meaning map, attachments, personas, agents, AGENTS.md and past tasks close. Only administrators change files. Search, the Library, My library and other libraries stay open.`
+
+/** Where the setting follows the folders' permissions, or it is not known
+ *  whether it does: only administrators change files then (mainlib.RuleOf). */
+export const gateOn = (info: IndexAccess | null): boolean => info?.state === 'on' || info?.state === 'notKnown'
+
+/** The step a build is at, in words, for the card while it builds. */
+function buildStep(job: IndexJob | null | undefined): string {
+  const p = job?.phases?.find(x => x.state === 'running')
+  if (!p) return ''
+  return p.total ? `${p.label}, ${p.done.toLocaleString('en-US')} of ${p.total.toLocaleString('en-US')} ${p.unit}` : p.label
+}
+
+/** The card while a change of the setting is built; built, the build is
+ *  over and the Studio about to restart to put it in use. */
+export function changingText(info: IndexAccess, step = '', built = false): string {
+  if (built && info.restarts) return `Built ${info.changing === 'on' ? 'with' : 'without'} the folders’ permissions. The Studio is restarting to put it in use.`
+  const at = step ? `; now at ${step}` : ''
+  const after = info.restarts ? 'The Studio restarts by itself once it is built.' : restartHow(false)
+  if (info.changing === 'on') return `Being turned on. The index is being built with the folders’ permissions${at}. ${after} Until then everything is as before.`
+  const closed = info.inUse ? ' Until then the parts of the Studio that do not yet read the library as the person stay closed.' : ''
+  return `Being turned off. The index is being built again without the folders’ permissions${at}. ${after}${closed}`
+}
 
 const CHOICES: SelectItem<Who>[] = [
   { value: 'everyone', label: 'Everyone who signs in' },
@@ -78,14 +111,26 @@ export function whoLoses(r: IndexAccessReport | undefined): string[] {
   if (r.restricted) out.push(`${n(r.restricted, 'folder')} of the library ${r.restricted === 1 ? 'is' : 'are'} closed to some people. They stop seeing ${r.restricted === 1 ? 'it' : 'them'}, and what is in ${r.restricted === 1 ? 'it' : 'them'}, in the Studio and in search.`)
   if (unread) out.push(`For ${n(unread, 'folder')}, who may open ${unread === 1 ? 'it' : 'them'} is not known: it cannot be read, or the access list is longer than the index can carry. ${unread === 1 ? 'It is' : 'They are'} closed to everyone but the Studio’s account until that changes.`)
   if (!out.length) out.push('Every folder of the library is open to everyone who signs in, so no one loses sight of a folder now. A folder closed later closes in the Studio too.')
-  for (const s of r.shut ?? []) {
+  const shut = r.shut ?? []
+  for (const s of shut) {
     const who = [...(s.users ?? []), ...(s.groups ?? []).map(g => `group ${g}`)]
     out.push(`${s.path || 'The top folder'}: open to ${who.length ? who.join(', ') : 'no one but its owner'}.`)
   }
+  // The check names the few nearest the top; the rest are counted.
+  const more = (r.restricted ?? 0) - shut.length
+  if (shut.length && more > 0) out.push(`And ${n(more, 'more folder')}.`)
   return out
 }
 
-export function LibraryOpens({ main, running }: { main: string; running: boolean }) {
+export function LibraryOpens({ main, running, onGate, onChanged }: {
+  main: string
+  running: boolean
+  /** Whether only administrators change files now, as the setting says. */
+  onGate?: (on: boolean) => void
+  /** The setting's state changed since the card last read it: what the
+   *  page says of the library (its Access line) is to be read again. */
+  onChanged?: () => void
+}) {
   const [info, setInfo] = useState<IndexAccess | null>(null)
   const [asking, setAsking] = useState<Who | 'other' | 'moved' | null>(null)
   const [rechecked, setRechecked] = useState<IndexAccessRecheck | null>(null)
@@ -94,24 +139,67 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
   // The moved check found folders that kept accounts out and a copy that
   // keeps none: the first yes only shows the second.
   const [opensSure, setOpensSure] = useState(false)
-  // INDEX_BASE on a disk of its own: the first yes only shows the second.
-  const [mountSure, setMountSure] = useState(false)
   const [lastBuild, setLastBuild] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // The read failed for another reason than a refusal: the card says so,
   // with Retry, and shows nothing it read before, so never on.
   const [unread, setUnread] = useState(false)
+  // The Studio restarts by itself to put a change in use: the card says so
+  // while it reads again, not that the read failed.
+  const [restarting, setRestarting] = useState(false)
+  const restartsNext = useRef(false)
+  const restartSince = useRef(0)
+  const job = useIndexStatus()?.job
+  // The build of a change was seen running: once it is not, it is built.
+  const [sawBuild, setSawBuild] = useState(false)
+  const seen = useRef('')
+  const changed = useRef(onChanged)
+  changed.current = onChanged
 
-  const load = useCallback(() => api.indexAccess().then(i => { setInfo(i); setUnread(false) }, (e: { status?: number }) => {
+  const load = useCallback(() => api.indexAccess().then(i => {
+    const now = `${i.state}|${i.on}|${i.inUse}`
+    if (seen.current && seen.current !== now) changed.current?.()
+    seen.current = now
+    setInfo(i); setUnread(false); setRestarting(false)
+    restartSince.current = 0
+    // A change built and saved, in use from the start the Studio makes by itself.
+    restartsNext.current = !!i.restarts && (!!i.changing || !!i.moved || (i.state !== 'notKnown' && i.on !== !!i.inUse))
+  }, (e: { status?: number }) => {
     setInfo(null)
+    const refused = e?.status === 401 || e?.status === 403 || e?.status === 404
+    if (restartsNext.current && !refused) {
+      if (!restartSince.current) restartSince.current = Date.now()
+      if (Date.now() - restartSince.current < restartPoll.giveUpMs) { setRestarting(true); return }
+    }
+    restartsNext.current = false
+    setRestarting(false)
     // Not signed in, refused, or not offered: nothing is shown.
-    setUnread(!(e?.status === 401 || e?.status === 403 || e?.status === 404))
+    setUnread(!refused)
   }), [])
-  // Again when a run ends: building it is one.
-  useEffect(() => { if (!running) void load() }, [running, load])
+  // At once, during a run too, and again when a run ends: building it is one.
+  const wasRunning = useRef<boolean | null>(null)
+  useEffect(() => {
+    if (wasRunning.current === null || (wasRunning.current && !running)) void load()
+    wasRunning.current = running
+  }, [running, load])
+  // Built and saved, the Studio restarts by itself: read again until the
+  // change is in use.
+  const followRestart = restarting || (!!info && !running && restartsNext.current)
+  useEffect(() => {
+    if (!followRestart) return
+    const t = window.setInterval(() => void load(), restartPoll.ms)
+    return () => window.clearInterval(t)
+  }, [followRestart, load])
+  useEffect(() => {
+    if (!info?.changing) setSawBuild(false)
+    else if (running) setSawBuild(true)
+  }, [info?.changing, running])
+  const gate = gateOn(info)
+  useEffect(() => { onGate?.(gate) }, [gate, onGate])
 
   if (!info) {
+    if (restarting) return <Callout tone="info">The Studio is restarting to put it in use. This reads again by itself.</Callout>
     if (!unread) return null
     return (
       <Callout tone="warning">
@@ -121,16 +209,16 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
     )
   }
 
-  const value: Who = info.on ? 'folders' : 'everyone'
-  const now = opensNow(info)
+  const value: Who = info.changing ? (info.changing === 'on' ? 'folders' : 'everyone') : info.on ? 'folders' : 'everyone'
+  const now = info.changing ? { text: changingText(info, buildStep(job), sawBuild && !running), tone: 'info' as const } : opensNow(info)
   // A choice saved waits for the next start; one not known can only go off.
   const waiting = !!info.moved || info.on !== !!info.inUse
   const notKnown = info.state === 'notKnown'
   // Not known, it can be turned on only where there is no choice to go by.
-  const locked = running || busy || (notKnown && !info.canTurnOn) || (waiting && !info.on) || (!info.on && (!!info.why || !!info.other))
+  const locked = running || busy || !!info.changing || (notKnown && !info.canTurnOn) || (waiting && !info.on) || (!info.on && (!!info.why || !!info.other))
 
   const ask = (to: Who) => {
-    setError(''); setCheck(null); setMountSure(false); setPlace(info.place ?? '')
+    setError(''); setCheck(null); setPlace(info.place ?? '')
     if (to === 'folders') void api.indexStatus().then(s => setLastBuild(s.lastBuild?.ms ?? null), () => setLastBuild(null))
     setAsking(to)
   }
@@ -140,8 +228,9 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
     try { await fn() } catch (e) { setError(errText(e)) } finally { setBusy(false) }
   }
   const look = () => run(async () => setCheck((await api.checkIndexAccess(place.trim())).check))
+  // The dialog shows the warning of a disk of its own before the button, so
+  // the press is the yes to it.
   const apply = (on: boolean) => run(async () => {
-    if (on && check?.mount && !mountSure) { setMountSure(true); return }
     await api.setIndexAccess(on, on ? place.trim() : '', on && !!check?.mount)
     setAsking(null)
     await load()
@@ -163,6 +252,7 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
     await load()
   })
   const keepOff = () => run(async () => setInfo(await api.keepIndexAccessOff()))
+  const readAgain = () => run(async () => setInfo(await api.readIndexAccessAgain()))
 
   return (
     <>
@@ -193,7 +283,18 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
       {rechecked && <p className="muted" role="status">{recheckText(rechecked)}</p>}
       {error && !asking && <Callout tone="error">{error}</Callout>}
       {info.gufi && <Callout tone="error" title="People cannot read it as themselves now">Each person’s reading of {main} is refused, with a sentence saying so, until people’s own accounts have a GUFI to run on its index: {info.gufi}</Callout>}
-      {info.inUseCheck && <Callout tone="warning">{info.inUseCheck}</Callout>}
+      {info.inUseWaits && !info.inUseCheck && !info.changing && (
+        <div className="lib-opens">
+          <p className="muted">The library is read once more as {info.inUseWaits}, to check that it opens to them, when {info.inUseWaits} next opens the Studio. Check again reads it as you now.</p>
+          <Button variant="secondary" size="sm" loading={busy && !asking} disabled={running} onClick={() => void readAgain()}>Check again</Button>
+        </div>
+      )}
+      {info.inUseCheck && !info.changing && (
+        <Callout tone="warning">
+          <p>{info.inUseCheck}</p>
+          <Button variant="secondary" size="sm" loading={busy && !asking} disabled={running} onClick={() => void readAgain()}>Check again</Button>
+        </Callout>
+      )}
       {info.recordWhy && <Callout tone="warning">The setting holds, but its record kept apart from the Studio’s data, which notices the setting being lost with that data, is not kept now. {info.recordWhy}</Callout>}
       {(info.elsewhere ?? []).map(l => <p key={l} className="muted">{l}</p>)}
       {info.awaited && <p className="muted">The index at <code className="lib-opens-path">{info.awaited}</code> is not there now, as when its disk is not mounted. It is closed and removed at the first start that finds it.</p>}
@@ -212,42 +313,51 @@ export function LibraryOpens({ main, running }: { main: string; running: boolean
           <p className="muted">The index is kept at <code className="lib-opens-path">{info.tree}</code>. To go back to a version of the Studio from before this setting, turn it off first.</p>
         </>
       )}
-      {running && !waiting && <p className="muted">Wait for indexing to finish, or stop it, to change this.</p>}
+      {running && !waiting && !info.changing && <p className="muted">Wait for indexing to finish, or stop it, to change this.</p>}
 
       <Modal open={asking === 'folders'} onClose={() => setAsking(null)} size="lg" title="Only people the folder permissions allow"
-        description={`Preview. Each person who signs in opens only the folders of ${main} that their own account on this system may open, and the index is built so that each of its folders opens to the same people.`}
+        description={`Preview. Each person who signs in opens only the folders of ${main} that their own account on this system may open, in the Studio and in search.`}
         footer={(
           <>
             <Button variant="secondary" onClick={() => setAsking(null)}>Cancel</Button>
             {check
-              ? <Button variant="primary" loading={busy} disabled={!!check.recordWhy || !!check.readCheck || !!check.gufiWhy} onClick={() => void apply(true)}>{mountSure ? 'Turn it on all the same' : 'Turn it on'}</Button>
+              ? <Button variant="primary" loading={busy} disabled={!!check.recordWhy || !!check.readCheck || !!check.gufiWhy} onClick={() => void apply(true)}>Turn it on</Button>
               : <Button variant="primary" loading={busy} disabled={!place.trim()} onClick={() => void look()}>Check</Button>}
           </>
         )}>
         <div className="ix-ask">
+          <Callout tone="warning" title="What happens">
+            <ul className="lib-opens-what" aria-label="What happens">
+              <li>{closesForEveryone(main)}</li>
+              {check
+                ? whoLoses(check.report).map(l => <li key={l}>{l}</li>)
+                : <li>Which folders close to whom is shown once you check the folder to keep the index in, below.</li>}
+              <li>Each person reads with their own account: they need login access to this cluster and their own ACTIVATE sign-in.</li>
+              <li>{lastBuild ? `The last build took ${took(lastBuild)}. ` : ''}Until it is built again and in use, everything is as before. {restartHow(info.restarts)}</li>
+            </ul>
+          </Callout>
           <Field label="Folder to keep the index in" required help={`${NEEDS_PLACE} A folder people can reach, on this system.`}>
-            <Input value={place} placeholder="/shared/studio-index" onChange={e => { setPlace(e.target.value); setCheck(null); setMountSure(false) }} />
+            <Input value={place} placeholder="/shared/studio-index" onChange={e => { setPlace(e.target.value); setCheck(null) }} />
           </Field>
+          {check?.goes && <Callout tone="warning">{check.goes}</Callout>}
+          {check?.report?.modesOnly && <Callout tone="warning">{MODES_ONLY}</Callout>}
           {check?.readCheck && <Callout tone="error" title="It would close the library to you">{check.readCheck} Turning it on waits until you can read it as yourself.</Callout>}
           {check?.gufiWhy && <Callout tone="error" title="It cannot be turned on with this GUFI">{check.gufiWhy}</Callout>}
-          {check?.mount && <Callout tone="warning">{check.mount}{mountSure ? ' Confirm again to turn it on all the same.' : ''}</Callout>}
+          {check?.recordWhy && <Callout tone="error">It cannot be turned on: the record of this setting, kept apart from the Studio’s data so that losing that folder does not turn it off, cannot be written. {check.recordWhy}</Callout>}
           {check && (
-            <Callout tone={check.report && (check.report.open > 0 || check.report.modesOnly || (check.report.restricted ?? 0) > 0) ? 'warning' : 'info'} title="What happens">
+            <details className="lib-opens-more">
+              <summary>Details</summary>
               <ul className="lib-opens-what">
-                <li>The index is built again at <code className="lib-opens-path">{check.tree}</code>{lastBuild ? `. The last build took ${took(lastBuild)}` : ''}. Until the next start both indexes are on disk: the one in use takes {bytes(check.size)}, and the new one about as much.</li>
-                {whoLoses(check.report).map(l => <li key={l}>{l}</li>)}
-                <li>Each person reads with their own account: they need login access to this cluster and their own ACTIVATE sign-in.</li>
+                <li>The index is built again at <code className="lib-opens-path">{check.tree}</code>. Until the next start both indexes are on disk: the one in use takes {bytes(check.size)}, and the new one about as much.</li>
+                {check.reached && <li>{check.reached}</li>}
+                {check.fileSystem && <li>The folder is on {check.fileSystem}.</li>}
                 <li>New folders and files get the access of the folder they are put in.</li>
                 <li>{accessLine(check.report)} A file fewer people can read than its folder is found by its name only.</li>
-                {check.report?.modesOnly && <li>{MODES_ONLY}</li>}
-                <li>{check.reached}</li>
-                {check.fileSystem && <li>The folder is on {check.fileSystem}.</li>}
-                <li>It is in use from the next start. Until then, everyone who signs in can still open every folder, and the index is not synced. {restartHow(info.restarts)}</li>
               </ul>
-            </Callout>
+            </details>
           )}
-          {check?.recordWhy && <Callout tone="error">It cannot be turned on: the record of this setting, kept apart from the Studio’s data so that losing that folder does not turn it off, cannot be written. {check.recordWhy}</Callout>}
           {error && <Callout tone="error">{error}</Callout>}
+          {check?.mount && <Callout tone="warning" title="If the Studio starts without this disk">{check.mount}</Callout>}
         </div>
       </Modal>
 

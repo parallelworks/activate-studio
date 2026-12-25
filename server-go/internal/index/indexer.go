@@ -196,6 +196,14 @@ type Indexer struct {
 	// its claim (claimAccessChange) to its job's end, or to its refusal.
 	// One at a time: a second, sent with the first, is refused outright.
 	changingAccess bool
+	// changingTo, under mu, while a change that builds the index runs
+	// (startAccessAs): "on" or "off", what was chosen, for the card.
+	changingTo string
+	// inUseDue, under mu: the read once the tree is in use, waiting for
+	// its administrator's own key (readInUse); inUseHooked, that the
+	// index listens for keys (Providers.OnOwnKey).
+	inUseDue    *dueRead
+	inUseHooked bool
 	// protected: the index in use is the main library's, built with its
 	// folders' permissions; unknown, why that cannot be told. Both are fixed
 	// as the server starts (config.Load), as is the tree in use.

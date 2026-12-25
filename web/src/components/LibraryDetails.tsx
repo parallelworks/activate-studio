@@ -112,7 +112,8 @@ export function detailsSummary(s: DetailsState): string {
   if (s.pick) return 'nothing selected'
   if (!s.details) return s.loading ? 'reading…' : s.error ? 'not available' : ''
   const d = s.details
-  return d.counted === false ? `${d.name} · ${count(d.files, 'file')}` : `${d.name} · ${formatBytes(d.size)}`
+  if (d.counted === false) return d.unknown ? d.name : `${d.name} · ${count(d.files, 'file')}`
+  return `${d.name} · ${formatBytes(d.size)}`
 }
 
 
@@ -197,17 +198,21 @@ function LibraryKind({ library }: { library: EntryDetails['library'] }) {
 }
 
 /** A remote library's whole index before it is counted: the counts from
- *  its connection test, and a button that counts it. */
+ *  its connection test, where there was one, and a button that counts it. */
 function Uncounted({ state, d }: { state: DetailsState; d: EntryDetails }) {
   return (
     <div className="details" aria-busy={state.loading}>
       <div className="details-head"><span className="details-name">{d.name}</span></div>
-      <dl className="details-stats">
-        <div><dt>Files</dt><dd>{d.files.toLocaleString()}</dd></div>
-        <div><dt>Folders</dt><dd>{d.dirs.toLocaleString()}</dd></div>
-      </dl>
+      {!d.unknown && (
+        <dl className="details-stats">
+          <div><dt>Files</dt><dd>{d.files.toLocaleString()}</dd></div>
+          <div><dt>Folders</dt><dd>{d.dirs.toLocaleString()}</dd></div>
+        </dl>
+      )}
       <p className="details-note">
-        As of its connection test. Size and types need a pass over the whole index on <MachineLabel machine={libraryOn(d.library)} />, which can take minutes on a large one.
+        {d.unknown
+          ? <>Not counted yet. Its files, folders, size and types need a pass over the whole index on <MachineLabel machine={libraryOn(d.library)} />, which can take minutes on a large one.</>
+          : <>As of its connection test. Size and types need a pass over the whole index on <MachineLabel machine={libraryOn(d.library)} />, which can take minutes on a large one.</>}
       </p>
       {state.error && <p className="details-note">{state.error}</p>}
       <Button size="sm" loading={state.loading} onClick={() => state.count?.()}>{state.loading ? 'Counting…' : 'Count size and types'}</Button>

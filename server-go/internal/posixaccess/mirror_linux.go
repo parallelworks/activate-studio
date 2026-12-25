@@ -1,6 +1,7 @@
 package posixaccess
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -631,9 +632,9 @@ func (w *mirrorWalk) dir(rel, index string, known, alone bool) bool {
 		// Closed to some account: by its mode, or by an entry of its
 		// access list that leaves one out.
 		w.rep.Restricted++
-		if w.m.Dry && len(w.rep.Shut) < reportExamples {
+		if w.m.Dry {
 			// For the check alone, by number: Named gives the names.
-			w.rep.Shut = append(w.rep.Shut, shutOf(filepath.ToSlash(rel), a))
+			w.rep.Shut = nearestShut(w.rep.Shut, shutOf(filepath.ToSlash(rel), a))
 		}
 	}
 	if open {
@@ -651,6 +652,17 @@ func (w *mirrorWalk) dir(rel, index string, known, alone bool) bool {
 		w.rep.Examples = append(w.rep.Examples, filepath.ToSlash(rel))
 	}
 	return done
+}
+
+// nearestShut is list with s, kept to the reportExamples folders nearest
+// the top, by depth and then by path: the walk reaches them in no set
+// order, and the check names the same ones each time.
+func nearestShut(list []Shut, s Shut) []Shut {
+	list = append(list, s)
+	slices.SortFunc(list, func(a, b Shut) int {
+		return cmp.Or(cmp.Compare(strings.Count(a.Path, "/"), strings.Count(b.Path, "/")), strings.Compare(a.Path, b.Path))
+	})
+	return list[:min(len(list), reportExamples)]
 }
 
 // shutOf is the folder rel, of access a, with who may open it.

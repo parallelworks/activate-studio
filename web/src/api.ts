@@ -576,6 +576,9 @@ export interface EntryDetails {
   /** False for a remote library's whole index before it is counted: files
    *  and dirs are from its connection test, size and types unknown. */
   counted?: boolean
+  /** Not counted, and nothing says how many files and folders it holds:
+   *  files and dirs are 0 then, not a count. */
+  unknown?: boolean
   ms: number
 }
 
@@ -840,13 +843,20 @@ export interface IndexAccess {
    *  index; and what the read as the administrator who turned it on said
    *  once its tree was in use, where it failed. Neither closes anything. */
   gufi?: string; inUseCheck?: string
+  /** That read waits for the own ACTIVATE key of the administrator named,
+   *  which comes back with their next request after a restart. */
+  inUseWaits?: string
+  /** A change of the setting is being built: what was chosen. It is saved,
+   *  and in use from the next start, once it is built. */
+  changing?: 'on' | 'off'
   /** Records of this library made for another INDEX_BASE: they decide
    *  nothing here, and are lines for the administrator. */
   elsewhere?: string[] }
 export interface IndexAccessCheck {
   place?: string; tree: string; reached?: string; report?: IndexAccessReport; /** Bytes of the index in use. */ size?: number
-  /** The place's file system, and where it is mounted. */
-  fileSystem?: string
+  /** The place's file system, and where it is mounted; goes, where that
+   *  disk goes with the container or the machine, what that means. */
+  fileSystem?: string; goes?: string
   /** The bytes of the copy of GUFI every account runs, made beside the
    *  tree, counted in size. */
   gufiCopy?: number
@@ -1365,6 +1375,8 @@ export const api = {
   /** Saves a choice of off where diskGone warns: it ends the warning and
    *  touches nothing the record names. */
   keepIndexAccessOff: () => postJson<IndexAccess>('/api/index/access', { keepOff: true }),
+  /** The read once the index is in use, again, as the administrator asking. */
+  readIndexAccessAgain: () => postJson<IndexAccess>('/api/index/access', { readAgain: true }),
   /** What building it again for the library where it is now would do, as checkIndexAccess. */
   checkMovedIndexAccess: () => postJson<{ from: string; check: IndexAccessCheck }>('/api/index/access', { moved: true }),
   movedIndexAccess: (confirmOpens = false) => postJson<{ job: IndexJob | null; moves: boolean; restarts: boolean }>('/api/index/access', confirmOpens ? { moved: true, confirm: true, confirmOpens: true } : { moved: true, confirm: true }),

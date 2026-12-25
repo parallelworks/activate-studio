@@ -103,7 +103,7 @@ func TestTurningItOnWhereINDEX_BASEHasItsOwnDisk(t *testing.T) {
 		switch {
 		case required && code != 200:
 			t.Errorf("required, one yes: %d %s", code, raw)
-		case !required && (code != 409 || !strings.Contains(raw, "it cannot know that the setting was on, and everyone who signs in can open the library") || !strings.Contains(raw, "Confirm again")):
+		case !required && (code != 409 || !strings.Contains(raw, "A start without that disk cannot tell the setting was on, so everyone who signs in opens the whole library") || !strings.Contains(raw, "Confirm again")):
 			t.Errorf("one yes: %d %s", code, raw)
 		case !required:
 			if exists(filepath.Join(g.base, "index-access.json")) {

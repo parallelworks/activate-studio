@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -264,7 +265,7 @@ func (s *Service) sharedReadCheck(ctx context.Context, owner, gufiDir, gufiWhy, 
 	}
 	key := s.Engine.Keys.KeyOf(owner)
 	if key == "" {
-		return apierr.New(409, "%s is read as you, with your own ACTIVATE sign-in: add your ACTIVATE API key under Settings, Accounts, then try again.", lib.Label)
+		return &app.NoOwnKey{Err: apierr.New(409, "%s is read as you, with your own ACTIVATE sign-in: sign in with ACTIVATE under Settings, Accounts, or add your ACTIVATE API key there, then try again.", lib.Label)}
 	}
 	// No gufiDir with a reason is a failure; with none, GUFI is left out
 	// of this reading (before the index is built, the copy everyone runs

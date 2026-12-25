@@ -133,4 +133,18 @@ describe('a remote library\'s whole index', () => {
     expect(within(card()).getByText('Largest types')).toBeInTheDocument()
     expect(detailsAsked()).toEqual(['/api/kb/details?path=&library=u-box', '/api/kb/details?path=&count=1&library=u-box'])
   })
+
+  it('with no count from anywhere, as the shared library read as you, says it is not counted, never 0 files', async () => {
+    const remote = { ...lib, id: 'u-home', label: 'Box', primary: false, writable: false, pinned: false }
+    const site = { library: { id: 'u-home', label: 'Box', kind: 'Read as you on home', site: 'home', writable: false }, index: null, fullText: true, ms: 3 }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      asked.push(url)
+      return new Response(JSON.stringify({ ...site, path: '', name: 'Box', type: 'dir', size: 0, files: 0, dirs: 0, mtime: 0, types: [], labels: { own: [], inherited: [], within: [] }, counted: false, unknown: true }), { status: 200 })
+    }))
+    setLibrary('u-home')
+    render(<StatusPanel view="library" cfg={{ ...cfg, libraries: [lib, remote] }} />)
+    expect(await within(card()).findByText(/^Not counted yet\. Its files, folders, size and types need a pass/)).toBeInTheDocument()
+    expect(card()).not.toHaveTextContent(/0 files|Folders0|Files0/)
+    expect(within(card()).getByRole('button', { name: 'Count size and types' })).toBeInTheDocument()
+  })
 })

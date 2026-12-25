@@ -448,6 +448,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	a.Providers.Accounts = func(*http.Request) bool { return !m.Keys.Disabled() }
 	// Work on the platform for a person runs with their ACTIVATE key,
 	// never their endpoint's.
+	a.Providers.OnOwnKey = m.Keys.OnKey
 	a.Providers.PersonalCred = func(sub, cookieHeader string) (string, string, bool) {
 		if sub != "" && cookieHeader != "" {
 			m.Keys.Hydrate(sub, cookieHeader)
