@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -23,8 +25,12 @@ type desktopFixture struct {
 	*fixture
 	viewer   *platform.Viewer
 	upstream string // how a desktop socket answers: "" upgrades
-	mu       sync.Mutex
-	seen     []*http.Request
+	// actsFor is a key the platform refuses with requires_own_sign_in, on
+	// the desktop socket, or on the session list too where listToo.
+	actsFor string
+	listToo bool
+	mu      sync.Mutex
+	seen    []*http.Request
 }
 
 func newDesktopFixture(t *testing.T) *desktopFixture {
@@ -40,8 +46,13 @@ func newDesktopFixture(t *testing.T) *desktopFixture {
 		if r.URL.Path == "/api/sessions" {
 			// Each key lists its own account's sessions; the deployment
 			// key is alex's.
-			owner := map[string]string{"Bearer alex-own-key": "alex", "Bearer deploy-key": "alex", "Bearer sam-own-key": "sam"}[r.Header.Get("Authorization")]
+			owner := map[string]string{"Bearer alex-own-key": "alex", "Bearer deploy-key": "alex", "Bearer cli-own-key": "alex", "Bearer sam-own-key": "sam"}[r.Header.Get("Authorization")]
 			f.mu.Lock()
+			if f.listToo && r.Header.Get("Authorization") == "Bearer "+f.actsFor {
+				f.mu.Unlock()
+				ownSignInRefusal(w)
+				return
+			}
 			f.auth = append(f.auth, r.Header.Get("Authorization"))
 			var mine []map[string]any
 			for _, s := range f.sessions {
@@ -61,8 +72,11 @@ func newDesktopFixture(t *testing.T) *desktopFixture {
 		f.mu.Lock()
 		f.seen = append(f.seen, r.Clone(r.Context()))
 		how := f.upstream
+		refused := f.actsFor != "" && r.Header.Get("Authorization") == "Bearer "+f.actsFor
 		f.mu.Unlock()
 		switch {
+		case refused:
+			ownSignInRefusal(w)
 		case strings.HasSuffix(r.URL.Path, "/logs"):
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"xstartup":"started","xvnc":"Xvnc ready","other":"x"}`)
@@ -375,5 +389,46 @@ func TestDesktopKeyNeverFallsBackForAPerson(t *testing.T) {
 	}
 	if _, err := DesktopKey(p, nil); err == nil {
 		t.Fatal("no viewer")
+	}
+}
+
+// ownSignInRefusal is ACTIVATE's answer to a credential that acts for the
+// person (a workspace's, an existing cluster agent's) where it may not.
+func ownSignInRefusal(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusForbidden)
+	io.WriteString(w, `{"code":"requires_own_sign_in","status":403,"title":"Needs your own sign-in","detail":"A workload acting for you can't do this."}`)
+}
+
+// signInCLI is the person signing the pw CLI in under Settings, Accounts:
+// it keeps their own sign-in for the platform's host.
+func (f *desktopFixture) signInCLI() {
+	host := strings.TrimPrefix(f.platform.URL, "http://")
+	os.MkdirAll(f.creds, 0o700)
+	os.WriteFile(filepath.Join(f.creds, "credentials"), []byte(`{"identities":{"mine":{"apikey":"cli-own-key","server":"`+host+`"}},"currentIdentity":"mine"}`), 0o600)
+}
+
+// On a Studio one person uses whose deployment key acts for them, the
+// platform refuses it a desktop: the relay says to sign in under Settings,
+// Accounts, and once they have, opens the desktop with the pw CLI's own
+// sign-in, though the deployment key still comes first elsewhere.
+func TestADesktopRefusedToACredentialActingForThePersonOpensWithTheirOwnSignIn(t *testing.T) {
+	for _, listToo := range []bool{false, true} {
+		f := newDesktopFixture(t)
+		f.viewer = &platform.Viewer{}
+		f.actsFor, f.listToo = "deploy-key", listToo
+		res, _, _ := f.dial("/api/session-desktop/alex/desk/websockify", "")
+		if msg := errorOf(res); res.StatusCode != http.StatusForbidden || !strings.HasPrefix(msg, "Sign in yourself for this, under Settings, Accounts:") {
+			t.Fatalf("list refused too %v: %s %q", listToo, res.Status, msg)
+		}
+		f.signInCLI()
+		res, _, _ = f.dial("/api/session-desktop/alex/desk/websockify", "")
+		if res.StatusCode != http.StatusSwitchingProtocols {
+			t.Fatalf("list refused too %v, signed in: %s %q", listToo, res.Status, errorOf(res))
+		}
+		seen := f.upstreamSeen()
+		if got := seen[len(seen)-1].Header.Get("Authorization"); got != "Bearer cli-own-key" {
+			t.Errorf("list refused too %v: opened with %q", listToo, got)
+		}
 	}
 }

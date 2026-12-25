@@ -143,7 +143,7 @@ func (s *Routes) desktopOf(r *http.Request) (string, *SessionRow, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	rows, err := List(r.Context(), s.p, key)
+	rows, key, err := s.listOwn(r, key)
 	if err != nil {
 		return "", nil, err
 	}
@@ -220,6 +220,9 @@ func (s *Routes) desktopSocket(w http.ResponseWriter, r *http.Request) {
 				res.Header = keep
 				return nil
 			}
+			if err := s.refusedForOwnSignIn(r, key, res); err != nil {
+				return err
+			}
 			return upstreamFailure(res.StatusCode)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -289,7 +292,11 @@ func (s *Routes) desktopLogs(w http.ResponseWriter, r *http.Request) (any, error
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		var ue *upstreamError
-		errors.As(upstreamFailure(res.StatusCode), &ue)
+		if err := s.refusedForOwnSignIn(r, key, res); err != nil {
+			errors.As(err, &ue)
+		} else {
+			errors.As(upstreamFailure(res.StatusCode), &ue)
+		}
 		return nil, platform.KbError(ue.status, ue.msg)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))

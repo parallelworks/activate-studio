@@ -37,6 +37,7 @@ type fixture struct {
 	routes   *Routes
 	cliLog   string
 	p        *platform.Platform
+	creds    string // the pw CLI's credentials folder
 }
 
 func newFixture(t *testing.T) *fixture { return newFixtureWith(t, false) }
@@ -82,6 +83,7 @@ func newFixtureWith(t *testing.T, auth bool) *fixture {
 		"PW_CLI":             cli,
 		"PW_CREDENTIALS_DIR": filepath.Join(dir, "creds"),
 	}
+	f.creds = filepath.Join(dir, "creds")
 	p := platform.New(platform.Options{IndexBase: t.TempDir(), Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
 		AuthEnabled: func() bool { return auth }})
 	f.p = p

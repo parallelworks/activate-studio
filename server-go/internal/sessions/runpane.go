@@ -227,7 +227,7 @@ func (s *Routes) relay(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := List(r.Context(), s.p, key)
+	rows, key, err := s.listOwn(r, key)
 	if err != nil {
 		return nil, err
 	}

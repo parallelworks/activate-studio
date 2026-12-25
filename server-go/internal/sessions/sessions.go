@@ -220,6 +220,9 @@ func List(ctx context.Context, p *platform.Platform, key string) ([]*SessionRow,
 		return nil, platform.KbError(502, "The platform did not answer.")
 	}
 	if !res.OK {
+		if platform.NeedsOwnSignIn(res.Status, res.Raw) {
+			return nil, ErrOwnSignIn
+		}
 		status := 502
 		if res.Status == 401 || res.Status == 403 {
 			status = 409
@@ -258,6 +261,9 @@ type Routes struct {
 	pw  workspaceStarter
 	mu  sync.Mutex
 	run map[string]time.Time // the last workspace start per key
+	// actsFor is each key (its hash) a desktop was refused for with
+	// requires_own_sign_in, when (ownsignin.go).
+	actsFor map[string]time.Time
 
 	viewer    func(r *http.Request) (*platform.Viewer, error)
 	transport http.RoundTripper // the desktop relay's, for tests
@@ -302,7 +308,7 @@ func (s *Routes) list(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := List(r.Context(), s.p, key)
+	rows, _, err := s.listOwn(r, key)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +338,7 @@ func (s *Routes) item(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := List(r.Context(), s.p, key)
+	rows, _, err := s.listOwn(r, key)
 	if err != nil {
 		return nil, err
 	}
