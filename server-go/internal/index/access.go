@@ -45,6 +45,11 @@ type accessState struct {
 	// could not be read or written again at start: a line on the page
 	// where there is a choice, never the state.
 	record string
+	// gufi is why people's own accounts have no GUFI to run on the index
+	// (bringGufi), and inUse what the read as the administrator who turned
+	// it on said once the new tree was in use (checkInUse): lines on the
+	// page, never the state.
+	gufi, inUse string
 }
 
 // turn is a lock whose wait ends with a context.
@@ -542,8 +547,16 @@ func (ix *Indexer) accessFailed() bool {
 // was stopped, and opens one just moved, whether syncs run on their own or
 // not.
 func (ix *Indexer) openAtStart(ctx context.Context) {
+	if ix.FollowsFiles() && ix.unknown == "" {
+		ix.gufiAtStart()
+	}
 	ix.holdLook(ctx)
 	if ix.FollowsFiles() && ix.unknown == "" {
+		if ix.refusesIndexWork() == nil {
+			ix.bringGufi(ctx)
+		}
+		a := ix.savedAccess()
+		first := a.Leftover != "" || len(ix.plainTrees(a)) > 0
 		ix.mirrorAll(ctx, ix.Log.Write)
 		if ctx.Err() != nil {
 			// The Studio stops: the next start looks again.
@@ -551,7 +564,40 @@ func (ix *Indexer) openAtStart(ctx context.Context) {
 		}
 		ix.removeOpened()
 		ix.RequestSweep(0)
+		if first {
+			ix.checkInUse(ctx)
+		}
 	}
+}
+
+// checkInUse reads the library as the administrator who turned it on, now
+// that its new tree is in use, with the GUFI people run and the index's top
+// (App.Providers.SharedReadCheck). What fails is said on the card and in
+// the log, and nothing is closed by it: each person's reading says for
+// itself what it cannot do.
+func (ix *Indexer) checkInUse(ctx context.Context) {
+	a := ix.savedAccess()
+	if ix.App == nil || ix.App.Providers.SharedReadCheck == nil || a.ByID == "" {
+		return
+	}
+	dir, why := ix.PeopleGufi()
+	err := ix.App.Providers.SharedReadCheck(ctx, a.ByID, dir, why, ix.P.GufiIndex)
+	if ctx.Err() != nil {
+		return
+	}
+	line := ""
+	if err != nil {
+		msg := err.Error()
+		var ae *apierr.Error
+		if errors.As(err, &ae) {
+			msg = ae.Message
+		}
+		line = fmt.Sprintf("Read as %s once this index was in use: %s Nothing was closed for it.", a.By, strings.TrimSpace(msg))
+		ix.Log.Write("index: " + line)
+	}
+	ix.mu.Lock()
+	ix.access.inUse = line
+	ix.mu.Unlock()
 }
 
 func (ix *Indexer) keepReport(rep posixaccess.Report) {
@@ -614,6 +660,8 @@ func (ix *Indexer) removeLeftover() {
 				ix.closeTree(p)
 			}
 		}
+		// Its copy of GUFI for everyone is made again with it.
+		ix.removeGufiCopy(a.Tree)
 		// Never the tree in use here: two main folders of one name share
 		// the default place.
 		if a.Pending != "" && a.Pending != a.Tree && a.Pending != ix.P.GufiIndex && ix.removeTree(a.Pending, "an index a stop cut off") {
@@ -635,6 +683,11 @@ func (ix *Indexer) removeLeftover() {
 	}
 	changed := false
 	if a.Pending != "" && a.Pending != ix.P.GufiIndex && ix.pendingGone(a.Pending) {
+		// A copy of GUFI made for it, where it was cut off before its
+		// choice was saved.
+		if a.Pending != a.Tree {
+			ix.removeGufiCopy(a.Pending)
+		}
 		a.Pending, changed = "", true
 	}
 	if a.On {
@@ -657,6 +710,7 @@ func (ix *Indexer) removeLeftover() {
 				// closed and removed at a start that finds it.
 				ix.Log.Write("index: the index with the folders' permissions at " + a.Leftover + " is not there now, nor anything beside it; it is removed once it is")
 			} else if ix.removeTree(a.Leftover, "the index with the folders' permissions") {
+				ix.removeGufiCopy(a.Leftover)
 				a.Leftover, changed = "", true
 			}
 		}
@@ -1052,6 +1106,9 @@ func (ix *Indexer) accessAnswer() *accessView {
 	}
 	ix.mu.Lock()
 	v.Report, v.Failed, v.Rereading = ix.access.report, ix.access.failed, ix.access.rereading
+	if ix.protected {
+		v.Gufi, v.InUseCheck = ix.access.gufi, ix.access.inUse
+	}
 	ix.mu.Unlock()
 	return v
 }
@@ -1125,6 +1182,13 @@ type accessView struct {
 	// folder on another disk, where there is no choice here and so it is
 	// off: a warning, first on the card.
 	DiskGone []string `json:"diskGone,omitempty"`
+	// Gufi: while it is on, why people's own accounts have no GUFI to run
+	// on the index (bringGufi). InUseCheck: what the read as the
+	// administrator who turned it on said once its tree was in use, where
+	// it failed (checkInUse). Lines for the administrator; neither closes
+	// anything.
+	Gufi       string `json:"gufi,omitempty"`
+	InUseCheck string `json:"inUseCheck,omitempty"`
 }
 
 // onWhileNotKnown: while it is not known, turning it on is allowed where
@@ -1147,6 +1211,11 @@ func (ix *Indexer) checkAccess(ctx context.Context, raw string, moved bool) (*ac
 		return nil, err
 	}
 	out := &accessCheck{Place: place, Tree: tree, Reached: reached(tree), Size: treeSize(ix.P.GufiIndex), FileSystem: posixaccess.FileSystemOf(filepath.Dir(place))}
+	if sys := ix.P.GufiBin; sys != "" && !exists(gufiCopyAt(tree)) && posixaccess.RunnableByAll(sys) != "" {
+		// The copy of GUFI every account runs, made beside the tree.
+		out.GufiCopy = posixaccess.GufiCopySize(sys)
+		out.Size += out.GufiCopy
+	}
 	if err := config.RecordsWritable(ix.records()); err != nil {
 		out.RecordWhy = recordWhy(ix.records(), err)
 	}
@@ -1327,8 +1396,11 @@ type accessCheck struct {
 	Reached string              `json:"reached,omitempty"`
 	Report  *posixaccess.Report `json:"report,omitempty"`
 	// Size is the bytes of the index in use: the new one, built beside it,
-	// takes about as much until the next start removes one.
-	Size int64 `json:"size"`
+	// takes about as much until the next start removes one. GufiCopy, in
+	// it, is the bytes of the copy of GUFI every account runs, where the
+	// Studio's own cannot be and there is no copy at the place yet.
+	Size     int64 `json:"size"`
+	GufiCopy int64 `json:"gufiCopy,omitempty"`
 	// FileSystem is the kind of file system the place is on, and where
 	// it is mounted.
 	FileSystem string `json:"fileSystem,omitempty"`
@@ -1433,14 +1505,14 @@ func treeSize(p string) int64 {
 // closed to other accounts, and no sync runs. It is built, not changed in
 // place: the text of a file narrower than its folder is in the index there
 // is.
-func (ix *Indexer) startAccess(on bool, raw, by string) (IndexJob, error) {
-	return ix.startAccessAs(on, raw, by, false)
+func (ix *Indexer) startAccess(on bool, raw, by, byID string) (IndexJob, error) {
+	return ix.startAccessAs(on, raw, by, byID, false)
 }
 
 // startAccessAs is startAccess; moved, for the same library moved to where
 // the main folder is now: built again with the permissions in the place it
 // had, beside its tree there, which is removed once the new one is in use.
-func (ix *Indexer) startAccessAs(on bool, raw, by string, moved bool) (job IndexJob, err error) {
+func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job IndexJob, err error) {
 	if err := ix.requireIndexWork(); err != nil {
 		return IndexJob{}, err
 	}
@@ -1489,7 +1561,7 @@ func (ix *Indexer) startAccessAs(on bool, raw, by string, moved bool) (job Index
 	label := "Building the index without the folders' permissions"
 	if on {
 		label = "Building the index with the library's permissions"
-		next.Place, next.Tree = place, tree
+		next.Place, next.Tree, next.ByID = place, tree, byID
 	}
 	step := func(s string) error {
 		if ix.accessStep != nil {
@@ -1527,7 +1599,7 @@ func (ix *Indexer) startAccessAs(on bool, raw, by string, moved bool) (job Index
 	wasOff := ix.inUse.State == config.IndexOff
 	rec, err := ix.enqueue("build", "", label, func(c *jobCtx) (err error) {
 		c.mirror, c.apart = nil, true
-		saved := false
+		saved, madeCopy := false, false
 		if on {
 			// The Studio's own files that name the library's files are its
 			// account's alone from now: those there closed, new ones made so.
@@ -1577,6 +1649,18 @@ func (ix *Indexer) startAccessAs(on bool, raw, by string, moved bool) (job Index
 			if err := step("built"); err != nil {
 				return err
 			}
+			if on {
+				// The GUFI people's own accounts run on it, before the
+				// choice is saved: where the Studio's cannot be run by every
+				// account, a copy beside the tree that can.
+				had := exists(gufiCopyAt(tree))
+				st := ix.gufiFor(c.ctx, tree)
+				madeCopy = !had && exists(gufiCopyAt(tree))
+				if st.why != "" {
+					return fmt.Errorf("people's own accounts would have no GUFI to read the index with: %s. Make the Studio's GUFI one every account may run, or keep the index where every account may pass to it, then turn it on again", st.why)
+				}
+				c.log("people's own accounts run GUFI from " + st.dir)
+			}
 			if err := ix.saveAccess(next); err != nil {
 				return err
 			}
@@ -1604,6 +1688,9 @@ func (ix *Indexer) startAccessAs(on bool, raw, by string, moved bool) (job Index
 			// with no choice saved), it is that tree: closed, never
 			// removed.
 			ix.closeTree(tree)
+			if madeCopy {
+				ix.removeGufiCopy(tree)
+			}
 			var rerr error
 			if tree == ix.P.GufiIndex {
 				c.log("the index in use at " + tree + " is kept, closed to other accounts")
@@ -1692,6 +1779,7 @@ func (ix *Indexer) removeOther() error {
 			return apierr.New(500, "The index at %s could not be removed; it is closed to other accounts. See the indexing log.", p)
 		}
 	}
+	ix.removeGufiCopy(a.Tree)
 	if err := config.RemoveIndexGroups(ix.P.IndexBase); err != nil {
 		return err
 	}
@@ -1796,11 +1884,11 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 			if why := ix.readCheck(r.Context(), r); why != "" {
 				return apierr.New(409, "%s", why)
 			}
-			by := ""
+			by, byID := "", ""
 			if u := auth.UserOf(r); u != nil {
-				by = u.Username
+				by, byID = u.Username, u.ID
 			}
-			job, err := ix.startAccessAs(true, "", by, true)
+			job, err := ix.startAccessAs(true, "", by, byID, true)
 			if err != nil {
 				return err
 			}
@@ -1907,7 +1995,11 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 			}
 			return writeOK(w, map[string]any{"job": nil, "moves": true, "restarts": restarts})
 		}
-		job, err := ix.startAccess(on, place, by)
+		byID := ""
+		if u := auth.UserOf(r); u != nil {
+			byID = u.ID
+		}
+		job, err := ix.startAccess(on, place, by, byID)
 		if err != nil {
 			return err
 		}

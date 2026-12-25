@@ -36,6 +36,9 @@ type IndexAccess struct {
 	// At and By are when it was last changed, and who did.
 	At string `json:"at,omitempty"`
 	By string `json:"by,omitempty"`
+	// ByID is the account of who turned it on, whose reading is checked
+	// again once its tree is in use.
+	ByID string `json:"byId,omitempty"`
 }
 
 func indexAccessFile(indexBase string) string { return filepath.Join(indexBase, "index-access.json") }

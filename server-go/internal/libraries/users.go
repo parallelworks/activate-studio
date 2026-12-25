@@ -579,6 +579,9 @@ func (u *Users) FindRoot(root string) (string, *UserDef, error) {
 // it is on: its index tree and folder there, and the GUFI there.
 type SharedReading struct {
 	Label, Site, IndexRoot, SourceRoot, GufiBin, BuiltAt string
+	// NoGufi is the sentence a reading is refused with where there is no
+	// GufiBin people may run: never GUFI from the person's own PATH.
+	NoGufi string
 }
 
 // SharedRootOf is the index root of owner's reading of the shared library,
@@ -606,6 +609,9 @@ func (u *Users) sharedTarget(root string, keys Keys) (*Target, bool, error) {
 	}
 	if sr == nil {
 		return nil, true, apierr.New(409, "The shared library no longer follows its folders' permissions: open it again.")
+	}
+	if sr.GufiBin == "" {
+		return nil, true, apierr.New(503, "%s", sr.NoGufi)
 	}
 	owner := o.(string)
 	t := &Target{Owner: owner, Def: UserDef{ID: PrimaryID, Label: sr.Label, Site: sr.Site}, Site: sr.Site,
