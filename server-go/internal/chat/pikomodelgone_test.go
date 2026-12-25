@@ -24,7 +24,7 @@ func TestAModelTheEndpointDoesNotServeIsSaidFirst(t *testing.T) {
 		{"inference-server/lab/coder", strings.ReplaceAll(gone, "%s", "coder"),
 			pick + "\n\nIts model list is fixed by Model names under Settings, Accounts, OpenAI-compatible endpoint, Advanced: change it there, and piko is given the new list."},
 		{"inference-server/mine/tiny", strings.ReplaceAll(gone, "%s", "tiny"),
-			"tiny is no longer served by mine. Pick another model under the message box, then send your message again.\n\nIts model list is fixed in piko's entry. To change it, run pw piko inference-servers remove mine, then pw piko inference-servers add mine --url https://mine.example.net/v1 --api-key-file '/k/mine key' --model <model>"},
+			"tiny is no longer served by mine. Pick another model under the message box, then send your message again.\n\nIts model list is fixed in piko's entry. To change it, run pw piko inference-servers remove mine, then pw piko inference-servers add mine --url https://mine.example.net/v1 --api-key-file '/k/mine key' --model <model> (one --model for each model to add)."},
 		{"inference-server/disc/big-coder", strings.ReplaceAll(gone, "%s", "big-coder"),
 			"big-coder is no longer served by disc. Pick another model under the message box, then send your message again."},
 		{"inference-server/disc/big-coder", `stream error: API error 404 Not Found: {"detail":"Not Found"}`,

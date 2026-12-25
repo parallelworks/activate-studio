@@ -111,39 +111,65 @@ export function modelNamedIn(text: string): string {
 }
 
 /** What the chat says first for a reply on model of entry that the
- *  endpoint does not serve (pikoinstall.ModelGoneSaid). */
+ *  endpoint does not serve (pikoinstall.ModelGoneSaid); with the entry
+ *  not known, its endpoint, unnamed. */
 export const modelGoneSaid = (model: string, entry: string) =>
-  `${model} is no longer served by ${entry}. Pick another model under the message box, then send your message again.`
+  `${model || 'The model'} is no longer served by ${entry || 'its endpoint'}. Pick another model under the message box, then send your message again.`
 
 /** The second line where the entry's list of models is fixed and the page
- *  cannot tell who made it (pikoinstall.FixedNotKnown). */
+ *  cannot tell who made it, or how its key is kept (pikoinstall.FixedNotKnown). */
 export const FIXED_NOT_KNOWN = 'Its model list is fixed; change it where the endpoint was added.'
+
+/** The same for the Studio's own entry (pikoinstall.FixedOurs). */
+export const FIXED_OURS = 'Its model list is fixed by Model names under Settings, Accounts, OpenAI-compatible endpoint, Advanced: change it there, and piko is given the new list.'
+
+/** How an entry's fixed list of models is changed (pikoinstall.FixedList,
+ *  from GET /api/piko/models). */
+export interface FixedList { ours?: boolean; notKnown?: boolean; name?: string; add?: string; models?: string[]; asks?: boolean }
+
+/** The second line for a reply on model gone, which the entry's list keeps
+ *  no more: the Studio's place, or piko's commands to make the entry again
+ *  with the models that stay and a new one (pikoinstall.FixedList.Line);
+ *  '' for a list read from the endpoint. */
+export function fixedLine(f: FixedList | undefined, gone: string): string {
+  if (!f) return ''
+  if (f.ours) return FIXED_OURS
+  if (f.notKnown || !f.name || !f.add) return FIXED_NOT_KNOWN
+  const stay = (f.models ?? []).filter(m => m !== gone).map(m => ` --model ${quoted(m)}`).join('')
+  const asks = f.asks ? ' piko asks for its key again as it adds it: have the key at hand before the remove.' : ''
+  return `Its model list is fixed in piko's entry. To change it, run pw piko inference-servers remove ${quoted(f.name)}, then ${f.add}${stay} --model <model> (one --model for each model to add).${asks}`
+}
+
+/** s as a shell word (pikoinstall's quoted). */
+function quoted(s: string): string {
+  return s && /^[A-Za-z0-9\-_./:=@%+,]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`
+}
 
 /** The mark of a chat's endpoint model that its endpoint's list, read just
  *  now, does not have, after its name in the message box. */
 export const NOT_OFFERED = 'not offered now'
 
-/** The model of a session on an endpoint as the chat knows it: its id, and
- *  the second line of its entry where the entry's list is fixed (fixed,
- *  from GET /api/piko/models: '' for a list read from the endpoint,
- *  undefined where the page has no word of the entry). */
-export interface GoneContext { id: string; fixed?: string | undefined }
+/** What the page knows of a failed reply's model. reply: the model it was
+ *  on (an inference-server id), '' where that is not known; now: the
+ *  session's model now; fixed: how the reply's entry's fixed list is
+ *  changed, where it is fixed. */
+export interface GoneContext { reply: string; now?: string | null | undefined; fixed?: FixedList | undefined }
 
 /** The words of a failed reply's error where the endpoint does not serve
  *  its model, undefined where it is not that: the sentence, and the
- *  entry's line where its list is fixed. The model is the session's where
- *  the answer names it or names none; where it names another (a reply
- *  before another model was picked), that one, on the same entry. */
-export function goneWords(text: string, ctx: GoneContext | undefined): { said: string; fixed: string; model: string } | undefined {
+ *  entry's line where its list is fixed. Named by the reply's own model
+ *  and entry; where those are not known, the model the answer names (else
+ *  the session's), and no entry. */
+export function goneWords(text: string, ctx: GoneContext | undefined): { said: string; fixed: string; model: string; entry: string } | undefined {
   if (!ctx) return undefined
-  const { entry, model } = modelOf(ctx.id)
-  if (!entry) return undefined
-  const named = modelNamedIn(text)
-  const was = named && named !== model && !namesModel(answerOf(text).message, model) ? named : model
-  if (!modelGone(text, was)) return undefined
-  // Where the page has no word of the entry, no line: its models may well
-  // be read from its endpoint, where picking another is the way.
-  return { said: modelGoneSaid(was, entry), fixed: ctx.fixed ?? '', model: was }
+  if (ctx.reply) {
+    const { entry, model } = modelOf(ctx.reply)
+    if (!entry || !modelGone(text, model)) return undefined
+    return { said: modelGoneSaid(model, entry), fixed: fixedLine(ctx.fixed, model), model, entry }
+  }
+  const model = modelNamedIn(text) || modelOf(ctx.now).model
+  if (!modelGone(text, model)) return undefined
+  return { said: modelGoneSaid(model, ''), fixed: '', model, entry: '' }
 }
 
 /** The summary of the endpoint's answer under the card. */
@@ -159,4 +185,21 @@ export function goneParts(text: string, words: { said: string; fixed: string }):
     ...(words.fixed ? [{ kind: 'notice' as const, text: words.fixed }] : []),
     { kind: 'notice', text: DETAILS, detail: `${fence}\n${text}\n${fence}` },
   ]
+}
+
+/** The model of each piko reply the chat's record keeps ("piko · <id>"),
+ *  by the id piko's view gives the reply: "a:" and the id piko gave the
+ *  message it answers (pikoMessage). */
+export function replyModelsOf(messages: readonly unknown[] | undefined): ReadonlyMap<string, string> {
+  type Stored = { id?: unknown; role?: unknown; parentId?: unknown; model?: unknown; pikoMessage?: unknown }
+  const byParent = new Map<string, string>()
+  for (const x of (messages ?? []) as Stored[]) {
+    if (x?.role === 'assistant' && typeof x.parentId === 'string' && typeof x.model === 'string' && x.model.startsWith('piko · ')) byParent.set(x.parentId, x.model.slice('piko · '.length))
+  }
+  const out = new Map<string, string>()
+  for (const x of (messages ?? []) as Stored[]) {
+    const model = typeof x?.id === 'string' ? byParent.get(x.id) : undefined
+    if (x?.role === 'user' && typeof x.pikoMessage === 'string' && x.pikoMessage && model) out.set(`a:${x.pikoMessage}`, model)
+  }
+  return out
 }

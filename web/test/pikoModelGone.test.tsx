@@ -10,9 +10,9 @@ vi.mock('@parallelworks/ui/ai', async importOriginal => ({
   }),
 }))
 
-import { FIXED_NOT_KNOWN, goneParts, goneWords, modelGone, modelGoneSaid, modelNamedIn } from '../src/pwcode/modelGone'
-import { fixedLineOf, notServed, type EndpointModels } from '../src/pwcode/endpoints'
-import { shownParts } from '../src/pwcode/turnFailure'
+import { FIXED_NOT_KNOWN, FIXED_OURS, fixedLine, type GoneContext, goneParts, goneWords, modelGone, modelGoneSaid, modelNamedIn, replyModelsOf } from '../src/pwcode/modelGone'
+import { fixedOf, notServed, type EndpointModels } from '../src/pwcode/endpoints'
+import { shownMessages, shownParts } from '../src/pwcode/turnFailure'
 import { forgetPutAway, goneReplyOf, ModelGoneNotice } from '../src/pwcode/ModelGoneNotice'
 import { AgentModelControls } from '../src/code/AgentModelControls'
 import { PwCodeWords } from '../src/pwcode/PWCodeSession'
@@ -41,7 +41,11 @@ const KEPT: [string, string][] = [
   ['the endpoint not reached', 'stream error: dial tcp 127.0.0.1:7790: connect: connection refused'],
 ]
 
-const FIXED_BY_HAND = "Its model list is fixed in piko's entry. To change it, run pw piko inference-servers remove stand, then pw piko inference-servers add stand --url http://127.0.0.1:7790/v1 --api-key-file /k/stand --model <model>"
+const RUN = "Its model list is fixed in piko's entry. To change it, run pw piko inference-servers remove stand, then pw piko inference-servers add stand --url http://127.0.0.1:7790/v1"
+const BY_HAND = { name: 'stand', add: 'pw piko inference-servers add stand --url http://127.0.0.1:7790/v1 --api-key-file /k/stand', models: ['bed-coder', 'big'] }
+
+/** What the page knows: the reply was on bed-coder of stand. */
+const ON_STAND: GoneContext = { reply: 'inference-server/stand/bed-coder' }
 
 describe('a model the endpoint does not serve', () => {
   it.each(GONE)('is told from %s', (_name, text) => {
@@ -52,39 +56,83 @@ describe('a model the endpoint does not serve', () => {
     expect(modelGone(text, 'bed-coder')).toBe(false)
   })
 
-  it('says it first, with the entry\'s line where its list is fixed, and keeps a wrong path in piko\'s words', () => {
+  it('says it first by the reply\'s own model and entry, and keeps a wrong path in piko\'s words', () => {
     const vllm = GONE[0]![1]
-    const ctx = { id: 'inference-server/stand/bed-coder' }
-    expect(goneWords(vllm, ctx)).toEqual({ said: 'bed-coder is no longer served by stand. Pick another model under the message box, then send your message again.', fixed: '', model: 'bed-coder' })
-    expect(goneWords(vllm, { ...ctx, fixed: '' })?.fixed).toBe('')
-    expect(goneWords(vllm, { ...ctx, fixed: FIXED_BY_HAND })?.fixed).toBe(FIXED_BY_HAND)
-    expect(goneWords(vllm, { ...ctx, fixed: FIXED_NOT_KNOWN })?.fixed).toBe('Its model list is fixed; change it where the endpoint was added.')
-    expect(goneWords(KEPT[0]![1], ctx)).toBeUndefined()
-    expect(goneWords(vllm, { id: 'org:openai/gpt-5' })).toBeUndefined()
+    expect(goneWords(vllm, ON_STAND)).toEqual({ said: 'bed-coder is no longer served by stand. Pick another model under the message box, then send your message again.', fixed: '', model: 'bed-coder', entry: 'stand' })
+    expect(goneWords(KEPT[0]![1], ON_STAND)).toBeUndefined()
+    // A reply on a model of no endpoint is not this.
+    expect(goneWords(vllm, { reply: 'org:openai/gpt-5' })).toBeUndefined()
     expect(goneWords(vllm, undefined)).toBeUndefined()
   })
 
-  it('names the model the reply was on where another was picked since', () => {
-    // The session is on other-coder now; the reply was on bed-coder.
-    expect(goneWords(GONE[2]![1], { id: 'inference-server/stand/other-coder' })?.said).toBe(modelGoneSaid('bed-coder', 'stand'))
+  it('names the reply\'s own entry whatever is picked since, and no entry where the reply\'s model is not known', () => {
+    // Picked since: another model on another entry, the same model on
+    // another entry, a platform model. The reply was on stand/bed-coder.
+    for (const now of ['inference-server/second/other', 'inference-server/second/bed-coder', 'org:openai/gpt-5']) {
+      expect(goneWords(GONE[2]![1], { ...ON_STAND, now })?.said).toBe(modelGoneSaid('bed-coder', 'stand'))
+    }
+    // Not known: the model the answer names, its endpoint unnamed.
+    expect(goneWords(GONE[2]![1], { reply: '', now: 'inference-server/second/other' })?.said).toBe('bed-coder is no longer served by its endpoint. Pick another model under the message box, then send your message again.')
+    expect(goneWords(GONE[2]![1], { reply: '', now: 'inference-server/second/other', fixed: BY_HAND })?.fixed).toBe('')
+  })
+
+  it('takes each reply\'s model from the chat\'s record, by the message it answers', () => {
+    const record = [
+      { id: 'u1', role: 'user', content: 'a', pikoMessage: 'msg_1' },
+      { id: 'pwc-1', role: 'assistant', content: 'x', parentId: 'u1', model: 'piko · inference-server/stand/bed-coder' },
+      { id: 'u2', role: 'user', content: 'b', pikoMessage: 'msg_2' },
+      { id: 'pwc-2', role: 'assistant', content: 'y', parentId: 'u2', model: 'piko · inference-server/second/other' },
+      { id: 'u3', role: 'user', content: 'c' },
+      { id: 'n1', role: 'assistant', content: 'note', parentId: 'u3', model: 'Studio' },
+    ]
+    expect([...replyModelsOf(record)]).toEqual([['a:msg_1', 'inference-server/stand/bed-coder'], ['a:msg_2', 'inference-server/second/other']])
+  })
+
+  it('draws an older reply further up by its own model, after a platform model was picked and the chat opened again', () => {
+    const on: Record<string, string> = { 'a:msg_1': 'inference-server/stand/bed-coder', 'a:msg_2': 'inference-server/second/other' }
+    const gone = (id: string): GoneContext | undefined => (on[id] ? { reply: on[id]!, now: 'org:openai/gpt-5' } : undefined)
+    const other = pikoSaid('404 Not Found', `{"error": {"message": "model 'other' not found", "type": "not_found_error"}}`)
+    const list = [
+      { id: 'u:msg_1', role: 'user', content: 'a' },
+      { id: 'a:msg_1', role: 'assistant', content: '', parts: [{ kind: 'error', text: GONE[2]![1] }] },
+      { id: 'u:msg_2', role: 'user', content: 'b' },
+      { id: 'a:msg_2', role: 'assistant', content: '', parts: [{ kind: 'error', text: other }] },
+    ] as ChatMessage[]
+    const drawn = shownMessages(list, { name: '', ours: false, gone })
+    expect(drawn[1]!.parts![0]).toEqual({ kind: 'error', text: modelGoneSaid('bed-coder', 'stand') })
+    expect(drawn[3]!.parts![0]).toEqual({ kind: 'error', text: modelGoneSaid('other', 'second') })
   })
 
   it('draws the card in those words, the line under it, and the endpoint\'s answer under Details as it came', () => {
     const text = GONE[1]![1]
-    const owner = { name: 'stand', ours: false, gone: { id: 'inference-server/stand/bed-coder', fixed: '' } }
-    expect(shownParts([{ kind: 'notice', text }, { kind: 'error', text }], owner)).toEqual([
+    const owner = (ctx: GoneContext) => ({ name: 'stand', ours: false, gone: () => ctx })
+    expect(shownParts([{ kind: 'notice', text }, { kind: 'error', text }], owner(ON_STAND))).toEqual([
       { kind: 'error', text: modelGoneSaid('bed-coder', 'stand') },
       { kind: 'notice', text: 'Details', detail: '```\n' + text + '\n```' },
     ])
-    expect(shownParts([{ kind: 'error', text }], { ...owner, gone: { ...owner.gone, fixed: FIXED_BY_HAND } })).toEqual([
+    expect(shownParts([{ kind: 'error', text }], owner({ ...ON_STAND, fixed: BY_HAND }))).toEqual([
       { kind: 'error', text: modelGoneSaid('bed-coder', 'stand') },
-      { kind: 'notice', text: FIXED_BY_HAND },
+      { kind: 'notice', text: `${RUN} --api-key-file /k/stand --model big --model <model> (one --model for each model to add).` },
       { kind: 'notice', text: 'Details', detail: '```\n' + text + '\n```' },
     ])
     // An answer with a run of three backticks in it is fenced by more.
     expect(goneParts('a ``` b', { said: 's', fixed: '' }).at(-1)).toEqual({ kind: 'notice', text: 'Details', detail: '````\na ``` b\n````' })
-    // Without the chat's model, piko's words stand.
+    // Without the page knowing anything of the reply's model, piko's words stand.
     expect(shownParts([{ kind: 'error', text }], { name: 'stand', ours: false })).toEqual([{ kind: 'error', text }])
+  })
+})
+
+describe('the second line of a fixed list', () => {
+  it('keeps the other models and says where the key is kept, never the key', () => {
+    expect(fixedLine(undefined, 'bed-coder')).toBe('')
+    expect(fixedLine({ ours: true }, 'bed-coder')).toBe(FIXED_OURS)
+    expect(fixedLine({ notKnown: true }, 'bed-coder')).toBe(FIXED_NOT_KNOWN)
+    expect(fixedLine({ name: 'stand' }, 'bed-coder')).toBe(FIXED_NOT_KNOWN)
+    expect(fixedLine({ ...BY_HAND, models: ['bed-coder', 'big', 'small'] }, 'bed-coder')).toBe(`${RUN} --api-key-file /k/stand --model big --model small --model <model> (one --model for each model to add).`)
+    // A key in the OS credential store: piko's remove takes it away, and
+    // its add asks for it again.
+    expect(fixedLine({ name: 'stand', add: 'pw piko inference-servers add stand --url http://127.0.0.1:7790/v1 --api-key', models: ['bed-coder'], asks: true }, 'bed-coder'))
+      .toBe(`${RUN} --api-key --model <model> (one --model for each model to add). piko asks for its key again as it adds it: have the key at hand before the remove.`)
   })
 })
 
@@ -100,9 +148,8 @@ describe('the box', () => {
     expect(notServed(list({ entries: [{ endpoint: 'stand' }] }), 'inference-server/stand/bed-coder')).toBe(false)
     expect(notServed(list({ entries: [] }), 'inference-server/stand/bed-coder')).toBe(false)
     expect(notServed(list({}), 'org:openai/gpt-5')).toBe(false)
-    expect(fixedLineOf(list({}), 'stand')).toBe('')
-    expect(fixedLineOf(list({ entries: [{ endpoint: 'stand', fixed: FIXED_BY_HAND }] }), 'stand')).toBe(FIXED_BY_HAND)
-    expect(fixedLineOf(list({ entries: [] }), 'stand')).toBeUndefined()
+    expect(fixedOf(list({}), 'stand')).toBeUndefined()
+    expect(fixedOf(list({ entries: [{ endpoint: 'stand', fixed: BY_HAND }] }), 'stand')).toEqual(BY_HAND)
   })
 
   it('shows the mark after the model\'s name in the chip, and none once it is listed again', async () => {
@@ -126,47 +173,66 @@ describe('the box', () => {
 
 describe('the notice over the message box', () => {
   afterEach(() => { forgetPutAway() })
-  const failed = (text: string): ChatMessage[] => [
-    { id: 'u1', role: 'user', content: 'What is the pump margin?' } as ChatMessage,
+  const failed = (text: string, more: Partial<ChatMessage> = {}): ChatMessage[] => [
+    { id: 'u1', role: 'user', content: 'What is the pump margin?', ...more } as ChatMessage,
     { id: 'r1', role: 'assistant', content: '', parts: [{ kind: 'error', text }] } as ChatMessage,
   ]
-  const ctx = { id: 'inference-server/stand/bed-coder' }
+  const gone = () => ON_STAND
+  const reply = { id: 'r1', model: 'bed-coder', entry: 'stand', retry: 'What is the pump margin?', more: false }
 
   it('is for the last reply that failed so, with the message to send again', () => {
-    expect(goneReplyOf(failed(GONE[0]![1]), ctx)).toEqual({ id: 'r1', model: 'bed-coder', entry: 'stand', retry: 'What is the pump margin?' })
-    expect(goneReplyOf(failed(KEPT[0]![1]), ctx)).toBeUndefined()
+    expect(goneReplyOf(failed(GONE[0]![1]), gone)).toEqual(reply)
+    expect(goneReplyOf(failed(KEPT[0]![1]), gone)).toBeUndefined()
     // The model picked since is a line of piko's after the error.
     const picked = failed(GONE[0]![1])
-    picked[1] = { ...picked[1]!, parts: [...picked[1]!.parts!, { kind: 'notice', text: 'Model: inference-server/stand/other-coder' }] }
-    expect(goneReplyOf(picked, { id: 'inference-server/stand/other-coder' })).toEqual({ id: 'r1', model: 'bed-coder', entry: 'stand', retry: 'What is the pump margin?' })
-    expect(goneReplyOf([...failed(GONE[0]![1]), { id: 'r2', role: 'assistant', content: 'Hi', parts: [{ kind: 'text', text: 'Hi' }] } as ChatMessage], ctx)).toBeUndefined()
+    picked[1] = { ...picked[1]!, parts: [...picked[1]!.parts!, { kind: 'notice', text: 'Model: inference-server/second/bed-coder' }] }
+    expect(goneReplyOf(picked, () => ({ ...ON_STAND, now: 'inference-server/second/bed-coder' }))).toEqual(reply)
+    expect(goneReplyOf([...failed(GONE[0]![1]), { id: 'r2', role: 'assistant', content: 'Hi', parts: [{ kind: 'text', text: 'Hi' }] } as ChatMessage], gone)).toBeUndefined()
+    // A message with a picture: more than words.
+    expect(goneReplyOf(failed(GONE[0]![1], { attachments: [{ id: 'a', name: 'p.png' }] as ChatMessage['attachments'] }), gone)?.more).toBe(true)
   })
 
-  it('opens the box\'s picker, and once another model is picked sends the message again on it', async () => {
-    const reply = goneReplyOf(failed(GONE[0]![1]), ctx)
+  const view = (props: Partial<Parameters<typeof ModelGoneNotice>[0]>, opened = () => {}) => (
+    <div>
+      <ModelGoneNotice reply={reply} current="inference-server/stand/bed-coder" {...props} />
+      <button type="button" data-testid="agents-model-chip" onClick={opened}>bed-coder</button>
+    </div>
+  )
+
+  it('says what to do, opens the box\'s picker, and once another model is picked sends the message again on it', async () => {
     const opened = vi.fn()
     const sent: string[] = []
     const onRetry = async (t: string) => { sent.push(t); return true }
-    const view = (current: string) => (
-      <div>
-        <ModelGoneNotice reply={reply} current={current} onRetry={onRetry} />
-        <button type="button" data-testid="agents-model-chip" onClick={opened}>bed-coder</button>
-      </div>
-    )
-    const { rerender } = render(view('inference-server/stand/bed-coder'))
-    expect(screen.getByTestId('pwcode-model-gone').textContent).toContain('bed-coder is no longer served by stand')
+    const { rerender } = render(view({ onRetry }, opened))
+    // The card says the model is not served; the notice, what to do.
+    expect(screen.getByTestId('pwcode-model-gone').textContent).toContain('Pick another model to go on')
+    expect(screen.getByTestId('pwcode-model-gone').textContent).not.toContain('no longer served')
     expect(screen.queryByText('Open Settings, Accounts')).toBeNull()
     fireEvent.click(screen.getByText('Pick another model'))
     expect(opened).toHaveBeenCalledOnce()
-    rerender(view('inference-server/stand/other-coder'))
+    rerender(view({ onRetry, current: 'inference-server/stand/other-coder' }, opened))
     expect(screen.getByTestId('pwcode-model-gone').textContent).toContain('Send your message again on other-coder?')
     fireEvent.click(screen.getByText('Retry'))
     await waitFor(() => expect(sent).toEqual(['What is the pump margin?']))
     await waitFor(() => expect(screen.queryByTestId('pwcode-model-gone')).toBeNull())
   })
 
+  it('counts the same model on another endpoint, or a platform model, as picked', () => {
+    const onRetry = async () => true
+    const { rerender } = render(view({ onRetry, current: 'inference-server/second/bed-coder' }))
+    expect(screen.getByTestId('pwcode-model-gone').textContent).toContain('Send your message again on bed-coder?')
+    expect(screen.getByText('Retry')).toBeTruthy()
+    rerender(view({ onRetry, current: 'org:openai/gpt-5' }))
+    expect(screen.getByText('Retry')).toBeTruthy()
+  })
+
+  it('offers no Retry for a message with pictures or files, and says to send it again', () => {
+    render(view({ reply: { ...reply, more: true }, onRetry: async () => true, current: 'inference-server/stand/other-coder' }))
+    expect(screen.queryByText('Retry')).toBeNull()
+    expect(screen.getByTestId('pwcode-model-gone').textContent).toContain('Send your message again on other-coder, with its pictures and files.')
+  })
+
   it('goes where the Studio\'s own fixed list is changed, and Not now puts it away', () => {
-    const reply = goneReplyOf(failed(GONE[0]![1]), ctx)
     render(<ModelGoneNotice reply={reply} current="inference-server/stand/bed-coder" ours />)
     fireEvent.click(screen.getByText('Open Settings, Accounts'))
     expect(location.hash).toContain('settings:accounts')

@@ -76,8 +76,9 @@ import { useSendNowProps } from './session/sendNow'
 import { noteMachineName } from './session/sendNowSupport'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
-import { endpointOf, EndpointStopNotice, fixedLineOf, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
+import { endpointOf, EndpointStopNotice, fixedOf, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { goneReplyOf, ModelGoneNotice } from './ModelGoneNotice'
+import { replyModelsOf } from './modelGone'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
 import { useKeptWords, withKeptWords } from './keptWords'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
@@ -254,7 +255,7 @@ function storedMessages(list: unknown[] | undefined): ChatMessage[] | undefined 
  *  chat's open first, then read here, since what it says of the messages
  *  not sent may have changed since (a new chat's first message is marked
  *  so once the Studio gives up starting piko, after the chat was read). */
-function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; unfinished: Unsent | null; lostMaybe: string | null; stopped: StoppedTurn[]; reread: () => void } {
+function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; unfinished: Unsent | null; lostMaybe: string | null; stopped: StoppedTurn[]; reread: () => void; replyModels: ReadonlyMap<string, string> } {
   const [record, setRecord] = useState(() => cachedChat(conversationId))
   const [reads, setReads] = useState(0)
   useEffect(() => {
@@ -269,7 +270,7 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
     if (conversationId) forgetChat(conversationId)
     setReads(n => n + 1)
   }, [conversationId])
-  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), unfinished: unfinishedOf(record?.messages), lostMaybe: mayBeLost(record?.messages), stopped: stoppedTurnsOf(record?.messages), reread }), [record, reread])
+  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), unfinished: unfinishedOf(record?.messages), lostMaybe: mayBeLost(record?.messages), stopped: stoppedTurnsOf(record?.messages), reread, replyModels: replyModelsOf(record?.messages) }), [record, reread])
 }
 
 /** What a command typed in the composer opens here in place of being sent. */
@@ -448,7 +449,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // Until the session's transcript first arrives, the chat's own record of
   // it (read as this person, chatRecord.ts) is drawn, as before the session
   // view: a first open over a slow relay shows the conversation at once.
-  const { record, owed, unsent, unfinished, lostMaybe, stopped, reread } = useChatMessages(conversationId)
+  const { record, owed, unsent, unfinished, lostMaybe, stopped, reread, replyModels } = useChatMessages(conversationId)
   // A steer or a queued message piko's daemon lost before it landed is the
   // chat's own Not sent card's; the view's own copy of it, which no daemon
   // will take, is not shown as waiting too, nor later as a message.
@@ -530,17 +531,32 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // own, listed or not (its endpoint may refuse the older key).
   const keyOlder = endpoints.models.some(m => m.endpoint === keyEntry && m.olderKey) || endpoints.failed.some(f => f.endpoint === keyEntry && f.olderKey)
   const keyOurs = keyOlder || endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
-  // The endpoint model the session was last on, also once another kind of
-  // model is picked: a reply on it that the endpoint did not serve says so
-  // still (modelGone.ts), with the entry's line where its list is fixed.
+  // A failed reply's own model, where the endpoint may not serve it
+  // (modelGone.ts): the chat's record of that reply (piko names a reply by
+  // the message it answers), else the session's model as the reply came
+  // in while the chat was open. Neither known, it is said with no entry,
+  // and only in a session that has been on an endpoint's model.
   const [lastOnEndpoint, setLastOnEndpoint] = useState('')
   useEffect(() => { if (keyEntry) setLastOnEndpoint(settings.model.value ?? '') }, [keyEntry, settings.model.value])
-  const goneId = keyEntry ? settings.model.value ?? '' : lastOnEndpoint
-  const goneFixed = fixedLineOf(endpoints, endpointOf(goneId))
-  const gone = useMemo(() => (goneId ? { id: goneId, fixed: goneFixed } : undefined), [goneId, goneFixed])
-  const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}), ...(gone ? { gone } : {}) } : gone ? { name: '', ours: false, gone } : undefined), [keyEntry, keyOurs, keyOlder, gone])
+  const [seenOn, setSeenOn] = useState<Readonly<Record<string, string>>>({})
+  const firstIds = useRef<{ session: string; ids: Set<string> } | null>(null)
+  useEffect(() => {
+    if (!transcript || stored) return
+    if (firstIds.current?.session !== sessionId) { firstIds.current = { session: sessionId, ids: new Set(messages?.map(m => m.id)) }; return }
+    const now = settings.model.value ?? ''
+    const fresh = (messages ?? []).filter(m => m.role !== 'user' && !firstIds.current!.ids.has(m.id) && !(m.id in seenOn) && m.parts?.some(p => p.kind === 'error'))
+    if (fresh.length && now) setSeenOn(was => ({ ...was, ...Object.fromEntries(fresh.map(m => [m.id, now])) }))
+  }, [transcript, stored, sessionId, messages, settings.model.value, seenOn])
+  const nowModel = settings.model.value
+  const everOnEndpoint = !!(keyEntry || lastOnEndpoint)
+  const gone = useCallback((id: string) => {
+    const was = replyModels.get(id) ?? seenOn[id] ?? ''
+    if (was) return endpointOf(was) ? { reply: was, now: nowModel, fixed: fixedOf(endpoints, endpointOf(was)) } : undefined
+    return everOnEndpoint ? { reply: '', now: nowModel } : undefined
+  }, [replyModels, seenOn, nowModel, endpoints, everOnEndpoint])
+  const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}), gone } : { name: '', ours: false, gone }), [keyEntry, keyOurs, keyOlder, gone])
   const goneReply = useMemo(() => goneReplyOf(messages, gone), [messages, gone])
-  const goneOurs = !!goneFixed && endpoints.models.some(m => m.endpoint === endpointOf(goneId) && m.ours)
+  const goneOurs = !!goneReply?.entry && !!fixedOf(endpoints, goneReply.entry)?.ours
   const kept = keptWords.kept
   // They belong to the reply running as piko took them back: a turn that
   // ended without its reply keeps them on that reply, by its id, also once

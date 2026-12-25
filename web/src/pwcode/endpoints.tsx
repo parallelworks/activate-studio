@@ -4,6 +4,7 @@ import { Button, Callout } from '@parallelworks/ui'
 import { readNow, watch } from '../live'
 import { accountsHref } from '../accounts'
 import { PIKO_OFFER_EVENT, type PikoOffer, usePikoOffer } from './pikoOffer'
+import type { FixedList } from './modelGone'
 
 /**
  * A pw code chat on an endpoint of piko's own list (server-go
@@ -51,8 +52,8 @@ export interface EndpointFailure { endpoint: string; host: string; error: string
 /** Of an entry of piko's list (pikoinstall.EntryNote): read, its models
  *  were read from its endpoint just now and it listed some, so a model of
  *  it missing from them is not served; fixed, the line a reply on a model
- *  it does not serve adds, where its list of models is fixed. */
-export interface EntryNote { endpoint: string; read?: boolean; fixed?: string }
+ *  it does not serve says, where its list of models is fixed. */
+export interface EntryNote { endpoint: string; read?: boolean; fixed?: FixedList }
 
 /** What piko's list gave: its models, the endpoints that did not answer,
  *  and a note of each entry. */
@@ -162,13 +163,11 @@ export function notServed(list: EndpointModels | undefined, model: string | null
   return !!list.entries?.some(e => e.endpoint === name && e.read) && !list.models.some(m => m.id === model)
 }
 
-/** The line a reply on a model of entry name that its endpoint does not
- *  serve adds: where its list is fixed, where to change it; '' where its
- *  models are read from the endpoint; undefined where the page has no
- *  word of the entry. */
-export function fixedLineOf(list: EndpointModels | undefined, name: string): string | undefined {
-  const e = list?.entries?.find(x => x.endpoint === name)
-  return e ? e.fixed ?? '' : undefined
+/** How entry name's fixed list of models is changed, for the line of a
+ *  reply on a model it does not serve; undefined where its models are read
+ *  from the endpoint, or the page has no word of the entry. */
+export function fixedOf(list: EndpointModels | undefined, name: string): FixedList | undefined {
+  return list?.entries?.find(x => x.endpoint === name)?.fixed
 }
 
 /** A model's name as the chip shows it: with its endpoint's host in the

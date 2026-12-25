@@ -67,7 +67,7 @@ func (m *Module) pikoModelGone(name, model string) string {
 	if list, err := pikoinstall.Of(m.A).Endpoints(); err == nil {
 		for _, e := range list {
 			if e.Name == name {
-				if line := pikoinstall.FixedLine(e); line != "" {
+				if line := pikoinstall.FixedLine(e, model); line != "" {
 					said += "\n\n" + line
 				}
 			}
