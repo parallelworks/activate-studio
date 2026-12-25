@@ -1629,6 +1629,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		may = cut && pwssh.Of(err) == nil
 		return fail(m.goneErr(ctx, r, t, m.sentUnsure(err, t)))
 	}
+	m.notGone(c)
 	if link.Owed != nil || told != "" {
 		m.changeLink(c, func(l *conversations.PWCodeLink) {
 			l.Owed = nil
