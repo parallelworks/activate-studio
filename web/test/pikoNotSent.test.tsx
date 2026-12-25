@@ -101,6 +101,19 @@ describe("a piko chat's message that did not reach piko", () => {
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull())
   }, 15000)
 
+  it('a steer piko lost whose picture the Studio did not keep says Retry sends its words without it', async () => {
+    const sent = studio([
+      msg('b1', 'user', 'bravo after it', null),
+      msg('pwc-1', 'assistant', 'Bravo answered.', 'b1', { model: 'piko' }),
+      msg('s1x', 'user', 'fail-me alpha', 'pwc-1', { unsent: true, unsentIn: 's1x', picturesLeft: 1 }),
+    ])
+    view()
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    expect(within(card).getByText('Not sent. The Studio did not keep its picture, so Retry sends its words without it, at the end of this session.')).toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(sent).toEqual(['fail-me alpha']))
+  }, 15000)
+
   it('goes once its words are sent from the message box too', async () => {
     const sent = studio([
       msg('f1', 'user', 'fail-me alpha', null, { unsent: true }),

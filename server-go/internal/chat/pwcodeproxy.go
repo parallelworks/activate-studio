@@ -399,6 +399,7 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	// The chat opened is filled from what was read for it.
 	m.fillOnOpen(c, v)
 	m.settleLost(c.ID, v, readAt)
+	m.settleSteers(c.ID, v, readAt)
 	if !t.relay {
 		o.Set("machineId", directMachine)
 	}
@@ -705,6 +706,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		m.sessionNamed(c, v)
 		m.fillOnOpen(c, v)
 		m.settleLost(c.ID, v, readAt)
+		m.settleSteers(c.ID, v, readAt)
 	case "GET /transcript":
 		// Read whole where the machine does not stream it.
 		m.fillOnTranscript(c, t.client)
@@ -713,6 +715,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			tail = v
 		}
 		m.settleLost(c.ID, tail, readAt)
+		m.settleSteers(c.ID, tail, readAt)
 	case "PATCH /settings":
 		if mode := jsonv.String(jsonv.Path(body, "permissionMode")); mode != "" {
 			m.logModeChange(r, c, t, mode, "settings")
@@ -760,6 +763,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		m.recordSent(r, c, t, sentText, lastSeq, v)
 	case "DELETE /queued/{turn}":
 		m.withdrawn(c.ID, r.PathValue("rest")[len("queued/"):])
+	case "POST /direction":
+		m.noteSteer(r, c, body, v)
+	case "POST /direction/withdraw":
+		m.steerWithdrawn(c, v)
 	}
 	if v == nil {
 		w.WriteHeader(http.StatusNoContent)

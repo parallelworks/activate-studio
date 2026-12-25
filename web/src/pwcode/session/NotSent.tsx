@@ -8,9 +8,9 @@ export interface UnsentFile { id: string; name: string }
 
 /** A message of the person's that did not reach the session; failure, the
  *  chat's words for why its turn did not finish, where it kept them. */
-export interface Unsent { id: string; text: string; files: UnsentFile[]; failure?: string }
+export interface Unsent { id: string; text: string; files: UnsentFile[]; failure?: string; picturesLeft?: number }
 
-type Stored = { id?: unknown; role?: unknown; content?: unknown; unsent?: unknown; sentAgainAs?: unknown; dismissed?: unknown; attachments?: unknown; parentId?: unknown; model?: unknown; pikoMessage?: unknown; finishReason?: unknown; reasoning?: unknown }
+type Stored = { id?: unknown; role?: unknown; content?: unknown; unsent?: unknown; sentAgainAs?: unknown; dismissed?: unknown; attachments?: unknown; parentId?: unknown; model?: unknown; pikoMessage?: unknown; finishReason?: unknown; reasoning?: unknown; picturesLeft?: unknown }
 
 /** How the chat's record begins the reply of a piko turn that did not
  *  finish (server-go chat.PikoUnfinished). */
@@ -63,7 +63,39 @@ export function unsentOf(messages: readonly unknown[] | undefined): Unsent[] {
     if (!text.trim() && !files.length) return []
     if (!files.length && all.slice(i + 1).some(y => y.role === 'user' && y.unsent !== true && y.content === text)) return []
     const failure = failureOf(all, x.id)
-    return [failure ? { id: x.id, text, files, failure } : { id: x.id, text, files }]
+    const m: Unsent = failure ? { id: x.id, text, files, failure } : { id: x.id, text, files }
+    // A steer piko lost whose pictures the Studio does not hold
+    // (server-go conversations.Message.PicturesLeft).
+    if (typeof x.picturesLeft === 'number' && x.picturesLeft > 0) m.picturesLeft = x.picturesLeft
+    return [m]
+  })
+}
+
+/**
+ * The words of each message of the person's the chat kept as not sent,
+ * whatever became of it since (sent again, put away): the session's view
+ * may still hold such a message as waiting (a steer, a queued message) from
+ * before piko's daemon ended, which no daemon will take or answer; the
+ * chat's own card shows it (withoutLost).
+ */
+export function keptUnsentTexts(messages: readonly unknown[] | undefined): string[] {
+  return ((messages ?? []) as readonly Stored[]).flatMap(x =>
+    x.role === 'user' && x.unsent === true && typeof x.content === 'string' && typeof x.id === 'string' && !x.id.startsWith('note-') ? [x.content] : [])
+}
+
+/** The view's messages (waiting, or drawn), less its own copy (an id the
+ *  view gave it, "own-N", not piko's) of each of texts, one for each. */
+export function withoutLost<T extends { id?: unknown; role?: unknown; content?: unknown }>(shown: readonly T[], texts: readonly string[]): T[] {
+  if (!texts.length || !shown.length) return shown as T[]
+  const left = new Map<string, number>()
+  for (const t of texts) left.set(t, (left.get(t) ?? 0) + 1)
+  return shown.filter(q => {
+    if (typeof q.id !== 'string' || !q.id.startsWith('own-') || (q.role !== undefined && q.role !== 'user')) return true
+    const t = typeof q.content === 'string' ? q.content : ''
+    const n = left.get(t) ?? 0
+    if (!n) return true
+    left.set(t, n - 1)
+    return false
   })
 }
 
@@ -175,6 +207,16 @@ export function Unfinished({ turn, retry, disabled }: {
  * goes through the chat's stream with them (resend). One sent or put
  * away goes from the list; one the session did not take stays.
  */
+/** What the card says Retry sends. */
+function notSentLine(m: Unsent): string {
+  if (m.picturesLeft) {
+    return m.picturesLeft === 1
+      ? 'Not sent. The Studio did not keep its picture, so Retry sends its words without it, at the end of this session.'
+      : `Not sent. The Studio did not keep its ${m.picturesLeft} pictures, so Retry sends its words without them, at the end of this session.`
+  }
+  return m.files.length ? 'Not sent. Retry sends it, with its files, at the end of this session.' : 'Not sent. Retry sends it at the end of this session.'
+}
+
 export function NotSent({ messages, send, resend, dismiss, disabled }: {
   messages: readonly Unsent[]
   /** The composer's send: whether the session took it. */
@@ -209,7 +251,7 @@ export function NotSent({ messages, send, resend, dismiss, disabled }: {
             )}
             {m.failure && <p className="pwcode-not-sent-note">{m.failure}</p>}
             <p className="pwcode-not-sent-note muted">
-              {m.files.length ? 'Not sent. Retry sends it, with its files, at the end of this session.' : 'Not sent. Retry sends it at the end of this session.'}
+              {notSentLine(m)}
             </p>
             <span className="pwcode-not-sent-actions">
               <Button variant="outline" size="xs" disabled={disabled || busy !== null} aria-busy={busy === m.id} onClick={() => void act(m, retry)}>Retry</Button>

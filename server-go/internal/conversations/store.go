@@ -64,6 +64,9 @@ type Store struct {
 
 	answering map[string]int
 	steers    map[string][]Steer
+	// pikoSteers is the chats' steers piko took and the Studio has not
+	// seen landing (pikosteers.go), nil until read.
+	pikoSteers map[string][]PikoSteer
 }
 
 // Steer is a message sent while a reply runs.
@@ -609,6 +612,21 @@ func (s *Store) WithdrawSteer(conversationID, id string) bool {
 	return true
 }
 
+// WithdrawSteerText takes a steer with these words out of the chat's
+// queue (the first, where several have them): the session's view passed
+// it on to piko itself.
+func (s *Store) WithdrawSteerText(conversationID, text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.steers[conversationID]
+	i := slices.IndexFunc(list, func(x Steer) bool { return strings.TrimSpace(x.Text) == strings.TrimSpace(text) })
+	if i < 0 {
+		return false
+	}
+	s.steers[conversationID] = slices.Delete(slices.Clone(list), i, i+1)
+	return true
+}
+
 // QueueSteer is queueSteer.
 func (s *Store) QueueSteer(conversationID, id, text string) bool {
 	s.mu.Lock()
@@ -633,6 +651,23 @@ func (s *Store) TakeSteers(conversationID string) []Steer {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	list := s.steers[conversationID]
+	delete(s.steers, conversationID)
+	return list
+}
+
+// TakeLeftSteers is the chat's queue of steers as its last answer ends
+// (the caller's own, still counted): taken, for the caller to keep. While
+// another answer runs, the queue is that one's, and nothing is taken.
+func (s *Store) TakeLeftSteers(conversationID string) []Steer {
+	if conversationID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answering[conversationID] > 1 {
+		return nil
+	}
 	list := s.steers[conversationID]
 	delete(s.steers, conversationID)
 	return list
@@ -857,11 +892,12 @@ func (s *Store) Delete(ids map[string]bool, keep func(*Conversation) bool) []str
 		s.all = rest
 		s.persist()
 	}
-	s.mu.Unlock()
 	var out []string
 	for _, c := range gone {
 		out = append(out, c.ID)
 	}
+	s.dropPikoSteersOf(out)
+	s.mu.Unlock()
 	return out
 }
 

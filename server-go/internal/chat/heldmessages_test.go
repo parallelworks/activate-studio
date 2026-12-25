@@ -601,3 +601,39 @@ func TestHeldMessageIDsTheChatDoesNotTake(t *testing.T) {
 		check(t, m, "c1", reply)
 	})
 }
+
+// p80: a new chat's first message failed, and a message sent during it
+// waited in the page's queue. Retry sends the failed one again in its place
+// and brings the waiting one with it, which the chat keeps after it, where
+// it goes with no turn: it is kept as not sent, with a Retry of its own,
+// and piko gets the first once.
+func TestAMessageThatCameWithARetryInItsPlaceIsKeptAsNotSent(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	failPW(f, true)
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "messages": []any{map[string]any{"role": "user", "content": "message 1"}}})
+	failPW(f, false)
+	// As the page sends it: the waiting one first, named, after what the
+	// failed one followed (nothing); the failed one's id, and its parent
+	// the waiting one.
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "parentMessageId": heldID(2),
+		"messages": []any{map[string]any{"role": "user", "content": "bravo two", "id": heldID(2), "parent_id": nil}, map[string]any{"role": "user", "content": "message 1"}}})
+	settle(m)
+	got, n := pikoGot(f)
+	if n != 1 || got != "message 1" {
+		t.Fatalf("sent %d, the last %q", n, got)
+	}
+	var bravo []conversations.Message
+	for _, mm := range m.Conv.Get(c.ID).Messages {
+		if mm.Text() == "bravo two" {
+			bravo = append(bravo, mm)
+		}
+		if mm.ID == "u1" && mm.Unsent {
+			t.Errorf("the first is still not sent")
+		}
+	}
+	if len(bravo) != 1 || !bravo[0].Unsent {
+		t.Fatalf("the waiting message: %+v (chat %v)", bravo, order(m, c.ID))
+	}
+}

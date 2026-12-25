@@ -640,10 +640,12 @@ func (m *Module) settleLost(convID string, d any, readAt time.Time) {
 }
 
 // endsAt: a session's history ends where the turn of piko's message prev
-// ended: prev is the history's last message of the person's, what follows
-// it answers prev (its replyId, where it has one), and it closes with that
-// turn's end (a turn end, or the error or the mark of a stop that names
-// the turn), with nothing after that end but more of it. None of piko's
+// ended: prev is the history's last message of the person's but for the
+// turn's steers (messages of the person's before the turn's end, each
+// answered under its own id), what follows it answers prev or one of its
+// steers (its replyId, where it has one), and it closes with that turn's
+// end (a turn end, or the error or the mark of a stop that names the
+// turn), with nothing after that end but more of it. None of piko's
 // messages lost is in it. For prev "", the history is the whole session
 // (whole) and holds nothing.
 func endsAt(history []any, prev string, lost []string, whole bool) bool {
@@ -660,20 +662,28 @@ func endsAt(history []any, prev string, lost []string, whole bool) bool {
 			return false
 		} else if id == prev {
 			began = i
-		} else {
-			began = -1
 		}
 	}
 	if began < 0 {
 		return false
 	}
 	ended := false
+	ours := map[string]bool{prev: true}
 	for _, x := range history[began+1:] {
 		o := jsonv.Obj(x)
-		if r := jsonv.String(jsonv.Path(o, "replyId")); r != "" && r != prev {
+		kind := jsonv.String(jsonv.Path(o, "kind"))
+		if kind == "user" {
+			if ended {
+				// A later turn's message.
+				return false
+			}
+			// A steer of the turn.
+			ours[jsonv.String(jsonv.Path(o, "messageId"))] = true
+			continue
+		}
+		if r := jsonv.String(jsonv.Path(o, "replyId")); r != "" && !ours[r] {
 			return false
 		}
-		kind := jsonv.String(jsonv.Path(o, "kind"))
 		named := jsonv.String(jsonv.Path(o, "turnId")) != ""
 		switch {
 		case kind == "turn_end" || (named && (kind == "assistant" || kind == "error")):
@@ -696,16 +706,23 @@ func (m *Module) settleLostOnOpen(ctx context.Context, c *conversations.Conversa
 	if c == nil || client == nil {
 		return
 	}
+	m.settleQueued(c.ID)
 	now := m.Conv.Get(c.ID)
-	run, _, ok := lostRun(now)
-	if !ok {
+	if now == nil || now.PWCode == nil {
 		return
 	}
-	key := c.ID + "\x00" + now.Messages[run[len(run)-1].at].ID
-	m.pw.mu.Lock()
-	seen := m.pw.lostRead[key]
-	m.pw.mu.Unlock()
-	if seen {
+	run, _, ok := lostRun(now)
+	key, seen := "", true
+	if ok {
+		key = c.ID + "\x00" + now.Messages[run[len(run)-1].at].ID
+		m.pw.mu.Lock()
+		seen = m.pw.lostRead[key]
+		m.pw.mu.Unlock()
+	}
+	// Steers not seen landing are read for too, unless a turn the Studio
+	// follows will say what became of them.
+	steers := m.Conv.HasPikoSteers(c.ID) && !m.following(c.ID)
+	if seen && !steers {
 		return
 	}
 	readAt := time.Now()
@@ -716,7 +733,8 @@ func (m *Module) settleLostOnOpen(ctx context.Context, c *conversations.Conversa
 		return
 	}
 	m.settleLost(c.ID, d, readAt)
-	if jsonv.String(jsonv.Path(d, "status")) == "idle" && !m.following(c.ID) {
+	m.settleSteers(c.ID, d, readAt)
+	if key != "" && jsonv.String(jsonv.Path(d, "status")) == "idle" && !m.following(c.ID) {
 		m.pw.mu.Lock()
 		if m.pw.lostRead == nil || len(m.pw.lostRead) >= feedToldMax {
 			m.pw.lostRead = map[string]bool{}

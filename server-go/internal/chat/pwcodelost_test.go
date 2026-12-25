@@ -363,7 +363,7 @@ func TestATurnCutAfterPikosFirstWordsIsKeptAsUnfinished(t *testing.T) {
 		}
 	}
 	if reply == nil || reply.Text() != "Working on it. " || reply.FinishReason != UnfinishedReason ||
-		!strings.HasSuffix(reply.Reasoning, PikoUnfinished+"the session's events ended before the reply did") {
+		!strings.HasSuffix(reply.Reasoning, PikoUnfinished+"the connection to piko ended first") {
 		t.Fatalf("the reply kept: %+v", reply)
 	}
 	// Such a turn piko kept nothing of is marked as one without words.

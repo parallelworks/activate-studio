@@ -61,7 +61,7 @@ import { usePlatformModels } from './session/usePlatformModels'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { useSession } from '../components/PWCodeEngine'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
-import { mayBeLost, NotSent, pikoKeptItSilently, Unfinished, unfinishedOf, unsentOf, type Unsent } from './session/NotSent'
+import { keptUnsentTexts, mayBeLost, NotSent, pikoKeptItSilently, Unfinished, unfinishedOf, unsentOf, withoutLost, type Unsent } from './session/NotSent'
 import { dismissUnsent, resendThroughStream } from './session/resendUnsent'
 
 import { needsActivate } from '../accounts'
@@ -251,7 +251,7 @@ function storedMessages(list: unknown[] | undefined): ChatMessage[] | undefined 
  *  chat's open first, then read here, since what it says of the messages
  *  not sent may have changed since (a new chat's first message is marked
  *  so once the Studio gives up starting piko, after the chat was read). */
-function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; unfinished: Unsent | null; lostMaybe: string | null; reread: () => void } {
+function useChatMessages(conversationId: string | undefined): { record: ChatMessage[] | undefined; owed: Owed | undefined; unsent: Unsent[]; keptUnsent: string[]; unfinished: Unsent | null; lostMaybe: string | null; reread: () => void } {
   const [record, setRecord] = useState(() => cachedChat(conversationId))
   const [reads, setReads] = useState(0)
   useEffect(() => {
@@ -266,7 +266,7 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
     if (conversationId) forgetChat(conversationId)
     setReads(n => n + 1)
   }, [conversationId])
-  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), unfinished: unfinishedOf(record?.messages), lostMaybe: mayBeLost(record?.messages), reread }), [record, reread])
+  return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), keptUnsent: keptUnsentTexts(record?.messages), unfinished: unfinishedOf(record?.messages), lostMaybe: mayBeLost(record?.messages), reread }), [record, reread])
 }
 
 /** What a command typed in the composer opens here in place of being sent. */
@@ -435,7 +435,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // Until the session's transcript first arrives, the chat's own record of
   // it (read as this person, chatRecord.ts) is drawn, as before the session
   // view: a first open over a slow relay shows the conversation at once.
-  const { record, owed, unsent, unfinished, lostMaybe, reread } = useChatMessages(conversationId)
+  const { record, owed, unsent, keptUnsent, unfinished, lostMaybe, reread } = useChatMessages(conversationId)
+  // A steer or a queued message piko's daemon lost before it landed is the
+  // chat's own Not sent card's; the view's own copy of it, which no daemon
+  // will take, is not shown as waiting too.
+  const shownQueued = useMemo(() => withoutLost(queued, keptUnsent), [queued, keptUnsent])
   // A message sent here changes the chat's record: one listed as not sent
   // is named sent again (by its Retry, or from the box with its words), and
   // one marked not sent since the record was read shows. It is read anew
@@ -496,7 +500,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const keyOlder = endpoints.models.some(m => m.endpoint === keyEntry && m.olderKey) || endpoints.failed.some(f => f.endpoint === keyEntry && f.olderKey)
   const keyOurs = keyOlder || endpoints.models.some(m => m.endpoint === keyEntry && m.ours)
   const owner = useMemo<KeyOwner | undefined>(() => (keyEntry ? { name: keyEntry, ours: keyOurs, ...(keyOlder ? { older: true } : {}) } : undefined), [keyEntry, keyOurs, keyOlder])
-  const shownMessages = useMemo(() => drawnMessages(withoutCarried(stored ?? withEarlier(messages, record, owed)), owner), [stored, messages, record, owed, owner])
+  const shownMessages = useMemo(() => drawnMessages(withoutCarried(stored ?? withEarlier(withoutLost(messages, keptUnsent), record, owed)), owner), [stored, messages, keptUnsent, record, owed, owner])
   const shownStreaming = useMemo(() => shownMessage(streaming, owner), [streaming, owner])
   useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
   // Voice mode's way into this chat (voice/answer.ts): the person's words
@@ -631,7 +635,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               foldEveryRun
               messages={shownMessages}
               streamingMessage={stored ? null : shownStreaming}
-              queuedMessages={queued}
+              queuedMessages={shownQueued}
               canRemoveQueued={conversation.canRemoveQueued}
               queueDelivery={conversation.queueDelivery}
               {...sendNow}
