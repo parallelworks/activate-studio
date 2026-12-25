@@ -284,7 +284,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
         // piko gone from this computer: the chat's line says it (pikoGone.tsx).
         if (saysPikoGone(payload)) markPikoGone({ conversation: req.conversationId })
         // piko not installed here: Install piko at the top of the chat (pikoMissing.tsx).
-        if (payload.install === true) setPikoMissing(req.conversationId, true)
+        if (payload.install === true) setPikoMissing(req.conversationId, true, true)
         // What ssh said of a machine that took no connection.
         if (payload.detail) setUnsent(req.conversationId, String(payload.detail))
         if (payload.signIn) {
@@ -429,7 +429,7 @@ export async function deleteConversations(ids: string[]): Promise<{ deleted: str
   }).then(r => json<{ deleted: string[]; skipped: string[] }>(r))
 }
 
-interface NoteMessage { id: string; content?: string | null; finishReason?: string; stopped?: boolean; parts?: { kind?: string; id?: string; name?: string; args?: string; status?: string; result?: string }[] }
+interface NoteMessage { id: string; role?: string; error?: string; install?: boolean; content?: string | null; finishReason?: string; stopped?: boolean; parts?: { kind?: string; id?: string; name?: string; args?: string; status?: string; result?: string }[] }
 
 /** The note that opens a chat continued from a pw code session says where
  *  it came from; it is not a reply, so it has nothing to regenerate. The
@@ -453,6 +453,14 @@ export function markNotes<T extends { id?: string; messages?: NoteMessage[] }>(c
       m.content = m.content.replace(` ${GOES_TO_SESSION}`, ` [${GOES_TO_SESSION}](${GOES_TO}${c.id})`)
     }
   }
+  return c
+}
+
+/** A chat read again whose message was refused for piko not being on this
+ *  computer (server-go conversations WithUnanswered, install): Install piko
+ *  at the top of the chat again, as when it was refused (pikoMissing.tsx). */
+function installAsked<T extends { messages?: NoteMessage[] }>(id: string, c: T): T {
+  if (c.messages?.some(m => m.role === 'user' && !!m.error && m.install === true)) setPikoMissing(id, true, true)
   return c
 }
 
@@ -539,7 +547,7 @@ export function createStudioAdapter(): ChatAdapter {
       // A reply still running in it comes with it, so the chat shows it
       // being written and follows it to its end.
       get: id => Promise.all([
-        (takeReadAhead(id) ?? readChat(id)).then(c => markNotes(structuredClone(c) as { messages?: NoteMessage[] })),
+        (takeReadAhead(id) ?? readChat(id)).then(c => installAsked(id, markNotes(structuredClone(c) as { messages?: NoteMessage[] }))),
         replyRunning(id).catch(() => null),
       ]).then(([c, generating]) => (generating ? { ...c, generating } : c)) as ReturnType<ChatAdapter['conversations']['get']>,
       generating: replyRunning,

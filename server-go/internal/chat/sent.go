@@ -86,10 +86,12 @@ func (m *Module) recordTurn(r *http.Request, convID string, body *streamBody, ow
 // does, each as not sent, where the Studio refuses the turn before it is
 // kept (piko or a harness cannot answer, sign-in is needed): the chat
 // then has them, with Retry, after the person leaves it or closes the
-// window. The chat's engine is left as it was. A resumed approval brings
-// no message, and the request was refused already where the chat is not
-// the person's (stream).
-func (m *Module) keepRefused(r *http.Request, convID string, body *streamBody) {
+// window. The chat's engine is left as it was. why is what the page is
+// told, which the turn's own message says again when the chat is read
+// (install: the way on is Install piko, not installed here or gone). A
+// resumed approval brings no message, and the request was refused already
+// where the chat is not the person's (stream).
+func (m *Module) keepRefused(r *http.Request, convID string, body *streamBody, why string, install bool) {
 	ownID := deref(body.UserMessageID)
 	if _, isResume := body.Resume.(map[string]any); isResume || convID == "" || ownID == "" {
 		return
@@ -99,17 +101,19 @@ func (m *Module) keepRefused(r *http.Request, convID string, body *streamBody) {
 		owner = u.Username
 	}
 	_, kept := m.recordTurn(r, convID, body, owner)
-	m.markRefused(convID, ownID, kept)
+	m.markRefused(convID, ownID, kept, why, install)
 }
 
 // markRefused keeps a turn's messages (kept, then its own, ownID) as not
-// sent, in that turn.
-func (m *Module) markRefused(convID, ownID string, kept []string) {
+// sent, in that turn, and why the turn was refused on its own ("" for
+// nothing to say again; install: the way on is Install piko).
+func (m *Module) markRefused(convID, ownID string, kept []string, why string, install bool) {
 	for _, id := range append(slices.Clone(kept), ownID) {
 		if id != "" {
 			m.Conv.MarkUnsentIn(convID, id, ownID)
 		}
 	}
+	m.Conv.MarkRefused(convID, ownID, why, install)
 }
 
 // together is the text and attachments of the person's messages that go

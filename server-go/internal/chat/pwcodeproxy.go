@@ -1416,11 +1416,20 @@ func stopped(key string) string {
 	return ""
 }
 
+// pikoGoneNothingRuns is what a Stop says where piko is gone from this
+// computer: nothing of it runs to stop.
+const pikoGoneNothingRuns = "piko is not on this computer any more, so nothing is running."
+
 // stopRefused answers a Stop the session did not take. A reply that had
-// just ended needed none, and that is no error. Otherwise it says that
-// what was to stop was not stopped and may still run, to press its Stop
-// again, and then what piko said, or that it was not reached.
+// just ended needed none, and that is no error. Where piko is gone from
+// this computer nothing runs, and it says so (flagged pikoGone, for the
+// chat's own line). Otherwise it says that what was to stop was not
+// stopped and may still run, to press its Stop again, and then what piko
+// said, or that it was not reached.
 func (m *Module) stopRefused(w http.ResponseWriter, r *http.Request, c *conversations.Conversation, t *pwTarget, key string, err error) error {
+	if pwcode.IsGone(err) {
+		return writeProblemWith(w, http.StatusServiceUnavailable, pikoGoneNothingRuns, "pikoGone", true)
+	}
 	d, gerr := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session)
 	if pwcode.NotStored(gerr) {
 		// The session is gone, as proxyErr then tells the page.

@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode/pwcodetest"
 )
 
@@ -45,8 +47,9 @@ func refusedBody(conv string, extra map[string]any) map[string]any {
 }
 
 // keptRefused checks the chat holds the refused turn: early zero, then
-// alpha one, each once, not sent, with its file, as the page reads it.
-func keptRefused(t *testing.T, m *Module, base, conv string) {
+// alpha one, each once, not sent, with its file, as the page reads it:
+// alpha one, the turn's own, with what the stream sse said of it.
+func keptRefused(t *testing.T, m *Module, base, conv, sse string) {
 	t.Helper()
 	if got := order(m, conv); strings.Join(got, "|") != "user:early zero*|user:alpha one*" {
 		t.Fatalf("the chat: %v", got)
@@ -60,7 +63,11 @@ func keptRefused(t *testing.T, m *Module, base, conv string) {
 		}
 	}
 	for _, mm := range reloaded(t, base, conv) {
-		if mm["error"] != conversations.NotSentNote {
+		want := conversations.NotSentNote
+		if mm["id"] == "u1" {
+			want, _ = sseError(sse)["message"].(string)
+		}
+		if mm["error"] != want {
 			t.Errorf("%q reads %q", mm["content"], mm["error"])
 		}
 	}
@@ -99,7 +106,7 @@ func TestAMessagePikoCannotStartForIsKeptAsNotSent(t *testing.T) {
 	if !strings.Contains(sse, "event: error") || !strings.Contains(sse, `"kind":"pwcode"`) || strings.Contains(sse, "fallback") {
 		t.Fatalf("not refused as before: %s", sse)
 	}
-	keptRefused(t, m, base, c.ID)
+	keptRefused(t, m, base, c.ID, sse)
 	if got := m.Conv.Get(c.ID); conversationEngine(got) != "" || got.PWCode != nil {
 		t.Errorf("the refusal chose the engine: %q %+v", conversationEngine(got), got.PWCode)
 	}
@@ -112,7 +119,7 @@ func TestAMessageWithNoModelCredentialIsKeptAsNotSent(t *testing.T) {
 	if !strings.Contains(sse, "No model credential.") || !strings.Contains(sse, `"kind":"credential"`) {
 		t.Fatalf("not refused as before: %s", sse)
 	}
-	keptRefused(t, m, base, c.ID)
+	keptRefused(t, m, base, c.ID, sse)
 	if len(gw.requests) != 0 {
 		t.Error("a model was called")
 	}
@@ -143,7 +150,7 @@ func TestAMessageAnOutsideHarnessRefusesIsKeptAsNotSent(t *testing.T) {
 		if !strings.Contains(sse, "Choose a model under the message box") {
 			t.Fatalf("not refused as before: %s", sse)
 		}
-		keptRefused(t, m, base, c.ID)
+		keptRefused(t, m, base, c.ID, sse)
 	})
 	t.Run("it is not this person's", func(t *testing.T) {
 		m, base, _ := withHarness(t, &fakeHarness{run: says("hi")})
@@ -282,4 +289,98 @@ func TestATurnWhoseToolsFailToBeginIsKeptAsNotSent(t *testing.T) {
 	if len(gw.requests) != 0 {
 		t.Error("a model was called")
 	}
+}
+
+// A refused message keeps the words its card had: read again (the chat
+// left and opened, the window closed), the turn's own message says why it
+// was refused, flagged install where piko is gone from this computer, so
+// the chat offers Install piko; not that it was stopped or interrupted.
+// Those its turn brought say they were not sent. Once Retry sends it,
+// the words go with the card.
+func TestARefusedMessageKeepsItsWords(t *testing.T) {
+	ownReads := func(t *testing.T, base, conv, want string, gone bool) {
+		t.Helper()
+		for _, mm := range reloaded(t, base, conv) {
+			switch mm["id"] {
+			case early:
+				if mm["error"] != conversations.NotSentNote || mm["install"] != nil {
+					t.Errorf("early zero reads %q %v", mm["error"], mm["install"])
+				}
+			case "u1":
+				if mm["error"] != want || (mm["install"] == true) != gone {
+					t.Errorf("alpha one reads %q, install %v; want %q", mm["error"], mm["install"], want)
+				}
+			}
+		}
+	}
+	one := func(conv string, extra map[string]any) map[string]any {
+		body := map[string]any{"conversationId": conv, "userMessageId": "u1", "model": "test-model",
+			"messages": []any{map[string]any{"role": "user", "content": "alpha one"}}}
+		for k, v := range extra {
+			body[k] = v
+		}
+		return body
+	}
+	t.Run("piko gone", func(t *testing.T) {
+		dir := t.TempDir()
+		m, base, _ := pwModuleOn(t, http.NotFoundHandler(), map[string]string{
+			"PW_CODE_SOCKET": dir + "/none.sock",
+			"PW_CLI":         dir + "/pw",
+		})
+		for _, body := range []func(string) map[string]any{
+			func(c string) map[string]any { return one(c, map[string]any{"newChatEngine": enginePWCode}) },
+			func(c string) map[string]any { return refusedBody(c, map[string]any{"newChatEngine": enginePWCode}) },
+		} {
+			c := m.Conv.Create(nil, "")
+			if sse := post(t, base, body(c.ID)); !strings.Contains(sse, `"pikoGone":true`) || !strings.Contains(sse, `"install":true`) {
+				t.Fatalf("not refused as before: %s", sse)
+			}
+			ownReads(t, base, c.ID, pwcode.PikoGone, true)
+		}
+	})
+	t.Run("piko not installed", func(t *testing.T) {
+		f, e := &fakePW{script: helloTurn}, &fakePW{script: helloTurn, model: "inference-server/lab/coder"}
+		m, base, _, _ := endpointOnlyBed(t, f, e, "", true)
+		pk := pikoinstall.Of(m.A)
+		pk.FindPW = func() string { return "" }
+		pk.Choose = nil
+		m.forgetPWCodeAvailability("")
+		c := m.Conv.Create(nil, "")
+		sse := post(t, base, one(c.ID, map[string]any{"engine": "pwcode", "model": "m"}))
+		said, _ := sseError(sse)["message"].(string)
+		if !strings.Contains(said, pikoNotInstalled) || !strings.Contains(sse, `"install":true`) {
+			t.Fatalf("not refused as before: %s", sse)
+		}
+		ownReads(t, base, c.ID, said, true)
+	})
+	t.Run("no model credential", func(t *testing.T) {
+		m, base, gw := noCredential(t)
+		c := m.Conv.Create(nil, "")
+		sse := post(t, base, one(c.ID, nil))
+		said, _ := sseError(sse)["message"].(string)
+		if !strings.HasPrefix(said, "No model credential.") {
+			t.Fatalf("not refused as before: %s", sse)
+		}
+		ownReads(t, base, c.ID, said, false)
+		withKey(t, m)
+		gw.load([]reply{text("Hello.")})
+		post(t, base, one(c.ID, nil))
+		for _, mm := range reloaded(t, base, c.ID) {
+			if mm["error"] != nil || mm["install"] != nil {
+				t.Errorf("%q reads %q after Retry", mm["content"], mm["error"])
+			}
+		}
+	})
+}
+
+// sseError is a stream's error event, nil for none.
+func sseError(sse string) map[string]any {
+	for _, block := range strings.Split(sse, "\n\n") {
+		if d, ok := strings.CutPrefix(block, "event: error\ndata: "); ok {
+			var out map[string]any
+			_ = json.Unmarshal([]byte(d), &out)
+			return out
+		}
+	}
+	return nil
 }

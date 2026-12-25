@@ -176,7 +176,7 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	ctx, in := r.Context(), h.Info()
 	// The engine was chosen by this rule too; here nothing gets past it.
 	if why := m.harnessBars(user(r), in.Name); why != "" {
-		m.keepRefused(r, convID, body)
+		m.keepRefused(r, convID, body, why, false)
 		res.event("error", reqbody.O("message", why, "kind", "harness"))
 		return nil
 	}
@@ -190,7 +190,7 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	// Refused before the harness has the turn: its messages are kept as
 	// not sent, with Retry.
 	fail := func(msg, kind string) error {
-		m.markRefused(convID, deref(body.UserMessageID), kept)
+		m.markRefused(convID, deref(body.UserMessageID), kept, msg, false)
 		res.event("error", reqbody.O("message", msg, "kind", kind))
 		return nil
 	}
@@ -251,7 +251,7 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 
 	token, err := m.issueHarnessChatToken(user(r), convID, in.ID)
 	if err != nil {
-		m.markRefused(convID, deref(body.UserMessageID), kept)
+		m.markRefused(convID, deref(body.UserMessageID), kept, "", false)
 		return err
 	}
 	self := m.mcpURLs(false)[0]
