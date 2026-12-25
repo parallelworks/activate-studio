@@ -86,3 +86,17 @@ func TestARetryKeepsAMessageAndTheStepsItsFailedReplyTook(t *testing.T) {
 		t.Errorf("read back: %v, want %s", got, want)
 	}
 }
+
+// The chats' list counts the messages the chat shows: not one sent again
+// whose copy the chat holds.
+func TestTheCountLeavesOutAMessageSentAgain(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir, dir, Hooks{})
+	s.RecordUserTurn("c1", "u1", "alpha", nil, "cy")
+	s.RecordUserTurn("c1", "u2", "bravo", nil, "cy")
+	s.RecordUserTurn("c1", "u3", "alpha", nil, "cy")
+	s.RetriedAs("c1", "u1", "u3")
+	if n := string(Summary(s.Get("c1"), true).Get("messageCount")); n != "2" {
+		t.Errorf("counted %s", n)
+	}
+}
