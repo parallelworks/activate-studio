@@ -465,26 +465,27 @@ func (s *Routes) loginCancel(w http.ResponseWriter, r *http.Request) (any, error
 /* ---- the platform API, for subscriptions ---- */
 
 // errOwnSignIn is call's answer to a platform that refused the credential
-// with requires_own_sign_in: it acts for the person (a workspace's, an
-// existing cluster agent's) and may not do this.
+// with requires_own_sign_in: it acts for the person and may not do this,
+// as connecting a ChatGPT plan.
 var errOwnSignIn = &apierr.Error{Status: http.StatusForbidden, Message: "Sign in yourself for this: the credential the Studio used acts for you, and ACTIVATE does not let it do this."}
 
 // ownSignIn runs a route's platform calls with key, and where the platform
 // answers that key needs the person's own sign-in, once more with the pw
-// CLI's own sign-in on a Studio one person uses (PW_API_KEY in the
-// environment comes before it otherwise). Refused still, it says where to
-// sign in: under Settings, Accounts where that sign-in is then asked with.
-func (s *Routes) ownSignIn(v *platform.Viewer, key string, run func(key string) (any, error)) (any, error) {
+// CLI's sign-in on a Studio one person uses, where that is the same user
+// and organization (platform.OwnSignIn). Refused still, it says where a
+// sign-in helps.
+func (s *Routes) ownSignIn(ctx context.Context, v *platform.Viewer, key string, run func(key string) (any, error)) (any, error) {
 	out, err := run(key)
 	if !errors.Is(err, errOwnSignIn) {
 		return out, err
 	}
-	if alt := s.p.OwnSignInKey(v, key); alt != "" {
+	alt, message := s.p.OwnSignIn(ctx, v, key, s.accountOf)
+	if alt != "" {
 		if out, err = run(alt); !errors.Is(err, errOwnSignIn) {
 			return out, err
 		}
 	}
-	return nil, platform.KbError(http.StatusForbidden, s.p.OwnSignInMessage(v, true))
+	return nil, platform.KbError(http.StatusForbidden, message)
 }
 
 // ownPlatformKey is the platform credential that is the person's own:
@@ -724,62 +725,60 @@ func (s *Routes) subscriptions(w http.ResponseWriter, r *http.Request) (any, err
 		return jsonv.NewObject("available", false, "reason", "Subscriptions connect to your own ACTIVATE account, which needs your platform token or platform API key here first."), nil
 	}
 	s.p.EnsureFreshAccess(5 * time.Second)
-	return s.ownSignIn(v, key, func(key string) (any, error) {
-		org, user, err := s.accountOf(r.Context(), key)
+	org, user, err := s.accountOf(r.Context(), key)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		wg                      sync.WaitGroup
+		integrations, providers []any
+		github                  any
+		ierr                    error
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		d, err := s.call(r.Context(), key, http.MethodGet, "/api/organizations/"+enc(org)+"/ai-integrations", nil)
 		if err != nil {
-			return nil, err
+			ierr = err
+			return
 		}
-		var (
-			wg                      sync.WaitGroup
-			integrations, providers []any
-			github                  any
-			ierr                    error
-		)
-		wg.Add(3)
-		go func() {
-			defer wg.Done()
-			d, err := s.call(r.Context(), key, http.MethodGet, "/api/organizations/"+enc(org)+"/ai-integrations", nil)
-			if err != nil {
-				ierr = err
-				return
-			}
-			if a := jsonv.Arr(jsonv.Path(d, "integrations")); a != nil {
-				integrations = a
-			} else if a, ok := d.([]any); ok && jsonv.Path(d, "integrations") == nil {
-				integrations = a
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			d, err := s.call(r.Context(), key, http.MethodGet, "/api/organizations/"+enc(org)+"/users/"+enc(user)+"/ai-providers", nil)
-			if err == nil {
-				providers, _ = d.([]any)
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			d, err := s.call(r.Context(), key, http.MethodGet, "/api/integrations/github/oauth/status", nil)
-			if err == nil {
-				github = d
-			}
-		}()
-		wg.Wait()
-		if ierr != nil {
-			return nil, ierr
+		if a := jsonv.Arr(jsonv.Path(d, "integrations")); a != nil {
+			integrations = a
+		} else if a, ok := d.([]any); ok && jsonv.Path(d, "integrations") == nil {
+			integrations = a
 		}
-		codex := offered(integrations, "codex-subscription")
-		copilot := offered(integrations, "github-copilot")
-		var gh any
-		if jsonv.Truthy(github) {
-			gh = jsonv.NewObject("linked", jsonv.Truthy(undefToNil(get(github, "username"))), "username", orNull(get(github, "username")),
-				"appConfigured", jsonv.Truthy(undefToNil(get(github, "appConfigured"))), "tokensAllowed", jsonv.Truthy(undefToNil(get(github, "tokensAllowed"))))
+	}()
+	go func() {
+		defer wg.Done()
+		d, err := s.call(r.Context(), key, http.MethodGet, "/api/organizations/"+enc(org)+"/users/"+enc(user)+"/ai-providers", nil)
+		if err == nil {
+			providers, _ = d.([]any)
 		}
-		return jsonv.NewObject(
-			"available", true, "user", user, "org", org,
-			"codex", jsonv.NewObject("offered", codex != nil, "providers", ofKind(providers, get(codex, "id"))),
-			"copilot", jsonv.NewObject("offered", copilot != nil, "providers", ofKind(providers, get(copilot, "id")), "github", gh),
-		), nil
-	})
+	}()
+	go func() {
+		defer wg.Done()
+		d, err := s.call(r.Context(), key, http.MethodGet, "/api/integrations/github/oauth/status", nil)
+		if err == nil {
+			github = d
+		}
+	}()
+	wg.Wait()
+	if ierr != nil {
+		return nil, ierr
+	}
+	codex := offered(integrations, "codex-subscription")
+	copilot := offered(integrations, "github-copilot")
+	var gh any
+	if jsonv.Truthy(github) {
+		gh = jsonv.NewObject("linked", jsonv.Truthy(undefToNil(get(github, "username"))), "username", orNull(get(github, "username")),
+			"appConfigured", jsonv.Truthy(undefToNil(get(github, "appConfigured"))), "tokensAllowed", jsonv.Truthy(undefToNil(get(github, "tokensAllowed"))))
+	}
+	return jsonv.NewObject(
+		"available", true, "user", user, "org", org,
+		"codex", jsonv.NewObject("offered", codex != nil, "providers", ofKind(providers, get(codex, "id"))),
+		"copilot", jsonv.NewObject("offered", copilot != nil, "providers", ofKind(providers, get(copilot, "id")), "github", gh),
+	), nil
 }
 
 var (
@@ -817,7 +816,7 @@ func (s *Routes) codex(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	n, _ := body.Get("name")
 	name := providerName(n, codexName, "chatgpt")
-	return s.ownSignIn(v, key, func(key string) (any, error) {
+	return s.ownSignIn(r.Context(), v, key, func(key string) (any, error) {
 		org, user, err := s.accountOf(r.Context(), key)
 		if err != nil {
 			return nil, err
@@ -902,7 +901,7 @@ func (s *Routes) codexPoll(w http.ResponseWriter, r *http.Request) (any, error) 
 	if key == "" {
 		return nil, platform.KbError(409, "No platform credential of your own.")
 	}
-	return s.ownSignIn(v, key, func(key string) (any, error) {
+	return s.ownSignIn(r.Context(), v, key, func(key string) (any, error) {
 		org, user, err := s.accountOf(r.Context(), key)
 		if err != nil {
 			return nil, err
@@ -942,26 +941,24 @@ func (s *Routes) copilot(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	n, _ := body.Get("name")
 	name := providerName(n, copilotName, "copilot")
-	return s.ownSignIn(v, key, func(key string) (any, error) {
-		org, user, err := s.accountOf(r.Context(), key)
-		if err != nil {
-			return nil, err
-		}
-		d, err := s.call(r.Context(), key, http.MethodGet, "/api/organizations/"+enc(org)+"/ai-integrations", nil)
-		if err != nil {
-			return nil, err
-		}
-		entry := offered(jsonv.Arr(jsonv.Path(d, "integrations")), "github-copilot")
-		if entry == nil {
-			return nil, platform.KbError(409, "This platform does not offer GitHub Copilot.")
-		}
-		p, err := s.call(r.Context(), key, http.MethodPost, "/api/organizations/"+enc(org)+"/users/"+enc(user)+"/ai-providers",
-			jsonv.NewObject("name", name, "catalogEntryId", get(entry, "id"), "displayName", "GitHub Copilot"))
-		if err != nil {
-			return nil, err
-		}
-		s.p.InvalidateProviderProbes()
-		return jsonv.NewObject("provider", jsonv.NewObject("name", coalesceOr(get(p, "name"), name),
-			"displayName", orNull(coalesce(get(p, "displayName"))), "account", orNull(coalesce(get(p, "accountLogin"))))), nil
-	})
+	org, user, err := s.accountOf(r.Context(), key)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.call(r.Context(), key, http.MethodGet, "/api/organizations/"+enc(org)+"/ai-integrations", nil)
+	if err != nil {
+		return nil, err
+	}
+	entry := offered(jsonv.Arr(jsonv.Path(d, "integrations")), "github-copilot")
+	if entry == nil {
+		return nil, platform.KbError(409, "This platform does not offer GitHub Copilot.")
+	}
+	p, err := s.call(r.Context(), key, http.MethodPost, "/api/organizations/"+enc(org)+"/users/"+enc(user)+"/ai-providers",
+		jsonv.NewObject("name", name, "catalogEntryId", get(entry, "id"), "displayName", "GitHub Copilot"))
+	if err != nil {
+		return nil, err
+	}
+	s.p.InvalidateProviderProbes()
+	return jsonv.NewObject("provider", jsonv.NewObject("name", coalesceOr(get(p, "name"), name),
+		"displayName", orNull(coalesce(get(p, "displayName"))), "account", orNull(coalesce(get(p, "accountLogin"))))), nil
 }

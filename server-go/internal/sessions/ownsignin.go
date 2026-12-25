@@ -1,93 +1,79 @@
 package sessions
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
+	"bytes"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
 
-// ErrOwnSignIn is List's answer where the platform refused the key with
-// requires_own_sign_in: it acts for the person (a workspace's, an existing
-// cluster agent's) and may not do this. A caller that cannot ask again
-// with another credential says it as it is.
-var ErrOwnSignIn = platform.KbError(http.StatusForbidden, "Do this in ACTIVATE in your browser, signed in yourself: the credential the Studio used acts for you, and ACTIVATE does not let it do this.")
+// ownSignInTransport is how a desktop's socket and logs reach the platform
+// for r, with key. ACTIVATE refuses a desktop on the person's workspace to
+// a credential a cluster's agent holds for them (requires_own_sign_in);
+// the request is then sent once more, at once, with the pw CLI's sign-in
+// where that is the same user and organization (platform.OwnSignIn). A
+// request that is still refused carries what to say to refusedForOwnSignIn.
+// Neither request has a body, so the second is the first's copy.
+func (s *Routes) ownSignInTransport(r *http.Request, key string) http.RoundTripper {
+	return &ownSignInTrip{s: s, r: r, key: key, base: s.desktopTransport()}
+}
 
-// actsForFor is how long a key a desktop was refused for is passed over
-// for the pw CLI's own sign-in.
-const actsForFor = time.Hour
+type ownSignInTrip struct {
+	s    *Routes
+	r    *http.Request
+	key  string
+	base http.RoundTripper
+}
 
-// listOwn is List with key, and where the platform answers that key
-// needs the person's own sign-in, or a desktop was refused for it so, with
-// the pw CLI's own sign-in on a Studio one person uses
-// (platform.OwnSignInKey). It gives the key the list was read with.
-func (s *Routes) listOwn(r *http.Request, key string) ([]*SessionRow, string, error) {
-	if s.refusedBefore(key) {
-		if v, err := s.viewer(r); err == nil {
-			if alt := s.p.OwnSignInKey(v, key); alt != "" {
-				key = alt
-			}
-		}
+// ownSignInSaid is the header a still-refused answer carries its message
+// in, from the transport to refusedForOwnSignIn; it never leaves the
+// Studio, since neither passes a refused answer's headers on.
+const ownSignInSaid = "X-Studio-Own-Sign-In"
+
+func (t *ownSignInTrip) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := t.base.RoundTrip(req)
+	if err != nil || !refused(res) {
+		return res, err
 	}
-	rows, err := List(r.Context(), s.p, key)
-	if !errors.Is(err, ErrOwnSignIn) {
-		return rows, key, err
-	}
-	v, verr := s.viewer(r)
+	v, verr := t.s.viewer(t.r)
 	if verr != nil {
-		return nil, key, verr
+		v = nil
 	}
-	if alt := s.p.OwnSignInKey(v, key); alt != "" {
-		if rows, err = List(r.Context(), s.p, alt); !errors.Is(err, ErrOwnSignIn) {
-			return rows, alt, err
+	alt, message := t.s.p.OwnSignIn(req.Context(), v, t.key, platform.Account(t.s.p.Origin()))
+	if alt != "" && req.Body == nil {
+		again := req.Clone(req.Context())
+		again.Header.Set("Authorization", "Bearer "+alt)
+		if res2, err := t.base.RoundTrip(again); err == nil {
+			if !refused(res2) {
+				res.Body.Close()
+				return res2, nil
+			}
+			res2.Body.Close()
 		}
 	}
-	return nil, key, platform.KbError(http.StatusForbidden, s.p.OwnSignInMessage(v, true))
+	res.Header.Set(ownSignInSaid, message)
+	return res, nil
+}
+
+// refused is whether res is ACTIVATE's requires_own_sign_in. It reads at
+// most 16 KB of a 403's body and puts it back.
+func refused(res *http.Response) bool {
+	if res.StatusCode != http.StatusForbidden {
+		return false
+	}
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 16<<10))
+	res.Body.Close()
+	res.Body = io.NopCloser(bytes.NewReader(b))
+	return platform.NeedsOwnSignIn(res.StatusCode, b)
 }
 
 // refusedForOwnSignIn is the relay's error for a desktop the platform
-// refused key for with requires_own_sign_in, which it notes so the next
-// open asks with the person's own sign-in; nil for any other answer.
-func (s *Routes) refusedForOwnSignIn(r *http.Request, key string, res *http.Response) error {
-	if res.StatusCode != http.StatusForbidden {
-		return nil
+// refused with requires_own_sign_in to every credential it was sent with;
+// nil for any other answer.
+func refusedForOwnSignIn(res *http.Response) error {
+	if said := res.Header.Get(ownSignInSaid); res.StatusCode == http.StatusForbidden && said != "" {
+		return &upstreamError{http.StatusForbidden, said}
 	}
-	b, _ := io.ReadAll(io.LimitReader(res.Body, 16<<10))
-	if !platform.NeedsOwnSignIn(res.StatusCode, b) {
-		return nil
-	}
-	s.noteRefused(key)
-	v, _ := s.viewer(r)
-	return &upstreamError{http.StatusForbidden, s.p.OwnSignInMessage(v, true)}
-}
-
-func keyHash(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:])
-}
-
-func (s *Routes) noteRefused(key string) {
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k, at := range s.actsFor {
-		if now.Sub(at) > actsForFor {
-			delete(s.actsFor, k)
-		}
-	}
-	if s.actsFor == nil {
-		s.actsFor = map[string]time.Time{}
-	}
-	s.actsFor[keyHash(key)] = now
-}
-
-func (s *Routes) refusedBefore(key string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	at, ok := s.actsFor[keyHash(key)]
-	return ok && time.Since(at) <= actsForFor
+	return nil
 }

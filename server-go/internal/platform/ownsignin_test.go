@@ -1,6 +1,10 @@
 package platform
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -23,48 +27,89 @@ func TestNeedsOwnSignInIsTheCode(t *testing.T) {
 	}
 }
 
-// Where to sign in: under Settings, Accounts where the sign-in made there
-// is the one the Studio then asks with, else in ACTIVATE itself.
-func TestTheRefusalSaysWhereASignInHelps(t *testing.T) {
-	env := map[string]string{}
-	p := New(Options{IndexBase: t.TempDir(), Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
-	here := func(v *Viewer, asksAgain bool) bool {
-		return strings.HasPrefix(p.OwnSignInMessage(v, asksAgain), "Sign in yourself for this, under Settings, Accounts:")
+// accounts is an AccountOf over a fixed table; a key not in it is of no
+// known account.
+func accounts(people map[string][2]string) AccountOf {
+	return func(_ context.Context, key string) (string, string, error) {
+		if who, ok := people[key]; ok {
+			return who[1], who[0], nil
+		}
+		return "", "", errors.New("no person's credential")
 	}
-	one := &Viewer{}
-	if !here(one, true) || here(one, false) {
-		t.Error("one person's Studio: Settings, Accounts only where the route asks again with the pw CLI's sign-in")
+}
+
+// onePersonsStudio is a Studio of one whose pw CLI holds key for the
+// gateway's platform ("" for no sign-in).
+func onePersonsStudio(t *testing.T, cliKey string) (*Platform, map[string]string) {
+	creds := t.TempDir()
+	env := map[string]string{"PW_GATEWAY_URL": "https://platform.example/api/openai/v1", "PW_CREDENTIALS_DIR": creds}
+	if cliKey != "" {
+		os.WriteFile(filepath.Join(creds, "credentials"), []byte(`{"identities":{"mine":{"apikey":"`+cliKey+`","server":"platform.example"}},"currentIdentity":"mine"}`), 0o600)
+	}
+	return New(Options{IndexBase: t.TempDir(), Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }}), env
+}
+
+const signInHere = "Sign in yourself for this, under Settings, Accounts:"
+
+// On one person's Studio, asked again with the pw CLI's sign-in only where
+// it is the same user and organization as the credential refused; never
+// with somebody else's, nor with the refused credential itself.
+func TestOwnSignInAsksAgainOnlyAsTheSamePerson(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name, cli string
+		people    map[string][2]string
+		alt       string
+		here      bool
+	}{
+		{"the same person", "cli-key", map[string][2]string{"refused": {"alex", "org-a"}, "cli-key": {"alex", "org-a"}}, "cli-key", true},
+		{"another user", "cli-key", map[string][2]string{"refused": {"alex", "org-a"}, "cli-key": {"sam", "org-a"}}, "", true},
+		{"another organization", "cli-key", map[string][2]string{"refused": {"alex", "org-a"}, "cli-key": {"alex", "org-b"}}, "", true},
+		{"the pw CLI's of no known account", "cli-key", map[string][2]string{"refused": {"alex", "org-a"}}, "", true},
+		{"the refused of no known account", "cli-key", map[string][2]string{"cli-key": {"alex", "org-a"}}, "", false},
+		{"no pw CLI sign-in", "", map[string][2]string{"refused": {"alex", "org-a"}}, "", true},
+		{"the pw CLI's is the one refused", "refused", map[string][2]string{"refused": {"alex", "org-a"}}, "", true},
+	} {
+		p, _ := onePersonsStudio(t, c.cli)
+		alt, msg := p.OwnSignIn(ctx, &Viewer{}, "refused", accounts(c.people))
+		if alt != c.alt || strings.HasPrefix(msg, signInHere) != c.here {
+			t.Errorf("%s: asked again with %q, said %q", c.name, alt, msg)
+		}
+	}
+}
+
+// On a Studio several people use, never asked again (the person's own
+// sign-in already comes first); Settings, Accounts where a sign-in made
+// there would be used, else ACTIVATE in the browser.
+func TestTheRefusalOnASharedStudioSaysWhereASignInHelps(t *testing.T) {
+	ctx := context.Background()
+	p, env := onePersonsStudio(t, "cli-key")
+	same := accounts(map[string][2]string{"refused": {"alex", "org-a"}, "cli-key": {"alex", "org-a"}})
+	here := func(v *Viewer) bool {
+		alt, msg := p.OwnSignIn(ctx, v, "refused", same)
+		if alt != "" {
+			t.Errorf("a shared Studio asked again with %q", alt)
+		}
+		return strings.HasPrefix(msg, signInHere)
 	}
 	shared := &Viewer{AuthEnabled: true, User: &User{ID: "u1"}}
-	if here(shared, true) {
+	if here(shared) {
 		t.Error("a shared Studio that keeps no personal sign-ins")
 	}
 	p.SignInKey = func(string) string { return "" }
-	if !here(shared, true) || !here(shared, false) {
+	if !here(shared) {
 		t.Error("a shared Studio that keeps the person's own sign-in, which they have not made")
 	}
 	shared.SignIn = "theirs"
-	if here(shared, true) {
+	if here(shared) {
 		t.Error("a person whose own sign-in was what the platform refused")
 	}
 	env["DISABLE_PERSONAL_KEYS"] = "1"
 	shared.SignIn = ""
-	if here(shared, true) {
+	if here(shared) {
 		t.Error("personal credentials off")
 	}
-}
-
-// Asked again with the pw CLI's sign-in on one person's Studio only, and
-// never with the credential refused.
-func TestOwnSignInKeyIsThePwCLIsOnAStudioOfOne(t *testing.T) {
-	p := New(Options{IndexBase: t.TempDir(), Home: t.TempDir(), LookupEnv: func(string) (string, bool) { return "", false }})
-	if k := p.OwnSignInKey(&Viewer{AuthEnabled: true, User: &User{ID: "u1"}}, "refused"); k != "" {
-		t.Errorf("a shared Studio asked again with %q", k)
-	}
-	if k := p.OwnSignInKey(nil, "refused"); k != "" {
-		t.Errorf("no viewer: %q", k)
-	}
-	if k := p.OwnSignInKey(&Viewer{}, "refused"); k != "" {
-		t.Errorf("no pw CLI sign-in: %q", k)
+	if alt, msg := p.OwnSignIn(ctx, nil, "refused", same); alt != "" || strings.HasPrefix(msg, signInHere) {
+		t.Errorf("no viewer: %q %q", alt, msg)
 	}
 }

@@ -25,10 +25,10 @@ type desktopFixture struct {
 	*fixture
 	viewer   *platform.Viewer
 	upstream string // how a desktop socket answers: "" upgrades
-	// actsFor is a key the platform refuses with requires_own_sign_in, on
-	// the desktop socket, or on the session list too where listToo.
+	// actsFor is a key the platform refuses a desktop to with
+	// requires_own_sign_in, as ACTIVATE does a cluster agent's credential
+	// for a desktop on the person's workspace.
 	actsFor string
-	listToo bool
 	mu      sync.Mutex
 	seen    []*http.Request
 }
@@ -43,16 +43,20 @@ func newDesktopFixture(t *testing.T) *desktopFixture {
 	}
 	listed := f.platform.Config.Handler
 	f.platform.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if who, ok := desktopPeople[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]; ok && strings.HasPrefix(r.URL.Path, "/api/auth/whoami") {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/api/auth/whoami" {
+				io.WriteString(w, `"user:`+who[0]+`"`)
+			} else {
+				io.WriteString(w, `"`+who[1]+`"`)
+			}
+			return
+		}
 		if r.URL.Path == "/api/sessions" {
 			// Each key lists its own account's sessions; the deployment
 			// key is alex's.
 			owner := map[string]string{"Bearer alex-own-key": "alex", "Bearer deploy-key": "alex", "Bearer cli-own-key": "alex", "Bearer sam-own-key": "sam"}[r.Header.Get("Authorization")]
 			f.mu.Lock()
-			if f.listToo && r.Header.Get("Authorization") == "Bearer "+f.actsFor {
-				f.mu.Unlock()
-				ownSignInRefusal(w)
-				return
-			}
 			f.auth = append(f.auth, r.Header.Get("Authorization"))
 			var mine []map[string]any
 			for _, s := range f.sessions {
@@ -393,42 +397,93 @@ func TestDesktopKeyNeverFallsBackForAPerson(t *testing.T) {
 }
 
 // ownSignInRefusal is ACTIVATE's answer to a credential that acts for the
-// person (a workspace's, an existing cluster agent's) where it may not.
+// person where it may not.
 func ownSignInRefusal(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(http.StatusForbidden)
 	io.WriteString(w, `{"code":"requires_own_sign_in","status":403,"title":"Needs your own sign-in","detail":"A workload acting for you can't do this."}`)
 }
 
-// signInCLI is the person signing the pw CLI in under Settings, Accounts:
-// it keeps their own sign-in for the platform's host.
-func (f *desktopFixture) signInCLI() {
+// desktopPeople is whose each credential is (user, organization).
+var desktopPeople = map[string][2]string{
+	"alex-own-key": {"alex", "org-a"}, "deploy-key": {"alex", "org-a"}, "cli-own-key": {"alex", "org-a"},
+	"sam-own-key": {"sam", "org-a"}, "cli-sam-key": {"sam", "org-a"}, "cli-alex-b-key": {"alex", "org-b"},
+}
+
+// signInCLI is the pw CLI holding key for the platform's host, as signing
+// in under Settings, Accounts leaves it.
+func (f *desktopFixture) signInCLI(key string) {
 	host := strings.TrimPrefix(f.platform.URL, "http://")
 	os.MkdirAll(f.creds, 0o700)
-	os.WriteFile(filepath.Join(f.creds, "credentials"), []byte(`{"identities":{"mine":{"apikey":"cli-own-key","server":"`+host+`"}},"currentIdentity":"mine"}`), 0o600)
+	os.WriteFile(filepath.Join(f.creds, "credentials"), []byte(`{"identities":{"mine":{"apikey":"`+key+`","server":"`+host+`"}},"currentIdentity":"mine"}`), 0o600)
+}
+
+// logs is alex's desktop's logs through the relay.
+func (f *desktopFixture) logs() (int, map[string]any) {
+	var body map[string]any
+	st := f.get("/api/session-desktop/alex/desk/logs", &body)
+	return st, body
+}
+
+// authsSeen is the credentials the platform got for desktops, in order.
+func (f *desktopFixture) authsSeen() []string {
+	var out []string
+	for _, r := range f.upstreamSeen() {
+		out = append(out, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	}
+	return out
 }
 
 // On a Studio one person uses whose deployment key acts for them, the
 // platform refuses it a desktop: the relay says to sign in under Settings,
-// Accounts, and once they have, opens the desktop with the pw CLI's own
-// sign-in, though the deployment key still comes first elsewhere.
+// Accounts. Once they have, the same open is refused to the deployment key
+// and sent again at once with the pw CLI's sign-in, which opens it; the
+// logs the same.
 func TestADesktopRefusedToACredentialActingForThePersonOpensWithTheirOwnSignIn(t *testing.T) {
-	for _, listToo := range []bool{false, true} {
+	f := newDesktopFixture(t)
+	f.viewer = &platform.Viewer{}
+	f.actsFor = "deploy-key"
+	res, _, _ := f.dial("/api/session-desktop/alex/desk/websockify", "")
+	if msg := errorOf(res); res.StatusCode != http.StatusForbidden || !strings.HasPrefix(msg, "Sign in yourself for this, under Settings, Accounts:") {
+		t.Fatalf("refused: %s %q", res.Status, msg)
+	}
+	if st, body := f.logs(); st != http.StatusForbidden || !strings.HasPrefix(fmt.Sprint(body["error"]), "Sign in yourself for this, under Settings, Accounts:") {
+		t.Fatalf("logs refused: %d %v", st, body)
+	}
+	f.signInCLI("cli-own-key")
+	res, _, _ = f.dial("/api/session-desktop/alex/desk/websockify", "")
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("signed in: %s %q", res.Status, errorOf(res))
+	}
+	if st, body := f.logs(); st != http.StatusOK || body["xvnc"] != "Xvnc ready" {
+		t.Fatalf("logs, signed in: %d %v", st, body)
+	}
+	if got, want := strings.Join(f.authsSeen(), " "), "deploy-key deploy-key deploy-key cli-own-key deploy-key cli-own-key"; got != want {
+		t.Errorf("sent with %q, want %q", got, want)
+	}
+}
+
+// The pw CLI there is signed in as somebody else (another user, or the
+// same user in another organization): the desktop and its logs are never
+// asked for with that credential, and the answer says to sign in under
+// Settings, Accounts.
+func TestAnotherPersonsSignInNeverOpensThisPersonsDesktop(t *testing.T) {
+	for _, other := range []string{"cli-sam-key", "cli-alex-b-key"} {
 		f := newDesktopFixture(t)
 		f.viewer = &platform.Viewer{}
-		f.actsFor, f.listToo = "deploy-key", listToo
+		f.actsFor = "deploy-key"
+		f.signInCLI(other)
 		res, _, _ := f.dial("/api/session-desktop/alex/desk/websockify", "")
 		if msg := errorOf(res); res.StatusCode != http.StatusForbidden || !strings.HasPrefix(msg, "Sign in yourself for this, under Settings, Accounts:") {
-			t.Fatalf("list refused too %v: %s %q", listToo, res.Status, msg)
+			t.Fatalf("%s: %s %q", other, res.Status, msg)
 		}
-		f.signInCLI()
-		res, _, _ = f.dial("/api/session-desktop/alex/desk/websockify", "")
-		if res.StatusCode != http.StatusSwitchingProtocols {
-			t.Fatalf("list refused too %v, signed in: %s %q", listToo, res.Status, errorOf(res))
+		if st, _ := f.logs(); st != http.StatusForbidden {
+			t.Fatalf("%s logs: %d", other, st)
 		}
-		seen := f.upstreamSeen()
-		if got := seen[len(seen)-1].Header.Get("Authorization"); got != "Bearer cli-own-key" {
-			t.Errorf("list refused too %v: opened with %q", listToo, got)
+		for _, k := range f.authsSeen() {
+			if k != "deploy-key" {
+				t.Fatalf("%s: a desktop was asked for with %q", other, k)
+			}
 		}
 	}
 }
