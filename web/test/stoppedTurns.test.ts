@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import type { ChatMessage } from '@parallelworks/ui/ai'
-import { awaitsReply, endsStopped, lastTyped, STOPPED_ROW, stoppedTurnsOf, useKeptRecall, useStopSeen, withoutTaken, withStopped } from '../src/pwcode/session/stoppedTurns'
+import { endsStopped, STOPPED_ROW, stopDrawn, stopNoteOf, stoppedTurnsOf, useKeptRecall, withoutStopped, withStopped } from '../src/pwcode/session/stoppedTurns'
 
 const PIKO = 'piko · inference-server/stand/bed-coder'
 const msg = (id: string, role: string, content: string, parentId: string | null, more = {}) => ({ id, role, content, parentId, ...more })
@@ -74,6 +74,17 @@ describe("the record's turns stopped before piko's first word", () => {
   })
 })
 
+describe('a turn stopped before its first word that the record keeps only in part', () => {
+  it('is not drawn from the record where its words name a picture or a paste', () => {
+    const record = [
+      asked('u1', 'Look at this [Image #1]', 'm1'), answer('a1', 'Stopped.', 'u1'),
+      asked('u2', '[Image #2]', 'm2', 'a1'), answer('a2', 'Stopped.', 'u2'),
+      asked('u3', 'Read it\n\n[Pasted text #1 +20 lines]', 'm3', 'a2'), answer('a3', 'Stopped.', 'u3'),
+    ]
+    expect(stoppedTurnsOf(record)).toEqual([])
+  })
+})
+
 describe('a stop seen in the feed', () => {
   it('is a done or an error that says the turn was stopped', () => {
     expect(endsStopped({ type: 'done', interrupted: true })).toBe(true)
@@ -83,18 +94,36 @@ describe('a stop seen in the feed', () => {
     expect(endsStopped({ type: 'error', content: 'model refused' })).toBe(false)
   })
 
-  it("notes the view's last message of the person's as typed", () => {
+  it("notes the view's last message of the person's as typed, and whether it holds a picture or a paste", () => {
     const carried = 'In this conversation since your last reply:\n\nStudio: hi\n\nThe person\'s new message:\n\nCount them'
-    expect(lastTyped(view(['u1', 'user', 'one'], ['a1', 'assistant', 'One.'], ['u2', 'user', carried]))).toBe('Count them')
-    expect(lastTyped([])).toBeNull()
+    expect(stopNoteOf(view(['u:m1', 'user', 'one'], ['a1', 'assistant', 'One.'], ['u:m2', 'user', carried]))).toEqual({ id: 'u:m2', words: 'Count them', carries: false })
+    expect(stopNoteOf(view(['u:m2', 'user', 'Look at this [Image #1]']))?.carries).toBe(true)
+    expect(stopNoteOf(view(['u:m2', 'user', '[Image #1]']))?.carries).toBe(true)
+    expect(stopNoteOf(view(['u:m2', 'user', 'Read it\n\n[Pasted text #1 +20 lines]']))?.carries).toBe(true)
+    expect(stopNoteOf([{ id: 'u:m2', role: 'user', content: 'Look', parts: [{ kind: 'image', images: [] }] } as unknown as ChatMessage])?.carries).toBe(true)
+    expect(stopNoteOf([])).toBeNull()
   })
 
-  it('lets go of that message only, once, as a take answers: what else waits comes back', () => {
-    const taken = [{ text: 'queued words' }, { text: 'Count them', shown: false }, { text: 'Count them', shown: false }]
-    expect(withoutTaken(taken, 'Count them')).toEqual([{ text: 'queued words' }, { text: 'Count them', shown: false }])
+  it('is drawn by the record where it holds the turn by its id in the view, else by its words as its last such turn', () => {
+    const record = [asked('u1', 'one', 'm1'), answer('a1', 'One.', 'u1'), asked('u2', 'two', 'm2', 'a1'), answer('a2', 'Stopped.', 'u2')]
+    const turns = stoppedTurnsOf(record)
+    expect(stopDrawn(turns, { id: 'u:m2', words: 'two', carries: false })).toBe(true)
+    expect(stopDrawn(turns, { id: 'u:m9', words: 'two', carries: false })).toBe(false)
+    expect(stopDrawn(turns, { id: 'local-1', words: 'two', carries: false })).toBe(true)
+    expect(stopDrawn(turns, { id: 'local-1', words: 'three', carries: false })).toBe(false)
+    expect(stopDrawn([], { id: 'u:m2', words: 'two', carries: false })).toBe(false)
+  })
+
+  it('lets go of what a stop gave back only, once, as a take answers: what else waits comes back', () => {
+    // piko marks what a stop gave back not shown; one withdrawn from the
+    // queue has no mark, whatever its words.
+    const taken = [{ text: 'continue' }, { text: 'Count them [Pasted text #1 +20 lines]', shown: false }, { text: 'later', shown: false }]
+    expect(withoutStopped(taken)).toEqual([{ text: 'continue' }, { text: 'later', shown: false }])
+    const queued = [{ text: 'continue' }]
+    expect(withoutStopped(queued)).toBe(queued)
     // A failed turn's message still drawn where it was sent is not it.
     const failed = [{ text: 'Count them', shown: true }]
-    expect(withoutTaken(failed, 'Count them')).toBe(failed)
+    expect(withoutStopped(failed)).toBe(failed)
   })
 })
 
@@ -102,38 +131,20 @@ describe("the composer's recall around a stop", () => {
   type Taken = { text: string; shown?: boolean }
   function composer(waiting: Taken[][]) {
     const recall = { available: true, take: async () => waiting.shift() ?? [], placed: undefined }
-    const shown = view(['u1', 'user', 'Count them'])
-    return renderHook(() => {
-      const seen = useStopSeen(() => {}, shown)
-      return { onEvent: seen.onEvent, recall: useKeptRecall(recall as never, seen.stopped) }
-    })
+    return renderHook(() => useKeptRecall(recall as never))
   }
 
-  it("gives back a message waiting with the stopped one's words as a Stop takes it, and lets go of the stopped one only", async () => {
-    // A message queued with the same words comes back as Stop takes back
-    // what waits, before the stop is seen; then the stopped one is given back.
-    const { result } = composer([[{ text: 'Count them' }], [{ text: 'Count them', shown: false }]])
-    expect(await result.current.recall.take()).toEqual([{ text: 'Count them' }])
-    act(() => { result.current.onEvent({ type: 'done', interrupted: true } as never) })
-    expect(await result.current.recall.take()).toEqual([])
-  })
-
-  it('lets go of the stopped one where it comes back with what else waits, and of nothing once the next turn starts', async () => {
-    const { result } = composer([[{ text: 'Count them', shown: false }, { text: 'Count them' }], [{ text: 'Count them', shown: false }]])
-    act(() => { result.current.onEvent({ type: 'done', interrupted: true } as never) })
-    expect(await result.current.recall.take()).toEqual([{ text: 'Count them' }])
-    act(() => { result.current.onEvent({ type: 'done', interrupted: true } as never) })
-    act(() => { result.current.onEvent({ type: 'turn_start' } as never) })
+  it('gives back all that waits, until told to let go of what the stop gave back, for one take', async () => {
+    const { result } = composer([[{ text: 'continue' }], [{ text: 'continue' }, { text: 'Count them', shown: false }], [{ text: 'Count them', shown: false }]])
+    expect(await result.current.recall.take()).toEqual([{ text: 'continue' }])
+    act(() => { result.current.letGoNext() })
+    expect(await result.current.recall.take()).toEqual([{ text: 'continue' }])
     expect(await result.current.recall.take()).toEqual([{ text: 'Count them', shown: false }])
   })
-})
 
-describe('the record read again after a stop', () => {
-  it("is read until its last message of the person's has a reply", () => {
-    const m = (id: string, role: 'user' | 'assistant', parentId?: string) => ({ id, role, content: 'x', parentId }) as unknown as ChatMessage
-    expect(awaitsReply([m('u1', 'user'), m('a1', 'assistant', 'u1'), m('u2', 'user', 'a1')])).toBe(true)
-    expect(awaitsReply([m('u1', 'user'), m('a1', 'assistant', 'u1'), m('u2', 'user', 'a1'), m('a2', 'assistant', 'u2')])).toBe(false)
-    expect(awaitsReply([m('u1', 'user'), m('a1', 'assistant', 'u1'), m('note-1', 'user')])).toBe(false)
-    expect(awaitsReply(undefined)).toBe(false)
+  it('lets go of nothing withdrawn from the queue with the running turn\'s words, where the stop gave nothing back', async () => {
+    const { result } = composer([[{ text: 'continue' }]])
+    act(() => { result.current.letGoNext() })
+    expect(await result.current.recall.take()).toEqual([{ text: 'continue' }])
   })
 })

@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { usePwCodeComposer } from '@parallelworks/piko'
 import type { ChatMessage } from '@parallelworks/ui/ai'
 import { EARLIER, typedPart } from '../carried'
@@ -60,10 +60,11 @@ export function stoppedTurnsOf(messages: readonly unknown[] | undefined): Stoppe
   const before: string[] = []
   all.forEach((x, at) => {
     if (!isOwn(x)) return
-    const reply = typeof x.pikoMessage === 'string' && x.pikoMessage ? stoppedReply(all, at) : null
+    const text = typeof x.content === 'string' ? x.content : ''
+    const reply = typeof x.pikoMessage === 'string' && x.pikoMessage && !CARRIED.test(text) ? stoppedReply(all, at) : null
     if (reply) {
       out.push({
-        message: { id: x.id, text: typeof x.content === 'string' ? x.content : '', timestamp: stamp(x.timestamp) },
+        message: { id: x.id, text, timestamp: stamp(x.timestamp) },
         reply: { id: reply.id, timestamp: stamp(reply.timestamp) },
         own: viewIds(x),
         before: [...before],
@@ -118,75 +119,151 @@ export function endsStopped(ev: { type: string; interrupted?: unknown; content?:
   return ev.type === 'error' && (!!ev.interrupted || (typeof ev.content === 'string' && /context canceled$/.test(ev.content)))
 }
 
+// What a message's words name that the chat's record does not keep: a
+// picture sent with it, or a paste piko's daemon saved (piko's and the
+// composer's placeholders). Such a message is never drawn from the record.
+const CARRIED = /\[Image #\d+\]|\[Pasted text #\d+[^\]]*\]/
+
 const wordsOf = (m: ChatMessage): string =>
   typeof m.content === 'string' && m.content ? m.content : (m.parts ?? []).flatMap(p => (p.kind === 'text' ? [p.text] : [])).join('')
 
-/** The words of the view's last message of the person's, as typed. */
-export function lastTyped(messages: readonly ChatMessage[] | undefined): string | null {
+/** The turn a stop ended, as the view drew its message as the stop came:
+ *  its id there, its words as typed, and whether it holds more than the
+ *  record keeps of it (a picture or a paste). */
+export interface StopNote { id?: string; words: string; carries: boolean }
+
+/** The note of the view's last message of the person's as a stop comes. */
+export function stopNoteOf(messages: readonly ChatMessage[] | undefined): StopNote | null {
   for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
     const m = messages![i]!
-    if (m.role === 'user') return typedPart(wordsOf(m)).trim()
+    if (m.role !== 'user') continue
+    const words = wordsOf(m)
+    const pictures = !!m.attachments?.length || (m.parts ?? []).some(p => p.kind === 'image')
+    return { id: m.id, words: typedPart(words).trim(), carries: pictures || CARRIED.test(words) }
   }
   return null
 }
 
-/** What a take answers, less the first message not drawn where it was sent
- *  that reads `words`; the list itself where none does. */
-export function withoutTaken<T extends Taken>(taken: T[], words: string): T[] {
-  const at = taken.findIndex(m => !m.shown && m.text.trim() === words)
+/** Whether the record draws the turn a stop ended: by the id piko's view
+ *  gave its message, else, where the view had none of piko's yet, the
+ *  record's last such turn with its words. */
+export function stopDrawn(turns: readonly StoppedTurn[], stop: StopNote): boolean {
+  if (stop.id?.startsWith('u:')) return turns.some(t => t.own.includes(stop.id!))
+  const last = turns.at(-1)
+  return !!last && last.message.text.trim() === stop.words
+}
+
+/** The session's feed handler, noting a stop as it comes (`onStop` with
+ *  the note of the turn it ended), and that the next turn began (null). */
+export function useStopSeen<E extends { type: string }>(onEvent: (ev: E) => void, messages: readonly ChatMessage[] | undefined, onStop: (note: StopNote | null) => void) {
+  const shown = useRef(messages)
+  shown.current = messages
+  const told = useRef(onStop)
+  told.current = onStop
+  return useCallback((ev: E) => {
+    if (endsStopped(ev as E & { interrupted?: unknown; content?: unknown })) told.current(stopNoteOf(shown.current))
+    else if (ev.type === 'user_message' || ev.type === 'turn_start') told.current(null)
+    onEvent(ev)
+  }, [onEvent])
+}
+
+/** What a take answers, less the first message a stop gave back (piko marks
+ *  those not shown; one withdrawn from the queue has no such mark); the
+ *  list itself where there is none. */
+export function withoutStopped<T extends Taken>(taken: T[]): T[] {
+  const at = taken.findIndex(m => m.shown === false)
   return at < 0 ? taken : taken.filter((_, i) => i !== at)
 }
 
-/**
- * The session's feed handler, for a turn stopped before piko's first word:
- * the message piko gives back, which the chat keeps, is not to come back
- * into the box, in the window that stopped it or in the one that sent it.
- * Seeing the stop notes the words of the view's last message of the
- * person's, as the view still draws it then (`stopped`), until the next
- * turn; `onStop` is told, so the record is read until it holds the turn's
- * reply.
- */
-export function useStopSeen<E extends { type: string }>(onEvent: (ev: E) => void, messages: readonly ChatMessage[] | undefined, onStop?: () => void) {
-  const shown = useRef(messages)
-  shown.current = messages
-  const stopped = useRef<string | null>(null)
-  const told = useRef(onStop)
-  told.current = onStop
-  const handle = useCallback((ev: E) => {
-    if (endsStopped(ev as E & { interrupted?: unknown; content?: unknown })) {
-      stopped.current = lastTyped(shown.current)
-      told.current?.()
-    } else if (ev.type === 'user_message' || ev.type === 'turn_start') {
-      stopped.current = null
-    }
-    onEvent(ev)
-  }, [onEvent])
-  return { onEvent: handle, stopped }
-}
-
-/** The composer's recall, where the next take after a stop lets go of the
- *  message it stopped (useStopSeen): the rest comes back as ever. */
-export function useKeptRecall(recall: Recall, stopped: RefObject<string | null>): Recall {
-  return useMemo<Recall>(() => ({
+/** The composer's recall, and `letGoNext`, which has its next take let go
+ *  of the message a stop gave back (withoutStopped): the rest comes back
+ *  as ever. */
+export function useKeptRecall(recall: Recall): { recall: Recall; letGoNext: () => void } {
+  const armed = useRef(false)
+  const kept = useMemo<Recall>(() => ({
     ...recall,
     take: async () => {
       const taken = await recall.take()
-      const words = stopped.current
-      if (words === null) return taken
-      const left = withoutTaken(taken, words)
-      if (left !== taken) stopped.current = null
-      return left
+      if (!armed.current) return taken
+      armed.current = false
+      return withoutStopped(taken)
     },
-  }), [recall, stopped])
+  }), [recall])
+  const letGoNext = useCallback(() => { armed.current = true }, [])
+  return { recall: kept, letGoNext }
 }
 
-/** Whether the record's last message of the person's has no reply yet. */
-export function awaitsReply(messages: readonly ChatMessage[] | undefined): boolean {
-  const all = messages ?? []
-  for (let i = all.length - 1; i >= 0; i--) {
-    const m = all[i]!
-    if (m.role !== 'user' || m.id.startsWith('note-')) continue
-    return !all.slice(i + 1).some(r => r.role === 'assistant' && (r as { parentId?: unknown }).parentId === m.id)
-  }
-  return false
+// How often, and how far apart, the record is read again for a stopped
+// turn's reply before the message goes back into the box.
+export const STOP_READS = 5
+export const STOP_READ_MS = 800
+const HELD = 'ade-piko-held:'
+
+/**
+ * What the box does with the message a stop gave back. It is held aside,
+ * not taken, while the chat's record is read again (`hold`), and let go
+ * once the record holds the turn with "Stopped.", which draws it
+ * (`letGo`). Where the reads run out, the session is in no chat, or the
+ * message holds a picture or a paste, it comes back into the box as any
+ * message a turn gives back. Held aside it stays piko's, so a view closed
+ * meanwhile hands it on as it does what was not taken; a page left
+ * meanwhile keeps its words, which come back into the box as the session
+ * opens again unless the record draws the turn. The note goes once that is
+ * settled and nothing waits.
+ */
+export function useStopHold({ stop, clear, conversationId, sessionId, running, turns, record, reread, handedBack, putBack }: {
+  stop: StopNote | null
+  clear: () => void
+  conversationId: string | undefined
+  sessionId: string
+  running: boolean
+  turns: readonly StoppedTurn[]
+  record: readonly ChatMessage[] | undefined
+  reread: () => void
+  handedBack: number
+  putBack: (text: string) => void
+}): { hold: boolean; letGo: boolean } {
+  const [reads, setReads] = useState(0)
+  const [gaveUp, setGaveUp] = useState(false)
+  useEffect(() => { setReads(0); setGaveUp(false) }, [stop])
+  const matched = !!stop && stopDrawn(turns, stop)
+  const asks = !!stop && !stop.carries && !!conversationId
+  const hold = asks && !matched && !gaveUp
+  const letGo = asks && matched
+  useEffect(() => {
+    if (!hold || running) return
+    const timer = window.setTimeout(() => {
+      if (reads < STOP_READS) { setReads(n => n + 1); reread() } else setGaveUp(true)
+    }, STOP_READ_MS)
+    return () => window.clearTimeout(timer)
+  }, [hold, running, reads, reread])
+  useEffect(() => { if (stop && !hold && handedBack === 0) clear() }, [stop, hold, handedBack, clear])
+  // A page left while the message is held aside keeps its words.
+  const key = HELD + sessionId
+  const holding = hold && handedBack > 0 ? stop : null
+  useEffect(() => {
+    if (!holding) return
+    const keep = () => { try { localStorage.setItem(key, JSON.stringify({ ...holding, at: Date.now() })) } catch { /* full */ } }
+    window.addEventListener('pagehide', keep)
+    return () => window.removeEventListener('pagehide', keep)
+  }, [holding, key])
+  const [left] = useState(() => heldFrom(key))
+  const back = useRef(false)
+  useEffect(() => {
+    if (!left || back.current || record === undefined) return
+    back.current = true
+    if (!stopDrawn(turns, left)) putBack(left.words)
+  }, [left, record, turns, putBack])
+  return { hold, letGo }
+}
+
+/** The words a page left held aside, taken from where it kept them. */
+function heldFrom(key: string): StopNote | null {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    localStorage.removeItem(key)
+    const v = JSON.parse(raw) as StopNote & { at?: number }
+    return typeof v.words === 'string' && v.words && Date.now() - (v.at ?? 0) < 24 * 3600_000 ? { id: v.id, words: v.words, carries: false } : null
+  } catch { return null }
 }
