@@ -303,11 +303,12 @@ func (m *Module) keepQueued(r *http.Request, convID, msgID string) {
 // reply's request ended was refused). One the queue took and keepQueued
 // kept is the same message: its entry goes, and it is kept once, whichever
 // came first.
-func (m *Module) keepUnsent(r *http.Request, convID, id, text string, files []string, after, afterText string) bool {
+func (m *Module) keepUnsent(r *http.Request, convID, id, text string, files []string, after, afterText string, afterFiles []string) bool {
 	// A failed message the chat does not have (piko was refused before the
-	// turn was kept) is kept first, so that the held one follows it.
-	if after != "" && afterText != "" && !m.Conv.Answering(convID) {
-		m.Conv.KeepFailed(convID, after, afterText)
+	// turn was kept) is kept first, with its files, so that the held one
+	// follows it.
+	if after != "" && (afterText != "" || len(afterFiles) > 0) && !m.Conv.Answering(convID) {
+		m.Conv.KeepFailed(convID, after, afterText, m.attachmentRefs(r, afterFiles))
 	}
 	c := m.Conv.Get(convID)
 	if c == nil || after == "" || !slices.ContainsFunc(c.Messages, func(x conversations.Message) bool { return x.ID == after && x.Role == "user" && x.Unsent }) {

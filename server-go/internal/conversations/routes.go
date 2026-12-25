@@ -37,9 +37,10 @@ type Routes struct {
 	// KeepUnsent keeps a message the page held for a reply that failed as
 	// a message not sent, after the one that failed (after), with its
 	// files, once; false where after is no message of the chat's that was
-	// not sent. afterText is that message's words, which keep it as not
-	// sent where the chat does not have it.
-	KeepUnsent func(r *http.Request, conversationID, id, text string, attachmentIDs []string, after, afterText string) bool
+	// not sent. afterText and afterFiles are that message's words and
+	// attachment ids, which keep it as not sent where the chat does not
+	// have it.
+	KeepUnsent func(r *http.Request, conversationID, id, text string, attachmentIDs []string, after, afterText string, afterFiles []string) bool
 }
 
 // VisibleTo says whether who may read c. With sign-in, a visitor who has
@@ -297,14 +298,7 @@ func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
 	// The reply the message waited for failed, and the page will not send
 	// it after: kept as not sent, with its Retry.
 	if reqbody.Truthy(b.Get("unsent")) {
-		var files []string
-		if list, ok := b.Get("attachmentIds").([]any); ok {
-			for _, x := range list {
-				if f, ok := x.(string); ok && f != "" && len(files) < 16 {
-					files = append(files, f)
-				}
-			}
-		}
+		files, afterFiles := attachIDs(b.Get("attachmentIds")), attachIDs(b.Get("afterAttachmentIds"))
 		if !reqbody.Truthy(conv) || id == "" || text == "" && len(files) == 0 {
 			return apierr.New(400, "conversationId, id, and text or attachmentIds are required")
 		}
@@ -314,7 +308,8 @@ func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
 		}
 		after, _ := b.Get("after").(string)
 		afterText, _ := b.Get("afterText").(string)
-		kept := rt.KeepUnsent != nil && len(after) <= 200 && rt.KeepUnsent(r, cid, id, sliceRunes(text, 4000), files, after, sliceRunes(jsTrim(afterText), 4000))
+		// Whole words: the page's queue leaves the message once it is kept.
+		kept := rt.KeepUnsent != nil && len(after) <= 200 && rt.KeepUnsent(r, cid, id, text, files, after, jsTrim(afterText), afterFiles)
 		return reqbody.OK(w, reqbody.O("kept", kept))
 	}
 	if !reqbody.Truthy(conv) || id == "" || text == "" {
@@ -324,7 +319,22 @@ func (rt *Routes) steer(w http.ResponseWriter, r *http.Request) error {
 	if _, err := rt.FindOwn(cid, who); err != nil {
 		return err
 	}
-	return reqbody.OK(w, reqbody.O("queued", rt.Store.QueueSteer(cid, id, sliceRunes(text, 4000))))
+	// Whole words in the queue, which keeps them as not sent where the reply
+	// does not take them; the Studio's assistant cuts what it takes.
+	return reqbody.OK(w, reqbody.O("queued", rt.Store.QueueSteer(cid, id, text)))
+}
+
+// attachIDs is a list of a message's attachment ids, up to 16.
+func attachIDs(v any) []string {
+	var files []string
+	if list, ok := v.([]any); ok {
+		for _, x := range list {
+			if f, ok := x.(string); ok && f != "" && len(files) < 16 {
+				files = append(files, f)
+			}
+		}
+	}
+	return files
 }
 
 func (rt *Routes) bulkDelete(w http.ResponseWriter, r *http.Request) error {

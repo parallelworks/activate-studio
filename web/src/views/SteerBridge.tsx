@@ -9,14 +9,19 @@ export const STEER_WITHIN_MS = 10_000
 export const REREAD_AFTER_MS = 700
 
 type Queued = { id: string; content?: unknown; attachments?: unknown[] }
-type Shown = { id?: unknown; role?: unknown; error?: unknown; content?: unknown }
+type Shown = { id?: unknown; role?: unknown; error?: unknown; content?: unknown; attachments?: unknown[] }
 
-/** The person's last message where its reply failed, by id, and its words:
- *  the turn the queue waited for. */
-function failedTurn(messages: readonly unknown[] | undefined): { id: string; text: string } | undefined {
+/** The attachment ids of a message's files. */
+function fileIds(attachments: unknown[] | undefined): string[] {
+  return (attachments ?? []).map(a => (a as { id?: unknown })?.id).filter((id): id is string => typeof id === 'string' && id !== '')
+}
+
+/** The person's last message where its reply failed, by id, its words and
+ *  its files: the turn the queue waited for. */
+function failedTurn(messages: readonly unknown[] | undefined): { id: string; text: string; files: string[] } | undefined {
   const last = [...(messages ?? [])].reverse().find(m => (m as Shown)?.role === 'user') as Shown | undefined
   if (!last || !last.error || typeof last.id !== 'string') return undefined
-  return { id: last.id, text: typeof last.content === 'string' ? last.content : '' }
+  return { id: last.id, text: typeof last.content === 'string' ? last.content : '', files: fileIds(last.attachments) }
 }
 
 /**
@@ -39,7 +44,7 @@ function failedTurn(messages: readonly unknown[] | undefined): { id: string; tex
  * is kept in the chat as a message not sent, after the one that failed,
  * with its files and its own Retry (POST /api/chat/steer with unsent), in
  * order, and leaves the queue; the chat is read again to show them. The
- * failed message's words go too: a chat that does not have it (piko was
+ * failed message's words and files go too: a chat that does not have it (piko was
  * refused before the turn was kept) keeps it first. One
  * the server will not keep stays queued, with those after it.
  */
@@ -49,6 +54,7 @@ export function SteerBridge() {
   const turn = failedTurn(currentConversation?.messages)
   const failed = turn?.id
   const failedText = turn?.text ?? ''
+  const failedFiles = turn?.files ?? []
   const queued = (queuedMessages ?? []) as Queued[]
   // The chat as it is now, for the posts that run on.
   const now = useRef({ conversationId, isStreaming, queued })
@@ -135,8 +141,7 @@ export function SteerBridge() {
       let kept = 0
       for (const q of held) {
         const text = typeof q.content === 'string' ? q.content.trim() : ''
-        const files = (q.attachments ?? []).map(a => (a as { id?: unknown })?.id).filter((id): id is string => typeof id === 'string' && id !== '')
-        if (!(await keepUnsent(chat, q.id, text, files, failed, failedText))) break
+        if (!(await keepUnsent(chat, q.id, text, fileIds(q.attachments), { id: failed, text: failedText, files: failedFiles }))) break
         removeQueuedMessage(q.id)
         kept++
       }
@@ -149,13 +154,16 @@ export function SteerBridge() {
 }
 
 /** Keeps a queued message as not sent after the failed message after
- *  (whose words, afterText, keep it too where the chat does not have it),
+ *  (whose words and files keep it too where the chat does not have it),
  *  true when the chat has it. */
-async function keepUnsent(conversationId: string, id: string, text: string, attachmentIds: string[], after: string, afterText: string): Promise<boolean> {
+async function keepUnsent(conversationId: string, id: string, text: string, attachmentIds: string[], after: { id: string; text: string; files: string[] }): Promise<boolean> {
   try {
     const res = await fetch('/api/chat/steer', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId, id, text, unsent: true, after, afterText, ...(attachmentIds.length ? { attachmentIds } : {}) }),
+      body: JSON.stringify({
+        conversationId, id, text, unsent: true, after: after.id, afterText: after.text,
+        ...(attachmentIds.length ? { attachmentIds } : {}), ...(after.files.length ? { afterAttachmentIds: after.files } : {}),
+      }),
     })
     if (!res.ok) return false
     const body = await res.json() as { kept?: boolean }

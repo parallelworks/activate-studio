@@ -525,6 +525,10 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 	for iter := 0; iter < maxRounds; iter++ {
 		*st.turnBreak = true
 		for _, s := range m.Conv.TakeSteers(st.convID) {
+			// The queue keeps a steer's whole words; the model takes 4000.
+			if rs := []rune(s.Text); len(rs) > steerRunes {
+				s.Text = string(rs[:steerRunes])
+			}
 			// One this turn carries as a message already: the page posted it
 			// to the reply before, which ended before it got there.
 			if i := slices.IndexFunc(st.carried, func(c string) bool { return sameSteer(c, s.Text) }); i >= 0 && carriedSteer(st.carriedAt, s.At) {
@@ -1520,9 +1524,12 @@ func carriedSteer(began, at time.Time) bool {
 	return !at.IsZero() && d < steerWithin && d > -steerWithin
 }
 
+// steerRunes is how much of a steer's words the model takes.
+const steerRunes = 4000
+
 // sameSteer is whether a steer's text is the message text: the steer is
-// the message trimmed, cut at 4000 characters.
+// the message trimmed, cut at steerRunes characters.
 func sameSteer(text, steer string) bool {
 	t := strings.TrimSpace(text)
-	return t == steer || utf8.RuneCountInString(steer) == 4000 && strings.HasPrefix(t, steer)
+	return t == steer || utf8.RuneCountInString(steer) == steerRunes && strings.HasPrefix(t, steer)
 }

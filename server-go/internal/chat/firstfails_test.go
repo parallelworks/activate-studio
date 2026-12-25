@@ -276,3 +276,100 @@ func TestAHeldMessageKeepsTheFailedFirstTheChatDoesNotHave(t *testing.T) {
 		t.Errorf("the chat: %+v", got)
 	}
 }
+
+// heldLen is the length of the words of the chat's user message that
+// begins with prefix, and how many such messages it has.
+func heldLen(m *Module, conv, prefix string) (n, count int) {
+	for _, mm := range m.Conv.Get(conv).Messages {
+		if mm.Role == "user" && strings.HasPrefix(mm.Text(), prefix) {
+			n, count = len(mm.Text()), count+1
+		}
+	}
+	return
+}
+
+// A long held message is kept whole, whichever way it came: the page's
+// queue leaves it once it is kept.
+func TestALongHeldMessageIsKeptWhole(t *testing.T) {
+	long := "bravo " + strings.Repeat("x", 6000)
+	t.Run("page's word only", func(t *testing.T) {
+		m, base, conv, _ := failingFirst(t, nil, func(*Module, string, string) {})
+		keepPost(t, base, conv, "q1", long, "u1")
+		if n, c := heldLen(m, conv, "bravo "); n != len(long) || c != 1 {
+			t.Errorf("sent %d characters, the chat kept %d (%d copies)", len(long), n, c)
+		}
+	})
+	t.Run("taken by the chat's queue first", func(t *testing.T) {
+		m, base, conv, _ := failingFirst(t, make(chan struct{}), func(m *Module, base, conv string) { steerPost(t, base, conv, "q1", long) })
+		time.Sleep(200 * time.Millisecond)
+		settle(m)
+		keepPost(t, base, conv, "q1", long, "u1")
+		settle(m)
+		if n, c := heldLen(m, conv, "bravo "); n != len(long) || c != 1 {
+			t.Errorf("sent %d characters, the chat kept %d (%d copies)", len(long), n, c)
+		}
+	})
+}
+
+// A failed first message the chat does not have is kept whole, with its
+// files, so that its Retry sends what the person sent.
+func TestAFailedFirstTheChatDoesNotHaveIsKeptWholeWithItsFiles(t *testing.T) {
+	long := "alpha " + strings.Repeat("y", 6000)
+	const file = "dXBsb2Fkcy9jaGF0L25vdGVzLnR4dA"
+	cli, _ := brokenPW(t)
+	f := &fakePW{script: helloTurn}
+	sock := pwcodetest.Socket(t, f)
+	m, base, _ := pwModuleGW(t, f, map[string]string{"PW_CODE_SOCKET": sock, "PW_CLI": cli})
+	os.Remove(sock)
+	c := m.Conv.Create(nil, "")
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "newChatEngine": enginePWCode, "messages": []any{map[string]any{"role": "user", "content": long}}})
+	if n := len(m.Conv.Get(c.ID).Messages); n != 0 {
+		t.Fatalf("the chat has %d messages", n)
+	}
+	b, _ := json.Marshal(map[string]any{"conversationId": c.ID, "id": "q1", "text": "bravo two", "unsent": true, "after": "u1", "afterText": long, "afterAttachmentIds": []string{file}})
+	if code, out, _ := send(t, http.MethodPost, base+"/api/chat/steer", string(b)); code != 200 || out["kept"] != true {
+		t.Fatalf("keep: %d %v", code, out)
+	}
+	if n, k := heldLen(m, c.ID, "alpha "); n != len(long) || k != 1 {
+		t.Errorf("sent %d characters, the chat kept %d (%d copies)", len(long), n, k)
+	}
+	// What the page reads again, and its Retry sends.
+	_, out, _ := send(t, http.MethodGet, base+"/api/chat/conversations/"+c.ID, "")
+	msgs, _ := out["messages"].([]any)
+	if len(msgs) == 0 {
+		t.Fatalf("the chat: %v", out)
+	}
+	first, _ := msgs[0].(map[string]any)
+	files, _ := first["attachments"].([]any)
+	if first["id"] != "u1" || len(files) != 1 || files[0].(map[string]any)["id"] != file {
+		t.Errorf("the failed message as the page reads it: %v", first)
+	}
+}
+
+// A held message the person dismissed stays away: a late word from the
+// page and the queue's settling do not bring it back.
+func TestADismissedHeldMessageStaysAway(t *testing.T) {
+	m, base, conv, _ := failingFirst(t, nil, func(*Module, string, string) {})
+	keepPost(t, base, conv, "q1", "bravo two", "u1")
+	id := ""
+	for _, mm := range m.Conv.Get(conv).Messages {
+		if mm.Text() == "bravo two" {
+			id = mm.ID
+		}
+	}
+	m.Conv.DismissUnsent(conv, id)
+	keepPost(t, base, conv, "q1", "bravo two", "u1")
+	settle(m)
+	n := 0
+	for _, mm := range m.Conv.Get(conv).Messages {
+		if mm.Text() == "bravo two" {
+			n++
+			if !mm.Dismissed {
+				t.Error("back after Dismiss")
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d copies", n)
+	}
+}

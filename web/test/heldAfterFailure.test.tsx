@@ -112,6 +112,16 @@ describe('messages queued behind a first message that failed', () => {
     expect(chat.removed).toEqual(['q2', 'q3', 'q4'])
   })
 
+  it('sends the failed message whole, with its files, for a chat that does not have it', async () => {
+    const long = 'alpha ' + 'y'.repeat(6000)
+    chat.streaming = false
+    chat.messages = [{ id: 'u1', role: 'user', content: long, error: 'piko did not start', attachments: [{ id: 'f0', filename: 'notes.txt' }] }]
+    chat.queued = [{ id: 'q2', content: 'bravo two' }]
+    render(<SteerBridge />)
+    await flush()
+    expect(keeps()[0].body).toEqual({ conversationId: 'c1', id: 'q2', text: 'bravo two', unsent: true, after: 'u1', afterText: long, afterAttachmentIds: ['f0'] })
+  })
+
   it('leaves one the server does not keep queued, with those after it', async () => {
     chat.streaming = false
     chat.messages = [{ id: 'u1', role: 'user', content: 'alpha one', error: 'piko did not start' }]

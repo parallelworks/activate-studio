@@ -235,20 +235,20 @@ func (s *Store) SteerUnsent(conversationID string, p PikoSteer) string {
 
 // KeepFailed keeps a message of the person's whose reply failed before
 // the chat had it (piko was refused before the turn was kept), by the
-// page's id and words, as not sent at the chat's end; true where the chat
-// has it now. A message the chat has already is left as it is.
-func (s *Store) KeepFailed(conversationID, id, text string) bool {
+// page's id, words and files, as not sent at the chat's end; true where
+// the chat has it now. A message the chat has already is left as it is.
+func (s *Store) KeepFailed(conversationID, id, text string, attachments json.RawMessage) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.find(conversationID)
-	if c == nil || id == "" || strings.TrimSpace(text) == "" {
+	if c == nil || id == "" || strings.TrimSpace(text) == "" && len(attachments) == 0 {
 		return false
 	}
 	if slices.ContainsFunc(c.Messages, func(m Message) bool { return m.ID == id }) {
 		return true
 	}
 	now := iso(s.now())
-	c.Messages = append(c.Messages, Message{ID: id, Role: "user", Content: strp(text), ParentID: afterNotes(c, openAt(c)), Timestamp: now, Unsent: true, UnsentIn: id})
+	c.Messages = append(c.Messages, Message{ID: id, Role: "user", Content: strp(text), ParentID: afterNotes(c, openAt(c)), Timestamp: now, Unsent: true, UnsentIn: id, Attachments: attachments})
 	c.ActiveBranchID = strp(id)
 	c.UpdatedAt = now
 	s.persist()

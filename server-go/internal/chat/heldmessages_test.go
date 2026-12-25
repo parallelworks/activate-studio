@@ -656,3 +656,22 @@ func TestAMessageThatCameWithARetryInItsPlaceAndHasACardHasOne(t *testing.T) {
 		t.Fatalf("cards: %d (%v)", n, order(m, c.ID))
 	}
 }
+
+// The chat's queue keeps a long steer whole; the Studio's assistant takes
+// its first 4000 characters, as before.
+func TestTheStudiosAssistantTakesALongSteerCut(t *testing.T) {
+	m, srv, gw, _ := newTestModule(t, nil)
+	gw.load([]reply{text("the first reply"), text("Done.")})
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{map[string]any{"role": "user", "content": "message 1"}}})
+	end := m.Conv.BeginAnswer("c1")
+	long := strings.Repeat("x", 6000)
+	if code, out, _ := send(t, http.MethodPost, srv.URL+"/api/chat/steer", `{"conversationId":"c1","id":"q2","text":"`+long+`"}`); code != 200 || out["queued"] != true {
+		t.Fatalf("steer: %d %v", code, out)
+	}
+	sse := post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u3", "parentMessageId": lastReplyID(t, m, "c1"), "messages": []any{
+		map[string]any{"role": "user", "content": "message 1"}, map[string]any{"role": "assistant", "content": "the first reply"}, map[string]any{"role": "user", "content": "message 3"}}})
+	end()
+	if !strings.Contains(sse, `*You added:* `+strings.Repeat("x", 4000)+`\n\n"}`) {
+		t.Errorf("the steer taken: %.300s", sse)
+	}
+}
