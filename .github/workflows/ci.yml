@@ -40,7 +40,7 @@ jobs:
       # (including the ones apt falls back to when the Azure mirror is
       # down), and PyPI's file host for the pinned, hash-checked readers and
       # embedding packages.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -114,7 +114,7 @@ jobs:
     steps:
       # Dependency installs run package scripts, so allow only GitHub,
       # nodejs.org (setup-node's fallback) and npm.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -145,7 +145,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -223,7 +223,7 @@ jobs:
       # GitHub (GUFI's repository, and PCRE2's release and GCC's license
       # texts, which build_gufi.sh fetches), the Actions cache, and the
       # Ubuntu mirrors for the build tools.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -295,7 +295,7 @@ jobs:
       # GitHub (setup-go's version manifest and Go's archives), Go's own
       # download host, the module proxy and checksum database, and the
       # Ubuntu mirrors for the login shells below.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -403,7 +403,7 @@ jobs:
       # GitHub (setup-go's version manifest and Go's archives), Go's own
       # download host, the module proxy and checksum database, and the
       # Ubuntu mirrors for the login shells below.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -489,7 +489,7 @@ jobs:
     steps:
       # GitHub (setup-go's version manifest and Go's archives), Go's own
       # download host, and the module proxy and checksum database.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -537,7 +537,7 @@ jobs:
     outputs:
       piko: ${{ steps.files.outputs.piko }}
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
