@@ -2,6 +2,8 @@ package pikoinstall
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/tryagain"
 )
 
 // TestRealPlatform installs from a real platform, as a person's click
@@ -30,21 +34,22 @@ func TestRealPlatform(t *testing.T) {
 	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on", "STUDIO_PIKO_PLATFORM_URL": "https://" + host})
 	mux := http.NewServeMux()
 	m.Routes(mux)
-
-	w := call(mux, "GET", "/api/piko/offer?install=1", "")
-	var o Offer
-	if err := json.Unmarshal(w.Body.Bytes(), &o); err != nil || o.Install == nil {
-		t.Fatalf("the dialog: %d %s", w.Code, w.Body)
-	}
-	t.Logf("the dialog: pw %s from %s, %d bytes on the wire, SHA-256 %s", o.Install.Version, o.Install.From, o.Install.Size, o.Install.SHA256)
 	src, err := m.source()
 	if err != nil {
 		t.Fatal(err)
 	}
-	man, err := src.Manifest(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+
+	var o Offer
+	untilRead(t, src, "the dialog", func() error {
+		o = Offer{}
+		w := call(mux, "GET", "/api/piko/offer?install=1", "")
+		if err := json.Unmarshal(w.Body.Bytes(), &o); err != nil || o.Install == nil {
+			return dialogError{w.Code, w.Body.String(), o.Again}
+		}
+		return nil
+	})
+	t.Logf("the dialog: pw %s from %s, %d bytes on the wire, SHA-256 %s", o.Install.Version, o.Install.From, o.Install.Size, o.Install.SHA256)
+	man := tryagain.Read(t, "the manifest", func() (*Manifest, error) { return src.Manifest(t.Context()) })
 	b, err := man.For(BinaryName(runtime.GOOS, runtime.GOARCH))
 	if err != nil {
 		t.Fatal(err)
@@ -53,9 +58,13 @@ func TestRealPlatform(t *testing.T) {
 		t.Errorf("the dialog shows %s %s, the manifest has %s %s", o.Install.Version, o.Install.SHA256, man.ReleaseVersion, b.SHA256)
 	}
 
-	if w := call(mux, "POST", "/api/piko/install", `{"install":true,"addPath":true}`); w.Code != http.StatusAccepted {
-		t.Fatalf("the press: %d %s", w.Code, w.Body)
-	}
+	untilRead(t, src, "the press", func() error {
+		if w := call(mux, "POST", "/api/piko/install", `{"install":true,"addPath":true}`); w.Code != http.StatusAccepted {
+			// Refused before it began: the platform not read (422), or anything else.
+			return dialogError{w.Code, w.Body.String(), w.Code == http.StatusUnprocessableEntity}
+		}
+		return nil
+	})
 	deadline := time.Now().Add(10 * time.Minute)
 	for p := m.Progress(); p.Phase != PhaseDone; p = m.Progress() {
 		if p.Phase == PhaseFailed || time.Now().After(deadline) {
@@ -131,4 +140,37 @@ func TestRealPlatform(t *testing.T) {
 		}
 		endpointTrial(t, m, pw, runtime.GOOS == "darwin")
 	}
+}
+
+// dialogError is the dialog or the press without what a read of the
+// platform gives: its status and body, and whether it says the platform
+// was not read now (Again).
+type dialogError struct {
+	code   int
+	body   string
+	unread bool
+}
+
+func (e dialogError) Error() string { return fmt.Sprintf("%d %s", e.code, e.body) }
+
+// untilRead is step, a dialog or a press that reads the platform through
+// the Studio, as CI's downloads are tried (internal/tryagain): where it
+// says the platform was not read now, the job's own read of the manifest
+// says whether that is a failure of the moment, tried again after the
+// next wait, or the platform answering now, and step is asked once more.
+// The Studio's own read is not changed.
+func untilRead(t testing.TB, src *Source, what string, step func() error) {
+	t.Helper()
+	tryagain.Do(t, what, func() error {
+		err := step()
+		var d dialogError
+		if err == nil || !errors.As(err, &d) || !d.unread {
+			return err
+		}
+		if _, err := src.Manifest(t.Context()); err != nil {
+			// The job's own read decides; what the Studio said comes after.
+			return fmt.Errorf("the platform, read again: %w (%s: %v)", err, what, d)
+		}
+		return step()
+	})
 }

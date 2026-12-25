@@ -146,7 +146,8 @@ jobs:
           tag=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)
           echo "release $tag"
           mkdir -p "$RUNNER_TEMP/dl" "$RUNNER_TEMP/payload"
-          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/dl" -p 'activate-studio-linux-x86_64.tar.gz*'
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$tag" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/dl" -p 'activate-studio-linux-x86_64.tar.gz*'
           (cd "$RUNNER_TEMP/dl" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
           tar -xzf "$RUNNER_TEMP/dl/activate-studio-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/payload"
       - name: the bed

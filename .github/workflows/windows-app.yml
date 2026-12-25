@@ -136,7 +136,8 @@ jobs:
           RELEASE: ${{ steps.key.outputs.release }}
         run: |
           set -euo pipefail
-          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p gufi-windows-x64.zip -D "$RUNNER_TEMP/out"
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p gufi-windows-x64.zip -D "$RUNNER_TEMP/out"
           cd "$RUNNER_TEMP/out"
           echo "$GUFI_WINDOWS_SHA256  gufi-windows-x64.zip" >gufi-windows-x64.zip.sha256
           sha256sum -c gufi-windows-x64.zip.sha256
@@ -526,7 +527,41 @@ jobs:
           $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
           $sha = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
           $exe = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
-          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $exe
+          # Tried again where the host fails for a moment, as
+          # deploy/common/download.sh does: an answer of 5xx or 429, or the
+          # connection (no name, refused, reset, timed out, a TLS failure on
+          # the way). A 404 or any other answer, a certificate not trusted
+          # and a wrong hash fail at once.
+          $waits = 5, 10, 20, 40, 80, 80
+          for ($i = 0; ; $i++) {
+            try {
+              Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri $url -OutFile $exe
+              break
+            } catch {
+              # Windows PowerShell 5.1 (this step) throws a WebException,
+              # with Status and, for an answer, Response; pwsh throws
+              # HttpResponseException for an answer, HttpRequestException
+              # for the connection (a certificate under it as an
+              # AuthenticationException), and TaskCanceledException for a
+              # timeout. Type names as text: 5.1 may not have loaded
+              # System.Net.Http.
+              $e = $_.Exception
+              $type = $e.GetType().FullName
+              $code = 0
+              if ($e.Response) { $code = [int]$e.Response.StatusCode }
+              $status = ''
+              if ($type -eq 'System.Net.WebException') { $status = "$($e.Status)" }
+              elseif ($type -eq 'System.Net.Http.HttpRequestException' -and $code -eq 0 -and
+                  -not ($e.InnerException -is [System.Security.Authentication.AuthenticationException])) { $status = 'ConnectFailure' }
+              elseif ($type -eq 'System.Threading.Tasks.TaskCanceledException') { $status = 'Timeout' }
+              $moment = ($code -ge 500 -and $code -le 599) -or $code -eq 429 -or ($code -eq 0 -and $status -in @(
+                  'NameResolutionFailure', 'ConnectFailure', 'ReceiveFailure', 'SendFailure', 'ConnectionClosed',
+                  'KeepAliveFailure', 'PipelineFailure', 'Timeout', 'SecureChannelFailure'))
+              if (-not $moment -or $i -ge $waits.Count) { throw }
+              Write-Host "$url failed for now ($code $status); trying again in $($waits[$i]) s"
+              Start-Sleep -Seconds $waits[$i]
+            }
+          }
           $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
           if ($got -ne $sha) { throw "innosetup-7.1.1-x64.exe is $got, not $sha" }
           $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru

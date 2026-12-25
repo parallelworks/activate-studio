@@ -243,6 +243,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The build scripts' downloads (deploy/common/download.sh) against a
+      # stand-in on loopback: a failure of the moment is tried again; a 404,
+      # a certificate not trusted and a wrong checksum are not.
+      - name: downloads tried again
+        run: bash deploy/common/test_download.sh
       - name: GUFI from an earlier run
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

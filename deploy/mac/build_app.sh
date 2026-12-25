@@ -70,6 +70,10 @@ BUNDLE_ID=com.parallelworks.activate-studio
 # entry is caught too.
 NAME=build_app
 . "$HERE/../common/lib.sh"
+# download, and a fetch that tries again where a host fails for a moment;
+# it replaces lib.sh's.
+# shellcheck source=../common/download.sh
+. "$HERE/../common/download.sh"
 . "$HERE/../common/pins.sh"
 NODE_SHA256=751fdf7439f115d87ee2a8f3f18c065b6151852068e3e666ac60ac2996f75ac9
 PY_SHA256=9866e11cf2ae9caa1e671383786f248859a52dd8bfb702fb4c0dc2c65f1d36de
@@ -230,7 +234,7 @@ if [ "$SERVER" != go-only ]; then
 echo "Node $NODE_VERSION for macOS arm64..."
 NODE_DIST="node-$NODE_VERSION-darwin-arm64"
 SUMS="$CACHE_DIR/node-$NODE_VERSION-SHASUMS256.txt"
-[ -f "$SUMS" ] || curl -fsSL -o "$SUMS" "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt"
+[ -f "$SUMS" ] || download "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt" "$SUMS" || die "could not fetch SHASUMS256.txt for Node $NODE_VERSION"
 LISTED="$(awk -v f="$NODE_DIST.tar.gz" '$2 == f {print $1}' "$SUMS")"
 if [ "$LISTED" != "$NODE_SHA256" ]; then
   echo "build_app: SHASUMS256.txt lists $LISTED for $NODE_DIST.tar.gz; pinned is $NODE_SHA256" >&2

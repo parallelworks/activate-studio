@@ -80,7 +80,8 @@ Stage: build
     mkdir -p /opt/app/deploy && cp deploy/gufi-index.yaml /opt/app/deploy/
     cp -r extensions-starter /opt/app/extensions-starter
     mkdir -p /opt/app/index/models
-    curl -fsSL -o /opt/app/index/models/minilm384.gguf \
+    # Tried again where the host fails for a moment (deploy/common/download.sh).
+    bash -c '. deploy/common/download.sh && download "$1" /opt/app/index/models/minilm384.gguf' _ \
         "https://huggingface.co/asg017/sqlite-lembed-model-examples/resolve/${MODEL_COMMIT}/all-MiniLM-L6-v2/all-MiniLM-L6-v2.e4ce9877.q8_0.gguf"
     echo "${MODEL_SHA256}  /opt/app/index/models/minilm384.gguf" | sha256sum -c -
     # The ONNX embedding backend (indexer/embed_onnx.py): onnxruntime,

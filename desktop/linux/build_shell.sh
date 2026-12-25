@@ -20,6 +20,8 @@ SRC="${SRC:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 OUT_DIR="${OUT_DIR:-/out}"
 CACHE_DIR="${CACHE_DIR:-/cache}"
 VERSION="${VERSION:-dev}"
+# shellcheck source=../../deploy/common/download.sh
+. "$SRC/deploy/common/download.sh"
 GO_VERSION=1.26.0
 GO_SHA256=aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235
 
@@ -43,7 +45,7 @@ else
 fi
 
 if ! { command -v go >/dev/null 2>&1 && [ "$(go env GOVERSION)" = "go$GO_VERSION" ]; }; then
-  curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz"
+  download "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" /tmp/go.tgz || { echo "build_shell: could not fetch Go $GO_VERSION" >&2; exit 1; }
   echo "$GO_SHA256  /tmp/go.tgz" | sha256sum -c - >/dev/null
   tar -xzf /tmp/go.tgz -C /usr/local
   rm -f /tmp/go.tgz
