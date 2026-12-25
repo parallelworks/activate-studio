@@ -236,18 +236,24 @@ func (l *localClient) Call(ctx context.Context, method, route string, body any, 
 	return v, l.gone(err)
 }
 
-// gone is err, or Gone where err is this host's daemon not reached after a
-// start of the Studio's found pw nowhere, and pw is still not on this
-// computer: none answers until pw is back, and a person is told that, not
-// what the socket said. A daemon not reached with no such start (one the
-// Studio does not start, say) is said as before.
+// gone is err, or Gone where err is this host's daemon not reached and pw
+// has gone from this computer: none answers until pw is back, and a person
+// is told that, not what the socket said. So with no start of the Studio's
+// made first: a daemon that ended as pw went, under a chat left open, is
+// not started before that chat's next message is refused. One that took
+// the request and did not answer in time runs (a stall), and is said as
+// before, unless a start found pw nowhere; so is a daemon not reached on a
+// computer where pw was never found, from which it has not gone.
 func (l *localClient) gone(err error) error {
 	var de *DaemonError
-	if !errors.As(err, &de) || !de.Unreached || !l.s.pwGone.Load() {
+	if !errors.As(err, &de) || !de.Unreached || (de.Late && !l.s.pwGone.Load()) {
 		return err
 	}
 	if f, _ := l.s.p.FindCLI(); f != "" {
 		l.s.pwGone.Store(false)
+		return err
+	}
+	if !l.s.pwGone.Load() && !l.s.p.CLIFoundOnce() {
 		return err
 	}
 	return Gone()
