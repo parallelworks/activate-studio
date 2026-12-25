@@ -821,19 +821,20 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	return withoutSentAgain(c, s.withUnanswered(c))
 }
 
-// withoutSentAgain is d, read from c, less, in a chat the Studio answers,
-// the messages of the person's not sent whose copy c holds (sentAgain): the
-// chat shows the copy, where its Retry sent it, and every other message
-// where it was. The record keeps them. A piko chat's are left, for its
-// session's view.
+// withoutSentAgain is d, read from c, less the messages of the person's not
+// sent whose copy c holds (sentAgain) and what answers them: the chat shows
+// the copy, where its Retry sent it, and every other message where it was.
+// The record keeps them. A piko chat's session view needs none of them: its
+// Not sent cards leave them out too.
 func withoutSentAgain(c, d *Conversation) *Conversation {
-	if c.PWCode != nil || !slices.ContainsFunc(c.Messages, func(m Message) bool { return sentAgain(c, m) }) {
+	out := againOut(c)
+	if len(out) == 0 {
 		return d
 	}
 	if d == c {
 		d = c.Clone()
 	}
-	d.Messages = slices.DeleteFunc(d.Messages, func(m Message) bool { return sentAgain(c, m) })
+	d.Messages = slices.DeleteFunc(d.Messages, func(m Message) bool { return out[m.ID] })
 	return d
 }
 
@@ -990,22 +991,37 @@ func sentAgain(c *Conversation, m Message) bool {
 	return m.Role == "user" && m.Unsent && m.SentAgainAs != "" && slices.ContainsFunc(c.Messages, func(x Message) bool { return x.ID == m.SentAgainAs })
 }
 
+// againOut is, by id, the messages of the person's not sent whose copy the
+// chat holds (sentAgain), and what answers them.
+func againOut(c *Conversation) map[string]bool {
+	return outWith(c, func(m Message) bool { return sentAgain(c, m) })
+}
+
 // notSaid is, by id, the messages a copy of the chat leaves out: one of the
 // person's that was not sent whose copy the chat holds (sentAgain), one put
 // away with Dismiss, and what answers either.
 func notSaid(c *Conversation) map[string]bool {
-	out := map[string]bool{}
+	return outWith(c, func(m Message) bool { return sentAgain(c, m) || m.Role == "user" && m.Unsent && m.Dismissed })
+}
+
+// outWith is, by id, the messages of c that out names, and the assistant's
+// that answer one of them.
+func outWith(c *Conversation, out func(Message) bool) map[string]bool {
+	ids := map[string]bool{}
 	for _, m := range c.Messages {
-		if sentAgain(c, m) || m.Role == "user" && m.Unsent && m.Dismissed {
-			out[m.ID] = true
+		if out(m) {
+			ids[m.ID] = true
 		}
 	}
+	if len(ids) == 0 {
+		return nil
+	}
 	for _, m := range c.Messages {
-		if m.Role == "assistant" && m.ParentID != nil && out[*m.ParentID] {
-			out[m.ID] = true
+		if m.Role == "assistant" && m.ParentID != nil && ids[*m.ParentID] {
+			ids[m.ID] = true
 		}
 	}
-	return out
+	return ids
 }
 
 // Transcript is a conversation as Markdown: its title, who started it and

@@ -377,3 +377,77 @@ func ids(l []map[string]any) []string {
 	}
 	return out
 }
+
+// A message sent again shows once in every chat, whatever shows it: a chat
+// whose session the Studio answers now, one whose session view draws its
+// Not sent cards from the chat (one sent again, one still not sent), and
+// one another person reads.
+func TestEveryChatShowsARetriedMessageOnce(t *testing.T) {
+	m, srv, _, _ := newTestModule(t, nil)
+	piko := sp("piko/model")
+	chat := func() []conversations.Message {
+		return []conversations.Message{
+			{ID: "u0", Role: "user", Content: sp("first")},
+			{ID: "a0", Role: "assistant", Content: sp("the first reply"), ParentID: sp("u0"), Model: piko},
+			// alpha did not reach piko: its turn's failure line, then it was
+			// kept as not sent, and its Retry sent it again as u9.
+			{ID: "u1", Role: "user", Content: sp("alpha one"), ParentID: sp("a0"), Unsent: true, SentAgainAs: "u9", PikoMessage: "pm1"},
+			{ID: "n1", Role: "assistant", Content: sp("The session ended before it answered."), ParentID: sp("u1"), Model: piko},
+			{ID: "q1", Role: "user", Content: sp("bravo two"), ParentID: sp("n1"), Unsent: true},
+			{ID: "u9", Role: "user", Content: sp("alpha one"), ParentID: sp("q1")},
+			{ID: "a9", Role: "assistant", Content: sp("Alpha answered."), ParentID: sp("u9"), Model: sp("test-model")},
+		}
+	}
+	link := func() *conversations.PWCodeLink {
+		return &conversations.PWCodeLink{Site: "local", Session: "s1", CreatedAt: m.Conv.Now()}
+	}
+	read := func(who, id string) []map[string]any {
+		t.Helper()
+		code, out := asWho(t, srv)(who, http.MethodGet, "/api/chat/conversations/"+id, "")
+		var c struct {
+			IsOwner  *bool            `json:"isOwner"`
+			Messages []map[string]any `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte(out), &c); code != http.StatusOK || err != nil {
+			t.Fatalf("%d %s", code, out)
+		}
+		if who != "" && (c.IsOwner == nil || *c.IsOwner) {
+			t.Fatalf("%s read it as the owner: %s", who, out)
+		}
+		return c.Messages
+	}
+	check := func(name string, got []map[string]any) {
+		t.Helper()
+		if want := []string{"u0", "a0", "q1", "u9", "a9"}; !slices.Equal(ids(got), want) {
+			t.Errorf("%s: shown %v, want %v", name, ids(got), want)
+		}
+		for _, mm := range got {
+			if mm["id"] == "q1" && mm["unsent"] != true {
+				t.Errorf("%s: bravo is not kept as not sent: %v", name, mm)
+			}
+		}
+	}
+
+	// The Studio answers it now, its link kept; its last reply the Studio's.
+	studio := m.Conv.CreateWith(nil, "", chat(), link()).ID
+	m.Conv.SetEngine(studio, "studio")
+	check("the Studio's", read("", studio))
+
+	// piko's, its session view drawing the cards from the chat as it reads.
+	pw := m.Conv.CreateWith(nil, "", chat(), link()).ID
+	m.Conv.SetEngine(pw, "pwcode")
+	check("piko's", read("", pw))
+	for _, id := range []string{studio, pw} {
+		if c := m.Conv.Get(id); len(c.Messages) != 7 || c.Messages[2].SentAgainAs != "u9" {
+			t.Errorf("the record lost the message in place: %+v", c.Messages)
+		}
+	}
+
+	// Another person's, with a link: read as a thread.
+	m.A.Cfg.Auth.JWKSURL = "https://id.platform.example/jwks"
+	m.A.Cfg.FrontAuth = true
+	m.Convs.AuthEnabled = func() bool { return true }
+	m.Convs.SharedHistory = func() bool { return true }
+	theirsID := m.Conv.CreateWith(nil, "ada", chat(), link()).ID
+	check("another's", read("bob", theirsID))
+}

@@ -150,6 +150,29 @@ describe("a piko turn whose daemon ended mid-reply", () => {
   }, 15000)
 })
 
+describe('a piko chat whose message piko lost was sent again', () => {
+  it('read as the server gives it, without the old one: one Not sent card, for the message still not sent, and the message sent again once', async () => {
+    studio([
+      msg('u0', 'user', 'first', null, { pikoMessage: 'msg-0' }),
+      msg('a0', 'assistant', 'The first reply.', 'u0', { model: 'piko · m' }),
+      msg('q1', 'user', 'bravo two', 'a0', { unsent: true }),
+      msg('u9', 'user', 'alpha one', 'q1', { pikoMessage: 'msg-c' }),
+      msg('a9', 'assistant', 'Alpha answered.', 'u9', { model: 'piko · m' }),
+    ], sessionWith([
+      { kind: 'user', text: 'first', messageId: 'msg-0' },
+      { kind: 'assistant', text: 'The first reply.', turnId: 'tn-0' },
+      { kind: 'user', text: 'alpha one', messageId: 'msg-c' },
+      { kind: 'assistant', text: 'Alpha answered.', turnId: 'tn-1' },
+    ]))
+    view()
+    await screen.findByText('Alpha answered.', undefined, { timeout: 5000 })
+    const cards = await screen.findAllByRole('group', { name: 'Not sent' })
+    expect(cards).toHaveLength(1)
+    expect(within(cards[0]!).getByText('bravo two')).toBeInTheDocument()
+    expect(screen.getAllByText('alpha one')).toHaveLength(1)
+  }, 15000)
+})
+
 describe('which turns the chat says did not finish', () => {
   it('only the last, of piko, with piko\'s id, not kept as not sent', () => {
     expect(unfinishedOf([alpha(), failed()])?.id).toBe('u1')
@@ -189,5 +212,21 @@ describe('which turns the chat says did not finish', () => {
     expect(mayBeLost([alpha(), failed(), msg('ux', 'user', 'never sent', null, { unsent: true })])).toBe('u1')
     expect(mayBeLost([alpha(), failed(), msg('u2', 'user', 'stopped', 'a1', { pikoMessage: 'msg-s' }), msg('a2', 'assistant', 'Stopped.', 'u2', { model: 'piko · m' })])).toBe('u1')
     expect(mayBeLost([alpha(), msg('a1', 'assistant', 'Done.', 'u1', { model: 'piko · m' }), msg('u2', 'user', 'stopped', 'a1', { pikoMessage: 'msg-s' }), msg('a2', 'assistant', 'Stopped.', 'u2', { model: 'piko · m' })])).toBeNull()
+  })
+
+  it('a chat read without the message sent again (the server leaves it and its reply out): the same cards, and the same turns', () => {
+    // alpha piko lost, sent again as u9; bravo still not sent.
+    const whole = [
+      alpha({ unsent: true, sentAgainAs: 'u9' }), failed(),
+      msg('q1', 'user', 'bravo two', 'a1', { unsent: true }),
+      msg('u9', 'user', 'alpha one', 'q1', { pikoMessage: 'msg-c' }),
+      msg('a9', 'assistant', FAILED, 'u9', { model: 'piko · m' }),
+    ]
+    const read = whole.filter(m => m.id !== 'u1' && m.id !== 'a1')
+    expect(unsentOf(read)).toEqual(unsentOf(whole))
+    expect(unsentOf(read).map(c => c.id)).toEqual(['q1'])
+    expect(unfinishedOf(read)).toEqual(unfinishedOf(whole))
+    expect(unfinishedOf(read)?.id).toBe('u9')
+    expect(mayBeLost(read)).toBe(mayBeLost(whole))
   })
 })
