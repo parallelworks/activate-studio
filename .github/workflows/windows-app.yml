@@ -314,6 +314,11 @@ jobs:
         with:
           go-version-file: desktop/wails/go.mod
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh desktop/wails server-go
       - name: go vet
         working-directory: desktop/wails
         run: go vet -tags desktop,production ./...
@@ -398,6 +403,11 @@ jobs:
           go-version-file: server-go/go.mod
           # No cache: this job's output is what a release would ship.
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: native-*
@@ -617,9 +627,12 @@ jobs:
         run: |
           & deploy/windows/test_install.ps1 -Setup "$env:RUNNER_TEMP\setup\ACTIVATE-Studio-Setup.exe" -Part $env:PART -Out "$env:RUNNER_TEMP\out"
           exit $LASTEXITCODE
+      # The screenshots and the log are for reading after: an upload that
+      # fails (the artifact service timing out) does not fail the install.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: shots
         if: always()
+        continue-on-error: true
         with:
           name: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}${{ matrix.part == 'update' && '-update' || '' }}
           path: ${{ runner.temp }}/out/*.png
@@ -627,6 +640,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        continue-on-error: true
         with:
           name: windows-install-log-${{ matrix.platform }}${{ env.SUFFIX }}
           path: ${{ runner.temp }}/out

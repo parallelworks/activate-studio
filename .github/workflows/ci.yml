@@ -177,8 +177,9 @@ jobs:
       - name: download them
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          (cd server-go && go mod download && go mod verify)
-          (cd desktop/wails && go mod download && go mod verify)
+          bash .github/scripts/go-mod-download.sh server-go desktop/wails
+          (cd server-go && go mod verify)
+          (cd desktop/wails && go mod verify)
       - name: keep them
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -324,6 +325,15 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
+      # The download below against a stand-in for go: a failure of the
+      # network is tried again, a checksum or a module not found is not.
+      - name: go modules tried again
+        run: bash .github/scripts/test-go-mod-download.sh
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
       - name: go vet
         working-directory: server-go
         run: go vet ./...
@@ -420,6 +430,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
       # Login shells a cluster account may have besides bash, sh and dash.
       # Tests that run the Studio's commands through each one skip a shell
       # that is missing; STUDIO_TEST_SHELLS=all makes a missing one fail.
@@ -486,6 +501,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
       - name: go vet for each platform
         working-directory: server-go
         run: sh scripts/crossvet.sh
@@ -563,6 +583,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
       - name: go test (piko's install)
         working-directory: server-go
         run: go test -v -race ./internal/pikoinstall ./internal/gettingstarted
@@ -605,6 +630,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
       # The test makes its network with unshare, which Ubuntu 24.04 allows
       # an unprivileged user only with this set.
       - name: let the test make a network of its own
@@ -682,6 +712,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
       - name: go test (the remote helper)
         working-directory: server-go
         run: go test ./cmd/studio-remote ./internal/remotepass && go test -run 'TestONNXRuntimeFromTheWheel|TestHelperPlatforms' ./internal/userlibs

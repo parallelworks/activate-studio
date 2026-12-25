@@ -147,6 +147,11 @@ jobs:
           go-version-file: server-go/go.mod
           # No cache: this job's output is what releases ship.
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
 
       - name: install and build
         run: |
@@ -265,6 +270,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh desktop/wails
       - name: the Wails window's tests
         working-directory: desktop/wails
         run: go test -p 4 ./...
@@ -299,6 +309,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
       - name: install and build
         run: |
           pnpm install --frozen-lockfile
