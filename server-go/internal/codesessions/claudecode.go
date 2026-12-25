@@ -1,6 +1,7 @@
 package codesessions
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -17,10 +18,18 @@ import (
 // Claude Code accounts are off for them (pwcode.ClaudeCode), the machine
 // says it does not allow Claude Code, so @parallelworks/piko offers no
 // Claude models, account chip or account panel for it.
+//
+// Nor does it say it takes a send's id (sendIds): @parallelworks/piko then
+// sends again under the same id a message no answer came back for, which
+// is right only once the chat's own record knows those ids too.
 func ClaudeCodeShown(r *http.Request, mach *jsonv.Object) *jsonv.Object {
-	if mach != nil && pwcode.ClaudeCodeOff(r.Context()) != "" {
+	if mach == nil {
+		return mach
+	}
+	if pwcode.ClaudeCodeOff(r.Context()) != "" {
 		mach.Set("claudeCodeAllowed", false)
 	}
+	mach.Delete("sendIds")
 	return mach
 }
 
@@ -74,7 +83,8 @@ func lookElsewhere(r *http.Request, p *platform.Platform, machines []*jsonv.Obje
 // claudeCodeListing is the platform's /api/code/sessions answer with each
 // machine as ClaudeCodeShown has it.
 func claudeCodeListing(r *http.Request, raw []byte) []byte {
-	if pwcode.ClaudeCodeOff(r.Context()) == "" {
+	off := pwcode.ClaudeCodeOff(r.Context()) != ""
+	if !off && !bytes.Contains(raw, []byte(`"sendIds"`)) {
 		return raw
 	}
 	var body map[string]json.RawMessage
@@ -83,7 +93,10 @@ func claudeCodeListing(r *http.Request, raw []byte) []byte {
 		return raw
 	}
 	for _, m := range machines {
-		m["claudeCodeAllowed"] = json.RawMessage("false")
+		if off {
+			m["claudeCodeAllowed"] = json.RawMessage("false")
+		}
+		delete(m, "sendIds")
 	}
 	b, err := json.Marshal(machines)
 	if err != nil {
