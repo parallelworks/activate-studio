@@ -104,17 +104,18 @@ func TestNoLoginWhileASecondRefusalEnds(t *testing.T) {
 func TestNoLoginWhileASecondFolderLossEnds(t *testing.T) {
 	base := t.TempDir()
 	var n atomic.Int64
-	// Each session's folder goes 300 ms after its login, while the
-	// reading below runs.
+	// Each session's folder is in a TMPDIR of its own, which the reading
+	// below removes as it runs: lost while it runs, however long the
+	// login took.
 	p := New(Options{Getenv: func(string) string { return "" }, IndexBase: t.TempDir(), Spawn: func(site, key, command string) *exec.Cmd {
 		n.Add(1)
-		return exec.Command("bash", "-c", `export TMPDIR=$(mktemp -d `+filepath.Join(base, "s.XXXXXX")+`); (sleep 0.3; rm -rf "$TMPDIR") & `+command)
+		return exec.Command("bash", "-c", `export TMPDIR=$(mktemp -d `+filepath.Join(base, "s.XXXXXX")+`); `+command)
 	}})
 	t.Cleanup(p.Shutdown)
 	held, release := holdEnd(t, p, 2)
 	first := make(chan error, 1)
 	go func() {
-		_, err := p.Run(AsPersonReading(context.Background()), "cluster", "k", []string{"bash", "-c", "sleep 1; echo x"}, 10*time.Second)
+		_, err := p.Run(AsPersonReading(context.Background()), "cluster", "k", []string{"bash", "-c", `rm -rf "$TMPDIR"; sleep 1; echo x`}, 10*time.Second)
 		first <- err
 	}()
 	<-held

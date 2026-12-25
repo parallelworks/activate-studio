@@ -127,7 +127,16 @@ func (ix *Indexer) scanKbDirs() Scan {
 // scanKbDirsProgress is scanKbDirs, reporting how many folders the walk has
 // read as it goes.
 func (ix *Indexer) scanKbDirsProgress(progress func(done int)) Scan {
-	s := ScanLatestProgress(ix.P.KBRoot, ix.SkipDirs(), progress)
+	return ix.scanKbDirsUntil(context.Background(), progress)
+}
+
+// scanKbDirsUntil is scanKbDirsProgress, cut short once ctx ends: nothing
+// of such a scan is noted, and it is not to be used.
+func (ix *Indexer) scanKbDirsUntil(ctx context.Context, progress func(done int)) Scan {
+	s := ScanLatestUntil(ctx, ix.P.KBRoot, ix.SkipDirs(), progress)
+	if ctx.Err() != nil {
+		return s
+	}
 	ix.mu.Lock()
 	ix.kbDenied = s.Denied
 	ix.mu.Unlock()
@@ -441,8 +450,34 @@ func (ix *Indexer) runWantedSweep() {
 
 // Sweep is sweep(): re-indexes the folders whose content is newer than the
 // last sync, and applies a change of depth since. Skipped while another
-// index job is running or waiting.
+// index job is running or waiting, and once the Studio's stop has begun,
+// which ends one that runs (syncing).
 func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
+	out := []string{}
+	ix.syncing(ctx, func(ctx context.Context) { out = ix.sweepOnce(ctx, log) })
+	return out
+}
+
+// syncing runs fn, a sync or what comes with it, with ctx ended at the
+// Studio's stop too (cutJobs), which waits for it (waitJobs); false, and fn
+// does not run, once the stop has begun.
+func (ix *Indexer) syncing(ctx context.Context, fn func(ctx context.Context)) bool {
+	ix.mu.Lock()
+	if ix.stopped {
+		ix.mu.Unlock()
+		return false
+	}
+	ix.syncs.Add(1)
+	ix.mu.Unlock()
+	defer ix.syncs.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(ix.removals.context(), cancel)()
+	fn(ctx)
+	return true
+}
+
+func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	ix.mu.Lock()
 	if ix.sweeping || ix.access.moved || ix.unknown != "" || ix.current != nil || len(ix.queue) > 0 {
 		ix.mu.Unlock()
@@ -491,13 +526,16 @@ func (ix *Indexer) Sweep(ctx context.Context, log func(string)) []string {
 	// Before the folders are scanned and anything is indexed again, so one
 	// made narrower closes in the index first.
 	stale := ix.mirrorAll(ctx, log)
-	scan := ix.scanKbDirsProgress(func(done int) {
+	scan := ix.scanKbDirsUntil(ctx, func(done int) {
 		ix.mu.Lock()
 		if ix.status.Scan != nil {
 			ix.status.Scan.Folders = done
 		}
 		ix.mu.Unlock()
 	})
+	if ctx.Err() != nil {
+		return []string{}
+	}
 	rootChanged := false
 	var changed []string
 	for _, rel := range scan.Order {
@@ -972,7 +1010,7 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	ix.mu.Unlock()
 	log := ix.Log.Write
 	ix.atStart(ctx)
-	go ix.openAtStart(ctx)
+	go ix.syncing(ctx, ix.openAtStart)
 	wait := func() time.Duration { return time.Duration(max(ix.sweepInterval(), 60) * float64(time.Second)) }
 	ix.mu.Lock()
 	ix.status.SweepIntervalSec = ix.sweepInterval()
@@ -989,16 +1027,18 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 		ix.mu.Lock()
 		ix.status.SweepIntervalSec = sec
 		ix.mu.Unlock()
-		// Again, where a folder could not be written at the start.
-		if err := ix.applyLinks(ctx); err != nil {
-			log("index: links that lead outside the library: " + err.Error())
-		}
-		if sec > 0 && !ix.Running() {
-			ix.Sweep(ctx, log)
-			if afterSweep != nil {
-				afterSweep(ctx, log)
+		ix.syncing(ctx, func(ctx context.Context) {
+			// Again, where a folder could not be written at the start.
+			if err := ix.applyLinks(ctx); err != nil {
+				log("index: links that lead outside the library: " + err.Error())
 			}
-		}
+			if sec > 0 && !ix.Running() {
+				ix.Sweep(ctx, log)
+				if afterSweep != nil && ctx.Err() == nil {
+					afterSweep(ctx, log)
+				}
+			}
+		})
 		t.Reset(wait())
 	}
 }
@@ -1018,7 +1058,7 @@ func (ix *Indexer) removeStaging() {
 	for _, dir := range ix.stagingDirs() {
 		aside = append(aside, ix.setAsideIn(dir)...)
 	}
-	ix.removeAside(aside)
+	ix.removeAside(aside, "the staging copies of jobs a stop cut off")
 }
 
 func (ix *Indexer) setAsideIn(dir string) []string {
