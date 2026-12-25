@@ -43,6 +43,8 @@ let record: unknown[]
 let sent: string[]
 /** What piko answers a send. */
 let answer: Record<string, unknown>
+/** The chat's record cannot be read. */
+let recordDown = false
 
 const feeds: FakeSocket[] = []
 class FakeSocket extends EventTarget {
@@ -85,13 +87,13 @@ function studio() {
       case `/api/code/machines/studio/sessions/${sid}/messages`:
         sent.push(String(body.text ?? body.content ?? ''))
         return json(answer)
-      case '/api/chat/conversations/c1': return json({ id: 'c1', title: 't', pwcode: { session: sid }, messages: record })
+      case '/api/chat/conversations/c1': return recordDown ? json({ error: 'The Studio is not answering.' }, 503) : json({ id: 'c1', title: 't', pwcode: { session: sid }, messages: record })
     }
     return json({})
   }))
 }
 
-beforeEach(() => { sid = `s${Number(sid.slice(1)) + 1}`; localStorage.clear(); forgetChat('c1'); feeds.length = 0; detail = idle(); record = [...FIRST]; sent = []; answer = { turnId: 't2', messageId: 'm2' }; studio() })
+beforeEach(() => { sid = `s${Number(sid.slice(1)) + 1}`; localStorage.clear(); forgetChat('c1'); feeds.length = 0; detail = idle(); record = [...FIRST]; sent = []; answer = { turnId: 't2', messageId: 'm2' }; recordDown = false; studio() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const adapter = { listConversations: async () => [], getConversation: async () => null } as unknown as ChatAdapter
@@ -298,6 +300,22 @@ describe('a piko turn stopped before its first word', () => {
     await waitFor(() => expect(shown('Count the lines slowly')).toEqual({ times: 1, stopped: 1 }), { timeout: 5000 })
     await settle(500)
     expect(box().value).toBe('')
+    expect(localStorage.getItem(`ade-piko-held:${sid}`)).toBeNull()
+  }, 20000)
+
+  it('keeps the words a page left held aside while the record cannot be read as the chat opens, for a page left again', async () => {
+    localStorage.setItem(`ade-piko-held:${sid}`, JSON.stringify({ id: 'u:m2', words: 'Count the lines slowly', carries: false, at: Date.now() }))
+    recordDown = true
+    await open()
+    await settle(1500)
+    expect(box().value).toBe('')
+    expect(JSON.parse(localStorage.getItem(`ade-piko-held:${sid}`) ?? '{}')).toMatchObject({ words: 'Count the lines slowly' })
+    // Left again, and opened once the record can be read: the words come back.
+    cleanup()
+    recordDown = false
+    render(view())
+    await waitFor(() => expect(box().value).toBe('Count the lines slowly'), { timeout: 5000 })
+    expect(localStorage.getItem(`ade-piko-held:${sid}`)).toBeNull()
   }, 20000)
 
   it("leaves a message sent with the running turn's words where it was, where that turn is stopped after piko's first words in a window that did not stop it", async () => {
