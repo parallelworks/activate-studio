@@ -30,6 +30,8 @@ type fakePW struct {
 	mu       sync.Mutex
 	created  []map[string]any
 	messages []string
+	// posts is the text of every message POST, a repeat under a name too.
+	posts []string
 	// images are the images each message was sent with.
 	images  [][]map[string]any
 	answers []string

@@ -177,7 +177,8 @@ Switching keeps the conversation: piko is given the turns it did not see, and th
 - If piko on this computer stops answering for a while, as when the computer is loaded or has just woken up, a chat you started with piko, or one that has a piko session, stays with piko. Each message says that piko is not answering, with **Retry**, and goes once when you press it. What a new chat starts with does not change.
 - While piko does not answer, the menu keeps piko, greyed out with why, and the chat asks again every few seconds while it is on screen, so piko is back in the menu within a few seconds of answering. **Retry**, a message, opening the piko menu and **Check again** ask again at once.
 - Where piko did not start, or another machine could not be reached, the Studio asks again by itself after 15 seconds, or after 5 minutes for another machine, where each ask logs in.
-- If the machine drops the connection, the Studio tries again for about ten seconds, then says that your message was not sent, with what `ssh` said under **Details of the message that was not sent**. A message that may have arrived is never sent again by itself.
+- If the machine drops the connection, the Studio tries again for about ten seconds, then says that your message was not sent, with what `ssh` said under **Details of the message that was not sent**. A message that may have arrived is never sent again by itself, except as below.
+- Where the connection drops before piko answers a message or a steer, the chat sends it again by itself for up to a minute, where piko on that machine takes a send's name (as pw 8.6 does). piko answers the repeat as it did the first, so the message reaches piko and shows in the chat once.
 - A turn that fails says so once.
 - Once your message shows as sent, the message box is empty, even if its turn fails, and ↑ brings it back. The text stays there only if the message is not shown.
 

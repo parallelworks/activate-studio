@@ -398,7 +398,7 @@ func (m *Module) startFromCode(r *http.Request, machine string, mach, body *json
 		}
 		c := m.Conv.CreateWith(title, owner, nil, l)
 		if p.prompt != "" {
-			m.recordSent(r, c, &pwTarget{client: client, site: l.Site, workspace: l.Workspace, relay: true}, p.prompt, 0, nil)
+			m.recordSent(r, c, &pwTarget{client: client, site: l.Site, workspace: l.Workspace, relay: true}, p.prompt, "", 0, nil)
 			m.nameTold(r, c, &pwTarget{client: client, site: l.Site, workspace: l.Workspace, relay: true}, p.prompt)
 		}
 		return answer(c, l), true, nil
@@ -434,7 +434,7 @@ func (m *Module) startFromCode(r *http.Request, machine string, mach, body *json
 			gone()
 			return nil, false, pwErr(502, "The session started, but it did not take the message: "+apiMessage(err))
 		}
-		m.recordSent(r, c, t, p.prompt, 0, sent)
+		m.recordSent(r, c, t, p.prompt, "", 0, sent)
 	}
 	return answer(c, l), true, nil
 }
