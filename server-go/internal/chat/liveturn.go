@@ -127,6 +127,9 @@ func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID string, an
 		defer m.live.end(t)
 		defer cancel()
 		defer m.A.Stream()()
+		// Steers kept as the reply ended are settled once it has, where the
+		// page sent them meanwhile (keepRefusedSteers).
+		defer m.settleQueued(convID)
 		defer m.Conv.BeginAnswer(convID)()
 		defer m.notes.begin(convID)()
 		if err := answer(rr); err != nil {

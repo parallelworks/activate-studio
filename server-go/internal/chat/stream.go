@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -712,6 +713,9 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		return nil
 	}
 
+	// A steer the reply refused goes after it, from the page; where the
+	// page went before it could, it is kept (keepRefusedSteers).
+	defer func() { m.keepRefusedSteers(r, convID, cmp.Or(deref(body.UserMessageID), deref(resumedFrom))) }()
 	failErr := m.loop(ctx, r, &loopState{
 		model: model, body: &body, messages: &messages, baseLen: baseLen, callbacks: callbacks, res: res, cites: cites, citedMu: &citedMu, cited: cited,
 		allocation: allocation, userKey: userKey, userBase: userBase, userEndpoint: userEndpoint, finalContent: &finalContent,

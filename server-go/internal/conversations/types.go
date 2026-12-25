@@ -307,6 +307,10 @@ type Message struct {
 	// Dismissed is an Unsent message the person put away: the session's
 	// view offers it no more, on any browser, and it stays in the chat.
 	Dismissed bool
+	// Queued is an Unsent message of a chat the Studio answers that waited
+	// for a reply in the chat's queue, which the reply refused and the page
+	// did not send after it: it went to nothing.
+	Queued bool
 	// NotSent is set on read only (WithUnanswered): an Unsent message sent
 	// again at the end of the chat, which stays where it was as history.
 	NotSent bool
@@ -342,7 +346,7 @@ type Message struct {
 	Extra Extra
 }
 
-var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "sentAgainAs", "dismissed", "refused", "refusedInstall", "notSent", "install", "attachments", "pikoTurn", "pikoMessage", "picturesLeft")
+var messageKeys = keys("id", "role", "content", "parentId", "timestamp", "model", "reasoning", "reasoningDuration", "tokensUsed", "parts", "finishReason", "error", "unsent", "unsentIn", "sentAgainAs", "dismissed", "refused", "refusedInstall", "queued", "notSent", "install", "attachments", "pikoTurn", "pikoMessage", "picturesLeft")
 
 // Text is the content, ” for null.
 func (m *Message) Text() string {
@@ -410,6 +414,9 @@ func (m Message) MarshalJSON() ([]byte, error) {
 				_ = o.SetValue("refusedInstall", true)
 			}
 		}
+		if m.Queued {
+			_ = o.SetValue("queued", true)
+		}
 	}
 	if m.NotSent {
 		_ = o.SetValue("notSent", true)
@@ -456,6 +463,7 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		Dismissed         bool            `json:"dismissed"`
 		Refused           string          `json:"refused"`
 		RefusedInstall    bool            `json:"refusedInstall"`
+		Queued            bool            `json:"queued"`
 		Attachments       json.RawMessage `json:"attachments"`
 		PikoTurn          string          `json:"pikoTurn"`
 		PikoMessage       string          `json:"pikoMessage"`
@@ -465,7 +473,7 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*m = Message{ID: raw.ID, Role: raw.Role, Content: raw.Content, ParentID: raw.ParentID, Timestamp: raw.Timestamp, Model: raw.Model, HasModel: o.Has("model"),
-		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, SentAgainAs: raw.SentAgainAs, Dismissed: raw.Unsent && raw.Dismissed, Refused: refusedIf(raw.Unsent, raw.Refused), RefusedInstall: raw.Unsent && raw.Refused != "" && raw.RefusedInstall, PikoTurn: raw.PikoTurn, PikoMessage: raw.PikoMessage, PicturesLeft: raw.PicturesLeft}
+		Reasoning: raw.Reasoning, ReasoningDuration: raw.ReasoningDuration, Parts: raw.Parts, FinishReason: raw.FinishReason, Unsent: raw.Unsent, UnsentIn: raw.UnsentIn, SentAgainAs: raw.SentAgainAs, Dismissed: raw.Unsent && raw.Dismissed, Refused: refusedIf(raw.Unsent, raw.Refused), RefusedInstall: raw.Unsent && raw.Refused != "" && raw.RefusedInstall, Queued: raw.Unsent && raw.Queued, PikoTurn: raw.PikoTurn, PikoMessage: raw.PikoMessage, PicturesLeft: raw.PicturesLeft}
 	if t := bytes.TrimSpace(raw.TokensUsed); len(t) > 0 && string(t) != "null" {
 		m.TokensUsed = append(json.RawMessage(nil), t...)
 	}
