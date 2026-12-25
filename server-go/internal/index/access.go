@@ -1150,6 +1150,7 @@ func (ix *Indexer) checkAccess(ctx context.Context, raw string, moved bool) (*ac
 	if err := config.RecordsWritable(ix.records()); err != nil {
 		out.RecordWhy = recordWhy(ix.records(), err)
 	}
+	out.GufiWhy = ix.gufiWhy()
 	// The index the folders are read against: for the library moved, the
 	// tree the choice names, which had its folders' permissions; the
 	// default plain tree is not there.
@@ -1356,6 +1357,26 @@ type accessCheck struct {
 	// as themselves, which turning it on would close to them: "" where
 	// they can, or where there is no such check.
 	ReadCheck string `json:"readCheck,omitempty"`
+	// GufiWhy is why the Studio's GUFI programs, the folders on the way to
+	// them or the loader they name could be changed by another account
+	// than the Studio's and root (gufiWhy), which refuses turning it on.
+	GufiWhy string `json:"gufiWhy,omitempty"`
+}
+
+// gufiWhy is why the setting is not turned on with the Studio's GUFI: the
+// Studio runs the loader its programs name to list what they load, so the
+// programs, the folders on the way to them and the loader must be ones
+// only the Studio's account or root can change. "" where they are, or
+// where there is no GUFI.
+func (ix *Indexer) gufiWhy() string {
+	if ix.P.GufiBin == "" {
+		return ""
+	}
+	why := posixaccess.GufiChangeable(ix.P.GufiBin)
+	if why == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s%s. The setting needs GUFI programs, folders on the way to them and a loader they name that only the Studio's account or root can change, since the Studio runs that loader.", strings.ToUpper(why[:1]), why[1:])
 }
 
 // recordWhy says why the record cannot be kept in records.
@@ -1769,6 +1790,9 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 					return apierr.New(409, "%s Confirm again to build it all the same.", c.Opens)
 				}
 			}
+			if why := ix.gufiWhy(); why != "" {
+				return apierr.New(409, "%s", why)
+			}
 			if why := ix.readCheck(r.Context(), r); why != "" {
 				return apierr.New(409, "%s", why)
 			}
@@ -1858,6 +1882,9 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 			return writeOK(w, map[string]any{"check": c})
 		}
 		if on {
+			if why := ix.gufiWhy(); why != "" {
+				return apierr.New(409, "%s", why)
+			}
 			if why := ix.readCheck(r.Context(), r); why != "" {
 				return apierr.New(409, "%s", why)
 			}

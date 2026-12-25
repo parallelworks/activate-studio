@@ -60,20 +60,10 @@ type Lib struct{ Name, Path string }
 // finds them for it, its own loader first; none for a program linked
 // statically. A library it cannot find is an error.
 func Loads(p string) ([]Lib, error) {
-	f, err := elf.Open(p)
+	interp, err := interpOf(p)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not a program this system runs", p)
+		return nil, err
 	}
-	interp := ""
-	for _, ph := range f.Progs {
-		if ph.Type == elf.PT_INTERP {
-			b := make([]byte, ph.Filesz)
-			if _, err := ph.ReadAt(b, 0); err == nil {
-				interp = string(bytes.TrimRight(b, "\x00"))
-			}
-		}
-	}
-	f.Close()
 	if interp == "" {
 		return nil, nil
 	}
@@ -120,6 +110,53 @@ func Loads(p string) ([]Lib, error) {
 		libs = append(libs, Lib{Name: name, Path: path})
 	}
 	return libs, nil
+}
+
+// interpOf is the loader the program at p names, "" for one linked
+// statically.
+func interpOf(p string) (string, error) {
+	f, err := elf.Open(p)
+	if err != nil {
+		return "", fmt.Errorf("%s is not a program this system runs", p)
+	}
+	defer f.Close()
+	for _, ph := range f.Progs {
+		if ph.Type == elf.PT_INTERP {
+			b := make([]byte, ph.Filesz)
+			if _, err := ph.ReadAt(b, 0); err == nil {
+				return string(bytes.TrimRight(b, "\x00")), nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// GufiChangeable is why the GUFI programs in dir, the folders on the way
+// to them, or the loader each names, could be changed by an account other
+// than the Studio's and root: "" where none could. The Studio runs the
+// loader to list what a program loads, so the setting is not turned on
+// with one another account could change. A program not there is passed
+// by; RunnableByAll says so.
+func GufiChangeable(dir string) string {
+	for _, name := range GufiPrograms {
+		p := filepath.Join(dir, name)
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if why := othersMayChange(p); why != "" {
+			return why
+		}
+		// A program that names no loader, or is no program of this
+		// system's kind, has no loader run for it.
+		interp, err := interpOf(p)
+		if err != nil || interp == "" {
+			continue
+		}
+		if why := othersMayChange(interp); why != "" {
+			return why
+		}
+	}
+	return ""
 }
 
 // othersMayChange is why an account other than the Studio's and root could
