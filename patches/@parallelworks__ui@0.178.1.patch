@@ -451,7 +451,7 @@ index 6219a1b..6273618 100644
  				run();
  			}, 200);
 diff --git a/dist/ai/core/ChatProvider.js b/dist/ai/core/ChatProvider.js
-index 577f839..5d77d7f 100644
+index 577f839..2248611 100644
 --- a/dist/ai/core/ChatProvider.js
 +++ b/dist/ai/core/ChatProvider.js
 @@ -30,7 +30,8 @@ function replyFailure(error) {
@@ -1098,7 +1098,7 @@ index 577f839..5d77d7f 100644
  		}
  	}, [
  		resolvedConfig,
-@@ -965,14 +1080,42 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -965,14 +1080,35 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		const messages = state.currentConversation?.messages || [];
  		const failedMessage = messages.find((m) => m.id === messageId);
  		if (!failedMessage?.error || !currentConvId) return false;
@@ -1116,19 +1116,12 @@ index 577f839..5d77d7f 100644
 +			// message a copy itself stands for, and kept with the copy): it
 +			// leaves its place once the copy is taken, as the chat read again
 +			// shows it. Where its failed reply took steps, those answered it:
-+			// it stays with them, with no failure and no Retry, and the chat is
-+			// read again to show them.
++			// it stays where it is, with no failure and no Retry, and its steps
++			// show when the chat is read again.
 +			const atEnd = messages[messages.length - 1]?.id === messageId;
 +			const ids = failedMessage.attachments?.map((a) => a.id);
 +			if (atEnd) return sendMessage(failedMessage.content || "", ids, failedMessage.parentId ?? null, void 0, void 0, messageId, failedMessage.retryOf);
 +			const stays = failedMessage.stepsTaken === true;
-+			if (stays && !sendingRef.current.has(currentConvId)) {
-+				const read = await adapter.conversations.get(currentConvId).catch(() => null);
-+				if (read && currentConversationIdRef.current === currentConvId && !sendingRef.current.has(currentConvId)) dispatch({
-+					type: "SET_CURRENT_CONVERSATION",
-+					conversation: read
-+				});
-+			}
 +			return sendMessage(failedMessage.content || "", ids, void 0, void 0, void 0, void 0, failedMessage.retryOf ?? messageId, () => dispatch(stays ? {
  				type: "UPDATE_MESSAGE",
  				messageId,
@@ -1144,11 +1137,8 @@ index 577f839..5d77d7f 100644
  		}
  		if (failedMessage.role === "assistant") {
  			const parentMessage = messages.find((m) => m.id === failedMessage.parentId);
-@@ -988,8 +1131,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
- 		}
- 		return false;
+@@ -990,6 +1126,9 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  	}, [
-+		adapter,
  		state.currentConversation?.messages,
  		state.currentConversation?.id,
 +		isSelectedModelAvailable,
@@ -1157,7 +1147,7 @@ index 577f839..5d77d7f 100644
  		sendMessage
  	]);
  	const stopStreaming = useCallback(() => {
-@@ -998,17 +1145,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -998,17 +1137,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		if (bgStream) bgStream.follower = null;
  		if (bgStream && followingRef.current === bgStream) {
  			followingRef.current = null;
@@ -1180,7 +1170,7 @@ index 577f839..5d77d7f 100644
  		}
  		const stoppedContent = bgStream?.content || watched?.reply.content || "";
  		const stoppedReasoning = bgStream?.reasoning || watched?.reply.reasoning || "";
-@@ -1092,28 +1239,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+@@ -1092,28 +1231,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
  		});
  	}, [state.currentConversation]);
  	const removeQueuedMessage = useCallback((id) => {

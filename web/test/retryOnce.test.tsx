@@ -181,15 +181,14 @@ const type = async (text: string) => {
 const shownTheirs = () => screen.getAllByText(/^(fail-me alpha|bravo after it|write the note|charlie)$/).map(e => e.textContent)
 
 describe('Retry of a message that was not sent, with messages after it', () => {
-  it('where its failed reply took steps, it stays with them, with no failure, as the chat read again shows it; the copy goes at the end', async () => {
-    let server: ChatMessage[] | undefined
+  it('where its failed reply took steps, it stays where it is, with no failure and no Retry; the copy goes at the end', async () => {
     const { sent, reads } = chatOver([msg('h', 'user', 'hello first', null), msg('rh', 'assistant', 'hello answered', 'h', { model: 'm' })], async (req, h) => {
       if (req.messages.at(-1)?.content === 'write the note' && !req.retryOf) {
         h.onPart?.({ type: 'tool_start', id: 't1', name: 'kb_write', args: '{}' })
         throw new Error('the provider failed this one')
       }
       return answered(sent.length)
-    }, () => server ?? [msg('h', 'user', 'hello first', null), msg('rh', 'assistant', 'hello answered', 'h', { model: 'm' })])
+    })
     await screen.findByText('hello answered')
     await type('write the note')
     await screen.findByRole('button', { name: /Retry/ })
@@ -197,21 +196,37 @@ describe('Retry of a message that was not sent, with messages after it', () => {
     await waitFor(() => expect(sent).toHaveLength(2))
     await screen.findAllByText('answered')
     const f = sent[0].userMessageId
-    // The record: its steps stay under it, with no error on it.
-    server = [
-      msg('h', 'user', 'hello first', null), msg('rh', 'assistant', 'hello answered', 'h', { model: 'm' }),
-      msg(f, 'user', 'write the note', 'rh'),
-      msg('s1', 'assistant', null as unknown as string, f, { model: 'm', parts: [{ kind: 'tool_call', id: 't1', name: 'kb_write', args: '{}', status: 'done' }] }),
-      msg(sent[1].userMessageId, 'user', 'bravo after it', f), msg('r2', 'assistant', 'answered', sent[1].userMessageId, { model: 'm' }),
-    ]
     const before = reads.n
     fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
     await waitFor(() => expect(sent).toHaveLength(3))
     expect(sent[2].retryOf).toBe(f)
-    expect(reads.n).toBeGreaterThan(before)
     await waitFor(() => expect(shownTheirs()).toEqual(['write the note', 'bravo after it', 'write the note']))
     expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull()
     expect(screen.queryByText('the provider failed this one')).toBeNull()
+    // Nothing is read in place of the thread.
+    expect(reads.n).toBe(before)
+  })
+
+  it('where its failed reply took steps, a message after it that never reached the Studio keeps its place and its Retry', async () => {
+    const { sent } = chatOver([msg('h', 'user', 'hello first', null), msg('rh', 'assistant', 'hello answered', 'h', { model: 'm' })], async (req, h) => {
+      const last = req.messages.at(-1)?.content
+      if (last === 'write the note' && !req.retryOf) {
+        h.onPart?.({ type: 'tool_start', id: 't1', name: 'kb_write', args: '{}' })
+        throw new Error('the provider failed this one')
+      }
+      if (last === 'bravo after it') throw new TypeError('Failed to fetch')
+      return answered(sent.length)
+    })
+    await screen.findByText('hello answered')
+    await type('write the note')
+    await screen.findByRole('button', { name: /Retry/ })
+    await type('bravo after it')
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /Retry/ })).toHaveLength(2))
+    fireEvent.click(screen.getAllByRole('button', { name: /Retry/ })[0])
+    await waitFor(() => expect(sent).toHaveLength(3))
+    await waitFor(() => expect(shownTheirs()).toEqual(['write the note', 'bravo after it', 'write the note']))
+    expect(screen.getAllByRole('button', { name: /Retry/ })).toHaveLength(1)
+    expect(screen.getByText('Failed to fetch')).toBeTruthy()
   })
 
   it('a copy whose request failed keeps what it stands for: its own Retry says so again', async () => {

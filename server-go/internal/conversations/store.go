@@ -310,7 +310,9 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 // the copy alone. Only a message with the copy's words and attachments
 // that no reply answers is marked: a failed reply's steps (parts, with no
 // words) answer it, and it stays with them, a tool may have changed a
-// file. One that names a copy already keeps it.
+// file. Where the message names a copy the chat holds, the Retry was of
+// that copy (a copy's own Retry names the first message): the names are
+// followed to the last.
 func (s *Store) RetriedAs(conversationID, id, as string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -318,8 +320,18 @@ func (s *Store) RetriedAs(conversationID, id, as string) {
 	if c == nil {
 		return
 	}
-	i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == id && m.Role == "user" })
-	j := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == as && m.Role == "user" })
+	at := func(id string) int {
+		return slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == id && m.Role == "user" })
+	}
+	i, j := at(id), at(as)
+	for n := 0; i >= 0 && n < len(c.Messages); n++ {
+		next := c.Messages[i].SentAgainAs
+		k := at(next)
+		if next == "" || k < 0 || k == j {
+			break
+		}
+		i, id = k, next
+	}
 	if i < 0 || j < 0 || i == j {
 		return
 	}
@@ -327,7 +339,7 @@ func (s *Store) RetriedAs(conversationID, id, as string) {
 	replied := slices.ContainsFunc(c.Messages, func(x Message) bool {
 		return x.Role == "assistant" && x.ParentID != nil && *x.ParentID == id && (x.Text() != "" || len(x.Parts) > 0)
 	})
-	if replied || m.SentAgainAs != "" || m.Text() != copied.Text() || !sameAttachments(m.Attachments, copied.Attachments) {
+	if replied || m.SentAgainAs == as || m.Text() != copied.Text() || !sameAttachments(m.Attachments, copied.Attachments) {
 		return
 	}
 	m.Unsent, m.SentAgainAs, m.Queued = true, as, false
