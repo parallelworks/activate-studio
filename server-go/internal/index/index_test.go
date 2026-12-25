@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/offlinetest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	embedcli "github.com/parallelworks/activate-studio/server-go/internal/embed/cli"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/cli"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
@@ -32,14 +34,33 @@ func TestMain(m *testing.M) {
 	// The tests are of the tiling cut (the embedding endpoint preview);
 	// legacy_cut_test.go turns it off where it tests the cut before.
 	os.Setenv("STUDIO_EMBED_TILE", "1")
+	// The record of the index's setting kept outside INDEX_BASE goes in
+	// the account's config folder: one of the tests' own.
+	mine := ""
+	if os.Getenv("INDEX_TEST_CONFIG") == "" {
+		d, err := os.MkdirTemp("", "index-test-config-")
+		if err != nil {
+			panic(err)
+		}
+		mine = d
+		os.Setenv("INDEX_TEST_CONFIG", d)
+	}
+	os.Setenv("XDG_CONFIG_HOME", os.Getenv("INDEX_TEST_CONFIG"))
 	switch os.Getenv("INDEX_TEST_CHILD") {
 	case "extract":
 		os.Exit(cli.Main(os.Args[1:], os.Stdout, os.Stderr))
 	case "embed":
 		os.Exit(embedcli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	code := offlinetest.Run(m)
+	if mine != "" {
+		os.RemoveAll(mine)
+	}
+	os.Exit(code)
 }
+
+// testEnv is more of the Studio's environment for the fixtures' starts.
+var testEnv = map[string]string{}
 
 // gufiBin is GUFI's tools: STUDIO_GUFI_BIN, as the search tests read, or
 // where a Linux install puts them.
@@ -69,7 +90,16 @@ func write(t *testing.T, file, text string) {
 	}
 }
 
-func newFixture(t *testing.T) *fixture {
+// signIn is the sign-in the fixtures' Studio names; nothing is asked of it.
+const signIn = "http://127.0.0.1:9/jwks"
+
+func newFixture(t *testing.T) *fixture { return fixtureOf(t, false) }
+
+// newSignedIn is a fixture of a Studio people sign in to, as the index's
+// permissions want one.
+func newSignedIn(t *testing.T) *fixture { return fixtureOf(t, true) }
+
+func fixtureOf(t *testing.T, signedIn bool) *fixture {
 	t.Helper()
 	if runtime.GOOS == "windows" || !haveGufi() {
 		t.Skip("needs GUFI's tools and a POSIX shell")
@@ -89,9 +119,15 @@ func newFixture(t *testing.T) *fixture {
 	t.Setenv("STUDIO_EXTRACT_BIN", wrapper)
 	t.Setenv("STUDIO_EMBED_BIN", filepath.Join(dir, "no-embedder"))
 	env := map[string]string{"KB_ROOT": f.kb, "INDEX_BASE": f.base, "GUFI_BIN": gufiBin, "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0"}
+	for k, v := range testEnv {
+		env[k] = v
+	}
 	cfg, err := config.Load(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
+	}
+	if signedIn {
+		cfg.Auth.JWKSURL = signIn
 	}
 	f.a = app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
 	f.mux = http.NewServeMux()
@@ -107,48 +143,11 @@ func newFixture(t *testing.T) *fixture {
 }
 
 // quiet waits, as the test ends, for the indexer to write nothing more
-// in the folders: a job's state is set before its lines are logged and its
-// run recorded, and a sync asked for may start after the job before it.
-// A sync asked for and not yet started is dropped; whatever runs or waits
-// is let end. Idle twice in a row, 50 ms apart, so a sync that its timer
-// has just started (and not yet marked) is seen.
+// in the folders (Indexer.Quiet).
 func (f *fixture) quiet() {
 	f.t.Helper()
-	end := time.Now().Add(60 * time.Second)
-	for idle := 0; ; {
-		ix := f.ix
-		ix.mu.Lock()
-		if ix.kickTimer != nil && ix.kickTimer.Stop() {
-			ix.kickTimer, ix.sweepWanted = nil, false
-		}
-		busy := ix.current != nil || len(ix.queue) > 0 || ix.sweeping || ix.kickTimer != nil
-		for _, r := range ix.recs {
-			if r.pub.State == "queued" || r.pub.State == "running" {
-				busy = true
-				continue
-			}
-			// A job of the queue (one with a run) has ended once its done
-			// is closed; a job of its own (StartOwnJob) writes nothing
-			// after its state and has no done to close.
-			if r.run != nil {
-				select {
-				case <-r.done:
-				default:
-					busy = true
-				}
-			}
-		}
-		ix.mu.Unlock()
-		if busy {
-			idle = 0
-		} else if idle++; idle == 2 {
-			return
-		}
-		if time.Now().After(end) {
-			f.t.Error("the indexer was still at work 60 s after the test ended")
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+	if !f.ix.Quiet(60 * time.Second) {
+		f.t.Error("the indexer was still at work 60 s after the test ended")
 	}
 }
 
@@ -160,6 +159,9 @@ func (f *fixture) do(method, url string, body any) (int, map[string]any, string)
 		rd = bytes.NewReader(b)
 	}
 	r := httptest.NewRequest(method, url, rd)
+	// As the server's route table lets through an administrator's request
+	// (here, a Studio without sign-in), which the routes check again.
+	r = r.WithContext(foldergate.Open(r.Context()))
 	w := httptest.NewRecorder()
 	f.mux.ServeHTTP(w, r)
 	var m map[string]any
@@ -172,6 +174,17 @@ func (f *fixture) finished(id int) IndexJob {
 	end := time.Now().Add(60 * time.Second)
 	for time.Now().Before(end) {
 		if j, ok := f.ix.Job(id); ok && j.State != "queued" && j.State != "running" {
+			// And its end: its run recorded and its lines logged, which
+			// come after its state.
+			f.ix.mu.Lock()
+			rec := f.ix.recs[id]
+			f.ix.mu.Unlock()
+			if rec != nil {
+				select {
+				case <-rec.done:
+				case <-time.After(time.Until(end)):
+				}
+			}
 			return j
 		}
 		time.Sleep(20 * time.Millisecond)

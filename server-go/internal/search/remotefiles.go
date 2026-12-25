@@ -1,6 +1,7 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -56,6 +57,9 @@ func (e *Engine) RemoteTree(ctx context.Context, root, rel string) ([]kb.Entry, 
 	if sub != "" {
 		target = path.Join(t.IndexRoot, sub)
 	}
+	if t.AsPerson {
+		ctx = remote.AsPersonReading(ctx)
+	}
 	q := libraries.GufiTool(t.GufiBin, "")
 	// The folder's files and its subfolders: two gufi_query calls, side by
 	// side, and nothing but gufi_query, so a host whose login runs only
@@ -92,6 +96,19 @@ func (e *Engine) RemoteTree(ctx context.Context, root, rel string) ([]kb.Entry, 
 	}
 	if dr.err != nil {
 		return nil, dr.err
+	}
+	if t.AsPerson {
+		// Read as the person: a listing that did not run to its end is
+		// not shown as the folder, and one with no files only once they
+		// may open the folder's own database, where its files are (a
+		// folder whose subfolders list but whose own files cannot be
+		// read is not shown as one with none).
+		if err := e.asPersonRead(ctx, t, target, dr.r, false); err != nil {
+			return nil, err
+		}
+		if err := e.asPersonRead(ctx, t, target, fr.r, fr.r.Stdout == ""); err != nil {
+			return nil, err
+		}
 	}
 	return treeEntries(sub, fr.r.Stdout, dr.r.Stdout), nil
 }
@@ -219,7 +236,7 @@ func (e *Engine) RemoteFile(ctx context.Context, root, rel string) (*kb.Obj, err
 	if t == nil {
 		return nil, apierr.New(404, "no such library")
 	}
-	o, err := e.ReadRemoteFile(ctx, t.Site, t.Key, t.SourceRoot, rel, 120*time.Second)
+	o, err := e.readRemoteFile(ctx, t.Site, t.Key, t.SourceRoot, rel, 120*time.Second, t.AsPerson)
 	if err != nil {
 		return o, err
 	}
@@ -318,7 +335,16 @@ const noSourceRoot = "the library's folder on that host is not known: remove the
 // its size and time from the file itself, and its text when it is a text
 // file, in one round trip.
 func (e *Engine) ReadRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration) (*kb.Obj, error) {
-	if e.Pool.IsDirect(site, key) {
+	return e.readRemoteFile(ctx, site, key, sourceRoot, rel, timeout, false)
+}
+
+// readRemoteFile is ReadRemoteFile; asPerson, for the shared library read
+// as the person (Target of remote:<hash>:kb), refuses a file they may not
+// read, which is otherwise shown with no content.
+func (e *Engine) readRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration, asPerson bool) (*kb.Obj, error) {
+	if asPerson {
+		ctx = remote.AsPersonReading(ctx)
+	} else if e.Pool.IsDirect(site, key) {
 		return nil, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {
@@ -335,9 +361,19 @@ func (e *Engine) ReadRemoteFile(ctx context.Context, site, key, sourceRoot, rel 
 	if text {
 		flag = "1"
 	}
-	r, err := e.Pool.Run(ctx, site, key, []string{"bash", "-c", statFn + ` "%s %Y" "%z %m" "$1" || exit 3; [ "$2" = 1 ] && head -c "$3" -- "$1"; exit 0`, "_", abs, flag, strconv.Itoa(PreviewBytes + 1)}, timeout)
+	script := statFn + ` "%s %Y" "%z %m" "$1" || exit 3; [ "$2" = 1 ] && head -c "$3" -- "$1"; exit 0`
+	if asPerson {
+		script = personMissing + statFn + ` "%s %Y" "%z %m" "$1" || exit 4; [ -r "$1" ] || exit 4; if [ "$2" = 1 ]; then head -c "$3" -- "$1" || exit 4; fi; exit 0`
+	}
+	r, err := e.Pool.Run(ctx, site, key, []string{"bash", "-c", script, "_", abs, flag, strconv.Itoa(PreviewBytes + 1)}, timeout)
 	if err != nil {
 		return nil, err
+	}
+	if asPerson && r.Code == 4 {
+		return nil, apierr.New(403, "Your account on %s may not open %s.", remote.ShortName(site), path.Base(sub))
+	}
+	if asPerson && r.Code == 3 {
+		return nil, apierr.New(404, "%s: no such file", remote.SiteName(site))
 	}
 	if r.Code != 0 {
 		return nil, apierr.New(404, "%s: %s", remote.SiteName(site), lastStderrLine(r.Stderr))
@@ -362,13 +398,23 @@ func (e *Engine) ReadRemoteFile(ctx context.Context, site, key, sourceRoot, rel 
 	return o.Set("truncated", kb.UTF16Len(body) > PreviewBytes).Set("content", kb.SliceUTF16(body, PreviewBytes)).Set("source", "raw"), nil
 }
 
+// personMissing starts a reading of the file $1 as the person: where it is
+// not there, exit 3 (no such file) when the nearest folder above it that
+// is there may be entered, else exit 4 (may not open), so a missing file
+// is told from a closed one only where the person may look.
+const personMissing = `if [ ! -e "$1" ] && [ ! -L "$1" ]; then d=$(dirname -- "$1"); while [ "$d" != / ] && [ "$d" != . ] && [ ! -e "$d" ]; do d=$(dirname -- "$d"); done; [ -x "$d" ] && exit 3; exit 4; fi; `
+
 // RemoteStat is a file's size and modification time on a host.
 type RemoteStat struct{ Size, Mtime int64 }
 
 // StatRemoteFile is the size and time of one file under sourceRoot on a
-// host, in one round trip.
-func (e *Engine) StatRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration) (RemoteStat, error) {
-	if e.Pool.IsDirect(site, key) {
+// host, in one round trip. Read as the person (asPerson), it is also
+// refused where their account may not read the file or pass into its
+// folder: stat needs neither.
+func (e *Engine) StatRemoteFile(ctx context.Context, site, key, sourceRoot, rel string, timeout time.Duration, asPerson bool) (RemoteStat, error) {
+	if asPerson {
+		ctx = remote.AsPersonReading(ctx)
+	} else if e.Pool.IsDirect(site, key) {
 		return RemoteStat{}, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {
@@ -378,9 +424,19 @@ func (e *Engine) StatRemoteFile(ctx context.Context, site, key, sourceRoot, rel 
 	if err != nil {
 		return RemoteStat{}, err
 	}
-	r, err := e.Pool.Run(ctx, site, key, []string{"bash", "-c", statFn + ` "%s %Y" "%z %m" "$1"`, "_", path.Join(sourceRoot, sub)}, timeout)
+	script := statFn + ` "%s %Y" "%z %m" "$1"`
+	if asPerson {
+		script = personMissing + `[ -x "$(dirname -- "$1")" ] && [ -r "$1" ] || exit 4; [ ! -d "$1" ] || [ -x "$1" ] || exit 4; ` + script
+	}
+	r, err := e.Pool.Run(ctx, site, key, []string{"bash", "-c", script, "_", path.Join(sourceRoot, sub)}, timeout)
 	if err != nil {
 		return RemoteStat{}, err
+	}
+	if asPerson && r.Code == 4 {
+		return RemoteStat{}, apierr.New(403, "Your account on %s may not open %s.", remote.ShortName(site), path.Base(sub))
+	}
+	if asPerson && r.Code == 3 {
+		return RemoteStat{}, apierr.New(404, "%s: no such file", remote.SiteName(site))
 	}
 	if r.Code != 0 {
 		return RemoteStat{}, apierr.New(404, "%s: %s", remote.SiteName(site), lastStderrLine(r.Stderr))
@@ -402,13 +458,94 @@ func (e *Engine) RemoteDownload(ctx context.Context, root, rel string) (string, 
 	if t == nil {
 		return "", nil, apierr.New(404, "no such library")
 	}
+	if t.AsPerson {
+		ctx = remote.AsPersonReading(ctx)
+	}
 	return e.DownloadRemoteFile(ctx, t.Site, t.Key, t.SourceRoot, rel)
+}
+
+// Verdicts of FilesAs, one for each path asked.
+const (
+	FileReadable = 'r' // a regular file the reader may read
+	FolderOpen   = 'o' // a folder the reader may list and enter
+	FileClosed   = 'd' // there, or in a folder the reader may not enter, and closed to them
+	FileMissing  = 'm' // not there, or not a regular file
+)
+
+// filesAsSh says, for each path on its standard input (NUL-separated, under
+// $1), whether the account it runs as may read it as a regular file, or
+// list and enter it as a folder: one letter for each, in order. A path that cannot be seen because a folder
+// on its way is closed is closed. The paths never go on a command line,
+// which every account on the system may read.
+const filesAsSh = `# files as the reader
+while IFS= read -r -d '' p; do
+	f=$1/$p
+	if [ -f "$f" ]; then
+		if [ -r "$f" ]; then printf r; else printf d; fi
+	elif [ -d "$f" ]; then
+		if [ -r "$f" ] && [ -x "$f" ]; then printf o; else printf d; fi
+	elif [ -e "$f" ] || [ -L "$f" ]; then
+		printf m
+	else
+		d=${f%/*}
+		while [ ! -e "$d" ] && [ "${d#"$1"}" != "$d" ] && [ "$d" != "$1" ]; do d=${d%/*}; done
+		if [ -d "$d" ] && [ -x "$d" ]; then printf m; else printf d; fi
+	fi
+done`
+
+// FilesAs is, for each of rels in the folder of root's library, a verdict
+// (FileReadable, FolderOpen, FileClosed, FileMissing) as its reader sees it: one call
+// on its system whatever the number of paths, which go by standard input.
+// A path that is not a clean relative one is missing.
+func (e *Engine) FilesAs(ctx context.Context, root string, rels []string, timeout time.Duration) (string, error) {
+	t, err := e.Target(root)
+	if err != nil {
+		return "", err
+	}
+	if t == nil {
+		return "", apierr.New(404, "no such library")
+	}
+	if t.AsPerson {
+		ctx = remote.AsPersonReading(ctx)
+	}
+	if !remote.ReadsAsPerson(ctx) && e.Pool.IsDirect(t.Site, t.Key) {
+		return "", apierr.New(409, "%s", noFilesThere(t.Site))
+	}
+	if t.SourceRoot == "" {
+		return "", apierr.New(409, "%s", noSourceRoot)
+	}
+	out := []byte(strings.Repeat(string(FileMissing), len(rels)))
+	var in bytes.Buffer
+	var asked []int
+	for i, rel := range rels {
+		sub, err := CleanRel(rel)
+		if err != nil || sub == "" || sub == "." || strings.ContainsRune(sub, 0) {
+			continue
+		}
+		in.WriteString(sub)
+		in.WriteByte(0)
+		asked = append(asked, i)
+	}
+	if len(asked) == 0 {
+		return string(out), nil
+	}
+	r, err := e.Pool.RunOnce(ctx, t.Site, t.Key, []string{"bash", "-c", filesAsSh, "_", path.Clean(t.SourceRoot)}, timeout, &in)
+	if err != nil {
+		return "", err
+	}
+	if r.Code != 0 || len(r.Stdout) != len(asked) {
+		return "", apierr.New(502, "%s: the files could not be checked (exit %d): %s", remote.SiteName(t.Site), r.Code, lastStderrLine(r.Stderr))
+	}
+	for j, i := range asked {
+		out[i] = r.Stdout[j]
+	}
+	return string(out), nil
 }
 
 // DownloadRemoteFile is downloadRemoteFile: a file under sourceRoot on a
 // host, whole, up to DownloadMax.
 func (e *Engine) DownloadRemoteFile(ctx context.Context, site, key, sourceRoot, rel string) (string, []byte, error) {
-	if e.Pool.IsDirect(site, key) {
+	if !remote.ReadsAsPerson(ctx) && e.Pool.IsDirect(site, key) {
 		return "", nil, apierr.New(409, "%s", noFilesThere(site))
 	}
 	if sourceRoot == "" {

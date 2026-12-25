@@ -727,6 +727,10 @@ func (m *Module) toolValidateWorkflow(r *http.Request, args map[string]any, ctx 
 	}
 	text := tmplOr(arg(args, "yaml"), "")
 	if text == "" && truthy(arg(args, "path")) {
+		// The path is in the shared library: the second line.
+		if err := m.mainGate(r); err != nil {
+			return nil, err
+		}
 		fc, err := kb.ReadFileContent(tmpl(arg(args, "path")), m.A.Cfg.KBRoot, kb.RootsFrom(m.A.Cfg).ExtractCache())
 		if err != nil {
 			return nil, err

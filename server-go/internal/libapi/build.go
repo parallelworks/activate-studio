@@ -482,8 +482,8 @@ type libraryAndJob struct {
 	Job     index.IndexJob            `json:"job"`
 }
 
-func (s *Service) settingsLibrary(id string) (libraries.SettingsLibrary, error) {
-	l, err := s.Reg.Get(id, s.kbLabel(), libraries.Deployment)
+func (s *Service) settingsLibrary(ctx context.Context, id string) (libraries.SettingsLibrary, error) {
+	l, err := s.Reg.Get(ctx, id, s.kbLabel(), libraries.Deployment)
 	if err != nil {
 		return libraries.SettingsLibrary{}, err
 	}
@@ -563,7 +563,7 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	lib, err := s.settingsLibrary(c.ID)
+	lib, err := s.settingsLibrary(r.Context(), c.ID)
 	if err != nil {
 		return err
 	}
@@ -592,7 +592,7 @@ func (s *Service) rebuild(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	lib, err := s.settingsLibrary(id)
+	lib, err := s.settingsLibrary(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -633,7 +633,7 @@ func (s *Service) setDownload(w http.ResponseWriter, r *http.Request) error {
 		}
 		job = &j
 	}
-	lib, err := s.settingsLibrary(id)
+	lib, err := s.settingsLibrary(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -1515,7 +1515,7 @@ func (b *builds) sync(id string) ([]string, error) {
 		}
 	}
 	if tidy {
-		if _, rows, err := index.CleanIndexedText(d.IndexRoot, func() bool { return b.stopping.Load() }); err != nil {
+		if _, rows, err := index.CleanIndexedText(d.IndexRoot, false, func() bool { return b.stopping.Load() }); err != nil {
 			failed = append(failed, "tidying the indexed text: "+err.Error())
 		} else {
 			index.MarkTextClean(d.IndexRoot)

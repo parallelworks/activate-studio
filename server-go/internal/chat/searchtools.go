@@ -102,13 +102,18 @@ func (m *Module) namedLibrary(v any, ctx ToolCtx) (libraries.Library, error) {
 	if strings.ToLower(want) == "all" {
 		return libraries.Library{}, &toolError{errOneLibrary}
 	}
-	l, err := m.Corpus.Reg.Find(want, m.primaryLabel(), viewerOfCtx(ctx))
+	l, err := m.Corpus.Reg.Find(ctx.gate(), want, m.primaryLabel(), viewerOfCtx(ctx))
 	if err != nil {
 		// A library named as the person sees it, as a message's @[name:path]
 		// names it: one name, one library.
 		if id, _, ok := namedIn(want+":", m.libraryNames(ctx)); ok {
-			return m.Corpus.Reg.Get(id, m.primaryLabel(), viewerOfCtx(ctx))
+			l, err = m.Corpus.Reg.Get(ctx.gate(), id, m.primaryLabel(), viewerOfCtx(ctx))
 		}
+	}
+	if err == nil && l.Primary && ctx.closed != nil {
+		// Where the call may not reach the shared library (foldergate),
+		// this is where it would.
+		return libraries.Library{}, &toolError{ctx.closed.Reason}
 	}
 	return l, err
 }
@@ -219,9 +224,16 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			scope, both = []string{libraries.PrimaryID, own.ID}, true
 		}
 	}
-	libs, omittedList, err := reg.Scope(scope, viewerOfCtx(ctx), m.primaryLabel())
+	libs, omittedList, err := reg.Scope(ctx.gate(), scope, viewerOfCtx(ctx), m.primaryLabel())
 	if err != nil && both {
-		libs, omittedList, err = reg.Scope(nil, viewerOfCtx(ctx), m.primaryLabel())
+		libs, omittedList, err = reg.Scope(ctx.gate(), nil, viewerOfCtx(ctx), m.primaryLabel())
+	}
+	if err == nil && ctx.closed != nil {
+		for _, l := range libs {
+			if l.Primary {
+				err = &toolError{ctx.closed.Reason}
+			}
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -490,10 +502,8 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 	for i, l := range libs {
 		kind := " (read only)"
 		switch {
-		case spaces && l.Primary && mainLibraryWritable(r) == nil:
-			kind = " (the shared library, read and write)"
 		case spaces && l.Primary:
-			kind = " (the shared library, read only for you: only its administrators change it)"
+			kind = m.sharedKind(r)
 		case l.Primary:
 			kind = " (the knowledge base, read and write)"
 		case spaces && l.ID == own.ID:
@@ -523,6 +533,20 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 		noun = "library"
 	}
 	return &Outcome{Result: head + orStr(strings.Join(lines, "\n"), "No libraries."), Summary: strconv.Itoa(len(libs)) + " " + noun}, nil
+}
+
+// sharedKind is what list_libraries says of the shared library to the
+// person in r, on a Studio with spaces: what is true for them.
+func (m *Module) sharedKind(r *http.Request) string {
+	err := mainLibraryWritable(r)
+	if err == nil {
+		return " (the shared library, read and write)"
+	}
+	if gate := m.mainGate(r); gate != nil {
+		// Its folders' permissions apply and this chat may not open it.
+		return " (the shared library, not open to this chat: " + strings.TrimSuffix(gate.Error(), ".") + ")"
+	}
+	return " (the shared library, read only for you: only its administrators change it)"
 }
 
 func (m *Module) toolQueryCorpus(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
@@ -555,13 +579,13 @@ func (m *Module) toolQueryCorpus(r *http.Request, args map[string]any, ctx ToolC
 		}
 		return &Outcome{Result: jsval.Slice(strings.Join(lines, "\n"), toolOutputCap),
 			Summary: strconv.Itoa(len(res.Rows)) + " rows in " + strconv.FormatInt(res.ElapsedMS, 10) + " ms",
-			cite:    m.queryFiles(res, scopeParam(args["library"], ctx), viewerOfCtx(ctx))}, nil
+			cite:    m.queryFiles(ctx.gate(), res, scopeParam(args["library"], ctx), viewerOfCtx(ctx))}, nil
 	})
 }
 
 // queryFiles is the files of a query's rows, where its rows are files: in
 // the library each row names, else the one it was asked of.
-func (m *Module) queryFiles(res *search.QueryResult, scope []string, v libraries.Viewer) []conversations.File {
+func (m *Module) queryFiles(gate context.Context, res *search.QueryResult, scope []string, v libraries.Viewer) []conversations.File {
 	at := slices.Index(res.Columns, "path")
 	if at < 0 || (len(res.RowLibraries) > 0 && len(res.RowLibraries) != len(res.Rows)) {
 		return nil
@@ -571,7 +595,7 @@ func (m *Module) queryFiles(res *search.QueryResult, scope []string, v libraries
 		switch len(scope) {
 		case 0:
 		case 1:
-			l, err := m.Corpus.Reg.Get(scope[0], m.primaryLabel(), v)
+			l, err := m.Corpus.Reg.Get(gate, scope[0], m.primaryLabel(), v)
 			if err != nil {
 				return nil
 			}

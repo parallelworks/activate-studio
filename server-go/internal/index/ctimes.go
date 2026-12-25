@@ -65,12 +65,18 @@ func (c Ctimes) Save(sc Scan, keep func(rel string) bool) error {
 	if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(merged(c.saved, sc.Ctime, keep, sc.Denied))
-	if err := os.WriteFile(c.path, b, 0o644); err != nil {
+	ct, ino := c.encode(sc, keep)
+	if err := os.WriteFile(c.path, ct, 0o644); err != nil {
 		return err
 	}
-	b, _ = json.Marshal(merged(c.inos, sc.Ino, keep, sc.Denied))
-	return os.WriteFile(c.inoPath, b, 0o644)
+	return os.WriteFile(c.inoPath, ino, 0o644)
+}
+
+// encode is what Save writes, the ctimes' file and the inodes'.
+func (c Ctimes) encode(sc Scan, keep func(rel string) bool) (ctime, ino []byte) {
+	ctime, _ = json.Marshal(merged(c.saved, sc.Ctime, keep, sc.Denied))
+	ino, _ = json.Marshal(merged(c.inos, sc.Ino, keep, sc.Denied))
+	return ctime, ino
 }
 
 func merged[V any](saved, now map[string]V, keep func(rel string) bool, denied []string) map[string]V {

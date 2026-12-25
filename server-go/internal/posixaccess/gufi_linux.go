@@ -1,0 +1,398 @@
+package posixaccess
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"debug/elf"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// GufiPrograms are the GUFI programs people run themselves on the index:
+// gufi_query always, gufi_sqlite3 where the GUFI has it.
+var GufiPrograms = []string{"gufi_query", "gufi_sqlite3"}
+
+// RunnableByAll is why not every account on this system may run the GUFI
+// programs in dir; "" where each can. Each must be readable and runnable by
+// all, every library it loads readable by all, and each folder on the way
+// to them, as named and with links followed, passable by all.
+func RunnableByAll(dir string) string {
+	for i, name := range GufiPrograms {
+		p := filepath.Join(dir, name)
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) && i > 0 {
+			continue
+		}
+		if why := forAll(p, permR|permX); why != "" {
+			return why
+		}
+		libs, err := Loads(p)
+		if err != nil {
+			return err.Error()
+		}
+		for _, l := range libs {
+			if why := forAll(l.Path, permR); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+// A Lib is a library a program loads: the name it asks for, and the file
+// the system's loader finds for it.
+type Lib struct{ Name, Path string }
+
+// Loads is the libraries the program at p loads, as the system's loader
+// finds them for it, its own loader first; none for a program linked
+// statically. A library it cannot find is an error.
+func Loads(p string) ([]Lib, error) {
+	f, err := elf.Open(p)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not a program this system runs", p)
+	}
+	interp := ""
+	for _, ph := range f.Progs {
+		if ph.Type == elf.PT_INTERP {
+			b := make([]byte, ph.Filesz)
+			if _, err := ph.ReadAt(b, 0); err == nil {
+				interp = string(bytes.TrimRight(b, "\x00"))
+			}
+		}
+	}
+	f.Close()
+	if interp == "" {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	// The loader lists what it would load and runs nothing of the program;
+	// with an empty environment, as it would for another account.
+	cmd := exec.CommandContext(ctx, interp, "--list", p)
+	cmd.Env = []string{}
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	out, err := cmd.Output()
+	if err != nil {
+		why := strings.TrimSpace(errb.String())
+		if why == "" {
+			why = err.Error()
+		}
+		return nil, fmt.Errorf("the libraries %s loads cannot be listed: %s", p, why)
+	}
+	libs := []Lib{{Name: filepath.Base(interp), Path: interp}}
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		name, path, found := strings.Cut(line, " => ")
+		if !found {
+			continue // the loader itself and the kernel's vdso
+		}
+		if strings.HasPrefix(path, "not found") {
+			return nil, fmt.Errorf("%s needs %s, which is not found", p, name)
+		}
+		if i := strings.LastIndex(path, " ("); i >= 0 {
+			path = path[:i]
+		}
+		if path == "" || !filepath.IsAbs(path) {
+			continue
+		}
+		libs = append(libs, Lib{Name: name, Path: path})
+	}
+	return libs, nil
+}
+
+// forAll is why not every account may have want of the file at p; "" where
+// each may. Each folder on the way to it, as named and with links followed,
+// must be passable by all.
+func forAll(p string, want uint16) string {
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return fmt.Sprintf("%s cannot be read: %v", p, err)
+	}
+	a, _, err := Of(real)
+	if err != nil {
+		return fmt.Sprintf("who may read %s cannot be read: %v", real, err)
+	}
+	if a.everyone()&want != want {
+		what := "read"
+		if want&permX != 0 {
+			what = "run"
+		}
+		return fmt.Sprintf("not every account may %s %s", what, real)
+	}
+	seen := map[string]bool{}
+	for _, q := range []string{p, real} {
+		for d := filepath.Dir(q); !seen[d]; d = filepath.Dir(d) {
+			seen[d] = true
+			a, _, err := Of(d)
+			if err != nil {
+				return fmt.Sprintf("who may pass %s cannot be read: %v", d, err)
+			}
+			if a.everyone()&permX == 0 {
+				return fmt.Sprintf("not every account may pass %s", d)
+			}
+			if d == filepath.Dir(d) {
+				break
+			}
+		}
+	}
+	return ""
+}
+
+// GufiCopyName is the folder, beside the index in its place, of the copy of
+// the GUFI programs people run where the system's own cannot be run by
+// every account.
+const GufiCopyName = "gufi-bin"
+
+// gufiStampName is written last into a copy, with what it was made from;
+// a copy without it was not finished.
+const gufiStampName = ".studio-gufi.json"
+
+type gufiStamp struct {
+	From  string            `json:"from"`
+	Files map[string]string `json:"files"` // bin/… and lib/…: sha256
+}
+
+// verifyCopy is RunnableByAll, apart for the tests.
+var verifyCopy = RunnableByAll
+
+// CopyGufi makes at to a copy of the GUFI programs in from that every
+// account may run: bin/ with the programs, and lib/ with what of GUFI's
+// own libraries folder they may load and each other library they load that
+// not every account may read. GUFI's programs find their libraries in
+// ../lib. A copy of the same files that every account may still run is
+// left as it is, and changed is false. Otherwise the copy is made beside
+// to, checked with RunnableByAll, and only then put at to in one rename,
+// the one there before removed after; a copy that fails the check is
+// removed and to stays as it was. The folder to is in must be the
+// Studio's account's and closed to others' writing, as Loose has it.
+func CopyGufi(ctx context.Context, from, to string) (changed bool, err error) {
+	if _, why := Loose(filepath.Dir(to)); why != "" {
+		return false, fmt.Errorf("%s: %s", filepath.Dir(to), why)
+	}
+	files, err := gufiFiles(from)
+	if err != nil {
+		return false, err
+	}
+	stamp := gufiStamp{From: from, Files: map[string]string{}}
+	for rel, src := range files {
+		if stamp.Files[rel], err = sumOf(src); err != nil {
+			return false, err
+		}
+	}
+	removeHalfMade(to)
+	if GufiCopied(to) == "" && sameStamp(to, stamp) {
+		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(to), filepath.Base(to)+".new-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(stage)
+	if err := writeCopy(stage, files, stamp); err != nil {
+		return false, err
+	}
+	if why := verifyCopy(filepath.Join(stage, "bin")); why != "" {
+		return false, fmt.Errorf("the copy of GUFI made for everyone cannot be run by everyone: %s", why)
+	}
+	if err := swapIn(stage, to); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// GufiCopied is why the copy at to may not be run by people: "" where it
+// is a finished copy, closed to others' writing, that every account may
+// run.
+func GufiCopied(to string) string {
+	if _, err := os.Lstat(filepath.Join(to, gufiStampName)); err != nil {
+		return "there is no copy of GUFI for everyone at " + to
+	}
+	if at, why := Loose(to); why != "" {
+		return fmt.Sprintf("the copy of GUFI at %s cannot be trusted: %s: %s", to, at, why)
+	}
+	return RunnableByAll(filepath.Join(to, "bin"))
+}
+
+// gufiFiles is what a copy of the GUFI in from holds, by its path in the
+// copy: the programs, and the libraries as CopyGufi says.
+func gufiFiles(from string) (map[string]string, error) {
+	files := map[string]string{}
+	for i, name := range GufiPrograms {
+		p, err := filepath.EvalSymlinks(filepath.Join(from, name))
+		if errors.Is(err, fs.ErrNotExist) && i > 0 {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s cannot be read: %w", filepath.Join(from, name), err)
+		}
+		files["bin/"+name] = p
+		libs, err := Loads(p)
+		if err != nil {
+			return nil, err
+		}
+		for j, l := range libs {
+			if forAll(l.Path, permR) == "" {
+				continue
+			}
+			if j == 0 {
+				// The loader is named by its path in the program.
+				return nil, fmt.Errorf("the system's program loader %s cannot be read by every account", l.Path)
+			}
+			files["lib/"+filepath.Base(l.Name)] = l.Path
+		}
+		// GUFI's own, which its programs may load as they run.
+		own := filepath.Join(filepath.Dir(filepath.Dir(p)), "lib")
+		entries, _ := os.ReadDir(own)
+		for _, e := range entries {
+			if strings.Contains(e.Name(), ".so") && !e.IsDir() {
+				files["lib/"+e.Name()] = filepath.Join(own, e.Name())
+			}
+		}
+	}
+	return files, nil
+}
+
+func sumOf(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func sameStamp(to string, want gufiStamp) bool {
+	b, err := os.ReadFile(filepath.Join(to, gufiStampName))
+	if err != nil {
+		return false
+	}
+	var had gufiStamp
+	return json.Unmarshal(b, &had) == nil && had.From == want.From && maps.Equal(had.Files, want.Files)
+}
+
+// writeCopy writes files into stage, programs 0755 and libraries 0644 in
+// folders 0755, then the stamp.
+func writeCopy(stage string, files map[string]string, stamp gufiStamp) error {
+	for _, d := range []string{stage, filepath.Join(stage, "bin"), filepath.Join(stage, "lib")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+		if err := os.Chmod(d, 0o755); err != nil {
+			return err
+		}
+	}
+	for rel, src := range files {
+		mode := os.FileMode(0o644)
+		if strings.HasPrefix(rel, "bin/") {
+			mode = 0o755
+		}
+		if err := copyFile(src, filepath.Join(stage, rel), mode); err != nil {
+			return err
+		}
+	}
+	b, err := json.MarshalIndent(stamp, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeSynced(filepath.Join(stage, gufiStampName), b, 0o644)
+}
+
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Chmod(mode); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func writeSynced(p string, b []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// swapIn puts stage at to: in one exchange where there is a copy there
+// already, the old one then removed; else a rename. A file system without
+// the exchange has no copy at to between two renames.
+func swapIn(stage, to string) error {
+	if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
+		return os.Rename(stage, to)
+	}
+	err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, to, unix.RENAME_EXCHANGE)
+	if err != nil {
+		old := to + ".old-" + filepath.Base(stage)
+		if err := os.Rename(to, old); err != nil {
+			return err
+		}
+		if err := os.Rename(stage, to); err != nil {
+			os.Rename(old, to)
+			return err
+		}
+		return os.RemoveAll(old)
+	}
+	// stage now holds the old copy, which the caller removes.
+	return nil
+}
+
+// removeHalfMade removes what a CopyGufi stopped part way left beside to.
+func removeHalfMade(to string) {
+	for _, kind := range []string{".new-", ".old-"} {
+		left, _ := filepath.Glob(filepath.Join(filepath.Dir(to), filepath.Base(to)+kind+"*"))
+		for _, p := range left {
+			os.RemoveAll(p)
+		}
+	}
+}

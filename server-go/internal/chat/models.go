@@ -873,7 +873,7 @@ func (m *Module) suggestions(w http.ResponseWriter, r *http.Request) error {
 	}
 	label := func(id string) string {
 		if m.Corpus != nil && m.Corpus.Reg != nil {
-			if l, err := m.Corpus.Reg.Get(id, m.primaryLabel(), libraries.ViewerOf(userID(r))); err == nil && l.Label != "" {
+			if l, err := m.Corpus.Reg.Get(r.Context(), id, m.primaryLabel(), libraries.ViewerOf(userID(r))); err == nil && l.Label != "" {
 				return l.Label
 			}
 		}

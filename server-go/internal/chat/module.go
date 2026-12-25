@@ -153,6 +153,7 @@ func New(a *app.App) *Module {
 	m.Tools = goTools{m: m}
 	m.access = *envAccess()
 	m.Ext = extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)
+	m.Ext.LeaveCorpus = a.FolderGateOn
 	m.mcp = mcpclient.New(func() []json.RawMessage { return m.eff().McpServers })
 	m.MCP = remoteTools{m.mcp}
 	m.pf = platform.Of(a)

@@ -83,7 +83,7 @@ func TestLabelMapsOneReadForConcurrentReaders(t *testing.T) {
 	bin, root := labeledIndex(t)
 	tags, runner := labelTags(t, root, gufi.NewLocal(bin))
 	var reads atomic.Int32
-	tags.readHook = func() { reads.Add(1) }
+	tags.ZTReadHook(func() { reads.Add(1) })
 	want := map[string]int{"everything": 1, "alpha": 1, "beta": 1, "gamma": 1}
 	got := make([]map[string]int, 4)
 	var wg sync.WaitGroup
@@ -109,12 +109,12 @@ func TestLabelsReadBeforeAChangeAreNotKept(t *testing.T) {
 	tags, _ := labelTags(t, root, gufi.NewLocal(bin))
 	ran, hold := make(chan struct{}, 1), make(chan struct{})
 	var reads atomic.Int32
-	tags.readHook = func() {
+	tags.ZTReadHook(func() {
 		if reads.Add(1) == 1 {
 			ran <- struct{}{}
 			<-hold
 		}
-	}
+	})
 
 	var wg sync.WaitGroup
 	wg.Go(func() { tags.Counts(t.Context()) })

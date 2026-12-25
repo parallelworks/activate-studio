@@ -265,7 +265,7 @@ func (m *Module) Neighbors(ctx context.Context, file string, k float64, id strin
 		return nil, apierr.New(400, "file: a path in the library")
 	}
 	n := int(math.Min(20, math.Max(1, jsFloorOr(k, 5))))
-	_, t, meaningOff, err := m.libraryOf(id, viewer)
+	_, t, meaningOff, err := m.libraryOf(ctx, id, viewer)
 	if err != nil {
 		return nil, err
 	}

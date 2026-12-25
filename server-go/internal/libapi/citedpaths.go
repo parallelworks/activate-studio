@@ -3,6 +3,7 @@ package libapi
 import (
 	"context"
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"net/http"
 	"os"
 	"path"
@@ -131,7 +132,7 @@ func (s *Service) citedPaths(w http.ResponseWriter, r *http.Request) error {
 	if len(body.Paths) > maxCited {
 		body.Paths = body.Paths[:maxCited]
 	}
-	c := s.citing(body, viewer)
+	c := s.citing(r.Context(), body, viewer)
 	out := map[string]citedFile{}
 	for p, cand := range c.find(r.Context()) {
 		f := citedFile{Path: cand.rel}
@@ -144,7 +145,7 @@ func (s *Service) citedPaths(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Service) citing(body citedBody, viewer libraries.Viewer) *citing {
+func (s *Service) citing(ctx context.Context, body citedBody, viewer libraries.Viewer) *citing {
 	c := &citing{s: s, body: body, known: map[citedCand]bool{}}
 	auth := s.a.Cfg.AuthEnabled()
 	host, _ := os.Hostname()
@@ -156,6 +157,12 @@ func (s *Service) citing(body citedBody, viewer libraries.Viewer) *citing {
 	}
 	all := len(scope) == 0 || scope["all"]
 	for _, l := range s.Reg.List(s.kbLabel(), viewer) {
+		if l.Primary && foldergate.Require(ctx, s.a.FolderGateOn()) != nil {
+			// Where the request may not reach the shared library
+			// (foldergate), it is not looked in: what is cited there is
+			// neither found nor told apart from what is not.
+			continue
+		}
 		e := citedLib{Library: l, inScope: all || scope[l.ID]}
 		switch {
 		case l.Remote():

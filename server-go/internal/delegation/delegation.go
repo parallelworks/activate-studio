@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io/fs"
 	"net/http"
 	"os"
@@ -567,7 +568,10 @@ func (s *Service) finish(ctx context.Context, rec *Record, st *jsonv.Object) {
 	if rec.State != "waiting" {
 		rec.Finished = time.Now().UTC().Format(time.RFC3339)
 	}
-	if rec.Folder != "" {
+	// The folder is listed and indexed as the Studio, from a poll with no
+	// request behind it: not while the shared library follows its
+	// folders' permissions (internal/foldergate).
+	if rec.Folder != "" && foldergate.Require(ctx, s.A.FolderGateOn()) == nil {
 		kb.ReindexForDir(ctx, kb.ProviderIndexer{A: s.A}, rec.Folder)
 		rec.Files, rec.More = s.files(rec.Folder)
 	}

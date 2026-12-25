@@ -40,6 +40,7 @@ func (g *keyedGateway) took() []string {
 // one calls with it. Without the requirement the Studio's endpoint serves
 // those without one, as before.
 func TestEveryCallForAPersonIsOnTheirOwnKey(t *testing.T) {
+	platformFromCLI(t)
 	for _, required := range []bool{true, false} {
 		t.Run(map[bool]string{true: "required", false: "not required"}[required], func(t *testing.T) {
 			env := map[string]string{"AUTH_JWKS_URL": "http://127.0.0.1:9/jwks", "OPENAI_BASE_URL": "https://models.example.org/v1", "PW_API_KEY": "studio-key"}

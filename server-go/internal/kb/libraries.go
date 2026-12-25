@@ -2,6 +2,7 @@ package kb
 
 import (
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 	"os"
 	"path/filepath"
@@ -43,6 +44,10 @@ type Library struct {
 	// SharedFrom is who shared a space's folder with the viewer; "" for
 	// the viewer's own space and for every other library.
 	SharedFrom string
+	// AsPerson: the shared library as the person reads it, while it
+	// follows its folders' permissions: on Site, through their session,
+	// with nothing of it read on this host (internal/foldergate).
+	AsPerson bool
 	// Bucket: its index is here and its files are objects in a bucket,
 	// listed from the index and read one at a time.
 	Bucket bool
@@ -58,7 +63,7 @@ type Library struct {
 
 // Elsewhere: the library's files are not on this host, so they are
 // listed, read and fetched through LibraryResolver.
-func (l Library) Elsewhere() bool { return l.ReadThrough || l.Site != "" || l.Bucket }
+func (l Library) Elsewhere() bool { return l.ReadThrough || l.Site != "" || l.Bucket || l.AsPerson }
 
 // libraryDef is an entry of STUDIO_LIBRARIES or INDEX_BASE/libraries.json.
 type libraryDef struct {
@@ -205,10 +210,7 @@ func (l *Libraries) List() []Library {
 // not one of them (a viewer's own library, or none, which Node answers).
 // "all" is refused as getLibrary refuses it.
 func (l *Libraries) Get(id string) (Library, bool, error) {
-	want := strings.TrimSpace(id)
-	if want == "" {
-		want = PrimaryID
-	}
+	want := foldergate.FindID(id)
 	if strings.ToLower(want) == All {
 		return Library{}, false, Error(400, "This action works in one library at a time, and the items are in more than one (All libraries is selected).")
 	}

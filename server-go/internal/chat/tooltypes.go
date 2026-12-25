@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"net/http"
 	"os"
 	"strings"
@@ -98,6 +99,13 @@ type ToolCtx struct {
 	// any (rowCap). A workbook write holds no more than that.
 	RowsAsked int    `json:"rowsAsked,omitempty"`
 	RowsFile  string `json:"rowsFile,omitempty"`
+	// closed is why the call may not reach the shared library
+	// (foldergate), nil where it may; the tool runner sets it.
+	closed *foldergate.Refusal
+	// marked is whether the tool runner decided at all (folderMark): a
+	// call it never saw reaches the shared library only while the setting
+	// is off.
+	marked bool
 }
 
 // Prepared is prepareArgs's answer.

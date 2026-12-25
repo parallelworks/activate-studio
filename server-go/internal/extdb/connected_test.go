@@ -101,7 +101,7 @@ func probed(t *testing.T, reg *libraries.Registry, id, tree string) libraries.Li
 		t.Fatal(err)
 	}
 	reg.CountedForTests()
-	libs, _, err := reg.Scope([]string{id}, libraries.ViewerOf(""), "kb")
+	libs, _, err := reg.Scope(context.Background(), []string{id}, libraries.ViewerOf(""), "kb")
 	if err != nil || len(libs) != 1 {
 		t.Fatalf("scope: %v %v", libs, err)
 	}

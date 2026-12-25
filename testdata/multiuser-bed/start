@@ -10,8 +10,9 @@ H=$(hostname)
 for spec in $ACCOUNTS; do
   n=${spec%%:*}; r=${spec#*:}; uid=${r%%:*}; r=${r#*:}; sh=${r%%:*}; extra=${r#"$sh"}
   [ -x "$sh" ] || sh=/bin/bash
-  groupadd -g "$uid" "$n"
-  useradd -m -u "$uid" -g "$n" -s "$sh" "$n"
+  # Started again (docker restart): the accounts are there already.
+  getent group "$n" >/dev/null || groupadd -g "$uid" "$n"
+  id -u "$n" >/dev/null 2>&1 || useradd -m -u "$uid" -g "$n" -s "$sh" "$n"
   chmod 700 "/home/$n"
   if [ "$extra" = ":sudo" ] && [ -d /etc/sudoers.d ]; then
     echo "$n ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/bed-$n"; chmod 440 "/etc/sudoers.d/bed-$n"
@@ -20,7 +21,7 @@ done
 # Its groups beside each account's own (GROUPS_HERE, name:gid:member,member).
 for spec in ${GROUPS_HERE:-}; do
   n=${spec%%:*}; r=${spec#*:}
-  groupadd -g "${r%%:*}" "$n"
+  getent group "$n" >/dev/null || groupadd -g "${r%%:*}" "$n"
   for u in $(echo "${r#*:}" | tr , ' '); do usermod -aG "$n" "$u"; done
 done
 
@@ -53,6 +54,7 @@ fi
 # pw ssh to this host: each key's account logged in as its own user.
 gid=-1
 [ "$ROLE" = studio ] && gid=$(id -g olivia)
+rm -f "/run/bed/$H.sock"
 PWSTAND_HERE=$H /opt/stand/pw-stand serve "/run/bed/$H.sock" /opt/stand/platform.json "$gid" &
 
 if [ "$ROLE" != studio ]; then
@@ -60,7 +62,7 @@ if [ "$ROLE" != studio ]; then
   exec sleep infinity
 fi
 
-echo "127.0.0.1 platform.bed studio.bed" >> /etc/hosts
+grep -q " platform.bed studio.bed" /etc/hosts || echo "127.0.0.1 platform.bed studio.bed" >> /etc/hosts
 PWSTAND_HERE=$H /opt/stand/pw-stand platform 0.0.0.0:7760 /opt/stand/platform.json >> /run/bed/platform.log 2>&1 &
 /opt/stand/pw-stand session-proxy 127.0.0.1:7702 http://127.0.0.1:7700 /opt/stand/platform.json /run/bed/jwt.key /me/session/olivia/studio >> /run/bed/proxy.log 2>&1 &
 python3 -I /opt/stand/tlsfront.py 0.0.0.0:8443 127.0.0.1:7702 /run/bed >> /run/bed/tlsfront.log 2>&1 &
@@ -70,7 +72,7 @@ chmod 755 /opt/pw-studio
 mkdir -p /srv/studio/kb /srv/studio/index /srv/studio/data
 echo 'TEAM-HANDBOOK-4410 for everyone here' > /srv/studio/kb/team-handbook.txt
 # The embedding model the package holds, as studio-run.sh links it.
-if [ -d /opt/studio/models/minilm-l6 ]; then mkdir -p /srv/studio/index/models && ln -s /opt/studio/models/minilm-l6 /srv/studio/index/models/minilm-l6; fi
+if [ -d /opt/studio/models/minilm-l6 ] && [ ! -e /srv/studio/index/models/minilm-l6 ]; then mkdir -p /srv/studio/index/models && ln -s /opt/studio/models/minilm-l6 /srv/studio/index/models/minilm-l6; fi
 chown -R olivia:olivia /srv/studio; chmod 700 /srv/studio
 sleep 0.5
 

@@ -633,10 +633,18 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			notRun := map[int]*Outcome{}
 			for i, tc := range calls {
 				name := tc.Function.Name
+				// The shared library's gate first: what runs before the
+				// tool (where it writes, its card) answers nothing it
+				// would not (foldergate).
+				gr, _, refused := m.gateCall(r, name, tc.Function.Arguments, toolCtx())
+				if refused != nil && (name == "write_kb_file" || names.AsksFirst[name]) {
+					notRun[i] = refused
+					continue
+				}
 				// A new file whose library is not clear waits for the
 				// person to say where (where.go).
 				if name == "write_kb_file" && held == nil && st.convID != "" && st.kbChanges.OK && st.readerAllows(name, names) {
-					if d := m.writeAsks(r, toolCtx(), tc.Function.Arguments); d != nil {
+					if d := m.writeAsks(gr, toolCtx(), tc.Function.Arguments); d != nil {
 						held, heldWhere = &heldCall{i, name, json.RawMessage(tc.Function.Arguments), tc.Function.Arguments}, d
 						continue
 					}
@@ -663,7 +671,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 					notRun[i] = &Outcome{Result: why, Summary: "not run", Failed: true}
 					continue
 				}
-				prep, err := m.Tools.Prepare(r, name, tc.Function.Arguments, deref(st.changeKey))
+				prep, err := m.Tools.Prepare(gr, name, tc.Function.Arguments, deref(st.changeKey))
 				if err != nil {
 					return err
 				}

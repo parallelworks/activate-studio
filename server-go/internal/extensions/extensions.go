@@ -50,9 +50,13 @@ func New(indexBase, projectRoot, kbRoot string) *Set {
 // Set is one Studio's extensions, with the listing caches.
 type Set struct {
 	Dirs
-	mu     sync.Mutex
-	tools  *cached[[]Tool]
-	skills *cached[[]Doc]
+	// LeaveCorpus, where it answers true, leaves the personas in the
+	// shared library (Corpus) out: it follows its folders' permissions,
+	// and they are read with the Studio's account.
+	LeaveCorpus func() bool
+	mu          sync.Mutex
+	tools       *cached[[]Tool]
+	skills      *cached[[]Doc]
 }
 
 type cached[T any] struct {
@@ -308,6 +312,9 @@ func (s *Set) AgentFiles() []AgentFile {
 		dir    string
 		shared bool
 	}{{s.Corpus, true}, {filepath.Join(s.Ext, "agents"), false}} {
+		if d.shared && s.LeaveCorpus != nil && s.LeaveCorpus() {
+			continue
+		}
 		for _, f := range listFiles(d.dir, ".md") {
 			meta := DocMeta(f)
 			if _, ok := found[meta.Name]; !ok {

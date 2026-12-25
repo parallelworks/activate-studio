@@ -145,15 +145,11 @@ func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx
 	if !builtin && !remote && custom == nil {
 		return nil, false
 	}
-	args := map[string]any{}
-	if argsJSON != "" {
-		var v any
-		if json.Unmarshal([]byte(argsJSON), &v) == nil {
-			if o, ok := v.(map[string]any); ok {
-				args = o
-			}
-		}
+	args := callArgs(argsJSON)
+	if refused := m.folderRefusal(r, name, args, ctx, custom != nil, remote); refused != nil {
+		return refused, true
 	}
+	r, ctx = m.folderMark(r, name, ctx, custom != nil, remote)
 	var out *Outcome
 	var err error
 	switch {
@@ -330,3 +326,41 @@ func (l *limitBuf) Write(p []byte) (int, error) {
 }
 
 func itoaInt(n int) string { return jsval.NumberString(float64(n)) }
+
+// callArgs is a call's arguments as an object; empty for none or for JSON
+// that is not one.
+func callArgs(argsJSON string) map[string]any {
+	args := map[string]any{}
+	if argsJSON != "" {
+		var v any
+		if json.Unmarshal([]byte(argsJSON), &v) == nil {
+			if o, ok := v.(map[string]any); ok {
+				args = o
+			}
+		}
+	}
+	return args
+}
+
+// gateCall is the shared library's gate (foldergate) for a call of tool
+// name, as executeInGo runs it, for what runs before the tool does (where
+// a write goes, its approval card): a refusal, or r and ctx marked as the
+// tool would run with them.
+func (m *Module) gateCall(r *http.Request, name, argsJSON string, ctx ToolCtx) (*http.Request, ToolCtx, *Outcome) {
+	_, builtin := goExecutors[name]
+	remote := !builtin && !isBuiltin(name) && m.mcp.IsRemoteTool(name)
+	custom := false
+	if !builtin && !remote && !isBuiltin(name) {
+		for _, t := range allCustomTools(m.eff(), m.Ext) {
+			if t.Name == name {
+				custom = true
+				break
+			}
+		}
+	}
+	if refused := m.folderRefusal(r, name, callArgs(argsJSON), ctx, custom, remote); refused != nil {
+		return r, ctx, refused
+	}
+	r, ctx = m.folderMark(r, name, ctx, custom, remote)
+	return r, ctx, nil
+}

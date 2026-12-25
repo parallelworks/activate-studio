@@ -48,7 +48,7 @@ func TestRemoteTreeOfARolledUpIndex(t *testing.T) {
 			t.Fatalf("%s: %v %s", c[0], err, out)
 		}
 	}
-	libs, _, err := e.Reg.Scope([]string{"u-a"}, libraries.ViewerOf(""), "kb")
+	libs, _, err := e.Reg.Scope(context.Background(), []string{"u-a"}, libraries.ViewerOf(""), "kb")
 	if err != nil || len(libs) != 1 {
 		t.Fatalf("library: %v %v", libs, err)
 	}

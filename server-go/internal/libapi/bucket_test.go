@@ -1,6 +1,7 @@
 package libapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -283,7 +284,7 @@ func TestBucketLibrary(t *testing.T) {
 
 	// The assistant's read_original reads the object, and says which
 	// bucket it tried for one that is not there.
-	lib, err := f.s.Reg.Get(id, "", libraries.Deployment)
+	lib, err := f.s.Reg.Get(context.Background(), id, "", libraries.Deployment)
 	if err != nil {
 		t.Fatal(err)
 	}

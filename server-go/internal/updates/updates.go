@@ -127,6 +127,13 @@ type Options struct {
 	Getppid func() int
 	// Container, when set, stands for whether this is a container (tests).
 	Container func() bool
+	// FolderPermissions: the shared library's index follows its folders'
+	// permissions, is saved to from the next start, or whether it does is
+	// not known. A version without the setting is then not installed.
+	// Nil: never.
+	FolderPermissions func() bool
+	// FirstFolderPermissionsRelease is versions.go's unless set (tests).
+	FirstFolderPermissionsRelease string
 	// LastNodeRelease is the newest release that runs the Node server
 	// (versions.go's LastNodeRelease unless set here or, for tests that run
 	// the server as a process, in STUDIO_LAST_NODE_RELEASE). Install a
@@ -274,6 +281,9 @@ func New(o Options) *Updater {
 	}
 	if o.Version == nil {
 		o.Version = func() (string, *string) { return "dev", nil }
+	}
+	if o.FirstFolderPermissionsRelease == "" {
+		o.FirstFolderPermissionsRelease = FirstFolderPermissionsRelease
 	}
 	if o.LastNodeRelease == "" {
 		o.LastNodeRelease = LastNodeRelease
@@ -1943,6 +1953,9 @@ func (u *Updater) prepare(rel release, o installOpts) (*prepared, error) {
 	man, err := u.verifiedManifest(rel, o.allowOlder)
 	if err != nil {
 		return nil, err
+	}
+	if u.losesFolderPermissions(man.Version) {
+		return nil, refuse("%s", folderPermissionsRefusal(man.Version))
 	}
 	readable, snap := u.stateNeeds(man.StateFormat)
 	if !readable && snap == nil {

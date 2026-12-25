@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
 )
@@ -39,6 +40,14 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 		Version: func() (string, *string) {
 			i := version.Of(root)
 			return i.Version, i.BuiltAt
+		},
+		FolderPermissions: func() bool {
+			if a.FolderState() != app.FoldersOff {
+				return true
+			}
+			// Saved on, in use from the next start; or saved and not read.
+			c, err := config.ReadIndexAccess(a.Cfg.IndexBase)
+			return err != nil || c.On && c.Root == config.RootOf(a.Cfg.KBRoot)
 		},
 	})
 	// While Node still answers chats and indexes, an automatic update also
@@ -177,6 +186,9 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 			if sameVersion(rel.Tag, s.Current.Version) {
 				return apierr.New(409, "%s is the version running.", rel.Tag)
 			}
+			if u.losesFolderPermissions(rel.Tag) {
+				return apierr.New(409, "%s", folderPermissionsRefusal(rel.Tag))
+			}
 			restore, _ := body["restoreState"].(bool)
 			u.startInstall(*rel, installOpts{allowOlder: true, restoreState: restore})
 			apierr.JSON(w, 200, u.status())
@@ -290,6 +302,9 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 				return apierr.New(409, "Rolling back downloads %s from the release server again, and this computer could not reach it. This version is still installed; try again once it is online.", prev.Version)
 			}
 			return apierr.New(409, "Rolling back downloads %s again, and the release server has no signed build of it on the %s channel.", prev.Version, channelName(u.policy().Channel))
+		}
+		if u.losesFolderPermissions(rel.Tag) {
+			return apierr.New(409, "%s", folderPermissionsRefusal(rel.Tag))
 		}
 		u.startInstall(*rel, installOpts{allowOlder: true, restoreState: true, rollback: true})
 		apierr.JSON(w, 200, u.status())

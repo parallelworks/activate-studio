@@ -103,6 +103,7 @@ func Of(a *app.App) *Service {
 		}
 		return Viewer{ID: owner, AuthOn: auth, Key: key}
 	}
+	s.FoldersOn = a.FolderGateOn
 	ofs[a] = s
 	return s
 }

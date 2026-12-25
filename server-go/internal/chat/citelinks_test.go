@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -55,15 +56,15 @@ func TestResultsCarryTheFilesLinks(t *testing.T) {
 // that are folders or types are not.
 func TestAQuerysFilesAreCited(t *testing.T) {
 	m, _ := pwModule(t, &fakePW{}, nil)
-	f := m.queryFiles(&search.QueryResult{Columns: []string{"path", "bytes"}, Rows: [][]string{{"a/b.xlsx", "9"}}}, nil, nil)
+	f := m.queryFiles(context.Background(), &search.QueryResult{Columns: []string{"path", "bytes"}, Rows: [][]string{{"a/b.xlsx", "9"}}}, nil, nil)
 	if len(f) != 1 || f[0].Path != "a/b.xlsx" || f[0].Library != nil {
 		t.Errorf("%+v", f)
 	}
-	f = m.queryFiles(&search.QueryResult{Columns: []string{"library", "path", "bytes"}, Rows: [][]string{{"Plant library", "a/b.xlsx", "9"}, {"Archive", "c.md", "3"}}, RowLibraries: []string{"kb", "archive"}}, []string{"all"}, nil)
+	f = m.queryFiles(context.Background(), &search.QueryResult{Columns: []string{"library", "path", "bytes"}, Rows: [][]string{{"Plant library", "a/b.xlsx", "9"}, {"Archive", "c.md", "3"}}, RowLibraries: []string{"kb", "archive"}}, []string{"all"}, nil)
 	if len(f) != 2 || f[0].Library != nil || deref(f[1].Library) != "archive" || f[1].Path != "c.md" {
 		t.Errorf("%+v", f)
 	}
-	if f := m.queryFiles(&search.QueryResult{Columns: []string{"directory", "files"}, Rows: [][]string{{"a", "9"}}}, nil, nil); len(f) != 0 {
+	if f := m.queryFiles(context.Background(), &search.QueryResult{Columns: []string{"directory", "files"}, Rows: [][]string{{"a", "9"}}}, nil, nil); len(f) != 0 {
 		t.Errorf("%+v", f)
 	}
 }

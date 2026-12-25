@@ -2507,6 +2507,10 @@ a.identity-btn { text-decoration: none; }
 .lib-field-who dt { align-self: start; padding-top: 1px; }
 .lib-who { display: flex; flex-direction: column; gap: 8px; max-width: var(--settings-measure); }
 .lib-who > p { margin: 0; }
+.lib-opens { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lib-opens-what { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+/* A folder's whole path, as long as it is, breaks anywhere in a narrow card. */
+.lib-opens-path { word-break: break-all; }
 .lib-shares { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .lib-shares li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
 .lib-shares li > span { min-width: 0; overflow-wrap: anywhere; }
@@ -2567,6 +2571,8 @@ a.identity-btn { text-decoration: none; }
 .ix-card-body .ix-inline { max-width: 20rem; }
 .ix-card-body .ix-installs { margin: 0; }
 .ix-where { display: flex; flex-direction: column; gap: 4px; }
+.ix-ask { display: flex; flex-direction: column; gap: 12px; }
+.ix-ask p + p { margin-top: 6px; }
 .ix-path { display: flex; align-items: center; gap: 4px; margin: 0; }
 /* The steps that move a Studio off home on a cloud cluster (StudioUnderHome.tsx). */
 .ix-moves > p { margin: 0 0 6px; }

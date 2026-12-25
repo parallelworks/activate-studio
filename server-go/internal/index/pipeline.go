@@ -3,8 +3,6 @@ package index
 import (
 	"bufio"
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -470,7 +468,13 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if err := rmTree(dest); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	made := fs.FileMode(0o755)
+	if c.mirror != nil || c.apart {
+		// GUFI's own modes stay behind this one until the mirror's are set,
+		// or the tree is put in use.
+		made = 0o700
+	}
+	if err := os.MkdirAll(dest, made); err != nil {
 		return "", err
 	}
 	built := filepath.Join(dest, filepath.Base(src))
@@ -559,6 +563,9 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if ix.gufiDone != nil {
+		ix.gufiDone()
+	}
 	openIndex(built, locked)
 	if err := pruneStaging(built); err != nil {
 		return "", err
@@ -568,6 +575,9 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 		ph.progress(done, all, &checking)
 	})
 	if err := leaveOutOutside(ix.P.KBRoot, built, src); err != nil {
+		return "", err
+	}
+	if err := c.withholdAttributes(built, src); err != nil {
 		return "", err
 	}
 	if len(unmade) > 0 {
@@ -1133,6 +1143,7 @@ func (c *jobCtx) text(o textScope) error {
 		Soffice: soffice, Download: c.download, VisionModel: vm != "", ImagesUseful: (c.settings.OCR && TesseractAvailable()) || vm != "", Extractors: ext,
 		Skip:      skipfile.Set(ix.SkipDirs()),
 		SkipTypes: ix.SkipTypes(),
+		Mirror:    c.mirror,
 		Progress:  func(done, total int) { ph.progress(done, total, nil) },
 		Warn:      func(s string) { c.log("text: " + strings.TrimSpace(s)) },
 		Unread: func(u extract.Unread) {
@@ -1263,6 +1274,12 @@ func (c *jobCtx) meaningTool(o meaningScope) (t tool, skip string, err error) {
 	cmd, pre, err := child("embed", "STUDIO_EMBED_BIN")
 	if err != nil {
 		return t, "", err
+	}
+	if posixaccess.OwnClosed() {
+		// Its database made closed first: the child opens it as it is.
+		if err := posixaccess.OwnEmpty(ix.P.EmbedCache); err != nil {
+			return t, "", err
+		}
 	}
 	args := append(pre, "--index", o.index, "--model", ix.P.EmbedModel, "--gufi-sqlite3", sqlite3, "--jobs", strconv.Itoa(c.threads),
 		"--cache", ix.P.EmbedCache, "--progress")
@@ -1464,8 +1481,12 @@ func meaningNote(out string) (note string, embedded int) {
 }
 
 // swapIn puts a built tree at dest, the old one out of the way first.
-func swapIn(built, dest string) error {
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+func swapIn(built, dest string) error { return swapInUnder(built, dest, 0o755) }
+
+// swapInUnder is swapIn, the folders above dest that are not there made
+// with mode made.
+func swapInUnder(built, dest string, made fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(dest), made); err != nil {
 		return err
 	}
 	old := fmt.Sprintf("%s.old-%d-%d", dest, os.Getpid(), time.Now().UnixMilli())
@@ -1501,7 +1522,7 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 		return fmt.Errorf("not a directory: %s", cleaned)
 	}
 	c.setCurrent(cleaned)
-	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
+	staging := c.stagingAt(ix.P.GufiIndex, fmt.Sprintf("inc-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
 	defer rmTree(staging)
 	ahead := c.startDocuments(scope{subdir: cleaned})
 	defer ahead.stop()
@@ -1525,10 +1546,13 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	if err := c.meaning(ms, early); err != nil {
 		return err
 	}
-	if c.aborted() {
-		return ErrCancelled
-	}
-	if err := swapIn(built, filepath.Join(ix.P.GufiIndex, cleaned)); err != nil {
+	if err := c.placing(func() error {
+		if _, err := c.mirrorTo(cleaned, built, false, true); err != nil {
+			return err
+		}
+		c.closeOld(filepath.Join(ix.P.GufiIndex, cleaned))
+		return swapInUnder(built, filepath.Join(ix.P.GufiIndex, cleaned), c.made())
+	}); err != nil {
 		return err
 	}
 	c.searchable()
@@ -1551,7 +1575,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 		}
 		c.setCurrent(rel)
 	}
-	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("inc-alone-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
+	staging := c.stagingAt(ix.P.GufiIndex, fmt.Sprintf("inc-alone-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
 	defer rmTree(staging)
 	ahead := c.startDocuments(scope{subdir: rel, noRecurse: true})
 	defer ahead.stop()
@@ -1584,20 +1608,58 @@ func (c *jobCtx) indexAlone(rel string) error {
 	if err := c.meaning(ms, early); err != nil {
 		return err
 	}
-	if c.aborted() {
-		return ErrCancelled
-	}
-	dest := filepath.Join(ix.P.GufiIndex, rel)
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	// placed: the database is in place, but the write a stop left in the
+	// one it replaced could not be finished (placeDatabase); the folder is
+	// searchable, and the error says it is read again.
+	var placed error
+	if err := c.placing(func() error {
+		var err error
+		placed, err = c.placeAlone(rel, built)
 		return err
-	}
-	placed := placeDatabase(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db"))
-	if placed != nil && exists(filepath.Join(built, "db.db")) {
-		return placed
+	}); err != nil {
+		return err
 	}
 	c.searchable()
 	ix.afterChange(rel)
 	return placed
+}
+
+// made is the mode of an index folder this job makes where none was: with
+// the source's permissions, closed until a pass gives it its folder's.
+func (c *jobCtx) made() fs.FileMode {
+	if c.mirror != nil {
+		return 0o700
+	}
+	return 0o755
+}
+
+// placeAlone puts the database built of the folder rel alone in the index.
+// placed is placeDatabase's error where the database went in all the same;
+// err is a failure, with nothing placed or the folder not opened.
+func (c *jobCtx) placeAlone(rel, built string) (placed, err error) {
+	dest := filepath.Join(c.ix.P.GufiIndex, rel)
+	if err := os.MkdirAll(dest, c.made()); err != nil {
+		return nil, err
+	}
+	// The folder first, so one made narrower is closed before its new
+	// database is in it.
+	held, err := c.mirrorTo(rel, dest, true, false)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.mirrorTo(rel, built, true, true); err != nil {
+		return nil, err
+	}
+	placed = placeDatabase(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db"))
+	if placed != nil && exists(filepath.Join(built, "db.db")) {
+		return nil, placed
+	}
+	if held && !c.ix.accessFailed() {
+		// Its source lets in more than it does: it opens once the folders in
+		// it have their own permissions.
+		_, err = c.mirrorTo(rel, dest, false, false)
+	}
+	return placed, err
 }
 
 // cleanRel is a path below the main folder, its slashes trimmed; an error
@@ -1737,11 +1799,7 @@ func (ix *Indexer) StartOwnJob(rel string, work OwnWork) (IndexJob, error) {
 
 // ---- the whole folder ----
 
-func (ix *Indexer) stashDir(root string) string {
-	abs, _ := filepath.Abs(root)
-	h := sha1.Sum([]byte(abs))
-	return filepath.Join(ix.P.Stash, hex.EncodeToString(h[:])[:16])
-}
+func (ix *Indexer) stashDir(root string) string { return config.StashOf(ix.P.Stash, root) }
 
 func moveTree(from, to string) (bool, error) {
 	if _, err := os.Lstat(from); err != nil {
@@ -1802,6 +1860,15 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 		log = ix.Log.Write
 	}
 	p := ix.P
+	// Which tree is in use is config.ResolveIndex's to say. Not known,
+	// nothing is moved; with the folders' permissions, the tree in use is
+	// never moved or removed here, and only what goes with it is.
+	switch ix.inUse.State {
+	case config.IndexNotKnown:
+		return nil
+	case config.IndexOn:
+		return ix.reconcileProtected(log)
+	}
 	was := ix.readMark()
 	if was != "" && sameFolder(was, p.KBRoot) {
 		if was != p.KBRoot {
@@ -1811,7 +1878,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 	}
 	if was != "" {
 		to := ix.stashDir(was)
-		if err := os.MkdirAll(to, 0o755); err != nil {
+		if err := os.MkdirAll(to, posixaccess.OwnDir(0o755)); err != nil {
 			return err
 		}
 		any := false
@@ -1823,6 +1890,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
 			{InoPath(p.SweepState), filepath.Join(to, "sweep-state-ino.json")},
 			{p.DepthState, filepath.Join(to, "index-depth.json")},
+			{filepath.Join(p.IndexBase, config.IndexSealName), filepath.Join(to, config.IndexSealName)},
 		} {
 			moved, err := moveTree(m[0], m[1])
 			if err != nil {
@@ -1830,7 +1898,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			}
 			any = any || moved
 		}
-		if err := os.WriteFile(filepath.Join(to, "root"), []byte(was+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(to, "root"), []byte(was+"\n"), posixaccess.OwnFile(0o644)); err != nil {
 			return err
 		}
 		if any {
@@ -1872,12 +1940,20 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{filepath.Join(mine, "sweep-state-ctime.json"), CtimePath(p.SweepState)},
 			{filepath.Join(mine, "sweep-state-ino.json"), InoPath(p.SweepState)},
 			{filepath.Join(mine, "index-depth.json"), p.DepthState},
+			{filepath.Join(mine, config.IndexSealName), filepath.Join(p.IndexBase, config.IndexSealName)},
 		} {
 			if _, err := moveTree(m[0], m[1]); err != nil {
 				return err
 			}
 		}
 		rmTree(mine)
+		if ix.inUse.Chosen {
+			// Closed while another folder's index followed its folders'
+			// permissions (removeLeftover): as GUFI makes it again.
+			if st, err := os.Stat(p.KBRoot); err == nil && exists(p.GufiIndex) {
+				os.Chmod(p.GufiIndex, st.Mode().Perm())
+			}
+		}
 		log(fmt.Sprintf("folder: brought back the earlier index of %s; the next build updates it", p.KBRoot))
 	}
 	if err := os.MkdirAll(p.IndexDir, 0o755); err != nil {
@@ -1890,6 +1966,70 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 		os.Remove(p.OldRootMark)
 	}
 	return nil
+}
+
+// reconcileProtected is ReconcileFolder where the tree in use is the one
+// built with the folders' permissions, at a place of its own: the folder
+// used before has its plain tree and caches put aside, this folder's
+// caches put aside come back, and a plain tree put aside for it is removed,
+// closed first, since its text was not chosen by the folders' permissions.
+func (ix *Indexer) reconcileProtected(log func(string)) error {
+	p := ix.P
+	was := ix.readMark()
+	if was != "" && !sameFolder(was, p.KBRoot) {
+		to := ix.stashDir(was)
+		if err := os.MkdirAll(to, posixaccess.OwnDir(0o755)); err != nil {
+			return err
+		}
+		for _, m := range ix.stashed(was, to) {
+			if m[0] == p.GufiIndex {
+				continue
+			}
+			if _, err := moveTree(m[0], m[1]); err != nil {
+				return err
+			}
+		}
+		if err := os.WriteFile(filepath.Join(to, "root"), []byte(was+"\n"), posixaccess.OwnFile(0o644)); err != nil {
+			return err
+		}
+		log(fmt.Sprintf("folder: put the index of %s aside in %s", was, to))
+		os.RemoveAll(kb.Roots{IndexBase: p.IndexBase}.Renderings(""))
+		os.RemoveAll(p.SemanticMapDir)
+	}
+	mine := ix.stashDir(p.KBRoot)
+	if exists(filepath.Join(mine, "root")) {
+		for _, m := range ix.stashed(p.KBRoot, mine) {
+			if m[1] == filepath.Join(mine, "gufi") {
+				ix.removeTree(m[1], "a plain index put aside")
+				continue
+			}
+			if _, err := moveTree(m[1], m[0]); err != nil {
+				return err
+			}
+		}
+		rmTree(mine)
+		log(fmt.Sprintf("folder: brought back what goes with the index of %s", p.KBRoot))
+	}
+	if err := os.MkdirAll(p.IndexDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p.RootMark, []byte(p.KBRoot+"\n"), 0o644)
+}
+
+// stashed is what ReconcileFolder puts aside for root in to, each with
+// where it is in use.
+func (ix *Indexer) stashed(root, to string) [][2]string {
+	p := ix.P
+	return [][2]string{
+		{filepath.Join(p.IndexDir, "gufi", filepath.Base(root)), filepath.Join(to, "gufi")},
+		{p.ExtractCache, filepath.Join(to, "extract")},
+		{p.EmbedCache, filepath.Join(to, "embed-cache.db")},
+		{p.SweepState, filepath.Join(to, "sweep-state.json")},
+		{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
+		{InoPath(p.SweepState), filepath.Join(to, "sweep-state-ino.json")},
+		{p.DepthState, filepath.Join(to, "index-depth.json")},
+		{filepath.Join(p.IndexBase, config.IndexSealName), filepath.Join(to, config.IndexSealName)},
+	}
 }
 
 // EarlierIndexOf is earlierIndexOf: an index of root from before, put
@@ -1930,13 +2070,21 @@ func (ix *Indexer) verifyTree(ctx context.Context, tree string) error {
 	return nil
 }
 
-func (c *jobCtx) buildWholeFolder() error {
+func (c *jobCtx) buildWholeFolder() error { return c.buildAt(c.ix.P.GufiIndex, nil) }
+
+// buildAt builds the whole main folder's index at dest: where it is, or
+// the place an administrator gives it. placed, when set, is called with the
+// tree whole and in place, before the next sync is told what it covers.
+func (c *jobCtx) buildAt(dest string, placed func() error) error {
 	ix := c.ix
 	if err := ix.ReconcileFolder(c.log); err != nil {
 		return err
 	}
 	snapshot, snapScan := ix.sweepSnapshot()
-	live := exists(filepath.Join(ix.P.GufiIndex, "db.db"))
+	live := exists(filepath.Join(dest, "db.db"))
+	// An index that takes its source's permissions is put in place once it
+	// has them, so its names do not answer before.
+	early := !live && c.mirror == nil && !c.apart
 	c.with(func(j *IndexJob) {
 		if live {
 			j.Label = "Updating the index"
@@ -1944,7 +2092,7 @@ func (c *jobCtx) buildWholeFolder() error {
 			j.Label = "Building the index"
 		}
 	})
-	staging := filepath.Join(ix.P.IndexDir, fmt.Sprintf("gufi.staging-%d", c.rec.pub.ID))
+	staging := c.stagingAt(dest, fmt.Sprintf("gufi.staging-%d", c.rec.pub.ID))
 	defer rmTree(staging)
 	built, err := c.names(ix.P.KBRoot, staging, false)
 	if err != nil {
@@ -1954,11 +2102,11 @@ func (c *jobCtx) buildWholeFolder() error {
 		return err
 	}
 	target := built
-	if !live {
-		if err := swapIn(built, ix.P.GufiIndex); err != nil {
+	if early {
+		if err := swapIn(built, dest); err != nil {
 			return err
 		}
-		target = ix.P.GufiIndex
+		target = dest
 		c.searchable()
 		c.log("names are searchable")
 	}
@@ -1971,26 +2119,73 @@ func (c *jobCtx) buildWholeFolder() error {
 	if err := MarkTextClean(target); err != nil {
 		return err
 	}
-	if !live {
+	if early {
 		ix.Hooks.InvalidateContext()
 	}
 	if err := c.meaning(meaningScope{index: target, prune: true}, nil); err != nil {
 		return err
 	}
-	if c.aborted() {
-		return ErrCancelled
+	// The number the tree's mark and the seal of its sync state carry
+	// (config.IndexSeal): never one an earlier copy of it had.
+	var gen int64
+	if c.mirror != nil {
+		was, _ := config.ReadIndexMark(dest)
+		gen = config.NextGen(was.Gen)
 	}
-	if live {
-		if err := swapIn(built, ix.P.GufiIndex); err != nil {
+	if c.apart {
+		// Its sync state is its own, put in place by the start that puts
+		// it in use (Indexer.settleNextSync); the one in use keeps its own.
+		w := sweepWrite(snapshot, Ctimes{}, snapScan, nil).with(depthWrite(DepthRecordOf(c.settings, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes())))
+		if err := ix.saveNextSync(dest, gen, w); err != nil {
 			return err
 		}
-		c.searchable()
 	}
-	ix.afterChange("")
-	if err := ix.saveSweepState(snapshot, snapScan); err != nil {
+	if err := c.placing(func() error {
+		if !early {
+			if _, err := c.mirrorTo("", built, false, true); err != nil {
+				return err
+			}
+			if c.mirror != nil {
+				// What config.ResolveIndex asks of a tree before it is
+				// used as one with its folders' permissions.
+				if err := config.WriteIndexMark(built, dest, ix.P.KBRoot, gen); err != nil {
+					return err
+				}
+			}
+			if c.apart {
+				// Opened by the start that puts it in use.
+				if err := os.Chmod(built, 0o700); err != nil {
+					return err
+				}
+			}
+			c.closeOld(dest)
+			if err := swapIn(built, dest); err != nil {
+				return err
+			}
+			if c.mirror != nil {
+				// Written whole by the Studio: noted, so the start that puts
+				// it in use need not look in every database.
+				ix.noteBuilt(dest)
+			}
+			c.searchable()
+		}
+		if placed != nil {
+			return placed()
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	return WriteDepthRecord(ix.P.DepthState, DepthRecordOf(c.settings, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes()))
+	ix.afterChange("")
+	if c.apart {
+		return nil
+	}
+	w := sweepWrite(snapshot, LoadCtimes(ix.P.SweepState), snapScan, nil).with(depthWrite(DepthRecordOf(c.settings, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes())))
+	if c.mirror != nil && ix.library == "" {
+		// Sealed at gen, which the tree's mark carries already.
+		return ix.sealedWrite(ix.P.IndexBase, dest, gen, w)
+	}
+	return w.writePlain(ix.P.SweepState, ix.P.DepthState)
 }
 
 // StartBuild is startBuild: the whole main folder, as one job; a second

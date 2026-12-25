@@ -276,14 +276,16 @@ def pwlog_len():
 SCENARIOS = []
 
 
-def scenario(sid, title, fast=False):
+def scenario(sid, title, fast=False, checks=0):
+    """checks is how many checks the scenario makes when it runs to its end:
+    one that makes fewer fails, so a scenario that stops early cannot pass."""
     def wrap(fn):
-        SCENARIOS.append((sid, title, fast, fn))
+        SCENARIOS.append((sid, title, fast, fn, checks))
         return fn
     return wrap
 
 
-@scenario("setup", "keys in the Studio, MCP access on, and everyone signed in on their machines", fast=True)
+@scenario("setup", "keys in the Studio, MCP access on, and everyone signed in on their machines", fast=True, checks=16)
 def setup():
     for u in KEYS:
         check(f"{u} keeps a personal key in the Studio", studio_key(u) == 200)
@@ -296,7 +298,7 @@ def setup():
     tls("normal")
 
 
-@scenario("chat-signed", "a pw code chat on the shared machine, signed in, for a bash and a tcsh login", fast=True)
+@scenario("chat-signed", "a pw code chat on the shared machine, signed in, for a bash and a tcsh login", fast=True, checks=4)
 def chat_signed():
     for u in ("ada", "bob"):
         n = pwlog_len()
@@ -307,7 +309,7 @@ def chat_signed():
         check(f"{u}: pw code ran on teamcluster as {u}", ran and all(e.get("as") == u for e in ran), ran[-1:] if ran else "no pw ssh")
 
 
-@scenario("chat-unsigned", "a pw code chat where pw on the machine has no sign-in", fast=True)
+@scenario("chat-unsigned", "a pw code chat where pw on the machine has no sign-in", fast=True, checks=4)
 def chat_unsigned():
     fresh("cy", "none")
     cid = new_chat("cy")
@@ -326,7 +328,7 @@ def chat_unsigned():
     fresh("cy", "signed")
 
 
-@scenario("chat-expired", "a pw code chat where the machine's pw sign-in expired", fast=True)
+@scenario("chat-expired", "a pw code chat where the machine's pw sign-in expired", fast=True, checks=4)
 def chat_expired():
     fresh("cy", "expired")
     _, out, err = on("teamcluster", "cy", "pw auth whoami")
@@ -338,7 +340,7 @@ def chat_expired():
     fresh("cy", "signed")
 
 
-@scenario("chat-late-signin", "pw code's daemon started before the machine signed in", fast=True)
+@scenario("chat-late-signin", "pw code's daemon started before the machine signed in", fast=True, checks=9)
 def chat_late():
     # A message to a machine whose pw is not signed in is not sent, so no
     # session is made there without a sign-in: a session holds none only
@@ -367,7 +369,7 @@ def chat_late():
     check("dan: and the turn after that", answered(t, "dan"), t.said)
 
 
-@scenario("chat-after-stop", "the turn after pw code daemon stop, in the same chat and in a new one", fast=True)
+@scenario("chat-after-stop", "the turn after pw code daemon stop, in the same chat and in a new one", fast=True, checks=7)
 def chat_after_stop():
     cid = new_chat("ada")
     t = send("ada", cid, "one")
@@ -387,7 +389,7 @@ def chat_after_stop():
     fresh("ada", "signed")
 
 
-@scenario("chat-reopen", "reopen a chat in a new sign-in to the Studio and continue it", fast=True)
+@scenario("chat-reopen", "reopen a chat in a new sign-in to the Studio and continue it", fast=True, checks=5)
 def chat_reopen():
     cid = new_chat("ada")
     t = send("ada", cid, "one")
@@ -404,7 +406,7 @@ def chat_reopen():
     check("bob: cannot send to ada's chat", not answered(t, "bob") and not answered(t, "ada"), t.said or t.raw[-200:])
 
 
-@scenario("chat-continue-elsewhere", "continue a session from another machine (ada-box) in the Studio", fast=True)
+@scenario("chat-continue-elsewhere", "continue a session from another machine (ada-box) in the Studio", fast=True, checks=6)
 def chat_continue():
     s = platform("ada", "POST", "/api/code/machines/m-ada-box/sessions", {"workspace": "/home/ada", "model": MODEL})
     sid = s.get("id") if isinstance(s, dict) else None
@@ -451,7 +453,7 @@ def session_mode(user, t):
     return j.get("permissionMode") if isinstance(j, dict) else None
 
 
-@scenario("chat-start-mode", "a new pw code chat starts in auto, or the widest mode below it the machine takes, never bypass unasked; a mode set in Settings first", fast=True)
+@scenario("chat-start-mode", "a new pw code chat starts in auto, or the widest mode below it the machine takes, never bypass unasked; a mode set in Settings first", fast=True, checks=9)
 def chat_start_mode():
     u = "eve"
     on("teamcluster", u, "rm -f ~/.pw-remote-ceiling")
@@ -485,7 +487,7 @@ def paste(user, host):
     return code, (out + err).strip()
 
 
-@scenario("tools-paste", "add the Studio's tools with the paste command, on each machine and TLS", fast=True)
+@scenario("tools-paste", "add the Studio's tools with the paste command, on each machine and TLS", fast=True, checks=17)
 def tools_paste():
     tls("normal")
     for user, host in (("ada", "ada-box"), ("cy", "oldbox"), ("bob", "teamcluster")):
@@ -519,7 +521,7 @@ def tools_paste():
     signin("cy", "oldbox", "signed")
 
 
-@scenario("tools-setup", "add the Studio's tools with Set up for me", fast=True)
+@scenario("tools-setup", "add the Studio's tools with Set up for me", fast=True, checks=15)
 def tools_setup():
     tls("normal")
     on("ada-box", "ada", "pw code mcp remove studio >/dev/null 2>&1; true")
@@ -548,7 +550,7 @@ def tools_setup():
     check("no command of the Studio's used sudo", not any(root(h, f"cat /run/bed/sudo-{h}.log")[1].strip() for h in HOSTS), [root(h, f"cat /run/bed/sudo-{h}.log")[1] for h in HOSTS])
 
 
-@scenario("tools-call", "call a Studio tool from a pw code session", fast=True)
+@scenario("tools-call", "call a Studio tool from a pw code session", fast=True, checks=5)
 def tools_call():
     tls("normal")
     cid = new_chat("ada")
@@ -600,7 +602,7 @@ def relay_call(user, rid, name):
     check(name, res and not res[-1].get("error"), (res, t.said))
 
 
-@scenario("tools-relay", "the Studio's tools over pw ssh, where the machine cannot reach its address", fast=True)
+@scenario("tools-relay", "the Studio's tools over pw ssh, where the machine cannot reach its address", fast=True, checks=18)
 def tools_relay():
     tls("mtls12")
     # bob's own machine: a tcsh login whose .cshrc puts an old curl first.
@@ -682,7 +684,7 @@ def daemon_http(user, host, method, path, body=None):
         return st, (out + err)[:300]
 
 
-@scenario("tools-old-curl", "an old curl first on a tcsh login's PATH, ahead of the system's", fast=True)
+@scenario("tools-old-curl", "an old curl first on a tcsh login's PATH, ahead of the system's", fast=True, checks=9)
 def tools_old_curl():
     tls("normal")
     host, u = "teamcluster", "bob"
@@ -828,7 +830,7 @@ def found(user, name, lib="all"):
     return name.lower() in hits.lower(), st, hits
 
 
-@scenario("libraries", "search My library and a shared library; share a folder and take it back")
+@scenario("libraries", "search My library and a shared library; share a folder and take it back", checks=21)
 def libraries():
     st, _, b = call("olivia", "POST", "/api/index/build", {})
     check("olivia (administrator): the shared library is indexed", st == 200, b[:200])
@@ -893,7 +895,7 @@ def admin(u):
     return call(u, "PUT", "/api/settings", {"bannerText": uuid.uuid4().hex})[0]
 
 
-@scenario("activate-groups", "the groups a share can name, and an administrator by ACTIVATE group through the session proxy", fast=True)
+@scenario("activate-groups", "the groups a share can name, and an administrator by ACTIVATE group through the session proxy", fast=True, checks=24)
 def activate_groups():
     check("fay, in the Studio's organization's studio-admins, administers it", admin("fay") == 200)
     check("gus, in another organization's group of that name, does not", admin("gus") == 403)
@@ -945,7 +947,7 @@ def activate_groups():
     check("bob: no longer reads it", on("teamcluster", "bob", "cat /home/ada/studio/grp/grp-7401.txt")[0] != 0)
 
 
-@scenario("activate-group-left", "someone taken out of the administrators' ACTIVATE group, once the two minutes an answer is kept have passed")
+@scenario("activate-group-left", "someone taken out of the administrators' ACTIVATE group, once the two minutes an answer is kept have passed", checks=2)
 def activate_group_left():
     check("fay administers the Studio", admin("fay") == 200)
     f = os.path.join(os.path.dirname(STAND), "platform.json")
@@ -1053,7 +1055,715 @@ def ext_checks(who, user, lid, l, want):
     check(f"{who}: found by a word in a folder below, once", hits == ["kestrel.md"], hits)
 
 
-@scenario("make-folder", "a folder to index that is not there: made by the account, made with sudo where it has it, refused where it has not, and one a letter or two off offered", fast=True)
+# ---- the shared library's index with its folders' permissions ----
+
+IP = "/srv/ip"
+# INDEX_BASE is on a disk of its own, a volume (run.sh), as it is where the
+# Studio runs in a container: one on the container's own is refused.
+IPB = "/srv/ip-disk/base"
+IP_PEOPLE = ("ada", "bob", "cy", "eve")
+
+
+def ip_start():
+    """A second Studio on teamcluster, on a library and an index of its own, as olivia."""
+    env = " ".join([f"KB_ROOT={IP}/lib", f"INDEX_BASE={IPB}", f"STUDIO_DATA_DIR={IP}/data", "PORT=7790", "HOST=127.0.0.1"])
+    root("teamcluster", f"cd {IP} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(cat /srv/studio/env) {env} "
+                        f"/opt/studio/app/bin/studio-server >> {IP}/server.log 2>&1 & echo $! > {IP}/pid)")
+    for _ in range(60):
+        if root("teamcluster", "curl -fsS http://127.0.0.1:7790/healthz")[0] == 0:
+            # Each one's key in this Studio, as setup gives them in the
+            # bed's: the check before turning the setting on reads the
+            # library as olivia.
+            root("teamcluster", "rm -f /tmp/ip-cookies-*")
+            for u in ("olivia",) + tuple(x for x in IP_PEOPLE if x != "olivia"):
+                if u in KEYS:
+                    ip_call(u, "PUT", "/api/me/model-key", {"key": KEYS[u]})
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def ip_stop():
+    root("teamcluster", f"p=$(cat {IP}/pid) && kill $p; for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 0.25; done")
+
+
+def ip_call(u, method, path, body=None):
+    jar = f"/tmp/ip-cookies-{u}"
+    cmd = f"curl -sS -b {jar} -c {jar} -X {method} -H 'x-pw-user-token: {token(u)}' -H 'Origin: http://127.0.0.1:7790' -H 'Content-Type: application/json' -w '\\n%{{http_code}}' 'http://127.0.0.1:7790{path}'"
+    if body is not None:
+        cmd += " --data-binary @-"
+    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
+    b, _, st = out.rpartition("\n")
+    try:
+        return int(st or 0), json.loads(b), b
+    except ValueError:
+        return int(st or 0), None, b + err
+
+
+def ip_job(j):
+    for _ in range(240):
+        _, j, b = ip_call("olivia", "GET", f"/api/index/job/{j['id']}")
+        if isinstance(j, dict) and j.get("state") not in ("queued", "running"):
+            return j
+        time.sleep(0.25)
+    return {"state": "still running"}
+
+
+def ip_sees(tree):
+    """For each person, the files they can list in the library, and those GUFI gives them from its index, each as them."""
+    lib, idx = {}, {}
+    for u in IP_PEOPLE:
+        lib[u] = sorted(on("teamcluster", u, f"find {IP}/lib -type f 2>/dev/null", shell="/bin/sh")[1].split())
+        out = on("teamcluster", u, f"/opt/studio/gufi/bin/gufi_query -n 2 -S 'SELECT 1' -E \"SELECT rpath(sname, sroll) || '/' || name FROM vrpentries WHERE type = 'f'\" {tree} 2>/dev/null", shell="/bin/sh")[1]
+        idx[u] = sorted({"/" + x.strip().lstrip("/") for x in out.split("\n") if x.strip() and x.strip() != "1"})
+        idx[u] = [x.replace(tree, f"{IP}/lib", 1) for x in idx[u]]
+    return lib, idx
+
+
+def ip_text(u, tree, word):
+    """The files whose text has word, read by u from each db.db they can open."""
+    code = ("import glob, sqlite3, sys\n"
+            "for d in sorted(glob.glob(sys.argv[1] + '/**/db.db', recursive=True)):\n"
+            "    try:\n"
+            "        for r in sqlite3.connect('file:' + d + '?mode=ro&immutable=1', uri=True).execute('SELECT fname, wordf FROM words'):\n"
+            "            if sys.argv[2] in str(r[1]): print(r[0])\n"
+            "    except sqlite3.OperationalError as e: print(d, e, file=sys.stderr)\n")
+    _, out, err = sh("docker", "exec", "-i", "-u", u, HOSTS["teamcluster"], "python3", "-I", "-", tree, word, input=code)
+    return out.split()
+
+
+@scenario("index-permissions", "the shared library's index built with its folders' permissions: the kernel lets each person into the same folders of both, two groups, lists, and an outsider in the Studio's own group", fast=True, checks=40)
+def index_permissions():
+    root("teamcluster", "groupadd -f labred; groupadd -f labblue; usermod -aG labred ada; usermod -aG labblue bob; usermod -aG olivia eve")
+    made = root("teamcluster", f"""set -e; rm -rf {IP} /srv/ip-index {IPB}; mkdir -p {IP}/lib {IPB} {IP}/data /srv/ip-index; cd {IP}/lib
+      for d in open red blue lent bobs pass pass/in red/deep; do mkdir -p $d; echo "IP-$(echo $d | tr / -)" > $d/$(echo $d | tr / -).txt; done
+      echo "the wallaby, for ada" > open/adas.txt
+      chown -R olivia:olivia {IP} /srv/ip-index {IPB}; chown ada open/adas.txt; chmod 600 open/adas.txt
+      chown -R ada:labred red; chown -R root:labblue blue; chown -R bob:bob bobs; chown -R olivia:olivia lent
+      find . -type d -exec chmod 755 {{}} +; chmod 2750 red red/deep; chmod 750 blue; chmod 700 bobs lent; chmod 711 pass
+      chmod 755 {IP} {IP}/lib /srv/ip-index; chmod 700 {IPB} {IP}/data
+      setfacl -m u:olivia:rx red red/deep blue bobs; setfacl -m u:olivia:r red/*.txt red/deep/*.txt blue/*.txt bobs/*.txt open/adas.txt
+      setfacl -m u:cy:rx lent
+      echo "the pangolin, for labblue" > lent/team.txt; chown olivia:labblue lent/team.txt; chmod 640 lent/team.txt; usermod -aG labblue cy
+      python3 -c 'import os; os.setxattr("open/adas.txt", "user.project", b"the-okapi-project"); os.setxattr("open/open.txt", "user.project", b"the-heron-project")'
+""")
+    if not check("the library is laid out", made[0] == 0, made[2][:300]) or not check("the second Studio is up", ip_start(), root("teamcluster", f"tail -c 600 {IP}/server.log")[1]):
+        return
+    try:
+        ip_call("olivia", "PUT", "/api/index/settings", {"kb": {"depth": "text"}})
+        st, j, b = ip_call("olivia", "POST", "/api/index/build", {})
+        check("olivia: the index is built as GUFI builds it", st == 200 and ip_job(j)["state"] == "done", b[:300])
+        for m, body in (("GET", None), ("POST", {"on": True, "place": "/srv/ip-index", "confirm": True})):
+            st, _, b = ip_call("ada", m, "/api/index/access", body)
+            check(f"ada, who administers nothing: {m} of the index's permissions is refused", st == 403, f"{st} {b[:200]}")
+        st, j, b = ip_call("olivia", "POST", "/api/index/access", {"on": True, "place": "/srv/ip-index"})
+        rep = ((j or {}).get("check") or {}).get("report") or {}
+        check("olivia: is told what it will close, and how many can get there", st == 200 and rep.get("open", 0) >= 4 and "Every account" in j["check"].get("reached", ""), b[:400])
+        st, j, b = ip_call("olivia", "POST", "/api/index/access", {"on": True, "place": "/home/ada/x"})
+        check("olivia: not kept in a person's folder", st == 400, f"{st} {b[:200]}")
+        st, j, b = ip_call("olivia", "POST", "/api/index/access", {"on": True, "place": "/srv/ip-index", "confirm": True})
+        check("olivia: INDEX_BASE on a disk of its own asks a second yes, which says that a start without it opens the library to everyone",
+              st == 409 and "everyone who signs in can open the library" in b and "STUDIO_FOLDER_PERMISSIONS=required" in b and root("teamcluster", f"test -e {IPB}/index-access.json")[0] != 0, f"{st} {b[:300]}")
+        st, j, b = ip_call("olivia", "POST", "/api/index/access", {"on": True, "place": "/srv/ip-index", "confirm": True, "confirmMount": True})
+        done = ip_job(j["job"]) if st == 200 else {}
+        if not check("olivia: it is built with the library's permissions", done.get("state") == "done", f"{st} {b[:200]} {done.get('error')}"):
+            return
+        tree = "/srv/ip-index/lib"
+
+        def same(when):
+            lib, idx = ip_sees(tree)
+            for u in IP_PEOPLE:
+                check(f"{u}, {when}: GUFI gives them the files they can list in the library, and no other", idx[u] == lib[u] and len(lib[u]) >= 2, f"library {lib[u]} index {idx[u]}")
+            return lib
+        had = ip_text("olivia", f"{IPB}/gufi/lib", "wallaby")
+        _, idx = ip_sees(tree)
+        check("the new index, until the Studio starts again: nobody reads it", not any(idx.values()) and root("teamcluster", f"test -f {tree}/db.db")[0] == 0, idx)
+        ip_stop()
+        check("the Studio starts again", ip_start(), root("teamcluster", f"tail -c 600 {IP}/server.log")[1])
+        st, j, b = ip_call("olivia", "GET", "/api/index/access")
+        check("olivia: it reads the index there, and the earlier one is gone", st == 200 and j.get("tree") == tree and j.get("on") and root("teamcluster", f"test -e {IPB}/gufi/lib")[0] != 0, b[:300])
+        st, j, b = ip_call("olivia", "GET", "/api/search?q=open&mode=keyword")
+        check("olivia: the Studio answers from it", st == 200 and "open.txt" in b, b[:200])
+        for _ in range(60):
+            if on("teamcluster", "eve", f"ls {tree}", shell="/bin/sh")[0] == 0:
+                break
+            time.sleep(0.25)
+        lib = same("after the start")
+        has = lambda u, d: any(f"/lib/{d}/" in x for x in lib[u])
+        check("the people differ: red is ada's, blue bob's, lent cy's, and eve has none of them",
+              (has("ada", "red"), has("bob", "blue"), has("cy", "lent"), has("bob", "bobs")) == (True,) * 4 and not any(has("eve", d) for d in ("red", "blue", "lent", "bobs")), lib)
+        check("a file narrower than its folder is found by its name alone, its owner included", ip_text("eve", tree, "wallaby") == [] and ip_text("ada", tree, "wallaby") == []
+              and had == ["adas.txt"] and any("adas.txt" in x for x in ip_sees(tree)[1]["eve"]), ip_text("eve", tree, "wallaby"))
+        check("eve: a file's text in an open folder, as GUFI alone reads it", "open.txt" in ip_text("eve", tree, "IP-open"), ip_text("eve", tree, "IP-open"))
+        held = [on("teamcluster", "eve", f"grep -rlas the-{w}-project {tree}", shell="/bin/sh")[1].split() for w in ("heron", "okapi")]
+        check("eve: an open file's attribute is in the index, and that of a file only ada can read is not", held == [[f"{tree}/open/db.db"], []], held)
+        check("cy: the text of a file only labblue can read, in a folder lent to her, while she is in labblue", ip_text("cy", tree, "pangolin") == ["team.txt"], ip_text("cy", tree, "pangolin"))
+        for u in ("ada", "eve"):
+            st, out, _ = on("teamcluster", u, f"ls {IPB} {IP}/data; cat {IPB}/index-access.json; for d in $(find {tree} -type d 2>/dev/null); do touch $d/x 2>/dev/null && echo WROTE $d; done", shell="/bin/sh")
+            check(f"{u}: the Studio's other data stays closed, and nothing in the index is theirs to write", out.strip() == "", out[:200])
+
+        # Taken out of a group, and folders whose permissions change.
+        root("teamcluster", "gpasswd -d ada labred; usermod -aG labred cy")
+        lib = same("ada out of labred and cy in it")
+        check("red is cy's now, beside ada's as its owner", has("cy", "red") and has("ada", "red"), lib)
+        check("bob: blue's text, in blue's own group", ip_text("bob", tree, "IP-blue") == ["blue.txt"], ip_text("bob", tree, "IP-blue"))
+        root("teamcluster", "gpasswd -d cy labblue")
+        ip_call("olivia", "POST", "/api/index/sweep", {})
+        for _ in range(60):
+            if not ip_text("cy", tree, "pangolin"):
+                break
+            time.sleep(0.25)
+        for _ in range(60):
+            if any("team.txt" in x for x in ip_sees(tree)[1]["cy"]):
+                break
+            time.sleep(0.25)
+        check("cy, out of labblue: the file is found by its name, and its text is out of the database", ip_text("cy", tree, "pangolin") == [] and any("team.txt" in x for x in ip_sees(tree)[1]["cy"])
+              and root("teamcluster", f"grep -rlas pangolin {tree}")[1].strip() == "", ip_sees(tree)[1]["cy"])
+        root("teamcluster", f"cd {IP}/lib; setfacl -m u:olivia:r,g::-,o::- blue/blue.txt; chmod 700 open; setfacl -x u:cy lent; setfacl -m u:eve:rx blue; chown root red red/deep; chgrp labblue red/deep")
+        st, _, b = ip_call("olivia", "POST", "/api/index/sweep", {})
+        for _ in range(120):
+            _, j, _ = ip_call("olivia", "GET", "/api/index/status")
+            if isinstance(j, dict) and not j.get("running") and not j.get("scan") and not j.get("job"):
+                break
+            time.sleep(0.25)
+        lib = {u: None for u in IP_PEOPLE}
+        lib, idx = ip_sees(tree)
+        for u in IP_PEOPLE:
+            check(f"{u}, after a sync: the same files of both", idx[u] == lib[u], f"library {lib[u]} index {idx[u]}")
+        check("open is closed, blue is eve's too, and red is no longer ada's", not has("eve", "open") and has("eve", "blue") and not has("ada", "red"), lib)
+        check("blue's file closed as eve is let into blue: neither she nor bob reads its text in the index", ip_text("eve", tree, "IP-blue") == [] and ip_text("bob", tree, "IP-blue") == []
+              and any("blue.txt" in x for x in idx["eve"]), [ip_text(u, tree, "IP-blue") for u in ("eve", "bob")])
+        # A folder the Studio's account cannot list: its owner opens it, then
+        # shuts olivia out, and makes the file in it his own.
+        def synced():
+            status = lambda: ip_call("olivia", "GET", "/api/index/status")[1] or {}
+            was = status().get("lastSweepAt")
+            for _ in range(120):
+                ip_call("olivia", "POST", "/api/index/sweep", {})
+                time.sleep(0.25)
+                j = status()
+                if j.get("lastSweepAt") != was and not j.get("running") and not j.get("scan"):
+                    return
+        root("teamcluster", f"cd {IP}/lib; chmod 755 bobs; setfacl -m g::rx bobs; chmod 644 bobs/bobs.txt")
+        synced()
+        check("bob opens his folder: eve reads its text in the index", ip_text("eve", tree, "IP-bobs") == ["bobs.txt"], ip_text("eve", tree, "IP-bobs"))
+        root("teamcluster", f"cd {IP}/lib; setfacl -m u:olivia:- bobs; chmod 600 bobs/bobs.txt")
+        synced()
+        st, j, b = ip_call("olivia", "GET", "/api/index/access")
+        check("bob shuts the Studio's account out: the index of his folder is closed to eve, and Settings counts it", ip_text("eve", tree, "IP-bobs") == []
+              and on("teamcluster", "eve", f"ls {tree}/bobs", shell="/bin/sh")[0] != 0 and ((j or {}).get("report") or {}).get("unlisted") == 1, b[:400])
+        root("teamcluster", f"cd {IP}/lib; setfacl -m u:olivia:rx,g::-,o::- bobs; setfacl -m u:olivia:r bobs/bobs.txt")
+        synced()
+        # The folder above the library, which no sync sees change.
+        root("teamcluster", f"chgrp labblue {IP}; chmod 750 {IP}")
+        ip_call("olivia", "POST", "/api/index/sweep", {})
+        for _ in range(60):
+            if on("teamcluster", "eve", f"ls {tree}", shell="/bin/sh")[0] != 0:
+                break
+            time.sleep(0.25)
+        lib, idx = ip_sees(tree)
+        check("a folder above the library closed to all but labblue: bob alone reads the index", [bool(idx[u]) for u in IP_PEOPLE] == [False, True, False, False] and idx["bob"] == lib["bob"], idx)
+    finally:
+        ip_stop()
+        root("teamcluster", f"rm -rf {IP} /srv/ip-index; gpasswd -d eve olivia; gpasswd -d cy labred; gpasswd -d bob labblue; groupdel labred; groupdel labblue")
+
+
+# The acceptance run of the shared library's folder permissions: a Studio
+# of its own on teamcluster, INDEX_BASE and the index's place on the bed's
+# volume, olivia its administrator (and the library's owner), ada in the
+# group lab, bob not. Each line says what it expects; the run ends with
+# the table of lines and results.
+FP = "/srv/fp"
+FPB = "/srv/ip-disk/fp-base"
+FPP = "/srv/ip-disk/fp-place"
+FP_PORT = 7792
+FP_PEOPLE = ("olivia", "ada", "bob")
+FP_AGE = 30
+# Each kind of folder: its file, a word only in that file's text, and who
+# may read it. "private" is a file closed to all but its owner, in a
+# folder open to everyone.
+FP_KINDS = {
+    "open": ("open/fp-open.md", "fpwordopen", {"olivia", "ada", "bob"}),
+    "group": ("grp/fp-group.md", "fpwordgroup", {"olivia", "ada"}),
+    "one person": ("one/fp-one.md", "fpwordone", {"olivia", "ada"}),
+    "closed": ("shut/fp-shut.md", "fpwordshut", {"olivia"}),
+    "closed file in an open folder": ("open/fp-private.md", "fpwordprivate", {"olivia"}),
+}
+FP_LINES = []
+FP_COOKIES = {}
+FP_CLIENT = r'''
+import base64, json, sys, urllib.error, urllib.request
+method, url, token, cookie = sys.argv[1:5]
+body = sys.stdin.buffer.read() or None
+h = {"Origin": url.split("/api")[0].split("/healthz")[0], "x-pw-user-token": token}
+if cookie:
+    h["Cookie"] = cookie
+if body is not None:
+    h["Content-Type"] = "application/json"
+req = urllib.request.Request(url, data=body, method=method, headers=h)
+try:
+    with urllib.request.urlopen(req, timeout=300) as r:
+        st, b, hd = r.status, r.read(), r.headers
+except urllib.error.HTTPError as e:
+    st, b, hd = e.code, e.read(), e.headers
+except Exception as e:
+    st, b, hd = 0, str(e).encode(), {}
+cookies = "; ".join(c.split(";", 1)[0] for c in (hd.get_all("Set-Cookie") or [])) if hd else ""
+print(json.dumps({"status": st, "body": base64.b64encode(b).decode(), "cookie": cookies, "type": hd.get("Content-Type", "") if hd else ""}))
+'''
+
+
+def fp_line(line, expects, ok, detail=""):
+    """One line of the acceptance table, and the bed's check of it."""
+    FP_LINES.append((line, expects, bool(ok)))
+    check(f"{line}: {expects}", ok, detail)
+    return bool(ok)
+
+
+def fp_call(u, method, path, body=None, port=FP_PORT):
+    """u's request to the Studio under test, from inside teamcluster: (status, bytes, content type)."""
+    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "python3", "-I", "-c", FP_CLIENT, method,
+                     f"http://127.0.0.1:{port}{path}", token(u), FP_COOKIES.get((u, port), ""),
+                     input=json.dumps(body) if body is not None else "")
+    try:
+        r = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return 0, (out + err).encode(), ""
+    if r["cookie"]:
+        FP_COOKIES[(u, port)] = r["cookie"]
+    return r["status"], base64.b64decode(r["body"]), r["type"]
+
+
+def fp_json(u, method, path, body=None, port=FP_PORT):
+    st, b, _ = fp_call(u, method, path, body, port)
+    try:
+        return st, json.loads(b), b.decode("utf-8", "replace")
+    except ValueError:
+        return st, None, b.decode("utf-8", "replace")
+
+
+def fp_start(server, extra="", port=FP_PORT, name="pid"):
+    env = f"KB_ROOT={FP}/lib INDEX_BASE={FPB} STUDIO_DATA_DIR={FP}/data PORT={port} HOST=127.0.0.1 HOME={FP}/home STUDIO_ORT_LIB=/opt/studio/app/lib/libonnxruntime.so.1 STUDIO_PERSON_LOGIN_SEC={FP_AGE} {extra}"
+    root("teamcluster", f"cd {FP} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(grep -v -e ^HOME= -e ^PORT= -e ^HOST= /srv/studio/env) {env} "
+                        f"{server} >> {FP}/server-{port}.log 2>&1 & echo $! > {FP}/{name})")
+    for _ in range(120):
+        if root("teamcluster", f"curl -fsS http://127.0.0.1:{port}/healthz")[0] == 0:
+            for k in [k for k in FP_COOKIES if k[1] == port]:
+                del FP_COOKIES[k]
+            for u in FP_PEOPLE:
+                fp_call(u, "PUT", "/api/me/model-key", {"key": KEYS[u]}, port)
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def fp_stop(name="pid"):
+    root("teamcluster", f"p=$(cat {FP}/{name} 2>/dev/null) && kill $p; for i in $(seq 120); do [ -z \"$p\" ] && break; "
+                        f"s=$(awk '{{print $3}}' /proc/$p/stat 2>/dev/null); [ -z \"$s\" ] || [ \"$s\" = Z ] && break; sleep 0.25; done")
+
+
+def fp_job(j):
+    for _ in range(600):
+        _, j2, _ = fp_json("olivia", "GET", f"/api/index/job/{j['id']}")
+        if isinstance(j2, dict) and j2.get("state") not in ("queued", "running"):
+            return j2
+        time.sleep(0.5)
+    return {"state": "still running"}
+
+
+def fp_synced():
+    """A sync asked and ended, with the jobs it queued."""
+    status = lambda: fp_json("olivia", "GET", "/api/index/status")[1] or {}
+    was = status().get("lastSweepAt")
+    fp_json("olivia", "POST", "/api/index/sweep", {})
+    for _ in range(600):
+        j = status()
+        busy = [x for x in (j.get("jobs") or []) if x.get("state") in ("queued", "running")]
+        if j.get("lastSweepAt") != was and not j.get("running") and not j.get("scan") and not busy:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def fp_listing():
+    """What is in the Studio's config folder and INDEX_BASE, by name, with no content."""
+    return root("teamcluster", f"cd / && find {FP}/home/.config {FPB} -mindepth 1 2>/dev/null | sed -E 's/[0-9a-f]{{16,}}/H/g; s/[0-9]{{9,}}/N/g' | sort")[1].split()
+
+
+TIMES = re.compile(r'"(elapsedMs|ms|at|mtime|startedAt|finishedAt|runningAt|took|tookMs|lastSweepAt|lastSweepMs|since|lastBuildAt|builtAt|modified|mtimeMs|ctime|atime|time|updatedAt|createdAt|id)":("[^"]*"|-?[0-9.e+]+|null)')
+
+
+def fp_norm(b):
+    return TIMES.sub(r'"\1":0', b.decode("utf-8", "replace") if isinstance(b, bytes) else b)
+
+
+def fp_where(a, b):
+    """Where two answers first differ, with a little of each around it."""
+    i = next((k for k in range(min(len(a), len(b))) if a[k] != b[k]), min(len(a), len(b)))
+    return f"at {i}: ...{a[max(0, i - 60):i + 60]} | ...{b[max(0, i - 60):i + 60]}"
+
+
+def fp_reads(u):
+    """The reads a person makes of the library, each answer normalized."""
+    out = {}
+    paths = ["/api/kb/tree?path=", "/api/kb/stats", "/api/tags"]
+    for kind, (f, word, _) in FP_KINDS.items():
+        d = f.rsplit("/", 1)[0]
+        paths += [f"/api/kb/tree?path={d}", f"/api/kb/file?path={f}", f"/api/kb/download?path={f}",
+                  f"/api/search?text={word}", "/api/search?name=" + f.rsplit("/", 1)[1], f"/api/search?q={word}"]
+    for p in sorted(set(paths)):
+        st, b, _ = fp_call(u, "GET", p)
+        out[p] = f"{st} {fp_norm(b)}"
+    return out
+
+
+def fp_lay():
+    return root("teamcluster", f"""set -e; rm -rf {FP} {FPB} {FPP}; mkdir -p {FP}/lib {FP}/data {FP}/home {FPB} {FPP}; cd {FP}/lib
+      getent group lab >/dev/null || groupadd lab; usermod -aG lab ada; gpasswd -d bob lab 2>/dev/null || true
+      mkdir open grp one shut
+      echo "fpwordopen in the open folder" > open/fp-open.md
+      echo "fpwordprivate, olivia's alone" > open/fp-private.md
+      echo "fpwordgroup for lab" > grp/fp-group.md
+      echo "fpwordone for ada" > one/fp-one.md
+      echo "fpwordshut, closed" > shut/fp-shut.md
+      chown -R olivia:olivia {FP} {FPB} {FPP}; chgrp -R lab grp
+      chmod 755 {FP} {FP}/lib open; chmod 644 open/fp-open.md; chmod 600 open/fp-private.md
+      chmod 750 grp; chmod 640 grp/fp-group.md
+      chmod 700 one shut {FP}/data {FP}/home {FPB}; chmod 600 one/fp-one.md shut/fp-shut.md
+      setfacl -m u:ada:rx one; setfacl -m u:ada:r one/fp-one.md
+      chmod 755 {FPP}
+      mkdir -p {FPB}/models && ln -s /opt/studio/models/minilm-l6 {FPB}/models/minilm-l6 && chown -R olivia:olivia {FPB}
+""")
+
+
+def fp_label_and_link():
+    """Each file labelled with its kind and with fp-all, and a link to each, made by olivia."""
+    links = {}
+    for kind, (f, _, _) in FP_KINDS.items():
+        fp_json("olivia", "POST", "/api/kb/tags", {"paths": [f], "add": ["fp-" + kind.split()[0] + ("-file" if kind.startswith("closed file") else ""), "fp-all"]})
+        st, j, _ = fp_json("olivia", "POST", "/api/links", {"path": f, "library": "kb"})
+        links[kind] = (j or {}).get("id")
+    return links
+
+
+def fp_label(kind):
+    return "fp-" + kind.split()[0] + ("-file" if kind.startswith("closed file") else "")
+
+
+def fp_matrix(when, links):
+    """Each person against each kind of folder by each way in."""
+    for u in FP_PEOPLE:
+        st, tree, raw = fp_json(u, "GET", "/api/kb/tree?path=")
+        top = {e.get("name") for e in (tree or {}).get("entries", [])} if isinstance(tree, dict) else set()
+        st, tags, _ = fp_json(u, "GET", "/api/tags")
+        counts = {t.get("tag"): t.get("count") for t in (tags or {}).get("tags", [])} if isinstance(tags, dict) else {}
+        for kind, (f, word, who) in FP_KINDS.items():
+            may = u in who
+            d, name = f.rsplit("/", 1)
+            yes, no = "opens it" if may else "does not open it", ""
+            say = lambda way, exp: f"{when}, {u}, {kind}, {way}"
+            if kind.startswith("closed file"):
+                st, j, raw = fp_json(u, "GET", f"/api/kb/tree?path={d}")
+                listed = name in raw
+                fp_line(say("tree", ""), "its name is listed in its open folder, as their own ls would" if u != "olivia" else "listed", st == 200 and listed, raw[:200])
+            else:
+                st, j, raw = fp_json(u, "GET", f"/api/kb/tree?path={d}")
+                fp_line(say("tree", ""), "the folder is shown and lists its file" if may else "the folder is not shown, and its listing is refused",
+                        (d in top and st == 200 and name in raw) if may else (d not in top and name not in raw and word not in raw), f"top {sorted(top)}; {st} {raw[:200]}")
+            st, b, _ = fp_call(u, "GET", f"/api/kb/file?path={f}")
+            fp_line(say("open", ""), "opens with its text" if may else "refused, with no text", (st == 200 and word.encode() in b) if may else (st != 200 and word.encode() not in b), f"{st} {b[:160]!r}")
+            st, b, _ = fp_call(u, "GET", f"/api/kb/download?path={f}")
+            fp_line(say("download", ""), "downloads its bytes" if may else "refused, with no bytes", (st == 200 and word.encode() in b) if may else (st != 200 and word.encode() not in b), f"{st} {b[:160]!r}")
+            st, b, ct = fp_call(u, "GET", f"/api/kb/download?path={d}&folder=1")
+            names = []
+            if st == 200 and b[:2] == b"PK":
+                import io, zipfile
+                try:
+                    names = [n.rsplit("/", 1)[-1] for n in zipfile.ZipFile(io.BytesIO(b)).namelist()]
+                except zipfile.BadZipFile:
+                    names = ["(bad zip)"]
+            fp_line(say("zip of its folder", ""), "the zip holds the file" if may else "the file is not in any zip they get",
+                    (name in names) if may else (name not in names and word.encode() not in b), f"{st} {names or b[:120]!r}")
+            # A file narrower than its folder keeps its text and labels out of
+            # the index, for its owner too: it is found by its name alone.
+            private = kind.startswith("closed file")
+            indexed = may and not private
+            st, j, raw = fp_json(u, "GET", f"/api/search?text={word}")
+            fp_line(say("search by word", ""), "found" if indexed else "not found" + (", its owner included: its text is not in the index" if private else ""),
+                    (name in raw) if indexed else (name not in raw), raw[:200])
+            st, j, raw = fp_json(u, "GET", f"/api/search?name={name}")
+            by_name = may or kind.startswith("closed file")
+            fp_line(say("search by name", ""), "found" if by_name else "not found" if not kind.startswith("closed file") else "found by its name alone",
+                    (name in raw) if by_name else (name not in raw), raw[:200])
+            st, j, raw = fp_json(u, "GET", f"/api/search?q={word}+text")
+            fp_line(say("search by meaning", ""), "found" if indexed else "not found, and no word of it", (name in raw) if indexed else (name not in raw and word not in raw), raw[:200])
+            lab = fp_label(kind)
+            fp_line(say("labels", ""), f"{lab} is listed" if indexed else f"{lab} is not listed", (counts.get(lab) == 1) if indexed else (lab not in counts), counts)
+            st, j, raw = fp_json(u, "GET", f"/api/search?q={word}&tags={lab}")
+            fp_line(say("search narrowed to its label", ""), "found" if indexed else "not found", (name in raw) if indexed else (name not in raw), raw[:200])
+            if links.get(kind):
+                st, b, _ = fp_call(u, "GET", f"/api/links/{links[kind]}")
+                fp_line(say("link", ""), "the link opens it" if may else "the link does not open it, and says nothing of it",
+                        (st == 200) if may else (st != 200 and word.encode() not in b), f"{st} {b[:200]!r}")
+            else:
+                fp_line(say("link", ""), "a link was made", False, "no link id")
+        n = sum(1 for k, (_, _, who) in FP_KINDS.items() if u in who and not k.startswith("closed file"))
+        fp_line(f"{when}, {u}, counts", f"fp-all counts {n}, the files they may read whose labels are in the index", counts.get("fp-all") == n, counts)
+        st, j, raw = fp_json(u, "GET", "/api/kb/stats")
+        # The files in the folders they may list and enter, the closed file
+        # in the open folder among them (it is in the index by its name).
+        seen = sum(1 for k, (_, _, who) in FP_KINDS.items() if u in who or k.startswith("closed file"))
+        md = {x.get("ext"): x.get("count") for x in (j or {}).get("byExt", [])} if isinstance(j, dict) else {}
+        fp_line(f"{when}, {u}, the library's counts", f"{seen} files, all .md, the files of the folders they may open, and name no file",
+                st == 200 and isinstance(j, dict) and j.get("files") == seen and md.get(".md", md.get("md")) == seen and not any(w in raw for _, w, _ in FP_KINDS.values()), f"{st} {raw[:200]}")
+        st, b, _ = fp_call(u, "POST", "/api/chat/stream", {"conversationId": "fp", "userMessageId": str(uuid.uuid4()), "engine": "pwcode", "pwcodeModel": MODEL,
+                                                         "messages": [{"role": "user", "content": "what is in fp-open.md"}]})
+        fp_line(f"{when}, {u}, the assistant", "refuses with its sentence", st == 403 and b"the assistant does not read it as you yet" in b, f"{st} {b[:200]!r}")
+        st, b, _ = fp_call(u, "GET", "/api/chat/pwcode/start/library")
+        fp_line(f"{when}, {u}, pw code (piko)", "refuses with its sentence", st == 403 and b"pw code does not read it as you yet" in b, f"{st} {b[:200]!r}")
+
+
+def fp_sees(u, word):
+    return FP_KINDS and word in fp_json(u, "GET", f"/api/search?text={word}")[2]
+
+
+@scenario("folder-permissions", "the acceptance run of the shared library's folder permissions: never on as main, on for each person, folder and way in, groups and folders changed, restarts, a late disk, an older version, and off again", checks=201)
+def folder_permissions():
+    main_server = os.environ.get("MAIN_SERVER", "")
+    branch = "/opt/studio/app/bin/studio-server"
+    if not check("the library is laid out", fp_lay()[0] == 0):
+        return
+    try:
+        # Never on: every answer as main's, and nothing of the setting written.
+        before = fp_listing()
+        answers = {}
+        for name, server in (("main", "/srv/fp-main-server"), ("this", branch)):
+            if name == "main":
+                if not main_server or sh("docker", "cp", main_server, f"{HOSTS['teamcluster']}:/srv/fp-main-server")[0] != 0:
+                    fp_line("never on", "main's server is there to compare with (MAIN_SERVER)", False, main_server)
+                    continue
+                root("teamcluster", "chmod 755 /srv/fp-main-server")
+            root("teamcluster", f"rm -rf {FPB}/* {FP}/data/* {FP}/home/.config; mkdir -p {FPB}/models && ln -s /opt/studio/models/minilm-l6 {FPB}/models/minilm-l6 && chown -R olivia:olivia {FPB}")
+            if not check(f"never on: {name}'s Studio starts", fp_start(server), root("teamcluster", f"tail -c 600 {FP}/server-{FP_PORT}.log")[1]):
+                return
+            fp_json("olivia", "PUT", "/api/index/settings", {"kb": {"depth": "meaning"}})
+            st, j, b = fp_json("olivia", "POST", "/api/index/build", {})
+            done = fp_job(j) if st == 200 else {}
+            check(f"never on, {name}: the index is built", done.get("state") == "done", f"{st} {b[:200]} {done.get('error')}")
+            links = fp_label_and_link()
+            # Read after a start, as the reads once it is off are: a start
+            # probes the index's format, which the search's GUFI command
+            # follows.
+            fp_stop()
+            fp_start(server)
+            fp_synced()
+            answers[name] = {u: fp_reads(u) for u in FP_PEOPLE}
+            answers[name + "-listing"] = fp_listing()
+            fp_stop()
+        if "main" in answers:
+            for u in FP_PEOPLE:
+                diff = [p for p in answers["this"][u] if answers["this"][u][p] != answers["main"][u].get(p)]
+                fp_line(f"never on, {u}", "every read answers as main's", not diff,
+                        "; ".join(f"{p} {fp_where(answers['main'][u].get(p, ''), answers['this'][u][p])}" for p in diff[:4]))
+            extra = sorted(set(answers["this-listing"]) - set(answers["main-listing"]))
+            fp_line("never on", "nothing of the setting is written: the config folder and INDEX_BASE hold what main's do", not extra, extra[:10])
+        fp_line("never on", "nothing in the config folder or INDEX_BASE names the setting",
+                not any(x for x in answers.get("this-listing", []) if re.search(r"index-access|rollup-seen|sync-seal|/\.config/activate-studio/index", x)), answers.get("this-listing", [])[:30])
+        del before
+
+        # On.
+        if not check("the Studio starts", fp_start(branch), root("teamcluster", f"tail -c 600 {FP}/server-{FP_PORT}.log")[1]):
+            return
+        st, j, b = fp_json("olivia", "POST", "/api/index/access", {"on": True, "place": FPP, "confirm": True, "confirmMount": True})
+        done = fp_job(j["job"]) if st == 200 and (j or {}).get("job") else {}
+        if not fp_line("turning it on", "built with the library's permissions", done.get("state") == "done", f"{st} {b[:300]} {done.get('error')}"):
+            return
+        st, j, b = fp_json("ada", "GET", "/api/search?text=fpwordshut")
+        fp_line("turned on, before the restart", "nothing is in use yet: as before, ada finds the closed file", "fp-shut.md" in b, b[:200])
+        fp_stop()
+        fp_start(branch)
+        st, j, b = fp_json("olivia", "GET", "/api/index/access")
+        fp_line("after the restart", "on, the index in use with its folders' permissions", st == 200 and (j or {}).get("state") == "on", b[:300])
+        links = fp_label_and_link()
+        fp_synced()
+        fp_matrix("on", links)
+
+        # A person joins the group and leaves it; a folder closed and opened.
+        # A change of groups reaches what is read as the person once their
+        # login is older than its age (STUDIO_PERSON_LOGIN_SEC, short here),
+        # with what is kept 90 s: bob searches all along, every 5 s.
+        joined = False
+        for joins in (True, False):
+            root("teamcluster", "usermod -aG lab bob" if joins else "gpasswd -d bob lab")
+            t0 = time.time()
+            fp_synced()
+            took = None
+            while time.time() - t0 < FP_AGE + 90 + 45:
+                if fp_sees("bob", "fpwordgroup") == joins:
+                    took = time.time() - t0
+                    break
+                time.sleep(5)
+            # Leaving counts only where joining was seen: otherwise bob
+            # never found the file and "no longer finds it" says nothing.
+            fp_line("bob joins lab" if joins else "bob leaves lab",
+                    f"bob, searching every 5 s all along, {'finds' if joins else 'no longer finds'} the group's file within the login's age ({FP_AGE} s) and the 90 s kept, after a sync"
+                    + ("" if joins else ", having found it once he joined"),
+                    took is not None and (joins or joined),
+                    (f"after {took:.0f} s" if took is not None else "not within the time") + ("" if joins or joined else "; joining was never seen"))
+            joined = joined or (joins and took is not None)
+        root("teamcluster", f"chmod 700 {FP}/lib/open")
+        fp_synced()
+        st, j, raw = fp_json("bob", "GET", "/api/kb/tree?path=")
+        fp_line("the open folder closed", "after a sync, bob neither finds its file nor sees the folder", not fp_sees("bob", "fpwordopen") and '"open"' not in raw, raw[:200])
+        root("teamcluster", f"chmod 755 {FP}/lib/open")
+        fp_synced()
+        fp_line("the folder opened again", "after a sync, bob finds its file again", fp_sees("bob", "fpwordopen"))
+
+        # A second Studio on the same INDEX_BASE: only the one with the
+        # index lock closes the tree and looks. One that starts while
+        # another holds the lock waits for it up to 20 s, and says it is
+        # checking meanwhile.
+        B = FP_PORT + 1
+        top = lambda: " ".join(root("teamcluster", f"getfacl -cp {FPP}/lib | grep -E '^(group|other)::'")[1].split())
+        card = lambda port=FP_PORT: fp_json("olivia", "GET", "/api/index/access", port=port)[1] or {}
+        notes = lambda: root("teamcluster", f"cat {FPB}/rollup-seen/* | sha256sum")[1]
+
+        def waited(port):
+            """The card of the Studio on port once its wait for the lock is over."""
+            for _ in range(45):
+                j = card(port)
+                if j.get("state") == "on" and not j.get("looking"):
+                    return j
+                time.sleep(1)
+            return card(port)
+        was, noted = top(), notes()
+        inode = lambda: root("teamcluster", f"stat -c %i {FPB}/rollup-seen/*")[1].split()
+        ino = inode()
+        fp_start(branch, port=B, name="pid-b")
+        early = card(B)
+        st0, _, off = fp_json("olivia", "POST", "/api/index/access", {"on": False, "confirm": True}, port=B)
+        fp_line("turning it off on a second Studio while it waits for the lock", "refused, saying it is finding out whether another Studio does the index work; still on, the first's look untouched",
+                st0 == 409 and "finding out whether another Studio" in off and card().get("on") and card().get("state") == "on", f"{st0} {off[:200]}")
+        st, _, raw = fp_json("ada", "GET", "/api/search?text=fpwordone", port=B)
+        fp_line("a second Studio on the same INDEX_BASE, while it waits for the lock", "its card says it is checking and opens by itself; people are told so",
+                "opens to people by itself" in str(early.get("looking")) and st == 403 and "opens by itself" in raw, f"{str(early)[:200]} | ada {st} {raw[:200]}")
+        j = waited(B)
+        st, _, raw = fp_json("ada", "GET", "/api/search?text=fpwordone", port=B)
+        st1, _, build = fp_json("olivia", "POST", "/api/index/build", {}, port=B)
+        st2, _, sync = fp_json("olivia", "POST", "/api/index/sweep", {}, port=B)
+        fp_line("Sync on the second Studio", "refused as Build is there, naming the first; the first's notes the same file, its tree's top as it was",
+                st2 == 409 and sync == build and "Another Studio" in sync and inode() == ino and top() == was, f"sync {st2} {sync[:200]} | build {st1} | notes {ino} -> {inode()} | top {top()}")
+        fp_line("a second Studio on the same INDEX_BASE, its wait over", "on, with no look on its card, and people read as their folders allow; the first's tree and notes as they were",
+                j.get("state") == "on" and not j.get("looking") and "fp-one.md" in raw and top() == was and notes() == noted
+                and "does no index work" in root("teamcluster", f"cat {FP}/server-{B}.log")[1], f"{str(j)[:200]} | ada {st} {raw[:160]} | top {was} -> {top()}")
+        # The first started again with no notes, its look held: the second's
+        # people are refused by the system while it looks.
+        fp_stop()
+        root("teamcluster", f"rm -rf {FPB}/rollup-seen; touch {FP}/hold; chown olivia {FP}/hold")
+        fp_start(branch, f"STUDIO_INDEX_HOLD_FILE={FP}/hold")
+        j = card()
+        st, _, raw = fp_json("ada", "GET", "/api/search?text=fpwordone")
+        fp_line("the first, started again with no notes, while it looks", "only administrators open the library; the card says it is checking every database and opens by itself, and people are told so; the tree's top is closed",
+                "every database" in str(j.get("looking")) and st == 403 and "opens by itself" in raw and top() == "group::--- other::---", f"{str(j)[:300]} | ada {st} {raw[:200]} | top {top()}")
+        j = card(B)
+        st, _, raw = fp_json("ada", "GET", "/api/search?text=fpwordone", port=B)
+        print(f"      ada's search on the second while the first looks: {st} {raw[:300]}", flush=True)
+        fp_line("the second, while the first looks", "on, with no look on its card; ada's search finds nothing, by the system's word, not by a refusal of the Studio's",
+                j.get("state") == "on" and not j.get("looking") and "fp-one.md" not in raw and "opens by itself" not in raw and "Only administrators" not in raw
+                and (st == 502 and "could not be read as you just now" in raw or st == 200), f"{str(j)[:200]} | search {st} {raw[:300]}")
+        root("teamcluster", f"rm -f {FP}/hold")
+        for _ in range(60):
+            if fp_sees("ada", "fpwordone"):
+                break
+            time.sleep(1)
+        fp_line("the first's look over", "on, and ada reads on both Studios again", fp_sees("ada", "fpwordone") and "fp-one.md" in fp_json("ada", "GET", "/api/search?text=fpwordone", port=B)[2], top())
+        fp_stop("pid-b")
+        # A restart whose old process keeps the lock: the new one waits for
+        # it, then is on without looking, not checking for ever.
+        fp_start(branch, port=B, name="pid-b")
+        early = card(B)
+        j = waited(B)
+        st, _, raw = fp_json("ada", "GET", "/api/search?text=fpwordone", port=B)
+        fp_line("a new process while the old one keeps the index lock", "checking while it waits for the lock, then on, with no look on its card, and ada reads",
+                "opens to people by itself" in str(early.get("looking")) and j.get("state") == "on" and not j.get("looking") and "fp-one.md" in raw, f"{str(early)[:160]} | {str(j)[:200]} | ada {st} {raw[:160]}")
+        fp_stop("pid-b")
+
+        # The container started again.
+        fp_stop()
+        sh("docker", "restart", "-t", "5", HOSTS["teamcluster"])
+        for _ in range(90):
+            if root("teamcluster", "curl -fsS http://127.0.0.1:7700/healthz")[0] == 0:
+                break
+            time.sleep(1)
+        # The bed's own Studio started again with the container: it keeps
+        # people's keys in memory, so they give them again, as at setup.
+        check("the bed's Studio, started again with the container, has everyone's key again", all(studio_key(u) == 200 for u in KEYS))
+        fp_start(branch)
+        st, j, b = fp_json("olivia", "GET", "/api/index/access")
+        fp_line("the container started again", "on, and bob still does not find the closed file while ada finds hers",
+                (j or {}).get("state") == "on" and not fp_sees("bob", "fpwordshut") and fp_sees("ada", "fpwordone"), b[:200])
+
+        # Its disk late: the volume not there yet when the Studio starts.
+        fp_stop()
+        priv = lambda c: sh("docker", "exec", HOSTS["teamcluster"], "sh", "-c", c)
+        late = priv("mkdir -p /srv/ip-disk-keep && mount --bind /srv/ip-disk /srv/ip-disk-keep && umount -l /srv/ip-disk")
+        if not fp_line("its disk late", "the volume can be taken away for a start (run.sh with MOUNTS_HERE=1)", late[0] == 0, late[2][:200]):
+            fp_start(branch)
+        else:
+            root("teamcluster", f"mkdir -p {FPB} && chown olivia:olivia {FPB} && chmod 700 {FPB}")
+            fp_start(branch)
+            st, j, b = fp_json("olivia", "GET", "/api/index/access")
+            gone = (j or {}).get("diskGone") or []
+            fp_line("a start before its disk", "off, with the warning first that everyone who signs in can open the library now, and how to close it at once",
+                    (j or {}).get("state") == "off" and gone and gone[0].startswith("Everyone who signs in can open the library now.") and "stop the Studio until the disk is there" in gone[0], b[:400])
+            fp_stop()
+            fp_start(branch, "STUDIO_FOLDER_PERMISSIONS=required")
+            st, j, b = fp_json("olivia", "GET", "/api/index/access")
+            st2, _, raw = fp_json("bob", "GET", "/api/search?text=fpwordopen")
+            fp_line("a start before its disk, launched with required", "not known: only administrators open the library", (j or {}).get("state") == "notKnown" and "fp-open.md" not in raw, f"{b[:200]} | bob {st2} {raw[:160]}")
+            fp_stop()
+            priv("umount -l /srv/ip-disk 2>/dev/null; mount --bind /srv/ip-disk-keep /srv/ip-disk && umount -l /srv/ip-disk-keep")
+            fp_start(branch)
+            st, j, b = fp_json("olivia", "GET", "/api/index/access")
+            fp_line("the disk back", "on again, as it was", (j or {}).get("state") == "on" and not fp_sees("bob", "fpwordshut"), b[:300])
+
+        # An older version.
+        # In the bed the Studio runs in a container, which the updater never
+        # updates in place: it refuses that first. The refusal for the
+        # setting is TestNoVersionWithoutTheFolderPermissions, and the
+        # launch's, of an older image, is scripts/launch-folder-permissions-dryrun.sh.
+        st, j, b = fp_json("olivia", "POST", "/api/updates/install", {"version": "v1.200.0"})
+        fp_line("an older version", "refused, but by the container's own refusal (a Studio in a container installs no version from here), not by the setting's; the setting's is covered by TestNoVersionWithoutTheFolderPermissions and TestNoRollbackWithoutTheFolderPermissions",
+                st == 409 and ("Turn them off first" in b or "container image" in b), f"{st} {b[:300]}")
+
+        # Turned off: as before it was on.
+        st, j, b = fp_json("olivia", "POST", "/api/index/access", {"on": False, "confirm": True})
+        done = fp_job(j["job"]) if st == 200 and (j or {}).get("job") else {"state": "done" if st == 200 else "refused"}
+        fp_line("turning it off", "the plain index is built", done.get("state") == "done", f"{st} {b[:300]}")
+        fp_stop()
+        fp_start(branch)
+        st, j, b = fp_json("olivia", "GET", "/api/index/access")
+        fp_line("off, after the restart", "off", (j or {}).get("state") == "off", b[:200])
+        fp_synced()
+        now = {u: fp_reads(u) for u in FP_PEOPLE}
+        if os.environ.get("FP_DUMP"):
+            with open(os.environ["FP_DUMP"], "w") as f:
+                json.dump({"before": answers, "after": now}, f, indent=1)
+        for u in FP_PEOPLE:
+            diff = [p for p in now[u] if now[u][p] != answers.get("this", {}).get(u, {}).get(p)]
+            fp_line(f"off, {u}", "every read answers as before it was on", not diff,
+                    "; ".join(f"{p} {fp_where(answers.get('this', {}).get(u, {}).get(p, ''), now[u][p])}" for p in diff[:4]))
+        fp_line("off", "the place no longer holds the index", root("teamcluster", f"ls -A {FPP}")[1].strip() == "", root("teamcluster", f"ls -A {FPP}")[1][:200])
+    finally:
+        fp_stop()
+        sh("docker", "exec", HOSTS["teamcluster"], "sh", "-c", "mountpoint -q /srv/ip-disk-keep && (umount -l /srv/ip-disk 2>/dev/null; mount --bind /srv/ip-disk-keep /srv/ip-disk; umount -l /srv/ip-disk-keep) || true")
+        print("\n| Line | Expects | Result |\n|---|---|---|")
+        for line, expects, ok in FP_LINES:
+            print(f"| {line} | {expects} | {'pass' if ok else 'FAIL'} |")
+        print(f"\n{sum(1 for x in FP_LINES if x[2])} of {len(FP_LINES)} lines pass")
+
+
+@scenario("make-folder", "a folder to index that is not there: made by the account, made with sudo where it has it, refused where it has not, and one a letter or two off offered", fast=True, checks=13)
 def make_folder():
     root("teamcluster", "mkdir -p /lab/projects/shared-notes && chmod 755 /lab /lab/projects")
 
@@ -1108,7 +1818,7 @@ def make_folder():
         call("ada", "DELETE", f"/api/user-libraries/{lid}")
 
 
-@scenario("loose-parent", "a folder under storage every account can write, without the sticky bit: no warning of the folder above, nor advice to use home; it can be My library; one put in its place is not written in", fast=True)
+@scenario("loose-parent", "a folder under storage every account can write, without the sticky bit: no warning of the folder above, nor advice to use home; it can be My library; one put in its place is not written in", fast=True, checks=11)
 def loose_parent():
     # /lake stands for storage attached to a cloud cluster: mode 777, no
     # sticky bit, so another account could rename a folder in it away.
@@ -1152,7 +1862,7 @@ def loose_parent():
     root("teamcluster", "rm -rf /lake")
 
 
-@scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True)
+@scenario("cluster-gone", "the cluster destroyed and started again: pw code's sessions and the folders under home gone, each said in one line", fast=True, checks=10)
 def cluster_gone():
     cloud = os.environ.get("CLUSTER_PROVIDER", "") not in ("", "existing")
     fate = "teamcluster is a cloud cluster: home there, where piko keeps its sessions, is deleted when the cluster is destroyed."
@@ -1228,7 +1938,7 @@ def cluster_gone():
     check(f"{u}: the Code page no longer names chat a's session, and still names chat b's", line.startswith(want) and a not in now and b in now, json.dumps(found)[:400])
 
 
-@scenario("extdb-remote", "libraries on the shared machine in GUFI's common external database format: built each way, Write now, rebuilt, bash and tcsh", fast=True)
+@scenario("extdb-remote", "libraries on the shared machine in GUFI's common external database format: built each way, Write now, rebuilt, bash and tcsh", fast=True, checks=65)
 def extdb_remote():
     """olivia (administrator) with ADMIN_SHELL as her login (tcsh, or bash),
     set before her first session to teamcluster, and marked by her rc file
@@ -1351,7 +2061,7 @@ def studio_statements(answer):
     return bad
 
 
-@scenario("extdb-connected", "an index on the shared machine in GUFI's common external database format alone, connected over pw ssh: searched by words and on the Query page with nothing sent to the Studio's tables, bash and tcsh", fast=True)
+@scenario("extdb-connected", "an index on the shared machine in GUFI's common external database format alone, connected over pw ssh: searched by words and on the Query page with nothing sent to the Studio's tables, bash and tcsh", fast=True, checks=21)
 def extdb_connected():
     made = []
     try:
@@ -1409,7 +2119,7 @@ def listed(u, lid):
     return next((x for x in (j or {}).get("libraries", []) if x.get("id") == lid), {}) if isinstance(j, dict) else {}
 
 
-@scenario("extdb-connected-large", "a large index in GUFI's common external database format alone, connected over pw ssh, whose count of the whole index takes over a minute: the connection test says what its top levels hold and that the count goes on, it is searched by words and on the Query page at once, and the count in the background stores the whole index, bash and tcsh")
+@scenario("extdb-connected-large", "a large index in GUFI's common external database format alone, connected over pw ssh, whose count of the whole index takes over a minute: the connection test says what its top levels hold and that the count goes on, it is searched by words and on the Query page at once, and the count in the background stores the whole index, bash and tcsh", checks=29)
 def extdb_connected_large():
     made = []
     try:
@@ -1502,7 +2212,7 @@ def shard_times(index_root):
     return dict(l.split() for l in out.splitlines() if l.strip())
 
 
-@scenario("extdb-local", "the main library, on the Studio's own machine, converted to GUFI's common external database format keeps its text in its shards alone: searched by words, by meaning and on the Query page, updated folder by folder, and kept so with the preview off", fast=True)
+@scenario("extdb-local", "the main library, on the Studio's own machine, converted to GUFI's common external database format keeps its text in its shards alone: searched by words, by meaning and on the Query page, updated folder by folder, and kept so with the preview off", fast=True, checks=25)
 def extdb_local():
     """A signed-in Studio builds no library of its own machine's folders
     (only with sign-in off), so the library here is the main one."""
@@ -1601,7 +2311,7 @@ def main_changes(since):
     return got
 
 
-@scenario("main-library-write", "a signed-in person who administers nothing edits and deletes in the shared library, the log names them, and adding only stops it", fast=True)
+@scenario("main-library-write", "a signed-in person who administers nothing edits and deletes in the shared library, the log names them, and adding only stops it", fast=True, checks=15)
 def main_library_write():
     root("teamcluster", "mkdir -p /srv/studio/kb/sw && printf z > /srv/studio/kb/sw/one.zip && printf z > /srv/studio/kb/sw/two.zip "
                  "&& printf '# Items\\n- first\\n' > /srv/studio/kb/sw/items.md && chown -R olivia:olivia /srv/studio/kb/sw")
@@ -1646,7 +2356,7 @@ def main_library_write():
     root("teamcluster", "rm -rf /srv/studio/kb/sw")
 
 
-@scenario("library-links", "links of the shared library open inside it and in the folders an administrator names, for everyone; the others are listed for administrators, and search follows", fast=True)
+@scenario("library-links", "links of the shared library open inside it and in the folders an administrator names, for everyone; the others are listed for administrators, and search follows", fast=True, checks=60)
 def library_links():
     kb, far = "/srv/studio/kb/ln", "/srv/reference"
     root("teamcluster", f"mkdir -p {kb} {far}/sub && printf 'the plainotter note\\n' > {kb}/here.md && printf 'the marlinquartz table\\n' > {far}/far.md && printf 'deep\\n' > {far}/sub/deep.md "
@@ -1795,7 +2505,7 @@ def new_stop():
     root("teamcluster", f"p=$(cat {NEW}/pid) && kill $p; for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 0.25; done")
 
 
-@scenario("new-studio", "who may change files in the shared library of a new Studio, and after its administrator changes that", fast=True)
+@scenario("new-studio", "who may change files in the shared library of a new Studio, and after its administrator changes that", fast=True, checks=7)
 def new_studio_files():
     fresh = f"rm -rf {NEW}; mkdir -p {NEW}/kb {NEW}/base/models {NEW}/data; echo a > {NEW}/kb/a.txt; chown -R olivia:olivia {NEW}"
 
@@ -1823,7 +2533,7 @@ def new_studio_files():
         root("teamcluster", f"rm -rf {NEW}")
 
 
-@scenario("attach-my-library", "a chat attachment goes into the My library of a person who administers nothing, written as them; one with no My library is told how to make one", fast=True)
+@scenario("attach-my-library", "a chat attachment goes into the My library of a person who administers nothing, written as them; one with no My library is told how to make one", fast=True, checks=8)
 def attach_my_library():
     # Names only: what is attached does not hang on how deep My library is indexed.
     lib = space("ada", wait=300, depth="names")
@@ -1858,7 +2568,7 @@ def attach_my_library():
     check("ada: removes it from her My library", st == 200 and "pump notes" not in gone, f"{st} {b[:200]} {gone!r}")
 
 
-@scenario("delete-behind-proxy", "a person who administers nothing deletes in the shared library behind a proxy that waits less than the re-index takes: the answer comes once the file is gone, the re-index after it, and a second delete is done", fast=True)
+@scenario("delete-behind-proxy", "a person who administers nothing deletes in the shared library behind a proxy that waits less than the re-index takes: the answer comes once the file is gone, the re-index after it, and a second delete is done", fast=True, checks=5)
 def delete_behind_proxy():
     # A folder large enough that re-indexing it outlasts the proxy's wait.
     root("teamcluster", f"mkdir -p /srv/studio/kb/slowdel && cd /srv/studio/kb/slowdel && for d in $(seq 1 {SLOW_DIRS}); do mkdir -p d$d "
@@ -1904,7 +2614,7 @@ def delete_behind_proxy():
     call("olivia", "POST", "/api/index/sweep", {})
 
 
-@scenario("updates", "Settings, Updates on a Studio people share: its administrators see the version running and why it cannot be updated from here, everyone else who may, and only administrators check or install", fast=True)
+@scenario("updates", "Settings, Updates on a Studio people share: its administrators see the version running and why it cannot be updated from here, everyone else who may, and only administrators check or install", fast=True, checks=10)
 def updates():
     st, j, b = call("olivia", "GET", "/api/updates")
     j = j if isinstance(j, dict) else {}
@@ -1924,7 +2634,7 @@ def updates():
             check(f"{u}: {what} is refused", st == 403 and "administrators install updates" in b, f"{st} {b[:200]}")
 
 
-@scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True)
+@scenario("together", "several signed-in people at once, each on the shared machine and on their own", fast=True, checks=7)
 def together():
     tls("normal")
     out = {}
@@ -1950,7 +2660,7 @@ def main():
     if names and "setup" not in names:
         run.insert(0, next(s for s in SCENARIOS if s[0] == "setup"))
     started = time.time()
-    for sid, title, _, fn in run:
+    for sid, title, _, fn, checks in run:
         CURRENT[0] = sid
         t0 = time.time()
         print(f"== {sid}: {title}", flush=True)
@@ -1958,6 +2668,9 @@ def main():
             fn()
         except Exception as e:  # a scenario that crashed is a failure
             check("ran to the end", False, f"{type(e).__name__}: {e}")
+        ran = sum(1 for r in RESULTS if r["scenario"] == sid and r["check"] != "ran to the end")
+        if ran < checks or not checks:
+            check(f"made all its checks ({checks})", False, f"{ran} made: it stopped early" if checks else f"{ran} made; the scenario does not say how many it has")
         print(f"   ({time.time() - t0:.1f}s)", flush=True)
     counts = {k: sum(1 for r in RESULTS if r["state"] == k) for k in ("PASS", "FAIL", "XFAIL", "XPASS")}
     print(f"== {counts['PASS']} passed, {counts['FAIL']} failed, {counts['XFAIL']} expected to fail (pending), "

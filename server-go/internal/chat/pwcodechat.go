@@ -855,7 +855,7 @@ func (m *Module) pwcodeTargetIn(ctx context.Context, r *http.Request, link *conv
 		return m.relayTarget(r, link)
 	}
 	if link != nil && link.Endpoint != "" {
-		return m.endpointTarget(link, folder, link.Model)
+		return m.endpointTarget(r, link, folder, link.Model)
 	}
 	s := pwSites()
 	if s == nil {
@@ -863,6 +863,12 @@ func (m *Module) pwcodeTargetIn(ctx context.Context, r *http.Request, link *conv
 	}
 	if !m.A.Cfg.AuthEnabled() {
 		if err := m.localPWCodeRefused(); err != nil {
+			return nil, err
+		}
+		// The session works in the shared library's folder as the Studio:
+		// the second line, for a Studio whose setting was turned on when
+		// it had sign-in.
+		if err := m.mainGate(r); err != nil {
 			return nil, err
 		}
 		if link != nil && link.Site == agentsites.Local && link.Workspace != "" {
@@ -950,7 +956,9 @@ func (m *Module) pwcodePromptFor(entry string, tools []ToolSpec, folder folderKi
 	b.WriteString(g.read())
 	if g.has["write_kb_file"] {
 		b.WriteString(g.write() + " Its description gives the document layout and writing style, and its result reports a check of the writing.")
-		if _, err := os.Stat(filepath.Join(m.A.Cfg.KBRoot, conventionsFile)); err == nil {
+		// Whether the shared library's top holds the file names it: not
+		// looked at while the library follows its folders' permissions.
+		if _, err := os.Stat(filepath.Join(m.A.Cfg.KBRoot, conventionsFile)); err == nil && !m.foldersOn() {
 			b.WriteString(" This library's conventions, " + conventionsFile + " at its top, set its own writing and document style; read it with " + t("read_kb_file") + " before you write a document, and follow it where it differs.")
 		}
 	}
@@ -1431,7 +1439,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	var t *pwTarget
 	if em := m.newEndpointModel(r, prior, start.machine, strings.TrimSpace(deref(body.PWCodeModel)), m.startModel(r).Model); em != "" {
-		t, err = m.endpointTarget(prior, start.folder, em)
+		t, err = m.endpointTarget(r, prior, start.folder, em)
 	} else if (prior == nil || prior.Endpoint == "") && m.endpointOnlyHere(r) {
 		// No sign-in: never the account's daemon. (A chat on an endpoint
 		// goes on in the endpoint daemon, pwcodeTargetIn.)

@@ -66,3 +66,67 @@ describe('Index runs on Stats', () => {
     expect(screen.queryByRole('button', { name: 'Update index' })).toBeNull()
   }, 20_000)
 })
+
+// While the shared library follows its folders' permissions, or that is not
+// known, its counts and queries can be refused. Stats says why once, and no
+// tile or list is left loading.
+describe('Stats where the shared library refuses its counts', () => {
+  const why = 'Only administrators can open the shared library until its access setting is checked.'
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const url = String(input)
+      if (url.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Projects', libraries: [lib('kb', 'Projects')] })
+      if (url.startsWith('/api/tags')) return json({ error: why, folderPermissions: true }, 403)
+      if (url.startsWith('/api/kb/stats')) return json({ error: why, folderPermissions: true }, 403)
+      if (url.startsWith('/api/query')) return json({ error: why, folderPermissions: true }, 403)
+      if (url.startsWith('/api/semantic-maps')) return json({ maps: [] })
+      if (url.startsWith('/api/index/status')) return json({ indexed: true, running: false, scan: null, lastSweepAt: null, sweepIntervalSec: 0 })
+      return json({})
+    }))
+  })
+  afterEach(() => { vi.unstubAllGlobals(); setLibrary('kb') })
+
+  it('shows the server\'s sentence, and leaves nothing loading', async () => {
+    const { OverviewView } = await import('../src/views/OverviewView')
+    render(<OverviewView onOpen={() => {}} />)
+    await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 30)) })
+    expect(await screen.findByText(why, undefined, { timeout: 10_000 })).toBeInTheDocument()
+    const lists = ['Largest files', 'Changed in the last 7 days'].map(h => screen.getByRole('heading', { name: h }).closest('section')!)
+    for (const s of lists) expect(s.textContent).toContain('Not available.')
+    expect(screen.getAllByText('n/a').length).toBe(3)
+    expect(screen.queryAllByText('Loading…')).toEqual([])
+    expect(screen.queryAllByRole('status', { name: 'Loading…' })).toEqual([])
+  }, 20_000)
+})
+
+// A refusal that is not the folder permissions' (no folderPermissions in
+// it) is as before the setting: no sentence, no n/a.
+describe('Stats where something else refuses its counts', () => {
+  const why = 'Something else refused this.'
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const url = String(input)
+      if (url.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Projects', libraries: [lib('kb', 'Projects')] })
+      if (url.startsWith('/api/tags')) return json({ error: why }, 403)
+      if (url.startsWith('/api/kb/stats')) return json({ error: why }, 403)
+      if (url.startsWith('/api/query')) return json({ error: why }, 503)
+      if (url.startsWith('/api/semantic-maps')) return json({ maps: [] })
+      if (url.startsWith('/api/index/status')) return json({ indexed: true, running: false, scan: null, lastSweepAt: null, sweepIntervalSec: 0 })
+      return json({})
+    }))
+  })
+  afterEach(() => { vi.unstubAllGlobals(); setLibrary('kb') })
+
+  it('says nothing of it and shows no n/a', async () => {
+    const { OverviewView } = await import('../src/views/OverviewView')
+    render(<OverviewView onOpen={() => {}} />)
+    await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 300)) })
+    expect(screen.queryByText(why)).toBeNull()
+    expect(screen.queryAllByText('n/a')).toEqual([])
+    expect(screen.queryAllByText('Not available.')).toEqual([])
+  }, 20_000)
+})

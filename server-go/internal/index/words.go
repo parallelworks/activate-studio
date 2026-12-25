@@ -90,6 +90,10 @@ type WordsOptions struct {
 	ahead *clonesAhead
 	// realRoot is Root with its links resolved (extract.RealRoot).
 	realRoot string
+	// Mirror, when set, gives the index its source's permissions: the text
+	// of a file that not everyone who can open its folder can read stays
+	// out, access control lists included.
+	Mirror *posixaccess.Mirror
 	// Progress gets the directories written of those found.
 	Progress func(done, total int)
 	// Warn gets a line for a folder or file that cannot be read.
@@ -142,8 +146,11 @@ type wordFile struct {
 	name, suffix string
 	ino          uint64
 	text         bool // read from the file itself
-	// st is the file as it was listed, and dir its folder.
-	st, dir os.FileInfo
+	// st is the file as it was listed, and dir its folder; dirAccess is
+	// who can open the folder, read where the index takes its source's
+	// permissions (WordsOptions.Mirror).
+	st, dir   os.FileInfo
+	dirAccess posixaccess.Access
 }
 
 // root is the library's folder.
@@ -450,6 +457,23 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		return nil, 0, false
 	}
 	nameOnly := 0
+	// Who can open the folder held, and each file in it, opened by its name
+	// in that folder; the file read is asked again (mayRead).
+	var dirAccess posixaccess.Access
+	covers := func(string, os.FileInfo) bool { return true }
+	if o.Mirror != nil {
+		var err error
+		if dirAccess, err = posixaccess.OfFile(folder.File.File); err == nil {
+			o.Mirror.Judged(src, dirAccess)
+		}
+		covers = func(name string, st os.FileInfo) bool {
+			// A link is not opened, so what it leads to, maybe below folders
+			// its reader cannot pass, is not read.
+			file, _, fst, ferr := posixaccess.Opened(folder.At(name))
+			return err == nil && ferr == nil && fst.Mode().IsRegular() && os.SameFile(fst, st) &&
+				o.Mirror.CoversFile(dirAccess, file)
+		}
+	}
 	// Online only files are left unread: reading one downloads it.
 	online := !o.Download && dataless.Possible()
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
@@ -504,11 +528,11 @@ func listWordFiles(src string, srcSt os.FileInfo, rel string, cacheable map[stri
 		if online && dataless.Is(abs, st) {
 			continue
 		}
-		if !textAllowed(srcSt, st) {
+		if !textAllowed(srcSt, st) || !covers(e.Name(), st) {
 			nameOnly++
 			continue
 		}
-		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(abs, inoStat), text: isText, st: st, dir: srcSt})
+		out = append(out, wordFile{name: e.Name(), suffix: suffix, ino: inodeOf(abs, inoStat), text: isText, st: st, dir: srcSt, dirAccess: dirAccess})
 	}
 	return out, nameOnly, true
 }
@@ -566,7 +590,7 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 		}
 	}
 	if len(rows) > 0 && clone != nil {
-		if k, ok := keepWords(wd.db, clone, rows, o.KeepVectors); ok {
+		if k, ok := keepWords(wd.db, clone, rows, o.KeepVectors, o.Mirror != nil); ok {
 			return len(rows), k, seen, texted, nil
 		}
 	}
@@ -632,7 +656,8 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 	}
 	// An entry is the text of the file listed, not of one that was at its
 	// path before, nor of one put there since it was listed: the cache is
-	// kept by path, so the file at it now must be the one listed.
+	// kept by path, so the file at it now must be the one listed, and where
+	// a file's permissions are asked, they must allow it.
 	entry := extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name)))
 	if !extract.Of(entry, abs, f.st) || !stillListed(abs, f, o) {
 		return "", false
@@ -663,27 +688,54 @@ func readTextFile(abs string, f wordFile, o WordsOptions) ([]byte, error) {
 		return nil, err
 	}
 	defer in.Close()
-	// The file listed, read by those who could read it then.
-	now, err := in.Stat()
-	if err != nil {
+	if err := o.mayRead(f, in.File); err != nil {
 		return nil, err
 	}
-	if !os.SameFile(f.st, now) || !textAllowed(f.dir, now) {
-		return nil, errFileChanged
+	b, err := readHead(in)
+	if err == nil && o.Mirror != nil {
+		if headRead != nil {
+			headRead(abs)
+		}
+		// And as it was read: a change while it was is asked of too.
+		err = o.mayRead(f, in.File)
 	}
-	return readHead(in)
+	return b, err
 }
 
-// stillListed says whether the file at abs is the one f was listed as,
-// with what its folder let in then.
+// headRead, for tests, is called once a file's text is read, before it is
+// asked again.
+var headRead func(abs string)
+
+// stillListed says whether the file at abs is the one f was listed as, and
+// may be read as it was then (mayRead).
 func stillListed(abs string, f wordFile, o WordsOptions) bool {
 	in, err := reach.Open(o.root(), abs)
 	if err != nil {
 		return false
 	}
 	defer in.Close()
+	return o.mayRead(f, in.File) == nil
+}
+
+// mayRead says whether the text of in, the file f opened to be read, may go
+// into its folder's database: it is the file listed, and the questions
+// asked of it then (textAllowed, Mirror.CoversFile) have the same answer
+// for it as it is now.
+func (o WordsOptions) mayRead(f wordFile, in *os.File) error {
 	now, err := in.Stat()
-	return err == nil && os.SameFile(f.st, now) && textAllowed(f.dir, now)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(f.st, now) || !textAllowed(f.dir, now) {
+		return errFileChanged
+	}
+	if o.Mirror != nil {
+		a, err := posixaccess.OfFile(in)
+		if err != nil || !o.Mirror.CoversFile(f.dirAccess, a) {
+			return errFileChanged
+		}
+	}
+	return nil
 }
 
 // textAllowed says whether the text of the file st may be in the index of
@@ -849,8 +901,9 @@ var errNotKept = errors.New("words written whole")
 // much as writing them. The table ends with the same rows and statistics
 // as a fresh write, so every MATCH, bm25 and snippet answers the same;
 // only rowids differ, and no search orders by them. ok false: db is as it
-// was.
-func keepWords(db string, clone *previousClone, rows []wordRow, keepVectors bool) (kept int, ok bool) {
+// was. purge: nothing of a row deleted stays in the file, for one that other
+// accounts read.
+func keepWords(db string, clone *previousClone, rows []wordRow, keepVectors, purge bool) (kept int, ok bool) {
 	st, err := os.Stat(db)
 	if err != nil {
 		return 0, false
@@ -862,7 +915,7 @@ func keepWords(db string, clone *previousClone, rows []wordRow, keepVectors bool
 		return 0, false
 	}
 	out := clone.file
-	kept, compacted, err := graftWords(clone.file, db, compact, rows, keepVectors)
+	kept, compacted, err := graftWords(clone.file, db, compact, rows, keepVectors, purge)
 	if compacted {
 		out = compact
 	}
@@ -961,7 +1014,7 @@ func matchFile(dst string, want os.FileInfo) error {
 // its words rows changed as keepWords says, its vector tables kept with
 // keepVectors, and every other table, view, index and trigger db's, with
 // db's rows. compacted: the new one is at compact instead.
-func graftWords(file, db, compact string, rows []wordRow, keepVectors bool) (kept int, compacted bool, err error) {
+func graftWords(file, db, compact string, rows []wordRow, keepVectors, purge bool) (kept int, compacted bool, err error) {
 	h, err := sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)"))
 	if err != nil {
 		return 0, false, err
@@ -1034,6 +1087,12 @@ func graftWords(file, db, compact string, rows []wordRow, keepVectors bool) (kep
 	if kept, optimize, err = applyWords(tx, rows, keep, stale); err != nil {
 		return 0, false, err
 	}
+	// A deleted row's words stay in the segment they were written in until a
+	// merge takes it, and its passages in pages the meaning phase, which does
+	// not clear what it frees, writes over. optimize makes the segments anew,
+	// and the vectors go below with it. With 2,000 files and 54 MB of text in
+	// the folder it takes a sync's text step from 0.10 to 0.30 s.
+	optimize = optimize || purge && len(stale) > 0
 	if keepVectors {
 		var written []string
 		for i, r := range rows {

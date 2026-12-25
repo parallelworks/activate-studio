@@ -178,6 +178,12 @@ func TestAStudioOfOneFromItsFolder(t *testing.T) {
 	if s := stateOf(b.get(""), StepData); s != Done {
 		t.Fatalf("a file: %s", s)
 	}
+	// While the shared library follows its folders' permissions, whether it
+	// holds a file is not looked at.
+	b.a.SetFolderState(app.FoldersOn)
+	if s := stateOf(b.get(""), StepData); s != Todo {
+		t.Errorf("setting on: %s", s)
+	}
 }
 
 // With piko's offer turned off (STUDIO_PIKO_OFFER=off), a Studio of one

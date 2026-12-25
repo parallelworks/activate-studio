@@ -350,7 +350,14 @@ func (m *Module) harnessFolder(r *http.Request, id, convID, message string, link
 	if link.Folder != "" {
 		mk := func() error { return os.MkdirAll(link.Folder, 0o755) }
 		if link.Path != "" {
-			mk = func() error { return reach.MkdirAll(m.kbRoot(), link.Folder, 0o755) }
+			mk = func() error {
+				// Where r may not reach the shared library, its folder there
+				// is not made again (foldergate); otherwise as before.
+				if err := m.mainGate(r); err != nil {
+					return err
+				}
+				return reach.MkdirAll(m.kbRoot(), link.Folder, 0o755)
+			}
 		}
 		if err := mk(); err == nil {
 			return nil

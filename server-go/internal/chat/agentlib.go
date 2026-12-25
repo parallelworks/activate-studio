@@ -192,6 +192,11 @@ func (m *Module) agentLibraryFiles(r *http.Request, st any) string {
 	if tmpl(prop(st, "status")) == "running" {
 		return ""
 	}
+	// The workspace's files are listed from the shared library: the
+	// second line.
+	if m.mainGate(r) != nil {
+		return ""
+	}
 	root := m.A.Cfg.KBRoot
 	rel, ok := agentsites.InLibrary(root, tmplOr(prop(st, "workspace"), ""))
 	if !ok {

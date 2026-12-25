@@ -63,12 +63,16 @@ type App struct {
 	stopper  func(code int)
 	starts   []hook
 	indexers []hook
+	others   []hook
 	stops    []stopHook
 	busy     []func() bool
 	started  bool
 	ctx      context.Context
 	jobs     sync.WaitGroup
 	streams  atomic.Int64
+	// folders is FolderState.
+	folders atomic.Int32
+	wait    atomic.Int32
 	// PageFilter, when set, rewrites the built index.html as it is served
 	// (internal/core writes the configured icons into it).
 	PageFilter func(r *http.Request, page []byte) []byte
@@ -104,6 +108,9 @@ func New(cfg config.Config, log *slog.Logger, store *settings.Store, node *Node)
 // NodeFree reports whether the Go server runs with no Node server: every
 // route is Go's, and one not ported yet answers 501.
 func (a *App) NodeFree() bool { return a.Cfg.NodeOff }
+
+// FolderGateOn is FolderPermissions, false for no App (internal/foldergate).
+func (a *App) FolderGateOn() bool { return a != nil && a.FolderPermissions() }
 
 // AttachNode sets the caller for value requests to Node, once Node is up
 // (main.go starts Node after every module has registered). The provider
@@ -180,6 +187,26 @@ func (a *App) OnIndexWork(name string, fn func(ctx context.Context)) {
 	a.indexers = append(a.indexers, hook{name, fn})
 }
 
+// lockWait is how long a start waits for another Studio to give up the
+// index lock, as one that is stopping does.
+var lockWait = 20 * time.Second
+
+// OnNoIndexWork is OnStart for what a process does where another does the
+// index work: it runs once it is known that this one does not hold the
+// index lock (it did not get it, or does not ask for it).
+func (a *App) OnNoIndexWork(name string, fn func(ctx context.Context)) {
+	a.mu.Lock()
+	started := a.started
+	if !started {
+		a.others = append(a.others, hook{name, fn})
+	}
+	a.mu.Unlock()
+	// Go takes a.mu itself.
+	if started && !a.Lock.Held() {
+		a.spawn(hook{name, fn})
+	}
+}
+
 // Go runs a background job until the server stops; stop waits for it
 // (up to its drain time) after cancelling its context.
 func (a *App) Go(name string, fn func(ctx context.Context)) {
@@ -253,13 +280,15 @@ func (a *App) Start(ctx context.Context) {
 	a.mu.Lock()
 	a.ctx = ctx
 	a.started = true
-	starts, indexers := a.starts, a.indexers
+	starts, indexers, others := a.starts, a.indexers, a.others
 	a.mu.Unlock()
-	if lockIndex {
-		if a.Lock.Acquire(ctx, func(m string) { a.Log.Warn(m) }, 20*time.Second) {
-			for _, h := range indexers {
-				a.spawn(h)
-			}
+	if lockIndex && a.Lock.Acquire(ctx, func(m string) { a.Log.Warn(m) }, lockWait) {
+		for _, h := range indexers {
+			a.spawn(h)
+		}
+	} else {
+		for _, h := range others {
+			a.spawn(h)
 		}
 	}
 	for _, h := range starts {
@@ -306,3 +335,78 @@ func (a *App) Wait(d time.Duration) {
 		a.Log.Warn("background jobs still running at exit")
 	}
 }
+
+// FolderState is whether the shared library's index in use was built with
+// its folders' permissions (docs/ACCESS-CONTROL.md), which what is read of
+// the library follows.
+type FolderState int32
+
+const (
+	// FoldersOff: no choice saved, or saved off. Everything as without it.
+	FoldersOff FolderState = iota
+	// FoldersOn: the index in use is the one built with the permissions.
+	FoldersOn
+	// FoldersNotKnown: the choice saved, or the tree it names, cannot be
+	// read, so it is not known whether the index in use is protected.
+	FoldersNotKnown
+)
+
+// FolderState is set once, as internal/index starts, from the tree config
+// points at; a choice saved takes effect at the next start.
+func (a *App) FolderState() FolderState { return FolderState(a.folders.Load()) }
+
+// FolderPermissions reports whether what is read of the shared library
+// follows its folders' permissions: true where that is not known, so that
+// what asks only this fails closed.
+func (a *App) FolderPermissions() bool { return a.FolderState() != FoldersOff }
+
+// SetFolderState is internal/index's, for FolderState.
+func (a *App) SetFolderState(s FolderState) { a.folders.Store(int32(s)) }
+
+// FolderWait is what FoldersNotKnown waits for, where the setting is on
+// and only administrators open the library for now.
+type FolderWait int32
+
+const (
+	// WaitAdministrator: an administrator decides (the default).
+	WaitAdministrator FolderWait = iota
+	// WaitChecking: an ordinary start checking the index, which opens it
+	// by itself when it is done.
+	WaitChecking
+	// WaitNextSync: the start's pass could not finish; the next sync that
+	// can opens it, and syncs run on their own.
+	WaitNextSync
+	// WaitSyncByHand: the same where syncs run only when asked.
+	WaitSyncByHand
+	waitSync // stored for both of the last two
+)
+
+// FolderWait reports what FoldersNotKnown waits for now.
+func (a *App) FolderWait() FolderWait {
+	w := FolderWait(a.wait.Load())
+	if w != waitSync {
+		return w
+	}
+	if a.Settings != nil && a.Settings.Effective().SweepIntervalSec > 0 {
+		return WaitNextSync
+	}
+	return WaitSyncByHand
+}
+
+// FolderChecking reports whether FoldersNotKnown is only an ordinary start
+// checking the index, which opens by itself when it is done.
+func (a *App) FolderChecking() bool { return a.FolderWait() == WaitChecking }
+
+// SetFolderChecking is internal/index's: an ordinary start checking, or no
+// longer (an administrator decides, unless the state is on by then).
+func (a *App) SetFolderChecking(on bool) {
+	if on {
+		a.wait.Store(int32(WaitChecking))
+	} else {
+		a.wait.Store(int32(WaitAdministrator))
+	}
+}
+
+// SetFolderWaitsForSync is internal/index's: the start's pass could not
+// finish, and the next sync that can opens the library.
+func (a *App) SetFolderWaitsForSync() { a.wait.Store(int32(waitSync)) }

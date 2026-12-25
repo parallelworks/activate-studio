@@ -790,7 +790,77 @@ export interface LibraryStats { id: string; label: string; site: string | null; 
  *  (GET /api/index/status; server/src/indexing.ts). */
 /** The sync's walk of the folder while it runs: folders read so far, and
  *  when it began. The total is not known until it ends. */
-export interface IndexScan { folders: number; since: string }
+/** A look for changes under way. Someone who does not administer the Studio,
+ *  while the shared library follows its folders' permissions, is told only
+ *  that one runs: no count, no time. */
+export interface IndexScan { folders: number | null; since: string | null }
+
+/** What a pass over the index found: how many of its folders let in someone
+ *  their own folder in the library does not (open), are kept to the Studio's
+ *  account (closed), or let in fewer than they could (narrowed). */
+export interface IndexAccessReport {
+  folders: number; open: number; closed: number; narrowed: number; unlisted?: number; examples?: string[]; modesOnly?: boolean
+  /** Folders of the library not everyone may open, and the first few with who may. */
+  restricted?: number; shut?: { path: string; users?: string[]; groups?: string[] }[]
+}
+export interface IndexAccess {
+  /** on: the choice saved. state: whether the index in use follows the
+   *  folders' permissions (a choice saved is in use from the next start);
+   *  unknown, why that is not known. restarts: the Studio restarts itself. */
+  state?: 'off' | 'on' | 'notKnown'; inUse?: boolean; unknown?: string; restarts?: boolean
+  on: boolean; why?: string; place?: string; tree: string; reached?: string; at?: string; by?: string; moved?: boolean; failed?: string; byHand?: boolean; rereading?: number; report?: IndexAccessReport
+  /** Not known: the trees it may concern, each closed to other accounts;
+   *  unread, the choice itself cannot be read. */
+  closed?: string[]; unread?: boolean
+  /** A choice made for another main folder: off for this one. */
+  other?: { root: string; tree?: string }
+  /** The launch asks for it (STUDIO_FOLDER_PERMISSIONS=required): off only
+   *  once an administrator turns it off. */
+  required?: boolean
+  /** Not known, as: the setting was on and is gone from the Studio's data
+   *  folder (lost); the library looks moved from movedFrom; the index's
+   *  place is not there (placeMissing); or the index is being built again
+   *  whole (rebuild). canTurnOn: it can be turned on all the same. */
+  lost?: boolean; movedFrom?: string; placeMissing?: boolean; rebuild?: boolean; canTurnOn?: boolean
+  /** Records of this library at this INDEX_BASE's path and main folder on
+   *  another disk, with no choice here: a warning each, first, which a
+   *  choice of off ends (keepIndexAccessOff). */
+  diskGone?: string[]
+  /** A start with no notes of the index's databases is looking in every
+   *  one for what GUFI's rollup writes; only administrators open the
+   *  library until it is done. */
+  looking?: string
+  /** An index turned off whose place is not there now: removed once it is. */
+  awaited?: string
+  /** Where there is a choice: why its second record, outside the Studio's
+   *  data, could not be read or written again at start. The choice still
+   *  decides; this is for the administrator to put right. */
+  recordWhy?: string
+  /** Records of this library made for another INDEX_BASE: they decide
+   *  nothing here, and are lines for the administrator. */
+  elsewhere?: string[] }
+export interface IndexAccessCheck {
+  place?: string; tree: string; reached?: string; report?: IndexAccessReport; /** Bytes of the index in use. */ size?: number
+  /** The place's file system, and where it is mounted. */
+  fileSystem?: string
+  /** Why the setting's record outside the Studio's data cannot be written:
+   *  turning it on is refused then. */
+  recordWhy?: string
+  /** The moved check: folders that keep some accounts out in the tree the
+   *  choice names and in the library now, and, where the first is above 0
+   *  and the second 0, the sentence that says so: building it again then
+   *  needs a second yes. */
+  closedBefore?: number; closedNow?: number; opens?: string
+  /** Files narrower than their folder, in that tree and in the library now. */
+  narrowBefore?: number; narrowNow?: number
+  /** INDEX_BASE is on a disk of its own and the launch does not require
+   *  the setting: what a start without that disk does. Turning it on then
+   *  needs a second yes. */
+  mount?: string
+  /** Why the administrator cannot read the library as themselves. */
+  readCheck?: string
+}
+export interface IndexAccessRecheck { state: 'off' | 'on' | 'notKnown'; why?: string; restarts?: boolean }
 
 export interface IndexStatus {
   /** The sync's walk of the folder, while it runs. */
@@ -900,8 +970,9 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   if (!res.ok) {
     // The server's own sentence where it gave one, such as why a search's
     // text cannot be read.
-    const body = await res.json().catch(() => null) as { error?: string } | null
-    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status })
+    const body = await res.json().catch(() => null) as { error?: string; folderPermissions?: boolean } | null
+    // folderPermissions: refused by the shared library's folder permissions.
+    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status, folderPermissions: body?.folderPermissions === true })
   }
   return res.json() as Promise<T>
 }
@@ -1276,6 +1347,18 @@ export const api = {
     postJson<{ models: string[] }>('/api/embed/endpoint/models', body, true),
   testEmbedEndpoint: (body: { baseUrl: string; key?: string; model?: string }) =>
     postJson<{ ok: boolean; model: string; dims: number; inputLimit?: EmbedInputLimit }>('/api/embed/endpoint/test', body, true),
+  /** Whether the main library's index takes its folders' permissions; administrators only. */
+  indexAccess: () => getJson<IndexAccess>('/api/index/access'),
+  checkIndexAccess: (place: string) => postJson<{ check: IndexAccessCheck }>('/api/index/access', { on: true, place }),
+  setIndexAccess: (on: boolean, place: string, confirmMount = false) => postJson<{ job: IndexJob | null; moves: boolean; restarts: boolean }>('/api/index/access', confirmMount ? { on, place, confirm: true, confirmMount: true } : { on, place, confirm: true }),
+  removeOtherIndexAccess: () => postJson<IndexAccess>('/api/index/access', { removeOther: true }),
+  /** Saves a choice of off where diskGone warns: it ends the warning and
+   *  touches nothing the record names. */
+  keepIndexAccessOff: () => postJson<IndexAccess>('/api/index/access', { keepOff: true }),
+  /** What building it again for the library where it is now would do, as checkIndexAccess. */
+  checkMovedIndexAccess: () => postJson<{ from: string; check: IndexAccessCheck }>('/api/index/access', { moved: true }),
+  movedIndexAccess: (confirmOpens = false) => postJson<{ job: IndexJob | null; moves: boolean; restarts: boolean }>('/api/index/access', confirmOpens ? { moved: true, confirm: true, confirmOpens: true } : { moved: true, confirm: true }),
+  recheckIndexAccess: () => postJson<{ recheck: IndexAccessRecheck }>('/api/index/access', { recheck: true }),
   moveIndex: (path: string) => postJson<{ moved: boolean; restarting: boolean; note?: string; job?: IndexJob }>('/api/index/location', { path }),
 
   // In All mode the folder's prefix names its library, and a library's top

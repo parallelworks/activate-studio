@@ -182,7 +182,7 @@ func (m *Module) statsRoute(w http.ResponseWriter, r *http.Request) error {
 		}
 		c, err := m.corpusStats(r.Context(), lib.IndexRoot)
 		if err != nil {
-			return err
+			return asPersonErr(r, lib, err)
 		}
 		writeJSON(w, 200, c.obj())
 		return nil
@@ -202,7 +202,7 @@ func (m *Module) statsRoute(w http.ResponseWriter, r *http.Request) error {
 		go func() {
 			defer wg.Done()
 			c, err := m.corpusStats(r.Context(), l.IndexRoot)
-			got[i] = each{c, err}
+			got[i] = each{c, asPersonErr(r, l, err)}
 		}()
 	}
 	wg.Wait()
