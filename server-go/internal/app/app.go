@@ -70,6 +70,8 @@ type App struct {
 	ctx      context.Context
 	jobs     sync.WaitGroup
 	streams  atomic.Int64
+	// stopping: Drain has begun.
+	stopping atomic.Bool
 	// folders is FolderState.
 	folders atomic.Int32
 	wait    atomic.Int32
@@ -89,6 +91,9 @@ type hook struct {
 type stopHook struct {
 	name string
 	fn   func() int
+	// wait, where set, runs after every hook's fn, beside the other
+	// hooks' waits, and bounds itself (OnStopWait).
+	wait func()
 }
 
 // New is the process for cfg. node is nil without a Node server.
@@ -233,9 +238,25 @@ func (a *App) spawn(h hook) { a.Go(h.name, h.fn) }
 // it returns how many programs it stopped (main.ts logs the total).
 func (a *App) OnStop(name string, fn func() int) {
 	a.mu.Lock()
-	a.stops = append(a.stops, stopHook{name, fn})
+	a.stops = append(a.stops, stopHook{name: name, fn: fn})
 	a.mu.Unlock()
 }
+
+// OnStopWait is OnStop with a wait: stop runs with every hook's fn, at
+// once, so that it never waits for a hook registered before it; wait runs
+// once all of them have, beside the other hooks' waits, so that they do
+// not add up, and must return by a bound of its own. The index lock is
+// released after the waits (Drain).
+func (a *App) OnStopWait(name string, stop func() int, wait func()) {
+	a.mu.Lock()
+	a.stops = append(a.stops, stopHook{name, stop, wait})
+	a.mu.Unlock()
+}
+
+// Stopping says whether the server's stop has begun (Drain): work cut off
+// then leaves what takes long for the next start (index.dropStaging), and
+// its programs get less time between TERM and KILL.
+func (a *App) Stopping() bool { return a.stopping.Load() }
 
 // AddBusy adds a check an automatic update waits on (main.ts:
 // setUpdateBusyCheck: an answer streaming, an index job running).
@@ -297,28 +318,38 @@ func (a *App) Start(ctx context.Context) {
 }
 
 // Drain is main.ts's stop before the listener closes: the stop hooks
-// (indexing programs end), then up to grace for streams to finish. It
-// logs as Node does.
+// (indexing programs end), then their waits, side by side, and up to grace
+// from the stop's start for streams to finish; then the index lock is
+// released. It logs as Node does.
 func (a *App) Drain(reason string, grace time.Duration) {
+	deadline := time.Now().Add(grace)
+	a.stopping.Store(true)
 	a.Log.Info(reason + ": draining in-flight stream(s)")
 	a.mu.Lock()
 	stops := append([]stopHook(nil), a.stops...)
 	a.mu.Unlock()
+	guard := func(name string, fn func()) {
+		defer func() {
+			if p := recover(); p != nil {
+				a.Log.Error("stop hook panicked", "hook", name, "panic", p)
+			}
+		}()
+		fn()
+	}
 	programs := 0
 	for _, s := range stops {
-		func() {
-			defer func() {
-				if p := recover(); p != nil {
-					a.Log.Error("stop hook panicked", "hook", s.name, "panic", p)
-				}
-			}()
-			programs += s.fn()
-		}()
+		guard(s.name, func() { programs += s.fn() })
 	}
 	if programs > 0 {
 		a.Log.Info(reason+": stopped indexing job(s)", "programs", programs)
 	}
-	deadline := time.Now().Add(grace)
+	var waits sync.WaitGroup
+	for _, s := range stops {
+		if s.wait != nil {
+			waits.Go(func() { guard(s.name, s.wait) })
+		}
+	}
+	waits.Wait()
 	for a.streams.Load() > 0 && time.Now().Before(deadline) {
 		time.Sleep(250 * time.Millisecond)
 	}

@@ -80,6 +80,7 @@ func TestADotNameInTheIndexFolderIsNotAStagingCopy(t *testing.T) {
 		}
 	}
 	f.ix.removeStaging()
+	f.ix.removals.wg.Wait()
 	if !exists(dot) {
 		t.Error("a dot name in the index folder was taken for a staging copy")
 	}

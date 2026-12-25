@@ -96,7 +96,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		})
 	})
 	a.OnNoIndexWork("index: another Studio does the index work", func(context.Context) { ix.othersIndex() })
-	a.OnStop("index jobs", func() int { return ix.CancelAll() })
+	a.OnStopWait("index jobs", ix.cutJobs, ix.waitJobs)
 }
 
 // NodeJobIDs is where Go's index job ids start while Node runs beside it.

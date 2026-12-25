@@ -155,7 +155,15 @@ func (m *Module) harnessRoutes(h func(pattern string, fn func(http.ResponseWrite
 		}
 		return reqbody.OK(w, reqbody.O("ok", true, "detail", where))
 	})
-	m.A.OnStop("outside harnesses", func() int { m.stopHarnesses(true); return 0 })
+	// Each harness ends in a goroutine of its own, started with the other
+	// stop hooks; its own stop bounds it (5 s for URSA's dashboard).
+	var ending sync.WaitGroup
+	m.A.OnStopWait("outside harnesses", func() int {
+		for _, e := range m.harnesses {
+			ending.Go(e.h.Stop)
+		}
+		return 0
+	}, ending.Wait)
 	m.A.OnStart("outside harnesses", func(ctx context.Context) {
 		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()

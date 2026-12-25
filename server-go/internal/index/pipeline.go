@@ -167,7 +167,7 @@ func (c *jobCtx) waitTool(progress func(done, total int, step *string), t tool, 
 				killGroup(cmd, false)
 				select {
 				case <-stopped:
-				case <-time.After(5 * time.Second):
+				case <-time.After(c.killGrace()):
 					killGroup(cmd, true)
 				}
 				return
@@ -1340,6 +1340,7 @@ type earlyEmbedder struct {
 	t    tool
 	r    *running
 	used bool
+	c    *jobCtx
 }
 
 // startMeaningEarly starts o's embedder ahead of its phase; nil when the
@@ -1355,7 +1356,7 @@ func (c *jobCtx) startMeaningEarly(o meaningScope) *earlyEmbedder {
 	if err != nil {
 		return nil
 	}
-	return &earlyEmbedder{t: t, r: r}
+	return &earlyEmbedder{t: t, r: r, c: c}
 }
 
 // release ends an embedder never told to go: its input closes, so it exits
@@ -1373,10 +1374,20 @@ func (e *earlyEmbedder) release() {
 	}()
 	select {
 	case <-exited:
-	case <-time.After(5 * time.Second):
+	case <-time.After(e.c.killGrace()):
 		killGroup(e.r.cmd, true)
 		<-exited
 	}
+}
+
+// killGrace is the time a program of the job has between TERM (or its
+// input closed) and KILL: less where the Studio's stop cut the job off
+// (stopKillGrace).
+func (c *jobCtx) killGrace() time.Duration {
+	if c.ix.App != nil && c.ix.App.Stopping() {
+		return stopKillGrace
+	}
+	return 5 * time.Second
 }
 
 // meaning is the embedder over an index tree, early's when it was started
@@ -1523,7 +1534,7 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	}
 	c.setCurrent(cleaned)
 	staging := c.stagingAt(ix.P.GufiIndex, fmt.Sprintf("inc-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
-	defer rmTree(staging)
+	defer c.dropStaging(staging)
 	ahead := c.startDocuments(scope{subdir: cleaned})
 	defer ahead.stop()
 	built, err := c.names(src, staging, false)
@@ -1576,7 +1587,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 		c.setCurrent(rel)
 	}
 	staging := c.stagingAt(ix.P.GufiIndex, fmt.Sprintf("inc-alone-%d-%d", c.rec.pub.ID, randomInt(1_000_000)))
-	defer rmTree(staging)
+	defer c.dropStaging(staging)
 	ahead := c.startDocuments(scope{subdir: rel, noRecurse: true})
 	defer ahead.stop()
 	built, err := c.names(src, staging, true)
@@ -2093,7 +2104,7 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 		}
 	})
 	staging := c.stagingAt(dest, fmt.Sprintf("gufi.staging-%d", c.rec.pub.ID))
-	defer rmTree(staging)
+	defer c.dropStaging(staging)
 	built, err := c.names(ix.P.KBRoot, staging, false)
 	if err != nil {
 		return err

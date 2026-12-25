@@ -25,10 +25,13 @@ type Manager struct {
 	opts Options
 	sys  System
 
-	mu   sync.Mutex
-	job  *job
-	run  *run
-	fail string // why the last setup or start failed
+	mu  sync.Mutex
+	job *job
+	run *run
+	// cutJob and cutRun are what Cut stopped, for WaitCut.
+	cutJob *job
+	cutRun *run
+	fail   string // why the last setup or start failed
 	// talks is how many conversations run.
 	talks int
 	// seen is the last look at the computer.
@@ -255,21 +258,45 @@ func (m *Manager) Talking() func() {
 // returns how many it stopped. The service gets a moment to end its
 // engines, and goes on ending them if that takes longer.
 func (m *Manager) Close() int {
+	n := m.Cut()
+	m.WaitCut()
+	return n
+}
+
+// Cut is Close's first half, which the Studio's stop runs with the other
+// stop hooks (app.OnStopWait): the setup is called off and the service is
+// told to stop, at once. Returns how many it stopped.
+func (m *Manager) Cut() int {
 	m.mu.Lock()
 	j, r := m.job, m.run
+	m.cutJob, m.cutRun = j, r
 	m.mu.Unlock()
 	n := 0
 	if j != nil {
 		n++
 		j.cancel()
-		within(j.done, 5*time.Second)
 	}
 	if r != nil {
 		n++
 		go r.stop()
-		within(r.done, 8*time.Second)
 	}
 	return n
+}
+
+// WaitCut is Close's second half: up to 5 s for the setup to end and 8 s
+// for the service, side by side.
+func (m *Manager) WaitCut() {
+	m.mu.Lock()
+	j, r := m.cutJob, m.cutRun
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	if j != nil {
+		wg.Go(func() { within(j.done, 5*time.Second) })
+	}
+	if r != nil {
+		wg.Go(func() { within(r.done, 8*time.Second) })
+	}
+	wg.Wait()
 }
 
 func within(done <-chan struct{}, d time.Duration) bool {

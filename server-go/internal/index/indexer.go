@@ -133,7 +133,13 @@ type Indexer struct {
 	// "" for the main folder's: its log lines carry it (LibraryTag).
 	library string
 
-	mu           sync.Mutex
+	mu sync.Mutex
+	// stopped, under mu: the Studio is stopping (cutJobs), from cutAt; no
+	// job is queued any more.
+	stopped bool
+	cutAt   time.Time
+	// removals removes set aside staging copies in the background.
+	removals     removals
 	seq          int
 	recs         map[int]*jobRec
 	order        []int
@@ -586,6 +592,9 @@ func (ix *Indexer) enqueue(kind, dir, label string, run func(c *jobCtx) error, k
 	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
+	if ix.stopped {
+		return nil, apierr.New(503, "The Studio is stopping.")
+	}
 	if key != "" {
 		for _, r := range ix.queue {
 			if r.key == key {
@@ -986,6 +995,90 @@ func (ix *Indexer) CancelAll() int {
 		ix.Cancel(id)
 	}
 	return len(ids)
+}
+
+// jobStopWait bounds how long the Studio's stop waits for the running job
+// to end once stopped: a program it runs is killed 2 s after it is asked
+// to end (stopKillGrace), and a new Studio waits 20 s for the index lock
+// (app.lockWait), which is released after this wait (app.Drain).
+var jobStopWait = 10 * time.Second
+
+// cutJobs is the first half of the index's part in the Studio's stop
+// (app.OnStopWait): no job is queued any more, every job is stopped, and
+// the removal of set aside trees ends between folders. Returns how many
+// jobs it stopped.
+func (ix *Indexer) cutJobs() int {
+	ix.mu.Lock()
+	ix.stopped = true
+	ix.cutAt = time.Now()
+	ix.mu.Unlock()
+	ix.removals.stop()
+	return ix.CancelAll()
+}
+
+// waitJobs is its second half: it waits, up to jobStopWait from cutJobs,
+// until no job runs (the one that ran has ended, its run recorded) and no
+// set aside tree is being removed, before the index lock is released.
+// Where one still runs then, it says so in the logs and returns all the
+// same: a Studio never hangs at its stop.
+func (ix *Indexer) waitJobs() {
+	ix.mu.Lock()
+	end := time.After(time.Until(ix.cutAt.Add(jobStopWait)))
+	ix.mu.Unlock()
+	removed := make(chan struct{})
+	go func() {
+		ix.removals.wg.Wait()
+		close(removed)
+	}()
+	for {
+		// A job of the queue has ended once its done is closed, after its
+		// run is recorded.
+		var cur *jobRec
+		var what string
+		ix.mu.Lock()
+		for _, r := range ix.recs {
+			if r.run == nil {
+				continue
+			}
+			select {
+			case <-r.done:
+				continue
+			default:
+			}
+			cur, what = r, fmt.Sprintf("[%d %s] %s", r.pub.ID, r.pub.Kind, r.pub.Label)
+			break
+		}
+		ix.mu.Unlock()
+		if cur == nil {
+			break
+		}
+		select {
+		case <-cur.done:
+		case <-end:
+			ix.stillRunning(what + ": still ending " + jobStopWait.String() + " after the Studio began to stop; the stop goes on without it")
+			return
+		}
+	}
+	select {
+	case <-removed:
+	case <-end:
+		ix.stillRunning("index: the removal of a set aside staging copy was still ending " + jobStopWait.String() + " after the Studio began to stop; the stop goes on without it")
+	}
+}
+
+func (ix *Indexer) stillRunning(msg string) {
+	ix.Log.Write(msg)
+	if ix.App != nil && ix.App.Log != nil {
+		ix.App.Log.Warn("index: " + strings.TrimPrefix(msg, "index: "))
+	}
+}
+
+// StopJobs is the index's part of the Studio's stop, whole: cutJobs, then
+// waitJobs. Returns how many jobs it stopped.
+func (ix *Indexer) StopJobs() int {
+	n := ix.cutJobs()
+	ix.waitJobs()
+	return n
 }
 
 // Quiet waits, up to d, until the indexer writes nothing more in its
