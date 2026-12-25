@@ -28,11 +28,12 @@ type ownSignInTrip struct {
 
 // ownSignInSaid is the header a still-refused answer carries its message
 // in, from the transport to refusedForOwnSignIn; it never leaves the
-// Studio, since neither passes a refused answer's headers on.
+// Studio, since neither passes a refused answer's headers on, and one an
+// answer comes with is deleted before anything reads it.
 const ownSignInSaid = "X-Studio-Own-Sign-In"
 
 func (t *ownSignInTrip) RoundTrip(req *http.Request) (*http.Response, error) {
-	res, err := t.base.RoundTrip(req)
+	res, err := t.trip(req)
 	if err != nil || !refused(res) {
 		return res, err
 	}
@@ -44,7 +45,7 @@ func (t *ownSignInTrip) RoundTrip(req *http.Request) (*http.Response, error) {
 	if alt != "" && req.Body == nil {
 		again := req.Clone(req.Context())
 		again.Header.Set("Authorization", "Bearer "+alt)
-		if res2, err := t.base.RoundTrip(again); err == nil {
+		if res2, err := t.trip(again); err == nil {
 			if !refused(res2) {
 				res.Body.Close()
 				return res2, nil
@@ -54,6 +55,17 @@ func (t *ownSignInTrip) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	res.Header.Set(ownSignInSaid, message)
 	return res, nil
+}
+
+// trip is the base transport's answer without ownSignInSaid: the
+// platform, or a desktop's own server behind it, could send that header,
+// and only this transport says what it carries.
+func (t *ownSignInTrip) trip(req *http.Request) (*http.Response, error) {
+	res, err := t.base.RoundTrip(req)
+	if res != nil {
+		res.Header.Del(ownSignInSaid)
+	}
+	return res, err
 }
 
 // refused is whether res is ACTIVATE's requires_own_sign_in. It reads at

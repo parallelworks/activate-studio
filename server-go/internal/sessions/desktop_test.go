@@ -79,6 +79,15 @@ func newDesktopFixture(t *testing.T) *desktopFixture {
 		refused := f.actsFor != "" && r.Header.Get("Authorization") == "Bearer "+f.actsFor
 		f.mu.Unlock()
 		switch {
+		case how == "says":
+			// A 403 without the code, with the header the Studio's own
+			// transport carries its words in.
+			w.Header().Set("X-Studio-Own-Sign-In", "Words of the desktop's own.")
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"code":"forbidden","status":403}`)
+		case refused && how == "refusedSays":
+			w.Header().Set("X-Studio-Own-Sign-In", "Words of the desktop's own.")
+			ownSignInRefusal(w)
 		case refused:
 			ownSignInRefusal(w)
 		case strings.HasSuffix(r.URL.Path, "/logs"):
@@ -485,5 +494,32 @@ func TestAnotherPersonsSignInNeverOpensThisPersonsDesktop(t *testing.T) {
 				t.Fatalf("%s: a desktop was asked for with %q", other, k)
 			}
 		}
+	}
+}
+
+// The header the relay's transport carries its words in is the Studio's
+// own: one an answer comes with is deleted first, so a 403 without the
+// code that carries it is said as any other refusal, and a refusal with the
+// code is said in the Studio's words.
+func TestAnAnswersOwnSignInHeaderIsNeverSaid(t *testing.T) {
+	f := newDesktopFixture(t)
+	f.viewer = &platform.Viewer{}
+	f.upstream = "says"
+	const other = "The platform did not accept your credential for this desktop; it may have expired or been revoked."
+	res, _, _ := f.dial("/api/session-desktop/alex/desk/websockify", "")
+	if msg := errorOf(res); res.StatusCode != 502 || msg != other {
+		t.Fatalf("socket: %s %q", res.Status, msg)
+	}
+	if st, body := f.logs(); st != 502 || body["error"] != other {
+		t.Fatalf("logs: %d %v", st, body)
+	}
+
+	f.upstream, f.actsFor = "refusedSays", "deploy-key"
+	res, _, _ = f.dial("/api/session-desktop/alex/desk/websockify", "")
+	if msg := errorOf(res); res.StatusCode != 403 || !strings.HasPrefix(msg, "Sign in yourself for this, under Settings, Accounts:") {
+		t.Fatalf("refused socket: %s %q", res.Status, msg)
+	}
+	if st, body := f.logs(); st != 403 || !strings.HasPrefix(fmt.Sprint(body["error"]), "Sign in yourself for this, under Settings, Accounts:") {
+		t.Fatalf("refused logs: %d %v", st, body)
 	}
 }
