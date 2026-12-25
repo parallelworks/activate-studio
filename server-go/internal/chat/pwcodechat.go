@@ -1295,7 +1295,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// its own.
 	for _, id := range kept {
 		if id != msgID && !slices.Contains(with, id) {
-			m.Conv.MarkUnsent(convID, id)
+			m.Conv.MarkUnsentOnce(convID, id)
 		}
 	}
 	turnIDs := append(with, msgID)

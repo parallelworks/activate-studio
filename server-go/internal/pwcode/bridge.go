@@ -207,6 +207,15 @@ func (s *Service) RemoteIfRunning(resource, key string) Client {
 	return &remoteClient{s: s, id: remote.KeyID(key) + "|" + resource + "|read", resource: resource, key: key, read: true}
 }
 
+// ForReading is c for a read only: one to another machine starts no
+// daemon there (RemoteIfRunning); the others start none anyway.
+func ForReading(c Client) Client {
+	if r, ok := c.(*remoteClient); ok && !r.read {
+		return r.s.RemoteIfRunning(r.resource, r.key)
+	}
+	return c
+}
+
 type remoteClient struct {
 	s                 *Service
 	id, resource, key string

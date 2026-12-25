@@ -310,6 +310,33 @@ func (s *Store) MarkUnsent(conversationID, messageID string) {
 	s.MarkUnsentIn(conversationID, messageID, messageID)
 }
 
+// MarkUnsentOnce is MarkUnsent for a copy of a message that may have a
+// card already: an earlier message not sent with the same words and
+// attachments is named sent again as this one, so the chat offers one.
+func (s *Store) MarkUnsentOnce(conversationID, messageID string) {
+	s.MarkUnsent(conversationID, messageID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return
+	}
+	i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" && m.Unsent })
+	if i < 0 {
+		return
+	}
+	own := c.Messages[i]
+	changed := false
+	for j := range c.Messages[:i] {
+		if m := &c.Messages[j]; m.Role == "user" && m.Unsent && m.SentAgainAs == "" && !m.Dismissed && m.Text() == own.Text() && sameAttachments(m.Attachments, own.Attachments) {
+			m.SentAgainAs, changed = messageID, true
+		}
+	}
+	if changed {
+		s.persist()
+	}
+}
+
 // DismissUnsent puts away a message of the person's that was not sent:
 // it stays in the chat, not sent, and is offered no more. ok is false
 // where there is no such message; sent, where it was sent.

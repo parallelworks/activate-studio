@@ -71,33 +71,58 @@ export function unsentOf(messages: readonly unknown[] | undefined): Unsent[] {
   })
 }
 
+type Shown = { id?: unknown; role?: unknown; content?: unknown }
+
+/** The view's own copies (ids "own-N") the chat's Not sent cards claimed,
+ *  by chat: kept for as long as the page is, as the view's transcripts are,
+ *  so a chat left and opened again holds them. */
+const lostCopies = new Map<string, { seen: Set<string>; claimed: Set<string> }>()
+const LOST_COPIES_CHATS = 200
+
 /**
- * The words of each message of the person's the chat kept as not sent,
- * whatever became of it since (sent again, put away): the session's view
- * may still hold such a message as waiting (a steer, a queued message) from
- * before piko's daemon ended, which no daemon will take or answer; the
- * chat's own card shows it (withoutLost).
+ * The session's view keeps its own copy of what it sent (an id it gave it,
+ * "own-N", not piko's) until the transcript is read anew; a steer or a
+ * queued message piko's daemon lost before it landed is never read, so its
+ * copy stays, as waiting and then as a message piko never had. The chat's
+ * Not sent card shows it instead.
+ *
+ * So the first time the page sees a card of the chat's (unsentOf), the card
+ * claims at most one copy of its words that is there at that moment, for
+ * good; one first seen with no copy there claims none. Only claimed copies
+ * are left out (withoutClaimed): a message sent from this page after the
+ * card was seen (its Retry, or its words typed anew) is never hidden.
  */
-export function keptUnsentTexts(messages: readonly unknown[] | undefined): string[] {
-  return ((messages ?? []) as readonly Stored[]).flatMap(x =>
-    x.role === 'user' && x.unsent === true && typeof x.content === 'string' && typeof x.id === 'string' && !x.id.startsWith('note-') ? [x.content] : [])
+export function claimLostCopies(chat: string | undefined, cards: readonly Unsent[], ...lists: readonly (readonly Shown[])[]): ReadonlySet<string> {
+  if (!chat) return new Set()
+  let c = lostCopies.get(chat)
+  if (!c) {
+    if (!cards.length) return new Set()
+    if (lostCopies.size >= LOST_COPIES_CHATS) lostCopies.delete(lostCopies.keys().next().value as string)
+    c = { seen: new Set(), claimed: new Set() }
+    lostCopies.set(chat, c)
+  }
+  for (const card of cards) {
+    if (c.seen.has(card.id)) continue
+    c.seen.add(card.id)
+    const want = card.text.trim()
+    if (!want) continue
+    for (const list of lists) {
+      const copy = list.find(q => typeof q.id === 'string' && q.id.startsWith('own-') && (q.role === undefined || q.role === 'user') && !c.claimed.has(q.id)
+        && typeof q.content === 'string' && q.content.trim() === want)
+      if (copy) { c.claimed.add(copy.id as string); break }
+    }
+  }
+  return c.claimed
 }
 
-/** The view's messages (waiting, or drawn), less its own copy (an id the
- *  view gave it, "own-N", not piko's) of each of texts, one for each. */
-export function withoutLost<T extends { id?: unknown; role?: unknown; content?: unknown }>(shown: readonly T[], texts: readonly string[]): T[] {
-  if (!texts.length || !shown.length) return shown as T[]
-  const left = new Map<string, number>()
-  for (const t of texts) left.set(t, (left.get(t) ?? 0) + 1)
-  return shown.filter(q => {
-    if (typeof q.id !== 'string' || !q.id.startsWith('own-') || (q.role !== undefined && q.role !== 'user')) return true
-    const t = typeof q.content === 'string' ? q.content : ''
-    const n = left.get(t) ?? 0
-    if (!n) return true
-    left.set(t, n - 1)
-    return false
-  })
+/** The view's messages (waiting, or drawn), less the copies claimed. */
+export function withoutClaimed<T extends { id?: unknown }>(shown: readonly T[], claimed: ReadonlySet<string>): T[] {
+  if (!claimed.size || !shown.length) return shown as T[]
+  return shown.filter(q => typeof q.id !== 'string' || !claimed.has(q.id))
 }
+
+/** Forgets the claims (tests). */
+export function forgetLostCopies() { lostCopies.clear() }
 
 /**
  * The chat's last message of the person's where its turn in piko did not

@@ -637,3 +637,22 @@ func TestAMessageThatCameWithARetryInItsPlaceIsKeptAsNotSent(t *testing.T) {
 		t.Fatalf("the waiting message: %+v (chat %v)", bravo, order(m, c.ID))
 	}
 }
+
+// p80 where the chat's queue had taken the waiting message: it has its
+// card already when the failed first message's Retry brings it again.
+// The chat keeps one card for it.
+func TestAMessageThatCameWithARetryInItsPlaceAndHasACardHasOne(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	failPW(f, true)
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "messages": []any{map[string]any{"role": "user", "content": "message 1"}}})
+	failPW(f, false)
+	m.Conv.SteerUnsent(c.ID, conversations.PikoSteer{Session: "s1", Note: queuedNote + "q1", After: "u1", At: m.Conv.Now(), Text: "bravo two"})
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "parentMessageId": heldID(2),
+		"messages": []any{map[string]any{"role": "user", "content": "bravo two", "id": heldID(2), "parent_id": nil}, map[string]any{"role": "user", "content": "message 1"}}})
+	settle(m)
+	if n := cards(m, c.ID, "bravo two"); n != 1 {
+		t.Fatalf("cards: %d (%v)", n, order(m, c.ID))
+	}
+}

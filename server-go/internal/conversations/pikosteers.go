@@ -42,10 +42,13 @@ type PikoSteer struct {
 	Message  string `json:"message,omitempty"`
 }
 
-// Same is whether two entries are one steer: the same session, note id and
-// turn (and chat message, for one that waits).
+// Same is whether two entries are one steer: the same session, note id,
+// turn, chat message it came after and time (and chat message, for one
+// that waits). piko counts its note ids from note-1 again with each daemon,
+// and a turn the Studio does not follow has no id here, so the note and the
+// turn alone may name two steers.
 func (p PikoSteer) Same(q PikoSteer) bool {
-	return p.Session == q.Session && p.Note == q.Note && p.Turn == q.Turn && p.Message == q.Message
+	return p.Session == q.Session && p.Note == q.Note && p.Turn == q.Turn && p.Message == q.Message && p.After == q.After && p.At == q.At
 }
 
 // maxPikoSteers is how many steers a chat keeps waiting; the oldest go

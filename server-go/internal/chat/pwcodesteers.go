@@ -43,6 +43,10 @@ import (
 // the turn ends).
 const steerLandedFor = 2 * time.Minute
 
+// steerKeptFor is how long a steer waits on the list to be settled: one
+// older when it is read goes without a card.
+const steerKeptFor = 24 * time.Hour
+
 func steerKey(session, note, turn string) string {
 	return session + "\x00" + note + "\x00" + turn
 }
@@ -136,17 +140,38 @@ func (m *Module) steerWithdrawn(c *conversations.Conversation, answer any) {
 		return
 	}
 	turn, _ := m.runningTurn(c.ID)
+	session := c.PWCode.Session
 	for _, x := range jsonv.Arr(jsonv.Path(answer, "withdrawn")) {
-		m.steerSeen(c.ID, c.PWCode.Session, jsonv.String(x), turn)
+		note := jsonv.String(x)
+		if note == "" {
+			continue
+		}
+		if m.steerSeen(c.ID, session, note, turn) {
+			continue
+		}
+		// piko has just taken this note back: where the Studio follows no
+		// turn (one begun in a terminal, on the web, or before the Studio
+		// started), or knew the steer by another, the newest of that note
+		// goes, whatever its turn.
+		var newest *conversations.PikoSteer
+		for _, p := range m.Conv.PikoSteers(c.ID) {
+			if p.Session == session && p.Note == note && p.Message == "" {
+				q := p
+				newest = &q
+			}
+		}
+		if newest != nil {
+			m.Conv.DropPikoSteers(c.ID, newest.Same)
+		}
 	}
 }
 
 // steerSeen is a frame that a steer landed in the turn, or was taken back:
 // its entry, of that turn, goes, and the frame is kept a moment for an
 // answer that comes after it.
-func (m *Module) steerSeen(convID, session, note, turn string) {
+func (m *Module) steerSeen(convID, session, note, turn string) bool {
 	if note == "" || turn == "" {
-		return
+		return false
 	}
 	now := time.Now()
 	m.pw.mu.Lock()
@@ -160,9 +185,9 @@ func (m *Module) steerSeen(convID, session, note, turn string) {
 	}
 	m.pw.steerLanded[steerKey(session, note, turn)] = now
 	m.pw.mu.Unlock()
-	m.Conv.DropPikoSteers(convID, func(p conversations.PikoSteer) bool {
+	return len(m.Conv.DropPikoSteers(convID, func(p conversations.PikoSteer) bool {
 		return p.Session == session && p.Note == note && p.Turn == turn
-	})
+	})) > 0
 }
 
 // dropQueuedText takes a steer kept from the chat's queue with these words
@@ -293,6 +318,9 @@ func (m *Module) settleQueued(convID string) {
 			continue
 		}
 		settled = append(settled, p)
+		if given, err := time.Parse(time.RFC3339Nano, p.At); err == nil && time.Since(given) > steerKeptFor {
+			continue
+		}
 		if !sentLater(c, p) {
 			lost = append(lost, p)
 		}
@@ -344,6 +372,8 @@ func (m *Module) steersAfter(t *pwTurn) {
 	if client == nil {
 		return
 	}
+	// A read that starts no daemon: one piko's end left down stays down.
+	client = pwcode.ForReading(client)
 	m.pw.bg.Go(func() {
 		// A chat's first reply is still answered until its request has
 		// ended, a moment after the turn.
@@ -415,6 +445,10 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 		if u.PikoMessage != "" {
 			held[u.PikoMessage] = true
 		}
+		// A steer the chat's fill brought in is named by piko's id.
+		if id, ok := strings.CutPrefix(u.ID, "pwm-"); ok && u.Role == "user" {
+			held[id] = true
+		}
 	}
 	at := map[string]int{}
 	for i, x := range history {
@@ -429,24 +463,58 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 			at[id] = i
 		}
 	}
-	// from is where a steer of the chat's message after may be in the
-	// history: after that turn's own message there, or after the last of
-	// the chat's messages before it that piko named; the whole history
-	// where none is in it.
-	from := func(after string) int {
+	whole := true
+	if n, ok := jsonv.Num(jsonv.Path(d, "historyStart")); ok && n > 0 {
+		whole = false
+	}
+	// within is where in the history a message given after the chat's
+	// message after may be (lo up to hi), and whether the read can say:
+	// after the last of the chat's messages up to after that piko named and
+	// the history has; where after is the turn's own message (own), only
+	// up to that turn's end. piko writes a turn's messages at its end, so a
+	// turn whose own message piko named and a whole history lacks is not
+	// there, nor anything given to it. A read that has only the end of the
+	// history and reaches none of them says nothing.
+	within := func(after string, own bool) (lo, hi int, ok bool) {
 		i := slices.IndexFunc(c.Messages, func(u conversations.Message) bool { return u.ID == after })
 		for ; i >= 0; i-- {
-			if u := c.Messages[i]; u.Role == "user" && u.PikoMessage != "" {
-				if k, ok := at[u.PikoMessage]; ok {
-					return k + 1
-				}
-				return 0
+			u := c.Messages[i]
+			if u.Role != "user" || u.PikoMessage == "" {
+				continue
 			}
+			k, in := at[u.PikoMessage]
+			if !in {
+				if own && whole && u.ID == after {
+					return 0, 0, true
+				}
+				continue
+			}
+			hi = len(history)
+			if own && u.ID == after {
+				for j := k + 1; j < len(history); j++ {
+					if jsonv.String(jsonv.Path(history[j], "kind")) == "turn_end" {
+						hi = j
+						break
+					}
+				}
+			}
+			return k + 1, hi, true
 		}
-		return 0
+		return 0, len(history), whole
+	}
+	// turnThere is whether the history has the turn of the chat's message
+	// after, by piko's id for it.
+	turnThere := func(after string) bool {
+		i := slices.IndexFunc(c.Messages, func(u conversations.Message) bool { return u.ID == after })
+		if i < 0 || c.Messages[i].PikoMessage == "" {
+			return false
+		}
+		_, in := at[c.Messages[i].PikoMessage]
+		return in
 	}
 	steers := m.Conv.PikoSteers(convID)
 	settled := map[int]bool{}
+	old := 0
 	var lost []conversations.PikoSteer
 	for k, p := range steers {
 		if queuedSteer(p) {
@@ -458,13 +526,27 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 			settled[k] = true
 			continue
 		}
-		if given, err := time.Parse(time.RFC3339Nano, p.At); err == nil && given.After(readAt) {
+		given, err := time.Parse(time.RFC3339Nano, p.At)
+		if err == nil && given.After(readAt) {
+			continue
+		}
+		if err == nil && readAt.Sub(given) > steerKeptFor {
+			// Days old: a card for it, in a chat that went on since, would
+			// say less than none.
+			settled[k] = true
+			old++
 			continue
 		}
 		if p.Message != "" {
 			// A message that waits for its own turn: still in piko's queue,
-			// or its turn runs.
-			if !slices.ContainsFunc(c.Messages, func(u conversations.Message) bool { return u.ID == p.Message && !u.Unsent }) {
+			// or its turn runs; one the chat holds by piko's id for it, which
+			// the history has, landed.
+			i := slices.IndexFunc(c.Messages, func(u conversations.Message) bool { return u.ID == p.Message && !u.Unsent })
+			if i < 0 {
+				settled[k] = true
+				continue
+			}
+			if _, in := at[c.Messages[i].PikoMessage]; in && c.Messages[i].PikoMessage != "" {
 				settled[k] = true
 				continue
 			}
@@ -477,16 +559,21 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 		if running && mayBeOwn && waiting[p.Note] {
 			continue
 		}
-		if p.Message == "" && ownTurn && withdrawn[p.Note] {
+		// Taken back: in the turn that runs, by the note; while idle, piko
+		// names no turn but keeps the notes taken back, which are the
+		// steer's where its turn is in the history (a daemon's end loses
+		// the turn it cut whole, and its notes, and the next daemon counts
+		// from note-1 again).
+		if p.Message == "" && withdrawn[p.Note] && (ownTurn || !running && turnThere(p.After)) {
 			settled[k] = true
 			continue
 		}
 		found := -1
-		start := from(p.After)
+		lo, hi, sure := within(p.After, true)
 		if p.Message != "" {
-			start = from(lastNamed(c, p.Message))
+			lo, hi, sure = within(lastNamed(c, p.Message), false)
 		}
-		for i := start; i < len(history); i++ {
+		for i := lo; i < hi; i++ {
 			x := history[i]
 			said := strings.TrimSpace(jsonv.String(jsonv.Path(x, "text")))
 			// A message the Studio sent may have gone with words of its own
@@ -503,9 +590,10 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 			settled[k] = true
 			continue
 		}
-		if running && mayBeOwn {
+		if running && mayBeOwn || !sure {
 			// Not in the turn's list nor in its history while it runs: left
-			// for its end.
+			// for its end; and where the read did not reach its turn, for a
+			// read that does.
 			continue
 		}
 		settled[k] = true
@@ -513,6 +601,9 @@ func (m *Module) settleSteers(convID string, d any, readAt time.Time) {
 	}
 	if len(settled) == 0 {
 		return
+	}
+	if old > 0 {
+		m.A.Log.Info("piko chat: steers kept longer than a day are dropped without a word", "conversation", convID, "count", old)
 	}
 	gone := m.Conv.DropPikoSteers(convID, func(p conversations.PikoSteer) bool {
 		for k := range settled {

@@ -2,7 +2,9 @@ package chat
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -279,13 +281,13 @@ func TestASteerIsSettledByAReadOfTheSession(t *testing.T) {
 		{"the turn runs, not landed yet nor waiting", nil, []string{"bravo"},
 			map[string]any{"status": "running", "turnId": "tn-a", "history": and(alpha...)}, []string{"bravo"}, nil},
 		{"taken back in its turn", done, []string{"bravo"},
-			map[string]any{"status": "idle", "turnId": "tn-a", "withdrawnNoteIds": []any{"note-1"}, "history": and(append(alpha, turnEnd("msg-a"))...)}, nil, nil},
+			map[string]any{"status": "idle", "withdrawnNoteIds": []any{"note-1"}, "history": and(append(alpha, turnEnd("msg-a"))...)}, nil, nil},
 		{"landed: in the history after its turn's message", done, []string{"bravo"},
-			map[string]any{"status": "idle", "turnId": "tn-a", "history": and(append(alpha, userItem("msg-b", "bravo"), lostItemText("msg-b", "ok"), turnEnd("msg-b"))...)}, nil, nil},
+			map[string]any{"status": "idle", "history": and(append(alpha, userItem("msg-b", "bravo"), lostItemText("msg-b", "ok"), turnEnd("msg-b"))...)}, nil, nil},
 		{"lost with the daemon: nothing of the turn", unfinishedReply(), []string{"bravo"},
 			map[string]any{"status": "idle", "history": first}, nil, []string{"bravo"}},
 		{"the counter started again: note-1 taken back is another daemon's", unfinishedReply(), []string{"bravo"},
-			map[string]any{"status": "idle", "turnId": "tn-z", "withdrawnNoteIds": []any{"note-1"}, "history": first}, nil, []string{"bravo"}},
+			map[string]any{"status": "idle", "withdrawnNoteIds": []any{"note-1"}, "history": first}, nil, []string{"bravo"}},
 		{"a later turn runs, the steer not in the history", unfinishedReply(), []string{"bravo"},
 			map[string]any{"status": "running", "turnId": "tn-z", "steered": []any{map[string]any{"text": "bravo", "noteId": "note-1"}}, "history": first}, nil, []string{"bravo"}},
 		{"the same words twice, one landed", done, []string{"again", "again"},
@@ -590,5 +592,299 @@ func TestASteerLeftInTheChatsQueueIsKeptAsNotSentAfterItsTurn(t *testing.T) {
 				t.Fatalf("still kept: %+v", m.Conv.PikoSteers(c.ID))
 			}
 		})
+	}
+}
+
+func unsentTexts(m *Module, conv string) (out []string) {
+	for _, mm := range m.Conv.Get(conv).Messages {
+		if mm.Unsent {
+			out = append(out, mm.Text())
+		}
+	}
+	return
+}
+
+// a message that waited for its turn landed while the Studio was away, and the chat has piko's id for it.
+func TestAWaitingMessageThatLandedWhileTheStudioWasAwayIsNotSaidLost(t *testing.T) {
+	now := time.Now()
+	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+	piko := "piko · m1"
+	m, _ := pwModule(t, &fakePW{}, nil)
+	conv := m.Conv.CreateWith(nil, "", []conversations.Message{
+		{ID: "u1", Role: "user", Content: sp("alpha"), Timestamp: at(now.Add(-time.Minute)), PikoMessage: "msg-a"},
+		{ID: "a1", Role: "assistant", Content: sp("done"), ParentID: sp("u1"), Model: &piko, HasModel: true, Timestamp: at(now.Add(-50 * time.Second))},
+		{ID: "u2", Role: "user", Content: sp("bravo"), ParentID: sp("a1"), Timestamp: at(now.Add(-40 * time.Second)), PikoMessage: "msg-b"},
+	}, &conversations.PWCodeLink{Site: "local", Session: "s1", Model: "m1", CreatedAt: at(now.Add(-time.Hour))}).ID
+	m.Conv.AddPikoSteer(conv, conversations.PikoSteer{Session: "s1", Turn: "tn-b", After: "u2", Message: "u2", At: at(now.Add(-40 * time.Second)), Text: "bravo"})
+	m.settleSteers(conv, detailOf(t, map[string]any{"status": "idle", "history": []any{userItem("msg-a", "alpha"), lostItemText("msg-a", "done"), turnEnd("msg-a"), userItem("msg-b", "bravo"), lostItemText("msg-b", "ok"), turnEnd("msg-b")}}), now)
+	if got := unsentTexts(m, conv); len(got) > 0 {
+		t.Fatalf("an answered message is said to be not sent: %v", got)
+	}
+}
+
+// a steer given and taken back in a turn the Studio does not follow.
+func TestASteerTakenBackInATurnTheStudioDoesNotFollowLeavesTheList(t *testing.T) {
+	f := &fakePW{}
+	f.routes = map[string]http.HandlerFunc{
+		"POST /v1/sessions/s1/direction":          serveAs("application/json", `{"delivered":true,"id":"note-1"}`),
+		"POST /v1/sessions/s1/direction/withdraw": serveAs("application/json", `{"withdrawn":["note-1"]}`),
+	}
+	m, base := pwModule(t, f, nil)
+	piko := "piko · m1"
+	conv := lostChat(m, &conversations.Message{ID: "a2", Role: "assistant", Content: sp("done"), Model: &piko, HasModel: true}, time.Now().Add(-time.Minute), time.Now().Add(-time.Minute))
+	if c := steerVia(t, base, map[string]any{"text": "bravo"}); c != 200 {
+		t.Fatal(c)
+	}
+	if n := len(m.Conv.PikoSteers(conv)); n != 1 {
+		t.Fatalf("listed %d", n)
+	}
+	code, _, _ := send(t, http.MethodPost, base+"/api/code/machines/"+directMachine+"/sessions/s1/direction/withdraw", `{"ids":["note-1"]}`)
+	time.Sleep(20 * time.Millisecond)
+	m.settleSteers(conv, detailOf(t, map[string]any{"status": "idle", "history": []any{userItem("msg-f", "first"), lostItemText("msg-f", "an answer"), turnEnd("msg-f"), userItem("msg-a", "alpha"), lostItemText("msg-a", "done"), turnEnd("msg-a")}}), time.Now())
+	if got := unsentTexts(m, conv); len(got) > 0 {
+		t.Fatalf("withdraw %d; a message taken back is said to be not sent: %v", code, got)
+	}
+}
+
+// the read has only the end of a long history, which reaches neither the turn's message nor the steer.
+func TestAReadOfTheHistorysEndSettlesNothingItDoesNotReach(t *testing.T) {
+	now := time.Now()
+	piko := "piko · m1"
+	m, _ := pwModule(t, &fakePW{}, nil)
+	conv := steerChat(m, &conversations.Message{ID: "a2", Role: "assistant", Content: sp("done"), Model: &piko, HasModel: true}, now.Add(-time.Second), "bravo")
+	m.settleSteers(conv, detailOf(t, map[string]any{"status": "idle", "historyStart": 40, "history": []any{lostItemText("msg-b", "tool"), lostItemText("msg-b", "ok"), turnEnd("msg-b")}}), now)
+	if got := unsentTexts(m, conv); len(got) > 0 {
+		t.Fatalf("a message the read does not reach is said to be not sent: %v", got)
+	}
+}
+
+// the same words steered into an earlier turn, which landed; the later turn and its steer were lost.
+func TestTheSameWordsSteeredIntoAnEarlierTurnAreNotTheLostSteer(t *testing.T) {
+	now := time.Now()
+	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+	m, _ := pwModule(t, &fakePW{}, nil)
+	piko := "piko · m1"
+	conv := m.Conv.CreateWith(nil, "", []conversations.Message{
+		{ID: "u1", Role: "user", Content: sp("first"), Timestamp: at(now.Add(-time.Minute)), PikoMessage: "msg-f"},
+		{ID: "pwm-msg-g", Role: "user", Content: sp("go on"), ParentID: sp("u1"), Timestamp: at(now.Add(-55 * time.Second))},
+		{ID: "a1", Role: "assistant", Content: sp("an answer"), ParentID: sp("pwm-msg-g"), Model: &piko, HasModel: true, Timestamp: at(now.Add(-50 * time.Second))},
+		{ID: "u2", Role: "user", Content: sp("alpha"), ParentID: sp("a1"), Timestamp: at(now.Add(-40 * time.Second)), PikoMessage: "msg-a"},
+		{ID: "a2", Role: "assistant", Content: sp(PikoUnfinished + "x"), ParentID: sp("u2"), Model: &piko, HasModel: true, Timestamp: at(now.Add(-30 * time.Second))},
+	}, &conversations.PWCodeLink{Site: "local", Session: "s1", Model: "m1", CreatedAt: at(now.Add(-time.Hour))}).ID
+	m.Conv.AddPikoSteer(conv, conversations.PikoSteer{Session: "s1", Note: "note-1", Turn: "tn-a", After: "u2", At: at(now.Add(-35 * time.Second)), Text: "go on"})
+	m.settleSteers(conv, detailOf(t, map[string]any{"status": "idle", "history": []any{userItem("msg-f", "first"), lostItemText("msg-f", "x"), userItem("msg-g", "go on"), lostItemText("msg-g", "an answer"), turnEnd("msg-g")}}), now)
+	if got := unsentTexts(m, conv); len(got) != 1 || got[0] != "go on" {
+		t.Fatalf("a lost message went without a word: not sent %v, waiting %v", got, m.Conv.PikoSteers(conv))
+	}
+}
+
+// A page that sends its two waiting messages after the cards were made (a
+// slow relay, a laptop that slept) sends each as a message of its own: the
+// chat has each card's words after it, the last's card named sent again
+// and the first's followed by the same words, sent, which the page counts
+// as sent again (unsentOf).
+func TestTwoWaitingMessagesThePageSendsLateLeaveNoCardStanding(t *testing.T) {
+	m, _ := pwModule(t, &fakePW{}, nil)
+	piko := "piko · m1"
+	at := time.Now().Add(-time.Minute)
+	conv := lostChat(m, &conversations.Message{ID: "a2", Role: "assistant", Content: sp("done"), Model: &piko, HasModel: true}, at, at)
+	for i, w := range []string{"bravo", "charlie"} {
+		m.Conv.AddPikoSteer(conv, conversations.PikoSteer{Session: "s1", Note: queuedNote + string(rune('1'+i)), After: "u2", At: at.UTC().Format(time.RFC3339Nano), Text: w})
+	}
+	m.settleQueued(conv)
+	if got := unsentTexts(m, conv); len(got) != 2 {
+		t.Fatalf("cards: %v", got)
+	}
+	// As the page sends its queue: the first a message before the turn's
+	// own, both after the chat's last.
+	m.Conv.RecordSent(conv, "u9", "charlie", sp("a2"), []conversations.Sent{{ID: "u8", ParentID: sp("a2"), HasParent: true, Content: "bravo"}}, false, "")
+	m.Conv.RecordUserTurnWith(conv, "u9", "charlie", sp("u8"), "", nil)
+	msgs := m.Conv.Get(conv).Messages
+	for i, mm := range msgs {
+		if !mm.Unsent {
+			continue
+		}
+		if mm.SentAgainAs != "" {
+			continue
+		}
+		if !slices.ContainsFunc(msgs[i+1:], func(x conversations.Message) bool { return x.Role == "user" && !x.Unsent && x.Text() == mm.Text() }) {
+			t.Fatalf("the card %q stands: %v", mm.Text(), order(m, conv))
+		}
+	}
+}
+
+// A steer taken back, its frame missed (the Studio restarted, or it was
+// taken back on piko's web), settled by the read after its turn ended. Real
+// pw 8.6.0 answers an idle session with no turnId, and keeps the note in
+// withdrawnNoteIds after the turn (measured, steer-ids-8.6.0.md, case 6).
+func TestASteerTakenBackAndReadAfterItsTurnIsNotSaidNotSent(t *testing.T) {
+	now := time.Now()
+	piko := "piko · m1"
+	done := &conversations.Message{ID: "a2", Role: "assistant", Content: sp("done"), Model: &piko, HasModel: true}
+	first := []any{userItem("msg-f", "first"), lostItemText("msg-f", "an answer"), turnEnd("msg-f")}
+	alpha := []any{userItem("msg-a", "alpha"), lostItemText("msg-a", "on it"), turnEnd("msg-a")}
+	m, _ := pwModule(t, &fakePW{}, nil)
+	conv := steerChat(m, done, now.Add(-time.Second), "bravo")
+	d := map[string]any{"status": "idle", "withdrawnNoteIds": []any{"note-1"}, "history": append(first, alpha...)}
+	m.settleSteers(conv, detailOf(t, d), now)
+	if u := unsentTexts(m, conv); len(u) > 0 {
+		t.Fatalf("a steer the person took back is kept as not sent: %q (chat %v)", u, order(m, conv))
+	}
+}
+
+// Steers given to turns the Studio does not follow (begun in a terminal
+// or on piko's web) are kept with turn "", and piko's note ids start again
+// with each daemon: a second steer, note-1 again after a restart, in a later
+// such turn, is the same entry and is not kept at all.
+func TestTwoSteersOfTurnsTheStudioDoesNotFollowAreBothKept(t *testing.T) {
+	m, _ := pwModule(t, &fakePW{}, nil)
+	conv := m.Conv.Create(nil, "").ID
+	t0 := time.Now().UTC()
+	m.Conv.AddPikoSteer(conv, conversations.PikoSteer{Session: "s1", Note: "note-1", At: t0.Format(time.RFC3339Nano), Text: "first steer"})
+	m.Conv.AddPikoSteer(conv, conversations.PikoSteer{Session: "s1", Note: "note-1", At: t0.Add(time.Hour).Format(time.RFC3339Nano), Text: "second steer, after a restart"})
+	var got []string
+	for _, p := range m.Conv.PikoSteers(conv) {
+		got = append(got, p.Text)
+	}
+	if len(got) != 2 {
+		t.Fatalf("kept: %s", strings.Join(got, " | "))
+	}
+}
+
+// A steer or a waiting message older than a day when it is read goes
+// without a card: one put in the middle of a chat that went on since would
+// say less than none.
+func TestASteerKeptLongerThanADayGoesWithoutACard(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-25 * time.Hour)
+	first := []any{userItem("msg-f", "first"), lostItemText("msg-f", "an answer"), turnEnd("msg-f")}
+	m, _ := pwModule(t, &fakePW{}, nil)
+	conv := steerChat(m, unfinishedReply(), old, "bravo")
+	m.Conv.AddPikoSteer(conv, conversations.PikoSteer{Session: "s1", Note: queuedNote + "q1", After: "u2", At: old.UTC().Format(time.RFC3339Nano), Text: "charlie"})
+	m.Conv.AddPikoSteer(conv, conversations.PikoSteer{Session: "s1", Turn: "tn9", After: "u2", Message: "u2", At: old.UTC().Format(time.RFC3339Nano), Text: "alpha"})
+	m.settleSteers(conv, detailOf(t, map[string]any{"status": "idle", "history": first}), now)
+	if got := unsentTexts(m, conv); len(got) > 0 {
+		t.Fatalf("an old steer has a card: %v", got)
+	}
+	if m.Conv.HasPikoSteers(conv) {
+		t.Fatalf("still kept: %+v", m.Conv.PikoSteers(conv))
+	}
+}
+
+// cards is the chat's Not sent cards with these words, as the page lists
+// them (unsentOf): kept as not sent, not named sent again, and not followed
+// by the same words sent.
+func cards(m *Module, conv, text string) int {
+	msgs := m.Conv.Get(conv).Messages
+	n := 0
+	for i, mm := range msgs {
+		if mm.Role != "user" || !mm.Unsent || mm.SentAgainAs != "" || mm.Dismissed || mm.Text() != text {
+			continue
+		}
+		if slices.ContainsFunc(msgs[i+1:], func(x conversations.Message) bool { return x.Role == "user" && !x.Unsent && x.Text() == text }) {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+// A message waiting in the chat's queue, then Stop (the page keeps its
+// queue: the reply's request ends with it left), then another message: the
+// held one is kept as not sent after a moment, and the page sends it again
+// ahead of the new one. However that request names it, the chat has at
+// most one card for it, none where piko got it, and piko gets it once,
+// with the card's Retry where one is left.
+func TestAMessageHeldThroughAStopHasOneCardAndGoesOnce(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		t.Run(fmt.Sprint("named ", named), func(t *testing.T) { heldThroughAStop(t, named) })
+	}
+}
+
+func heldThroughAStop(t *testing.T, named bool) {
+	gone := make(chan struct{})
+	conns := 0
+	f := &fakePW{script: []map[string]any{{"type": "chunk", "content": "Working on it. "}}}
+	f.routes = map[string]http.HandlerFunc{
+		"GET /v1/sessions/s1/events": func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			conns++
+			first := conns == 1
+			f.mu.Unlock()
+			websocket.Server{Handler: func(ws *websocket.Conn) {
+				go f.stream(ws)
+				if first {
+					select {
+					case <-gone:
+					case <-time.After(5 * time.Second):
+					}
+				} else {
+					time.Sleep(2 * time.Second)
+				}
+				ws.Close()
+			}}.ServeHTTP(w, r)
+		},
+		"GET /v1/sessions/s1": serveAs("application/json", `{"id":"s1","status":"idle","history":[]}`),
+	}
+	m, base := pwModule(t, f, nil)
+	m.pw.mu.Lock()
+	m.pw.queueGrace = 50 * time.Millisecond
+	m.pw.mu.Unlock()
+	c := m.Conv.Create(nil, "")
+	done := make(chan struct{})
+	var closed sync.Once
+	t.Cleanup(func() { closed.Do(func() { close(gone) }); <-done })
+	go func() {
+		defer close(done)
+		post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1",
+			"messages": []any{map[string]any{"role": "user", "content": "take 15s alpha one"}}})
+	}()
+	for i := 0; i < 100 && !m.following(c.ID); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if code, out, _ := send(t, http.MethodPost, base+"/api/chat/steer", `{"conversationId":"`+c.ID+`","id":"q1","text":"bravo two"}`); code != 200 || out["queued"] != true {
+		t.Fatalf("the chat's queue did not take it: %d %v", code, out)
+	}
+	// The reply ends (Stop) and its request with it, the queue left.
+	closed.Do(func() { close(gone) })
+	<-done
+	time.Sleep(100 * time.Millisecond)
+	settle(m)
+	if n := cards(m, c.ID, "bravo two"); n != 1 {
+		t.Fatalf("cards after the stop: %d (%v)", n, order(m, c.ID))
+	}
+	reply := lastReplyID(t, m, c.ID)
+	// The next message, with the held one ahead of it, as the page sends.
+	held := map[string]any{"role": "user", "content": "bravo two"}
+	body := map[string]any{"conversationId": c.ID, "userMessageId": "u3", "parentMessageId": reply}
+	if named {
+		held["id"], held["parent_id"], body["parentMessageId"] = heldID(2), reply, heldID(2)
+	}
+	body["messages"] = []any{map[string]any{"role": "user", "content": "take 15s alpha one"}, map[string]any{"role": "assistant", "content": "Working on it."},
+		held, map[string]any{"role": "user", "content": "and also charlie"}}
+	post(t, base, body)
+	settle(m)
+	got := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		n := 0
+		for _, s := range f.messages {
+			n += strings.Count(s, "bravo two")
+		}
+		return n
+	}
+	if n := cards(m, c.ID, "bravo two"); n+got() != 1 {
+		t.Fatalf("cards after the next message: %d, piko got it %d times (%v)", n, got(), order(m, c.ID))
+	}
+	if cards(m, c.ID, "bravo two") == 1 {
+		// Retry on the card: the words, sent from the session's view.
+		if code, _, _ := send(t, http.MethodPost, base+"/api/code/machines/"+directMachine+"/sessions/s1/messages", `{"text":"bravo two"}`); code != 200 {
+			t.Fatalf("retry: %d", code)
+		}
+		settle(m)
+	}
+	if got() != 1 || cards(m, c.ID, "bravo two") != 0 {
+		t.Fatalf("piko got it %d times; cards left %d (%v)", got(), cards(m, c.ID, "bravo two"), order(m, c.ID))
 	}
 }

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
 import { PWCodeSession } from '../src/pwcode/PWCodeSession'
 import { forgetChat, readChat } from '../src/chatRecord'
+import { forgetLostCopies } from '../src/pwcode/session/NotSent'
 
 // The session view's client takes the page's fetch as it loads.
 vi.hoisted(() => {
@@ -71,7 +72,7 @@ function studio(messages: unknown[], asked: Asked = { streamed: [], dismissed: [
   return sent
 }
 
-beforeEach(() => { localStorage.clear(); forgetChat('c1') })
+beforeEach(() => { localStorage.clear(); forgetChat('c1'); forgetLostCopies() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const adapter = { listConversations: async () => [], getConversation: async () => null } as unknown as ChatAdapter
@@ -112,6 +113,21 @@ describe("a piko chat's message that did not reach piko", () => {
     expect(within(card).getByText('Not sent. The Studio did not keep its picture, so Retry sends its words without it, at the end of this session.')).toBeInTheDocument()
     fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(sent).toEqual(['fail-me alpha']))
+  }, 15000)
+
+  it('shows the message its Retry sends, also where the chat kept the same words as not sent', async () => {
+    const sent = studio([
+      msg('b1', 'user', 'bravo after it', null),
+      msg('pwc-1', 'assistant', 'Bravo answered.', 'b1', { model: 'piko' }),
+      msg('f1', 'user', 'fail-me alpha', 'pwc-1', { unsent: true }),
+    ])
+    view()
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(sent).toEqual(['fail-me alpha']))
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull())
+    await new Promise(r => setTimeout(r, 800))
+    expect(screen.queryAllByText('fail-me alpha').length).toBeGreaterThan(0)
   }, 15000)
 
   it('goes once its words are sent from the message box too', async () => {
