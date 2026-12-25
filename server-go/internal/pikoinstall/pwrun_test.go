@@ -185,3 +185,38 @@ func TestFirstLineCutsByCharacters(t *testing.T) {
 		t.Fatalf("%d runes, %q...", len([]rune(l)), l[:10])
 	}
 }
+
+// A pw whose loader is missing is said so, not called missing itself.
+func TestRunPWMissingLoaderIsSaid(t *testing.T) {
+	pw := filepath.Join(t.TempDir(), "pw")
+	os.WriteFile(pw, []byte("#!/no/such/loader\n"), 0o755)
+	if _, why := runPW(pw); why != "needs a program loader this computer does not have" {
+		t.Fatalf("%q", why)
+	}
+}
+
+// A read does not join a run of the file Update or Install replaced: it
+// runs the new file.
+func TestRunPWDoesNotJoinARunOfAnotherFile(t *testing.T) {
+	shortPW(t, 2*time.Second)
+	pw, _ := pwScript(t, "sleep 1\necho 'pw version v8.0.0'\n")
+	done := make(chan string)
+	go func() { v, _ := runPW(pw); done <- v }()
+	time.Sleep(200 * time.Millisecond)
+	// Replaced as Update does: a new file moved into place.
+	next := pw + ".new"
+	os.WriteFile(next, []byte("#!/bin/sh\necho 'pw version v8.6.0'\n"), 0o755)
+	if err := os.Rename(next, pw); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := runPW(pw); v != "v8.6.0" {
+		t.Fatalf("the new file read %q", v)
+	}
+	if v := <-done; v != "v8.0.0" {
+		t.Fatalf("the old run read %q", v)
+	}
+	// The old run's answer is not kept for the new file.
+	if v, _ := runPW(pw); v != "v8.6.0" {
+		t.Fatalf("after the old run ended: %q", v)
+	}
+}

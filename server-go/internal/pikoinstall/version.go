@@ -151,15 +151,21 @@ type pwSeen struct {
 	at     time.Time
 }
 
-// still is whether seen answers for fi now: the same file in the same
-// mode (a chmod changes the mode only), and a failure for failKept only.
+// still is whether seen answers for fi now: the same file, and a failure
+// for failKept only.
 func (s pwSeen) still(fi os.FileInfo) bool {
-	same := versionSeen{fi: s.fi, mod: s.fi.ModTime(), size: s.fi.Size()}.same(fi) && s.fi.Mode() == fi.Mode()
-	return same && (s.why == "" || time.Since(s.at) < failKept)
+	return samePW(s.fi, fi) && (s.why == "" || time.Since(s.at) < failKept)
+}
+
+// samePW is whether b is the file a was, unchanged and in the same mode
+// (a chmod changes the mode only).
+func samePW(a, b os.FileInfo) bool {
+	return versionSeen{fi: a, mod: a.ModTime(), size: a.Size()}.same(b) && a.Mode() == b.Mode()
 }
 
 type pwCall struct {
 	done   chan struct{}
+	fi     os.FileInfo
 	start  time.Time
 	v, why string
 }
@@ -186,9 +192,11 @@ func runPW(path string) (v, why string) {
 		return s.(pwSeen).v, s.(pwSeen).why
 	}
 	pwMu.Lock()
+	// A run of another file at path (one Update or Install put in its
+	// place since) is not joined.
 	c, ok := pwCalls[path]
-	if !ok {
-		c = &pwCall{done: make(chan struct{}), start: time.Now()}
+	if !ok || !samePW(c.fi, fi) {
+		c = &pwCall{done: make(chan struct{}), fi: fi, start: time.Now()}
 		pwCalls[path] = c
 		go func() {
 			var slow bool
@@ -197,7 +205,9 @@ func runPW(path string) (v, why string) {
 				pwSeenBy.Store(path, pwSeen{fi: fi, v: c.v, why: c.why, at: time.Now()})
 			}
 			pwMu.Lock()
-			delete(pwCalls, path)
+			if pwCalls[path] == c {
+				delete(pwCalls, path)
+			}
 			pwMu.Unlock()
 			close(c.done)
 		}()
@@ -243,7 +253,13 @@ func runPWNow(path string) (v, why string, slow bool) {
 	case errors.Is(err, syscall.ENOEXEC):
 		return "", "is not a program for this computer", false
 	case errors.Is(err, fs.ErrNotExist):
-		return "", "is not there", false
+		// The file was there a moment ago: what is missing is the program
+		// that loads it (a script's first line, a binary's loader for
+		// another C library), unless the file went since.
+		if _, serr := os.Stat(path); serr != nil {
+			return "", "is not there", false
+		}
+		return "", "needs a program loader this computer does not have", false
 	case errors.As(err, &exit):
 		if line := firstLine(string(exit.Stderr)); line != "" {
 			return "", "stops as it starts: " + line, false
