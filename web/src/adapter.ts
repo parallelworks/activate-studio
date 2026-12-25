@@ -13,7 +13,7 @@ import { forgetChat, readChat, takeReadAhead } from './chatRecord'
 import { setCacheViewer } from './viewerCache'
 import { getChatLibrary, getEffort, getLabelScope, getLastEngine, getPersona, hasEffort, knowEngine, setEffort } from './labelScope'
 import { GOES_TO, GOES_TO_SESSION } from './chatLinks'
-import { fetchModels } from './api'
+import { availabilityMark, fetchModels, unmarkedModelId } from './api'
 import { setListingPartial } from './components/ModelNotOffered'
 import { firstMessagePick } from './pwcode/newChatPick'
 import { handFirstMessage } from './pwcode/firstMessage'
@@ -46,9 +46,18 @@ async function listModels(): Promise<ModelsList> {
   // component is upstream, so the signal rides the display name; it
   // disappears on the first successful call.
   // A model kept while its list cannot be read says so the same way.
-  const models = (data.models ?? []).map(m =>
-    (m as { notAnswering?: boolean }).notAnswering ? { ...m, name: `${m.name || m.id} · not answering now` }
-      : (m as { callable?: boolean }).callable === false ? { ...m, name: `${m.name || m.id} · last call failed` } : m)
+  // A model whose provider refused the test request is marked on its id as
+  // well; it is listed by its own id, the mark in its name, so a chat on it
+  // keeps it and a message still goes to it.
+  const models = (data.models ?? []).map(m => {
+    const mark = availabilityMark(m.id)
+    if (mark) {
+      const id = unmarkedModelId(m.id)
+      return { ...m, id, name: m.name && availabilityMark(m.name) ? m.name : `${m.name || id}${mark}` }
+    }
+    return (m as { notAnswering?: boolean }).notAnswering ? { ...m, name: `${m.name || m.id} · not answering now` }
+      : (m as { callable?: boolean }).callable === false ? { ...m, name: `${m.name || m.id} · last call failed` } : m
+  })
   setListingPartial(!!(data as { partial?: string }).partial)
   // A session whose models are kept (marked as not answering) is shown by
   // them, under its own heading: the picker's "Not responding" heading for

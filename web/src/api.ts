@@ -1759,6 +1759,14 @@ export interface ModelsResponse {
   kind?: string
   credential?: string
 }
+/** The mark the listing puts on the id and the name of a model whose
+ *  provider refused the Studio's test request. The server takes it off a
+ *  message's model; the model is the same one. */
+const AVAILABILITY_MARK = / \[(locked|unavailable)\]$/
+/** A model's id without its mark. */
+export const unmarkedModelId = (id: string): string => id.replace(AVAILABILITY_MARK, '')
+/** The mark on a model's id (" [unavailable]"), or ''. */
+export const availabilityMark = (id: string): string => AVAILABILITY_MARK.exec(id)?.[0] ?? ''
 const MODELS_REUSE_MS = 15_000
 let modelsAt = 0
 let modelsLast: ModelsResponse | null = null

@@ -38,7 +38,7 @@ import { ManageChatsRailItem } from '../components/ManageChatsRailItem'
 import { createStudioAdapter, getChatListFilter, setChatListFilter, setViewerUsername } from '../adapter'
 import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
-import { api, fetchModels, forgetModels, type ModelsResponse } from '../api'
+import { api, fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
 import { EFFORT_WORDS, setLabelScope, setPersona } from '../labelScope'
 import { LibraryTicks, scopeLabel } from '../components/LibraryScope'
 import { useChatScope } from '../chatScope'
@@ -141,7 +141,8 @@ export function RetryWithModel() {
       const replyTo = m[2] ? decodeURIComponent(m[2]) : null
       const asked = (replyTo && msgs.find(x => x.id === replyTo && x.role === 'user')) || [...msgs].reverse().find(x => x.role === 'user')
       if (!asked) return
-      const model = decodeURIComponent(m[1])
+      // The server's link may name a marked model by its marked id.
+      const model = unmarkedModelId(decodeURIComponent(m[1]))
       setPending({ model, content: asked.content || '', attachmentIds: asked.attachments?.map(x => x.id), parentId: asked.parentId || undefined })
       setSelectedProvider(model)
     }
@@ -192,6 +193,18 @@ function migrateRememberedModel(): void {
     if (legacy && !localStorage.getItem('aiChatSelectedModel')) localStorage.setItem('aiChatSelectedModel', legacy)
     if (legacy) localStorage.removeItem(MODEL_STORAGE_KEY)
   } catch { /* storage unavailable */ }
+}
+
+/** The package's last chosen model. One chosen while the listing put a
+ *  mark on its id (" [unavailable]") is kept without it, since the picker
+ *  lists that model by its own id now. Done before the chat is drawn,
+ *  which reads it. */
+const KEPT_MODEL_KEY = 'aiChat.model'
+function unmarkKeptModel(): void {
+  try {
+    const kept = JSON.parse(localStorage.getItem(KEPT_MODEL_KEY) ?? 'null') as unknown
+    if (typeof kept === 'string' && unmarkedModelId(kept) !== kept) localStorage.setItem(KEPT_MODEL_KEY, JSON.stringify(unmarkedModelId(kept)))
+  } catch { /* storage unavailable, or not the package's */ }
 }
 
 // The phone layout's breakpoint in styles.css; the conversations list turns
@@ -323,6 +336,7 @@ const SIGN_IN_ELSEWHERE = 'Open this Studio from ACTIVATE to sign in.'
  *  for ⌘F / Ctrl+F on the whole page, so a hidden chat leaves the key to
  *  the view that is showing. */
 export function ChatView({ active = true }: { active?: boolean } = {}) {
+  useState(unmarkKeptModel)
   // The open conversation lives in the URL, so a refresh (or a shared link)
   // returns to the same session instead of an empty chat.
   const [chosenId, setActiveIdState] = useState<string | null>(() => {
