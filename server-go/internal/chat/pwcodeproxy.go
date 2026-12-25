@@ -354,6 +354,7 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 	// The page opens a chat by its transcript: the chat is filled from its
 	// session, read past this answer.
 	m.fillOnTranscript(c, t.client)
+	m.settleLostOnOpen(r.Context(), c, t.client)
 	writeStreamed(w, r, func(out io.Writer, flush func()) {
 		buf := make([]byte, 32<<10)
 		for {
@@ -386,6 +387,7 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	if p := r.URL.Query().Get("previews"); p != "" {
 		route += "?" + url.Values{"previews": {p}}.Encode()
 	}
+	readAt := time.Now()
 	v, err := t.client.Call(r.Context(), http.MethodGet, route, nil, 0)
 	if err != nil {
 		return m.proxyErr(w, r, c, t, err)
@@ -396,6 +398,7 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	}
 	// The chat opened is filled from what was read for it.
 	m.fillOnOpen(c, v)
+	m.settleLost(c.ID, v, readAt)
 	if !t.relay {
 		o.Set("machineId", directMachine)
 	}
@@ -666,6 +669,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	if q := r.URL.RawQuery; q != "" {
 		route += "?" + q
 	}
+	readAt := time.Now()
 	v, err := t.client.Call(ctx, r.Method, route, body, 0)
 	if err != nil && takesSessionUp(r.Method, key) && isNotLive(err) {
 		// A saved session the daemon has not taken up yet (the chat was
@@ -700,9 +704,15 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		}
 		m.sessionNamed(c, v)
 		m.fillOnOpen(c, v)
+		m.settleLost(c.ID, v, readAt)
 	case "GET /transcript":
 		// Read whole where the machine does not stream it.
 		m.fillOnTranscript(c, t.client)
+		tail := jsonv.Path(v, "tail")
+		if tail == nil {
+			tail = v
+		}
+		m.settleLost(c.ID, tail, readAt)
 	case "PATCH /settings":
 		if mode := jsonv.String(jsonv.Path(body, "permissionMode")); mode != "" {
 			m.logModeChange(r, c, t, mode, "settings")
@@ -1039,6 +1049,14 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	// A cursor the daemon cannot replay from is said first, read beside the
+	// feed's opening (pwcodefeedtold.go).
+	var first chan string
+	if after > 0 {
+		first = make(chan string, 1)
+		session, page := c.PWCode.Session, q.Get("page")
+		go func() { first <- m.staleFeedFrame(ctx, t.client, session, page, after) }()
+	}
 	up, err := pwcode.OpenEvents(ctx, t.client, c.PWCode.Session, after)
 	if err != nil {
 		return m.writeErr(w, asPage(c, err))
@@ -1049,7 +1067,7 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 		// The origin was checked above, against the host the page was sent from.
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
 		Handler: func(ws *websocket.Conn) {
-			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed)
+			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed, first)
 		},
 	}
 	srv.ServeHTTP(hijacker{w}, r)
@@ -1067,8 +1085,9 @@ func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // pipeFeed passes up's frames to ws until either ends: up's own
 // heartbeats are dropped and ws is sent its own every beat. With timed, an
 // up that says nothing for three of its heartbeats is taken as lost, so the
-// view reconnects.
-func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool) {
+// view reconnects. What first gives, where not "", is sent unless one of
+// up's frames was sent before it (then the daemon holds the session).
+func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string) {
 	ws.PayloadType = websocket.TextFrame
 	up.MaxPayloadBytes = 32 << 20
 	ws.MaxPayloadBytes = 4 << 10
@@ -1083,11 +1102,34 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 	}
 	defer stop()
 	var wmu sync.Mutex
+	upSent := false
+	sendLocked := func(s string) error {
+		_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		return websocket.Message.Send(ws, s)
+	}
 	send := func(s string) error {
 		wmu.Lock()
 		defer wmu.Unlock()
-		_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return websocket.Message.Send(ws, s)
+		return sendLocked(s)
+	}
+	sendUp := func(s string) error {
+		wmu.Lock()
+		defer wmu.Unlock()
+		upSent = true
+		return sendLocked(s)
+	}
+	if first != nil {
+		go func() {
+			select {
+			case s := <-first:
+				wmu.Lock()
+				defer wmu.Unlock()
+				if s != "" && !upSent && sendLocked(s) != nil {
+					go stop()
+				}
+			case <-done:
+			}
+		}()
 	}
 	// The view sends nothing; a read ends when it goes.
 	go func() {
@@ -1111,7 +1153,7 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 					continue
 				}
 			}
-			if send(s) != nil {
+			if sendUp(s) != nil {
 				return
 			}
 		}
