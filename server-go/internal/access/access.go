@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
@@ -463,6 +464,30 @@ func (s *Routes) loginCancel(w http.ResponseWriter, r *http.Request) (any, error
 
 /* ---- the platform API, for subscriptions ---- */
 
+// errOwnSignIn is call's answer to a platform that refused the credential
+// with requires_own_sign_in: it acts for the person and may not do this,
+// as connecting a ChatGPT plan.
+var errOwnSignIn = &apierr.Error{Status: http.StatusForbidden, Message: "Sign in yourself for this: the credential the Studio used acts for you, and ACTIVATE does not let it do this."}
+
+// ownSignIn runs a route's platform calls with key, and where the platform
+// answers that key needs the person's own sign-in, once more with the pw
+// CLI's sign-in on a Studio one person uses, where that is the same user
+// and organization (platform.OwnSignIn). Refused still, it says where a
+// sign-in helps.
+func (s *Routes) ownSignIn(ctx context.Context, v *platform.Viewer, key string, run func(key string) (any, error)) (any, error) {
+	out, err := run(key)
+	if !errors.Is(err, errOwnSignIn) {
+		return out, err
+	}
+	alt, message := s.p.OwnSignIn(ctx, v, key, s.accountOf)
+	if alt != "" {
+		if out, err = run(alt); !errors.Is(err, errOwnSignIn) {
+			return out, err
+		}
+	}
+	return nil, platform.KbError(http.StatusForbidden, message)
+}
+
 // ownPlatformKey is the platform credential that is the person's own:
 // their platform sign-in or key, or, with sign-in off, whatever the one user's Studio
 // runs with. Never the deployment's on a shared deployment.
@@ -533,6 +558,9 @@ func (s *Routes) call(ctx context.Context, key, method, path string, body any) (
 		data = d
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		if platform.NeedsOwnSignIn(res.StatusCode, raw) {
+			return nil, errOwnSignIn
+		}
 		said := text
 		if o := jsonv.Obj(data); o != nil {
 			m := jsonv.Path(o, "message")
@@ -788,31 +816,33 @@ func (s *Routes) codex(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	n, _ := body.Get("name")
 	name := providerName(n, codexName, "chatgpt")
-	org, user, err := s.accountOf(r.Context(), key)
-	if err != nil {
-		return nil, err
-	}
-	req := jsonv.NewObject("name", name)
-	if rc, _ := body.Get("reconnect"); jsonv.Truthy(undefToNil(rc)) {
-		req.Set("reconnect", true)
-	}
-	d, err := s.call(r.Context(), key, http.MethodPost, "/api/organizations/"+enc(org)+"/users/"+enc(user)+"/codex-device-authorizations", req)
-	if err != nil {
-		return nil, err
-	}
-	id, code, u := get(d, "id"), get(d, "userCode"), get(d, "verificationUrl")
-	if !jsonv.Truthy(undefToNil(id)) || !jsonv.Truthy(undefToNil(code)) || !jsonv.Truthy(undefToNil(u)) {
-		return nil, platform.KbError(502, "The platform did not return a sign-in code.")
-	}
-	interval := jsNumber(get(d, "pollIntervalSeconds"))
-	if interval != interval || interval == 0 { // NaN or 0: || 5
-		interval = 5
-	}
-	if interval < 2 {
-		interval = 2
-	}
-	return jsonv.NewObject("id", id, "url", u, "code", code, "expiresAt", orNull(coalesce(get(d, "expiresAt"))),
-		"intervalSec", interval, "provider", coalesceOr(get(d, "providerName"), name)), nil
+	return s.ownSignIn(r.Context(), v, key, func(key string) (any, error) {
+		org, user, err := s.accountOf(r.Context(), key)
+		if err != nil {
+			return nil, err
+		}
+		req := jsonv.NewObject("name", name)
+		if rc, _ := body.Get("reconnect"); jsonv.Truthy(undefToNil(rc)) {
+			req.Set("reconnect", true)
+		}
+		d, err := s.call(r.Context(), key, http.MethodPost, "/api/organizations/"+enc(org)+"/users/"+enc(user)+"/codex-device-authorizations", req)
+		if err != nil {
+			return nil, err
+		}
+		id, code, u := get(d, "id"), get(d, "userCode"), get(d, "verificationUrl")
+		if !jsonv.Truthy(undefToNil(id)) || !jsonv.Truthy(undefToNil(code)) || !jsonv.Truthy(undefToNil(u)) {
+			return nil, platform.KbError(502, "The platform did not return a sign-in code.")
+		}
+		interval := jsNumber(get(d, "pollIntervalSeconds"))
+		if interval != interval || interval == 0 { // NaN or 0: || 5
+			interval = 5
+		}
+		if interval < 2 {
+			interval = 2
+		}
+		return jsonv.NewObject("id", id, "url", u, "code", code, "expiresAt", orNull(coalesce(get(d, "expiresAt"))),
+			"intervalSec", interval, "provider", coalesceOr(get(d, "providerName"), name)), nil
+	})
 }
 
 func coalesceOr(v any, fallback any) any {
@@ -871,27 +901,29 @@ func (s *Routes) codexPoll(w http.ResponseWriter, r *http.Request) (any, error) 
 	if key == "" {
 		return nil, platform.KbError(409, "No platform credential of your own.")
 	}
-	org, user, err := s.accountOf(r.Context(), key)
-	if err != nil {
-		return nil, err
-	}
-	d, err := s.call(r.Context(), key, http.MethodPost, "/api/organizations/"+enc(org)+"/users/"+enc(user)+"/codex-device-authorizations/"+enc(r.PathValue("id")), nil)
-	if err != nil {
-		return nil, err
-	}
-	connected := same(get(d, "status"), "connected")
-	if connected {
-		s.p.InvalidateProviderProbes()
-	}
-	status := "pending"
-	if connected {
-		status = "connected"
-	}
-	var provider any
-	if pv := get(d, "provider"); jsonv.Truthy(undefToNil(pv)) {
-		provider = jsonv.NewObject("name", get(pv, "name"), "displayName", orNull(coalesce(get(pv, "displayName"))), "account", orNull(coalesce(get(pv, "accountEmail"))))
-	}
-	return jsonv.NewObject("status", status, "provider", provider), nil
+	return s.ownSignIn(r.Context(), v, key, func(key string) (any, error) {
+		org, user, err := s.accountOf(r.Context(), key)
+		if err != nil {
+			return nil, err
+		}
+		d, err := s.call(r.Context(), key, http.MethodPost, "/api/organizations/"+enc(org)+"/users/"+enc(user)+"/codex-device-authorizations/"+enc(r.PathValue("id")), nil)
+		if err != nil {
+			return nil, err
+		}
+		connected := same(get(d, "status"), "connected")
+		if connected {
+			s.p.InvalidateProviderProbes()
+		}
+		status := "pending"
+		if connected {
+			status = "connected"
+		}
+		var provider any
+		if pv := get(d, "provider"); jsonv.Truthy(undefToNil(pv)) {
+			provider = jsonv.NewObject("name", get(pv, "name"), "displayName", orNull(coalesce(get(pv, "displayName"))), "account", orNull(coalesce(get(pv, "accountEmail"))))
+		}
+		return jsonv.NewObject("status", status, "provider", provider), nil
+	})
 }
 
 func (s *Routes) copilot(w http.ResponseWriter, r *http.Request) (any, error) {

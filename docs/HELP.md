@@ -606,6 +606,8 @@ For ACTIVATE, choose how you sign in:
 
 On a Studio several people use, every ACTIVATE part runs as you, so workflows never run under someone else's account. Without a sign-in no part runs; only models set by the administrator for everyone are shared, shown as **From the administrator's endpoint**. **Subscriptions through ACTIVATE** connects a ChatGPT plan or GitHub Copilot.
 
+Where the Studio was started with a credential that acts for you, ACTIVATE refuses that credential two things: connecting a ChatGPT plan, and, where a cluster's agent holds it for you, a desktop on your ACTIVATE workspace. The Studio then uses your own sign-in where it has one: on a Studio of one, it asks once more with the pw CLI's sign-in to the same platform, and only where that is you, in the same organization; on a Studio several people use, your **Sign in with ACTIVATE** comes before the credential it was started with. Where a sign-in under **Settings**, **Accounts** would then be used, the page says **Sign in yourself for this, under Settings, Accounts**, with **Open Accounts**; where it would not, it says to do it in ACTIVATE in your browser, with no button.
+
 Assistant uses your endpoint while one is saved, then your ACTIVATE sign-in, then your ACTIVATE API key. The platform uses only your ACTIVATE sign-in or key. Keys are sealed, for you alone, in this browser on a Studio several people use (untick **Remember in this browser** to keep them only in the server's memory).
 
 ## Model access

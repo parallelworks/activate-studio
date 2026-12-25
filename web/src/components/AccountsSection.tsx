@@ -15,7 +15,8 @@ import {
   withProtocol,
 } from './accessShared'
 import { useAppConfig } from '../config'
-import { type AccountRowId, OPEN_ACCOUNT, SIGN_IN_STOPPED, accountInHash } from '../accounts'
+import { type AccountRowId, OPEN_ACCOUNT, SIGN_IN_STOPPED, accountInHash, needsActivate } from '../accounts'
+import { NeedsActivate } from './NeedsActivate'
 
 /**
  * Settings, Accounts: the connections the Studio makes for the person, in
@@ -1018,7 +1019,11 @@ export function SubscriptionsPanel({ platformOrigin, host, credential, onChanged
       )}
       {device && <DeviceCode device={device} what="Connect a ChatGPT plan" onCancel={cancel} />}
       {done && <Callout className="rag-banner" tone="success" live onDismiss={() => setDone('')}>{done}</Callout>}
-      {error && <Callout className="rag-banner" tone={/Could not reach/.test(error) ? 'warning' : 'error'} live>{error}</Callout>}
+      {error && (needsActivate(error)
+        // The platform wants the person's own sign-in, made here (a
+        // credential acting for them was refused): the button opens it.
+        ? <NeedsActivate className="rag-banner">{error}</NeedsActivate>
+        : <Callout className="rag-banner" tone={/Could not reach/.test(error) ? 'warning' : 'error'} live>{error}</Callout>)}
     </div>
   )
 }
