@@ -149,6 +149,7 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 		}
 		a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 		s := NewWithApp(cfg, slog.New(slog.DiscardHandler), a, nil, nil)
+		quietAtEnd(t, a)
 		norm := func(x string) string {
 			x = strings.ReplaceAll(x, dir, "DIR")
 			x = idsAsMainGap.ReplaceAllString(x, "${1}no index")

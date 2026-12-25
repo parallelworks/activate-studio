@@ -143,48 +143,11 @@ func fixtureOf(t *testing.T, signedIn bool) *fixture {
 }
 
 // quiet waits, as the test ends, for the indexer to write nothing more
-// in the folders: a job's state is set before its lines are logged and its
-// run recorded, and a sync asked for may start after the job before it.
-// A sync asked for and not yet started is dropped; whatever runs or waits
-// is let end. Idle twice in a row, 50 ms apart, so a sync that its timer
-// has just started (and not yet marked) is seen.
+// in the folders (Indexer.Quiet).
 func (f *fixture) quiet() {
 	f.t.Helper()
-	end := time.Now().Add(60 * time.Second)
-	for idle := 0; ; {
-		ix := f.ix
-		ix.mu.Lock()
-		if ix.kickTimer != nil && ix.kickTimer.Stop() {
-			ix.kickTimer, ix.sweepWanted = nil, false
-		}
-		busy := ix.current != nil || len(ix.queue) > 0 || ix.sweeping || ix.kickTimer != nil
-		for _, r := range ix.recs {
-			if r.pub.State == "queued" || r.pub.State == "running" {
-				busy = true
-				continue
-			}
-			// A job of the queue (one with a run) has ended once its done
-			// is closed; a job of its own (StartOwnJob) writes nothing
-			// after its state and has no done to close.
-			if r.run != nil {
-				select {
-				case <-r.done:
-				default:
-					busy = true
-				}
-			}
-		}
-		ix.mu.Unlock()
-		if busy {
-			idle = 0
-		} else if idle++; idle == 2 {
-			return
-		}
-		if time.Now().After(end) {
-			f.t.Error("the indexer was still at work 60 s after the test ended")
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+	if !f.ix.Quiet(60 * time.Second) {
+		f.t.Error("the indexer was still at work 60 s after the test ended")
 	}
 }
 

@@ -126,8 +126,11 @@ type Module struct {
 	// RemoteFiles is remoteMapFiles().
 	RemoteFiles func() int
 
-	mu        sync.Mutex
-	states    map[string]*state
+	mu     sync.Mutex
+	states map[string]*state
+	// pending counts the maps whose timer is set or whose work it started
+	// still runs (Quiet).
+	pending   int
 	neighbors map[string]*neighborCache
 }
 
@@ -377,10 +380,57 @@ func (m *Module) stopTimers() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, st := range m.states {
-		if st.timer != nil {
-			st.timer.Stop()
+		m.stopTimerLocked(st)
+	}
+}
+
+// stopTimerLocked stops st's timer, where it has one that has not fired.
+func (m *Module) stopTimerLocked(st *state) {
+	if st.timer != nil && st.timer.Stop() {
+		m.pending--
+	}
+	st.timer = nil
+}
+
+// afterLocked sets st's timer to run fn after delay, counted in pending
+// from now until fn returns or the timer is stopped before it fires.
+func (m *Module) afterLocked(st *state, delay time.Duration, fn func()) {
+	m.pending++
+	var tm *time.Timer
+	tm = time.AfterFunc(delay, func() {
+		defer func() {
+			m.mu.Lock()
+			m.pending--
+			m.mu.Unlock()
+		}()
+		m.mu.Lock()
+		if st.timer == tm {
 			st.timer = nil
 		}
+		m.mu.Unlock()
+		fn()
+	})
+	st.timer = tm
+}
+
+// Quiet stops the maps waiting to be made and waits, up to d, for those
+// being made to end, so that the module writes nothing more in the index
+// folder once it reports true. A map asked for again while it was made is
+// stopped too. A test's end uses it.
+func (m *Module) Quiet(d time.Duration) bool {
+	end := time.Now().Add(d)
+	for {
+		m.stopTimers()
+		m.mu.Lock()
+		n := m.pending
+		m.mu.Unlock()
+		if n == 0 {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -423,8 +473,8 @@ func (m *Module) UserLibrary(event, root string) {
 func (m *Module) forget(key string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if st := m.states[key]; st != nil && st.timer != nil {
-		st.timer.Stop()
+	if st := m.states[key]; st != nil {
+		m.stopTimerLocked(st)
 	}
 	delete(m.states, key)
 	delete(m.neighbors, key)
@@ -729,20 +779,9 @@ func (m *Module) scheduleLocked(id string, delay time.Duration) {
 	if st.timer != nil && !st.dueAt.After(due) {
 		return
 	}
-	if st.timer != nil {
-		st.timer.Stop()
-	}
+	m.stopTimerLocked(st)
 	st.dueAt = due
-	var tm *time.Timer
-	tm = time.AfterFunc(delay, func() {
-		m.mu.Lock()
-		if st.timer == tm {
-			st.timer = nil
-		}
-		m.mu.Unlock()
-		m.rebuild(id)
-	})
-	st.timer = tm
+	m.afterLocked(st, delay, func() { m.rebuild(id) })
 }
 
 func (m *Module) rebuild(id string) {

@@ -148,6 +148,7 @@ exec `+filepath.Join(gufi, "gufi_query")+` "$@"
 	}
 	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 	s := NewWithApp(cfg, slog.New(slog.DiscardHandler), a, nil, nil)
+	quietAtEnd(t, a)
 	keys := map[string]string{"nob": "nob-key", "boss": "boss-key", "cut": "cut-key"}
 	a.Providers.SignInKey = func(owner string) string { return keys[owner] }
 	if !off {

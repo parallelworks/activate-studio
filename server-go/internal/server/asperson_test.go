@@ -25,7 +25,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
-	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
@@ -141,10 +140,10 @@ func newPersonBed(t *testing.T) *personBed {
 
 	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 	s := NewWithApp(cfg, slog.New(slog.DiscardHandler), a, nil, nil)
-	// The probes and counts a request starts write library-caps.json in
-	// the background: they end before the folders go, as at the server's
-	// stop.
-	t.Cleanup(func() { libraries.Of(a).Close(10 * time.Second) })
+	// What a request starts in the background (the registry's probes and
+	// counts write library-caps.json) ends before the folders go, as at
+	// the server's stop.
+	quietAtEnd(t, a)
 	keys := map[string]string{"ada": "ada-key", "boss": "boss-key", "frank": "frank-key"}
 	for _, who := range []string{"gone", "noacct", "handshake", "stopped", "expired", "far", "odd", "oddboss", "gwen", "hang"} {
 		keys[who] = who + "-key"

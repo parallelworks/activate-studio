@@ -206,6 +206,7 @@ func newStudio(t *testing.T, dir string, host forcedHost) studio {
 	})
 	t.Cleanup(pool.Close)
 	s := NewWithApp(cfg, slog.New(slog.DiscardHandler), a, nil, nil)
+	quietAtEnd(t, a)
 	search.Of(a).Embed = oneDirection{7}
 	return studio{t: t, s: s}
 }

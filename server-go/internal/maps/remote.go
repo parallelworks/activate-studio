@@ -610,16 +610,7 @@ func (m *Module) scheduleRemoteLocked(t Target, force bool, delay time.Duration)
 	if st.timer != nil {
 		return
 	}
-	var tm *time.Timer
-	tm = time.AfterFunc(time.Duration(float64(delay)*m.DelayScale), func() {
-		m.mu.Lock()
-		if st.timer == tm {
-			st.timer = nil
-		}
-		m.mu.Unlock()
-		m.refreshRemote(t.Key)
-	})
-	st.timer = tm
+	m.afterLocked(st, time.Duration(float64(delay)*m.DelayScale), func() { m.refreshRemote(t.Key) })
 }
 
 func (m *Module) refreshRemote(key string) {

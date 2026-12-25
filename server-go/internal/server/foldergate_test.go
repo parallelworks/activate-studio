@@ -85,7 +85,9 @@ func gateServerWith(t *testing.T, signIn bool) *Server {
 	if signIn {
 		front = auth.NewFront(cfg, log, nil, nil)
 	}
-	return New(cfg, log, nil, front)
+	s := New(cfg, log, nil, front)
+	quietAtEnd(t, s.App)
+	return s
 }
 
 // TestEveryRouteIsInTheTable: every route of the server has its line in
@@ -383,6 +385,7 @@ func managesServer(t *testing.T) (*Server, func(who, method, u, body string) (in
 	}
 	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 	s := NewWithApp(cfg, slog.New(slog.DiscardHandler), a, nil, nil)
+	quietAtEnd(t, a)
 	a.SetFolderState(app.FoldersOn)
 	return s, func(who, method, u, body string) (int, string) {
 		r := httptest.NewRequest(method, u, strings.NewReader(body))

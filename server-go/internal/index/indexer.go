@@ -951,6 +951,50 @@ func (ix *Indexer) CancelAll() int {
 	return len(ids)
 }
 
+// Quiet waits, up to d, until the indexer writes nothing more in its
+// folders, and reports whether it got there: no job runs or waits, every
+// job of the queue has ended (a job's state is set before its lines are
+// logged and its run recorded), and no sync runs. A sync asked for and not
+// yet started is dropped. Idle twice in a row, 50 ms apart, so that a sync
+// its timer has just started, and not yet marked, is seen. A test's end
+// uses it, after CancelAll where what runs need not finish.
+func (ix *Indexer) Quiet(d time.Duration) bool {
+	end := time.Now().Add(d)
+	for idle := 0; ; {
+		ix.mu.Lock()
+		if ix.kickTimer != nil && ix.kickTimer.Stop() {
+			ix.kickTimer, ix.sweepWanted = nil, false
+		}
+		busy := ix.current != nil || len(ix.queue) > 0 || ix.sweeping || ix.kickTimer != nil
+		for _, r := range ix.recs {
+			if r.pub.State == "queued" || r.pub.State == "running" {
+				busy = true
+				continue
+			}
+			// A job of the queue (one with a run) has ended once its done
+			// is closed; a job of its own (StartOwnJob) writes nothing
+			// after its state and has no done to close.
+			if r.run != nil {
+				select {
+				case <-r.done:
+				default:
+					busy = true
+				}
+			}
+		}
+		ix.mu.Unlock()
+		if busy {
+			idle = 0
+		} else if idle++; idle == 2 {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // wait waits for a job and returns its ms or its error.
 func (rec *jobRec) wait(ctx context.Context) (int64, error) {
 	select {

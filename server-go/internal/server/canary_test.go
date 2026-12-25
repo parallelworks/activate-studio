@@ -209,6 +209,7 @@ func TestCanaryOpenToThePerson(t *testing.T) {
 	})
 	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 	s := NewWithApp(cfg, slog.New(slog.DiscardHandler), a, nil, nil)
+	quietAtEnd(t, a)
 	a.Providers.SignInKey = func(owner string) string { return owner + "-key" }
 	// Labels, put on by the Studio: on a closed file and on an open one.
 	if other {
@@ -410,6 +411,7 @@ func newCanaryBed(t *testing.T) (*Server, *app.App, asFunc) {
 	}
 	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 	s := NewWithApp(cfg, slog.New(slog.DiscardHandler), a, nil, nil)
+	quietAtEnd(t, a)
 
 	text := []byte("---\nname: " + canaryMark + "text\ndescription: " + canaryMark + "text\n---\n# " + canaryMark + "text\n")
 	for _, f := range []string{
