@@ -77,3 +77,42 @@ func TestClaudeCodeAccountsOnAnotherMachineAreFound(t *testing.T) {
 		})
 	}
 }
+
+// A machine whose pw code takes a send's id does not say so to the page,
+// so piko's client sends nothing again under one id the chat's record does
+// not know.
+func TestAMachineDoesNotSayItTakesSendIDs(t *testing.T) {
+	withRule(t, "on")
+	r := httptest.NewRequest(http.MethodGet, "/api/code/sessions", nil)
+	mach := jsonv.NewObject("id", "m1", "status", "connected", "sendIds", true)
+	shown := ClaudeCodeShown(r, mach)
+	if shown.Has("sendIds") {
+		t.Fatalf("machine still says sendIds: %v", shown)
+	}
+	if jsonv.String(jsonv.Path(shown, "id")) != "m1" {
+		t.Fatalf("machine lost its id: %v", shown)
+	}
+	if ClaudeCodeShown(r, nil) != nil {
+		t.Fatal("no machine came back as one")
+	}
+}
+
+// The platform's listing passed on to the page says no machine takes a
+// send's id either, whichever way the accounts rule is set.
+func TestThePlatformsListingDoesNotSaySendIDs(t *testing.T) {
+	for _, mode := range []string{"on", "off"} {
+		t.Run(mode, func(t *testing.T) {
+			withRule(t, mode)
+			r := httptest.NewRequest(http.MethodGet, "/api/code/sessions", nil)
+			raw := []byte(`{"machines":[{"id":"m1","status":"connected","sendIds":true},{"id":"m2"}],"sessions":[{"id":"s1","machineId":"m1"}]}`)
+			out := claudeCodeListing(r, raw)
+			if strings.Contains(string(out), "sendIds") {
+				t.Fatalf("listing still says sendIds: %s", out)
+			}
+			v, err := jsonv.Decode(out)
+			if err != nil || len(jsonv.Arr(jsonv.Path(v, "machines"))) != 2 || len(jsonv.Arr(jsonv.Path(v, "sessions"))) != 1 {
+				t.Fatalf("listing changed beyond sendIds: %s (%v)", out, err)
+			}
+		})
+	}
+}

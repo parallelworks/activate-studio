@@ -449,7 +449,14 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const copiesThere = !!transcript
   // The view's copies come with its transcript: until it is there (a chat
   // opened again shows its record's cards first), no card is counted seen.
-  const claimed = useMemo(() => claimLostCopies(conversationId ?? sessionKey(sessionId), copiesThere ? unsent : NO_CARDS, queued, messages), [conversationId, sessionId, copiesThere, unsent, queued, messages])
+  // A message still in this window while its pictures upload never reached
+  // piko's daemon, so no card is of it: none claims it, whatever its words.
+  const going = conversation.unsent
+  const claimed = useMemo(() => {
+    const inWindow = new Set(going.map(u => u.id))
+    const sent = <T extends { id?: unknown }>(list: readonly T[]) => inWindow.size ? list.filter(q => typeof q.id !== 'string' || !inWindow.has(q.id)) : list
+    return claimLostCopies(conversationId ?? sessionKey(sessionId), copiesThere ? unsent : NO_CARDS, sent(queued), sent(messages))
+  }, [conversationId, sessionId, copiesThere, unsent, queued, messages, going])
   const shownQueued = useMemo(() => withoutClaimed(queued, claimed), [queued, claimed])
   // A message sent here changes the chat's record: one listed as not sent
   // is named sent again (by its Retry, or from the box with its words), and
@@ -666,6 +673,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               queuedMessages={shownQueued}
               canRemoveQueued={conversation.canRemoveQueued}
               queueDelivery={conversation.queueDelivery}
+              // A message whose pictures are still uploading is drawn as
+              // the newest row with "Uploading" under it, and one whose
+              // pictures failed comes back to the box with its warning
+              // (showsUnsent is left false), so no message looks sent
+              // before piko has it.
+              unsent={page.unsent}
+              onRetryUnsent={page.retryUnsent}
               {...sendNow}
               turn={{ running: page.turn.running, onStop: () => void page.turn.stop(), stopping: page.turn.stopping }}
               onSend={sendInOrder}

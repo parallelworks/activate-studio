@@ -96,22 +96,25 @@ export function useComposerImages({
     preview,
     release,
   })
-  const take = useKeptImages(images, keep)
+  const { take, putBack } = useKeptImages(images, keep)
   const { add } = images
   const files = useMemo<ComposerFiles>(() => ({ accept, onAdd: add }), [add])
 
-  return { ...images, take, files }
+  return { ...images, take, putBack, files }
 }
+
+type Outgoing = Parameters<ReturnType<typeof usePwCodeComposerImages>['putBack']>[0]
 
 /** Puts the images kept under `keep.as` back in the composer as it opens, and
  *  keeps those waiting in it there as it closes. They are saved with the
  *  session already, so they come back without being saved again. Returns
- *  the composer's `take`, which notes the images a message refused puts
- *  back: closed in the same render, as the chat's line takes the session's
- *  place, the composer never held them in a render, and they are kept all
- *  the same. */
+ *  the composer's `take` and `putBack`, which note the images a message
+ *  refused puts back: closed in the same render, as the chat's line takes
+ *  the session's place, the composer never held them in a render, and they
+ *  are kept all the same. (piko 0.18 hands a sent message's images to the
+ *  message itself, and gives them back by `putBack`.) */
 function useKeptImages(
-  images: Pick<ReturnType<typeof usePwCodeComposerImages>, 'images' | 'take' | 'restore'>,
+  images: Pick<ReturnType<typeof usePwCodeComposerImages>, 'images' | 'take' | 'restore' | 'putBack'>,
   keep: Keep | undefined,
 ) {
   const latest = useRef(images)
@@ -119,10 +122,17 @@ function useKeptImages(
   const when = useRef(keep?.when)
   when.current = keep?.when
   const putBack = useRef<PwCodeSavedImage[]>([])
+  const givenBack = useRef<Outgoing[]>([])
   const shown = images.images
   useEffect(() => {
     putBack.current = putBack.current.filter(back => !shown.some(image => image.placeholder === back.ref.placeholder))
+    givenBack.current = givenBack.current.filter(back => !back.images.every(given => shown.some(image => image.placeholder === given.placeholder)))
   }, [shown])
+  const { putBack: putBackImages } = images
+  const giveBack = useCallback((outgoing: Outgoing) => {
+    givenBack.current.push(outgoing)
+    putBackImages(outgoing)
+  }, [putBackImages])
   const { take: takeImages } = images
   const take = useCallback(async () => {
     const taken = await takeImages()
@@ -151,16 +161,25 @@ function useKeptImages(
       unrestored = undefined
       const unshown = putBack.current
       putBack.current = []
+      const given = givenBack.current
+      givenBack.current = []
       if (when.current && !when.current()) {
         if (earlier) store.set(key, earlier)
         return
       }
-      const waiting = latest.current.take().then(({ saved, settle }) => {
+      // Those given back are saved already: what each saved them as.
+      const givenSaved = Promise.all(given.map(async (g): Promise<PwCodeSavedImage[]> => {
+        const r = await g.saved().catch(() => null)
+        return r && 'saved' in r ? r.saved : []
+      })).then(sets => sets.flat())
+      const waiting = latest.current.take().then(async ({ saved, settle }) => {
         settle(true)
-        return [...unshown.filter(back => !saved.some(image => image.ref.placeholder === back.ref.placeholder)), ...saved]
+        const back = [...unshown, ...await givenSaved]
+        const kept = back.filter((b, i) => back.findIndex(o => o.ref.placeholder === b.ref.placeholder) === i)
+        return [...kept.filter(b => !saved.some(image => image.ref.placeholder === b.ref.placeholder)), ...saved]
       })
       store.set(key, earlier ? Promise.all([earlier, waiting]).then(sets => sets.flat()) : waiting)
     }
   }, [store, key])
-  return take
+  return { take, putBack: giveBack }
 }
