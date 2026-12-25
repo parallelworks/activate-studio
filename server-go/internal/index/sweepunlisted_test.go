@@ -64,7 +64,7 @@ func TestSweepRemovesWhatWentWhileUnlisted(t *testing.T) {
 					t.Errorf("%s is not in the index", rel)
 				}
 			}
-			state := f.ix.loadSweepState()
+			state, _ := f.ix.loadSweepState()
 			for _, rel := range c.gone {
 				if _, ok := state.m[rel]; ok {
 					t.Errorf("%s is still in the sync's record", rel)

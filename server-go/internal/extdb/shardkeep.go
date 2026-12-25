@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/dbstamp"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
@@ -52,8 +53,9 @@ func makeShardRef(prefix string, spread func(uint64) *sql.DB, extraInfo string) 
 // shardSchema is a shard's objects but ext_vectors' (each's type, name,
 // table and SQL), and those, each's SQL by its name.
 func shardSchema(db *sql.DB) (plain []string, vectors map[string]string, err error) {
-	// sqlite_sequence is SQLite's own, made by a first row.
-	rows, err := db.Query("SELECT type, name, tbl_name, coalesce(sql, '') FROM sqlite_master WHERE name <> 'sqlite_sequence' ORDER BY type, name")
+	// sqlite_sequence is SQLite's own, made by a first row. The stamp
+	// says which db.db a shard was written from, not what it holds.
+	rows, err := db.Query("SELECT type, name, tbl_name, coalesce(sql, '') FROM sqlite_master WHERE name <> 'sqlite_sequence' AND tbl_name <> '" + dbstamp.Table + "' ORDER BY type, name")
 	if err != nil {
 		return nil, nil, err
 	}

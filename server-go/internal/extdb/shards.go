@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/dbstamp"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
@@ -69,6 +71,18 @@ func shardMode(class string, fileMode int64) os.FileMode {
 		return 0o600
 	}
 	return os.FileMode(fileMode)&0o666 | 0o600
+}
+
+// ShardModeOf is the mode the writer gives the shard named name, known
+// for the shards of a class (not those of a uid and gid, whose mode is
+// their files' narrowest).
+func ShardModeOf(name string) (os.FileMode, bool) {
+	for _, class := range []string{ReadUser, ReadGroup, ReadOther} {
+		if name == Prefix+"_"+class+".db" {
+			return shardMode(class, 0), true
+		}
+	}
+	return 0, false
 }
 
 // The shard classes of LegacyPrefix: studio_XX_uid_gid.db, where XX says
@@ -407,6 +421,18 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 		if err := vectors(); err != nil {
 			return err
 		}
+		for _, f := range group {
+			names := make([]string, 0, len(f.want))
+			for n := range f.want {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			files := make([]string, 0, len(f.tmps))
+			for _, ps := range f.tmps {
+				files = append(files, ps.tmp)
+			}
+			stampShards(f.dbFile, names, files)
+		}
 		var files []string
 		for _, f := range group {
 			for _, ps := range f.tmps {
@@ -545,6 +571,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 					shardModes[name] = modeOf(s.Prefix, classes[name], modes[name])
 				}
 				if kept, ok := shardsProven(dir, s.Prefix, mine, want, shardModes, spread, extraInfo, vec, ref); ok {
+					stampKept(dbFile, dir, names)
 					st.Shards, st.Files, st.Vectors = st.Shards+kept.Shards, st.Files+kept.Files, st.Vectors+kept.Vectors
 					st.Reused += kept.Shards
 					return nil
@@ -563,7 +590,7 @@ func FillShardsWith(s Spread, root, extraInfo string, o ShardOptions) (ShardStat
 			tmps = append(tmps, ps)
 		}
 		// Their vectors are made with the group's (vectors, in flush).
-		group = append(group, pendingFolder{dir, tmps, want})
+		group = append(group, pendingFolder{dir, dbFile, tmps, want})
 		if len(group) >= dropBatch {
 			return flush()
 		}
@@ -586,10 +613,51 @@ var beforeShardSync = func() {}
 
 // pendingFolder is a folder whose new shards are written beside their
 // places, and the shards it is to hold.
+// stampShards records names, the shards written from dbFile, in its
+// stamp, and stamps each of files with its build, so a sync can tell a
+// set written from it from a mixed or partial one.
+func stampShards(dbFile string, names, files []string) {
+	build, err := dbstamp.SetExt(dbFile, names)
+	if err != nil || build == 0 {
+		return
+	}
+	for _, f := range files {
+		if h, err := dbstamp.Open(f); err == nil {
+			dbstamp.PutBuild(h, build)
+			h.Close()
+		}
+	}
+}
+
+// stampKept stamps the shards kept in dir as stampShards does those
+// written, unless dbFile and they already say they belong together: a
+// folder indexed again keeps shards proven the same, and its new stamp
+// names none until then.
+func stampKept(dbFile, dir string, names []string) {
+	files := make([]string, len(names))
+	for i, n := range names {
+		files[i] = filepath.Join(dir, n)
+	}
+	if s, ok, err := dbstamp.Read(dbFile); err == nil && ok && slices.Equal(s.Ext, names) {
+		same := true
+		for _, f := range files {
+			if t, ok, err := dbstamp.Read(f); err != nil || !ok || t.Build != s.Build {
+				same = false
+				break
+			}
+		}
+		if same {
+			return
+		}
+	}
+	stampShards(dbFile, names, files)
+}
+
 type pendingFolder struct {
-	dir  string
-	tmps []pendingShard
-	want map[string][]indexFile
+	dir    string
+	dbFile string
+	tmps   []pendingShard
+	want   map[string][]indexFile
 }
 
 // shardHolds is how many files a shard holds, and whether it has
