@@ -8,9 +8,9 @@ export interface UnsentFile { id: string; name: string }
 
 /** A message of the person's that did not reach the session; failure, the
  *  chat's words for why its turn did not finish, where it kept them. */
-export interface Unsent { id: string; text: string; files: UnsentFile[]; failure?: string }
+export interface Unsent { id: string; text: string; files: UnsentFile[]; failure?: string; picturesLeft?: number }
 
-type Stored = { id?: unknown; role?: unknown; content?: unknown; unsent?: unknown; sentAgainAs?: unknown; dismissed?: unknown; attachments?: unknown; parentId?: unknown; model?: unknown; pikoMessage?: unknown; finishReason?: unknown; reasoning?: unknown }
+type Stored = { id?: unknown; role?: unknown; content?: unknown; unsent?: unknown; sentAgainAs?: unknown; dismissed?: unknown; attachments?: unknown; parentId?: unknown; model?: unknown; pikoMessage?: unknown; finishReason?: unknown; reasoning?: unknown; picturesLeft?: unknown }
 
 /** How the chat's record begins the reply of a piko turn that did not
  *  finish (server-go chat.PikoUnfinished). */
@@ -63,9 +63,69 @@ export function unsentOf(messages: readonly unknown[] | undefined): Unsent[] {
     if (!text.trim() && !files.length) return []
     if (!files.length && all.slice(i + 1).some(y => y.role === 'user' && y.unsent !== true && y.content === text)) return []
     const failure = failureOf(all, x.id)
-    return [failure ? { id: x.id, text, files, failure } : { id: x.id, text, files }]
+    const m: Unsent = failure ? { id: x.id, text, files, failure } : { id: x.id, text, files }
+    // A steer piko lost whose pictures the Studio does not hold
+    // (server-go conversations.Message.PicturesLeft).
+    if (typeof x.picturesLeft === 'number' && x.picturesLeft > 0) m.picturesLeft = x.picturesLeft
+    return [m]
   })
 }
+
+type Shown = { id?: unknown; role?: unknown; content?: unknown }
+
+/** The view's own copies (ids "own-N") the chat's Not sent cards claimed,
+ *  by chat: kept for as long as the page is, as the view's transcripts are,
+ *  so a chat left and opened again holds them. */
+const lostCopies = new Map<string, { seen: Set<string>; claimed: Set<string> }>()
+const LOST_COPIES_CHATS = 200
+
+/**
+ * The session's view keeps its own copy of what it sent (an id it gave it,
+ * "own-N", not piko's) until the transcript is read anew; a steer or a
+ * queued message piko's daemon lost before it landed is never read, so its
+ * copy stays, as waiting and then as a message piko never had. The chat's
+ * Not sent card shows it instead.
+ *
+ * So the first time the page sees a card of the chat's (unsentOf) with the
+ * view's transcript there (the copies come with it, so the caller passes no
+ * cards until then), the card claims at most one copy of its words that is
+ * there at that moment, for good; one first seen with no copy there claims
+ * none. Only claimed copies
+ * are left out (withoutClaimed): a message sent from this page after the
+ * card was seen (its Retry, or its words typed anew) is never hidden.
+ */
+export function claimLostCopies(chat: string | undefined, cards: readonly Unsent[], ...lists: readonly (readonly Shown[])[]): ReadonlySet<string> {
+  if (!chat) return new Set()
+  let c = lostCopies.get(chat)
+  if (!c) {
+    if (!cards.length) return new Set()
+    if (lostCopies.size >= LOST_COPIES_CHATS) lostCopies.delete(lostCopies.keys().next().value as string)
+    c = { seen: new Set(), claimed: new Set() }
+    lostCopies.set(chat, c)
+  }
+  for (const card of cards) {
+    if (c.seen.has(card.id)) continue
+    c.seen.add(card.id)
+    const want = card.text.trim()
+    if (!want) continue
+    for (const list of lists) {
+      const copy = list.find(q => typeof q.id === 'string' && q.id.startsWith('own-') && (q.role === undefined || q.role === 'user') && !c.claimed.has(q.id)
+        && typeof q.content === 'string' && q.content.trim() === want)
+      // A new set with each claim, so what is drawn from it is drawn anew.
+      if (copy) { c.claimed = new Set(c.claimed).add(copy.id as string); break }
+    }
+  }
+  return c.claimed
+}
+
+/** The view's messages (waiting, or drawn), less the copies claimed. */
+export function withoutClaimed<T extends { id?: unknown }>(shown: readonly T[], claimed: ReadonlySet<string>): T[] {
+  if (!claimed.size || !shown.length) return shown as T[]
+  return shown.filter(q => typeof q.id !== 'string' || !claimed.has(q.id))
+}
+
+/** Forgets the claims (tests). */
+export function forgetLostCopies() { lostCopies.clear() }
 
 /**
  * The chat's last message of the person's where its turn in piko did not
@@ -175,6 +235,16 @@ export function Unfinished({ turn, retry, disabled }: {
  * goes through the chat's stream with them (resend). One sent or put
  * away goes from the list; one the session did not take stays.
  */
+/** What the card says Retry sends. */
+function notSentLine(m: Unsent): string {
+  if (m.picturesLeft) {
+    return m.picturesLeft === 1
+      ? 'Not sent. The Studio did not keep its picture, so Retry sends its words without it, at the end of this session.'
+      : `Not sent. The Studio did not keep its ${m.picturesLeft} pictures, so Retry sends its words without them, at the end of this session.`
+  }
+  return m.files.length ? 'Not sent. Retry sends it, with its files, at the end of this session.' : 'Not sent. Retry sends it at the end of this session.'
+}
+
 export function NotSent({ messages, send, resend, dismiss, disabled }: {
   messages: readonly Unsent[]
   /** The composer's send: whether the session took it. */
@@ -209,7 +279,7 @@ export function NotSent({ messages, send, resend, dismiss, disabled }: {
             )}
             {m.failure && <p className="pwcode-not-sent-note">{m.failure}</p>}
             <p className="pwcode-not-sent-note muted">
-              {m.files.length ? 'Not sent. Retry sends it, with its files, at the end of this session.' : 'Not sent. Retry sends it at the end of this session.'}
+              {notSentLine(m)}
             </p>
             <span className="pwcode-not-sent-actions">
               <Button variant="outline" size="xs" disabled={disabled || busy !== null} aria-busy={busy === m.id} onClick={() => void act(m, retry)}>Retry</Button>

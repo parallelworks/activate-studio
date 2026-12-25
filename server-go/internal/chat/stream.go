@@ -319,6 +319,9 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
 			err := m.streamPWCode(r, res, &body, convID)
 			var down *studioToolsError
 			if !errors.As(err, &down) {
+				// What the chat's queue of steers still holds goes with
+				// this answer: kept (pwcodesteers.go).
+				m.keepQueued(r, convID, deref(body.UserMessageID))
 				return err
 			}
 			if c := m.Conv.Get(convID); c != nil && c.PWCode != nil && c.PWCode.Endpoint != "" {

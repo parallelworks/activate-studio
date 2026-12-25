@@ -54,6 +54,9 @@ func (m *Module) recordSent(r *http.Request, c *conversations.Conversation, t *p
 		close(events)
 	})
 	if turn.waits && turn.id != "" {
+		// Kept as a steer is until its turn begins: a daemon that ends
+		// first loses it, with no word (pwcodesteers.go).
+		m.Conv.AddPikoSteer(c.ID, conversations.PikoSteer{Session: link.Session, Turn: turn.id, After: msgID, Message: msgID, At: m.Conv.Now(), Text: text, Owner: owner})
 		m.pw.bg.Go(func() { m.watchWait(tctx, t.client, turn) })
 	}
 	m.pw.bg.Go(func() {
@@ -79,9 +82,13 @@ func openAt(c *conversations.Conversation) *string {
 // begun: an event of the turn's own came.
 func (t *pwTurn) begun() {
 	t.m.pw.mu.Lock()
-	defer t.m.pw.mu.Unlock()
+	waited := t.waits
 	if t.waits {
 		t.waits, t.started = false, time.Now()
+	}
+	t.m.pw.mu.Unlock()
+	if waited && t.parent != nil {
+		t.m.dropWaiting(t.convID, *t.parent)
 	}
 }
 
@@ -105,6 +112,7 @@ func (m *Module) withdrawn(convID, turnID string) {
 	t.dropped = true
 	m.pw.mu.Unlock()
 	m.Conv.WithdrawUserTurn(convID, *t.parent)
+	m.dropWaiting(convID, *t.parent)
 	t.cancel()
 }
 

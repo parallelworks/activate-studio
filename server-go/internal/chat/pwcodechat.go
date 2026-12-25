@@ -76,6 +76,14 @@ type pwState struct {
 	// turns is the turns the Studio follows in each conversation that has
 	// any: the one that runs, then those whose messages wait for it.
 	turns map[string][]*pwTurn
+	// steerLanded is when each steer's frame said it landed or was taken
+	// back, by session, note id and turn, for a moment (pwcodesteers.go).
+	steerLanded map[string]time.Time
+	// queueGrace is how long a steer left in a chat's queue waits for the
+	// page to send it (pwcodesteers.go); 0 is queueGraceDefault.
+	queueGrace time.Duration
+	// queuedAt is when each chat's queue of steers was last kept.
+	queuedAt map[string]time.Time
 	// here is, by viewer, the daemon their pw code chat reached a moment
 	// ago, for the Code page's reads.
 	here map[string]pwHereAt
@@ -1281,6 +1289,15 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		return nil
 	}
 	content, attached, with := m.together(convID, msgID, own, kept)
+	// A message kept with this turn that does not go with it (one the page
+	// held, brought by a Retry of a failed message in its place, which the
+	// chat keeps after it) goes nowhere: kept as not sent, with a Retry of
+	// its own.
+	for _, id := range kept {
+		if id != msgID && !slices.Contains(with, id) {
+			m.Conv.MarkUnsentOnce(convID, id)
+		}
+	}
 	turnIDs := append(with, msgID)
 	m.Conv.SentAgain(convID, with)
 	// machine is the one a first message was to start on, which the chat
@@ -1646,6 +1663,10 @@ type pwTurn struct {
 	// pikoMsg is piko's id for the message the turn began with, as its
 	// user_message event named it ("" until then).
 	pikoMsg string
+	// heardTurn is piko's id for the turn as that event named it, where
+	// the answer that began the turn named none (under m.pw.mu): what a
+	// steer given to it is kept by.
+	heardTurn string
 }
 
 // machineID is the id Check again names the turn's machine by.
@@ -1725,6 +1746,8 @@ func (t *pwTurn) mine(ev *jsonv.Object) bool {
 }
 
 func (t *pwTurn) run(events <-chan *jsonv.Object, followErr <-chan error) {
+	// Last of all, the chat's steers not seen landing are settled.
+	defer t.m.steersAfter(t)
 	// The turn stops being followed before done is closed, so a status read
 	// as soon as the reply ends does not still say answering.
 	defer close(t.done)
@@ -1745,7 +1768,7 @@ func (t *pwTurn) run(events <-chan *jsonv.Object, followErr <-chan error) {
 		t.failed = t.lostReply(err)
 	}
 	if t.failed == "" {
-		t.failed = "the session's events ended before the reply did"
+		t.failed = "the connection to piko ended first"
 	}
 	t.afterAhead()
 	t.finish()
@@ -1775,11 +1798,40 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 	}
 	switch str("type") {
 	case "user_message":
+		if t.id == "" && str("turnId") != "" {
+			t.m.pw.mu.Lock()
+			if t.heardTurn == "" {
+				t.heardTurn = str("turnId")
+			}
+			t.m.pw.mu.Unlock()
+		}
 		// The chat's message is marked with piko's id for it, by which the
 		// session's history is read for what else the turn took.
 		if id := str("messageId"); id != "" && t.id != "" && str("turnId") == t.id && t.pikoMsg == "" && t.parent != nil {
 			t.pikoMsg = id
 			t.m.Conv.MarkPikoTurn(t.convID, *t.parent, conversations.PikoMark{Turn: t.id, Message: id})
+		}
+	case "user_note", "user_note_withdrawn":
+		// A steer landed in the turn, or was taken back: the Studio's list
+		// of steers waiting leaves it.
+		own := t.id
+		if own == "" {
+			t.m.pw.mu.Lock()
+			own = t.heardTurn
+			t.m.pw.mu.Unlock()
+		}
+		turn := str("turnId")
+		if turn == "" && str("type") == "user_note_withdrawn" {
+			turn = own
+		}
+		if t.link != nil && turn != "" && turn == own {
+			dropped := t.m.steerSeen(t.convID, t.link.Session, str("noteId"), turn)
+			// One with "before" (the message it lands ahead of) was held
+			// over from a turn of this daemon's that was stopped while it
+			// waited, under that turn: the newest of its note goes.
+			if !dropped && str("type") == "user_note" && str("before") != "" {
+				t.m.dropNewestNote(t.convID, t.link.Session, str("noteId"))
+			}
 		}
 	case "state":
 		t.m.Conv.SessionNamed(t.convID, t.link.Session, jsonv.String(jsonv.Path(ev, "state", "name")), jsonv.String(jsonv.Path(ev, "state", "autoName")))

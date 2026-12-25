@@ -64,6 +64,9 @@ type Store struct {
 
 	answering map[string]int
 	steers    map[string][]Steer
+	// pikoSteers is the chats' steers piko took and the Studio has not
+	// seen landing (pikosteers.go), nil until read.
+	pikoSteers map[string][]PikoSteer
 }
 
 // Steer is a message sent while a reply runs.
@@ -305,6 +308,33 @@ func sameAttachments(a, b json.RawMessage) bool {
 // code it was for. It stays in the chat, to be sent again.
 func (s *Store) MarkUnsent(conversationID, messageID string) {
 	s.MarkUnsentIn(conversationID, messageID, messageID)
+}
+
+// MarkUnsentOnce is MarkUnsent for a copy of a message that may have a
+// card already: an earlier message not sent with the same words and
+// attachments is named sent again as this one, so the chat offers one.
+func (s *Store) MarkUnsentOnce(conversationID, messageID string) {
+	s.MarkUnsent(conversationID, messageID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return
+	}
+	i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" && m.Unsent })
+	if i < 0 {
+		return
+	}
+	own := c.Messages[i]
+	changed := false
+	for j := range c.Messages[:i] {
+		if m := &c.Messages[j]; m.Role == "user" && m.Unsent && m.SentAgainAs == "" && !m.Dismissed && m.Text() == own.Text() && sameAttachments(m.Attachments, own.Attachments) {
+			m.SentAgainAs, changed = messageID, true
+		}
+	}
+	if changed {
+		s.persist()
+	}
 }
 
 // DismissUnsent puts away a message of the person's that was not sent:
@@ -609,6 +639,21 @@ func (s *Store) WithdrawSteer(conversationID, id string) bool {
 	return true
 }
 
+// WithdrawSteerText takes a steer with these words out of the chat's
+// queue (the first, where several have them): the session's view passed
+// it on to piko itself.
+func (s *Store) WithdrawSteerText(conversationID, text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.steers[conversationID]
+	i := slices.IndexFunc(list, func(x Steer) bool { return strings.TrimSpace(x.Text) == strings.TrimSpace(text) })
+	if i < 0 {
+		return false
+	}
+	s.steers[conversationID] = slices.Delete(slices.Clone(list), i, i+1)
+	return true
+}
+
 // QueueSteer is queueSteer.
 func (s *Store) QueueSteer(conversationID, id, text string) bool {
 	s.mu.Lock()
@@ -633,6 +678,23 @@ func (s *Store) TakeSteers(conversationID string) []Steer {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	list := s.steers[conversationID]
+	delete(s.steers, conversationID)
+	return list
+}
+
+// TakeLeftSteers is the chat's queue of steers as its last answer ends
+// (the caller's own, still counted): taken, for the caller to keep. While
+// another answer runs, the queue is that one's, and nothing is taken.
+func (s *Store) TakeLeftSteers(conversationID string) []Steer {
+	if conversationID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answering[conversationID] > 1 {
+		return nil
+	}
 	list := s.steers[conversationID]
 	delete(s.steers, conversationID)
 	return list
@@ -857,11 +919,12 @@ func (s *Store) Delete(ids map[string]bool, keep func(*Conversation) bool) []str
 		s.all = rest
 		s.persist()
 	}
-	s.mu.Unlock()
 	var out []string
 	for _, c := range gone {
 		out = append(out, c.ID)
 	}
+	s.dropPikoSteersOf(out)
+	s.mu.Unlock()
 	return out
 }
 
