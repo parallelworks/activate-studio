@@ -539,7 +539,7 @@ jobs:
               case "$f" in
                 server-go/internal/pikoinstall/*|server-go/internal/pwcode/endpoint*|server-go/internal/pwcode/peer_*|server-go/internal/pwcode/realendpoint_test.go|server-go/internal/pwcode/realendpointlong_test.go|.github/workflows/ci.yml|.github/workflows/piko-real-install.yml)
                   echo "piko's install changed: $f"; piko=true; break ;;
-                server-go/internal/chat/pwcodehistory*|server-go/internal/chat/realhistory_linux_test.go|server-go/internal/conversations/pikoturn*)
+                server-go/internal/chat/pwcodehistory*|server-go/internal/chat/realhistory_linux_test.go|server-go/internal/chat/offline_main_test.go|server-go/internal/offlinetest/*|server-go/internal/conversations/pikoturn*)
                   echo "the read of piko's history changed: $f"; piko=true; break ;;
               esac
             done <<< "$files"
