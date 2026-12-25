@@ -550,6 +550,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			added := llm.Message{Role: "user", Content: sp("I am adding this while you work; take it into account from here on: " + s.Text)}
 			if st.steerRefused || !m.steerFits(*messages, model, jsval.Len(string(sb)), added) {
 				st.steerRefused = true
+				m.Conv.RefuseSteer(st.convID, s)
 				res.event("steer_refused", reqbody.O("id", s.ID, "why", steerTooLong))
 				continue
 			}

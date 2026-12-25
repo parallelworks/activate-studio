@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -260,6 +261,31 @@ func (m *Module) keepQueued(r *http.Request, convID, msgID string) {
 	if len(left) == 0 {
 		return
 	}
+	turn, after := m.runningTurn(convID)
+	if after == "" {
+		after = msgID
+	}
+	m.keepSteers(r, convID, turn, after, left)
+}
+
+// keepRefusedSteers keeps, as the Studio assistant's reply to msgID ends,
+// the steers it refused as too long for its model, and those that waited
+// in the chat's queue behind them, as keepQueued does: the page sends them
+// after the reply, and one it did not send (it was closed or reloaded
+// first) goes into the chat as a message not sent, after the turn. After
+// Stop none is kept: the page that stopped the reply keeps them queued.
+func (m *Module) keepRefusedSteers(r *http.Request, convID, msgID string) {
+	left := m.Conv.TakeRefusedSteers(convID)
+	if len(left) == 0 || errors.Is(r.Context().Err(), context.Canceled) {
+		return
+	}
+	m.keepSteers(r, convID, "", msgID, left)
+}
+
+// keepSteers keeps steers that waited for a reply (in turn, after the
+// message after) until the page sends them, or else as messages not sent
+// (settleQueued, a moment later).
+func (m *Module) keepSteers(r *http.Request, convID, turn, after string, left []conversations.Steer) {
 	c := m.Conv.Get(convID)
 	if c == nil {
 		return
@@ -267,10 +293,6 @@ func (m *Module) keepQueued(r *http.Request, convID, msgID string) {
 	session := noSession
 	if c.PWCode != nil && c.PWCode.Session != "" {
 		session = c.PWCode.Session
-	}
-	turn, after := m.runningTurn(convID)
-	if after == "" {
-		after = msgID
 	}
 	owner := ""
 	if u := user(r); u != nil {

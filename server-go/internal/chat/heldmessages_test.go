@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -724,4 +725,105 @@ func modelAsked(t *testing.T, gw *fakeGateway) string {
 		t.Fatal("the model was asked nothing")
 	}
 	return string(gw.requests[len(gw.requests)-1])
+}
+
+// A steer the reply refused as too long goes after it from the page. Where
+// the page went first (closed, reloaded), the chat keeps it as a message
+// not sent after the turn, whole, once; where the page sent it, where the
+// person took it back, and after Stop (the page that stopped keeps it
+// queued), the chat does not.
+func TestARefusedSteerThePageDidNotSendIsKeptNotSent(t *testing.T) {
+	long := "LONG " + strings.Repeat("x ", 60000) + "END"
+	for _, tc := range []string{"page went", "page sent it", "taken back", "stopped"} {
+		t.Run(tc, func(t *testing.T) {
+			m, srv, gw, _ := newTestModule(t, map[string]string{"CHAT_MODEL_WINDOWS": `{"test-model":30000}`})
+			m.pw.mu.Lock()
+			m.pw.queueGrace = 50 * time.Millisecond
+			m.pw.mu.Unlock()
+			hold := make(chan struct{})
+			release := sync.OnceFunc(func() { close(hold) })
+			t.Cleanup(release)
+			held := text("Done.")
+			held.wait = hold
+			gw.load([]reply{text("the first reply"), held, text("Next answered.")})
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("message 1")}})
+			first := lastReplyID(t, m, "c1")
+			end := m.Conv.BeginAnswer("c1")
+			if code, out, _ := send(t, http.MethodPost, srv.URL+"/api/chat/steer", `{"conversationId":"c1","id":"q1","text":"`+long+`"}`); code != 200 || out["queued"] != true {
+				t.Fatalf("steer: %d %v", code, out)
+			}
+			done := make(chan string, 1)
+			go func() {
+				done <- post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u3", "parentMessageId": first,
+					"messages": []any{userMsg("message 1"), replyMsg("the first reply"), userMsg("message 3")}})
+			}()
+			asked := func() int {
+				gw.mu.Lock()
+				defer gw.mu.Unlock()
+				return len(gw.requests)
+			}
+			for i := 0; i < 200 && asked() < 2; i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			switch tc {
+			case "taken back":
+				if code, out, _ := send(t, http.MethodPost, srv.URL+"/api/chat/steer", `{"conversationId":"c1","id":"q1","withdraw":true}`); code != 200 || out["withdrawn"] != true {
+					t.Fatalf("withdraw: %d %v", code, out)
+				}
+			case "stopped":
+				if code, out, _ := send(t, http.MethodPost, srv.URL+"/api/chat/conversations/c1/stop", `{}`); code != 200 {
+					t.Fatalf("stop: %d %v", code, out)
+				}
+			}
+			release()
+			if sse := <-done; !strings.Contains(sse, `event: steer_refused`) {
+				t.Fatalf("not refused: %.300s", sse)
+			}
+			end()
+			if tc == "page sent it" {
+				// The page's queue after the reply: the refused one, then the
+				// turn's own.
+				queued := map[string]any{"role": "user", "content": long, "id": heldID(4), "parent_id": lastReplyID(t, m, "c1")}
+				post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u5", "parentMessageId": heldID(4),
+					"messages": []any{userMsg("message 1"), replyMsg("the first reply"), userMsg("message 3"), replyMsg("Done."), queued, userMsg("next")}})
+			}
+			time.Sleep(150 * time.Millisecond)
+			settle(m)
+			got := theirs(t, srv.URL, "c1")
+			n := 0
+			for _, s := range got {
+				if strings.HasPrefix(s, strings.TrimSpace(long)) {
+					n++
+				}
+			}
+			want := map[string]int{"page went": 1, "page sent it": 1, "taken back": 0, "stopped": 0}[tc]
+			if n != want {
+				t.Fatalf("the long message stands %d times, want %d: %q", n, want, short(got))
+			}
+			if tc == "page sent it" && got[len(got)-2] != strings.TrimSpace(long) {
+				t.Errorf("the page's copy is not the one that stands: %q", short(got))
+			}
+			if tc == "page went" {
+				last := got[len(got)-1]
+				if !strings.HasPrefix(last, strings.TrimSpace(long)+" [error: "+conversations.NotSentNote+"]") {
+					t.Errorf("not kept whole as not sent, last: %.80q ... %.200q", last, last[max(0, len(last)-200):])
+				}
+				if c := m.Conv.Get("c1"); c.Messages[len(c.Messages)-1].Text() != strings.TrimSpace(long) || !c.Messages[len(c.Messages)-1].Unsent {
+					t.Errorf("not kept whole as not sent at the chat's end")
+				}
+			}
+		})
+	}
+}
+
+// short is each message's first and last words, for a failure's message.
+func short(l []string) []string {
+	out := make([]string, len(l))
+	for i, s := range l {
+		if len(s) > 120 {
+			s = s[:40] + " ... " + s[len(s)-80:]
+		}
+		out[i] = s
+	}
+	return out
 }

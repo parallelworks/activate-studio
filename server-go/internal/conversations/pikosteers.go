@@ -193,7 +193,8 @@ func (s *Store) SteerUnsent(conversationID string, p PikoSteer) string {
 	if slices.ContainsFunc(c.Messages, func(m Message) bool { return m.ID == id }) {
 		return id
 	}
-	msg := Message{ID: id, Role: "user", Content: strp(p.Text), Timestamp: p.At, Unsent: true, UnsentIn: id, PicturesLeft: p.Pictures, Attachments: p.Attachments}
+	msg := Message{ID: id, Role: "user", Content: strp(p.Text), Timestamp: p.At, Unsent: true, UnsentIn: id, PicturesLeft: p.Pictures, Attachments: p.Attachments,
+		Queued: c.PWCode == nil && strings.HasPrefix(p.Note, QueuedNote)}
 	if msg.Timestamp == "" {
 		msg.Timestamp = iso(s.now())
 	}

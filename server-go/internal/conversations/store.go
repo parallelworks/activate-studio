@@ -36,7 +36,7 @@ const ExportDir = "chat-sessions"
 
 // NoReplyNote is NO_REPLY_NOTE.
 // NotSentNote is what a message of the person's that was not sent says,
-// once messages came after it.
+// once messages came after it, or where it waited in the chat's queue.
 const NotSentNote = "This message was not sent. Retry sends it again at the end of the chat."
 
 const NoReplyNote = "No reply was saved for this message. It was stopped or interrupted, for example by a restart of the Studio, before the assistant answered."
@@ -68,6 +68,9 @@ type Store struct {
 
 	answering map[string]int
 	steers    map[string][]Steer
+	// refused is the steers a chat's reply refused as too long for its
+	// model: the page sends them after the reply, else they are kept.
+	refused map[string][]Steer
 	// pikoSteers is the chats' steers piko took and the Studio has not
 	// seen landing (pikosteers.go), nil until read.
 	pikoSteers map[string][]PikoSteer
@@ -84,7 +87,7 @@ type Steer struct {
 // New is the store of indexBase's conversations.json.
 func New(indexBase, kbRoot string, hooks Hooks) *Store {
 	s := &Store{file: filepath.Join(indexBase, "conversations.json"), kept: filepath.Join(indexBase, keptName), kbRoot: kbRoot, hooks: hooks, now: time.Now,
-		answering: map[string]int{}, steers: map[string][]Steer{}}
+		answering: map[string]int{}, steers: map[string][]Steer{}, refused: map[string][]Steer{}}
 	s.close()
 	return s
 }
@@ -264,7 +267,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 				// Sent again (a Retry in its place): it may get there now.
 				changed := false
 				if m.Unsent {
-					m.Unsent, m.UnsentIn, m.SentAgainAs, m.Dismissed, m.Refused, m.RefusedInstall, changed = false, "", "", false, "", false, true
+					m.Unsent, m.UnsentIn, m.SentAgainAs, m.Dismissed, m.Refused, m.RefusedInstall, m.Queued, changed = false, "", "", false, "", false, false, true
 				}
 				// Edited before anything answered it: its words are the
 				// ones sent now, in its place.
@@ -654,22 +657,51 @@ func (s *Store) BeginAnswer(conversationID string) func() {
 			} else {
 				delete(s.answering, conversationID)
 				delete(s.steers, conversationID)
+				delete(s.refused, conversationID)
 			}
 		})
 	}
 }
 
-// WithdrawSteer takes back a steer the reply has not taken in.
+// WithdrawSteer takes back a steer the reply has not taken in, or one it
+// refused.
 func (s *Store) WithdrawSteer(conversationID, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list := s.steers[conversationID]
-	i := slices.IndexFunc(list, func(x Steer) bool { return x.ID == id })
-	if i < 0 {
-		return false
+	for _, queue := range []map[string][]Steer{s.steers, s.refused} {
+		list := queue[conversationID]
+		if i := slices.IndexFunc(list, func(x Steer) bool { return x.ID == id }); i >= 0 {
+			queue[conversationID] = slices.Delete(slices.Clone(list), i, i+1)
+			return true
+		}
 	}
-	s.steers[conversationID] = slices.Delete(slices.Clone(list), i, i+1)
-	return true
+	return false
+}
+
+// RefuseSteer keeps a steer the reply refused, until the reply's end.
+func (s *Store) RefuseSteer(conversationID string, steer Steer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refused[conversationID] = append(s.refused[conversationID], steer)
+}
+
+// TakeRefusedSteers is, as a reply that refused a steer ends, those it
+// refused that were not taken back, then those still in the chat's queue
+// (the reply takes none after one it refused): taken, for the caller to
+// keep. Nil where it refused none.
+func (s *Store) TakeRefusedSteers(conversationID string) []Steer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.refused[conversationID]
+	delete(s.refused, conversationID)
+	if len(list) == 0 {
+		return nil
+	}
+	if s.answering[conversationID] <= 1 {
+		list = append(list, s.steers[conversationID]...)
+		delete(s.steers, conversationID)
+	}
+	return list
 }
 
 // WithdrawSteerText takes a steer with these words out of the chat's
@@ -747,7 +779,8 @@ func (s *Store) isAnswering(id string) bool {
 // WithUnanswered is withUnanswered(c): a message of the person's that
 // nothing answered says so (NoReplyNote). In a chat the Studio answers, one
 // that was not sent says so too, with the Retry that sends it at the end
-// of the chat (NotSentNote), once messages came after it; one sent again
+// of the chat (NotSentNote), once messages came after it or where it
+// waited in the chat's queue (Queued); one sent again
 // so is marked NotSent, with no error: its copy at the end is the one that
 // counts. One the Studio refused before it kept its turn, with nothing
 // after it, says why (Refused) in place of NoReplyNote, flagged Install
@@ -784,7 +817,7 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 			// Refused before its turn was kept: why, as the page was told.
 			return m.Refused, false
 		}
-		if !parents[m.ID] && !(m.Unsent && studios && heldBehind(m)) {
+		if !parents[m.ID] && !(m.Unsent && studios && (heldBehind(m) || m.Queued)) {
 			return NoReplyNote, false
 		}
 		if m.Unsent && studios {

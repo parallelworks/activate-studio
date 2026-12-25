@@ -151,15 +151,19 @@ describe('messages queued while a reply runs go to it in the order sent', () => 
     posts[1].answer(true); await flush()
     refused('q3', 'Too long for the reply.')
     view.rerender(<SteerBridge />); await flush()
-    // message 4 waits with them, and none leaves the queue.
-    expect(steers()).toEqual(['message 2', 'message 3'])
+    // message 4 is posted too, so that the server holds it with them; the
+    // reply refuses it as well, and none leaves the queue.
+    expect(steers()).toEqual(['message 2', 'message 3', 'message 4'])
+    posts[2].answer(true); await flush()
+    refused('q4', 'Too long for the reply.')
     expect(chat.removed).toEqual([])
     expect(chat.queued.map(q => q.content)).toEqual(['message 2', 'message 3', 'message 4'])
     expect(said).toEqual(['Too long for the reply.'])
-    // Taken out of the queue later, it is not taken back from the reply: it is not there.
+    // Taken out of the queue while the reply runs, it is taken back from
+    // the server, which would otherwise keep it.
     chat.queued = chat.queued.filter(q => q.id !== 'q2')
     view.rerender(<SteerBridge />); await flush()
-    expect(posts.filter(p => p.body.withdraw)).toHaveLength(0)
+    expect(posts.filter(p => p.body.withdraw).map(p => p.body.id)).toEqual(['q2'])
   })
 
   it('says the Studio\'s own words where the server gave none', async () => {
