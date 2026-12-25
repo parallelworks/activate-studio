@@ -103,6 +103,40 @@ func idsAsMainStill(body []byte) string {
 	return string(out)
 }
 
+// idsAsMainSince are answers changed on purpose after BASE: the recording,
+// which runs at BASE, writes each route's answer there with the old words
+// replaced by the new, so the route is compared with what it says now and
+// the rest of its answer stays BASE's. Only the recording replaces them: a
+// route that says the old words now answers otherwise than recorded.
+var idsAsMainSince = []struct {
+	signin   bool
+	routes   []string
+	was, now string
+}{
+	// With no sign-in, piko's refusal says what is wrong with piko on this
+	// computer, where it asked for a sign-in before: pw is not there (the
+	// test's PW_CLI names a file that does not exist, so no pw on the
+	// computer that runs it is found).
+	{false, []string{"GET /api/chat/pwcode/start/library", "POST /api/chat/pwcode/continue"},
+		"piko needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts.", "piko is not installed on this computer."},
+}
+
+// idsAsMainChanged is b, route's answer, as recorded: with the words
+// idsAsMainSince changed since BASE replaced.
+func idsAsMainChanged(signin bool, route, b string) string {
+	for _, c := range idsAsMainSince {
+		if c.signin != signin {
+			continue
+		}
+		for _, r := range c.routes {
+			if r == route {
+				b = strings.ReplaceAll(b, c.was, c.now)
+			}
+		}
+	}
+	return b
+}
+
 var idsAsMainRef = regexp.MustCompile(`\(ref [a-z0-9]+\)`)
 
 // idsAsMainGap is an index's absence as a query says it, in its error, its
@@ -254,6 +288,9 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 				var e struct{ Error string }
 				json.Unmarshal(rec.Body.Bytes(), &e)
 				b = norm(e.Error)
+			}
+			if mode == "record" {
+				b = idsAsMainChanged(signin, route, b)
 			}
 			line := fmt.Sprintf("%v|%s|%s %s|%q|%d|%s|%q", signin, who, m, u, body, rec.Code, rec.Header().Get("Content-Type"), b)
 			fmt.Fprintln(full, line)
