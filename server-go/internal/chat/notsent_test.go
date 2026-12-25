@@ -451,3 +451,50 @@ func TestEveryChatShowsARetriedMessageOnce(t *testing.T) {
 	theirsID := m.Conv.CreateWith(nil, "ada", chat(), link()).ID
 	check("another's", read("bob", theirsID))
 }
+
+// A message no reply was saved for (the Studio stopped as it was answered)
+// is not kept as not sent. Its Retry, with messages after it, is a copy at
+// the end of the chat, which stands for it from then on: the chat, its
+// saved copy and the model have the message once. A page that does not
+// name the message it retries leaves the record as it was.
+func TestARetryOfAMessageNoReplyWasSavedForStandsOnce(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		t.Run(fmt.Sprintf("named %v", named), func(t *testing.T) {
+			m, srv, gw, _ := newTestModule(t, nil)
+			gw.load([]reply{text("hello answered"), text("bravo answered"), text("alpha answered"), text("continue answered")})
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("hello first")}})
+			r1 := lastReplyID(t, m, "c1")
+			// Kept, then the Studio stopped before any reply.
+			m.Conv.RecordUserTurnWith("c1", "u2", "alpha one", &r1, "", nil)
+			if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "hello first|alpha one [error: "+conversations.NoReplyNote+"]" {
+				t.Fatalf("cut: %q", got)
+			}
+			before := []any{hist("hello first", "u1"), replyMsg("hello answered"), hist("alpha one", "u2")}
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u3", "parentMessageId": "u2",
+				"messages": append(slices.Clone(before), userMsg("bravo two"))})
+			r3 := lastReplyID(t, m, "c1")
+			retry := map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u4", "parentMessageId": r3,
+				"messages": append(slices.Clone(before), hist("bravo two", "u3"), replyMsg("bravo answered"), userMsg("alpha one"))}
+			if named {
+				retry["retryOf"] = "u2"
+			}
+			post(t, srv.URL, retry)
+			r4 := lastReplyID(t, m, "c1")
+			post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u5", "parentMessageId": r4,
+				"messages": append(slices.Clone(before), hist("bravo two", "u3"), replyMsg("bravo answered"), hist("alpha one", "u4"), replyMsg("alpha answered"), userMsg("continue"))})
+			want, told, saved := "hello first|bravo two|alpha one|continue", "hello first|bravo two|alpha one|continue", 1
+			if !named {
+				want, told, saved = "hello first|alpha one|bravo two|alpha one|continue", "hello first|alpha one|bravo two|alpha one|continue", 2
+			}
+			if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != want {
+				t.Errorf("read back: %q", got)
+			}
+			if got := asked(t, gw); strings.Join(got, "|") != told {
+				t.Errorf("the model was told: %q", got)
+			}
+			if n := strings.Count(conversations.Transcript(m.Conv.Get("c1")), "alpha one\n"); n != saved {
+				t.Errorf("the saved copy has it %d times", n)
+			}
+		})
+	}
+}

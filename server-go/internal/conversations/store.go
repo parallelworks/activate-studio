@@ -303,6 +303,36 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 	s.persist()
 }
 
+// RetriedAs keeps that the message of the person's id was sent again as
+// the message as, at the end of the chat, by its Retry: it is marked as
+// not sent with its copy named (SentAgainAs), as a message not sent whose
+// Retry sent it at the end is, so the chat, its copies and the model have
+// the copy alone. Only a message with the copy's words and attachments
+// that no reply with words answers is marked; one that names a copy
+// already keeps it.
+func (s *Store) RetriedAs(conversationID, id, as string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return
+	}
+	i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == id && m.Role == "user" })
+	j := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == as && m.Role == "user" })
+	if i < 0 || j < 0 || i == j {
+		return
+	}
+	m, copied := &c.Messages[i], c.Messages[j]
+	replied := slices.ContainsFunc(c.Messages, func(x Message) bool {
+		return x.Role == "assistant" && x.ParentID != nil && *x.ParentID == id && x.Text() != ""
+	})
+	if replied || m.SentAgainAs != "" || m.Text() != copied.Text() || !sameAttachments(m.Attachments, copied.Attachments) {
+		return
+	}
+	m.Unsent, m.SentAgainAs, m.Queued = true, as, false
+	s.persist()
+}
+
 // dropQueued takes out of c the first message kept as not sent from the
 // chat's queue (Queued) with these words and files: the page sent it after
 // all (it was on another chat as the reply ended), or its Retry did, so it

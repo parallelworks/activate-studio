@@ -79,6 +79,9 @@ func (m *Module) recordTurn(r *http.Request, convID string, body *streamBody, ow
 	ownID := deref(body.UserMessageID)
 	kept, parent := m.Conv.RecordSent(convID, ownID, own.content, body.ParentMessageID, sent, afterReply, owner)
 	m.Conv.RecordUserTurnWith(convID, ownID, own.content, parent, owner, m.attachmentRefs(r, own.attached))
+	if again := deref(body.RetryOf); again != "" && ownID != "" && again != ownID {
+		m.Conv.RetriedAs(convID, again, ownID)
+	}
 	return own, kept
 }
 

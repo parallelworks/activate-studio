@@ -120,6 +120,7 @@ func (rt *Routes) FindOwn(id string, who Who) (*Conversation, error) {
 }
 
 // Summary is summary(c); own says whether the person it is for may change it.
+// Its count leaves out what the chat does not show (againOut).
 func Summary(c *Conversation, own bool) *jsonobj.Object {
 	o := reqbody.O("id", c.ID)
 	if c.Title != nil {
@@ -130,7 +131,7 @@ func Summary(c *Conversation, own bool) *jsonobj.Object {
 		owner = *c.Owner
 	}
 	reqbody.Put(o, "owner", owner)
-	reqbody.Put(o, "messageCount", len(c.Messages))
+	reqbody.Put(o, "messageCount", len(c.Messages)-len(againOut(c)))
 	reqbody.Put(o, "createdAt", c.CreatedAt)
 	reqbody.Put(o, "updatedAt", c.UpdatedAt)
 	reqbody.Put(o, "isOwner", own)

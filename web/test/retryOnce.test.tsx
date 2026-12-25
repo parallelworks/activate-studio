@@ -12,7 +12,7 @@ vi.hoisted(() => {
 const now = new Date().toISOString()
 const navigation = { toConversation: () => {}, toNewChat: () => {} }
 const user = { id: 'alex', username: 'alex', name: 'Alex' }
-interface Sent { messages: { role: string; content: string | null; attachment_ids?: string[]; history_id?: string }[]; userMessageId: string; parentMessageId: string | null }
+interface Sent { messages: { role: string; content: string | null; attachment_ids?: string[]; history_id?: string }[]; userMessageId: string; parentMessageId: string | null; retryOf?: string }
 
 /** A chat whose model answers every turn; sent is each turn's request. */
 function chat(messages: ChatMessage[]) {
@@ -46,7 +46,7 @@ const ids = (s: Sent) => s.messages.filter(m => m.role === 'user').map(m => m.hi
 afterEach(cleanup)
 
 describe('Retry of a message that was not sent', () => {
-  it('with messages after it: sends it once at the end, and marks the one in place as not sent', async () => {
+  it('with messages after it: sends it once at the end, as the copy that stands for it, and it leaves its place', async () => {
     const sent = chat([
       msg('f', 'user', 'fail-me alpha', null, { error: failed }),
       msg('b', 'user', 'bravo after it', 'f'),
@@ -54,14 +54,17 @@ describe('Retry of a message that was not sent', () => {
     ])
     fireEvent.click(await screen.findByRole('button', { name: /Retry/ }))
     await waitFor(() => expect(sent).toHaveLength(1))
-    // The one in place goes with its id, by which the server leaves it out.
-    expect(theirs(sent[0])).toEqual(['fail-me alpha', 'bravo after it', 'fail-me alpha'])
-    expect(ids(sent[0])).toEqual(['f', 'b', undefined])
+    // The server keeps that the copy stands for it, by its id.
+    expect(theirs(sent[0])).toEqual(['bravo after it', 'fail-me alpha'])
+    expect(ids(sent[0])).toEqual(['b', undefined])
+    expect(sent[0].retryOf).toBe('f')
     expect(sent[0].userMessageId).not.toBe('f')
     expect(sent[0].parentMessageId).toBe('rb')
-    const mark = await screen.findByRole('note')
-    expect(mark.textContent).toBe('Not sent. It was sent again at the end of the chat.')
-    expect(mark.tabIndex).toBe(0)
+    // Shown once, at the end, as the chat read again shows it.
+    await waitFor(() => expect(screen.getAllByText('fail-me alpha')).toHaveLength(1))
+    const texts = screen.getAllByText(/fail-me alpha|bravo after it/).map(e => e.textContent)
+    expect(texts).toEqual(['bravo after it', 'fail-me alpha'])
+    expect(screen.queryByRole('note')).toBeNull()
     expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull()
     expect(screen.queryByText(failed)).toBeNull()
   })
