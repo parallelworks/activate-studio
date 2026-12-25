@@ -1187,7 +1187,7 @@ func pwFresh(created string) bool {
 // person's new message: every earlier turn for a new session, else those
 // after its last reply.
 func pwcodeContext(c *conversations.Conversation, fresh bool, current ...string) string {
-	return contextBetween(c, contextAfter(c, fresh), "", current...)
+	return contextBetween(c, forPiko, contextAfter(c, fresh), "", current...)
 }
 
 // contextAfter is the id of the last message the session has seen, "" for
@@ -1202,9 +1202,18 @@ func contextAfter(c *conversations.Conversation, fresh bool) string {
 	return c.PWCode.LastMessage
 }
 
+// recapReader is who reads a recap: the chat's piko session, or an outside
+// harness (harnessText).
+type recapReader int
+
+const (
+	forPiko recapReader = iota
+	forHarness
+)
+
 // contextBetween is pwcodeContext for the messages after one, up to
-// another ("" for all there are).
-func contextBetween(c *conversations.Conversation, after, upto string, current ...string) string {
+// another ("" for all there are), as the reader is to hear them.
+func contextBetween(c *conversations.Conversation, reader recapReader, after, upto string, current ...string) string {
 	msgs := c.Messages
 	at := func(id string) int {
 		return slices.IndexFunc(msgs, func(mm conversations.Message) bool { return mm.ID == id })
@@ -1225,11 +1234,22 @@ func contextBetween(c *conversations.Conversation, after, upto string, current .
 		if slices.Contains(current, mm.ID) || mm.Unsent || mm.Content == nil || strings.TrimSpace(*mm.Content) == "" || strings.HasPrefix(mm.ID, "note-engine-") {
 			continue
 		}
+		// A message of the person's that is part of one of the session's
+		// turns (a steer it took, or another message its history gave the
+		// chat) is one the session has, wherever it stands now: as a turn
+		// ends, the chat has it before it notes the session saw it. A
+		// harness has not seen it.
+		if reader == forPiko && start > 0 && mm.Role == "user" && mm.PikoTurn != "" {
+			continue
+		}
 		who := "The person"
 		if mm.Role == "assistant" {
 			who = "The Studio"
 			if mm.Model != nil && conversations.PikoReply(*mm.Model) {
 				who = "You, in an earlier session"
+				if reader == forHarness {
+					who = "piko"
+				}
 			} else if mm.Model != nil && strings.HasPrefix(mm.ID, harnessReplyPrefix) {
 				who, _, _ = strings.Cut(*mm.Model, " · ")
 			}
@@ -2088,10 +2108,16 @@ func (t *pwTurn) finish() {
 	if last != nil {
 		parent = last
 	}
+	if turnSettling != nil {
+		turnSettling(t.convID, "filled")
+	}
 	m.Conv.RecordReply(t.convID, conversations.Message{
 		ID: messageID, Role: "assistant", Content: sp(content), ParentID: parent, Timestamp: nowISO(),
 		Model: sp(shown), HasModel: true, Reasoning: reasoning, Parts: t.parts, FinishReason: finish,
 	})
+	if turnSettling != nil {
+		turnSettling(t.convID, "recorded")
+	}
 	m.Conv.UpdatePWCode(t.convID, t.link.Session, func(l *conversations.PWCodeLink) {
 		l.LastMessage = messageID
 		// The reply is the chat's last message, and the chat lacks
@@ -2108,6 +2134,11 @@ func (t *pwTurn) finish() {
 		t.res.end()
 	}
 }
+
+// turnSettling, set by tests only, is called as a turn's end puts its
+// messages in the chat ("filled") and records its reply ("recorded"),
+// before the chat says the session has seen them.
+var turnSettling func(convID, stage string)
 
 // sliceRunes is s cut to n runes.
 func sliceRunes(s string, n int) string {
