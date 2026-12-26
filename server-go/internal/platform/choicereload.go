@@ -33,13 +33,18 @@ func (p *Platform) markChoiceRead() { choiceStamps.Store(p, p.choiceStampNow()) 
 func (p *Platform) rereadChoice() {
 	now := p.choiceStampNow()
 	prev, seen := choiceStamps.Swap(p, now)
-	if !seen || prev.(choiceStamp) == now {
+	p.mu.Lock()
+	notRead := p.choiceUnread != ""
+	p.mu.Unlock()
+	// One not read is read again each time: a mode put right does not
+	// change the stamp.
+	if !notRead && (!seen || prev.(choiceStamp) == now) {
 		return
 	}
-	c, stopped := p.loadChoice()
+	c, stopped, why := p.loadChoice()
 	p.mu.Lock()
 	moved := p.chosen != c || p.stopped != stopped
-	p.chosen, p.stopped = c, stopped
+	p.chosen, p.stopped, p.choiceUnread = c, stopped, why
 	p.mu.Unlock()
 	if moved {
 		p.reach.reset()

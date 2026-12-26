@@ -354,6 +354,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   /** Why this person may not change the Studio's settings (GET
    *  /api/settings): on a Studio with sign-in, all but its administrators. */
   const [locked, setLocked] = useState<string | undefined>()
+  // The settings file could not be read: why, for its administrators.
+  const [unreadNote, setUnreadNote] = useState<string | undefined>()
   const [toolsApproved, setToolsApproved] = useState(true)
   // STUDIO_CUSTOM_TOOLS=0: no custom tool runs, and none can be added or changed.
   const [toolsOff, setToolsOff] = useState(false)
@@ -499,7 +501,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
     setTheme(null)
     fetch('/api/settings').then(r => r.json())
       .then(d => { setSavedUrsa(d.effective.ursaPreview ? d.effective.ursaDashboard ?? '' : null); return d })
-      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedEmbedPreview(!!d.effective.embedEndpointPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
+      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedEmbedPreview(!!d.effective.embedEndpointPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setUnreadNote(d.unread || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
       .catch(() => setNote('Could not load settings.'))
     fetch('/api/setup/status').then(r => r.json()).then(d => { setSetupAvailable(!!d?.standalone); setBranding(d?.branding ?? null) })
       .catch(() => {}).finally(() => setSetupKnown(true))
@@ -688,6 +690,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   repository. Model credentials stay in the environment (see docs/CUSTOMIZATION.md).
                 </p>
               )}
+              {unreadNote && <Callout tone="warning">{unreadNote}</Callout>}
               <Tabs label="General settings" items={[...tabs]} value={tab} onValueChange={v => goSection(v)} className="settings-tabs">
                 <TabPanel value="appearance">
                   <p className="muted view-sub">Saved as you change them, apart from the classification banner, which has its own Save.</p>

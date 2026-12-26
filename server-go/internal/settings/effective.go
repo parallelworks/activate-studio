@@ -326,7 +326,38 @@ func (s *Store) envOr(k, d string) string {
 
 // Effective is effectiveSettings(): saved settings over environment
 // defaults.
-func (s *Store) Effective() Effective { return s.EffectiveOf(s.Saved()) }
+func (s *Store) Effective() Effective {
+	e := s.EffectiveOf(s.Saved())
+	s.mu.Lock()
+	closed := s.closed()
+	s.mu.Unlock()
+	if closed && s.authEnabled {
+		e = closedWhileUnread(e)
+	}
+	return e
+}
+
+// ToolsAdminsTurnOff is the names of the tools an administrator can turn
+// off in Settings (internal/chat sets it).
+var ToolsAdminsTurnOff func() []string
+
+// closedWhileUnread is e on a Studio people sign in to whose settings file
+// was not read this run: what an administrator may have closed is closed,
+// since the file may say so. Only administrators add and change files in
+// the shared library; the tools they can turn off are off; delegation, the
+// Studio's MCP server and coding-agent accounts are off; updates install
+// only when someone installs one. Personal keys stay as the environment
+// says, so the assistant still answers.
+func closedWhileUnread(e Effective) Effective {
+	e.MainLibraryAdders, e.MainLibraryEditors = "admins", "admins"
+	if ToolsAdminsTurnOff != nil {
+		e.DisabledTools = ToolsAdminsTurnOff()
+	}
+	e.DelegationEnabled, e.McpEnabled = false, false
+	e.ClaudeCodeAccounts = "off"
+	e.Updates.Install = "manual"
+	return e
+}
 
 // DefaultVoiceService is the voice service's address when neither
 // Settings nor VOICE_SERVICE_URL name one: Speakrail's page port on this

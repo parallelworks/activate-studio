@@ -41,6 +41,10 @@ func (c *Core) getSettings(w http.ResponseWriter, r *http.Request) error {
 	if locked != "" {
 		o.SetValue("locked", locked)
 	}
+	// A settings file not read, for those who may change the settings.
+	if why := c.a.Settings.Unread(); why != "" && locked == "" {
+		o.SetValue("unread", c.settingsUnread(why))
+	}
 	// Whether the saved custom tools may run (settings.CustomToolsApproved).
 	o.SetValue("customToolsApproved", c.a.Settings.CustomToolsApproved(c.a.Settings.Effective()))
 	if c.a.Settings.CustomToolsOff() {
@@ -51,6 +55,19 @@ func (c *Core) getSettings(w http.ResponseWriter, r *http.Request) error {
 	defer stop()
 	o.SetValue("iconProblems", c.IconProblems(ctx, true))
 	return ok(w, o)
+}
+
+// settingsUnread is the sentence Settings shows its administrators while
+// the settings file is not read: which file, why, and what holds meanwhile.
+func (c *Core) settingsUnread(why string) string {
+	now := "the settings read before stay in use"
+	if c.a.Settings.Closed() {
+		now = "the settings show as the deployment sets them"
+		if c.a.Cfg.AuthEnabled() {
+			now += ", and what an administrator may have closed is closed (adding and changing files in the shared library, the tools, delegation, MCP access and coding-agent accounts)"
+		}
+	}
+	return "The settings file " + c.a.Settings.File() + " could not be read (" + why + "): " + now + ", and nothing is saved over it until the Studio's account can read it. Make it readable, or repair it."
 }
 
 // SettingsAdminOnly is the refusal of a change to the Studio's settings to

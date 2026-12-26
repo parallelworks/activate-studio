@@ -635,6 +635,8 @@ On a computer of its own, Studio opens with a short setup. **Skip this step** mo
 
 On a Studio with sign-in, settings belong to the administrators: the deployment's owner and the accounts they name. Everyone else sees them read only, with that reason at the top. The theme you pick, your sidebar width, your own accounts and keys, and your own libraries stay yours.
 
+Where the Studio cannot read its settings file (its permissions, another owner, a disk error, or a file that is not JSON), it never saves over it: a change says so and names the file, and Settings tells its administrators which file and why. On a Studio with sign-in, until the file can be read, only administrators add and change files in the shared library, and the tools an administrator can turn off, delegation, MCP access and coding-agent accounts are off. A file that goes bad while the Studio runs leaves the settings read before in use.
+
 ## Signing in
 
 A Studio may ask you to sign in with your organization's account, and then takes you to the page you were on. Your name at the bottom of the navigation shows what the sign-in says, with **Sign out**, which ends your session here and not your organization's. Inside ACTIVATE's session view, **Sign in** opens a new tab; keep using Studio there.
@@ -654,7 +656,7 @@ When a change goes through ACTIVATE's session view and the Studio takes too long
 For ACTIVATE, choose how you sign in:
 
 - **Sign in with ACTIVATE** (a Studio several people use): a code to approve on the platform. Studio keeps it for you alone and renews it until **Sign out**. If the platform stops accepting it, or it cannot be renewed, **ACTIVATE** says **Sign in again**, and so does each page that needs it; click **Sign in again** and approve a new code.
-- **pw CLI on this computer** (a Studio of one): the platforms the pw CLI is signed in to; **Use** picks one, and **Follow the pw CLI's current context** follows it. **Stop using the pw CLI** makes Studio read none of this computer's ACTIVATE sign-ins and never signs the CLI out; **Use it again** turns it back on.
+- **pw CLI on this computer** (a Studio of one): the platforms the pw CLI is signed in to; **Use** picks one, and **Follow the pw CLI's current context** follows it. **Stop using the pw CLI** makes Studio read none of this computer's ACTIVATE sign-ins and never signs the CLI out; **Use it again** turns it back on. Where the Studio cannot read that choice, it uses none of them until it can.
 - **ACTIVATE API key**: a token or key from your account, for models and the platform. The host is the platform's own, such as `platform.example.com`; an address with a path is an endpoint, and **Use as an endpoint** moves it there.
 
 On a Studio several people use, every ACTIVATE part runs as you, so workflows never run under someone else's account. Without a sign-in no part runs; only models set by the administrator for everyone are shared, shown as **From the administrator's endpoint**. **Subscriptions through ACTIVATE** connects a ChatGPT plan or GitHub Copilot.

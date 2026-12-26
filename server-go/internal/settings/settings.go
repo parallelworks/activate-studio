@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Store is one settings file.
@@ -39,6 +40,12 @@ type Store struct {
 	saved map[string]json.RawMessage
 	// obj is saved with the file's key order.
 	obj *jsonobj.Object
+	// guard keeps whether the file as it is now was read: nothing is
+	// written over one that was not (internal/unread), not JSON included,
+	// since a fresh file would open what an administrator closed.
+	guard *unread.Guard
+	// read: the file was read this run, so a later bad read keeps it.
+	read bool
 }
 
 // Open is the settings of indexBase. lookup is os.LookupEnv in the server
@@ -48,8 +55,34 @@ func Open(indexBase, kbRoot string, authEnabled bool, lookup func(string) (strin
 		lookup = os.LookupEnv
 	}
 	env := func(k string) string { v, _ := lookup(k); return v }
-	return &Store{file: filepath.Join(indexBase, "settings.json"), env: env, lookup: lookup, kbRoot: kbRoot, authEnabled: authEnabled}
+	file := filepath.Join(indexBase, "settings.json")
+	return &Store{file: file, env: env, lookup: lookup, kbRoot: kbRoot, authEnabled: authEnabled,
+		guard: &unread.Guard{IndexBase: indexBase, File: file, Refuse: true}}
 }
+
+// SetLog is where the store says that its file could not be read.
+func (s *Store) SetLog(log func(string)) { s.guard.Log = log }
+
+// Unread is why the settings file is not read now, "" while it is: an
+// administrator is told so in Settings.
+func (s *Store) Unread() string {
+	s.Saved()
+	return s.guard.Why()
+}
+
+// Closed: the settings file was never read this run, so on a Studio people
+// sign in to what an administrator may have closed is closed
+// (closedWhileUnread).
+func (s *Store) Closed() bool {
+	s.Saved()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed()
+}
+
+// closed: the file was never read this run, so the settings are not known.
+// Call with mu.
+func (s *Store) closed() bool { return !s.read && s.guard.Bad() != nil }
 
 // File is the settings file's path.
 func (s *Store) File() string { return s.file }
@@ -68,23 +101,37 @@ func (s *Store) Saved() map[string]json.RawMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stamp := stampOf(s.file)
-	if s.saved != nil && stamp == s.stamp {
+	// One not read is read again each time: a mode put right does not
+	// change the stamp.
+	if s.saved != nil && stamp == s.stamp && s.guard.Bad() == nil {
 		return s.saved
 	}
-	b, err := os.ReadFile(s.file)
+	b, err := s.guard.Read()
 	var m map[string]json.RawMessage
 	var o *jsonobj.Object
-	if err == nil {
+	if err == nil && b != nil {
 		err = json.Unmarshal(b, &m)
+		if err == nil {
+			o, err = jsonobj.Parse(b)
+		}
+		if err == nil && m == nil {
+			err = fmt.Errorf("null")
+		}
+		if err != nil {
+			err = s.guard.NotJSON(err)
+		} else {
+			s.guard.Good()
+			s.read = true
+		}
 	}
-	if err == nil {
-		o, err = jsonobj.Parse(b)
-	}
-	if err != nil || m == nil {
-		// Half written or unreadable: keep the last good read, else nothing.
-		if stamp != "none" && s.saved != nil {
+	if err != nil {
+		// Unreadable, or not JSON: the last good read stays, else nothing.
+		if s.saved != nil && s.read {
 			return s.saved
 		}
+		m, o = map[string]json.RawMessage{}, jsonobj.New()
+	} else if m == nil {
+		// None: a fresh Studio.
 		m, o = map[string]json.RawMessage{}, jsonobj.New()
 	}
 	s.saved, s.obj, s.stamp = m, o, stamp
@@ -106,6 +153,11 @@ func (s *Store) SavedObject() *jsonobj.Object {
 // WriteObject writes the settings whole, as writeSettingsFile does:
 // JSON.stringify(next, null, 1), to a temporary file renamed over the old.
 func (s *Store) WriteObject(next *jsonobj.Object) error {
+	// Never over a file the Studio did not read.
+	s.Saved()
+	if err := s.guard.Bad(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(s.file), 0o755); err != nil {
 		return err
 	}
@@ -126,7 +178,7 @@ func (s *Store) WriteObject(next *jsonobj.Object) error {
 		m[k] = next.Get(k)
 	}
 	s.mu.Lock()
-	s.saved, s.obj, s.stamp = m, next.Clone(), stampOf(s.file)
+	s.saved, s.obj, s.stamp, s.read = m, next.Clone(), stampOf(s.file), true
 	s.mu.Unlock()
 	return nil
 }

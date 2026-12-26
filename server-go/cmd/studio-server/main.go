@@ -238,6 +238,9 @@ func identityFront(cfg config.Config, log *slog.Logger) (*auth.Front, map[string
 		if store, err = auth.NewSessionStore(cfg.IndexBase); err != nil {
 			return nil, nil, err
 		}
+		if store.Unread != "" {
+			log.Warn(store.Unread)
+		}
 	}
 	var h *auth.Handoff
 	if cfg.AuthEnabled() {
