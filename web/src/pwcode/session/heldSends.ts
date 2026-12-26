@@ -210,6 +210,11 @@ type Said = 'sent' | 'kept' | 'none' | 'going'
  *  it is asked about again. */
 const GOING_MS = 3000
 
+/** When an ask the Studio did not answer (it restarts, say) is asked
+ *  again, each a while after the last; then no more until the chat opens
+ *  again. */
+const ASK_AGAIN_MS = [3000, 10_000, 30_000, 60_000, 120_000]
+
 type Said2 = { role?: string; content?: unknown; historyIndex?: number }
 type Seen = {
   messages?: readonly Said2[]
@@ -383,11 +388,18 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
     }
     decide.current()
   }
-  const asked = async (run: Run, sends: HeldSend[], again: boolean) => {
+  const asked = async (run: Run, sends: HeldSend[], again: boolean, tries = 0) => {
     if (!chat || !sends.length) return
     const answer = await ask(chat, sends)
     if (run.off) return
-    if (!answer) { for (const e of sends) deciding.delete(e.sendId); return }
+    if (!answer) {
+      // Not answered: asked again a while later, then as the chat opens next.
+      const wait = ASK_AGAIN_MS[tries]
+      if (wait === undefined) { for (const e of sends) deciding.delete(e.sendId); return }
+      const timer = setTimeout(() => { run.timers.delete(timer); if (!run.off) void asked(run, sends, again, tries + 1) }, wait)
+      run.timers.add(timer)
+      return
+    }
     settle(run, sends, answer, again)
   }
   const decide = useRef<() => void>(() => {})

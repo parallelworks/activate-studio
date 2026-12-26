@@ -47,6 +47,10 @@ let queuedInPiko: string[]
 /** What the chat keeps of each name once it was asked (then asked again). */
 let keptNext: Record<string, string>
 let asked: string[]
+/** How many asks the Studio fails next (it restarts, say), and which ask
+ *  (by its number) it fails. */
+let failAsks: number
+let failAsk: number
 /** Each test's own chat. */
 let chatN = 0
 let CHAT = 'c1'
@@ -79,7 +83,7 @@ class FakeSocket extends EventTarget {
 let release: () => void
 
 function studio() {
-  answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; feedOpens = true; release = () => {}
+  answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; feedOpens = true; release = () => {}
   vi.stubGlobal('WebSocket', FakeSocket)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
@@ -105,6 +109,7 @@ function studio() {
         return json({ turnId: `t${got.length + 1}`, queued: false })
       case `/api/chat/pwcode/${CHAT}/sends`:
         asked.push(url.searchParams.get('ids') ?? '')
+        if (failAsks > 0 || asked.length === failAsk) { failAsks = Math.max(0, failAsks - 1); return json({ title: 'Bad Gateway', status: 502 }, 502) }
         try { return json(Object.fromEntries((url.searchParams.get('ids') ?? '').split(',').map(id => [id, kept[id] ?? 'none']))) } finally { kept = { ...kept, ...keptNext }; keptNext = {} }
       case `/api/chat/conversations/${CHAT}`: return json({ id: CHAT, title: 't', pwcode: { session: 's1' }, messages: [] })
       case '/api/code/machines/studio/sessions/s1/palette': return json({ commands: [{ name: 'help' }], prompts: [], notListed: [] })
@@ -406,6 +411,36 @@ describe('a message from a piko chat whose page goes before its send ends', () =
     expect(box().value).toBe('only once please')
     expect(said(NOT_SENT)).toBe(1)
     page.unmount()
+  })
+
+  it('is asked about again, a while later, where the ask before its words go back fails', async () => {
+    // Nothing kept; piko looked at, then the ask before the words go back
+    // fails (the Studio restarting): asked again by itself.
+    left({ sendId: 'f-1', text: 'ask me again', landed: true })
+    failAsk = 2
+    await open()
+    await waitFor(() => expect(box().value).toBe('ask me again'), { timeout: 10000 })
+    expect(said(NOT_SENT)).toBe(1)
+    expect(asked.length).toBe(3)
+  })
+
+  it('stops asking a while after the Studio does not answer, and keeps the words in the line', async () => {
+    left({ sendId: 'f-2', text: 'never answered', landed: false })
+    failAsks = 1000
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await open()
+      for (let i = 0; i < 40; i++) await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      const n = asked.length
+      expect(n).toBeGreaterThan(2)
+      expect(n).toBeLessThan(10)
+      for (let i = 0; i < 20; i++) await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(asked.length).toBe(n)
+      expect(box().value).toBe('')
+      expect(held()).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('of another chat is left for that chat', async () => {
