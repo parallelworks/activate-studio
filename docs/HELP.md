@@ -89,7 +89,7 @@ Signing in with ACTIVATE adds piko, workflows, desktops, and libraries and model
 
 - **macOS:** opened from its disk image, the app offers to install itself in `~/Applications`, where it updates itself. See [MACOS.md](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
 - **Windows:** `ACTIVATE-Studio-Setup.exe`, from the [Windows release](https://github.com/parallelworks/activate-studio/releases/tag/windows), installs it for you alone, with no administrator rights. See [WINDOWS-NATIVE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/WINDOWS-NATIVE.md), or [WINDOWS.md](https://github.com/parallelworks/activate-studio/blob/main/docs/WINDOWS.md) for the Linux app in WSL2.
-- **Linux:** `install.sh` installs it for you alone, and a `.deb` or `.rpm` package for everyone. See [LINUX-APP.md](https://github.com/parallelworks/activate-studio/blob/main/docs/LINUX-APP.md).
+- **Linux:** `install.sh`, in the archive on the [Linux release](https://github.com/parallelworks/activate-studio/releases/tag/linux), installs it for you alone. See [LINUX-APP.md](https://github.com/parallelworks/activate-studio/blob/main/docs/LINUX-APP.md).
 
 On macOS, a folder in Desktop, Documents, Downloads or iCloud Drive, or on a removable or network disk, is read once you allow it in **System Settings**, **Privacy & Security**, **Files and Folders**. Until then the Studio indexes the rest and names what it could not read.
 
