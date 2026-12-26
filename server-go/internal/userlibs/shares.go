@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/writehelper"
 )
 
@@ -90,23 +91,42 @@ type clusterIdent struct {
 
 func (m *Module) sharesFile() string { return filepath.Join(m.IndexBase, "shares.json") }
 
+// loadShares is the registry, none where it cannot be read: for what
+// lists or finds a share. What opens or closes a folder, or changes the
+// registry, reads it with sharesForChange.
 func (m *Module) loadShares() []Share {
-	b, err := os.ReadFile(m.sharesFile())
-	if err != nil {
-		return nil
+	out, _ := m.sharesForChange()
+	return out
+}
+
+// sharesForChange is the registry, or the refusal where it cannot be read
+// or is not a list of shares: it records what was opened on the clusters,
+// so nothing is opened, closed or saved on a registry not read, and a
+// file that is not one is kept as it is, not set aside (internal/unread).
+func (m *Module) sharesForChange() ([]Share, error) {
+	b, err := unread.Read(m.IndexBase, m.sharesFile(), true, isShares)
+	if err != nil || b == nil {
+		return nil, err
 	}
 	var out []Share
-	if json.Unmarshal(b, &out) != nil {
-		return nil
-	}
-	return out
+	json.Unmarshal(b, &out)
+	return out, nil
+}
+
+func isShares(b []byte) bool {
+	var v []Share
+	return json.Unmarshal(b, &v) == nil
 }
 
 // modifyShares loads, changes and saves the registry under its lock.
 func (m *Module) modifyShares(fn func([]Share) ([]Share, error)) error {
 	m.sharesMu.Lock()
 	defer m.sharesMu.Unlock()
-	next, err := fn(m.loadShares())
+	list, err := m.sharesForChange()
+	if err != nil {
+		return err
+	}
+	next, err := fn(list)
 	if err != nil {
 		return err
 	}
@@ -371,7 +391,12 @@ func (m *Module) cachedShares() []Share {
 	m.sharesCacheMu.Lock()
 	defer m.sharesCacheMu.Unlock()
 	if stamp != m.sharesCacheStamp {
-		m.sharesCache, m.sharesCacheStamp = m.loadShares(), stamp
+		list, err := m.sharesForChange()
+		if err != nil {
+			// Read again at the next use: a mode put right leaves the stamp.
+			stamp = ""
+		}
+		m.sharesCache, m.sharesCacheStamp = list, stamp
 	}
 	return m.sharesCache
 }
@@ -617,7 +642,13 @@ func (m *Module) addShare(ctx context.Context, w who, id string, b *jsonv.Object
 	s := Share{ID: newShareID(), Owner: owner, OwnerAccount: info.Account, Space: id, SpaceLabel: d.ShownLabel(m.Users.AuthEnabled), Site: d.Site,
 		Root: root, Folder: folder, Rel: rel, Kind: kind, Name: name, Access: access, CreatedAt: isoNow()}
 	var was *Share
-	for _, x := range m.loadShares() {
+	// Read before anything is opened: an opening the registry could not
+	// record would stay open with nobody to see it.
+	list, err := m.sharesForChange()
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range list {
 		if x.Owner == owner && x.Space == id && x.Rel == rel && x.who() == s.who() {
 			x := x
 			was = &x
@@ -707,7 +738,11 @@ func (m *Module) removeShare(ctx context.Context, w who, id, shareID string) err
 		return err
 	}
 	var s *Share
-	for _, x := range m.loadShares() {
+	list, err := m.sharesForChange()
+	if err != nil {
+		return err
+	}
+	for _, x := range list {
 		if x.ID == shareID && x.Owner == owner && x.Space == id {
 			x := x
 			s = &x
@@ -817,7 +852,10 @@ func (m *Module) sharedWithMe(ctx context.Context, w who) (*jsonv.Object, error)
 	if _, err := m.spaceSession(w, nil); err != nil && (owner == "" || m.keyOf(w, owner) == "") {
 		return jsonv.NewObject("shares", []any{}, "why", err.Error()), nil
 	}
-	shares := m.loadShares()
+	shares, err := m.sharesForChange()
+	if err != nil {
+		return jsonv.NewObject("shares", []any{}, "why", err.Error()), nil
+	}
 	type reached struct {
 		id  clusterIdent
 		err error
@@ -898,7 +936,11 @@ func (m *Module) addShared(ctx context.Context, w who, shareID string, b *jsonv.
 		return nil, 0, apierr.New(401, "Sign in to the Studio to make your library.")
 	}
 	var s *Share
-	for _, x := range m.loadShares() {
+	list, err := m.sharesForChange()
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, x := range list {
 		if x.ID == shareID && x.Owner != owner {
 			x := x
 			s = &x

@@ -1324,6 +1324,13 @@ func (m *Module) remove(w who, id string) error {
 		}
 	}
 	// A space's shares end with it; a library made from a share leaves it.
+	// Neither where the registry of shares cannot be read: a share left
+	// open with its space gone would be open with nobody to see it.
+	if gone != nil && (gone.Shareable() != nil || gone.Shared != nil) {
+		if _, err := m.sharesForChange(); err != nil {
+			return err
+		}
+	}
 	if gone != nil && gone.Shareable() != nil {
 		m.endShares(w, owner, gone)
 	}

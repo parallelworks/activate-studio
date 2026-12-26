@@ -6,9 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // What a launcher that keeps the Studio running offers it (lifecycle.ts): a
@@ -81,25 +82,12 @@ func ReadLauncherSettings() map[string]string {
 	return out
 }
 
-// launcherOrder is the keys of the file in the order they are written, so
-// a save keeps the file's own order as Object.entries does.
-func launcherOrder() []string {
-	var keys []string
-	seen := map[string]bool{}
-	if b, err := os.ReadFile(LauncherConfigFile()); err == nil {
-		for _, line := range strings.Split(string(b), "\n") {
-			if m := launcherLine.FindStringSubmatch(jsTrim(line)); m != nil && !seen[m[1]] {
-				seen[m[1]] = true
-				keys = append(keys, m[1])
-			}
-		}
-	}
-	return keys
-}
-
 // SaveLauncherSetting sets one setting for the next start, keeping the
-// others (saveLauncherSetting): written to a temporary file, mode 0600,
-// renamed over the old one.
+// rest of the file as it is (saveLauncherSetting): its comments, its
+// lines that are not KEY=value and its order. The setting's lines take
+// the new value, or one is added at the end. A file that cannot be read
+// is not written over (internal/unread). It is written to a temporary
+// file, mode 0600, renamed over the old one.
 func SaveLauncherSetting(key, value string) error {
 	file := LauncherConfigFile()
 	if file == "" {
@@ -111,28 +99,28 @@ func SaveLauncherSetting(key, value string) error {
 	if strings.ContainsAny(value, "\n\r") {
 		return errors.New("a setting is one line")
 	}
-	settings := ReadLauncherSettings()
-	order := launcherOrder()
-	if _, ok := settings[key]; !ok {
-		order = append(order, key)
+	was, err := unread.Read("", file, false, nil)
+	if err != nil {
+		return err
 	}
-	settings[key] = value
-	// Object.entries puts integer-like keys first; none of these is one.
-	if len(order) != len(settings) {
-		order = order[:0]
-		for k := range settings {
-			order = append(order, k)
+	var lines []string
+	if len(was) > 0 {
+		lines = strings.Split(strings.TrimSuffix(string(was), "\n"), "\n")
+	}
+	set := key + "=" + quote(value)
+	found := false
+	for i, line := range lines {
+		if m := launcherLine.FindStringSubmatch(jsTrim(line)); m != nil && m[1] == key {
+			lines[i], found = set, true
 		}
-		sort.Strings(order)
+	}
+	if !found {
+		lines = append(lines, set)
 	}
 	var b strings.Builder
-	for i, k := range order {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(k + "=" + quote(settings[k]))
+	for _, line := range lines {
+		b.WriteString(line + "\n")
 	}
-	b.WriteByte('\n')
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}

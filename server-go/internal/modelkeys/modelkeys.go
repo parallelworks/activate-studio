@@ -36,6 +36,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // SingleOwner is the one user of a Studio with sign-in off.
@@ -452,16 +453,26 @@ type vaultEntry struct {
 	Endpoint *vaultEntry `json:"endpoint,omitempty"`
 }
 
+// loadVault is the vault, empty where it cannot be read: for what reads a
+// key. A change reads it with vaultForChange.
 func (s *Store) loadVault() *jsonobj.Object {
-	b, err := os.ReadFile(s.vaultFile)
-	if err != nil {
-		return jsonobj.New()
+	v, _ := s.vaultForChange()
+	return v
+}
+
+// vaultForChange is the vault, or the refusal where it cannot be read: a
+// change made to what was not read is never saved over the keys in it. A
+// file that is not JSON is moved aside (internal/unread).
+func (s *Store) vaultForChange() (*jsonobj.Object, error) {
+	b, err := unread.Read(s.indexBase, s.vaultFile, false, unread.Object)
+	if err != nil || b == nil {
+		return jsonobj.New(), err
 	}
 	o, err := jsonobj.Parse(b)
 	if err != nil {
-		return jsonobj.New()
+		return jsonobj.New(), nil
 	}
-	return o
+	return o, nil
 }
 
 func entryOf(v *jsonobj.Object, sub string) *vaultEntry {
@@ -629,7 +640,10 @@ func (s *Store) SetPersist(sub, key string, baseURL *string, endpoint any, persi
 	if s.onDisk(sub) {
 		s.vaultMu.Lock()
 		defer s.vaultMu.Unlock()
-		v := s.loadVault()
+		v, err := s.vaultForChange()
+		if err != nil {
+			return err
+		}
 		blob, err := s.sealer.Encrypt([]byte(trimmed))
 		if err != nil {
 			return err
@@ -659,7 +673,10 @@ func (s *Store) SetPersist(sub, key string, baseURL *string, endpoint any, persi
 	}
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v := s.loadVault()
+	v, err := s.vaultForChange()
+	if err != nil {
+		return err
+	}
 	if v.Has(sub) {
 		v.Delete(sub)
 		return s.saveVault(v)
@@ -701,7 +718,10 @@ func ptrString(p *string) any {
 func (s *Store) ScrubPersonal() int {
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v := s.loadVault()
+	v, err := s.vaultForChange()
+	if err != nil {
+		return 0
+	}
 	n := 0
 	for _, k := range v.Keys() {
 		if k != sharedSub && !s.onDisk(k) {
@@ -723,8 +743,8 @@ func (s *Store) Clear(sub string) {
 	s.mu.Unlock()
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v := s.loadVault()
-	if v.Has(sub) {
+	v, err := s.vaultForChange()
+	if err == nil && v.Has(sub) {
 		v.Delete(sub)
 		_ = s.saveVault(v)
 	}
@@ -738,8 +758,8 @@ func (s *Store) ClearOne(sub string, endpoint bool) {
 	s.mu.Unlock()
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v := s.loadVault()
-	if !v.Has(sub) {
+	v, err := s.vaultForChange()
+	if err != nil || !v.Has(sub) {
 		return
 	}
 	k, ep := split(entryOf(v, sub))
@@ -780,7 +800,10 @@ func (s *Store) Share(sub, sharedBy string) error {
 	}
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v := s.loadVault()
+	v, err := s.vaultForChange()
+	if err != nil {
+		return err
+	}
 	setEntry(v, sharedSub, vaultEntry{Blob: blob, Last4: last4, AddedAt: iso(s.now()), Kind: kind, ExpiresAt: st.CredExpiresAt, BaseURL: nil, SharedBy: sharedBy, SharedBySub: sub})
 	return s.saveVault(v)
 }
@@ -789,8 +812,8 @@ func (s *Store) Share(sub, sharedBy string) error {
 func (s *Store) ClearShared() {
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v := s.loadVault()
-	if v.Has(sharedSub) {
+	v, err := s.vaultForChange()
+	if err == nil && v.Has(sharedSub) {
 		v.Delete(sharedSub)
 		_ = s.saveVault(v)
 	}

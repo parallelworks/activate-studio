@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Labels on a library whose files the Studio does not write
@@ -36,6 +38,9 @@ type LibraryLabels struct {
 	stores map[string]*libLabelStore
 	stamps map[string]string
 	pruned map[string]time.Time
+	// errs is the refusal for each labels file that cannot be read: what
+	// was made from that read is never saved over it (internal/unread).
+	errs map[string]error
 }
 
 // LabelsFile is a library's labels file.
@@ -45,24 +50,36 @@ func (l *LibraryLabels) LabelsFile(id string) string {
 
 func (l *LibraryLabels) load(id string) *libLabelStore {
 	if l.stores == nil {
-		l.stores, l.stamps, l.pruned = map[string]*libLabelStore{}, map[string]string{}, map[string]time.Time{}
+		l.stores, l.stamps, l.pruned, l.errs = map[string]*libLabelStore{}, map[string]string{}, map[string]time.Time{}, map[string]error{}
 	}
 	f := l.LabelsFile(id)
 	now := fileStamp(f)
 	if s := l.stores[id]; s != nil && l.stamps[id] == now {
 		return s
 	}
-	l.stamps[id] = now
 	store := &libLabelStore{Version: 1, Entries: map[string]*libLabelEntry{}}
-	var raw libLabelStore
-	if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &raw) == nil && raw.Version == 1 && raw.Entries != nil {
-		store = &raw
+	b, err := unread.Read(l.Roots.IndexBase, f, false, isLabelStore)
+	if err != nil {
+		// Read again at the next use: a mode put right leaves the stamp.
+		now = ""
+	} else if b != nil {
+		json.Unmarshal(b, store)
 	}
+	l.stamps[id], l.errs[id] = now, err
 	l.stores[id] = store
 	return store
 }
 
+// isLabelStore is whether b is a labels file this Studio writes.
+func isLabelStore(b []byte) bool {
+	var raw libLabelStore
+	return json.Unmarshal(b, &raw) == nil && raw.Version == 1 && raw.Entries != nil
+}
+
 func (l *LibraryLabels) persist(id string) error {
+	if err := l.errs[id]; err != nil {
+		return err
+	}
 	f := l.LabelsFile(id)
 	// A person's labels (a key with an owner, StateKey) name their files:
 	// closed to other accounts on this host.

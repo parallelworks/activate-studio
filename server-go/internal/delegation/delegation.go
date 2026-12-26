@@ -32,6 +32,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Record is a session the Studio started for a delegated piece of work.
@@ -313,11 +314,21 @@ func (s *Service) file() string {
 const maxRecords = 500
 
 func (s *Service) load() []Record {
-	var out []Record
-	if b, err := os.ReadFile(s.file()); err == nil {
-		json.Unmarshal(b, &out)
-	}
+	out, _ := s.records()
 	return out
+}
+
+// records is the records, or the refusal where the file cannot be read: a
+// record is never saved over records not read. A file that is not a list
+// is moved aside (internal/unread).
+func (s *Service) records() ([]Record, error) {
+	b, err := unread.Read(s.A.Cfg.IndexBase, s.file(), false, unread.Array)
+	if err != nil || b == nil {
+		return nil, err
+	}
+	var out []Record
+	json.Unmarshal(b, &out)
+	return out, nil
 }
 
 func (s *Service) store(rs []Record) error {
@@ -362,8 +373,11 @@ func trim(rs []Record, n int) []Record {
 func (s *Service) save(rec *Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rs := s.load()
-	var err error
+	rs, err := s.records()
+	if err != nil {
+		s.A.Log.Warn("delegation: the record could not be written", "session", rec.Session, "state", rec.State, "err", err)
+		return err
+	}
 	found := false
 	for i := range rs {
 		if rs[i].Session == rec.Session && rs[i].Site == rec.Site {

@@ -15,6 +15,8 @@
 package unread
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -40,7 +42,11 @@ const Dir = "unread"
 // answers: the file by its name in INDEX_BASE, for an administrator, and
 // why.
 func Refusal(name, why string) string {
-	return "Nothing was saved: " + name + " in the Studio's data folder could not be read (" + why + "), so it is not written over. An administrator can make it readable by the Studio's account, or repair it, and it is read again at the next try."
+	where := name + " in the Studio's data folder"
+	if filepath.IsAbs(name) {
+		where = name
+	}
+	return "Nothing was saved: " + where + " could not be read (" + why + "), so it is not written over. An administrator can make it readable by the Studio's account, or repair it, and it is read again at the next try."
 }
 
 // ReadFile is how a Guard reads its file: os.ReadFile, which tests replace
@@ -66,6 +72,8 @@ type Guard struct {
 func (g *Guard) log(msg string) {
 	if g.Log != nil {
 		g.Log(msg)
+	} else if Log != nil {
+		Log(msg)
 	}
 }
 
@@ -207,4 +215,95 @@ func Aside(indexBase, file string) (string, error) {
 		}
 	}
 	return to, nil
+}
+
+// Log is where Read says what it found, and Guard where its own Log is
+// nil: the server's log (internal/app sets it).
+var Log func(string)
+
+// told is what Read last said of each file, so each fault is said once.
+var told sync.Map
+
+func say(file, why string) {
+	if prev, ok := told.Load(file); ok && prev == why {
+		return
+	}
+	told.Store(file, why)
+	if Log != nil {
+		Log(file + " could not be read: " + why)
+	}
+}
+
+// Read is file's content for a store that writes the file whole from what
+// it read, read afresh at each use: nil where there is none, or where it
+// is empty (which holds nothing to keep) unless the store refuses.
+//   - It cannot be read: the refusal (409), said once in the log, and the
+//     store writes nothing; the file is read again at the next try.
+//   - kind says it is not what the store writes there (not JSON, say): it
+//     is moved aside into Dir, said in the log, and nil is answered, for
+//     the store to go on as with no file. With refuse, or where it cannot
+//     be moved, the refusal.
+func Read(indexBase, file string, refuse bool, kind func([]byte) bool) ([]byte, error) {
+	b, err := ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	if err != nil {
+		why := Why(err)
+		say(file, why+". Nothing is written over it until it can be read")
+		return nil, refusal(indexBase, file, why)
+	}
+	empty := len(bytes.TrimSpace(b)) == 0
+	if b == nil || (empty && !refuse) {
+		readsAgain(file)
+		return nil, nil
+	}
+	if !empty && (kind == nil || kind(b)) {
+		readsAgain(file)
+		return b, nil
+	}
+	why := "it does not hold what the Studio writes there"
+	if empty {
+		why = "it is empty"
+	}
+	if !refuse {
+		to, aerr := Aside(indexBase, file)
+		if aerr == nil {
+			told.Delete(file)
+			if Log != nil {
+				Log(file + " could not be read: " + why + ". It is kept as " + to + ", and a new one is written")
+			}
+			return nil, nil
+		}
+		why += ", and it could not be moved aside: " + aerr.Error()
+	}
+	say(file, why+". Nothing is written over it until it can be read")
+	return nil, refusal(indexBase, file, why)
+}
+
+func readsAgain(file string) {
+	if _, was := told.LoadAndDelete(file); was && Log != nil {
+		Log(file + " reads again")
+	}
+}
+
+// refusal names file in INDEX_BASE where it is there, else by its path.
+func refusal(indexBase, file, why string) error {
+	name := file
+	if rel, err := filepath.Rel(indexBase, file); indexBase != "" && err == nil && !strings.HasPrefix(rel, "..") {
+		name = filepath.ToSlash(rel)
+	}
+	return apierr.New(http.StatusConflict, "%s", Refusal(name, why))
+}
+
+// Array is whether b is a JSON array (or null), for Read.
+func Array(b []byte) bool {
+	var v []json.RawMessage
+	return json.Unmarshal(b, &v) == nil
+}
+
+// Object is whether b is a JSON object (or null), for Read.
+func Object(b []byte) bool {
+	var v map[string]json.RawMessage
+	return json.Unmarshal(b, &v) == nil
 }

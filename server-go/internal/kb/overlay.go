@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,9 @@ type Overlay struct {
 	mu    sync.Mutex
 	stamp string
 	data  *overlayFile
+	// err is the refusal while the file cannot be read: what was made
+	// from that read is never saved over it (internal/unread).
+	err error
 }
 
 func (o *Overlay) file() string { return filepath.Join(o.Roots.IndexBase, "tags-overlay.json") }
@@ -79,8 +83,13 @@ func (o *Overlay) load() *overlayFile {
 		return o.data
 	}
 	o.stamp = stamp
-	b, err := os.ReadFile(f)
+	b, err := unread.Read(o.Roots.IndexBase, f, false, unread.Object)
+	o.err = err
 	if err != nil {
+		// Read again at the next use: a mode put right leaves the stamp.
+		o.stamp = ""
+	}
+	if b == nil {
 		if o.data == nil {
 			o.data = &overlayFile{Version: 2, Entries: map[string]*OverlayEntry{}}
 		}
@@ -122,8 +131,12 @@ func (o *Overlay) migrate(b []byte) *overlayFile {
 	return out
 }
 
-// persist writes the store; the caller holds mu.
+// persist writes the store, made from load under the same hold of mu:
+// never where that read failed.
 func (o *Overlay) persist() error {
+	if o.err != nil {
+		return o.err
+	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)

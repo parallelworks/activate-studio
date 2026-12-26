@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // RemotePrefix starts the index root of a library on another system:
@@ -391,16 +392,22 @@ func (u *Users) OwnerOf(viewer string) string {
 	return "single"
 }
 
-// Load is loadUserLibraries.
+// Load is loadUserLibraries: none where the file cannot be read.
 func (u *Users) Load(owner string) []UserDef {
-	b, err := os.ReadFile(u.fileFor(owner))
-	if err != nil {
-		return []UserDef{}
+	defs, _ := u.read(owner)
+	return defs
+}
+
+// read is the owner's libraries, or the refusal where their file cannot
+// be read, which a change is never saved over (internal/unread). A file
+// that is not a list is moved aside.
+func (u *Users) read(owner string) ([]UserDef, error) {
+	b, err := unread.Read(u.IndexBase, u.fileFor(owner), false, unread.Array)
+	if err != nil || b == nil {
+		return []UserDef{}, err
 	}
 	var raw []json.RawMessage
-	if json.Unmarshal(b, &raw) != nil {
-		return []UserDef{}
-	}
+	json.Unmarshal(b, &raw)
 	out := []UserDef{}
 	for _, r := range raw {
 		var d UserDef
@@ -409,7 +416,7 @@ func (u *Users) Load(owner string) []UserDef {
 			out = append(out, d)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // PrivateDir makes dir, and keeps it, open to this account alone: what
@@ -473,11 +480,16 @@ func (u *Users) Save(owner string, defs []UserDef) error {
 	return os.Chmod(f, 0o600)
 }
 
-// Update is updateDef: patch applied to one library under the lock.
+// Update is updateDef: patch applied to one library under the lock; nil
+// where there is none, or where the file cannot be read, and then nothing
+// is saved.
 func (u *Users) Update(owner, id string, patch func(*UserDef)) *UserDef {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	defs := u.Load(owner)
+	defs, err := u.read(owner)
+	if err != nil {
+		return nil
+	}
 	for i := range defs {
 		if defs[i].ID == id {
 			patch(&defs[i])
@@ -493,7 +505,11 @@ func (u *Users) Update(owner, id string, patch func(*UserDef)) *UserDef {
 func (u *Users) Modify(owner string, fn func([]UserDef) ([]UserDef, error)) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	next, err := fn(u.Load(owner))
+	defs, err := u.read(owner)
+	if err != nil {
+		return err
+	}
+	next, err := fn(defs)
 	if err != nil {
 		return err
 	}
