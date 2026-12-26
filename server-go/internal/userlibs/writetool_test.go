@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 )
@@ -407,18 +409,20 @@ func TestLibraryWritesUnderARace(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		os.Symlink(private, filepath.Join(open, "trap"))
+		mine, trap := filepath.Join(open, "mine"), filepath.Join(open, "trap")
+		os.Symlink(private, trap)
 		for {
 			select {
 			case <-stop:
 				return
 			default:
 			}
-			os.Rename(filepath.Join(open, "mine"), filepath.Join(open, "away"))
-			os.Rename(filepath.Join(open, "trap"), filepath.Join(open, "mine"))
-			time.Sleep(200 * time.Microsecond)
-			os.Rename(filepath.Join(open, "mine"), filepath.Join(open, "trap"))
-			os.Rename(filepath.Join(open, "away"), filepath.Join(open, "mine"))
+			// In one step: were the name gone for a moment, a write then would
+			// make a folder of it, and no later swap would work.
+			if err := unix.Renameat2(unix.AT_FDCWD, mine, unix.AT_FDCWD, trap, unix.RENAME_EXCHANGE); err != nil {
+				t.Errorf("the swap: %v", err)
+				return
+			}
 			time.Sleep(200 * time.Microsecond)
 		}
 	}()
