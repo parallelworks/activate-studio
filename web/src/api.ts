@@ -1,4 +1,5 @@
 import { OWN_REQUEST } from './ownRequest'
+import { readAnswer, sharesReads } from './sharedRead'
 import { TextConflict } from './textFiles'
 import type { GufiCommand } from './components/GufiCommands'
 import type { Omission } from './components/OmittedLine'
@@ -993,7 +994,10 @@ export interface IndexSettingsInfo {
 export type WorkbookSheet = GridSheetData & { sheets: { name: string; hidden?: boolean }[]; index: number }
 
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(withLibrary(url), { headers: OWN_REQUEST, ...(signal ? { signal } : {}) })
+  const at = withLibrary(url)
+  // Reads that many parts ask for as they mount: those under way at once
+  // share one request (sharedRead.ts).
+  const res = !signal && sharesReads(url) ? await readAnswer(at).then(a => new Response(a.text, { status: a.status })) : await fetch(at, { headers: OWN_REQUEST, ...(signal ? { signal } : {}) })
   if (!res.ok) {
     // The server's own sentence where it gave one, such as why a search's
     // text cannot be read.
