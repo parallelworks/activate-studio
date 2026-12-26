@@ -40,16 +40,25 @@ func whose(rel string) (hash, said string) {
 
 // what is what rel is, said after its name ("" for nothing to add).
 func what(rel string) string {
-	if noticesRe.MatchString(rel) {
+	switch {
+	case noticesRe.MatchString(rel):
 		return ", one person's record of notices,"
+	case rel == delegations:
+		return ", the record of delegations,"
 	}
 	return ""
 }
 
+// delegations is the record of delegated work (internal/delegation).
+const delegations = "delegation/sessions.json"
+
 // titleOf is the notice's line for rel not read.
 func titleOf(rel string) string {
-	if noticesRe.MatchString(rel) {
+	switch {
+	case noticesRe.MatchString(rel):
 		return "One person's record of notices could not be read"
+	case rel == delegations:
+		return "The record of delegations could not be read"
 	}
 	return filepath.Base(rel) + " could not be read"
 }
@@ -200,6 +209,9 @@ func shaped(dashed string) string {
 	}
 	if dashed == "transfers-active.json" {
 		return "transfers/active.json"
+	}
+	if dashed == "delegation-sessions.json" {
+		return delegations
 	}
 	if m := libCopyRe.FindStringSubmatch(dashed); m != nil {
 		return "libraries/" + m[1] + "/" + m[2]

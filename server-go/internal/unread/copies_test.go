@@ -109,7 +109,7 @@ func TestHeldFilesAreNamed(t *testing.T) {
 	t.Cleanup(func() { LibraryName = old })
 	const hash = "3cf105295f918eb8"
 	files := map[string]string{}
-	for _, rel := range []string{"libraries/lib-three/labels.json", "notices/3cf105295f918eb8f4dd96d1.json", "users/" + hash + "/buckets.json"} {
+	for _, rel := range []string{"libraries/lib-three/labels.json", "notices/3cf105295f918eb8f4dd96d1.json", "users/" + hash + "/buckets.json", "delegation/sessions.json"} {
 		files[rel] = put(t, ix, rel, "{x")
 		if _, err := Read(ix, files[rel], false, Object); err == nil {
 			t.Fatalf("%s read", rel)
@@ -128,6 +128,9 @@ func TestHeldFilesAreNamed(t *testing.T) {
 	}
 	if h := got[files["users/"+hash+"/buckets.json"]]; h.Others != OwnListSaid || h.For != hash {
 		t.Errorf("own list: %+v", h)
+	}
+	if h := got[files["delegation/sessions.json"]]; h.Title != "The record of delegations could not be read" || !strings.Contains(h.Admin, "delegation/sessions.json, the record of delegations, in the Studio's data folder") {
+		t.Errorf("delegations: %+v", h)
 	}
 }
 
