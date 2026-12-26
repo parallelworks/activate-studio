@@ -243,6 +243,7 @@ type fixture struct {
 	app      string
 	data     string
 	env      map[string]string
+	envMu    sync.RWMutex
 	keys     keys
 	feed     *feed
 	u        *Updater
@@ -252,7 +253,28 @@ type fixture struct {
 	mu       sync.Mutex
 }
 
-func (fx *fixture) getenv(k string) string { return fx.env[k] }
+func (fx *fixture) getenv(k string) string { v, _ := fx.lookupEnv(k); return v }
+
+func (fx *fixture) lookupEnv(k string) (string, bool) {
+	fx.envMu.RLock()
+	defer fx.envMu.RUnlock()
+	v, ok := fx.env[k]
+	return v, ok
+}
+
+// setenv changes the environment while the updater runs: what a check
+// started goes on after Check returned (autoInstall), and reads it.
+func (fx *fixture) setenv(k, v string) {
+	fx.envMu.Lock()
+	defer fx.envMu.Unlock()
+	fx.env[k] = v
+}
+
+func (fx *fixture) unsetenv(k string) {
+	fx.envMu.Lock()
+	defer fx.envMu.Unlock()
+	delete(fx.env, k)
+}
 
 func newFixture(t *testing.T, flavor, version string, l layout) *fixture {
 	root := t.TempDir()
@@ -278,7 +300,7 @@ func newFixture(t *testing.T, flavor, version string, l layout) *fixture {
 	}
 	index := filepath.Join(fx.data, "index")
 	os.MkdirAll(index, 0o755)
-	store := settings.Open(index, filepath.Join(root, "kb"), false, func(k string) (string, bool) { v, ok := fx.env[k]; return v, ok })
+	store := settings.Open(index, filepath.Join(root, "kb"), false, fx.lookupEnv)
 	fx.u = New(Options{
 		ProjectRoot: projectRoot, IndexBase: index, Getenv: fx.getenv, Settings: store, GOOS: "linux", GOARCH: goarch,
 		Restart: func(code int) bool {
@@ -392,7 +414,7 @@ func TestAssetNamesByArchitecture(t *testing.T) {
 
 func TestCloneAndHosted(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
-	delete(fx.env, "STUDIO_APP_BUNDLE")
+	fx.unsetenv("STUDIO_APP_BUNDLE")
 	fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
 	fx.u.Check()
 	s := fx.u.Status()
@@ -402,7 +424,7 @@ func TestCloneAndHosted(t *testing.T) {
 	if code, _ := fx.install(nil); code != 409 {
 		t.Fatalf("a clone refuses to install: %d", code)
 	}
-	fx.env["PW_PLATFORM_HOST"] = "platform.example.com"
+	fx.setenv("PW_PLATFORM_HOST", "platform.example.com")
 	if code, body := call(fx, "GET", "/api/updates", nil); code != 200 || !strings.Contains(body, `"mode":"hosted"`) || !strings.Contains(body, "runs from its source folder") {
 		t.Fatalf("hosted: %d %s", code, body)
 	}
@@ -472,7 +494,7 @@ func TestMacInstallKickstartsTheAgent(t *testing.T) {
 
 func TestDetachedRunLoopRestartsWith76(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
-	fx.env["STUDIO_SUPERVISOR"] = "detached"
+	fx.setenv("STUDIO_SUPERVISOR", "detached")
 	fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
 	fx.install(nil)
 	fx.settle()
@@ -1089,7 +1111,7 @@ func TestChangelog(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.141", nodeLayout)
 	cl := filepath.Join(fx.root, "CHANGELOG.md")
 	write(t, cl, "# Change log\n\n## v1.140 (2026-10-01)\n\n### Fix a thing (#5)\n\nBody.\n\n```\n## v9.9 not a version\n```\n\n### Change log through v1.139 (#6)\n\n## v1.139\n\n_No pull requests; tag only._\n", 0o644)
-	fx.env["STUDIO_CHANGELOG_FILE"] = cl
+	fx.setenv("STUDIO_CHANGELOG_FILE", cl)
 	fx.feed.set(fx.rel("v1.141", nodeLayout, relOpts{}), fx.rel("v1.142", nodeLayout, relOpts{}))
 	fx.u.Check()
 	c := fx.u.Changelog("")
@@ -1107,7 +1129,7 @@ func TestChangelog(t *testing.T) {
 
 func TestOfflineIsNotAnError(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
-	fx.env["STUDIO_UPDATE_URL"] = "http://127.0.0.1:1"
+	fx.setenv("STUDIO_UPDATE_URL", "http://127.0.0.1:1")
 	fx.u.Check()
 	s := fx.u.Status()
 	if s.State != "idle" || !s.Offline || s.Error != nil {
