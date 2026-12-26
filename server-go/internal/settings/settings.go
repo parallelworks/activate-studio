@@ -113,6 +113,7 @@ func (s *Store) Saved() map[string]json.RawMessage {
 		// nothing in it to keep, so it counts as none. With sign-in it
 		// stays not read, since it may have closed something.
 		b = nil
+		s.guard.Good()
 	}
 	if err == nil && b == nil {
 		// None: what was read before is gone, so a file put back later

@@ -274,3 +274,22 @@ func TestAnEmptySettingsFile(t *testing.T) {
 		t.Error("with sign-in, not closed")
 	}
 }
+
+// On a Studio of one, a file that was not JSON and is then emptied while
+// the Studio runs (a person's own repair) is none: the next save works.
+func TestASettingsFileEmptiedAfterItWasNotJSON(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "settings.json")
+	os.WriteFile(file, []byte(`{"appName":`), 0o600)
+	s := openIn(dir, false, nil)
+	if s.Unread() == "" {
+		t.Fatal("not JSON read as good")
+	}
+	os.WriteFile(file, nil, 0o600)
+	if err := s.Update(map[string]any{"appName": "x"}); err != nil {
+		t.Errorf("the save after it was emptied: %v", err)
+	}
+	if why := s.Unread(); why != "" {
+		t.Errorf("still not read: %q", why)
+	}
+}
