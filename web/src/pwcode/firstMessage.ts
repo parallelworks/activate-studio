@@ -39,6 +39,15 @@ export function keepRefused(conversationId: string, text: string, refused: strin
   window.dispatchEvent(new CustomEvent(EVENT))
 }
 
+/** Text sent from a chat's box while it showed piko gone, where the
+ *  session then answered: sent from the session's view as it opens, as a
+ *  first message is, and back in its box where it does not go. */
+export function sendWhenOpen(conversationId: string, text: string): void {
+  const kept = waiting.get(conversationId)
+  waiting.set(conversationId, kept ? { text: `${kept.text}\n\n${text}`, refused: kept.refused } : { text, refused: '' })
+  window.dispatchEvent(new CustomEvent(EVENT))
+}
+
 /** Whether the chat package's copy of the chat still holds the message;
  *  asking again for the same chat says no. */
 export function takeHanded(conversationId: string): boolean {

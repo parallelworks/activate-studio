@@ -8,7 +8,13 @@ export interface UnsentFile { id: string; name: string }
 
 /** A message of the person's that did not reach the session; failure, the
  *  chat's words for why its turn did not finish, where it kept them. */
-export interface Unsent { id: string; text: string; files: UnsentFile[]; failure?: string; picturesLeft?: number }
+export interface Unsent {
+  id: string; text: string; files: UnsentFile[]; failure?: string; picturesLeft?: number
+  /** piko had the message (the chat keeps piko's id for it) and stopped
+   *  while answering it (the chat kept its unfinished reply), keeping
+   *  nothing of it: it is not said to be not sent. */
+  stopped?: boolean
+}
 
 type Stored = { id?: unknown; role?: unknown; content?: unknown; unsent?: unknown; sentAgainAs?: unknown; dismissed?: unknown; attachments?: unknown; parentId?: unknown; model?: unknown; pikoMessage?: unknown; finishReason?: unknown; reasoning?: unknown; picturesLeft?: unknown }
 
@@ -64,6 +70,7 @@ export function unsentOf(messages: readonly unknown[] | undefined): Unsent[] {
     if (!files.length && all.slice(i + 1).some(y => y.role === 'user' && y.unsent !== true && y.content === text)) return []
     const failure = failureOf(all, x.id)
     const m: Unsent = failure ? { id: x.id, text, files, failure } : { id: x.id, text, files }
+    if (failure && typeof x.pikoMessage === 'string' && x.pikoMessage) m.stopped = true
     // A steer piko lost whose pictures the Studio does not hold
     // (server-go conversations.Message.PicturesLeft).
     if (typeof x.picturesLeft === 'number' && x.picturesLeft > 0) m.picturesLeft = x.picturesLeft
@@ -237,12 +244,15 @@ export function Unfinished({ turn, retry, disabled }: {
  */
 /** What the card says Retry sends. */
 function notSentLine(m: Unsent): string {
+  // A turn piko stopped while answering: piko had the message.
+  const head = m.stopped ? 'piko stopped while answering this and kept nothing of it.' : 'Not sent.'
+  const again = m.stopped ? ' again' : ''
   if (m.picturesLeft) {
     return m.picturesLeft === 1
-      ? 'Not sent. The Studio did not keep its picture, so Retry sends its words without it, at the end of this session.'
-      : `Not sent. The Studio did not keep its ${m.picturesLeft} pictures, so Retry sends its words without them, at the end of this session.`
+      ? `${head} The Studio did not keep its picture, so Retry sends its words${again} without it, at the end of this session.`
+      : `${head} The Studio did not keep its ${m.picturesLeft} pictures, so Retry sends its words${again} without them, at the end of this session.`
   }
-  return m.files.length ? 'Not sent. Retry sends it, with its files, at the end of this session.' : 'Not sent. Retry sends it at the end of this session.'
+  return m.files.length ? `${head} Retry sends it${again}, with its files, at the end of this session.` : `${head} Retry sends it${again} at the end of this session.`
 }
 
 export function NotSent({ messages, send, resend, dismiss, disabled }: {
@@ -270,7 +280,7 @@ export function NotSent({ messages, send, resend, dismiss, disabled }: {
     <>
       {shown.map(m => (
         <NoticeCard key={m.id} testId="not-sent">
-          <div role="group" aria-label="Not sent" className="pwcode-not-sent">
+          <div role="group" aria-label={m.stopped ? 'Stopped while answering' : 'Not sent'} className="pwcode-not-sent">
             {m.text.trim() && <p className="pwcode-not-sent-text">{m.text}</p>}
             {m.files.length > 0 && (
               <ul className="pwcode-not-sent-files" aria-label="Files">

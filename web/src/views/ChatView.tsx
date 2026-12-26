@@ -39,6 +39,7 @@ import { ChatsManager } from '../components/ChatsManager'
 import { ManageChatsRailItem } from '../components/ManageChatsRailItem'
 import { createStudioAdapter, getChatListFilter, KEPT_IN_EVENT, type KeptIn, setChatListFilter, setViewerUsername } from '../adapter'
 import { KEPT_MORE_EVENT } from '../chatGone'
+import { carryTypedOnMove } from '../chat/carryKept'
 import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
 import { api, fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
@@ -696,6 +697,9 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // The chat open now, read as a thread goes (session/carryComposer.ts).
   const openRef = useRef(activeId)
   openRef.current = activeId
+  // The piko session whose view the open chat shows, whose box is its own.
+  const shownSession = useRef<string | undefined>(undefined)
+  shownSession.current = pw.shown ? pw.link?.session : undefined
   const openChat = useCallback(() => openRef.current, [])
   // A message sent to a chat the Studio no longer has is kept in a new chat
   // of the person's: that chat is opened, where they are still in the one
@@ -707,7 +711,11 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       if (!kept || !/^[0-9a-f-]{8,}$/i.test(kept.to)) return
       // After the send's failure is settled in the chat left.
       setTimeout(() => {
-        if (kept.from && kept.from === openRef.current) setActiveId(kept.to)
+        if (kept.from && kept.from === openRef.current) {
+          // What was typed in its box meanwhile comes along (carryKept.ts).
+          carryTypedOnMove(kept, shownSession.current)
+          setActiveId(kept.to)
+        }
         else if (kept.to === openRef.current) window.dispatchEvent(new CustomEvent(KEPT_MORE_EVENT, { detail: { conversationId: kept.to } }))
         window.dispatchEvent(new Event('ade:chats-changed'))
         toast.info(kept.said)

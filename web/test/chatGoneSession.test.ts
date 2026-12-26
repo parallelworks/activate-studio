@@ -48,6 +48,6 @@ describe("a chat's piko session", () => {
     await send()
     window.removeEventListener(KEPT_IN_EVENT, on)
     stop()
-    expect(kept).toEqual([{ from: CHAT, to: NEW, said: SAID }])
+    expect(kept).toEqual([{ from: CHAT, to: NEW, said: SAID, text: 'hello' }])
   })
 })

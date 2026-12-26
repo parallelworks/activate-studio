@@ -418,7 +418,7 @@ On a Studio you sign in to, your chats are yours alone unless an administrator t
 
 ### Messages
 
-- **This chat is no longer on the Studio. Your message is kept in a new chat, without the earlier messages.** The chat was deleted, in another tab say. Your message waits in a new chat with **Retry**, and so does each one you send after it from that page.
+- **This chat is no longer on the Studio. Your message is kept in a new chat, without the earlier messages.** The chat was deleted, in another tab say. Your message waits in a new chat with **Retry**, as does each one you send after it from that page. Words typed meanwhile follow, where its box is empty.
 - **This chat is no longer on the Studio.** It was deleted; nothing more can be done with it.
 
 ## Ask for files and reports
@@ -1075,10 +1075,10 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 
 ### piko is not there or cannot start
 
-- **piko is not installed**, or piko is not on this computer any more: press **Install piko** in the notice. To go on without piko, choose **Studio** at the top right.
+- **piko is not installed**, or piko is not on this computer any more: press **Install piko** in the notice. Once piko is back, the first **Send** from the chat's box sends what is in it. To go on without piko, choose **Studio** at the top right.
 - **pw** named with its path and what is wrong with it, such as too old: where the Studio installed it, **Settings**, **piko** mends it with **Update**, or **Remove piko** and install it again.
 - piko cannot use your endpoint here: the line says why, such as an administrator turned it off, or the Studio runs as a system account or in a container. Use the Studio instead.
-- **piko is starting**: a message on a Studio of your own waits up to 45 seconds for piko to start, then goes once. **Do not send** ends the wait and puts the message back in the box.
+- **piko is starting**: a message on a Studio of your own waits up to 45 seconds for piko to start, then goes once. **Do not send** ends the wait and puts the message back in the box. Its notice goes once a message from that box goes.
 
 ### piko does not answer
 
@@ -1089,6 +1089,7 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 ### A message or reply that did not finish
 
 - **Not sent. Retry sends it at the end of this session.** The message did not reach piko. **Retry** sends it after the running turn; **Dismiss** puts it away.
+- **piko stopped while answering this and kept nothing of it. Retry sends it again at the end of this session.** piko had the message and began a reply, then stopped (its daemon ended, for example), and its session holds nothing of that turn. **Retry** and **Dismiss** work as for **Not sent**.
 - **Stopped.** under a message: you stopped the turn before piko's first word. Send the message again to have piko answer it.
 - piko stopped during a reply (it was upgraded, or the computer restarted): a line says why the reply did not finish, with **Retry**, which sends the message once.
 - **The endpoint cannot be reached. piko tries again by itself. Stop ends the turn.** Wait, or press **Stop**.

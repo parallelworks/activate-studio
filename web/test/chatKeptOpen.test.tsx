@@ -25,6 +25,8 @@ import { saveScope } from '../src/scope'
 import { pwClient } from '../src/pwcode/api'
 import { showSessionOf } from '../src/pwcode/sessionChat'
 import { KEPT_IN_EVENT } from '../src/chatGone'
+import { readDraft } from '@parallelworks/ui/ai'
+import { carryTypedOnMove } from '../src/chat/carryKept'
 
 // The chat the page has open, deleted on the Studio since, and the new chat
 // the Studio keeps the message in (server-go chat/gonekept.go).
@@ -40,6 +42,8 @@ let bodies: Record<string, unknown>[]
 /** A reply in the new chat that the test lets end; none answers at once. */
 let reply: { release: () => void } | null
 let holdReply: boolean
+/** How long the deleted chat's stream takes to answer (ms). */
+let slow: number
 
 function studio() {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -84,6 +88,7 @@ function studio() {
         }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
       if (body.conversationId === NEW) return new Response('event: content\ndata: {"text":"THE-ANSWER"}\n\nevent: done\ndata: {"finishReason":"stop","model":"m"}\n\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      if (slow) await new Promise(r => setTimeout(r, slow))
       gone = true
       const own = body.messages?.filter(m => m.role === 'user').at(-1)
       kept = [{ id: body.userMessageId, role: 'user', content: own?.content, parentId: null, createdAt: now, unsent: true, refused: WHY, error: WHY }]
@@ -124,6 +129,7 @@ beforeEach(() => {
   bodies = []
   reply = null
   holdReply = false
+  slow = 0
   localStorage.clear(); forgetEngines(); forgetModels(); clearChatRecords(); forgetStarts()
   saveScope('chat', 'all')
   location.hash = `#chat=${OLD}`
@@ -218,5 +224,78 @@ describe('messages kept in a new chat that is open', () => {
     expect(sentWords).toBe('two kept')
     expect(screen.getByText('three kept')).toBeTruthy()
     expect(retries().length).toBeGreaterThanOrEqual(2)
+  })
+
+  // Typed in the deleted chat's box while its message was on its way: as the
+  // page moves to the new chat, the words come along to its empty box, and
+  // are not the old chat's draft any more; the kept message is not in it.
+  it('what is typed in the old chat\'s box as the page moves comes along to the new chat\'s empty box', async () => {
+    slow = 600
+    await show()
+    await send('the kept words')
+    await act(async () => { await new Promise(r => setTimeout(r, 150)) })
+    fireEvent.change(document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!, { target: { value: 'typed meanwhile' } })
+    await waitFor(() => expect(location.hash).toBe(`#chat=${NEW}`), { timeout: 4000 })
+    await waitFor(() => expect(screen.getByText('the kept words')).toBeTruthy(), { timeout: 4000 })
+    await act(async () => { await new Promise(r => setTimeout(r, 400)) })
+    expect(document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!.value).toBe('typed meanwhile')
+    expect(readDraft(OLD)).toBe('')
+  })
+
+  it('where the new chat\'s box holds words already, they stay, and what was typed stays the old chat\'s', async () => {
+    slow = 600
+    localStorage.setItem(`aiChatDraft:${NEW}`, JSON.stringify({ text: 'already there', savedAt: Date.now() }))
+    await show()
+    await send('the kept words')
+    await act(async () => { await new Promise(r => setTimeout(r, 150)) })
+    fireEvent.change(document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!, { target: { value: 'typed meanwhile' } })
+    await waitFor(() => expect(location.hash).toBe(`#chat=${NEW}`), { timeout: 4000 })
+    await waitFor(() => expect(screen.getByText('the kept words')).toBeTruthy(), { timeout: 4000 })
+    await act(async () => { await new Promise(r => setTimeout(r, 400)) })
+    expect(document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!.value).toBe('already there')
+    expect(readDraft(OLD)).toBe('typed meanwhile')
+  })
+})
+
+describe('what is typed in a deleted chat\'s box, as the page moves to the new chat', () => {
+  const draft = (key: string, text: string) => localStorage.setItem(`aiChatDraft:${key}`, JSON.stringify({ text, savedAt: Date.now() }))
+
+  it('is taken from its piko session view\'s box, less the kept words put back in front of it', () => {
+    draft('agents:s-old', 'the kept words\n\ntyped meanwhile')
+    carryTypedOnMove({ from: OLD, to: NEW, said: SAID, text: 'the kept words' }, 's-old')
+    expect(readDraft(NEW)).toBe('typed meanwhile')
+    expect(readDraft('agents:s-old')).toBe('')
+  })
+
+  it('is nothing where the box holds only the kept words', () => {
+    draft('agents:s-old', 'the kept words')
+    carryTypedOnMove({ from: OLD, to: NEW, said: SAID, text: 'the kept words' }, 's-old')
+    expect(readDraft(NEW)).toBe('')
+    expect(readDraft('agents:s-old')).toBe('')
+  })
+
+  it('stays in the old box where the new box cannot be written', () => {
+    draft('agents:s-old', 'typed meanwhile')
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    try {
+      carryTypedOnMove({ from: OLD, to: NEW, said: SAID, text: 'the kept words' }, 's-old')
+    } finally { setItem.mockRestore() }
+    expect(readDraft('agents:s-old')).toBe('typed meanwhile')
+    expect(readDraft(NEW)).toBe('')
+  })
+
+  it('stays in the old box where it is over what a box keeps', () => {
+    const long = 'x'.repeat(10_001)
+    localStorage.setItem('aiChatDraft:agents:s-old', long)
+    carryTypedOnMove({ from: OLD, to: NEW, said: SAID }, 's-old')
+    expect(readDraft('agents:s-old')).toBe(long)
+    expect(readDraft(NEW)).toBe('')
+  })
+
+  it('is nothing from a move to another chat than the one it was sent from', () => {
+    draft(OLD, 'typed meanwhile')
+    carryTypedOnMove({ to: NEW, said: SAID })
+    expect(readDraft(NEW)).toBe('')
+    expect(readDraft(OLD)).toBe('typed meanwhile')
   })
 })

@@ -102,22 +102,23 @@ describe("a piko turn whose daemon ended mid-reply", () => {
     expect(sent).toEqual(['alpha one'])
   }, 15000)
 
-  it('kept nothing of by piko: the Not sent card has its words, the chat\'s words for why, Retry and Dismiss', async () => {
+  it('kept nothing of by piko: the card says piko stopped while answering it, with its words, the chat\'s words for why, Retry and Dismiss', async () => {
     const { dismissed } = studio([alpha({ unsent: true }), failed()], sessionWith([]))
     view()
-    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    const card = await screen.findByRole('group', { name: 'Stopped while answering' }, { timeout: 5000 })
     expect(within(card).getByText('alpha one')).toBeInTheDocument()
     expect(within(card).getByText(FAILED)).toBeInTheDocument()
+    expect(within(card).getByText('piko stopped while answering this and kept nothing of it. Retry sends it again at the end of this session.')).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Reply not finished' })).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Dismiss' }))
     await waitFor(() => expect(dismissed).toEqual(['u1']))
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Stopped while answering' })).toBeNull())
   }, 15000)
 
-  it('marked not sent as the chat opens: the card shows at the first opening, from one more read of the record', async () => {
+  it('marked as kept nothing of as the chat opens: the card shows at the first opening, from one more read of the record', async () => {
     const { reads } = studio([alpha(), failed()], sessionWith([]), [alpha({ unsent: true }), failed()])
     view()
-    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    const card = await screen.findByRole('group', { name: 'Stopped while answering' }, { timeout: 5000 })
     expect(within(card).getByText(FAILED)).toBeInTheDocument()
     expect(reads()).toBe(2)
   }, 15000)
@@ -130,12 +131,12 @@ describe("a piko turn whose daemon ended mid-reply", () => {
     expect(reads()).toBe(1)
   }, 15000)
 
-  it('a message piko kept nothing of, where piko drew an error after it: the Not sent card stays, with its one Retry, as piko\'s error offers none', async () => {
+  it('a message piko kept nothing of, where piko drew an error after it: its card stays, with its one Retry, as piko\'s error offers none', async () => {
     const said = "piko did not finish this reply: model endpoint answered 500"
     studio([alpha({ unsent: true }), msg('a1', 'assistant', said, 'u1', { model: 'piko · m' })],
       sessionWith([{ kind: 'user', text: 'alpha one', messageId: 'msg-x' }, { kind: 'error', text: 'model endpoint answered 500', turnId: 'tn-1' }]))
     view()
-    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    const card = await screen.findByRole('group', { name: 'Stopped while answering' }, { timeout: 5000 })
     expect(within(card).getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1)
     expect(screen.queryByRole('group', { name: 'Reply not finished' })).toBeNull()
