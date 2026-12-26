@@ -33,6 +33,7 @@ import { refreshNotices, setReplying } from '../notices'
 import { type Translate, useStartEffort } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
+import { KEPT_MORE_EVENT } from '../chatGone'
 import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
@@ -277,6 +278,13 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
     if (conversationId) forgetChat(conversationId)
     setReads(n => n + 1)
   }, [conversationId])
+  // Another message kept in this chat (KEPT_MORE_EVENT): read anew, so its
+  // Not sent card shows.
+  useEffect(() => {
+    const on = (e: Event) => { if ((e as CustomEvent<{ conversationId?: string }>).detail?.conversationId === conversationId) reread() }
+    window.addEventListener(KEPT_MORE_EVENT, on)
+    return () => window.removeEventListener(KEPT_MORE_EVENT, on)
+  }, [conversationId, reread])
   return useMemo(() => ({ record: storedMessages(record?.messages), owed: (record?.pwcode as { owed?: Owed } | null | undefined)?.owed, unsent: unsentOf(record?.messages), unfinished: unfinishedOf(record?.messages), lostMaybe: mayBeLost(record?.messages), stopped: stoppedTurnsOf(record?.messages), reread, replyModels: replyModelsOf(record?.messages) }), [record, reread])
 }
 
