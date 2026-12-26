@@ -10,7 +10,7 @@ These are the guides for using, running and building the app. The app's Help pag
 | [Reference](REFERENCE.md) | the details behind the user guide, part by part |
 | [Libraries](LIBRARIES.md) | several indexes at once, building an index of a folder here or on a remote system over ssh or pw ssh, library lists to export and import, the Library's Details card, and which parts of the app appear |
 | [Workflows](WORKFLOWS.md) | the Workflows tab |
-| [Agents](AGENTS.md) | delegated agents |
+| [Delegation](DELEGATION.md) | delegated agents, standing agents (Fleet), agent instructions and skills, and piko agents at sites |
 
 ## Installing and updating
 
@@ -39,7 +39,7 @@ These are the guides for using, running and building the app. The app's Help pag
 | [Embedding models](EMBEDDING-MODELS.md) | the feature preview that embeds a library with a model from an OpenAI-compatible endpoint instead of the offline model |
 | [Extraction](EXTRACTION.md) | `index-extract`: reading the text of a list of files for an index, on this computer, next to the storage, or as a scheduler job array |
 | [GUFI external databases (preview)](EXTDB-PREVIEW.md) | the GUFI common external database schema feature preview: what it writes and where, turning it on and off, pointing `gufi_query` and `gufi_vt` at it, and its risks |
-| [Go server](GO-PORT.md) | the port of the server to Go: its layout, the plan and state of the port, and where it differs from the Node server |
+| [Go server](GO-PORT.md) | the record of the port of the server to Go, finished in 2026: its layout, and where it differs from the Node server |
 | [Landing changes and releasing](RELEASING.md) | branch, required checks and squash merge; the Preview and Stable channels; publishing a release, and what to do when a build fails |
 | [GUFI for macOS](GUFI-MACOS.md) | GUFI built for macOS 14 and later: the published archive, building and checking it |
 
