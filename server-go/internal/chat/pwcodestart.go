@@ -319,6 +319,8 @@ func (m *Module) machineTools(ctx context.Context, r *http.Request, mach *jsonv.
 	case !b.gives():
 		has, why = m.bridgeAtStart(r, b, toolsURL, chose)
 		return has, "", toolsURL, why
+	case p.Held == bridgeUnread:
+		return false, "", toolsURL, p.Held
 	case p.Declined:
 		return false, "", toolsURL, ""
 	case b.Create:

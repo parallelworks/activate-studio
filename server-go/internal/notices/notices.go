@@ -374,7 +374,13 @@ func heldItems(list []unread.Held, admin bool) []Item {
 	said := map[string]bool{}
 	for _, h := range list {
 		if admin {
-			out = append(out, Item{ID: "unread:" + sum(h.Where()+"\n"+h.Why), Kind: "unread", What: "failed", Title: h.Title, Text: h.Admin, Href: h.Href})
+			// A file several stores read (one all indexes read, say) is
+			// listed once, as the first source holds it.
+			id := "unread:" + sum(h.Where()+"\n"+h.Why)
+			if !said[id] {
+				said[id] = true
+				out = append(out, Item{ID: id, Kind: "unread", What: "failed", Title: h.Title, Text: h.Admin, Href: h.Href})
+			}
 			continue
 		}
 		if h.Others == "" || said[h.Others] {

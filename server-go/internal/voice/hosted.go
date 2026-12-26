@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/speakrail"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows"
 )
 
@@ -80,6 +82,8 @@ type hosted struct {
 	seen     *speakrail.Fit
 	seenAt   time.Time
 	busy     bool
+	// told is why the record was said not to read (said).
+	told string
 }
 
 // voiceRun is the run of the workflow the Studio started (file).
@@ -138,16 +142,70 @@ func ownersOnly(owners string, u *auth.User) string {
 	return "The voice service runs in the account this Studio runs in, so only " + strings.Join(names, " or ") + " can start or stop it."
 }
 
-func (h *hosted) record() *voiceRun {
-	b, err := os.ReadFile(h.file)
-	if err != nil {
-		return nil
+// record is the run the Studio started, nil where there is none. A record
+// that is there but cannot be read (its mode, a disk error, not JSON,
+// empty) never counts as none: a run it names may go on, so nothing is
+// started over it and nothing stopped or removed on a guess, and the
+// error says so (notRead). It is read again at the next try.
+func (h *hosted) record() (*voiceRun, error) {
+	b, err := unread.ReadFile(h.file)
+	if errors.Is(err, fs.ErrNotExist) {
+		h.said("")
+		return nil, nil
 	}
 	var r voiceRun
-	if json.Unmarshal(b, &r) != nil || r.Slug == "" {
-		return nil
+	why := ""
+	var ue *unread.Error
+	switch {
+	case errors.As(unread.Of(h.file, b, err, func(b []byte) bool { return json.Unmarshal(b, &r) == nil && r.Slug != "" }), &ue):
+		why = ue.Why
+	case r.Slug == "":
+		why = "it is empty"
 	}
-	return &r
+	h.said(why)
+	if why != "" {
+		return nil, notRead(why)
+	}
+	return &r, nil
+}
+
+// notRead is the record not read for why.
+type notRead string
+
+func (why notRead) Error() string { return string(why) }
+
+// said says in the log once that the record does not read, for why, or
+// that it reads again ("").
+func (h *hosted) said(why string) {
+	h.mu.Lock()
+	was := h.told
+	h.told = why
+	h.mu.Unlock()
+	if why == was {
+		return
+	}
+	if why == "" {
+		unread.Show(h.file, nil)
+	} else {
+		// On the Notices page for administrators, looked at again with
+		// the next read.
+		unread.Show(h.file, []unread.Held{{File: h.file, Why: why, Title: "voice-run.json could not be read",
+			Admin: "voice-run.json in the Studio's data folder, the record of the voice service's run, could not be read (" + why + "). Until it can, the Studio cannot tell whether a run goes on, so no run is started, stopped or removed. Make it readable by the Studio's account, or repair it; or, once you are sure on ACTIVATE that no run of the voice service goes on, remove the file. It is read again at the next try.",
+			Again: func() { h.record() }}})
+	}
+	if unread.Log != nil {
+		if why == "" {
+			unread.Log(h.file + " reads again")
+		} else {
+			unread.Log(h.file + " could not be read: " + why + ". No voice service run is started, stopped or removed until it can be read")
+		}
+	}
+}
+
+// cannotTell is the refusal of what needs the record when it is not read:
+// did, what was not done, and why the Studio cannot tell.
+func cannotTell(did string, err error) error {
+	return refused(did + ": voice-run.json in the Studio's data folder, the record of the voice service's run, could not be read (" + err.Error() + "), so the Studio cannot tell whether a run goes on. An administrator can make it readable by the Studio's account, or repair it; or, once it is sure on ACTIVATE that no run of the voice service goes on, remove the file. It is read again at the next try.")
 }
 
 func (h *hosted) save(r voiceRun) error {
@@ -161,8 +219,15 @@ func (h *hosted) save(r voiceRun) error {
 
 func (h *hosted) State(ctx context.Context, fresh bool) speakrail.State {
 	st := speakrail.State{State: speakrail.NotSet, Hosted: true, On: h.wanted()}
-	rec := h.record()
+	rec, err := h.record()
 	up := h.answers(ctx)
+	if err != nil {
+		st.State, st.Detail = speakrail.Failed, cannotTell("Nothing can be started or stopped", err).Error()
+		if up {
+			st.State = speakrail.Ready
+		}
+		return st
+	}
 	if rec == nil {
 		if up {
 			// Someone runs one here already: the switch is all it takes.
@@ -271,7 +336,11 @@ func (h *hosted) Setup(ctx context.Context, id string) error {
 	if !pwURI.MatchString(where) {
 		return refused("Choose the host this Studio runs on.")
 	}
-	if rec := h.record(); rec != nil && !rec.Stopped {
+	rec, err := h.record()
+	if err != nil {
+		return cannotTell("Nothing was started", err)
+	}
+	if rec != nil && !rec.Stopped {
 		if s := l.RunState(rec.Slug); s != "" && !workflows.Ended(s) {
 			return refused("The voice service is being started already.")
 		}
@@ -323,7 +392,10 @@ func (h *hosted) Cancel() {}
 
 // Start launches the workflow again as it was launched.
 func (h *hosted) Start(ctx context.Context) error {
-	rec := h.record()
+	rec, err := h.record()
+	if err != nil {
+		return cannotTell("Nothing was started", err)
+	}
 	if rec == nil {
 		return refused("The voice service is not set up here yet.")
 	}
@@ -336,7 +408,10 @@ func (h *hosted) Start(ctx context.Context) error {
 // which ends the service.
 func (h *hosted) Stop(ctx context.Context) error {
 	a, _ := ctx.Value(askedKey{}).(asked)
-	rec := h.record()
+	rec, err := h.record()
+	if err != nil {
+		return cannotTell("Nothing was stopped", err)
+	}
 	l := h.launcher()
 	if rec == nil || l == nil || rec.Stopped {
 		return nil

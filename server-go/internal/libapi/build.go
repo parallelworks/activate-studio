@@ -28,6 +28,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
 )
@@ -1333,7 +1334,17 @@ func (b *builds) unread(id string) error {
 // unreadWaits is whether library id's sync waits for such a file; the log
 // says why once, until it can be read.
 func (b *builds) unreadWaits(id string) bool {
-	err := b.unread(id)
+	err := b.ix().LibraryUnread(b.skipFile(id), b.skipTypesFile(id), b.depthFile(id))
+	if b.s.Reg.BuiltDef(id) == nil {
+		// Removed meanwhile (forgetUnread): a shared file still bad is
+		// not held for it.
+		b.hold(id, nil)
+	} else {
+		b.hold(id, err)
+	}
+	if err != nil {
+		err = index.Unread(err)
+	}
 	msg := ""
 	if err != nil {
 		msg = err.Error()
@@ -1349,6 +1360,39 @@ func (b *builds) unreadWaits(id string) bool {
 		b.logLib(id, fmt.Sprintf("library %s: not synced: %s", b.libName(id), msg))
 	}
 	return err != nil
+}
+
+// hold puts the file library id's sync waits for (err, from
+// LibraryUnread) on the Notices page for administrators, with what its
+// log says, and takes it off once it reads (unread.Show); the page looks
+// again through unreadWaits. Its own lists and depth record are titled
+// with its name; a file all indexes read has the main index's id, so the
+// Notices page lists it once (notices.heldItems).
+func (b *builds) hold(id string, err error) {
+	source := "library:" + id
+	if err == nil {
+		unread.Show(source, nil)
+		return
+	}
+	file := source
+	var ue *unread.Error
+	if errors.As(err, &ue) {
+		file = ue.File
+	}
+	title := filepath.Base(file) + " could not be read"
+	if file == b.skipFile(id) || file == b.skipTypesFile(id) || file == b.depthFile(id) {
+		title = "Library " + b.libName(id) + ": " + title
+	}
+	unread.Show(source, []unread.Held{{File: file, Why: err.Error(), Title: title, Admin: index.UnreadWait(err),
+		Again: func() { b.unreadWaits(id) }}})
+}
+
+// forgetUnread drops what is kept of removed library id's wait.
+func (b *builds) forgetUnread(id string) {
+	b.mu.Lock()
+	delete(b.unreadSaid, id)
+	b.mu.Unlock()
+	unread.Show("library:"+id, nil)
 }
 
 // pendingDepthChange is the depth change the library's next sync applies:

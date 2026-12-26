@@ -99,16 +99,22 @@ func (ix *Indexer) UnreadFiles() error {
 // skip files and depth record, and the shared files.
 // The main folder's lists, which a library's follow, are among them.
 func (ix *Indexer) UnreadLibrary(skipDirs, skipTypes, depth string) error {
+	if err := ix.LibraryUnread(skipDirs, skipTypes, depth); err != nil {
+		return Unread(err)
+	}
+	return nil
+}
+
+// LibraryUnread is why UnreadLibrary refuses: the file's own error (an
+// *unread.Error, or the settings' or endpoint's), nil where none.
+func (ix *Indexer) LibraryUnread(skipDirs, skipTypes, depth string) error {
 	err := ix.unreadFirst(skipDirs, skipTypes, depth)
 	for _, f := range []string{ix.P.SkipFile, ix.P.SkipTypesFile} {
 		if err == nil {
 			err = UnreadFile(f, nil)
 		}
 	}
-	if err != nil {
-		return Unread(err)
-	}
-	return nil
+	return err
 }
 
 // indexes is whether a job of kind reads the library's files into the

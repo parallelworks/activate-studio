@@ -74,6 +74,9 @@ type Store struct {
 	writeMu sync.Mutex
 	// keptWritten is the kept file's content as last written or read.
 	keptWritten []byte
+	// keptErr is why the kept file was not read at its last look
+	// (readKept): it is not written over until it is.
+	keptErr error
 	// writes counts the chats file's writes (under writeMu), for tests.
 	writes int
 
