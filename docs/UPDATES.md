@@ -1,10 +1,10 @@
 # Updates: channels, versions and state
 
-This is the contract between a release and the updater that installs it, for the macOS app, the per-user Linux app and the Windows app. The Node server implements it in `server/src/updates.ts` and `server/src/stateFormat.ts`; the Go server implements the same rules. [`MACOS.md`](MACOS.md), [`LINUX-APP.md`](LINUX-APP.md) and [`WINDOWS-NATIVE.md`](WINDOWS-NATIVE.md) describe the platform parts: the bundle and payload layout, the swap, the run loop and the rollback after a failed start.
+This is the contract between a release and the updater that installs it, for the macOS app, the per-user Linux app and the Windows app. The Go server implements it, in `server-go/internal/updates` (`updates.go`, `versions.go` and `routes.go` among its files) and, for the state format, `server-go/internal/state`. The releases run the Go server alone (`STUDIO_NODE=off` in `desktop/wails/payload.go` and `deploy/app-go.def`); the Node server's `server/src/updates.ts` and `server/src/stateFormat.ts` are still in the tree, and the releases do not run them. [`MACOS.md`](MACOS.md), [`LINUX-APP.md`](LINUX-APP.md) and [`WINDOWS-NATIVE.md`](WINDOWS-NATIVE.md) describe the platform parts: the bundle and payload layout, the swap, the run loop and the rollback after a failed start.
 
 ## Channels
 
-There are two channels, Stable and Preview. Settings, General, Updates stores the choice as `updates.channel`, `stable` or `preview`, in `settings.json`. The value `prerelease`, which versions before channels wrote, is read as `preview`. Stable takes stable releases only; Preview takes both, so a Preview install moves on to a Stable release that is newer than its version.
+There are two channels, Stable and Preview. Settings, General, Updates stores the choice as `updates.channel` in `settings.json`: `stable`, or for Preview `prerelease`, the value releases up to v1.188 store and read, so a version rolled back to one of them stays on Preview. `preview` is read as Preview too. Stable takes stable releases only; Preview takes both, so a Preview install moves on to a Stable release that is newer than its version.
 
 A release's channel comes from two places:
 
@@ -102,17 +102,7 @@ A release with `requiresRelaunch: true` replaces the whole app. The updater veri
 
 ## Publishing a Preview release
 
-1. Build each platform as usual, and sign each manifest with `STUDIO_RELEASE_CHANNEL=preview` (and `STUDIO_STATE_FORMAT` and `STUDIO_REQUIRES_RELAUNCH=1` where they apply).
-2. Publish the GitHub release as a prerelease, not marked latest.
-3. Run `deploy/mark_preview.sh vX.Y`, which checks that every attached manifest says `preview` and sets the prerelease flag if it is missing; `--check` only checks.
-
-`deploy/release_preview.sh [COMMIT] [VERSION]` does this for a commit on `main` (default `origin/main`; `PREVIEW_BRANCH` names another branch): it checks that the commit builds the Go version, picks the next `vMAJOR.MINOR.N` after the newest Stable release (`v1.188.1` after `v1.188`; the Node updaters of v1.180 to v1.188 and the Go one compare MAJOR, MINOR and PATCH as numbers, so it orders after `v1.188` and before `v1.189`), refuses without the signing and notary secrets, pushes an annotated tag, creates the release with `--prerelease --latest=false` and checks that "latest" did not move, and dispatches `linux-app`, `mac-app` and `windows-app` with `release=VERSION` and `channel=preview`. Those runs sign the manifests with `STUDIO_RELEASE_CHANNEL=preview`, sign and notarize the macOS app, and leave the fixed `linux`, `macos` and `windows` releases (the addresses new installs come from) at the newest Stable build. `DRY_RUN=1` prints the steps after the checks; `WAIT=1` waits for the runs and then runs `deploy/mark_preview.sh VERSION --check`. A Preview install moves on to the next Stable release when it is published, since that version is newer. When `linux-app` has attached the Linux app it starts `container-go.yml`, which publishes the image tagged with the version and leaves `:latest` alone for a prerelease.
-
-Promoting a Preview to Stable is a new release with a new version, signed without the channel or with `stable`. A published manifest cannot be edited, since the signature covers its bytes.
-
-Before a Preview becomes Stable, run the libraries bed on its Linux build: `testdata/libraries-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/libraries-bed/README.md](../testdata/libraries-bed/README.md)). It adds libraries through the HTTP API as ten people on one cluster, with bash, sh, zsh, csh and tcsh logins, a key the platform refuses, a login that runs only gufi_query, and a person the cluster is not shared with. Every check must pass. CI runs a smaller slice of it, in Go, on every pull request (`server-go/internal/userlibs/matrix_test.go`).
-
-Run the multi-user bed on it too: `testdata/multiuser-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/multiuser-bed/README.md](../testdata/multiuser-bed/README.md)). Several people are signed in at once, with pw on each machine signed in, not signed in, expired, or signed in after piko's daemon started, and the Studio's address behind TLS that an old OpenSSL or a client-certificate proxy cannot open. They chat through piko, add the Studio's tools, call one, and search and share libraries. No check may fail; one marked as pending may fail until the work it names merges. The workflow `multiuser-bed.yml` runs its fast scenarios on pull requests that touch those paths, and all of them every night.
+The steps, what each one checks, and the test beds a Preview runs before it goes to Stable are in [`RELEASING.md`](RELEASING.md#a-preview-release).
 
 ## The Go version
 

@@ -99,31 +99,7 @@ On Windows, `deploy/windows/build_app.sh` builds the app folder from a clone, an
 
 ## Documentation
 
-The same documents, grouped by what you want to do, are listed in [`docs/README.md`](docs/README.md).
-
-| Document | Covers |
-|---|---|
-| [`docs/HELP.md`](docs/HELP.md) | the user guide, shown in the app and read by the assistant |
-| [`docs/REFERENCE.md`](docs/REFERENCE.md) | the details behind the user guide, part by part |
-| [`docs/DEPLOY.md`](docs/DEPLOY.md) | running it on ACTIVATE, in a container, or as a plain server, and connecting models |
-| [`docs/CUSTOMIZATION.md`](docs/CUSTOMIZATION.md) | settings, branding, identity, and the assistant's tools |
-| [`docs/LIBRARIES.md`](docs/LIBRARIES.md) | several indexes at once, building an index here or on a remote computer over ssh or pw ssh, library lists to export and import, and which parts of the app appear |
-| [`docs/TRANSFERS.md`](docs/TRANSFERS.md) | copying, moving and syncing files between libraries and locations |
-| [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md) | the Workflows tab |
-| [`docs/AGENTS.md`](docs/AGENTS.md) | delegated agents, and agent instructions in AGENTS.md |
-| [`docs/ACCESS-CONTROL.md`](docs/ACCESS-CONTROL.md) | who can find what: GUFI and the file system's permissions, deploying for user and group access, and an administrator's index |
-| [`docs/MULTI-USER.md`](docs/MULTI-USER.md) | several people on one deployment |
-| [`docs/MACOS.md`](docs/MACOS.md) | the macOS app, and running from a clone on macOS |
-| [`docs/LINUX-APP.md`](docs/LINUX-APP.md) | the Linux app: per-user install, `.deb` and `.rpm`, requirements, update and uninstall |
-| [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md) | the Windows app: setup exe, install, update and uninstall |
-| [`docs/WINDOWS.md`](docs/WINDOWS.md) | the Linux app on Windows through WSL2 |
-| [`docs/UPDATES.md`](docs/UPDATES.md) | update channels (Stable and Preview), installing another version, and the state snapshot |
-| [`docs/RELEASING.md`](docs/RELEASING.md) | landing a change, the Preview and Stable channels, and publishing a release |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | how the index, retrieval, and server work |
-| [`docs/EXTRACTION.md`](docs/EXTRACTION.md) | `index-extract`: reading the text of a list of files for an index, on one machine or as a scheduler job array |
-| [`docs/EXTDB-PREVIEW.md`](docs/EXTDB-PREVIEW.md) | the GUFI common external database schema preview: what it writes, turning it on and off, and its risks |
-| [`docs/GUFI-MACOS.md`](docs/GUFI-MACOS.md) | GUFI built for macOS 14 and later |
-| [`docs/GO-PORT.md`](docs/GO-PORT.md) | the port of the server from Node and Python to Go |
+The documents, grouped by what you want to do, are listed in [`docs/README.md`](docs/README.md).
 
 ## Built on
 
