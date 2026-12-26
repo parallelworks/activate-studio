@@ -1617,6 +1617,9 @@ export interface UpdatesStatus {
   previous: { version: string; size?: number | null } | null
   /** `error` is why Roll back failed. */
   rollbackFailed?: boolean
+  /** Install is set to auto and the update available is not installed by
+   *  itself, since updates/rolled-back.json cannot be read: why, and what to do. */
+  autoHeld?: string
   /** The last update changed the app's own window, which reopening runs. */
   reopen?: boolean
   /** A hosted deployment that updates itself (docs/DEPLOY.md): no window to reopen. */
