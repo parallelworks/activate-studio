@@ -3,6 +3,8 @@ package transfers
 import (
 	"context"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Restore settles what a stop left: a transfer queued, running or being
@@ -17,6 +19,31 @@ func (s *Service) Restore(ctx context.Context) {
 		all = append(all, r)
 	}
 	s.store.mu.Unlock()
+	s.settle(ctx, all)
+}
+
+// activeReadable is the refusal of a new transfer while the list of
+// transfers under way cannot be read: a new one would write over it. It is
+// read again here, and once it reads, the transfers it holds, from before
+// this start, are settled as a start settles them.
+func (s *Service) activeReadable(ctx context.Context) error {
+	s.store.mu.Lock()
+	if !unread.Refuses(s.store.activeErr) {
+		s.store.mu.Unlock()
+		return nil
+	}
+	added := s.store.readActive()
+	err := s.store.activeErr
+	s.store.mu.Unlock()
+	if unread.Refuses(err) {
+		return err
+	}
+	s.settle(ctx, added)
+	return nil
+}
+
+// settle is Restore for the transfers all.
+func (s *Service) settle(ctx context.Context, all []*rec) {
 	for _, r := range all {
 		switch r.State {
 		case StateQueued, StateRunning, StateVerifying:

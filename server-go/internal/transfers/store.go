@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // History limits: finished transfers are kept this long, and at most this
@@ -73,6 +75,11 @@ type store struct {
 	// seen is what each owner has seen of their failures, kept in
 	// INDEX_BASE/transfers/seen.json (seen.go).
 	seen map[string]*seenRec
+	// activeErr is why the active file was not read at its last look
+	// (readActive): one that cannot be read is not written over, and a
+	// new transfer waits for it (Service.activeReadable); one not JSON
+	// is kept aside before the next write.
+	activeErr error
 }
 
 type activeFile struct {
@@ -91,16 +98,7 @@ func openStore(indexBase string, log *slog.Logger) *store {
 	}
 	s.dir = filepath.Join(indexBase, "transfers")
 	s.loadSeen()
-	if b, err := os.ReadFile(filepath.Join(s.dir, "active.json")); err == nil {
-		var f activeFile
-		if json.Unmarshal(b, &f) == nil {
-			for _, r := range f.Transfers {
-				if r != nil && r.ID != "" {
-					s.active[r.ID] = r
-				}
-			}
-		}
-	}
+	s.readActive()
 	s.load(time.Now())
 	// One already finished is not active any more.
 	for id := range s.active {
@@ -209,11 +207,43 @@ func newer(a, b *doneRec) bool {
 	return a.t.ID > b.t.ID
 }
 
+// readActive reads the active file's transfers into active, those it does
+// not hold and that did not finish, and answers them; activeErr is why it
+// was not read. Under mu, or before the store is shared.
+func (s *store) readActive() []*rec {
+	file := filepath.Join(s.dir, "active.json")
+	b, err := unread.Read(filepath.Dir(s.dir), file, false, activeKind)
+	s.activeErr = err
+	var f activeFile
+	_ = json.Unmarshal(b, &f)
+	var added []*rec
+	for _, r := range f.Transfers {
+		if r != nil && r.ID != "" && s.active[r.ID] == nil && s.byID[r.ID] == nil {
+			s.active[r.ID] = r
+			added = append(added, r)
+		}
+	}
+	return added
+}
+
+// activeKind is what active.json holds.
+func activeKind(b []byte) bool {
+	var f activeFile
+	return json.Unmarshal(b, &f) == nil
+}
+
 // saveActiveLocked writes the active file now, or within a few seconds
-// when only progress changed (force false).
+// when only progress changed (force false); never over one not read.
 func (s *store) saveActiveLocked(force bool, now time.Time) {
 	if s.dir == "" || s.frozen || (!force && now.Sub(s.lastActive) < 5*time.Second) {
 		return
+	}
+	if s.activeErr != nil {
+		file := filepath.Join(s.dir, "active.json")
+		if unread.Refuses(s.activeErr) || unread.MakeWay(filepath.Dir(s.dir), file, activeKind, s.activeErr) != nil {
+			return
+		}
+		s.activeErr = nil
 	}
 	list := make([]*rec, 0, len(s.active))
 	for _, r := range s.active {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // The model each person chose last for pw code here, beside a new chat's
@@ -31,20 +33,43 @@ type lastModel struct {
 }
 
 // lastModelStore keeps them by person in INDEX_BASE/pwcode-models.json.
+// One that cannot be read is not written over: what people choose
+// meanwhile is kept in memory, and joins the file's once it reads, at the
+// next look (unread.Kept).
 type lastModelStore struct {
 	file string
 	mu   sync.Mutex
 	all  map[string]lastModel
+	kept unread.Kept
 }
 
 func (s *lastModelStore) load() {
-	if s.all != nil {
+	if s.all != nil && !s.kept.Refused() {
 		return
 	}
-	s.all = map[string]lastModel{}
-	if b, err := os.ReadFile(s.file); err == nil {
-		_ = json.Unmarshal(b, &s.all)
+	if s.all == nil {
+		s.all = map[string]lastModel{}
 	}
+	s.kept.IndexBase, s.kept.File, s.kept.Kind = filepath.Dir(s.file), s.file, lastModelsKind
+	s.take(s.kept.Load())
+}
+
+// take takes into memory the models of a file read, for the people memory
+// has none for (a model forgotten meanwhile is kept as one of none).
+func (s *lastModelStore) take(b []byte) {
+	var was map[string]lastModel
+	_ = json.Unmarshal(b, &was)
+	for user, l := range was {
+		if _, ok := s.all[user]; !ok {
+			s.all[user] = l
+		}
+	}
+}
+
+// lastModelsKind is what pwcode-models.json holds.
+func lastModelsKind(b []byte) bool {
+	var v map[string]lastModel
+	return json.Unmarshal(b, &v) == nil
 }
 
 func (s *lastModelStore) get(user string) lastModel {
@@ -60,15 +85,22 @@ func (s *lastModelStore) set(user string, l lastModel) {
 	defer s.mu.Unlock()
 	s.load()
 	had, ok := s.all[user]
-	if ok == (l.Model != "") && had.Model == l.Model && had.Allocation == l.Allocation {
+	// While the file cannot be read, one forgotten is kept as one of none
+	// even where memory has none: the file may have one.
+	if had.Model == l.Model && had.Allocation == l.Allocation && (ok || !s.kept.Refused()) {
 		return
 	}
-	if l.Model == "" {
-		delete(s.all, user)
-	} else {
+	if l.Model != "" {
 		l.At = time.Now().UTC().Format(time.RFC3339)
-		s.all[user] = l
 	}
+	// One of none stands for a model forgotten until the file is written.
+	s.all[user] = lastModel{Model: l.Model, Allocation: l.Allocation, At: l.At}
+	was, err := s.kept.Before()
+	if err != nil {
+		return
+	}
+	s.take(was)
+	maps.DeleteFunc(s.all, func(_ string, l lastModel) bool { return l.Model == "" })
 	b, _ := json.MarshalIndent(s.all, "", "  ")
 	tmp := s.file + ".tmp"
 	if os.WriteFile(tmp, b, 0o600) == nil {

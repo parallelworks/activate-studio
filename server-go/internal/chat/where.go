@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Which library a chat's write goes to, on a Studio where people have
@@ -173,6 +174,9 @@ type chatTouches struct {
 	chosen map[string]string
 	read   bool
 	file   string
+	// kept: the chosen file's last read. One that cannot be read is read
+	// again at the next look, and not written over (unread.Kept).
+	kept unread.Kept
 }
 
 // countedTools are the calls whose files make a chat's context; a search
@@ -190,16 +194,33 @@ func (m *Module) touches() *chatTouches {
 }
 
 func (t *chatTouches) loadChosen() {
-	if t.read {
-		return
-	}
-	t.read = true
-	if b, err := os.ReadFile(t.file); err == nil {
-		_ = json.Unmarshal(b, &t.chosen)
-	}
 	if t.chosen == nil {
 		t.chosen = map[string]string{}
 	}
+	if t.read && !t.kept.Refused() {
+		return
+	}
+	t.read = true
+	t.kept.IndexBase, t.kept.File, t.kept.Kind = filepath.Dir(t.file), t.file, chosenKind
+	t.takeChosen(t.kept.Load())
+}
+
+// takeChosen takes into memory the choices of a file read, where memory
+// has none for the chat: one made meanwhile stays.
+func (t *chatTouches) takeChosen(b []byte) {
+	var was map[string]string
+	_ = json.Unmarshal(b, &was)
+	for conv, lib := range was {
+		if _, ok := t.chosen[conv]; !ok {
+			t.chosen[conv] = lib
+		}
+	}
+}
+
+// chosenKind is what chat-write-places.json holds.
+func chosenKind(b []byte) bool {
+	var v map[string]string
+	return json.Unmarshal(b, &v) == nil
 }
 
 // choose keeps the library a chat's person chose for its writes.
@@ -212,9 +233,18 @@ func (m *Module) choose(conv, lib string) {
 	defer t.mu.Unlock()
 	t.loadChosen()
 	t.chosen[conv] = lib
+	// Kept in memory only while the file cannot be read.
+	was, err := t.kept.Before()
+	if err != nil {
+		return
+	}
+	t.takeChosen(was)
 	if b, err := json.Marshal(t.chosen); err == nil {
 		_ = os.MkdirAll(filepath.Dir(t.file), 0o755)
-		_ = os.WriteFile(t.file, b, 0o600)
+		tmp := t.file + ".tmp"
+		if os.WriteFile(tmp, b, 0o600) == nil && os.Rename(tmp, t.file) != nil {
+			os.Remove(tmp)
+		}
 	}
 }
 

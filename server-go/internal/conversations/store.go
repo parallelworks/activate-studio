@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 const maxConversations = 500
@@ -88,6 +89,9 @@ type Store struct {
 	// pikoSteers is the chats' steers piko took and the Studio has not
 	// seen landing (pikosteers.go), nil until read.
 	pikoSteers map[string][]PikoSteer
+	// steersKept: the steers file's last read. One that cannot be read is
+	// read again at the next look, and not written over (unread.Kept).
+	steersKept unread.Kept
 }
 
 // Steer is a message sent while a reply runs.

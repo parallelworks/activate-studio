@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Documents made from a file in the library. A report is written once as
@@ -30,6 +32,10 @@ type renderStore struct {
 	mu   sync.Mutex
 	recs map[string]madeFrom
 	read bool
+	// kept: the file's last read. One that cannot be read is read again at
+	// the next look, and not written over; what is made meanwhile is kept
+	// in memory and joins it once it reads (unread.Kept).
+	kept unread.Kept
 }
 
 func newRenderStore(indexBase string) *renderStore {
@@ -43,30 +49,50 @@ func sumOf(data []byte) string {
 
 // load reads the record once. The caller holds mu.
 func (s *renderStore) load() {
-	if s.read {
+	if s.read && !s.kept.Refused() {
 		return
 	}
 	s.read = true
-	s.recs = map[string]madeFrom{}
-	b, err := os.ReadFile(s.file)
-	if err != nil {
-		return
+	if s.recs == nil {
+		s.recs = map[string]madeFrom{}
 	}
+	s.kept.IndexBase, s.kept.File, s.kept.Kind = filepath.Dir(s.file), s.file, rendersKind
+	s.take(s.kept.Load())
+}
+
+// take takes into memory the records of a file read, for the documents
+// memory has none for. A record whose document changed since says nothing
+// (its sum differs), so one dropped meanwhile coming back is harmless.
+func (s *renderStore) take(b []byte) {
 	var recs map[string]madeFrom
-	if json.Unmarshal(b, &recs) == nil && recs != nil {
-		// Records of a space by its library's id alone, as earlier
-		// versions kept them, say nothing of whose they are. Without one
-		// a document is left as it is.
-		maps.DeleteFunc(recs, func(out string, r madeFrom) bool {
-			return strings.HasPrefix(out, "space:") || strings.HasPrefix(r.Source, "space:")
-		})
-		s.recs = recs
+	_ = json.Unmarshal(b, &recs)
+	// Records of a space by its library's id alone, as earlier versions
+	// kept them, say nothing of whose they are. Without one a document is
+	// left as it is.
+	maps.DeleteFunc(recs, func(out string, r madeFrom) bool {
+		return strings.HasPrefix(out, "space:") || strings.HasPrefix(r.Source, "space:")
+	})
+	for out, r := range recs {
+		if _, ok := s.recs[out]; !ok {
+			s.recs[out] = r
+		}
 	}
+}
+
+// rendersKind is what made-documents.json holds.
+func rendersKind(b []byte) bool {
+	var v map[string]madeFrom
+	return json.Unmarshal(b, &v) == nil
 }
 
 // persist writes the record whole, through a file beside it. The caller
 // holds mu.
 func (s *renderStore) persist() {
+	was, err := s.kept.Before()
+	if err != nil {
+		return
+	}
+	s.take(was)
 	b, err := json.MarshalIndent(s.recs, "", " ")
 	if err != nil {
 		return

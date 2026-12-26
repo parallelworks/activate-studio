@@ -228,6 +228,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 		if err != nil {
 			return err
 		}
+		if err := s.recordReadable(t); err != nil {
+			return err
+		}
 		if err := s.ApplyNamed(f, b.Instructions, b.Skills); err != nil {
 			return err
 		}
@@ -241,6 +244,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		f, t, err := s.FolderToWrite(r, b.Library, b.Folder)
 		if err != nil {
+			return err
+		}
+		if err := s.recordReadable(t); err != nil {
 			return err
 		}
 		if n := strings.TrimSpace(b.Instructions); n != "" {

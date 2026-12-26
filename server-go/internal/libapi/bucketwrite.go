@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwbucket"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // The Library's writes in a person's own library of an ACTIVATE bucket:
@@ -61,8 +62,20 @@ func (s *Service) refusalFile(id string) string {
 	return filepath.Join(s.Reg.BuiltLibraryDir(id), "writes.json")
 }
 
+// refusalUnread is why the Library does not write in a bucket whose
+// record of refusals cannot be read: it may hold one (Notices tells
+// administrators which file).
+const refusalUnread = "The Studio's record of whether this bucket refused its writes could not be read, so the Library does not write in it until an administrator puts it right."
+
+// refusalKind is what writes.json holds.
+func refusalKind(b []byte) bool {
+	var v map[string]string
+	return json.Unmarshal(b, &v) == nil
+}
+
 // refusedOf is why the bucket refused the Library's last write, "" for
-// none known.
+// none known. A record that cannot be read is a refusal of its own
+// (refusalUnread), read again at the next look; one not JSON says none.
 func (w *bucketWriting) refusedOf(s *Service, id string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -71,12 +84,14 @@ func (w *bucketWriting) refusedOf(s *Service, id string) string {
 	}
 	why, ok := w.refusals[id]
 	if !ok {
+		raw, err := unread.Read(s.a.Cfg.IndexBase, s.refusalFile(id), false, refusalKind)
+		if unread.Refuses(err) {
+			return refusalUnread
+		}
 		var rec struct {
 			Refused string `json:"refused"`
 		}
-		if raw, err := os.ReadFile(s.refusalFile(id)); err == nil {
-			json.Unmarshal(raw, &rec)
-		}
+		_ = json.Unmarshal(raw, &rec)
 		why = rec.Refused
 		w.refusals[id] = why
 	}
@@ -96,6 +111,13 @@ func (w *bucketWriting) refuse(s *Service, id, why string) {
 	}
 	w.refusals[id] = why
 	f := s.refusalFile(id)
+	// Not removed or written over while it cannot be read: kept in memory,
+	// and read again at the next look. One not JSON is kept aside first.
+	_, err := unread.Read(s.a.Cfg.IndexBase, f, false, refusalKind)
+	if unread.Refuses(err) || unread.MakeWay(s.a.Cfg.IndexBase, f, refusalKind, err) != nil {
+		delete(w.refusals, id)
+		return
+	}
 	if why == "" {
 		os.Remove(f)
 		return

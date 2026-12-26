@@ -29,6 +29,9 @@ const (
 // its own goroutine, apart from the request, so a reply that ends or a page
 // that closes does not stop it.
 func (s *Service) Start(ctx context.Context, v Viewer, planID, startedBy, conversationID string) (Transfer, error) {
+	if err := s.activeReadable(ctx); err != nil {
+		return Transfer{}, err
+	}
 	old, err := s.takePlan(v, planID, true)
 	if err != nil {
 		return Transfer{}, err
@@ -53,6 +56,9 @@ func (s *Service) Start(ctx context.Context, v Viewer, planID, startedBy, conver
 // person's approval in the chat: it appears in the list as
 // awaiting-approval with its conversation, and Approve or Deny settles it.
 func (s *Service) Hold(ctx context.Context, v Viewer, planID, conversationID string) (Transfer, error) {
+	if err := s.activeReadable(ctx); err != nil {
+		return Transfer{}, err
+	}
 	p, err := s.takePlan(v, planID, true)
 	if err != nil {
 		return Transfer{}, err

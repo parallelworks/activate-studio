@@ -84,19 +84,56 @@ func (s *Store) steersFile() string {
 	return filepath.Join(filepath.Dir(s.file), "piko-steers.json")
 }
 
-// pikoSteers is the list, read once (under s.mu).
+// pikoSteers is the list, read once (under s.mu). A file that cannot be
+// read is read again at each look, and its steers join those kept in
+// memory meanwhile once it reads.
 func (s *Store) loadPikoSteers() map[string][]PikoSteer {
-	if s.pikoSteers != nil {
+	if s.pikoSteers != nil && !s.steersKept.Refused() {
 		return s.pikoSteers
 	}
-	s.pikoSteers = map[string][]PikoSteer{}
-	if b, err := os.ReadFile(s.steersFile()); err == nil {
-		_ = json.Unmarshal(b, &s.pikoSteers)
+	if s.pikoSteers == nil {
+		s.pikoSteers = map[string][]PikoSteer{}
 	}
+	s.steersKept.IndexBase, s.steersKept.File, s.steersKept.Kind = filepath.Dir(s.file), s.steersFile(), steersKind
+	s.takeSteers(s.steersKept.Load())
 	return s.pikoSteers
 }
 
+// takeSteers puts the steers of a file read before those kept in memory,
+// each once.
+func (s *Store) takeSteers(b []byte) {
+	var was map[string][]PikoSteer
+	_ = json.Unmarshal(b, &was)
+	for id, l := range was {
+		mem := s.pikoSteers[id]
+		var out []PikoSteer
+		for _, p := range l {
+			if !slices.ContainsFunc(mem, p.Same) && !slices.ContainsFunc(out, p.Same) {
+				out = append(out, p)
+			}
+		}
+		out = append(out, mem...)
+		if len(out) > maxPikoSteers {
+			out = out[len(out)-maxPikoSteers:]
+		}
+		s.pikoSteers[id] = out
+	}
+}
+
+// steersKind is what piko-steers.json holds.
+func steersKind(b []byte) bool {
+	var v map[string][]PikoSteer
+	return json.Unmarshal(b, &v) == nil
+}
+
+// persistPikoSteers writes the list, or keeps it in memory only while the
+// file cannot be read.
 func (s *Store) persistPikoSteers() {
+	was, err := s.steersKept.Before()
+	if err != nil {
+		return
+	}
+	s.takeSteers(was)
 	all := s.pikoSteers
 	for id, l := range all {
 		if len(l) == 0 {
