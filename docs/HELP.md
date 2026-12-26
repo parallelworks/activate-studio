@@ -988,7 +988,7 @@ A change of someone's groups on the cluster reaches the Studio within about seve
 
 ### Turn it off
 
-Choose **Everyone who signs in**. The index is built again as it was, and everything is as before from the next start. Updates installs no version from before this setting while it is on.
+Choose **Everyone who signs in**. The index is built again as it was, and everything is as before from the next start. While it is on, Updates installs no version older than v1.237.1, the first with this setting.
 
 Where the card says something else, as after a move or when the index's folder is missing, it names the case and what to do; each case is in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md), with the rest of what closes.
 
