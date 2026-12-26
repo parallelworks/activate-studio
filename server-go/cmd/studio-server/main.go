@@ -71,7 +71,7 @@ func run() int {
 	// (and before Node starts, which checks it again and finds it done).
 	log.Info(netx.Setup().Line())
 	ver := version.Of(cfg.ProjectRoot).Version
-	if _, err := (state.Dir{Base: cfg.IndexBase}).Reconcile(ver, func(m string) { log.Info(m) }); err != nil {
+	if _, err := (state.Dir{Base: cfg.IndexBase, Log: func(m string) { log.Info(m) }}).Reconcile(ver, func(m string) { log.Info(m) }); err != nil {
 		log.Warn("state: the state format could not be checked: " + err.Error())
 	}
 
@@ -237,6 +237,9 @@ func identityFront(cfg config.Config, log *slog.Logger) (*auth.Front, map[string
 		var err error
 		if store, err = auth.NewSessionStore(cfg.IndexBase); err != nil {
 			return nil, nil, err
+		}
+		if store.Unread != "" {
+			log.Warn(store.Unread)
 		}
 	}
 	var h *auth.Handoff

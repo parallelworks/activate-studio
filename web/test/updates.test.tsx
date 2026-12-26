@@ -154,6 +154,14 @@ describe('the Updates section', () => {
     expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
   })
 
+  it('says when an update is not installed by itself because the rollback record cannot be read, and Update now', async () => {
+    const held = 'Version v1.141 is not installed by itself: updates/rolled-back.json, which says which version was rolled back from, cannot be read (it is empty). Update now installs it and removes that file, and updates install by themselves again after.'
+    stubServer(server({ updates: status({ policy: { check: true, install: 'auto', channel: 'stable' }, autoHeld: held }) }))
+    render(<UpdatesSection />)
+    expect(await screen.findByText(held)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update now' })).toBeEnabled()
+  })
+
   it('in a clone, shows the commands that update it and no automatic install', async () => {
     const reason = 'This Studio runs from a clone of the repository.'
     stubServer(server({ updates: status({ mode: 'clone', canInstall: false, reason, command: CLONE_UPDATE_COMMAND }) }))

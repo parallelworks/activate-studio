@@ -14,8 +14,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -1280,5 +1282,110 @@ func TestNodeReleasesNotOffered(t *testing.T) {
 	fx.mu.Unlock()
 	if s := fx.u.Status(); s.MoveToStable == nil || s.MoveToStable.Version != "v1.189" {
 		t.Fatalf("move to stable from v1.189.2: %v", s.MoveToStable)
+	}
+}
+
+// A rolled-back.json that cannot be read cannot say which version was
+// rolled back from, so no update installs by itself, and the log says why
+// once. With none there, or one naming another version, it installs.
+func TestAnUnreadableRollbackRecordInstallsNothingByItself(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		write func(file string)
+		want  string
+	}{
+		{"not readable", func(f string) { os.WriteFile(f, []byte(`{"from":"v1.140"}`), 0); os.Chmod(f, 0) }, "v1.139"},
+		{"empty", func(f string) { os.WriteFile(f, nil, 0o644) }, "v1.139"},
+		{"not JSON", func(f string) { os.WriteFile(f, []byte(`{"from":`), 0o644) }, "v1.139"},
+		{"another version", func(f string) { os.WriteFile(f, []byte(`{"from":"v1.138"}`), 0o644) }, "v1.140"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.name == "not readable" && os.Geteuid() == 0 {
+				t.Skip("an account that permissions apply to")
+			}
+			fx := newFixture(t, "macos", "v1.139", nodeLayout)
+			fx.setPolicy(map[string]any{"check": true, "install": "auto", "channel": "stable"})
+			fx.u.o.Busy = func() bool { return false }
+			var logMu sync.Mutex
+			var logged []string
+			fx.u.log = func(m string) { logMu.Lock(); logged = append(logged, m); logMu.Unlock() }
+			os.MkdirAll(filepath.Join(fx.data, "updates"), 0o755)
+			c.write(filepath.Join(fx.data, "updates", "rolled-back.json"))
+			fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
+			fx.u.Check()
+			end := time.Now().Add(10 * time.Second)
+			for time.Now().Before(end) && fx.versionIn(fx.app) != c.want {
+				time.Sleep(20 * time.Millisecond)
+			}
+			// Long enough for an install that should not happen.
+			time.Sleep(500 * time.Millisecond)
+			fx.u.Check()
+			time.Sleep(300 * time.Millisecond)
+			if v := fx.versionIn(fx.app); v != c.want {
+				t.Fatalf("version %s, want %s", v, c.want)
+			}
+			logMu.Lock()
+			said := strings.Count(strings.Join(logged, "\n"), "updates/rolled-back.json, which says the version rolled back from, cannot be read")
+			logMu.Unlock()
+			if want := map[bool]int{true: 1, false: 0}[c.want == "v1.139"]; said != want {
+				t.Fatalf("said %d times, want %d: %q", said, want, logged)
+			}
+			// Settings, Updates says so, and Update now installs it and
+			// removes the file.
+			held := deref(fx.u.Status().AutoHeld)
+			if c.want != "v1.139" {
+				if held != "" {
+					t.Fatalf("held: %q", held)
+				}
+				return
+			}
+			if !strings.Contains(held, "Version v1.140 is not installed by itself") || !strings.Contains(held, "Update now installs it and removes that file") {
+				t.Fatalf("held: %q", held)
+			}
+			if c.name == "empty" && !strings.Contains(held, "(it is empty)") {
+				t.Fatalf("held: %q", held)
+			}
+			if code, body := fx.install(nil); code != 200 {
+				t.Fatalf("install: %d %s", code, body)
+			}
+			fx.settle()
+			if v := fx.versionIn(fx.app); v != "v1.140" {
+				t.Fatalf("after Update now: %s", v)
+			}
+			if _, err := os.Lstat(filepath.Join(fx.data, "updates", "rolled-back.json")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("rolled-back.json after Update now: %v", err)
+			}
+			if held := deref(fx.u.Status().AutoHeld); held != "" {
+				t.Fatalf("held after Update now: %q", held)
+			}
+		})
+	}
+}
+
+// An update whose snapshot cannot be written (here its folder is not
+// writable) changes nothing, and the person is told why.
+func TestAnUpdateWhoseSnapshotFailsChangesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("an account that permissions apply to")
+	}
+	fx := newFixture(t, "macos", "v1.139", nodeLayout)
+	os.WriteFile(filepath.Join(fx.u.o.IndexBase, "conversations.json"), []byte("[]\n"), 0o644)
+	snaps := fx.u.state.SnapshotsDir()
+	os.MkdirAll(snaps, 0o700)
+	os.Chmod(snaps, 0o500)
+	t.Cleanup(func() { os.Chmod(snaps, 0o700) })
+	fx.feed.set(fx.rel("v1.140", bridgeLayout, relOpts{}))
+	if code, body := fx.install(nil); code != 200 {
+		t.Fatalf("install: %d %s", code, body)
+	}
+	s := fx.settle()
+	if s.State != "error" || !strings.Contains(deref(s.Error), "The state could not be saved before the change, so nothing was changed") || !strings.Contains(deref(s.Error), "permission denied") {
+		t.Fatalf("state %s error %q", s.State, deref(s.Error))
+	}
+	if v := fx.versionIn(fx.app); v != "v1.139" {
+		t.Fatalf("app is %s", v)
+	}
+	if es, _ := os.ReadDir(snaps); len(es) != 0 {
+		t.Fatalf("left in the snapshots' folder: %d", len(es))
 	}
 }

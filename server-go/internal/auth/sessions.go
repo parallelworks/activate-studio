@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // session is one OIDC sign-in, kept on the server; the browser holds only
@@ -33,6 +36,10 @@ type session struct {
 type SessionStore struct {
 	file, keyFile string
 
+	// Unread is why the session key could not be read, "" where it was:
+	// the sessions then last as long as the process.
+	Unread string
+
 	mu       sync.Mutex
 	sessions map[string]*session
 	key      []byte
@@ -40,8 +47,10 @@ type SessionStore struct {
 }
 
 // NewSessionStore opens the store in dir ("" for memory only) and reads
-// the sessions saved there; a file that cannot be read or opened (another
-// key, damage) starts the store empty.
+// the sessions saved there. A key or a sessions file that cannot be read
+// is never written over: the store keeps sign-ins in memory only (Unread
+// says why). A sessions file that does not open (another key, damage)
+// starts the store empty.
 func NewSessionStore(dir string) (*SessionStore, error) {
 	s := &SessionStore{sessions: map[string]*session{}, now: time.Now}
 	if dir == "" {
@@ -53,11 +62,31 @@ func NewSessionStore(dir string) (*SessionStore, error) {
 	s.file = filepath.Join(dir, "oidc-sessions.enc")
 	s.keyFile = filepath.Join(dir, ".oidc-session-key")
 	key, err := loadKey(s.keyFile)
+	var notKey *keyUnread
+	if errors.As(err, &notKey) {
+		// A key that cannot be read, or is not one, is never replaced:
+		// the sessions last as long as the process, and people sign in
+		// again after a restart until it can be read.
+		s.Unread = s.keyFile + " could not be read: " + notKey.why + ". It is not replaced; sign-ins last until the Studio restarts"
+		s.file, s.keyFile = "", ""
+		return s, nil
+	}
 	if err != nil {
 		return nil, err
 	}
 	s.key = key
-	if b, err := os.ReadFile(s.file); err == nil {
+	b, err := os.ReadFile(s.file)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Sessions that cannot be read are not written over either: they
+		// last as long as the process, as for a key not read. One that
+		// reads but does not open with the key (damage, another key)
+		// starts the store empty and is written over, since sign-ins are
+		// all it held and people sign in again.
+		s.Unread = s.file + " could not be read: " + unread.Why(err) + ". It is not written over; sign-ins last until the Studio restarts"
+		s.file, s.keyFile = "", ""
+		return s, nil
+	}
+	if err == nil {
 		if plain, err := open(key, b); err == nil {
 			var m map[string]*session
 			if json.Unmarshal(plain, &m) == nil && m != nil {
@@ -69,13 +98,24 @@ func NewSessionStore(dir string) (*SessionStore, error) {
 	return s, nil
 }
 
+// keyUnread is a session key there that could not be read, or is not one.
+type keyUnread struct{ why string }
+
+func (e *keyUnread) Error() string { return e.why }
+
 func loadKey(file string) ([]byte, error) {
-	if b, err := os.ReadFile(file); err == nil && len(b) == 32 {
+	b, err := os.ReadFile(file)
+	switch {
+	case err == nil && len(b) == 32:
 		// A key left readable by others is narrowed back to the owner.
 		if st, err := os.Stat(file); err == nil && st.Mode().Perm()&0o077 != 0 {
 			os.Chmod(file, 0o600)
 		}
 		return b, nil
+	case err == nil && len(b) > 0:
+		return nil, &keyUnread{why: fmt.Sprintf("it holds %d bytes, not a key of 32", len(b))}
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return nil, &keyUnread{why: err.Error()}
 	}
 	key := make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, key); err != nil {

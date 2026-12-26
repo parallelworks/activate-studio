@@ -575,3 +575,24 @@ func TestWorkspaceStartsAheadOnlyWhereItIsPlus(t *testing.T) {
 		t.Fatalf("signed in, one start ahead with the viewer's key: %q", asked)
 	}
 }
+
+// While the settings file is not read the terminal is off, whatever the
+// pages say, with a sentence of its own.
+func TestTerminalIsOffWhileTheSettingsAreNotRead(t *testing.T) {
+	s := &Routes{
+		a: &app.App{Log: slog.Default()},
+		viewer: func(*http.Request) (*platform.Viewer, error) {
+			return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
+		},
+		key:      func(*platform.Viewer) (string, error) { return "k", nil },
+		sections: func() []string { return []string{"chat", "terminal"} },
+		closed:   func() bool { return true },
+	}
+	if s.on() {
+		t.Error("on")
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=pw&site=cluster-a", nil)
+	if _, err := s.ready(httptest.NewRecorder(), r); err == nil || !strings.Contains(err.Error(), "settings file") {
+		t.Errorf("refusal: %v", err)
+	}
+}

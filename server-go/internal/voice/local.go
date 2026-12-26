@@ -79,6 +79,7 @@ func localManager(a *app.App, elsewhere string) *speakrail.Manager {
 	o := speakrail.Options{
 		Home: speakrail.Home(data), Log: a.Log,
 		Wanted:    func() bool { e := a.Settings.Effective(); return e.VoicePreview && ownAddress(e) },
+		Hold:      a.Settings.Closed,
 		Installed: func(on bool) error { return turnVoice(a, on) },
 		Elsewhere: elsewhere,
 	}

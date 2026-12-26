@@ -21,9 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +35,14 @@ import (
 
 // Format is the state format this version writes and reads. Raise it only
 // with a migration, and only after a snapshot (docs/UPDATES.md).
+//
+// No version has raised it yet, so no version has put a snapshot back. The
+// first that does will put back snapshots taken by versions from before
+// Snapshot.NotCopied, which skipped a file they could not copy and did not
+// say so: a file there now and not in such a snapshot cannot be told from
+// one made since, and putting it back removes it (RestoreSnapshot keeps
+// the snapshot it takes first out of pruning then, and logs it). Whoever
+// raises Format has to decide that case.
 const Format = 1
 
 // MarkerName is the marker's file name in INDEX_BASE.
@@ -82,6 +92,15 @@ type Snapshot struct {
 	Format int      `json:"format"`
 	At     string   `json:"at"`
 	Files  []string `json:"files"`
+	// NotCopied is what the snapshot does not hold because it could not be
+	// read when it was taken: files, and folders as "<folder>/" ("./" for
+	// the whole state). A restore leaves each as it is then. This version
+	// always writes it, empty or not; nil is a snapshot an earlier version
+	// took, which did not say what it could not copy. Earlier versions
+	// ignore it.
+	NotCopied []string `json:"notCopied"`
+	// Kept says why pruning keeps the snapshot; "" is pruned as usual.
+	Kept string `json:"kept,omitempty"`
 }
 
 // Dir is one state: the index base it lives in. Its methods are the
@@ -92,6 +111,14 @@ type Dir struct {
 	Getenv func(string) string
 	// Now is time.Now; tests replace it.
 	Now func() time.Time
+	// Log says what a snapshot could not copy; nil says nothing.
+	Log func(string)
+}
+
+func (d Dir) log(m string) {
+	if d.Log != nil {
+		d.Log(m)
+	}
 }
 
 func (d Dir) env(k string) string {
@@ -191,13 +218,28 @@ func isFile(p string) bool {
 // Files is every file of the state, relative to INDEX_BASE, the
 // launcher's file as @config/studio.env, sorted.
 func (d Dir) Files() []string {
-	var out []string
+	out, _ := d.listing()
+	return out
+}
+
+// listing is Files, and the folders of the state that could not be read,
+// as "<folder>/" ("./" for INDEX_BASE itself): what is in them is not
+// known.
+func (d Dir) listing() (out, unread []string) {
+	readDir := func(rel string) []os.DirEntry {
+		entries, err := os.ReadDir(filepath.Join(d.Base, rel))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if rel == "" {
+				unread = append(unread, "./")
+			} else {
+				unread = append(unread, rel+string(filepath.Separator))
+			}
+		}
+		return entries
+	}
 	var walk func(rel string, depth int)
 	walk = func(rel string, depth int) {
-		entries, err := os.ReadDir(filepath.Join(d.Base, rel))
-		if err != nil {
-			return
-		}
+		entries := readDir(rel)
 		for _, e := range entries {
 			r := filepath.Join(rel, e.Name())
 			switch {
@@ -208,8 +250,7 @@ func (d Dir) Files() []string {
 			}
 		}
 	}
-	top, _ := os.ReadDir(d.Base)
-	for _, e := range top {
+	for _, e := range readDir("") {
 		switch {
 		case e.Type().IsRegular() && !skipFiles[e.Name()] && !strings.HasSuffix(e.Name(), ".tmp"):
 			out = append(out, e.Name())
@@ -217,13 +258,11 @@ func (d Dir) Files() []string {
 			walk(e.Name(), 0)
 		case e.IsDir() && e.Name() == "libraries":
 			// A built library's own files (labels and settings), not its index.
-			libs, _ := os.ReadDir(filepath.Join(d.Base, "libraries"))
-			for _, lib := range libs {
+			for _, lib := range readDir("libraries") {
 				if !lib.IsDir() {
 					continue
 				}
-				files, _ := os.ReadDir(filepath.Join(d.Base, "libraries", lib.Name()))
-				for _, f := range files {
+				for _, f := range readDir(filepath.Join("libraries", lib.Name())) {
 					if f.Type().IsRegular() && strings.HasSuffix(f.Name(), ".json") {
 						out = append(out, filepath.Join("libraries", lib.Name(), f.Name()))
 					}
@@ -235,7 +274,8 @@ func (d Dir) Files() []string {
 		out = append(out, configName)
 	}
 	sort.Strings(out)
-	return out
+	sort.Strings(unread)
+	return out, unread
 }
 
 func (d Dir) sourceOf(rel string) string {
@@ -245,28 +285,79 @@ func (d Dir) sourceOf(rel string) string {
 	return filepath.Join(d.Base, rel)
 }
 
+// sourceErr is a copy that failed on its reading side: the file to copy
+// could not be opened or read. Any other failure is the writing side's.
+type sourceErr struct{ err error }
+
+func (e sourceErr) Error() string { return e.err.Error() }
+func (e sourceErr) Unwrap() error { return e.err }
+
+// openSource opens what a copy reads; tests replace it to fail half way.
+var openSource = func(name string) (interface {
+	io.ReadCloser
+	Stat() (fs.FileInfo, error)
+}, error) {
+	return os.Open(name)
+}
+
+// createFile opens a copy's target; tests replace it to fail as a full or
+// failing disk does.
+var createFile = func(name string, perm os.FileMode) (io.WriteCloser, error) {
+	return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+}
+
 func copyFile(from, to string) error {
-	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-		return err
-	}
-	in, err := os.Open(from)
+	in, err := openSource(from)
 	if err != nil {
-		return err
+		return sourceErr{err}
 	}
 	defer in.Close()
 	st, err := in.Stat()
 	if err != nil {
+		return sourceErr{err}
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, st.Mode().Perm())
+	out, err := createFile(to, st.Mode().Perm())
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	// A copy that fails leaves no part of itself.
+	failed := func(err error) error {
 		out.Close()
+		os.Remove(to)
 		return err
 	}
-	return out.Close()
+	buf := make([]byte, 64<<10)
+	for {
+		n, rerr := in.Read(buf)
+		if n > 0 {
+			if _, werr := out.Write(buf[:n]); werr != nil {
+				return failed(werr)
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return failed(sourceErr{rerr})
+		}
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(to)
+		return err
+	}
+	return nil
+}
+
+// why is an error's reason without the path it names.
+func why(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
 }
 
 const base36 = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -287,37 +378,82 @@ type SnapshotOpts struct {
 	Reason string
 	// Keep is a snapshot pruning must keep besides the usual ones.
 	Keep string
+	// Kept, where set, keeps the new snapshot out of pruning, and says why.
+	Kept string
 }
 
 // TakeSnapshot copies the state into a new snapshot and prunes old ones.
+// A file that cannot be written into the snapshot (a full, read-only or
+// failing disk) fails it, and nothing of it is left. A file or folder of
+// the state that cannot be read does not: the snapshot lists it as not
+// copied (NotCopied), the log says so, and a restore leaves it as it is.
 func (d Dir) TakeSnapshot(o SnapshotOpts) (Snapshot, error) {
 	root := d.SnapshotsDir()
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, fmt.Errorf("the folder for snapshots, %s, could not be made: %s", root, why(err))
 	}
 	at := ISO(d.now())
 	id := fmt.Sprintf("%s-%d-%s", strings.NewReplacer(":", "-", ".", "-").Replace(at), os.Getpid(), rand36(4))
 	dir := filepath.Join(root, id)
 	work := dir + ".part"
-	if err := os.MkdirAll(filepath.Join(work, "files"), 0o700); err != nil {
+	fail := func(err error) (Snapshot, error) {
+		os.RemoveAll(work)
 		return Snapshot{}, err
+	}
+	if err := os.MkdirAll(filepath.Join(work, "files"), 0o700); err != nil {
+		return fail(fmt.Errorf("a snapshot could not be made in %s: %s", root, why(err)))
+	}
+	listed, notCopied := d.listing()
+	if notCopied == nil {
+		notCopied = []string{}
 	}
 	files := []string{}
-	for _, rel := range d.Files() {
-		if copyFile(d.sourceOf(rel), filepath.Join(work, "files", rel)) == nil {
+	var unread []string
+	for _, rel := range listed {
+		err := copyFile(d.sourceOf(rel), filepath.Join(work, "files", rel))
+		var se sourceErr
+		switch {
+		case err == nil:
 			files = append(files, rel)
+		case errors.As(err, &se) && errors.Is(err, fs.ErrNotExist):
+			// Gone since it was listed: not state any more.
+		case errors.As(err, &se):
+			notCopied = append(notCopied, rel)
+			unread = append(unread, fmt.Sprintf("%s (%s)", rel, why(err)))
+		default:
+			return fail(fmt.Errorf("%s could not be copied into a snapshot in %s: %s", rel, root, why(err)))
 		}
 	}
-	snap := Snapshot{ID: id, From: o.From, To: o.To, Reason: o.Reason, Format: d.StateFormat(), At: at, Files: files}
+	sort.Strings(notCopied)
+	for _, f := range notCopied {
+		if strings.HasSuffix(f, string(filepath.Separator)) {
+			unread = append(unread, f+" (it could not be listed)")
+		}
+	}
+	snap := Snapshot{ID: id, From: o.From, To: o.To, Reason: o.Reason, Format: d.StateFormat(), At: at, Files: files, NotCopied: notCopied, Kept: o.Kept}
 	b, _ := json.MarshalIndent(snap, "", " ")
 	if err := os.WriteFile(filepath.Join(work, "snapshot.json"), append(b, '\n'), 0o600); err != nil {
-		return Snapshot{}, err
+		return fail(fmt.Errorf("a snapshot could not be written in %s: %s", root, why(err)))
 	}
 	if err := os.Rename(work, dir); err != nil {
-		return Snapshot{}, err
+		return fail(fmt.Errorf("a snapshot could not be put in place in %s: %s", root, why(err)))
+	}
+	if len(unread) > 0 {
+		d.log(fmt.Sprintf("state: the snapshot %s does not hold what could not be read, which putting it back leaves as it is: %s", id, strings.Join(unread, ", ")))
 	}
 	d.prune(o.Keep)
 	return snap, nil
+}
+
+// held is whether rel is one of what a snapshot lists as not copied, or in
+// a folder it lists so.
+func held(notCopied []string, rel string) bool {
+	for _, f := range notCopied {
+		if f == rel || f == "./" || (strings.HasSuffix(f, string(filepath.Separator)) && strings.HasPrefix(rel, f)) {
+			return true
+		}
+	}
+	return false
 }
 
 // ListSnapshots is every snapshot, newest first.
@@ -398,7 +534,7 @@ func (d Dir) prune(also string) {
 		}
 	}
 	for _, s := range all {
-		if !kept[s.ID] {
+		if !kept[s.ID] && s.Kept == "" {
 			os.RemoveAll(filepath.Join(d.SnapshotsDir(), s.ID))
 		}
 	}
@@ -427,9 +563,35 @@ func (d Dir) RestoreSnapshot(id, running string) (Snapshot, error) {
 	if snap == nil {
 		return Snapshot{}, fmt.Errorf("no state snapshot %s", id)
 	}
+	in := map[string]bool{}
+	for _, f := range snap.Files {
+		in[f] = true
+	}
+	// A snapshot an earlier version took does not say what it could not
+	// copy, so a file there now that it does not hold may be one it missed
+	// as well as one made since; it is removed, as always. The snapshot
+	// taken first holds it, and is kept out of pruning then (Format).
+	kept := ""
+	if snap.NotCopied == nil && slices.ContainsFunc(d.Files(), func(rel string) bool { return !in[rel] && !keptAsNow[rel] }) {
+		kept = "it holds files that putting back the snapshot of " + snap.At + ", taken by an earlier version, removed"
+	}
 	r := running
-	if _, err := d.TakeSnapshot(SnapshotOpts{From: running, To: &r, Reason: "replaced by the snapshot of " + snap.At, Keep: snap.ID}); err != nil {
+	safety, err := d.TakeSnapshot(SnapshotOpts{From: running, To: &r, Reason: "replaced by the snapshot of " + snap.At, Keep: snap.ID, Kept: kept})
+	if err != nil {
 		return Snapshot{}, err
+	}
+	copied := map[string]bool{}
+	for _, f := range safety.Files {
+		copied[f] = true
+	}
+	// What is there now and the safety snapshot does not hold is left as
+	// it is: removed or replaced, it would be lost.
+	unsaved := func(rel string) bool {
+		if held(safety.NotCopied, rel) {
+			return true
+		}
+		_, err := os.Lstat(d.sourceOf(rel))
+		return !copied[rel] && !errors.Is(err, fs.ErrNotExist)
 	}
 	src := filepath.Join(d.SnapshotsDir(), id, "files")
 	settingsFile := filepath.Join(d.Base, "settings.json")
@@ -439,13 +601,18 @@ func (d Dir) RestoreSnapshot(id, running string) (Snapshot, error) {
 			updates = obj.Get("updates")
 		}
 	}
-	in := map[string]bool{}
-	for _, f := range snap.Files {
-		in[f] = true
-	}
-	for _, rel := range d.Files() {
-		if !in[rel] && !keptAsNow[rel] {
-			os.Remove(d.sourceOf(rel))
+	// Every file is copied beside its place first, so that a copy that
+	// fails leaves the state as it was; only then are they renamed in, and
+	// what the snapshot does not hold removed.
+	type put struct{ tmp, dest string }
+	var puts []put
+	var made, left, removed []string
+	undo := func() {
+		for _, p := range puts {
+			os.Remove(p.tmp)
+		}
+		for i := len(made) - 1; i >= 0; i-- {
+			os.Remove(made[i])
 		}
 	}
 	for _, rel := range snap.Files {
@@ -453,13 +620,45 @@ func (d Dir) RestoreSnapshot(id, running string) (Snapshot, error) {
 		if dest == "" || keptAsNow[rel] {
 			continue
 		}
+		if unsaved(rel) {
+			left = append(left, rel)
+			continue
+		}
+		made = append(made, missingDirs(filepath.Dir(dest))...)
 		tmp := fmt.Sprintf("%s.%d.restore", dest, os.Getpid())
+		puts = append(puts, put{tmp, dest})
 		if err := copyFile(filepath.Join(src, rel), tmp); err != nil {
-			return Snapshot{}, err
+			undo()
+			return Snapshot{}, fmt.Errorf("%s could not be copied back from the snapshot, so nothing was changed: %s", rel, why(err))
 		}
-		if err := os.Rename(tmp, dest); err != nil {
-			return Snapshot{}, err
+	}
+	for i, p := range puts {
+		if err := os.Rename(p.tmp, p.dest); err != nil {
+			for _, q := range puts[i:] {
+				os.Remove(q.tmp)
+			}
+			return Snapshot{}, fmt.Errorf("%s could not be put back (%s); what was there before is in the snapshot %s", p.dest, why(err), safety.ID)
 		}
+	}
+	for _, rel := range d.Files() {
+		// One the snapshot lists as not copied was there when it was taken,
+		// as it is now or changed since: it is not removed.
+		if in[rel] || keptAsNow[rel] {
+			continue
+		}
+		if held(snap.NotCopied, rel) || unsaved(rel) {
+			left = append(left, rel)
+			continue
+		}
+		if os.Remove(d.sourceOf(rel)) == nil {
+			removed = append(removed, rel)
+		}
+	}
+	if snap.NotCopied == nil && len(removed) > 0 {
+		d.log(fmt.Sprintf("state: the snapshot %s was taken by an earlier version, which did not say what it could not copy, so these files, not in it, were removed as made since: %s. The snapshot %s, taken first, holds them and is kept out of pruning.", snap.ID, strings.Join(removed, ", "), safety.ID))
+	}
+	if len(left) > 0 {
+		d.log(fmt.Sprintf("state: putting back the snapshot %s left as they are what the snapshot taken first could not hold, or the snapshot lists as not copied: %s", snap.ID, strings.Join(left, ", ")))
 	}
 	if updates != nil {
 		if b, err := os.ReadFile(settingsFile); err == nil {
@@ -475,6 +674,20 @@ func (d Dir) RestoreSnapshot(id, running string) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	return *snap, nil
+}
+
+// missingDirs is dir and the folders above it that are not there yet,
+// the highest first.
+func missingDirs(dir string) []string {
+	var out []string
+	for dir != "" && dir != filepath.Dir(dir) {
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		out = append([]string{dir}, out...)
+		dir = filepath.Dir(dir)
+	}
+	return out
 }
 
 // Reconciled is what Reconcile did.
