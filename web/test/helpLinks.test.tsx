@@ -22,16 +22,26 @@ describe('links between pages of the guide', () => {
     }
   })
 
-  it('opens the page named, here and at its address', async () => {
+  it('opens the page named and adds it to the history; Back and Forward show the page of the address', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => String(input) === '/api/help'
-      ? new Response('Intro.\n\n# One\n\n## First page\n\nRead [Second page](#view=help:second-page) next.\n\n## Second page\n\nThe second.\n', { status: 200 })
+      ? new Response('Intro.\n\n# One\n\n## First page\n\nRead [Second page](#view=help:second-page) next.\n\n## Second page\n\nThe second.\n\n## Third page\n\nThe third.\n', { status: 200 })
       : new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })))
     history.replaceState(null, '', `${location.pathname}#view=help:first-page`)
     render(<HelpView />)
     expect(await screen.findByRole('heading', { name: 'First page' })).toBeInTheDocument()
+    const before = history.length
     fireEvent.click(screen.getByRole('link', { name: 'Second page' }))
     expect(await screen.findByRole('heading', { name: 'Second page' })).toBeInTheDocument()
     expect(location.hash).toBe('#view=help:second-page')
+    expect(history.length).toBe(before + 1)
+    // A click in the rail replaces the address.
+    fireEvent.click(screen.getByRole('button', { name: /Third page/ }))
+    expect(await screen.findByRole('heading', { name: 'Third page' })).toBeInTheDocument()
+    expect(history.length).toBe(before + 1)
+    act(() => history.back())
+    expect(await screen.findByRole('heading', { name: 'First page' })).toBeInTheDocument()
+    act(() => history.forward())
+    expect(await screen.findByRole('heading', { name: 'Third page' })).toBeInTheDocument()
   })
 })
 

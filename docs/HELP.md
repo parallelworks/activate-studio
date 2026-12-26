@@ -430,7 +430,7 @@ On a Studio you sign in to, your chats are yours alone unless an administrator t
 
 ### Messages
 
-- **This chat is no longer on the Studio. Your message is kept in a new chat, without the earlier messages.** The chat was deleted, in another tab say. Your message waits in a new chat with **Retry**.
+- **This chat is no longer on the Studio. Your message is kept in a new chat, without the earlier messages.** The chat was deleted, in another tab say. Your message waits in a new chat with **Retry**, and so does each one you send after it from that page.
 - **This chat is no longer on the Studio.** It was deleted; nothing more can be done with it.
 
 ## Ask for files and reports

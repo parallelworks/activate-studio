@@ -145,9 +145,11 @@ export function HelpView() {
     history.replaceState(null, '', `${location.pathname}${location.search}#view=help:${slugOf(title)}`)
   }
 
-  // A link to another page of the guide opens it here, at its top; any
-  // other link goes as Streamdown sends it, through its question first.
-  const contentRef = useRef<HTMLElement>(null)
+  // A link to another page of the guide opens it here and adds to the
+  // history, so Back returns to the page it was followed from (the app
+  // routes #view= links the same way); any other link goes as Streamdown
+  // sends it, through its question first. A click in the rail replaces the
+  // address instead.
   const components = useMemo(() => ({
     a: (props: ComponentProps<typeof DefaultLink>) => {
       const slug = typeof props.href === 'string' ? props.href.match(HELP_PAGE_LINK)?.[1] : undefined
@@ -155,13 +157,15 @@ export function HelpView() {
       return (
         <a href={props.href} className="help-page-link wrap-anywhere font-medium text-primary underline" onClick={e => {
           e.preventDefault()
-          history.replaceState(null, '', `${location.pathname}${location.search}#view=help:${slug}`)
-          setPendingSlug(slug)
-          contentRef.current?.scrollTo?.({ top: 0 })
+          location.hash = `view=help:${slug}`
         }}>{props.children}</a>
       )
     },
   }), [])
+
+  // Each page opens at its top.
+  const contentRef = useRef<HTMLElement>(null)
+  useEffect(() => { contentRef.current?.scrollTo?.({ top: 0 }) }, [active])
 
   useEffect(() => {
     fetch('/api/help').then(r => r.text()).then(setMd).catch(() => setMd('Help content unavailable.'))
@@ -187,9 +191,12 @@ export function HelpView() {
       if (d?.view === 'help' && d.section) setPendingSlug(pageAsked(d.section))
     }
     window.addEventListener('ade-view-section', onSection)
+    // Back and Forward between pages, and a link followed, show the page of the address.
+    const onHash = () => { const slug = location.hash.match(/^#view=help:([a-z0-9-]+)/)?.[1]; if (slug) setPendingSlug(pageAsked(slug)) }
+    window.addEventListener('hashchange', onHash)
     const off = onWhatsNew(() => setActive(WHATS_NEW))
     const offAbout = onAbout(() => setActive(ABOUT))
-    return () => { window.removeEventListener('ade-view-section', onSection); off(); offAbout() }
+    return () => { window.removeEventListener('ade-view-section', onSection); window.removeEventListener('hashchange', onHash); off(); offAbout() }
   }, [])
 
   // Restore the section from the hash once the markdown has arrived. What's
