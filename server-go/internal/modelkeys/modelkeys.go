@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -34,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 	"github.com/parallelworks/activate-studio/server-go/internal/unread"
@@ -456,23 +458,27 @@ type vaultEntry struct {
 // loadVault is the vault, empty where it cannot be read: for what reads a
 // key. A change reads it with vaultForChange.
 func (s *Store) loadVault() *jsonobj.Object {
-	v, _ := s.vaultForChange()
-	return v
+	b, _ := unread.Read(s.indexBase, s.vaultFile, false, unread.Object)
+	return parseVault(b)
+}
+
+func parseVault(b []byte) *jsonobj.Object {
+	if b == nil {
+		return jsonobj.New()
+	}
+	o, err := jsonobj.Parse(b)
+	if err != nil {
+		return jsonobj.New()
+	}
+	return o
 }
 
 // vaultForChange is the vault, or the refusal where it cannot be read: a
 // change made to what was not read is never saved over the keys in it. A
 // file that is not JSON is moved aside (internal/unread).
 func (s *Store) vaultForChange() (*jsonobj.Object, error) {
-	b, err := unread.Read(s.indexBase, s.vaultFile, false, unread.Object)
-	if err != nil || b == nil {
-		return jsonobj.New(), err
-	}
-	o, err := jsonobj.Parse(b)
-	if err != nil {
-		return jsonobj.New(), nil
-	}
-	return o, nil
+	b, err := unread.ForChange(s.indexBase, s.vaultFile, unread.Object)
+	return parseVault(b), err
 }
 
 func entryOf(v *jsonobj.Object, sub string) *vaultEntry {
@@ -735,8 +741,25 @@ func (s *Store) ScrubPersonal() int {
 	return n
 }
 
-// Clear is clearUserKey(sub): both of the person's keys.
-func (s *Store) Clear(sub string) {
+// KeyStillSaved is the answer to a key removed while the vault cannot be
+// read: it went from memory, but not from the file, and once the file
+// reads it would be used again.
+const KeyStillSaved = "The key is not used now, but it is still saved in user-credentials.json in the Studio's data folder, which the Studio could not read. Once an administrator has made that file readable, remove the key again, or it is used again."
+
+// stillSaved is the refusal of a removal of sub's key from a vault not
+// read; nil for a person whose keys are not kept in it (onDisk), whom it
+// is never read for. sub is sharedSub for the shared key.
+func (s *Store) stillSaved(sub string, err error) error {
+	if err == nil || (sub != sharedSub && !s.onDisk(sub)) {
+		return nil
+	}
+	return apierr.New(http.StatusConflict, "%s", KeyStillSaved)
+}
+
+// Clear is clearUserKey(sub): both of the person's keys. Where the vault
+// cannot be read they go from memory and the refusal is answered
+// (KeyStillSaved).
+func (s *Store) Clear(sub string) error {
 	s.mu.Lock()
 	delete(s.sessions, sub)
 	delete(s.endpoints, sub)
@@ -744,23 +767,31 @@ func (s *Store) Clear(sub string) {
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
 	v, err := s.vaultForChange()
-	if err == nil && v.Has(sub) {
-		v.Delete(sub)
-		_ = s.saveVault(v)
+	if err != nil {
+		return s.stillSaved(sub, err)
 	}
+	if v.Has(sub) {
+		v.Delete(sub)
+		return s.saveVault(v)
+	}
+	return nil
 }
 
 // ClearOne removes one of the person's keys, their endpoint or their
-// ACTIVATE key, and leaves the other.
-func (s *Store) ClearOne(sub string, endpoint bool) {
+// ACTIVATE key, and leaves the other; as Clear where the vault cannot be
+// read.
+func (s *Store) ClearOne(sub string, endpoint bool) error {
 	s.mu.Lock()
 	delete(s.slot(endpoint), sub)
 	s.mu.Unlock()
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
 	v, err := s.vaultForChange()
-	if err != nil || !v.Has(sub) {
-		return
+	if err != nil {
+		return s.stillSaved(sub, err)
+	}
+	if !v.Has(sub) {
+		return nil
 	}
 	k, ep := split(entryOf(v, sub))
 	if endpoint {
@@ -773,7 +804,7 @@ func (s *Store) ClearOne(sub string, endpoint bool) {
 	} else {
 		v.Delete(sub)
 	}
-	_ = s.saveVault(v)
+	return s.saveVault(v)
 }
 
 // Share is shareUserKey(sub, sharedBy).
@@ -808,15 +839,19 @@ func (s *Store) Share(sub, sharedBy string) error {
 	return s.saveVault(v)
 }
 
-// ClearShared is clearSharedKey().
-func (s *Store) ClearShared() {
+// ClearShared is clearSharedKey(); as Clear where the vault cannot be read.
+func (s *Store) ClearShared() error {
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
 	v, err := s.vaultForChange()
-	if err == nil && v.Has(sharedSub) {
-		v.Delete(sharedSub)
-		_ = s.saveVault(v)
+	if err != nil {
+		return s.stillSaved(sharedSub, err)
 	}
+	if v.Has(sharedSub) {
+		v.Delete(sharedSub)
+		return s.saveVault(v)
+	}
+	return nil
 }
 
 // SharedStatus is SharedKeyStatus, in Node's key order.

@@ -467,10 +467,14 @@ func Register(mux *http.ServeMux, a *app.App) {
 		return c.Key, "", true
 	}
 	platform.Of(a).ClearOwnKey = func(owner string) {
+		var still error
 		if m.Keys.ResolveKey(owner) != nil && m.Keys.ResolveEndpoint(owner) != nil {
-			m.Keys.ClearOne(owner, false)
+			still = m.Keys.ClearOne(owner, false)
 		} else {
-			m.Keys.Clear(owner)
+			still = m.Keys.Clear(owner)
+		}
+		if still != nil {
+			m.A.Log.Warn("a key removed at sign out is still saved", "owner", owner, "err", still.Error())
 		}
 		m.A.Providers.ForgetCredential(owner)
 	}

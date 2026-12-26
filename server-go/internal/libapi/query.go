@@ -326,14 +326,17 @@ const starters = `[{"id":"starter-large","name":"Files over 10 MB","createdAt":"
 
 // loadSaved is the saved queries, none where the file cannot be read.
 func (s *Service) loadSaved() []json.RawMessage {
-	out, _ := s.savedForChange()
+	out, _ := s.saved(false)
 	return out
 }
 
-// savedForChange is the saved queries, or the refusal where the file
-// cannot be read: a change is never saved over queries not read. A file
-// that is not JSON is moved aside (internal/unread).
-func (s *Service) savedForChange() ([]json.RawMessage, error) {
+func (s *Service) savedForChange() ([]json.RawMessage, error) { return s.saved(true) }
+
+// saved is the saved queries, or why the file was not read: a change is
+// never saved over queries not read. For a change, a file that is not
+// JSON is moved aside, and the change starts from none; a read that lists
+// leaves it (internal/unread).
+func (s *Service) saved(change bool) ([]json.RawMessage, error) {
 	f := s.savedFile()
 	if _, err := os.Lstat(f); errors.Is(err, fs.ErrNotExist) {
 		now := isoNow()
@@ -346,6 +349,9 @@ func (s *Service) savedForChange() ([]json.RawMessage, error) {
 		return seeded, nil
 	}
 	b, err := unread.Read(s.a.Cfg.IndexBase, f, false, json.Valid)
+	if change {
+		b, err = unread.ForChange(s.a.Cfg.IndexBase, f, json.Valid)
+	}
 	if err != nil || b == nil {
 		return []json.RawMessage{}, err
 	}

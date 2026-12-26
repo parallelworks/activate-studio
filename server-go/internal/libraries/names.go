@@ -108,7 +108,7 @@ func (r *Registry) writeName(file, key, name string, private bool) error {
 	r.names.mu.Lock()
 	defer r.names.mu.Unlock()
 	m := map[string]any{}
-	b, err := unread.Read(r.o.IndexBase, file, false, unread.Object)
+	b, err := unread.ForChange(r.o.IndexBase, file, unread.Object)
 	if err != nil {
 		return err
 	}

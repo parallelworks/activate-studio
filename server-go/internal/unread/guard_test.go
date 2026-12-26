@@ -138,10 +138,16 @@ func TestRead(t *testing.T) {
 	if _, err := Read(ix, file, true, Array); err == nil {
 		t.Error("refused store: not refused")
 	}
-	if b, _ := os.ReadFile(file); string(b) != `{"a":1}` {
-		t.Error("refused store: moved")
+	// A read that lists leaves it, for the person repairing it.
+	var nk *NotKind
+	if b, err := Read(ix, file, false, Array); b != nil || !errors.As(err, &nk) {
+		t.Errorf("listed: %q %v", b, err)
 	}
-	if b, err := Read(ix, file, false, Array); b != nil || err != nil {
+	if b, _ := os.ReadFile(file); string(b) != `{"a":1}` {
+		t.Error("moved by a read")
+	}
+	// A change sets it aside, right before it writes.
+	if b, err := ForChange(ix, file, Array); b != nil || err != nil {
 		t.Errorf("set aside: %q %v", b, err)
 	}
 	got, _ := filepath.Glob(filepath.Join(ix, Dir, "users-abc-libraries.json.*"))
@@ -160,5 +166,35 @@ func TestRead(t *testing.T) {
 	}
 	if !strings.Contains(Refusal("/etc/studio.env", "x"), "Nothing was saved: /etc/studio.env could not be read") {
 		t.Error(Refusal("/etc/studio.env", "x"))
+	}
+}
+
+// MakeWay, right before a write that a read with fault went before: the
+// file is looked at again. Gone or empty, the write goes on; not of its
+// kind, it is set aside and the write goes on; readable now, or still not,
+// the refusal, since the change was made without it.
+func TestMakeWay(t *testing.T) {
+	ix := t.TempDir()
+	file := filepath.Join(ix, "libraries.json")
+	_, fault := Read(ix, file, false, Array)
+	if fault != nil || MakeWay(ix, file, Array, nil) != nil {
+		t.Fatal("no fault")
+	}
+	os.WriteFile(file, []byte(`[`), 0o644)
+	_, fault = Read(ix, file, false, Array)
+	os.WriteFile(file, []byte(`[1]`), 0o644)
+	err := MakeWay(ix, file, Array, fault)
+	if ae, ok := err.(*apierr.Error); !ok || ae.Status != 409 || !strings.Contains(ae.Message, "reads again") {
+		t.Errorf("readable now: %v", err)
+	}
+	os.WriteFile(file, []byte(`[`), 0o644)
+	if err := MakeWay(ix, file, Array, fault); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Error("not set aside")
+	}
+	if MakeWay(ix, file, Array, fault) != nil {
+		t.Error("gone: refused")
 	}
 }

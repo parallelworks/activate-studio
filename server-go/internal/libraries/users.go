@@ -394,15 +394,19 @@ func (u *Users) OwnerOf(viewer string) string {
 
 // Load is loadUserLibraries: none where the file cannot be read.
 func (u *Users) Load(owner string) []UserDef {
-	defs, _ := u.read(owner)
+	defs, _ := u.read(owner, false)
 	return defs
 }
 
-// read is the owner's libraries, or the refusal where their file cannot
-// be read, which a change is never saved over (internal/unread). A file
-// that is not a list is moved aside.
-func (u *Users) read(owner string) ([]UserDef, error) {
+// read is the owner's libraries, or why their file was not read, which a
+// change is never saved over (internal/unread). For a change, a file that
+// is not a list is moved aside, and the change starts from none; a read
+// that lists leaves it.
+func (u *Users) read(owner string, change bool) ([]UserDef, error) {
 	b, err := unread.Read(u.IndexBase, u.fileFor(owner), false, unread.Array)
+	if change {
+		b, err = unread.ForChange(u.IndexBase, u.fileFor(owner), unread.Array)
+	}
 	if err != nil || b == nil {
 		return []UserDef{}, err
 	}
@@ -486,7 +490,7 @@ func (u *Users) Save(owner string, defs []UserDef) error {
 func (u *Users) Update(owner, id string, patch func(*UserDef)) *UserDef {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	defs, err := u.read(owner)
+	defs, err := u.read(owner, true)
 	if err != nil {
 		return nil
 	}
@@ -505,7 +509,7 @@ func (u *Users) Update(owner, id string, patch func(*UserDef)) *UserDef {
 func (u *Users) Modify(owner string, fn func([]UserDef) ([]UserDef, error)) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	defs, err := u.read(owner)
+	defs, err := u.read(owner, true)
 	if err != nil {
 		return err
 	}

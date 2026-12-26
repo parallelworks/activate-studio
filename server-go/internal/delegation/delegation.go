@@ -314,15 +314,17 @@ func (s *Service) file() string {
 const maxRecords = 500
 
 func (s *Service) load() []Record {
-	out, _ := s.records()
+	b, _ := unread.Read(s.A.Cfg.IndexBase, s.file(), false, unread.Array)
+	var out []Record
+	json.Unmarshal(b, &out)
 	return out
 }
 
-// records is the records, or the refusal where the file cannot be read: a
-// record is never saved over records not read. A file that is not a list
-// is moved aside (internal/unread).
+// records is the records for a change, or the refusal where the file
+// cannot be read: a record is never saved over records not read. A file
+// that is not a list is moved aside (internal/unread).
 func (s *Service) records() ([]Record, error) {
-	b, err := unread.Read(s.A.Cfg.IndexBase, s.file(), false, unread.Array)
+	b, err := unread.ForChange(s.A.Cfg.IndexBase, s.file(), unread.Array)
 	if err != nil || b == nil {
 		return nil, err
 	}

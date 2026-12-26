@@ -38,8 +38,9 @@ type LibraryLabels struct {
 	stores map[string]*libLabelStore
 	stamps map[string]string
 	pruned map[string]time.Time
-	// errs is the refusal for each labels file that cannot be read: what
-	// was made from that read is never saved over it (internal/unread).
+	// errs is what the last read of each labels file found wrong with it:
+	// what was made from that read is saved only once the file has made
+	// way for it (internal/unread's MakeWay).
 	errs map[string]error
 }
 
@@ -77,10 +78,10 @@ func isLabelStore(b []byte) bool {
 }
 
 func (l *LibraryLabels) persist(id string) error {
-	if err := l.errs[id]; err != nil {
+	f := l.LabelsFile(id)
+	if err := unread.MakeWay(l.Roots.IndexBase, f, isLabelStore, l.errs[id]); err != nil {
 		return err
 	}
-	f := l.LabelsFile(id)
 	// A person's labels (a key with an owner, StateKey) name their files:
 	// closed to other accounts on this host.
 	dirMode, fileMode := os.FileMode(0o777), os.FileMode(0o666)
@@ -104,7 +105,7 @@ func (l *LibraryLabels) persist(id string) error {
 	if err := os.Rename(tmp, f); err != nil {
 		return err
 	}
-	l.stamps[id] = fileStamp(f)
+	l.stamps[id], l.errs[id] = fileStamp(f), nil
 	return nil
 }
 

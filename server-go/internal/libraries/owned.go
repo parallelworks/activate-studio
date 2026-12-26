@@ -39,9 +39,12 @@ type ownedList struct {
 	owner string
 	stamp string
 	defs  []Def
-	// err is the refusal while buckets.json, or the owner file beside it,
-	// cannot be read: a list made from that read is never saved.
-	err error
+	// err is what the read of buckets.json, or of the owner file beside
+	// it (errFile, errKind), found wrong: a list made from that read is
+	// saved only once that file has made way (internal/unread's MakeWay).
+	err     error
+	errFile string
+	errKind func([]byte) bool
 }
 
 func (r *Registry) ownedFile(hash string) string {
@@ -57,14 +60,16 @@ func (r *Registry) ownedLocked(hash string) ownedList {
 	}
 	l := ownedList{stamp: st}
 	b, err := unread.Read(r.o.IndexBase, f, false, unread.Array)
+	errFile, errKind := f, unread.Array
 	var o []byte
 	if err == nil && b != nil {
-		o, err = unread.Read(r.o.IndexBase, filepath.Join(filepath.Dir(f), "owner"), false, nil)
+		errFile, errKind = filepath.Join(filepath.Dir(f), "owner"), nil
+		o, err = unread.Read(r.o.IndexBase, errFile, false, nil)
 	}
 	switch {
 	case err != nil:
 		// Read again at the next use: a mode put right leaves the stamp.
-		l = ownedList{err: err}
+		l = ownedList{err: err, errFile: errFile, errKind: errKind}
 	case b != nil:
 		for _, d := range parseDefs(b) {
 			if ownedRe.MatchString(d.ID) && d.Bucket != nil {
@@ -116,10 +121,12 @@ func (r *Registry) hashOfLocked(id string) string {
 }
 
 // saveOwnedLocked saves defs, made from ownedLocked under the same hold of
-// mu: never where that read failed.
+// mu: where that read found fault, only once the file has made way.
 func (r *Registry) saveOwnedLocked(hash string, defs []Def) error {
-	if l, ok := r.owned[hash]; ok && l.err != nil {
-		return l.err
+	if l, ok := r.owned[hash]; ok {
+		if err := unread.MakeWay(r.o.IndexBase, l.errFile, l.errKind, l.err); err != nil {
+			return err
+		}
 	}
 	if defs == nil {
 		defs = []Def{}

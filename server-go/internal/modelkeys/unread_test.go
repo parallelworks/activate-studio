@@ -24,8 +24,20 @@ func TestAVaultNotReadIsNotWrittenOver(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "user-credentials.json") {
 		t.Errorf("not refused: %v", err)
 	}
-	s.Clear("someone")
-	s.ClearShared()
+	// A key removed is not used now, but it is still in the file: said, so
+	// it is removed again once the file reads, not used again.
+	for _, err := range []error{s.Clear(SingleOwner), s.ClearOne(SingleOwner, true), s.ClearShared()} {
+		if err == nil || !strings.Contains(err.Error(), KeyStillSaved) {
+			t.Errorf("removal: %v", err)
+		}
+	}
+	if s.ResolveKey("") != nil {
+		t.Error("a removed key in use")
+	}
+	// Someone whose keys are not kept in the file is not told so.
+	if err := s.Clear("someone"); err != nil {
+		t.Errorf("a key not kept in the file: %v", err)
+	}
 	s.ScrubPersonal()
 	os.Chmod(file, 0o600)
 	if b, _ := os.ReadFile(file); string(b) != held {
@@ -38,6 +50,10 @@ func TestAVaultNotReadIsNotWrittenOver(t *testing.T) {
 		t.Errorf("after the save: %s", b)
 	}
 	os.WriteFile(file, []byte(`{"someone":`), 0o600)
+	s.ResolveKey("")
+	if b, _ := os.ReadFile(file); string(b) != `{"someone":` {
+		t.Errorf("moved by a read: %q", b)
+	}
 	if err := s.Set(SingleOwner, key, nil, nil); err != nil {
 		t.Fatal(err)
 	}

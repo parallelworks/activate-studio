@@ -86,8 +86,9 @@ type Registry struct {
 	mu         sync.Mutex
 	added      []Def
 	addedStamp string
-	// addedErr is the refusal while libraries.json cannot be read: a list
-	// made from what was read then is never saved (internal/unread).
+	// addedErr is what the last read of libraries.json found wrong with
+	// it: a list made from that read is saved only once the file has made
+	// way for it (internal/unread's MakeWay).
 	addedErr   error
 	owned      map[string]ownedList // by the owner's folder
 	ownedHash  map[string]string    // an owned library's id to that folder
@@ -948,10 +949,10 @@ func parseDefs(b []byte) []Def {
 }
 
 // saveAddedLocked saves defs, made from loadAddedLocked under the same
-// hold of mu: never where that read failed.
+// hold of mu: where that read found fault, only once the file has made way.
 func (r *Registry) saveAddedLocked(defs []Def) error {
-	if r.addedErr != nil {
-		return r.addedErr
+	if err := unread.MakeWay(r.o.IndexBase, r.file(), unread.Array, r.addedErr); err != nil {
+		return err
 	}
 	os.MkdirAll(filepath.Dir(r.file()), 0o755)
 	b, err := marshalJS(defs, "  ")
@@ -961,7 +962,7 @@ func (r *Registry) saveAddedLocked(defs []Def) error {
 	if err := writeAtomic(r.file(), b); err != nil {
 		return err
 	}
-	r.added, r.addedStamp = defs, fileStamp(r.file())
+	r.added, r.addedStamp, r.addedErr = defs, fileStamp(r.file()), nil
 	return nil
 }
 

@@ -25,7 +25,8 @@ func refusedKB(t *testing.T, err error, file, name, held string) {
 
 // A library's labels and the label overlay are never written over a file
 // the Studio could not read; one that is not JSON, or not the labels this
-// Studio writes, is set aside and the change written.
+// Studio writes, is left where it is by a listing and set aside when a
+// change is saved.
 func TestLabelFilesNotReadAreNotWrittenOver(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("modes")
@@ -50,6 +51,13 @@ func TestLabelFilesNotReadAreNotWrittenOver(t *testing.T) {
 		t.Errorf("after the save: %v", m)
 	}
 	os.WriteFile(file, []byte(`{"version":2,"entries":{}}`), 0o644)
+	// A read that only lists leaves the file where it is.
+	if m := l.Map("lab"); len(m) != 0 {
+		t.Errorf("listed: %v", m)
+	}
+	if got, _ := filepath.Glob(filepath.Join(ix, "unread", "*")); len(got) != 0 {
+		t.Errorf("set aside by a listing: %v", got)
+	}
 	if _, err := l.Set(lib, "z.txt", []string{"n"}); err != nil {
 		t.Fatal(err)
 	}
@@ -67,5 +75,16 @@ func TestLabelFilesNotReadAreNotWrittenOver(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(of); !strings.Contains(string(b), "keep") || !strings.Contains(string(b), "new") {
 		t.Errorf("after the save: %s", b)
+	}
+	os.WriteFile(of, []byte("not json"), 0o644)
+	o.Get("a.txt")
+	if got, _ := filepath.Glob(filepath.Join(ix, "unread", "tags-overlay.json.*")); len(got) != 0 {
+		t.Errorf("set aside by a listing: %v", got)
+	}
+	if err := o.Set("a.txt", []string{"newer"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := filepath.Glob(filepath.Join(ix, "unread", "tags-overlay.json.*")); len(got) != 1 {
+		t.Errorf("not set aside: %v", got)
 	}
 }

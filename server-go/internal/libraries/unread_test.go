@@ -72,7 +72,27 @@ func TestLibraryListsNotReadAreNotWrittenOver(t *testing.T) {
 	if b, _ := os.ReadFile(file); !strings.Contains(string(b), `"lab"`) || !strings.Contains(string(b), `"new"`) {
 		t.Errorf("after the save: %s", b)
 	}
+	// Readable again between the read and the save: the change was made
+	// without what is in it, so it is refused, to be made again.
+	os.Chmod(file, 0)
+	r.mu.Lock()
+	defs := r.loadAddedLocked()
+	os.Chmod(file, 0o644)
+	err := r.saveAddedLocked(append(append([]Def{}, defs...), Def{ID: "late", IndexRoot: "/data/late"}))
+	r.mu.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "reads again") {
+		t.Errorf("made without the file: %v", err)
+	}
+	if b, _ := os.ReadFile(file); strings.Contains(string(b), "late") {
+		t.Errorf("written: %s", b)
+	}
+	// Not JSON: a listing leaves it, for the person repairing it; a change
+	// sets it aside right before it writes.
 	os.WriteFile(file, []byte(`[{"id":`), 0o644)
+	r.List("", Deployment)
+	if b, _ := os.ReadFile(file); string(b) != `[{"id":` {
+		t.Errorf("moved by a listing: %q", b)
+	}
 	if err := add(); err != nil {
 		t.Fatal(err)
 	}
@@ -89,13 +109,26 @@ func TestLibraryListsNotReadAreNotWrittenOver(t *testing.T) {
 		t.Error("an update over a file not read")
 	}
 	refusedOver(t, u.Modify("ann", func(d []UserDef) ([]UserDef, error) { return d, errors.New("x") }), mine, "", held)
+	os.WriteFile(mine, []byte(`[{"id":`), 0o600)
+	if len(u.Load("ann")) != 0 {
+		t.Error("listed")
+	}
+	if b, _ := os.ReadFile(mine); string(b) != `[{"id":` {
+		t.Errorf("moved by a listing: %q", b)
+	}
+	if err := u.Modify("ann", func(d []UserDef) ([]UserDef, error) { return append(d, UserDef{ID: "x"}), nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := filepath.Glob(filepath.Join(ix, "unread", "users-*-libraries.json.*")); len(got) != 1 {
+		t.Errorf("not set aside: %v", got)
+	}
 
 	hash := ownerHash("ann")
 	buckets := r.ownedFile(hash)
 	heldB := `[{"id":"pwb-0123456789abcdef","indexRoot":"/x","bucket":{"name":"b"}}]`
 	os.WriteFile(buckets, []byte(heldB), 0)
 	r.mu.Lock()
-	err := r.saveOwnedLocked(hash, append(append([]Def{}, r.ownedLocked(hash).defs...), Def{ID: "pwb-fedcba9876543210", IndexRoot: "/y"}))
+	err = r.saveOwnedLocked(hash, append(append([]Def{}, r.ownedLocked(hash).defs...), Def{ID: "pwb-fedcba9876543210", IndexRoot: "/y"}))
 	r.mu.Unlock()
 	refusedOver(t, err, buckets, "buckets.json", heldB)
 

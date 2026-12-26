@@ -39,8 +39,9 @@ type Overlay struct {
 	mu    sync.Mutex
 	stamp string
 	data  *overlayFile
-	// err is the refusal while the file cannot be read: what was made
-	// from that read is never saved over it (internal/unread).
+	// err is what the last read found wrong with the file: what was made
+	// from that read is saved only once the file has made way for it
+	// (internal/unread's MakeWay).
 	err error
 }
 
@@ -132,10 +133,10 @@ func (o *Overlay) migrate(b []byte) *overlayFile {
 }
 
 // persist writes the store, made from load under the same hold of mu:
-// never where that read failed.
+// where that read found fault, only once the file has made way.
 func (o *Overlay) persist() error {
-	if o.err != nil {
-		return o.err
+	if err := unread.MakeWay(o.Roots.IndexBase, o.file(), unread.Object, o.err); err != nil {
+		return err
 	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
@@ -153,7 +154,7 @@ func (o *Overlay) persist() error {
 		os.Remove(tmp)
 		return err
 	}
-	o.stamp = fileStamp(f)
+	o.stamp, o.err = fileStamp(f), nil
 	return nil
 }
 

@@ -235,14 +235,15 @@ func say(file, why string) {
 }
 
 // Read is file's content for a store that writes the file whole from what
-// it read, read afresh at each use: nil where there is none, or where it
-// is empty (which holds nothing to keep) unless the store refuses.
-//   - It cannot be read: the refusal (409), said once in the log, and the
-//     store writes nothing; the file is read again at the next try.
-//   - kind says it is not what the store writes there (not JSON, say): it
-//     is moved aside into Dir, said in the log, and nil is answered, for
-//     the store to go on as with no file. With refuse, or where it cannot
-//     be moved, the refusal.
+// it read: nil where there is none, or where it is empty (which holds
+// nothing to keep) unless the store refuses. It never moves the file: a
+// read that only lists answers none (or what the store read before) and
+// leaves the file as it is, for a person who may be repairing it.
+//   - It cannot be read: the refusal (409), said once in the log; the file
+//     is read again at the next try.
+//   - kind says it is not what the store writes there (not JSON, say): a
+//     NotKind, said once in the log. A change about to write over it calls
+//     MakeWay first, which moves it aside, or ForChange does both.
 func Read(indexBase, file string, refuse bool, kind func([]byte) bool) ([]byte, error) {
 	b, err := ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -266,19 +267,73 @@ func Read(indexBase, file string, refuse bool, kind func([]byte) bool) ([]byte, 
 	if empty {
 		why = "it is empty"
 	}
-	if !refuse {
-		to, aerr := Aside(indexBase, file)
-		if aerr == nil {
-			told.Delete(file)
-			if Log != nil {
-				Log(file + " could not be read: " + why + ". It is kept as " + to + ", and a new one is written")
-			}
+	if refuse {
+		say(file, why+". Nothing is written over it until it can be read")
+		return nil, refusal(indexBase, file, why)
+	}
+	say(file, why+". It is left as it is, and kept aside when something is saved")
+	return nil, &NotKind{refusal(indexBase, file, why).(*apierr.Error)}
+}
+
+// NotKind is a file Read found that is not what the store writes there.
+type NotKind struct{ err *apierr.Error }
+
+func (e *NotKind) Error() string { return e.err.Error() }
+func (e *NotKind) Unwrap() error { return e.err }
+
+// ForChange is Read for a change that writes the file next, under the
+// store's lock: a file not of its kind is moved aside (MakeWay) and nil
+// answered, for the change to start from none.
+func ForChange(indexBase, file string, kind func([]byte) bool) ([]byte, error) {
+	b, err := Read(indexBase, file, false, kind)
+	var nk *NotKind
+	if errors.As(err, &nk) {
+		if err = MakeWay(indexBase, file, kind, err); err == nil {
 			return nil, nil
 		}
-		why += ", and it could not be moved aside: " + aerr.Error()
 	}
-	say(file, why+". Nothing is written over it until it can be read")
-	return nil, refusal(indexBase, file, why)
+	return b, err
+}
+
+// MakeWay is what a store whose last read of file found fault does right
+// before it writes: the file is looked at once more. Not there, or empty,
+// the write goes on (nil). Not of its kind, it is moved aside into Dir,
+// said in the log, and the write goes on. Readable now, or still not, the
+// refusal: the change was made without what is in it, so it is made again
+// at the next try. A nil fault is nil.
+func MakeWay(indexBase, file string, kind func([]byte) bool, fault error) error {
+	if fault == nil {
+		return nil
+	}
+	b, err := ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return refusal(indexBase, file, Why(err))
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return nil
+	}
+	if kind == nil || kind(b) {
+		readsAgain(file)
+		return apierr.New(http.StatusConflict, "%s", ReadAgain(name(indexBase, file)))
+	}
+	to, aerr := Aside(indexBase, file)
+	if aerr != nil {
+		return refusal(indexBase, file, "it does not hold what the Studio writes there, and it could not be moved aside: "+aerr.Error())
+	}
+	told.Delete(file)
+	if Log != nil {
+		Log(file + " could not be read: it does not hold what the Studio writes there. It is kept as " + to + ", and a new one is written")
+	}
+	return nil
+}
+
+// ReadAgain is the refusal of a change made while the file could not be
+// read, once it can: the change was made without what is in it.
+func ReadAgain(name string) string {
+	return "Nothing was saved: " + name + " reads again, and the change was made without what is in it. It is read again at the next try, so make the change again."
 }
 
 func readsAgain(file string) {
@@ -289,11 +344,15 @@ func readsAgain(file string) {
 
 // refusal names file in INDEX_BASE where it is there, else by its path.
 func refusal(indexBase, file, why string) error {
-	name := file
+	return apierr.New(http.StatusConflict, "%s", Refusal(name(indexBase, file), why))
+}
+
+// name is file by its name in INDEX_BASE where it is there, else its path.
+func name(indexBase, file string) string {
 	if rel, err := filepath.Rel(indexBase, file); indexBase != "" && err == nil && !strings.HasPrefix(rel, "..") {
-		name = filepath.ToSlash(rel)
+		return filepath.ToSlash(rel)
 	}
-	return apierr.New(http.StatusConflict, "%s", Refusal(name, why))
+	return file
 }
 
 // Array is whether b is a JSON array (or null), for Read.
