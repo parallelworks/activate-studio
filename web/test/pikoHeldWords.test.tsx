@@ -1,3 +1,4 @@
+import { Activity } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
@@ -368,6 +369,43 @@ describe('a message from a piko chat whose page goes before its send ends', () =
     expect(said(NOT_SENT)).toBe(0)
     await waitFor(() => expect(box().value).toBe('still going'), { timeout: 8000 })
     expect(asked).toEqual(['g-1', 'g-1'])
+  })
+
+  it('that was still on its way is looked for in piko again before its words go back', async () => {
+    // Asked: nothing; piko looked at, asked again: on its way; then nothing,
+    // and piko is looked at once more before the words go back.
+    left({ sendId: 'r-1', text: 'look again', landed: true })
+    keptNext = { 'r-1': 'going' }
+    await open()
+    await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(2), { timeout: 5000 })
+    keptNext = {}
+    kept = {}
+    await waitFor(() => expect(box().value).toBe('look again'), { timeout: 8000 })
+    expect(asked).toEqual(['r-1', 'r-1', 'r-1', 'r-1'])
+  })
+
+  it('comes back once when the chat is left and opened again while it waits', async () => {
+    // Chats stay drawn, hidden, while another is open (Activity): the wait
+    // from before the switch does not give the words back beside the new one.
+    const shown = (mode: 'visible' | 'hidden') => (
+      <ChatProvider adapter={adapter} currentUser={{ id: 'alex', username: 'alex' } as never} navigation={{ toConversation() {}, toNewChat() {} } as never}>
+        <Activity mode={mode}><PWCodeSession conversationId={CHAT} machine="studio" sessionId="s1" username="alex" /></Activity>
+      </ChatProvider>
+    )
+    left({ sendId: 'v-1', text: 'only once please', landed: true })
+    kept = { 'v-1': 'going' }
+    await readPikoOffer()
+    page = render(shown('visible'))
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0), { timeout: 5000 })
+    await settle(300)
+    page.rerender(shown('hidden')); await settle(200)
+    page.rerender(shown('visible')); await settle(600)
+    kept = {}
+    await waitFor(() => expect(box().value).toContain('only once please'), { timeout: 10000 })
+    await settle(4000)
+    expect(box().value).toBe('only once please')
+    expect(said(NOT_SENT)).toBe(1)
+    page.unmount()
   })
 
   it('of another chat is left for that chat', async () => {

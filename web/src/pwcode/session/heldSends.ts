@@ -309,7 +309,13 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
   drawn: boolean
   putBack: (text: string) => void
 }): { line: string; dismiss: () => void } {
-  if (chat) views.set(chat, transcript)
+  // The session as this view draws it, for a send that begins; let go
+  // with the view.
+  useEffect(() => {
+    if (!chat) return
+    views.set(chat, transcript)
+    return () => { if (views.get(chat) === transcript) views.delete(chat) }
+  }, [chat, transcript])
   const line = useSyncExternalStore(onLines, () => (chat ? lines.get(chat) ?? '' : ''))
   const dismiss = useCallback(() => {
     if (!chat) return
@@ -330,7 +336,11 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
   const waiting = useRef<HeldSend[]>([])
   const kept = useRef<HeldSend[]>([])
   const toGive = useRef<HeldSend[]>([])
-  const off = useRef(false)
+  // Each run of the chat's effect has its own: a chat hidden and shown
+  // again (Activity) keeps this view, and what the run before asked or
+  // waited for is not this run's to settle.
+  interface Run { off: boolean; timers: Set<ReturnType<typeof setTimeout>> }
+  const current = useRef<Run | null>(null)
   const letGo = (e: HeldSend) => {
     forgetHeld([e.sendId])
     deciding.delete(e.sendId)
@@ -341,7 +351,11 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
     if (!now.current.drawn) return
     const all = toGive.current
     toGive.current = []
+    // Only words still held: none goes back twice, whatever asked.
+    const held = new Set(read().map(x => x.sendId))
     for (const e of all) {
+      if (!held.has(e.sendId)) { deciding.delete(e.sendId); continue }
+      held.delete(e.sendId)
       letGo(e)
       latest.current(e.text)
       setBack(e.chat, HELD_NOT_SENT + (e.pictures ? HELD_PICTURES : ''))
@@ -350,14 +364,17 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
   const giveBack = (e: HeldSend) => { toGive.current.push(e); give() }
   // The Studio's answer for each send; again: asked just before its words
   // go back, once piko was looked at.
-  const settle = (sends: HeldSend[], answer: Record<string, Said>, again: boolean) => {
+  const settle = (run: Run, sends: HeldSend[], answer: Record<string, Said>, again: boolean) => {
     for (const e of sends) {
       const s = answer[e.sendId]
       if (s === 'sent' || (s === 'kept' && answering())) letGo(e)
       else if (s === 'kept') { kept.current.push(e); said(e.chat, 'kept', e.sendId, heldKept(e.text)) }
       else if (s === 'going') {
+        // A try was under way: piko may have it by now, so it is looked
+        // for there again before its words could go back.
         said(e.chat, 'unknown', e.sendId, heldUnknown(e.text))
-        setTimeout(() => { if (!off.current) void asked([e], again) }, GOING_MS)
+        const timer = setTimeout(() => { run.timers.delete(timer); if (!run.off) void asked(run, [e], false) }, GOING_MS)
+        run.timers.add(timer)
       }
       else if (s === 'none' && e.landed && !again) { waiting.current.push(e); said(e.chat, 'unknown', e.sendId, heldUnknown(e.text)) }
       else if (s === 'none') giveBack(e)
@@ -366,17 +383,18 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
     }
     decide.current()
   }
-  const asked = async (sends: HeldSend[], again: boolean) => {
+  const asked = async (run: Run, sends: HeldSend[], again: boolean) => {
     if (!chat || !sends.length) return
     const answer = await ask(chat, sends)
-    if (off.current) return
+    if (run.off) return
     if (!answer) { for (const e of sends) deciding.delete(e.sendId); return }
-    settle(sends, answer, again)
+    settle(run, sends, answer, again)
   }
   const decide = useRef<() => void>(() => {})
   decide.current = () => {
     const t = now.current.transcript
-    if (!answering() || !t) return
+    const run = current.current
+    if (!run || run.off || !answering() || !t) return
     for (const e of kept.current) letGo(e)
     kept.current = []
     const left = waiting.current
@@ -386,22 +404,25 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
       if (pikoHas(e, t)) letGo(e)
       else notThere.push(e)
     }
-    void asked(notThere, true)
+    void asked(run, notThere, true)
   }
   useEffect(() => {
     if (!chat) return
-    off.current = false
+    const run: Run = { off: false, timers: new Set() }
+    current.current = run
     let mine: HeldSend[] = []
     void (async () => {
       const found = await leftBehind(chat)
-      if (off.current) return
+      if (run.off) return
       mine = found.filter(e => !deciding.has(e.sendId))
       for (const e of mine) deciding.add(e.sendId)
-      await asked(mine, false)
+      await asked(run, mine, false)
     })()
-    // Those not decided are the next view's to decide.
+    // Those not decided are the next run's to decide.
     return () => {
-      off.current = true
+      run.off = true
+      for (const timer of run.timers) clearTimeout(timer)
+      if (current.current === run) current.current = null
       for (const e of [...waiting.current, ...kept.current]) { said(e.chat, 'kept', e.sendId, ''); said(e.chat, 'unknown', e.sendId, '') }
       waiting.current = []; kept.current = []; toGive.current = []
       for (const e of mine) deciding.delete(e.sendId)
