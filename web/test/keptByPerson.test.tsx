@@ -155,6 +155,29 @@ describe("the Code page's session groups", () => {
   })
 })
 
+describe('the messages held on their way to piko', () => {
+  const HELD = 'studio.pwcode.held'
+  const entry = JSON.stringify([{ sendId: 'n-1', chat: 'c1', machine: 'studio', session: 's1', text: 'held words', pictures: 0, at: Date.now() - 1000, landed: false, page: 'gone-page', beat: 0 }])
+
+  it('kept by a page of the version before, go to the first one to open the page, and to no one else', async () => {
+    own().setItem.call(localStorage, HELD, entry)
+    await load({ as: 'bob' })
+    expect(localStorage.getItem(HELD)).toContain('held words')
+    expect(stored(HELD)).toBeNull()
+    await load({ as: 'dan' })
+    expect(localStorage.getItem(HELD)).toBeNull()
+    await load({ as: 'bob' })
+    expect(localStorage.getItem(HELD)).toContain('held words')
+  })
+
+  it('on a Studio of one are where they were', async () => {
+    own().setItem.call(localStorage, HELD, entry)
+    await load('single')
+    expect(localStorage.getItem(HELD)).toContain('held words')
+    expect(stored(HELD)).toContain('held words')
+  })
+})
+
 describe('what is kept for a person', () => {
   it('goes once they have not been here for 30 days, and their drafts older than that', async () => {
     const set = (k: string, v: string) => own().setItem.call(localStorage, k, v)

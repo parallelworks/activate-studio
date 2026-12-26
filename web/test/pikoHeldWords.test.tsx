@@ -27,6 +27,9 @@ vi.hoisted(() => {
 vi.setConfig({ testTimeout: 20000 })
 
 const KEY = 'studio.pwcode.held'
+/** Someone signed in, where heldByPerson.test.tsx runs these tests again as
+ *  them; else no one, as on a Studio of one. */
+const heldAs = (globalThis as { heldAs?: string }).heldAs
 const NOT_SENT = 'This message was not sent: the page was closed before it went. It is back in the box.'
 const REFUSED = 'piko did not start on this computer, so this was not sent.'
 const now = new Date().toISOString()
@@ -102,6 +105,7 @@ function studio() {
     const detail = { id: 's1', machineId: 'studio', workspace: '/w', model: 'm', status: queuedInPiko.length ? 'running' : 'idle', permissionMode: 'default', createdAt: now, updatedAt: now, messages: history.length, lastSeq: history.length, history,
       ...(queuedInPiko.length ? { turnId: 'tq', turnStartedAt: now, queued: queuedInPiko.map((text, i) => ({ text, turnId: `tq${i + 1}` })) } : {}) }
     switch (url.pathname) {
+      case '/api/config': return json(heldAs ? { signIn: true, user: { id: `id-${heldAs}`, username: heldAs } } : {})
       case '/api/piko/offer': return json({ state: 'ready', signIn: 'endpoint', installed: { path: '/home/alex/.local/bin/pw', kind: 'pw', version: 'v8.5.0' }, ours: true })
       case '/api/code/sessions': return json({ machines: [machine], sessions: [{ ...detail, history: undefined, messageCount: history.length }] })
       case '/api/code/machines/studio/sessions/s1': return json(detail)
@@ -592,5 +596,21 @@ describe('the tries of a held send', () => {
     const req = tryOf('t-2')
     await heldTry(req)
     expect(held()).toEqual([])
+  })
+})
+
+describe.runIf(heldAs)('held while a person is signed in', () => {
+  const own = () => (Storage.prototype as unknown as Record<symbol, Pick<Storage, 'getItem'>>)[Symbol.for('studio.storage.own')]
+
+  it('is kept under their name, and goes out once', async () => {
+    await open()
+    answer = 'hang'
+    await send('keep these words')
+    await waitFor(() => expect(held().map(e => e.text)).toEqual(['keep these words']), { timeout: 3000 })
+    expect(own().getItem.call(localStorage, KEY)).toBeNull()
+    expect(own().getItem.call(localStorage, `studio.person:id-${heldAs}:${KEY}`)).toContain('keep these words')
+    await act(async () => { release() })
+    await waitFor(() => expect(held()).toEqual([]), { timeout: 3000 })
+    expect(got).toEqual(['keep these words'])
   })
 })
