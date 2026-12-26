@@ -614,9 +614,6 @@ func pathValue(pattern string, r *http.Request, name string) string {
 	return ""
 }
 
-// WriteRefusal answers a refused request as the Studio's errors are
-// answered: {"error": reason}, with folderPermissions true so the page can
-// say where it comes from.
 type refusedKey struct{}
 
 // Refusing is ctx for a request the gate refuses, to a route that is told
@@ -632,6 +629,9 @@ func RefusedBy(ctx context.Context) *Refusal {
 	return f
 }
 
+// WriteRefusal answers a refused request as the Studio's errors are
+// answered: {"error": reason}, with folderPermissions true so the page can
+// say where it comes from.
 func WriteRefusal(w http.ResponseWriter, f *Refusal) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(f.Status)
