@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"math/rand/v2"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -193,11 +194,27 @@ func TestPrimaryFolderAndRestart(t *testing.T) {
 	}
 }
 
+// aFreePort is a port nothing listens on, below those the system hands out
+// for port 0: one of those, given back, may be taken at once by a listener
+// or a connection of another test running beside this one.
+func aFreePort(t *testing.T) int {
+	t.Helper()
+	for range 200 {
+		p := 20000 + rand.IntN(10000)
+		l, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", p))
+		if err != nil {
+			continue
+		}
+		l.Close()
+		return p
+	}
+	t.Fatal("no free port")
+	return 0
+}
+
 func TestPort(t *testing.T) {
 	e := newEnv(t, nil)
-	probe, _ := net.Listen("tcp", "127.0.0.1:0")
-	free := probe.Addr().(*net.TCPAddr).Port
-	probe.Close()
+	free := aFreePort(t)
 	taken, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer taken.Close()
 	busy := taken.Addr().(*net.TCPAddr).Port
