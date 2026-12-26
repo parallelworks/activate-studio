@@ -926,7 +926,7 @@ Adds a **Voice** button beside send, to talk in a chat in place of typing. The a
 <!-- /ai -->
 ### Embedding models from an endpoint
 
-Lets search by meaning use a model served by an OpenAI-compatible endpoint, set under **Settings**, **Indexing**, **Embedding model**.
+Lets search by meaning use a model served by an OpenAI-compatible endpoint, set under **Settings**, **Indexing**, **Embedding model**. [EMBEDDING-MODELS.md](https://github.com/parallelworks/activate-studio/blob/main/docs/EMBEDDING-MODELS.md) has how each library chooses its model and where the vectors are kept.
 
 ### GUFI common external database schema
 

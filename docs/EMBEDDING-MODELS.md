@@ -195,13 +195,13 @@ pass, or a library on the offline model alone) is passed over by a guarded
 walk; on a GUFI before `--internal-copy` the missing table is reported for
 that folder, and the per-model inserts come last so the folder's other
 rows are unaffected, as with `gvec`. There is no migration and no
-conversion: an absent table is simply no rows, and the text never leaves
+conversion: an absent table is no rows, and the text never leaves
 `db.db`. Converting a library to GUFI's external schema drops the table
 with the other Studio vector tables; its next index writes it again.
 
 ## What is wired
 
-In this branch:
+On main, in `server-go`:
 
 - `embed.OpenAI`: the OpenAI-compatible client (batched, retries 429 and
   5xx, normalizes, reports usage).
@@ -211,11 +211,11 @@ In this branch:
   comes from `STUDIO_EMBED_ENDPOINT` (or `--embed-endpoint`), the token
   from `STUDIO_EMBED_API_KEY`, and the model list from
   `STUDIO_EMBED_MODELS` (or `--embed-models`).
-- `index.Settings.EmbedModel` and the TypeScript settings: the per-library
-  choice, validated against `STUDIO_EMBED_MODELS` and persisted. The depth
-  record keeps the model the index was built with (`DepthRecord`,
-  `depthState.ts`), so a change of it runs the meaning pass over the whole
-  folder at the next sync.
+- `index.Settings.EmbedModel` (`internal/index/settings.go`): the
+  per-library choice, validated against the endpoint's model list and
+  persisted. The depth record keeps the model the index was built with
+  (`DepthRecord`, `internal/index/support.go`), so a change of it runs the
+  meaning pass over the whole folder at the next sync.
 - `search.QueryVectors` embeds the query with every configured endpoint
   model; the walk keeps each model's rank and `gufi.FuseRows` fuses them.
 - `extdb.Embedder` with `Endpoint`: writes whole-chunk vectors at the

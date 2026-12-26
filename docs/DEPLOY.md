@@ -138,7 +138,7 @@ The deploy workflow pulls a prebuilt image from a bucket when one is configured,
 
 ## As a plain server
 
-The README's quick start is the whole procedure. Values that differ per deployment go in a gitignored `.env` at the repository root (`deploy/run_endpoint.sh` reads it), starting from `.env.example`. `KB_ROOT` is the folder to work over; without it the Studio uses `/data/knowledge-base` where that exists, and otherwise a sample folder beside the code. `PORT` defaults to 4080. New and changed files are picked up every `SWEEP_INTERVAL_SEC` seconds (300 by default; 0 turns it off).
+The README's quick start is the whole procedure. Values that differ per deployment go in a gitignored `.env` at the repository root, starting from `.env.example`. `pnpm start` reads the environment only, not that file, so load it first: `set -a; . ./.env; set +a`. `deploy/run_endpoint.sh`, which serves a clone as a platform session, reads `.env` itself, and runs the Node server. `KB_ROOT` is the folder to work over; without it the Studio uses `/data/knowledge-base` where that exists, and otherwise a sample folder beside the code. `PORT` defaults to 4080. New and changed files are picked up every `SWEEP_INTERVAL_SEC` seconds (300 by default; 0 turns it off).
 
 ## Settings and the environment
 
@@ -169,6 +169,31 @@ Most of what Settings changes takes its default from the environment: a value sa
 | `STUDIO_LOG_LEVEL` | the server's log level: `debug`, `info` (the default), `warn` or `error` |
 | `STUDIO_LOG_FORMAT` | `text` for plain lines; by default JSON, one object a line. The server logs to standard error |
 | `STUDIO_GUFI_THREADS` | the most threads (`-n`) a `gufi_query` run on this computer uses; default one per processor core, up to 16 |
+| `STUDIO_GUFI_CONCURRENCY`, `STUDIO_GUFI_QUEUE`, `STUDIO_GUFI_TIMEOUT_MS` | the most GUFI runs at once on this computer, default 2; how many may wait beyond those before a request is refused, default 256; and a run's time limit in milliseconds, default 60000 |
+| `GUFI_BIN` | the folder holding `gufi_query` and the other GUFI programs; unset, the Studio looks in `STUDIO_GUFI_PREFIX/bin`, a `gufi-install/bin` beside the code or the working folder, `PATH`, `/opt/gufi/bin`, `/usr/local/bin` and `~/usr/local/bin` |
+| `STUDIO_INDEX_DIR` | where the index trees and the extraction cache are kept; default `INDEX_BASE` |
+| `STUDIO_NODE` | `off` runs `studio-server` on its own, as every release does: it holds the index lock, does the index work and the first-run setup. Unset, it expects the old Node server (`server/`, which no release runs) behind it and leaves the index work to it. Set `STUDIO_NODE=off` wherever you start `studio-server` yourself |
+| `STUDIO_PROJECT_ROOT` | the folder the server finds `web/dist` in, and the base of the default `INDEX_BASE` (`index/`); unset, the first folder at or above the binary or the working folder that holds both `web/` and `server/`, else the working folder |
+| `STUDIO_WEB_DIST` | the built web app the server serves; default `STUDIO_PROJECT_ROOT/web/dist` |
+| `STUDIO_OCCT_WASM` | the prepared occt-import-js module that draws STEP previews (`scripts/occt/build.sh`); unset, an `occt/` folder beside the binary or one up, then `server-go/occt/` in the checkout |
+| `STUDIO_ORT_LIB` | the ONNX Runtime library for search by meaning; unset, one beside the binary or in `lib/` beside it or one up, then one from an earlier Studio's Python packages. The system's library path is never searched |
+| `STUDIO_PDF_FONT_DIR` | a folder of `.ttf` files (Regular, Bold, Italic, BoldItalic) for PDFs the assistant writes, where the system's fonts are elsewhere |
+| `APP_ACCENT` | the accent color: `none` (the default), `navy`, `teal`, `forest`, `burgundy`, `violet`, `slate` or `custom:#rrggbb` |
+| `APP_SURFACE` | the background tone: `warm` (the default), `cool` or `neutral` |
+| `BANNER_WHEN_EMBEDDED` | `1`: draw the banner also when the Studio is open inside the platform's session frame, which by default draws its own |
+| `APP_USER_ID`, `APP_USERNAME` | the person's ID and user name when sign-in is off; default `user` for each |
+| `CHAT_MAX_TOKENS` | the most tokens one model reply may ask for, default 8192 |
+| `CHAT_MODEL_WINDOWS` | a JSON object from part of a model's name to its context window in tokens, used to size replies; default `{"qwen":57344,"gpt-oss":65536}` |
+| `CHAT_TEMPLATE_KWARGS` | a JSON object from part of a model's name to the `chat_template_kwargs` sent with its requests; default `{"qwen":{"enable_thinking":false},"gpt-oss":{"reasoning_effort":"low"}}` |
+| `STUDIO_STREAM_IDLE_MS` | how long, in milliseconds, a model's reply may send nothing before it is stopped; default 300000 |
+| `DELEGATION_ENABLED` | `0` turns delegation off: the assistant's `delegate` and `task_status` tools and the agent fleet |
+| `MCP_ENABLED` | `0` turns off MCP access to the Studio's tools (Settings, External access) |
+| `SERVE_WORKFLOWS` | a JSON object from an engine name to the workflow, and its inputs, the assistant runs to serve a model; default `vllm` with `vllm-endpoint` and `ollama` with `ollama-endpoint` |
+| `HPC_STATUS_URL`, `HPC_STATUS_WORKFLOW` | the Status Monitor's address, which the assistant reads for cluster status, and the workflow it runs to launch one, default `hpc_status` |
+| `HISTORY_INTERVAL_SEC`, `HISTORY_KEEP` | the least time between two snapshots of the index's history, in seconds, default 86400 (a day); and how many snapshots are kept, default 30 |
+| `GITHUB_TOKEN`, else `GH_TOKEN` | a token for GitHub's API when the Studio reads workflow repositories ([`WORKFLOWS.md`](WORKFLOWS.md)) |
+
+Other settings take defaults from variables documented with their feature: [`REFERENCE-CHAT.md`](REFERENCE-CHAT.md), [`REFERENCE-ACCOUNTS.md`](REFERENCE-ACCOUNTS.md), [`REFERENCE-LIBRARY.md`](REFERENCE-LIBRARY.md), [`REFERENCE-APP.md`](REFERENCE-APP.md), [`LIBRARIES.md`](LIBRARIES.md) and [`DELEGATION.md`](DELEGATION.md).
 
 ### Readers for other file types
 
@@ -225,6 +250,8 @@ What `/v1` serves, and who may call it, is in [`REFERENCE-CHAT.md`](REFERENCE-CH
 | `RAG_TOP_K` | passages retrieved for each call, default 6, from 1 to 20 |
 | `RAG_FAIL_OPEN` | `false`: a retrieval error fails the call; by default the call goes on without retrieval |
 | `RAG_ENDPOINT_AUTOSTART` | `1`: register the endpoint with the platform as the Studio starts |
+| `RAG_PROXY_ENABLED` | `0` turns the endpoint off, and `/v1` answers 403 |
+| `RAG_ENDPOINT_NAME` | the name the endpoint is registered under; unset, the product name in lower case with `-rag` added, such as `studio-rag` |
 
 A caller can send `X-RAG-Top-K` (1 to 20), `X-RAG-Tags` (labels, separated by commas) and `X-RAG-Off: 1` (no retrieval).
 

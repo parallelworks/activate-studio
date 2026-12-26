@@ -1,10 +1,14 @@
-# Porting the server to Go
+# Porting the server to Go (history)
 
-This is the plan and the state of the port of the Studio's server (`server/src`, Node and Fastify) and the indexer's Python steps (`indexer/`) to Go. The web app stays TypeScript in the browser. The Go code is the module `github.com/parallelworks/activate-studio/server-go` in `server-go/`, on the same Go version as the desktop shell (`desktop/wails`, go 1.26.0).
+This is the record of the port of the Studio's server (`server/src`, Node and Fastify) and the indexer's Python steps (`indexer/`) to Go, finished in 2026. The released builds run the Go server alone, with `STUDIO_NODE=off` (`desktop/wails/payload.go`, `deploy/app-go.def`, `deploy/windows/run.ps1`). The Node server is still in `server/`, and no release runs it. This file is kept while `server/` is in the tree.
+
+It is still the place to look for where the Go server differs from Node, and why some choices were made. The rest stands as it was written during the port: "today", "yet" and "not yet" mean the time of writing, and a note marked *Later:* says how a statement about the future turned out. How to run the Studio is in [DEPLOY.md](DEPLOY.md).
+
+The web app stays TypeScript in the browser. The Go code is the module `github.com/parallelworks/activate-studio/server-go` in `server-go/`, on the same Go version as the desktop shell (`desktop/wails`, go 1.26.0).
 
 ## Strategy
 
-The Go server (`server-go/cmd/studio-server`) takes the Node server's place on `HOST:PORT`. It answers the routes ported to Go, serves `web/dist`, and reverse-proxies every other request to the Node server, which runs on a loopback port behind it. Routes move to Go one module at a time; at every step the web app talks to one address and works unchanged, and the same HTTP API is the conformance check.
+The Go server (`server-go/cmd/studio-server`) takes the Node server's place on `HOST:PORT`. It answers the routes ported to Go, serves `web/dist`, and reverse-proxies every other request to the Node server, which runs on a loopback port behind it. Routes move to Go one module at a time; at every step the web app talks to one address and works unchanged, and the same HTTP API is the conformance check. *Later:* with `STUDIO_NODE=off`, as every release runs, nothing is proxied and a route not ported answers 501 (`cmd/studio-server/main.go`, `internal/server/server.go`).
 
 | Path | Goes to |
 |---|---|
@@ -69,32 +73,9 @@ STUDIO_NODE_SPAWN=1 ./bin/studio-server      # serves on PORT (4080), Node behin
 
 Stripped (`-trimpath -ldflags "-s -w"`) on linux/amd64: `studio-server` 7.8 MB, `semantic-map` 8.0 MB.
 
-Environment the Go server reads today:
+The environment the Go server reads is in [DEPLOY.md, Settings and the environment](DEPLOY.md#settings-and-the-environment); the variables for a Node server behind it (`STUDIO_NODE_URL`, `STUDIO_NODE_SPAWN`, `STUDIO_NODE_BIN`, `STUDIO_NODE_MAIN`, `STUDIO_GO_INDEX`, `STUDIO_FRONT_AUTH`, `STUDIO_IDENTITY_ADDR`) are still read by `internal/config` and matter only with Node, which no release runs.
 
-| Variable | Default | Use |
-|---|---|---|
-| `HOST`, `PORT` | `0.0.0.0`, 4080 | listen address, as Node |
-| `KB_ROOT`, `INDEX_BASE`, `STUDIO_INDEX_DIR`, `GUFI_BIN`, `STUDIO_GUFI_PREFIX` | as `config.ts` | paths; `/healthz` reports `gufi` from them |
-| `STUDIO_PROJECT_ROOT` | the folder above the binary or working directory holding `web/` and `server/` | where `web/dist` and `server/dist` are |
-| `STUDIO_WEB_DIST` | `<root>/web/dist` | the built web app |
-| `STUDIO_NODE_URL` | none | a Node server already running |
-| `STUDIO_NODE_SPAWN` | off | `1`: start `node server/dist/main.js` on a free loopback port (`HOST=127.0.0.1`), wait until it is ready (a line Node writes once it listens on the pipe it is given as `STUDIO_READY_FD`, else its `/healthz`, polled from 5 ms up to every 100 ms), stop it first on SIGTERM (it lets open streams finish, up to 20 s) |
-| `STUDIO_NODE_BIN`, `STUDIO_NODE_MAIN` | `node`, `<root>/server/dist/main.js` | how to start Node |
-| `STUDIO_NODE` | on | `off`: Node-free mode. No Node is started or proxied; a route not ported answers 501 `{error}` with a log line, the unported routes are listed at start under `STUDIO_LOG_LEVEL=debug`, the starter extensions are seeded and the Go server holds the index lock |
-| `STUDIO_GO_INDEX` | off | `1`: the Go server takes the index lock and runs the `OnIndexWork` hooks while Node runs; Node then runs no index jobs |
-| `STUDIO_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
-| `STUDIO_OCCT_WASM` | `<root>/server-go/occt/occt-import-js.wasm` | the prepared occt-import-js module for STEP previews (`scripts/occt/build.sh`); its `.noeh.wasm` beside it |
-| `STUDIO_LOG_FORMAT` | `json` | `text` for a terminal; one access-log line per request with `via` = `go`, `node` or `static` |
-| `STUDIO_SEMANTIC_MAP_BIN` | none | read by the Node server: run this binary in place of `indexer/semantic_map.py` |
-| `STUDIO_FRONT_AUTH` | on with `STUDIO_NODE_SPAWN=1`, off with `STUDIO_NODE_URL` | `1`: verify identity here and hand it to Node (Stage 1); `0`: pass identity headers through to Node |
-| `STUDIO_IDENTITY_ADDR` | `127.0.0.1:0` | loopback address of the key set Node verifies the hand-off with |
-| `AUTH_*`, `OIDC_*` | as Node | identity, read by the Go server in front-auth mode (DEPLOY.md, Sign-in) |
-| `STUDIO_EXTRACTORS` | `INDEX_BASE/extractors.json` | `studio-server extract`: the external extractor file (DEPLOY.md, "Readers for other file types") |
-| `STUDIO_GUFI_CONCURRENCY`, `STUDIO_GUFI_QUEUE`, `STUDIO_GUFI_TIMEOUT_MS`, `STUDIO_GUFI_THREADS` | 2, 256, 60000, cores up to 16 | the GUFI runner (Stage 1) |
-| `STUDIO_MEMORY_LIMIT` | `50%` where the workflow launched the Studio or a control group limits its memory, otherwise `off` | the most memory the server and every program it starts may hold: a share, an amount (`6G`) or `off` (`internal/memlimit`; DEPLOY.md, Memory) |
-| `STUDIO_TOOL_MEMORY_LIMIT` | set by the server | an indexing program's share of that limit, in bytes |
-
-When Node exits on its own the Go server exits with Node's code, so exit 76 (a relaunch after an update, `lifecycle.ts`) still reaches the launcher. The desktop shell's supervisor (`desktop/wails/supervisor.go`) starts Node by default. With `STUDIO_GO_SERVER=1` in the shell's environment it starts `studio-server` with `STUDIO_NODE_SPAWN=1` in its place and sets `STUDIO_SEMANTIC_MAP_BIN` to the `semantic-map` beside it: in the Linux payload the two binaries are `app/bin/studio-server` and `app/bin/semantic-map`, which `studio-run.sh` starts (the payload build does not put them there yet), and in a checkout `server-go/bin/`. Without the binary the shell starts Node as before. The process tree is then the shell, `studio-run.sh`, `studio-server`, Node.
+When Node exits on its own the Go server exits with Node's code, so exit 76 (a relaunch after an update, `lifecycle.ts`) still reaches the launcher. The desktop shell's supervisor (`desktop/wails/supervisor.go`) starts Node by default. With `STUDIO_GO_SERVER=1` in the shell's environment it starts `studio-server` with `STUDIO_NODE_SPAWN=1` in its place and sets `STUDIO_SEMANTIC_MAP_BIN` to the `semantic-map` beside it: in the Linux payload the two binaries are `app/bin/studio-server` and `app/bin/semantic-map`, which `studio-run.sh` starts (the payload build does not put them there yet), and in a checkout `server-go/bin/`. *Later:* the payload holds `app/bin/studio-server`, and the desktop shell starts it with `STUDIO_NODE=off` (`desktop/wails/payload.go`). Without the binary the shell starts Node as before. The process tree is then the shell, `studio-run.sh`, `studio-server`, Node.
 
 ## HTTP API inventory
 
@@ -190,7 +171,9 @@ By risk and dependency, each step behind the proxy and checked against the same 
 | 7 | platform and workflow routes (access, sessions, session relay, workflows, runs, agent sites, tasks, fleet, RAG endpoint, updates) | pw CLI and platform API; updates must keep exit 76 |
 | 8 | chat: conversations, attachments, settings writes, `/api/chat/stream`, `/v1/*`, `/api/mcp` | the agent loop uses every module above; last, then Node is removed |
 
-`preextract.js` (downmark, a Node package with a native binary) is an index-job child, not a route. `studio-server extract` replaces it and the extraction step of `enrich.py` (see Document extraction in Go); switching the index job to it is the index track's.
+*Later:* every step landed, and no release runs Node. `server/` is still in the tree; removing it is a separate change.
+
+`preextract.js` (downmark, a Node package with a native binary) is an index-job child, not a route. `studio-server extract` replaces it and the extraction step of `enrich.py` (see Document extraction in Go); switching the index job to it is the index track's. *Later:* the index jobs run it (`internal/index/pipeline.go`; see Background work).
 
 ## Stage 1
 
@@ -206,7 +189,7 @@ Stage 1 adds the foundations every ported `/api` route needs and moves no route 
 
 *Key cookies:* `internal/keycookie` opens and seals `ade_mk` and `ade_mkp` (3,800-character chunks) in `credentials.ts`'s format under `INDEX_BASE/.credentials-secret`; a test opens a cookie Node sealed and Node opens one Go sealed.
 
-*GUFI:* `internal/gufi` ports `onePassStages` and the search parsing from `gufi.ts`, the canned, builder and raw SQL plans, `shellQuote` and the command line from `query.ts` and `gufiTrace.ts`, the output parsing and `fuseRows`, and `gufiEnvFor`. GUFI stays a helper process. An `Executor` runs `gufi_query` or `gufi_sqlite3`; `LocalExecutor` is the one in place, and a cluster's can follow at step 6. A run is killed by its PID when its request ends or its timeout passes, and keeps the last 16 KiB of its error output. The `Runner` admits at most `STUDIO_GUFI_CONCURRENCY` runs (default 2), queues the rest in arrival order up to `STUDIO_GUFI_QUEUE` (256) and refuses past it with a 503, times a run out after `STUDIO_GUFI_TIMEOUT_MS` (60,000), lowers `-n` to `STUDIO_GUFI_THREADS` (cores up to 16), and logs each run's queue depth, wait, run time, exit and output size; `Stats()` keeps the totals. No route uses it yet.
+*GUFI:* `internal/gufi` ports `onePassStages` and the search parsing from `gufi.ts`, the canned, builder and raw SQL plans, `shellQuote` and the command line from `query.ts` and `gufiTrace.ts`, the output parsing and `fuseRows`, and `gufiEnvFor`. GUFI stays a helper process. An `Executor` runs `gufi_query` or `gufi_sqlite3`; `LocalExecutor` is the one in place, and a cluster's can follow at step 6. A run is killed by its PID when its request ends or its timeout passes, and keeps the last 16 KiB of its error output. The `Runner` admits at most `STUDIO_GUFI_CONCURRENCY` runs (default 2), queues the rest in arrival order up to `STUDIO_GUFI_QUEUE` (256) and refuses past it with a 503, times a run out after `STUDIO_GUFI_TIMEOUT_MS` (60,000), lowers `-n` to `STUDIO_GUFI_THREADS` (cores up to 16), and logs each run's queue depth, wait, run time, exit and output size; `Stats()` keeps the totals. No route uses it yet. *Later:* the server's runner is `app.Gufi` (`internal/app/app.go`), which the routes use.
 
 Differences from Node in front-auth mode:
 
@@ -242,7 +225,7 @@ Differences from Node:
 
 - `/api/version`'s `startedAt` is the Go process's start.
 - STEP models are meshed in Go (see STEP previews below) into the same cache file as Node, byte for byte on the test files. Each file gets a fresh module instance (Node reuses one for the process), the module sees `LANG=C.UTF-8` and UTC, and one file is bounded at 10 minutes, of which the run on the full module at most 3 (Node has no bound). A file the full module does not finish in 3 minutes answers Node's failed-mesh shape, 422 `{error: "this STEP file is too complex to preview"}`, is logged with its size and time, and is not cached. Without the prepared module a STEP file goes to Node (`app.HandOff`), or answers 501 with no Node.
-- Node-free, the libraries in `/api/config` and setup are the main folder only, the gateway key is `PW_API_KEY` or `OPENAI_API_KEY` from the environment, and a setup index start answers 501 until the index track lands.
+- Node-free, the libraries in `/api/config` and setup are the main folder only, the gateway key is `PW_API_KEY` or `OPENAI_API_KEY` from the environment, and a setup index start answers 501 until the index track lands. *Later:* it has landed, in `internal/index`.
 - Bodies are the same JSON values in the same key order. Error bodies are Fastify's bytes (`internal/apierr`, golden test against `sanitizedErrorHandler`); other bodies go through `jsonobj.Marshal`, which writes JSON.stringify's escapes, and are compared byte for byte only where the tests do.
 
 *STEP previews:* `internal/stepmesh` runs occt-import-js's own WebAssembly (OpenCascade, the module Node's `model.ts` loads) under wazero, with the emscripten imports it uses (embind's registrations, emval's objects, arrays and numbers, an empty file system, the clock and heap growth as the glue does them) written in Go. wazero runs only the exnref form of exception handling and copies the whole stack at every `try` entered, so `scripts/occt/build.sh` (binaryen 132 from npm, through `prepare.mjs`) writes two modules into `server-go/occt/`: `occt-import-js.wasm` (exception handling translated to exnref) and `occt-import-js.noeh.wasm` (exception handling stripped, so a C++ throw traps). A file is meshed with the second and, if it traps, with the first; without a throw both run the same code. `STUDIO_OCCT_WASM` names the module elsewhere. The compiled code is kept in `INDEX_BASE/wasm-cache` (the first compile takes about 4 s). On the CAx-IF assembly in occt-import-js's tests (440 KB, 18 meshes) Node takes 0.4 s, the stripped module 1.6 s, and the full module 109 s, so a file that throws is slow, hence the 3-minute bound. `internal/stepmesh`'s golden test compares the cache files for seven of the package's test files with Node's (`scripts/golden/stepmesh.mjs`); all are equal.
@@ -377,7 +360,7 @@ Differences from Node:
 
 ## Excel 97-2003 text in Go
 
-`internal/extract/xls` is the Go side of `extract_xls` for step 4; nothing calls it yet. `Text(r io.ReaderAt, size int64, maxText int) (string, error)` gives the same layout (a `Sheet:` line, rows as tab-separated cells, numbers, ISO dates, TRUE and FALSE) with the same `MAX_TEXT` cut. It is its own BIFF reader over `github.com/richardlehane/mscfb` (the OLE container; pure Go), plus `golang.org/x/text` for BIFF5 codepages. `github.com/shakinm/xlsReader` was set aside: it printed dates as serials and dropped every FORMULA cell, and fixing both meant reading the records ourselves anyway.
+`internal/extract/xls` is the Go side of `extract_xls` for step 4; nothing calls it yet. *Later:* the extraction pass calls it (`internal/extract/pass.go`). `Text(r io.ReaderAt, size int64, maxText int) (string, error)` gives the same layout (a `Sheet:` line, rows as tab-separated cells, numbers, ISO dates, TRUE and FALSE) with the same `MAX_TEXT` cut. It is its own BIFF reader over `github.com/richardlehane/mscfb` (the OLE container; pure Go), plus `golang.org/x/text` for BIFF5 codepages. `github.com/shakinm/xlsReader` was set aside: it printed dates as serials and dropped every FORMULA cell, and fixing both meant reading the records ourselves anyway.
 
 It reads BIFF8 and BIFF5: RK, MULRK, NUMBER, LABEL, LABELSST, RSTRING, BOOLERR, SST and STRING across CONTINUE records, the cached results of FORMULA cells (shared and array formulas included), dates by XF and FORMAT with xlrd's rules, the 1904 system and serial 60. It does not read BIFF2 to BIFF4 (xlrd does) or encrypted workbooks (xlrd does not either). One deliberate difference: a pure time (0 < serial < 1) prints as `HH:MM:SS`, where xlrd prefixes the epoch day.
 
@@ -385,7 +368,7 @@ Checked cell by cell against xlrd and LibreOffice on 441 workbooks (LibreOffice,
 
 ## Document extraction in Go
 
-`internal/extract` does what `preextract.js` and the extraction step of `enrich.py` do today, in one pass; `studio-server extract` (a subcommand, `cmd/studio-server/sub_extract.go`, registering no routes) runs it with the flags of both (`--kb-root`, `--extract-cache`, `--subdir`, `--no-recurse`, `--jobs`, `--progress`, `--no-ocr`, `--no-documents`, `--pdf-reader`, `--soffice`, plus `--extractors` and `--report`), prints the same `@progress` lines and a summary line, and is not called by the launchers or the Node server yet. It is meant to run as a child process of the server, as `preextract.js` is today: downmark's PDF page workers are goroutines without `recover`, so a panic there ends the process that runs them.
+`internal/extract` does what `preextract.js` and the extraction step of `enrich.py` do today, in one pass; `studio-server extract` (a subcommand, `cmd/studio-server/sub_extract.go`, registering no routes) runs it with the flags of both (`--kb-root`, `--extract-cache`, `--subdir`, `--no-recurse`, `--jobs`, `--progress`, `--no-ocr`, `--no-documents`, `--pdf-reader`, `--soffice`, plus `--extractors` and `--report`), prints the same `@progress` lines and a summary line, and is not called by the launchers or the Node server yet. *Later:* the Go index jobs run it (`internal/index/pipeline.go`). It is meant to run as a child process of the server, as `preextract.js` is today: downmark's PDF page workers are goroutines without `recover`, so a panic there ends the process that runs them.
 
 In the binary: downmark 0.10.0 (`github.com/giraffesyo/downmark`, the version the npm package pins, so the provenance line and the cache keys stay the same) for pdf, docx, pptx, xlsx and doc; the Go readers for xls, odt, ods, odp and ppt (`internal/extract/xls`, `odf`, `ppt`, in place of xlrd and olefile); text files with Python's decoding (`internal/extract/pytext`); the flat OOXML readers `enrich.py` uses after LibreOffice; and image captions through the gateway. Helpers, each found on `PATH` and each optional: tesseract (all OCR), pdftoppm and pdfinfo (the thin-PDF recheck), pdftotext (a PDF downmark cannot open), and LibreOffice (legacy formats and the last fallback). Without poppler nothing is lost that has a Go counterpart: pages for OCR are drawn by `internal/extract/render`, the page count comes from the PDF reader, and pypdf's role (text from a PDF downmark cannot convert, when pdftotext is missing or reads nothing) is taken by the reader downmark is built on, `github.com/giraffesyo/pdf`, read 32 pages at a time within the 64 MB input cap and the text cap.
 
@@ -547,10 +530,10 @@ Latency and CPU match within run-to-run spread, since both spend their time in t
 ## Open questions
 
 - Operator gating with OIDC (`OIDC_OPERATOR_GROUP`): the Studio has no operator or owner role in shared mode to map a group onto; deployment-level controls are closed to everyone once sign-in is on. Whether to add such a role, and what it opens, is a decision before a group can gate it.
-- Sign-in with a Node server the Go server did not start (`STUDIO_NODE_URL`): front-auth is off there, so OIDC is not offered. Turning it on needs that Node started with the `AUTH_*` values the Go server logs.
+- Sign-in with a Node server the Go server did not start (`STUDIO_NODE_URL`): front-auth is off there, so OIDC is not offered. Turning it on needs that Node started with the `AUTH_*` values the Go server logs. *Later:* moot while no release runs Node.
 - Retention of persisted OIDC sessions: they last `OIDC_SESSION_MAX_AGE_SEC`, or as long as refresh succeeds with `offline_access`, and are pruned every ten minutes; deleting `INDEX_BASE/.oidc-session-key` ends them all. Whether to offer a setting that ends them at restart, as the branch's in-memory sessions did, is open.
 - `/v1/` and `/internal/` are left to Node's own checks under required sign-in, where the `oidc-signin` branch redirected them to sign-in.
-- Where the Go server lives in the packaged apps: the desktop supervisor and `deploy/` start `node server/dist/main.js` today. Switching them to `studio-server` with `STUDIO_NODE_SPAWN=1` is one change per launcher.
+- Where the Go server lives in the packaged apps: the desktop supervisor and `deploy/` start `node server/dist/main.js` today. Switching them to `studio-server` with `STUDIO_NODE_SPAWN=1` is one change per launcher. *Later:* settled for the released builds, which start `studio-server` with `STUDIO_NODE=off` (`desktop/wails/payload.go`, `deploy/app-go.def`, `deploy/windows/run.ps1`). Outside a payload the supervisor still starts Node: behind `studio-server` where it finds a real Node, or alone in a checkout without the Go server (`desktop/wails/supervisor.go`).
 - The ONNX embedder in Go is onnxruntime through purego (see "The index in Go"). Intel macOS keeps onnxruntime 1.23.2, its last release with Intel wheels (`deploy/mac/build_app.sh`).
 - `semanticmap.Build` panics when given zero-valued `Options`; the index passes the defaults (sample 3000, fit 20000) and recovers, but the package should reject them.
 - Document extraction (step 4): the helper job objects on a Windows host, so far only cross-compiled.
