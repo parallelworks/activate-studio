@@ -246,26 +246,23 @@ func say(file, why string) {
 //     MakeWay first, which moves it aside, or ForChange does both.
 func Read(indexBase, file string, refuse bool, kind func([]byte) bool) ([]byte, error) {
 	b, err := ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil
-	}
-	if err != nil {
-		why := Why(err)
-		say(file, why+". Nothing is written over it until it can be read")
-		return nil, refusal(indexBase, file, why)
+	var ue *Error
+	if errors.As(Of(file, b, err, kind), &ue) && !ue.Content {
+		say(file, ue.Why+". Nothing is written over it until it can be read")
+		return nil, refusal(indexBase, file, ue.Why)
 	}
 	empty := len(bytes.TrimSpace(b)) == 0
 	if b == nil || (empty && !refuse) {
 		readsAgain(file)
 		return nil, nil
 	}
-	if !empty && (kind == nil || kind(b)) {
+	if ue == nil && !empty {
 		readsAgain(file)
 		return b, nil
 	}
-	why := "it does not hold what the Studio writes there"
-	if empty {
-		why = "it is empty"
+	why := "it is empty"
+	if ue != nil {
+		why = ue.Why
 	}
 	if refuse {
 		say(file, why+". Nothing is written over it until it can be read")
@@ -306,26 +303,24 @@ func MakeWay(indexBase, file string, kind func([]byte) bool, fault error) error 
 		return nil
 	}
 	b, err := ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return refusal(indexBase, file, Why(err))
+	var ue *Error
+	if errors.As(Of(file, b, err, kind), &ue) && !ue.Content {
+		return refusal(indexBase, file, ue.Why)
 	}
 	if len(bytes.TrimSpace(b)) == 0 {
 		return nil
 	}
-	if kind == nil || kind(b) {
+	if ue == nil {
 		readsAgain(file)
 		return apierr.New(http.StatusConflict, "%s", ReadAgain(name(indexBase, file)))
 	}
 	to, aerr := Aside(indexBase, file)
 	if aerr != nil {
-		return refusal(indexBase, file, "it does not hold what the Studio writes there, and it could not be moved aside: "+aerr.Error())
+		return refusal(indexBase, file, ue.Why+", and it could not be moved aside: "+aerr.Error())
 	}
 	told.Delete(file)
 	if Log != nil {
-		Log(file + " could not be read: it does not hold what the Studio writes there. It is kept as " + to + ", and a new one is written")
+		Log(file + " could not be read: " + ue.Why + ". It is kept as " + to + ", and a new one is written")
 	}
 	return nil
 }
