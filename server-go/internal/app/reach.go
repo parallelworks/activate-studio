@@ -98,7 +98,7 @@ func same(a, b string) bool {
 // a library has too (uploads, models, agents).
 var stateNames = []string{
 	".credentials-secret", ".soffice", ".studio-instance", "access.json", "agents-md", "branding", "chat-write-places.json", "claude-code-in-use.json",
-	"conversations.json", "conversations-endpoints.json", "delegation", "denied.json", "embed-cache.db", "embed-wheels", "exports", "extensions", "extract", "extractors.json", "fleet",
+	"conversations.json", "conversations-endpoints.json", "conversations.json.unread", "delegation", "denied.json", "embed-cache.db", "embed-wheels", "exports", "extensions", "extract", "extractors.json", "fleet",
 	"gufi", "harness", "held-tool-calls.json", "history", "index-depth.json", "index-on-launch", "index-runs.json", "indexed-root", "indexing.json",
 	"libraries", "libraries.json", "library-caps.json", "library-links.json", "library-names.json", "link-log", "links.json", "logs",
 	"made-documents.json", "model-cache", "no-token-cap.json", "pdf-pages", "pdf-preview", "pw-cli.json", "pwcode", "pwcode-commands.json",
