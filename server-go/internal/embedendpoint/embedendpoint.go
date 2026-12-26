@@ -14,10 +14,12 @@
 package embedendpoint
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -91,6 +93,9 @@ type Store struct {
 	file      string
 	sealer    *keycookie.Sealer
 	mu        sync.Mutex
+	// last, under mu: the endpoint last read from the file in this run,
+	// which a file that cannot be read now answers (read).
+	last *stored
 }
 
 var (
@@ -115,15 +120,25 @@ func (s *Store) File() string { return s.file }
 
 // read returns the stored endpoint, nil when there is none or it does not
 // parse.
+//
+// A file that is there but cannot be read (Unread) answers the endpoint
+// last read from it in this run, never none: read as none, the
+// deployment's endpoint would be in force, and a pass let in on this one
+// would send text to another. The passes wait meanwhile (index/unread.go).
 func (s *Store) read() *stored {
 	b, err := os.ReadFile(s.file)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) || err == nil && len(bytes.TrimSpace(b)) == 0 {
+		s.last = nil
 		return nil
+	}
+	if err != nil {
+		return s.last
 	}
 	var v stored
 	if json.Unmarshal(b, &v) != nil || strings.TrimSpace(v.BaseURL) == "" {
-		return nil
+		return s.last
 	}
+	s.last = &v
 	return &v
 }
 
@@ -302,6 +317,7 @@ func (s *Store) Clear() error {
 	if err := os.Remove(s.file); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	s.last = nil
 	return nil
 }
 

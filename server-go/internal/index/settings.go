@@ -14,6 +14,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // How a library's index is built (indexSettings.ts): threads, readers and
@@ -204,16 +205,23 @@ func (s *SettingsStore) load() map[string]map[string]any {
 	if s.cache != nil && stamp == s.stamp {
 		return s.cache
 	}
-	s.stamp = stamp
-	s.cache = map[string]map[string]any{}
-	s.unread = UnreadFile(s.file, JSONObject)
+	// One read, checked and parsed from the same bytes. A file that cannot
+	// be read keeps what was last read of it in this run (unread.go): the
+	// passes wait and writes are refused (unread), and a pass under way
+	// goes on with what it was let in on, never with the defaults.
+	b, err := os.ReadFile(s.file)
+	s.unread = unread.Of(s.file, b, err, JSONObject)
 	if s.unread != nil {
 		// Read again on the next call: making it readable (chmod) does
 		// not change the stamp.
 		s.stamp = ""
+		if s.cache == nil {
+			s.cache = map[string]map[string]any{}
+		}
 		return s.cache
 	}
-	b, err := os.ReadFile(s.file)
+	s.stamp = stamp
+	s.cache = map[string]map[string]any{}
 	if err != nil {
 		return s.cache
 	}

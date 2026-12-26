@@ -676,6 +676,15 @@ func (ix *Indexer) pump() {
 		c.mirror.Ctx = c.ctx
 	}
 	label := job.Label
+	// Looked at again as it starts: a file of what is indexed that went
+	// bad while the job waited ends it, with why (unread.go).
+	run := rec.run
+	if indexes(job.Kind) {
+		if uerr := ix.UnreadFiles(); uerr != nil {
+			msg := UnreadWait(uerr)
+			run = func(*jobCtx) error { return errors.New(msg) }
+		}
+	}
 	ix.mu.Unlock()
 	t0 := time.Now()
 	c.log(fmt.Sprintf("%s: started on %d threads", label, c.threads))
@@ -685,7 +694,7 @@ func (ix *Indexer) pump() {
 		if why := c.meaningSkip(); why != "" {
 			c.phase("meaning").skip(why)
 		}
-		err := safeErr(func() error { return rec.run(c) })
+		err := safeErr(func() error { return run(c) })
 		if err == nil && rec.ctx.Err() != nil {
 			err = ErrCancelled
 		}

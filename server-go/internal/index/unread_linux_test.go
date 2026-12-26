@@ -140,3 +140,101 @@ func TestAnEmptyFileOfWhatIsIndexedIsReadAsEmpty(t *testing.T) {
 		t.Fatalf("%d %v %s", code, body, raw)
 	}
 }
+
+// A build queued behind another job, while indexing.json goes bad: it is
+// looked at again as it starts, and ends with why, never at the defaults.
+func TestAQueuedBuildEndsWhenAFileOfWhatIsIndexedWentBadWhileItWaited(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("an account that permissions apply to")
+	}
+	f := newFixture(t)
+	if _, err := f.ix.Settings.Save("kb", map[string]any{"depth": "names"}); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	first, err := f.ix.StartOtherJob(KindExtdb, "Holding the queue", func(func(string)) error { <-release; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body, raw := f.do("POST", "/api/index/build", map[string]any{})
+	if code != 200 || body["state"] != "queued" {
+		t.Fatalf("build: %d %s", code, raw)
+	}
+	file := filepath.Join(f.ix.P.IndexBase, "indexing.json")
+	os.Chmod(file, 0)
+	t.Cleanup(func() { os.Chmod(file, 0o644) })
+	close(release)
+	f.finished(first.ID)
+	j := f.finished(int(body["id"].(float64)))
+	if j.State != "error" || j.Error == nil || !strings.Contains(*j.Error, file+" cannot be read") || !strings.Contains(*j.Error, "nothing is indexed until it can be read") {
+		t.Fatalf("the build: %s %v", j.State, j.Error)
+	}
+	for _, p := range j.Phases {
+		if p.State == "done" {
+			t.Fatalf("a phase ran: %+v", p)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.ix.P.GufiIndex, "db.db")); err == nil {
+		t.Fatal("an index was built")
+	}
+}
+
+// What a pass reads more than once (the settings, the lists, the
+// endpoint) is what it was let in on, when the file goes bad between two
+// reads: what was last read of it, never the defaults.
+func TestAFileThatGoesBadBetweenTwoReadsOfOnePassReadsAsLastRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("an account that permissions apply to")
+	}
+	f := newFixture(t)
+	p := f.ix.P
+	if _, err := f.ix.Settings.Save("kb", map[string]any{"depth": "names"}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, p.SkipFile, ".git\nprivate-notes\n")
+	write(t, p.SkipTypesFile, ".iso\n")
+	if _, err := embedendpoint.Of(p.IndexBase).Save("http://127.0.0.1:9/v1", "", []string{"m1"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	// The first reads, as a pass makes them when it starts.
+	if err := f.ix.UnreadFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if d := f.ix.Settings.Get("kb").Depth; d != DepthNames {
+		t.Fatal(d)
+	}
+	if got := f.ix.SkipDirs(); strings.Join(got, ",") != ".git,private-notes" {
+		t.Fatal(got)
+	}
+	f.ix.SkipTypes()
+	embedendpoint.Of(p.IndexBase).Resolve()
+	// Bad between two reads: mode 000, or what it holds.
+	for _, file := range []string{filepath.Join(p.IndexBase, "indexing.json"), p.SkipFile, p.SkipTypesFile} {
+		os.Chmod(file, 0)
+		t.Cleanup(func() { os.Chmod(file, 0o644) })
+	}
+	ep := filepath.Join(p.IndexBase, embedendpoint.FileName)
+	good, _ := os.ReadFile(ep)
+	write(t, ep, "not json")
+	t.Cleanup(func() { os.WriteFile(ep, good, 0o600) })
+
+	if d := f.ix.Settings.Get("kb").Depth; d != DepthNames {
+		t.Errorf("the depth read at the second read: %s", d)
+	}
+	if got := f.ix.SkipDirs(); strings.Join(got, ",") != ".git,private-notes" {
+		t.Errorf("the folders left out at the second read: %v", got)
+	}
+	if got := f.ix.SkipTypes(); strings.Join(got, ",") != ".iso" {
+		t.Errorf("the file types left out at the second read: %v", got)
+	}
+	if c := embedendpoint.Of(p.IndexBase).Resolve(); c.BaseURL != "http://127.0.0.1:9/v1" {
+		t.Errorf("the endpoint at the second read: %+v", c)
+	}
+	// And the next pass waits, and nothing is written over.
+	if err := f.ix.UnreadFiles(); err == nil {
+		t.Error("the next pass would not wait")
+	}
+	if code, _, raw := f.do("PUT", "/api/index/settings", map[string]any{"depth": "text"}); code != 409 {
+		t.Errorf("settings written: %d %s", code, raw)
+	}
+}

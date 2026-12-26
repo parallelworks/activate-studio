@@ -39,6 +39,12 @@ func File(file string, ok func([]byte) bool) error {
 		return nil
 	}
 	b, err := os.ReadFile(file)
+	return Of(file, b, err, ok)
+}
+
+// Of is File for a read already made (b, err), so a loader checks and
+// parses the same bytes.
+func Of(file string, b []byte, err error, ok func([]byte) bool) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
