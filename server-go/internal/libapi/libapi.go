@@ -105,10 +105,18 @@ func Register(mux *http.ServeMux, a *app.App) {
 			s.bucketVisit(r)
 		}
 		var out []json.RawMessage
-		for _, l := range s.Reg.List(kbLabel, v) {
+		listed := s.Reg.List(kbLabel, v)
+		for _, l := range listed {
 			p := libraries.Public(s.forRequest(r, l))
 			p.FullExport = s.mayFullExport(r, l, v)
 			p.FullDownload = p.FullExport && !s.authEnabled(r)
+			if l.ID == libraries.PrimaryID && a.FolderGateOn() {
+				admin := false
+				if r != nil {
+					admin, _ = mainlib.AdminRequest(a, r)
+				}
+				p.AssistantWhy = foldergate.AssistantWhy(true, a.FolderState() == app.FoldersNotKnown, admin, len(listed) == 1)
+			}
 			b, err := json.Marshal(p)
 			if err != nil {
 				return nil, err

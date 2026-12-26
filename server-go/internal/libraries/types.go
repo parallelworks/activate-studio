@@ -447,6 +447,10 @@ type PublicLibrary struct {
 	// NameBase is the name it is shown by once the viewer's name for it is
 	// cleared: its own, or the one everyone else sees.
 	NameBase string `json:"nameBase,omitempty"`
+	// AssistantWhy, on the shared library while the assistant does not read
+	// it for the viewer (foldergate.AssistantWhy): the line the empty chat
+	// shows where it would read it.
+	AssistantWhy string `json:"assistantWhy,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -704,3 +704,47 @@ func ClosedFor(e Entry, admin bool) *Refusal {
 	}
 	return refusal(e, admin)
 }
+
+// The line the empty chat shows where it would read the shared library and
+// the assistant does not read it yet, and where else to look.
+const (
+	assistantNot = "The assistant does not read the shared library while it follows its folders' permissions (Preview)."
+	searchFinds  = "Search finds in it what you may open."
+	// Where the shared library is the person's only library, every
+	// message is refused, whatever it asks, a piko chat's in its own
+	// folder too.
+	assistantNone = "The assistant is not available to you while the shared library, your only one, follows its folders' permissions (Preview)."
+	addOwn        = "To use the assistant, add a library of your own under Settings, Indexing, Libraries."
+)
+
+// AssistantWhy is that line, said before anything is typed, for a request
+// the gate refuses for the reason a chat message would get: "" where a
+// message would go through. on is whether the shared library follows its
+// folders' permissions (app.FolderGateOn), notKnown whether that is not
+// known, admin whether the person administers the Studio, only whether
+// the shared library is the only library they have.
+func AssistantWhy(on, notKnown, admin, only bool) string {
+	if !on {
+		return ""
+	}
+	if notKnown && !admin {
+		return NotKnownRefusal().Reason
+	}
+	if refusal(Routes[chatStream], admin) == nil {
+		return ""
+	}
+	lead, search := assistantNot, ""
+	if only {
+		lead = assistantNone
+	}
+	if refusal(Routes["GET /api/search"], admin) == nil {
+		search = " " + searchFinds
+	}
+	if only {
+		return lead + search + " " + addOwn
+	}
+	return lead + search
+}
+
+// chatStream is the route a chat message goes to.
+const chatStream = "POST /api/chat/stream"
