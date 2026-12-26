@@ -17,7 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
-// Copy link (docs/REFERENCE.md, Links to items): an opaque ID for a file or
+// Copy link (docs/REFERENCE-LIBRARY.md, Links to items): an opaque ID for a file or
 // a folder. The ID grants nothing. Following one looks for the item in the
 // viewer's own libraries and reads its folder as them, as browsing does,
 // and the answer for an ID that is not one, for an item that is not theirs

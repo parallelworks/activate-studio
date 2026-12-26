@@ -120,7 +120,7 @@ Text files, Office documents (`.docx`, `.pptx`, `.xlsx`, `.doc`), PDFs with a te
 | `tesseract` | OCR of images and of scanned PDF pages | images get text only from a vision model, where one is set; scanned pages give none |
 | `pdftoppm` (poppler) | rendering a thin PDF's pages for OCR | the built-in renderer |
 | `pdftotext`, `pdfinfo` (poppler) | a PDF the converter cannot open; the page count | the built-in reader and page count |
-| `soffice` (LibreOffice, `--soffice`) | an OpenDocument file the built-in reader gets nothing from, given as a copy without what it names outside itself ([REFERENCE.md](REFERENCE.md), Readers); `.doc`, `.xls` and `.ppt` files are read by the built-in readers alone | those files stay without text |
+| `soffice` (LibreOffice, `--soffice`) | an OpenDocument file the built-in reader gets nothing from, given as a copy without what it names outside itself ([REFERENCE-LIBRARY.md](REFERENCE-LIBRARY.md#readers)); `.doc`, `.xls` and `.ppt` files are read by the built-in readers alone | those files stay without text |
 | a vision model (`ADE_VISION_MODEL` and a gateway key) | describing images | images are read by OCR alone |
 
 `STUDIO_OFFICE_ALONE` and `STUDIO_OFFICE_PAGES` ([MULTI-USER.md](MULTI-USER.md), Office files) are read from the environment the extractor runs in. The Studio passes both to the passes it starts. A pass run by hand (`index-extract`, `studio-server extract`) counts as one for a Studio people sign in to unless `STUDIO_OFFICE_ALONE=1` is set there, and follows `STUDIO_OFFICE_PAGES=off` only where it is set there.

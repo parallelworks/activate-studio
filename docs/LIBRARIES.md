@@ -102,7 +102,7 @@ found: whether it is a GUFI index, whether the Studio's full-text tables
 are present, whether vector tables are present, and whether the source is
 readable. Nothing is asked of GUFI and nothing is written into the index.
 
-The probe also reads the columns of the index's top summary table, which say which GUFI wrote it (`format` in `library-caps.json`; see GUFI versions in [`REFERENCE.md`](REFERENCE.md#indexing)). An index written by an earlier GUFI is read as it was, and nothing is said of it, with one exception: an index from before GUFI 0.8.0's `rollupscore` rename that was rolled up is searched in part, named so in the omissions line and in this page (`formatNote`), since 0.8.0 lists the files of a rolled-up folder more than once. A library on another system gets the same answer from the `gufi_query` there, at its connection test.
+The probe also reads the columns of the index's top summary table, which say which GUFI wrote it (`format` in `library-caps.json`; see GUFI versions in [`REFERENCE-LIBRARY.md`](REFERENCE-LIBRARY.md#indexing)). An index written by an earlier GUFI is read as it was, and nothing is said of it, with one exception: an index from before GUFI 0.8.0's `rollupscore` rename that was rolled up is searched in part, named so in the omissions line and in this page (`formatNote`), since 0.8.0 lists the files of a rolled-up folder more than once. A library on another system gets the same answer from the `gufi_query` there, at its connection test.
 
 ## What works on a read-only library
 
@@ -306,7 +306,7 @@ says the index is incomplete until it is updated. **More**, **Delete
 index** asks first, in a dialog, and deletes the index and its caches,
 never the files (`DELETE /api/index?confirm=1`). The card's foot says how
 the last run went, with **View log** for the index log. Where users sign in, only **View log** is offered and
-the state comes from the probe. See [REFERENCE.md](REFERENCE.md#indexing)
+the state comes from the probe. See [REFERENCE-LIBRARY.md](REFERENCE-LIBRARY.md#indexing)
 for the jobs and their phases.
 
 ## Library lists
@@ -1802,7 +1802,7 @@ both with `{label?, cluster, indexRoot, gufiBin?, sourceRoot?}`. The
 cluster name starts with a letter or digit, so `pw ssh` cannot read it as
 an option, and the paths follow the ssh rules (absolute, or under `~`).
 Without a key to act with they answer 409. `GET /api/user-libraries`
-carries `pw`: whether the pw CLI is found (as `PUT /api/access/cli/path` in REFERENCE.md describes)
+carries `pw`: whether the pw CLI is found (as `PUT /api/access/cli/path` in REFERENCE-ACCOUNTS.md describes)
 and there is a key, and `workflow`: whether the index workflow is
 offered. List entries carry `transport: "pw"` and `existing: true`,
 which a connected library over ssh carries too; a library built on a
@@ -1923,7 +1923,7 @@ cluster's GUFI added to the PATH there, so it runs from a terminal that
 has GUFI and the pw CLI. The chat model does not receive the commands,
 and a conversation shows them only to the person whose request ran them.
 Settings, Indexing, Storage and logs, "Log GUFI commands" also writes every
-command to a log file ([`REFERENCE.md`](REFERENCE.md), GUFI commands).
+command to a log file ([`REFERENCE-LIBRARY.md`](REFERENCE-LIBRARY.md#gufi-commands)).
 
 ## Sections
 

@@ -121,6 +121,7 @@ var studioDocs = map[string]string{
 	"help": "HELP.md", "reference": "REFERENCE.md", "deploy": "DEPLOY.md", "architecture": "ARCHITECTURE.md", "customization": "DEPLOY.md", "libraries": "LIBRARIES.md",
 	"workflows": "WORKFLOWS.md", "agents": "AGENTS.md", "multi-user": "MULTI-USER.md", "access-control": "ACCESS-CONTROL.md", "macos": "MACOS.md", "updates": "UPDATES.md", "extraction": "EXTRACTION.md",
 	"extdb-preview": "EXTDB-PREVIEW.md",
+	"reference-chat": "REFERENCE-CHAT.md", "reference-library": "REFERENCE-LIBRARY.md", "reference-accounts": "REFERENCE-ACCOUNTS.md", "reference-app": "REFERENCE-APP.md", "reference-work": "REFERENCE-WORK.md",
 }
 
 // toolError is a failure the tool reports as its result.

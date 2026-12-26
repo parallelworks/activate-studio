@@ -215,7 +215,7 @@ The in-app Help page renders `docs/HELP.md`: the text before the first heading i
 
 ### The OpenAI-compatible endpoint
 
-What `/v1` serves, and who may call it, is in [`REFERENCE.md`](REFERENCE.md#using-it-from-other-tools). Its defaults, which Settings, External access overrides:
+What `/v1` serves, and who may call it, is in [`REFERENCE-CHAT.md`](REFERENCE-CHAT.md#using-it-from-other-tools). Its defaults, which Settings, External access overrides:
 
 | Variable | Meaning |
 |---|---|
@@ -309,7 +309,7 @@ Copy link makes addresses that start with the Studio's own, so they stop working
 2. `OIDC_REDIRECT_URI` without `/api/auth/callback`.
 3. The address the page is open at.
 
-Set the first to the Studio's fixed subdomain (`pw subdomains reserve <label>` gives one), or launch again under the same session name, which keeps the subdomain. The link log in `INDEX_BASE/link-log`, one file a month, has who made and opened links and when, with the ID of the item and no path; keep it with the audit logs, since nothing removes it. `INDEX_BASE/links.json` maps an ID to its path and is as sensitive as a file listing. See [`REFERENCE.md`](REFERENCE.md#links-to-items).
+Set the first to the Studio's fixed subdomain (`pw subdomains reserve <label>` gives one), or launch again under the same session name, which keeps the subdomain. The link log in `INDEX_BASE/link-log`, one file a month, has who made and opened links and when, with the ID of the item and no path; keep it with the audit logs, since nothing removes it. `INDEX_BASE/links.json` maps an ID to its path and is as sensitive as a file listing. See [`REFERENCE-LIBRARY.md`](REFERENCE-LIBRARY.md#links-to-items).
 
 ### Registering the Studio with ACTIVATE
 
