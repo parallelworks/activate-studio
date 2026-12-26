@@ -74,7 +74,7 @@ func (s *Sealer) refuse(why string) error {
 	// On the Notices page for administrators, looked at again with the
 	// next try (secret).
 	unread.Show(s.file, []unread.Held{{File: s.file, Why: why, Title: ".credentials-secret could not be read",
-		Admin: ".credentials-secret in the Studio's data folder could not be read (" + why + "). It is not replaced, since every key sealed with it would be lost: until it can be read, no saved key is opened and none is saved. Make it readable by the Studio's account, or put the secret back; it is read again at the next try.",
+		Admin: ".credentials-secret in the Studio's data folder could not be read (" + why + "). It is not replaced, since every key sealed with it would be lost: until it can be read, no saved key is opened and none is saved. Make it readable by the Studio's account, or put the secret back; it is read again at the next try. Removing the file makes a new secret, and the keys saved before then have to be entered again.",
 		Again: func() { s.secret() }}})
 	return apierr.New(http.StatusConflict, "%s", unread.Refusal(".credentials-secret", why))
 }
@@ -92,7 +92,7 @@ func (s *Sealer) secret() ([]byte, error) {
 		return s.key, nil
 	}
 	// Made only where there is none: a secret that cannot be read, or is
-	// not one, is never replaced, since every key sealed with it would be
+	// not one (empty too), is never replaced, since every key sealed with it would be
 	// lost; it is read again at the next try.
 	b, err := os.ReadFile(s.file)
 	switch {
@@ -101,8 +101,9 @@ func (s *Sealer) secret() ([]byte, error) {
 		s.readAgain()
 		return b, nil
 	case err == nil && len(b) == 0:
-		// A make cut short before its bytes: nothing was sealed with it.
-		os.Remove(s.file)
+		// Empty is as damaged: kept, since keys may have been sealed with
+		// what it held.
+		return nil, s.refuse("it is empty")
 	case err == nil:
 		return nil, s.refuse(fmt.Sprintf("it holds %d bytes, not a secret of 32", len(b)))
 	case !errors.Is(err, fs.ErrNotExist):
@@ -115,22 +116,102 @@ func (s *Sealer) secret() ([]byte, error) {
 	if err := os.MkdirAll(filepath.Dir(s.file), 0o755); err != nil {
 		return nil, err
 	}
-	// O_EXCL: never over one another process made meanwhile.
-	f, err := os.OpenFile(s.file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	made, err := s.place(fresh)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.Write(fresh); err != nil {
-		f.Close()
-		os.Remove(s.file)
-		return nil, err
-	}
-	if err := f.Close(); err != nil {
-		return nil, err
+	if !made {
+		// Another process made one meanwhile: that one is the secret.
+		b, err := os.ReadFile(s.file)
+		if err != nil || len(b) != 32 {
+			why := "it is empty"
+			switch {
+			case err != nil:
+				why = unread.Why(err)
+			case len(b) != 0:
+				why = fmt.Sprintf("it holds %d bytes, not a secret of 32", len(b))
+			}
+			return nil, s.refuse(why)
+		}
+		s.key = b
+		s.readAgain()
+		return b, nil
 	}
 	s.key = fresh
 	s.readAgain()
 	return fresh, nil
+}
+
+// Link puts a file in place, never over one there (os.Link, which tests
+// replace).
+var Link = os.Link
+
+// place puts a new secret in place whole: written to a file beside it,
+// synced, and linked into place, so no one, a second process included,
+// ever finds it there empty, even after a kill or a power cut. Never over
+// one that is there: made false where one is (another process made it).
+// Where the folder takes no links, the file is made in place as before.
+func (s *Sealer) place(fresh []byte) (made bool, err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(s.file), filepath.Base(s.file)+".*.tmp")
+	if err != nil {
+		return s.makeInPlace(fresh)
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return false, err
+	}
+	if _, err := tmp.Write(fresh); err != nil {
+		tmp.Close()
+		return false, err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return false, err
+	}
+	if err := tmp.Close(); err != nil {
+		return false, err
+	}
+	err = Link(tmp.Name(), s.file)
+	switch {
+	case err == nil:
+		syncDir(filepath.Dir(s.file))
+		return true, nil
+	case errors.Is(err, fs.ErrExist):
+		return false, nil
+	}
+	// No links here (a file system without them): made in place.
+	return s.makeInPlace(fresh)
+}
+
+// makeInPlace makes the secret where it goes, never over one another
+// process made meanwhile (O_EXCL).
+func (s *Sealer) makeInPlace(fresh []byte) (bool, error) {
+	f, err := os.OpenFile(s.file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := f.Write(fresh); err != nil {
+		f.Close()
+		os.Remove(s.file)
+		return false, err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return false, err
+	}
+	return true, f.Close()
+}
+
+// syncDir makes a link just made in dir last, where it can.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
 }
 
 // readAgain takes the secret off the Notices page once it reads, or is

@@ -158,3 +158,24 @@ func TestLibraryListsNotReadAreNotWrittenOver(t *testing.T) {
 		t.Errorf("after the save: %s", b)
 	}
 }
+
+// Naming a library of one's own while one's list cannot be read is refused
+// as the other changes are, naming the file, not answered "no library".
+func TestNamingALibraryWhileTheListIsNotReadIsRefused(t *testing.T) {
+	noRoot(t)
+	dir := t.TempDir()
+	ix := filepath.Join(dir, "ix")
+	os.MkdirAll(ix, 0o755)
+	r := New(Options{KBRoot: filepath.Join(dir, "kb"), IndexBase: ix, AuthEnabled: true, Getenv: func(string) string { return "" }})
+	mine := r.o.Users.fileFor("ann")
+	os.MkdirAll(filepath.Dir(mine), 0o700)
+	held := `[{"id":"u-home","label":"Home"}]`
+	os.WriteFile(mine, []byte(held), 0)
+	ann := "ann"
+	_, err := r.NameTargetOf(t.Context(), "u-home", "", &ann, false)
+	refusedOver(t, err, mine, "libraries.json", held)
+	// Readable, an id that is not there is still not there.
+	if _, err := r.NameTargetOf(t.Context(), "u-other", "", &ann, false); err == nil || !strings.Contains(err.Error(), "no library named") {
+		t.Errorf("an id not there: %v", err)
+	}
+}

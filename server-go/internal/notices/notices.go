@@ -120,9 +120,10 @@ type Sources struct {
 	// Shares is what is shared with them that they have not added, or nil.
 	Shares func(r *http.Request) (list []userlibs.SharedNew, looking bool)
 	// Unread is the files the Studio keeps that it could not read
-	// (unread.HeldFiles), and whether the person administers the Studio;
-	// or nil.
-	Unread func(r *http.Request) (list []unread.Held, admin bool)
+	// (unread.HeldFiles) and the copies it kept of them (unread.Copies),
+	// whether the person administers the Studio, and the hash of their
+	// folder (unread.Held.For); or nil.
+	Unread func(r *http.Request) (list []unread.Held, admin bool, mine string)
 }
 
 // Library is a library whose index could not be built or updated.
@@ -306,8 +307,8 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 
 	held := map[string]bool{}
 	if src.Unread != nil {
-		list, admin := src.Unread(r)
-		for _, it := range heldItems(list, admin) {
+		list, admin, mine := src.Unread(r)
+		for _, it := range heldItems(list, admin, mine) {
 			held[it.ID] = true
 			items = append(items, it)
 		}
@@ -368,8 +369,10 @@ func shared(s userlibs.SharedNew) Item {
 // it opens where the store gives (Settings, for its file), else nowhere.
 // The others get one for each sentence there is for them, without the
 // path, named by the sentence alone, so that a file moved aside does not
-// bring it back; none for a file only administrators are told of.
-func heldItems(list []unread.Held, admin bool) []Item {
+// bring it back; none for a file only administrators are told of, and a
+// person's own list is told to that person alone (mine, their folder's
+// hash).
+func heldItems(list []unread.Held, admin bool, mine string) []Item {
 	var out []Item
 	said := map[string]bool{}
 	for _, h := range list {
@@ -383,7 +386,7 @@ func heldItems(list []unread.Held, admin bool) []Item {
 			}
 			continue
 		}
-		if h.Others == "" || said[h.Others] {
+		if h.Others == "" || said[h.Others] || h.For != "" && h.For != mine {
 			continue
 		}
 		said[h.Others] = true

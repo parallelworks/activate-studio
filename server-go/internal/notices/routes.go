@@ -149,9 +149,9 @@ func read(r *http.Request, src Sources) Sources {
 		shares, looking = src.Shares(r)
 	}
 	var held []unread.Held
-	admin := false
+	admin, mine := false, ""
 	if src.Unread != nil {
-		held, admin = src.Unread(r)
+		held, admin, mine = src.Unread(r)
 	}
 	return Sources{
 		Listing:   func(*http.Request) ([]any, []any, error) { return machines, sessions, err },
@@ -163,7 +163,7 @@ func read(r *http.Request, src Sources) Sources {
 		Summary:   func(*http.Request) *transfers.Summary { return sum },
 		Libraries: func(*http.Request) []Library { return libs },
 		Shares:    func(*http.Request) ([]userlibs.SharedNew, bool) { return shares, looking },
-		Unread:    func(*http.Request) ([]unread.Held, bool) { return held, admin },
+		Unread:    func(*http.Request) ([]unread.Held, bool, string) { return held, admin, mine },
 	}
 }
 
@@ -290,16 +290,23 @@ func sources(a *app.App) Sources {
 		Libraries: func(r *http.Request) []Library { return failedLibraries(a, r) },
 		Shares:    func(r *http.Request) ([]userlibs.SharedNew, bool) { return userlibs.Of(a).SharedNew(r) },
 		// Who administers the Studio is asked only while a file is held.
-		Unread: func(r *http.Request) ([]unread.Held, bool) {
+		Unread: func(r *http.Request) ([]unread.Held, bool, string) {
 			// A file put right since is looked at again first, at most
 			// every few seconds each, and only while one is held.
 			unread.Recheck()
-			list := unread.HeldFiles()
+			// With the copies kept in the unread folder, read from it.
+			list := append(unread.HeldFiles(), unread.Copies(a.Cfg.IndexBase)...)
 			if len(list) == 0 {
-				return nil, false
+				return nil, false, ""
 			}
 			admin, _ := mainlib.AdminRequest(a, r)
-			return list, admin
+			mine := ""
+			if u := auth.UserOf(r); u != nil {
+				if owner := libraries.Of(a).Users().OwnerOf(u.ID); owner != "" {
+					mine = libraries.OwnerHash(owner)
+				}
+			}
+			return list, admin, mine
 		},
 	}
 }

@@ -394,10 +394,11 @@ func hold(indexBase, file, why, then string, refuse bool, kind func([]byte) bool
 	n := name(indexBase, file)
 	where := n
 	if !filepath.IsAbs(n) {
-		where += " in the Studio's data folder"
+		where += what(n) + " in the Studio's data folder"
 	}
-	Show(file, []Held{{File: file, Why: why, Title: filepath.Base(n) + " could not be read", Admin: where + " could not be read (" + why + "). " + then,
-		Again: func() { Read(indexBase, file, refuse, kind) }}})
+	hash, said := whose(n)
+	Show(file, []Held{{File: file, Why: why, Title: titleOf(n), Admin: where + " could not be read (" + why + "). " + then,
+		Again: func() { Read(indexBase, file, refuse, kind) }, Others: said, For: hash, rel: n}})
 }
 
 // refusal names file in INDEX_BASE where it is there, else by its path.

@@ -17,6 +17,10 @@ package unread
 //     content is answered, for the store to take into memory first, and
 //     the write goes on.
 //
+// A file that goes bad after a read that found none is not looked at
+// again: memory holds all that was in it, and the next write puts a good
+// file back, so nothing is lost.
+//
 // The zero Kept is not usable; set IndexBase, File and Kind.
 type Kept struct {
 	IndexBase, File string

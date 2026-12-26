@@ -398,6 +398,18 @@ func (u *Users) Load(owner string) []UserDef {
 	return defs
 }
 
+// Fault is the refusal of a change while the owner's list cannot be read,
+// nil where it reads (or is not JSON, which a change moves aside).
+func (u *Users) Fault(owner string) error {
+	if owner == "" {
+		return nil
+	}
+	if _, err := u.read(owner); unread.Refuses(err) {
+		return err
+	}
+	return nil
+}
+
 // read is the owner's libraries, or why their file was not read, which a
 // change is never saved over (internal/unread). The file is left where it
 // is: one that is not a list (a NotKind) is moved aside by Modify only once

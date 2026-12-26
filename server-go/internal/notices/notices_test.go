@@ -18,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/delegation"
 	"github.com/parallelworks/activate-studio/server-go/internal/fleet"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
@@ -97,9 +98,13 @@ func (s *studio) start() {
 		Shares: func(r *http.Request) ([]userlibs.SharedNew, bool) {
 			return s.of(r).shares, s.of(r).looking
 		},
-		Unread: func(r *http.Request) ([]unread.Held, bool) {
+		Unread: func(r *http.Request) ([]unread.Held, bool, string) {
 			u := auth.UserOf(r)
-			return s.held, !s.authOn || (u != nil && s.admins[u.ID])
+			mine := ""
+			if u != nil {
+				mine = libraries.OwnerHash(u.ID)
+			}
+			return s.held, !s.authOn || (u != nil && s.admins[u.ID]), mine
 		},
 	})
 	svc.now = func() time.Time { return s.now }

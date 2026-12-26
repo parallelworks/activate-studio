@@ -419,6 +419,13 @@ func (m *Module) ownSpace(ctx context.Context, w who, id string) (string, string
 		return "", "", nil, apierr.New(401, "Sign in to share.")
 	}
 	d := find(m.load(owner), id)
+	if d == nil {
+		// Not listed while their list cannot be read: refused as the
+		// other changes are.
+		if err := m.Users.Fault(owner); err != nil {
+			return "", "", nil, err
+		}
+	}
 	if d == nil || d.Shareable() == nil {
 		return "", "", nil, apierr.New(404, "no such space")
 	}

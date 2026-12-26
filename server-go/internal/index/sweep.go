@@ -1027,6 +1027,9 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	ix.mu.Unlock()
 	log := ix.Log.Write
 	ix.atStart(ctx)
+	// A file of what is indexed that cannot be read is said at once
+	// (Notices, the status), not first at the first sweep.
+	ix.unreadWaits()
 	go ix.syncing(ctx, ix.openAtStart)
 	wait := func() time.Duration { return time.Duration(max(ix.sweepInterval(), 60) * float64(time.Second)) }
 	ix.mu.Lock()
