@@ -283,10 +283,10 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 
 ## Choose what answers: piko or the Studio
 
-The button at the top right of a chat, **piko** or **Studio**, names what answers it. Press it to open **What answers this conversation** and choose.
+A chat is answered by the Studio or by piko. The button at the top right of the chat, **piko** or **Studio**, names which. Press it to open **What answers this conversation** and choose. The difference:
 
-- **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs a model, not an ACTIVATE account; see [Accounts](#view=help:accounts).
-- **piko** is ACTIVATE's AI agent, and open source. It works in files and runs the commands you approve, in a piko session of yours that also searches your libraries with the Studio's tools. On a Studio several people share, it runs as you once you sign in with ACTIVATE.
+- **Studio** answers the chat from the libraries with the Studio's own tools and the model under the message box. Unlike piko, it needs a model, not an ACTIVATE account; see [Accounts](#view=help:accounts).
+- **piko** is ACTIVATE's AI agent, and open source. In a chat it works in files and runs the commands you approve, in a piko session of yours that also searches your libraries with the Studio's tools. On a Studio several people share, it runs as you once you sign in with ACTIVATE.
 - **URSA**, a preview, is listed once it is turned on; see [Feature previews](#view=help:feature-previews).
 
 How a piko chat works, from where it runs to its approvals, is under [A piko chat](#view=help:a-piko-chat). piko was called pw code before; `pw code` still starts it in a terminal.
@@ -559,6 +559,7 @@ Every transfer is confirmed. The plan says what goes where, how many files and h
 ### Locations
 
 - A library you may write to can be a destination. A read-only location is a source only.
+- An ACTIVATE bucket added as a library is not a place to transfer to or from. To copy files from a cluster to a bucket, use the ACTIVATE command `pw buckets cp`, or ACTIVATE itself. On your own computer, a bucket set up as an rclone remote is a location.
 - **Add a location**, here or in **Settings**, **Transfers**, takes a name, a host and a folder, and tests the connection before saving it.
 - On a Studio you sign in to, each person sees only their own transfers and reaches clusters with their own sign-in. Saved locations are not offered there.
 
@@ -627,10 +628,10 @@ A library is a folder that the Studio indexes and searches with the rest. Add a 
 
 ### Add a folder
 
-1. In **Library**, click the arrow beside **+ Add** and choose **Add a library…**.
-2. **Choose a place.** On a Studio you sign in to, it lists your clusters, with the one marked **Where this Studio runs**, and **Another cluster…**. On your own computer it lists **This computer**, the hosts in your `~/.ssh/config`, **Another host…** and **A bucket (rclone remote)**.
-3. **Choose a folder.** The list shows that place's folders as your account there sees them. Type a path or open a folder, and press Enter to use it.
-4. Read the card the Studio shows under the folder, then press **Index**, or **Make the folder and index** for a folder that is not there yet.
+1. To add a folder on a cluster as a library, open **Library**, click the arrow beside **+ Add** and choose **Add a library…**.
+2. **Choose a place**, such as the cluster. On a Studio you sign in to, it lists your clusters, with the one marked **Where this Studio runs**, and **Another cluster…**. On your own computer it lists **This computer**, the hosts in your `~/.ssh/config`, **Another host…** and **A bucket (rclone remote)**.
+3. **Choose a folder** on that cluster or host. The list shows its folders as your account there sees them. Type a path or open a folder, and press Enter to use it.
+4. Read the card the Studio shows under the folder, then press **Index** to add the folder as a library, or **Make the folder and index** for a folder that is not there yet.
 
 The library joins the Library's picker, Search and the chat's scope when its build finishes.
 
@@ -687,6 +688,7 @@ What the platform lets you do in that bucket, done with your own ACTIVATE sign-i
 - **New folder**, **Upload files…**, **Upload a folder…** and **New file…** add to it. A text file opens to edit and save.
 - **Rename** and **Move** copy each object and then delete the old one. **Delete** asks first and says how many objects go.
 - Labels stay with the Studio and are never written to the bucket.
+- Transfers and **Copy to another library…** do not write to a bucket library. To copy files from a cluster into the bucket, use the ACTIVATE command `pw buckets cp`, or ACTIVATE itself.
 
 ### Limits
 
