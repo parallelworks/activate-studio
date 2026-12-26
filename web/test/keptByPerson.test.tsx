@@ -178,6 +178,66 @@ describe('the messages held on their way to piko', () => {
   })
 })
 
+// Words typed with no one signed in (a Studio of one at the same address,
+// or a visitor) are somebody's too: they join the person's own unsent
+// words, theirs first, and never take their place.
+describe("a draft typed with no one signed in, as the person comes back", () => {
+  const set = (k: string, v: string) => own().setItem.call(localStorage, k, v)
+  const draft = (text: string) => JSON.stringify({ text, savedAt: Date.now() })
+  const textOf = (k: string) => { const v = stored(k); return v === null ? null : (JSON.parse(v) as { text: string }).text }
+  const BOB = 'studio.person:id-bob:aiChatDraft:new'
+
+  it('joins theirs, theirs first, a blank line between', async () => {
+    set(BOB, draft("bob's own words"))
+    set('aiChatDraft:new', draft('words from the other Studio'))
+    await load({ as: 'bob' })
+    expect(textOf(BOB)).toBe("bob's own words\n\nwords from the other Studio")
+    expect(stored('aiChatDraft:new')).toBeNull()
+  })
+
+  it('the same as theirs, is there once', async () => {
+    set(BOB, draft('the same words'))
+    set('aiChatDraft:new', draft('the same words'))
+    await load({ as: 'bob' })
+    expect(textOf(BOB)).toBe('the same words')
+    expect(stored('aiChatDraft:new')).toBeNull()
+  })
+
+  it('where the two are over what a box keeps, theirs alone, and the other stays where it was', async () => {
+    const long = 'y'.repeat(9_990)
+    set(BOB, draft("bob's own words"))
+    set('aiChatDraft:new', draft(long))
+    await load({ as: 'bob' })
+    expect(textOf(BOB)).toBe("bob's own words")
+    expect(textOf('aiChatDraft:new')).toBe(long)
+  })
+
+  it('where the storage takes no more, stays where it was, and theirs too', async () => {
+    await load({ as: 'bob' })
+    cleanup()
+    set(BOB, draft("bob's own words"))
+    set('aiChatDraft:new', draft('words from the other Studio'))
+    set('aiChatDraft:c1', draft('words in another chat'))
+    const at = own(), takes = at.setItem
+    let full = true
+    at.setItem = function (this: Storage, k: string, v: string) {
+      if (full) throw new DOMException('full', 'QuotaExceededError')
+      takes.call(this, k, v)
+    }
+    try { await load({ as: 'bob' }) } finally { full = false; at.setItem = takes }
+    expect(textOf(BOB)).toBe("bob's own words")
+    expect(textOf('aiChatDraft:new')).toBe('words from the other Studio')
+    expect(textOf('aiChatDraft:c1')).toBe('words in another chat')
+  })
+
+  it('where they have none, is theirs, as before', async () => {
+    set('aiChatDraft:new', draft('words from the other Studio'))
+    await load({ as: 'bob' })
+    expect(textOf(BOB)).toBe('words from the other Studio')
+    expect(stored('aiChatDraft:new')).toBeNull()
+  })
+})
+
 describe('what is kept for a person', () => {
   it('goes once they have not been here for 30 days, and their drafts older than that', async () => {
     const set = (k: string, v: string) => own().setItem.call(localStorage, k, v)

@@ -66,7 +66,8 @@ function local(): Storage | null {
 }
 const raw = {
   get: (k: string): string | null => { const s = local(); try { return s && get ? get.call(s, k) : null } catch { return null } },
-  set: (k: string, v: string): void => { const s = local(); try { if (s && set) set.call(s, k, v) } catch { /* full or off */ } },
+  /** Whether it is stored: not where the storage is full or off. */
+  set: (k: string, v: string): boolean => { const s = local(); try { if (s && set) { set.call(s, k, v); return true } } catch { /* full or off */ } return false },
   del: (k: string): void => { const s = local(); try { if (s && del) del.call(s, k) } catch { /* off */ } },
 }
 
@@ -100,15 +101,42 @@ function keysOf(person: string): string[] {
   return out
 }
 
-/** Moves what is stored as the keys themselves into the person's: a draft
- *  over theirs (it was typed last), the rest only where they have none. */
+/** Moves what is stored as the keys themselves into the person's, where
+ *  they have none. A draft (typed with no one signed in: a Studio of one at
+ *  the same address, or a visitor) joins theirs instead, theirs first, a
+ *  blank line between, or once where it is the same; where the two are
+ *  over what a box keeps, or the storage takes no more, theirs stays alone
+ *  and the other where it was. */
 function carry(person: string): void {
   for (const key of keysOf('')) {
     const v = raw.get(key)
-    raw.del(key)
     if (v === null) continue
-    if (key.startsWith(DRAFT) || raw.get(prefix(person) + key) === null) raw.set(prefix(person) + key, v)
+    const mine = raw.get(prefix(person) + key)
+    if (mine === null) {
+      if (!raw.set(prefix(person) + key, v)) continue
+    } else if (key.startsWith(DRAFT)) {
+      const theirs = draftText(mine), other = draftText(v)
+      if (other.trim() && other !== theirs) {
+        const both = theirs.trim() ? `${theirs}\n\n${other}` : other
+        if (both.length > DRAFT_MOST) continue
+        if (!raw.set(prefix(person) + key, JSON.stringify({ text: both, savedAt: Date.now() }))) continue
+      }
+    }
+    raw.del(key)
   }
+}
+
+/** How long a draft ui's ChatInput keeps may be (its chatDraft). */
+const DRAFT_MOST = 10_000
+
+/** A stored draft's text: JSON with its text, or the bare text of older
+ *  versions. */
+function draftText(v: string): string {
+  try {
+    const d = JSON.parse(v) as { text?: unknown } | null
+    if (d && typeof d === 'object' && typeof d.text === 'string') return d.text
+  } catch { /* the bare text */ }
+  return v
 }
 
 function readSeen(): Record<string, number> {
