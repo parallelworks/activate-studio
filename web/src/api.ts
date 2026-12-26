@@ -522,7 +522,12 @@ async function errorOf(res: Response, what: string): Promise<string> {
 /** What is left out of every library the Studio builds that has no lists
  *  of its own, and of the main folder: folder names, and file types whose
  *  files keep their names but are not read. */
-export interface AllSkipLists { dirs: string[]; types: string[]; default: string[] }
+export interface AllSkipLists {
+  dirs: string[]; types: string[]; default: string[]
+  /** A list is there but cannot be read: the defaults show in its place,
+   *  nothing is indexed, and a save does not write over it. */
+  unread?: string
+}
 
 /** The main library's links that lead outside it (GET /api/index/links):
  *  whether they are held to folders, those folders, and the links not
@@ -539,6 +544,8 @@ export interface LibraryLinksState {
 export interface SkipLists {
   dirs: string[]
   types: string[]
+  /** One of its lists, or of the lists for all, cannot be read: which and why. */
+  unread?: string
   ownDirs: boolean
   ownTypes: boolean
   all: { dirs: string[]; types: string[] }
@@ -981,6 +988,9 @@ export interface EmbedEndpoint {
 export interface EmbedInputLimit { tokens: number; chars: number; from: string }
 export interface IndexSettingsInfo {
   settings: IndexSettings
+  /** A file of what is indexed is there but cannot be read: which and
+   *  why. Nothing is indexed until it can be read. */
+  unread?: string
   defaults: IndexSettings
   single: boolean
   cpus: number

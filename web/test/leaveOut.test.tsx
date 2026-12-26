@@ -57,6 +57,24 @@ describe('the lists for all libraries, in Settings', () => {
   })
 })
 
+describe('a list that cannot be read', () => {
+  const why = '/data/ix/skip-dirs.txt cannot be read (permission denied), so nothing is indexed until it can be read, and the Studio does not write over it. Make it readable by the Studio\'s account.'
+
+  it('says so in Settings, and Change is not offered', async () => {
+    serve(c => (c.url === '/api/index/skip' ? { dirs: DEFAULT, types: [], default: DEFAULT, unread: why } : undefined))
+    render(<AllLeaveOut main="My library" />)
+    expect(await screen.findByText(why)).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Change…' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says so on a library\'s card, and Change is not offered', async () => {
+    serve(c => (c.url === '/api/libraries/share/skip' ? { dirs: DEFAULT, types: [], ownDirs: false, ownTypes: false, all: { dirs: DEFAULT, types: [] }, unread: why } : undefined))
+    render(<LibraryLeaveOut id="share" label="Share" />)
+    expect(await screen.findByText(why)).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Change what Share leaves out' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
 describe('what one library leaves out, on its card', () => {
   const own = { dirs: [...DEFAULT, 'Archive'], types: ['.iso'], ownDirs: true, ownTypes: true, all: { dirs: DEFAULT, types: [] } }
   const follows = { dirs: DEFAULT, types: [], ownDirs: false, ownTypes: false, all: { dirs: DEFAULT, types: [] } }

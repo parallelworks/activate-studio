@@ -337,6 +337,11 @@ func (ix *Indexer) pendingDepthChange(s Settings) *DepthChange {
 	if !exists(filepath.Join(ix.P.GufiIndex, "db.db")) {
 		return nil
 	}
+	if ix.UnreadFiles() != nil {
+		// The record is not written over, nor written from settings or
+		// lists that were not read (unread.go).
+		return nil
+	}
 	now := DepthRecordOf(s, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes())
 	was := ReadDepthRecord(ix.P.DepthState)
 	var ch *DepthChange
@@ -484,6 +489,15 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 		return []string{}
 	}
 	if err := ix.refusesIndexWork(); err != nil {
+		ix.mu.Unlock()
+		return []string{}
+	}
+	ix.mu.Unlock()
+	if ix.unreadWaits() {
+		return []string{}
+	}
+	ix.mu.Lock()
+	if ix.sweeping || ix.access.moved || ix.unknown != "" || ix.current != nil || len(ix.queue) > 0 {
 		ix.mu.Unlock()
 		return []string{}
 	}

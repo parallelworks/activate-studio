@@ -1842,15 +1842,6 @@ func isCrossDevice(err error) bool {
 	return errors.As(err, &le) && strings.Contains(le.Err.Error(), "cross-device")
 }
 
-func (ix *Indexer) readMark() string {
-	for _, f := range []string{ix.P.RootMark, ix.P.OldRootMark} {
-		if b, err := os.ReadFile(f); err == nil {
-			return strings.TrimSpace(string(b))
-		}
-	}
-	return ""
-}
-
 func sameFolder(a, b string) bool {
 	x, _ := filepath.Abs(a)
 	y, _ := filepath.Abs(b)
@@ -1880,7 +1871,12 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 	case config.IndexOn:
 		return ix.reconcileProtected(log)
 	}
-	was := ix.readMark()
+	// A mark that cannot be read moves and writes nothing: the index in
+	// place may be another folder's (unread.go).
+	was, err := ix.readMark()
+	if err != nil {
+		return err
+	}
 	if was != "" && sameFolder(was, p.KBRoot) {
 		if was != p.KBRoot {
 			return os.WriteFile(p.RootMark, []byte(p.KBRoot+"\n"), 0o644)
@@ -1986,7 +1982,10 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 // closed first, since its text was not chosen by the folders' permissions.
 func (ix *Indexer) reconcileProtected(log func(string)) error {
 	p := ix.P
-	was := ix.readMark()
+	was, err := ix.readMark()
+	if err != nil {
+		return err
+	}
 	if was != "" && !sameFolder(was, p.KBRoot) {
 		to := ix.stashDir(was)
 		if err := os.MkdirAll(to, posixaccess.OwnDir(0o755)); err != nil {

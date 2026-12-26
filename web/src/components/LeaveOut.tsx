@@ -105,8 +105,9 @@ export function AllLeaveOut({ main, locked }: {
   }
   return (
     <IndexGroup title="What is left out" help={`Folders and file types left out of ${main} and of each library the Studio builds here.`}
-      actions={lists && <Button variant="secondary" size="sm" disabled={!!locked} onClick={() => setEditing(true)}>Change…</Button>}>
+      actions={lists && <Button variant="secondary" size="sm" disabled={!!locked || !!lists.unread} onClick={() => setEditing(true)}>Change…</Button>}>
       {error && <Callout tone="error">{error}</Callout>}
+      {lists?.unread && <Callout tone="warning">{lists.unread}</Callout>}
       {!lists ? !error && <Loader inline size={16} label="Loading…" /> : (
         <>
           <ListsView dirs={lists.dirs} types={lists.types} />
@@ -162,8 +163,9 @@ export function LibraryLeaveOut({ id, label, disabled }: { id: string; label: st
       <span>
         {count(lists.dirs.length, 'folder name', 'folder names')}, {count(lists.types.length, 'file type', 'file types')}
         <span className="muted">, {whose}</span>
+        {lists.unread && <span className="muted" role="note"> {lists.unread}</span>}
       </span>
-      <Button variant="ghost" size="xs" disabled={disabled} aria-label={`Change what ${label} leaves out`} onClick={() => setEditing(true)}>Change…</Button>
+      <Button variant="ghost" size="xs" disabled={disabled || !!lists.unread} aria-label={`Change what ${label} leaves out`} onClick={() => setEditing(true)}>Change…</Button>
       <ListsDialog open={editing} onClose={() => setEditing(false)} title={`What ${label} leaves out`}
         description={own
           ? `${ownNote} A change applies at its next sync.`
