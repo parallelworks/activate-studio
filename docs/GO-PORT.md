@@ -164,7 +164,7 @@ In Go (`internal/index`), the sweep, the index jobs, history snapshots, the quer
 
 ## Environment
 
-The Node server reads 130 variables. By area (defaults and use are in each module, and the settings ones are documented in `docs/REFERENCE.md`):
+The Node server reads 130 variables. By area (defaults and use are in each module, and the settings ones are documented in `docs/REFERENCE-*.md`):
 
 - Paths and process: `KB_ROOT`, `INDEX_BASE`, `STUDIO_INDEX_DIR`, `STUDIO_DATA_DIR`, `HOST`, `PORT`, `PATH`, `PYTHON_BIN`, `GUFI_BIN`, `STUDIO_GUFI_PREFIX`, `SOFFICE_BIN`, `PW_CLI`, `HELP_FILE`, `STUDIO_CHANGELOG_FILE`, `STUDIO_CONFIG_FILE`, `STUDIO_APP_BUNDLE`, `STUDIO_PAYLOAD_ROOT`, `STUDIO_LSREGISTER`, `STUDIO_RESTARTABLE`, `STUDIO_SUPERVISOR`, `XDG_RUNTIME_DIR`, `XDG_STATE_HOME`, `STUDIO_SEMANTIC_MAP_BIN`. Go only: `STUDIO_EXPORT_DIR` (query exports).
 - Auth and identity: `AUTH_JWKS_URL`, `AUTH_HEADER`, `AUTH_ISSUER`, `AUTH_AUDIENCE`, `AUTH_REQUIRED`, `APP_USER_ID`, `APP_USERNAME`, `APP_USER_NAME`, `DISABLE_PERSONAL_KEYS`.
@@ -284,7 +284,7 @@ The track serves 62 routes of the inventory, all of `accessRoutes.ts`, `sessions
 Differences from Node:
 
 - New in Go: the desktop relay, `GET /api/session-desktop/<user>/<name>/websockify` and `/logs` (`internal/sessions/desktop.go`; WORKFLOWS.md, The side view). It is a WebSocket route, carried by `httputil.ReverseProxy`, which hijacks the connection through the access log's writer (`recorder.Unwrap`). Node has no such route, so a Node server alone shows a desktop only in a window of its own.
-- New in Go: voice mode's relay, `GET /api/voice/ws`, and its check, `GET /api/voice/status` (`internal/voice`; REFERENCE.md, Feature previews). The socket is relayed message by message (`golang.org/x/net/websocket`) to the voice service's live API, `/v1/live/sessions`, with its token, or at an address elsewhere what `internal/outbound` signs in with. Also new, `GET` and `PUT /api/service-credential`, which keep an access token for an address. Node has none of these.
+- New in Go: voice mode's relay, `GET /api/voice/ws`, and its check, `GET /api/voice/status` (`internal/voice`; REFERENCE-APP.md, Feature previews). The socket is relayed message by message (`golang.org/x/net/websocket`) to the voice service's live API, `/v1/live/sessions`, with its token, or at an address elsewhere what `internal/outbound` signs in with. Also new, `GET` and `PUT /api/service-credential`, which keep an access token for an address. Node has none of these.
 - The relay has no websocket upgrade, as Node's has none; an `Upgrade` request is fetched as a plain GET. It sends `Accept: */*` and `User-Agent: node` when the client sends none, and not undici's other defaults. Invalid UTF-8 in relayed HTML becomes one U+FFFD per byte.
 - Workflow install writes YAML with a js-yaml-compatible writer, shared values in full without anchors; schema errors are ajv's set in another order; names sort with `x/text/collate`, close to `localeCompare`; a cycle in `needs` is a 500 where Node overflows its stack; `/api/kb/dag` parse errors are worded differently.
 - Task finish listeners run on their own goroutine; a runner stopped before it starts is never launched; campaign polls never overlap; at stop Go sends SIGTERM to one-shot runners, which outlive Node.

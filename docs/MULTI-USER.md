@@ -20,7 +20,7 @@ For an administrator of a Studio that several people sign in to. The deployment 
 
 *Links that last.* Copy link starts with `STUDIO_SELF_URL` where it is https and not loopback, else with `OIDC_REDIRECT_URI` without its callback path. Set one to the Studio's fixed subdomain, or use a reserved subdomain, so a relaunch keeps links working ([DEPLOY.md](DEPLOY.md#links-that-last)).
 
-*The link log.* `INDEX_BASE/link-log/<YYYY-MM>.jsonl` (folder 0700, file 0600) has a line for each link made or opened: the time, who, the link's ID and the outcome, with no path or file name. `INDEX_BASE/links.json` (0600) maps an ID to its item, for the host's own administrator. Nothing in the Studio deletes either. The outcomes are in [REFERENCE.md](REFERENCE.md#links-to-items).
+*The link log.* `INDEX_BASE/link-log/<YYYY-MM>.jsonl` (folder 0700, file 0600) has a line for each link made or opened: the time, who, the link's ID and the outcome, with no path or file name. `INDEX_BASE/links.json` (0600) maps an ID to its item, for the host's own administrator. Nothing in the Studio deletes either. The outcomes are in [REFERENCE-LIBRARY.md](REFERENCE-LIBRARY.md#links-to-items).
 
 *The index log.* Its lines name files of the libraries built on the Studio's computer, so only administrators read it: **View log** is shown to them, and `GET /api/index/log` answers anyone else 403.
 

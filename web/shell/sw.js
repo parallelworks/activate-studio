@@ -4,7 +4,7 @@
  * app or a returning tab paints the Studio's own loading screen and starts
  * the app without waiting on the network. web/vite.config.ts (shellWorker)
  * writes this file into the build as sw.js with SHELL filled in, and
- * web/src/shellWorker.ts registers it. docs/REFERENCE.md, "The app shell
+ * web/src/shellWorker.ts registers it. docs/REFERENCE-APP.md, "The app shell
  * on the device", says what it does and does not do.
  *
  * - index.html is network first, with a short wait: the server's answer is

@@ -2,7 +2,7 @@ import { toast } from '@parallelworks/ui'
 import { copyWithTextarea } from './clipboard'
 
 /**
- * Links to files and folders (docs/REFERENCE.md, Links to items):
+ * Links to files and folders (docs/REFERENCE-LIBRARY.md, Links to items):
  * <the Studio's address>/?item=<id>#item=<id>. The ID is an opaque one the
  * Studio keeps; no path or name is in the link, and the ID opens nothing
  * by itself. It is in the query, which a sign-in keeps, and in the

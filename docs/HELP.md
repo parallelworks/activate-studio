@@ -174,7 +174,7 @@ Each library has 20 seconds to answer by default. **Settings**, **Indexing**, **
 - The arrow beside **Export** offers **Full query, kept on the server**, which writes every matching row where the query runs, and **Full query, downloaded**, which sends every row to your computer. Both can be large.
 - Where people sign in, full exports are for administrators and each library's owner, unless an administrator lets everyone.
 
-The column names of your own SQL, and where full exports are kept, are in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
+The column names of your own SQL, and where full exports are kept, are in [REFERENCE-LIBRARY.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-LIBRARY.md#query).
 
 ## Open and read files
 
@@ -202,7 +202,7 @@ Click a file in the **Library**, or a search result, to open it. Tabs above the 
 
 If search does not find text shown here, the library's card in **Settings**, **Indexing**, **Libraries** says why.
 
-`.doc`, `.xls` and `.ppt` files on a Studio people sign in to, and the other limits of each viewer, are in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
+`.doc`, `.xls` and `.ppt` files on a Studio people sign in to, and the other limits of each viewer, are in [REFERENCE-LIBRARY.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-LIBRARY.md#viewing-and-editing-files).
 
 ## Labels
 
@@ -757,7 +757,7 @@ A session on another machine can search your libraries once its piko has this St
 - Where they can be added, the first session or chat there offers **Add the Studio's tools to** the machine, ticked, and the machine menu on the Code page has **Add**, **Check** and **Remove**.
 - A computer that connected itself to ACTIVATE shows a one-line command to run there instead.
 
-When a session there cannot reach the Studio, piko says why. How the tools reach a machine, and each message, are in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
+When a session there cannot reach the Studio, piko says why. How the tools reach a machine, and each message, are in [REFERENCE-CHAT.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-CHAT.md#code).
 
 ### From other tools
 
@@ -844,7 +844,7 @@ Where piko runs for you here, a row lists the accounts it signs in with and how 
 <!-- /ai -->
 Keys are stored encrypted and never shown again. On a Studio several people use, a key is kept for you alone.
 
-Subscriptions through ACTIVATE, models an organization shares, and the rest of each option are in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
+Subscriptions through ACTIVATE, models an organization shares, and the rest of each option are in [REFERENCE-ACCOUNTS.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-ACCOUNTS.md#accounts-and-model-access).
 
 ## Getting around
 
@@ -993,7 +993,7 @@ A change of someone's groups on the cluster reaches the Studio within about seve
 
 Choose **Everyone who signs in**. The index is built again as it was, and everything is as before from the next start. While it is on, Updates installs no version older than v1.237.1, the first with this setting.
 
-Where the card says something else, as after a move or when the index's folder is missing, it names the case and what to do; each case is in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md), with the rest of what closes.
+Where the card says something else, as after a move or when the index's folder is missing, it names the case and what to do; each case is in [REFERENCE-ACCOUNTS.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-ACCOUNTS.md#access-and-who-can-open-it), with the rest of what closes.
 
 ## Settings for everyone
 
@@ -1051,7 +1051,7 @@ The Studio keeps its settings, lists of libraries, labels, saved queries, saved 
 - While the settings file cannot be read, what an administrator may have closed stays closed, such as AI features, the terminal and full query exports.
 - A file that is not JSON is first kept in the `unread` folder of the Studio's data folder, and a new one written. **Notices** says where the copy is and how to bring it back.
 
-Put the file right, such as its permissions, and it is read again; its notice goes by itself. The sign-in files are read again when the Studio restarts. Each file and what holds while it is out is in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
+Put the file right, such as its permissions, and it is read again; its notice goes by itself. The sign-in files are read again when the Studio restarts. Each file and what holds while it is out is in [REFERENCE-APP.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-APP.md#setup-and-the-sidebar).
 
 ## Updates for everyone
 
