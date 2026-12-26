@@ -588,7 +588,7 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (pikoAnswer, 
 			}
 			return a, time.Minute
 		}
-		return no(needs, true, time.Minute)
+		return no(m.noSignInWhy(needs), true, time.Minute)
 	}
 	if err := m.localPWCodeRefused(); err != nil {
 		return no(apiMessage(err), true, time.Minute)
