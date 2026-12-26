@@ -45,11 +45,13 @@ func whose(rel string) (hash, said, title string) {
 }
 
 // ownerOf is who the person's folder hash in INDEX_BASE/users is (its
-// owner file, libraries.KeepOwner), for administrators; "" where that does
-// not read or is not a name of one line.
+// owner file, libraries.KeepOwner), for administrators: their id as the
+// sign-in gives it, less the "user:" it carries, as the Studio shows a
+// person elsewhere; "" where that does not read or is not a name of one
+// line.
 func ownerOf(indexBase, hash string) string {
 	b, err := os.ReadFile(filepath.Join(indexBase, "users", hash, "owner"))
-	o := strings.TrimSpace(string(b))
+	o := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(b)), "user:"))
 	if err != nil || o == "" || len(o) > 200 || strings.ContainsFunc(o, unicode.IsControl) {
 		return ""
 	}

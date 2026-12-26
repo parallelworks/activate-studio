@@ -97,9 +97,21 @@ export function forgetHeld(ids: Iterable<string>): void {
   if (gone.size) change(all => all.filter(e => !gone.has(e.sendId)))
 }
 
-// The sends under way from this page, by session: the names their tries
-// carried, let go of when each ends.
-interface Under { chat: string; ids: Set<string>; seen: Seen | null | undefined }
+// The sends under way from this page, by session: the chat each is for,
+// fixed as the person sent it, the names their tries carried, let go of
+// when each ends, and the answer that ended it early, where one did.
+interface Under { chat: string; ids: Set<string>; seen: Seen | null | undefined; ended?: Ended }
+
+/** An answer that ended a send before its tries did: its status and body. */
+export interface Ended { status: number; body: string }
+
+/** The send under way from this page to the session that its next try is
+ *  of (the oldest: each goes once the one before it has), with the chat
+ *  it was sent from, as heldWhile was given it. */
+export function sendUnderWay(machine: string, session: string): { chat: string; ended?: Ended; end: (e: Ended) => void } | undefined {
+  const [u] = under.get(sessionKey(machine, session)) ?? []
+  return u && { chat: u.chat, ended: u.ended, end: e => { u.ended = e } }
+}
 const under = new Map<string, Set<Under>>()
 const sessionKey = (machine: string, session: string) => `${machine}/${session}`
 

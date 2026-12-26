@@ -45,7 +45,7 @@ func TestAPersonsOwnEntryHasNoFileNameInItsTitle(t *testing.T) {
 func TestACopysEntryGivesPathsAndSaysWhatPuttingItBackDoes(t *testing.T) {
 	ix := t.TempDir()
 	const hash = "3cf105295f918eb8"
-	put(t, ix, "users/"+hash+"/owner", "ada")
+	put(t, ix, "users/"+hash+"/owner", "user:ada")
 	rels := []string{"held-tool-calls.json", "users/" + hash + "/libraries.json", "users/" + hash + "/buckets.json"}
 	kept := map[string]string{}
 	for _, rel := range rels {
@@ -70,7 +70,9 @@ func TestACopysEntryGivesPathsAndSaysWhatPuttingItBackDoes(t *testing.T) {
 			t.Errorf("%s: %q", rel, h.Admin)
 		}
 	}
-	if a := got["users/"+hash+"/libraries.json"].Admin; !strings.Contains(a, "ada's list of libraries") {
+	// The owner file holds the person's id as the sign-in gives it
+	// ("user:<name>"); the name is shown without it.
+	if a := got["users/"+hash+"/libraries.json"].Admin; !strings.Contains(a, ", ada's list of libraries") || strings.Contains(a, "user:") {
 		t.Errorf("whose list: %q", a)
 	}
 	if a := got["users/"+hash+"/buckets.json"].Admin; !strings.Contains(a, "ada's list of bucket libraries") {
@@ -96,7 +98,7 @@ func TestAnOwnerThatDoesNotReadNamesNoOne(t *testing.T) {
 	if _, err := Aside(ix, put(t, ix, rel, "{x")); err != nil {
 		t.Fatal(err)
 	}
-	for _, owner := range []string{"", "ada\nbob", strings.Repeat("a", 300)} {
+	for _, owner := range []string{"", "user:", "user:ada\nbob", strings.Repeat("a", 300)} {
 		os.Remove(filepath.Join(ix, "users", hash, "owner"))
 		if owner != "" {
 			put(t, ix, "users/"+hash+"/owner", owner)
@@ -114,7 +116,7 @@ func TestAnOwnerThatDoesNotReadNamesNoOne(t *testing.T) {
 func TestAFileNotReadGivesItsPath(t *testing.T) {
 	ix := t.TempDir()
 	const hash = "3cf105295f918eb8"
-	put(t, ix, "users/"+hash+"/owner", "ada")
+	put(t, ix, "users/"+hash+"/owner", "user:ada")
 	for _, rel := range []string{"delegation/sessions.json", "users/" + hash + "/libraries.json"} {
 		f := put(t, ix, rel, "{x")
 		if _, err := Read(ix, f, false, Object); err == nil {
@@ -144,7 +146,7 @@ func TestACopysEntryIsNoLongerThanBefore(t *testing.T) {
 	ix := t.TempDir()
 	const usual = "/home/ada/.activate-studio"
 	const hash = "3cf105295f918eb8"
-	put(t, ix, "users/"+hash+"/owner", "ada.lovelace")
+	put(t, ix, "users/"+hash+"/owner", "user:ada.lovelace")
 	for _, rel := range []string{"held-tool-calls.json", "users/" + hash + "/libraries.json", "users/" + hash + "/buckets.json", "libraries/lib-three/labels.json",
 		"notices/3cf105295f918eb8f4dd96d1.json", "delegation/sessions.json", "transfers/active.json", "library-names.json"} {
 		if _, err := Aside(ix, put(t, ix, rel, "{x")); err != nil {
