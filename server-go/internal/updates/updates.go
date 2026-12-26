@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"net/url"
@@ -146,6 +147,9 @@ type Updater struct {
 	o     Options
 	state state.Dir
 	log   func(string)
+	// backUnread is whether the log has said that rolled-back.json cannot
+	// be read, so no update installs by itself.
+	backUnread bool
 
 	// bg counts the goroutines the updater started, and the programs they
 	// wait for (launchctl, lsregister), so a test can wait for them.
@@ -337,7 +341,7 @@ func New(o Options) *Updater {
 			}
 		}
 	}
-	return &Updater{o: o, state: state.Dir{Base: o.IndexBase, Getenv: o.Getenv}, log: o.Log, st: status{State: "idle"},
+	return &Updater{o: o, state: state.Dir{Base: o.IndexBase, Getenv: o.Getenv, Log: o.Log}, log: o.Log, st: status{State: "idle"},
 		stop: make(chan struct{}), infer: map[string]string{}}
 }
 
@@ -1161,6 +1165,10 @@ type Status struct {
 	// RollbackFailed: Error is why Roll back failed, which the page says
 	// beside Roll back, and the sidebar as Roll back failed.
 	RollbackFailed bool `json:"rollbackFailed,omitempty"`
+	// AutoHeld: install is set to auto, and no update is installed by
+	// itself because updates/rolled-back.json cannot be read; it says so
+	// and what to do.
+	AutoHeld *string `json:"autoHeld,omitempty"`
 	// Deployment: a hosted deployment that updates itself (deployment.go).
 	Deployment bool `json:"deployment,omitempty"`
 	// AdminsOnly: the person asking may not update this Studio; Reason says
@@ -1219,6 +1227,11 @@ func (u *Updater) status() Status {
 		s.CommandNote = strp("This copy was installed from " + what + ", so it does not update itself. To update, run " + these + " in a terminal, then quit and reopen ACTIVATE Studio:")
 	}
 	s.RollbackFailed = u.rollbackErr != nil && u.st.Error == u.rollbackErr && u.st.State == "error"
+	if s.CanInstall && pol.Install == "auto" {
+		if why := u.rollbackUnread(); why != "" {
+			s.AutoHeld = strp("Version " + rel.Tag + " is not installed by itself: updates/rolled-back.json, which says which version was rolled back from, cannot be read (" + why + "). Update now installs it and removes that file, and updates install by themselves again after.")
+		}
+	}
 	if s.Error == nil {
 		s.Error = u.rollback
 	}
@@ -2449,6 +2462,26 @@ func (u *Updater) startCheck() chan struct{} {
 	return c
 }
 
+// rollbackUnread is why updates/rolled-back.json, there, cannot be read
+// ("it is empty", "it is not JSON", or the error), "" where it can or is
+// not there. The launcher writes it with a plain redirect, so an empty one
+// is likely after a full disk or a stop half way.
+func (u *Updater) rollbackUnread() string {
+	b, err := os.ReadFile(u.inUpdates("rolled-back.json"))
+	var v map[string]any
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return ""
+	case err != nil:
+		return plain(err)
+	case len(bytes.TrimSpace(b)) == 0:
+		return "it is empty"
+	case json.Unmarshal(b, &v) != nil || v == nil:
+		return "it is not JSON"
+	}
+	return ""
+}
+
 // autoInstall: with install set to auto, a verified update waits until the
 // Studio has been idle (no chat answering, no indexing) for Timings.Idle.
 func (u *Updater) autoInstall() {
@@ -2466,6 +2499,16 @@ func (u *Updater) autoInstall() {
 	rel := *relp
 	var back struct {
 		From string `json:"from"`
+	}
+	if why := u.rollbackUnread(); why != "" {
+		// The version rolled back from cannot be known, so none is
+		// installed by itself until it can (Settings, Updates says so).
+		if !u.backUnread {
+			u.backUnread = true
+			u.log("update: no update is installed by itself, since updates/rolled-back.json, which says the version rolled back from, cannot be read: " + why)
+		}
+		u.mu.Unlock()
+		return
 	}
 	if readJSON(u.inUpdates("rolled-back.json"), &back) && back.From == rel.Tag {
 		u.mu.Unlock()
