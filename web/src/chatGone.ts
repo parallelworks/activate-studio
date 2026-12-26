@@ -29,10 +29,10 @@ export function chatGoneFromList(): void {
  *  a new chat of the person's (server-go chat/gonekept.go), by the chat
  *  stream or by the chat's piko session (chat/pwcodegonechat.go): detail
  *  is the chat it was sent to (from), the new chat (to) and what the
- *  Studio said. */
+ *  Studio said, with the words of the message where the page has them. */
 export const KEPT_IN_EVENT = 'ade:chat-kept-in'
 
-export type KeptIn = { from?: string; to: string; said: string }
+export type KeptIn = { from?: string; to: string; said: string; /** The kept message's words, where the page knows them. */ text?: string }
 
 /** Said when another message is kept in a chat the page has open already
  *  (detail: its conversationId), so its view reads the chat again and

@@ -128,7 +128,8 @@ pwClient.use({
     const kept = typeof p?.keptIn === 'string' && !!p.keptIn && typeof p.detail === 'string' && !!p.detail
     send?.answered(false, kept || p?.detail === CHAT_GONE ? { status: response.status, body: await response.clone().text() } : undefined)
     if (kept) {
-      const detail: KeptIn = { from, to: p!.keptIn as string, said: p!.detail as string }
+      const sent = await request.clone().json().catch(() => null) as { text?: unknown } | null
+      const detail: KeptIn = { from, to: p!.keptIn as string, said: p!.detail as string, ...(typeof sent?.text === 'string' ? { text: sent.text } : {}) }
       window.dispatchEvent(new CustomEvent(KEPT_IN_EVENT, { detail }))
     }
     return undefined

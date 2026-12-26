@@ -37,7 +37,7 @@ import { KEPT_MORE_EVENT } from '../chatGone'
 import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
-import { DO_NOT_SEND, PIKO_STARTING, endWait, usePikoStarting, usePikoStartingWhile, watchStart } from './pikoStarting'
+import { DO_NOT_SEND, PIKO_STARTING, endWait, notSentAsNotRunning, usePikoStarting, usePikoStartingWhile, watchStart } from './pikoStarting'
 import { heldWhile, useHeldSends } from './session/heldSends'
 import { canRestart, RestartPWCode } from './platform'
 import { ofMachine, useRefused } from './refused'
@@ -59,6 +59,8 @@ import { UsageLimitWait } from './session/UsageLimitWait'
 import { useAwayRecap } from './session/useAwayRecap'
 import { type KeptImages, useComposerImages } from './session/useComposerImages'
 import { useFirstMessage } from './session/useFirstMessage'
+import { sendWhenOpen } from './firstMessage'
+import { chatRead } from './useChatLink'
 import { useQueuedToSession } from './session/queuedToSession'
 import { useTakeHandedBack } from './session/useTakeHandedBack'
 import { type StopNote, type StoppedTurn, stoppedTurnsOf, useKeptRecall, useStopHold, useStopSeen, withStopped } from './session/stoppedTurns'
@@ -121,12 +123,12 @@ export function PWCodeSession(props: PWCodeSessionProps) {
  * what the chat's record holds, the line that says piko is gone (with
  * Install piko where the offer has it), and the composer with what was
  * typed in it, kept by the session's draft key. Nothing is sent to piko
- * and nothing reconnects; a send leaves the words in the box and asks
- * the session once more, and the chat goes on where it answers. The
- * pictures that were to go with the words are shown under the line, kept
- * to go with them. The chat's menu stays, where the Studio can answer the
- * chat instead. `asking`: the same, without the line, while the session is
- * asked whether it answers.
+ * and nothing reconnects; a send asks the session once more: where it
+ * answers, the chat goes on and the words go as its view opens, else they
+ * stay in the box. The pictures that were to go with the words are shown
+ * under the line, kept to go with them. The chat's menu stays, where the
+ * Studio can answer the chat instead. `asking`: the same, without the
+ * line, while the session is asked whether it answers.
  */
 function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offer, asking }: PWCodeSessionProps & { offer: PikoOffer | null; asking: boolean }) {
   const { record } = useChatMessages(conversationId)
@@ -140,7 +142,16 @@ function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offe
           foldEveryRun
           messages={messages}
           streamingMessage={null}
-          onSend={() => { if (!asking) void askPiko(sessionId, conversationId, true); return false }}
+          onSend={async (text: string) => {
+            if (asking) return false
+            // pw back before the offer says so: the session answers, and
+            // the words go as its view opens. With pictures kept, they stay
+            // with them in the box, to go together.
+            const now = await askPiko(sessionId, conversationId, true)
+            if (now !== 'answers' || !conversationId || kept.images.length > 0) return false
+            sendWhenOpen(conversationId, text)
+            return true
+          }}
           label="piko session"
           flush
           workingIndicator={false}
@@ -270,7 +281,13 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
     if (!reads) setRecord(cachedChat(conversationId))
     if (!conversationId) return
     let gone = false
-    readChat(conversationId).then(c => { if (!gone) setRecord(c) }, () => {})
+    readChat(conversationId).then(c => {
+      if (gone) return
+      setRecord(c)
+      // Read anew for a change made here: the chat's link (its tools
+      // note) follows.
+      if (reads) chatRead(conversationId, c)
+    }, () => {})
     return () => { gone = true }
   }, [conversationId, reads])
   // The record changed on the server (a message sent from here): read anew.
@@ -497,11 +514,19 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // is named sent again (by its Retry, or from the box with its words), and
   // one marked not sent since the record was read shows. It is read anew
   // after each, and as each turn ends.
+  // A notice that an earlier message was not sent as piko was not running
+  // goes once one sent from here does.
+  const saidNow = useRef({ notice: notice?.text, note })
+  saidNow.current = { notice: notice?.text, note }
   const send = useCallback(async (text: string) => {
     const took = await sendHeld(text)
-    if (took) reread()
+    if (took) {
+      reread()
+      if (notSentAsNotRunning(saidNow.current.notice)) dismissNotice()
+      if (notSentAsNotRunning(saidNow.current.note)) setNote('')
+    }
     return took
-  }, [sendHeld, reread])
+  }, [sendHeld, reread, dismissNotice])
   // What the chat queued while its first reply runs goes first, in order
   // (queuedToSession.ts); then what is sent from here.
   const sendInOrder = useQueuedToSession({ conversationId, open: !!detail && !!transcript && !state.disabled && pending === undefined, send, putBack, holdsImages: composerImages.images.length > 0, notify })

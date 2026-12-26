@@ -5,6 +5,7 @@ import { StudioToolsSetup } from '../components/StudioToolsSetup'
 import { autoSetupWaits } from '../components/studioTools'
 import { MachineLabel } from '../components/MachineLabel'
 import { PWCodeHeldNote } from './HeldNote'
+import { usePikoSaid } from './pikoGoneMark'
 
 const SEEN = 'ade-pwcode-tools-note-seen'
 
@@ -40,7 +41,10 @@ function ToolsLine({ conversationId, link }: { conversationId: string; link: Cha
   const [open, setOpen] = useState(() => (autoSetupWaits(conversationId) ? conversationId : ''))
   useEffect(() => { if (autoSetupWaits(conversationId)) setOpen(conversationId) }, [conversationId])
   useEffect(() => { setHidden(!!link.relay && seen(conversationId)) }, [conversationId, link.relay])
-  if (hidden) return null
+  // piko gone from this computer: the chat's line says so, with Install,
+  // and the tools, which no piko takes now, say nothing more.
+  const gone = usePikoSaid(link.session ?? '', conversationId) === 'gone'
+  if (hidden || gone) return null
   if (!link.relay) {
     if (!link.toolsError) return null
     if (link.continued && link.picked) {

@@ -99,3 +99,18 @@ export async function endWait(machine: string, session: string): Promise<void> {
 /** The notice's words, and its button. */
 export const PIKO_STARTING = 'piko is starting. What you send goes as soon as it runs.'
 export const DO_NOT_SEND = 'Do not send'
+
+// The server's words for a message not sent as piko was not running
+// (server-go chat, pwcodesendstart.go): each speaks of that message alone.
+const NOT_RUNNING = [
+  /^Not sent: the wait for piko to start was ended\.$/,
+  /^piko did not start within \S+, so this was not sent\./,
+  /^piko did not start on this computer, so this was not sent\./,
+  /^piko started and stopped again before it took this message, so it was not sent\.$/,
+]
+
+/** Whether a notice says a message was not sent as piko was not running:
+ *  once a later message goes, it says nothing true any more. */
+export function notSentAsNotRunning(text: unknown): boolean {
+  return typeof text === 'string' && NOT_RUNNING.some(r => r.test(text))
+}

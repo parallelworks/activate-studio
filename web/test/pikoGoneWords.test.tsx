@@ -6,6 +6,8 @@ import { SteerBridge } from '../src/views/SteerBridge'
 import { forgetChat } from '../src/chatRecord'
 import { PIKO_OFFER_EVENT, readPikoOffer } from '../src/pwcode/pikoOffer'
 import { forgetPikoGone, markPikoGone, pikoGoneImages } from '../src/pwcode/pikoGoneMark'
+import { useChatLink } from '../src/pwcode/useChatLink'
+import { PWCodeToolsNote } from '../src/pwcode/ToolsNote'
 
 // A message piko never got, as piko went from this computer while the chat
 // was open: the server refuses it with pikoGone, the chat shows the line,
@@ -35,12 +37,18 @@ let gotImages: number[]
  *  (the Studio tries to start it first). */
 let gone: boolean | 'plain'
 let late: number
+/** The session's own read says piko is gone too, while gone (as the
+ *  server does once its start found pw nowhere). */
+let readGone: boolean
+/** Why the chat's session lacks the Studio's tools, as the chat's record
+ *  keeps it (none: ''). */
+let toolsError: string
 let offer: Record<string, unknown>
 /** The session: idle, or running the chat's first reply. */
 let running: boolean
 
 function studio() {
-  got = []; gotImages = []; gone = false; late = 150; offer = MISSING; running = false
+  got = []; gotImages = []; gone = false; readGone = false; toolsError = ''; late = 150; offer = MISSING; running = false
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': status < 400 ? 'application/json' : 'application/problem+json' } })
@@ -58,7 +66,7 @@ function studio() {
       case '/api/piko/offer': return json(offer)
       case '/api/chat/steer': return json(body.withdraw ? { withdrawn: false } : { queued: true })
       case '/api/code/sessions': return json({ machines: [machine], sessions: [{ ...detail, history: undefined, messageCount: 1 }] })
-      case '/api/code/machines/studio/sessions/s1': return json(detail)
+      case '/api/code/machines/studio/sessions/s1': return gone && readGone ? json({ title: 'Service Unavailable', status: 503, detail: GONE, pikoGone: true }, 503) : json(detail)
       case '/api/code/machines/studio/sessions/s1/transcript': return json({ tail: detail, from: 0, total: detail.history.length })
       case '/api/code/machines/studio/sessions/s1/messages':
         if (gone) return refused()
@@ -70,7 +78,7 @@ function studio() {
         got.push(String(body.text))
         gotImages.push((body.images as unknown[] | undefined)?.length ?? 0)
         return json({ delivered: true, id: `n${got.length}` })
-      case '/api/chat/conversations/c1': return json({ id: 'c1', title: 't', pwcode: { session: 's1' }, messages: [] })
+      case '/api/chat/conversations/c1': return json({ id: 'c1', title: 't', pwcode: { session: 's1', ...(toolsError ? { toolsError } : {}) }, messages: [] })
       case '/api/code/machines/studio/sessions/s1/images': return json({ path: '/cache/s1/image-1.png' })
       case '/api/code/machines/studio/sessions/s1/palette': return json({ commands: [{ name: 'help' }], prompts: [], notListed: [] })
       default: return json({})
@@ -103,11 +111,16 @@ function makeAdapter() {
 type Chat = ReturnType<typeof useChat>
 let chat: Chat
 function Grab() { chat = useChat(); return null }
+/** The chat's notes, as the chat page gives them: its tools line. */
+function Notes() {
+  const { link } = useChatLink('c1')
+  return link ? <PWCodeToolsNote conversationId="c1" link={link} /> : null
+}
 function Page({ view }: { view: boolean }) {
   return <>
     <Grab />
     <SteerBridge />
-    {view && <PWCodeSession conversationId="c1" machine="studio" sessionId="s1" username="alex" />}
+    {view && <PWCodeSession conversationId="c1" machine="studio" sessionId="s1" username="alex" notes={<Notes />} />}
   </>
 }
 let page: ReturnType<typeof render>
@@ -187,6 +200,65 @@ describe('a message refused as piko is gone from this computer', () => {
     await send('And the shipment notes?')
     await lineWith('And the shipment notes?')
     await backAndSent('And the shipment notes?')
+  }, 20000)
+
+  // pw back on this computer before the page reads the offer again: Enter
+  // under the line asks the session, which answers, and the words go then,
+  // once, as the session's view opens (not only on a second Enter).
+  it('sent from under the line once pw is back, before the offer says so, goes once as piko answers', async () => {
+    await chatOpen()
+    await sessionView()
+    gone = true
+    await send('the words after pw')
+    await lineWith('the words after pw')
+    gone = false
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    await waitFor(() => expect(got).toContain('the words after pw'), { timeout: 5000 })
+    await settle(500)
+    expect(got.filter(t => t === 'the words after pw')).toHaveLength(1)
+    expect(goneSaid()).toBe(0)
+    expect(box().value).toBe('')
+  }, 20000)
+
+  // The line says piko is gone, with Install: a note on the session's
+  // tools, which no piko can take now, is not beside it (one the Studio
+  // kept from a check just before the refusal).
+  it('shows the line without a note on the session\'s tools', async () => {
+    await chatOpen()
+    await sessionView()
+    gone = true
+    toolsError = 'piko did not answer: piko daemon unreachable: ENOENT'
+    await send('the pump curve')
+    await lineWith('the pump curve')
+    await settle(300)
+    expect(document.body.textContent).not.toContain("does not have the Studio's tools")
+  }, 20000)
+
+  // A note on the tools the next message's check cleared goes as that
+  // message is answered, not only once the chat is opened again.
+  it('a note on the session\'s tools that the next message cleared goes with it', async () => {
+    toolsError = 'piko did not answer: piko daemon unreachable: ENOENT'
+    await chatOpen()
+    await sessionView()
+    expect(await screen.findByText(/does not have the Studio's tools/, {}, { timeout: 5000 })).toBeInTheDocument()
+    toolsError = ''
+    await send('and the valve sizes?')
+    await waitFor(() => expect(got).toContain('and the valve sizes?'), { timeout: 5000 })
+    await waitFor(() => expect(screen.queryByText(/does not have the Studio's tools/)).toBeNull(), { timeout: 5000 })
+  }, 20000)
+
+  // Still gone: the words stay in the box under the line, as before.
+  it('sent from under the line while piko is still gone, stays in the box', async () => {
+    await chatOpen()
+    await sessionView()
+    gone = true
+    await send('still not there')
+    await lineWith('still not there')
+    readGone = true
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    await settle(800)
+    await lineWith('still not there')
+    expect(got).toEqual([])
   }, 20000)
 
   it('is in the box where the refusal comes at once, as where it comes late', async () => {
