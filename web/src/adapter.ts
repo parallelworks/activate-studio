@@ -189,7 +189,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
   // The second the Studio answered: a reply to this message stored at or
   // after it is this stream's (storedReply).
   const since = Date.parse(res.headers?.get('Date') ?? '')
-  if (!res.ok || !res.body) throw new Error(await streamRefusal(res))
+  if (!res.ok || !res.body) throw new Error(await streamRefusal(res, req.conversationId))
   // The Studio keeps the message from here, sent or not.
   if (fromStart) {
     const last = [...req.messages].reverse().find(m => m.role === 'user')
@@ -723,14 +723,28 @@ export function createStudioAdapter(): ChatAdapter {
   }
 }
 
+/** Said when a message sent to a chat the Studio no longer has was kept in
+ *  a new chat of the person's (server-go chat/gonekept.go): detail is the
+ *  chat it was sent to (from), the new chat (to) and what the Studio said. */
+export const KEPT_IN_EVENT = 'ade:chat-kept-in'
+
+export type KeptIn = { from?: string; to: string; said: string }
+
 /** What a stream the Studio did not open says: a refusal by the shared
- *  library's folder permissions in its own words, which say what to do;
- *  anything else as it always did. */
-async function streamRefusal(res: Response): Promise<string> {
+ *  library's folder permissions in its own words, which say what to do; a
+ *  message to a chat no longer there, kept in a new chat, in the Studio's
+ *  words, said with KEPT_IN_EVENT so the page opens that chat; anything
+ *  else as it always did. */
+async function streamRefusal(res: Response, conversationId?: string): Promise<string> {
   const text = await res.text().catch(() => '')
   try {
-    const b = JSON.parse(text) as { error?: unknown; folderPermissions?: unknown } | null
+    const b = JSON.parse(text) as { error?: unknown; folderPermissions?: unknown; keptIn?: unknown } | null
     if (b?.folderPermissions === true && typeof b.error === 'string' && b.error) return b.error
+    if (res.status === 404 && typeof b?.keptIn === 'string' && b.keptIn && typeof b.error === 'string' && b.error) {
+      const detail: KeptIn = { from: conversationId, to: b.keptIn, said: b.error }
+      window.dispatchEvent(new CustomEvent(KEPT_IN_EVENT, { detail }))
+      return b.error
+    }
   } catch { /* not JSON */ }
   return `chat stream: ${res.status} ${text}`
 }

@@ -213,7 +213,14 @@ func TestARelayedChatIsOnlyItsOwners(t *testing.T) {
 		r := auth.WithUser(httptest.NewRequest(http.MethodPost, "/api/chat/stream", strings.NewReader(body)), &auth.User{ID: "bob", Username: "bob"})
 		r.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
-		if err := m.stream(rec, r); !errors.As(err, &ae) || ae.Status != want {
+		// Not found, it is answered with the new chat of bob's it is kept
+		// in (gonekept.go).
+		err := m.stream(rec, r)
+		code := rec.Code
+		if errors.As(err, &ae) {
+			code = ae.Status
+		}
+		if code != want || want == http.StatusNotFound && !strings.Contains(rec.Body.String(), `"keptIn"`) {
 			t.Errorf("bob's message to %s: want %d, got %v (%d %s)", chat, want, err, rec.Code, rec.Body.String())
 		}
 	}
