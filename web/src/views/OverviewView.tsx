@@ -98,6 +98,9 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
   // it: a refusal of the shared library's folder permissions (on, or not
   // known). Nothing is left loading then; any other error is as before.
   const [refused, setRefused] = useState<string | null>(null)
+  // The counts' own refusal: the tiles and Storage by file type follow the
+  // counts alone, loading until they answer, whatever the lists were told.
+  const [countsRefused, setCountsRefused] = useState(false)
   // What the page says before anything is asked for, where its lists and
   // the meaning map read the shared library and its folder permissions
   // close them: the same as a refusal would, naming both.
@@ -106,11 +109,15 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
   useEffect(() => {
     let live = true
     const keep = <T,>(set: (v: T) => void) => (v: T) => { if (live) set(v) }
-    setStats(null); setLargest(null); setRecent(null); setLoading(true); setRefused(null)
+    setStats(null); setLargest(null); setRecent(null); setLoading(true); setRefused(null); setCountsRefused(false)
     const refusal = (status: number, said: unknown, folders: unknown) => {
-      if (live && folders === true && (status === 403 || status === 503) && typeof said === 'string' && said) setRefused(said)
+      const is = live && folders === true && (status === 403 || status === 503) && typeof said === 'string' && !!said
+      if (is) setRefused(said)
+      return is
     }
-    api.stats().then(keep(setStats)).catch((e: { status?: number; message?: string; folderPermissions?: boolean }) => refusal(e.status ?? 0, e.message, e.folderPermissions)).finally(() => {
+    api.stats().then(keep(setStats)).catch((e: { status?: number; message?: string; folderPermissions?: boolean }) => {
+      if (refusal(e.status ?? 0, e.message, e.folderPermissions)) setCountsRefused(true)
+    }).finally(() => {
       if (!live) return
       setLoading(false)
       setUpdatedAt(Date.now())
@@ -197,9 +204,9 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
         </section>
       )}
       <StatTileGroup>
-        <StatTile value={refused && !stats ? 'n/a' : stats?.files ?? 0} loading={!stats && !refused} label="files indexed" />
-        <StatTile value={refused && !stats ? 'n/a' : stats?.dirs ?? 0} loading={!stats && !refused} label="directories" />
-        <StatTile value={refused && !stats ? 'n/a' : stats?.totalBytes ? fmtBytes(stats.totalBytes) : 0} loading={!stats && !refused} label="corpus size" />
+        <StatTile value={countsRefused && !stats ? 'n/a' : stats?.files ?? 0} loading={!stats && !countsRefused} label="files indexed" />
+        <StatTile value={countsRefused && !stats ? 'n/a' : stats?.dirs ?? 0} loading={!stats && !countsRefused} label="directories" />
+        <StatTile value={countsRefused && !stats ? 'n/a' : stats?.totalBytes ? fmtBytes(stats.totalBytes) : 0} loading={!stats && !countsRefused} label="corpus size" />
         <StatTile
           value={<span title={ix.detail ?? undefined}>{ix.running ? (phaseLine(idx?.job) ?? 'indexing') : ix.tone === 'success' ? 'healthy' : ix.tone === 'muted' ? 'not built' : 'attention'}</span>}
           label={ix.running ? 'indexing now' : `index · sync ${ago(idx?.lastSweepAt ?? null)}`}
@@ -256,6 +263,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
               </div>
             ))}
           </div>
+          {countsRefused && !stats && <p className="muted pad">Not available.</p>}
         </section>
 
         <section className="card ov-list">
