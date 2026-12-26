@@ -107,15 +107,19 @@ func leftOutNote(r *http.Request, scope []string) string {
 }
 
 // sessionClosedNote is what a session made for r's chat is told, in its
-// own instructions, of the shared library left out: it stays so for the
-// session's life, which ends with the chat should the setting change. ""
-// where r is not closed.
+// own instructions, of the shared library left out, "" where r is not
+// closed. The session may be used again after the setting has gone off, so
+// it says the library is left out for now, and that a Studio tool that
+// answers from it means it may be used (the assistant's own prompt is made
+// for each message: leftOutNote).
 func sessionClosedNote(r *http.Request) string {
-	var scope []string
-	if readsNoLibrary(r) {
-		scope = []string{noLibrary}
+	if sharedClosed(r) == nil {
+		return ""
 	}
-	return leftOutNote(r, scope)
+	if readsNoLibrary(r) {
+		return "\n\n" + sessionNoLibrarySaid
+	}
+	return "\n\n" + sessionLeftOutSaid
 }
 
 // saidScope is the chat's scope as the person chose it, for what a session
@@ -140,6 +144,10 @@ const (
 	noLibraryTool     = "this chat reads no library: the shared library is left out while it follows its folders' permissions, and no other library is chosen"
 	noLibrarySaid     = "No library is open in this conversation: the shared library follows its folders' permissions (Preview) and is left out, and no other library of the person's is chosen. There are no library tools here. Answer from what you know, and where a question needs a library's files, say that this chat reads none."
 	sharedLeftOutSaid = "The shared library follows its folders' permissions (Preview) and is left out of this conversation: nothing in it is searched or read here, and its files are not named. Never guess at what it holds."
+
+	// What a session is told, for as long as it lasts (sessionClosedNote).
+	sessionNoLibrarySaid = "No library was open in this chat when this session began: the shared library follows its folders' permissions (Preview) and is left out for now, and no other library of the person's was chosen, so this session has no library tools. Answer from what you know, and where a question needs a library's files, say that this session reads none. Do not guess at what the shared library holds."
+	sessionLeftOutSaid   = "The shared library follows its folders' permissions (Preview) and is left out of this chat for now: a Studio tool that may not read it says so, and its files are not named. Do not guess at what it holds. Where a Studio tool answers from it, the setting has changed, and what it gives may be used."
 )
 
 // closedTurn is why a message is refused where r is closed to the shared
@@ -204,19 +212,17 @@ const (
 )
 
 // closedSince is when a closed chat must have begun to go on: the start
-// that first put the folder permissions in use (app.FolderInUse), where it
-// was before this one; else this Studio's start. A request is closed only
-// where the setting is on or not known, as it has been since this start,
-// so a chat begun since never read the library as it was; one begun
-// between the choice and the start that put it in use did, and counts as
-// before. Not known when the permissions came into use, this start is the
-// line.
+// that first put the folder permissions in use (app.FolderInUse), alone
+// where it is known, since a start with its clock set back does not move
+// it; else this Studio's start. A request is closed only where the setting
+// is on or not known, as it has been since this start, so a chat begun
+// since never read the library as it was; one begun between the choice and
+// the start that put it in use did, and counts as before.
 func (m *Module) closedSince() time.Time {
-	since := m.startedAt
-	if t, err := time.Parse(time.RFC3339Nano, m.A.FolderInUse()); err == nil && t.Before(since) {
-		since = t
+	if t, err := time.Parse(time.RFC3339Nano, m.A.FolderInUse()); err == nil {
+		return t
 	}
-	return since
+	return m.startedAt
 }
 
 // chatBegan is the earliest time c says of itself: its making and its

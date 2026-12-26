@@ -10,7 +10,7 @@ import (
 )
 
 // TestInUseIsTheFirstStartThatPutsItInUse: the choice's inUse is when the
-// first start to put the folders' permissions in use began. Saved on, it is
+// first start to put the folders' permissions in use began (app.StartedAt). Saved on, it is
 // not yet in use, and the Studio that saved it does not say so; the next
 // start sets it, the start after and Check again keep it (a rebuild for
 // the library moved too: TestAMovedLibrary), off clears it, and on again
@@ -26,7 +26,8 @@ func TestInUseIsTheFirstStartThatPutsItInUse(t *testing.T) {
 	h := g.boot(f.kb)
 	first := readAccess(t, f.base).InUse
 	at, err := time.Parse(time.RFC3339Nano, first)
-	if h.a.FolderState() != app.FoldersOn || err != nil || at.Before(before.Truncate(time.Millisecond)) || h.a.FolderInUse() != first {
+	// This process's start, not when its index work began.
+	if h.a.FolderState() != app.FoldersOn || err != nil || at.Before(before.Truncate(time.Millisecond)) || h.a.FolderInUse() != first || !at.Equal(h.a.StartedAt()) {
 		t.Fatalf("the start that put it in use: %v %q %q %v", h.a.FolderState(), first, h.a.FolderInUse(), err)
 	}
 	// Started again, and checked again: in use since as before.

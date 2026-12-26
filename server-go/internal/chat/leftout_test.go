@@ -100,9 +100,6 @@ func newClosedBed(t *testing.T) *closedBed {
 // began then, so this one began then or after.
 func (b *closedBed) turnedOn(at time.Time) {
 	b.m.A.SetFolderInUse(at.UTC().Format(time.RFC3339Nano))
-	if at.After(b.m.startedAt) {
-		b.m.startedAt = at
-	}
 	b.m.A.SetFolderState(app.FoldersOn)
 }
 
@@ -382,7 +379,8 @@ func TestAMessageAboutTheSharedLibraryAloneIsRefused(t *testing.T) {
 func TestAChatFromBeforeDoesNotGoOn(t *testing.T) {
 	b := newClosedBed(t)
 	old := b.chat()
-	b.turnedOn(time.Now().Add(time.Second))
+	on := time.Now().Add(time.Second)
+	b.turnedOn(on)
 	time.Sleep(1100 * time.Millisecond)
 	fresh := b.chat()
 	b.gw.load([]reply{text("Answered.")})
@@ -397,7 +395,9 @@ func TestAChatFromBeforeDoesNotGoOn(t *testing.T) {
 	if st != 200 || !strings.Contains(sse, "Answered.") {
 		t.Errorf("a chat made since: %d %s", st, sse)
 	}
+	// Not known when, with this start between the two chats.
 	b.m.A.SetFolderInUse("")
+	b.m.startedAt = on.Truncate(time.Millisecond)
 	if why := b.m.fromBefore(b.closedReq(), b.m.Conv.Get(fresh)); why != "" {
 		t.Errorf("not known when, a chat begun since this start: %q", why)
 	}
@@ -473,6 +473,28 @@ func TestNotKnownWithNoRecordOfWhenAChatBegunSinceGoesOn(t *testing.T) {
 	}
 }
 
+// TestWhenItCameIntoUseIsTheLineAlone: known, the time the folder
+// permissions came into use is the line by itself, not the earlier of it
+// and this start, so a start with its clock set back does not let a chat
+// begun before that time go on.
+func TestWhenItCameIntoUseIsTheLineAlone(t *testing.T) {
+	b := newClosedBed(t)
+	b.m.startedAt = time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	before := b.chat()
+	time.Sleep(5 * time.Millisecond)
+	b.turnedOn(time.Now())
+	time.Sleep(5 * time.Millisecond)
+	st, sse := b.send(t, "/api/chat/stream", message(before, "And the budgets?", map[string]any{"library": "desktop"}))
+	if st != 200 || !strings.Contains(sse, chatFromBefore) {
+		t.Errorf("a chat begun after this start but before it came into use: %d %s", st, sse)
+	}
+	b.gw.load([]reply{text("Answered.")})
+	st, sse = b.send(t, "/api/chat/stream", message(b.chat(), "And the budgets?", map[string]any{"library": "desktop"}))
+	if st != 200 || !strings.Contains(sse, "Answered.") {
+		t.Errorf("a chat begun since: %d %s", st, sse)
+	}
+}
+
 // TestTheAgentsToolsAreRefusedWhileClosed: sessions and tasks delegated
 // before may work in the shared library's folders, so their lists, their
 // results and what moves them on are refused on a closed call, an
@@ -499,18 +521,21 @@ func TestTheAgentsToolsAreRefusedWhileClosed(t *testing.T) {
 // TestPikoIsToldInItsInstructionsNotInThePersonsMessage: a piko session
 // made for a closed chat is told in its own instructions that the shared
 // library is left out (sessionClosedNote, in pwcodeSession's prompt, a
-// relayed session's instructions and a harness's first message), as it
-// stays for the session's life; what goes with the person's message says
+// relayed session's instructions and a harness's first message), worded
+// to stay true for the session's life, the setting off again included;
+// what goes with the person's message says
 // only a scope the person set, as before, less the shared library. (On a
 // Studio with sign-in only, where piko works in the person's own folder:
 // the bed's walk shows the message as the person wrote it.)
 func TestPikoIsToldInItsInstructionsNotInThePersonsMessage(t *testing.T) {
 	b := newClosedBed(t)
 	none := withNoLibrary(b.closedReq(), []string{noLibrary})
-	if got := sessionClosedNote(none); got != "\n\n"+noLibrarySaid {
+	if got := sessionClosedNote(none); got != "\n\n"+sessionNoLibrarySaid {
 		t.Errorf("no library: %q", got)
 	}
-	if got := sessionClosedNote(b.closedReq()); got != "\n\n"+sharedLeftOutSaid {
+	// It stays true after the setting goes off and the session is used
+	// again: left out for now, and a tool that answers from it may be used.
+	if got := sessionClosedNote(b.closedReq()); got != "\n\n"+sessionLeftOutSaid || !strings.Contains(got, "for now") || !strings.Contains(got, "the setting has changed") || strings.Contains(got, "Never") {
 		t.Errorf("other libraries: %q", got)
 	}
 	if got := sessionClosedNote(httptest.NewRequest("POST", "/", nil)); got != "" {

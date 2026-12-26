@@ -248,6 +248,52 @@ func TestAMovedLibrary(t *testing.T) {
 			t.Fatalf("another library: %v %+v", h.a.FolderState(), h.accessView())
 		}
 	})
+	// Started with another KB_ROOT, the library open to everyone: the
+	// folders' permissions, back with their folder, are in use from the
+	// start that puts them in use again, never from before the time it
+	// was open. Back at the same place, and moved with the move confirmed.
+	openMeanwhile := func(t *testing.T, g *fixture, top string) string {
+		t.Helper()
+		first := g.a.FolderInUse()
+		other := filepath.Join(top, "other")
+		write(t, filepath.Join(other, "o.md"), "o\n")
+		h := g.boot(other).settled()
+		if h.a.FolderState() != app.FoldersOff || readAccess(t, h.base).InUse != "" || h.a.FolderInUse() != "" {
+			t.Fatalf("another KB_ROOT, open: %v %q %q", h.a.FolderState(), readAccess(t, h.base).InUse, h.a.FolderInUse())
+		}
+		return first
+	}
+	inUseAgain := func(t *testing.T, k *fixture, first string) {
+		t.Helper()
+		got := readAccess(t, k.base).InUse
+		if k.a.FolderState() != app.FoldersOn || got == "" || got <= first || k.a.FolderInUse() != got || got != k.ix.processStart() {
+			t.Errorf("in use again: %v %q (first %q, this start %q)", k.a.FolderState(), got, first, k.ix.processStart())
+		}
+	}
+	t.Run("another KB_ROOT, then back", func(t *testing.T) {
+		g, top, _ := setup(t)
+		first := openMeanwhile(t, g, top)
+		inUseAgain(t, g.boot(g.kb).settled(), first)
+	})
+	t.Run("another KB_ROOT, then the library moved", func(t *testing.T) {
+		g, top, _ := setup(t)
+		first := openMeanwhile(t, g, top)
+		os.Rename(filepath.Join(top, "vol1"), filepath.Join(top, "vol2"))
+		os.Remove(filepath.Join(top, "by"))
+		os.Symlink(filepath.Join(top, "vol2"), filepath.Join(top, "by"))
+		h := g.boot(g.kb).settled()
+		if h.a.FolderState() != app.FoldersNotKnown {
+			t.Fatalf("moved: %v", h.a.FolderState())
+		}
+		code, body, raw := h.do("POST", "/api/index/access", map[string]any{"moved": true, "confirm": true})
+		if code != 200 {
+			t.Fatalf("%d %s", code, raw)
+		}
+		if j := h.finished(int(body["job"].(map[string]any)["id"].(float64))); j.State != "done" {
+			t.Fatal(*j.Error)
+		}
+		inUseAgain(t, h.boot(h.kb).settled(), first)
+	})
 }
 
 // The choice lost, and the library renamed with KB_ROOT: its record is
