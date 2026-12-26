@@ -1168,7 +1168,7 @@ func (ix *Indexer) accessAnswer() *accessView {
 	case ix.unknown != "":
 		v.State, v.Unknown = "notKnown", ix.unknown
 		v.Closed = ix.treesOf(a)
-		v.Unread = !ix.inUse.Chosen && !ix.inUse.Lost && !ix.inUse.Required
+		v.Unread = !ix.inUse.Chosen && !ix.inUse.Lost && (!ix.inUse.Required || ix.choiceThere() != nil)
 		v.Lost, v.MovedFrom, v.PlaceMissing, v.Rebuild = ix.inUse.Lost, ix.inUse.MovedFrom, ix.inUse.PlaceMissing, ix.inUse.Rebuild
 		v.CanTurnOn = ix.onWhileNotKnown()
 	case ix.protected:
@@ -1309,8 +1309,37 @@ type accessView struct {
 // there is no choice to go by: the launch asks for it and it was never
 // chosen, or the choice was lost with INDEX_BASE. The tree a lost choice's
 // record names is removed once the new one is in use.
+// Never over a choice that is there: only where there is no file
+// (choiceThere).
 func (ix *Indexer) onWhileNotKnown() bool {
-	return !ix.inUse.Chosen && (ix.inUse.Required || ix.inUse.Lost)
+	return !ix.inUse.Chosen && (ix.inUse.Required || ix.inUse.Lost) && ix.choiceThere() == nil
+}
+
+// choiceThere is why turning it on would write over a choice that is
+// there (INDEX_BASE/index-access.json): nil only where there is no file.
+// One there that cannot be read, or whose presence cannot be told, is
+// never taken as none.
+func (ix *Indexer) choiceThere() error {
+	file := filepath.Join(ix.P.IndexBase, "index-access.json")
+	bare := func(err error) error {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			return pe.Err
+		}
+		return err
+	}
+	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("whether %s is there cannot be told (%v), so turning it on, which writes it, could write over a setting that is there. Make it readable by the Studio's account, then try again", file, bare(err))
+	}
+	if _, err := os.ReadFile(file); err != nil {
+		return fmt.Errorf("%s cannot be read (%v), so turning it on, which writes it, would write over the setting there. Make it readable by the Studio's account, or remove it, then try again", file, bare(err))
+	}
+	if _, err := config.ReadIndexAccess(ix.P.IndexBase); err != nil {
+		return fmt.Errorf("%v, so turning it on, which writes it, would write over the setting there. Correct or remove it, then try again", err)
+	}
+	return fmt.Errorf("%s is there and can be read now, so turning it on would write over it. Restart the Studio so it goes by it", file)
 }
 
 type otherView struct {
@@ -2095,6 +2124,8 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 			switch why := ix.accessOffered(); {
 			case why != "":
 				return apierr.New(409, "%s", why)
+			case ix.unknown != "" && !ix.inUse.Chosen && (ix.inUse.Required || ix.inUse.Lost) && ix.choiceThere() != nil:
+				return apierr.New(409, "%s.", ix.choiceThere().Error())
 			case ix.unknown != "" && !ix.onWhileNotKnown():
 				return apierr.New(409, "Whether it is on cannot be read. Turn it off first.")
 			case isOther:

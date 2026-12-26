@@ -428,6 +428,15 @@ describe('the card when it is not known for a reason it can name', () => {
     expect(await screen.findByText(/launched asking that the library open only to the people its folder permissions allow\. An administrator turned that off here\./)).toBeInTheDocument()
   })
 
+  it('launched asking for it with a setting that cannot be read: says why, and offers no Turn it on, only Turn it off', async () => {
+    const why = '/data/index/index-access.json cannot be read: open /data/index/index-access.json: permission denied'
+    stub(() => ({ ...NK, required: true, canTurnOn: false, unread: true, unknown: why, closed: [] }))
+    card()
+    expect(await screen.findByText(new RegExp(`As the setting itself cannot be read.*${why.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn it on…' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Turn it off…' })).toBeInTheDocument()
+  })
+
   it('built again because its record of what it read is not its own, and a tree waiting for its disk', async () => {
     expect(opensNow({ ...NK, rebuild: true } as never).text).toMatch(/is being built again whole with the folders’ permissions, and is on from the start after that/)
     expect(opensNow({ ...NK, rebuild: true, on: true, moved: true } as never).text).toMatch(/^On from the next start/)
