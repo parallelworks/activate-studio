@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/extdb"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
@@ -98,4 +100,139 @@ func TestALibraryBuildChild(t *testing.T) {
 	d := f.s.Reg.AddedDef(lib["id"].(string))
 	put(t, os.Getenv("LIBAPI_CUT_SAID"), d.ID+"\n"+d.IndexRoot+"\n")
 	select {}
+}
+
+// The main library converted to GUFI's format keeps its text in its
+// shards, and words, gchunks and gvec are dropped from its db.db files.
+// The first start of this version, after an earlier one, must not take it
+// for a first build cut off: it begins no build, and does not look again.
+func TestAConvertedMainLibraryIsNotTakenForAShortIndex(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		vectors string // EXTDB_VECTORS
+		partway bool   // the write ended by a crash after its shards, every table dropped
+		record  bool   // extdb.json kept
+	}{
+		{"converted", "", false, true},
+		{"converted, EXTDB_VECTORS=0", "0", false, true},
+		{"stopped partway", "", true, true},
+		{"converted, its record gone", "", false, false},
+		{"converted with EXTDB_VECTORS=0, its record gone", "0", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.vectors == "" {
+				unsetVectorsEnv(t)
+			} else {
+				t.Setenv(ExtdbVectorsEnv, c.vectors)
+			}
+			f := newBuildFixture(t)
+			put(t, filepath.Join(f.kb, "notes", "egret.md"), "# Egret\n\nthe little egret roost count\n")
+			put(t, filepath.Join(f.kb, "plans", "budget.txt"), "the observatory budget")
+			ix := f.s.builds.ix()
+			if _, err := ix.StartBuild(); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; ix.Running(); i++ {
+				if i > 1200 {
+					t.Fatal("the build did not end")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			tree := f.a.Cfg.GufiIndex
+			f.setPreview(true)
+			if c.partway {
+				crashWriteAt(f, "kb", "filled")
+				dropStudioTables(t, tree)
+			} else {
+				if code, b := f.call("POST", "/api/extdb/kb/write", nil); code != 200 {
+					t.Fatalf("write now: %d %v", code, b)
+				}
+				if st := f.writeEnded("kb"); st["extOnly"] != true {
+					t.Fatalf("not converted: %v", st)
+				}
+			}
+			if left := studioTablesLeft(t, tree); len(left) == len(dbFiles(t, tree)) {
+				t.Fatalf("no db.db lost its tables: %v", left)
+			}
+			record := filepath.Join(f.a.Cfg.IndexDir, "extdb", extdb.RecordFile)
+			if _, err := os.Stat(record); err != nil {
+				t.Fatal(err)
+			}
+			if !c.record {
+				os.Remove(record)
+			}
+			// As an earlier version leaves it: no build record, no runs.
+			mark := filepath.Join(f.a.Cfg.IndexBase, "index-build.json")
+			os.Remove(mark)
+			os.Remove(filepath.Join(f.a.Cfg.IndexBase, "index-runs.json"))
+			f.restarted()
+			ix = f.s.builds.ix()
+			ix.StartedForTests(context.Background())
+			if ix.Running() || strings.Contains(ix.Log.Tail(50), "finishing it once") {
+				t.Fatalf("a build began: %s", ix.Log.Tail(50))
+			}
+			if b, err := os.ReadFile(mark); err != nil || !strings.Contains(string(b), `"whole"`) {
+				t.Fatalf("the record: %s %v", b, err)
+			}
+		})
+	}
+}
+
+// crashWriteAt runs Write now on id and ends it at step, as a killed
+// process ends it: its mark stays and nothing after step is done.
+func crashWriteAt(f *buildFixture, id, step string) {
+	f.t.Helper()
+	b := f.s.builds
+	cut := make(chan struct{})
+	extWriteStep = func(s string) {
+		if s == step {
+			close(cut)
+			runtime.Goexit()
+		}
+	}
+	defer func() { extWriteStep = func(string) {} }()
+	if code, r := f.call("POST", "/api/extdb/"+id+"/write", nil); code != 200 {
+		f.t.Fatalf("write now: %d %v", code, r)
+	}
+	select {
+	case <-cut:
+	case <-time.After(60 * time.Second):
+		f.t.Fatal("the write did not reach " + step)
+	}
+	// The main library's write is one of its index jobs, which the crash
+	// leaves running in this process: the restart after ends it.
+	if rec := b.extRecordOf(id); rec.ExtOnly || rec.Writer == nil {
+		f.t.Fatalf("not a write stopped partway: %+v", rec)
+	}
+}
+
+// dropStudioTables drops words, gchunks, gvec and gvecmodel from every
+// db.db of tree, as a write stopped after its drop leaves them.
+func dropStudioTables(t *testing.T, tree string) {
+	t.Helper()
+	for _, p := range dbFiles(t, tree) {
+		db, err := sql.Open("sqlite", sqliteuri.File(p, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tb := range []string{"words", "wordf", "gchunks", "gvec", "gvecmodel"} {
+			if _, err := db.Exec("DROP TABLE IF EXISTS " + tb); err != nil {
+				db.Close()
+				t.Fatal(p, err)
+			}
+		}
+		db.Close()
+	}
+}
+
+func dbFiles(t *testing.T, tree string) []string {
+	t.Helper()
+	var out []string
+	filepath.WalkDir(tree, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Name() == "db.db" {
+			out = append(out, p)
+		}
+		return nil
+	})
+	return out
 }

@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -462,11 +463,13 @@ func TestAnEarlierVersionsShortIndexIsFinishedOnce(t *testing.T) {
 		name, phase string
 		noModel     bool
 		builds      int
+		cutLook     bool // the look ends at its time limit
 	}{
-		{"names and no words", "text", false, 1},
-		{"words and no vectors", "meaning", false, 1},
-		{"words and no vectors, nothing to embed with", "meaning", true, 0},
-		{"whole", "", false, 0},
+		{"names and no words", "text", false, 1, false},
+		{"words and no vectors", "meaning", false, 1, false},
+		{"words and no vectors, nothing to embed with", "meaning", true, 0, false},
+		{"whole", "", false, 0, false},
+		{"names and no words, the look cut off by its time limit", "text", false, 0, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := cutFixture(t)
@@ -487,9 +490,17 @@ func TestAnEarlierVersionsShortIndexIsFinishedOnce(t *testing.T) {
 				os.Remove(f.ix.P.EmbedModel)
 			}
 			before := treeContents(t, f)
+			if c.cutLook {
+				was := lookFor
+				lookFor = time.Nanosecond
+				defer func() { lookFor = was }()
+			}
 			g := f.startedAsTheServer()
-			if runs := g.ix.loadRuns().Runs; len(runs) != c.builds {
-				t.Fatalf("%d runs, want %d", len(runs), c.builds)
+			if c.cutLook && !strings.Contains(g.ix.Log.Tail(20), "does not look again") {
+				t.Fatalf("the look was not cut: %s", g.ix.Log.Tail(20))
+			}
+			if runs := buildRuns(g.ix); runs != c.builds {
+				t.Fatalf("%d builds, want %d: %s", runs, c.builds, g.ix.Log.Tail(30))
 			}
 			got := treeContents(t, g)
 			if c.builds == 1 && got != want {
@@ -502,10 +513,49 @@ func TestAnEarlierVersionsShortIndexIsFinishedOnce(t *testing.T) {
 				t.Errorf("the record says %q", m)
 			}
 			h := g.startedAsTheServer()
-			if runs := h.ix.loadRuns().Runs; len(runs) != c.builds {
-				t.Fatalf("a later start: %d runs, want %d", len(runs), c.builds)
+			if runs := buildRuns(h.ix); runs != c.builds {
+				t.Fatalf("a later start: %d builds, want %d", runs, c.builds)
 			}
 		})
+	}
+}
+
+// buildRuns counts the builds in the runs record.
+func buildRuns(ix *Indexer) int {
+	n := 0
+	for _, r := range ix.loadRuns().Runs {
+		var h runHead
+		if json.Unmarshal(r, &h) == nil && h.Kind == "build" {
+			n++
+		}
+	}
+	return n
+}
+
+// A library with nothing to read text from (empty files, a picture with no
+// text in it) built whole by an earlier version has words, as empty
+// plain tables, and no vectors: it is not taken for a first build cut
+// off before its meaning.
+func TestAnEarlierVersionsLibraryWithNoTextIsNotBegunAgain(t *testing.T) {
+	f, _ := embedderFixture(t)
+	os.Remove(filepath.Join(f.kb, "README.md"))
+	for _, d := range []string{"alpha", "beta", "node_modules"} {
+		os.RemoveAll(filepath.Join(f.kb, d))
+	}
+	write(t, filepath.Join(f.kb, "empty", "a.md"), "")
+	write(t, filepath.Join(f.kb, "empty", "deeper", "b.txt"), "")
+	write(t, filepath.Join(f.kb, "pictures", "blank.png"), "\x89PNG\r\n\x1a\n")
+	if j := f.finished(mustBuild(t, f.ix).ID); j.State != "done" {
+		t.Fatal(j.State)
+	}
+	os.Remove(f.ix.buildMarkFile())
+	os.Remove(f.ix.P.RunsFile)
+	g := f.startedAsTheServer()
+	if runs := buildRuns(g.ix); runs != 0 {
+		t.Fatalf("%d builds: %s", runs, g.ix.Log.Tail(30))
+	}
+	if m := g.ix.readBuildMark().State; m != markWhole {
+		t.Errorf("the record says %q", m)
 	}
 }
 

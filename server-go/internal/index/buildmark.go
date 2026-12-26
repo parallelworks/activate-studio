@@ -115,7 +115,7 @@ func (ix *Indexer) writeBuildMark(m buildMark) error {
 
 // setBuildMark writes the record in state, keeping the rest; a record that
 // cannot be written is logged.
-func (ix *Indexer) setBuildMark(state string) {
+func (ix *Indexer) setBuildMark(state string) bool {
 	m := ix.readBuildMark()
 	m.State = state
 	if state == markWhole {
@@ -123,7 +123,9 @@ func (ix *Indexer) setBuildMark(state string) {
 	}
 	if err := ix.writeBuildMark(m); err != nil {
 		ix.Log.Write("index: the build record could not be written: " + err.Error())
+		return false
 	}
+	return true
 }
 
 // buildRun is a whole build's hold on the record, from its begin: where it
@@ -272,42 +274,87 @@ func (ix *Indexer) incomplete(raw json.RawMessage, lb runHead) bool {
 	return string(raw) != "null" && lb.Kind == "build" && lb.State != "done" && m != markWhole
 }
 
-// treeTables is a tree's count of folders with entries, with a words table
-// and with a vector table.
-type treeTables struct{ entries, words, vectors int64 }
+// treeTables is a tree's count of folders: with entries; with a words
+// table of any kind or text in its external databases; with text (words
+// as fts5 keeps it, or text in its external databases); and with vectors
+// (gvec, or vectors in its external databases). Since v1.219 a folder with
+// no text keeps words as an empty plain table (WordsStub), so a library
+// of pictures or empty files has words and no text.
+type treeTables struct{ entries, words, text, vectors int64 }
 
+// lookFor is how long the look at an earlier version's tree may run.
+var lookFor = 10 * time.Minute
+
+// countTreeTables counts in one walk of the tree, in the GUFI queue. Where
+// GUFI reads external databases, the text and vectors of a folder's
+// shards count as its own, in GUFI's format (ext_bm25, ext_vectors) or the
+// Studio's older one (ext_bm25_by_file); a GUFI before --external-copy
+// counts the Studio's own tables alone.
 func (ix *Indexer) countTreeTables(ctx context.Context) (treeTables, error) {
 	threads := min(max(CPUCount(), 1), 16)
-	has := func(name string) string {
-		return "(SELECT count(*) FROM tree.sqlite_master WHERE name = '" + name + "')"
+	has := func(name, sql string) string {
+		return "(SELECT count(*) FROM tree.sqlite_master WHERE name = '" + name + "'" + sql + ")"
 	}
-	res, err := ix.App.Gufi.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: []string{"-n", strconv.Itoa(threads), "-d", gufi.Delim, "-a", "1",
-		"-I", "CREATE TABLE t (e INT64, w INT64, v INT64);", "-K", "CREATE TABLE agg (e INT64, w INT64, v INT64);",
-		"-E", "INSERT INTO t SELECT (SELECT count(*) FROM (SELECT 1 FROM entries LIMIT 1)), " + has("words") + ", " + has("gvec") + ";",
-		"-J", "INSERT INTO agg SELECT sum(e), sum(w), sum(v) FROM t;",
-		"-G", "SELECT sum(e), sum(w), sum(v) FROM agg;", ix.P.GufiIndex}})
-	if err != nil {
-		return treeTables{}, err
+	entries := "(SELECT count(*) FROM (SELECT 1 FROM entries LIMIT 1))"
+	fts := " AND sql LIKE 'CREATE VIRTUAL TABLE%'"
+	const cols = "(e INT64, w INT64, x INT64, v INT64)"
+	const sums = "sum(e), sum(w), sum(x), sum(v)"
+	run := func(args []string) (treeTables, error) {
+		res, err := ix.App.Gufi.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Timeout: lookFor,
+			Args: append([]string{"-n", strconv.Itoa(threads), "-d", gufi.Delim, "-a", "1"}, append(args,
+				"-J", "INSERT INTO agg SELECT "+sums+" FROM t;",
+				"-G", "SELECT "+sums+" FROM agg;", ix.P.GufiIndex)...)})
+		if err != nil {
+			return treeTables{}, err
+		}
+		rows := gufi.ParseRows(string(res.Stdout), 4)
+		if len(rows) == 0 {
+			return treeTables{}, errors.New("gufi_query gave no count")
+		}
+		var n [4]int64
+		for i := range n {
+			if n[i], err = strconv.ParseInt(strings.TrimSpace(rows[0][i]), 10, 64); err != nil {
+				return treeTables{}, fmt.Errorf("gufi_query's count: %w", err)
+			}
+		}
+		return treeTables{n[0], n[1], n[2], n[3]}, nil
 	}
-	rows := gufi.ParseRows(string(res.Stdout), 3)
-	if len(rows) == 0 {
-		return treeTables{}, errors.New("gufi_query gave no count")
-	}
-	var n [3]int64
-	for i := range n {
-		if n[i], err = strconv.ParseInt(strings.TrimSpace(rows[0][i]), 10, 64); err != nil {
-			return treeTables{}, fmt.Errorf("gufi_query's count: %w", err)
+	if p := gufi.ExternalPattern(); p != nil {
+		ext := func(names string) string {
+			return "(SELECT count(*) FROM extdb.sqlite_master WHERE name IN (" + names + "))"
+		}
+		extText := "(SELECT count(*) FROM x WHERE b > 0)"
+		n, err := run([]string{
+			"-I", "CREATE TABLE x (b INT64, v INT64); CREATE TABLE t " + cols + ";",
+			"-K", "CREATE TABLE agg " + cols + ";",
+			"--external-copy", *p, "INSERT INTO x SELECT " + ext("'ext_bm25', 'ext_bm25_by_file'") + ", " + ext("'ext_vectors'") + ";",
+			"-E", "INSERT INTO t SELECT " + entries + ", " + has("words", "") + " + " + extText + " > 0, " +
+				has("words", fts) + " + " + extText + " > 0, " +
+				has("gvec", "") + " + (SELECT count(*) FROM x WHERE v > 0) > 0; DELETE FROM x;"})
+		if err == nil || ctx.Err() != nil || errors.Is(err, gufi.ErrTimeout) {
+			return n, err
 		}
 	}
-	return treeTables{n[0], n[1], n[2]}, nil
+	return run([]string{
+		"-I", "CREATE TABLE t " + cols + ";", "-K", "CREATE TABLE agg " + cols + ";",
+		"-E", "INSERT INTO t SELECT " + entries + ", " + has("words", "") + ", " + has("words", fts) + ", " + has("gvec", "") + ";"})
+}
+
+// convertedRecord is the main library's extdb.json (extdb.RecordFile),
+// written as a conversion to GUFI's format begins: the library was
+// converted, or a conversion began and stopped partway. Either runs after
+// an index job, so the first build had ended by then.
+func (ix *Indexer) convertedRecord() string {
+	return filepath.Join(ix.P.IndexDir, "extdb", "extdb.json")
 }
 
 // checkEarlierIndex looks once at a tree no build record speaks for, an
 // earlier version's, for the two sure signs that its first build was cut
-// off: no folder with words where its depth reads text, or words and no
+// off: no folder with words where its depth reads text, or text and no
 // folder with vectors where its depth embeds and this Studio can. Either
-// begins a build, which finishes it from the caches; otherwise the record
-// says whole, so it is not looked at again. A cut in the middle of the
+// begins a build, which finishes it from the caches. The record says
+// whole before the look, so it is done once, whatever ends it. A library
+// converted to GUFI's format is not looked at. A cut in the middle of the
 // words or the vectors cannot be told surely, and is left.
 func (ix *Indexer) checkEarlierIndex(ctx context.Context) {
 	if ix.App == nil || ix.App.Gufi == nil || !config.HasTool(ix.P.GufiBin, "gufi_query") {
@@ -317,11 +364,16 @@ func (ix *Indexer) checkEarlierIndex(ctx context.Context) {
 	if rec == nil {
 		return
 	}
+	// Where the record cannot be written, nothing is looked at: the look
+	// would run at every start.
+	if !ix.setBuildMark(markWhole) || exists(ix.convertedRecord()) {
+		return
+	}
 	documents, _, meaning := DepthParts(rec.Depth)
 	n, err := ix.countTreeTables(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			ix.Log.Write("index: could not look at whether the index's first build ended: " + err.Error())
+			ix.Log.Write("index: could not look at whether the index's first build ended, and does not look again: " + err.Error())
 		}
 		return
 	}
@@ -329,11 +381,10 @@ func (ix *Indexer) checkEarlierIndex(ctx context.Context) {
 	switch {
 	case documents && n.entries > 0 && n.words == 0:
 		why = "names, and no words"
-	case meaning != "off" && n.words > 0 && n.vectors == 0 && ix.meaningWhy(ix.Settings.Get("kb")) == "":
+	case meaning != "off" && n.text > 0 && n.vectors == 0 && ix.meaningWhy(ix.Settings.Get("kb")) == "":
 		why = "words, and no vectors"
 	}
 	if why == "" {
-		ix.setBuildMark(markWhole)
 		return
 	}
 	if _, err := ix.StartBuild(); err != nil {
@@ -341,4 +392,11 @@ func (ix *Indexer) checkEarlierIndex(ctx context.Context) {
 		return
 	}
 	ix.Log.Write("index: the index has " + why + ", as a first build cut off leaves it; finishing it once, with what was read and embedded before taken from the caches")
+}
+
+// StartedForTests runs what a start does before its first sync, and waits
+// for its look at an earlier version's tree.
+func (ix *Indexer) StartedForTests(ctx context.Context) {
+	ix.atStart(ctx)
+	ix.earlier.Wait()
 }
