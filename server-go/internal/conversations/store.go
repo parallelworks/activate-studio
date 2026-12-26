@@ -14,7 +14,9 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -59,6 +61,13 @@ type Store struct {
 	mu    sync.Mutex
 	all   []*Conversation
 	stamp string
+	// unread is the chats files not read (unread.go): the chats file
+	// until it is moved aside, and those moved aside.
+	unread      []*unreadFile
+	lookedAside bool
+	// anew is the chats of an id from a page made while a chats file was
+	// not read: the same chat begun anew, put together with it once read.
+	anew map[string]bool
 
 	writeMu sync.Mutex
 	// keptWritten is the kept file's content as last written or read.
@@ -122,35 +131,83 @@ func stampOf(file string) string {
 	return fmt.Sprintf("%d:%d:%s", st.Size(), st.ModTime().UnixNano(), inode(st))
 }
 
-// load is load(): the cache, reread when the file changed. Call with mu.
+// load is load(): the cache, reread when the file changed, or while a
+// chats file is not read (unread.go). Call with mu.
 func (s *Store) load() []*Conversation {
+	s.lookAside()
 	st := stampOf(s.file)
-	if s.all != nil && st == s.stamp {
+	if s.all != nil && st == s.stamp && len(s.unread) == 0 {
 		return s.all
 	}
+	if u := s.unreadAt(s.file); s.all == nil || st != s.stamp || u != nil && (u.stamp == "" || u.stamp != st) {
+		s.read(st)
+	}
+	s.readAside()
+	return s.all
+}
+
+// read reads the chats file, whose stamp is st. Call with mu.
+func (s *Store) read(st string) {
 	b, err := os.ReadFile(s.file)
 	var all []*Conversation
-	if err == nil && json.Unmarshal(b, &all) == nil {
+	var jerr error
+	if err == nil {
+		jerr = json.Unmarshal(b, &all)
+	}
+	if err == nil && jerr == nil {
 		// What an older version dropped from the links is put back before
 		// anything writes the file again from them.
 		s.restoreKept(all)
-		s.all = all
+		u := s.unreadAt(s.file)
+		if u == nil {
+			s.all = all
+		} else {
+			// Read at last: its chats are put with those in memory
+			// (takeBack), and written with them. Where memory does not
+			// hold all of it, it is still not written over: it is moved
+			// aside first, and not read again until it changes.
+			mem := len(s.all)
+			chats, msgs := s.takeBack(all)
+			c, m := s.missing(all)
+			if c+m > 0 {
+				u.why, u.stamp = "not all of it is in memory", st
+				s.log(fmt.Sprintf("the chats file %s reads now: %d chats and %d messages of it are back, but %d chats and %d messages of it are not in memory, so it is moved aside before the next write", s.file, chats, msgs, c, m))
+			} else {
+				s.dropUnread(u)
+				s.log(fmt.Sprintf("the chats file %s reads now: %d chats and %d messages of it are back", s.file, chats, msgs))
+			}
+			if mem > 0 {
+				s.stamp = st
+				s.persist()
+				return
+			}
+		}
+		s.stamp = st
 		// Kept from the first read on, not only from a chat's write: a
 		// roll back before any write would leave nothing to restore from.
-		if slices.ContainsFunc(all, func(c *Conversation) bool { return keepable(c.PWCode) }) {
+		if slices.ContainsFunc(s.all, func(c *Conversation) bool { return keepable(c.PWCode) }) {
 			s.writeMu.Lock()
 			s.writeKept()
 			s.writeMu.Unlock()
 		}
-	} else if s.all == nil || err == nil {
-		// an unreadable file is no conversations, as JSON.parse failing
-		// is; a file gone after a read keeps what is in memory
-		if s.all == nil {
-			s.all = []*Conversation{}
+		return
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		// None, or gone after a read: what is in memory is kept.
+		if u := s.unreadAt(s.file); u != nil {
+			s.dropUnread(u)
 		}
+	} else {
+		stamp := ""
+		if err == nil {
+			stamp = st
+		}
+		s.unreadHere(whyUnread(err, jerr), stamp)
+	}
+	if s.all == nil {
+		s.all = []*Conversation{}
 	}
 	s.stamp = st
-	return s.all
 }
 
 // persist writes the snapshot through a rename. Call with mu.
@@ -166,6 +223,10 @@ func (s *Store) persist() {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	// A file the Studio did not read is moved aside first, or not written.
+	if u := s.unreadAt(s.file); u != nil && !s.setAside(u) {
+		return
+	}
 	tmp := fmt.Sprintf("%s.%d.tmp", s.file, os.Getpid())
 	// Removed first: one left by a write cut short keeps its mode.
 	os.Remove(tmp)
@@ -236,6 +297,7 @@ func (s *Store) ownedChat(conversationID, owner, now string) *Conversation {
 		}
 		c = &Conversation{ID: conversationID, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: []Message{}}
 		s.all = append(s.load(), c)
+		s.begunAnew(conversationID)
 	}
 	if owner != "" && c.OwnerName() == "" {
 		c.Owner = strp(owner)

@@ -79,7 +79,8 @@ func (s *Store) restoreKept(all []*Conversation) {
 // writeKept writes the kept file from the links, as conversations.json was
 // just written or read: an entry goes with its chat, and with its link's
 // endpoint (the person moved the chat to another model, or another
-// session). It is written only where it changes, through a rename, with
+// session); while a chats file is not read, the entries of chats not in
+// memory stay. It is written only where it changes, through a rename, with
 // the chats' mode. Call with mu, then writeMu, as persist takes them.
 func (s *Store) writeKept() {
 	kept := map[string]keptEndpoint{}
@@ -89,16 +90,18 @@ func (s *Store) writeKept() {
 			kept[c.ID] = keptEndpoint{Owner: ownerOf(c), Session: l.Session, Endpoint: l.Endpoint, EndpointURL: l.EndpointURL}
 		}
 	}
-	b, err := jsonobj.Marshal(kept)
-	if err != nil {
-		return
-	}
 	if s.keptWritten == nil {
 		// The first write of this run: what is there now, if anything.
 		s.keptWritten, _ = os.ReadFile(s.kept)
 		if s.keptWritten == nil {
 			s.keptWritten = []byte("{}")
 		}
+	}
+	// The entries of chats in a file not read stay (unread.go).
+	s.keptNotRead(kept)
+	b, err := jsonobj.Marshal(kept)
+	if err != nil {
+		return
 	}
 	if string(b) == string(s.keptWritten) {
 		return
