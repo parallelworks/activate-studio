@@ -111,6 +111,133 @@ A step that cannot apply here says why and does not hold up the rest. **Use piko
 - **Show the checklist**, below, brings it back.
 - It goes away by itself once every step is done.
 
+# Find and read
+
+## Search
+
+**Search**, in the sidebar or with Ctrl+K (⌘K on a Mac), finds files in your libraries.
+
+1. Under **Searching**, choose the libraries, or leave **All libraries**.
+2. Type in the box and press Enter. A plain question works: search also finds passages that say it in other words.
+3. Click a result to open the file.
+
+Each result names its library and how it was found: **name** (part of the file's name), **folder** (a folder it is in), **words** (whole words inside it, text in images included) or **meaning** (a passage that says it in other words). Results found more than one way come first. **How search works**, under the box, says more.
+
+### Narrow a search
+
+- `"wind tunnel"` finds the phrase, `pump OR valves` either word, `-draft` leaves a word out, and `calib*` finds words that start that way. These match words only, not meaning.
+- **Refine** splits the box in two: **Name or path** takes parts of names and patterns such as `*.docx`, and **Text or meaning** the words in files. **Search text and meaning only in files whose name or path matches** needs both.
+- Label chips under the box keep only results with that label.
+
+### Use the results
+
+- Tick results, or **Select all**, then **Labels…** to label them or **Transfer…** to copy or move them.
+- **Export CSV** saves the results listed, and **Copy** copies them for a spreadsheet. **Load more matches (up to 1,000)** lists more.
+- The address holds the search, so it can be bookmarked.
+- **GUFI commands** shows the commands that ran and where, ready to copy.
+
+### When a file is not found
+
+- A file added or changed in the Studio is found at once in the main library, and about 20 seconds after the last change in a library on a cluster.
+- A file put in the folder from outside (a terminal, a job, another program) is found at the next background sync, every 5 minutes by default, or at once with **Sync now** at the foot of the sidebar.
+- In a library on a cluster, such a file is found at the next **Rebuild**, on the library's card in **Settings**, **Indexing**, **Libraries**.
+- Names are found first; text and meaning follow while the library is read.
+- A library's **index depth**, on its card, sets how far it is read. Names alone find no words inside files. See **Indexing**.
+
+### The line above the results
+
+When a library is left out or searched only in part, a line names it and says why, such as **Left out: Shared library (not indexed yet).** Other reasons are that it did not answer in time or could not be reached. Its name opens its card in Settings.
+
+Each library has 20 seconds to answer by default. **Settings**, **Indexing**, **Sync and search** sets 10 seconds to an hour, or **No limit**. **Stop**, beside **Search**, ends a search.
+
+## Query
+
+**Query** answers questions about the files themselves: the largest, the oldest, totals by type or owner. It reads the index, so it answers in moments.
+
+1. Under **Querying**, choose the libraries.
+2. Pick a preset under **Start from**, such as **Biggest files** or **Totals by extension**, or build your own: choose what to group and sort by, and **+ Add condition**.
+3. Click **Run query**.
+
+- Sizes take units (`10 MB`). Dates take a day (`2026-01-01`) or a time ago (`7 days`).
+- **Scope** limits the query to one folder.
+- **SQL** takes read-only SQL of your own. **Show SQL** shows the SQL a built query runs.
+- **Save query** keeps it under **Saved queries…**.
+- Tick rows with a path to label them or **Transfer…** them.
+- **GUFI command** shows what ran, ready to copy.
+
+### Export
+
+- **Export** saves the rows shown, up to 2,000, as a tab-separated (`.tsv`) file. **Copy** copies them for a spreadsheet.
+- The arrow beside **Export** offers **Full query, kept on the server**, which writes every matching row where the query runs, and **Full query, downloaded**, which sends every row to your computer. Both can be large.
+- Where people sign in, full exports are for administrators and each library's owner, unless an administrator lets everyone.
+
+The column names of your own SQL, and where full exports are kept, are in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
+
+## Open and read files
+
+Click a file in the **Library**, or a search result, to open it. Tabs above the file show what it holds, and **Indexed text** shows the text search reads in it.
+
+### What each kind shows
+
+- **PDFs** open on their **Pages**.
+- **Word and PowerPoint** files open on their pages where the Studio has LibreOffice, and otherwise on their text and pictures. A picture or sheet the document keeps in another file shows blank.
+- **Excel workbooks** (`.xlsx`, `.xlsm`) open as a grid on **Sheets**, a tab for each sheet, with the selected cell's formula above. **Print view** shows the workbook as it prints, charts included.
+- **CSV and TSV** files open as a table; **Source** shows the text. A long sheet is cut at 10,000 rows and says so.
+- **Markdown** opens **Rendered**, with **Source** beside it. **Print**, on a web page, opens it in a new tab to print or save as PDF.
+- **Images** open on **Preview**, and 3D models (`.stl`, `.step`) in a viewer you can turn.
+- **Email** (`.eml`, `.emlx`) opens as its message.
+- Other files show their text, or offer **Download**.
+
+### Zoom and find
+
+- **Zoom in** and **Zoom out** in the bar zoom a PDF, office file or image. So do Ctrl and scroll (⌘ on a Mac) or a pinch. Click the percentage to fit again.
+- **Find** searches the open file.
+
+### Indexed text
+
+**Indexed text** shows the text read from the file for search, including text read from images and scanned pages. A file with none says why, such as **Not indexed yet** while the library is read, and what adds it.
+
+If search does not find text shown here, the library's card in **Settings**, **Indexing**, **Libraries** says why.
+
+### Details
+
+**Details**, in the status panel, describes what you last clicked: its size, files, latest change, kinds, labels and library.
+
+`.doc`, `.xls` and `.ppt` files on a Studio people sign in to, and the other limits of each viewer, are in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
+
+## Labels
+
+Labels group files without moving them. Label a folder and everything in it carries the label, files added later too.
+
+1. Open a file and click **Labels**, or right-click a file or folder and choose **Labels…**.
+2. Type a label under **New label** and click **Add**, or click a label already made.
+
+- To label several items, tick them in the tree or in search results, then click **Labels…**.
+- With several items chosen, **On some of these items** lists labels only some carry. Click one to add it to the rest.
+- **Show applied labels in the tree**, above the tree, shows each item's labels.
+- Search, Query<!-- ai --> and the chat's **Scope**<!-- /ai --> can keep only files with a label. In Search, click its chip under the box.
+- In the main library on your own computer, labels are saved on the files. Elsewhere, and in folders you may only read, the Studio keeps them and the panel says **Saved in the Studio; the files are read only.** They go when the library is removed.
+<!-- ai -->- **Suggest labels…**, on a folder's right-click menu, asks the model for labels for the files in it that have none. Nothing is saved until you accept.<!-- /ai -->
+
+## Stats and History
+
+### Stats
+
+**Stats** shows what your libraries hold: files, folders, size, file types, the largest files, recent changes and labels. **Statistics for** picks a library. Click a figure to see the files behind it.
+
+- **Refresh** reads it all again.
+- **Index runs** lists recent index builds and syncs and how long each took. **Update index** runs one now, and **View log** opens its log.
+- **Corpus topology** draws folders by size. Click a folder to open it; the crumbs back out.
+- The **Semantic map** places files by what they say, so files that read alike sit together. Click a cluster for its files, or a file for its five nearest; **Open in Library** opens it. **Show links** joins close clusters, and **3D** turns the map. It needs a library searched by meaning.
+
+### History
+
+**History** keeps a snapshot of the main library's file list, with sizes and dates, after each index pass. Each shows what was added, removed and changed, and who changed what in the Studio since the one before.
+
+- Pick a snapshot to see the folders and files as they were. A file opens as it is today, since contents are not kept.
+- **Capture now** takes a snapshot at once.
+- Deleting a snapshot removes only its record.
+
 # Assistant and piko
 
 ## Assistant
@@ -663,61 +790,6 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 - A note that another piko has the session open on that host: run `pw code daemon status` there to name it, and `pw code daemon stop` to close it when no turn of yours runs there. The chat goes on from your next message.
 - piko on a different ACTIVATE platform from the Studio's: the menu and the chat name both. On your own computer the Studio runs a piko of its own beside yours, with nothing to press. Elsewhere, press **Restart piko on** and the Studio's platform. It says how many sessions would end and asks first.
 
-# Basics
-
-## Search
-
-One box searches four ways, and each result says how it was found: **name** (any part of a file's name), **folder** (its folder has the search in its name), **words** (whole words inside files: PDFs, office documents, notes, code, and text in images), and **meaning** (passages that say the same thing in other words). Hover the label to see every way a result was found. **How search works**, under the results, explains each kind.
-
-- **Searching**, above the box, picks the libraries: tick any of them, or **All libraries**. Each result says which library it is in when more than one is ticked.
-- **Refine** splits the box in two. **Name or path** takes words and patterns, such as `*.docx`, with OR and -word. **Text or meaning** takes words inside files in full-text syntax (`AND`, `OR`, `NOT`, `"phrase"`, `prefix*`). **Search text and meaning only in files whose name or path matches** lists only files that match both.
-- Use "quotes" for a phrase, OR between alternatives, -word to leave a word out, and word* for words that start the same way. A search with quotes, a short word, or a code such as ABC-12 matches words only.
-- Results found more than one way come first, then the best of each kind. Label chips under the box narrow them.
-- Tick results to label them together, or press **Transfer…** to copy or move them.
-- **Export CSV** saves the results listed (with **Load more** for up to 1,000), and **Copy** puts them on the clipboard for a spreadsheet. The address carries the search, so it can be bookmarked.
-- **GUFI commands**, under the results, shows the commands that found them, ready to copy and run, with their time, exit status and **Error output**. Error output leaves out the expected "no such table" lines for the text or vector tables, from folders without text or vectors.
-
-When a search leaves a library out, or searches it only in part, a line above the results names it and says why, such as that its text is not read yet, it did not answer within the time limit, or it could not be reached over ssh. Its name opens the library's card in Settings. Each library's search has a time limit, 20 seconds by default; **Settings**, **Indexing**, **Sync and search** sets 10 seconds to an hour, or **No limit**. **Stop**, beside **Search**, ends one that is running. While a search runs after one that found nothing, the results say **Searching…** until it answers.
-
-### How deep a library is searched
-
-A library's **index depth** is how far its index goes, each stop adding to the one before and taking longer: **Names**; **Text** (the words inside files); **Text + OCR** (text in images and scanned pages); **Meaning on documents** (search by meaning over the first few passages of documents and images); **Meaning on all files**, about three times the indexing time; and **Meaning on whole files**, every passage of every file rather than the first twelve. Indexing whole files can take much longer. If you have many long files, use **Meaning on all files** unless you need to search beyond the first twelve passages. Libraries Studio builds start at Meaning on documents. Change it in **Settings**, **Indexing**, **Libraries**, in each card.
-
-Search by name works first, then text, then meaning in the background; the line above the results says when meaning is still being computed. Should a folder's meaning fail to save (a full disk, say), the folder is left out of search by meaning, with the error in that sync's log, until a file in it changes or the library is rebuilt. A library built on this computer takes a new depth at once. One on a remote computer offers **Rebuild now** or **Later**, and keeps answering from its current index until then. Where a rebuild says **Ready; some files were not read**, its card names the reason and **Rebuild** reads only those.
-
-# Organize and analyze
-
-## Labels
-
-Labels organize files without moving them. Label a folder and everything in it carries the label, including files added later. Apply labels from the tree, the viewer, search results<!-- ai -->, or by asking the assistant<!-- /ai -->; filter by them in Search, Query<!-- ai --> and the chat's Scope<!-- /ai -->.
-
-- With several items selected, the Labels panel lists a label only some of them carry under **On some of these items**: click it to add it to the rest, or its X to remove it. The tag button at the top of the tree shows or hides each item's own labels.
-- In the main library on this computer, labels are saved on the files; elsewhere, including read-only folders, Studio keeps them itself and never changes the files. They are removed with the library. The Labels panel says which.
-- <!-- ai -->**Suggest labels…**, on a folder's right-click menu, asks the model to propose labels for the files under it that have none. Nothing is saved until you accept.<!-- /ai -->
-
-## Query
-
-Structured questions about the files themselves (largest, oldest, totals by type or owner), answered in milliseconds in the libraries ticked under **Querying**.
-
-- Pick a preset under **Start from** and change it, add conditions, or use **SQL** for read-only SQL of your own; **Save query** keeps one to reuse. Sizes take units (`10 MB`), and dates take a day (`2026-01-01`) or a time ago (`7 days`).
-- **GUFI commands** shows what ran, and **Show SQL** or a saved query's code button shows the SQL it runs.
-- Columns of your own SQL are named as SQLite names them: `SELECT name AS file, size AS bytes` heads the columns **file** and **bytes**, and a column named `bytes` shows sizes in units. With `*` columns are named col1, col2 and so on.
-- Rows with a **path** or **directory** column can be ticked to label or **Transfer…**. A row totalled over libraries can be labeled but not transferred.
-- **Export** saves the rows shown, at most 2,000, as a tab-separated (`.tsv`) file on your computer. The full exports are the same file with every row: a first line naming the columns, each path as the page shows it, and a tab or line break inside a name written as a space. The arrow beside it opens the full-query choices: **Full query, kept on the server** writes every row the query matches where the query runs, in the folder `STUDIO_EXPORT_DIR` names on Studio's computer (a mount, for one, that Studio's account owns) or in an `exports` folder beside the index on a library's own computer, and names the file; **Full query, downloaded** sends every row to your computer and keeps nothing on the server. Both can be large, and a download can be slow. **Copy** takes the rows returned, up to 2,000, as tab-separated text. Where people sign in, full exports are its administrators' and each library owner's; **Settings → Indexing → Libraries** can let everyone who signs in. A folder other accounts can write in is used, with a warning naming it.
-
-## Stats
-
-What your libraries hold: size, file types, labels, and recent changes. **Statistics for** picks a library. Click any figure to see the files behind it. **Refresh** reads everything again, and **Index runs** lists recent builds and how long each phase took; **View log** opens one.
-
-Two maps each show one library, picked beside the map or in its full screen:
-
-- **Corpus topology** shows folders by size. Click a folder to open it; the crumbs back out. A library with files but no folders has nothing to draw, and the card says so.
-- The **semantic map** places files by what they say. Click a cluster for its files, or a file for its nearest files by meaning; **Open in Library**, a double-click or Enter opens it. **Show links** draws the closest clusters, and **3D** turns it. It needs a library with search by meaning; on a remote computer the map is fetched, with a sample of up to 3,000 files, and **Refresh** fetches it again.
-
-## History
-
-Snapshots of the main library's file list, with sizes and dates, taken after each index pass, each with what it added, removed and changed, and **Who changed what** in the Studio since the snapshot before: the account, what they did and the path. Pick one to see the folders and files as they were; opening a file shows it as it is today, since contents are not kept. **Capture now** takes one at once. Deleting a snapshot removes only the record.
-
 # Run work
 
 ## Workflows
@@ -915,6 +987,12 @@ To use a voice service on another computer, set **Voice service address** to the
 
 ## Old text still to place
 
+### How deep a library is searched
+
+A library's **index depth** is how far its index goes, each stop adding to the one before and taking longer: **Names**; **Text** (the words inside files); **Text + OCR** (text in images and scanned pages); **Meaning on documents** (search by meaning over the first few passages of documents and images); **Meaning on all files**, about three times the indexing time; and **Meaning on whole files**, every passage of every file rather than the first twelve. Indexing whole files can take much longer. If you have many long files, use **Meaning on all files** unless you need to search beyond the first twelve passages. Libraries Studio builds start at Meaning on documents. Change it in **Settings**, **Indexing**, **Libraries**, in each card.
+
+Search by name works first, then text, then meaning in the background; the line above the results says when meaning is still being computed. Should a folder's meaning fail to save (a full disk, say), the folder is left out of search by meaning, with the error in that sync's log, until a file in it changes or the library is rebuilt. A library built on this computer takes a new depth at once. One on a remote computer offers **Rebuild now** or **Later**, and keeps answering from its current index until then. Where a rebuild says **Ready; some files were not read**, its card names the reason and **Rebuild** reads only those.
+
 ### Use URSA
 
 URSA plans scientific work, writes and runs code, and proposes and tests explanations. It is a preview, off until you switch it on, and it writes files and runs commands on this computer without asking first. Those commands run as the Studio's own account, so where people sign in only the person the Studio runs as (who launched it) can use URSA, and the files it makes are in the shared library, where everyone reads them.
@@ -925,22 +1003,6 @@ URSA plans scientific work, writes and runs code, and proposes and tests explana
 4. Under the message box, choose the model and, beside it, the agent: plain chat, which it starts with, **Execute** (writes and runs code until its own review passes), **Plan and execute**, **Research** (also searches the web, arXiv and OSTI), **Hypothesize** or **Hypothesis symposium**. Then ask. The chat keeps its agent; change it between messages, and the next message uses it.
 
 URSA searches and reads the libraries the chat's **Scope** chooses, with the Studio's tools. Each tool it calls shows as it runs. Its answer comes whole at the end, with links to the files it made, which are in the `ursa` folder of **My library**. **Stop** ends the run. The next message goes on in the same folder, and you can switch to the Studio or piko and back as in any chat.
-
-A name too long for the tree shows whole when the pointer rests on it or the arrow keys reach it. Drag the edge between the tree and the file to widen the tree, or double-click it to fit the widest name. Tab reaches the tree: the arrow keys move between rows and open and close folders, and Enter opens.
-
-- **Edit**, in the viewer's header, changes a text file up to 1 MB in an editor with line numbers and colors for the file's kind (Markdown, JSON, YAML, Python, shell, Go, JavaScript, TypeScript, HTML, CSS, SQL, TOML, INI). On a Mac, Cmd for Ctrl: **Ctrl+S** saves and keeps editing, **Ctrl+F** or **Find** opens find and replace (Enter goes to the next match), **Ctrl+Z** undoes and **Ctrl+Shift+Z** redoes. **Wrap** turns line wrapping on or off; it starts on for Markdown and plain text. Leaving with unsaved changes asks first. A save never writes over a change made since you opened the file: the Studio offers **Keep theirs**, **Save mine as a copy**, **Overwrite** or **Keep editing**.
-
-### View files
-
-- **Find**, in the viewer's header, searches the open file. **Print** opens an HTML page in a tab of its own.
-- **Indexed text** shows the text read from a file to index it, including text read from images; for a library on another system, the text its index holds. A file with none says why, such as **Not indexed yet** or **Added or changed**, and names what adds it. If search does not find text shown there, the library's card and the index log say why.
-- **Excel workbooks** (`.xlsx`, `.xlsm`) open as a grid with a tab for each sheet, values as the file formats them, and the formula of the selected cell above. Filter rows, wrap text, and copy a selection. **Print view** shows the workbook as LibreOffice prints it, charts included. `.xls` and `.ods` open on their print view, an `.xls` on a Studio people sign in to on its text.
-- **CSV and TSV** open in the same grid with the first row as the header; **Source** shows the text. Very long sheets are cut at 10,000 rows, 256 columns or 300,000 values, and say so.
-- **PDFs** open on their pages. **Word and PowerPoint** files are drawn by LibreOffice where it is installed, and otherwise show the text and pictures read from them. The pages show what is in the document itself: a picture, sheet or section it keeps in another file, or on a web page, is left blank. Charts and equations are drawn; fonts embedded in the file are not used. An RTF file, or a web page saved under an Office name, shows its text and not its pages. So does a `.doc`, `.xls` or `.ppt` file on a Studio people sign in to: save it as `.docx`, `.xlsx` or `.pptx` to see its pages.
-- **Zoom** a PDF, Office file or image with **+** and **-** in the header, Ctrl (Cmd on a Mac) and scroll, or a pinch. Click the percentage to fit again.
-- **Email** (`.emlx`, `.eml`) opens as its message.
-- The eye above the tree shows hidden files and folders. The open file and its folder follow changes made elsewhere; **Reload** reads it again. A file moved or deleted says so, as does one changed as you edit, keeping your text.
-- **Details**, in the status panel, describes what you last clicked: size, files, latest change, kinds, labels, and the library it comes from.
 
 On a Studio people sign in to, each library's card under **Settings**, **Indexing**, **Libraries** has **Access**, which says who can open the library and who changes its files. The Library's picker says the same under each library's name. For the shared library its administrators choose **Who may change files** there: **Everyone who signs in** (the default: add, edit, rename, move, label and delete), **Everyone adds; administrators change** (others only add new files and folders), or **Administrators only** (read only for others). Files a person adds or changes are written by the Studio's account and everyone who signs in can read them. Each change is recorded in the app log with the account that made it. For My library, and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library.
 

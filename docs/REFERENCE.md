@@ -755,3 +755,42 @@ On Windows, where pw is not on this computer, the step is **Install pw yourself*
 - **Gone with a cluster.** piko keeps its sessions under home, so a cloud cluster whose home was lost has none of them, nor the folders they worked in. The Studio remembers the sessions and folders it opened, and names what is gone in one line rather than an empty list. A chat whose session is gone says so when you open it, and your next message starts a new session with its earlier messages, in the same folder, or in your own when that is gone too. Where piko has the session again by then (its home put back), the chat goes on in it. A folder you chose that is gone is named, and nothing is made in its place. The Code page names sessions the Studio opened that the cluster no longer has, and the folder picker says when a folder is gone. A library whose folder or index is gone says so on its card, with Rebuild or Remove.
 - **Asking for a transfer.** Ask for a transfer, such as "copy the reports/2026 folder from the library to my cluster". The chat shows the plan and waits for **Yes, allow this call**; **No** cancels it. The transfer is then listed here, and a note in the chat says how it ended. The assistant can report on transfers and cancel one, which asks first. With sign-in off it can propose a saved location, tested before it is saved. Switch these tools off in the chat's Tools menu.
 - The assistant's file tools work there too, as you, within the chat's scope: writing, editing, moving, copying and deleting files, and saving a chat to it.
+
+## Find and read at the edges
+
+The parts of the guide's Search, Query, Labels, Stats, History and file viewer pages that its new pages leave out, as the guide had them before December 2026.
+
+### Search
+
+- Hover the label to see every way a result was found.
+- A search with quotes, a short word, or a code such as ABC-12 matches words only.
+- **GUFI commands** shows each command's time, exit status and **Error output**. Error output leaves out the expected "no such table" lines for the text or vector tables, from folders without text or vectors.
+- While a search runs after one that found nothing, the results say **Searching…** until it answers.
+- Search by name works first, then text, then meaning in the background; the line above the results says when meaning is still being computed. Should a folder's meaning fail to save (a full disk, say), the folder is left out of search by meaning, with the error in that sync's log, until a file in it changes or the library is rebuilt.
+
+### Query
+
+- Columns of your own SQL are named as SQLite names them: `SELECT name AS file, size AS bytes` heads the columns **file** and **bytes**, and a column named `bytes` shows sizes in units. With `*` columns are named col1, col2 and so on.
+- Rows with a **path** or **directory** column can be ticked to label or **Transfer…**. A row totalled over libraries can be labeled but not transferred.
+- The full exports are the same file as **Export** with every row: a first line naming the columns, each path as the page shows it, and a tab or line break inside a name written as a space. **Full query, kept on the server** writes in the folder `STUDIO_EXPORT_DIR` names on the Studio's computer (a mount, for one, that the Studio's account owns) or in an `exports` folder beside the index on a library's own computer, and names the file. **Full query, downloaded** keeps nothing on the server. A download can be slow. **Settings → Indexing → Libraries** can let everyone who signs in export in full. A folder other accounts can write in is used, with a warning naming it.
+
+### Viewing and editing files
+
+- A name too long for the tree shows whole when the pointer rests on it or the arrow keys reach it. Drag the edge between the tree and the file to widen the tree, or double-click it to fit the widest name. Tab reaches the tree.
+- **Edit** opens a text file up to 1 MB in an editor with line numbers and colors for the file's kind (Markdown, JSON, YAML, Python, shell, Go, JavaScript, TypeScript, HTML, CSS, SQL, TOML, INI). On a Mac, Cmd for Ctrl: **Ctrl+S** saves and keeps editing, **Ctrl+F** or **Find** opens find and replace (Enter goes to the next match), **Ctrl+Z** undoes and **Ctrl+Shift+Z** redoes. **Wrap** starts on for Markdown and plain text.
+- **Excel workbooks** show values as the file formats them. Filter rows, wrap text, and copy a selection in the grid. **Print view** shows the workbook as LibreOffice prints it. `.xls` and `.ods` open on their print view, an `.xls` on a Studio people sign in to on its text.
+- **CSV and TSV** sheets are cut at 10,000 rows, 256 columns or 300,000 values, and say so.
+- **Word and PowerPoint** pages show what is in the document itself: a picture, sheet or section it keeps in another file, or on a web page, is left blank. Charts and equations are drawn; fonts embedded in the file are not used. An RTF file, or a web page saved under an Office name, shows its text and not its pages. So does a `.doc`, `.xls` or `.ppt` file on a Studio people sign in to: save it as `.docx`, `.xlsx` or `.pptx` to see its pages.
+- **Indexed text**, for a library on another system, is the text its index holds. A file with none names what adds it, such as **Added or changed**. If search does not find text shown there, the library's card and the index log say why.
+- The open file and its folder follow changes made elsewhere. A file moved or deleted says so, as does one changed as you edit, keeping your text.
+
+### Labels
+
+- With several items selected, a label under **On some of these items** has an X that removes it.
+
+### Stats and History
+
+- **Index runs** shows how long each phase of a build took.
+- **Corpus topology**: a library with files but no folders has nothing to draw, and the card says so.
+- The two maps each show one library, picked beside the map or in its full screen. The semantic map of a library on a remote computer is fetched, with a sample of up to 3,000 files, and **Refresh** fetches it again.
+- History's **Who changed what** gives the account, what they did and the path.
