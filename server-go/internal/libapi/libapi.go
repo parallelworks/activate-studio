@@ -29,6 +29,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Service is the track's state, one per server.
@@ -69,6 +70,8 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
+	// A library's own files are named on the Notices page by its name.
+	unread.LibraryName = s.builds.libName
 	kb.SharedAsPerson = s.sharedAsPerson
 	kb.AsPersonErr = s.asPersonErr
 	kb.FilesAsPerson = s.filesAsPerson

@@ -322,13 +322,18 @@ type NameTarget struct {
 // Anyone else's is their own, as is every name for a library of theirs or
 // one shared with them.
 func (r *Registry) NameTargetOf(ctx context.Context, id, primaryLabel string, viewer Viewer, admin bool) (NameTarget, error) {
-	l, err := r.Get(ctx, id, primaryLabel, viewer)
-	if err != nil {
-		return NameTarget{}, err
-	}
 	owner := ""
 	if viewer != nil {
 		owner = r.o.Users.OwnerOf(*viewer)
+	}
+	l, err := r.Get(ctx, id, primaryLabel, viewer)
+	if err != nil {
+		// Not listed while the person's own list cannot be read: refused
+		// as the other changes are, not "no library".
+		if fault := r.o.Users.Fault(owner); fault != nil {
+			return NameTarget{}, fault
+		}
+		return NameTarget{}, err
 	}
 	ownedByStudio := !l.Remote() && l.Owner == ""
 	t := NameTarget{Library: l, SeenBy: l.NameSeenBy, Baseline: l.NameBase}

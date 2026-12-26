@@ -1725,6 +1725,9 @@ func (b *builds) startSync(ctx context.Context) {
 		if index.RecoverSwap(d.IndexRoot, []string{filepath.Join(d.Build.IndexDir, ".old")}) != "" {
 			b.logLib(id, fmt.Sprintf("library %s: restored its index from a swap a stop cut off", b.libName(id)))
 		}
+		// A file of its own, or of all, that cannot be read is said at
+		// once, not first at its first sync.
+		b.unreadWaits(id)
 		st := d.Build.State
 		switch {
 		case st == "updating" && d.Build.Pending != nil && *d.Build.Pending == "depth" && exists(filepath.Join(d.IndexRoot, "db.db")):

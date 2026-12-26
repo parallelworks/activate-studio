@@ -30,6 +30,11 @@ type Held struct {
 	// Again reads the file again as its store does, which shows it again
 	// or clears it (Show); nil where only the store's own reads do.
 	Again func()
+	// For is the one person Others is for, by their folder's hash in
+	// INDEX_BASE/users (a person's own list); "" for all the others.
+	For string
+	// rel is the file's name in INDEX_BASE, where known.
+	rel string
 }
 
 // Where is where the file is now.
@@ -99,7 +104,6 @@ func Recheck() {
 // order each source gave.
 func HeldFiles() []Held {
 	held.mu.Lock()
-	defer held.mu.Unlock()
 	keys := make([]string, 0, len(held.by))
 	for k := range held.by {
 		keys = append(keys, k)
@@ -108,6 +112,11 @@ func HeldFiles() []Held {
 	var out []Held
 	for _, k := range keys {
 		out = append(out, held.by[k]...)
+	}
+	held.mu.Unlock()
+	// Named outside the lock: a library's name is read from its store.
+	for i := range out {
+		out[i] = titled(out[i])
 	}
 	return out
 }

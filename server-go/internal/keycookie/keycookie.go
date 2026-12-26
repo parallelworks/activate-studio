@@ -74,7 +74,7 @@ func (s *Sealer) refuse(why string) error {
 	// On the Notices page for administrators, looked at again with the
 	// next try (secret).
 	unread.Show(s.file, []unread.Held{{File: s.file, Why: why, Title: ".credentials-secret could not be read",
-		Admin: ".credentials-secret in the Studio's data folder could not be read (" + why + "). It is not replaced, since every key sealed with it would be lost: until it can be read, no saved key is opened and none is saved. Make it readable by the Studio's account, or put the secret back; it is read again at the next try.",
+		Admin: ".credentials-secret in the Studio's data folder could not be read (" + why + "). It is not replaced, since every key sealed with it would be lost: until it can be read, no saved key is opened and none is saved. Make it readable by the Studio's account, or put the secret back; it is read again at the next try. Removing the file makes a new secret, and the keys saved before then have to be entered again.",
 		Again: func() { s.secret() }}})
 	return apierr.New(http.StatusConflict, "%s", unread.Refusal(".credentials-secret", why))
 }
@@ -92,7 +92,7 @@ func (s *Sealer) secret() ([]byte, error) {
 		return s.key, nil
 	}
 	// Made only where there is none: a secret that cannot be read, or is
-	// not one, is never replaced, since every key sealed with it would be
+	// not one (empty too), is never replaced, since every key sealed with it would be
 	// lost; it is read again at the next try.
 	b, err := os.ReadFile(s.file)
 	switch {
@@ -101,8 +101,9 @@ func (s *Sealer) secret() ([]byte, error) {
 		s.readAgain()
 		return b, nil
 	case err == nil && len(b) == 0:
-		// A make cut short before its bytes: nothing was sealed with it.
-		os.Remove(s.file)
+		// Empty is as damaged: kept, since keys may have been sealed with
+		// what it held.
+		return nil, s.refuse("it is empty")
 	case err == nil:
 		return nil, s.refuse(fmt.Sprintf("it holds %d bytes, not a secret of 32", len(b)))
 	case !errors.Is(err, fs.ErrNotExist):

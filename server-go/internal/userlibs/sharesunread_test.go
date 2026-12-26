@@ -53,3 +53,37 @@ func TestSharesNotReadAreNotWrittenOver(t *testing.T) {
 		refused(h.m.modifyShares(add), held)
 	}
 }
+
+// Sharing, taking a share back and removing a space while the person's
+// own list cannot be read are refused as the other changes are, naming
+// the file, not answered "no such space" or "no such library".
+func TestSharingWhileTheOwnListIsNotReadIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("modes")
+	}
+	h := newHarness(t, nil)
+	h.auth = true
+	folder := t.TempDir()
+	space := libraries.UserDef{ID: "u-space", Label: "space", Site: "cluster-a", State: "ready", SourceRoot: &folder, IndexRoot: &folder, GufiBin: &folder}
+	space.Space = &libraries.SpaceInfo{Account: "ada", UID: os.Getuid()}
+	h.m.Users.Save("ada", []libraries.UserDef{space})
+	mine := filepath.Join(h.m.Users.IndexBase, "users", libraries.OwnerHash("ada"), "libraries.json")
+	held, _ := os.ReadFile(mine)
+	os.Chmod(mine, 0)
+	t.Cleanup(func() { os.Chmod(mine, 0o600) })
+	ada := who{ID: "ada", Auth: true}
+	for name, err := range map[string]error{
+		"share":     func() error { _, err := h.m.addShare(t.Context(), ada, "u-space", nil); return err }(),
+		"take back": h.m.removeShare(t.Context(), ada, "u-space", "s-1"),
+		"remove":    h.m.remove(ada, "u-space"),
+	} {
+		var ae *apierr.Error
+		if !errors.As(err, &ae) || ae.Status != 409 || !strings.Contains(ae.Message, "libraries.json") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	os.Chmod(mine, 0o600)
+	if b, _ := os.ReadFile(mine); string(b) != string(held) {
+		t.Errorf("written over: %s", b)
+	}
+}

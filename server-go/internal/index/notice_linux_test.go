@@ -1,10 +1,12 @@
 package index
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embedendpoint"
 	"github.com/parallelworks/activate-studio/server-go/internal/unread"
@@ -45,5 +47,39 @@ func TestAFileOfWhatIsIndexedNotReadIsNoticed(t *testing.T) {
 		if h := heldIndex(file); len(h) != 0 {
 			t.Fatalf("%s: still held: %+v", file, h)
 		}
+	}
+}
+
+// A file of what is indexed that cannot be read as the Studio starts is on
+// the Notices page and in the status at once, not first at the first sweep
+// (an interval after the start).
+func TestAFileOfWhatIsIndexedNotReadAtTheStartIsNoticedAtOnce(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("an account that permissions apply to")
+	}
+	f := newFixture(t)
+	file := filepath.Join(f.ix.P.IndexBase, "indexing.json")
+	write(t, file, "{}")
+	os.Chmod(file, 0)
+	t.Cleanup(func() { os.Chmod(file, 0o600); unread.Show("index:"+f.ix.P.DepthState, nil) })
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		f.ix.Start(ctx, nil)
+		close(stopped)
+	}()
+	defer func() { cancel(); <-stopped }()
+	end := time.Now().Add(5 * time.Second)
+	for len(heldIndex(file)) == 0 && time.Now().Before(end) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if h := heldIndex(file); len(h) != 1 {
+		t.Fatalf("not noticed at the start: %+v", h)
+	}
+	f.ix.mu.Lock()
+	last := f.ix.status.LastError
+	f.ix.mu.Unlock()
+	if last == nil || !strings.Contains(*last, "indexing.json") {
+		t.Errorf("the status says %v", last)
 	}
 }

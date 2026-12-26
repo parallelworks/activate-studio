@@ -6,11 +6,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
-// A secret that cannot be read, or is not one, is never replaced: every
-// key sealed with it would be lost. One is made only where there is none,
-// or where a make was cut short before its bytes.
+// A secret that cannot be read, or is not one, empty too, is never
+// replaced: every key sealed with it would be lost. One is made only where
+// there is none.
 func TestASecretNotReadIsNeverReplaced(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, ".credentials-secret")
@@ -38,17 +40,49 @@ func TestASecretNotReadIsNeverReplaced(t *testing.T) {
 			t.Errorf("once its mode is put right: %v", err)
 		}
 	}
-	for _, at := range []string{"none", "empty"} {
-		d := t.TempDir()
-		f := filepath.Join(d, ".credentials-secret")
-		if at == "empty" {
-			os.WriteFile(f, nil, 0o600)
+	d := t.TempDir()
+	f := filepath.Join(d, ".credentials-secret")
+	if _, err := New(d).Encrypt([]byte("k")); err != nil {
+		t.Errorf("none: %v", err)
+	}
+	if st, err := os.Stat(f); err != nil || st.Size() != 32 || st.Mode().Perm() != 0o600 {
+		t.Errorf("none: made %v %v", st, err)
+	}
+}
+
+// An empty secret is as a damaged one: kept, shown, and not replaced; the
+// notice says that removing it makes a new one, and that the keys saved
+// before then have to be entered again. Removed, one is made.
+func TestAnEmptySecretIsKept(t *testing.T) {
+	d := t.TempDir()
+	f := filepath.Join(d, ".credentials-secret")
+	os.WriteFile(f, nil, 0o600)
+	s := New(d)
+	if _, err := s.Encrypt([]byte("k")); err == nil || !strings.Contains(err.Error(), ".credentials-secret") || !strings.Contains(err.Error(), "it is empty") {
+		t.Errorf("sealed with an empty secret: %v", err)
+	}
+	if st, err := os.Stat(f); err != nil || st.Size() != 0 {
+		t.Errorf("replaced: %v %v", st, err)
+	}
+	var h []unread.Held
+	for _, x := range unread.HeldFiles() {
+		if x.File == f {
+			h = append(h, x)
 		}
-		if _, err := New(d).Encrypt([]byte("k")); err != nil {
-			t.Errorf("%s: %v", at, err)
-		}
-		if st, err := os.Stat(f); err != nil || st.Size() != 32 || st.Mode().Perm() != 0o600 {
-			t.Errorf("%s: made %v %v", at, st, err)
+	}
+	if len(h) != 1 || !strings.Contains(h[0].Admin, "Removing the file makes a new secret, and the keys saved before then have to be entered again.") {
+		t.Fatalf("%+v", h)
+	}
+	os.Remove(f)
+	if _, err := s.Encrypt([]byte("k")); err != nil {
+		t.Errorf("once removed: %v", err)
+	}
+	if st, err := os.Stat(f); err != nil || st.Size() != 32 {
+		t.Errorf("removed: made %v %v", st, err)
+	}
+	for _, x := range unread.HeldFiles() {
+		if x.File == f {
+			t.Errorf("still held: %+v", x)
 		}
 	}
 }
