@@ -129,24 +129,24 @@ func TestAFileHeldTwiceIsListedOnce(t *testing.T) {
 }
 
 // A person's own list not read, or kept as a copy, is told to that person
-// alone, in one sentence without the file's name; administrators get the
+// alone, in one sentence under a line, neither with the file's name; administrators get the
 // file. A copy kept is an entry of its own, named by the copy.
 func TestAPersonsOwnListIsToldToThemAlone(t *testing.T) {
 	s := newStudio(t, true)
 	s.admins = map[string]bool{"ann": true}
 	bob := libraries.OwnerHash("bob")
 	file := "/data/users/" + bob + "/libraries.json"
-	notRead := unread.Held{File: file, Why: "permission denied", Title: "libraries.json could not be read", Admin: "users/" + bob + "/libraries.json in the Studio's data folder could not be read (permission denied).", Others: unread.OwnListSaid, For: bob}
-	copied := unread.Held{File: file, At: "/data/unread/users-" + bob + "-libraries.json.2026-12-26T10-00-00.000Z", Why: "kept", Title: "libraries.json could not be read; a copy is kept", Admin: "a copy is kept", Others: unread.OwnListSaid, For: bob}
+	notRead := unread.Held{File: file, Why: "permission denied", Title: "libraries.json could not be read", Admin: "users/" + bob + "/libraries.json in the Studio's data folder could not be read (permission denied).", Others: unread.OwnListSaid, OthersTitle: unread.OwnListTitle, For: bob}
+	copied := unread.Held{File: file, At: "/data/unread/users-" + bob + "-libraries.json.2026-12-26T10-00-00.000Z", Why: "kept", Title: "libraries.json could not be read; a copy is kept", Admin: "a copy is kept", Others: unread.OwnListSaid, OthersTitle: unread.OwnListTitle, For: bob}
 	for _, list := range [][]unread.Held{{notRead}, {copied}} {
 		s.held = list
-		if got := unreadItems(s.read("bob")); len(got) != 1 || got[0].Text != unread.OwnListSaid || strings.Contains(got[0].Text, "libraries.json") {
+		if got := unreadItems(s.read("bob")); len(got) != 1 || got[0].Text != unread.OwnListSaid || got[0].Title != unread.OwnListTitle || strings.Contains(got[0].Text+got[0].Title, "libraries.json") {
 			t.Errorf("bob: %+v", got)
 		}
 		if got := unreadItems(s.read("cy")); len(got) != 0 {
 			t.Errorf("cy: %+v", got)
 		}
-		if got := unreadItems(s.read("ann")); len(got) != 1 || got[0].Text != list[0].Admin {
+		if got := unreadItems(s.read("ann")); len(got) != 1 || got[0].Text != list[0].Admin || got[0].Title != list[0].Title {
 			t.Errorf("ann: %+v", got)
 		}
 	}
@@ -158,5 +158,23 @@ func TestAPersonsOwnListIsToldToThemAlone(t *testing.T) {
 	s.held = []unread.Held{later}
 	if got := unreadItems(s.read("ann")); len(got) != 1 || len(first) != 1 || got[0].ID == first[0].ID {
 		t.Errorf("a later copy: %+v, then %+v", first, got)
+	}
+}
+
+// An entry dismissed before the words of the notices changed stays
+// dismissed: its id is the file, where it is now and why for
+// administrators, and the sentence for the others, never the line or the
+// administrators' text.
+func TestANoticesIdDoesNotChangeWithItsWords(t *testing.T) {
+	bob := libraries.OwnerHash("bob")
+	was := unread.Held{File: "/data/users/" + bob + "/libraries.json", At: "/data/unread/users-" + bob + "-libraries.json.2026-12-26T10-00-00.000Z", Why: "kept",
+		Title: "libraries.json could not be read; a copy is kept", Admin: "users/" + bob + "/libraries.json in the Studio's data folder did not hold what the Studio writes there.", Others: unread.OwnListSaid, For: bob}
+	now := was
+	now.Admin, now.OthersTitle = "/data/users/"+bob+"/libraries.json, bob's list of libraries, did not hold what the Studio writes there.", unread.OwnListTitle
+	for _, admin := range []bool{true, false} {
+		a, b := heldItems([]unread.Held{was}, admin, bob), heldItems([]unread.Held{now}, admin, bob)
+		if len(a) != 1 || len(b) != 1 || a[0].ID != b[0].ID {
+			t.Errorf("admin %v: %+v, then %+v", admin, a, b)
+		}
 	}
 }

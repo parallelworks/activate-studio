@@ -70,8 +70,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
-	// A library's own files are named on the Notices page by its name.
-	unread.LibraryName = s.builds.libName
+	// A library's own files are named on the Notices page by the name it
+	// is shown by now.
+	unread.LibraryName = s.builds.shownName
 	kb.SharedAsPerson = s.sharedAsPerson
 	kb.AsPersonErr = s.asPersonErr
 	kb.FilesAsPerson = s.filesAsPerson

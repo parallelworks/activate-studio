@@ -155,6 +155,16 @@ func (b *builds) libName(id string) string {
 	return id
 }
 
+// shownName is the name library id (or the StateKey its files are kept
+// under) is shown by now, after any rename, for the Notices page; libName
+// where no library has it.
+func (b *builds) shownName(id string) string {
+	if n := strings.TrimSpace(b.s.Reg.ShownName(id, b.s.kbLabel())); n != "" {
+		return n
+	}
+	return b.libName(id)
+}
+
 func (b *builds) log(msg string) {
 	b.ix().Log.Write(msg)
 	b.s.a.Log.Info(msg)
@@ -1381,7 +1391,7 @@ func (b *builds) hold(id string, err error) {
 	}
 	title := filepath.Base(file) + " could not be read"
 	if file == b.skipFile(id) || file == b.skipTypesFile(id) || file == b.depthFile(id) {
-		title = "Library " + b.libName(id) + ": " + title
+		title = "Library " + b.shownName(id) + ": " + title
 	}
 	unread.Show(source, []unread.Held{{File: file, Why: err.Error(), Title: title, Admin: index.UnreadWait(err),
 		Again: func() { b.unreadWaits(id) }}})

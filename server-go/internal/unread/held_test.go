@@ -19,7 +19,7 @@ func heldOf(file string) []Held {
 }
 
 // A guarded file not read is on the list the Notices page reads, with its
-// name in the data folder, why, what holds meanwhile and what to do, and
+// full path, why, what holds meanwhile and what to do, and
 // is gone from it once it reads.
 func TestAGuardedFileNotReadIsHeld(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
@@ -34,7 +34,7 @@ func TestAGuardedFileNotReadIsHeld(t *testing.T) {
 	}
 	h := heldOf(file)
 	if len(h) != 1 || h[0].Title != g.Title || h[0].Others != g.Others ||
-		h[0].Admin != "settings.json in the Studio's data folder could not be read (permission denied). Nothing is saved. Make it readable by the Studio's account, or repair it; it is read again at the next try." {
+		h[0].Admin != file+" could not be read (permission denied). Nothing is saved. Make it readable by the Studio's account, or repair it; it is read again at the next try." {
 		t.Fatalf("%+v", h)
 	}
 	os.Chmod(file, 0o600)
@@ -56,7 +56,7 @@ func TestAGuardedFileNotReadIsHeld(t *testing.T) {
 	}
 	g2.Refuse = true
 	g2.NotJSON(os.ErrInvalid)
-	if h := heldOf(g2.File); len(h) != 1 || h[0].Title != "other.json could not be read" || h[0].Others != "" || !strings.Contains(h[0].Admin, "other.json in the Studio's data folder") {
+	if h := heldOf(g2.File); len(h) != 1 || h[0].Title != "other.json could not be read" || h[0].Others != "" || !strings.HasPrefix(h[0].Admin, g2.File+" could not be read") {
 		t.Fatalf("%+v", h)
 	}
 }
@@ -89,7 +89,7 @@ func TestAFileReadCouldNotReadIsHeld(t *testing.T) {
 	Read(ix, file, false, Array)
 	h := heldOf(file)
 	if len(h) != 1 || h[0].Title != "lists.json could not be read" || h[0].Others != "" ||
-		!strings.HasPrefix(h[0].Admin, "lists.json in the Studio's data folder could not be read (permission denied). Nothing is written over it") {
+		!strings.HasPrefix(h[0].Admin, file+" could not be read (permission denied). Nothing is written over it") {
 		t.Fatalf("%+v", h)
 	}
 	os.Chmod(file, 0o600)

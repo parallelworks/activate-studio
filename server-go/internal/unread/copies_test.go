@@ -54,7 +54,7 @@ func TestCopiesKeptAreListed(t *testing.T) {
 		if h.File != filepath.Join(ix, filepath.FromSlash(rel)) || h.At != to || h.Why == "" {
 			t.Errorf("%s: %+v", rel, h)
 		}
-		for _, want := range []string{rel + " in the Studio's data folder", Dir + "/" + filepath.Base(to), "To bring it back, repair the copy, stop the Studio, put the copy in the file's place, and start the Studio again; what was saved since is only in the file there now."} {
+		for _, want := range []string{h.File + " did not hold", to, "repair the copy, stop the Studio, put it back as " + h.File + " and start it again; this drops what was saved since."} {
 			if !strings.Contains(h.Admin, want) {
 				t.Errorf("%s: %q does not say %q", rel, h.Admin, want)
 			}
@@ -63,7 +63,7 @@ func TestCopiesKeptAreListed(t *testing.T) {
 	if h := got["held-tool-calls.json"]; h.Title != "held-tool-calls.json could not be read; a copy is kept" || !strings.Contains(h.Admin, "cannot be approved since") || h.Others != "" || h.For != "" {
 		t.Errorf("held calls: %+v", h)
 	}
-	if h := got["users/"+hash+"/libraries.json"]; h.Others != OwnListSaid || h.For != hash || strings.Contains(h.Others, "libraries.json") || !strings.Contains(h.Admin, "own libraries") {
+	if h := got["users/"+hash+"/libraries.json"]; h.Others != OwnListSaid || h.For != hash || strings.Contains(h.Others, "libraries.json") || !strings.Contains(h.Admin, "Its libraries are not listed for its owner") {
 		t.Errorf("own list: %+v", h)
 	}
 	if h := got["libraries/lib-three/labels.json"]; h.Title != "Library Lib Three: labels.json could not be read; a copy is kept" {
@@ -123,13 +123,13 @@ func TestHeldFilesAreNamed(t *testing.T) {
 	if h := got[files["libraries/lib-three/labels.json"]]; h.Title != "Library Lib Three: labels.json could not be read" {
 		t.Errorf("labels: %+v", h)
 	}
-	if h := got[files["notices/3cf105295f918eb8f4dd96d1.json"]]; h.Title != "One person's record of notices could not be read" || !strings.Contains(h.Admin, "notices/3cf105295f918eb8f4dd96d1.json, one person's record of notices, in the Studio's data folder") {
+	if h := got[files["notices/3cf105295f918eb8f4dd96d1.json"]]; h.Title != "One person's record of notices could not be read" || !strings.HasPrefix(h.Admin, files["notices/3cf105295f918eb8f4dd96d1.json"]+", one person's record of notices, could not be read") {
 		t.Errorf("notices: %+v", h)
 	}
 	if h := got[files["users/"+hash+"/buckets.json"]]; h.Others != OwnListSaid || h.For != hash {
 		t.Errorf("own list: %+v", h)
 	}
-	if h := got[files["delegation/sessions.json"]]; h.Title != "The record of delegations could not be read" || !strings.Contains(h.Admin, "delegation/sessions.json, the record of delegations, in the Studio's data folder") {
+	if h := got[files["delegation/sessions.json"]]; h.Title != "The record of delegations could not be read" || !strings.HasPrefix(h.Admin, files["delegation/sessions.json"]+", the record of delegations, could not be read") {
 		t.Errorf("delegations: %+v", h)
 	}
 }

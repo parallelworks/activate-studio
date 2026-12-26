@@ -106,7 +106,7 @@ func NewSessionStore(dir string) (*SessionStore, error) {
 func held(file, why, kept string) {
 	name := filepath.Base(file)
 	unread.Show(file, []unread.Held{{File: file, Why: why, Title: name + " could not be read",
-		Admin: name + " in the Studio's data folder could not be read (" + why + "). " + kept + ": until the Studio restarts with it readable, sign-ins are kept only in memory, so people sign in again after each restart. Make it readable by the Studio's account, or repair it, then restart the Studio."}})
+		Admin: file + " could not be read (" + why + "). " + kept + ": until the Studio restarts with it readable, sign-ins are kept only in memory, so people sign in again after each restart. Make it readable by the Studio's account, or repair it, then restart the Studio."}})
 }
 
 // keyUnread is a session key there that could not be read, or is not one.

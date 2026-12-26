@@ -390,7 +390,7 @@ func heldItems(list []unread.Held, admin bool, mine string) []Item {
 			continue
 		}
 		said[h.Others] = true
-		out = append(out, Item{ID: "unread:" + sum("others\n"+h.Others), Kind: "unread", What: "failed", Title: h.Title, Text: h.Others})
+		out = append(out, Item{ID: "unread:" + sum("others\n"+h.Others), Kind: "unread", What: "failed", Title: first(h.OthersTitle, h.Title), Text: h.Others})
 	}
 	return out
 }
