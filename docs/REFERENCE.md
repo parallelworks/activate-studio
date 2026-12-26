@@ -776,7 +776,7 @@ The parts of the guide's Search, Query, Labels, Stats, History and file viewer p
 
 ### Viewing and editing files
 
-- A name too long for the tree shows whole when the pointer rests on it or the arrow keys reach it. Drag the edge between the tree and the file to widen the tree, or double-click it to fit the widest name. Tab reaches the tree.
+- A name too long for the tree shows whole when the pointer rests on it or the arrow keys reach it. Drag the edge between the tree and the file to widen the tree, or double-click it to fit the widest name. Tab reaches the tree: the arrow keys move between rows and open and close folders, and Enter opens.
 - **Edit** opens a text file up to 1 MB in an editor with line numbers and colors for the file's kind (Markdown, JSON, YAML, Python, shell, Go, JavaScript, TypeScript, HTML, CSS, SQL, TOML, INI). On a Mac, Cmd for Ctrl: **Ctrl+S** saves and keeps editing, **Ctrl+F** or **Find** opens find and replace (Enter goes to the next match), **Ctrl+Z** undoes and **Ctrl+Shift+Z** redoes. **Wrap** starts on for Markdown and plain text.
 - **Excel workbooks** show values as the file formats them. Filter rows, wrap text, and copy a selection in the grid. **Print view** shows the workbook as LibreOffice prints it. `.xls` and `.ods` open on their print view, an `.xls` on a Studio people sign in to on its text.
 - **CSV and TSV** sheets are cut at 10,000 rows, 256 columns or 300,000 values, and say so.

@@ -10,9 +10,11 @@ const ARROW = 44
  * arrow over each edge it has more sections past, which moves it along, and
  * a section reached with Tab is brought into view clear of the arrows.
  * Without them a strip wider than the window ended mid-word with nothing to
- * say it went on.
+ * say it went on. Each time `active` changes, the section marked `.active`
+ * is brought into view the same way, so a page opened from a link or the
+ * address shows in the strip.
  */
-export function SectionStrip({ navRef, children }: { navRef?: RefObject<HTMLElement | null>; children: ReactNode }) {
+export function SectionStrip({ navRef, active, children }: { navRef?: RefObject<HTMLElement | null>; active?: string; children: ReactNode }) {
   const own = useRef<HTMLElement>(null)
   const ref = navRef ?? own
   const [more, setMore] = useState({ before: false, after: false })
@@ -45,13 +47,29 @@ export function SectionStrip({ navRef, children }: { navRef?: RefObject<HTMLElem
   }
 
   // Only the strip moves, never the page around it.
-  const reveal = (event: FocusEvent<HTMLElement>) => {
+  const bring = useCallback((el: Element) => {
     const nav = ref.current
     if (!nav || nav.scrollWidth <= nav.clientWidth + 1) return
-    const a = (event.target as HTMLElement).getBoundingClientRect(), n = nav.getBoundingClientRect()
+    const a = el.getBoundingClientRect(), n = nav.getBoundingClientRect()
     if (a.left < n.left + ARROW) nav.scrollLeft -= n.left + ARROW - a.left
     else if (a.right > n.right - ARROW) nav.scrollLeft += a.right - (n.right - ARROW)
-  }
+    measure()
+  }, [measure, ref])
+  const reveal = (event: FocusEvent<HTMLElement>) => bring(event.target as HTMLElement)
+
+  // The section being read, once its group has opened in this render, and
+  // again as the groups around it finish opening and closing, which moves it.
+  useLayoutEffect(() => {
+    if (active === undefined) return
+    const nav = ref.current
+    const again = () => { const el = nav?.querySelector('.active'); if (el) bring(el) }
+    again()
+    if (!nav || typeof ResizeObserver !== 'function') return
+    const watch = new ResizeObserver(again)
+    for (const el of nav.querySelectorAll(':scope > *, :scope > * > *')) watch.observe(el)
+    const stop = setTimeout(() => watch.disconnect(), 1000)
+    return () => { clearTimeout(stop); watch.disconnect() }
+  }, [active, bring, ref])
 
   return (
     <div className="section-strip">

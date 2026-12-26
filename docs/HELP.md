@@ -6,8 +6,8 @@ A folder on your own computer is indexed and searched there, with no network con
 
 ### Where to start
 
-- On a Studio that several people sign in to, read **Your first day on a Studio you sign in to**.
-- On your own computer, read **Your first day on your own computer**.
+- On a Studio that several people sign in to, read [Your first day on a Studio you sign in to](#view=help:your-first-day-on-a-studio-you-sign-in-to).
+- On your own computer, read [Your first day on your own computer](#view=help:your-first-day-on-your-own-computer).
 - The **Getting started** checklist at the foot of the page has a button for each first step.
 
 # Start here
@@ -29,7 +29,7 @@ Several people use this Studio, each signed in as themselves. These steps take y
 4. **Make My library.** Open **Library**, click the arrow beside **+ Add** and choose **Add a library…**. Under **Choose a place**, choose the cluster marked **Where this Studio runs**.
 5. **Keep the folder it suggests.** The Studio suggests a folder named `studio` in your folder in `/shared` where the cluster has one, else `~/studio`. A folder that is not there yet reads **New, made when you confirm**. Leave **Who sees it** at **Only me**.
 6. **Build it.** Click **Make the folder and index**, then **Make it and build**. When the build finishes, the picker above the tree lists **My library** beside the Shared library.
-7. **Add files.** With My library chosen, click **+ Add** and drop files on the box, or click it to choose them. See **Library** for the rest of what you can do with files.
+7. **Add files.** With My library chosen, click **+ Add** and drop files on the box, or click it to choose them. See [Library](#view=help:library) for the rest of what you can do with files.
 8. <!-- ai -->**Start a chat.** Open **Assistant** and click **New chat**. The button at the top right names what answers. **piko** works in a folder of yours and runs the commands you approve. **Studio** answers from the libraries with the model under the message box.<!-- /ai -->
 9. **Share a folder.** In My library, right-click a folder and choose **Share…**. Choose **A person**, **A group** or **Every account**, name the person or group, choose **Read** or **Read and write**, and click **Share**.
 10. **Send a link.** Right-click a file or folder and choose **Copy link**. The link opens the item for someone who can already open it. Share the folder first.
@@ -51,7 +51,7 @@ You can browse, search and read the Shared library. My library, buckets, piko, t
 - **The sign-in did not finish.** Press **Try again**, and approve the code on the platform while you are signed in to it as yourself.
 - **Your ACTIVATE sign-in stopped working.** The platform no longer accepts the sign-in. Press **Sign in again** and approve the new code.
 - **… is the cluster this Studio runs on, and it belongs to … on ACTIVATE.** The cluster is not shared with your ACTIVATE account yet. Ask the person the message names to share it with you on ACTIVATE, then try again.
-- <!-- ai -->**piko on … is not signed in to ACTIVATE.** Press **Sign piko in on** and the cluster's name, and approve the code it shows. **Or sign it in by hand** has the commands; then press **Check again**. See **Sign piko in on a machine**.<!-- /ai -->
+- <!-- ai -->**piko on … is not signed in to ACTIVATE.** Press **Sign piko in on** and the cluster's name, and approve the code it shows. **Or sign it in by hand** has the commands; then press **Check again**. See [Sign piko in on a machine](#view=help:sign-piko-in-on-a-machine).<!-- /ai -->
 
 **Notices**, in the sidebar, lists what needs you<!-- ai -->, such as an approval in a chat<!-- /ai --> or a folder someone shared with you, and what failed, such as an index build.
 
@@ -76,7 +76,7 @@ To run setup again, starting from what is set now, click **Run setup again** in 
 <!-- ai -->
 ### A model for the assistant
 
-Open **Settings**, **Accounts**. **OpenAI-compatible endpoint** takes a service that speaks the OpenAI API or Anthropic's: a site AI portal, a provider, or a model server on this computer. **ACTIVATE** gives you the platform's models instead. See **Accounts**.
+Open **Settings**, **Accounts**. **OpenAI-compatible endpoint** takes a service that speaks the OpenAI API or Anthropic's: a site AI portal, a provider, or a model server on this computer. **ACTIVATE** gives you the platform's models instead. See [Accounts](#view=help:accounts).
 <!-- /ai -->
 
 ### ACTIVATE is optional
@@ -98,7 +98,7 @@ The checklist at the foot of the page lists four first steps. Each has a button 
 1. **Sign in with ACTIVATE.** **Sign in** opens **Settings**, **Accounts**, where you sign in. The Studio then reaches your clusters, buckets and piko as you. On your own computer this step is optional.
 2. **Move your data.** **Upload files** opens **+ Add** in My library, or in the shared library where you have no My library. **Transfers** brings files from a cluster or a bucket instead. The step is done once you have added a file.
 3. **Add a library.** Its button opens **Add a library…**, for a folder on a cluster or host, or one of your ACTIVATE buckets. The step is done once you have one.
-4. **Use piko.** **New piko chat** opens a chat that piko answers, in My library where you have one. The step is done once a chat of yours has a piko session. Where piko is not ready yet, the button is the next step instead, such as **Install piko** or **Add an endpoint**; see **piko on your computer**.
+4. **Use piko.** **New piko chat** opens a chat that piko answers, in My library where you have one. The step is done once a chat of yours has a piko session. Where piko is not ready yet, the button is the next step instead, such as **Install piko** or **Add an endpoint**; see [piko on your computer](#view=help:piko-on-your-computer).
 
 ### Steps that do not apply
 
@@ -139,8 +139,9 @@ Each result names its library and how it was found: **name** (part of the file's
 ### When a file is not found
 
 - A file added or changed in the Studio is found at once in the main library, and about 20 seconds after the last change in a library on a cluster.
-- A file put in the folder from outside (a terminal, a job, another program) is found at the next background sync, every 5 minutes by default, or at once with **Sync now** at the foot of the sidebar.
-- In a library on a cluster, such a file is found at the next **Rebuild**, on the library's card in **Settings**, **Indexing**, **Libraries**.
+- A file put in the main library's folder from outside (a terminal, a job, another program) is found at the next background sync, every 5 minutes by default. **Sync now**, at the foot of the sidebar, finds it at once; it shows to those who may change the main library.
+- Another library built on this computer is synced on the same interval.
+- In a library on a cluster, such a file is found at the next **Rebuild**, on the library's card in **Settings**, **Indexing**, **Libraries**. **Rebuild** also reads a library built on this computer at once.
 - Names are found first; text and meaning follow while the library is read.
 - A library's **index depth**, on its card, sets how far it is read. Names alone find no words inside files. See **Indexing**.
 
@@ -249,7 +250,7 @@ Ask in plain language. The assistant searches your libraries, reads the files th
 1. Open **Assistant**. An empty chat is open; **New chat**, in the list, opens another.
 2. Type a question and press Enter. The starters under the box are examples to click.
 
-Chats are kept in the Studio, and go into a library only when you save one; see **The chat list**.
+Chats are kept in the Studio, and go into a library only when you save one; see [The chat list](#view=help:the-chat-list).
 
 ### Around the message box
 
@@ -263,8 +264,8 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 ### At the top right
 
 - **Scope** chooses which libraries the chat searches, and can limit answers to labels. Every tool in the chat keeps to the libraries ticked.
-- **Persona** gives the chat a standing way of working; see **Agents**.
-- The next button names what answers, **Studio** or **piko**. What answers a chat, piko or the Studio, and how to switch between them is under **Choose what answers: piko or the Studio**.
+- **Persona** gives the chat a standing way of working; see [Agents](#view=help:agents).
+- The next button names what answers, **Studio** or **piko**. What answers a chat, piko or the Studio, and how to switch between them is under [Choose what answers: piko or the Studio](#view=help:choose-what-answers-piko-or-the-studio).
 - **Save** writes a copy of the chat to a library.
 
 ### While a reply is written
@@ -292,11 +293,11 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 
 The button at the top right of a chat, **piko** or **Studio**, names what answers it. Press it to open **What answers this conversation** and choose.
 
-- **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs a model, not an ACTIVATE account; see **Accounts**.
-- **piko** is the ACTIVATE agent harness. It answers in a piko session of yours that searches the libraries with the Studio's tools, works in files and runs the commands you approve. On a Studio several people share, it runs as you once you sign in with ACTIVATE.
+- **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs a model, not an ACTIVATE account; see [Accounts](#view=help:accounts).
+- **piko** is ACTIVATE's AI agent, and open source. It works in files and runs the commands you approve, in a piko session of yours that also searches your libraries with the Studio's tools. On a Studio several people share, it runs as you once you sign in with ACTIVATE.
 - **URSA**, a preview, is listed once it is turned on; see **Feature previews**.
 
-How a piko chat works, from where it runs to its approvals, is under **A piko chat**. piko was called pw code before; `pw code` still starts it in a terminal.
+How a piko chat works, from where it runs to its approvals, is under [A piko chat](#view=help:a-piko-chat). piko was called pw code before; `pw code` still starts it in a terminal.
 
 ### About switching
 
@@ -309,7 +310,7 @@ How a piko chat works, from where it runs to its approvals, is under **A piko ch
 
 With an ACTIVATE sign-in the menu always lists piko. Where it cannot answer, it is greyed out with the reason, and the next step is beside it, such as **Install piko**, **Add an endpoint** or **Sign in with ACTIVATE**.
 
-Without a sign-in and without piko on this computer, the Studio answers and there may be no button. See **piko on your computer** and **When piko does not answer**.
+Without a sign-in and without piko on this computer, the Studio answers and there may be no button. See [piko on your computer](#view=help:piko-on-your-computer) and [When piko does not answer](#view=help:when-piko-does-not-answer).
 
 ## A piko chat
 
@@ -344,7 +345,7 @@ In a folder of the Studio's, such as My library, the Studio keeps a section in t
 
 - **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
 - **/accounts** opens the AI accounts piko can use on that machine.
-- **Not sent** over the message box lists a message that did not reach piko, with **Retry** and **Dismiss**. See **When piko does not answer**.
+- **Not sent** over the message box lists a message that did not reach piko, with **Retry** and **Dismiss**. See [When piko does not answer](#view=help:when-piko-does-not-answer).
 
 ## Sign piko in on a machine
 
@@ -475,17 +476,16 @@ The **Library** page shows your libraries as a folder tree beside the open file.
 ### Choose a library
 
 - The picker above the tree lists each library with what you may do in it, such as **Read/write** or **Read only**, and the system it is on. **All libraries** shows them all in one tree.
-- On a Studio you sign in to, the library everyone searches is marked **(shared)**. **My library** and the libraries you add (see **Add libraries**) are yours.
+- On a Studio you sign in to, the library everyone searches is marked **(shared)**. **My library** and the libraries you add (see [Add libraries](#view=help:add-libraries)) are yours.
 
 ### Find a file
 
-- In the tree, the arrow keys move between rows and Enter opens a file.
 - To find a file by its name or by the words inside it, use **Search** in the sidebar, or press Ctrl+K (⌘K on a Mac).
 - The eye button above the tree, **Show hidden files and folders**, shows names that start with a dot.
 
 ### Open a file
 
-Click a file to open it beside the tree. Text, tables, images, PDFs, office documents, email and 3D models open in place; **Open and read files** has what each kind shows.
+Click a file to open it beside the tree. Text, tables, images, PDFs, office documents, email and 3D models open in place; see [Open and read files](#view=help:open-and-read-files) for what each kind shows.
 
 - The bar above the file has **Find**, which searches it, **Edit** on a text file you may change, and **Copy link**, **Labels**, **Download** and **Delete**.
 - Tabs show what the file holds, such as **Rendered** and **Source** for Markdown, or **Pages** and **Indexed text** for a PDF. **Indexed text** is the text search reads in the file.
@@ -506,14 +506,14 @@ The same box makes a folder (**Create**) or a text file (**New file…**), and a
 2. Type. **Find** (Ctrl+F) finds and replaces. **Wrap** turns line wrapping on or off.
 3. Click **Save**, or press Ctrl+S, which saves and keeps editing. **Close** leaves the editor.
 
-Leaving with changes that are not saved asks **Save your changes?** first. A CSV or TSV file opens in a grid to edit; see **Tables and task lists**.
+Leaving with changes that are not saved asks **Save your changes?** first. A CSV or TSV file opens in a grid to edit; see [Tables and task lists](#view=help:tables-and-task-lists).
 
 ### Rename, move, copy and delete
 
 Right-click a file or folder for these:
 
 - **Rename…** changes its name.
-- **Cut** or **Copy**, then right-click a folder and choose **Paste 1 item** (or the number you chose), moves or copies it there. You can also drag it onto a folder to move it.
+- **Cut** or **Copy**, then right-click a folder and choose **Paste 1 item** (or the number chosen), moves or copies it there. You can also drag it onto a folder to move it.
 - **Copy to another library…** copies it into another library and leaves the original.
 - **New folder** and **New file…**, on a folder, make one inside it.
 - **Delete…** asks first. A deleted file cannot be restored.
@@ -529,12 +529,12 @@ Right-click a file or folder for these:
 - In the shared library, everyone who signs in sees your changes, and a delete removes the file for everyone.
 - An open file follows changes made elsewhere. **Reload** reads it again.
 - Search finds a change made in the Studio at once in the main library, and about 20 seconds after the last change in a library on a cluster.
-- A file put in the folder from outside (a terminal, a job, another program) is found at the next background sync (every 5 minutes by default), or at once with **Sync now** at the foot of the sidebar.
-- In a library on a cluster, such a file is found at the next **Rebuild**, on the library's card in **Settings**, **Indexing**, **Libraries**.
+- A file put in a folder from outside (a terminal, a job, another program) is found at the next background sync, every 5 minutes by default, in the main library and others built on this computer. **Sync now**, at the foot of the sidebar, finds it at once; it shows to those who may change the main library.
+- In a library on a cluster, such a file is found at the next **Rebuild**, on its card in **Settings**, **Indexing**, **Libraries**. See [Search](#view=help:search).
 
 ### When you cannot change a file
 
-What you may not do shows greyed out, with the reason when you point at it. The shared library's administrators choose who may change its files, and the picker says what that means for you. Keep files of your own in My library.
+What you may not do shows greyed out, with the reason when you point at it. The shared library's administrators choose who may change its files, and the picker says what that means for you.
 
 ### Messages
 
@@ -644,7 +644,7 @@ Right-click a file, folder or library and choose **Copy link**, or click **Copy 
 
 ## Add libraries
 
-A library is a folder that the Studio indexes and searches with the rest. Add a folder on a cluster or host, or on your own computer, as a library of its own. A bucket has its own page: **Add an ACTIVATE bucket**.
+A library is a folder that the Studio indexes and searches with the rest. Add a folder on a cluster or host, or on your own computer, as a library of its own. A bucket has its own page: [Add an ACTIVATE bucket](#view=help:add-an-activate-bucket).
 
 ### Add a folder
 
@@ -758,7 +758,7 @@ On your own computer, the page also suggests folders to add, such as Documents, 
 
 ## When piko does not answer
 
-Each line below is what a piko chat says, and what to do. piko's sign-in on a cluster has its own page, **Sign piko in on a machine**.
+Each line below is what a piko chat says, and what to do. piko's sign-in on a cluster has its own page, [Sign piko in on a machine](#view=help:sign-piko-in-on-a-machine).
 
 ### piko is not there or cannot start
 

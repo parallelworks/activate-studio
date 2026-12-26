@@ -1,6 +1,6 @@
-import { ReactElement, useEffect, useState } from 'react'
+import { ReactElement, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { Button, Disclosure } from '@parallelworks/ui'
-import { Streamdown } from 'streamdown'
+import { Streamdown, defaultComponents } from 'streamdown'
 import { markdownRehypePlugins } from '../ownOriginImages'
 import { api, IndexStatus, onAbout, onWhatsNew } from '../api'
 import { aiOn, useAppConfig } from '../config'
@@ -92,7 +92,7 @@ const ABOUT_ICON = <svg viewBox="0 0 16 16" width="18" height="18" fill="none" s
 const ASSISTANT = 'Assistant'
 const ASSISTANT_SLUG = 'chat'
 
-const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? ABOUT_SLUG : t === ASSISTANT ? ASSISTANT_SLUG : t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+export const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? ABOUT_SLUG : t === ASSISTANT ? ASSISTANT_SLUG : t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
 
 /** What answers a chat, once a part of Assistant's page. */
 export const CHOOSE_HELP_PAGE = 'Choose what answers: piko or the Studio'
@@ -127,6 +127,11 @@ export const AI_HELP_PAGES = [ASSISTANT, CHOOSE_HELP_PAGE, 'A piko chat', 'Sign 
 /** The guide's page about the Transfers page, shown where the server has it. */
 export const TRANSFERS_HELP_PAGE = 'Transfers'
 
+/** A link from one page of the guide to another: [Search](#view=help:search). */
+export const HELP_PAGE_LINK = /^#view=help:([a-z0-9-]+)$/
+
+const DefaultLink = defaultComponents.a!
+
 export function HelpView() {
   const cfg = useAppConfig()
   const [md, setMd] = useState<string>('')
@@ -139,6 +144,24 @@ export function HelpView() {
     setActive(title)
     history.replaceState(null, '', `${location.pathname}${location.search}#view=help:${slugOf(title)}`)
   }
+
+  // A link to another page of the guide opens it here, at its top; any
+  // other link goes as Streamdown sends it, through its question first.
+  const contentRef = useRef<HTMLElement>(null)
+  const components = useMemo(() => ({
+    a: (props: ComponentProps<typeof DefaultLink>) => {
+      const slug = typeof props.href === 'string' ? props.href.match(HELP_PAGE_LINK)?.[1] : undefined
+      if (!slug) return <DefaultLink {...props} />
+      return (
+        <a href={props.href} className="help-page-link wrap-anywhere font-medium text-primary underline" onClick={e => {
+          e.preventDefault()
+          history.replaceState(null, '', `${location.pathname}${location.search}#view=help:${slug}`)
+          setPendingSlug(slug)
+          contentRef.current?.scrollTo?.({ top: 0 })
+        }}>{props.children}</a>
+      )
+    },
+  }), [])
 
   useEffect(() => {
     fetch('/api/help').then(r => r.text()).then(setMd).catch(() => setMd('Help content unavailable.'))
@@ -200,7 +223,7 @@ export function HelpView() {
   return (
     <div className="help-view">
       <div className="help-docs card">
-        <SectionStrip>
+        <SectionStrip active={active}>
           <div className="help-nav-head">
             {cfg.iconUrl ? <img className="help-nav-icon" src={cfg.iconUrl} alt="" /> : null}
             <span>User guide</span>
@@ -223,7 +246,7 @@ export function HelpView() {
           })}
           <button className={`help-nav-about${active === ABOUT ? ' active' : ''}`} onClick={() => goSection(ABOUT)}>{ABOUT_ICON} <span>{ABOUT}</span></button>
         </SectionStrip>
-        <article className="help-content">
+        <article className="help-content" ref={contentRef}>
           {active === WHATS_NEW ? (
             <WhatsNew />
           ) : active === ABOUT ? (
@@ -231,13 +254,13 @@ export function HelpView() {
           ) : current === null ? (
             <>
               <h1>{cfg.appName}</h1>
-              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{intro}</Streamdown></div>
+              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins} components={components}>{intro}</Streamdown></div>
               <p className="muted help-hint">Each section in the left rail covers one part of the application.{aiEnabled && ' The assistant reads this same guide, so asking it "how do I…" works too.'}</p>
             </>
           ) : (
             <>
               <h1>{current.title}</h1>
-              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{current.body}</Streamdown></div>
+              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins} components={components}>{current.body}</Streamdown></div>
               {current.title === GETTING_STARTED_PAGE && <ShowChecklist />}
               {current.title.toLowerCase().includes('index') && (
                 <div className="help-stats">
