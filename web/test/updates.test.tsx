@@ -162,6 +162,20 @@ describe('the Updates section', () => {
     expect(screen.getByRole('button', { name: 'Update now' })).toBeEnabled()
   })
 
+  it('says the version rolled back from does not install by itself, where it is the one offered, and Update now', async () => {
+    stubServer(server({ updates: status({ policy: { check: true, install: 'auto', channel: 'stable' }, rolledBackFrom: 'v1.141' }) }))
+    render(<UpdatesSection />)
+    expect(await screen.findByText('You rolled back from v1.141, so it does not install by itself. Update now still does.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update now' })).toBeEnabled()
+  })
+
+  it('says nothing of a roll back where the status names none', async () => {
+    stubServer(server({ updates: status({ policy: { check: true, install: 'auto', channel: 'stable' } }) }))
+    const { container } = render(<UpdatesSection />)
+    expect(await screen.findByRole('button', { name: 'Update now' })).toBeInTheDocument()
+    expect(container.textContent).not.toContain('You rolled back from')
+  })
+
   it('in a clone, shows the commands that update it and no automatic install', async () => {
     const reason = 'This Studio runs from a clone of the repository.'
     stubServer(server({ updates: status({ mode: 'clone', canInstall: false, reason, command: CLONE_UPDATE_COMMAND }) }))

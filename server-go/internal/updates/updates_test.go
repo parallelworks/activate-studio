@@ -1384,6 +1384,47 @@ func TestAnUnreadableRollbackRecordInstallsNothingByItself(t *testing.T) {
 	}
 }
 
+// After a roll back, the version rolled back from is not installed by
+// itself, by design: Settings, Updates is told which one (rolledBackFrom)
+// where automatic install is on and that is the version offered, so it can
+// say so. Not where install is by hand, another version is offered, or
+// after Update now installs it.
+func TestTheVersionRolledBackFromIsSaidWhereItIsNotInstalledByItself(t *testing.T) {
+	for _, c := range []struct {
+		name, from, install, want string
+	}{
+		{"auto, the one offered", "v1.140", "auto", "v1.140"},
+		{"by hand", "v1.140", "manual", ""},
+		{"another version", "v1.138", "auto", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := newFixture(t, "macos", "v1.139", nodeLayout)
+			fx.setPolicy(map[string]any{"check": true, "install": c.install, "channel": "stable"})
+			fx.u.o.Busy = func() bool { return true }
+			os.MkdirAll(filepath.Join(fx.data, "updates"), 0o755)
+			os.WriteFile(filepath.Join(fx.data, "updates", "rolled-back.json"), []byte(`{"from":"`+c.from+`","to":"v1.139"}`), 0o644)
+			fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
+			fx.u.Check()
+			if got := fx.u.Status().RolledBackFrom; got != c.want {
+				t.Fatalf("rolledBackFrom %q, want %q", got, c.want)
+			}
+			if c.want == "" {
+				return
+			}
+			if held := deref(fx.u.Status().AutoHeld); held != "" {
+				t.Fatalf("held as well: %q", held)
+			}
+			if code, body := fx.install(nil); code != 200 {
+				t.Fatalf("install: %d %s", code, body)
+			}
+			fx.settle()
+			if got := fx.u.Status().RolledBackFrom; got != "" {
+				t.Fatalf("rolledBackFrom after Update now: %q", got)
+			}
+		})
+	}
+}
+
 // An update whose snapshot cannot be written (here its folder is not
 // writable) changes nothing, and the person is told why.
 func TestAnUpdateWhoseSnapshotFailsChangesNothing(t *testing.T) {

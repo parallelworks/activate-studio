@@ -1065,7 +1065,7 @@ Where it cannot, **Settings**, **General**, **Updates** says why and what to do,
 
 - **Check for updates automatically**, and **Install updates automatically when idle**;
 - **Channel**: **Stable** or **Preview**;
-- **Roll back**, which downloads the earlier version again. Where it cannot download it, it says so and nothing changes.
+- **Roll back**, which downloads the earlier version again. Where it cannot download it, it says so and nothing changes. The version rolled back from is not installed automatically; **Update now** still installs it, and the page says so.
 
 Before every change of version the Studio saves its settings, chats and keys, and puts them back if an older version cannot read them.
 

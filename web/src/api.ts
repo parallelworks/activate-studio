@@ -1630,6 +1630,9 @@ export interface UpdatesStatus {
   /** Install is set to auto and the update available is not installed by
    *  itself, since updates/rolled-back.json cannot be read: why, and what to do. */
   autoHeld?: string
+  /** Install is set to auto and the update available is the version rolled
+   *  back from (updates/rolled-back.json), which is not installed by itself. */
+  rolledBackFrom?: string
   /** The last update changed the app's own window, which reopening runs. */
   reopen?: boolean
   /** A hosted deployment that updates itself (docs/DEPLOY.md): no window to reopen. */

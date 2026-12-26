@@ -1169,6 +1169,10 @@ type Status struct {
 	// itself because updates/rolled-back.json cannot be read; it says so
 	// and what to do.
 	AutoHeld *string `json:"autoHeld,omitempty"`
+	// RolledBackFrom: install is set to auto, and the version offered is
+	// the one rolled back from (updates/rolled-back.json), which is not
+	// installed by itself; Update now still installs it.
+	RolledBackFrom string `json:"rolledBackFrom,omitempty"`
 	// Deployment: a hosted deployment that updates itself (deployment.go).
 	Deployment bool `json:"deployment,omitempty"`
 	// AdminsOnly: the person asking may not update this Studio; Reason says
@@ -1228,8 +1232,13 @@ func (u *Updater) status() Status {
 	}
 	s.RollbackFailed = u.rollbackErr != nil && u.st.Error == u.rollbackErr && u.st.State == "error"
 	if s.CanInstall && pol.Install == "auto" {
+		var back struct {
+			From string `json:"from"`
+		}
 		if why := u.rollbackUnread(); why != "" {
 			s.AutoHeld = strp("Version " + rel.Tag + " is not installed by itself: updates/rolled-back.json, which says which version was rolled back from, cannot be read (" + why + "). Update now installs it and removes that file, and updates install by themselves again after.")
+		} else if readJSON(u.inUpdates("rolled-back.json"), &back) && back.From == rel.Tag {
+			s.RolledBackFrom = rel.Tag
 		}
 	}
 	if s.Error == nil {
