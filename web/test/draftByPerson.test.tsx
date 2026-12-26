@@ -43,6 +43,20 @@ describe('what someone typed in a new chat and did not send, on a browser two pe
     expect((await load({ as: 'bob' })).value).toBe("bob's words")
   })
 
+  it('typed before the page knew who it was for, is the one last signed in, not the next one\'s nor a visitor\'s', async () => {
+    await load({ as: 'bob' })
+    await type(await load('unanswered'), 'typed while the Studio did not answer')
+    expect((await load('visitor')).value).toBe('')
+    expect((await load({ as: 'dan' })).value).toBe('')
+    expect((await load({ as: 'bob' })).value).toBe('typed while the Studio did not answer')
+  })
+
+  it('typed before the page knew who it was for, where no one was signed in, goes into the sign-in', async () => {
+    await load('visitor')
+    await type(await load('unanswered'), 'typed while the Studio did not answer')
+    expect((await load({ as: 'dan' })).value).toBe('typed while the Studio did not answer')
+  })
+
   it("is not in the disabled box of the person's chat that another one reads, where chats are shared", async () => {
     await load({ as: 'bob' }, { owner: 'bob' })
     // bob's chat's box, as ui's ChatInput keeps it while he types there.

@@ -17,10 +17,12 @@
  * - What a visitor typed goes into the next sign-in (it was typed there);
  *   what a signed-in person typed stays theirs, whether they signed out or
  *   their sign-in just ended.
- * - Words left from before this version belong to no one recorded: they go
- *   to the first one to open the page after it, as before.
+ * - What was typed before a page knew who it was for is the person the
+ *   browser was last found signed in as; where that was no one, or before
+ *   this version (nothing recorded), it goes into the next sign-in.
  * - A tab whose person is no longer the one signed in on the browser (the
- *   sign-in changed in another tab) loads again, as the one signed in now.
+ *   sign-in changed in another tab, as the Studio answers this page) loads
+ *   again, as the one signed in now.
  * - A person not seen on the browser for 30 days loses what was kept for them.
  */
 
@@ -95,7 +97,7 @@ function keysOf(person: string): string[] {
   return out
 }
 
-/** Moves what was typed with no one signed in into the person's: a draft
+/** Moves what is stored as the keys themselves into the person's: a draft
  *  over theirs (it was typed last), the rest only where they have none. */
 function carry(person: string): void {
   for (const key of keysOf('')) {
@@ -165,19 +167,40 @@ export function signedInAs(person: string): void {
     return
   }
   const recorded = raw.get(PERSON)
-  // What is stored as the keys themselves was typed with no one signed in
-  // (or as this page loaded), or is from before this version, no one's
-  // recorded: the one signed in now takes it. A person's own is never there.
-  if (person) carry(person)
+  // What is stored as the keys themselves was typed before a page knew who
+  // it was for (/api/config slow, or not answered), or with no one signed
+  // in, or before this version. Where the browser was last found signed in
+  // as someone, it is theirs, whoever comes now, a visitor too. Only where
+  // no one was, or nothing is recorded yet, does it go into this sign-in.
+  const owner = recorded ? recorded : person
+  if (owner) carry(owner)
   here = person
   if (recorded !== person) raw.set(PERSON, person)
-  if (person) {
-    const seen = readSeen()
-    seen[person] = Date.now()
-    raw.set(SEEN, JSON.stringify(seen))
-    for (const key of OWN) told(key)
-  }
+  const seen = readSeen()
+  if (owner && owner !== person) seen[owner] ??= Date.now()
+  if (person) seen[person] = Date.now()
+  raw.set(SEEN, JSON.stringify(seen))
+  if (person) for (const key of OWN) told(key)
   sweep(Date.now())
+}
+
+/** The change another tab recorded that this page last asked about. */
+let askedFor: string | null = null
+
+/** Another tab recorded someone else: the Studio is asked who this page is
+ *  for now, once for each change, and the page loads again only where it
+ *  answers another person than this page's. A page of another Studio at the
+ *  same address (or one of one person beside one with sign-in) records its
+ *  own, and is no reason to load again. */
+async function askWho(recorded: string): Promise<void> {
+  if (recorded === askedFor) return
+  askedFor = recorded
+  try {
+    const r = await fetch('/api/config', { cache: 'no-store' })
+    if (!r.ok) return
+    const person = personOf(await r.json() as Parameters<typeof personOf>[0])
+    if (here !== undefined && person !== here) again()
+  } catch { /* not answered: the page stays as it is */ }
 }
 
 /** The listener of this module loaded last, the only one heard. */
@@ -192,7 +215,7 @@ if (typeof window !== 'undefined') {
     // Signed in as someone else (or signed out) in another tab: this page is
     // no longer for the one it shows. What it holds is already theirs.
     if (e.key === PERSON) {
-      if (e.newValue !== null && e.newValue !== here) again()
+      if (e.newValue !== null && e.newValue !== here) void askWho(e.newValue)
       return
     }
     // The same person's other tab: told as the key itself, as before.

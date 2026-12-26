@@ -48,8 +48,10 @@ describe('a tab left open as one person', () => {
     const box = await load({ as: 'bob' })
     const { reload } = await watched()
     await type(box, 'bob before')
+    // The Studio now answers this page as dan.
+    studio({ as: 'dan' })
     anotherTab('id-dan')
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
     // Typed before the reload takes the page, and written again as the box goes.
     await type(box, 'bob before, and after')
     cleanup()
@@ -63,8 +65,38 @@ describe('a tab left open as one person', () => {
   it('while another tab signs out: it loads again', async () => {
     await load({ as: 'bob' })
     const { reload } = await watched()
+    studio('visitor')
     anotherTab('')
-    expect(reload).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+  })
+
+  it('beside a page of another Studio at the same address, that answers differently: neither loads again', async () => {
+    // One Studio with sign-in, bob's page, and one of one person.
+    await load({ as: 'bob' })
+    const withSignIn = await watched()
+    const asked = (vi.mocked(fetch).mock.calls as unknown[][]).length
+    anotherTab('')
+    anotherTab('')
+    await new Promise(r => setTimeout(r, 100))
+    expect(withSignIn.reload).not.toHaveBeenCalled()
+    const configReads = (vi.mocked(fetch).mock.calls as unknown[][]).slice(asked).filter(c => String(c[0]).includes('/api/config'))
+    expect(configReads).toHaveLength(1)
+
+    await load('single')
+    const ofOne = await watched()
+    anotherTab('id-bob')
+    await new Promise(r => setTimeout(r, 100))
+    expect(ofOne.reload).not.toHaveBeenCalled()
+    expect(withSignIn.reload).not.toHaveBeenCalled()
+  })
+
+  it('where the Studio does not answer as another tab records someone else: it stays as it is', async () => {
+    await load({ as: 'bob' })
+    const { reload } = await watched()
+    studio('unanswered')
+    anotherTab('id-dan')
+    await new Promise(r => setTimeout(r, 100))
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('while the same person is signed in again (renewed): it goes on, not loaded again', async () => {

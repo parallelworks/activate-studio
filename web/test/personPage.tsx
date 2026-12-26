@@ -6,7 +6,7 @@ import { expect, vi } from 'vitest'
 
 /** Who the page is for: someone signed in on a Studio with sign-in, a
  *  visitor there, or the one person of a Studio without sign-in. */
-export type Who = { as: string } | 'visitor' | 'single'
+export type Who = { as: string } | 'visitor' | 'single' | 'unanswered'
 
 export const SHARED = '22222222-0000-4000-8000-000000000000'
 const now = new Date().toISOString()
@@ -18,7 +18,10 @@ export function studio(who: Who, shared?: { owner: string }) {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
     switch (url.pathname) {
-      case '/api/config': return json({ aiEnabled: true, features: {}, libraries: [], suggestedPrompts: [], user, signIn: who !== 'single', ...(who === 'visitor' ? { signedOut: true } : {}) })
+      case '/api/config':
+        // Not answered: the page goes on with its defaults, not knowing who it is for.
+        if (who === 'unanswered') throw new TypeError('Failed to fetch')
+        return json({ aiEnabled: true, features: {}, libraries: [], suggestedPrompts: [], user, signIn: who !== 'single', ...(who === 'visitor' ? { signedOut: true } : {}) })
       case '/api/chat/models': return json({ models: [{ id: 'm', object: 'model', name: 'm', provider: 'p', provider_type: 'local', provider_name: 'local' }], unreachableSessions: [] })
       case '/api/tags': return json({ tags: [] })
       case '/api/extensions': return json({ personas: [] })
