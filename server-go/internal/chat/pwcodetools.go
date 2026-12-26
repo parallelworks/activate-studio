@@ -357,8 +357,19 @@ func (e *studioToolsError) Error() string {
 // shortMCPError is the cause at the end of a daemon's MCP error, such as
 // "connection refused" from its chain of "connect: calling ...: dial tcp
 // ...: connect: connection refused"; the server log keeps the whole.
+// Where the Studio refused the request with a sentence of its own (an
+// answer whose JSON names an error, as the folder permissions' gate
+// writes), that sentence is the cause, whole.
 func shortMCPError(s string) string {
 	s = strings.TrimSpace(s)
+	if i := strings.Index(s, "{"); i >= 0 {
+		var b struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal([]byte(s[i:]), &b) == nil && strings.TrimSpace(b.Error) != "" {
+			return strings.TrimSpace(b.Error)
+		}
+	}
 	if i := strings.LastIndex(s, ": "); i >= 0 && i+2 < len(s) {
 		return s[i+2:]
 	}

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The session view's client takes the page's fetch as it loads, and the chat
@@ -24,6 +25,8 @@ import { saveScope } from '../src/scope'
 // What the server says of the shared library while a message about it
 // would be refused (foldergate.AssistantWhy).
 const WHY = "The assistant does not read the shared library while it follows its folders' permissions (Preview). Search finds in it what you may open."
+// Where it is the person's only library: every message is refused.
+const ONLY = "The assistant is not available to you while the shared library, your only one, follows its folders' permissions (Preview). Search finds in it what you may open. To use the assistant, add a library of your own under Settings, Indexing, Libraries."
 const REFUSAL = "Not available while the shared library follows its folders' permissions (Preview): the assistant does not read it as you yet. An administrator can turn that off under Settings, Indexing, Libraries."
 const STARTERS = ['What is in this knowledge base?', 'What tools can you use and what can I ask you to do?']
 const SUBTITLE = /Pick a starter below/
@@ -69,7 +72,7 @@ const show = async () => {
 const starters = () => STARTERS.filter(s => screen.queryByRole('button', { name: s }))
 
 beforeEach(() => {
-  libraries = [lib('kb', { assistantWhy: WHY })]
+  libraries = [lib('kb', { assistantWhy: ONLY })]
   sent = []
   localStorage.clear(); forgetEngines(); forgetModels(); clearChatRecords(); forgetStarts()
   location.hash = ''
@@ -80,9 +83,9 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); location.hash = '' })
 vi.setConfig({ testTimeout: 30_000 })
 
 describe('the line before anything is typed', () => {
-  it('says the assistant does not read the shared library, in place of the starters', async () => {
+  it('says to someone with no other library that the assistant is not available, and how to have it, in place of the starters', async () => {
     await show()
-    expect(screen.getByText(WHY)).toBeTruthy()
+    expect(screen.getByText(ONLY)).toBeTruthy()
     expect(screen.queryByText(SUBTITLE)).toBeNull()
     expect(starters()).toEqual([])
   })
@@ -138,5 +141,16 @@ describe('assistantClosed', () => {
     expect(assistantClosed([kb, mine], ['mine'], 'kb')).toBe(WHY)
     expect(assistantClosed([kb, mine], ['kb'], 'mine')).toBe(`${WHY} ${LEAVE_IT_OUT}`)
     expect(assistantClosed([lib('kb'), mine], 'all', 'kb')).toBeNull()
+  })
+})
+
+// HELP says it where it says what closes: the administrator reads it
+// before the press.
+describe('HELP', () => {
+  it('says someone with no other library cannot use the assistant at all', () => {
+    const md = readFileSync('../docs/HELP.md', 'utf8')
+    const closes = md.slice(md.indexOf('##### What closes while it is on'), md.indexOf('##### What each person sees'))
+    expect(closes).toContain('Someone with no other library cannot use the assistant at all')
+    expect(closes).toContain("the Studio's assistant answers in place of piko")
   })
 })

@@ -41,8 +41,9 @@ func TestTheConfigSaysTheAssistantDoesNotReadTheSharedLibrary(t *testing.T) {
 	}
 	s.App.SetFolderState(app.FoldersOn)
 	got := why()
-	// Without sign-in the one person administers the Studio.
-	if want := foldergate.AssistantWhy(true, false, true); want == "" || got[foldergate.SharedID] != want || len(got) != 1 {
+	// Without sign-in the one person administers the Studio; the shared
+	// library is their only one.
+	if want := foldergate.AssistantWhy(true, false, true, true); want == "" || got[foldergate.SharedID] != want || len(got) != 1 {
 		t.Fatalf("with the setting on: %v, want only %s: %q", got, foldergate.SharedID, want)
 	}
 	w := httptest.NewRecorder()
