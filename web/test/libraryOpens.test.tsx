@@ -113,7 +113,7 @@ describe('the shared library’s card, Who can open it', () => {
     // What closes for everyone, by name, and what stays, first; then who
     // stops seeing which folders, the folders by name folded; what each
     // person needs; when.
-    expect(lines[0]).toMatch(/^For everyone, administrators included: the assistant and piko stop reading Notes, and transfers, Query’s runs, the meaning map, .* close\. Only administrators change files\. Search, the Library, My library and other libraries stay open\.$/)
+    expect(lines[0]).toMatch(/^For everyone, administrators included: the assistant and piko stop reading Notes, and transfers, Query’s runs, the meaning map, .* close\. Only administrators change files\. Search, the Library, My library and other libraries stay open\. Someone with no other library cannot use the assistant at all; for everyone else, the Studio’s assistant answers in place of piko\.$/)
     expect(lines[1]).toMatch(/^3 folders of the library are closed to some people\. They stop seeing them/)
     const which = top[1].querySelector('details')!
     expect(which.open).toBe(false)

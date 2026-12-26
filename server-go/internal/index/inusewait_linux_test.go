@@ -211,6 +211,58 @@ func TestTheReadOnceInUseWaitsForTheAdministratorsKey(t *testing.T) {
 	}
 }
 
+// A read once the tree is in use that gets no answer in its time, as where
+// the person's login on the cluster hangs, says so on the card, which then
+// has its warning and Check again, and stops saying it reads; so does Check
+// again. One ended by the Studio stopping says nothing.
+func TestTheReadOnceInUseSaysWhenItGetsNoAnswer(t *testing.T) {
+	f := newSignedIn(t)
+	sys := shutGufi(t)
+	passed(filepath.Dir(f.kb))
+	os.Chmod(f.kb, 0o755)
+	f.ix.P.GufiBin = sys
+	f.build()
+	f.switchAccess(true, "")
+	g := f.again()
+	g.ix.P.GufiBin = sys
+	was := inUseReadTime
+	inUseReadTime = 100 * time.Millisecond
+	t.Cleanup(func() { inUseReadTime = was })
+	// The cluster never answers: the read ends with its time.
+	g.a.Providers.SharedReadCheck = func(ctx context.Context, _, _, _, _ string) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	g.ix.mu.Lock()
+	g.ix.inUseDue = &dueRead{owner: "ada-id", name: "ada"}
+	g.ix.mu.Unlock()
+	g.ix.ownKeyBack("ada-id")
+	if v := g.accessView(); v.InUseReading != "ada" {
+		t.Fatalf("while it reads: %+v", v)
+	}
+	end := time.Now().Add(10 * time.Second)
+	for time.Now().Before(end) && g.accessView().InUseReading != "" {
+		time.Sleep(10 * time.Millisecond)
+	}
+	v := g.accessView()
+	if v.InUseReading != "" || !strings.Contains(v.InUseCheck, "Read as ada once this index was in use:") || !strings.Contains(v.InUseCheck, "did not answer in two minutes") {
+		t.Fatalf("after its time: reading %q, line %q", v.InUseReading, v.InUseCheck)
+	}
+	code, raw := g.doAs(&auth.User{ID: "eve-id", Username: "eve"}, "POST", "/api/index/access", map[string]any{"readAgain": true})
+	var after accessView
+	json.Unmarshal([]byte(raw), &after)
+	if code != 200 || !strings.Contains(after.InUseCheck, "Read as eve once this index was in use:") || !strings.Contains(after.InUseCheck, "did not answer in two minutes") {
+		t.Fatalf("read again: %d %q", code, after.InUseCheck)
+	}
+	// The Studio stops while it reads: nothing is said of it.
+	stopping, stop := context.WithCancel(context.Background())
+	stop()
+	g.ix.readInUse(stopping, "ada-id", "ada", false)
+	if v := g.accessView(); v.InUseCheck != after.InUseCheck {
+		t.Fatalf("a read ended by the Studio stopping said %q", v.InUseCheck)
+	}
+}
+
 // Check again is for a library that follows its folders' permissions.
 func TestNothingToReadAgainWithTheSettingOff(t *testing.T) {
 	f := newSignedIn(t)

@@ -343,7 +343,7 @@ To turn it on:
 
 ##### What closes while it is on
 
-For everyone, administrators included, each saying why: the assistant and its tools, attachments, personas and label suggestions, and the Studio's MCP and harness tools; piko on the library; the meaning map; the move menu and the labels to add; Query's runs, saved queries and `/v1`; transfers, AGENTS.md, agents and past tasks. Only administrators change files. Search, the Library, My library and other libraries stay open. To use what is closed, turn the setting off. A message to the assistant that this stops stays in its chat as not sent, with the reason and **Retry**.
+For everyone, administrators included, each saying why: the assistant and its tools, attachments, personas and label suggestions, and the Studio's MCP and harness tools; piko on the library; the meaning map; the move menu and the labels to add; Query's runs, saved queries and `/v1`; transfers, AGENTS.md, agents and past tasks. Only administrators change files. Search, the Library, My library and other libraries stay open. To use what is closed, turn the setting off. Someone with no other library cannot use the assistant at all; for everyone else, the Studio's assistant answers in place of piko, which cannot reach the Studio's tools then. In the chat, before anything is typed, a line says the assistant does not read the shared library where the chat would read it, a piko chat started in it included, and no starters are offered; with other libraries, leave it out under **Scope** and the assistant reads them. With none, the line says the assistant is not available, and that a library of your own, added under **Settings**, **Indexing**, **Libraries**, brings it back. A message to the assistant that this stops stays in its chat as not sent, with the reason and **Retry**.
 
 ##### What each person sees
 
@@ -367,6 +367,7 @@ Where the setting or its index cannot be read at a start, only administrators op
 - **A record that differs only by the index folder's disk:** everyone can open the library now; the card says how to close it. **Keep it off** ends the warning on a Studio that never had it on.
 - **Looking in every database of the index:** wait; it opens by itself.
 - **Made for another main folder:** off for this one; **Remove it…** removes the old folder's index.
+- **Read as an administrator once it was in use, and what failed**, as when the cluster did not answer in two minutes: nothing is closed for it. **Check again** reads it as you now.
 
 ##### Groups
 
