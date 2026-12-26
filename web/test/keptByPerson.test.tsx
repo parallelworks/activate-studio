@@ -212,6 +212,24 @@ describe("a draft typed with no one signed in, as the person comes back", () => 
     expect(textOf('aiChatDraft:new')).toBe(long)
   })
 
+  it('where the storage takes no more, stays where it was, and theirs too', async () => {
+    await load({ as: 'bob' })
+    cleanup()
+    set(BOB, draft("bob's own words"))
+    set('aiChatDraft:new', draft('words from the other Studio'))
+    set('aiChatDraft:c1', draft('words in another chat'))
+    const at = own(), takes = at.setItem
+    let full = true
+    at.setItem = function (this: Storage, k: string, v: string) {
+      if (full) throw new DOMException('full', 'QuotaExceededError')
+      takes.call(this, k, v)
+    }
+    try { await load({ as: 'bob' }) } finally { full = false; at.setItem = takes }
+    expect(textOf(BOB)).toBe("bob's own words")
+    expect(textOf('aiChatDraft:new')).toBe('words from the other Studio')
+    expect(textOf('aiChatDraft:c1')).toBe('words in another chat')
+  })
+
   it('where they have none, is theirs, as before', async () => {
     set('aiChatDraft:new', draft('words from the other Studio'))
     await load({ as: 'bob' })

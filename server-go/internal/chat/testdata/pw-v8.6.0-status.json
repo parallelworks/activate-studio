@@ -31,7 +31,6 @@
   "forkMidTurn": true,
   "branchMessages": true,
   "sendIds": true,
-  "holdStartHooks": true,
   "sessionGroups": true,
   "directories": true,
   "home": "/home/alex",

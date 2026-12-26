@@ -247,11 +247,11 @@ func TestTheStudiosMachineSaysItTakesNamesAsItsDaemonDoes(t *testing.T) {
 }
 
 // The Studio's own machine record passes on what a real pw v8.6.0 daemon
-// says it does (testdata/pw-v8.6.0-status.json, its /v1/status with this
-// computer's names and its model integrations' fields taken out): session groups, so the Code page's Move to
-// group is not greyed for a pw that has them, and a fork while a turn runs,
-// which the Code page's Fork offers. A daemon that does not say them gets
-// neither.
+// says it does (testdata/pw-v8.6.0-status.json, from its /v1/status, without
+// this computer's names and the fields the Studio has no use for): session
+// groups, so the Code page's Move to group is not greyed for a pw that has
+// them, and a fork while a turn runs, which the Code page's Fork offers. A
+// daemon that does not say them gets neither.
 func TestTheStudiosMachinePassesOnWhatARealDaemonDoes(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "pw-v8.6.0-status.json"))
 	if err != nil {
