@@ -735,10 +735,19 @@ func (ix *Indexer) removeLeftover() {
 		}
 		// Its copy of GUFI for everyone is made again with it.
 		ix.removeGufiCopy(a.Tree)
+		changed := false
 		// Never the tree in use here: two main folders of one name share
 		// the default place.
 		if a.Pending != "" && a.Pending != a.Tree && a.Pending != ix.P.GufiIndex && ix.removeTree(a.Pending, "an index a stop cut off") {
-			a.Pending = ""
+			a.Pending, changed = "", true
+		}
+		if in.State == config.IndexOff && a.InUse != "" {
+			// Off from this start, the library open to everyone: the
+			// folders' permissions, back with that folder, are in use
+			// from the start that puts them in use again.
+			a.InUse, changed = "", true
+		}
+		if changed {
 			if err := ix.saveAccess(a); err != nil {
 				ix.Log.Write("index: " + err.Error())
 			}
@@ -755,6 +764,16 @@ func (ix *Indexer) removeLeftover() {
 		}
 	}
 	changed := false
+	if in.State == config.IndexOn && ix.unknown == "" && a.On && ix.forHere(a) {
+		if a.InUse == "" {
+			// The first start to put it in use since it was turned on:
+			// the process's start, before any chat of it began.
+			a.InUse, changed = ix.processStart(), true
+		}
+		if ix.App != nil {
+			ix.App.SetFolderInUse(a.InUse)
+		}
+	}
 	if a.Pending != "" && a.Pending != ix.P.GufiIndex && ix.pendingGone(a.Pending) {
 		// A copy of GUFI made for it, where it was cut off before its
 		// choice was saved.
@@ -1109,6 +1128,15 @@ func reached(tree string) string {
 		return "Every account on this system can get to it."
 	}
 	return "Only the accounts " + at + " lets in can get to it."
+}
+
+// processStart is this process's start, as config.IndexAccess.InUse
+// says a time; now where there is no App, or one made without app.New.
+func (ix *Indexer) processStart() string {
+	if ix.App == nil || ix.App.StartedAt().IsZero() {
+		return isoNow()
+	}
+	return ix.App.StartedAt().UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
 // forHere reports whether the choice a is for this main folder.
@@ -1651,6 +1679,11 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 	}
 	root := config.RootOf(ix.P.KBRoot)
 	next := config.IndexAccess{On: on, Root: root, KBRoot: ix.P.KBRoot, At: isoNow(), By: by, Leftover: leftover}
+	if prev := ix.savedAccess(); on && prev.On && (moved || ix.unknown == "" && ix.forHere(prev)) {
+		// Still on, built again for the library moved: in use since as
+		// before, and closed to all but administrators meanwhile.
+		next.InUse = prev.InUse
+	}
 	label := "Building the index without the folders' permissions"
 	if on {
 		label = "Building the index with the library's permissions"

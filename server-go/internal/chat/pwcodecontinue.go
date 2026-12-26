@@ -420,6 +420,9 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 		if jsonv.String(jsonv.Path(d, "archivedAt")) != "" {
 			return pwErr(409, archivedWhy)
 		}
+		if why := m.sessionFromBefore(r, jsonv.String(jsonv.Path(d, "createdAt"))); why != "" {
+			return pwErr(409, why)
+		}
 		status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))
 		if !in.Confirmed {
 			return reqbody.OK(w, reqbody.O("confirm", continueConfirm(status, liveHost), "status", status, "title", v.Title))
@@ -506,6 +509,9 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 	if jsonv.String(jsonv.Path(d, "archivedAt")) != "" {
 		return pwErr(409, "The piko session this chat continues was archived. Restore it in ACTIVATE to go on here, or start a new chat.")
 	}
+	if why := m.sessionFromBefore(r, jsonv.String(jsonv.Path(d, "createdAt"))); why != "" {
+		return pwErr(409, why)
+	}
 	status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))
 	if t.relay {
 		// Open in the pw code on its host's own computer: the chat moves
@@ -568,6 +574,9 @@ func (m *Module) continueRelayed(w http.ResponseWriter, r *http.Request, mach *c
 	}
 	if jsonv.String(jsonv.Path(d, "archivedAt")) != "" {
 		return pwErr(409, archivedWhy)
+	}
+	if why := m.sessionFromBefore(r, jsonv.String(jsonv.Path(d, "createdAt"))); why != "" {
+		return pwErr(409, why)
 	}
 	workspace := jsonv.String(jsonv.Path(d, "workspace"))
 	status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))

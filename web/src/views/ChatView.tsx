@@ -8,6 +8,7 @@ import { EndpointStopNotice, useEndpointDaemonFor } from '../pwcode/endpoints'
 import { PIKO_OFFER_EVENT } from '../pwcode/pikoOffer'
 import { useNewChatModel } from '../pwcode/useNewChatModel'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
+import { InfoIcon } from '@parallelworks/ui/icons'
 import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
 import {
   Button, Callout, Checkbox, EmptyState, Popover, PopoverClose, SearchInput, SegmentedControl,
@@ -19,7 +20,7 @@ import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwC
 import { takeHanded, onFirstMessage } from '../pwcode/firstMessage'
 import { NewChatTargetSlot } from '../pwcode/NewChatTarget'
 import { dropLibraryStart, onStart, startOf } from '../pwcode/newChatStart'
-import { assistantClosed } from '../assistantFolders'
+import { assistantClosed, LEFT_OUT, NO_LIBRARY, noLibrary, sharedLeftOut } from '../assistantFolders'
 import { CHAT_HERE_EVENT } from '../pwcode/chatHere'
 import { setNewChatEngine } from '../chatEngine'
 import { MentionPalette } from '../components/MentionPalette'
@@ -332,6 +333,9 @@ function SignInToChat({ place, saidBelow }: { place: string; saidBelow: boolean 
 }
 const SIGN_IN_BODY = 'Sign in to chat. Each chat belongs to the person who started it.'
 const SIGN_IN_ELSEWHERE = 'Open this Studio from ACTIVATE to sign in.'
+
+/** What the Scope menu says of a chat that reads no library. */
+const NO_LIBRARY_SAID = "No library: the shared library, your only one, is left out of this chat while it follows its folders' permissions (Preview)."
 
 /** active: the chat is the view on screen. Find in the transcript listens
  *  for ⌘F / Ctrl+F on the whole page, so a hidden chat leaves the key to
@@ -664,12 +668,17 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const libraries = useMemo(() => cfg.libraries ?? [], [cfg.libraries])
   const hasLibraries = libraries.length > 1
   const [chatScope, setChatScope] = useChatScope(cfg.libraries)
-  const libLabel = scopeLabel(libraries, chatScope, cfg.signIn)
   // Where a message would read a library the assistant does not read now
   // (the shared library while it follows its folders' permissions), the
   // empty chat says so in place of its starters, which would be refused.
+  // Where the chat goes on without it, it says that: with no library, for
+  // someone whose only library it is, and left out of all libraries.
   const startLibrary = useSyncExternalStore(onStart, () => startOf(null).library?.id)
   const closed = assistantClosed(libraries, chatScope, startLibrary)
+  const none = closed ? null : noLibrary(libraries)
+  const leftOut = closed ? null : sharedLeftOut(libraries, chatScope)
+  const libLabel = none ? NO_LIBRARY : scopeLabel(libraries, chatScope, cfg.signIn)
+  const emptyLine = closed ?? none ?? leftOut
 
   const canvasRef = useRef<HTMLDivElement>(null)
   // The Persona and Scope buttons float over the top right of the thread,
@@ -761,7 +770,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       }}
       activeConversationId={activeId}
       config={{
-        suggestedPrompts: closed ? [] : cfg.suggestedPrompts,
+        suggestedPrompts: closed || none ? [] : cfg.suggestedPrompts,
         LinkComponent,
         // The model picker's Manage link and the no-model empty state's button.
         extraLinks: { manageProviders: '#view=settings:access', addProvider: signedOut ? place || undefined : held && pwSignInFirst ? SIGN_PWCODE_IN : choose ? CHOOSE_MODEL : accountsHref(held ? undefined : signInFirst || stopped ? 'activate' : 'endpoint') },
@@ -791,7 +800,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
             feedbackPlaceholder: 'Tell the assistant what to do instead…',
           },
           emptyState: {
-            ...(closed ? { modernSubtitle: closed } : {}),
+            ...(emptyLine ? { modernSubtitle: emptyLine } : {}),
             noProvidersTitle: signedOut ? 'Sign in to chat' : stopped ? SIGN_IN_STOPPED : signInFirst && !held ? 'Sign in with ACTIVATE first' : held && pwSignInFirst ? 'Sign piko in first' : held ? HELD_TITLE : 'A model is needed',
             noProvidersBody: signedOut ? (place ? 'Each chat belongs to the person who started it.' : SIGN_IN_ELSEWHERE) : held && pwSignInFirst ? 'The one step it needs is over the message box.' : held ? (choose ? HELD_SAY : HELD_NONE_SAY) : noModelsBody(cfg, noCredential !== false),
             addProvider: signedOut ? 'Sign in' : held && pwSignInFirst ? 'Sign piko in' : choose ? 'Choose a model' : stopped ? SIGN_IN_AGAIN : 'Open Accounts',
@@ -821,6 +830,10 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           )}
           {!showAttachments && !showManage && !pw.shown && <PWCodeApprovals conversationId={activeId} />}
           {!showAttachments && !showManage && !pw.shown && <ModelNotOffered conversationId={activeId} />}
+          {/* The empty chat says it in its line; a chat says it over the thread. */}
+          {activeId && leftOut && !showAttachments && !showManage && (
+            <div className="cred-banner shared-left-out"><Callout variant="bar" tone="muted" icon={<InfoIcon />}>{LEFT_OUT}</Callout></div>
+          )}
           {!showAttachments && !showManage && <PWCodeNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeModelNotice conversationId={activeId} />}
           {!showAttachments && !showManage && <PWCodeGoneNotice conversationId={activeId} said={pw.gone} moved={pw.moved} />}
@@ -890,7 +903,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
               // Read live, so a theme toggle swaps a light and a dark icon.
               <EmptyChatBrand cfg={cfg} dark={effectiveTheme === 'dark'}>
                 {/* It picks its starters as it mounts: drawn again as the line comes or goes. */}
-                <ChatEmptyState key={closed ? 'closed' : 'open'} />
+                <ChatEmptyState key={closed ? 'closed' : none ? 'none' : leftOut ? 'left-out' : 'open'} />
                 <CarryOnLeave conversationId={null} open={openChat} />
               </EmptyChatBrand>
             )}
@@ -955,7 +968,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
                 </button>
               ))}
             </Popover>
-            {(hasLibraries || vocab.length > 0) && (
+            {(hasLibraries || vocab.length > 0 || none) && (
             <Popover
               aria-label="Chat scope"
               align="end"
@@ -967,11 +980,17 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
                   title="What the assistant searches in this chat: which libraries, and which labels"
                 >
                   <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M1.5 3h13l-5 5.5V13l-3 1.5V8.5z"/></svg>
-                  <span className="persona-label">Scope{hasLibraries && <span className="scope-sub">{libLabel}</span>}</span>
+                  <span className="persona-label">Scope{(hasLibraries || none) && <span className="scope-sub">{libLabel}</span>}</span>
                   {scope.size > 0 && <span className="scope-count">{scope.size}</span>}
                 </button>
               }
             >
+              {none && (
+                <>
+                  <div className="scope-menu-head">Libraries</div>
+                  <p className="scope-none">{NO_LIBRARY_SAID}</p>
+                </>
+              )}
               {hasLibraries && (
                 <>
                   <div className="scope-menu-head">Libraries</div>

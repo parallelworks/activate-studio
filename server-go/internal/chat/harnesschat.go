@@ -418,6 +418,9 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 		if in := m.mcpInstructions(m.harnessTools(r), true, true); in != "" {
 			b.WriteString(in + "\nSave the files you make in your workspace; the person opens them in the Studio.\n\n")
 		}
+		if note := strings.TrimSpace(sessionClosedNote(r)); note != "" {
+			b.WriteString(note + "\n\n")
+		}
 	}
 	if scope != link.ScopeNote {
 		if scope == "" {
@@ -451,7 +454,7 @@ func (m *Module) harnessToolCtx(r *http.Request, tok *chatToken) (ToolCtx, *conv
 	tc.Library, tc.LabelScope, tc.Model = nil, nil, nil
 	link := &conversations.PWCodeLink{}
 	if c := m.Conv.Get(tok.Conv); c != nil && c.Harness != nil && c.Harness.ID == tok.Harness {
-		tc.Library, tc.LabelScope = c.Harness.Library, c.Harness.LabelScope
+		tc.Library, tc.LabelScope = m.leftOut(r, c.Harness.Library), c.Harness.LabelScope
 		link.Tools = c.Harness.Tools
 	}
 	return tc, link

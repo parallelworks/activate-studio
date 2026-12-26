@@ -72,6 +72,10 @@ type App struct {
 	streams  atomic.Int64
 	// stopping: Drain has begun.
 	stopping atomic.Bool
+	// folderInUse is FolderInUse.
+	folderInUse atomic.Value
+	// startedAt is StartedAt.
+	startedAt time.Time
 	// folders is FolderState.
 	folders atomic.Int32
 	wait    atomic.Int32
@@ -103,7 +107,7 @@ func New(cfg config.Config, log *slog.Logger, store *settings.Store, node *Node)
 	}
 	office.SetAlone(!cfg.AuthEnabled())
 	reach.Set(reach.Policy{Own: ownFiles(cfg), Hold: cfg.AuthEnabled(), Allow: LinkFolders(cfg.IndexBase)})
-	a := &App{Cfg: cfg, Log: log, Settings: store, NodeAPI: node, ctx: context.Background()}
+	a := &App{Cfg: cfg, Log: log, Settings: store, NodeAPI: node, ctx: context.Background(), startedAt: time.Now().Truncate(time.Millisecond)}
 	a.Gufi = gufi.NewRunner(gufi.NewLocal(cfg.GufiBin), log, gufi.OptionsFrom(cfg.Gufi))
 	a.Lock = NewIndexLock(cfg.IndexBase, cfg.Port)
 	a.Providers = defaultProviders(a)
@@ -393,6 +397,23 @@ func (a *App) FolderPermissions() bool { return a.FolderState() != FoldersOff }
 
 // SetFolderState is internal/index's, for FolderState.
 func (a *App) SetFolderState(s FolderState) { a.folders.Store(int32(s)) }
+
+// FolderInUse is when the shared library's folder permissions came into
+// use (config.IndexAccess.InUse), "" where that is not known in this
+// process.
+func (a *App) FolderInUse() string {
+	s, _ := a.folderInUse.Load().(string)
+	return s
+}
+
+// StartedAt is when this process's App was made, to the millisecond (the
+// precision of the times a chat keeps): what internal/index writes as the
+// folder permissions' InUse, and the line for a chat where that is not
+// known.
+func (a *App) StartedAt() time.Time { return a.startedAt }
+
+// SetFolderInUse is internal/index's, for FolderInUse.
+func (a *App) SetFolderInUse(at string) { a.folderInUse.Store(at) }
 
 // FolderWait is what FoldersNotKnown waits for, where the setting is on
 // and only administrators open the library for now.

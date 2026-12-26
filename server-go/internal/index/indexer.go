@@ -302,6 +302,9 @@ func New(a *app.App, p Paths) *Indexer {
 			ix.protected = true
 			state = app.FoldersNotKnown
 			a.SetFolderChecking(true)
+			// Since when, where a start before this one put it in use
+			// (removeLeftover sets it at the first).
+			a.SetFolderInUse(ix.inUse.Choice.InUse)
 		}
 		if why := ix.inUse.RecordWhy; why != "" && !ix.inUse.Chosen && a.Log != nil {
 			// Also where the index log, in INDEX_BASE, cannot be written.

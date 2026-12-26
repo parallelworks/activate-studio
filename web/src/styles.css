@@ -1237,6 +1237,8 @@ code, pre, kbd, .text-body, .viewer-path, .sql-box, [data-streamdown='code-block
 .scope-item:hover { background: var(--pw-hover-row, #f8fafc); }
 .scope-tag { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scope-n { color: var(--pw-muted); font-size: 12px; }
+/* The chat reads no library: said in the menu, where the libraries would be. */
+.scope-none { margin: 0; font-size: 13px; line-height: 1.4; color: var(--pw-muted); }
 .scope-menu-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
 
 /* Streaming thinking peek: a little more room than the package's 5rem so

@@ -55,6 +55,10 @@ func init() {
 
 // Module is the track's state.
 type Module struct {
+	// startedAt is when this Studio started (app.StartedAt, which
+	// internal/index writes as the folder permissions' InUse), the line
+	// for closedSince where that is not known.
+	startedAt time.Time
 	// where is what each chat worked with and the place its person chose
 	// for its writes (where.go).
 	whereOnce sync.Once
@@ -149,7 +153,10 @@ var Default *Module
 
 // New builds the module over a's configuration.
 func New(a *app.App) *Module {
-	m := &Module{A: a}
+	m := &Module{A: a, startedAt: a.StartedAt()}
+	if m.startedAt.IsZero() {
+		m.startedAt = time.Now().Truncate(time.Millisecond)
+	}
 	m.Tools = goTools{m: m}
 	m.access = *envAccess()
 	m.Ext = extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)

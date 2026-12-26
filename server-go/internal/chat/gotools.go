@@ -251,6 +251,11 @@ func (t goTools) Specs(r *http.Request, tools []string, has bool, platform, chan
 		if signedIn && signedInOnlyOff[s.Name] {
 			continue
 		}
+		if readsNoLibrary(r) && libraryTool(s.Name) {
+			// A chat that reads no library is offered no tool that reads
+			// one (leftout.go).
+			continue
+		}
 		if t.m.readerAllows(s.Name, reader) && offered(s.Name, platform, changesOK, local) {
 			available = append(available, s)
 		}
@@ -273,7 +278,7 @@ func (t goTools) Names(r *http.Request, tools []string, has bool, names []string
 	reader := readerFrom(tools, has)
 	out := &Names{Allowed: map[string]bool{}, Labels: map[string]string{}, GroupOf: map[string]*string{}, AsksFirst: map[string]bool{}}
 	for _, n := range names {
-		out.Allowed[n] = t.m.readerAllows(n, reader)
+		out.Allowed[n] = t.m.readerAllows(n, reader) && !(readsNoLibrary(r) && libraryTool(n))
 		out.Labels[n] = t.m.toolOptionLabel(n)
 		if g := toolGroupOf(n); g != "" {
 			out.GroupOf[n] = &g

@@ -10,6 +10,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -99,7 +100,9 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if ct.User != nil {
-			r = auth.WithUser(r, ct.User)
+			// The person is known only from here: a viewer resolved
+			// before, by the folder gate, is no one's.
+			r = platform.ForgetViewer(auth.WithUser(r, ct.User))
 		}
 		token, chatGrant = "", true
 	} else if strings.HasPrefix(token, chatTokenPrefix) {
@@ -210,6 +213,11 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 				tc, link = m.harnessToolCtx(r, chat)
 			} else {
 				tc, link = m.chatToolCtx(r, chat.Conv)
+			}
+			if why := m.fromBefore(r, m.Conv.Get(chat.Conv)); why != "" {
+				// A session of a chat from before the shared library
+				// closed to the person (leftout.go).
+				return reqbody.OK(w, rpcResult(id, reqbody.O("content", []any{reqbody.O("type", "text", "text", why)}, "isError", true)))
 			}
 			if why := m.chatToolOff(name, link); why != "" {
 				return reqbody.OK(w, rpcResult(id, reqbody.O("content", []any{reqbody.O("type", "text", "text", why)}, "isError", true)))

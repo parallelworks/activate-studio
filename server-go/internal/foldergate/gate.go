@@ -113,7 +113,9 @@ type Entry struct {
 	// out with that sentence and answers for the others (KeepsOthers).
 	Others bool
 	// Every, with Others: a request naming no library reads every one
-	// (GET /api/tags), so it keeps the others too.
+	// (GET /api/tags) or the chat's own scope (the assistant's routes),
+	// so it keeps the others too; the handler leaves the shared library
+	// out, and with nothing left answers without a library.
 	Every bool
 	// Keys, for LibParam and Scope, are the only keys the handler reads
 	// its libraries from, in the query and the body; none for library,
@@ -291,10 +293,22 @@ func refusal(e Entry, admin bool) *Refusal {
 }
 
 func sprintf(f, what string) string {
+	if many(what) {
+		// "personas do not", "the Studio's MCP tools are not".
+		f = strings.Replace(strings.Replace(f, "%s does not", "%s do not", 1), "%s is not", "%s are not", 1)
+	}
 	if strings.HasPrefix(f, "%s") {
 		what = upperFirst(what)
 	}
 	return strings.Replace(f, "%s", what, 1)
+}
+
+// many is whether a refusal's what is said as many: the words of a route
+// end in an s for many ("personas", "the Studio's tools"), not in ss
+// ("the job's progress"); a tool's name is one ("get_labels"), and so is
+// "this".
+func many(what string) bool {
+	return strings.HasSuffix(what, "s") && !strings.HasSuffix(what, "ss") && !strings.Contains(what, "_") && what != unknownWhat
 }
 
 func upperFirst(s string) string {
@@ -488,6 +502,12 @@ func named(r *http.Request, keys []string) ([]string, bool) {
 		if !libraryKey(k) {
 			continue
 		}
+		if v == nil {
+			// null is no scope, as Go's decoding reads it: the same as a
+			// request without the key (the chat's page sends it for
+			// someone with one library).
+			continue
+		}
 		found = true
 		switch v := v.(type) {
 		case string:
@@ -510,8 +530,6 @@ func named(r *http.Request, keys []string) ([]string, bool) {
 				}
 				out = append(out, splitIDs(s)...)
 			}
-		case nil:
-			out = append(out, SharedID)
 		default:
 			// Not a library a handler reads: count the shared one in.
 			out = append(out, SharedID)
@@ -729,24 +747,29 @@ func ClosedFor(e Entry, admin bool) *Refusal {
 const (
 	assistantNot = "The assistant does not read the shared library while it follows its folders' permissions (Preview)."
 	searchFinds  = "Search finds in it what you may open."
-	// Where the shared library is the person's only library, every
-	// message is refused, whatever it asks, a piko chat's in its own
-	// folder too.
-	assistantNone = "The assistant is not available to you while the shared library, your only one, follows its folders' permissions (Preview)."
-	addOwn        = "To use the assistant, add a library of your own under Settings, Indexing, Libraries."
+	// Where the shared library is the person's only library, the chat
+	// goes on with no library: general answers, and a piko chat in the
+	// person's own folder.
+	assistantNone = "The assistant answers without a library while the shared library, your only one, follows its folders' permissions (Preview)."
+	addOwn        = "To have it read your files, add a library of your own under Settings, Indexing, Libraries."
+	noneForNow    = "The assistant answers without a library for now."
 )
 
-// AssistantWhy is that line, said before anything is typed, for a request
-// the gate refuses for the reason a chat message would get: "" where a
-// message would go through. on is whether the shared library follows its
-// folders' permissions (app.FolderGateOn), notKnown whether that is not
-// known, admin whether the person administers the Studio, only whether
-// the shared library is the only library they have.
+// AssistantWhy is that line, said before anything is typed: for a message
+// about the shared library, the reason the gate would refuse it, and,
+// where the shared library is the only library the person has (only), that
+// the chat goes on without one. "" where a message would read it. on is
+// whether the shared library follows its folders' permissions
+// (app.FolderGateOn), notKnown whether that is not known, admin whether
+// the person administers the Studio.
 func AssistantWhy(on, notKnown, admin, only bool) string {
 	if !on {
 		return ""
 	}
 	if notKnown && !admin {
+		if only {
+			return noneForNow + " " + NotKnownRefusal().Reason
+		}
 		return NotKnownRefusal().Reason
 	}
 	if refusal(Routes[chatStream], admin) == nil {

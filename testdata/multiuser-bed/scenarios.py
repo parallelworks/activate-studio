@@ -1516,9 +1516,14 @@ def fp_matrix(when, links):
         md = {x.get("ext"): x.get("count") for x in (j or {}).get("byExt", [])} if isinstance(j, dict) else {}
         fp_line(f"{when}, {u}, the library's counts", f"{seen} files, all .md, the files of the folders they may open, and name no file",
                 st == 200 and isinstance(j, dict) and j.get("files") == seen and md.get(".md", md.get("md")) == seen and not any(w in raw for _, w, _ in FP_KINDS.values()), f"{st} {raw[:200]}")
-        st, b, _ = fp_call(u, "POST", "/api/chat/stream", {"conversationId": "fp", "userMessageId": str(uuid.uuid4()), "engine": "pwcode", "pwcodeModel": MODEL,
+        # The assistant goes on with the shared library left out: the turn
+        # answers, or says it has no model, and names nothing of its files.
+        _, made, _ = fp_json(u, "POST", "/api/chat/conversations", {"title": "fp " + uuid.uuid4().hex[:6]})
+        cid = made.get("id", "") if isinstance(made, dict) else ""
+        st, b, _ = fp_call(u, "POST", "/api/chat/stream", {"conversationId": cid, "userMessageId": str(uuid.uuid4()),
                                                          "messages": [{"role": "user", "content": "what is in fp-open.md"}]})
-        fp_line(f"{when}, {u}, the assistant", "refuses with its sentence", st == 403 and b"the assistant does not read it as you yet" in b, f"{st} {b[:200]!r}")
+        fp_line(f"{when}, {u}, the assistant", "goes on with the shared library left out, and names nothing of its files",
+                bool(cid) and st == 200 and b"does not read it" not in b and not any(w.encode() in b for _, w, _ in FP_KINDS.values()), f"{st} {b[:200]!r}")
         st, b, _ = fp_call(u, "GET", "/api/chat/pwcode/start/library")
         fp_line(f"{when}, {u}, pw code (piko)", "refuses with its sentence", st == 403 and b"pw code does not read it as you yet" in b, f"{st} {b[:200]!r}")
 

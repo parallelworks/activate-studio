@@ -115,6 +115,10 @@ func (m *Module) chatTools(r *http.Request, delegates bool) []ToolSpec {
 	var out []ToolSpec
 	for _, s := range builtinSpecs {
 		n := s.Name
+		if readsNoLibrary(r) && libraryTool(n) {
+			// A chat that reads no library (leftout.go).
+			continue
+		}
 		if delegates && chatDelegateTools[n] {
 			if !disabled[n] && (platform || m.localAgents()) {
 				out = append(out, s)
@@ -376,6 +380,26 @@ func shortMCPError(s string) string {
 	return s
 }
 
+// reachTry is an address a session tried for the Studio's tools, and why
+// it did not reach them.
+type reachTry struct{ url, why string }
+
+// saidTries is the tries in a line, each address with its cause, or the
+// cause once after them where every address gave the same.
+func saidTries(tries []reachTry, sep string) string {
+	var urls, each []string
+	same := true
+	for _, t := range tries {
+		urls = append(urls, t.url)
+		each = append(each, t.url+" ("+t.why+")")
+		same = same && t.why == tries[0].why
+	}
+	if same && len(tries) > 1 {
+		return strings.Join(urls, sep) + " (" + tries[0].why + ")"
+	}
+	return strings.Join(each, sep)
+}
+
 // pwScope is what a pw code chat's tool calls take from the conversation:
 // its libraries and labels as of the latest message, and the kinds of
 // tools the person left on (nil for all).
@@ -392,7 +416,10 @@ func (m *Module) pwScope(r *http.Request, body *streamBody, link *conversations.
 		slices.Sort(on)
 		link.Tools = &on
 	}
-	return scopeSaid(library, labels)
+	// Where the shared library is closed to the person, the session's own
+	// instructions say so (sessionClosedNote): the scope said here is the
+	// person's choice, as they made it, less the shared library.
+	return scopeSaid(saidScope(r, library), labels)
 }
 
 // scopeSaid is what a session is told of the chat's scope, or "".
@@ -410,7 +437,9 @@ func (m *Module) chatToolCtx(r *http.Request, conv string) (ToolCtx, *conversati
 	var link *conversations.PWCodeLink
 	if c := m.Conv.Get(conv); c != nil && c.PWCode != nil {
 		link = c.PWCode
-		tc.Library, tc.LabelScope = link.Library, link.LabelScope
+		// Where the call is closed to the shared library, the chat's
+		// scope without it (leftout.go).
+		tc.Library, tc.LabelScope = m.leftOut(r, link.Library), link.LabelScope
 		// The model the chat's session runs on (moved off one the
 		// connection does not offer): a delegated session starts on it.
 		if link.Model != "" {
