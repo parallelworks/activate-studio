@@ -1,6 +1,8 @@
 import type { PublicLibrary } from './api'
 import { useEffect, useState } from 'react'
 import { sharedRead } from './sharedRead'
+import { pagePerson, personOf, signedInAs } from './keptByPerson'
+import { settleHashFor } from './lastLocation'
 
 export interface AppConfig {
   appName: string
@@ -211,6 +213,12 @@ export function useAppConfig(): AppConfig {
           loaded: true,
         }
         rememberBrand(cached)
+        // Whose the page is, before any box is drawn with what is kept
+        // for that person (keptByPerson.ts).
+        const person = personOf(cached)
+        const first = pagePerson() === undefined
+        signedInAs(person)
+        settleHashFor(person, first)
         setCfg(cached)
       })
       .catch(() => setCfg(n < kept && cached ? cached : { ...DEFAULTS, theme: rememberedTheme(), loaded: true }))

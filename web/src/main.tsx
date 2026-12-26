@@ -1,5 +1,7 @@
 // First: the install event can fire before React renders.
 import './install'
+// Before anything reads what a person typed: it is read as theirs (keptByPerson.ts).
+import './keptByPerson'
 import { installRandomUUID } from './randomId'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
