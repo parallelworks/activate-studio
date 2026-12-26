@@ -8,6 +8,11 @@ import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
 import { feedClosed, markPikoGone, saysPikoGone, sessionOfPath } from './pikoGoneMark'
 import { STUDIO_MACHINE } from './newChatStart'
 import { heldAnswer, heldTry } from './session/heldSends'
+import { chatOfSession } from './sessionChat'
+import { KEPT_IN_EVENT, type KeptIn } from '../chatGone'
+
+/** The header that names the chat a session request is for. */
+const CHAT_HEADER = 'X-Studio-Chat'
 
 /**
  * pw code sessions over @parallelworks/piko, the client PW Code on the web
@@ -73,6 +78,32 @@ pwClient.use({
   onRequest({ request }) {
     if (!/[{}]|%7[bd]/i.test(new URL(request.url).pathname)) return undefined
     return new Response(JSON.stringify({ title: 'Not sent', status: 400, detail: UNFILLED_PATH, code: 'unfilled_path' }), { status: 400, headers: { 'Content-Type': 'application/problem+json' } })
+  },
+})
+
+// Each request to a session a chat's view shows names the chat
+// (sessionChat.ts); a message to a chat no longer there is kept in a new
+// chat (server-go chat/pwcodegonechat.go), which the page opens as for
+// one the chat stream kept.
+const SESSION_PATH = /^\/api\/code\/machines\/([^/]+)\/sessions\/([^/]+)/
+pwClient.use({
+  onRequest({ request }) {
+    const m = SESSION_PATH.exec(new URL(request.url).pathname)
+    const chat = m ? chatOfSession(decodeURIComponent(m[1]), decodeURIComponent(m[2])) : undefined
+    if (!chat) return undefined
+    const headers = new Headers(request.headers)
+    headers.set(CHAT_HEADER, chat)
+    return new Request(request, { headers })
+  },
+  async onResponse({ request, response }) {
+    const from = request.headers.get(CHAT_HEADER)
+    if (response.status !== 404 || !from) return undefined
+    const p = await response.clone().json().catch(() => null) as { keptIn?: unknown; detail?: unknown } | null
+    if (typeof p?.keptIn === 'string' && p.keptIn && typeof p.detail === 'string' && p.detail) {
+      const detail: KeptIn = { from, to: p.keptIn, said: p.detail }
+      window.dispatchEvent(new CustomEvent(KEPT_IN_EVENT, { detail }))
+    }
+    return undefined
   },
 })
 

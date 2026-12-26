@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button } from '@parallelworks/ui'
 import {
   EffortPicker,
@@ -87,6 +87,7 @@ import { useKeptWords, withKeptWords } from './keptWords'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
 import { askPiko, pikoGoneImages, pikoSaid, usePikoSaid, whileSending } from './pikoGoneMark'
 import type { PikoOffer } from './pikoOffer'
+import { showSessionOf } from './sessionChat'
 
 export { describeError }
 
@@ -104,6 +105,9 @@ export function PWCodeSession(props: PWCodeSessionProps) {
   // piko gone from this computer: the chat as it was, its line, and its
   // box, asking piko nothing until pw is back (pikoGone.tsx).
   const { shows, offer } = usePikoGone(props.machine, props.sessionId, props.conversationId)
+  // Each request to the session names this chat (sessionChat.ts).
+  const { conversationId, machine, sessionId } = props
+  useLayoutEffect(() => (conversationId ? showSessionOf(conversationId, machine, sessionId) : undefined), [conversationId, machine, sessionId])
   return (
     <PwCodeWords loading={<div className="pwcode-session pwcode-session-loading" aria-busy="true" />}>
       {shows === 'session' ? <SessionPane {...props} /> : <GonePane {...props} offer={offer} asking={shows === 'asking'} />}

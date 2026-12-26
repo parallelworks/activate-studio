@@ -1224,6 +1224,24 @@ func (s *Store) Delete(ids map[string]bool, keep func(*Conversation) bool) []str
 	return out
 }
 
+// MakeAt is the conversation id, made with owner, title and link where it
+// is not there (a chat deleted in another tab of a Studio without sign-in,
+// whose page goes on in it); one that is there is answered as it is.
+func (s *Store) MakeAt(id, owner string, title *string, link *PWCodeLink) *Conversation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.find(id); c != nil {
+		return c
+	}
+	c := s.ownedChat(id, owner, iso(s.now()))
+	c.Title = title
+	if link != nil {
+		c.PWCode = link.clone()
+	}
+	s.persist()
+	return c
+}
+
 // Create is POST /api/chat/conversations's write.
 func (s *Store) Create(title *string, owner string) *Conversation {
 	now := iso(s.now())

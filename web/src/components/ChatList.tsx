@@ -8,7 +8,7 @@ import {
 } from '@parallelworks/ui/ai'
 import { prefetchChat } from '../chatRecord'
 import { chatFilename, chatMarkdown, downloadText } from '../chatDownload'
-import { CHAT_GONE } from '../chatGone'
+import { CHAT_GONE, chatGoneFromList } from '../chatGone'
 import { useChatSessionHref } from '../code/chatSession'
 import { RowDetail, SessionMark, type Translate } from '../code/parts'
 import type { MachineRef } from '../machines'
@@ -215,7 +215,7 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   // Another person's chat is read and downloaded, and nothing else.
   const download = (id: string) => adapter.conversations.get(id)
     .then(c => downloadText(chatFilename(c.title), chatMarkdown(c as Parameters<typeof chatMarkdown>[0])))
-    .catch((e: unknown) => { toast.error(e instanceof Error && e.message === CHAT_GONE ? CHAT_GONE : strings.chrome.exportError) })
+    .catch((e: unknown) => { if (e instanceof Error && e.message === CHAT_GONE) chatGoneFromList(); else toast.error(strings.chrome.exportError) })
   const menuItems = (c: Conversation, row: HTMLLIElement) => readerItems(c, withOwnDownload(allItems(c, row), () => void download(c.id)))
   const drawer = sidebarPresentation === 'drawer'
   const collapsed = !drawer && sidebar !== 'expanded'

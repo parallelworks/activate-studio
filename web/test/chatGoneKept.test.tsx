@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The session view's client takes the page's fetch as it loads, and the chat
@@ -157,9 +157,38 @@ describe('a chat the Studio does not have', () => {
   it('renamed or read from a list from before says the same', async () => {
     gone = true
     const adapter = createStudioAdapter()
-    await expect(adapter.conversations.rename(OLD, 'new name')).rejects.toThrow(new Error(CHAT_GONE))
+    const error = vi.spyOn(toast, 'error')
+    const listed = vi.fn()
+    window.addEventListener('ade:chats-changed', listed)
+    // Rename ends, so its dialog closes, having said so; the list is read
+    // again.
+    await expect(adapter.conversations.rename(OLD, 'new name')).resolves.toBeUndefined()
+    window.removeEventListener('ade:chats-changed', listed)
+    expect(error).toHaveBeenCalledWith(CHAT_GONE)
+    expect(listed).toHaveBeenCalled()
     await expect(adapter.conversations.get(OLD)).rejects.toThrow(new Error(CHAT_GONE))
   })
+
+  for (const action of ['Rename', 'Download'] as const) {
+    it(`${action} from the list once it is gone: it says so, closes, and the chat leaves the list`, async () => {
+      const error = vi.spyOn(toast, 'error')
+      await show()
+      const rows = () => [...document.querySelectorAll('li')].filter(li => /Old chat|new name/.test(li.textContent ?? ''))
+      await waitFor(() => expect(rows().length).toBeGreaterThan(0))
+      gone = true
+      fireEvent.contextMenu(rows()[0])
+      fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(`^${action}`) }))
+      if (action === 'Rename') {
+        const dialog = await screen.findByRole('dialog')
+        fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'new name' } })
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Rename' }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      }
+      await waitFor(() => expect(error).toHaveBeenCalledWith(CHAT_GONE))
+      await waitFor(() => expect(rows()).toEqual([]))
+      for (const [said] of error.mock.calls) expect(String(said)).not.toContain('conversation not found')
+    })
+  }
 
   it('any other refusal reads as before', () => {
     expect(chatRequestError(404, '{"error":"no such message"}').message).toBe('404 {"error":"no such message"}')
