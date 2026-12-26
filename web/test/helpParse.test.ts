@@ -23,7 +23,7 @@ describe('the user guide rail', () => {
   it('puts every page of the shipped guide in a group', () => {
     const md = readFileSync(path.resolve(process.cwd(), '../docs/HELP.md'), 'utf8')
     const { intro, sections } = parseHelp(md)
-    expect(intro).toMatch(/### Quick start/)
+    expect(intro).toMatch(/### Where to start/)
     expect(sections.length).toBeGreaterThan(8)
     expect(sections.every(s => s.group)).toBe(true)
   })
@@ -34,10 +34,15 @@ describe('the user guide rail', () => {
     const on = parseHelp(aiGuideText(md, true)).intro
     expect(off).not.toMatch(/Chat|assistant/i)
     expect(off).toMatch(/\*\*Query\*\* answers questions about the files themselves/)
-    expect(off).toMatch(/need no network connection\. The same index/)
-    expect(off).toMatch(/2\. \*\*Search\.\*\*.*\n4\. \*\*Query\.\*\*/)
+    expect(off).toMatch(/need no network connection\.\n\n### Where to start/)
     expect(on).toMatch(/\*\*Assistant\*\* answers questions from the files/)
-    expect(on).toMatch(/3\. \*\*Ask\.\*\* Open \*\*Assistant\*\*/)
+    expect(on).toMatch(/need no network connection\. The assistant sends text only/)
     expect(`${on}${off}`).not.toMatch(/<!--/)
+  })
+
+  it('drops a list item that held only Assistant text, and keeps the numbers of the rest', () => {
+    const md = '1. **Search.** Find.\n2. <!-- ai -->**Ask.** Open **Assistant**.<!-- /ai -->\n3. **Query.** List.\n'
+    expect(aiGuideText(md, false)).toBe('1. **Search.** Find.\n3. **Query.** List.\n')
+    expect(aiGuideText(md, true)).toBe('1. **Search.** Find.\n2. **Ask.** Open **Assistant**.\n3. **Query.** List.\n')
   })
 })

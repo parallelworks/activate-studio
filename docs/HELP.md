@@ -1,49 +1,115 @@
-### Quick start
+The Studio indexes folders so you can find a file without remembering where it was saved. **Search** finds files by name, by the words inside them and by meaning. **Query** answers questions about the files themselves, such as the largest, the newest or the totals by type.<!-- ai --> **Assistant** answers questions from the files and links each source it used.<!-- /ai -->
 
-Files collect in many folders, drives and systems. Studio indexes your folders with GUFI, so you can find a file without remembering where it was saved. **Search** finds files by name, by the words inside them (PDFs and office documents, and text in images and scanned pages where OCR is available, as it is in the desktop apps), and by meaning. **Query** answers questions about the files themselves, such as the largest, the newest, or the totals by type.<!-- ai --> **Assistant** answers questions from the files and links each source it used.<!-- /ai -->
+Files stay where they are. The Studio keeps its index in a folder of its own, reads each file in place and follows the file system's permissions. Indexing, search and query run where the Studio runs and need no network connection.<!-- ai --> The assistant sends text only to the models you connect, which can be on the same computer.<!-- /ai -->
 
-Files stay where they are. Studio keeps its index in a folder of its own, reads each file in place, and follows the file system's permissions. Indexing, search, and query run where Studio runs and need no network connection.<!-- ai --> Assistant sends text only to the models you connect, which can be on the same computer.<!-- /ai --> The same index works for a folder on a laptop and for a cluster's file systems.
+### Where to start
 
-1. **Choose what to search.** On your own computer, setup asks which folder is **My library**. On a Studio you sign in to, the Shared library is already there; see the first day below.
-2. **Search.** Type a word or phrase in **Search**, then click a result to open the file at the match.
-3. <!-- ai -->**Ask.** Open **Assistant** and ask in plain language. The answer links the files it used.<!-- /ai -->
-4. **Query.** Open **Query** and pick a preset, or build one, to list files by size, age, type, owner, or label.
+- On a Studio that several people sign in to, read **Your first day on a Studio you sign in to**.
+- On your own computer, read **Your first day on your own computer**.
+- The **Getting started** checklist at the foot of the page has a button for each first step.
 
-### Your first day on a Studio you sign in to
+# Start here
 
-Several people use this Studio, each signed in as themselves. The **Shared library** is the one everyone searches, and everyone who signs in can add, edit and delete files there unless its administrators limit that. **My library** is your own folder on a cluster, read and written as you.
+## Your first day on a Studio you sign in to
 
-1. **Sign in.** Open the Studio and sign in with your ACTIVATE account when it asks. This tells the Studio who you are. The checklist at the foot of the page then takes you through the first steps; see **Getting started**.
-2. **Let the Studio act as you.** In **Settings**, **Accounts**, open **ACTIVATE**, click **Sign in with ACTIVATE**, and approve the code it shows on the platform. My library, buckets, the Code page, workflows and desktops run as you with that sign-in. It is yours alone and lasts until you sign out. Without it, browsing and searching the Shared library still work. Some Studios ask everyone to do this first; **Settings**, **Accounts** then says so<!-- ai -->, as a new chat does<!-- /ai -->.
-3. **Add My library.** In **Library**, click the arrow beside **+ Add**, then **Add a library…** and choose the cluster this Studio runs on. The folder starts at `/shared/<you>/studio` where the cluster has a `/shared`, else at `studio` in your home folder; keep it, then click **Make the folder and index** and **Make it and build**. That cluster is the account of the person who deployed the Studio, so you reach it only once they share it with you on ACTIVATE; until then the form says so.<!-- ai --> The chats you save and the assistant's files go there.<!-- /ai -->
-4. **Add another folder or a bucket.** Use **Add a library…** again: choose a cluster and a folder, then **Index** (**Make the folder and index** for a new one); or choose one of your ACTIVATE buckets from the same list, then **List and index**. It is searched with the rest once it is built.
-5. <!-- ai -->**Start a chat.** Open **Assistant**, click **New chat** and ask. At the top right, choose what answers: **piko** runs a session of yours that works in files and runs the commands you approve; **Studio** answers from the libraries with the model under the message box.<!-- /ai -->
-6. **Share a folder.** In My library, right-click a folder, then **Share…**. Choose a person or a group, choose **Read** or **Read and write**, and click **Share**. They get a notice of it with **Add to my libraries**, and find it in **Add a library…** too, once they choose the same cluster there.
-7. **Send a link.** Right-click a file or folder, then **Copy link**. Whoever opens it signs in if they need to, then sees the file only if they already can open it. A link gives no access of its own, so share the folder first.
-8. **Read Notices.** The sidebar's **Notices** lists what needs you, such as an approval<!-- ai --> in a chat<!-- /ai --> or a folder somebody shared with you, and what failed, such as a transfer or an index.
+Several people use this Studio, each signed in as themselves. These steps take you from your first sign-in to a library of your own<!-- ai -->, a chat<!-- /ai --> and a folder shared with someone.
 
-### On your own computer
+### Your two libraries
 
-A Studio of one needs no account. Setup chooses the folder that is **My library**, and you add, rename, move and delete its files in the **Library** page. <!-- ai -->For Assistant, connect a model under **Settings**, **Accounts**: an endpoint of your own, or a model on this computer. The Studio answers with it and its own tools. <!-- /ai -->Signing in with ACTIVATE is optional and adds piko, workflows, desktops, ACTIVATE systems and their models.
+- **Shared library** is the one everyone on this Studio searches. A deployment can give it another name. Its administrators choose who may change files in it.
+- **My library** is a folder of your own on a cluster. The Studio reads and writes it as your account there.<!-- ai --> Chats you save and files the assistant writes for you go there.<!-- /ai -->
 
-Setup can run again at any time, starting from what is set now: **Run setup again** in **Settings**, **General**, or **Run Setup…** in the macOS app's menu (on Windows, **File**, **Run Setup…**).
+### Steps
 
-- **macOS:** the app needs no administrator rights. Opened from its disk image, it offers to install itself in Applications in your home folder (`~/Applications`), where it updates itself. An administrator can put it in `/Applications` instead; that copy updates itself only for users who can write there. On a Mac that does not allow the app's background item (a LaunchAgent), the app starts its server when it opens, instead of at login.
-- **Linux:** the app installs for one user with no administrator rights (`install.sh` from the unpacked archive), or for everyone with a `.deb` or `.rpm` package. It opens in its own window where WebKitGTK is installed, and in the default browser where it is not; then `activate-studio --stop` stops it. `activate-studio --uninstall` removes a per-user install and never your documents. See `docs/LINUX-APP.md` ("Use" has the workaround if an older version hangs when opened from a terminal).
-- **Windows:** download `ACTIVATE-Studio-Setup.exe` (or `ACTIVATE-Studio-Setup-arm64.exe` on ARM64) from the [Windows release](https://github.com/parallelworks/activate-studio/releases/tag/windows) and run it; it installs for one user with no administrator rights. As on a Mac, its server keeps running after you close the window, so the next open is immediate, and starts when you sign in; **File**, **Stop Background Server** stops it until you open the app again. The app updates itself from the Stable or Preview channel (**Settings**, **Updates**), and **Settings**, **Apps**, **Installed apps** uninstalls it, keeping your documents and data. See `docs/WINDOWS-NATIVE.md`. Running the Linux app inside WSL2 instead is in `docs/WINDOWS.md`.
+1. **Sign in.** Open the Studio's address and sign in with your organization's account when it asks. The **Getting started** checklist at the foot of the page lists the next steps, each with a button that opens the place to do it.
+2. **Let the Studio act as you on ACTIVATE.** Open **Settings**, then **Accounts**, then **ACTIVATE**. Under **How you sign in**, choose **Sign in with ACTIVATE** and press the **Sign in with ACTIVATE** button below it.
+3. **Approve the code.** The Studio shows **Approve the sign-in on the platform**, an address and a code. Open the address, sign in to ACTIVATE as yourself if it asks, and enter the code. The **ACTIVATE** row then reads **Signed in**.
+4. **Make My library.** Open **Library**, click the arrow beside **+ Add** and choose **Add a library…**. Under **Choose a place**, choose the cluster marked **Where this Studio runs**.
+5. **Keep the folder it suggests.** The Studio suggests a folder named `studio` in your folder in `/shared` where the cluster has one, else `~/studio`. A folder that is not there yet reads **New, made when you confirm**. Leave **Who sees it** at **Only me**.
+6. **Build it.** Click **Make the folder and index**, then **Make it and build**. When the build finishes, the picker above the tree lists **My library** beside the Shared library.
+7. **Add files.** With My library chosen, click **+ Add** and drop files on the box, or click it to choose them. See **Library** for the rest of what you can do with files.
+8. <!-- ai -->**Start a chat.** Open **Assistant** and click **New chat**. The button at the top right names what answers. **piko** works in a folder of yours and runs the commands you approve. **Studio** answers from the libraries with the model under the message box.<!-- /ai -->
+9. **Share a folder.** In My library, right-click a folder and choose **Share…**. Choose **A person**, **A group** or **Every account**, name the person or group, choose **Read** or **Read and write**, and click **Share**.
+10. **Send a link.** Right-click a file or folder and choose **Copy link**. The link opens the item for someone who can already open it. Share the folder first.
 
-# Basics
+### What others see
+
+- Everyone who signs in can read the files you add to the Shared library.
+- My library and the libraries you add are yours. Nobody else sees them unless you share a folder.
+- A person you share a folder with gets a notice with **Add to my libraries**. Once they add it, it is a library of theirs too.
+- <!-- ai -->Your chats are yours alone unless an administrator turns sharing on.<!-- /ai -->
+- Only administrators change the Studio's settings. Everyone else sees them as they are set. **Settings**, **Accounts** holds your own accounts, which you change yourself.
+
+### Without the ACTIVATE sign-in
+
+You can browse, search and read the Shared library. My library, buckets, piko, the **Code** page, workflows and desktops need the sign-in of step 2. Some Studios ask everyone to sign in first, and **Settings**, **Accounts** then says so.
+
+### Messages
+
+- **The sign-in did not finish.** Press **Try again**, and approve the code on the platform while you are signed in to it as yourself.
+- **Your ACTIVATE sign-in stopped working.** The platform no longer accepts the sign-in. Press **Sign in again** and approve the new code.
+- **… is the cluster this Studio runs on, and it belongs to … on ACTIVATE.** The cluster is not shared with your ACTIVATE account yet. Ask the person the message names to share it with you on ACTIVATE, then try again.
+- <!-- ai -->**piko on … is not signed in to ACTIVATE.** Press **Sign piko in on** and the cluster's name, and approve the code it shows. **Or sign it in by hand** has the commands; then press **Check again**. See **Sign piko in on a machine**.<!-- /ai -->
+
+**Notices**, in the sidebar, lists what needs you<!-- ai -->, such as an approval in a chat<!-- /ai --> or a folder someone shared with you, and what failed, such as an index build.
+
+## Your first day on your own computer
+
+A Studio on your own computer needs no account. Setup opens the first time you start it and chooses the folder that is **My library**. Everything setup sets is also in **Settings**.
+
+### Setup
+
+Each step shows what is set now and changes nothing until you change it. **Finish later** closes setup.
+
+1. **Your Studio**: the name and icon at the top of the sidebar and in the browser tab.
+2. **Appearance**: the theme and the accent color.
+3. **AI features**: on adds **Assistant** and **Agents**. Off sends nothing to a model; search, the library and query work without one.
+4. **Sidebar**: the pages the sidebar shows. **Workflows** and **Code** need ACTIVATE.
+5. **My library**: the folder, and how much of each file is indexed (**Index depth**). The index builds in the background while you go on.
+6. **Other libraries**: another folder on this computer to search beside My library. You can skip it.
+7. **Done**: what is now set, and what is still missing, such as a model for the assistant.
+
+To run setup again, starting from what is set now, click **Run setup again** in **Settings**, **General**, or choose **Run Setup…** in the app's menu.
+
+<!-- ai -->
+### A model for the assistant
+
+Open **Settings**, **Accounts**. **OpenAI-compatible endpoint** takes a service that speaks the OpenAI API or Anthropic's: a site AI portal, a provider, or a model server on this computer. **ACTIVATE** gives you the platform's models instead. See **Accounts**.
+<!-- /ai -->
+
+### ACTIVATE is optional
+
+Signing in with ACTIVATE adds piko, workflows, desktops, and libraries and models on ACTIVATE systems. Without it the Studio works with the folders on this computer and remote computers over ssh. **Sign in with ACTIVATE** on the checklist opens the place to do it.
+
+### The app on each system
+
+- **macOS:** opened from its disk image, the app offers to install itself in `~/Applications`, where it updates itself. See `docs/MACOS.md`.
+- **Windows:** `ACTIVATE-Studio-Setup.exe` installs it for you alone, with no administrator rights. See `docs/WINDOWS-NATIVE.md`, or `docs/WINDOWS.md` for the Linux app in WSL2.
+- **Linux:** `install.sh` installs it for you alone, and a `.deb` or `.rpm` package for everyone. See `docs/LINUX-APP.md`.
+
+On macOS and Windows the Studio's server keeps running after you close the window, so it opens at once next time. **Stop Background Server**, in the app's menu, stops it until you open the app again. On Linux, `activate-studio --stop` stops it.
 
 ## Getting started
 
-A checklist at the foot of the page lists four first steps, each with a button that opens the place to do it. A step ticks itself once the Studio sees it done; nothing is ticked by hand.
+The checklist at the foot of the page lists four first steps. Each has a button that opens the place to do it. A step ticks itself once the Studio sees it done; nothing is ticked by hand.
 
-1. **Sign in with ACTIVATE.** **Sign in** opens **Settings**, **Accounts**. The Studio then reaches your clusters, buckets and piko as you. On your own computer this step is optional.
-2. **Move your data.** **Upload files** opens **+ Add** in My library, or in the Shared library where you have no My library. You can also bring files from a cluster or bucket with **Transfers**, or copy them from another library. Done once you have added a file.
-3. **Add a library.** Its button opens **Add a library…**: a folder on a cluster or host, or one of your ACTIVATE buckets. Done once you have one.
-4. **Use piko.** **New piko chat** opens a chat that piko answers, in My library's folder where you have one. Done once a chat of yours has a piko session. On Windows, where pw is not on this computer, the step is **Install pw yourself**: it gives one Windows PowerShell command to paste. Where your ACTIVATE platform has pw v8.6.0 or newer, the command runs the platform's own installer for Windows (`irm https://<platform>/cli/install.ps1 | iex`). On an older platform it downloads pw from the platform, keeps it only where it matches the platform's signed list, and adds its folder to your own Path. piko on Windows needs bash, which comes with Git for Windows. Then sign in with ACTIVATE.
+1. **Sign in with ACTIVATE.** **Sign in** opens **Settings**, **Accounts**, where you sign in. The Studio then reaches your clusters, buckets and piko as you. On your own computer this step is optional.
+2. **Move your data.** **Upload files** opens **+ Add** in My library, or in the shared library where you have no My library. **Transfers** brings files from a cluster or a bucket instead. The step is done once you have added a file.
+3. **Add a library.** Its button opens **Add a library…**, for a folder on a cluster or host, or one of your ACTIVATE buckets. The step is done once you have one.
+4. **Use piko.** **New piko chat** opens a chat that piko answers, in My library where you have one. The step is done once a chat of yours has a piko session. Where piko is not ready yet, the button is the next step instead, such as **Install piko** or **Add an endpoint**; see **piko on your computer**.
 
-A step that cannot apply here, such as piko on a Studio that is not connected to ACTIVATE, says why and does not hold up the rest. Where an administrator turned piko's offer off, **Use piko** says that this Studio does not offer piko. Click its title to fold it to one line (on a phone it starts that way), and **×** to close it. **Show the checklist**, below, brings it back. It goes away by itself once every step is done.
+### Steps that do not apply
+
+A step that cannot apply here says why and does not hold up the rest. **Use piko** on a Studio that is not connected to ACTIVATE is one. The count beside the title, such as **1 of 3 done**, leaves such steps out, and an optional step not yet done.
+
+### Fold, close and bring it back
+
+- Click **Getting started** to fold the checklist to one line. On a phone it starts folded.
+- The **×** closes it. **Help**, beside it, opens this page.
+- **Show the checklist**, below, brings it back.
+- It goes away by itself once every step is done.
+
+# Basics
 
 ## Assistant
 
@@ -253,6 +319,8 @@ On a Studio of your own, run as your own account, the Studio can install piko fo
 - **Remove.** **Remove piko**, in the same place, takes away the pw the Studio installed, the piko beside it and the line it added to your shell's start file, if it added one. Your sessions stay saved, and the page says what it took until piko is installed again. Before you remove it, the dialog says that reaching clusters and signing in to ACTIVATE stop working here only where this Studio is signed in to ACTIVATE or has a cluster through that pw. Once piko is not installed, **Settings**, **piko** says what it answers with once it is: with an ACTIVATE sign-in, ACTIVATE's models or an endpoint you give it; without one, an endpoint you give it, or ACTIVATE's models after you sign in under **Settings**, **Accounts**.
 - **After piko is gone.** A piko chat on this computer whose piko no longer answers, after **Remove piko** or after pw was deleted outside the Studio, says in one line that piko is not on this computer any more, with **Install piko** where the Studio can install it. A piko that still answers, such as one started from a terminal with a pw the Studio does not find, goes on as before. A chat open as piko goes shows that line as soon as the Studio learns it, without your leaving the window, a chat on your ACTIVATE account as well as one on your own endpoint: the first message you send after pw went is refused with that line and **Install piko**, and with no note on the Studio's tools. A message piko never got stays in the box as you sent it. Pictures that went with it, or were waiting in the box, are shown under the line, kept to go with the message, and are back in the box once piko is installed: send it again then, and piko gets it once, with its pictures. A picture taken out with its **×** under the line is not kept. The chat does not try to reconnect, and what you type stays in the box; sending checks once more whether piko answers. Once piko is installed again, the same chat goes on, with no restart of the Studio; when the install dialog closes, the chat's box has the focus again, so Enter sends what is in it. To go on without piko, choose **Studio** in the chat's menu at the top right: the Studio answers that chat from your next message. On Windows, where pw is in its folder but this Studio does not run it yet, the line offers **Choose it in Settings** in place of **Install piko**. Where pw is found but will not start, the line stays, alone, until pw changes, you send, or you open the chat again. Where an administrator turned the offer off, the line has no **Install piko**, and the menu still offers **Studio**.
 - **In a terminal.** piko in a terminal can also read web pages without asking. In the Studio, a chat on your endpoint cannot; commands it runs still ask first, except in the Auto and Bypass modes.
+
+On Windows, where pw is not on this computer, the step is **Install pw yourself**: it gives one Windows PowerShell command to paste. Where your ACTIVATE platform has pw v8.6.0 or newer, the command runs the platform's own installer for Windows (`irm https://<platform>/cli/install.ps1 | iex`). On an older platform it downloads pw from the platform, keeps it only where it matches the platform's signed list, and adds its folder to your own Path. piko on Windows needs bash, which comes with Git for Windows. Then sign in with ACTIVATE.
 
 ## Library
 

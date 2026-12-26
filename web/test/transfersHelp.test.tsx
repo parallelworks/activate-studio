@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetTransfersProbe } from '../src/transferApi'
 import { HelpView } from '../src/views/HelpView'
+import { openEveryGroup } from './helpRail'
 
 const HELP = readFileSync(path.resolve(process.cwd(), '../docs/HELP.md'), 'utf8')
 
@@ -23,6 +24,7 @@ describe('Transfers in Help', () => {
   it('has a page beside Library where the server has transfers', async () => {
     serve(true)
     render(<HelpView />)
+    await openEveryGroup()
     const button = await screen.findByRole('button', { name: 'Transfers' })
     const rail = [...document.querySelectorAll('button')].map(b => b.textContent?.trim())
     expect(rail.indexOf('Transfers')).toBe(rail.indexOf('Library') + 1)
@@ -34,6 +36,7 @@ describe('Transfers in Help', () => {
   it('leaves the page out on a server without them', async () => {
     serve(false)
     render(<HelpView />)
+    await openEveryGroup()
     await screen.findByRole('button', { name: 'Library' })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Transfers' })).toBeNull())
   })

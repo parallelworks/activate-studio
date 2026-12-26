@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CHOOSE_HELP_PAGE, HelpView } from '../src/views/HelpView'
+import { openEveryGroup } from './helpRail'
 
 const HELP = readFileSync(path.resolve(process.cwd(), '../docs/HELP.md'), 'utf8')
 const PAGES = ['A piko chat', 'Sign piko in on a machine']
@@ -24,6 +25,7 @@ describe('piko in Help', () => {
   it('has the pages right after Assistant, each opening from the rail and its link', async () => {
     serve(true)
     render(<HelpView />)
+    await openEveryGroup()
     await screen.findByRole('button', { name: 'Assistant' })
     await waitFor(() => {
       const rail = [...document.querySelectorAll('button')].map(b => b.textContent?.trim())
@@ -46,6 +48,7 @@ describe('piko in Help', () => {
   it('leaves them out with AI features off, as Assistant', async () => {
     serve(false)
     render(<HelpView />)
+    await openEveryGroup()
     await screen.findByRole('button', { name: 'Library' })
     // The configuration is cached from the last test; ask for it again.
     window.dispatchEvent(new Event('ade:config-changed'))
@@ -59,6 +62,7 @@ describe('piko in Help', () => {
     serve(true)
     render(<HelpView />)
     window.dispatchEvent(new Event('ade:config-changed'))
+    await openEveryGroup()
     await screen.findByRole('button', { name: CHOOSE_HELP_PAGE })
     history.replaceState(null, '', `${location.pathname}#view=help:chat?note=engine`)
     window.dispatchEvent(new CustomEvent('ade-view-section', { detail: { view: 'help', section: 'chat' } }))
