@@ -97,6 +97,24 @@ const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? 
 /** What answers a chat, once a part of Assistant's page. */
 export const CHOOSE_HELP_PAGE = 'Choose what answers: piko or the Studio'
 
+/** Addresses of pages the guide had before it was written again, each
+ *  leading to the page that holds what it said: the checklist, chats and
+ *  links people keep open them. A page by the old name, where there is
+ *  one, comes first. */
+export const OLD_HELP_PAGES: Record<string, string> = {
+  assistant: ASSISTANT_SLUG,
+  'adding-material': 'library',
+  stats: 'stats-and-history',
+  history: 'stats-and-history',
+  'setup-and-the-sidebar': 'your-first-day-on-your-own-computer',
+  'signing-in': 'your-first-day-on-a-studio-you-sign-in-to',
+  'model-access': 'accounts',
+  'working-offline': 'getting-around',
+  'networks-that-inspect-https-and-proxies': 'getting-around',
+  'using-it-from-other-tools': 'code',
+  'the-index': 'indexing',
+}
+
 /** A chat's note on what answered it links "About switching" to Assistant's
  *  address with note=engine (server-go chat engineNoteMark), kept chats
  *  too; that part is a page of its own now. */
@@ -159,7 +177,7 @@ export function HelpView() {
     if (pendingSlug === ABOUT_SLUG) { setActive(ABOUT); setPendingSlug(null); return }
     if (!sections.length) return
     if (pendingSlug === 'overview') { setActive('Overview'); setPendingSlug(null); return }
-    const hit = sections.find(s => slugOf(s.title) === (pendingSlug === 'assistant' ? ASSISTANT_SLUG : pendingSlug))
+    const hit = sections.find(s => slugOf(s.title) === pendingSlug) ?? sections.find(s => slugOf(s.title) === OLD_HELP_PAGES[pendingSlug])
     if (hit) setActive(hit.title)
     setPendingSlug(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps

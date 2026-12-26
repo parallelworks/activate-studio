@@ -109,6 +109,293 @@ A step that cannot apply here says why and does not hold up the rest. **Use piko
 - **Show the checklist**, below, brings it back.
 - It goes away by itself once every step is done.
 
+# Files and libraries
+
+## Library
+
+The **Library** page shows your libraries as a folder tree beside the open file. You find, open, add, change, move and delete files here.
+
+### Choose a library
+
+- The picker above the tree lists each library with what you may do in it, such as **Read/write** or **Read only**, and the system it is on. **All libraries** shows them all in one tree.
+- On a Studio you sign in to, the library everyone searches is marked **(shared)**. **My library** and the libraries you add (see **Add libraries**) are yours.
+- On your own computer, the main library is the folder you chose in setup, called **My library** unless you renamed it.
+
+### Find a file
+
+- In the tree, the arrow keys move between rows and Enter opens a file.
+- To find a file by its name or by the words inside it, use **Search** in the sidebar, or press Ctrl+K (⌘K on a Mac).
+- The eye button above the tree, **Show hidden files and folders**, shows names that start with a dot.
+
+### Open a file
+
+Click a file to open it beside the tree. Text, tables, images, PDFs, office documents, email and 3D models open in place; **Open and read files** has what each kind shows.
+
+- The bar above the file has **Find**, which searches it, **Edit** on a text file you may change, and **Copy link**, **Labels**, **Download** and **Delete**.
+- Tabs show what the file holds, such as **Rendered** and **Source** for Markdown, or **Pages** and **Indexed text** for a PDF. **Indexed text** is the text search reads in the file.
+
+### Add files and folders
+
+1. To add or upload files, click the folder for them, then **+ Add**.
+2. Drop files or folders on the box, or click it to choose files. **Choose a folder** adds a whole folder.
+3. Progress shows below the tree. You can leave the page.
+
+Folders keep their structure. Names that start with a dot are left out. A file over 16 MB goes up in parts and shows in the tree once all of it has arrived.
+
+The same box makes a folder (**Create**) or a text file (**New file…**), and adds a web page or a PDF from its address (**Add**). You can also drop files onto a folder in the tree, or right-click it and choose **Upload files…** or **Upload a folder…**.
+
+### Change a text file
+
+1. Open the file and click **Edit**.
+2. Type. **Find** (Ctrl+F) finds and replaces. **Wrap** turns line wrapping on or off.
+3. Click **Save**, or press Ctrl+S, which saves and keeps editing. **Close** leaves the editor.
+
+Leaving with changes that are not saved asks **Save your changes?** first. A CSV or TSV file opens in a grid to edit; see **Tables and task lists**.
+
+### Rename, move, copy and delete
+
+Right-click a file or folder for these:
+
+- **Rename…** changes its name.
+- **Cut** or **Copy**, then right-click a folder and choose **Paste 1 item** (or the number you chose), moves or copies it there. You can also drag it onto a folder to move it.
+- **Copy to another library…** copies it into another library and leaves the original.
+- **New folder** and **New file…**, on a folder, make one inside it.
+- **Delete…** asks first. A deleted file cannot be restored.
+
+### Download
+
+- **Download**, above an open file or on its right-click menu, downloads the file.
+- **Download as zip**, on a folder's right-click menu, downloads the folder.
+- For several items, click **Select multiple items to download, label, move or delete** above the tree, tick them, and click **Download** in the bar that opens.
+
+### What others see
+
+- In the shared library, everyone who signs in sees your changes, and a delete removes the file for everyone. Each change is recorded with your account.
+- An open file follows changes made elsewhere. **Reload** reads it again.
+- Search finds a new or changed file in the shared library at once. In a library of yours on a cluster, it does about 20 seconds after the last change.
+
+### When you cannot change a file
+
+What you may not do shows greyed out, with the reason when you point at it. The shared library's administrators choose who may change its files, and the picker says what that means for you. Keep files of your own in My library.
+
+### Messages
+
+- **This file changed after you opened it.** Someone saved it while you edited. Nothing of yours is saved yet. **Keep theirs** drops your changes. **Overwrite** replaces their version with yours. **Save mine as a copy** saves yours beside it. **Keep editing** goes back.
+- **This file was moved or deleted after you opened it.** **Make it again** saves your text where the file was. **Save mine as a copy** saves it beside. **Discard mine** drops it.
+- **… is larger than 1 MB, the most a file edited here may hold.** Download the file and change it on your computer, then add it again.
+- **Could not download …: this folder is over 50,000 files or 8 GB, too large to download as a zip; download the folders inside it one at a time.**
+- **not enough free space: it needs … and … is free.** Free space there, or add the files to another library.
+
+## Transfers
+
+**Transfers** copies, moves and syncs files between libraries, folders on this computer, your clusters and saved locations.
+
+A transfer runs on its own while the Studio runs, and the page lists each one with its progress. **Transfers** in the sidebar shows how many are under way, and a red dot for a failure in the last day that you have not seen.
+
+### Start a transfer
+
+1. Click **New transfer**. Two locations show side by side.
+2. Choose **Copy**, **Move** or **Sync** at the top.
+3. Tick files or folders on one side, open the folder they go to on the other, and press **Start** on the arrow pointing that way.
+4. Read the plan and press its button, such as **Copy 1 file**. **Cancel** changes nothing.
+
+- **Copy** puts what you ticked in the open folder on the other side.
+- **Move** copies, checks the copy, and only then removes the originals.
+- **Sync** makes the other side match one folder by sending new and changed files. It deletes nothing unless you tick **Delete files at the destination that are not in the source**.
+
+**Transfer options** holds **Replace files that already exist at the destination**, **Compare by checksum**, **Keep modification times** and the **Mover**, which **Automatic** chooses for you. **Back to activity** returns to the list.
+
+You can also tick results in **Search** or **Query** and press **Transfer…**. A selection in several libraries makes one transfer for each, confirmed one at a time.
+
+### From the Library
+
+**Copy to another library…** on a right-click, dragging an item to another library, and **Paste** into another library all copy through Transfers: choose the folder, check the plan, then start. A download that is too large offers **Copy with Transfers**.
+
+### The plan
+
+Every transfer is confirmed. The plan says what goes where, how many files and how large, what is replaced or deleted, the free space there, and how the files move. A name already at the destination stops the plan unless **Replace files that already exist at the destination** is ticked.
+
+### Locations
+
+- A library you may write to can be a destination. A read-only location is a source only. On your own computer, a read-only side offers **Save a location for its files…**.
+- **Add a location**, here or in **Settings**, **Transfers**, takes a name, a host and a folder, and tests the connection before saving it.
+- On a Studio you sign in to, each person sees only their own transfers and reaches clusters with their own sign-in. Saved locations are not offered there.
+
+### What others see
+
+A transfer into the main library is searchable when it finishes. Another library shows the change when its index is next updated; the plan says when.
+
+## Tables and task lists
+
+Where you may change a file, a CSV or TSV file is edited as a table, and the task boxes of a Markdown file are ticked in place. Excel workbooks are read only.
+
+### Edit a table
+
+1. Open the file and click **Edit** on its **Table** tab.
+2. Type to replace the selected cell. Double-click it, or press Enter or F2, to change it in place. Enter keeps the change and moves down, Tab moves right, and Escape drops the change.
+3. Click **Save**, or press Ctrl+S, which saves and keeps editing.
+
+- **Rows** and **Columns**, or a right-click, insert and delete rows and columns. **Rename column** changes a name in the first row.
+- Delete clears the selected cells. A block copied from a spreadsheet pastes over them.
+- Ctrl+Z undoes and Ctrl+Shift+Z redoes (⌘ on a Mac). Alt+Enter puts a line break in a value.
+- On a phone or tablet, tap a cell twice to change it.
+- **Edit as text** opens the file in the text editor. A file of more than 10,000 rows, 256 columns or 300,000 values is edited as text, and its table says so.
+
+Rows you did not change are saved exactly as they were. A save never writes over a change someone made since you opened the file.
+
+### Make a table
+
+In **+ Add** or a folder's right-click menu, choose **New file…**, then **Table (CSV)**. Type the column names separated by commas, such as `Date, Issue, Status`. The file opens in the table editor.
+
+### Task lists
+
+On a Markdown file's **Rendered** tab, click a box (`- [ ]` or `- [x]`) to tick or untick it. The click saves that one line. If the file changed after it was shown, nothing is saved and it shows as it is now.
+
+## Share a folder or send a link
+
+On a Studio you sign in to, you can share a folder of yours with other people, and send anyone a link to a file or folder they may already open.
+
+### Share a folder
+
+1. In My library, or another library of yours on a cluster, right-click a folder and choose **Share…**.
+2. Under **Share with**, choose **A person**, **A group** or **Every account**.
+3. Pick the account or group from the list, or type its name. The list shows the cluster's accounts and your groups there.
+4. Choose **Read** or **Read and write**. Every account can only read.
+5. Click **Share**.
+
+The Studio sets the access on the cluster as you, with the cluster's own permissions. The dialog then lists who has access, with **Stop sharing** beside each.
+
+- A group marked **ACTIVATE** is one of your ACTIVATE groups. Groups the cluster does not have are listed under **Your ACTIVATE groups not available here**, with the reason, and cannot be chosen.
+- **Share…** is not offered for a folder on a host reached over ssh.
+- **Access** on the library's card in **Settings**, **Indexing**, **Libraries** lists every folder you shared.
+
+### What the other person sees
+
+They get a notice, **… shared … with you**, with **Add to my libraries**. They also find the folder under **Shared with me** in **Add a library…** once they choose the same cluster. It is indexed and read as them. A folder shared with every account sends no notice. The notice goes if you stop sharing.
+
+### Send a link
+
+Right-click a file, folder or library and choose **Copy link**, or click **Copy link** above an open file. The link opens the file in the viewer, or the folder in the tree.
+
+- **A link gives no access.** Whoever opens it signs in and needs their own access to the item. Share the folder first.
+- The link holds no file name or path, so it can go in an email or a ticket.
+- It follows the item when it is renamed or moved in the Studio. If the item was deleted or replaced, the link says so.
+- Someone you shared a folder with opens links into it once they have added the folder.
+- If signing in lands on the Studio's first page, open the link again.
+- In the app on your own computer the item reads **Copy link (this computer only)**, since nobody else reaches that Studio.
+
+## Add libraries
+
+A library is a folder that the Studio indexes and searches with the rest. Add a folder on a cluster or host, or on your own computer, as a library of its own. A bucket has its own page: **Add an ACTIVATE bucket**.
+
+### Add a folder
+
+1. In **Library**, click the arrow beside **+ Add** and choose **Add a library…**. **Add a library** in **Settings**, **Indexing**, **Libraries** opens the same form.
+2. **Choose a place.** On a Studio you sign in to, it lists your clusters, with the one marked **Where this Studio runs**, and **Another cluster…**. On your own computer it lists **This computer**, the hosts in your `~/.ssh/config`, **Another host…** and **A bucket (rclone remote)**.
+3. **Choose a folder.** The list shows that place's folders as your account there sees them. Type a path or open a folder, and press Enter to use it.
+4. Read the card the Studio shows under the folder, then press **Index**, or **Make the folder and index** for a folder that is not there yet.
+
+The library joins the Library's picker, Search and the chat's scope when its build finishes. **Settings**, **Indexing**, **Libraries** shows it at once, with how far the build has got.
+
+### The card under the folder
+
+The folder is checked as soon as you choose it, as you.
+
+- A red line stops and says what to do. **Check again** repeats the check.
+- An amber line, such as a folder another account could change, does not stop you.
+- A folder that is not there yet reads **New, made when you confirm**. Where you have sudo there without a password, it is made with sudo, owned by you and closed to other accounts.
+- **Did you mean** offers a folder one or two letters off what you typed.
+- On a cloud cluster, a folder on the cluster's own disks can be lost when its nodes are replaced or it is destroyed. The card says so and offers a folder on storage attached to it, where there is some.
+
+### Before you index
+
+- **Name** is the library's name, the folder's to begin with.
+- **Index depth** says how much of each file is indexed; see **Indexing**.
+- **Who sees it** is **Only me** or **Shared**, for a folder you own.
+- **More options** holds **Index folder**, where the index is written, **Use as My library**, and folders and file types to leave out.
+
+### An index that is already built
+
+**Connect an existing index**, under the place and folder, connects an index built elsewhere, read only. It is searched by words and meaning where the index holds them. Details are in `docs/LIBRARIES.md`.
+
+### Folders shared with you
+
+After you choose a cluster, folders others shared with you there are listed under **Shared with me**, each with **Add**. Such a folder is indexed and read as you.
+
+### What others see
+
+A folder on a cluster is indexed, read and written as your account there, never as the Studio's. On a Studio you sign in to, a library you add is yours alone unless you share it.
+
+## Add an ACTIVATE bucket
+
+An ACTIVATE bucket can be a library. The Studio lists its objects, so search, Stats and the tree work on their names, sizes and times. Nothing is copied and no key is entered.
+
+### Add one
+
+1. Click the arrow beside **+ Add** and choose **Add a library…**.
+2. Under **Choose a place**, choose the bucket from **ACTIVATE buckets**.
+3. Choose a folder of it, or the whole bucket. Tick others under **Add as well** to add several.
+4. Press **List and index**.
+
+It needs your ACTIVATE sign-in, under **Settings**, **Accounts**. On a Studio you sign in to, the library is yours alone.
+
+### Listing and reading
+
+- The card shows how many objects the bucket holds, what a listing costs, and **List again**. It is listed **Once a day** to begin with; you can choose **Every hour**, **Every 6 hours** or **Only when I ask**.
+- **Read text** is off until you choose **After each listing**. The Studio then reads the words of files up to 100 MB each, after saying how much data that is and what it costs. **Stop reading** stops it.
+- Opening a file reads that object alone.
+
+### What you can do in it
+
+What the platform lets you do in that bucket, done with your own ACTIVATE sign-in:
+
+- **New folder**, **Upload files…**, **Upload a folder…** and **New file…** add to it. A text file opens to edit and save.
+- **Rename** and **Move** copy each object and then delete the old one. **Delete** asks first and says how many objects go.
+- A save checks that the file is as you opened it, and keeps the other version if someone changed it since.
+- Labels stay with the Studio and are never written to the bucket.
+
+### Limits
+
+- Where the bucket refuses a change, the action says so in one line, and the library is read only here until **List again**.
+- In Azure, every change goes through the pw CLI, which makes no empty folder. Add a file to a new folder instead.
+- A bucket in Oracle Cloud cannot be read.
+- Removing the library deletes its index, never the objects.
+
+## Your libraries in Settings
+
+**Settings**, **Indexing**, **Libraries** shows each library as a card: what you may do in it, its state and counts, its folder and index, and the button that keeps its index current, such as **Update index**, **Rebuild** or **List again**.
+
+Wherever a library's name shows, the shared library is marked **(shared)** and a bucket **(bucket)**. Each browser tab remembers the library it shows.
+
+### Rename a library
+
+Point at its name on the card and click the pencil, or right-click the library in the tree and choose **Rename library…**. The name is a label only: files, links, saved queries and chats that name it keep working. Clear the name to go back to the old one.
+
+On a Studio you sign in to, the dialog says who sees the new name. A name you give your own library is yours. An administrator's name for the shared library is everyone's.
+
+### Remove a library
+
+Open **More** (**⋯**) on the card and choose **Remove**. It asks first.
+
+- **Remove** never deletes the folder that was indexed.
+- For a library built on a cluster, **Remove** keeps the index there. **Remove and delete index** deletes it too, after naming its folder.
+- A library built on this computer and a bucket delete their index, which the Studio keeps in a folder of its own.
+- On a Studio you sign in to, you remove your own libraries only.
+
+### A library on a cloud cluster's home
+
+A cloud cluster's home is on its own disks, and can be lost when its nodes are replaced or it is destroyed. A card whose folder or index is there says so.
+
+- Where the cluster has a `/shared`, **Move to /shared** copies the index, and the folder when it is under home, to your folder there. Search goes on meanwhile. The old folder stays until you delete it.
+- A library whose folder or index is gone says so on its card, with **Rebuild** and **Remove**.
+
+### Export and import
+
+- **Export…** saves the libraries you tick as a file to share: where each one is and how it is built, with no keys or settings. **Leave out the user name**, on by default, lets each person connect with their own login.
+- **Import…** reads such a file, or one dropped on the page, and adds the libraries you tick. **Connect as** takes the login where the file names none.
+
+On your own computer, the page also suggests folders to add, such as Documents, Desktop and Downloads.
+
 # Basics
 
 ## Assistant
@@ -322,168 +609,6 @@ On a Studio of your own, run as your own account, the Studio can install piko fo
 
 On Windows, where pw is not on this computer, the step is **Install pw yourself**: it gives one Windows PowerShell command to paste. Where your ACTIVATE platform has pw v8.6.0 or newer, the command runs the platform's own installer for Windows (`irm https://<platform>/cli/install.ps1 | iex`). On an older platform it downloads pw from the platform, keeps it only where it matches the platform's signed list, and adds its folder to your own Path. piko on Windows needs bash, which comes with Git for Windows. Then sign in with ACTIVATE.
 
-## Library
-
-The folder tree beside a viewer. Markdown, code, CSV and TSV tables, images, PDFs, office documents, and STL and STEP models open in place.
-
-A name too long for the tree shows whole when the pointer rests on it or the arrow keys reach it. Drag the edge between the tree and the file to widen the tree, or double-click it to fit the widest name. Tab reaches the tree: the arrow keys move between rows and open and close folders, and Enter opens.
-
-To add a folder on a cluster or an ACTIVATE bucket as a library, see **Add libraries**.
-
-### Which libraries you see
-
-- **On your own computer**, the main library is your folder, read and written as you, called **My library** or the name you give it in **Settings**, **General**. Other libraries are named by their folder.
-- **On a Studio you sign in to**, the main library is the one everyone searches, called **Shared library** unless the deployment names it. **My library** is your own folder on a cluster, read and written as you, and your other libraries are yours too: folders on clusters, ACTIVATE buckets, and folders shared with you.
-- The picker above the tree names each library with what you may do in it, **Read/write**, **Read only** or **Shared**, and the system it is on, such as "Runs · Read only (on cluster-a)". Wherever a library's name is shown, on a Studio you sign in to the main library is marked **(shared)**, and a bucket library is marked **(bucket)**; a library on another system, where nothing beside its name says which, is marked with it. **All libraries** shows them as one tree, a folder each. Each browser tab remembers its choice.
-- Where the Shared library's administrators limit **Who may change files** (see **Your libraries in Settings**), what you may not do is shown disabled, with the reason on hover. You can read, search, download and copy from it. Keep your own files in My library.
-
-### Rename a library
-
-Right-click a library in the tree (its row in **All libraries**, or the top of the tree), then **Rename library…**. In **Settings**, **Indexing**, **Libraries**, click the pencil beside its name, type, and press Enter (Escape keeps the name). The name is a label only: files, index, settings, saved queries, links and chats that name it keep working, and the assistant knows it by both names. Clear the name, or click **Use** with the old one, to go back.
-
-On a Studio you sign in to, the dialog says who sees the name. A name you give your own library is yours; the people you shared all of it with see it too. An administrator's name for the Shared library or another library of the Studio's is everyone's. Anyone else's name for those, or for a folder shared with them, is theirs alone.
-
-### Share a folder
-
-Right-click a folder you own in My library or a library of yours on a cluster, then **Share…**. Choose **A person**, **A group** you are in, or **Every account**. The name field lists the people of the folder's cluster as your account there sees them, or your groups there; type to narrow it or to give a name it does not list. A group marked **ACTIVATE** is one of your ACTIVATE groups, with what it is for and how many members it has. Your ACTIVATE groups that the cluster does not have are listed under **Your ACTIVATE groups not available here**, each with the reason, and cannot be chosen: the cluster's permissions name only its own groups. Where the cluster does not list its accounts, the field says so. Choose **Read** or **Read and write** (everyone only reads) and click **Share**. The Studio sets the access as you with the cluster's own permissions. **Stop sharing**, in the same dialog, takes it back.
-
-The people you share with, by name or through a group, get a notice with **Add to my libraries**, and find it in **Add a library…**, once they choose the same cluster, under **Shared with me**. The notice shows once they sign in with ACTIVATE, and goes if you stop sharing. A folder shared with every account sends none. On a host over ssh **Share…** is not offered. Details are in `docs/MULTI-USER.md`.
-
-### Copy a link
-
-**Copy link**, on a right-click of a file, folder or library and in the viewer's header, copies a link to that item. It opens the file in the viewer, or the folder in the tree.
-
-- **A link gives no access.** Whoever opens it signs in and needs their own access to the item, checked as them each time; being an administrator of the Studio is not access. Share the folder first. Someone without access and someone with a made-up link get the same answer.
-- The link holds no file name or path, so it can go in an email or a ticket. The Studio keeps a log of links made and opened, with who and when, and no path or name.
-- It follows the item when it is renamed or moved in the Studio. If the item was deleted, moved outside the Studio, or replaced by another file, the link says so.
-- Opened while signed out, it asks for sign-in and then opens the item. If ACTIVATE itself asked you to sign in, the Studio may open its first page instead: **open the link again**.
-- Someone you shared a folder with opens links into it once they have added that folder.
-- Where the shared library opens only what each person's folder permissions allow, a link into it opens only where every folder on the way is one you may list; a folder you may enter but not list stops it, as it does in search.
-- A link lasts as long as the Studio's address. A hosted Studio needs a fixed subdomain for that; ask its administrator. In the app on your own computer the menu reads **Copy link (this computer only)**, since nobody else reaches that Studio.
-
-### Add, edit and move files
-
-- **+ Add** takes files or a folder, by dropping them or with **Choose a folder**. Folders keep their structure; names that start with a dot are left out. A file over 16 MB goes up in parts and appears only when all of it has arrived. The free space is checked first. Progress is below the tree, and you can leave the page.
-- **New file…**, on a right-click of a folder or the arrow beside **+ Add**, makes a text file. The file opens in the viewer, ready to type.
-- **Edit**, in the viewer's header, changes a text file up to 1 MB in an editor with line numbers and colors for the file's kind (Markdown, JSON, YAML, Python, shell, Go, JavaScript, TypeScript, HTML, CSS, SQL, TOML, INI). On a Mac, Cmd for Ctrl: **Ctrl+S** saves and keeps editing, **Ctrl+F** or **Find** opens find and replace (Enter goes to the next match), **Ctrl+Z** undoes and **Ctrl+Shift+Z** redoes. **Wrap** turns line wrapping on or off; it starts on for Markdown and plain text. Leaving with unsaved changes asks first. A save never writes over a change made since you opened the file: the Studio offers **Keep theirs**, **Save mine as a copy**, **Overwrite** or **Keep editing**.
-- **Right-click** a file or folder to label it, rename it, add a folder, copy it, download it or delete it. A delete asks first; in the shared main library it removes the file for everyone, and it cannot be restored. **Download as zip**, on a folder, leaves out names that start with a dot and refuses a folder of more than 50,000 files or 8 GB (500 files or 1 GB in a library on another system). A download that cannot finish, such as an object over 50 MB in a bucket, says why in a notice and leaves you on the page; where Transfers is on, the notice offers **Copy with Transfers**.
-- To download several files and folders at once, turn on selection (the check mark beside **+ Add**), tick them, and click **Download** in the bar above the tree, or right-click one of them for **Download N items as zip**. One file downloads as itself; anything else comes down as one zip, named for the folder they are in, under the same limits as a folder's zip. Each item is read through your own account, so never one you could not open yourself. Two items with the same name both go in, the second as `name (2)`. Items over the limits are refused with a notice that offers **Copy with Transfers**.
-<!-- ai -->- **New piko chat here**, on a right-click of a folder, file or library, opens a new piko chat whose session works in that folder, as you, on the machine that holds it. On a file it uses the file's folder and puts a link to the file in the message. Nothing starts until you send, and the choice is for that chat alone. It shows to people with ACTIVATE. Where a chat cannot start there, it is greyed out and says why, such as a bucket, a folder you cannot write in, or a machine with no piko connected; it is never started elsewhere instead. Where piko stops answering, the menu says so within seconds of being opened again, and offers it again once it answers. **Add to chat** puts the file in the chat you have open as a link, or a folder's path, with the library's name.<!-- /ai -->
-- **Copy to another library…** copies through **Transfers** when that page is on: choose the folder, check the plan, then start. Dragging between libraries, and **Paste** into another library, copy the same way. Copies leave the originals and are written as you.
-- A change in the main library is indexed at once. The index of a library of yours on a cluster catches up about 20 seconds after the last change.
-<!-- ai -->- **Where the assistant writes** on a Studio with My library: the library you name ("save it to my library", or a path that starts with its name, such as `My library/notes/plan.md`). When you name none, it uses the library the chat has been working in, or asks **Where should this be saved?** with a button for each place. A file the assistant may not change is refused with the reason. A delete shows the files and waits for **Yes, allow this call**.<!-- /ai -->
-
-### View files
-
-- **Find**, in the viewer's header, searches the open file. **Print** opens an HTML page in a tab of its own.
-- **Indexed text** shows the text read from a file to index it, including text read from images; for a library on another system, the text its index holds. A file with none says why, such as **Not indexed yet** or **Added or changed**, and names what adds it. If search does not find text shown there, the library's card and the index log say why.
-- **Excel workbooks** (`.xlsx`, `.xlsm`) open as a grid with a tab for each sheet, values as the file formats them, and the formula of the selected cell above. Filter rows, wrap text, and copy a selection. **Print view** shows the workbook as LibreOffice prints it, charts included. `.xls` and `.ods` open on their print view, an `.xls` on a Studio people sign in to on its text.
-- **CSV and TSV** open in the same grid with the first row as the header; **Source** shows the text. Very long sheets are cut at 10,000 rows, 256 columns or 300,000 values, and say so.
-- **PDFs** open on their pages. **Word and PowerPoint** files are drawn by LibreOffice where it is installed, and otherwise show the text and pictures read from them. The pages show what is in the document itself: a picture, sheet or section it keeps in another file, or on a web page, is left blank. Charts and equations are drawn; fonts embedded in the file are not used. An RTF file, or a web page saved under an Office name, shows its text and not its pages. So does a `.doc`, `.xls` or `.ppt` file on a Studio people sign in to: save it as `.docx`, `.xlsx` or `.pptx` to see its pages.
-- **Zoom** a PDF, Office file or image with **+** and **-** in the header, Ctrl (Cmd on a Mac) and scroll, or a pinch. Click the percentage to fit again.
-- **Email** (`.emlx`, `.eml`) opens as its message.
-- The eye above the tree shows hidden files and folders. The open file and its folder follow changes made elsewhere; **Reload** reads it again. A file moved or deleted says so, as does one changed as you edit, keeping your text.
-- **Details**, in the status panel, describes what you last clicked: size, files, latest change, kinds, labels, and the library it comes from.
-
-### Your libraries in Settings
-
-On a Studio people sign in to, each library's card under **Settings**, **Indexing**, **Libraries** has **Access**, which says who can open the library and who changes its files. The Library's picker says the same under each library's name. For the shared library its administrators choose **Who may change files** there: **Everyone who signs in** (the default: add, edit, rename, move, label and delete), **Everyone adds; administrators change** (others only add new files and folders), or **Administrators only** (read only for others). Files a person adds or changes are written by the Studio's account and everyone who signs in can read them. Each change is recorded in the app log with the account that made it. For My library, and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library.
-
-**Settings**, **Indexing**, **Libraries** shows each library as a card: what you may do in it, its state and counts, and the action that keeps its index current (**Update index**, **Rebuild**, **List again**, **Check** or **Refresh**). **Delete index** and **Remove** are under **More** (**⋯**) and ask first.
-
-- **Remove** takes a library off the list. It never deletes the folder that was indexed. For a library the Studio built on a remote computer, **Remove** keeps the index there, and **Remove and delete index** deletes it too, as you, after a question that names its folder; only what the build wrote goes. An index connected as it is is only taken off the list. A library the Studio built on this computer, a bucket and a kept copy delete their index, which the Studio keeps in a folder of its own. Where people sign in, you remove your own libraries and nobody else's; the deployment's are removed by its administrators, and **Remove** says so.
-- **Home on a cloud cluster.** A cloud cluster's home is on its own disks, and can be lost when its nodes are replaced (as for maintenance) or the cluster is destroyed. A card whose folder or index is under home on one says so. Where the cluster has a `/shared`, the card also has **Move to /shared**, and says where it goes: your library's index, and its folder too when that is under home, are copied into your folder there and checked while search goes on in the old place; the old index is then deleted. The old folder stays, since it holds your files, until you delete it. My library and new indexes go in `/shared/<you>` from the start where you can write there; home stays allowed. piko's folders go there too when there is such storage: chats work in `<storage>/<you>/studio-chat` and agents in `<storage>/<you>/studio-agents`, closed to other accounts, and **What answers in Assistant** says which folders are used and why. Without it they are `~/studio-chat` and `~/studio-agents`, and the note says what becomes of them. **Storage and logs** says the same of the Studio's own settings, chats and libraries when they are in the work directory under home.
-- **Gone with a cluster.** piko keeps its sessions under home, so a cloud cluster whose home was lost has none of them, nor the folders they worked in. The Studio remembers the sessions and folders it opened, and names what is gone in one line rather than an empty list. A chat whose session is gone says so when you open it, and your next message starts a new session with its earlier messages, in the same folder, or in your own when that is gone too. Where piko has the session again by then (its home put back), the chat goes on in it. A folder you chose that is gone is named, and nothing is made in its place. The Code page names sessions the Studio opened that the cluster no longer has, and the folder picker says when a folder is gone. A library whose folder or index is gone says so on its card, with Rebuild or Remove.
-
-- **Originals via**, on a library whose files are not on the host that holds its index, names another host over ssh that has them. The viewer, download and **read_original** then try both. A PDF, Office file or image opened that way still shows the library's index text under **Indexed text**.
-- **Transfers**, **Keep a local copy and index it…** keeps a copy of a folder from a Transfers location, such as an SFTP host, and indexes the copy. Open the folder to copy first, or choose **Copy this whole folder**: browsing often starts at a whole home folder. **Update now** looks for changes at once. Offered only on a Studio without sign-in.
-- **Export…** saves ticked libraries as a `.studio-libraries.json` file: where each one is and how it is built, and no keys or settings. **Leave out the user name**, on by default, lets each person connect with their own login, and **Connect as** takes it when the file names none. **Import…** (or a file dropped on the page where you may add libraries) lists what is in such a file, and adds what you tick.
-- A folder on your own computer also offers suggested folders, such as Documents, Desktop and Downloads, and on macOS Apple Mail's folder and your cloud storage folders.
-
-#### Who can open it (Preview)
-
-**Who can open it**, on the shared library's card, is off until an administrator turns it on. **Only people the folder permissions allow** has each person open only the folders their own account on the cluster may open, in the Studio and in search. My library, buckets and shared folders are as before.
-
-To turn it on:
-
-1. Make a folder for the index, such as `/shared/studio-index`, on a disk that outlives the machine, owned by the Studio's account and outside the library and the Studio's data.
-2. On the shared library's card, under **Access**, set **Who can open it** to **Only people the folder permissions allow**.
-3. Read **What happens**, type the folder, and press **Check**: it says which folders close to whom, and anything that stops it.
-4. Press **Turn it on**. The card says **Being turned on** while the index is built; then the Studio restarts by itself, or the card says how to restart it. Until then everything is as before.
-5. Each person needs login access to the cluster and their own ACTIVATE sign-in: **Sign in with ACTIVATE** under **Settings**, **Accounts**, or their ACTIVATE API key there.
-
-##### What closes while it is on
-
-For everyone, administrators included, each saying why: the shared library to the assistant and its tools, attachments, personas, and to the Studio's MCP and harness tools; label suggestions, in every library for now; piko on the library; the meaning map; the move menu and the labels to add; Query's runs, saved queries and `/v1`; transfers, AGENTS.md, agents and past tasks, the assistant's agent and task tools among them. Only administrators change files. Search, the Library, My library and other libraries stay open. To use what is closed, turn the setting off. Query, **Stats** and the chat's **Attachments** say so as they open, with the reason a try would get; **Stats** names Query and the meaning map.
-
-The assistant and piko go on with the shared library left out: with **All libraries** they read your other libraries; with no other library they answer without one, **Scope** says **No library**, and piko works in your own folder. A piko session is told so as it starts, as left out for now, and your messages go to it as you wrote them. Each tool call on the shared library is refused by itself. A message about the shared library alone is refused.
-
-A chat with the assistant begun before the setting came into use does not go on: start a new chat for it. A piko chat from before still answers from what it holds, and the Studio's tools refuse it; a piko session from before cannot be continued in a chat. That counts from the restart that put the setting in use, not from the press, so a chat begun during the build is one of them; building it again (for the library moved too) and **Check again** change nothing, and after a start with another main folder, which opens the library to everyone, it counts from the restart that puts the setting back in use. Where the Studio cannot tell when that was, it counts from its own last start. A refused message stays in its chat as not sent, with the reason and **Retry**.
-
-In the chat, before anything is typed, a line says which it is: where the chat would read only the shared library, a piko chat started in it included, that the assistant does not read it, with no starters (with other libraries, leave it out under **Scope**); that the shared library is left out; or, with no other library, that the assistant answers without one, and that a library of your own, added under **Settings**, **Indexing**, **Libraries**, has it read your files.
-
-##### What each person sees
-
-Only the folders their account may open, in the tree, in search and in label counts. A file closed to someone who may open its folder still shows them its name and size, as `ls` does, while its contents do not open and its words are not found, so a name that must be hidden belongs in a closed folder. A file closed to some of the people who may open its folder shows its label to nobody. New folders and files get the access of the folder they are put in.
-
-##### Turning it off
-
-Choose **Everyone who signs in**: the index is built again as it was, and everything is as before from the next start. A version of the Studio from before this setting needs it turned off first; Updates does not install one while it is on.
-
-##### When the card says something else
-
-Where the setting or its index cannot be read at a start, only administrators open the shared library, and **Turn it off…** is always offered. The card says which case it is:
-
-- **The setting is gone with the Studio's data folder:** **Turn it on again…**.
-- **The library looks moved:** **This is the same library, moved…** shows who could open which folder now, then builds it again.
-- **The index's folder is not there**, as when its disk is mounted late: restart the Studio once it is. **Check again** says what a start would find.
-- **The index's record is not its own**, as after an older version ran: nothing to do; it is built again and on from the start after.
-- **Launched asking for this setting:** closed to all but administrators until one of them turns it on or off.
-- **Its record outside the Studio's data cannot be read or written:** the setting holds. Put the Studio account's config folder right.
-- **A record from a Studio with another index folder, or another computer:** it decides nothing here.
-- **A record that differs only by the index folder's disk:** everyone can open the library now; the card says how to close it. **Keep it off** ends the warning on a Studio that never had it on.
-- **Looking in every database of the index:** wait; it opens by itself.
-- **Made for another main folder:** off for this one; **Remove it…** removes the old folder's index.
-- **Read as an administrator once it was in use, and what failed**, as when the cluster did not answer in two minutes: nothing is closed for it. **Check again** reads it as you now.
-
-##### Groups
-
-A change of someone's groups on the cluster reaches what they open in the Studio within about seven minutes, or longer where the cluster itself keeps their groups for a while. On an existing cluster connected by the ACTIVATE agent, it reaches it once their agent there has been started again; an administrator who takes someone out of a group ends that person's processes on the cluster, the agent among them. A folder closed to their account by name or mode closes at the next sync.
-
-Groups are ACTIVATE groups, and they hold people, not other groups. Where one group should read a folder and only part of it should go to fewer people, use a folder below with another group on it: for example, **lab** reads `Projects`, and `Projects/Budget` is closed to all but **finance**.
-
-
-## Transfers
-
-Transfers copies, moves and syncs files between the places Studio can reach, and lists every transfer with its progress. A transfer runs on its own while Studio is running, so you can use other pages. **Transfers** in the navigation shows how many are under way, and a red dot for a failure in the last day you have not seen. Where the Studio cannot read its list of transfers under way (`transfers/active.json`), a new transfer is refused and nothing is written over the list; once it reads, the transfers in it that a stop cut short are marked interrupted, and new ones go. **Notices** tells administrators which file and why.
-
-### Start a transfer
-
-**New transfer** shows two locations side by side. Select files or folders on one side and press the **Start** button pointing to the other. **Back to activity** returns to the list.
-
-- **Copy** puts the selection in the destination folder. A name already there stops the plan unless **Replace files that already exist at the destination** is ticked.
-- **Move** copies, checks the copy, and only then removes the originals.
-- **Sync** makes the destination match one source folder by sending new and changed files. It deletes nothing unless **Delete files at the destination that are not in the source** is ticked, and the plan then lists every deletion.
-
-Every transfer is confirmed. **Start** shows the plan: what goes where, the count and size, what is replaced or deleted, and how the files move. Files land in a staging folder and take their names only after Studio checks the count and sizes. On an object store rclone writes each file straight to its name, so a transfer that fails leaves the files already sent there. Choosing **Automatic** for how files move uses rsync where both ends have it, rclone where one end is an rclone remote, otherwise Studio's own copy over ssh or SFTP, or CONDUIT where a site runs it.
-
-A transfer into the main library is indexed when it finishes, and the tree, Stats and the counts follow within about 15 seconds. Another library's index shows the change when it is next refreshed; the plan says when.
-
-You can also start one from Search or Query: tick results and press **Transfer…**, then choose **Copy** or **Move** and a destination. A selection in several libraries makes one transfer per library, confirmed one at a time.
-
-### Locations
-
-A location is a library (marked **Indexed** when it has an index), a folder on this computer, one of your clusters on ACTIVATE, a folder on another computer over ssh, or a remote of your rclone configuration, such as an S3 bucket. A read-only location can be a source and not a destination.
-
-- A library can be written when Studio reaches its files with write access: the main folder, a library folder on this computer, or one on another computer reached with your own key or login. With sign-in on, the main folder is written by those **Settings** lets change it, and other folders on this computer are read only. Before a transfer, Studio checks that it can write in the destination, and on an object store writes and deletes an empty test object.
-- **Settings**, **Transfers** shows what is ready. **Add a location** there takes a name, a host and a folder, and tests the connection before saving. An account that allows SFTP only works, with Studio's own copy. With sign-in off, a side whose library is read only offers **Save a location for its files…**.
-- With sign-in on, saved locations and rclone are off, each person sees only their own transfers and reaches clusters with their own sign-in, and the operator sets these settings in the Studio's environment.
-- Studio uses the rsync and rclone installed on each end and never changes them or their configuration. Copies here and sends work with rsync 2.6.9 and later. Pulling from a host needs rsync 3.2.5 or later on this computer, or a build with the fix for CVE-2022-29154; without it Studio's own copy is used and the plan says so. On a Mac, Homebrew's rsync is used when it can do more.
-
-<!-- ai -->### Ask the assistant for one
-
-Ask for a transfer, such as "copy the reports/2026 folder from the library to my cluster". The chat shows the plan and waits for **Yes, allow this call**; **No** cancels it. The transfer is then listed here, and a note in the chat says how it ended. The assistant can report on transfers and cancel one, which asks first. With sign-in off it can propose a saved location, tested before it is saved. Switch these tools off in the chat's Tools menu.<!-- /ai -->
-
 ## Search
 
 One box searches four ways, and each result says how it was found: **name** (any part of a file's name), **folder** (its folder has the search in its name), **words** (whole words inside files: PDFs, office documents, notes, code, and text in images), and **meaning** (passages that say the same thing in other words). Hover the label to see every way a result was found. **How search works**, under the results, explains each kind.
@@ -504,59 +629,6 @@ A library's **index depth** is how far its index goes, each stop adding to the o
 
 Search by name works first, then text, then meaning in the background; the line above the results says when meaning is still being computed. Should a folder's meaning fail to save (a full disk, say), the folder is left out of search by meaning, with the error in that sync's log, until a file in it changes or the library is rebuilt. A library built on this computer takes a new depth at once. One on a remote computer offers **Rebuild now** or **Later**, and keeps answering from its current index until then. Where a rebuild says **Ready; some files were not read**, its card names the reason and **Rebuild** reads only those.
 
-## Adding material
-
-Drag files or folders onto the tree in the **Library**, or use **+ Add**, which also takes a web address to save a page or PDF. On a Studio you sign in to, you can add, edit, rename, move, label and delete files in the main library, unless its administrators limit you to adding or to reading. What you write there is written by the Studio's own account, and everyone who uses the Studio can read and change it, so keep private files in My library. Where you may only add, a name already taken is refused, never replaced. New material in the main library is searchable in about a second. Files copied in outside Studio are picked up within minutes by the background sync, or at once with **Sync now**, at the bottom of the navigation, for those who may change the main library.
-
-## Add libraries
-
-Add a folder on a cluster or host, or an ACTIVATE bucket, as a library of its own.
-
-### Add a library
-
-Click the arrow beside **+ Add**, then **Add a library…**; **Settings**, **Indexing**, **Libraries**, **Add a library** opens the same form. The arrow shows to those who may add libraries.
-
-1. **Choose a computer.** It lists your clusters, then your ACTIVATE buckets, and on a Studio only you use also **This computer**, the hosts in your `~/.ssh/config`, **Another host…** and **Another bucket (rclone remote)**. Without ACTIVATE only this computer, hosts over ssh and rclone remotes are listed. A cluster that is off is greyed; start it on ACTIVATE first. A cluster someone shared with you is listed under its full name, `pw://<owner>/<name>`, and is read as you. **Another cluster…** takes a name, or the full name of one shared with you.
-2. **Choose a folder.** The list shows that computer's folders as you; type a path or open one. **New folder** takes one that is not there yet, which is made, closed to other accounts, once you confirm. A remote folder is indexed, read and written there as you, never as the Studio's account. Your login shell there may be sh, bash, zsh, csh or tcsh. The folder is checked as soon as you choose it, and one card says what it found. A red line stops and says what to do; **Check again** repeats it. An amber line, such as a folder another account could change, does not.
-   - **A folder that is not there yet.** The card says so in one line, and the button reads **Make the folder and index**. Where your account cannot write in the folder above it but has sudo there without a password, the line says the Studio makes it with sudo, owned by you and closed to other accounts, and the button reads **Make the folder with sudo and index**. Under sudo the Studio runs only `mkdir -p` of the missing folders and `chown` and `chmod 700` of the new one; every check after runs as you. It does not use sudo where another account could change a folder above.
-   - **A folder that cannot be made** says why in one line: your account cannot write in the folder above it, and has no sudo there.
-   - **Did you mean.** Where a part of the path is one or two letters off a folder that is there, such as `/sharde` for `/shared`, the card offers that folder as one click.
-   - **On a cloud cluster**, a folder under home or on the cluster's own disks can be lost when its nodes are replaced, as for maintenance, and when the cluster is destroyed. The card says so in the same line and offers a folder of yours on storage attached to the cluster, where there is some, as one click.
-3. **Review and Index.** **Name** is the folder's. **Index folder** is where its index goes: your folder in `/shared` where that computer has one, else your home folder there. Type another or **Browse** before you index. **Who sees it** is **Only me** or **Shared**, offered for a folder you own. **Index depth** says what it adds: names, text, text in images, meaning. **More options** holds **Use as My library** (chosen already for your first folder) and the rest. Then **Index**.
-
-A library joins the Library list, the pickers and the chat scope when its build finishes, without a restart, whichever form added it. It is searched with the rest. **Settings**, **Indexing**, **Libraries** lists it at once, with its progress: the phase and its counts, such as "Extracting text, 12 of 340 documents".
-
-- **A folder on a network share** (SMB, NFS, AFP or WebDAV, or an sshfs or rclone mount) is indexed like any other folder: names first, then text and meaning. Each document is copied to this computer in one read from start to end, then read and the copy removed, since a reader that jumps around in a file waits on the network at every jump. A large share takes a while; the card shows how far it has got.
-- **A cloud storage folder** (OneDrive, Google Drive, Dropbox or Box on a Mac, in `~/Library/CloudStorage`) is offered among the suggested folders. Every file is indexed by name; text is read from the files already on the computer, and the card counts those kept online only. Its card always has **Download and read them**, which downloads and reads them at every pass, and **Stop downloading**. A file you open later is read at the next **Rebuild**.
-- **Documents that could not be read** are counted on the card. Click the line to see each one and why, such as password protected, no permission to open it, or could not be downloaded from the provider. The index log names them all; on a Studio with sign-in, its administrators read it. Documents read whose text did not reach the index get one line on the card; the index log says why, and **Rebuild** reads them again.
-
-- **Connect an existing index**, under the row, takes the path of an index that is there already, read only. An index built with GUFI's own tools that keeps its text and vectors in GUFI's common external databases is searched from there, by words, by meaning and on the Query page; the connection test says so, and the Studio sends nothing to tables such an index does not have. On a large index, where counting takes over a minute, the test says what the top levels hold and that the count goes on. The library is searched by words and by meaning at once, and Settings shows "counting the whole index" until the count is done.
-- **A GUFI server whose login runs only `gufi_query`** (a forced command, a restricted shell): choose it and type the absolute path of the index tree in the folder box, the folder that holds its top `db.db`. The dialog says the server runs only `gufi_query` and shows the folder as an existing index, with its folders, files and whether it is searched by words and meaning (text and vectors in GUFI's external databases included); press **Connect**. Nothing can be indexed there, and files are not opened from there. The folder list shows only folders inside an index tree; elsewhere type the path, and Enter or a click outside the box keeps it. `~` cannot be used there. A folder that is not the top of an index gets one line saying so. The Studio's first session there is refused by the login; it remembers that, also after a restart, and from then on sends the server only `gufi_query` commands.
-- **Folders another account could change**, such as a project folder its group writes in, are indexed, read and written as you, and the card says who else can change them. The Studio makes each change with a small helper of its own in your `~/.activate-studio`, which works from the folder itself and follows no link. Where the helper cannot run, the folder is read only here and the warning says why. If someone moves or replaces the folder, the Library stops writing and says so; add it again to go on. To keep a folder to yourself, run the `chmod` the check names, then **Rebuild**.
-- **A folder under one every account can write**, such as storage attached to a cloud cluster, is not warned of, and can be My library: the helper writes only in the folder you added, so if someone moves or replaces it, the Library stops writing and says so. Where the helper cannot run, the folder is read only here, and the card says why in one line.
-- **A folder somebody shared with you** is listed under the form once you choose its cluster, under **Shared with me**, with **Add**. It is indexed and read as you.
-- **Import a library list…** in the same menu adds the libraries of a file exported from another Studio; see the end of this section.
-
-### Add an ACTIVATE bucket
-
-In **Add a library…** (Preview), choose the bucket from the same list as the computers. Choose a folder of it, or the whole bucket, and tick others under **Add as well** to add several. **List and index** lists it; nothing is copied and no key is entered.
-
-- It needs only your ACTIVATE sign-in: your own under **Settings**, **Accounts** on a Studio people sign in to. There it is yours alone, and it is listed again while the Studio keeps your sign-in, otherwise when you next open the Studio.
-- Listing takes about one request per 1,000 objects, and search, Stats and the tree then work on names, sizes and times. Opening a file reads that object alone, the first 512 KB of a text file, or up to 50 MB for a download or preview. The card shows how many objects it holds, what a listing costs on AWS, and **List again**; it is listed once a day to begin with, or hourly, every 6 hours, or only when you ask.
-- **Read text** is off until you choose **After each listing**. Then it reads the text of files and documents up to 100 MB each, so search finds their words, after saying how many objects, how much data and what it costs. **Stop reading** stops it, and later listings read only what is new or changed. Images are not read for text.
-- Buckets on AWS and Google Cloud are asked directly, those in Azure through the pw CLI, and one in Oracle Cloud cannot be read. If the Studio reaches the store only through a VPC endpoint, choose it under **More options**, **Endpoint**; where people sign in it is chosen from those the administrator lists.
-- Removing a bucket library deletes its index and never the objects. An rclone remote (**Another bucket (rclone remote)**, on a Studio without sign-in) works the same way for any S3 compatible store.
-
-What you can do in it, in the Library, is what the platform lets you do in that bucket, done with your own ACTIVATE sign-in:
-
-- **New folder** makes an empty folder as ACTIVATE's file explorer does. **Upload files…** and **Upload a folder…** add to it, a large file in parts. **New file…** makes a text file, and a text file opens to edit and save.
-- **Rename** and **Move** copy each object and then delete the old one. **Delete** asks first, and for a folder or several items it says how many objects go.
-- A save checks that the file is as you opened it. If someone changed it since, it says so and keeps their version.
-- The tree and search show each change at once, with no new listing. Labels stay with the Studio and are never written to the bucket.
-- Where the bucket refuses a change, such as a grant to read only or a bucket policy, the action says so in one line. The library is then read only here until **List again**. Where the Studio cannot read its record of such a refusal (`writes.json` in the library's folder), the library is read only here, saying why, until it can.
-- In Azure every change goes through the pw CLI, which makes no empty folder: add a file to a new folder instead. A library of an rclone remote stays read only.
-<!-- ai -->- The assistant's file tools work there too, as you, within the chat's scope: writing, editing, moving, copying and deleting files, and saving a chat to it.<!-- /ai -->
-
 # Organize and analyze
 
 ## Labels
@@ -566,17 +638,6 @@ Labels organize files without moving them. Label a folder and everything in it c
 - With several items selected, the Labels panel lists a label only some of them carry under **On some of these items**: click it to add it to the rest, or its X to remove it. The tag button at the top of the tree shows or hides each item's own labels.
 - In the main library on this computer, labels are saved on the files; elsewhere, including read-only folders, Studio keeps them itself and never changes the files. They are removed with the library. The Labels panel says which.
 - <!-- ai -->**Suggest labels…**, on a folder's right-click menu, asks the model to propose labels for the files under it that have none. Nothing is saved until you accept.<!-- /ai -->
-
-## Tables and task lists
-
-Where you may edit a file, CSV and TSV files are edited as tables and Markdown task boxes are ticked in place. Excel workbooks are read only.
-
-- **Edit** on a CSV or TSV file's **Table** tab edits it in the grid. Type to replace the selected cell's value; double-click it, or press Enter or F2, to change it in place. Enter keeps the change and moves down, Tab moves right (Shift goes back), Escape drops it, and Alt+Enter puts a line break in a value. On a phone or tablet, tap a cell twice, or tap the bar above the grid.
-- **Delete** clears the selected cells, and a block copied from a spreadsheet pastes over them, adding rows past the last. **Rows** and **Columns**, or a right-click, insert rows above or below and columns left or right and delete them; **Rename column** changes a name in the first row. **Ctrl+Z** (Cmd+Z) undoes and **Ctrl+Shift+Z** (Cmd+Shift+Z) redoes.
-- It saves as the text editor does: **Ctrl+S** (Cmd+S) saves and keeps editing, leaving with unsaved changes asks first, and a save never writes over a change made since you opened the file. Rows you did not change are written back exactly as they were; a changed value is quoted only where it holds the separator, a quote or a line break, and the file keeps its separator, line endings, byte order mark and final newline.
-- **Edit as text** opens the same file in the text editor, and **Edit as table** comes back; **Edit** on the **Source** tab opens the text editor too. A file of more than 10,000 rows, 256 columns or 300,000 values is edited as text, and its table says so.
-- **New file…** with **Table (CSV)** makes a CSV file whose first row is the column names you type, separated by commas (such as `Date, Issue, Reported by, Status, Fixed in`). It opens in the table editor, ready for rows.
-- **Markdown task lists** (`- [ ]` and `- [x]`) can be ticked and unticked on the **Rendered** tab. A click changes that one line and saves it; if the file changed after it was shown, nothing is saved and it is shown as it is now. Where you may not edit the file, the boxes are shown as they are.
 
 ## Query
 
@@ -795,5 +856,97 @@ To set the voice service up on your own computer, in the Mac or Linux app or a S
 Where your computer cannot run it, Feature previews says why. You can then use a Speakrail service elsewhere. On a Studio started from ACTIVATE, an administrator presses the same **Set up voice**: the Studio starts ACTIVATE's speakrail workflow on its own host, and Feature previews shows when the service runs, with **Stop**, **Start** and **Remove**. The first time, ACTIVATE may ask you to approve the workflow's access to your account variables. Where the deployment names who started the Studio, only they can do this. The service holds the host's GPU memory until it is stopped. If a service already runs on the host, switching the preview on is the only step. Where the Studio cannot read its record of the run, `voice-run.json` in its data folder, it cannot tell whether a run goes on: Feature previews says so, nothing is started, stopped or removed, and **Notices** tells administrators which file and why. An administrator makes it readable or repairs it; or, once sure on ACTIVATE that no run of the voice service goes on (an empty file holds nothing to repair), removes the file.
 
 To use a voice service on another computer, set **Voice service address** to the service's ACTIVATE address (the https address its endpoint opens at): the Studio opens it with your ACTIVATE sign-in or API key, and there is no token to copy. With neither, the check and the voice bar offer **Connect ACTIVATE**, which shows a code to approve on ACTIVATE; then the check runs again, or press **Start again**. Such a service answers only the person who started it. For an https service that is not on ACTIVATE and asks for a token, store it under **Access token**; it is kept for that address and not shown again. **Check** says what the service took, or what is missing.
+
+## Old text still to place
+
+A name too long for the tree shows whole when the pointer rests on it or the arrow keys reach it. Drag the edge between the tree and the file to widen the tree, or double-click it to fit the widest name. Tab reaches the tree: the arrow keys move between rows and open and close folders, and Enter opens.
+
+- **Edit**, in the viewer's header, changes a text file up to 1 MB in an editor with line numbers and colors for the file's kind (Markdown, JSON, YAML, Python, shell, Go, JavaScript, TypeScript, HTML, CSS, SQL, TOML, INI). On a Mac, Cmd for Ctrl: **Ctrl+S** saves and keeps editing, **Ctrl+F** or **Find** opens find and replace (Enter goes to the next match), **Ctrl+Z** undoes and **Ctrl+Shift+Z** redoes. **Wrap** turns line wrapping on or off; it starts on for Markdown and plain text. Leaving with unsaved changes asks first. A save never writes over a change made since you opened the file: the Studio offers **Keep theirs**, **Save mine as a copy**, **Overwrite** or **Keep editing**.
+
+<!-- ai -->- **New piko chat here**, on a right-click of a folder, file or library, opens a new piko chat whose session works in that folder, as you, on the machine that holds it. On a file it uses the file's folder and puts a link to the file in the message. Nothing starts until you send, and the choice is for that chat alone. It shows to people with ACTIVATE. Where a chat cannot start there, it is greyed out and says why, such as a bucket, a folder you cannot write in, or a machine with no piko connected; it is never started elsewhere instead. Where piko stops answering, the menu says so within seconds of being opened again, and offers it again once it answers. **Add to chat** puts the file in the chat you have open as a link, or a folder's path, with the library's name.<!-- /ai -->
+
+<!-- ai -->- **Where the assistant writes** on a Studio with My library: the library you name ("save it to my library", or a path that starts with its name, such as `My library/notes/plan.md`). When you name none, it uses the library the chat has been working in, or asks **Where should this be saved?** with a button for each place. A file the assistant may not change is refused with the reason. A delete shows the files and waits for **Yes, allow this call**.<!-- /ai -->
+
+### View files
+
+- **Find**, in the viewer's header, searches the open file. **Print** opens an HTML page in a tab of its own.
+- **Indexed text** shows the text read from a file to index it, including text read from images; for a library on another system, the text its index holds. A file with none says why, such as **Not indexed yet** or **Added or changed**, and names what adds it. If search does not find text shown there, the library's card and the index log say why.
+- **Excel workbooks** (`.xlsx`, `.xlsm`) open as a grid with a tab for each sheet, values as the file formats them, and the formula of the selected cell above. Filter rows, wrap text, and copy a selection. **Print view** shows the workbook as LibreOffice prints it, charts included. `.xls` and `.ods` open on their print view, an `.xls` on a Studio people sign in to on its text.
+- **CSV and TSV** open in the same grid with the first row as the header; **Source** shows the text. Very long sheets are cut at 10,000 rows, 256 columns or 300,000 values, and say so.
+- **PDFs** open on their pages. **Word and PowerPoint** files are drawn by LibreOffice where it is installed, and otherwise show the text and pictures read from them. The pages show what is in the document itself: a picture, sheet or section it keeps in another file, or on a web page, is left blank. Charts and equations are drawn; fonts embedded in the file are not used. An RTF file, or a web page saved under an Office name, shows its text and not its pages. So does a `.doc`, `.xls` or `.ppt` file on a Studio people sign in to: save it as `.docx`, `.xlsx` or `.pptx` to see its pages.
+- **Zoom** a PDF, Office file or image with **+** and **-** in the header, Ctrl (Cmd on a Mac) and scroll, or a pinch. Click the percentage to fit again.
+- **Email** (`.emlx`, `.eml`) opens as its message.
+- The eye above the tree shows hidden files and folders. The open file and its folder follow changes made elsewhere; **Reload** reads it again. A file moved or deleted says so, as does one changed as you edit, keeping your text.
+- **Details**, in the status panel, describes what you last clicked: size, files, latest change, kinds, labels, and the library it comes from.
+
+On a Studio people sign in to, each library's card under **Settings**, **Indexing**, **Libraries** has **Access**, which says who can open the library and who changes its files. The Library's picker says the same under each library's name. For the shared library its administrators choose **Who may change files** there: **Everyone who signs in** (the default: add, edit, rename, move, label and delete), **Everyone adds; administrators change** (others only add new files and folders), or **Administrators only** (read only for others). Files a person adds or changes are written by the Studio's account and everyone who signs in can read them. Each change is recorded in the app log with the account that made it. For My library, and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library.
+
+- **Gone with a cluster.** piko keeps its sessions under home, so a cloud cluster whose home was lost has none of them, nor the folders they worked in. The Studio remembers the sessions and folders it opened, and names what is gone in one line rather than an empty list. A chat whose session is gone says so when you open it, and your next message starts a new session with its earlier messages, in the same folder, or in your own when that is gone too. Where piko has the session again by then (its home put back), the chat goes on in it. A folder you chose that is gone is named, and nothing is made in its place. The Code page names sessions the Studio opened that the cluster no longer has, and the folder picker says when a folder is gone. A library whose folder or index is gone says so on its card, with Rebuild or Remove.
+
+#### Who can open it (Preview)
+
+**Who can open it**, on the shared library's card, is off until an administrator turns it on. **Only people the folder permissions allow** has each person open only the folders their own account on the cluster may open, in the Studio and in search. My library, buckets and shared folders are as before.
+
+To turn it on:
+
+1. Make a folder for the index, such as `/shared/studio-index`, on a disk that outlives the machine, owned by the Studio's account and outside the library and the Studio's data.
+2. On the shared library's card, under **Access**, set **Who can open it** to **Only people the folder permissions allow**.
+3. Read **What happens**, type the folder, and press **Check**: it says which folders close to whom, and anything that stops it.
+4. Press **Turn it on**. The card says **Being turned on** while the index is built; then the Studio restarts by itself, or the card says how to restart it. Until then everything is as before.
+5. Each person needs login access to the cluster and their own ACTIVATE sign-in: **Sign in with ACTIVATE** under **Settings**, **Accounts**, or their ACTIVATE API key there.
+
+##### What closes while it is on
+
+For everyone, administrators included, each saying why: the shared library to the assistant and its tools, attachments, personas, and to the Studio's MCP and harness tools; label suggestions, in every library for now; piko on the library; the meaning map; the move menu and the labels to add; Query's runs, saved queries and `/v1`; transfers, AGENTS.md, agents and past tasks, the assistant's agent and task tools among them. Only administrators change files. Search, the Library, My library and other libraries stay open. To use what is closed, turn the setting off. Query, **Stats** and the chat's **Attachments** say so as they open, with the reason a try would get; **Stats** names Query and the meaning map.
+
+The assistant and piko go on with the shared library left out: with **All libraries** they read your other libraries; with no other library they answer without one, **Scope** says **No library**, and piko works in your own folder. A piko session is told so as it starts, as left out for now, and your messages go to it as you wrote them. Each tool call on the shared library is refused by itself. A message about the shared library alone is refused.
+
+A chat with the assistant begun before the setting came into use does not go on: start a new chat for it. A piko chat from before still answers from what it holds, and the Studio's tools refuse it; a piko session from before cannot be continued in a chat. That counts from the restart that put the setting in use, not from the press, so a chat begun during the build is one of them; building it again (for the library moved too) and **Check again** change nothing, and after a start with another main folder, which opens the library to everyone, it counts from the restart that puts the setting back in use. Where the Studio cannot tell when that was, it counts from its own last start. A refused message stays in its chat as not sent, with the reason and **Retry**.
+
+In the chat, before anything is typed, a line says which it is: where the chat would read only the shared library, a piko chat started in it included, that the assistant does not read it, with no starters (with other libraries, leave it out under **Scope**); that the shared library is left out; or, with no other library, that the assistant answers without one, and that a library of your own, added under **Settings**, **Indexing**, **Libraries**, has it read your files.
+
+##### What each person sees
+
+Only the folders their account may open, in the tree, in search and in label counts. A file closed to someone who may open its folder still shows them its name and size, as `ls` does, while its contents do not open and its words are not found, so a name that must be hidden belongs in a closed folder. A file closed to some of the people who may open its folder shows its label to nobody. New folders and files get the access of the folder they are put in.
+
+##### Turning it off
+
+Choose **Everyone who signs in**: the index is built again as it was, and everything is as before from the next start. A version of the Studio from before this setting needs it turned off first; Updates does not install one while it is on.
+
+##### When the card says something else
+
+Where the setting or its index cannot be read at a start, only administrators open the shared library, and **Turn it off…** is always offered. The card says which case it is:
+
+- **The setting is gone with the Studio's data folder:** **Turn it on again…**.
+- **The library looks moved:** **This is the same library, moved…** shows who could open which folder now, then builds it again.
+- **The index's folder is not there**, as when its disk is mounted late: restart the Studio once it is. **Check again** says what a start would find.
+- **The index's record is not its own**, as after an older version ran: nothing to do; it is built again and on from the start after.
+- **Launched asking for this setting:** closed to all but administrators until one of them turns it on or off.
+- **Its record outside the Studio's data cannot be read or written:** the setting holds. Put the Studio account's config folder right.
+- **A record from a Studio with another index folder, or another computer:** it decides nothing here.
+- **A record that differs only by the index folder's disk:** everyone can open the library now; the card says how to close it. **Keep it off** ends the warning on a Studio that never had it on.
+- **Looking in every database of the index:** wait; it opens by itself.
+- **Made for another main folder:** off for this one; **Remove it…** removes the old folder's index.
+- **Read as an administrator once it was in use, and what failed**, as when the cluster did not answer in two minutes: nothing is closed for it. **Check again** reads it as you now.
+
+##### Groups
+
+A change of someone's groups on the cluster reaches what they open in the Studio within about seven minutes, or longer where the cluster itself keeps their groups for a while. On an existing cluster connected by the ACTIVATE agent, it reaches it once their agent there has been started again; an administrator who takes someone out of a group ends that person's processes on the cluster, the agent among them. A folder closed to their account by name or mode closes at the next sync.
+
+Groups are ACTIVATE groups, and they hold people, not other groups. Where one group should read a folder and only part of it should go to fewer people, use a folder below with another group on it: for example, **lab** reads `Projects`, and `Projects/Budget` is closed to all but **finance**.
+
+<!-- ai -->### Ask the assistant for one
+
+Ask for a transfer, such as "copy the reports/2026 folder from the library to my cluster". The chat shows the plan and waits for **Yes, allow this call**; **No** cancels it. The transfer is then listed here, and a note in the chat says how it ended. The assistant can report on transfers and cancel one, which asks first. With sign-in off it can propose a saved location, tested before it is saved. Switch these tools off in the chat's Tools menu.<!-- /ai -->
+
+Drag files or folders onto the tree in the **Library**, or use **+ Add**, which also takes a web address to save a page or PDF. On a Studio you sign in to, you can add, edit, rename, move, label and delete files in the main library, unless its administrators limit you to adding or to reading. What you write there is written by the Studio's own account, and everyone who uses the Studio can read and change it, so keep private files in My library. Where you may only add, a name already taken is refused, never replaced. New material in the main library is searchable in about a second. Files copied in outside Studio are picked up within minutes by the background sync, or at once with **Sync now**, at the bottom of the navigation, for those who may change the main library.
+
+- **A folder on a network share** (SMB, NFS, AFP or WebDAV, or an sshfs or rclone mount) is indexed like any other folder: names first, then text and meaning. Each document is copied to this computer in one read from start to end, then read and the copy removed, since a reader that jumps around in a file waits on the network at every jump. A large share takes a while; the card shows how far it has got.
+
+- **A cloud storage folder** (OneDrive, Google Drive, Dropbox or Box on a Mac, in `~/Library/CloudStorage`) is offered among the suggested folders. Every file is indexed by name; text is read from the files already on the computer, and the card counts those kept online only. Its card always has **Download and read them**, which downloads and reads them at every pass, and **Stop downloading**. A file you open later is read at the next **Rebuild**.
+
+- **Documents that could not be read** are counted on the card. Click the line to see each one and why, such as password protected, no permission to open it, or could not be downloaded from the provider. The index log names them all; on a Studio with sign-in, its administrators read it. Documents read whose text did not reach the index get one line on the card; the index log says why, and **Rebuild** reads them again.
+
+<!-- ai -->- The assistant's file tools work there too, as you, within the chat's scope: writing, editing, moving, copying and deleting files, and saving a chat to it.<!-- /ai -->
 
 <!-- kbLabel -->

@@ -31,6 +31,8 @@ The library registry marks only the main library writable. That flag means Studi
 
 A read-only library can still be copied from. Its location's `detail` and `readOnly` say why it is read only.
 
+Before a transfer writes, Studio checks that it can write in each destination folder (`checkWritable` in `access.go`): it makes and removes a staging-named folder there, and on an object store, which has no real folders, writes and deletes a zero-byte object instead, so read-only credentials are refused before anything is sent.
+
 ### A saved location for a library's files
 
 A library location that is not writable (read only, or its files not reachable) carries one of two more fields. With sign-in off it has `suggest: { label, host?, root?, port?, sshOptions? }`, a saved location for its files with what Studio knows of them: the label is `<library> files`; the host, port and ssh options come from the library's own ssh host, or else the host its originals are read through; the folder is the library's folder on that host. A field Studio does not know is left out, and a host reached through `pw ssh` (a platform cluster) is not given, since a saved location takes an ssh destination. The Transfers page and the assistant use it to offer saving a location where the person has ssh access to that folder. With sign-in on, saved locations are off, and the location has `hint` instead, which names what can be written: the viewer's clusters, reached with their own key, or adding that key in Settings, Accounts when the viewer has none.
