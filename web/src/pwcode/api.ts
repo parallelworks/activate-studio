@@ -7,7 +7,7 @@ import { endpointStopOf, sessionKey, setEndpointStop } from './endpoints'
 import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
 import { feedClosed, markPikoGone, saysPikoGone, sessionOfPath } from './pikoGoneMark'
 import { STUDIO_MACHINE } from './newChatStart'
-import { heldAnswer, heldTry, sendUnderWay } from './session/heldSends'
+import { heldAnswer, heldTry, sendOfTry, type TryOf } from './session/heldSends'
 import { chatOfSession } from './sessionChat'
 import { CHAT_GONE, KEPT_IN_EVENT, type KeptIn } from '../chatGone'
 
@@ -90,38 +90,43 @@ pwClient.use({
 // the person sent it (heldSends.ts heldWhile), so each of its tries does,
 // also one that goes once the chat's view is gone: one queued behind
 // another, a steer sent again as a message, a try again while piko
-// starts or does not answer. An answer that kept it, or said the chat is
-// no longer on the Studio, ends it: piko's view would send a refused
-// steer again as a message, and try a send again, but nothing more of it
-// leaves the page, and each such try is given that answer.
+// starts or does not answer. Each try finds its own send by what it
+// carries (sendOfTry). An answer that kept it, or said the chat is no
+// longer on the Studio, ends that send alone: piko's view would send a
+// refused steer again as a message, and try a send again, but nothing
+// more of it leaves the page, and each such try is given that answer.
+// The sends after it go as they would.
 const SESSION_PATH = /^\/api\/code\/machines\/([^/]+)\/sessions\/([^/]+)/
-const SEND_PATH = /^\/api\/code\/machines\/[^/]+\/sessions\/[^/]+\/(?:messages|direction)$/
-function sendOf(request: Request) {
-  const path = new URL(request.url).pathname
-  const m = request.method === 'POST' && SEND_PATH.test(path) ? SESSION_PATH.exec(path) : null
-  return m ? sendUnderWay(decodeURIComponent(m[1]), decodeURIComponent(m[2])) : undefined
+const SEND_PATH = /^\/api\/code\/machines\/([^/]+)\/sessions\/([^/]+)\/(messages|direction)$/
+// The send each try is of, by its request as it went.
+const triesOf = new WeakMap<Request, TryOf>()
+async function tryOf(request: Request): Promise<TryOf | undefined> {
+  const m = request.method === 'POST' ? SEND_PATH.exec(new URL(request.url).pathname) : null
+  if (!m) return undefined
+  const body = await request.clone().json().catch(() => null) as { sendId?: unknown; text?: unknown } | null
+  return sendOfTry(decodeURIComponent(m[1]), decodeURIComponent(m[2]), m[3], typeof body?.sendId === 'string' ? body.sendId : '', typeof body?.text === 'string' ? body.text : '')
 }
 pwClient.use({
-  onRequest({ request }) {
+  async onRequest({ request }) {
     const m = SESSION_PATH.exec(new URL(request.url).pathname)
     if (!m) return undefined
-    const send = sendOf(request)
+    const send = await tryOf(request)
     if (send?.ended) return new Response(send.ended.body, { status: send.ended.status, headers: { 'Content-Type': 'application/problem+json' } })
     const chat = send?.chat ?? chatOfSession(decodeURIComponent(m[1]), decodeURIComponent(m[2]))
     if (!chat) return undefined
     const headers = new Headers(request.headers)
     headers.set(CHAT_HEADER, chat)
-    return new Request(request, { headers })
+    const named = new Request(request, { headers })
+    if (send) triesOf.set(named, send)
+    return named
   },
   async onResponse({ request, response }) {
+    const send = triesOf.get(request)
     const from = request.headers.get(CHAT_HEADER)
-    if (response.status !== 404 || !from) return undefined
+    if (response.status !== 404 || !from) { send?.answered(response.ok); return undefined }
     const p = await response.clone().json().catch(() => null) as { keptIn?: unknown; detail?: unknown } | null
     const kept = typeof p?.keptIn === 'string' && !!p.keptIn && typeof p.detail === 'string' && !!p.detail
-    if (kept || p?.detail === CHAT_GONE) {
-      const send = sendOf(request)
-      if (send?.chat === from) send.end({ status: response.status, body: await response.clone().text() })
-    }
+    send?.answered(false, kept || p?.detail === CHAT_GONE ? { status: response.status, body: await response.clone().text() } : undefined)
     if (kept) {
       const detail: KeptIn = { from, to: p!.keptIn as string, said: p!.detail as string }
       window.dispatchEvent(new CustomEvent(KEPT_IN_EVENT, { detail }))
