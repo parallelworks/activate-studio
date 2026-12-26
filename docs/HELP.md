@@ -742,8 +742,7 @@ A row's **⋯** menu has **Open**, **Continue in Assistant**, **Open in ACTIVATE
 1. Click **New session**.
 2. Choose the machine (the Studio's own, marked **(this Studio)**, comes first), the folder, the permission mode, the model and the effort.
 3. Describe the task. It may start with `/goal` or `/plan`, and may hold pictures.
-
- What the session waits on is answered in place.<!-- ai --> See [A piko chat](#view=help:a-piko-chat).<!-- /ai -->
+4. When the session waits on you, as for a command to approve, answer it in the session's view on this page.<!-- ai --> See [A piko chat](#view=help:a-piko-chat).<!-- /ai -->
 
 <!-- ai -->
 ### Continue in Assistant
@@ -962,7 +961,7 @@ For My library and other folders of your own on a cluster, **Access** lists the 
 
 ## Folder permissions (preview)
 
-This is a preview, in Preview releases only. **Who can open it**, on the shared library's card, is off until an administrator turns it on. **Only people the folder permissions allow** has each person open only the folders their own account on the cluster may open, in the Studio and in search.
+This is a preview. **Who can open it**, on the shared library's card, is off until an administrator turns it on. **Only people the folder permissions allow** has each person open only the folders their own account on the cluster may open, in the Studio and in search.
 
 My library, buckets and shared folders are as before. It needs Linux.
 
@@ -986,7 +985,9 @@ Only the folders their account may open, in the tree, in search and in label cou
 
 So a name that must be hidden belongs in a closed folder. New files get the access of the folder they are put in.
 
-A change of someone's groups on the cluster reaches the Studio within about seven minutes. Groups are ACTIVATE groups.
+The groups that count are the person's groups on the cluster. Their ACTIVATE groups count where the cluster has them.
+
+A change of someone's groups on the cluster reaches the Studio within about seven minutes. On an existing cluster connected by the ACTIVATE agent, it reaches it only once that person's agent there is started again. So an administrator who takes someone out of a group ends that person's processes on the cluster, the agent among them.
 
 ### Turn it off
 
