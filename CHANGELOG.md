@@ -2,6 +2,83 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.237 (2026-12-26)
+
+### Install piko from the Studio, on Mac and Linux, and use it with your own endpoint (#1303, #1305, #1308, #1311, #1315, #1318, #1319, #1324, #1327, #1330, #1343, #1344, #1348, #1349, #1351, #1352, #1354, #1363, #1378, #1384, #1405, #1411)
+
+On a Studio of your own, run as your own account, the Studio can install piko for you. Choose **piko** at the top right of a chat, or **Use piko** in **Getting started**, and press **Install**. The Studio downloads pw, which carries piko, from your ACTIVATE platform and checks it against the platform's signed list before it runs anything. It goes in `~/.local/bin`, with piko beside it. **Also use piko in a terminal** adds one line to your shell's start file; without the tick, nothing of your shell changes. Nothing is installed until you press.
+
+- **Your own endpoint.** Without an ACTIVATE sign-in, **Install and use my endpoint** gives piko the model endpoint the Studio already uses, and piko sends those chats to that endpoint and nowhere else. **Stop** and approvals work in them as in any piko chat. A restart or an update of the Studio no longer cuts a turn running in it (#1308, #1311, #1318, #1327, #1330, #1384).
+- **Keys.** Where the endpoint refuses the key, the install stops at that step and says to put the right key in **Settings**, **Accounts**. A key or address saved there reaches piko and the chat without a restart, and the last one saved is the one piko gets. Where piko still has an older key than the one saved, the chat says so and **Give it the key again** gives it the saved one, after checking that it works (#1349, #1351, #1363, #1378).
+- **After a roll back.** piko chats on your own endpoint are on it again from the update after a roll back. A version before v1.236.1 does not know piko's endpoint: rolled back to one, those chats lose their piko session there, and their pictures and messages not sent may not show. From the next update, a chat you did not write in there is as it was, and one the Studio answered there goes back to piko when you choose **piko** in its menu (#1405, #1411).
+- **Update and remove.** **Settings**, **piko** shows the pw piko runs from and names a newer one when there is one. **Update** never cuts a reply short: while one runs, it offers to wait for it. **Remove piko** takes away the pw the Studio installed, the piko beside it and the line it added to your shell's start file. Your sessions stay saved (#1315).
+- **When it cannot.** The install dialog and Settings say each failure in plain words with one way out: a platform that cannot be reached, with **Try again**; a computer whose folder names leave no room for piko's socket, naming what takes the room, with only **Close** (#1344, #1352, #1363). The key notices over a chat stand above the message box, not on it (#1343).
+- **Who gets it.** If you already use piko with an ACTIVATE sign-in, nothing changes for you: no file of yours is written and no pw command is run until you press. A chat on an endpoint you added to piko yourself stays with your own piko. The install is not offered on a Studio people sign in to, nor where an administrator turned it off (`STUDIO_PIKO_OFFER=off`) (#1303, #1305, #1319, #1324, #1348, #1354).
+
+### A file of any library shows in a chat: pictures, PDF and Office pages, 3D models (#1367, #1381)
+
+A picture, page or 3D model of a file outside the main library shows in the chat, from the library the file is in, whether the Studio or piko answers. Before, the chat said "This file is no longer in the library." for a file that was there. Where two of the chat's libraries have a file at the same path, the assistant asks which one. Pictures in older chats show too. The row above a file shown reads **Opened**, with plain words ("page 1, from Papers"), and the link under it names the library. Where a file cannot show, the row says why.
+
+While a search runs on the search page after one that found nothing, the page says **Searching…** in place of **No matches.** In a chat, a search says how many of the libraries it searched had hits (#1367).
+
+### piko on Windows: Install pw yourself (#1334, #1335, #1357)
+
+Where pw is not on the computer, the chat's menu and **Getting started** give **Install pw yourself**: one Windows PowerShell command to paste. Where your platform has pw v8.6.0 or newer, it is the platform's own installer; on an older platform the command checks pw against the platform's signed list and adds its folder to your own Path. piko on Windows needs bash, which comes with Git for Windows, and answers with an ACTIVATE sign-in only. Install from the Studio and your own endpoint on Windows come in a later version.
+
+### A piko chat after piko is removed (#1358, #1361, #1364, #1376)
+
+An old piko chat whose piko is gone, after **Remove piko** or after pw was deleted, says in one line that piko is not on this computer any more, with **Install piko** where the Studio can install it. On Windows, where pw is in its folder and this Studio does not run it yet, the line offers **Choose it in Settings**. What you typed stays in the box, as does a message sent just as piko went, and its pictures are kept under the line. After the install the same chat goes on with no restart of the Studio. To go on without piko, choose **Studio** in the chat's menu at the top right.
+
+### Messages are kept, sent once and in order (#1312, #1316, #1320, #1326, #1329, #1339, #1355, #1359, #1362, #1365, #1368, #1444, #1449)
+
+- In a Studio opened at a plain http address from another computer, a message sent made an empty chat and was lost, with nothing on screen. It is now sent. Over https, on the same computer and in the app nothing changes. v1.236 and every version before it have this (#1444, #1449).
+- The first message of a new piko chat reaches piko once, also when the page lets go of it as it starts; it no longer says it was cut off. In the desktop app, the first message of any chat is no longer cut before its first word (#1316, #1329).
+- As a new chat becomes a piko chat, the message box keeps the cursor and what you typed meanwhile; you no longer need to click it before the second message. A message sent just as the session takes over goes once, and its words no longer come back into the box (#1312, #1355).
+- Messages sent while a new piko chat's first reply is written reach piko in the order you sent them. Before, one sent in the first seconds, before the chat's session view opened, reached piko after the next one sent from that view (#1359).
+- **Retry** on a failed message sends it once, and the model is no longer told of it twice (#1326).
+- A message typed while a piko reply was being written was missing from the Studio's copy of the chat, so also from a chat saved to a library, exported, searched, or continued with the Studio's assistant. v1.236 has this too. Each is now kept in its place, and a chat from before gets its missing messages when you open it, in one write (#1320, #1362, #1365, #1368).
+- A new chat's failed first message no longer comes back in **New chat**: its words stay with the chat it started. Opening another chat from the list takes nothing from the New chat box (#1339).
+
+### Not sent: a message that did not reach piko stays in its chat, with Retry (#1333, #1340, #1353, #1380, #1383, #1385, #1386, #1388)
+
+- A message that did not reach piko, and that you sent others after, shows over the message box in the open chat as **Not sent**, with its words and the names of its files. **Retry** sends it with its files; **Dismiss** puts it away in every browser, and the message stays in the chat's history. Before, it vanished from view once the session started (#1333, #1340, #1353).
+- Where the first message of a chat fails, for example because piko cannot start, the messages you sent while it was still trying stay as **Not sent**, in their order and with their files, each with its own **Retry**. Before, they kept saying they would be sent when the reply finished, never went, and could be lost when you closed the window (#1386).
+- A message the Studio refuses before anything answers it stays in the chat with its files and **Retry**, also after you open another chat or close the window (#1388). One queued during the first reply and refused after you opened another chat is back in its chat's box when you open it again (#1380).
+- Where piko is stopped, updated by hand or ended by a restart of the computer while it writes a reply, the chat no longer looks as if it still works. It shows what piko kept and says why the reply did not finish. A message piko had not read yet shows on a **Not sent** card of its own; its **Retry** sends the words, and a picture that was with it has to be added again, as the card says (#1383, #1385).
+- Known in this version: when piko's own process ends unexpectedly, a chat with an ACTIVATE sign-in can take up to a minute to reach piko again. A message sent meanwhile goes back into the message box; send it again once the chat has come to rest. v1.236 has this too.
+
+### piko that stalls, does not start, or stops (#1314, #1323, #1350, #1360, #1374, #1382)
+
+- When piko on your computer is slow to answer, as on a loaded computer or one that has just woken up, a chat you started with piko stays with piko. The message says piko is not answering, with **Retry**, and goes once when you press it; the menu has piko back within a few seconds of it answering. Before, the Studio could answer a new chat in its place, and piko could be missing from the menu for about a minute (#1374).
+- In a chat, a start that fails gives its reason, not the words of a stall. The Studio asks again after 15 seconds, not 5 minutes, so piko shows as soon as it can start (#1323, #1382).
+- On Linux, when a piko daemon is killed, its chats no longer say "This session is open in another piko" for up to ten minutes (#1350, #1360).
+- A Stop that does not stop the reply says so, with what refused it, and **Stop** stays to press again (#1314).
+
+### Libraries in GUFI's common format: Write now finishes a stopped write and waits less on the disk (#1309, #1317, #1331, #1336, #1337, #1338, #1342)
+
+- **Write now** after a write stopped partway keeps the files that write finished, where it proves each is whole, and writes only the rest (#1337).
+- Writes make their vectors with far fewer disk syncs: on a 6,000-file library in 3,031 folders, a first **Write now** took 155 to 204 s against 610 to 772 s before (#1336).
+- A write stopped by a restart or a crash says so on its library's row, "Writing stopped partway. Press Write now to finish it.", and says what stopped it; a library is no longer recorded as written with part of its vectors missing (#1331, #1338).
+- A library's first conversion removes the Studio's own tables about three times faster. Two writes of one library no longer run at once, and a `db.db` another program is writing is left alone (#1309, #1317).
+- Two loads into one library at once no longer lose records or fail with "database is locked" on a computer whose clock is coarse (Windows, some virtual machines) (#1342).
+
+### The terminal no longer goes blank when a program asks what it supports (#1345)
+
+A program that asks the Studio's terminal what it supports, as piko does when it starts, left the terminal blank from then on, in v1.235 and v1.236. It no longer does.
+
+### Fixes (#1313, #1322, #1332, #1346, #1365, #1468, #1470)
+
+- Where the Studio starts and cannot read `conversations.json` (its permissions, another owner, a disk error, or a file that is not JSON), it never writes over it: before the next chat is saved, the file is moved into `conversations.json.unread` beside it, and the log names it and says why. New chats are saved as usual, and the earlier ones come back by themselves once the file can be read, after a restart too; a chat that went on meanwhile gets its earlier messages back. Earlier versions have this too (#1468, #1470).
+- On Linux, opening the app again right after closing its window opens it, once the old window has closed. Before, nothing opened. Known in this version: it shows its window after about 10 seconds (#1322).
+- The **DEFAULT** mark in the chat's menu is on what your next new chat starts with, which is your last choice (#1365).
+- On a computer with two processors, an index that grew is searched with both again, not one thread for up to five minutes (#1332).
+- A file on another system inside a folder whose name ends in a line break can be read and written (#1313).
+- Connections to other systems that were being prepared end before the Studio stops, and none starts after (#1346).
+
+### Builds and tests (#1306, #1307, #1321, #1341, #1347, #1366, #1375, #1379, #1387)
+
+A test bed for installing piko from the Studio, and tests that wait for the state they read.
+
 ## v1.236 (2026-12-23)
 
 ### Writing a library in GUFI's format starts faster, and a stopped write is finished (#1282, #1274)
