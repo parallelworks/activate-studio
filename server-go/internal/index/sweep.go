@@ -588,6 +588,7 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	filesChanged := rootChanged || len(changed) > 0 || len(removed) > 0
 	tidy := TextCleanNeeded(ix.P.GufiIndex)
 	if !filesChanged && depth == nil && !tidy {
+		ix.syncedWhole()
 		if !ctimes.Recorded() {
 			ct, ino := ctimes.encode(scan, nil)
 			if err := ix.writeSyncState(syncWrite{ctime: ct, ino: ino}); err != nil {
@@ -805,6 +806,12 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	}
 	<-rec.done
 	ix.mu.Lock()
+	whole := rec.pub.State == "done" && len(failures) == 0
+	ix.mu.Unlock()
+	if whole {
+		ix.syncedWhole()
+	}
+	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	lc := []string{}
 	if rootIndexed {
@@ -1000,12 +1007,20 @@ func (ix *Indexer) atStart(ctx context.Context) {
 			ix.notKnownNow("the main folders could not be reconciled as the Studio started (" + err.Error() + "), so the record of what the syncs have seen may not be this folder's")
 		}
 	}
-	if !exists(ix.P.SweepState) && ix.unknown == "" {
+	// Only a tree not known to be short is taken as it is: never one a
+	// build left before its end (buildmark.go).
+	prime, resume := ix.unknown == "", false
+	earlier := false
+	if ix.unknown == "" && ix.library == "" {
+		prime, resume = ix.atStartMark()
+		earlier = ix.readBuildMark().State == "" && exists(filepath.Join(ix.P.GufiIndex, "db.db"))
+	}
+	if prime && !exists(ix.P.SweepState) {
 		// Never for a protected tree: its state is sealed with it, and one
 		// not there is not of it (config.ResolveIndex).
 		ix.saveSweepState(ix.sweepSnapshot())
 	}
-	if !exists(ix.P.DepthState) && ix.unknown == "" {
+	if prime && !exists(ix.P.DepthState) {
 		ix.pendingDepthChange(ix.Settings.Get("kb"))
 	}
 	// First, so it does not wait for a long sync.
@@ -1014,6 +1029,16 @@ func (ix *Indexer) atStart(ctx context.Context) {
 	}
 	ix.rebuildAtStart()
 	ix.indexOnLaunch()
+	if resume {
+		ix.resumeAtStart()
+	}
+	if earlier {
+		ix.earlier.Add(1)
+		go func() {
+			defer ix.earlier.Done()
+			ix.checkEarlierIndex(ctx)
+		}()
+	}
 }
 
 // Start is startSweepTimer, run where this process holds the index lock:

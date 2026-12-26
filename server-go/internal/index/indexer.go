@@ -192,6 +192,11 @@ type Indexer struct {
 	// accessStep, for tests, is called at each step of turning the
 	// index's permissions on or off (startAccess); an error fails it there.
 	accessStep func(step string) error
+	// earlier is the start's look at an earlier version's tree
+	// (checkEarlierIndex), while it runs.
+	earlier sync.WaitGroup
+	// phaseStep, for tests, is called as a phase of a job starts.
+	phaseStep func(c *jobCtx, phase string)
 	// changingAccess, under mu: a change of the setting is under way, from
 	// its claim (claimAccessChange) to its job's end, or to its refusal.
 	// One at a time: a second, sent with the first, is refused outright.
@@ -513,6 +518,10 @@ type jobCtx struct {
 	mirror *posixaccess.Mirror
 	// read: what the last documents pass of a LibraryWork said.
 	read *DocumentsRead
+	// wholeMain: the main library's whole build (StartBuild), which keeps
+	// the build record (buildmark.go) through mark, from buildAt.
+	wholeMain bool
+	mark      *buildRun
 }
 
 // seen hands a copy of the phase to phaseSeen, outside the lock.
@@ -874,6 +883,12 @@ func (h *phaseH) sync() {
 }
 
 func (h *phaseH) start(total int) error {
+	if o := phaseOrder(h.p.ID); o >= 0 {
+		h.c.mark.reach(o, 0)
+	}
+	if h.c.ix.phaseStep != nil {
+		h.c.ix.phaseStep(h.c, h.p.ID)
+	}
 	if h.c.aborted() {
 		return ErrCancelled
 	}
@@ -895,6 +910,9 @@ func (h *phaseH) say(step string) {
 }
 
 func (h *phaseH) progress(done, total int, step *string) {
+	if o := phaseOrder(h.p.ID); o >= 0 {
+		h.c.mark.reach(o, done)
+	}
 	h.c.with(func(*IndexJob) {
 		h.p.Done, h.p.Total = done, total
 		if step != nil {
@@ -1355,7 +1373,7 @@ func (ix *Indexer) Status() map[string]any {
 		{"lastSweepAt", st.LastSweepAt}, {"lastSweepMs", st.LastSweepMs}, {"lastChanges", st.LastChanges},
 		{"lastError", st.LastError}, {"sweepIntervalSec", st.SweepIntervalSec},
 		{"running", running}, {"job", job}, {"queued", queued}, {"last", last}, {"lastBuild", lastBuild}, {"runs", runs},
-		{"indexed", err == nil}, {"incomplete", string(lastBuild) != "null" && lb.Kind == "build" && lb.State != "done"},
+		{"indexed", err == nil}, {"incomplete", ix.incomplete(lastBuild, lb)},
 		{"threads", ix.Settings.Threads("kb")}, {"folder", ix.P.KBRoot}, {"indexDir", ix.P.IndexDir},
 		{"changes", changes},
 	}.Map()

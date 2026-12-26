@@ -1030,7 +1030,9 @@ Change it on each library's card in **Settings**, **Indexing**, **Libraries**, o
 
 A build runs in four phases: **names**, **documents** (PDFs and Office files read as text), **text** and **meaning**. The index line at the foot of the sidebar, Settings and Stats show its progress; click the line for **Stop** and **View log**.
 
-An update redoes only what changed, and a build cut off is taken up at the next start. Documents that could not be read, such as ones with a password, are counted on the card; click the line for each and why. Where a rebuild says **Ready; some files were not read**, **Rebuild** reads only those.
+An update redoes only what changed. A build cut off, as by closing or updating the app, goes on by itself at the next start and keeps what it had finished. After three cut-offs in a row with no progress, the library waits under **Index incomplete** for **Update index**. After **Stop**, the next sync finishes the index.
+
+Documents that could not be read, such as ones with a password, are counted on the card; click the line for each and why. Where a rebuild says **Ready; some files were not read**, **Rebuild** reads only those.
 
 ### What is left out
 
