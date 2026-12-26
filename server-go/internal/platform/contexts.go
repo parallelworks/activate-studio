@@ -263,6 +263,7 @@ func (p *Platform) choiceFile() string { return filepath.Join(p.indexBase, "acce
 func (p *Platform) loadChoice() (string, bool, string) {
 	b, err := os.ReadFile(p.choiceFile())
 	if errors.Is(err, fs.ErrNotExist) {
+		unread.Show(p.choiceFile(), nil)
 		return "", false, ""
 	}
 	if err != nil {
@@ -275,6 +276,7 @@ func (p *Platform) loadChoice() (string, bool, string) {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return p.choiceNotRead("not JSON (" + err.Error() + ")")
 	}
+	unread.Show(p.choiceFile(), nil)
 	return str(v.PWContext), v.Stopped, ""
 }
 
@@ -285,6 +287,11 @@ func (p *Platform) choiceNotRead(why string) (string, bool, string) {
 	if !told && p.log != nil {
 		p.log.Warn(p.choiceFile() + " could not be read: " + why + ". The computer's ACTIVATE credentials are not used, and nothing is written over it, until it can be read")
 	}
+	// On the Notices page for administrators, looked at again as the
+	// Studio does (rereadChoice).
+	unread.Show(p.choiceFile(), []unread.Held{{File: p.choiceFile(), Why: why, Title: "access.json could not be read",
+		Admin: "access.json in the Studio's data folder could not be read (" + why + "). Until it can, the computer's ACTIVATE credentials are not used, and the choice it keeps (which ACTIVATE account, and whether to stop using them) is not changed or written over. Make it readable by the Studio's account, or repair it; it is read again at the next try.",
+		Again: p.rereadChoice}})
 	return "", true, why
 }
 

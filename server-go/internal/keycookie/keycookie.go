@@ -71,6 +71,11 @@ func (s *Sealer) refuse(why string) error {
 		Log(s.file + " could not be read: " + why + ". It is not replaced, since the keys sealed with it would be lost; nothing is sealed or opened until it can be read")
 	}
 	s.told = why
+	// On the Notices page for administrators, looked at again with the
+	// next try (secret).
+	unread.Show(s.file, []unread.Held{{File: s.file, Why: why, Title: ".credentials-secret could not be read",
+		Admin: ".credentials-secret in the Studio's data folder could not be read (" + why + "). It is not replaced, since every key sealed with it would be lost: until it can be read, no saved key is opened and none is saved. Make it readable by the Studio's account, or put the secret back; it is read again at the next try.",
+		Again: func() { s.secret() }}})
 	return apierr.New(http.StatusConflict, "%s", unread.Refusal(".credentials-secret", why))
 }
 
@@ -93,6 +98,7 @@ func (s *Sealer) secret() ([]byte, error) {
 	switch {
 	case err == nil && len(b) == 32:
 		s.key = b
+		s.readAgain()
 		return b, nil
 	case err == nil && len(b) == 0:
 		// A make cut short before its bytes: nothing was sealed with it.
@@ -123,7 +129,17 @@ func (s *Sealer) secret() ([]byte, error) {
 		return nil, err
 	}
 	s.key = fresh
+	s.readAgain()
 	return fresh, nil
+}
+
+// readAgain takes the secret off the Notices page once it reads, or is
+// made where there was none. Call with mu.
+func (s *Sealer) readAgain() {
+	if s.told != "" {
+		s.told = ""
+		unread.Show(s.file, nil)
+	}
 }
 
 // Encrypt is credentials.ts's encrypt.
