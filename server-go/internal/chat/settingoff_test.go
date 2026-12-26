@@ -42,9 +42,12 @@ func TestWithTheSettingOffAChatIsAsBefore(t *testing.T) {
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		os.WriteFile(p, []byte(s), 0o644)
 	}
+	// "budgets" is in one file of each library: with no GUFI, search_kb
+	// reads with grep, which gives several files in the folder's own order,
+	// and that differs from one file system to another.
 	write(filepath.Join(kb, "notes.md"), "# Budgets\nbudgets of the team\n")
-	write(filepath.Join(kb, "shut", "hidden.md"), "budgets kept apart\n")
-	write(filepath.Join(kb, conventionsFile), "Conventions: say budgets plainly.\n")
+	write(filepath.Join(kb, "shut", "hidden.md"), "plans kept apart\n")
+	write(filepath.Join(kb, conventionsFile), "Conventions: say it plainly.\n")
 	src := filepath.Join(dir, "src", "desktop")
 	write(filepath.Join(src, "mine.md"), "# Mine\nbudgets of my own\n")
 	ix := filepath.Join(dir, "idx", "desktop")
