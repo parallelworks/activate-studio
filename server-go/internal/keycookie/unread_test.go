@@ -1,6 +1,7 @@
 package keycookie
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -84,5 +85,78 @@ func TestAnEmptySecretIsKept(t *testing.T) {
 		if x.File == f {
 			t.Errorf("still held: %+v", x)
 		}
+	}
+}
+
+// A new secret is put in place whole: written beside it, synced and linked
+// into place, so it is never there empty, after a kill or a power cut
+// either. One another process put there meanwhile is the secret; where the
+// folder takes no links it is made in place, as before.
+func TestANewSecretIsNeverThereEmpty(t *testing.T) {
+	old := Link
+	t.Cleanup(func() { Link = old })
+	d := t.TempDir()
+	f := filepath.Join(d, ".credentials-secret")
+	Link = func(from, to string) error {
+		if _, err := os.Stat(to); err == nil {
+			t.Errorf("the secret was there before it was linked")
+		}
+		if b, err := os.ReadFile(from); err != nil || len(b) != 32 {
+			t.Errorf("linked before it was written whole: %d %v", len(b), err)
+		}
+		if st, err := os.Stat(from); err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("the file beside it: %v %v", st, err)
+		}
+		return old(from, to)
+	}
+	s := New(d)
+	if _, err := s.Encrypt([]byte("k")); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(f); err != nil || st.Size() != 32 || st.Mode().Perm() != 0o600 {
+		t.Errorf("made %v %v", st, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(d, ".credentials-secret.*")); len(left) != 0 {
+		t.Errorf("left beside it: %v", left)
+	}
+
+	// Another process put one there meanwhile: that one is used, and it
+	// is not written over.
+	d = t.TempDir()
+	f = filepath.Join(d, ".credentials-secret")
+	theirs := strings.Repeat("t", 32)
+	Link = func(from, to string) error {
+		os.WriteFile(to, []byte(theirs), 0o600)
+		return old(from, to)
+	}
+	s = New(d)
+	blob, err := s.Encrypt([]byte("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(f); string(b) != theirs {
+		t.Errorf("written over: %q", b)
+	}
+	if plain, err := New(d).Decrypt(blob); err != nil || string(plain) != "k" {
+		t.Errorf("not sealed with theirs: %q %v", plain, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(d, ".credentials-secret.*")); len(left) != 0 {
+		t.Errorf("left beside it: %v", left)
+	}
+
+	// No links in this folder: made in place.
+	d = t.TempDir()
+	f = filepath.Join(d, ".credentials-secret")
+	Link = func(from, to string) error {
+		return &os.LinkError{Op: "link", Old: from, New: to, Err: errors.ErrUnsupported}
+	}
+	if _, err := New(d).Encrypt([]byte("k")); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(f); err != nil || st.Size() != 32 || st.Mode().Perm() != 0o600 {
+		t.Errorf("made in place: %v %v", st, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(d, ".credentials-secret.*")); len(left) != 0 {
+		t.Errorf("left beside it: %v", left)
 	}
 }

@@ -145,3 +145,63 @@ func TestACopyOfANoticesFileSaysWhatItIs(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// A copy with nothing written after it (the write failed on a full disk,
+// or the new file was removed) is still named by the file it was: the
+// files of the shapes the Studio keeps by the name alone, their folder
+// there or not; any other by the deepest folder there, with the rest as
+// its name. Its text does not say a new one was written.
+func TestACopyWithNothingWrittenAfterIsNamed(t *testing.T) {
+	ix := t.TempDir()
+	old := LibraryName
+	LibraryName = func(id string) string {
+		return map[string]string{"lib-three": "Lib Three", "lib-gone-two": "Lib Gone"}[id]
+	}
+	t.Cleanup(func() { LibraryName = old })
+	const hash = "3cf105295f918eb8"
+	rels := []string{
+		"users/" + hash + "/libraries.json",
+		"users/" + hash + "/buckets.json",
+		"libraries/lib-three/labels.json",
+		"libraries/lib-gone-two/labels.json",
+		"notices/3cf105295f918eb8f4dd96d1.json",
+		"transfers/active.json",
+		"some-place/held-list.json",
+	}
+	for _, rel := range rels {
+		if _, err := Aside(ix, put(t, ix, rel, "{x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Folders gone too, for some.
+	for _, dir := range []string{"libraries/lib-gone-two", "notices", "transfers", "users/" + hash} {
+		if err := os.RemoveAll(filepath.Join(ix, filepath.FromSlash(dir))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]Held{}
+	for _, h := range Copies(ix) {
+		got[h.rel] = h
+	}
+	for _, rel := range rels {
+		h, ok := got[rel]
+		if !ok {
+			t.Errorf("%s: not named: %v", rel, got)
+			continue
+		}
+		if h.File != filepath.Join(ix, filepath.FromSlash(rel)) || strings.Contains(h.Admin, "a new one was written") || !strings.Contains(h.Admin, "no new one is there now") {
+			t.Errorf("%s: %+v", rel, h)
+		}
+	}
+	for _, rel := range []string{"users/" + hash + "/libraries.json", "users/" + hash + "/buckets.json"} {
+		if h := got[rel]; h.Others != OwnListSaid || h.For != hash {
+			t.Errorf("%s: bob is not told: %+v", rel, h)
+		}
+	}
+	if h := got["libraries/lib-three/labels.json"]; !strings.HasPrefix(h.Title, "Library Lib Three: ") {
+		t.Errorf("labels: %q", h.Title)
+	}
+	if h := got["libraries/lib-gone-two/labels.json"]; !strings.HasPrefix(h.Title, "Library Lib Gone: ") {
+		t.Errorf("labels, the folder gone: %q", h.Title)
+	}
+}

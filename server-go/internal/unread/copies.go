@@ -117,10 +117,16 @@ func Copies(indexBase string) []Held {
 			continue
 		}
 		at := filepath.Join(dir, kept)
-		file := origin(indexBase, kept[:end[0]])
+		file, written := origin(indexBase, kept[:end[0]])
 		rel := name(indexBase, file)
 		hash, said := whose(rel)
-		admin := rel + what(rel) + " in the Studio's data folder did not hold what the Studio writes there, so before something was saved to it, it was kept as " + Dir + "/" + kept + " and a new one was written. " + since(rel) +
+		then := " and a new one was written. "
+		if !written {
+			// The write after it failed (a full disk), or the new one
+			// was removed.
+			then = "; no new one is there now. "
+		}
+		admin := rel + what(rel) + " in the Studio's data folder did not hold what the Studio writes there, so before something was saved to it, it was kept as " + Dir + "/" + kept + then + since(rel) +
 			" To bring it back, repair the copy, stop the Studio, put the copy in the file's place, and start the Studio again; what was saved since is only in the file there now. This notice goes once the copy is removed from the " + Dir + " folder, or with Dismiss."
 		out = append(out, titled(Held{File: file, At: at, Why: "kept", Title: titleOf(rel) + "; a copy is kept", Admin: admin, Others: said, For: hash, rel: rel}))
 	}
@@ -128,12 +134,16 @@ func Copies(indexBase string) []Held {
 }
 
 // origin is the file a copy named dashed (Aside's name for it: its path
-// in INDEX_BASE with each "/" a "-") was: the file in indexBase there now
-// (the one written after it) whose path gives that name, else the name as
-// a file at the top.
-func origin(indexBase, dashed string) string {
-	var try func(dir string, rest []string) string
-	try = func(dir string, rest []string) string {
+// in INDEX_BASE with each "/" a "-") was, and whether a file is there now:
+// the file there now whose path gives that name; else, for a file of a
+// shape the Studio keeps, the path its name alone gives, its folder there
+// or not; else the deepest folder that is there, with the rest as the
+// file's name.
+func origin(indexBase, dashed string) (string, bool) {
+	parts := strings.Split(dashed, "-")
+	aside := filepath.Join(indexBase, Dir)
+	var there func(dir string, rest []string) string
+	there = func(dir string, rest []string) string {
 		for k := len(rest); k >= 1; k-- {
 			p := filepath.Join(dir, strings.Join(rest[:k], "-"))
 			st, err := os.Stat(p)
@@ -141,16 +151,58 @@ func origin(indexBase, dashed string) string {
 			case err != nil:
 			case k == len(rest) && !st.IsDir():
 				return p
-			case k < len(rest) && st.IsDir() && p != filepath.Join(indexBase, Dir):
-				if f := try(p, rest[k:]); f != "" {
+			case k < len(rest) && st.IsDir() && p != aside:
+				if f := there(p, rest[k:]); f != "" {
 					return f
 				}
 			}
 		}
 		return ""
 	}
-	if f := try(indexBase, strings.Split(dashed, "-")); f != "" {
-		return f
+	if f := there(indexBase, parts); f != "" {
+		return f, true
 	}
-	return filepath.Join(indexBase, dashed)
+	if rel := shaped(dashed); rel != "" {
+		return filepath.Join(indexBase, filepath.FromSlash(rel)), false
+	}
+	var deepest func(dir string, rest []string) (string, int)
+	deepest = func(dir string, rest []string) (string, int) {
+		best, depth := filepath.Join(dir, strings.Join(rest, "-")), 0
+		for k := 1; k < len(rest); k++ {
+			p := filepath.Join(dir, strings.Join(rest[:k], "-"))
+			if st, err := os.Stat(p); err != nil || !st.IsDir() || p == aside {
+				continue
+			}
+			if f, d := deepest(p, rest[k:]); d+1 > depth {
+				best, depth = f, d+1
+			}
+		}
+		return best, depth
+	}
+	f, _ := deepest(indexBase, parts)
+	return f, false
+}
+
+var (
+	ownListCopyRe = regexp.MustCompile(`^users-([0-9a-f]{16})-(libraries|buckets)\.json$`)
+	noticesCopyRe = regexp.MustCompile(`^notices-([0-9a-f]+)\.json$`)
+	libCopyRe     = regexp.MustCompile(`^libraries-(.+)-(labels\.json|writes\.json|skip-dirs\.txt|skip-types\.txt|depth-state\.json|[^-]+)$`)
+)
+
+// shaped is the file a copy named dashed was where its name alone says,
+// for the files of a shape the Studio keeps; "" for any other.
+func shaped(dashed string) string {
+	if m := ownListCopyRe.FindStringSubmatch(dashed); m != nil {
+		return "users/" + m[1] + "/" + m[2] + ".json"
+	}
+	if m := noticesCopyRe.FindStringSubmatch(dashed); m != nil {
+		return "notices/" + m[1] + ".json"
+	}
+	if dashed == "transfers-active.json" {
+		return "transfers/active.json"
+	}
+	if m := libCopyRe.FindStringSubmatch(dashed); m != nil {
+		return "libraries/" + m[1] + "/" + m[2]
+	}
+	return ""
 }
