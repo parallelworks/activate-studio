@@ -60,7 +60,7 @@ var Routes = map[string]Entry{
 	"POST /api/chat/pwcode/continue":             {Reach: Reads, Target: Scope, Piece: 4, What: "pw code"},
 	"POST /api/chat/pwcode/restart":              {Reach: Reads, Target: Scope, Piece: 4, What: "pw code"},
 	"POST /api/chat/steer":                       {Reach: Reads, Target: Scope, Piece: 4, What: "the assistant"},
-	"POST /api/chat/stream":                      {Reach: Reads, Target: Scope, Piece: 4, What: "the assistant"},
+	"POST /api/chat/stream":                      {Reach: Reads, Target: Scope, Piece: 4, What: "the assistant", Told: true},
 	"POST /api/extensions/persona":               {Reach: Changes, Target: OwnPart, Piece: 4, What: "personas"},
 	"POST /api/extensions/persona-icon":          {Reach: Changes, Target: OwnPart, Piece: 4, What: "personas"},
 	"POST /api/harness/{id}/v1/chat/completions": {Reach: Reads, Target: Unknown, Piece: 4, What: "the Studio's tools"},

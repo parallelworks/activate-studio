@@ -343,7 +343,7 @@ To turn it on:
 
 ##### What closes while it is on
 
-For everyone, administrators included, each saying why: the assistant and its tools, attachments, personas and label suggestions, and the Studio's MCP and harness tools; piko on the library; the meaning map; the move menu and the labels to add; Query's runs, saved queries and `/v1`; transfers, AGENTS.md, agents and past tasks. Only administrators change files. Search, the Library, My library and other libraries stay open. To use what is closed, turn the setting off.
+For everyone, administrators included, each saying why: the assistant and its tools, attachments, personas and label suggestions, and the Studio's MCP and harness tools; piko on the library; the meaning map; the move menu and the labels to add; Query's runs, saved queries and `/v1`; transfers, AGENTS.md, agents and past tasks. Only administrators change files. Search, the Library, My library and other libraries stay open. To use what is closed, turn the setting off. A message to the assistant that this stops stays in its chat as not sent, with the reason and **Retry**.
 
 ##### What each person sees
 

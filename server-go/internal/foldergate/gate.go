@@ -119,6 +119,10 @@ type Entry struct {
 	// its libraries from, in the query and the body; none for library,
 	// libraries and pwcodeLibrary.
 	Keys []string
+	// Told: the handler runs for a request the gate refuses, with the
+	// refusal (RefusedBy), to keep what the person sent (a chat's message
+	// kept as not sent); it answers the refusal and reads nothing.
+	Told bool
 }
 
 // Built is the last piece built: an entry whose Piece is above it refuses
@@ -613,6 +617,21 @@ func pathValue(pattern string, r *http.Request, name string) string {
 // WriteRefusal answers a refused request as the Studio's errors are
 // answered: {"error": reason}, with folderPermissions true so the page can
 // say where it comes from.
+type refusedKey struct{}
+
+// Refusing is ctx for a request the gate refuses, to a route that is told
+// of it (Entry.Told).
+func Refusing(ctx context.Context, f *Refusal) context.Context {
+	return context.WithValue(ctx, refusedKey{}, f)
+}
+
+// RefusedBy is the refusal of a request a route is told of (Refusing), nil
+// for one the gate let through.
+func RefusedBy(ctx context.Context) *Refusal {
+	f, _ := ctx.Value(refusedKey{}).(*Refusal)
+	return f
+}
+
 func WriteRefusal(w http.ResponseWriter, f *Refusal) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(f.Status)
