@@ -1490,7 +1490,8 @@ new Promise(res => {
     [void](Wait-Until 30 {
         $v = Ask $h3 "new Promise(r=>setTimeout(r,500)).then(()=>{const w=window.__pop;return JSON.stringify({popup:w.__studioPopup===true,shell:!!w.__studioShell,dpr:w.devicePixelRatio,drawn:!!w.document.querySelector('#root > *'),title:w.document.title})})" 10
         try { $script:pp = $v | ConvertFrom-Json } catch { $script:pp = $null }
-        $script:pp -and $script:pp.drawn
+        # The page can be drawn a moment before the zoom reaches it.
+        $script:pp -and $script:pp.drawn -and $zm -and (Same $script:pp.dpr $zm.dpr 0.01)
       })
     $pp = $script:pp
     $pr = WindowRect $pop
