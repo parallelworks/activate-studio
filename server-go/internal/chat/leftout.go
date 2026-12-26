@@ -18,8 +18,10 @@ import (
 // tool call on the shared library is refused by itself, as before
 // (folderRefusal), and where the request reaches it all the same the
 // library's registry refuses it (foldergate's second line). With the
-// setting off, or for an administrator, no request is closed, and nothing
-// here changes anything.
+// setting off no request is closed, and nothing here changes anything.
+// With it on, an administrator's chat is closed as well: the assistant
+// does not read the shared library for anyone yet, since a route whose
+// piece is past foldergate.Built is refused whoever asks.
 
 // noLibrary is the scope of a closed chat with no library left in it: no
 // library is read, and the tools that read one are not offered. No

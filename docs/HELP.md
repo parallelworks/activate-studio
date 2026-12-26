@@ -355,7 +355,7 @@ In the chat, before anything is typed, a line says which it is: where the chat w
 
 ##### What each person sees
 
-Only the folders their account may open, in the tree, in search and in label counts. A file closed to some of the people who may open its folder shows its label to nobody. New folders and files get the access of the folder they are put in.
+Only the folders their account may open, in the tree, in search and in label counts. A file closed to someone who may open its folder still shows them its name and size, as `ls` does, while its contents do not open and its words are not found, so a name that must be hidden belongs in a closed folder. A file closed to some of the people who may open its folder shows its label to nobody. New folders and files get the access of the folder they are put in.
 
 ##### Turning it off
 
