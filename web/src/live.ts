@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { readAnswer, sharesReads } from './sharedRead'
 
 /**
  * What the Studio's pages keep on the screen, read in one place.
@@ -135,8 +136,10 @@ function request(e: Entry): Promise<Reading> {
   e.reading++
   const n = ++e.begun
   const run = (async () => {
-    const res = await fetch(e.path)
-    const r = { status: res.status, text: await res.text() }
+    // The counts and the labels: a read other parts have under way is
+    // shared (sharedRead.ts).
+    const res = sharesReads(e.path) ? await readAnswer(e.path) : await fetch(e.path).then(async res => ({ status: res.status, ok: res.ok, text: await res.text() }))
+    const r = { status: res.status, text: res.text }
     if (res.ok || res.status >= 502) reached(res.ok)
     take(e, n, r)
     return r

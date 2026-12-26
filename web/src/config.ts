@@ -1,5 +1,6 @@
 import type { PublicLibrary } from './api'
 import { useEffect, useState } from 'react'
+import { sharedRead } from './sharedRead'
 
 export interface AppConfig {
   appName: string
@@ -166,8 +167,9 @@ export function useAppConfig(): AppConfig {
     return { ...DEFAULTS, theme: rememberedTheme(), ...brand, brandRemembered: !!brand.appName }
   })
   useEffect(() => {
-    const load = () => { reading++; const n = ++asked; return fetch('/api/config')
-      .then(r => r.json())
+    // Every part that reads it as it mounts shares the read under way
+    // (sharedRead.ts).
+    const load = () => { reading++; const n = ++asked; return sharedRead('/api/config', () => fetch('/api/config').then(r => r.json() as Promise<Partial<AppConfig>>))
       .then((d: Partial<AppConfig>) => {
         if (n < kept) {
           // A newer answer is in: show it, not this one.
