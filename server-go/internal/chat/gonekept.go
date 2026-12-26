@@ -4,9 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -116,6 +118,16 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 		said, why = said+" "+gone, why+" "+gone
 	}
 
+	// A new chat is answered by what answered the chat it was sent to, as
+	// the page says, taken as a new chat's choice is (engineState): one
+	// this person may not use gives what a new chat of theirs starts
+	// with. Nothing else of that chat is taken: no piko session, endpoint
+	// or folder.
+	engine := ""
+	if asked := deref(body.ChatEngine); asked != "" {
+		engine = m.engineState(r, nil, asked).newChat
+	}
+
 	m.gone.mu.Lock()
 	defer m.gone.mu.Unlock()
 	key := goneKey{u.Username, id}
@@ -125,8 +137,19 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 		c, _ = m.ownChat(r, was)
 	}
 	if c == nil {
-		c = m.Conv.Create(nil, u.Username)
+		// Titled as the page titles a new chat, from its first message.
+		var title *string
+		for _, s := range turn {
+			if t := chatTitleFrom(s.content); t != "" {
+				title = &t
+				break
+			}
+		}
+		c = m.Conv.Create(title, u.Username)
 		m.gone.put(key, c.ID)
+		if engine != "" {
+			m.Conv.SetEngine(c.ID, engine)
+		}
 	}
 	has := func(id string) bool {
 		return slices.ContainsFunc(c.Messages, func(x conversations.Message) bool { return x.ID == id })
@@ -180,6 +203,27 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 	_ = reqbody.JSON(w, http.StatusNotFound, reqbody.O("error", said, "keptIn", c.ID))
 	return true
 }
+
+// chatTitleFrom is a new chat's title from its first message, as the chat
+// page makes it: the words less code and Markdown marks, cut at a word
+// near 50 characters. "" for a message with no words.
+func chatTitleFrom(s string) string {
+	s = strings.Join(strings.Fields(chatTitleMarks.Replace(chatTitleCode.ReplaceAllString(s, ""))), " ")
+	r := []rune(s)
+	if len(r) <= 50 {
+		return s
+	}
+	cut := string(r[:50])
+	if i := strings.LastIndex(cut, " "); utf8.RuneCountInString(cut[:max(i, 0)]) > 30 {
+		cut = cut[:i]
+	}
+	return cut + "..."
+}
+
+var (
+	chatTitleCode  = regexp.MustCompile("(?s)```.*?```|`[^`]+`")
+	chatTitleMarks = strings.NewReplacer("#", "", "*", "", "_", "", "~", "", "[", "", "]", "", "(", "", ")", "")
+)
 
 // readableAttachments splits the attachment ids a message came with into
 // those the person in r may read now and the names of the others, which

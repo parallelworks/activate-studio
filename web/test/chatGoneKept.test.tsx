@@ -14,6 +14,8 @@ vi.hoisted(() => {
 
 import { toast } from '@parallelworks/ui'
 import { ChatView } from '../src/views/ChatView'
+import { createStudioAdapter } from '../src/adapter'
+import { CHAT_GONE, chatRequestError } from '../src/chatGone'
 import { forgetModels } from '../src/api'
 import { forgetEngines } from '../src/chatEngine'
 import { clearChatRecords } from '../src/chatRecord'
@@ -31,6 +33,7 @@ const WHY = 'Not sent: the chat this was written in is no longer on the Studio, 
 let gone: boolean
 let kept: Record<string, unknown>[]
 let sends: number
+let bodies: Record<string, unknown>[]
 
 function studio() {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -43,7 +46,14 @@ function studio() {
     const summary = (id: string, title: string) => ({ id, title, createdAt: now, updatedAt: now, isOwner: true, canCollaborate: true })
     if (path === '/api/config') return json({ loaded: true, aiEnabled: true, authEnabled: true, features: {}, libraries: [], suggestedPrompts: [], user: { id: 'ada', username: 'ada' } })
     if (path === '/api/chat/models') return json({ models: [{ id: 'm', object: 'model', name: 'm', provider: 'p', provider_type: 'local', provider_name: 'local' }], unreachableSessions: [] })
-    if (path === '/api/chat/engine') return json({ setting: 'auto', default: 'studio', current: 'studio', answered: false, pwcode: false, reason: null, model: 'm', lastModel: '' })
+    // A Studio whose new chats are piko's, where piko has no model for the
+    // person: the old chat and the new one are the Studio assistant's.
+    if (path === '/api/chat/engine') {
+      const id = url.searchParams.get('conversation')
+      const answered = id === OLD || (id === NEW && gone)
+      return json({ setting: 'pwcode', default: 'pwcode', current: answered ? 'studio' : 'pwcode', answered, pwcode: true, reason: null, model: '', lastModel: '' })
+    }
+    if (path === '/api/chat/pwcode/model') return json({ needed: true })
     if (path === '/api/chat/conversations' && method === 'GET') return json(gone ? (kept.length ? [summary(NEW, 'Kept')] : []) : [summary(OLD, 'Old chat')])
     if (path === `/api/chat/conversations/${OLD}`) {
       return gone ? json({ error: 'conversation not found' }, 404)
@@ -56,6 +66,9 @@ function studio() {
       // Deleted in another tab: the message is kept in a new chat.
       const body = JSON.parse(String(init?.body ?? '{}')) as { conversationId?: string; userMessageId?: string; messages?: { role: string; content: string }[] }
       sends++
+      bodies.push(body)
+      // Retry in the new chat: answered.
+      if (body.conversationId === NEW) return new Response('event: content\ndata: {"text":"THE-ANSWER"}\n\nevent: done\ndata: {"finishReason":"stop","model":"m"}\n\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       gone = true
       const own = body.messages?.filter(m => m.role === 'user').at(-1)
       kept = [{ id: body.userMessageId, role: 'user', content: own?.content, parentId: null, createdAt: now, unsent: true, refused: WHY, error: WHY }]
@@ -84,6 +97,7 @@ beforeEach(() => {
   gone = false
   kept = []
   sends = 0
+  bodies = []
   localStorage.clear(); forgetEngines(); forgetModels(); clearChatRecords(); forgetStarts()
   saveScope('chat', 'all')
   location.hash = `#chat=${OLD}`
@@ -106,5 +120,50 @@ describe('a message to a chat the Studio no longer has', () => {
     expect(document.body.textContent).not.toContain('EARLIER')
     expect(document.body.textContent).not.toContain('chat stream')
     expect(document.body.textContent).not.toContain('keptIn')
+    // It says what answered the chat it was sent to, which the new chat
+    // takes as its choice.
+    expect(bodies[0]).toMatchObject({ conversationId: OLD, chatEngine: 'studio', model: 'm' })
+  })
+
+  it('Retry in the new chat sends, answered as the chat it was sent to, with nothing chosen first', async () => {
+    const error = vi.spyOn(toast, 'error')
+    await show()
+    await send('where is the budget?')
+    await waitFor(() => expect(location.hash).toBe(`#chat=${NEW}`))
+    await waitFor(() => expect(screen.getByText('where is the budget?')).toBeTruthy())
+    // As long as a person takes to press it: a piko chat with no model
+    // would be held by then, and its Retry send nothing.
+    await act(async () => { await new Promise(r => setTimeout(r, 800)) })
+    const retry = await waitFor(() => screen.getAllByRole('button', { name: /^Retry$/ })[0])
+    fireEvent.click(retry)
+    await waitFor(() => expect(bodies.length).toBe(2))
+    expect(bodies[1]).toMatchObject({ conversationId: NEW, model: 'm' })
+    expect(error).not.toHaveBeenCalledWith('Select a model first')
+    await waitFor(() => expect(screen.getByText('THE-ANSWER')).toBeTruthy())
+  })
+})
+
+describe('a chat the Studio does not have', () => {
+  it('opened at its address, says it is no longer on the Studio, not the raw answer', async () => {
+    gone = true
+    const error = vi.spyOn(toast, 'error')
+    render(<ChatView />)
+    await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 150)) })
+    await waitFor(() => expect(error).toHaveBeenCalledWith(CHAT_GONE))
+    for (const [said] of error.mock.calls) expect(String(said)).not.toContain('conversation not found')
+    expect(document.body.textContent).not.toContain('conversation not found')
+  })
+
+  it('renamed or read from a list from before says the same', async () => {
+    gone = true
+    const adapter = createStudioAdapter()
+    await expect(adapter.conversations.rename(OLD, 'new name')).rejects.toThrow(new Error(CHAT_GONE))
+    await expect(adapter.conversations.get(OLD)).rejects.toThrow(new Error(CHAT_GONE))
+  })
+
+  it('any other refusal reads as before', () => {
+    expect(chatRequestError(404, '{"error":"no such message"}').message).toBe('404 {"error":"no such message"}')
+    expect(chatRequestError(403, '{"error":"conversation not found"}').message).toBe('403 {"error":"conversation not found"}')
+    expect(chatRequestError(404, '404 page not found').message).toBe('404 404 page not found')
   })
 })
