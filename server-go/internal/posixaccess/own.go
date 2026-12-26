@@ -59,6 +59,8 @@ var OwnNames = map[string]bool{
 	"tags-overlay.json": true, "tags-overlay.json.bak": true, "saved-queries.json": true,
 	"conversations.json": true, "made-documents.json": true, "held-tool-calls.json": true,
 	"link-log": true, "shares.json": true,
+	// Files of the Studio's it could not read, moved aside (internal/unread).
+	"unread": true,
 	// The setting itself.
 	"index-access.json": true, "index-access-groups.json": true, "library-links.json": true,
 	// What the start's pass need not look in again (internal/index, rollup.go).

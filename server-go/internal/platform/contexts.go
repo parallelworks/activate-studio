@@ -4,13 +4,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Identity is one context in the pw CLI's credential store.
@@ -252,19 +256,55 @@ func nullable(s string) any {
 
 func (p *Platform) choiceFile() string { return filepath.Join(p.indexBase, "access.json") }
 
-func (p *Platform) loadChoice() (string, bool) {
+// loadChoice reads access.json: the chosen context, whether the owner
+// stopped using the computer's credentials, and why it could not be read.
+// One that cannot be read, or is not JSON, may say stopped: it counts as
+// stopped, and nothing is written over it.
+func (p *Platform) loadChoice() (string, bool, string) {
 	b, err := os.ReadFile(p.choiceFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, ""
+	}
 	if err != nil {
-		return "", false
+		return p.choiceNotRead(unread.Why(err))
 	}
 	var v struct {
 		PWContext any  `json:"pwContext"`
 		Stopped   bool `json:"stopped"`
 	}
-	if json.Unmarshal(b, &v) != nil {
-		return "", false
+	if err := json.Unmarshal(b, &v); err != nil {
+		return p.choiceNotRead("not JSON (" + err.Error() + ")")
 	}
-	return str(v.PWContext), v.Stopped
+	return str(v.PWContext), v.Stopped, ""
+}
+
+func (p *Platform) choiceNotRead(why string) (string, bool, string) {
+	p.mu.Lock()
+	told := p.choiceUnread == why
+	p.mu.Unlock()
+	if !told && p.log != nil {
+		p.log.Warn(p.choiceFile() + " could not be read: " + why + ". The computer's ACTIVATE credentials are not used, and nothing is written over it, until it can be read")
+	}
+	return "", true, why
+}
+
+// choiceWritable is nil where access.json may be written, else why not,
+// for the person: it is read again first. Call without mu.
+func (p *Platform) choiceWritable() error {
+	c, stopped, why := p.loadChoice()
+	if why == "" {
+		p.mu.Lock()
+		if p.choiceUnread != "" {
+			p.chosen, p.stopped = c, stopped
+		}
+		p.choiceUnread = ""
+		p.mu.Unlock()
+		return nil
+	}
+	p.mu.Lock()
+	p.choiceUnread = why
+	p.mu.Unlock()
+	return apierr.New(http.StatusConflict, "%s", unread.Refusal("access.json", why))
 }
 
 // Stopped says the owner of a Studio of one chose Stop using the pw CLI
@@ -281,6 +321,9 @@ func (p *Platform) Stopped() bool {
 
 // Stop records Stop using the pw CLI (true) or Use it again (false).
 func (p *Platform) Stop(stopped bool) error {
+	if err := p.choiceWritable(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	p.stopped = stopped
 	p.mu.Unlock()
@@ -358,6 +401,9 @@ func (p *Platform) ChooseContext(name string) error {
 		if _, ok := p.ReadStore().identity(name); !ok {
 			return errors.New("the pw CLI has no context named " + name)
 		}
+	}
+	if err := p.choiceWritable(); err != nil {
+		return err
 	}
 	p.mu.Lock()
 	p.chosen = name

@@ -587,9 +587,13 @@ func (c *Core) brandingDir() string { return filepath.Join(c.a.Cfg.IndexBase, "b
 
 var iconFileRe = regexp.MustCompile(`^icon-[0-9a-f]{16}\.(png|jpg|webp|svg)$`)
 
-// dropUnusedIcons removes icon files no setting names any more.
+// dropUnusedIcons removes icon files no setting names any more, and none
+// while the settings file is not read.
 func (c *Core) dropUnusedIcons() {
-	saved := c.a.Settings.SavedObject()
+	saved, err := c.a.Settings.ForChange()
+	if err != nil {
+		return
+	}
 	keep := map[string]bool{}
 	for _, k := range []string{"iconUrl", "iconUrlDark"} {
 		if s, ok := jsonobj.String(saved.Get(k)); ok && s != "" {

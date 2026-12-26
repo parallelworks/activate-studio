@@ -24,10 +24,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 const (
@@ -54,6 +59,19 @@ type Sealer struct {
 	file string
 	mu   sync.Mutex
 	key  []byte
+	told string
+}
+
+// Log is where a secret that could not be read is said (the app sets it).
+var Log func(string)
+
+// refuse is the error of a secret not read, said once. Call with mu.
+func (s *Sealer) refuse(why string) error {
+	if why != s.told && Log != nil {
+		Log(s.file + " could not be read: " + why + ". It is not replaced, since the keys sealed with it would be lost; nothing is sealed or opened until it can be read")
+	}
+	s.told = why
+	return apierr.New(http.StatusConflict, "%s", unread.Refusal(".credentials-secret", why))
 }
 
 // New is the sealer for indexBase's secret, made on first use as Node
@@ -68,9 +86,21 @@ func (s *Sealer) secret() ([]byte, error) {
 	if s.key != nil {
 		return s.key, nil
 	}
-	if b, err := os.ReadFile(s.file); err == nil && len(b) == 32 {
+	// Made only where there is none: a secret that cannot be read, or is
+	// not one, is never replaced, since every key sealed with it would be
+	// lost; it is read again at the next try.
+	b, err := os.ReadFile(s.file)
+	switch {
+	case err == nil && len(b) == 32:
 		s.key = b
 		return b, nil
+	case err == nil && len(b) == 0:
+		// A make cut short before its bytes: nothing was sealed with it.
+		os.Remove(s.file)
+	case err == nil:
+		return nil, s.refuse(fmt.Sprintf("it holds %d bytes, not a secret of 32", len(b)))
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, s.refuse(unread.Why(err))
 	}
 	fresh := make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, fresh); err != nil {
@@ -79,7 +109,17 @@ func (s *Sealer) secret() ([]byte, error) {
 	if err := os.MkdirAll(filepath.Dir(s.file), 0o755); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(s.file, fresh, 0o600); err != nil {
+	// O_EXCL: never over one another process made meanwhile.
+	f, err := os.OpenFile(s.file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Write(fresh); err != nil {
+		f.Close()
+		os.Remove(s.file)
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
 		return nil, err
 	}
 	s.key = fresh

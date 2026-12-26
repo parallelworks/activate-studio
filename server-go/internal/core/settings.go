@@ -41,6 +41,10 @@ func (c *Core) getSettings(w http.ResponseWriter, r *http.Request) error {
 	if locked != "" {
 		o.SetValue("locked", locked)
 	}
+	// A settings file not read, for those who may change the settings.
+	if why := c.a.Settings.Unread(); why != "" && locked == "" {
+		o.SetValue("unread", c.settingsUnread(why))
+	}
 	// Whether the saved custom tools may run (settings.CustomToolsApproved).
 	o.SetValue("customToolsApproved", c.a.Settings.CustomToolsApproved(c.a.Settings.Effective()))
 	if c.a.Settings.CustomToolsOff() {
@@ -51,6 +55,19 @@ func (c *Core) getSettings(w http.ResponseWriter, r *http.Request) error {
 	defer stop()
 	o.SetValue("iconProblems", c.IconProblems(ctx, true))
 	return ok(w, o)
+}
+
+// settingsUnread is the sentence Settings shows its administrators while
+// the settings file is not read: which file, why, and what holds meanwhile.
+func (c *Core) settingsUnread(why string) string {
+	now := "the settings read before stay in use"
+	if c.a.Settings.Closed() {
+		now = "the settings show as the deployment sets them"
+		if c.a.Cfg.AuthEnabled() {
+			now += ", and what an administrator may have closed is closed: " + settings.ClosedWhileUnreadList
+		}
+	}
+	return "The settings file " + c.a.Settings.File() + " could not be read (" + why + "): " + now + ", and nothing is saved over it until the Studio's account can read it. Make it readable, or repair it."
 }
 
 // SettingsAdminOnly is the refusal of a change to the Studio's settings to
@@ -149,7 +166,13 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	next := c.a.Settings.SavedObject()
+	// A change starts from a good read of the file only (ForChange). While
+	// it is not read, next is what Effective shows, for the check below of
+	// what someone who may not change settings sent, and is never written.
+	next, unreadErr := c.a.Settings.ForChange()
+	if unreadErr != nil {
+		next = c.a.Settings.SavedObject()
+	}
 	in := func(k string) (json.RawMessage, bool) { v := b[k]; return v, jsval.Present(v) }
 	set := func(k string, v any) { next.SetValue(k, v) }
 	str := func(k string) string { return jsval.String(b[k]) }
@@ -590,7 +613,7 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 	// Every setting applies to the whole Studio. The forms send back what
 	// they show, so a value as it already stands is no change; any change
 	// is its administrators', and none of the request is saved otherwise.
-	after := c.a.Settings.EffectiveOf(savedMap(next))
+	after := c.a.Settings.AsShown(c.a.Settings.EffectiveOf(savedMap(next)))
 	if why := c.SettingsLocked(r); why != "" {
 		if changed := changedSettings(c.a.Settings.Effective(), after); len(changed) > 0 {
 			return apierr.New(http.StatusForbidden, "%s Not saved: %s.", why, strings.Join(changed, ", "))
@@ -599,6 +622,20 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 		o.SetValue("effective", c.a.Settings.Effective())
 		o.SetValue("saved", c.a.Settings.SavedObject())
 		return ok(w, o)
+	}
+	// A form loaded while the file was not read holds what the Studio
+	// showed then, not what the file holds: saved whole, it would write
+	// that over the file. The page marks such a form, and its save is
+	// refused whether or not the file reads now; the page loads the form
+	// again.
+	if jsval.Truthy(b[LoadedWhileUnreadKey]) {
+		if unreadErr != nil {
+			return unreadErr
+		}
+		return apierr.New(http.StatusConflict, "%s", SettingsReadAgain)
+	}
+	if unreadErr != nil {
+		return unreadErr
 	}
 	// With STUDIO_CUSTOM_TOOLS=0 the saved custom tools are kept as they
 	// are: none is added or changed, and a save, by someone Settings does
@@ -629,6 +666,13 @@ func (c *Core) putSettings(w http.ResponseWriter, r *http.Request) error {
 	o.SetValue("saved", next)
 	return ok(w, o)
 }
+
+// LoadedWhileUnreadKey marks a save of Settings' form loaded while the
+// settings file was not read (SettingsView); it is not a setting.
+const LoadedWhileUnreadKey = "loadedWhileUnread"
+
+// SettingsReadAgain is the refusal of such a save once the file reads.
+const SettingsReadAgain = "The settings file reads again. Nothing was saved. These are the settings it holds, so make your change again."
 
 // CustomToolsOff is the refusal of a change to custom tools where
 // STUDIO_CUSTOM_TOOLS=0.

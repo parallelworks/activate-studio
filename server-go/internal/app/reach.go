@@ -104,6 +104,6 @@ var stateNames = []string{
 	"made-documents.json", "model-cache", "no-token-cap.json", "pdf-pages", "pdf-preview", "pw-cli.json", "pwcode", "pwcode-commands.json",
 	"pwcode-models.json", "remote-previews", "remote-stats.json", "remotes", "renderings", "runs.jsonl", "saved-queries.json", "semantic-map",
 	"semantic-map.json", "settings.json", "shares.json", "skip-dirs.txt", "ssh", "stash", "state-format.json", "studio-tools-id",
-	"studio-tools-machines.json", "studio.env", "sweep-state.json", "tags-overlay.json", "tasks", "transfers", "updates", "user-credentials.json",
+	"studio-tools-machines.json", "studio.env", "sweep-state.json", "tags-overlay.json", "tasks", "transfers", "unread", "updates", "user-credentials.json",
 	"users", "voice-run.json", "wasm-cache",
 }

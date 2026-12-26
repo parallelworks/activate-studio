@@ -35,6 +35,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 	"github.com/parallelworks/activate-studio/server-go/internal/office"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
@@ -104,6 +105,10 @@ type stopHook struct {
 func New(cfg config.Config, log *slog.Logger, store *settings.Store, node *Node) *App {
 	if store == nil {
 		store = settings.Open(cfg.IndexBase, cfg.KBRoot, cfg.AuthEnabled(), nil)
+	}
+	if log != nil {
+		store.SetLog(func(m string) { log.Warn(m) })
+		keycookie.Log = func(m string) { log.Warn(m) }
 	}
 	office.SetAlone(!cfg.AuthEnabled())
 	reach.Set(reach.Policy{Own: ownFiles(cfg), Hold: cfg.AuthEnabled(), Allow: LinkFolders(cfg.IndexBase)})

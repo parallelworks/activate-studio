@@ -268,7 +268,7 @@ func (r *run) serve(id string) error {
 		}
 		if r.isReady() {
 			// Voice turned off in Settings stops it.
-			if n%5 == 0 && !m.opts.Wanted() {
+			if n%5 == 0 && !m.opts.Wanted() && (m.opts.Hold == nil || !m.opts.Hold()) {
 				r.quitOnce.Do(func() { close(r.quit) })
 			}
 			continue
