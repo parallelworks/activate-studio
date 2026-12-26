@@ -179,6 +179,7 @@ func TestAMovedLibrary(t *testing.T) {
 	}
 	t.Run("the link pointed at where it moved", func(t *testing.T) {
 		g, top, place := setup(t)
+		inUse := g.a.FolderInUse()
 		os.Rename(filepath.Join(top, "vol1"), filepath.Join(top, "vol2"))
 		os.Remove(filepath.Join(top, "by"))
 		os.Symlink(filepath.Join(top, "vol2"), filepath.Join(top, "by"))
@@ -212,6 +213,10 @@ func TestAMovedLibrary(t *testing.T) {
 			t.Fatalf("built again: %v %s %s", k.a.FolderState(), k.ix.P.GufiIndex, k.ix.unknown)
 		}
 		safe(t, k, "built again")
+		// In use since the start that first put it in use, before the move.
+		if inUse == "" || k.a.FolderInUse() != inUse || readAccess(t, k.base).InUse != inUse {
+			t.Errorf("in use since: %q, then %q", inUse, k.a.FolderInUse())
+		}
 	})
 	t.Run("the same KB_ROOT leading to another folder", func(t *testing.T) {
 		g, top, _ := setup(t)

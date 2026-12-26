@@ -72,6 +72,8 @@ type App struct {
 	streams  atomic.Int64
 	// stopping: Drain has begun.
 	stopping atomic.Bool
+	// folderInUse is FolderInUse.
+	folderInUse atomic.Value
 	// folders is FolderState.
 	folders atomic.Int32
 	wait    atomic.Int32
@@ -393,6 +395,17 @@ func (a *App) FolderPermissions() bool { return a.FolderState() != FoldersOff }
 
 // SetFolderState is internal/index's, for FolderState.
 func (a *App) SetFolderState(s FolderState) { a.folders.Store(int32(s)) }
+
+// FolderInUse is when the shared library's folder permissions came into
+// use (config.IndexAccess.InUse), "" where that is not known in this
+// process.
+func (a *App) FolderInUse() string {
+	s, _ := a.folderInUse.Load().(string)
+	return s
+}
+
+// SetFolderInUse is internal/index's, for FolderInUse.
+func (a *App) SetFolderInUse(at string) { a.folderInUse.Store(at) }
 
 // FolderWait is what FoldersNotKnown waits for, where the setting is on
 // and only administrators open the library for now.

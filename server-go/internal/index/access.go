@@ -755,6 +755,15 @@ func (ix *Indexer) removeLeftover() {
 		}
 	}
 	changed := false
+	if in.State == config.IndexOn && ix.unknown == "" && a.On && ix.forHere(a) {
+		if a.InUse == "" {
+			// The first start to put it in use since it was turned on.
+			a.InUse, changed = isoNow(), true
+		}
+		if ix.App != nil {
+			ix.App.SetFolderInUse(a.InUse)
+		}
+	}
 	if a.Pending != "" && a.Pending != ix.P.GufiIndex && ix.pendingGone(a.Pending) {
 		// A copy of GUFI made for it, where it was cut off before its
 		// choice was saved.
@@ -1651,6 +1660,11 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 	}
 	root := config.RootOf(ix.P.KBRoot)
 	next := config.IndexAccess{On: on, Root: root, KBRoot: ix.P.KBRoot, At: isoNow(), By: by, Leftover: leftover}
+	if prev := ix.savedAccess(); on && prev.On && (moved || ix.unknown == "" && ix.forHere(prev)) {
+		// Still on, built again for the library moved: in use since as
+		// before, and closed to all but administrators meanwhile.
+		next.InUse = prev.InUse
+	}
 	label := "Building the index without the folders' permissions"
 	if on {
 		label = "Building the index with the library's permissions"

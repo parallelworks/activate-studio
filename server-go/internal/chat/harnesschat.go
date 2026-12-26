@@ -418,6 +418,9 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 		if in := m.mcpInstructions(m.harnessTools(r), true, true); in != "" {
 			b.WriteString(in + "\nSave the files you make in your workspace; the person opens them in the Studio.\n\n")
 		}
+		if note := strings.TrimSpace(sessionClosedNote(r)); note != "" {
+			b.WriteString(note + "\n\n")
+		}
 	}
 	if scope != link.ScopeNote {
 		if scope == "" {

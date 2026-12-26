@@ -334,12 +334,12 @@ function SignInToChat({ place, saidBelow }: { place: string; saidBelow: boolean 
 const SIGN_IN_BODY = 'Sign in to chat. Each chat belongs to the person who started it.'
 const SIGN_IN_ELSEWHERE = 'Open this Studio from ACTIVATE to sign in.'
 
-/** active: the chat is the view on screen. Find in the transcript listens
- *  for ⌘F / Ctrl+F on the whole page, so a hidden chat leaves the key to
- *  the view that is showing. */
 /** What the Scope menu says of a chat that reads no library. */
 const NO_LIBRARY_SAID = "No library: the shared library, your only one, is left out of this chat while it follows its folders' permissions (Preview)."
 
+/** active: the chat is the view on screen. Find in the transcript listens
+ *  for ⌘F / Ctrl+F on the whole page, so a hidden chat leaves the key to
+ *  the view that is showing. */
 export function ChatView({ active = true }: { active?: boolean } = {}) {
   useState(unmarkKeptModel)
   // The open conversation lives in the URL, so a refresh (or a shared link)

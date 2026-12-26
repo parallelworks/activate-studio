@@ -35,7 +35,13 @@ type IndexAccess struct {
 	Pending string `json:"pending,omitempty"`
 	// At and By are when it was last changed, and who did.
 	At string `json:"at,omitempty"`
-	By string `json:"by,omitempty"`
+	// InUse is when the first start to put it in use began, once it was
+	// turned on: a chat begun before may hold what the shared library gave
+	// as it was then. It stays while the setting stays on (built again,
+	// moved, checked again) and is "" while off and until a start puts it
+	// in use.
+	InUse string `json:"inUse,omitempty"`
+	By    string `json:"by,omitempty"`
 	// ByID is the account of who turned it on, whose reading is checked
 	// again once its tree is in use.
 	ByID string `json:"byId,omitempty"`

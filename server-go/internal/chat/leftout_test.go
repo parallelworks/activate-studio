@@ -96,9 +96,13 @@ func newClosedBed(t *testing.T) *closedBed {
 	return b
 }
 
-// turnedOn is the setting on since at.
+// turnedOn is the setting in use since at: the start that put it in use
+// began then, so this one began then or after.
 func (b *closedBed) turnedOn(at time.Time) {
-	b.m.A.Cfg.IndexInUse.Choice.At = at.UTC().Format(time.RFC3339Nano)
+	b.m.A.SetFolderInUse(at.UTC().Format(time.RFC3339Nano))
+	if at.After(b.m.startedAt) {
+		b.m.startedAt = at
+	}
 	b.m.A.SetFolderState(app.FoldersOn)
 }
 
@@ -373,7 +377,8 @@ func TestAMessageAboutTheSharedLibraryAloneIsRefused(t *testing.T) {
 // may hold what the shared library gave it then, in its history and in a
 // piko session's own: its next message is refused, saying to start a new
 // chat, its words kept, and nothing reaches the model. A chat made since
-// goes on. Not known when the setting was turned on counts as before.
+// goes on. Not known when the permissions came into use, a chat begun
+// since this start goes on, and one begun before is told that.
 func TestAChatFromBeforeDoesNotGoOn(t *testing.T) {
 	b := newClosedBed(t)
 	old := b.chat()
@@ -392,12 +397,18 @@ func TestAChatFromBeforeDoesNotGoOn(t *testing.T) {
 	if st != 200 || !strings.Contains(sse, "Answered.") {
 		t.Errorf("a chat made since: %d %s", st, sse)
 	}
-	b.m.A.Cfg.IndexInUse.Choice.At = ""
-	if why := b.m.fromBefore(b.closedReq(), b.m.Conv.Get(fresh)); why != chatFromBefore {
-		t.Errorf("not known when: %q", why)
+	b.m.A.SetFolderInUse("")
+	if why := b.m.fromBefore(b.closedReq(), b.m.Conv.Get(fresh)); why != "" {
+		t.Errorf("not known when, a chat begun since this start: %q", why)
 	}
-	if why := b.m.sessionFromBefore(b.closedReq(), time.Now().UTC().Format(time.RFC3339Nano)); why != sessionFromBeforeSaid {
-		t.Errorf("a session, not known when: %q", why)
+	if why := b.m.fromBefore(b.closedReq(), b.m.Conv.Get(old)); why != chatNotKnownSince {
+		t.Errorf("not known when, a chat begun before this start: %q", why)
+	}
+	if why := b.m.sessionFromBefore(b.closedReq(), time.Now().UTC().Format(time.RFC3339Nano)); why != "" {
+		t.Errorf("a session made since this start, not known when: %q", why)
+	}
+	if why := b.m.sessionFromBefore(b.closedReq(), time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)); why != sessionNotKnownSince {
+		t.Errorf("a session made before this start, not known when: %q", why)
 	}
 	b.turnedOn(time.Now().Add(-time.Minute))
 	if why := b.m.sessionFromBefore(b.closedReq(), time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)); why != sessionFromBeforeSaid {
@@ -432,6 +443,104 @@ func TestWhileNotKnownAChatGoesOnClosed(t *testing.T) {
 	b.everything(t, conv, sse)
 	if st, body := b.send(t, "/api/chat/stream", message(conv, "What is here?", map[string]any{"library": "kb"})); st != 403 || !strings.Contains(body, "Only administrators") {
 		t.Errorf("the shared library alone: %d %s", st, body)
+	}
+}
+
+// TestNotKnownWithNoRecordOfWhenAChatBegunSinceGoesOn: not known, the
+// choice's record unread and its at missing, nothing says when the
+// permissions came into use. A chat begun since this start goes on closed,
+// and a new one too; one begun before is told that whether the library
+// followed its folders' permissions then is not known, never that it began
+// before they did.
+func TestNotKnownWithNoRecordOfWhenAChatBegunSinceGoesOn(t *testing.T) {
+	b := newClosedBed(t)
+	old := b.chat()
+	time.Sleep(5 * time.Millisecond)
+	b.m.startedAt = time.Now().Truncate(time.Millisecond)
+	b.m.A.SetFolderInUse("")
+	b.m.A.Cfg.IndexInUse.Choice = config.IndexAccess{}
+	b.m.A.SetFolderState(app.FoldersNotKnown)
+	for _, conv := range []string{b.chat(), b.chat()} {
+		b.gw.load([]reply{text("Answered.")})
+		st, sse := b.send(t, "/api/chat/stream", message(conv, "And the budgets?", map[string]any{"library": "desktop"}))
+		if st != 200 || !strings.Contains(sse, "Answered.") {
+			t.Errorf("a chat begun since this start: %d %s", st, sse)
+		}
+	}
+	st, sse := b.send(t, "/api/chat/stream", message(old, "And the budgets?", map[string]any{"library": "desktop"}))
+	if st != 200 || !strings.Contains(sse, chatNotKnownSince) || strings.Contains(sse, chatFromBefore) {
+		t.Errorf("a chat begun before this start: %d %s", st, sse)
+	}
+}
+
+// TestTheAgentsToolsAreRefusedWhileClosed: sessions and tasks delegated
+// before may work in the shared library's folders, so their lists, their
+// results and what moves them on are refused on a closed call, an
+// administrator's too, as agent_status is; with the setting off they run.
+func TestTheAgentsToolsAreRefusedWhileClosed(t *testing.T) {
+	b := newClosedBed(t)
+	for _, name := range []string{"task_status", "agent_sessions", "agent_steer", "agent_goal", "agent_approve", "agent_status"} {
+		args := map[string]any{"id": "t1", "session": "s1", "site": "local", "text": "go on"}
+		for _, who := range []string{"ada", "boss"} {
+			r := auth.WithUser(httptest.NewRequest("POST", "/api/chat/stream", nil), &auth.User{ID: who, Username: who})
+			r = r.WithContext(foldergate.Close(r.Context(), &foldergate.Refusal{Status: 403, Reason: "closed"}))
+			out := b.m.folderRefusal(r, name, args, ToolCtx{Library: []string{"desktop"}}, false, false)
+			if out == nil || !strings.Contains(out.Result, "Not available while the shared library follows its folders' permissions (Preview)") {
+				t.Errorf("%s, %s: %+v", name, who, out)
+			}
+		}
+	}
+	b.m.A.SetFolderState(app.FoldersOff)
+	if out := b.m.folderRefusal(b.closedReq(), "task_status", map[string]any{"id": "t1"}, ToolCtx{}, false, false); out != nil {
+		t.Errorf("with the setting off: %+v", out)
+	}
+}
+
+// TestPikoIsToldInItsInstructionsNotInThePersonsMessage: a piko session
+// made for a closed chat is told in its own instructions that the shared
+// library is left out (sessionClosedNote, in pwcodeSession's prompt, a
+// relayed session's instructions and a harness's first message), as it
+// stays for the session's life; what goes with the person's message says
+// only a scope the person set, as before, less the shared library. (On a
+// Studio with sign-in only, where piko works in the person's own folder:
+// the bed's walk shows the message as the person wrote it.)
+func TestPikoIsToldInItsInstructionsNotInThePersonsMessage(t *testing.T) {
+	b := newClosedBed(t)
+	none := withNoLibrary(b.closedReq(), []string{noLibrary})
+	if got := sessionClosedNote(none); got != "\n\n"+noLibrarySaid {
+		t.Errorf("no library: %q", got)
+	}
+	if got := sessionClosedNote(b.closedReq()); got != "\n\n"+sharedLeftOutSaid {
+		t.Errorf("other libraries: %q", got)
+	}
+	if got := sessionClosedNote(httptest.NewRequest("POST", "/", nil)); got != "" {
+		t.Errorf("not closed: %q", got)
+	}
+	said := func(r *http.Request, body map[string]any) string {
+		raw, _ := json.Marshal(body)
+		var sb streamBody
+		json.Unmarshal(raw, &sb)
+		var l conversations.PWCodeLink
+		return b.m.pwScope(r, &sb, &l)
+	}
+	for _, body := range []map[string]any{{}, {"library": nil}, {"library": "all"}} {
+		if got := said(none, body); got != "" {
+			t.Errorf("%v: said with the message: %q", body, got)
+		}
+	}
+	if got := said(b.closedReq(), map[string]any{"labelScope": []any{"finance"}}); !strings.Contains(got, "labeled: finance") || strings.Contains(got, "folders' permissions") {
+		t.Errorf("a label scope: %q", got)
+	}
+	if got := saidScope(b.closedReq(), []string{"kb", "desktop", "other"}); !slices.Equal(got, []string{"desktop", "other"}) {
+		t.Errorf("the shared library among others: %v", got)
+	}
+	for _, scope := range [][]string{nil, {"all"}} {
+		if got := saidScope(b.closedReq(), scope); !slices.Equal(got, scope) {
+			t.Errorf("%v: %v", scope, got)
+		}
+	}
+	if got := saidScope(httptest.NewRequest("POST", "/", nil), []string{"kb", "desktop"}); !slices.Equal(got, []string{"kb", "desktop"}) {
+		t.Errorf("not closed, as before: %v", got)
 	}
 }
 
@@ -631,7 +740,7 @@ func TestContinueRefusesASessionFromBeforeWhileClosed(t *testing.T) {
 	lastTestServer.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(foldergate.Close(r.Context(), &foldergate.Refusal{Status: 403, Reason: "closed"})))
 	})
-	m.A.Cfg.IndexInUse.Choice.At = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	m.A.SetFolderInUse(time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano))
 	m.A.SetFolderState(app.FoldersOn)
 	code, out, _ := send(t, http.MethodPost, base+"/api/chat/pwcode/continue", `{"machine":"m1","session":"s1","confirmed":true}`)
 	if code != 409 || !strings.Contains(mustJSON(out), sessionFromBeforeSaid) || f.attached != 0 {

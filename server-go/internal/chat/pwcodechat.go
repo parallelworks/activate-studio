@@ -1063,7 +1063,7 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 		}
 	}
 	m.studioSection(ctx, r, t, tools)
-	prompt := m.pwcodePrompt(tools, m.folderKind(r, t), true) + m.pickedPersonaPrompt(t)
+	prompt := m.pwcodePrompt(tools, m.folderKind(r, t), true) + m.pickedPersonaPrompt(t) + sessionClosedNote(r)
 	// Where nobody chose a mode, the Studio's own machine starts in the
 	// default its composer shows; another machine holds a session to its
 	// own ceiling.

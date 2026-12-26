@@ -343,7 +343,8 @@ func (m *Module) relayInstructions(r *http.Request) string {
 		other = " Tools named " + studioToolPrefix + " here are another Studio's: use them only where the person asks for that one."
 	}
 	return relayInstructionsHead + m.pwcodePromptFor(entry, m.personTools(r, m.personCtx(r)), folderElsewhere, false) + other +
-		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If piko says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it."
+		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If piko says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it." +
+		sessionClosedNote(r)
 }
 
 // sessionPage is a session's page in PW Code on the web.

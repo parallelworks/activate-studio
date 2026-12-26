@@ -416,10 +416,10 @@ func (m *Module) pwScope(r *http.Request, body *streamBody, link *conversations.
 		slices.Sort(on)
 		link.Tools = &on
 	}
-	// Where the shared library is closed to the person, the session is
-	// told what is left (leftout.go).
-	scope := m.leftOut(r, library)
-	return strings.TrimSpace(scopeSaid(scope, labels) + leftOutNote(r, scope))
+	// Where the shared library is closed to the person, the session's own
+	// instructions say so (sessionClosedNote): the scope said here is the
+	// person's choice, as they made it, less the shared library.
+	return scopeSaid(saidScope(r, library), labels)
 }
 
 // scopeSaid is what a session is told of the chat's scope, or "".

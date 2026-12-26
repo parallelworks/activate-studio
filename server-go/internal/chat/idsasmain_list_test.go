@@ -11,9 +11,14 @@ import (
 // toolsAsMainLeftOut are the tools that reach a library and are not in
 // testdata/ids-as-main/tools.txt, with why.
 var toolsAsMainLeftOut = map[string]string{
-	"start_agent":  "starts an agent on a computer, which needs a platform; takes no library",
-	"agent_status": "reads a started agent's state, which needs a platform; takes no library",
-	"studio_docs":  "reads docs/HELP.md, which every change people see edits; takes no library",
+	"start_agent":    "starts an agent on a computer, which needs a platform; takes no library",
+	"agent_status":   "reads a started agent's state, which needs a platform; takes no library",
+	"agent_sessions": "lists started agents' sessions, which needs a platform; takes no library",
+	"agent_steer":    "steers a started agent's session, which needs a platform; takes no library",
+	"agent_goal":     "sets a started agent's goal, which needs a platform; takes no library",
+	"agent_approve":  "answers a started agent's approval, which needs a platform; takes no library",
+	"task_status":    "reads a delegated task's state, which needs a platform; takes no library",
+	"studio_docs":    "reads docs/HELP.md, which every change people see edits; takes no library",
 }
 
 // TestToolIDsAsMainCoversEveryTool: TestToolLibraryIDsAnswerAsBefore calls
