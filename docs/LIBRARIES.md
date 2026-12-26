@@ -497,7 +497,7 @@ The build, the sync and their passes leave out the folders named in the
 library's own `INDEX_BASE/libraries/<id>/skip-dirs.txt`, and read no file
 of a type in `skip-types.txt` beside it. Each follows the main folder's
 list until someone changes it, and a changed list stays as it was made
-(CUSTOMIZATION.md, "Folders left out of the index"). Each line the build
+(DEPLOY.md, "Folders left out of the index"). Each line the build
 and its passes write in the index log carries the library's id,
 `[12 folder library=<id>]` or `[library=<id>]`, so **View log** on its
 card (`GET /api/libraries/<id>/log`) shows its lines alone, and

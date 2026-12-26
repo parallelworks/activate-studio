@@ -693,7 +693,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               {!setupAvailable && !locked && (
                 <p className="muted view-sub">
                   Saved settings override the deployment's environment defaults and live beside the index, not in the
-                  repository. Model credentials stay in the environment (see docs/CUSTOMIZATION.md).
+                  repository. Model credentials stay in the environment (see docs/DEPLOY.md).
                 </p>
               )}
               {unreadNote && <Callout tone="warning">{unreadNote}</Callout>}

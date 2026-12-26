@@ -26,10 +26,9 @@ These are the guides for using, running and building the app. The app's Help pag
 
 | Document | Covers |
 |---|---|
-| [Deploying](DEPLOY.md) | running it on ACTIVATE, in a container, or as a plain server, and connecting models |
+| [Deploying](DEPLOY.md) | running it on ACTIVATE, in a container, or as a plain server; connecting models; settings, branding, sign-in and the assistant's tools |
 | [Several people](MULTI-USER.md) | several people on one deployment |
 | [Access control](ACCESS-CONTROL.md) | who can find what: GUFI and the file system's permissions, deploying for user and group access, and an administrator's index |
-| [Customization](CUSTOMIZATION.md) | settings, branding, identity, the help text, and the assistant's tools |
 
 ## How it is built
 
