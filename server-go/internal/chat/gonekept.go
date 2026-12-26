@@ -79,7 +79,7 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 	if _, isResume := body.Resume.(map[string]any); isResume {
 		return false
 	}
-	_, own, _ := sentWith(body.Messages)
+	before, own, _ := sentWith(body.Messages)
 	if strings.TrimSpace(own.content) == "" && len(own.attached) == 0 {
 		return false
 	}
@@ -87,7 +87,26 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 	if ownID == "" {
 		ownID = conversations.UUID()
 	}
-	files, missing := m.readableAttachments(r, own.attached)
+	own.id = ownID
+	// The messages queued while a reply was written, which the page sends
+	// before its own in the same turn, each with an id of its own: they
+	// were just typed too. One from the page's history comes with no id
+	// of its own, and stays out.
+	var turn []sentMessage
+	for _, s := range before {
+		if s.id != "" && s.id != ownID {
+			turn = append(turn, s)
+		}
+	}
+	retryOf := deref(body.RetryOf)
+	turn = append(turn, own)
+	files := make([][]string, len(turn))
+	var missing []string
+	for i, s := range turn {
+		var gone []string
+		files[i], gone = m.readableAttachments(r, s.attached)
+		missing = append(missing, gone...)
+	}
 	said, why := goneKeptSaid, goneKeptWhy
 	if len(missing) > 0 {
 		gone := "The file " + missing[0] + " is not there."
@@ -109,18 +128,40 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 		c = m.Conv.Create(nil, u.Username)
 		m.gone.put(key, c.ID)
 	}
-	retryOf := deref(body.RetryOf)
-	// Sent again, or a Retry of a message kept there: it is there once.
-	there := slices.ContainsFunc(c.Messages, func(x conversations.Message) bool {
-		return x.ID == ownID || retryOf != "" && x.ID == retryOf
-	})
-	if !there {
-		var parent *string
-		if n := len(c.Messages); n > 0 {
-			parent = &c.Messages[n-1].ID
+	has := func(id string) bool {
+		return slices.ContainsFunc(c.Messages, func(x conversations.Message) bool { return x.ID == id })
+	}
+	// A Retry of a message kept there stands for it: its copy is not added.
+	retried := retryOf != "" && !has(ownID) && has(retryOf)
+	// The first one kept has no parent; each after it follows the last.
+	var last *string
+	if n := len(c.Messages); n > 0 {
+		last = &c.Messages[n-1].ID
+	}
+	var kept []string
+	for i, s := range turn {
+		isOwn := i == len(turn)-1
+		if isOwn && retried {
+			break
 		}
-		m.Conv.RecordUserTurnWith(c.ID, ownID, own.content, parent, u.Username, m.attachmentRefs(r, files))
-		m.markRefused(c.ID, ownID, nil, why, false)
+		// One there already is not added again; where nothing answered it,
+		// the words and files sent now take its place (RecordUserTurnWith).
+		there := has(s.id)
+		m.Conv.RecordUserTurnWith(c.ID, s.id, s.content, last, u.Username, m.attachmentRefs(r, files[i]))
+		if !there {
+			last = &turn[i].id
+		}
+		if !isOwn {
+			kept = append(kept, s.id)
+		}
+	}
+	if !retried {
+		// Not sent, in the turn of its own message, which says why.
+		m.markRefused(c.ID, ownID, kept, why, false)
+	} else {
+		for _, k := range kept {
+			m.Conv.MarkUnsentIn(c.ID, k, retryOf)
+		}
 	}
 	if m.Conv.InMemoryOnly() {
 		said = strings.Replace(said, goneKeptSaid, goneHeldSaid, 1)

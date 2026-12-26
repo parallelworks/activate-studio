@@ -389,3 +389,96 @@ func forgetKept(t *testing.T, m *Module, who, text string) {
 	}
 	m.Conv.Delete(ids, func(*conversations.Conversation) bool { return true })
 }
+
+// sendTurn is a turn of who's to chat id with these messages, as the page
+// sends it, the last being its own.
+func (b *goneBed) sendTurn(who, id, msgID string, msgs []any) (int, goneAnswer, string) {
+	b.t.Helper()
+	raw, _ := json.Marshal(map[string]any{"conversationId": id, "userMessageId": msgID, "model": "m", "engine": "studio", "messages": msgs})
+	r := httptest.NewRequest("POST", "/api/chat/stream", strings.NewReader(string(raw)))
+	r.Header.Set("Content-Type", "application/json")
+	r = auth.WithUser(r, &auth.User{ID: who, Username: who})
+	return b.serve(r)
+}
+
+// TestMessagesQueuedWithTheLastAreKeptWithIt: the messages queued while a
+// reply was written, which the page sends before its own in the same turn,
+// are kept in the new chat in order, each once and not sent, in that turn,
+// with their files under the same rule; one from the page's history (no
+// id of its own) stays out, though nothing answered it.
+func TestMessagesQueuedWithTheLastAreKeptWithIt(t *testing.T) {
+	b := newGoneBed(t)
+	up := filepath.Join(b.m.A.Cfg.KBRoot, attachDir)
+	if err := os.MkdirAll(up, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(up, "plan.txt"), []byte("the plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	here := encodeAttachID(attachDir + "/plan.txt")
+	gone := encodeAttachID(attachDir + "/notes.txt")
+	msgs := []any{
+		map[string]any{"role": "assistant", "content": "EARLIER-ANSWER", "id": "e0"},
+		map[string]any{"role": "user", "content": "HISTORY-UNANSWERED", "history_id": "h1"},
+		map[string]any{"role": "user", "content": "queued one", "id": "q1", "parent_id": nil, "attachment_ids": []string{here}},
+		map[string]any{"role": "user", "content": "queued two", "id": "q2", "parent_id": "q1", "attachment_ids": []string{gone}},
+		map[string]any{"role": "user", "content": "the last", "id": "u1"},
+	}
+	_, a, raw := b.sendTurn("ada", goneID, "u1", msgs)
+	_, again, _ := b.sendTurn("ada", goneID, "u1", msgs)
+	if a.KeptIn == "" || again.KeptIn != a.KeptIn || a.Error != goneKeptSaid+" The file notes.txt is not there." {
+		t.Fatalf("answered %s, then kept in %q", raw, again.KeptIn)
+	}
+	if got := b.userTexts(a.KeptIn); strings.Join(got, "|") != "queued one|queued two|the last" {
+		t.Fatalf("the new chat holds %q", got)
+	}
+	if n := len(b.chatsOf("ada")); n != 1 {
+		t.Errorf("ada has %d chats", n)
+	}
+	c := b.m.Conv.Get(a.KeptIn)
+	want := []struct {
+		id, parent, refused string
+		file                bool
+	}{
+		{"q1", "", "", true},
+		{"q2", "q1", "", false},
+		{"u1", "q2", goneKeptWhy + " The file notes.txt is not there.", false},
+	}
+	for i, w := range want {
+		x := c.Messages[i]
+		if x.ID != w.id || deref(x.ParentID) != w.parent || !x.Unsent || x.UnsentIn != "u1" || x.Refused != w.refused {
+			t.Errorf("message %d is kept as %+v", i, x)
+		}
+		if has := strings.Contains(string(x.Attachments), here); has != w.file || strings.Contains(string(x.Attachments), gone) {
+			t.Errorf("message %d keeps %s", i, x.Attachments)
+		}
+	}
+}
+
+// TestTheSameMessageWithOtherWordsTakesItsPlace: a message there already,
+// sent again with other words and files, is kept with those, as not sent
+// with why, where nothing answered it.
+func TestTheSameMessageWithOtherWordsTakesItsPlace(t *testing.T) {
+	b := newGoneBed(t)
+	up := filepath.Join(b.m.A.Cfg.KBRoot, attachDir)
+	if err := os.MkdirAll(up, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(up, "plan.txt"), []byte("the plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	here := encodeAttachID(attachDir + "/plan.txt")
+	_, a, _ := b.send("ada", goneID, "u1", "first words", nil, nil)
+	_, again, raw := b.send("ada", goneID, "u1", "other words", []string{here}, nil)
+	if a.KeptIn == "" || again.KeptIn != a.KeptIn || again.Error != goneKeptSaid {
+		t.Fatalf("answered %s", raw)
+	}
+	c := b.m.Conv.Get(a.KeptIn)
+	if c == nil || len(c.Messages) != 1 {
+		t.Fatalf("the new chat is %+v", c)
+	}
+	x := c.Messages[0]
+	if deref(x.Content) != "other words" || !strings.Contains(string(x.Attachments), here) || !x.Unsent || x.Refused != goneKeptWhy {
+		t.Errorf("the message is kept as %+v", x)
+	}
+}
