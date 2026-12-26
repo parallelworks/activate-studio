@@ -757,7 +757,7 @@ A session on another machine can search your libraries once its piko has this St
 - Where they can be added, the first session or chat there offers **Add the Studio's tools to** the machine, ticked, and the machine menu on the Code page has **Add**, **Check** and **Remove**.
 - A computer that connected itself to ACTIVATE shows a one-line command to run there instead.
 
-When a session there cannot reach the Studio, piko says why. How the tools reach a machine, and each message, are in [REFERENCE-CHAT.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-CHAT.md#code).
+When a session there cannot reach the Studio, piko says why. How the tools reach a machine, and each message, are in [REFERENCE-WORK.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-WORK.md#code).
 
 ### From other tools
 

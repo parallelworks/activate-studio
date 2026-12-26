@@ -4,7 +4,8 @@ The details behind the user guide ([`HELP.md`](HELP.md)): the exact rules at eac
 
 | File | Covers |
 |---|---|
-| [REFERENCE-CHAT.md](REFERENCE-CHAT.md) | the assistant, chats and piko, AI features, the external endpoints, Code, Agents, Workflows and the terminal |
+| [REFERENCE-CHAT.md](REFERENCE-CHAT.md) | the assistant, chats and piko, AI features and the external endpoints |
+| [REFERENCE-WORK.md](REFERENCE-WORK.md) | the Code page, delegated agents and the fleet, Workflows and desktops, and the terminal |
 | [REFERENCE-LIBRARY.md](REFERENCE-LIBRARY.md) | the Library, transfers, Search, what an open page reads, Query, Labels, Stats and History, adding material and indexing |
 | [REFERENCE-ACCOUNTS.md](REFERENCE-ACCOUNTS.md) | sign-in, accounts and model access, who can open the shared library, working offline, certificates and proxies |
 | [REFERENCE-APP.md](REFERENCE-APP.md) | getting around, the status panel, setup, the Getting started checklist, Settings, updates, the app shell and feature previews |
@@ -18,10 +19,10 @@ The details behind the user guide ([`HELP.md`](HELP.md)): the exact rules at eac
 | piko chats | [REFERENCE-CHAT.md](REFERENCE-CHAT.md#piko-chats) |
 | AI features | [REFERENCE-CHAT.md](REFERENCE-CHAT.md#ai-features) |
 | Using it from other tools | [REFERENCE-CHAT.md](REFERENCE-CHAT.md#using-it-from-other-tools) |
-| Code | [REFERENCE-CHAT.md](REFERENCE-CHAT.md#code) |
-| Agents | [REFERENCE-CHAT.md](REFERENCE-CHAT.md#agents) |
-| Workflows | [REFERENCE-CHAT.md](REFERENCE-CHAT.md#workflows) |
-| Terminal | [REFERENCE-CHAT.md](REFERENCE-CHAT.md#terminal) |
+| Code | [REFERENCE-WORK.md](REFERENCE-WORK.md#code) |
+| Agents | [REFERENCE-WORK.md](REFERENCE-WORK.md#agents) |
+| Workflows | [REFERENCE-WORK.md](REFERENCE-WORK.md#workflows) |
+| Terminal | [REFERENCE-WORK.md](REFERENCE-WORK.md#terminal) |
 | Library | [REFERENCE-LIBRARY.md](REFERENCE-LIBRARY.md#library) |
 | Transfers | [REFERENCE-LIBRARY.md](REFERENCE-LIBRARY.md#transfers) |
 | Search | [REFERENCE-LIBRARY.md](REFERENCE-LIBRARY.md#search) |
