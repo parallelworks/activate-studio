@@ -1051,7 +1051,7 @@ The Studio keeps its settings, lists of libraries, labels, saved queries, saved 
 - While the settings file cannot be read, what an administrator may have closed stays closed, such as AI features, the terminal and full query exports.
 - A file that is not JSON is first kept in the `unread` folder of the Studio's data folder, and a new one written. **Notices** says where the copy is and how to bring it back.
 
-Put the file right, such as its permissions, and it is read again; its notice goes by itself. The sign-in files are read again when the Studio restarts. Each file and what holds while it is out is in [REFERENCE-APP.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-APP.md#setup-and-the-sidebar).
+Put the file right, such as its permissions, and it is read again; its notice goes by itself. The sign-in files are read again when the Studio restarts. Each file and what holds while it is out is in [REFERENCE-APP.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-APP.md#files-the-studio-cannot-read).
 
 ## Updates for everyone
 
