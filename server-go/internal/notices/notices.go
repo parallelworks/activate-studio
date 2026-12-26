@@ -1,8 +1,9 @@
 // Package notices is what needs the person across the Studio: the chats
 // that wait on them or have a reply they have not seen, the Code page's
 // sessions and the standing agents that wait on them, delegated work that
-// ended, transfers that failed, library indexes that could not be built
-// and folders shared with them. The menu's marks, the chat list's marks and the Notices page all
+// ended, transfers that failed, library indexes that could not be built,
+// folders shared with them and files the Studio keeps that it could not
+// read. The menu's marks, the chat list's marks and the Notices page all
 // read one answer, GET /api/notices, which also carries the Code page's
 // listing, so none of them can disagree.
 //
@@ -23,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/fleet"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
@@ -32,7 +34,7 @@ type Item struct {
 	// dismissed comes back only when something else happens there.
 	ID string `json:"id"`
 	// Kind is where it is from: chat, code, fleet, delegated, transfer,
-	// library or share.
+	// library, share or unread (a file the Studio could not read).
 	Kind string `json:"kind"`
 	// What is waiting (it goes on when they answer), reply, note, finished,
 	// failed or shared.
@@ -117,6 +119,10 @@ type Sources struct {
 	Libraries    func(r *http.Request) []Library
 	// Shares is what is shared with them that they have not added, or nil.
 	Shares func(r *http.Request) (list []userlibs.SharedNew, looking bool)
+	// Unread is the files the Studio keeps that it could not read
+	// (unread.HeldFiles), and whether the person administers the Studio;
+	// or nil.
+	Unread func(r *http.Request) (list []unread.Held, admin bool)
 }
 
 // Library is a library whose index could not be built or updated.
@@ -298,6 +304,15 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 		}
 	}
 
+	if src.Unread != nil {
+		list, admin := src.Unread(r)
+		for _, h := range list {
+			if it, ok := heldItem(h, admin); ok {
+				items = append(items, it)
+			}
+		}
+	}
+
 	kept := map[string]bool{}
 	a.Items = []Item{}
 	for _, it := range items {
@@ -343,6 +358,21 @@ func shared(s userlibs.SharedNew) Item {
 	return Item{ID: "share:" + s.ID + ":" + s.Access, Kind: "share", What: "shared", Title: s.From + " shared " + label + " with " + with,
 		Text: can + " · " + s.Folder + " · " + s.System, At: s.At, Href: "#view=notices",
 		Share: &Share{ID: s.ID, From: s.From, Label: label, Folder: s.Folder, Site: s.Site, System: s.System, Group: s.Group, Access: s.Access}}
+}
+
+// heldItem is the notice of a file the Studio could not read: for an
+// administrator the file, why and what to do; for the others the one
+// sentence without the path, or none (ok false) where only administrators
+// are told.
+func heldItem(h unread.Held, admin bool) (Item, bool) {
+	text := h.Others
+	if admin {
+		text = h.Admin
+	}
+	if text == "" {
+		return Item{}, false
+	}
+	return Item{ID: "unread:" + sum(h.File+"\n"+h.Why), Kind: "unread", What: "failed", Title: h.Title, Text: text, Href: "#view=notices"}, true
 }
 
 // Waits: a session as pw code lists it waits on its person (waiting.ts's

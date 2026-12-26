@@ -65,6 +65,8 @@ type Store struct {
 	// until it is moved aside, and those moved aside.
 	unread      []*unreadFile
 	lookedAside bool
+	// shown: the files not read are on the Notices page (tell).
+	shown bool
 	// anew is the chats of an id from a page made while a chats file was
 	// not read: the same chat begun anew, put together with it once read.
 	anew map[string]bool
@@ -146,6 +148,7 @@ func (s *Store) load() []*Conversation {
 		s.read(st)
 	}
 	s.readAside()
+	s.tell()
 	return s.all
 }
 

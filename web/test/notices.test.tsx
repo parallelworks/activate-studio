@@ -312,6 +312,23 @@ describe('the Notices page', () => {
   })
 })
 
+describe('a file the Studio could not read', () => {
+  it('says what could not be read and what to do, as a failure of the Studio, and dismisses', async () => {
+    const held = notice({ id: 'unread:abc', kind: 'unread', what: 'failed', title: 'The chats from before could not be read',
+      text: 'conversations.json in the Studio’s data folder could not be read (permission denied).', href: '#view=notices', nav: [] })
+    answer = { ...answer, items: [held] }
+    render(<><Reader /><NoticesView /></>)
+    const [row] = await screen.findAllByTestId('notice')
+    expect(row.dataset.kind).toBe('unread')
+    expect(row).toHaveTextContent('The chats from before could not be read')
+    expect(row).toHaveTextContent('could not be read (permission denied)')
+    expect(row).toHaveTextContent('Studio file')
+    fireEvent.click(within(row).getByRole('button', { name: 'Dismiss The chats from before could not be read' }))
+    expect(await screen.findByText('Nothing needs you')).toBeInTheDocument()
+    expect(asked('/api/notices/dismiss').at(-1)!.body).toEqual({ ids: [held.id] })
+  })
+})
+
 describe('a folder shared with the person', () => {
   it('says who shared what, where and for what, is added in one press, and dismisses', async () => {
     answer = { ...answer, items: [SHARED, GROUP] }

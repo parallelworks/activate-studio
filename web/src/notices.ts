@@ -18,7 +18,9 @@ import { watch, type Watch } from './live'
 
 export interface Notice {
   id: string
-  kind: 'chat' | 'code' | 'fleet' | 'delegated' | 'transfer' | 'library' | 'share'
+  /** unread: a file the Studio keeps that it could not read, for an
+   *  administrator with the file, why and what to do. */
+  kind: 'chat' | 'code' | 'fleet' | 'delegated' | 'transfer' | 'library' | 'share' | 'unread'
   what: 'waiting' | 'reply' | 'note' | 'finished' | 'failed' | 'shared'
   title: string
   text: string

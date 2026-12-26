@@ -62,6 +62,11 @@ type Guard struct {
 	// refused while it is there, as for one that cannot be read.
 	Refuse bool
 	Log    func(string)
+	// Title, Then and Others are the notice of the file not read on the
+	// Notices page (Show): its line ("<name> could not be read" where
+	// none), what holds until it is read, for administrators, and the one
+	// sentence for the others ("" where only administrators are told).
+	Title, Then, Others string
 
 	mu   sync.Mutex
 	bad  *apierr.Error
@@ -132,6 +137,7 @@ func (g *Guard) Good() {
 	defer g.mu.Unlock()
 	if g.bad != nil {
 		g.log(g.File + " reads again")
+		Show(g.File, nil)
 	}
 	g.bad, g.why, g.told = nil, "", ""
 }
@@ -155,10 +161,25 @@ func (g *Guard) unread(why string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.bad, g.why = apierr.New(http.StatusConflict, "%s", Refusal(g.name(), why)), why
+	Show(g.File, []Held{g.held(why)})
 	if g.told != why {
 		g.told = why
 		g.log(g.File + " could not be read: " + why + ". Nothing is written over it until it can be read")
 	}
+}
+
+// held is the notice of the file not read for why. Call with mu.
+func (g *Guard) held(why string) Held {
+	title := g.Title
+	if title == "" {
+		title = g.name() + " could not be read"
+	}
+	admin := g.name() + " in the Studio's data folder could not be read (" + why + "). "
+	if g.Then != "" {
+		admin += g.Then + " "
+	}
+	admin += "Make it readable by the Studio's account, or repair it; it is read again at the next try."
+	return Held{File: g.File, Why: why, Title: title, Admin: admin, Others: g.Others}
 }
 
 // Bad is the refusal while the file is not read, else nil.
@@ -249,6 +270,7 @@ func Read(indexBase, file string, refuse bool, kind func([]byte) bool) ([]byte, 
 	var ue *Error
 	if errors.As(Of(file, b, err, kind), &ue) && !ue.Content {
 		say(file, ue.Why+". Nothing is written over it until it can be read")
+		hold(indexBase, file, ue.Why, "Nothing is written over it until it can be read. Make it readable by the Studio's account; it is read again at the next try.")
 		return nil, refusal(indexBase, file, ue.Why)
 	}
 	empty := len(bytes.TrimSpace(b)) == 0
@@ -266,9 +288,11 @@ func Read(indexBase, file string, refuse bool, kind func([]byte) bool) ([]byte, 
 	}
 	if refuse {
 		say(file, why+". Nothing is written over it until it can be read")
+		hold(indexBase, file, why, "Nothing is written over it until it can be read. Repair it; it is read again at the next try.")
 		return nil, refusal(indexBase, file, why)
 	}
 	say(file, why+". It is left as it is, and kept aside when something is saved")
+	hold(indexBase, file, why, "It is left as it is, and counts as empty, until something is saved to it: then it is kept in the "+Dir+" folder of the Studio's data folder and a new one is written. Repair it before then to keep what is in it.")
 	return nil, &NotKind{refusal(indexBase, file, why).(*apierr.Error)}
 }
 
@@ -326,6 +350,7 @@ func MakeWay(indexBase, file string, kind func([]byte) bool, fault error) error 
 		return refusal(indexBase, file, ue.Why+", and it could not be moved aside: "+aerr.Error())
 	}
 	told.Delete(file)
+	Show(file, nil)
 	if Log != nil {
 		Log(file + " could not be read: " + ue.Why + ". It is kept as " + to + ", and a new one is written")
 	}
@@ -339,9 +364,24 @@ func ReadAgain(name string) string {
 }
 
 func readsAgain(file string) {
-	if _, was := told.LoadAndDelete(file); was && Log != nil {
-		Log(file + " reads again")
+	if _, was := told.LoadAndDelete(file); was {
+		Show(file, nil)
+		if Log != nil {
+			Log(file + " reads again")
+		}
 	}
+}
+
+// hold puts file, which Read could not read for why, on the Notices page
+// for administrators (Show): its name, why, and then, what holds until it
+// reads and what to do.
+func hold(indexBase, file, why, then string) {
+	n := name(indexBase, file)
+	where := n
+	if !filepath.IsAbs(n) {
+		where += " in the Studio's data folder"
+	}
+	Show(file, []Held{{File: file, Why: why, Title: filepath.Base(n) + " could not be read", Admin: where + " could not be read (" + why + "). " + then}})
 }
 
 // refusal names file in INDEX_BASE where it is there, else by its path.

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // A write never replaces a chats file whose content the Studio did not
@@ -60,7 +62,9 @@ func (s *Store) log(msg string) {
 // whyUnread is a read's failure in words: the error, or "not JSON".
 func whyUnread(readErr, jsonErr error) string {
 	if readErr != nil {
-		return readErr.Error()
+		// Without the path, which the log line and the notice name
+		// themselves.
+		return unread.Why(readErr)
 	}
 	return "not JSON (" + jsonErr.Error() + ")"
 }
@@ -339,6 +343,7 @@ func (s *Store) setAside(u *unreadFile) bool {
 			s.log("the chats file " + s.file + " could not be read (" + u.why + ") and could not be moved aside: " + err.Error() + ". Nothing is written over it: the chats of this run are kept in memory only, and are lost at a restart until it can be read or moved")
 		}
 		u.heldBack = true
+		s.tell()
 		return false
 	}
 	// The owner's part as it was (a file made unreadable stays so until a
@@ -349,6 +354,7 @@ func (s *Store) setAside(u *unreadFile) bool {
 		}
 	}
 	u.path, u.heldBack = to, false
+	s.tell()
 	s.log("the chats file " + s.file + " could not be read (" + u.why + "): it is kept as " + to + ", and the chats are written to a new file. Once it can be read, its chats are back")
 	return true
 }
@@ -373,4 +379,49 @@ func (s *Store) keptNotRead(kept map[string]keptEndpoint) {
 			kept[id] = e
 		}
 	}
+}
+
+// chatsTitle is the notice's line for a chats file not read.
+const chatsTitle = "The chats from before could not be read"
+
+// chatsOthers is the notice for the people who do not administer the
+// Studio: one sentence, without the path.
+const chatsOthers = "Chats from before could not be read; they come back by themselves once an administrator puts it right."
+
+// tell puts the chats files not read on the Notices page, for
+// administrators with the file, why and what to do, and for the others in
+// one sentence (unread.Show); none once all are read. Call with mu.
+func (s *Store) tell() {
+	if len(s.unread) == 0 && !s.shown {
+		return
+	}
+	var list []unread.Held
+	for _, u := range s.unread {
+		// One that reads, kept since not all of it is in memory or in the
+		// chats file, and one not tried yet, are not shown as not read.
+		if u.why == "" || strings.HasPrefix(u.why, "not all of it") {
+			continue
+		}
+		list = append(list, unread.Held{File: s.file, Why: u.why, Title: chatsTitle, Admin: s.heldText(u), Others: chatsOthers})
+	}
+	unread.Show(s.file, list)
+	s.shown = len(list) > 0
+}
+
+// heldText is the administrators' notice of u: the file, why, where it is
+// kept, and what to do.
+func (s *Store) heldText(u *unreadFile) string {
+	name := filepath.Base(s.file)
+	fix := "Make it readable by the Studio's account"
+	if strings.HasPrefix(u.why, "not JSON") {
+		fix = "Repair it as JSON"
+	}
+	switch {
+	case u.heldBack:
+		return name + " in the Studio's data folder could not be read (" + u.why + ") and could not be moved aside, so the chats begun since are kept only until the Studio stops. " + fix + ", and its chats come back by themselves."
+	case u.path == s.file:
+		return name + " in the Studio's data folder could not be read (" + u.why + "). It is not written over: before the next chat is saved it is moved into " + unreadDir + " beside it. " + fix + ", and its chats come back by themselves."
+	}
+	kept := unreadDir + "/" + filepath.Base(u.path)
+	return name + " in the Studio's data folder could not be read (" + u.why + "). It is kept as " + kept + " in the same folder, and new chats are saved as usual. " + fix + " there, and its chats come back by themselves."
 }

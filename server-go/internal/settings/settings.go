@@ -58,7 +58,10 @@ func Open(indexBase, kbRoot string, authEnabled bool, lookup func(string) (strin
 	env := func(k string) string { v, _ := lookup(k); return v }
 	file := filepath.Join(indexBase, "settings.json")
 	return &Store{file: file, env: env, lookup: lookup, kbRoot: kbRoot, authEnabled: authEnabled,
-		guard: &unread.Guard{IndexBase: indexBase, File: file, Refuse: true}}
+		guard: &unread.Guard{IndexBase: indexBase, File: file, Refuse: true,
+			Title:  "The Studio's settings could not be read",
+			Then:   "Until it can, nothing in Settings is saved, and on a Studio people sign in to, what an administrator may have turned off stays off.",
+			Others: "The Studio's settings could not be read, so some features may be off until an administrator puts it right."}}
 }
 
 // SetLog is where the store says that its file could not be read.
