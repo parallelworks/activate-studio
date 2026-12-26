@@ -1323,9 +1323,13 @@ func (s *bridgePrefStore) load() error {
 	if s.err = err; err != nil {
 		return err
 	}
-	all := map[string]map[string]bridgePref{}
+	var all map[string]map[string]bridgePref
 	if b != nil {
 		_ = json.Unmarshal(b, &all)
+	}
+	if all == nil {
+		// None, or a file holding null.
+		all = map[string]map[string]bridgePref{}
 	}
 	s.all = all
 	return nil

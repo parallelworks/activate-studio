@@ -134,14 +134,16 @@ func (s *store) file(owner string) string {
 }
 
 // with runs fn on owner's record, and writes it when fn changed it. The
-// first call for a person sets their baseline. asked: a change the person
-// made (seen, dismissed), not a listing.
+// first call for a person sets their baseline. dismiss: a dismissal, the
+// one change a person asks for; seen marks come with the page's reads.
 //
-// A record there that cannot be read is not written over: fn runs on one
-// begun now, a change is refused, and it is read again at the next try.
-// One not JSON counts as none, and is kept aside (unread.MakeWay) only
-// before a change the person makes is written.
-func (s *store) with(owner string, now time.Time, asked bool, fn func(r *record)) error {
+// A record there that cannot be read, or is not JSON, is not written over
+// and not moved by a read or a seen: one begun in memory stands for it,
+// and the file is read again at each call. Once it reads, it takes the
+// place of the one in memory, with what was seen meanwhile put into it.
+// A dismissal is refused while the file cannot be read; one not JSON is
+// kept aside (unread.MakeWay) before a dismissal is written.
+func (s *store) with(owner string, now time.Time, dismiss bool, fn func(r *record)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rec == nil {
@@ -149,31 +151,36 @@ func (s *store) with(owner string, now time.Time, asked bool, fn func(r *record)
 	}
 	file := s.file(owner)
 	r := s.rec[owner]
-	if r == nil {
+	if r == nil || r.fault != nil {
 		b, err := unread.Read(filepath.Dir(s.dir), file, false, isRecord)
-		if unread.Refuses(err) {
-			fn(&record{Baseline: iso(now)})
-			if asked {
-				return err
+		switch {
+		case err == nil:
+			read := &record{}
+			if b != nil {
+				_ = json.Unmarshal(b, read)
 			}
-			return nil
-		}
-		r = &record{fault: err}
-		if b != nil {
-			_ = json.Unmarshal(b, r)
+			if r != nil {
+				read.takeSeen(r)
+			}
+			r = read
+		case r == nil:
+			r = &record{fault: err}
+		default:
+			r.fault = err
 		}
 		s.rec[owner] = r
+	}
+	if dismiss && unread.Refuses(r.fault) {
+		return r.fault
 	}
 	if parse(r.Baseline).IsZero() {
 		r.Baseline, r.changed = iso(now), true
 	}
 	fn(r)
-	if !r.changed || (r.fault != nil && !asked) {
+	if !r.changed || (r.fault != nil && !dismiss) {
 		return nil
 	}
 	if err := unread.MakeWay(filepath.Dir(s.dir), file, isRecord, r.fault); err != nil {
-		// Readable again, or still not: read again at the next try.
-		delete(s.rec, owner)
 		return err
 	}
 	r.fault = nil
@@ -201,6 +208,27 @@ func (s *store) with(owner string, now time.Time, asked bool, fn func(r *record)
 	}
 	r.changed = false
 	return nil
+}
+
+// takeSeen puts into r what was seen in mem, a record begun in memory
+// while the file did not read, and the first times it listed.
+func (r *record) takeSeen(mem *record) {
+	for id, seen := range mem.Seen {
+		if r.Seen == nil {
+			r.Seen = map[string]seenReply{}
+		}
+		if r.Seen[id] != seen {
+			r.Seen[id], r.changed = seen, true
+		}
+	}
+	for id, at := range mem.First {
+		if _, ok := r.First[id]; !ok {
+			if r.First == nil {
+				r.First = map[string]string{}
+			}
+			r.First[id], r.changed = at, true
+		}
+	}
 }
 
 // isRecord is whether b is a person's record.

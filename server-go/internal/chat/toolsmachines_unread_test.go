@@ -75,3 +75,16 @@ func TestToolsAreNotAddedWhileTheirRecordIsNotRead(t *testing.T) {
 		}
 	}
 }
+
+// A record holding null is none: the first choice is kept.
+func TestToolsMachinesHoldingNullIsNone(t *testing.T) {
+	m := bridgeStudio(t)
+	file := filepath.Join(m.A.Cfg.IndexBase, "studio-tools-machines.json")
+	os.WriteFile(file, []byte("null"), 0o600)
+	if err := m.bridgePrefs().set("bob", "m1", bridgePref{Add: true}); err != nil {
+		t.Fatal(err)
+	}
+	if p := m.bridgePrefs().get("bob", "m1"); !p.Add {
+		t.Errorf("%+v", p)
+	}
+}

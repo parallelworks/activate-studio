@@ -61,7 +61,7 @@ func (s *Service) Routes(mux *http.ServeMux, a *app.App) {
 		})
 	}
 	mux.HandleFunc("GET /api/notices", h(func(r *http.Request, owner string) (any, error) {
-		return s.answer(r, owner, nil)
+		return s.answer(r, owner, false, nil)
 	}))
 	mux.HandleFunc("POST /api/notices/seen", h(func(r *http.Request, owner string) (any, error) {
 		var b struct {
@@ -112,11 +112,12 @@ func (s *Service) owner(r *http.Request) (string, error) {
 
 // answer reads the sources with nothing locked (the listing is a request
 // to the platform), then settles them against the person's record.
-func (s *Service) answer(r *http.Request, owner string, change func(rec *record, now time.Time)) (Answer, error) {
+// dismiss: change is a dismissal the person asked for (store.with).
+func (s *Service) answer(r *http.Request, owner string, dismiss bool, change func(rec *record, now time.Time)) (Answer, error) {
 	src := read(r, s.Src)
 	var out Answer
 	now := s.now()
-	err := s.store.with(owner, now, change != nil, func(rec *record) {
+	err := s.store.with(owner, now, dismiss, func(rec *record) {
 		if change != nil {
 			change(rec, now)
 		}
@@ -171,7 +172,7 @@ func (s *Service) seen(r *http.Request, owner string, conversations []string, se
 		return Answer{}, apierr.New(400, "too many conversations")
 	}
 	chats := s.Src.Chats(r)
-	return s.answer(r, owner, func(rec *record, now time.Time) {
+	return s.answer(r, owner, false, func(rec *record, now time.Time) {
 		for _, c := range chats {
 			if contains(conversations, c.ID) {
 				rec.see(c)
@@ -196,7 +197,7 @@ func (s *Service) dismiss(r *http.Request, owner string, ids []string) (Answer, 
 			s.Src.TransferSeen(r, t)
 		}
 	}
-	return s.answer(r, owner, func(rec *record, now time.Time) {
+	return s.answer(r, owner, true, func(rec *record, now time.Time) {
 		for _, id := range ids {
 			if len(id) > 2000 {
 				continue

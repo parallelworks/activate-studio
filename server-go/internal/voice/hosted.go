@@ -190,7 +190,7 @@ func (h *hosted) said(why string) {
 		// On the Notices page for administrators, looked at again with
 		// the next read.
 		unread.Show(h.file, []unread.Held{{File: h.file, Why: why, Title: "voice-run.json could not be read",
-			Admin: "voice-run.json in the Studio's data folder, the record of the voice service's run, could not be read (" + why + "). Until it can, the Studio cannot tell whether a run goes on, so no run is started, stopped or removed. Make it readable by the Studio's account, or repair it; it is read again at the next try.",
+			Admin: "voice-run.json in the Studio's data folder, the record of the voice service's run, could not be read (" + why + "). Until it can, the Studio cannot tell whether a run goes on, so no run is started, stopped or removed. Make it readable by the Studio's account, or repair it; or, once you are sure on ACTIVATE that no run of the voice service goes on, remove the file. It is read again at the next try.",
 			Again: func() { h.record() }}})
 	}
 	if unread.Log != nil {
@@ -205,7 +205,7 @@ func (h *hosted) said(why string) {
 // cannotTell is the refusal of what needs the record when it is not read:
 // did, what was not done, and why the Studio cannot tell.
 func cannotTell(did string, err error) error {
-	return refused(did + ": voice-run.json in the Studio's data folder, the record of the voice service's run, could not be read (" + err.Error() + "), so the Studio cannot tell whether a run goes on. An administrator can make it readable by the Studio's account, or repair it, and it is read again at the next try.")
+	return refused(did + ": voice-run.json in the Studio's data folder, the record of the voice service's run, could not be read (" + err.Error() + "), so the Studio cannot tell whether a run goes on. An administrator can make it readable by the Studio's account, or repair it; or, once it is sure on ACTIVATE that no run of the voice service goes on, remove the file. It is read again at the next try.")
 }
 
 func (h *hosted) save(r voiceRun) error {
