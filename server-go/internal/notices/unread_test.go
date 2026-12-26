@@ -111,3 +111,18 @@ func TestFilesNotReadNamesAndDismissals(t *testing.T) {
 		t.Errorf("the same fault again, another: %+v", got)
 	}
 }
+
+// A file several stores hold (one all indexes read, held by the main index
+// and by each library) is one row, as the first holds it.
+func TestAFileHeldTwiceIsListedOnce(t *testing.T) {
+	s := newStudio(t, true)
+	shared := unread.Held{File: "/data/indexing.json", Why: "/data/indexing.json cannot be read (permission denied)", Title: "indexing.json could not be read", Admin: "nothing is indexed"}
+	lib := shared
+	lib.Title = "Library Share: indexing.json could not be read"
+	s.held = []unread.Held{shared, lib, lib, heldSecret}
+	s.admins = map[string]bool{"ann": true}
+	got := unreadItems(s.read("ann"))
+	if len(got) != 2 || got[0].Title != shared.Title || got[1].Text != heldSecret.Admin {
+		t.Fatalf("%+v", got)
+	}
+}

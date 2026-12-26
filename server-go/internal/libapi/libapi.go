@@ -100,6 +100,11 @@ func Register(mux *http.ServeMux, a *app.App) {
 	users.OnRemoved(func(root string) { kb.ForgetRemoteStats(a.Cfg.IndexBase, root) })
 	kb.LoadRemoteStats(a.Cfg.IndexBase)
 	s.Reg.OnRemoved(func(id string) { kb.LinkStore().DropLibrary("", id) })
+	s.Reg.OnRemoved(func(id string) {
+		if s.builds != nil {
+			s.builds.forgetUnread(id)
+		}
+	})
 	a.Providers.Libraries = func(r *http.Request, kbLabel, viewer string) ([]json.RawMessage, error) {
 		v := libraries.ViewerOf(viewer)
 		if r != nil {

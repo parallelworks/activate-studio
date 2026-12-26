@@ -116,7 +116,7 @@ func (s *Service) answer(r *http.Request, owner string, change func(rec *record,
 	src := read(r, s.Src)
 	var out Answer
 	now := s.now()
-	err := s.store.with(owner, now, func(rec *record) {
+	err := s.store.with(owner, now, change != nil, func(rec *record) {
 		if change != nil {
 			change(rec, now)
 		}

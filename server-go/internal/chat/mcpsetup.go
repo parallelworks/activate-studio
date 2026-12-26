@@ -27,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // "Set up for me": the Studio adds itself to pw code on the machine a
@@ -827,6 +828,10 @@ func (m *Module) bridgeSetup(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	who := m.toolsWho(r)
+	// What it sets up is kept there: not while that cannot be read.
+	if err := m.bridgePrefs().readable(); err != nil {
+		return err
+	}
 	release, err := m.bridgeClaim(r)
 	if err != nil {
 		return err
@@ -1090,12 +1095,16 @@ func (m *Module) bridgeAttach() bridgeAttachFn {
 }
 
 // bridgeChoose keeps whether the person wants the Studio's tools on machine.
-func (m *Module) bridgeChoose(who, machine string, add bool) {
+func (m *Module) bridgeChoose(who, machine string, add bool) error {
+	if err := m.bridgePrefs().readable(); err != nil {
+		return err
+	}
 	p := m.bridgePrefs().get(who, machine)
 	if p.Add != add || p.Declined == add {
 		p.Add, p.Declined, p.Held = add, !add, ""
-		m.bridgePrefs().set(who, machine, p)
+		return m.bridgePrefs().set(who, machine, p)
 	}
+	return nil
 }
 
 // bridgeStartWait is the most a session's start waits for the Studio's
@@ -1112,12 +1121,15 @@ const bridgeStartWait = 45 * time.Second
 func (m *Module) bridgeAtStart(r *http.Request, mach bridgeMach, url string, chose *bool) (has bool, why string) {
 	who := m.toolsWho(r)
 	if chose != nil {
-		m.bridgeChoose(who, mach.ID, *chose)
+		// Not kept while the store cannot be read, where get says so.
+		_ = m.bridgeChoose(who, mach.ID, *chose)
 	}
 	p := m.bridgePrefs().get(who, mach.ID)
 	switch {
 	case p.URL == url:
 		return true, ""
+	case p.Held == bridgeUnread:
+		return false, p.Held
 	case !p.Add || p.Declined:
 		return false, ""
 	case p.Held != "":
@@ -1219,10 +1231,14 @@ func (m *Module) bridgeDecline(w http.ResponseWriter, r *http.Request) error {
 	}
 	if forget, _ := rb.Get("forget").(bool); forget {
 		// The person takes them out themselves, where the Studio cannot.
-		m.bridgePrefs().set(who, id, bridgePref{})
+		if err := m.bridgePrefs().set(who, id, bridgePref{}); err != nil {
+			return err
+		}
 		return reqbody.OK(w, reqbody.O("ok", true))
 	}
-	m.bridgeChoose(who, id, add)
+	if err := m.bridgeChoose(who, id, add); err != nil {
+		return err
+	}
 	return reqbody.OK(w, reqbody.O("ok", true))
 }
 
@@ -1266,43 +1282,82 @@ type bridgePref struct {
 }
 
 // bridgePrefStore keeps bridgePrefs per person and machine in
-// INDEX_BASE/studio-tools-machines.json.
+// INDEX_BASE/studio-tools-machines.json. Where it is there but cannot be
+// read, or is not JSON, err is why: the choices in it, a machine the person
+// said not to add the tools on among them, are not known, so the tools are
+// added on none (get), nothing is written over it (set), and it is read
+// again at the next try. A file not JSON is not moved aside, since a new
+// one would lose those choices.
 type bridgePrefStore struct {
-	file string
-	mu   sync.Mutex
-	all  map[string]map[string]bridgePref
+	indexBase, file string
+	mu              sync.Mutex
+	all             map[string]map[string]bridgePref
+	err             error
+}
+
+// bridgeUnread is a bridgePref's Held while the store cannot be read.
+const bridgeUnread = "The Studio's record of where its tools are added on your machines could not be read, so they are not added on any machine until an administrator puts it right."
+
+// bridgePrefsKind is what studio-tools-machines.json holds.
+func bridgePrefsKind(b []byte) bool {
+	var v map[string]map[string]bridgePref
+	return json.Unmarshal(b, &v) == nil
 }
 
 func (m *Module) bridgePrefs() *bridgePrefStore {
 	m.bridgeMu.Lock()
 	defer m.bridgeMu.Unlock()
 	if m.bridgePrefStore == nil {
-		m.bridgePrefStore = &bridgePrefStore{file: filepath.Join(m.A.Cfg.IndexBase, "studio-tools-machines.json")}
+		m.bridgePrefStore = &bridgePrefStore{indexBase: m.A.Cfg.IndexBase, file: filepath.Join(m.A.Cfg.IndexBase, "studio-tools-machines.json")}
 	}
 	return m.bridgePrefStore
 }
 
-func (s *bridgePrefStore) load() {
+// load reads the store once it reads (s.all), else keeps why in s.err.
+// Held under s.mu.
+func (s *bridgePrefStore) load() error {
 	if s.all != nil {
-		return
+		return nil
 	}
-	s.all = map[string]map[string]bridgePref{}
-	if b, err := os.ReadFile(s.file); err == nil {
-		_ = json.Unmarshal(b, &s.all)
+	b, err := unread.Read(s.indexBase, s.file, true, bridgePrefsKind)
+	if s.err = err; err != nil {
+		return err
 	}
+	all := map[string]map[string]bridgePref{}
+	if b != nil {
+		_ = json.Unmarshal(b, &all)
+	}
+	s.all = all
+	return nil
 }
 
+// readable is the refusal of a change on a machine that ends in a write,
+// before it is made, while the store cannot be read.
+func (s *bridgePrefStore) readable() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.load()
+}
+
+// get is what is kept of user's machine: while the store cannot be read,
+// declined, Held bridgeUnread.
 func (s *bridgePrefStore) get(user, machine string) bridgePref {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.load()
+	if s.load() != nil {
+		return bridgePref{Declined: true, Held: bridgeUnread}
+	}
 	return s.all[user][machine]
 }
 
+// count is how many of user's machines are kept: while the store cannot be
+// read, as many as are kept at most, so none is added.
 func (s *bridgePrefStore) count(user string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.load()
+	if s.load() != nil {
+		return bridgeMachinesMost
+	}
 	return len(s.all[user])
 }
 
@@ -1310,7 +1365,9 @@ func (s *bridgePrefStore) count(user string) int {
 func (s *bridgePrefStore) machines(user string) map[string]bridgePref {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.load()
+	if s.load() != nil {
+		return nil
+	}
 	return maps.Clone(s.all[user])
 }
 
@@ -1319,7 +1376,9 @@ func (s *bridgePrefStore) machines(user string) map[string]bridgePref {
 func (s *bridgePrefStore) used(user, machine string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.load()
+	if s.load() != nil {
+		return
+	}
 	p, ok := s.all[user][machine]
 	if !ok {
 		return
@@ -1332,16 +1391,20 @@ func (s *bridgePrefStore) used(user, machine string) {
 	s.save()
 }
 
-func (s *bridgePrefStore) set(user, machine string, p bridgePref) {
+// set keeps p for user's machine, or answers why it cannot (load).
+func (s *bridgePrefStore) set(user, machine string, p bridgePref) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.load()
+	if err := s.load(); err != nil {
+		return err
+	}
 	if s.all[user] == nil {
 		s.all[user] = map[string]bridgePref{}
 	}
 	p.At = time.Now().UTC().Format(time.RFC3339)
 	s.all[user][machine] = p
 	s.save()
+	return nil
 }
 
 // save writes the store. Held under s.mu.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/chat"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Limits of what is kept of one person.
@@ -35,6 +36,9 @@ type record struct {
 	First map[string]string `json:"first,omitempty"`
 
 	changed bool
+	// fault: the file was there but not JSON (unread.Read), so it is
+	// kept aside before the next write a person's change makes.
+	fault error
 }
 
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
@@ -130,17 +134,32 @@ func (s *store) file(owner string) string {
 }
 
 // with runs fn on owner's record, and writes it when fn changed it. The
-// first call for a person sets their baseline.
-func (s *store) with(owner string, now time.Time, fn func(r *record)) error {
+// first call for a person sets their baseline. asked: a change the person
+// made (seen, dismissed), not a listing.
+//
+// A record there that cannot be read is not written over: fn runs on one
+// begun now, a change is refused, and it is read again at the next try.
+// One not JSON counts as none, and is kept aside (unread.MakeWay) only
+// before a change the person makes is written.
+func (s *store) with(owner string, now time.Time, asked bool, fn func(r *record)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rec == nil {
 		s.rec = map[string]*record{}
 	}
+	file := s.file(owner)
 	r := s.rec[owner]
 	if r == nil {
-		r = &record{}
-		if b, err := os.ReadFile(s.file(owner)); err == nil {
+		b, err := unread.Read(filepath.Dir(s.dir), file, false, isRecord)
+		if unread.Refuses(err) {
+			fn(&record{Baseline: iso(now)})
+			if asked {
+				return err
+			}
+			return nil
+		}
+		r = &record{fault: err}
+		if b != nil {
 			_ = json.Unmarshal(b, r)
 		}
 		s.rec[owner] = r
@@ -149,9 +168,15 @@ func (s *store) with(owner string, now time.Time, fn func(r *record)) error {
 		r.Baseline, r.changed = iso(now), true
 	}
 	fn(r)
-	if !r.changed {
+	if !r.changed || (r.fault != nil && !asked) {
 		return nil
 	}
+	if err := unread.MakeWay(filepath.Dir(s.dir), file, isRecord, r.fault); err != nil {
+		// Readable again, or still not: read again at the next try.
+		delete(s.rec, owner)
+		return err
+	}
+	r.fault = nil
 	b, err := json.MarshalIndent(r, "", " ")
 	if err != nil {
 		return err
@@ -176,4 +201,10 @@ func (s *store) with(owner string, now time.Time, fn func(r *record)) error {
 	}
 	r.changed = false
 	return nil
+}
+
+// isRecord is whether b is a person's record.
+func isRecord(b []byte) bool {
+	var r record
+	return json.Unmarshal(b, &r) == nil
 }
