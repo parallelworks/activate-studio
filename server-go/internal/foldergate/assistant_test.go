@@ -116,3 +116,38 @@ func TestARefusalOfManySaysDoNot(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// TestThePagesSayBeforeATryWhatARequestWouldBeTold: what Query, the
+// meaning map, the Stats page and attachments say before anything is tried
+// is what their requests would be refused with, for each person; the Stats
+// page names both of what it shows; attachments speak only where the
+// person's would go into the shared library; and not known, someone who
+// does not administer the Studio is told what a request would be told then.
+func TestThePagesSayBeforeATryWhatARequestWouldBeTold(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		got := PagesWhy(false, admin, true)
+		q := Decide(true, Routes[queryRoute], queryRoute, httptest.NewRequest("POST", "/api/query", strings.NewReader(`{"canned":"largest"}`)), admin)
+		m := Decide(true, Routes[mapRoute], mapRoute, httptest.NewRequest("GET", "/api/kb/semantic-map", nil), admin)
+		if q == nil || m == nil || got["query"] != q.Reason || got["map"] != m.Reason {
+			t.Errorf("admin %v: %v, a query told %v, the map %v", admin, got, q, m)
+		}
+		if s := got["stats"]; !strings.Contains(s, "Query and the meaning map do not read it as you yet") {
+			t.Errorf("admin %v: the Stats page: %q", admin, s)
+		}
+		if a := ClosedFor(Routes[attachRoute], admin); a == nil || got["attachments"] != a.Reason {
+			t.Errorf("admin %v: attachments %q, the route says %v", admin, got["attachments"], a)
+		}
+		if _, ok := PagesWhy(false, admin, false)["attachments"]; ok {
+			t.Errorf("admin %v: attachments said where they do not go into the shared library", admin)
+		}
+	}
+	nk := NotKnownRefusal().Reason
+	for k, v := range PagesWhy(true, false, true) {
+		if v != nk {
+			t.Errorf("not known, %s: %q", k, v)
+		}
+	}
+	if got, want := PagesWhy(true, true, true), PagesWhy(false, true, true); len(got) != 4 || got["stats"] != want["stats"] {
+		t.Errorf("not known, an administrator: %v, want %v", got, want)
+	}
+}

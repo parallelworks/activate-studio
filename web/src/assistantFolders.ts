@@ -1,4 +1,4 @@
-import type { PublicLibrary } from './api'
+import type { ClosedWhy, PublicLibrary } from './api'
 import type { Scope } from './scope'
 
 /** Said after the line where the chat reads other libraries too. */
@@ -15,6 +15,17 @@ export const NO_LIBRARY = 'No library'
  *  library while it follows its folders' permissions (server-go
  *  foldergate.AssistantWhy). */
 const shutOf = (libraries: readonly PublicLibrary[]) => libraries.find(l => l.assistantWhy)
+
+/** What a part of a page closed by the shared library's folder permissions
+ *  says before anything is tried, as the server would refuse it; null where
+ *  it is open. scope, where given, is what the part reads: a scope without
+ *  the shared library is not closed by it. */
+export function closedSaid(libraries: readonly PublicLibrary[], part: keyof ClosedWhy, scope?: Scope): string | null {
+  const shut = libraries.find(l => l.closedWhy?.[part])
+  if (!shut?.closedWhy?.[part]) return null
+  if (scope && scope !== 'all' && !scope.includes(shut.id)) return null
+  return shut.closedWhy[part]
+}
 
 /**
  * The line an empty chat shows in place of its starters where a message

@@ -14,7 +14,7 @@ import { useAfterUpdate } from '../afterUpdate'
 import { ReopenApp } from './ReopenApp'
 import { changeCount, UpdateDetails } from './UpdateDetails'
 import { UpdateProgress } from './UpdatesSection'
-import { share, syncIndex, type AiHealth, type KbStats } from '../statusShare'
+import { share, syncIndex, useShared, type AiHealth, type KbStats } from '../statusShare'
 import { aiOn, mainWritable, useAppConfig } from '../config'
 import { libraryLabel, LibraryLabel } from '../libraryLabel'
 import { reloadOntoNewest, useShellUpdate } from '../shellWorker'
@@ -22,8 +22,10 @@ import { plural } from '../plural'
 import { steadyCount } from '../steady'
 import { embedded, signInHref } from '../signIn'
 
-/** The sync row's words: when the background sync last finished. */
-export function syncedLine(iso: string | null): string {
+/** The sync row's words: when the background sync last finished, or that
+ *  there is no index yet (indexed false), which no sync has made. */
+export function syncedLine(iso: string | null, indexed?: boolean): string {
+  if (indexed === false) return 'Not indexed yet'
   return iso ? `Synced ${ago(iso)}` : 'Sync pending'
 }
 
@@ -533,7 +535,13 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   const busy = syncing || !!idx?.running
   // Where people sign in the main library is synced on its schedule and by
   // those who may change it; the server refuses the others.
-  const canSync = cfg.loaded && mainWritable(cfg)
+  // No index yet, and none being built: a sync has nothing to bring up to
+  // date, so none is offered, and the row says where it is built.
+  const unbuilt = idx?.indexed === false && !idx.running && !idx.job
+  const canSync = cfg.loaded && mainWritable(cfg) && !unbuilt
+  const builtWhere = useShared().authEnabled === false
+    ? 'There is no index yet. Build it under Settings, Indexing, Libraries.'
+    : 'There is no index yet. On a Studio that signs people in, the deployment builds it.'
   const summary = indexSummary(idx, stats?.files, countedIn(cfg.libraries ?? [], stats?.lib))
   // The row itself is short enough for the narrowest sidebar; which
   // libraries the count covers is in its tooltip.
@@ -554,7 +562,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
             <StatusDot variant={failed ? 'warning' : 'info'} pulse={installing} size={7} />
           </button>
         )}
-        <div className="status-line" title={`${summary.text}${summary.detail ? `: ${summary.detail}` : ''}, ${syncedLine(idx?.lastSweepAt ?? null).toLowerCase()}`}>
+        <div className="status-line" title={`${summary.text}${summary.detail ? `: ${summary.detail}` : ''}, ${syncedLine(idx?.lastSweepAt ?? null, idx?.indexed).toLowerCase()}`}>
           <StatusDot variant={summary.tone} pulse={summary.pulse} size={7} />
         </div>
       </div>
@@ -682,7 +690,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
       <div className="status-line muted2">
         {idx?.job
           ? <span className="identity-text">Running for {fmtDuration(elapsed(idx.job))}</span>
-          : <span className="identity-text">{syncedLine(idx?.lastSweepAt ?? null)}</span>}
+          : <span className="identity-text" title={unbuilt ? builtWhere : undefined}>{syncedLine(idx?.lastSweepAt ?? null, idx?.indexed)}</span>}
         {canSync && <Button variant="ghost" size="xs" className="footer-sync" onClick={sync} loading={syncing} disabled={busy}>
           {idx?.job ? 'Indexing…' : busy ? 'Syncing…' : 'Sync now'}
         </Button>}

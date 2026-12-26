@@ -18,6 +18,7 @@ import { exportName, saveText, toTsv } from '../tableExport'
 import { saveFromStudio } from '../libraryDownload'
 import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
 import { libraryRelative } from '../transferApi'
+import { closedSaid } from '../assistantFolders'
 import {
   BLANK, DIR_FIELDS, FIELDS, OPS, PLACEHOLDER, PRESETS, fromCanned, newFilter, payloadOf, toState, withField,
   type BuilderState, type Filter,
@@ -113,6 +114,9 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const cfg = useAppConfig()
   const libraries = cfg.libraries ?? []
   const [scope, setScope] = useScope('query', libraries)
+  // Said before a run where the scope reads the shared library while Query
+  // does not read it (its folder permissions), as the run would be refused.
+  const closed = closedSaid(libraries, 'query', libraries.length > 1 ? scope : undefined)
   // Read when a query runs, which can be from an event handler set up once.
   const scopeRef = useRef<Scope>(scope)
   scopeRef.current = scope
@@ -488,6 +492,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
             ))}
           </div>
         )}
+        {closed && !error && <Callout tone="info" className="query-closed">{closed}{libraries.length > 1 ? ' Choose your other libraries under Querying.' : ''}</Callout>}
         {error && <Callout tone="error" live className="query-error">{error}</Callout>}
         <GufiCommands commands={result?.gufi ?? failedGufi} />
       </div>

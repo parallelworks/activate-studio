@@ -92,7 +92,14 @@ export interface PublicLibrary {
    *  viewer (it follows its folders' permissions): the line the empty chat
    *  shows where a message would read it, since one would be refused. */
   assistantWhy?: string
+  /** On the shared library while it follows its folders' permissions: what
+   *  each part of a page closed to the viewer says before anything is
+   *  tried (Query, the meaning map, the Stats page, which shows both, and
+   *  attachments where the viewer's would go into it). */
+  closedWhy?: ClosedWhy
 }
+/** The parts of pages PublicLibrary.closedWhy speaks for. */
+export interface ClosedWhy { query?: string; map?: string; stats?: string; attachments?: string }
 /** How much of a library search by meaning covers; follows the depth. */
 export type MeaningLevel = 'off' | 'documents' | 'full' | 'whole'
 /** How deep a library is indexed, each stop adding to the one before:
