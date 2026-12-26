@@ -17,7 +17,7 @@ Identity comes from the session proxy's JWT (`AUTH_JWKS_URL`) or an OpenID Conne
 Present only where OIDC is configured:
 
 - `GET /api/auth/login?returnTo=<path>`: reads the provider's discovery document (kept an hour), keeps a pending sign-in for ten minutes (state, nonce and the PKCE verifier, in memory), sets a `studio_tx_<state>` cookie scoped to the callback path that binds it to this browser, and redirects to the provider's authorization endpoint with `response_type=code`, the scopes, `state`, `nonce`, and an S256 `code_challenge`. `returnTo` is kept only as a path on this origin; anything else returns to `/`.
-- A provider whose discovery document names another issuer, lacks an endpoint, uses http other than on loopback, or lists PKCE methods without S256 is refused with a page that says sign-in did not complete.
+- A provider whose discovery document names another issuer, lacks an endpoint, uses http other than on loopback, or lists PKCE methods without S256 is refused with a page that says sign-in did not complete. A provider whose discovery document does not list its PKCE methods is accepted, and is sent the S256 challenge all the same (`server-go/internal/auth/oidc.go`).
 - `GET /api/auth/callback`: requires the state's cookie and refuses a state that is unknown, used or expired. It refuses a response whose `iss` is not the issuer, or that has none where discovery says the provider sends it (RFC 9207). It then redeems the code with the verifier, authenticating with HTTP Basic where the provider offers it and the secret in the body otherwise.
 - The ID token must verify against the provider's JWKS (RS256 unless discovery lists others), name the issuer and the client ID, be unexpired (30 seconds of clock tolerance), carry the request's nonce, and name this client in `azp` when it has several audiences. Userinfo, where there is an endpoint, adds claims; a userinfo `sub` that differs from the ID token's fails the sign-in.
 - The session cookie `studio_session` is then set (HttpOnly, SameSite=Lax, Path=/, Secure when the redirect URI is https, Max-Age `OIDC_SESSION_MAX_AGE_SEC`) and the browser goes to `returnTo` (303). Every sign-in makes a new session ID and ends the one the browser had.
@@ -168,7 +168,7 @@ A 400 that names something the model refuses (thinking, effort, sampling, a forc
 
 ### Redirects from an endpoint
 
-The model client follows at most 10 redirects, for every protocol (`keepKeyOnHost` in `server-go/internal/llm/llm.go`). On a redirect to another host it drops a key sent in `x-api-key` or `api-key`, and every value the endpoint's options set, an `Authorization` of its own included. The values the Studio sends itself go on (`Accept: text/event-stream`, `Content-Type: application/json`, `anthropic-version: 2023-06-01`), so an endpoint's own `User-Agent` is dropped too.
+The model client follows at most 10 redirects, for every protocol (`keepKeyOnHost` in `server-go/internal/llm/llm.go`). On a redirect to another host it drops a key sent in `x-api-key` or `api-key`, and every value the endpoint's options set, an `Authorization` of its own included. The values the Studio sends itself go on (`Accept: text/event-stream`, `Content-Type: application/json`, `anthropic-version: 2023-06-01`), so an endpoint's own `User-Agent` is dropped too. A key the Studio sends as `Authorization: Bearer` is left to Go's HTTP client, which drops it on a redirect to another host and keeps it on a redirect to a subdomain of the endpoint's host.
 
 ### The tool check
 
@@ -317,4 +317,4 @@ From `TrustMessage` and `ProxyMessage` in `server-go/internal/netx/netx.go`:
 
 ### Image descriptions
 
-Image descriptions are asked of the gateway by the indexing's extraction child (`studio-server extract`, `server-go/internal/extract/image.go`), which runs before the server's setup above: it trusts the system's certificates without the bundled list, and follows `HTTPS_PROXY` and the `NO_PROXY` it inherits.
+Image descriptions, asked of the gateway by the indexing's extraction child (`studio-server extract`, `server-go/internal/extract/image.go`), and embeddings asked of an endpoint, by the `embed` helper and by `studio-remote embed` and `studio-remote extdb` on a cluster, trust what the server trusts: the system's certificates and the bundled list, or with `STUDIO_SYSTEM_CA=0` the bundled list alone. They follow `HTTPS_PROXY` and the `NO_PROXY` they inherit.
