@@ -2,8 +2,10 @@ package kb
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -111,8 +113,13 @@ func (l *Libraries) loadAdded() []libraryDef {
 	if stamp == l.stamp && l.added != nil {
 		return l.added
 	}
+	b, err := os.ReadFile(f)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Read again at the next use: a mode put right leaves the stamp.
+		stamp = ""
+	}
 	l.stamp = stamp
-	l.added = parseDefs(readFileOr(f))
+	l.added = parseDefs(b)
 	return l.added
 }
 

@@ -947,12 +947,16 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 				which = s
 			}
 		}
+		// A key the vault could not be read to remove goes from memory and
+		// its cookies all the same, and the person is told it is still
+		// saved (modelkeys.KeyStillSaved).
+		var still error
 		switch which {
 		case "":
-			m.Keys.Clear(owner)
+			still = m.Keys.Clear(owner)
 		case "endpoint", "activate":
 			m.Keys.Hydrate(owner, r.Header.Get("Cookie"))
-			m.Keys.ClearOne(owner, which == "endpoint")
+			still = m.Keys.ClearOne(owner, which == "endpoint")
 		default:
 			return apierr.New(400, "which is endpoint or activate")
 		}
@@ -971,6 +975,9 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 				m.setKeyCookies(w, owner)
 			}
 		}
+		if still != nil {
+			return still
+		}
 		return reqbody.OK(w, m.statusFor(r, owner))
 	})
 	h("POST /api/me/model-key/clear", clear)
@@ -987,7 +994,9 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		if u == nil {
 			return apierr.New(403, "not verified")
 		}
-		m.Keys.ClearShared()
+		if err := m.Keys.ClearShared(); err != nil {
+			return err
+		}
 		return reqbody.OK(w, m.keyStatusPayload(u.ID))
 	}))
 	h("POST /api/me/model-key/test", guard(func(w http.ResponseWriter, r *http.Request) error {

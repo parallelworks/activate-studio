@@ -39,6 +39,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/office"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // App is the server process shared by every module.
@@ -109,6 +110,7 @@ func New(cfg config.Config, log *slog.Logger, store *settings.Store, node *Node)
 	if log != nil {
 		store.SetLog(func(m string) { log.Warn(m) })
 		keycookie.Log = func(m string) { log.Warn(m) }
+		unread.Log = func(m string) { log.Warn(m) }
 	}
 	office.SetAlone(!cfg.AuthEnabled())
 	reach.Set(reach.Policy{Own: ownFiles(cfg), Hold: cfg.AuthEnabled(), Allow: LinkFolders(cfg.IndexBase)})

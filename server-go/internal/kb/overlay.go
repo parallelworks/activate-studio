@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,10 @@ type Overlay struct {
 	mu    sync.Mutex
 	stamp string
 	data  *overlayFile
+	// err is what the last read found wrong with the file: what was made
+	// from that read is saved only once the file has made way for it
+	// (internal/unread's MakeWay).
+	err error
 }
 
 func (o *Overlay) file() string { return filepath.Join(o.Roots.IndexBase, "tags-overlay.json") }
@@ -79,8 +84,13 @@ func (o *Overlay) load() *overlayFile {
 		return o.data
 	}
 	o.stamp = stamp
-	b, err := os.ReadFile(f)
+	b, err := unread.Read(o.Roots.IndexBase, f, false, unread.Object)
+	o.err = err
 	if err != nil {
+		// Read again at the next use: a mode put right leaves the stamp.
+		o.stamp = ""
+	}
+	if b == nil {
 		if o.data == nil {
 			o.data = &overlayFile{Version: 2, Entries: map[string]*OverlayEntry{}}
 		}
@@ -122,8 +132,12 @@ func (o *Overlay) migrate(b []byte) *overlayFile {
 	return out
 }
 
-// persist writes the store; the caller holds mu.
+// persist writes the store, made from load under the same hold of mu:
+// where that read found fault, only once the file has made way.
 func (o *Overlay) persist() error {
+	if err := unread.MakeWay(o.Roots.IndexBase, o.file(), unread.Object, o.err); err != nil {
+		return err
+	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
@@ -140,8 +154,19 @@ func (o *Overlay) persist() error {
 		os.Remove(tmp)
 		return err
 	}
-	o.stamp = fileStamp(f)
+	o.stamp, o.err = fileStamp(f), nil
 	return nil
+}
+
+// tidy writes what the overlay's own housekeeping changed (an entry
+// retired, adopted, moved or re-keyed), only while the last read found no
+// fault: from a read of a file that is not read, nobody changing a label
+// moves it aside or writes the older state over it. Only Set, a person's
+// change, makes way (persist).
+func (o *Overlay) tidy() {
+	if o.err == nil {
+		o.persist()
+	}
 }
 
 // Get is overlayGet: a KB path's labels, ok false when the overlay has
@@ -176,7 +201,7 @@ func (o *Overlay) getLocked(id Identity) ([]string, bool) {
 	}
 	if !sameObject(e, id.Btime) {
 		delete(all.Entries, id.Key)
-		o.persist()
+		o.tidy()
 		return nil, false
 	}
 	return e.Tags, true
@@ -251,7 +276,7 @@ func (o *Overlay) Adopt(rel string, tags []string) bool {
 		return false
 	}
 	all.Entries[id.Key] = &OverlayEntry{Tags: tags, Path: rel, Dir: id.Dir, Btime: id.Btime, At: isoNow()}
-	o.persist()
+	o.tidy()
 	return true
 }
 
@@ -313,7 +338,7 @@ func (o *Overlay) reapply(rows []indexRow, scope string) map[string][]string {
 		updated[row.rel] = e.Tags
 	}
 	if moved {
-		o.persist()
+		o.tidy()
 	}
 	if scope == "" {
 		o.pruneLocked(seen)
@@ -326,7 +351,9 @@ func (o *Overlay) reapply(rows []indexRow, scope string) map[string][]string {
 // device id; refuse a pass that recognizes nothing; back up first.
 func (o *Overlay) pruneLocked(seen map[string]bool) int {
 	all := o.load()
-	if len(all.Entries) == 0 {
+	// While the file is not read nothing is pruned, and the last good copy
+	// (.bak) is left as it is.
+	if o.err != nil || len(all.Entries) == 0 {
 		return 0
 	}
 	total := len(all.Entries)

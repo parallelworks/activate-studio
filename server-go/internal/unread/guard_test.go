@@ -100,3 +100,101 @@ func TestAFileNotJSONIsSetAside(t *testing.T) {
 		t.Errorf("moved with Refuse: %q", b)
 	}
 }
+
+// Read, for a store that reads its file afresh at each use: none where
+// there is none; the refusal, said once, for a file that cannot be read,
+// and its content once it can; a file not of its kind set aside, or kept
+// and refused where the store refuses; an empty one none, or refused.
+func TestRead(t *testing.T) {
+	ix := t.TempDir()
+	file := filepath.Join(ix, "users", "abc", "libraries.json")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	var said []string
+	Log = func(m string) { said = append(said, m) }
+	defer func() { Log = nil }()
+	if b, err := Read(ix, file, false, Array); b != nil || err != nil {
+		t.Errorf("none: %q %v", b, err)
+	}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		os.WriteFile(file, []byte(`[1]`), 0)
+		for range 2 {
+			_, err := Read(ix, file, false, Array)
+			if ae, ok := err.(*apierr.Error); !ok || ae.Status != 409 || !strings.Contains(ae.Message, "users/abc/libraries.json in the Studio's data folder") {
+				t.Errorf("not refused: %v", err)
+			}
+		}
+		if len(said) != 1 {
+			t.Errorf("said %v", said)
+		}
+		os.Chmod(file, 0o600)
+		if b, err := Read(ix, file, false, Array); string(b) != "[1]" || err != nil {
+			t.Errorf("read again: %q %v", b, err)
+		}
+		if len(said) != 2 || !strings.Contains(said[1], "reads again") {
+			t.Errorf("said %v", said)
+		}
+	}
+	os.WriteFile(file, []byte(`{"a":1}`), 0o644)
+	if _, err := Read(ix, file, true, Array); err == nil {
+		t.Error("refused store: not refused")
+	}
+	// A read that lists leaves it, for the person repairing it.
+	var nk *NotKind
+	if b, err := Read(ix, file, false, Array); b != nil || !errors.As(err, &nk) {
+		t.Errorf("listed: %q %v", b, err)
+	}
+	if b, _ := os.ReadFile(file); string(b) != `{"a":1}` {
+		t.Error("moved by a read")
+	}
+	// A change sets it aside, right before it writes.
+	if b, err := ForChange(ix, file, Array); b != nil || err != nil {
+		t.Errorf("set aside: %q %v", b, err)
+	}
+	got, _ := filepath.Glob(filepath.Join(ix, Dir, "users-abc-libraries.json.*"))
+	if len(got) != 1 {
+		t.Fatalf("set aside as %v", got)
+	}
+	if st, _ := os.Stat(got[0]); runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
+		t.Errorf("open to others: %v", st.Mode())
+	}
+	os.WriteFile(file, nil, 0o600)
+	if b, err := Read(ix, file, false, Array); b != nil || err != nil {
+		t.Errorf("empty: %q %v", b, err)
+	}
+	if _, err := Read(ix, file, true, Array); err == nil {
+		t.Error("empty, refused store: not refused")
+	}
+	if !strings.Contains(Refusal("/etc/studio.env", "x"), "Nothing was saved: /etc/studio.env could not be read") {
+		t.Error(Refusal("/etc/studio.env", "x"))
+	}
+}
+
+// MakeWay, right before a write that a read with fault went before: the
+// file is looked at again. Gone or empty, the write goes on; not of its
+// kind, it is set aside and the write goes on; readable now, or still not,
+// the refusal, since the change was made without it.
+func TestMakeWay(t *testing.T) {
+	ix := t.TempDir()
+	file := filepath.Join(ix, "libraries.json")
+	_, fault := Read(ix, file, false, Array)
+	if fault != nil || MakeWay(ix, file, Array, nil) != nil {
+		t.Fatal("no fault")
+	}
+	os.WriteFile(file, []byte(`[`), 0o644)
+	_, fault = Read(ix, file, false, Array)
+	os.WriteFile(file, []byte(`[1]`), 0o644)
+	err := MakeWay(ix, file, Array, fault)
+	if ae, ok := err.(*apierr.Error); !ok || ae.Status != 409 || !strings.Contains(ae.Message, "reads again") {
+		t.Errorf("readable now: %v", err)
+	}
+	os.WriteFile(file, []byte(`[`), 0o644)
+	if err := MakeWay(ix, file, Array, fault); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Error("not set aside")
+	}
+	if MakeWay(ix, file, Array, fault) != nil {
+		t.Error("gone: refused")
+	}
+}

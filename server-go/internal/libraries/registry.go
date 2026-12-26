@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // PrimaryID names the main folder's library.
@@ -85,6 +86,10 @@ type Registry struct {
 	mu         sync.Mutex
 	added      []Def
 	addedStamp string
+	// addedErr is what the last read of libraries.json found wrong with
+	// it: a list made from that read is saved only once the file has made
+	// way for it (internal/unread's MakeWay).
+	addedErr   error
 	owned      map[string]ownedList // by the owner's folder
 	ownedHash  map[string]string    // an owned library's id to that folder
 	known      map[string]KnownCaps
@@ -917,8 +922,11 @@ func (r *Registry) loadAddedLocked() []Def {
 	}
 	r.addedStamp = st
 	r.added = []Def{}
-	b, err := os.ReadFile(r.file())
+	b, err := unread.Read(r.o.IndexBase, r.file(), false, unread.Array)
+	r.addedErr = err
 	if err != nil {
+		// Read again at the next use: a mode put right leaves the stamp.
+		r.addedStamp = ""
 		return r.added
 	}
 	r.added = parseDefs(b)
@@ -940,7 +948,12 @@ func parseDefs(b []byte) []Def {
 	return out
 }
 
+// saveAddedLocked saves defs, made from loadAddedLocked under the same
+// hold of mu: where that read found fault, only once the file has made way.
 func (r *Registry) saveAddedLocked(defs []Def) error {
+	if err := unread.MakeWay(r.o.IndexBase, r.file(), unread.Array, r.addedErr); err != nil {
+		return err
+	}
 	os.MkdirAll(filepath.Dir(r.file()), 0o755)
 	b, err := marshalJS(defs, "  ")
 	if err != nil {
@@ -949,7 +962,7 @@ func (r *Registry) saveAddedLocked(defs []Def) error {
 	if err := writeAtomic(r.file(), b); err != nil {
 		return err
 	}
-	r.added, r.addedStamp = defs, fileStamp(r.file())
+	r.added, r.addedStamp, r.addedErr = defs, fileStamp(r.file()), nil
 	return nil
 }
 

@@ -3,7 +3,6 @@ package libraries
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Library names (docs/LIBRARIES.md, Names). A library's name is a label
@@ -80,7 +80,12 @@ func (r *Registry) readNames(file string) map[string]string {
 		return f.m
 	}
 	m := map[string]string{}
-	if b, err := os.ReadFile(file); err == nil {
+	b, err := unread.Read(r.o.IndexBase, file, false, unread.Object)
+	if err != nil {
+		// Read again at the next use: a mode put right leaves the stamp.
+		st = ""
+	}
+	if b != nil {
 		var raw map[string]any
 		if json.Unmarshal(b, &raw) == nil {
 			for k, v := range raw {
@@ -97,20 +102,28 @@ func (r *Registry) readNames(file string) map[string]string {
 	return m
 }
 
-// writeName sets key's name in file, or removes it for "".
+// writeName sets key's name in file, or removes it for "": never over a
+// file that cannot be read (internal/unread).
 func (r *Registry) writeName(file, key, name string, private bool) error {
 	r.names.mu.Lock()
 	defer r.names.mu.Unlock()
 	m := map[string]any{}
-	if b, err := os.ReadFile(file); err == nil {
+	b, err := unread.ForChange(r.o.IndexBase, file, unread.Object)
+	if err != nil {
+		return err
+	}
+	if b != nil {
 		json.Unmarshal(b, &m)
+	}
+	if m == nil {
+		m = map[string]any{}
 	}
 	if name == "" {
 		delete(m, key)
 	} else {
 		m[key] = name
 	}
-	b, err := marshalJS(m, "  ")
+	b, err = marshalJS(m, "  ")
 	if err != nil {
 		return err
 	}
