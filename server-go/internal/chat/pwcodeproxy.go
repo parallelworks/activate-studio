@@ -561,6 +561,11 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	if key == "" {
 		return writeProblem(w, http.StatusNotFound, "The Studio does not send this to a piko session; do it in piko on the web or where the session runs.")
 	}
+	// A chat the page names that is not there for the person: held to the
+	// stream's rule before anything reaches piko (pwcodegonechat.go).
+	if done, err := m.goneChatSession(w, r, key); done {
+		return err
+	}
 	c, t, err := m.proxiedSession(r)
 	if err != nil {
 		return m.writeErr(w, err)

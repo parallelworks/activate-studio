@@ -20,7 +20,7 @@ import { handFirstMessage } from './pwcode/firstMessage'
 import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ownModel'
 import { firstMessageStart } from './pwcode/newChatStart'
 import { askedAgent, askedEngine, knownEngine, newConversation, pwcodeAnswers } from './chatEngine'
-import { chatRequestError } from './chatGone'
+import { CHAT_GONE, chatGoneFromList, chatRequestError, KEPT_IN_EVENT, type KeptIn } from './chatGone'
 import { chatMade } from './pwcode/session/carryComposer'
 import { firstFromStart, forgetSoon, keptFromStart, madeFromStart } from './chat/startDraft'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
@@ -666,11 +666,21 @@ export function createStudioAdapter(): ChatAdapter {
         if (c?.id) { newConversation(c.id); chatMade(c.id); madeFromStart(c.id) }
         return c
       }),
-      rename: async (id, title) => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title }),
-      }).then(r => json<{ sessionKeeps?: string }>(r)).then(a => { if (a.sessionKeeps) toast.warning(a.sessionKeeps) }) },
+      rename: async (id, title) => {
+        forgetChat(id)
+        try {
+          await fetch(`/api/chat/conversations/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title }),
+          }).then(r => json<{ sessionKeeps?: string }>(r)).then(a => { if (a.sessionKeeps) toast.warning(a.sessionKeeps) })
+        } catch (e) {
+          // A chat no longer there: said once, its dialog closes, and the
+          // list is read again, without it.
+          if (!(e instanceof Error && e.message === CHAT_GONE)) throw e
+          chatGoneFromList()
+        }
+      },
       remove: async id => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, { method: 'DELETE' }).then(r => r.status === 404 ? undefined : json(r)) },
     },
     models: { list: listModels },
@@ -727,12 +737,7 @@ export function createStudioAdapter(): ChatAdapter {
   }
 }
 
-/** Said when a message sent to a chat the Studio no longer has was kept in
- *  a new chat of the person's (server-go chat/gonekept.go): detail is the
- *  chat it was sent to (from), the new chat (to) and what the Studio said. */
-export const KEPT_IN_EVENT = 'ade:chat-kept-in'
-
-export type KeptIn = { from?: string; to: string; said: string }
+export { KEPT_IN_EVENT, type KeptIn } from './chatGone'
 
 /** What a stream the Studio did not open says: a refusal by the shared
  *  library's folder permissions in its own words, which say what to do; a

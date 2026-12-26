@@ -102,6 +102,30 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 	}
 	retryOf := deref(body.RetryOf)
 	turn = append(turn, own)
+	// A new chat is answered by what answered the chat it was sent to, as
+	// the page says, taken as a new chat's choice is (engineState): one
+	// this person may not use gives what a new chat of theirs starts
+	// with. Nothing else of that chat is taken: no piko session, endpoint
+	// or folder.
+	engine := ""
+	if asked := deref(body.ChatEngine); asked != "" {
+		engine = m.engineState(r, nil, asked).newChat
+	}
+
+	keptIn, said := m.keepTurn(r, u.Username, id, turn, retryOf, engine, "")
+	_ = reqbody.JSON(w, http.StatusNotFound, reqbody.O("error", said, "keptIn", keptIn))
+	return true
+}
+
+// keepTurn keeps the person's (who's) turn sent to chat id, which is not
+// there for them, in a new chat of theirs, or in the one a send to id made
+// before, by either way of sending (the stream, or a session's own route):
+// each message once, not sent, the last saying why with Retry. retryOf is
+// the message a Retry of the last stands for; engine, where not "", what
+// answers a new chat; more, a sentence the answer and the last message add.
+// It answers the chat and the sentence the page shows.
+func (m *Module) keepTurn(r *http.Request, who, id string, turn []sentMessage, retryOf, engine, more string) (string, string) {
+	ownID := turn[len(turn)-1].id
 	files := make([][]string, len(turn))
 	var missing []string
 	for i, s := range turn {
@@ -117,20 +141,13 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 		}
 		said, why = said+" "+gone, why+" "+gone
 	}
-
-	// A new chat is answered by what answered the chat it was sent to, as
-	// the page says, taken as a new chat's choice is (engineState): one
-	// this person may not use gives what a new chat of theirs starts
-	// with. Nothing else of that chat is taken: no piko session, endpoint
-	// or folder.
-	engine := ""
-	if asked := deref(body.ChatEngine); asked != "" {
-		engine = m.engineState(r, nil, asked).newChat
+	if more != "" {
+		said, why = said+" "+more, why+" "+more
 	}
 
 	m.gone.mu.Lock()
 	defer m.gone.mu.Unlock()
-	key := goneKey{u.Username, id}
+	key := goneKey{who, id}
 	var c *conversations.Conversation
 	if was := m.gone.in[key]; was != "" {
 		// The person's still, and not deleted since.
@@ -145,7 +162,7 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 				break
 			}
 		}
-		c = m.Conv.Create(title, u.Username)
+		c = m.Conv.Create(title, who)
 		m.gone.put(key, c.ID)
 		if engine != "" {
 			m.Conv.SetEngine(c.ID, engine)
@@ -177,7 +194,7 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 		// One there already is not added again; where nothing answered it,
 		// the words and files sent now take its place (RecordUserTurnWith).
 		there := has(s.id)
-		m.Conv.RecordUserTurnWith(c.ID, s.id, s.content, last, u.Username, m.attachmentRefs(r, files[i]))
+		m.Conv.RecordUserTurnWith(c.ID, s.id, s.content, last, who, m.attachmentRefs(r, files[i]))
 		if !there {
 			last = &turn[i].id
 		}
@@ -200,8 +217,7 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 	if m.Conv.InMemoryOnly() {
 		said = strings.Replace(said, goneKeptSaid, goneHeldSaid, 1)
 	}
-	_ = reqbody.JSON(w, http.StatusNotFound, reqbody.O("error", said, "keptIn", c.ID))
-	return true
+	return c.ID, said
 }
 
 // chatTitleFrom is a new chat's title from its first message, as the chat

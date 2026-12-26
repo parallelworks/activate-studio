@@ -434,6 +434,20 @@ func (s *Store) lookAgain() {
 	s.load()
 }
 
+// AllRead says whether every chats file the Studio has is read: none is
+// shown as not read (tell), so a chat not in memory is not there.
+func (s *Store) AllRead() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	for _, u := range s.unread {
+		if u.why != "" && !strings.HasPrefix(u.why, "not all of it") {
+			return false
+		}
+	}
+	return true
+}
+
 // InMemoryOnly says whether the chats written now are kept only until the
 // Studio stops: the chats file could not be read and could not be moved
 // aside, so nothing is written over it (setAside).
