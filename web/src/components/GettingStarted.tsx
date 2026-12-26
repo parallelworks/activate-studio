@@ -26,7 +26,7 @@ export const GETTING_STARTED_HELP = '#view=help:getting-started'
 const TITLES: Record<StepId, string> = {
   signin: 'Sign in with ACTIVATE',
   data: 'Move your data',
-  index: 'Add an index',
+  index: 'Add a library',
   pwcode: 'Use piko',
 }
 

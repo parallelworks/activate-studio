@@ -162,3 +162,12 @@ func TestClientGoneIsNotAnError(t *testing.T) {
 		t.Fatalf("client present: %d, log %q", rec.Code, logged.String())
 	}
 }
+
+// A count reads as people write it.
+func TestCount(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 500: "500", 1000: "1,000", 50000: "50,000", 1234567: "1,234,567", -2500: "-2,500"} {
+		if got := Count(n); got != want {
+			t.Errorf("Count(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

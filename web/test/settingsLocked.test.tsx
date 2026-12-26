@@ -56,6 +56,18 @@ describe('Settings on a Studio with sign-in, for someone who is not an administr
     expect(screen.getAllByText(/only its administrators change its settings\. They show here as they are set/).length).toBeGreaterThan(0)
   })
 
+  it('shows the line about the deployment\'s defaults to administrators only', async () => {
+    stub(true)
+    at('#view=settings:appearance')
+    const { unmount } = render(<SettingsView />)
+    await screen.findByText('Theme in this browser')
+    expect(screen.queryByText(/environment defaults/)).toBeNull()
+    unmount()
+    stub(false)
+    render(<SettingsView />)
+    expect(await screen.findByText(/environment defaults/)).toBeInTheDocument()
+  })
+
   it('leaves the theme in this browser theirs', async () => {
     stub(true)
     at('#view=settings:appearance')

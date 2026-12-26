@@ -462,7 +462,7 @@ func (t bucketTarget) folderObjects(ctx context.Context, dir string) ([]pwbucket
 		return nil
 	})
 	if errors.Is(err, errMany) {
-		return nil, apierr.New(413, "This folder holds over %d objects. Copy it with Transfers.", folderMax)
+		return nil, apierr.New(413, "This folder holds over %s objects. Copy it with Transfers.", apierr.Count(folderMax))
 	}
 	return out, err
 }
