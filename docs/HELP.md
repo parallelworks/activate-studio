@@ -754,6 +754,87 @@ A cloud cluster's home is on its own disks, and can be lost when its nodes are r
 
 On your own computer, the page also suggests folders to add, such as Documents, Desktop and Downloads.
 
+# Run work
+
+## Code
+
+**Code** lists your piko sessions, as piko on the web does. It shows in the sidebar once you sign in with ACTIVATE under **Settings**, **Accounts**. It lists your sessions on the platform's machines, with your own sign-in, never the Studio's account. On your own computer with the pw CLI signed in, it lists this computer's sessions too.
+
+### The list
+
+Sessions are grouped: what needs you, pinned, your own groups, active and inactive, then archived. Each row has its state, its machine and its pull requests, and **in a chat** or **delegated** where the Studio uses it.
+
+A row's **⋯** menu has **Open**, **Continue in Assistant**, **Open in ACTIVATE**, **Rename**, **Pin**, **Fork**, **Stop**, **Archive**, **Move to group** and **Delete**. To list a session you run in a terminal, run `/rc` in it, or start it with `pw code --remote`.
+
+### Start a session
+
+1. Click **New session**.
+2. Choose the machine (the Studio's own, marked **(this Studio)**, comes first), the folder, the permission mode, the model and the effort.
+3. Describe the task. It may start with `/goal` or `/plan`, and may hold pictures.
+
+If it does not start, your message is back in its box with the reason. What the session waits on is answered in place.<!-- ai --> See [A piko chat](#view=help:a-piko-chat).<!-- /ai -->
+
+<!-- ai -->
+### Continue in Assistant
+
+**Continue in Assistant** carries a session on in a chat, with its whole transcript and each turn as it runs. A session on another machine stays there, and your messages go to it as you. Where people sign in, only you see such a chat. See [A piko chat](#view=help:a-piko-chat) for what the chat does.
+<!-- /ai -->
+
+### The Studio's tools on another machine
+
+A session on another machine can search your libraries once its piko has this Studio's tools.
+
+- Where they can be added, the first session or chat there offers **Add the Studio's tools to** the machine, ticked, and the machine menu on the Code page has **Add**, **Check** and **Remove**.
+- A computer that connected itself to ACTIVATE shows a one-line command to run there instead.
+
+When a session there cannot reach the Studio, piko says why. How the tools reach a machine, and each message, are in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
+
+### From other tools
+
+piko and other MCP clients can search this Studio's libraries, and any OpenAI-compatible client can use it as a model that answers from them. **Settings**, **External access** has the addresses and the commands.
+
+## Agents
+
+### Delegate work
+
+Ask the assistant to delegate a piece of work, such as "delegate the Q3 pump test summary to the reviewer". It starts a piko session in a folder under `agents/`, with the instructions you chose in its `AGENTS.md` and a goal it works toward.
+
+The session shows on **Code**, marked **delegated**. When it finishes, the Studio indexes what it wrote, and the assistant gives you a link.
+
+It reads the library and writes in its folder without asking. Any other shell command waits for you. An administrator turns delegation on under **Settings**, **External access**.
+
+You can also ask for a piko agent on one of your clusters, such as "start an agent on my cluster in ~/project to fix the failing tests". Ask how it is doing, give it direction, or pause it.
+
+### The Agents page
+
+- **Instructions and skills**: write once how agents should work. **Apply to a folder** puts it in that folder's `AGENTS.md`, or `.agents/skills` for a skill. The list shows where each is applied, with **take off**. The **Persona** button in a chat uses the same instructions.
+- **Fleet**: standing agents that wake on a schedule or when something changes. What one asks shows above the list, with **Approve** and **Deny**. Each has **Wake now**, **Pause** and **Retire**. They need a Studio of one signed in to ACTIVATE; where people sign in, none run.
+- **Earlier tasks**: the tasks of the earlier engine, kept to read.
+
+## Workflows
+
+**Workflows** runs ACTIVATE workflows from the Studio, with your own account. Administrators choose which show, under **Settings**, **Workflows**.
+
+1. Open a tile.
+2. Fill in the form, or pick a saved preset at its top. **Validate** checks the inputs without running anything.
+3. Click **Run**.
+
+A workflow from GitHub that asks for your account variables waits until you tick the approval.
+
+- **Sessions** lists the apps your runs open, such as a notebook, and your ACTIVATE desktops. Click one to show it beside the list, or click **Window** or **New tab**. Click a run's id for its form, graph and session.
+- In a **desktop**, click to type. The bar above it has **Fit**, the picture quality, **Clipboard**, **Ctrl+Alt+Del** and **Logs**.
+
+Without ACTIVATE, run workflow files of your own with [Meridian](https://github.com/parallelworks/meridian), the open-source workflow engine.
+
+## Terminal
+
+The terminal is a panel that opens over the foot of any page. Open it with the terminal button at the top of the sidebar, or Ctrl+` from anywhere. It stays open as you move between pages; drag its top edge to resize it.
+
+- **+** opens a shell. The arrow beside it picks where: **This computer**, **Your workspace** on ACTIVATE, a library's folder, a host the Studio reaches over ssh, or a cluster that is up.
+- **Split** puts a second shell beside the first, **Maximize** fills the window, and **Hide terminal** puts it away. Each tab's **×** ends its shells.
+
+On a Studio people sign in to, **+** opens a shell on your own ACTIVATE workspace, as you, after your ACTIVATE sign-in. Shells on the Studio's own computer are not offered there, since they would run as the Studio's account. A cluster login always uses your own ACTIVATE sign-in.
+
 # Your account and the app
 
 ## Accounts
@@ -920,78 +1001,6 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 - A note that another piko has the session open on that host: run `pw code daemon status` there to name it, and `pw code daemon stop` to close it when no turn of yours runs there. The chat goes on from your next message.
 - piko on a different ACTIVATE platform from the Studio's: the menu and the chat name both. On your own computer the Studio runs a piko of its own beside yours, with nothing to press. Elsewhere, press **Restart piko on** and the Studio's platform. It says how many sessions would end and asks first.
 
-# Run work
-
-## Workflows
-
-On the ACTIVATE platform, Workflows shows the workflows chosen for Studio; administrators choose them under **Settings**, **Workflows**. Open a tile, fill in the form, and press **Run**. **Validate** checks the inputs without running anything. Runs use your own account.
-
-- Saved configurations appear as presets at the top of the form. The form says where the workflow comes from, and one kept in a repository shows its README beside it; **Hide README** puts it away. A workflow from GitHub that asks for your account variables waits until you tick the approval.
-- **Sessions** lists the apps your runs open, such as a notebook, and your ACTIVATE desktops. Click one to show it in a side view, or press **Window** or **New tab**. Click a run's id for its form, graph and session. A session started from a chat also shows in that conversation.
-- **Desktops** are drawn by the Studio. Click in one to type. The bar above it has **Fit**, **Scale** or **Actual size**, the picture quality, **Clipboard**, **Ctrl+Alt+Del** and **Logs**; **Pan** moves around a desktop larger than its view. Under **Clipboard**, **Send what this computer copied** needs the browser's leave to read it, which it gives only at an https address or on your own computer; elsewhere paste the text into the box there and press **Send**. A dropped connection is tried again by itself.
-- Without ACTIVATE, run workflow YAML files of your own with [Meridian](https://github.com/parallelworks/meridian), the open-source workflow engine.
-
-## Agents
-
-Ask the assistant to delegate a piece of work, such as "delegate the Q3 pump test summary to the reviewer". It starts a piko session in a new folder under `agents/<instructions>/`, or the folder you name, with the instructions you chose in that folder's `AGENTS.md` and a goal it works toward until it is met. The session is on the **Code** page, marked delegated, with a **Delegated** filter. When it finishes, the Studio indexes what it wrote, and the assistant gives you a link and can say how it is going. It reads the library and writes in its folder without asking; a shell command beyond listing its folder waits for you. Delegation is turned on under **Settings**, **External access**.
-
-You can also ask the assistant to run a piko agent on one of your clusters ("start an agent on my cluster in ~/project to fix the failing tests, and keep going until they pass"). It starts there with your key and its goal; ask how it is doing, give it direction, or pause, resume or clear its goal. `pw code attach <cluster>/<session>` opens it in a terminal. When it runs where your library is, what it writes is indexed and linked when it finishes. To pick up a session you have, name it or say what it was about.
-
-The **Agents** page has three tabs:
-
-- **Earlier tasks**: tasks of the earlier engine, kept to read, with their results under `tasks/`. Work you delegate now is on the Code page.
-- **Fleet**: standing agents that wake on a schedule or when something changes, each a piko session working in `agents/fleet/<name>`. What an agent asks is named above the list, with **Approve** and **Deny**; its detail has its conversation, **Wake now**, **Pause**, **Retire**, and its session on the Code page. They run as the account this computer's piko is signed in to, so they need a Studio of one with ACTIVATE; on a Studio where people sign in, none run. Without ACTIVATE, **Fleet** shows only where there are agents already, to read or retire.
-- **Instructions and skills**: write how agents should work once, and **Apply to a folder** puts it in that folder's `AGENTS.md` (or `.agents/skills` for a skill). Pick a library you may write, then a folder. The list below shows where each is applied, with **take off**. piko uses a folder's skills once you have opened that folder in piko and approved it. Where the Studio cannot read its record of the folders it wrote in people's own libraries (`agents-md/space-folders.json`), applying or taking off in My library is refused before anything is written there, and **Notices** tells administrators.
-
-## Code
-
-Code shows your piko sessions as piko on the web does. It is in the menu once you sign in with ACTIVATE under **Settings**, **Accounts**, and can be shown or hidden in Setup's **Sidebar**. It lists your sessions on the platform's machines, with your own sign-in or key and never the Studio's account. Its entry in the menu counts the sessions waiting on you, which **Notices** lists too. On a Studio of one with the pw CLI signed in, it lists this computer's own sessions.
-
-### The list
-
-Sessions are grouped: what needs you, pinned, your own groups, then active and inactive, and archived last. Each row has its state, its machine, its pull requests, and **in a chat** (a link that opens that chat) or **delegated** where the Studio uses it. **Delegated** shows only delegated work. A row's **⋯** menu has **Open**, **Continue in Assistant**, **Open in ACTIVATE**, **Rename**, **Pin**, **Fork**, **Stop**, **Archive** or **Restore**, **Move to group**, **Leave worktree** and **Delete**. Archiving or deleting a session in a worktree asks what to do with the worktree. **New session**, **Open in ACTIVATE** and **How sessions appear** are at the right of the header. To list a session you run in a terminal, run `/rc` in it, or start it with `pw code --remote`.
-
-### Start a session
-
-Choose the machine (the Studio's own, marked **(this Studio)**, is first and is the default until you pick another), the folder (type a path, Tab opens a folder, Enter uses it), the permission mode, the model and the effort, then describe the task. The first message may have images and may start with `/goal` or `/plan`. While it starts you can open other sessions; if it does not start, your message is back in its box with the reason. On the Studio's own machine a session always has the Studio's tools; on another machine, where piko there has them, which a mark beside the machine shows. Below, what waits on you is answered in place.
-
-### Continue in Assistant
-
-**Continue in Assistant** carries a session on in a chat, which shows its whole transcript and each turn live as it runs, whoever started it. A session on another machine stays there; your messages, answers and **Stop** go to it through ACTIVATE as you, and it takes at most what its machine allows from ACTIVATE. On a Studio where people sign in only you see such a chat, even where chats are shared with everyone, since it holds your session's turns. The chat asks first and says where it runs. The chat and the session have one name, and the last rename wins.
-
-- **/** lists the session's commands, with what each takes after its name (`/clear` starts a new session in the same folder). **!** runs a shell command on its machine. **+** or a paste adds an image. **Ctrl+B** moves a shell command it waits on to the background. Tasks, goal, subagents and pull requests sit over the message box. The session's terminal button gives the command that picks it up in a terminal.
-- A question shows its choices and a box for your own answer; **Add notes** (or **N**) on a choice sends a note with it, which piko 7.142.0 or later passes on. A plan waits for **Approve plan** or **Keep planning**. A subagent can be read, steered, stopped or dismissed.
-- A session the Studio cannot show for you has its card with why, and what it waits on to answer; an archived one is restored from its menu.
-
-### The Studio's tools on another machine
-
-A session on another machine has the Studio's search tools once its piko has this Studio added. It works where MCP access is on and you are signed in to ACTIVATE. There are two ways, and the Studio picks:
-
-- **A Studio on your computer (the desktop app), or one you sign in to at its own address:** the Studio opens a connection to the machine over pw ssh, on the ACTIVATE platform this Studio uses, and the tools go through it. The machine opens no connection to your computer, so there is no command to run there and no key to make. The tools work while the Studio is open: the connection opens again by itself after it drops, after your computer sleeps and after the Studio restarts, and before a message you send there from the Studio. With the Studio closed, a tool call there says to open it. The entry in piko is named `studio-relay`, apart from that of a Studio you open through ACTIVATE.
-- **A Studio opened through ACTIVATE:** the machine reaches the Studio over HTTPS, with a `studio` entry that asks pw on that machine for its own access token, so nothing secret is written there. Where the machine cannot (a firewall, or an old curl), the Studio uses the connection above instead.
-
-How the tools are added depends on the machine:
-
-- **A cluster of yours, or your user workspace:** the first session or chat you start there has **Add the Studio's tools to cluster-a** (the machine's name), ticked; continuing a session there asks the same; and **Add** is in the Code page's machine menu. It reaches your machine with your own sign-in over pw ssh, checks pw is signed in as you where the tools go over HTTPS, and adds the entry. A workspace that has shut down says so: start it, then add them. It leaves the entry for another Studio alone until you say so. **Check** and **Remove**, at the end of the machine menu, look again and take it out.
-- **A computer that connected itself to ACTIVATE:** the Studio cannot open a terminal on it, so a Studio on your own computer cannot give it the tools. In a Studio opened through ACTIVATE, the mark beside the machine shows a one-line command to run there, with **Copy**, and a chat's card has it too. It fetches the setup from this Studio with that computer's own pw sign-in, and pastes into csh and tcsh as into bash or zsh. It needs curl; without it, **No curl there? Use an ACTIVATE API key** has another.
-- **Whether the machine reaches this Studio:** where the tools are offered on a cluster or your workspace, the Studio checks over pw ssh that the machine reaches this Studio's address over HTTPS, and says so, or says why not with **Check again**. **Set up for me** checks the same first, uses its own connection where the machine does not reach it, and writes nothing where neither works. It also stops with the steps above when pw there is not signed in, and says so when pw or curl is not installed there.
-- **When the command fails:** the one-line command says why in a line starting `studio:`: pw there is missing or not signed in (with the `pw auth` command to run), curl is not installed, the machine cannot open a secure connection to the Studio's host (with the curl it used and that curl's TLS library), or ACTIVATE refused pw's sign-in there (HTTP 401 or 403: sign in again as yourself with `pw auth`). Where the Studio itself refuses (HTTP 409), the line is its reason, such as MCP access being off.
-- **Which curl is used:** the command, Set up for me, the reach check and the tools in a session use the system's curl, `/usr/bin/curl`, where the machine has one, even when another curl comes first on your PATH (an Anaconda or environment module curl, often with an older OpenSSL, set up in a `.cshrc` or `.bashrc`). Without `/usr/bin/curl` they use the first curl on the PATH. When curl fails, the message names the curl used and its TLS library (for example `/usr/bin/curl, OpenSSL/3.5.8`), and the curl first on the PATH that was passed over, or that there is no `/usr/bin/curl`.
-- **When a session there cannot reach the Studio:** piko there says why. The machine may be unable to resolve the address you open the Studio at (DNS), its connection may be refused or time out (a firewall, or a proxy the machine needs), or the machine may not complete TLS with the Studio's host (curl there does not trust its certificate, its curl or OpenSSL is too old, or the host asks for a client certificate), which `openssl s_client -connect` with that host and port shows. The message ends with curl's own error and exit code and the curl used, and piko's log has the same line. The machine must reach that address over HTTPS, as your browser does. Where the tools go over the Studio's own connection, it says the Studio is closed or the connection dropped; the mark beside the machine says whether it is up.
-- The tools that only read run without asking on that machine in turns you type; a turn sent from a chat or piko on the web asks, and in read-only or plan mode does not run them. **Remove** takes out the entry and these rules and leaves the rest. A project with its own `.mcp.json` needs the Studio added there too.
-- **Where the Studio keeps your choices:** which machines have the tools and where you said not to add them are kept in `studio-tools-machines.json` in the Studio's data folder. Where the Studio cannot read it (its permissions, another owner, a disk error, or a file that is not JSON), the tools are added on no machine, a session started there says why, and **Add**, **Remove** and a choice are refused, so nothing is written over it; **Notices** tells administrators which file and why. It is read again at the next try.
-- **An account several people share:** where several people log in to a machine as the same Linux account, they share that account's piko, its entry and the Studio's connection to it, so a session of anyone's there can use the tools of whoever set them up last. Set them up only on an account that is yours.
-
-## Terminal
-
-The terminal is a panel pulled up from the bottom of whatever page you are on, not a page of its own. Open it with the terminal icon at the top of the navigation, beside the Studio's mark, or press Ctrl and the backquote key from anywhere, and it stays open as you move between pages. Drag its top edge to make it taller or shorter.
-
-The toolbar works as ACTIVATE's does: **+** opens a shell, the chevron beside it picks where one runs, **split** puts a second shell beside the first, **…** holds the terminal actions (split, unsplit, clear, close), **maximize** fills the window with the terminal, and **close** ends its shells after asking if one is still running. A double-click on the toolbar also maximizes it. Each tab holds its shells and a tab's **×** ends them.
-
-Pick a target: **This computer** (PowerShell on Windows), **Your workspace** (your ACTIVATE workspace, reached with your ACTIVATE sign-in), a library, a host the Studio already reaches over ssh, or a cluster over `pw ssh`. A workspace that is off is started first, and the shell says so while it waits. A library opens a shell in its folder, on the machine that holds it; a library on this computer is offered only where **This computer** is. Only clusters that are up are offered; one that is stopped or still being made waits until it answers. A cluster login uses your own ACTIVATE credential, never the Studio's, so on a Studio several people use you act as yourself there. Plain ssh logs in with the Studio user's own keys and cannot separate people, so it is offered only with sign-in off. Only sites the Studio already has are offered; if a connection still fails, the shell shows ssh's own message.
-
-With sign-in on, **+** opens a shell on your own ACTIVATE workspace, with your own credential; it needs your ACTIVATE sign-in under **Settings**, **Accounts**. The Studio asks for your workspace to start as its page loads, as ACTIVATE does when you sign in, so it is usually up by the time you open a shell. **This computer**, ssh hosts and libraries on either are not offered then: those shells would run as the Studio's own account, which no person may borrow. Clusters and libraries on them are. The shell on this computer does not inherit the Studio's secret-named environment variables, such as its `PW_API_KEY`.
-
 # More
 
 ## Setup and the sidebar
@@ -1011,10 +1020,6 @@ On a Studio with sign-in, settings belong to the administrators: the deployment'
 Where the Studio cannot read its settings file (its permissions, another owner, a disk error, or a file that is not JSON), it never saves over it: a change says so and names the file, and Settings and **Notices** tell its administrators which file and why. On a Studio with sign-in where the file has not been read since the Studio started, **Notices** tells the others in one sentence that some features may be off until an administrator puts it right; where it went bad after a read, the settings read before stay in use and only administrators are told. On a Studio with sign-in, until the file can be read, what an administrator may have closed is closed: AI features and the tools, the terminal, full query exports, the grounded model's endpoint, the voice and URSA previews, delegation, MCP access, coding-agent accounts and shared chat history are off, only administrators add and change files in the shared library, and updates are neither looked for nor installed by themselves. Once the file reads again, Save settings on a form loaded before then saves nothing and loads the form again from the file, so make the change again. A file that goes bad while the Studio runs leaves the settings read before in use. On a Studio of one, an empty settings file counts as none.
 
 The same holds for the other files the Studio keeps of what people add and choose: the libraries added in Settings, each person's libraries and bucket libraries, the names given to libraries, labels, saved queries, saved model keys, the record of delegations and the folders shared from a library. Where the Studio cannot read one, a change to it says so and names the file for an administrator (renaming or sharing a library of your own too), **Notices** tells administrators which file and why, and nothing is saved over it until it can be read. A file that is not JSON is left as it is while it is only read, and counts there as empty, or as it last read; when something is saved to it, it is first kept in the `unread` folder of the Studio's data folder, open to the Studio's account alone, and a new one is written; **Notices** then tells administrators where the copy is, what is out of use since and how to bring it back. A file that reads again by then is not written over: the change is refused, so it can be made again with what the file holds. The record of shares is kept where it is instead, and while it cannot be read nothing is shared, taken back, moved or removed that it would have to record. A saved model key removed while the file of saved keys cannot be read is no longer used, and the Studio says that it is still in that file and must be removed again once the file can be read. The Studio's smaller records work the same way: the steers you gave piko that it has not shown landing, the model each person chose last for piko, the library each chat writes to, the documents made from others, and the calls waiting for your approval. Where one cannot be read, what changes meanwhile is kept until the Studio stops, nothing is written over the file, and it joins the file once that reads; a call held in the file cannot be approved until then, so none runs twice. **Notices** tells administrators which file and why. Saving a setting in the launcher's `studio.env` keeps its comments and other lines as they are.
-
-## Using it from other tools
-
-piko and other MCP clients can search this knowledge base, and any OpenAI-compatible client can use it as a model that answers from it. **Settings**, **External access** has the addresses and the exact commands.
 
 ## The index
 
