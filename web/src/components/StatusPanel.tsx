@@ -203,6 +203,8 @@ export function librariesSummary(lines: LibLine[], idx: IndexStatus | null): Sum
   if (idx?.running) return { text: indexSummary(idx).text.replace(/^Indexing/, 'indexing'), tone: 'info', pulse: true }
   if (idx?.lastError) return { text: 'sync failed', tone: 'error' }
   if (building) return { text: `${building} building`, tone: 'info', pulse: true }
+  // No index yet: no sync has made one, whenever the last ran.
+  if (idx?.indexed === false && !idx.job) return { text: 'not indexed yet', tone: null }
   if (idx?.lastSweepAt) return { text: `synced ${ago(idx.lastSweepAt)}`, tone: null }
   return { text: plural(lines.length, 'library', 'libraries'), tone: null }
 }
@@ -467,6 +469,9 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
   const signIns = useSignIns(ai && !!cfg.platform && !!shared.authEnabled)
   const conns = connectionLines({ platform: !!cfg.platform, authEnabled: shared.authEnabled, signInStopped: cfg.signInStopped, ai: shared.ai, mcp: ai ? data.mcp : null, libs: cfg.libraries ?? [], userLibs: data.userLibs, signIns })
   const ix = indexSummary(idx)
+  // No index yet, and none being built: no sync is offered, since it has
+  // nothing to bring up to date.
+  const unbuilt = idx?.indexed === false && !idx.running && !idx.job
 
   return (
     <div className="status-panel-cards">
@@ -530,11 +535,11 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
           ))}
           <div className="status-sync">
             <StatusDot size={7} className="status-row-dot"
-              variant={idx?.lastError ? 'warning' : idx?.running || syncing ? 'info' : idx?.lastSweepAt ? 'success' : 'muted'} pulse={!!idx?.running || syncing} />
+              variant={idx?.lastError ? 'warning' : idx?.running || syncing ? 'info' : idx?.lastSweepAt && !unbuilt ? 'success' : 'muted'} pulse={!!idx?.running || syncing} />
             <span className="status-row-name" title={idx?.lastError ?? undefined}>
-              {ix.running ? ix.text : syncing ? 'Syncing now' : idx?.lastError ? `Sync failed: ${idx.lastError}` : idx?.lastSweepAt ? `Synced ${ago(idx.lastSweepAt)}` : 'Not synced yet'}
+              {ix.running ? ix.text : syncing ? 'Syncing now' : idx?.lastError ? `Sync failed: ${idx.lastError}` : unbuilt ? 'Not indexed yet' : idx?.lastSweepAt ? `Synced ${ago(idx.lastSweepAt)}` : 'Not synced yet'}
             </span>
-            {mainWritable(cfg) && <Button variant="ghost" size="xs" onClick={() => void sync()} disabled={syncing || !!idx?.running}>Sync now</Button>}
+            {mainWritable(cfg) && !unbuilt && <Button variant="ghost" size="xs" onClick={() => void sync()} disabled={syncing || !!idx?.running}>Sync now</Button>}
           </div>
           {ix.running && <ProgressBar aria-label={ix.text} size="sm" value={ix.percent} max={100} showValue="none" />}
           <button type="button" className="status-link" onClick={() => go('#view=settings:libraries')}>Library settings</button>

@@ -68,3 +68,52 @@ func TestTheConfigSaysTheAssistantDoesNotReadTheSharedLibrary(t *testing.T) {
 		t.Fatalf("off again: %v", got)
 	}
 }
+
+// TestTheConfigSaysWhatThePagesWouldBeTold: while the setting is on, the
+// config's shared library carries what Query, the meaning map, the Stats
+// page and attachments say before anything is tried, the same words their
+// requests are refused with; with the setting off nothing is added.
+func TestTheConfigSaysWhatThePagesWouldBeTold(t *testing.T) {
+	s := gateServerWith(t, false)
+	closed := func() map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest("GET", "/api/config", nil))
+		var cfg struct {
+			Libraries []map[string]any `json:"libraries"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil || len(cfg.Libraries) == 0 {
+			t.Fatalf("config: %d %s", w.Code, w.Body)
+		}
+		for _, l := range cfg.Libraries {
+			if l["id"] == foldergate.SharedID {
+				c, _ := l["closedWhy"].(map[string]any)
+				return c
+			}
+		}
+		return nil
+	}
+	if got := closed(); got != nil {
+		t.Fatalf("with the setting off: %v", got)
+	}
+	s.App.SetFolderState(app.FoldersOn)
+	got := closed()
+	// Without sign-in the one person administers the Studio and has no
+	// My library: their attachments would go into the shared library.
+	if len(got) != 4 {
+		t.Fatalf("with the setting on: %v", got)
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest("POST", "/api/query", strings.NewReader(`{"canned":"largest","n":8}`)))
+	var body struct {
+		Error string `json:"error"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != 403 || body.Error != got["query"] {
+		t.Fatalf("a query: %d %s, said before %q", w.Code, w.Body, got["query"])
+	}
+	s.App.SetFolderState(app.FoldersOff)
+	if got := closed(); got != nil {
+		t.Fatalf("off again: %v", got)
+	}
+}

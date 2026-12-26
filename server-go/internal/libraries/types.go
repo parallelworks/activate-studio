@@ -451,6 +451,10 @@ type PublicLibrary struct {
 	// it for the viewer (foldergate.AssistantWhy): the line the empty chat
 	// shows where it would read it.
 	AssistantWhy string `json:"assistantWhy,omitempty"`
+	// ClosedWhy, on the shared library while it follows its folders'
+	// permissions (foldergate.PagesWhy): what each page part closed to the
+	// viewer says before anything is tried, by part.
+	ClosedWhy map[string]string `json:"closedWhy,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }

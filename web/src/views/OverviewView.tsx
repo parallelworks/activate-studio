@@ -12,6 +12,7 @@ import type { LibraryStats } from '../api'
 import { LibrarySwitch } from '../components/LibrarySwitch'
 import { aiOn, useAppConfig } from '../config'
 import { plural } from '../plural'
+import { closedSaid } from '../assistantFolders'
 import { MachineLabel } from '../components/MachineLabel'
 
 interface ExtRow { ext: string; count: number; bytes: number }
@@ -97,6 +98,10 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
   // it: a refusal of the shared library's folder permissions (on, or not
   // known). Nothing is left loading then; any other error is as before.
   const [refused, setRefused] = useState<string | null>(null)
+  // What the page says before anything is asked for, where its lists and
+  // the meaning map read the shared library and its folder permissions
+  // close them: the same as a refusal would, naming both.
+  const closed = pageLib === 'kb' || pageLib === 'all' ? closedSaid(cfg.libraries ?? [], 'stats') : null
   const waiters = useRef<(() => void)[]>([])
   useEffect(() => {
     let live = true
@@ -219,7 +224,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
         </Table>
       )}
 
-      {refused && <Callout tone="info">{refused}</Callout>}
+      {(closed ?? refused) && <Callout tone="info">{closed ?? refused}</Callout>}
 
       {idx?.lastError && !idx.running && (
         <Callout tone="error">Last index job reported: {idx.lastError.slice(0, 300)}</Callout>

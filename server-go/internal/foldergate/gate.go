@@ -788,5 +788,47 @@ func AssistantWhy(on, notKnown, admin, only bool) string {
 	return lead + search
 }
 
+// PagesWhy is what the pages say before anything is tried, on the shared
+// library while it follows its folders' permissions: for each part of a
+// page closed to the person, the sentence its request would be refused
+// with. "query" is Query, "map" the meaning map, "stats" the Stats page,
+// which shows both, and "attachments" a chat's attachments, given only
+// where attachHere says the person's would go into the shared library.
+// notKnown and admin are as for AssistantWhy.
+func PagesWhy(notKnown, admin, attachHere bool) map[string]string {
+	out := map[string]string{}
+	if notKnown && !admin {
+		why := NotKnownRefusal().Reason
+		for _, k := range []string{"query", "map", "stats"} {
+			out[k] = why
+		}
+		if attachHere {
+			out["attachments"] = why
+		}
+		return out
+	}
+	q, m := refusal(Routes[queryRoute], admin), refusal(Routes[mapRoute], admin)
+	if q != nil {
+		out["query"], out["stats"] = q.Reason, q.Reason
+	}
+	if m != nil {
+		out["map"], out["stats"] = m.Reason, m.Reason
+	}
+	if q != nil && m != nil && q.Reason == sprintf(notYet, Routes[queryRoute].What) && m.Reason == sprintf(notYet, Routes[mapRoute].What) {
+		out["stats"] = strings.Replace(sprintf(notYet, Routes[queryRoute].What+" and "+Routes[mapRoute].What), " does not ", " do not ", 1)
+	}
+	if a := refusal(Routes[attachRoute], admin); attachHere && a != nil {
+		out["attachments"] = a.Reason
+	}
+	return out
+}
+
+// The routes PagesWhy speaks for.
+const (
+	queryRoute  = "POST /api/query"
+	mapRoute    = "GET /api/kb/semantic-map"
+	attachRoute = "POST /api/chat/attachments"
+)
+
 // chatStream is the route a chat message goes to.
 const chatStream = "POST /api/chat/stream"

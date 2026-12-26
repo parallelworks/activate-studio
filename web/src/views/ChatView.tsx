@@ -20,7 +20,7 @@ import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwC
 import { takeHanded, onFirstMessage } from '../pwcode/firstMessage'
 import { NewChatTargetSlot } from '../pwcode/NewChatTarget'
 import { dropLibraryStart, onStart, startOf } from '../pwcode/newChatStart'
-import { assistantClosed, LEFT_OUT, NO_LIBRARY, noLibrary, sharedLeftOut } from '../assistantFolders'
+import { assistantClosed, closedSaid, LEFT_OUT, NO_LIBRARY, noLibrary, sharedLeftOut } from '../assistantFolders'
 import { CHAT_HERE_EVENT } from '../pwcode/chatHere'
 import { setNewChatEngine } from '../chatEngine'
 import { MentionPalette } from '../components/MentionPalette'
@@ -666,6 +666,9 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // same menu as the labels: every library until the user narrows it. The
   // button names the choice when there is more than one library.
   const libraries = useMemo(() => cfg.libraries ?? [], [cfg.libraries])
+  // Said above the attachments before one is added, where the viewer's go
+  // into the shared library and its folder permissions close them.
+  const attachClosed = closedSaid(libraries, 'attachments')
   const hasLibraries = libraries.length > 1
   const [chatScope, setChatScope] = useChatScope(cfg.libraries)
   // Where a message would read a library the assistant does not read now
@@ -884,7 +887,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
                 onActiveDeleted={() => setActiveId(null)}
                 onClose={() => setShowManage(false)}
               />
-            ) : showAttachments ? <AttachmentManager /> : activeId ? (<>
+            ) : showAttachments ? <>{attachClosed && <Callout tone="info" className="attachments-closed">{attachClosed}</Callout>}<AttachmentManager /></> : activeId ? (<>
               {/* The pw code chats opened last stay drawn, hidden, so going
                   back to one shows it as it was, and its feed picks up
                   after its last event; hidden, nothing of one runs. */}

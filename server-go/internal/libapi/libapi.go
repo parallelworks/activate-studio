@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,7 +116,13 @@ func Register(mux *http.ServeMux, a *app.App) {
 				if r != nil {
 					admin, _ = mainlib.AdminRequest(a, r)
 				}
-				p.AssistantWhy = foldergate.AssistantWhy(true, a.FolderState() == app.FoldersNotKnown, admin, len(listed) == 1)
+				notKnown := a.FolderState() == app.FoldersNotKnown
+				p.AssistantWhy = foldergate.AssistantWhy(true, notKnown, admin, len(listed) == 1)
+				// An administrator's attachments go into the shared library
+				// where they have no My library of their own (chat
+				// attachSpace); everyone else's are theirs, or refused as
+				// they are with the setting off.
+				p.ClosedWhy = foldergate.PagesWhy(notKnown, admin, admin && !slices.ContainsFunc(listed, func(o libraries.Library) bool { return o.Space && o.SharedFrom == "" }))
 			}
 			b, err := json.Marshal(p)
 			if err != nil {
