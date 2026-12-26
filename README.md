@@ -77,7 +77,7 @@ Work under way and planned:
 curl -fsSL https://github.com/parallelworks/activate-studio/releases/download/macos/install.sh | bash
 ```
 
-**Linux** (x86_64, glibc 2.28 or newer: RHEL 8 and 9, Ubuntu 20.04 and later, Debian 11 and later): a per-user install with no administrator rights, or an administrator's `.deb` or `.rpm`. See [`docs/LINUX-APP.md`](docs/LINUX-APP.md).
+**Linux** (x86_64, glibc 2.28 or newer: RHEL 8 and 9, Ubuntu 20.04 and later, Debian 11 and later): a per-user install with no administrator rights, from `activate-studio-linux-x86_64.tar.gz` on the [Linux release](https://github.com/parallelworks/activate-studio/releases/tag/linux). The `.deb` and `.rpm` packages are built in CI and not published. See [`docs/LINUX-APP.md`](docs/LINUX-APP.md).
 
 **Windows** (Windows 11, or Windows 10 22H2, on x64 or ARM64): download `ACTIVATE-Studio-Setup.exe` (or `ACTIVATE-Studio-Setup-arm64.exe`) from the [Windows release](https://github.com/parallelworks/activate-studio/releases/tag/windows) and run it. It installs the app for one user with no administrator rights; the app updates itself from the Stable or Preview channel, and Settings, Apps removes it and keeps your documents and data. See [`docs/WINDOWS-NATIVE.md`](docs/WINDOWS-NATIVE.md). Running the Linux app inside WSL2 instead is in [`docs/WINDOWS.md`](docs/WINDOWS.md).
 
