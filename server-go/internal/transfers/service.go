@@ -177,6 +177,7 @@ func New(d Deps) *Service {
 		slots: make(chan struct{}, 3), runs: map[string]*run{}, now: time.Now,
 		rc: &rcloneState{remotes: map[string]rcloneRemotesEntry{}, features: map[string]rcloneFeaturesEntry{}}}
 	s.store = openStore(d.IndexBase, d.Log)
+	s.store.settleLater = func(rs []*rec) { go s.settle(context.Background(), rs) }
 	s.movers = []Mover{newConduitMover(s), newRsyncMover(s), newRcloneMover(s), newCopyMover(s)}
 	return s
 }

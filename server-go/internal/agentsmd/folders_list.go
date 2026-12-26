@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Carrying is a folder with something the Studio put there.
@@ -113,12 +114,36 @@ func (s *Service) recordFile() string {
 	return filepath.Join(s.A.Cfg.IndexBase, "agents-md", "space-folders.json")
 }
 
-func (s *Service) records() []spaceRecord {
+// records is the record, and why it was not read: one that cannot be read
+// refuses a change in a person's own library before it is made
+// (recordReadable), and is not written over; one not JSON counts as none,
+// and is kept aside before the next write (unread.Read, MakeWay).
+func (s *Service) records() ([]spaceRecord, error) {
+	b, err := unread.Read(s.A.Cfg.IndexBase, s.recordFile(), false, recordsKind)
 	var out []spaceRecord
-	if b, err := os.ReadFile(s.recordFile()); err == nil {
-		json.Unmarshal(b, &out)
+	_ = json.Unmarshal(b, &out)
+	return out, err
+}
+
+// recordsKind is what space-folders.json holds.
+func recordsKind(b []byte) bool {
+	var v []spaceRecord
+	return json.Unmarshal(b, &v) == nil
+}
+
+// recordReadable is the refusal of a change to a folder of a person's own
+// library while the record of them cannot be read: the change could not be
+// kept in it.
+func (s *Service) recordReadable(t Target) error {
+	if !t.Space {
+		return nil
 	}
-	return out
+	s.recMu.Lock()
+	defer s.recMu.Unlock()
+	if _, err := s.records(); unread.Refuses(err) {
+		return err
+	}
+	return nil
 }
 
 func (s *Service) saveRecords(rs []spaceRecord) {
@@ -153,7 +178,11 @@ func (s *Service) note(r *http.Request, t Target, st State) {
 	keep := st.Exists && len(st.Instructions) > 0 || len(st.Skills) > 0
 	var out []spaceRecord
 	found := false
-	for _, rec := range s.records() {
+	recs, err := s.records()
+	if unread.Refuses(err) {
+		return
+	}
+	for _, rec := range recs {
 		if rec.Owner == who && rec.Library == t.Library && rec.Folder == t.Folder {
 			found = true
 			if !keep {
@@ -166,6 +195,9 @@ func (s *Service) note(r *http.Request, t Target, st State) {
 		out = append(out, spaceRecord{who, t.Library, t.Folder})
 	}
 	if keep == found {
+		return
+	}
+	if unread.MakeWay(s.A.Cfg.IndexBase, s.recordFile(), recordsKind, err) != nil {
 		return
 	}
 	s.saveRecords(out)
@@ -189,7 +221,8 @@ func (s *Service) Carriers(r *http.Request) ([]Carrying, error) {
 		}
 	}
 	who := owner(r)
-	for _, rec := range s.records() {
+	recs, _ := s.records()
+	for _, rec := range recs {
 		if rec.Owner != who {
 			continue
 		}
