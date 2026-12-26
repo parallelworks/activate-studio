@@ -887,7 +887,11 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
                 onActiveDeleted={() => setActiveId(null)}
                 onClose={() => setShowManage(false)}
               />
-            ) : showAttachments ? <>{attachClosed && <Callout tone="info" className="attachments-closed">{attachClosed}</Callout>}<AttachmentManager /></> : activeId ? (<>
+            ) : showAttachments ? (attachClosed
+              // Below the chat's Persona and Scope, which float over the
+              // top of the canvas, and in line with the panel's title.
+              ? <div className="attachments-closed-page"><Callout tone="info" className="attachments-closed">{attachClosed}</Callout><div className="attachments-closed-rest"><AttachmentManager /></div></div>
+              : <AttachmentManager />) : activeId ? (<>
               {/* The pw code chats opened last stay drawn, hidden, so going
                   back to one shows it as it was, and its feed picks up
                   after its last event; hidden, nothing of one runs. */}

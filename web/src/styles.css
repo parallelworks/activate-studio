@@ -491,6 +491,13 @@ html.nav-resizing, html.nav-resizing * { cursor: col-resize !important; user-sel
 .chat-wrap { flex: 1; min-height: 0; padding: 12px; display: flex; }
 .chat-canvas { flex: 1; min-height: 0; background: var(--pw-panel); overflow: hidden; overflow: clip; position: relative; }
 .chat-canvas > * { height: 100%; }
+/* The Attachments panel's notice that attachments are closed: below the
+   Persona and Scope buttons, which float over the canvas's top, and in
+   line with the panel's own title. */
+.attachments-closed-page { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--theme-app-bg); }
+.attachments-closed-page > .attachments-closed { flex: none; margin: 56px 32px 0; }
+.attachments-closed-page > .attachments-closed-rest { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.attachments-closed-rest > * { flex: 1; min-height: 0; }
 /* The conversations rail's width, resize separator, and collapse belong
    to the chat package; overriding its width here is what made the
    collapse button appear dead, since the package animates an inline width
