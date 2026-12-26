@@ -235,10 +235,14 @@ func TestTheSealsModel(t *testing.T) {
 		mark []byte
 		ver  int
 	}
-	end := time.Now().Add(4 * time.Second)
 	for _, running := range []bool{false, true} {
+		// Each case has two seconds of its own, and goes on past them
+		// until it has had a state taken and one refused, up to 400 runs:
+		// a slow runner neither leaves the second case no time nor stops
+		// a case before it has tried both.
+		end := time.Now().Add(2 * time.Second)
 		bad, taken, refused, stopped, runs := 0, 0, 0, 0, 0
-		for run := 0; run < 400 && time.Now().Before(end.Add(map[bool]time.Duration{false: -2 * time.Second, true: 0}[running])); run++ {
+		for run := 0; run < 400 && (time.Now().Before(end) || taken == 0 || refused == 0); run++ {
 			runs++
 			r := rand.New(rand.NewSource(int64(run)))
 			top := t.TempDir()
