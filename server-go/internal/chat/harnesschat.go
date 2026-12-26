@@ -172,7 +172,11 @@ func (m *Module) harnessRoutes(h func(pattern string, fn func(http.ResponseWrite
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				m.stopHarnesses(false)
+				// Not while the settings file is not read: what it says is
+				// not known, and a running chat is not ended for it.
+				if !m.A.Settings.Closed() {
+					m.stopHarnesses(false)
+				}
 			}
 		}
 	})

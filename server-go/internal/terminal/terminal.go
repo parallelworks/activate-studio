@@ -106,6 +106,9 @@ type Routes struct {
 	// sections is the deployment's sidebar pages (settings' sections); an
 	// empty list is every page.
 	sections func() []string
+	// closed: the Studio could not read its settings file, so the terminal
+	// is off whatever the pages say (settings.Effective's TerminalClosed).
+	closed func() bool
 	// roots is each library the viewer sees with its folder and the system
 	// it is on (kb.LibraryRoots), for a shell opened in a library.
 	roots func(*http.Request) ([]kb.LibraryRoot, error)
@@ -127,6 +130,7 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 	pool, _ := libraries.SharedRemote(a)
 	r := &Routes{p: p, a: a, pool: pool, viewer: p.ViewerOf, sameOrigin: sessions.SameOrigin,
 		sections: func() []string { return a.Settings.Effective().Sections },
+		closed:   func() bool { return a.Settings.Effective().TerminalClosed },
 		roots: func(r *http.Request) ([]kb.LibraryRoot, error) {
 			if kb.Default == nil {
 				return nil, nil
@@ -150,9 +154,16 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 	mux.HandleFunc("POST /api/terminal/workspace/start", platform.Handler(a.Log, r.startWorkspace))
 }
 
+// ClosedWhileUnread is the refusal of a terminal while the Studio cannot
+// read its settings file, which may have turned the terminal off.
+const ClosedWhileUnread = "The terminal is off until the Studio can read its settings file again (an administrator sees which file in Settings)."
+
 // on is whether the terminal is among the Studio's sidebar pages: an empty
 // list is every page.
 func (s *Routes) on() bool {
+	if s.closed != nil && s.closed() {
+		return false
+	}
 	if s.sections == nil {
 		return true
 	}
@@ -163,6 +174,9 @@ func (s *Routes) on() bool {
 // prepare runs the checks a terminal and a readiness look share: who asks,
 // their credential, and the target.
 func (s *Routes) prepare(r *http.Request) (target, string, error) {
+	if s.closed != nil && s.closed() {
+		return target{}, "", platform.KbError(403, ClosedWhileUnread)
+	}
 	if !s.on() {
 		return target{}, "", platform.KbError(403, "The terminal is switched off on this Studio (Settings, General, sidebar pages).")
 	}

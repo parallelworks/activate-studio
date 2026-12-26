@@ -11,6 +11,7 @@
 package settings
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -107,6 +108,17 @@ func (s *Store) Saved() map[string]json.RawMessage {
 		return s.saved
 	}
 	b, err := s.guard.Read()
+	if err == nil && b != nil && !s.authEnabled && len(bytes.TrimSpace(b)) == 0 {
+		// Empty, as a power cut can leave it: on a Studio of one there is
+		// nothing in it to keep, so it counts as none. With sign-in it
+		// stays not read, since it may have closed something.
+		b = nil
+	}
+	if err == nil && b == nil {
+		// None: what was read before is gone, so a file put back later
+		// that cannot be read has no last good read to keep.
+		s.read = false
+	}
 	var m map[string]json.RawMessage
 	var o *jsonobj.Object
 	if err == nil && b != nil {
@@ -139,7 +151,8 @@ func (s *Store) Saved() map[string]json.RawMessage {
 }
 
 // SavedObject is the saved settings in the file's key order, a copy the
-// caller may change and hand to WriteObject (PUT /api/settings's next).
+// caller may change, as Effective reads them: where the file is not read,
+// the last good read or none. A change starts from ForChange.
 func (s *Store) SavedObject() *jsonobj.Object {
 	s.Saved()
 	s.mu.Lock()
@@ -148,6 +161,23 @@ func (s *Store) SavedObject() *jsonobj.Object {
 		return jsonobj.New()
 	}
 	return s.obj.Clone()
+}
+
+// ForChange is the saved settings to make a change from, a copy the caller
+// may change and hand to WriteObject, from a good read only: where the
+// file is not read now it is the refusal, never an empty object or one
+// read before that a change would write over the file.
+func (s *Store) ForChange() (*jsonobj.Object, error) {
+	s.Saved()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.guard.Bad(); err != nil {
+		return nil, err
+	}
+	if s.obj == nil {
+		return jsonobj.New(), nil
+	}
+	return s.obj.Clone(), nil
 }
 
 // WriteObject writes the settings whole, as writeSettingsFile does:
@@ -187,7 +217,10 @@ func (s *Store) WriteObject(next *jsonobj.Object) error {
 // file's key order (settings.ts updateSettings). A nil value removes the
 // key, as undefined does in JSON.
 func (s *Store) Update(patch map[string]any) error {
-	next := s.SavedObject()
+	next, err := s.ForChange()
+	if err != nil {
+		return err
+	}
 	keys := make([]string, 0, len(patch))
 	for k := range patch {
 		keys = append(keys, k)

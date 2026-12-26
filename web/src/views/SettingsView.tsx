@@ -595,12 +595,17 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
     setSavedAt(where)
     setNote('')
     try {
+      // A form loaded while the settings file was not read holds what the
+      // Studio showed then, not the file: it says so, and the server saves
+      // none of it. Refused, the form loads again from the file.
+      const marked = !!unreadNote
       const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify(marked ? { ...form, loadedWhileUnread: true } : form),
       })
       const data = await res.json()
+      if (!res.ok && marked && res.status === 409) loadForm()
       if (!res.ok) throw new Error(data.error ?? `${res.status}`)
       if (reload) {
         setNote('Saved. Reloading…')

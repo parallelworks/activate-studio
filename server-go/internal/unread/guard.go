@@ -1,8 +1,7 @@
-// Package unread keeps a store from writing over a file the Studio did not
-// read. A store that writes its file whole from what it read would
-// otherwise replace a file it could not read (its mode, another owner, a
-// disk error) or that is not JSON with an empty one, and lose all that was
-// in it.
+// Guard keeps a store from writing over a file the Studio did not read. A
+// store that writes its file whole from what it read would otherwise
+// replace a file it could not read (its mode, another owner, a disk error)
+// or that is not JSON with an empty one, and lose all that was in it.
 //
 // The rule: a write never replaces a file whose content the Studio did not
 // read, and it is logged.
@@ -12,6 +11,7 @@
 //     store goes on as with no file. A store whose fresh file would open
 //     something, or hide what is open on disk, refuses the write instead
 //     (Guard.Refuse).
+
 package unread
 
 import (
@@ -43,6 +43,10 @@ func Refusal(name, why string) string {
 	return "Nothing was saved: " + name + " in the Studio's data folder could not be read (" + why + "), so it is not written over. An administrator can make it readable by the Studio's account, or repair it, and it is read again at the next try."
 }
 
+// ReadFile is how a Guard reads its file: os.ReadFile, which tests replace
+// to fail one read (as one on a network file system can).
+var ReadFile = os.ReadFile
+
 // Guard keeps whether a store's file, as it is on disk now, was read.
 type Guard struct {
 	// IndexBase is where Dir is.
@@ -65,11 +69,12 @@ func (g *Guard) log(msg string) {
 	}
 }
 
-// Read reads the file: nil and no error where there is none. Where it
+// Read reads the file: nil and no error where there is none, never nil
+// for one that is there. Where it
 // cannot be read the error is kept, and writes are refused until the store
 // reads it and calls Good (after it parses) or NotJSON.
 func (g *Guard) Read() ([]byte, error) {
-	b, err := os.ReadFile(g.File)
+	b, err := ReadFile(g.File)
 	if errors.Is(err, fs.ErrNotExist) {
 		g.Good()
 		return nil, nil
@@ -77,6 +82,10 @@ func (g *Guard) Read() ([]byte, error) {
 	if err != nil {
 		g.unread(Why(err))
 		return nil, g.Bad()
+	}
+	if b == nil {
+		// An empty file is there: only one that is not is nil.
+		b = []byte{}
 	}
 	return b, nil
 }

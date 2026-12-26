@@ -2,14 +2,18 @@ package settings
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 func noRoot(t *testing.T) {
@@ -116,4 +120,157 @@ func TestSettingsGoneBadKeepTheLastGoodRead(t *testing.T) {
 		t.Errorf("the last good read: %+v closed %v", e, s.Closed())
 	}
 	refused(t, s.Update(map[string]any{"bannerText": "x"}), file, `{"appName": "La`)
+}
+
+// failOnce makes the next read of file fail, as one read on a network file
+// system can, and the reads after it succeed.
+func failOnce(t *testing.T, file string) {
+	t.Helper()
+	failed := false
+	unread.ReadFile = func(name string) ([]byte, error) {
+		if name == file && !failed {
+			failed = true
+			return nil, &fs.PathError{Op: "open", Path: name, Err: syscall.EIO}
+		}
+		return os.ReadFile(name)
+	}
+	t.Cleanup(func() { unread.ReadFile = os.ReadFile })
+}
+
+// A change starts from a good read only: one read that fails is refused,
+// never a change made to an empty object and written over the file once
+// it reads again.
+func TestAChangeStartsFromAGoodReadOnly(t *testing.T) {
+	for _, auth := range []bool{true, false} {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "settings.json")
+		os.WriteFile(file, []byte(saved), 0o600)
+		s := openIn(dir, auth, nil)
+		failOnce(t, file)
+		refused(t, s.Update(map[string]any{"bannerText": "x"}), file, saved)
+		if err := s.Update(map[string]any{"bannerText": "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if e := s.Effective(); e.AppName != "Lab" || e.BannerText != "x" {
+			t.Errorf("auth %v: after the save %q %q", auth, e.AppName, e.BannerText)
+		}
+	}
+}
+
+// AI features, the grounded model and its endpoint, the previews that
+// run something, full exports, shared chat history, the update check and
+// the terminal close too, whatever the environment opens.
+func TestSettingsNotReadCloseWhatTheEnvironmentOpens(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "settings.json"), []byte("not JSON"), 0o600)
+	env := map[string]string{"AI_ENABLED": "1", "RAG_PROXY_ENABLED": "1", "RAG_ENDPOINT_AUTOSTART": "1", "VOICE_PREVIEW": "1",
+		"URSA_PREVIEW": "1", "QUERY_EXPORTERS": "everyone", "CHAT_SHARED_HISTORY": "1", "STUDIO_SECTIONS": "chat,terminal,settings"}
+	e := openIn(dir, true, env).Effective()
+	if e.AiEnabled || e.RagProxyEnabled || e.RagEndpointAutoStart || e.VoicePreview || e.UrsaPreview || e.QueryExporters != "admins" ||
+		e.ChatSharedHistory || e.Updates.Check || !e.TerminalClosed {
+		t.Errorf("open: %+v", e)
+	}
+	// The pages stay as they are: the terminal is closed by itself.
+	if !slices.Equal(e.Sections, []string{"chat", "terminal", "settings"}) {
+		t.Errorf("sections %v", e.Sections)
+	}
+	if e := openIn(dir, false, env).Effective(); !e.AiEnabled || e.TerminalClosed {
+		t.Errorf("a Studio of one closed: %+v", e)
+	}
+}
+
+// Each field of Effective is closed while the settings file is not read,
+// or named here as one that opens nothing (or would change an index), so
+// a setting added later has to be put on one list or the other.
+func TestEveryEffectiveFieldIsClosedOrOpensNothing(t *testing.T) {
+	closed := []string{"mainLibraryAdders", "mainLibraryEditors", "queryExporters", "disabledTools", "aiEnabled", "ragProxyEnabled",
+		"ragEndpointAutoStart", "voicePreview", "ursaPreview", "delegationEnabled", "mcpEnabled", "claudeCodeAccounts",
+		"chatSharedHistory", "TerminalClosed", "updates"}
+	opensNothing := []string{
+		// How the Studio looks and is named.
+		"appName", "kbLabel", "theme", "accent", "surface", "navWidth", "iconUrl", "iconUrlDark", "bannerText", "bannerColor",
+		"bannerWhenEmbedded", "kbMission", "suggestedPrompts",
+		// The pages: the terminal is TerminalClosed, the rest are views.
+		"sections",
+		// Would change an index, or how a search runs.
+		"sweepIntervalSec", "historyIntervalSec", "searchTimeLimitSec", "searchEngine", "gufiLog", "extdbPreview", "embedEndpointPreview",
+		// Of what is closed above, or a list whose default is empty.
+		"visionModel", "mcpServers", "customTools", "delegationMaxAgents", "maxToolRounds", "delegationMaxDepth", "agentExecution",
+		"voiceService", "ursaDashboard", "ragDefaultModel", "ragTopK", "ragAdvertiseRagModel", "ragAdvertiseAgentModel", "ragEndpointName",
+		"chatTemplateKwargs", "chatModelWindows", "serveWorkflows", "workflowCollection", "hpcStatusUrl", "hpcStatusWorkflow",
+		// Defaults, not limits: a person picks another in the chat.
+		"chatEngine", "pwcodeModel", "pwcodePermissionMode",
+		// Stays as the environment says, so the assistant still answers.
+		"requirePersonalKey",
+		// Setup is for a Studio of one, which closes nothing.
+		"setupDone",
+		// The environment's, not a setting.
+		"CustomToolsOff",
+	}
+	ty := reflect.TypeOf(Effective{})
+	for i := range ty.NumField() {
+		f := ty.Field(i)
+		name := strings.Split(f.Tag.Get("json"), ",")[0]
+		if name == "-" || name == "" {
+			name = f.Name
+		}
+		if slices.Contains(closed, name) == slices.Contains(opensNothing, name) {
+			t.Errorf("%s: put it on one list (closed in closedWhileUnread, or opensNothing)", name)
+		}
+	}
+	// What is on the closed list changes from an open value.
+	ToolsAdminsTurnOff = func() []string { return []string{"search"} }
+	defer func() { ToolsAdminsTurnOff = nil }()
+	open := Effective{MainLibraryAdders: "everyone", MainLibraryEditors: "everyone", QueryExporters: "everyone", DisabledTools: []string{},
+		AiEnabled: true, RagProxyEnabled: true, RagEndpointAutoStart: true, VoicePreview: true, UrsaPreview: true, DelegationEnabled: true,
+		McpEnabled: true, ClaudeCodeAccounts: "on", ChatSharedHistory: true, Updates: UpdatePolicy{Check: true, Install: "auto"}}
+	got, was := reflect.ValueOf(closedWhileUnread(open)), reflect.ValueOf(open)
+	for i := range ty.NumField() {
+		f := ty.Field(i)
+		name := strings.Split(f.Tag.Get("json"), ",")[0]
+		if name == "-" {
+			name = f.Name
+		}
+		if slices.Contains(closed, name) && reflect.DeepEqual(got.Field(i).Interface(), was.Field(i).Interface()) {
+			t.Errorf("%s is on the closed list but closedWhileUnread leaves it", name)
+		}
+	}
+}
+
+// Once the file is not there, what was read before is forgotten: one put
+// back that cannot be read closes, with no last good read to keep.
+func TestSettingsRemovedThenUnreadableForgetTheLastRead(t *testing.T) {
+	noRoot(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "settings.json")
+	os.WriteFile(file, []byte(saved), 0o600)
+	s := openIn(dir, true, nil)
+	if s.Effective().AppName != "Lab" {
+		t.Fatal("not read")
+	}
+	os.Remove(file)
+	s.Effective()
+	os.WriteFile(file, []byte(saved), 0)
+	if e := s.Effective(); !s.Closed() || e.McpEnabled || e.MainLibraryAdders != "admins" {
+		t.Errorf("open after the file came back unreadable: closed %v %+v", s.Closed(), e)
+	}
+	refused(t, s.Update(map[string]any{"bannerText": "x"}), file, saved)
+}
+
+// An empty settings file, as a power cut can leave it: on a Studio of one
+// there is nothing in it to keep, so it counts as none and the next save
+// writes it; with sign-in it stays closed and refused.
+func TestAnEmptySettingsFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "settings.json")
+	os.WriteFile(file, nil, 0o600)
+	if err := openIn(dir, false, nil).Update(map[string]any{"appName": "x"}); err != nil {
+		t.Errorf("a Studio of one: %v", err)
+	}
+	os.WriteFile(file, nil, 0o600)
+	s := openIn(dir, true, nil)
+	refused(t, s.Update(map[string]any{"appName": "x"}), file, "")
+	if !s.Closed() {
+		t.Error("with sign-in, not closed")
+	}
 }

@@ -47,6 +47,9 @@ type Options struct {
 	// Wanted is whether voice is on, through this Speakrail. While it is
 	// not, a running one is stopped.
 	Wanted func() bool
+	// Hold, while true, keeps a running one that is not Wanted: the
+	// settings that say whether voice is on were not read. Nil never holds.
+	Hold func() bool
 	// Installed is called when a setup finished (true) and when it was
 	// removed (false), to turn voice on and off in the settings.
 	Installed func(on bool) error
