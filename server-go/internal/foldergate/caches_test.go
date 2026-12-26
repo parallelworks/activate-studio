@@ -40,6 +40,7 @@ var keptPlaces = map[string]string{
 	"kb/tags.go:Tags.dirs":                         whyStudioOwn,
 	"kb/tags.go:tagMaps.dirs":                      whyStudioOwn,
 	"kb/tags.go:tagMaps.files":                     whyStudioOwn,
+	"kb/liblabels.go:LibraryLabels.errs":           whyOthers,
 	"kb/liblabels.go:LibraryLabels.pruned":         whyOthers,
 	"kb/liblabels.go:LibraryLabels.stamps":         whyOthers,
 	"kb/liblabels.go:LibraryLabels.stores":         whyOthers,
