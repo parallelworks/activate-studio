@@ -46,10 +46,22 @@ func TestTheConfigSaysTheAssistantDoesNotReadTheSharedLibrary(t *testing.T) {
 	if want := foldergate.AssistantWhy(true, false, true, true); want == "" || got[foldergate.SharedID] != want || len(got) != 1 {
 		t.Fatalf("with the setting on: %v, want only %s: %q", got, foldergate.SharedID, want)
 	}
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, httptest.NewRequest("POST", "/api/chat/stream", strings.NewReader(`{"messages":[{"role":"user","content":"hi"}]}`)))
+	// A message about the shared library is refused as the line says; one
+	// that names no library goes on without it.
+	send := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/chat/stream", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		s.ServeHTTP(w, r)
+		return w
+	}
+	w := send(`{"library":"kb","messages":[{"role":"user","content":"hi"}]}`)
 	if w.Code != 403 || !gateRefused(w) {
-		t.Fatalf("a send while the line shows: %d %s", w.Code, w.Body)
+		t.Fatalf("a send about the shared library while the line shows: %d %s", w.Code, w.Body)
+	}
+	w = send(`{"messages":[{"role":"user","content":"hi"}]}`)
+	if w.Code != 200 || gateRefused(w) {
+		t.Fatalf("a send that names no library: %d %s", w.Code, w.Body)
 	}
 	s.App.SetFolderState(app.FoldersOff)
 	if got := why(); len(got) != 0 {

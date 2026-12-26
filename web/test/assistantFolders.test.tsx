@@ -15,7 +15,7 @@ vi.hoisted(() => {
 
 import { ChatView } from '../src/views/ChatView'
 import { forgetModels } from '../src/api'
-import { assistantClosed, LEAVE_IT_OUT } from '../src/assistantFolders'
+import { assistantClosed, LEAVE_IT_OUT, LEFT_OUT, NO_LIBRARY, noLibrary, sharedLeftOut } from '../src/assistantFolders'
 import { forgetEngines } from '../src/chatEngine'
 import { clearChatRecords } from '../src/chatRecord'
 import { reloadAppConfig } from '../src/config'
@@ -25,8 +25,9 @@ import { saveScope } from '../src/scope'
 // What the server says of the shared library while a message about it
 // would be refused (foldergate.AssistantWhy).
 const WHY = "The assistant does not read the shared library while it follows its folders' permissions (Preview). Search finds in it what you may open."
-// Where it is the person's only library: every message is refused.
-const ONLY = "The assistant is not available to you while the shared library, your only one, follows its folders' permissions (Preview). Search finds in it what you may open. To use the assistant, add a library of your own under Settings, Indexing, Libraries."
+// Where it is the person's only library: the chat goes on without one.
+const ONLY = "The assistant answers without a library while the shared library, your only one, follows its folders' permissions (Preview). Search finds in it what you may open. To have it read your files, add a library of your own under Settings, Indexing, Libraries."
+const ANSWER = 'A general answer.'
 const REFUSAL = "Not available while the shared library follows its folders' permissions (Preview): the assistant does not read it as you yet. An administrator can turn that off under Settings, Indexing, Libraries."
 const STARTERS = ['What is in this knowledge base?', 'What tools can you use and what can I ask you to do?']
 const SUBTITLE = /Pick a starter below/
@@ -57,11 +58,17 @@ function studio() {
     if (path === '/api/chat/conversations' && method === 'POST') return json({ id: '11111111-0000-4000-8000-000000000000', title: 'New', createdAt: now, updatedAt: now, isOwner: true })
     if (/^\/api\/chat\/conversations\/[^/]+$/.test(path)) return json({ id: path.split('/').pop(), title: 'New', messages: kept, activeBranchId: null, isOwner: true, canCollaborate: true, createdAt: now, updatedAt: now })
     if (path === '/api/chat/stream') {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { userMessageId?: string; messages?: { role: string; content: string }[] }
+      // A message about the shared library alone is refused, and stays in
+      // its chat as not sent; any other goes on without it (server-go
+      // foldergate KeepsOthers).
+      const body = JSON.parse(String(init?.body ?? '{}')) as { library?: unknown; userMessageId?: string; messages?: { role: string; content: string }[] }
       sent.push(body)
-      const own = body.messages?.filter(m => m.role === 'user').at(-1)
-      if (body.userMessageId && own) kept = [{ id: body.userMessageId, role: 'user', content: own.content, parentId: null, createdAt: now, unsent: true, refused: REFUSAL, error: REFUSAL }]
-      return json({ error: REFUSAL, folderPermissions: true }, 403)
+      if (body.library === 'kb') {
+        const own = body.messages?.filter(m => m.role === 'user').at(-1)
+        if (body.userMessageId && own) kept = [{ id: body.userMessageId, role: 'user', content: own.content, parentId: null, createdAt: now, unsent: true, refused: REFUSAL, error: REFUSAL }]
+        return json({ error: REFUSAL, folderPermissions: true }, 403)
+      }
+      return new Response(`event: content\ndata: ${JSON.stringify({ text: ANSWER })}\n\nevent: done\ndata: {"finishReason":"stop"}\n\n`, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
     }
     if (path.startsWith('/api/tags')) return json({ tags: [] })
     if (path === '/api/me/model-key') return json({ authEnabled: false })
@@ -83,6 +90,7 @@ beforeEach(() => {
   sent = []
   kept = []
   localStorage.clear(); forgetEngines(); forgetModels(); clearChatRecords(); forgetStarts()
+  saveScope('chat', 'all')
   location.hash = ''
   studio()
 })
@@ -90,21 +98,39 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); location.hash = '' })
 
 vi.setConfig({ testTimeout: 30_000 })
 
+const send = async (text: string) => {
+  const box = document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!
+  fireEvent.change(box, { target: { value: text } })
+  fireEvent.keyDown(box, { key: 'Enter' })
+}
+const scopeButton = () => document.querySelector('.scope-btn[title^="What the assistant searches"]')
+
 describe('the line before anything is typed', () => {
-  it('says to someone with no other library that the assistant is not available, and how to have it, in place of the starters', async () => {
+  it('says to someone with no other library that the assistant answers without one, and how to have it read their files, and the Scope says No library', async () => {
     await show()
     expect(screen.getByText(ONLY)).toBeTruthy()
     expect(screen.queryByText(SUBTITLE)).toBeNull()
     expect(starters()).toEqual([])
+    expect(scopeButton()?.textContent).toContain(NO_LIBRARY)
   })
 
-  it('tells someone with other libraries to leave it out, and goes once it is left out', async () => {
+  it('says the shared library is left out of all libraries, with the starters', async () => {
     libraries = [lib('kb', { assistantWhy: WHY }), lib('mine')]
+    await show()
+    expect(screen.getByText(LEFT_OUT)).toBeTruthy()
+    expect(starters().length).toBeGreaterThan(0)
+    expect(screen.queryByText(WHY, { exact: false })).toBeNull()
+  })
+
+  it('tells someone who chose the shared library alone to leave it out, and goes once it is left out', async () => {
+    libraries = [lib('kb', { assistantWhy: WHY }), lib('mine')]
+    saveScope('chat', ['kb'])
     await show()
     expect(screen.getByText(`${WHY} ${LEAVE_IT_OUT}`)).toBeTruthy()
     expect(starters()).toEqual([])
     await act(async () => { saveScope('chat', ['mine']); await new Promise(r => setTimeout(r, 50)) })
     expect(screen.queryByText(WHY, { exact: false })).toBeNull()
+    expect(screen.queryByText(LEFT_OUT)).toBeNull()
     expect(screen.getByText(SUBTITLE)).toBeTruthy()
     expect(starters().length).toBeGreaterThan(0)
   })
@@ -122,24 +148,47 @@ describe('the line before anything is typed', () => {
     libraries = [lib('kb'), lib('mine')]
     await show()
     expect(screen.queryByText(WHY, { exact: false })).toBeNull()
+    expect(screen.queryByText(LEFT_OUT)).toBeNull()
     expect(screen.getByText(SUBTITLE)).toBeTruthy()
     expect(starters().length).toBeGreaterThan(0)
+    expect(scopeButton()?.textContent).not.toContain(NO_LIBRARY)
   })
 })
 
-describe('a message sent all the same', () => {
-  it('is answered with the reason alone', async () => {
+describe('a message', () => {
+  it('from someone with no other library goes on, naming no library', async () => {
     await show()
-    const box = document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!
-    fireEvent.change(box, { target: { value: 'What files are here?' } })
-    fireEvent.keyDown(box, { key: 'Enter' })
+    await send('What is a good name for a cat?')
     await waitFor(() => expect(sent.length).toBe(1))
+    expect(sent[0].library ?? undefined).toBeUndefined()
+    await waitFor(() => expect(screen.getByText(ANSWER)).toBeTruthy())
+  })
+
+  it('in all libraries goes on, and the chat says over the thread that the shared library is left out', async () => {
+    libraries = [lib('kb', { assistantWhy: WHY }), lib('mine')]
+    await show()
+    await send('What is in my notes?')
+    await waitFor(() => expect(sent.length).toBe(1))
+    expect(sent[0].library).toBe('all')
+    await waitFor(() => expect(screen.getByText(ANSWER)).toBeTruthy())
+    expect(document.querySelector('.shared-left-out')?.textContent).toBe(LEFT_OUT)
+  })
+
+  it('about the shared library alone is answered with the reason alone', async () => {
+    libraries = [lib('kb', { assistantWhy: WHY }), lib('mine')]
+    saveScope('chat', ['kb'])
+    await show()
+    await send('What files are here?')
+    await waitFor(() => expect(sent.length).toBe(1))
+    expect(sent[0].library).toBe('kb')
     await waitFor(() => expect(screen.getByText(REFUSAL)).toBeTruthy())
     expect(document.body.textContent).not.toContain('chat stream')
     expect(document.body.textContent).not.toContain('folderPermissions')
   })
 
   it('says the same, with its words once and Retry, when the chat is opened again', async () => {
+    libraries = [lib('kb', { assistantWhy: WHY }), lib('mine')]
+    saveScope('chat', ['kb'])
     await show()
     const box = document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!
     fireEvent.change(box, { target: { value: 'What files are here?' } })
@@ -158,25 +207,40 @@ describe('a message sent all the same', () => {
   })
 })
 
-describe('assistantClosed', () => {
-  const kb = lib('kb', { assistantWhy: WHY }), mine = lib('mine')
-  it('follows the scope and a piko chat’s start', () => {
-    expect(assistantClosed([kb], ['kb'])).toBe(WHY)
-    expect(assistantClosed([kb, mine], 'all')).toBe(`${WHY} ${LEAVE_IT_OUT}`)
+describe('assistantClosed, noLibrary and sharedLeftOut', () => {
+  const kb = lib('kb', { assistantWhy: WHY }), mine = lib('mine'), only = lib('kb', { assistantWhy: ONLY })
+  it('refuse only what is about the shared library alone', () => {
+    expect(assistantClosed([only], ['kb'])).toBeNull()
+    expect(assistantClosed([kb, mine], 'all')).toBeNull()
+    expect(assistantClosed([kb, mine], ['kb', 'mine'])).toBeNull()
+    expect(assistantClosed([kb, mine], ['kb'])).toBe(`${WHY} ${LEAVE_IT_OUT}`)
     expect(assistantClosed([kb, mine], ['mine'])).toBeNull()
     expect(assistantClosed([kb, mine], ['mine'], 'kb')).toBe(WHY)
     expect(assistantClosed([kb, mine], ['kb'], 'mine')).toBe(`${WHY} ${LEAVE_IT_OUT}`)
     expect(assistantClosed([lib('kb'), mine], 'all', 'kb')).toBeNull()
+  })
+  it('say no library where the shared one is the only one, and left out where it is among others', () => {
+    expect(noLibrary([only])).toBe(ONLY)
+    expect(noLibrary([kb, mine])).toBeNull()
+    expect(noLibrary([lib('kb')])).toBeNull()
+    expect(sharedLeftOut([kb, mine], 'all')).toBe(LEFT_OUT)
+    expect(sharedLeftOut([kb, mine, lib('two')], ['kb', 'two'])).toBe(LEFT_OUT)
+    expect(sharedLeftOut([kb, mine], ['mine'])).toBeNull()
+    expect(sharedLeftOut([kb, mine], ['kb'])).toBeNull()
+    expect(sharedLeftOut([only], ['kb'])).toBeNull()
+    expect(sharedLeftOut([lib('kb'), mine], 'all')).toBeNull()
   })
 })
 
 // HELP says it where it says what closes: the administrator reads it
 // before the press.
 describe('HELP', () => {
-  it('says someone with no other library cannot use the assistant at all', () => {
+  it('says the assistant goes on with the shared library left out', () => {
     const md = readFileSync('../docs/HELP.md', 'utf8')
     const closes = md.slice(md.indexOf('##### What closes while it is on'), md.indexOf('##### What each person sees'))
-    expect(closes).toContain('Someone with no other library cannot use the assistant at all')
-    expect(closes).toContain("the Studio's assistant answers in place of piko")
+    expect(closes).toContain('The assistant and piko go on with the shared library left out')
+    expect(closes).toContain('with no other library they answer without one, **Scope** says **No library**, and piko works in your own folder')
+    expect(closes).toContain('Each tool call on the shared library is refused by itself')
+    expect(closes).not.toContain('cannot use the assistant')
   })
 })

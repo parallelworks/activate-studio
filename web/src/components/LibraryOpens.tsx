@@ -28,7 +28,7 @@ export const restartPoll = { ms: 3000, giveUpMs: 120_000 }
 /** What closes for everyone while it is on, and what stays: the dialog's
  *  first line. */
 export const closesForEveryone = (main: string) =>
-  `For everyone, administrators included: the assistant and piko stop reading ${main}, and transfers, Query’s runs, the meaning map, attachments, personas, agents, AGENTS.md and past tasks close. Only administrators change files. Search, the Library, My library and other libraries stay open. Someone with no other library cannot use the assistant at all; for everyone else, the Studio’s assistant answers in place of piko.`
+  `For everyone, administrators included: the assistant and piko stop reading ${main}, and transfers, Query’s runs, the meaning map, attachments, personas, agents, AGENTS.md and past tasks close. Only administrators change files. Search, the Library, My library and other libraries stay open. The assistant and piko go on without ${main}: with your other libraries, or, for someone with none, with general answers and piko in their own folder.`
 
 /** Where the setting follows the folders' permissions, or it is not known
  *  whether it does: only administrators change files then (mainlib.RuleOf). */

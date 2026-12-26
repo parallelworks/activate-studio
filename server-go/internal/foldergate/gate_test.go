@@ -57,7 +57,9 @@ func TestHowRequestsNameTheirLibrary(t *testing.T) {
 		{Scope, "GET /api/search", "/api/search?library=desktop&library=kb", "", true},
 		{Scope, "POST /api/chat/stream", "/api/chat/stream", `{"library":["desktop","ALL"]}`, true},
 		{Scope, "POST /api/chat/stream", "/api/chat/stream", `{"library":["desktop"]}`, false},
-		{Scope, "POST /api/chat/stream", "/api/chat/stream", `{"library":[]}`, true}, // no scope: every library
+		{Scope, "POST /api/chat/stream", "/api/chat/stream", `{"library":[]}`, true},   // no scope: every library
+		{Scope, "POST /api/chat/stream", "/api/chat/stream", `{"library":null}`, true}, // no scope, as without the key
+		{Scope, "POST /api/chat/stream", "/api/chat/stream", `{"library":null,"pwcodeLibrary":"kb"}`, true},
 		{Scope, "POST /api/chat/stream", "/api/chat/stream", `{"library":["desktop",7]}`, true},
 		{Scope, "POST /api/chat/stream", "/api/chat/stream", `{"library":["desktop"],"pwcodeLibrary":"kb"}`, true},
 		{Scope, "POST /api/chat/stream", "/api/chat/stream", `{"library":["desktop"],"pwcodeLibrary":" KB "}`, true},
@@ -106,6 +108,29 @@ func TestHowRequestsNameTheirLibrary(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		if got := touches(cited, "POST /api/libraries/cited", r); got != want {
 			t.Errorf("cited %s: about the shared library %v, want %v", body, got, want)
+		}
+	}
+	// null names no library, as Go's decoding reads it: the request is as
+	// one without the key, which keeps the others only where a route then
+	// reads every library (Entry.Every).
+	chat := Entry{Reach: Reads, Target: Scope, Others: true, Every: true}
+	search := Entry{Reach: Reads, Target: Scope, Others: true}
+	for _, c := range []struct {
+		e    Entry
+		body string
+		want bool
+	}{
+		{chat, `{"library":null}`, true},
+		{chat, `{}`, true},
+		{chat, `{"library":null,"pwcodeLibrary":"kb"}`, false},
+		{chat, `{"library":"kb"}`, false},
+		{search, `{"library":null}`, false},
+		{search, `{}`, false},
+	} {
+		r := httptest.NewRequest("POST", "/api/chat/stream", strings.NewReader(c.body))
+		r.Header.Set("Content-Type", "application/json")
+		if got := KeepsOthers(c.e, r); got != c.want {
+			t.Errorf("every %v %s: keeps the others %v, want %v", c.e.Every, c.body, got, c.want)
 		}
 	}
 	// A Lookup decides for the ids it knows.

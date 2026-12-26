@@ -1,0 +1,45 @@
+== all libraries -- stream b564ca38d2df76f2ae57a2d7849065ac2d91ca4d2c6baefe7a6f596a53fa0b02 2625
+== all libraries -- model call 1 0d9910ba97b937fa04984a95eab9ec9af74fc9ae505e046f83f0ec83032ed713 34275
+== all libraries -- model call 2 0276eb2c012b72a10622f315741dcf995de050fdbd6063318c7f31d44f87f18a 36259
+== no library named -- stream b564ca38d2df76f2ae57a2d7849065ac2d91ca4d2c6baefe7a6f596a53fa0b02 2625
+== no library named -- model call 1 0d9910ba97b937fa04984a95eab9ec9af74fc9ae505e046f83f0ec83032ed713 34275
+== no library named -- model call 2 0276eb2c012b72a10622f315741dcf995de050fdbd6063318c7f31d44f87f18a 36259
+== the main library named -- stream e0d1e9fff65fd4721a6632209bca1c1ca6e011a664e236560f76fdf79f4dac5a 2630
+== the main library named -- model call 1 0d9910ba97b937fa04984a95eab9ec9af74fc9ae505e046f83f0ec83032ed713 34275
+== the main library named -- model call 2 c239af8694e774e46600c7072d4cf432c0e1e044315635b9ec852a19f78f5141 36308
+== another library -- stream a255f24a0a314b8efae22ba7b630edd9967898060ff547298a61923fe13a5f7a 2277
+== another library -- model call 1 0d9910ba97b937fa04984a95eab9ec9af74fc9ae505e046f83f0ec83032ed713 34275
+== another library -- model call 2 ba33bf1254190acc439d53de01d2233134314bbe0d7c88bc9bdb651b91609599 36766
+== several -- stream b564ca38d2df76f2ae57a2d7849065ac2d91ca4d2c6baefe7a6f596a53fa0b02 2625
+== several -- model call 1 0d9910ba97b937fa04984a95eab9ec9af74fc9ae505e046f83f0ec83032ed713 34275
+== several -- model call 2 0276eb2c012b72a10622f315741dcf995de050fdbd6063318c7f31d44f87f18a 36259
+== piko, scope -- tools/list d8e5059096d526175c480ca4a4018f7dc895d8b8228cf0d0fca99b1dbda58581 29747
+== piko, scope -- search_kb {"query":"budgets"} 99103c98e1c545a91d4e308fe8b700ec48a39e0b2a8dec0800b83f677511e268 280
+== piko, scope -- search_kb {"query":"budgets","library":"kb"} 99103c98e1c545a91d4e308fe8b700ec48a39e0b2a8dec0800b83f677511e268 280
+== piko, scope -- search_kb {"query":"budgets","library":"all"} 99103c98e1c545a91d4e308fe8b700ec48a39e0b2a8dec0800b83f677511e268 280
+== piko, scope -- read_kb_file {"path":"notes.md"} 5fb56a5f6676d5db69765fcdd0b5dfbae102d1e485d8469cc5016110331b35fc 235
+== piko, scope -- read_kb_file {"path":"notes.md","library":"kb"} 5fb56a5f6676d5db69765fcdd0b5dfbae102d1e485d8469cc5016110331b35fc 235
+== piko, scope -- read_kb_file {"path":"mine.md","library":"desktop"} cfe8d10ddb7240708bbfea2fff187c840e395ec8398283f72c7c6fb8e816a8d4 240
+== piko, scope -- list_kb_dir {"path":""} d2abfc70f2111423d341a8df0ad1880c921b40b98bfe9fcb84cd427b6d43263b 244
+== piko, scope -- list_kb_dir {"path":"shut","library":"kb"} 2d05ef1df987c93546c002aab0911d6a64c631476418e4144db96c9d531827c2 199
+== piko, scope -- get_labels {} 5732b8a703f31997d9aa84e0482d35273f7707169848de96c5a5dd47db0db588 111
+== piko, scope all -- tools/list d8e5059096d526175c480ca4a4018f7dc895d8b8228cf0d0fca99b1dbda58581 29747
+== piko, scope all -- search_kb {"query":"budgets"} 99103c98e1c545a91d4e308fe8b700ec48a39e0b2a8dec0800b83f677511e268 280
+== piko, scope all -- search_kb {"query":"budgets","library":"kb"} 99103c98e1c545a91d4e308fe8b700ec48a39e0b2a8dec0800b83f677511e268 280
+== piko, scope all -- search_kb {"query":"budgets","library":"all"} 99103c98e1c545a91d4e308fe8b700ec48a39e0b2a8dec0800b83f677511e268 280
+== piko, scope all -- read_kb_file {"path":"notes.md"} 5fb56a5f6676d5db69765fcdd0b5dfbae102d1e485d8469cc5016110331b35fc 235
+== piko, scope all -- read_kb_file {"path":"notes.md","library":"kb"} 5fb56a5f6676d5db69765fcdd0b5dfbae102d1e485d8469cc5016110331b35fc 235
+== piko, scope all -- read_kb_file {"path":"mine.md","library":"desktop"} cfe8d10ddb7240708bbfea2fff187c840e395ec8398283f72c7c6fb8e816a8d4 240
+== piko, scope all -- list_kb_dir {"path":""} d2abfc70f2111423d341a8df0ad1880c921b40b98bfe9fcb84cd427b6d43263b 244
+== piko, scope all -- list_kb_dir {"path":"shut","library":"kb"} 2d05ef1df987c93546c002aab0911d6a64c631476418e4144db96c9d531827c2 199
+== piko, scope all -- get_labels {} 5732b8a703f31997d9aa84e0482d35273f7707169848de96c5a5dd47db0db588 111
+== piko, scope desktop -- tools/list d8e5059096d526175c480ca4a4018f7dc895d8b8228cf0d0fca99b1dbda58581 29747
+== piko, scope desktop -- search_kb {"query":"budgets"} bb5e77d39c41c5c09b14df35fc2d6ec49f7a67b798f5de1d8b70d8c0967c5f96 205
+== piko, scope desktop -- search_kb {"query":"budgets","library":"kb"} bc98b5366b04209e2e035f5b5889904ab0e99a2f7fe7e62a82f5d23cae5b97cd 212
+== piko, scope desktop -- search_kb {"query":"budgets","library":"all"} bb5e77d39c41c5c09b14df35fc2d6ec49f7a67b798f5de1d8b70d8c0967c5f96 205
+== piko, scope desktop -- read_kb_file {"path":"notes.md"} da56a22d472c1c23cbcd402d7f0f8ceb5ec39785ea8c1fef47846b0377d01615 313
+== piko, scope desktop -- read_kb_file {"path":"notes.md","library":"kb"} bc98b5366b04209e2e035f5b5889904ab0e99a2f7fe7e62a82f5d23cae5b97cd 212
+== piko, scope desktop -- read_kb_file {"path":"mine.md","library":"desktop"} cfe8d10ddb7240708bbfea2fff187c840e395ec8398283f72c7c6fb8e816a8d4 240
+== piko, scope desktop -- list_kb_dir {"path":""} e154311a0a54c531953f5458f387fc380ecbf43184f4f7245444e94c5f2ed78f 190
+== piko, scope desktop -- list_kb_dir {"path":"shut","library":"kb"} bc98b5366b04209e2e035f5b5889904ab0e99a2f7fe7e62a82f5d23cae5b97cd 212
+== piko, scope desktop -- get_labels {} 5732b8a703f31997d9aa84e0482d35273f7707169848de96c5a5dd47db0db588 111

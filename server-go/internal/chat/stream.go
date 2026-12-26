@@ -328,9 +328,21 @@ func (m *Module) streamTo(w http.ResponseWriter, r *http.Request, out **sseWrite
 		res.event("done", reqbody.O("finishReason", "stop", "model", nil))
 		return nil
 	}
+	convID := deref(body.ConversationID)
+	if why := m.closedTurn(r, &body, convID); why != "" {
+		// The shared library is closed to the person, and this message
+		// would reach it all the same (leftout.go): refused, its words
+		// kept.
+		m.keepRefused(r, convID, &body, why, false)
+		res.event("error", reqbody.O("message", why, "kind", "error"))
+		return nil
+	}
+	// A chat closed to the shared library with no other library chosen
+	// reads none: no tool that reads one is offered to it, whatever
+	// answers it.
+	r = withNoLibrary(r, m.leftOut(r, m.chatLibraries(body.Library, libraries.ViewerOf(userID(r)))))
 	done := m.A.Stream()
 	defer done()
-	convID := deref(body.ConversationID)
 	defer m.Conv.BeginAnswer(convID)()
 	// A transfer's note waits until this reply is stored (transfertools.go).
 	defer m.notes.begin(convID)()
@@ -523,8 +535,11 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		scopeNote = "\n\nThe user has scoped this conversation to knowledge base material labeled: " + strings.Join(labelScope, ", ") + ". search_kb is restricted server-side to those labels for this conversation. Ground answers in that material, and say so when the scoped material has nothing relevant rather than answering from outside the scope."
 	}
 	// The libraries the chat's Scope selects, as this user can read them.
-	library := m.chatLibraries(body.Library, libraries.ViewerOf(userID(r)))
-	scopeNote += libraryScopeNote(library)
+	// Where the shared library is closed to the person, the chat goes on
+	// without it (leftout.go).
+	library := m.leftOut(r, m.chatLibraries(body.Library, libraries.ViewerOf(userID(r))))
+	scopeNote += leftOutNote(r, library) + libraryScopeNote(library)
+	r = withNoLibrary(r, library)
 	var userTexts []string
 	for _, mm := range raw {
 		if mm.Role == "user" {

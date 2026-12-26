@@ -240,10 +240,20 @@ type chatToken struct {
 	Exp  int64      `json:"e"`
 
 	Harness string `json:"h,omitempty"`
+	// NoLibrary: the chat read no library as its session was made
+	// (leftout.go), so the session is offered no tool that reads one, as
+	// the Studio checked it would be.
+	NoLibrary bool `json:"n,omitempty"`
 }
 
 func (m *Module) issueChatToken(u *auth.User, conv string) (string, error) {
 	return m.sealToken(chatToken{Kind: chatTokenKind, User: u, Conv: conv, Exp: time.Now().Add(chatTokenTTL).Unix()})
+}
+
+// issueSessionToken is the MCP bearer of the piko session r makes for
+// conv: it reads no library where r's chat reads none.
+func (m *Module) issueSessionToken(r *http.Request, conv string) (string, error) {
+	return m.sealToken(chatToken{Kind: chatTokenKind, User: user(r), Conv: conv, Exp: time.Now().Add(chatTokenTTL).Unix(), NoLibrary: readsNoLibrary(r)})
 }
 
 // issueHarnessChatToken is an outside harness's MCP bearer in conv, for u.
@@ -1040,7 +1050,7 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			_, _ = pwcode.ArchiveSession(ctx, t.client, l.Session)
 		}
 	}
-	token, err := m.issueChatToken(user(r), c.ID)
+	token, err := m.issueSessionToken(r, c.ID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1070,7 +1080,7 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	// Only the endpoint daemon's chats start without WebFetch: one on the
 	// person's own entry in the account's daemon has it as they have it.
 	onEndpoint := t.endpoint != ""
-	var tried []string
+	var tried []reachTry
 	for _, url := range m.mcpURLs(t.site != agentsites.Local) {
 		studio := jsonv.NewObject(
 			"description", "ACTIVATE Studio chat",
@@ -1145,7 +1155,7 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 			return nil, false, ck.Stalled
 		} else if !ck.OK {
 			m.A.Log.Warn("piko chat: the session could not reach the Studio's tools", "url", url, "detail", ck.Detail)
-			tried = append(tried, url+" ("+shortMCPError(ck.Detail)+")")
+			tried = append(tried, reachTry{url, shortMCPError(ck.Detail)})
 			_, _ = pwcode.ArchiveSession(ctx, t.client, id)
 			continue
 		}
@@ -1166,7 +1176,7 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 		m.setToolsDown(t.site, "")
 		return link, true, nil
 	}
-	why := strings.Join(tried, " or ")
+	why := saidTries(tried, " or ")
 	m.setToolsDown(t.site, why)
 	return nil, false, &studioToolsError{detail: why}
 }

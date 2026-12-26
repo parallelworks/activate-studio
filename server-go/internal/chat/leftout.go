@@ -1,0 +1,206 @@
+package chat
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+)
+
+// While the shared library follows its folders' permissions, a chat of
+// someone it is closed to goes on without it: the folder gate closes the
+// request (foldergate.Close) in place of refusing it, and the chat's scope
+// is what is left once the shared library is taken out (leftOut). Each
+// tool call on the shared library is refused by itself, as before
+// (folderRefusal), and where the request reaches it all the same the
+// library's registry refuses it (foldergate's second line). With the
+// setting off, or for an administrator, no request is closed, and nothing
+// here changes anything.
+
+// noLibrary is the scope of a closed chat with no library left in it: no
+// library is read, and the tools that read one are not offered. No
+// library has this id, and none can be named by it.
+const noLibrary = "\x00no library"
+
+// sharedClosed is the reason r may not reach the shared library, nil where
+// it may.
+func sharedClosed(r *http.Request) *foldergate.Refusal {
+	if r == nil {
+		return nil
+	}
+	return foldergate.Closed(r.Context())
+}
+
+// leftOut is scope as a chat reads it where r is closed to the shared
+// library: without it, every library being the viewer's others, and
+// noLibrary where none is left; the main library, which a request naming
+// none means, is none here, never the shared one. scope as it is where r
+// is not closed.
+func (m *Module) leftOut(r *http.Request, scope []string) []string {
+	if sharedClosed(r) == nil {
+		return scope
+	}
+	var ids []string
+	if scopeAll(scope) {
+		if m.Corpus != nil && m.Corpus.Reg != nil {
+			for _, l := range m.Corpus.Reg.List(m.primaryLabel(), libraries.ViewerOf(userID(r))) {
+				if !l.Primary && l.ID != libraries.PrimaryID {
+					ids = append(ids, l.ID)
+				}
+			}
+		}
+	} else {
+		for _, id := range scope {
+			if !strings.EqualFold(id, libraries.PrimaryID) && id != noLibrary && !strings.EqualFold(id, libraries.All) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return []string{noLibrary}
+	}
+	return ids
+}
+
+// isNoLibrary is whether the chat reads no library (noLibrary).
+func isNoLibrary(scope []string) bool {
+	return len(scope) == 1 && scope[0] == noLibrary
+}
+
+type noLibraryKey struct{}
+
+// withNoLibrary is r marked as a chat that reads no library, for the tools
+// it is offered (libraryTool).
+func withNoLibrary(r *http.Request, scope []string) *http.Request {
+	if !isNoLibrary(scope) {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), noLibraryKey{}, true))
+}
+
+// readsNoLibrary is whether r is a chat that reads no library.
+func readsNoLibrary(r *http.Request) bool {
+	return r != nil && r.Context().Value(noLibraryKey{}) != nil
+}
+
+// libraryTool is whether tool name reads or changes a library: not offered
+// to a chat that reads none.
+func libraryTool(name string) bool {
+	e, ok := foldergate.Tools[name]
+	return ok && e.Reach != foldergate.None && (e.Target == foldergate.Scope || e.Target == foldergate.Shared)
+}
+
+// leftOutNote is what the model is told of the shared library left out of
+// a closed chat, "" where r is not closed.
+func leftOutNote(r *http.Request, scope []string) string {
+	if sharedClosed(r) == nil {
+		return ""
+	}
+	if isNoLibrary(scope) {
+		return "\n\n" + noLibrarySaid
+	}
+	return "\n\n" + sharedLeftOutSaid
+}
+
+const (
+	// noLibraryTool is what a library tool answers in a chat that reads
+	// none, should it run there.
+	noLibraryTool     = "this chat reads no library: the shared library is left out while it follows its folders' permissions, and no other library is chosen"
+	noLibrarySaid     = "No library is open in this conversation: the shared library follows its folders' permissions (Preview) and is left out, and no other library of the person's is chosen. There are no library tools here. Answer from what you know, and where a question needs a library's files, say that this chat reads none."
+	sharedLeftOutSaid = "The shared library follows its folders' permissions (Preview) and is left out of this conversation: nothing in it is searched or read here, and its files are not named. Never guess at what it holds."
+)
+
+// closedTurn is why a message is refused where r is closed to the shared
+// library, "" where it goes on without it: its chat began before
+// (fromBefore), or the piko session it makes would start in the shared
+// library's folders.
+func (m *Module) closedTurn(r *http.Request, body *streamBody, convID string) string {
+	f := sharedClosed(r)
+	if f == nil {
+		return ""
+	}
+	c := m.Conv.Get(convID)
+	if lib := deref(body.PWCodeLibrary); strings.TrimSpace(lib) != "" && foldergate.MayNameShared(lib) && (c == nil || c.PWCode == nil || c.PWCode.Session == "") {
+		return f.Reason
+	}
+	return m.fromBefore(r, c)
+}
+
+// fromBefore is why a closed chat does not go on, "" where it may: it began
+// before the shared library followed its folders' permissions, so what it
+// holds may come from the library as it was then. Not known when that was
+// counts as before.
+func (m *Module) fromBefore(r *http.Request, c *conversations.Conversation) string {
+	if sharedClosed(r) == nil || c == nil {
+		return ""
+	}
+	since, ok := m.closedSince()
+	began, known := chatBegan(c)
+	if ok && known && !began.Before(since) {
+		return ""
+	}
+	return chatFromBefore
+}
+
+const chatFromBefore = "This chat began before the shared library followed its folders' permissions (Preview), so it does not go on while that library is closed to you. Start a new chat; this one stays as it is."
+
+// sessionFromBefore is why a piko session made at made (as its daemon says
+// it) does not go on in a chat where r is closed to the shared library, ""
+// where it may: as fromBefore, for a session the Studio has no chat of.
+func (m *Module) sessionFromBefore(r *http.Request, made string) string {
+	if sharedClosed(r) == nil {
+		return ""
+	}
+	since, ok := m.closedSince()
+	t, err := time.Parse(time.RFC3339Nano, made)
+	if ok && err == nil && !t.Before(since) {
+		return ""
+	}
+	return sessionFromBeforeSaid
+}
+
+const sessionFromBeforeSaid = "This session began before the shared library followed its folders' permissions (Preview), so it does not go on in a chat while that library is closed to you. You can still read it on the Code page."
+
+// closedSince is when the shared library began to follow its folders'
+// permissions: when the setting was last changed. ok is false where that is
+// not known.
+func (m *Module) closedSince() (time.Time, bool) {
+	at := m.A.Cfg.IndexInUse.Choice.At
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if at == "" || err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// chatBegan is the earliest time c says of itself: its making and its
+// messages'. known is false where one cannot be read.
+func chatBegan(c *conversations.Conversation) (time.Time, bool) {
+	var first time.Time
+	seen := func(s string) bool {
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			return false
+		}
+		if first.IsZero() || t.Before(first) {
+			first = t
+		}
+		return true
+	}
+	if !seen(c.CreatedAt) {
+		return time.Time{}, false
+	}
+	for _, mm := range c.Messages {
+		if mm.Timestamp != "" && !seen(mm.Timestamp) {
+			return time.Time{}, false
+		}
+	}
+	if c.PWCode != nil && c.PWCode.CreatedAt != "" && !seen(c.PWCode.CreatedAt) {
+		return time.Time{}, false
+	}
+	return first, true
+}

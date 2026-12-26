@@ -49,17 +49,20 @@ func TestTheChatSaysBeforeATryWhatASendWouldBeTold(t *testing.T) {
 	}
 }
 
-// TestWithTheSharedLibraryAloneTheChatSaysItIsNotAvailable: for someone
-// whose only library is the shared one, every message is refused, a
-// general question and a piko chat in its own folder too. The line says
-// the assistant is not available to them, and how to have it again.
-func TestWithTheSharedLibraryAloneTheChatSaysItIsNotAvailable(t *testing.T) {
+// TestWithTheSharedLibraryAloneTheChatSaysItAnswersWithoutOne: for someone
+// whose only library is the shared one, the chat goes on with no library:
+// general answers, and a piko chat in their own folder. The line says so,
+// and how to have the assistant read their files.
+func TestWithTheSharedLibraryAloneTheChatSaysItAnswersWithoutOne(t *testing.T) {
 	for _, admin := range []bool{false, true} {
 		got := AssistantWhy(true, false, admin, true)
-		for _, want := range []string{"not available to you", "your only one", "folders' permissions", "add a library of your own under Settings, Indexing, Libraries"} {
+		for _, want := range []string{"answers without a library", "your only one", "folders' permissions", "add a library of your own under Settings, Indexing, Libraries"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("admin %v: %q does not say %q", admin, got, want)
 			}
+		}
+		if strings.Contains(got, "not available") {
+			t.Errorf("admin %v: %q says the assistant is not available", admin, got)
 		}
 		if other := AssistantWhy(true, false, admin, false); strings.Contains(other, "your only one") {
 			t.Errorf("admin %v, other libraries too: %q", admin, other)
@@ -68,8 +71,48 @@ func TestWithTheSharedLibraryAloneTheChatSaysItIsNotAvailable(t *testing.T) {
 	if got := AssistantWhy(false, false, false, true); got != "" {
 		t.Errorf("off: %q", got)
 	}
-	// Not known: what a message would be told then.
-	if got, want := AssistantWhy(true, true, false, true), NotKnownRefusal().Reason; got != want {
+	// Not known: it answers without a library for now, and says why as a
+	// message about the shared library would be told.
+	if got, want := AssistantWhy(true, true, false, true), noneForNow+" "+NotKnownRefusal().Reason; got != want {
 		t.Errorf("not known: %q, want %q", got, want)
+	}
+}
+
+// TestARefusalOfManySaysDoNot: a refusal whose what is many says "do not"
+// and "are not"; one of a tool or a thing, "does not" and "is not". Every
+// what in the tables is one of those listed here, so a new one is read
+// before it is said.
+func TestARefusalOfManySaysDoNot(t *testing.T) {
+	plural := map[string]bool{"agents": true, "attachments": true, "folder sizes": true, "labels": true, "label suggestions": true, "links": true,
+		"past tasks": true, "personas": true, "Query's files": true, "Saved queries": true, "standing agents": true, "the Studio's MCP tools": true,
+		"the Studio's tools": true, "transfers": true}
+	seen := map[string]bool{}
+	for _, table := range []map[string]Entry{Routes, Tools} {
+		for _, e := range table {
+			if e.What == "" || seen[e.What] {
+				continue
+			}
+			seen[e.What] = true
+			if many(e.What) != plural[e.What] {
+				t.Errorf("%q: said as many %v, want %v", e.What, many(e.What), plural[e.What])
+			}
+		}
+	}
+	for w := range plural {
+		if !seen[w] {
+			t.Errorf("%q is no longer in the tables", w)
+		}
+	}
+	if got := sprintf(notYet, "the Studio's MCP tools"); !strings.Contains(got, ": the Studio's MCP tools do not read it as you yet.") {
+		t.Errorf("%q", got)
+	}
+	if got := sprintf(notYet, "the assistant"); !strings.Contains(got, ": the assistant does not read it as you yet.") {
+		t.Errorf("%q", got)
+	}
+	if got := sprintf(refused, "standing agents"); !strings.HasPrefix(got, "Standing agents are not available while") {
+		t.Errorf("%q", got)
+	}
+	if got := sprintf(refused, "Query"); !strings.HasPrefix(got, "Query is not available while") {
+		t.Errorf("%q", got)
 	}
 }

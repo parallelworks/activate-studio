@@ -451,7 +451,7 @@ func (m *Module) harnessToolCtx(r *http.Request, tok *chatToken) (ToolCtx, *conv
 	tc.Library, tc.LabelScope, tc.Model = nil, nil, nil
 	link := &conversations.PWCodeLink{}
 	if c := m.Conv.Get(tok.Conv); c != nil && c.Harness != nil && c.Harness.ID == tok.Harness {
-		tc.Library, tc.LabelScope = c.Harness.Library, c.Harness.LabelScope
+		tc.Library, tc.LabelScope = m.leftOut(r, c.Harness.Library), c.Harness.LabelScope
 		link.Tools = c.Harness.Tools
 	}
 	return tc, link

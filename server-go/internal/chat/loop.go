@@ -446,7 +446,8 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 		}
 		return false
 	}
-	if foldSystem && !hasTool() {
+	// A chat that reads no library searches none first (leftout.go).
+	if foldSystem && !hasTool() && !readsNoLibrary(r) {
 		names, _ := m.Tools.Names(r, st.readerTools, st.hasReader, []string{"search_kb"})
 		if st.readerAllows("search_kb", names) {
 			q := ""
