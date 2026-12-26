@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	embedcli "github.com/parallelworks/activate-studio/server-go/internal/embed/cli"
+	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/remotepass"
 )
 
@@ -44,8 +45,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "leaveout":
 		return remotepass.LeaveOutMain(args[1:], stderr)
 	case "embed":
+		netx.Setup() // a library's embeddings endpoint: the certificates the Studio trusts
 		return embedcli.Main(args[1:], nil, stdout, stderr)
 	case "extdb":
+		netx.Setup()
 		return remotepass.ExtdbMain(args[1:], stdout, stderr)
 	case "verify":
 		return verify(args[1:], stderr)
