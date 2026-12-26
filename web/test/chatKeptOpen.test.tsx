@@ -274,6 +274,24 @@ describe('what is typed in a deleted chat\'s box, as the page moves to the new c
     expect(readDraft('agents:s-old')).toBe('')
   })
 
+  it('stays in the old box where the new box cannot be written', () => {
+    draft('agents:s-old', 'typed meanwhile')
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    try {
+      carryTypedOnMove({ from: OLD, to: NEW, said: SAID, text: 'the kept words' }, 's-old')
+    } finally { setItem.mockRestore() }
+    expect(readDraft('agents:s-old')).toBe('typed meanwhile')
+    expect(readDraft(NEW)).toBe('')
+  })
+
+  it('stays in the old box where it is over what a box keeps', () => {
+    const long = 'x'.repeat(10_001)
+    localStorage.setItem('aiChatDraft:agents:s-old', long)
+    carryTypedOnMove({ from: OLD, to: NEW, said: SAID }, 's-old')
+    expect(readDraft('agents:s-old')).toBe(long)
+    expect(readDraft(NEW)).toBe('')
+  })
+
   it('is nothing from a move to another chat than the one it was sent from', () => {
     draft(OLD, 'typed meanwhile')
     carryTypedOnMove({ to: NEW, said: SAID })

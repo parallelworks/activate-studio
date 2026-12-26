@@ -21,8 +21,15 @@ export function carryTypedOnMove(kept: KeptIn, session?: string): void {
   if (!from || readDraft(kept.to).trim()) return
   const typed = withoutKept(readDraft(from), kept.text)
   try {
+    // Written to the new box first: the old one goes only once the new one
+    // reads back (storage full, or words over the composer's limit, leave
+    // them where they were), or where it held only the kept words.
+    if (typed) {
+      if (typed.length > MOST) return
+      localStorage.setItem(DRAFT + kept.to, JSON.stringify({ text: typed, savedAt: Date.now() }))
+      if (readDraft(kept.to) !== typed) return
+    }
     localStorage.removeItem(DRAFT + from)
-    if (typed && typed.length <= MOST) localStorage.setItem(DRAFT + kept.to, JSON.stringify({ text: typed, savedAt: Date.now() }))
   } catch { /* no storage: the words stay where they were */ }
 }
 
