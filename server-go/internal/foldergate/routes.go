@@ -423,6 +423,7 @@ var Routes = map[string]Entry{
 	"GET /api/chat/pwcode/start/machines/{machine}/shortcuts":          {},
 	"GET /api/chat/pwcode/{id}":                                        {},
 	"GET /api/chat/pwcode/{id}/machine":                                {},
+	"GET /api/chat/pwcode/{id}/sends":                                  {},
 	"GET /api/code-page/feed":                                          {},
 	"GET /api/code-page/gone":                                          {},
 	"GET /api/code-page/icon":                                          {},

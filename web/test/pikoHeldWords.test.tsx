@@ -1,0 +1,486 @@
+import { Activity } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
+import { PWCodeSession } from '../src/pwcode/PWCodeSession'
+import { readPikoOffer } from '../src/pwcode/pikoOffer'
+import { heldAnswer, heldTry, heldWhile } from '../src/pwcode/session/heldSends'
+
+// A message from a piko chat's session view is the page's alone until its
+// send ends: tried again while no answer comes, or held while the Studio
+// starts piko. A page reloaded or closed meanwhile lost it. Now its words
+// are kept in the browser until the send ends, and the page that opens the
+// chat again asks the Studio what the chat keeps of it: sent, or kept as
+// not sent, it is let go; the chat having nothing, its words go back in the
+// box with a line. One that may have reached piko is looked for in piko's
+// transcript first. With no reload nothing changes: words a refused send
+// put back in the box are there once, with no line at the next load.
+
+vi.hoisted(() => {
+  const real = globalThis.fetch
+  const current = ((...a: Parameters<typeof fetch>) => (globalThis.fetch === current ? real(...a) : globalThis.fetch(...a))) as typeof fetch
+  globalThis.fetch = current
+  globalThis.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never
+})
+
+vi.setConfig({ testTimeout: 20000 })
+
+const KEY = 'studio.pwcode.held'
+const NOT_SENT = 'This message was not sent: the page was closed before it went. It is back in the box.'
+const REFUSED = 'piko did not start on this computer, so this was not sent.'
+const now = new Date().toISOString()
+const machine = { id: 'studio', name: 'box', kind: 'existing', status: 'connected', remoteStart: true, hostname: 'box.example', daemonId: 'd1', sendIds: true }
+
+/** How piko's daemon answers a message: taken, refused as not running
+ *  (nothing went), no answer (502, it may have landed), or none yet. */
+let answer: 'take' | 'refuse' | 'lost' | 'hang'
+/** The messages the daemon took, and the names of every try. */
+let got: string[]
+let tries: string[]
+/** What the chat keeps of each name, as the Studio says it. */
+let kept: Record<string, string>
+/** The user messages of piko's transcript, besides the first. */
+let inTranscript: string[]
+/** Messages piko holds in its queue, the session running. */
+let queuedInPiko: string[]
+/** What the chat keeps of each name once it was asked (then asked again). */
+let keptNext: Record<string, string>
+let asked: string[]
+/** Each test's own chat. */
+let chatN = 0
+let CHAT = 'c1'
+
+/** piko's feed: it opens, unless piko does not answer. */
+let feedOpens: boolean
+class FakeSocket extends EventTarget {
+  static readonly CONNECTING = 0; static readonly OPEN = 1; static readonly CLOSING = 2; static readonly CLOSED = 3
+  readyState = 0
+  url: string
+  onopen: ((e: Event) => void) | null = null
+  onclose: ((e: Event) => void) | null = null
+  onmessage: ((e: Event) => void) | null = null
+  onerror: ((e: Event) => void) | null = null
+  constructor(url: string) {
+    super()
+    this.url = url
+    setTimeout(() => { if (feedOpens && this.readyState === 0) { this.readyState = 1; this.fire(new Event('open')) } }, 5)
+  }
+  private fire(e: Event) {
+    this.dispatchEvent(e)
+    const h = (this as unknown as Record<string, ((e: Event) => void) | null>)[`on${e.type}`]
+    h?.call(this, e)
+  }
+  send() {}
+  close() { if (this.readyState === 3) return; this.readyState = 3; this.fire(Object.assign(new Event('close'), { code: 1000, reason: '', wasClean: true })) }
+}
+
+/** Ends the try under way where piko had not answered yet: taken. */
+let release: () => void
+
+function studio() {
+  answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; feedOpens = true; release = () => {}
+  vi.stubGlobal('WebSocket', FakeSocket)
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': status < 400 ? 'application/json' : 'application/problem+json' } })
+    const url = new URL(req.url, 'http://studio.example')
+    // Read as the browser's fetch reads it: the request's body is used.
+    const body = req.method === 'POST' ? await req.json().catch(() => ({})) as Record<string, unknown> : {}
+    const history = [{ kind: 'user', text: 'alpha one' }, { kind: 'assistant', text: 'It says hello.' }, { kind: 'turn_end', turnEnd: { durationMs: 1000, endedAt: now } },
+      ...inTranscript.map(text => ({ kind: 'user', text, at: now }))]
+    const detail = { id: 's1', machineId: 'studio', workspace: '/w', model: 'm', status: queuedInPiko.length ? 'running' : 'idle', permissionMode: 'default', createdAt: now, updatedAt: now, messages: history.length, lastSeq: history.length, history,
+      ...(queuedInPiko.length ? { turnId: 'tq', turnStartedAt: now, queued: queuedInPiko.map((text, i) => ({ text, turnId: `tq${i + 1}` })) } : {}) }
+    switch (url.pathname) {
+      case '/api/piko/offer': return json({ state: 'ready', signIn: 'endpoint', installed: { path: '/home/alex/.local/bin/pw', kind: 'pw', version: 'v8.5.0' }, ours: true })
+      case '/api/code/sessions': return json({ machines: [machine], sessions: [{ ...detail, history: undefined, messageCount: history.length }] })
+      case '/api/code/machines/studio/sessions/s1': return json(detail)
+      case '/api/code/machines/studio/sessions/s1/transcript': return json({ tail: detail, from: 0, total: history.length })
+      case '/api/code/machines/studio/sessions/s1/messages':
+        tries.push(String(body.sendId ?? ''))
+        if (answer === 'hang') return new Promise<Response>(r => { release = () => { got.push(String(body.text)); r(json({ turnId: 't9', queued: false })) } })
+        if (answer === 'refuse') return json({ title: 'Service Unavailable', status: 503, detail: REFUSED, code: 'piko_not_running' }, 503)
+        if (answer === 'lost') return json({ title: 'Bad Gateway', status: 502, detail: 'piko on this computer is not answering now.' }, 502)
+        got.push(String(body.text))
+        return json({ turnId: `t${got.length + 1}`, queued: false })
+      case `/api/chat/pwcode/${CHAT}/sends`:
+        asked.push(url.searchParams.get('ids') ?? '')
+        try { return json(Object.fromEntries((url.searchParams.get('ids') ?? '').split(',').map(id => [id, kept[id] ?? 'none']))) } finally { kept = { ...kept, ...keptNext }; keptNext = {} }
+      case `/api/chat/conversations/${CHAT}`: return json({ id: CHAT, title: 't', pwcode: { session: 's1' }, messages: [] })
+      case '/api/code/machines/studio/sessions/s1/palette': return json({ commands: [{ name: 'help' }], prompts: [], notListed: [] })
+      default: return json({})
+    }
+  }))
+}
+
+const adapter = {
+  conversations: {
+    list: async () => [],
+    get: async () => ({ id: 'c1', title: 't', messages: [], activeBranchId: null }),
+    create: async () => ({ id: 'c1', title: 't' }),
+    rename: async () => {}, remove: async () => {},
+  },
+  models: { list: async () => ({ models: [{ id: 'm', name: 'm' }], unreachableSessions: [], providerIssues: [] }) },
+  streamCompletion: () => new Promise(() => {}),
+} as unknown as ChatAdapter
+
+const wrap = (view: boolean) => (
+  <ChatProvider adapter={adapter} currentUser={{ id: 'alex', username: 'alex' } as never} navigation={{ toConversation() {}, toNewChat() {} } as never}>
+    {view && <PWCodeSession conversationId={CHAT} machine="studio" sessionId="s1" username="alex" />}
+  </ChatProvider>
+)
+let page: ReturnType<typeof render>
+const settle = (ms = 150) => act(async () => { await new Promise(r => setTimeout(r, ms)) })
+const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message to this session' })
+const said = (text: string) => (document.body.textContent ?? '').split(text).length - 1
+async function open() {
+  await readPikoOffer()
+  page = render(wrap(true))
+  await waitFor(() => expect(box()).toBeEnabled(), { timeout: 5000 })
+  await settle(300)
+}
+/** The page goes, as a reload or a closed window: the view with it. */
+async function close() {
+  page.rerender(wrap(false))
+  await settle()
+  page.unmount()
+}
+async function send(text: string) {
+  fireEvent.change(box(), { target: { value: text } })
+  fireEvent.keyDown(box(), { key: 'Enter' })
+  await settle()
+}
+const held = () => JSON.parse(localStorage.getItem(KEY) ?? '[]') as { sendId: string; text: string; landed: boolean; chat: string }[]
+/** What a page that went left behind. */
+function left(e: { sendId: string; text: string; landed: boolean; pictures?: number; had?: number[]; hadElse?: number }) {
+  localStorage.setItem(KEY, JSON.stringify([...held(), { chat: CHAT, machine: 'studio', session: 's1', pictures: 0, at: Date.now() - 1000, page: 'gone-page', ...e }]))
+}
+
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); CHAT = `c${++chatN}`; studio() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+describe('a message from a piko chat whose page goes before its send ends', () => {
+  it('is kept in the browser while its send is under way, and let go of once it is sent', async () => {
+    await open()
+    answer = 'hang'
+    await send('keep these words')
+    await waitFor(() => expect(held().map(e => e.text)).toEqual(['keep these words']), { timeout: 3000 })
+    expect(held()[0]).toMatchObject({ chat: CHAT, landed: true, sendId: tries[0] })
+    await act(async () => { release() })
+    await waitFor(() => expect(held()).toEqual([]), { timeout: 3000 })
+    expect(got).toEqual(['keep these words'])
+  })
+
+  it('is let go of when its send ends with the words back in the box, and the next load says nothing', async () => {
+    await open()
+    answer = 'refuse'
+    await send('not this time')
+    await waitFor(() => expect(box().value).toBe('not this time'), { timeout: 5000 })
+    await settle(300)
+    expect(held()).toEqual([])
+    await close()
+    await open()
+    await settle(500)
+    expect(said(NOT_SENT)).toBe(0)
+    expect(box().value).toBe('not this time')
+  })
+
+  it('that the chat has nothing of comes back in the box with a line', async () => {
+    left({ sendId: 'n-1', text: 'the words of a closed page', landed: false })
+    await open()
+    await waitFor(() => expect(box().value).toBe('the words of a closed page'), { timeout: 5000 })
+    expect(screen.getByTestId('held-not-sent').textContent).toBe(NOT_SENT)
+    expect(asked).toEqual(['n-1'])
+    expect(held()).toEqual([])
+    // Asked once: the line dismissed, the next load has nothing to say, and
+    // the words are in the box once.
+    fireEvent.click(within(screen.getByTestId('held-not-sent')).getByRole('button'))
+    await close()
+    await open()
+    await settle(500)
+    expect(said(NOT_SENT)).toBe(0)
+    expect(asked).toEqual(['n-1'])
+    expect(box().value).toBe('the words of a closed page')
+  })
+
+  it('keeps its line when the view is drawn again, with the words once, until the chat sends', async () => {
+    left({ sendId: 'n-2', text: 'once only', landed: false })
+    await open()
+    await waitFor(() => expect(box().value).toBe('once only'), { timeout: 5000 })
+    page.rerender(wrap(false))
+    await settle()
+    page.rerender(wrap(true))
+    await waitFor(() => expect(box()).toBeEnabled(), { timeout: 5000 })
+    await settle(500)
+    expect(screen.getByTestId('held-not-sent').textContent).toBe(NOT_SENT)
+    expect(box().value).toBe('once only')
+    expect(asked).toEqual(['n-2'])
+    await send('once only')
+    await waitFor(() => expect(got).toEqual(['once only']), { timeout: 5000 })
+    expect(screen.queryByTestId('held-not-sent')).toBeNull()
+  })
+
+  it('that the chat keeps as sent, or as not sent, is let go of with nothing in the box', async () => {
+    left({ sendId: 's-1', text: 'it went', landed: true })
+    left({ sendId: 'k-1', text: 'kept with Retry', landed: true })
+    kept = { 's-1': 'sent', 'k-1': 'kept' }
+    await open()
+    await waitFor(() => expect(asked).toEqual(['s-1,k-1']), { timeout: 5000 })
+    await settle(500)
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+    expect(held()).toEqual([])
+    expect(screen.queryByTestId('held-not-sent')).toBeNull()
+  })
+
+  it('that the chat keeps as not sent is in sight while piko does not answer, not in the box', async () => {
+    left({ sendId: 'k-2', text: 'kept while piko is down', landed: false })
+    kept = { 'k-2': 'kept' }
+    feedOpens = false
+    await open()
+    await waitFor(() => expect(screen.getByTestId('held-not-sent').textContent).toContain('"kept while piko is down"'), { timeout: 5000 })
+    expect(screen.getByTestId('held-not-sent').textContent).toContain('once piko runs')
+    expect(box().value).toBe('')
+    // Kept until the session answers, so a reload meanwhile says it again.
+    expect(held()).toHaveLength(1)
+    fireEvent.click(within(screen.getByTestId('held-not-sent')).getByRole('button'))
+    await close()
+    asked = []
+    await open()
+    await waitFor(() => expect(screen.getByTestId('held-not-sent').textContent).toContain('"kept while piko is down"'), { timeout: 5000 })
+    expect(asked).toEqual(['k-2'])
+    expect(box().value).toBe('')
+  })
+
+  it('that may have reached piko is not called not sent where piko has it', async () => {
+    left({ sendId: 'l-1', text: 'maybe it landed', landed: true })
+    inTranscript = ['maybe it landed']
+    await open()
+    await waitFor(() => expect(held()).toEqual([]), { timeout: 5000 })
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+  })
+
+  it('that may have reached piko comes back in the box where piko does not have it', async () => {
+    left({ sendId: 'l-2', text: 'it did not land', landed: true })
+    await open()
+    await waitFor(() => expect(box().value).toBe('it did not land'), { timeout: 5000 })
+    expect(said(NOT_SENT)).toBe(1)
+    expect(held()).toEqual([])
+  })
+
+  it('that may have reached piko waits while piko does not answer', async () => {
+    left({ sendId: 'l-3', text: 'not known yet', landed: true })
+    feedOpens = false
+    await open()
+    await settle(1000)
+    expect(asked).toEqual(['l-3'])
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+    expect(held()).toHaveLength(1)
+  })
+
+  it('says its pictures were not kept', async () => {
+    left({ sendId: 'p-1', text: 'with a picture', landed: false, pictures: 1 })
+    await open()
+    await waitFor(() => expect(box().value).toBe('with a picture'), { timeout: 5000 })
+    expect(said('Its pictures were not kept; attach them again.')).toBe(1)
+  })
+
+  it('that may have reached piko is not taken for a message that only holds its words', async () => {
+    // "ok" stands in "look at the token file": piko does not have it.
+    left({ sendId: 'p-1', text: 'ok', landed: true })
+    inTranscript = ['look at the token file']
+    await open()
+    await waitFor(() => expect(box().value).toBe('ok'), { timeout: 5000 })
+    expect(said(NOT_SENT)).toBe(1)
+    expect(held()).toEqual([])
+  })
+
+  it('that may have reached piko is not taken for the same words sent before it', async () => {
+    // "continue" was in the session at index 3 when this one was first tried.
+    left({ sendId: 'p-2', text: 'continue', landed: true, had: [3] })
+    inTranscript = ['continue']
+    await open()
+    await waitFor(() => expect(box().value).toBe('continue'), { timeout: 5000 })
+    expect(said(NOT_SENT)).toBe(1)
+  })
+
+  it('that may have reached piko is found where piko has it once more than before', async () => {
+    left({ sendId: 'p-3', text: 'continue', landed: true, had: [3] })
+    inTranscript = ['continue', 'continue']
+    await open()
+    await waitFor(() => expect(held()).toEqual([]), { timeout: 5000 })
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+  })
+
+  it('keeps, with a send, how many times the session had its words before it', async () => {
+    inTranscript = ['continue']
+    await open()
+    answer = 'hang'
+    await send('continue')
+    await waitFor(() => expect(held()).toHaveLength(1), { timeout: 5000 })
+    expect(held()[0]).toMatchObject({ text: 'continue', had: [3], hadElse: 0 })
+    release()
+    await waitFor(() => expect(held()).toEqual([]), { timeout: 5000 })
+  })
+
+  it('that piko holds in its queue is not said to be not sent', async () => {
+    left({ sendId: 'q-1', text: 'after this turn', landed: true })
+    queuedInPiko = ['after this turn']
+    await open()
+    await waitFor(() => expect(held()).toEqual([]), { timeout: 5000 })
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+  })
+
+  it('that may have reached piko is in sight while piko does not answer, not said to be not sent', async () => {
+    left({ sendId: 'u-1', text: 'did it get this', landed: true })
+    feedOpens = false
+    await open()
+    await waitFor(() => expect(screen.getByTestId('held-not-sent').textContent).toContain('"did it get this"'), { timeout: 5000 })
+    expect(screen.getByTestId('held-not-sent').textContent).toContain('comes back to the box')
+    expect(said(NOT_SENT)).toBe(0)
+    expect(box().value).toBe('')
+    expect(held()).toHaveLength(1)
+  })
+
+  it('is asked about again before its words go back', async () => {
+    // Kept as not sent by the time piko answers: the card has it, not the box.
+    left({ sendId: 'a-1', text: 'kept meanwhile', landed: true })
+    keptNext = { 'a-1': 'kept' }
+    await open()
+    await waitFor(() => expect(asked).toEqual(['a-1', 'a-1']), { timeout: 5000 })
+    await settle(300)
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+    expect(held()).toEqual([])
+  })
+
+  it('waits while the Studio still sends it', async () => {
+    left({ sendId: 'g-1', text: 'still going', landed: false })
+    kept = { 'g-1': 'going' }
+    keptNext = { 'g-1': 'none' }
+    await open()
+    await settle(500)
+    expect(box().value).toBe('')
+    expect(screen.getByTestId('held-not-sent').textContent).toContain('"still going"')
+    expect(said(NOT_SENT)).toBe(0)
+    await waitFor(() => expect(box().value).toBe('still going'), { timeout: 8000 })
+    expect(asked).toEqual(['g-1', 'g-1'])
+  })
+
+  it('that was still on its way is looked for in piko again before its words go back', async () => {
+    // Asked: nothing; piko looked at, asked again: on its way; then nothing,
+    // and piko is looked at once more before the words go back.
+    left({ sendId: 'r-1', text: 'look again', landed: true })
+    keptNext = { 'r-1': 'going' }
+    await open()
+    await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(2), { timeout: 5000 })
+    keptNext = {}
+    kept = {}
+    await waitFor(() => expect(box().value).toBe('look again'), { timeout: 8000 })
+    expect(asked).toEqual(['r-1', 'r-1', 'r-1', 'r-1'])
+  })
+
+  it('comes back once when the chat is left and opened again while it waits', async () => {
+    // Chats stay drawn, hidden, while another is open (Activity): the wait
+    // from before the switch does not give the words back beside the new one.
+    const shown = (mode: 'visible' | 'hidden') => (
+      <ChatProvider adapter={adapter} currentUser={{ id: 'alex', username: 'alex' } as never} navigation={{ toConversation() {}, toNewChat() {} } as never}>
+        <Activity mode={mode}><PWCodeSession conversationId={CHAT} machine="studio" sessionId="s1" username="alex" /></Activity>
+      </ChatProvider>
+    )
+    left({ sendId: 'v-1', text: 'only once please', landed: true })
+    kept = { 'v-1': 'going' }
+    await readPikoOffer()
+    page = render(shown('visible'))
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0), { timeout: 5000 })
+    await settle(300)
+    page.rerender(shown('hidden')); await settle(200)
+    page.rerender(shown('visible')); await settle(600)
+    kept = {}
+    await waitFor(() => expect(box().value).toContain('only once please'), { timeout: 10000 })
+    await settle(4000)
+    expect(box().value).toBe('only once please')
+    expect(said(NOT_SENT)).toBe(1)
+    page.unmount()
+  })
+
+  it('of another chat is left for that chat', async () => {
+    left({ sendId: 'o-1', text: 'another chat', landed: false })
+    localStorage.setItem(KEY, JSON.stringify(held().map(e => ({ ...e, chat: 'another' }))))
+    await open()
+    await settle(500)
+    expect(asked).toEqual([])
+    expect(box().value).toBe('')
+    expect(held()).toHaveLength(1)
+  })
+
+  it('of a window still open is left for that window, and taken up once that window went', async () => {
+    // No locks in the browser: a window says it is open with its beat.
+    left({ sendId: 'w-1', text: 'still going in another window', landed: true })
+    localStorage.setItem(KEY, JSON.stringify(held().map(e => ({ ...e, page: 'open-page', beat: Date.now() }))))
+    await open()
+    await settle(500)
+    expect(asked).toEqual([])
+    expect(box().value).toBe('')
+    expect(held()).toHaveLength(1)
+    await close()
+    // That window went (its pagehide), with nothing of the send kept.
+    localStorage.setItem(KEY, JSON.stringify(held().map(e => ({ ...e, beat: 0, landed: false }))))
+    await open()
+    await waitFor(() => expect(box().value).toBe('still going in another window'), { timeout: 5000 })
+    expect(asked).toEqual(['w-1'])
+  })
+
+  it('of a window that holds its lock is left for that window', async () => {
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+      request: () => new Promise(() => {}),
+      query: async () => ({ held: [{ name: 'studio-page-open-page' }] }),
+    } })
+    try {
+      left({ sendId: 'w-2', text: 'held by an open window', landed: false })
+      left({ sendId: 'w-3', text: 'left by a closed window', landed: false })
+      localStorage.setItem(KEY, JSON.stringify(held().map(e => (e.sendId === 'w-2' ? { ...e, page: 'open-page' } : e))))
+      await open()
+      await waitFor(() => expect(box().value).toBe('left by a closed window'), { timeout: 5000 })
+      expect(asked).toEqual(['w-3'])
+      expect(held().map(e => e.sendId)).toEqual(['w-2'])
+    } finally {
+      delete (navigator as unknown as Record<string, unknown>).locks
+    }
+  })
+})
+
+describe('the tries of a held send', () => {
+  const tryOf = (sendId: string) => new Request('http://studio.example/api/code/machines/studio/sessions/s1/messages', { method: 'POST', body: JSON.stringify({ text: 'tried words', sendId }) })
+  const problem = (status: number, v: Record<string, unknown>) => new Response(JSON.stringify({ status, ...v }), { status, headers: { 'Content-Type': 'application/problem+json' } })
+
+  it('says whether its last try may have reached piko, read once the request has gone', async () => {
+    let end!: () => void
+    const send = heldWhile(CHAT, 'studio', 's1', () => new Promise<void>(r => { end = r }))
+    const first = tryOf('t-1')
+    await heldTry(first)
+    await first.text()
+    expect(held()).toMatchObject([{ sendId: 't-1', text: 'tried words', landed: true }])
+    // Refused with nothing gone: not landed.
+    await heldAnswer(first, problem(503, { detail: REFUSED, code: 'piko_not_running' }))
+    expect(held()[0].landed).toBe(false)
+    // Tried again, and no answer: it may have landed.
+    const again = tryOf('t-1')
+    await heldTry(again)
+    await again.text()
+    await heldAnswer(again, problem(502, { title: 'Bad Gateway', detail: 'no answer' }))
+    expect(held()).toMatchObject([{ sendId: 't-1', landed: true }])
+    end(); await send
+    expect(held()).toEqual([])
+  })
+
+  it('keeps nothing of a send from no chat', async () => {
+    const req = tryOf('t-2')
+    await heldTry(req)
+    expect(held()).toEqual([])
+  })
+})
