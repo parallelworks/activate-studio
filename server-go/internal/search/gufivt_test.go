@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/parallelworks/activate-studio/server-go/internal/offlinetest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,7 +37,7 @@ func TestMain(m *testing.M) {
 		os.Exit(VtRemoteMain(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 	}
 	os.Setenv("SEARCH_TEST_CHILD", "vt-remote")
-	os.Exit(m.Run())
+	os.Exit(offlinetest.Run(m))
 }
 
 func TestSplitCommandLine(t *testing.T) {
@@ -326,7 +327,7 @@ func TestQueryAcrossAsOneGufiVtStatement(t *testing.T) {
 func TestSearchAcrossWithTheGufiVtSetting(t *testing.T) {
 	e := vtEngine(t)
 	single := libraries.ViewerOf("")
-	libs, _, err := e.Reg.Scope([]string{"all"}, single, "kb")
+	libs, _, err := e.Reg.Scope(context.Background(), []string{"all"}, single, "kb")
 	if err != nil {
 		t.Fatal(err)
 	}

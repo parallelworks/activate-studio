@@ -11,8 +11,10 @@
 package kb
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"os"
 	"path/filepath"
 	"strings"
@@ -255,6 +257,16 @@ func Resolve(rel, base string) (string, error) {
 		return "", err
 	}
 	return abs, nil
+}
+
+// ResolveShared is Resolve in the shared library's folder (base) for a
+// request or tool call: refused where ctx may not reach the shared library
+// (internal/foldergate), on being whether the setting is on.
+func ResolveShared(ctx context.Context, on bool, rel, base string) (string, error) {
+	if err := foldergate.Require(ctx, on); err != nil {
+		return "", err
+	}
+	return Resolve(rel, base)
 }
 
 // resolvePath is Resolve without a look at what is there.

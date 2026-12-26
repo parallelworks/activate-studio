@@ -92,18 +92,43 @@ func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) 
 		}
 		p.IndexRoot = t.IndexRoot
 	}
-	if labels && e.Tags != nil {
-		a, _ := filepath.Abs(l.IndexRoot)
-		b, _ := filepath.Abs(e.GufiIndex)
-		if !l.Remote() && a == b {
-			p.Labels.Dirs = e.Tags.DirEntries(ctx)
-		} else if ents, ok := e.Tags.Library.EntriesForIndexRoot(l.IndexRoot); ok {
-			p.Labels.Dirs, p.Labels.Files = ents, ents
-		} else {
-			p.Labels.Dirs = []gufi.LabelEntry{}
+	if labels {
+		if err := e.plannerLabels(ctx, p, l); err != nil {
+			return nil, err
 		}
 	}
 	return p, nil
+}
+
+// plannerLabels gives p what a label condition over l is compiled from.
+// The shared library read as the person has the folder labels of their own
+// reading of its index (PersonLabels; its files' own are in the index), in
+// one list (OneList), since its literals are hidden: a folder they may not
+// open lends nothing to the condition, and where their labels cannot be
+// read, no condition on them is made.
+func (e *Engine) plannerLabels(ctx context.Context, p *gufi.Planner, l libraries.Library) error {
+	person := e.personRoot(l.IndexRoot)
+	p.OneList = person
+	if e.Tags == nil {
+		return nil
+	}
+	a, _ := filepath.Abs(l.IndexRoot)
+	b, _ := filepath.Abs(e.GufiIndex)
+	switch ents, ok := e.Tags.Library.EntriesForIndexRoot(l.IndexRoot); {
+	case person:
+		m, err := e.PersonLabels(ctx, l.IndexRoot)
+		if err != nil {
+			return err
+		}
+		p.Labels.Dirs = m.Dirs()
+	case !l.Remote() && a == b:
+		p.Labels.Dirs = e.Tags.DirEntries(ctx)
+	case ok:
+		p.Labels.Dirs, p.Labels.Files = ents, ents
+	default:
+		p.Labels.Dirs = []gufi.LabelEntry{}
+	}
+	return nil
 }
 
 func labelFilter(body []byte) bool {
@@ -175,7 +200,10 @@ func (e *Engine) planCommand(p *gufi.Planner, l libraries.Library, plan gufi.Pla
 
 // QuerySQL is querySql: the SQL and commands of a query, without running it.
 func (e *Engine) QuerySQL(ctx context.Context, body []byte, viewer libraries.Viewer, label string) (*QuerySQL, error) {
-	libs, _, err := e.Reg.Scope(libraryParam(body), viewer, label)
+	libs, _, err := e.Reg.Scope(ctx, libraryParam(body), viewer, label)
+	if err == nil {
+		err = libraries.Reachable(ctx, e.foldersOn(), libs...)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -541,7 +569,10 @@ func jsNum(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 // several: across several, one gufi_vt statement where it can carry the
 // query (engine "gufi_vt"), else each library's rows merged here.
 func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.Viewer, label string) (*QueryResult, error) {
-	libs, omittedList, err := e.Reg.Scope(libraryParam(body), viewer, label)
+	libs, omittedList, err := e.Reg.Scope(ctx, libraryParam(body), viewer, label)
+	if err == nil {
+		err = libraries.Reachable(ctx, e.foldersOn(), libs...)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -719,7 +750,7 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 	merged := mergeRows(rows, order)
 	for _, f := range failed {
 		if l, ok := byLabel[f.Library]; ok {
-			om.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: libraries.FailureReason(l, errors.New(f.Error)), Partial: false})
+			om.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: e.failureReason(ctx, l, errors.New(f.Error)), Partial: false})
 		}
 	}
 	for _, o := range om.Items() {

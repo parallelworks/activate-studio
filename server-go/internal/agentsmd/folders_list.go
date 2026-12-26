@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
@@ -176,7 +177,7 @@ func (s *Service) note(r *http.Request, t Target, st State) {
 func (s *Service) Carriers(r *http.Request) ([]Carrying, error) {
 	out := []Carrying{}
 	if kb.Default != nil {
-		if main, ok, err := kb.Default.Libs.Get(""); err == nil && ok && !main.Elsewhere() {
+		if main, ok, err := kb.Default.Libs.Get(""); err == nil && ok && !main.Elsewhere() && foldergate.Require(r.Context(), s.A.FolderGateOn()) == nil {
 			for _, rel := range s.scanMain(s.A.Cfg.KBRoot) {
 				f := Local{Root: s.A.Cfg.KBRoot, Rel: rel, Label: main.Label}
 				st, err := Read(f)

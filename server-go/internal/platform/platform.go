@@ -51,6 +51,7 @@ type Platform struct {
 	log               *slog.Logger
 	home              string
 	authEnabled       func() bool
+	foldersOn         func() bool
 
 	// SignInKey is the access token of a person's own sign-in made through
 	// the Studio, "" for none (internal/personal sets it).
@@ -76,7 +77,9 @@ type Platform struct {
 	// pw CLI location: findPwCli's PW_CLI and PW_CLI_SOURCE.
 	cliPath   string
 	cliSource string
-	cliInfo   *cliInfoCache
+	// cliFound: pw was found once since the Studio started (FindCLI).
+	cliFound bool
+	cliInfo  *cliInfoCache
 	// The chosen context (access.json), read at start and written by Choose.
 	chosen string
 	// Stop using the pw CLI (access.json's stopped).

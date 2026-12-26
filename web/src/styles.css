@@ -1286,8 +1286,12 @@ a.identity-btn { text-decoration: none; }
 .ov-tags button.tag-pill { cursor: pointer; font-family: inherit; }
 
 /* Inline images in chat replies: bounded, framed, click target stays the
-   surrounding citation link rather than the image itself. */
-.chat-canvas [data-streamdown] img:where(:not(.pwcode-session *, .code-page *)), .chat-canvas .prose img:where(:not(.pwcode-session *, .code-page *)) {
+   surrounding citation link rather than the image itself. piko's pane keeps
+   its own pictures as piko draws them, but a library file's (LibraryImage)
+   is framed there too: a page drawn at the chat's full width filled a
+   screen. */
+.chat-canvas [data-streamdown] img:where(:not(.pwcode-session *, .code-page *)), .chat-canvas .prose img:where(:not(.pwcode-session *, .code-page *)),
+.chat-canvas img.library-image {
   max-width: min(100%, 640px); max-height: 440px; border-radius: 8px;
   border: 1px solid var(--pw-border); display: block; margin: 6px 0;
 }
@@ -2503,6 +2507,13 @@ a.identity-btn { text-decoration: none; }
 .lib-field-who dt { align-self: start; padding-top: 1px; }
 .lib-who { display: flex; flex-direction: column; gap: 8px; max-width: var(--settings-measure); }
 .lib-who > p { margin: 0; }
+.lib-opens { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lib-opens-what { margin: 0; padding-left: 1.2em; list-style: disc; }
+.lib-opens-what > li + li { margin-top: 4px; }
+.lib-opens-what details > ul { margin: 4px 0 0; padding-left: 1.2em; list-style: circle; }
+.lib-opens-what summary { cursor: pointer; }
+/* A folder's whole path, as long as it is, breaks anywhere in a narrow card. */
+.lib-opens-path { word-break: break-all; }
 .lib-shares { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .lib-shares li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
 .lib-shares li > span { min-width: 0; overflow-wrap: anywhere; }
@@ -2563,6 +2574,8 @@ a.identity-btn { text-decoration: none; }
 .ix-card-body .ix-inline { max-width: 20rem; }
 .ix-card-body .ix-installs { margin: 0; }
 .ix-where { display: flex; flex-direction: column; gap: 4px; }
+.ix-ask { display: flex; flex-direction: column; gap: 12px; }
+.ix-ask p + p { margin-top: 6px; }
 .ix-path { display: flex; align-items: center; gap: 4px; margin: 0; }
 /* The steps that move a Studio off home on a cloud cluster (StudioUnderHome.tsx). */
 .ix-moves > p { margin: 0 0 6px; }
@@ -3408,6 +3421,10 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .code-chip:focus-visible, .code-setting-chip:focus-visible { outline: 2px solid var(--pw-link); outline-offset: 1px; }
 .code-chip[disabled], .code-setting-chip:is([disabled], [aria-disabled='true']) { opacity: .5; cursor: not-allowed; }
 .code-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A model its endpoint does not serve now: the mark after its name is
+   never cut, the name is. */
+.code-setting-chip.code-chip-gone { max-width: 18rem; }
+.code-chip-mark { flex: none; white-space: nowrap; }
 .code-chip-group { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-group-blocked { padding: 6px 8px; font-size: 12px; max-width: 20rem; }
 .code-chip-icon, .code-chip-caret { width: 12px; height: 12px; flex: none; }
@@ -4140,6 +4157,12 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 
 /* ---- Terminal: a panel pulled up from the bottom of any page ---- */
 .content-views { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+/* A part of the page that cannot load until a reload (PartBoundary.tsx):
+   the strip above the views, and the notice in the part's own place. */
+.part-strip { flex: none; }
+.part-notice { padding: 16px; max-width: 640px; }
+.part-notice-page { margin: 48px auto; }
+.part-notice-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 /* The panel is the terminal's own dark surface in both page themes, as
    ACTIVATE's is; the tokens below are the ones the panel and xterm read. */
 .terminal-panel {

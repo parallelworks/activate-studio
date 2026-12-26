@@ -18,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
@@ -68,8 +69,14 @@ type Options struct {
 	// MainDefault is the main library's name with no name saved for it
 	// (KB_LABEL, else the name for the Studio's mode); nil for the latter.
 	MainDefault func() string
-	Log         *slog.Logger
+	// FoldersOn is whether the shared library follows its folders'
+	// permissions, or it is not known whether it does (app.FolderGateOn);
+	// nil for neither.
+	FoldersOn func() bool
+	Log       *slog.Logger
 }
+
+func (r *Registry) foldersOn() bool { return r.o.FoldersOn != nil && r.o.FoldersOn() }
 
 // Registry is the library list and what each tree supports.
 type Registry struct {
@@ -175,14 +182,20 @@ func (r *Registry) background(fn func()) bool {
 	return true
 }
 
-// Close is the server's stop: no probe or count starts in the background
-// any more, the counts running end, and it waits up to d for the probes
-// and counts to finish writing. False when some still ran at d.
-func (r *Registry) Close(d time.Duration) bool {
+// StopBackground is Close's first half: no probe or count starts in the
+// background any more, and the counts running end.
+func (r *Registry) StopBackground() {
 	r.bgMu.Lock()
 	r.bgClosed = true
 	r.bgMu.Unlock()
 	r.bgCancel()
+}
+
+// Close is the server's stop: no probe or count starts in the background
+// any more, the counts running end, and it waits up to d for the probes
+// and counts to finish writing. False when some still ran at d.
+func (r *Registry) Close(d time.Duration) bool {
+	r.StopBackground()
 	done := make(chan struct{})
 	go func() {
 		r.bg.Wait()
@@ -1180,16 +1193,22 @@ func (r *Registry) ProbeAll(ctx context.Context, primaryLabel string) []Library 
 }
 
 // Get is getLibrary.
-func (r *Registry) Get(id, primaryLabel string, viewer Viewer) (Library, error) {
-	want := strings.TrimSpace(id)
-	if want == "" {
-		want = PrimaryID
-	}
+//
+// ctx is the request's or the tool call's: where it may not reach the
+// shared library (internal/foldergate), the shared library is refused
+// here, where an id becomes it, whatever the caller checked before.
+func (r *Registry) Get(ctx context.Context, id, primaryLabel string, viewer Viewer) (Library, error) {
+	want := foldergate.FindID(id)
 	if strings.ToLower(want) == "all" {
 		return Library{}, apierr.New(400, "This action works in one library at a time, and the items are in more than one (All libraries is selected).")
 	}
 	for _, l := range r.List(primaryLabel, viewer) {
 		if l.ID == want {
+			if l.Primary {
+				if err := foldergate.Require(ctx, r.foldersOn()); err != nil {
+					return Library{}, err
+				}
+			}
 			return l, nil
 		}
 	}
@@ -1201,8 +1220,8 @@ func (r *Registry) Get(id, primaryLabel string, viewer Viewer) (Library, error) 
 // one everyone else sees, or the one it had before it was renamed, so what
 // was written with either still finds it. A name two libraries share names
 // neither. Routes that act on a library by its id use Get.
-func (r *Registry) Find(name, primaryLabel string, viewer Viewer) (Library, error) {
-	l, err := r.Get(name, primaryLabel, viewer)
+func (r *Registry) Find(ctx context.Context, name, primaryLabel string, viewer Viewer) (Library, error) {
+	l, err := r.Get(ctx, name, primaryLabel, viewer)
 	if err == nil || strings.TrimSpace(name) == "" {
 		return l, err
 	}
@@ -1210,6 +1229,11 @@ func (r *Registry) Find(name, primaryLabel string, viewer Viewer) (Library, erro
 		return l, err
 	}
 	if found, ok := byName(r.List(primaryLabel, viewer), strings.TrimSpace(name)); ok {
+		if found.Primary {
+			if err := foldergate.Require(ctx, r.foldersOn()); err != nil {
+				return Library{}, err
+			}
+		}
 		return found, nil
 	}
 	return l, err
@@ -1346,7 +1370,8 @@ func (r *Registry) Add(ctx context.Context, def Def) (Library, error) {
 	if err != nil {
 		return Library{}, err
 	}
-	return r.Get(def.ID, "", Deployment)
+	// A library the deployment adds: never the shared one.
+	return r.Get(context.Background(), def.ID, "", Deployment)
 }
 
 // AddBuilt is addBuiltLibrary.
@@ -1364,7 +1389,8 @@ func (r *Registry) AddBuilt(def Def) (Library, error) {
 	if err != nil {
 		return Library{}, err
 	}
-	return r.Get(def.ID, "", Deployment)
+	// A library the deployment adds: never the shared one.
+	return r.Get(context.Background(), def.ID, "", Deployment)
 }
 
 // AddedDef is addedDef.
@@ -1556,8 +1582,8 @@ func (r *Registry) WriteCopyState(id string, st CopyState) error {
 }
 
 // Remove is removeLibrary.
-func (r *Registry) Remove(id string) error {
-	lib, err := r.Get(id, "", Deployment)
+func (r *Registry) Remove(ctx context.Context, id string) error {
+	lib, err := r.Get(ctx, id, "", Deployment)
 	if err != nil {
 		return err
 	}

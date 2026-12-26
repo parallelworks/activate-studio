@@ -70,9 +70,7 @@ func (m *Marks) MarkAdded(owner string) error {
 		return err
 	}
 	// Named as the libraries record names a person's folder.
-	if _, err := os.Stat(filepath.Join(filepath.Dir(f), "owner")); err != nil {
-		os.WriteFile(filepath.Join(filepath.Dir(f), "owner"), []byte(owner), 0o600)
-	}
+	_ = libraries.KeepOwner(filepath.Dir(f), owner)
 	b, _ := json.Marshal(cur)
 	tmp := f + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -85,7 +86,7 @@ func TestChatLibrariesRequestShapes(t *testing.T) {
 func TestChatScopeSearchesTheChosenLibraries(t *testing.T) {
 	m := twoLibraries(t)
 	ids := func(ctx ToolCtx, arg any) []string {
-		libs, _, err := m.Corpus.Reg.Scope(scopeParam(arg, ctx), viewerOfCtx(ctx), m.primaryLabel())
+		libs, _, err := m.Corpus.Reg.Scope(context.Background(), scopeParam(arg, ctx), viewerOfCtx(ctx), m.primaryLabel())
 		if err != nil {
 			t.Fatalf("Scope: %v", err)
 		}

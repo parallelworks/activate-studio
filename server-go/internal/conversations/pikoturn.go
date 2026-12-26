@@ -39,8 +39,15 @@ type PikoFilled struct {
 // FillPikoTurns is FillPikoTurn for each of a read's turns, in order, with
 // the chats written once for them all.
 func (s *Store) FillPikoTurns(conversationID string, fills []PikoFill) []PikoFilled {
+	return s.FillPikoChat(conversationID, "", fills)
+}
+
+// FillPikoChat is FillPikoTurns for a read of session that found every
+// turn ended ("" for one that did not): the chat is marked filled from it
+// as well (PWCodeLink.Filled), in the same write.
+func (s *Store) FillPikoChat(conversationID, session string, fills []PikoFill) []PikoFilled {
 	out := make([]PikoFilled, len(fills))
-	if conversationID == "" || len(fills) == 0 {
+	if conversationID == "" || (len(fills) == 0 && session == "") {
 		return out
 	}
 	s.mu.Lock()
@@ -58,6 +65,16 @@ func (s *Store) FillPikoTurns(conversationID string, fills []PikoFill) []PikoFil
 	}
 	if changed {
 		c.UpdatedAt = now
+	}
+	marked := false
+	if session != "" && c.PWCode != nil && c.PWCode.Session == session {
+		if tip := c.pikoTip(); tip != "" && !c.PikoFilled() {
+			l := c.PWCode.clone()
+			l.MarkFilled(tip)
+			c.PWCode, marked = l, true
+		}
+	}
+	if changed || marked {
 		s.persist()
 	}
 	return out

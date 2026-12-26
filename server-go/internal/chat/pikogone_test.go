@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,5 +65,82 @@ func TestAPikoChatWithPWGoneSaysSo(t *testing.T) {
 	}
 	if code, out, _ = send(t, http.MethodPut, base+"/api/chat/conversations/"+conv+"/engine", `{"engine":"pwcode"}`); code != http.StatusConflict || out["error"] != pwcode.PikoGone {
 		t.Errorf("piko again: %d %v", code, out)
+	}
+}
+
+// An ACTIVATE chat open as pw goes and its daemon ends: the next message,
+// sent from the session's view with no start of piko made since, says
+// PikoGone, flagged pikoGone so the chat's line offers Install piko, as an
+// endpoint chat's does; not that piko did not start here. A pw that is
+// there and whose daemon does not answer keeps today's words, and so does
+// a computer pw was never found on, from which nothing has gone.
+func TestAMessageFromTheSessionsViewWithPWGoneSaysSo(t *testing.T) {
+	for _, pw := range []string{"gone", "there", "never"} {
+		// A short folder: a socket's path past 104 characters (t.TempDir
+		// on a Mac) fails to dial with an invalid argument, neither
+		// refused nor missing.
+		dir, err := os.MkdirTemp("", "pwg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		cli := filepath.Join(dir, "pw")
+		if pw != "never" {
+			// pw is there as the Studio starts; its daemon is not running.
+			cli = startsPW(t, dir, 1)
+		}
+		m, base, _ := pwModuleOn(t, http.NotFoundHandler(), map[string]string{
+			"PW_CODE_SOCKET": filepath.Join(dir, "none.sock"),
+			"PW_CLI":         cli,
+		})
+		if pw == "gone" {
+			// Then it goes, as its daemon ended.
+			os.Remove(cli)
+		}
+		conv := m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Site: "local", Session: "s-1", Workspace: dir, Model: "stand/model-a"}).ID
+		code, out, _ := send(t, http.MethodPost, base+"/api/code/machines/"+directMachine+"/sessions/s-1/messages", `{"text":"here is the pump curve"}`)
+		switch {
+		case pw == "gone" && (code != http.StatusServiceUnavailable || out["detail"] != pwcode.PikoGone || out["pikoGone"] != true):
+			t.Errorf("pw gone, the message: %d %v", code, out)
+		case pw == "gone" && m.Conv.Get(conv).PWCode.ToolsError != "":
+			// The chat's line says piko is gone, with Install: the
+			// session's tools, which no piko can take now, say nothing more.
+			t.Errorf("pw gone, a note on the tools as well: %q", m.Conv.Get(conv).PWCode.ToolsError)
+		case pw == "there" && (code != http.StatusServiceUnavailable || out["detail"] != pikoNotStartedForSend || out["code"] != notRunningCode || out["pikoGone"] != nil):
+			// A start was made for the message, and pw did not start its
+			// daemon: the message was not sent, and says so.
+			t.Errorf("pw %s, the message: %d %v", pw, code, out)
+		case pw == "never" && (code != http.StatusBadGateway || out["detail"] != pikoNotStartedHere || out["pikoGone"] != nil):
+			t.Errorf("pw %s, the message: %d %v", pw, code, out)
+		}
+		// The session's read as before: a read starts nothing.
+		code, out, _ = send(t, http.MethodGet, base+"/api/code/machines/"+directMachine+"/sessions/s-1", "")
+		if gone := out["pikoGone"] == true; gone != (pw == "gone") || (pw != "gone" && code != http.StatusBadGateway) {
+			t.Errorf("pw %s, the session's read: %d %v", pw, code, out)
+		}
+	}
+}
+
+// A Stop in a piko chat on this computer once pw is gone from it says
+// that piko is not there, so nothing is running, flagged pikoGone for the
+// chat's own line: not that the reply may still run and to press Stop
+// again, nor that piko said it.
+func TestAStopWithPWGoneSaysNothingIsRunning(t *testing.T) {
+	dir := t.TempDir()
+	m, base, _ := pwModuleOn(t, http.NotFoundHandler(), map[string]string{
+		"PW_CODE_SOCKET": filepath.Join(dir, "none.sock"),
+		"PW_CLI":         filepath.Join(dir, "pw"),
+	})
+	conv := m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Site: "local", Session: "s-1", Workspace: dir, Model: "stand/model-a"}).ID
+	// A message first: its start finds pw gone.
+	body := `{"conversationId":"` + conv + `","userMessageId":"u1","engine":"pwcode","model":"m","messages":[{"role":"user","content":"hello after remove"}]}`
+	if err := m.stream(httptest.NewRecorder(), as("", "POST", "/api/chat/stream", body)); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"/stop", "/subagents/a1/stop", "/subagents/stop-all"} {
+		code, out, _ := send(t, http.MethodPost, base+"/api/code/machines/"+directMachine+"/sessions/s-1"+route, `{}`)
+		if code != http.StatusServiceUnavailable || out["detail"] != "piko is not on this computer any more, so nothing is running." || out["pikoGone"] != true {
+			t.Errorf("%s: %d %v", route, code, out)
+		}
 	}
 }

@@ -69,7 +69,7 @@ func TestFoldersWithNoTextSearchAsBefore(t *testing.T) {
 	reg := libraries.New(libraries.Options{KBRoot: kb, IndexBase: ix, GufiIndex: root, GufiBin: bin, Getenv: getenv, Runner: local})
 	e := &Engine{Reg: reg, GufiBin: bin, GufiIndex: root, KBRoot: kb, IndexBase: ix, Getenv: getenv, Local: local}
 	viewer := libraries.ViewerOf("")
-	libs, _, err := reg.Scope([]string{"kb"}, viewer, "kb")
+	libs, _, err := reg.Scope(context.Background(), []string{"kb"}, viewer, "kb")
 	if err != nil || len(libs) != 1 {
 		t.Fatalf("scope: %v %v", libs, err)
 	}

@@ -2,10 +2,11 @@
 # a Studio at once, each with pw on their own machine and on the Studio's,
 # in different sign-in states and behind different TLS. On a pull request
 # that changes how the Studio reaches pw code, its tools or its libraries,
-# or the web code that shows those states, it runs the fast scenarios and a
-# Chromium walk; every night it runs all of them on main, and the walk in
-# WebKit too. It is not a required check: a scenario main does not pass yet
-# is marked in scenarios.py, and its fix removes the mark.
+# or who may open them, or the web code that shows those states, it runs
+# the fast scenarios and a Chromium walk; every night it runs all of them on
+# main, and the walk in WebKit too. It is not a required check: a scenario
+# main does not pass yet is marked in scenarios.py, and its fix removes the
+# mark.
 name: multiuser-bed
 on:
   pull_request:
@@ -21,6 +22,10 @@ on:
       - server-go/internal/userlibs/**
       - server-go/internal/updates/**
       - server-go/internal/extdb/**
+      - server-go/internal/index/**
+      - server-go/internal/posixaccess/**
+      - server-go/internal/foldergate/**
+      - server-go/internal/libapi/**
       - server-go/internal/remotepass/**
       - server-go/cmd/studio-remote/**
       - server-go/internal/pwstand/**
@@ -58,7 +63,7 @@ jobs:
       # Node's download hosts, the module proxy, npm, Docker Hub (the bed's
       # ubuntu:24.04 and rockylinux:8 images), the Ubuntu mirrors the image
       # installs from, and Playwright's browser downloads.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -96,6 +101,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -146,7 +156,8 @@ jobs:
           tag=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)
           echo "release $tag"
           mkdir -p "$RUNNER_TEMP/dl" "$RUNNER_TEMP/payload"
-          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/dl" -p 'activate-studio-linux-x86_64.tar.gz*'
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$tag" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/dl" -p 'activate-studio-linux-x86_64.tar.gz*'
           (cd "$RUNNER_TEMP/dl" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
           tar -xzf "$RUNNER_TEMP/dl/activate-studio-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/payload"
       - name: the bed

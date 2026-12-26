@@ -1,0 +1,594 @@
+false  DELETE /api/chat/attachments/{id}	8d876def0d37bc924e8e9646fd2776d455dd91c2298b9f383e23fe21301a2f22
+false  DELETE /api/extensions/persona	b97dca2a62ea21598eaf49d909c3954c621901ae20ad6f56ff3387a6e61e1aa9
+false  DELETE /api/index	236dc4c6002b6fc3c7351252daa38e3bd906b4d46449cdb88d8a0feb8ce72a0d
+false  DELETE /api/kb/dir	a6ba5320df132bfd89ed3e6e327d884308bbcc009dd8775ac849c9bdd714d4ea
+false  DELETE /api/kb/file	0395d971fdc40b23756f4a9411f8b79eb1656ee5211dbdffe31a7158653c010f
+false  DELETE /api/kb/history/snapshot	f8f9fdff7ffb1340bc168d8ea684f4f218035bdee8e1a304b581b5c09f913291
+false  DELETE /api/kb/upload-parts/{id}	b69b3e55719ce73b0207fb799c33e6e5d45d7c1892c1ce6203e5390bb6a3abdb
+false  DELETE /api/libraries/{id}	23c5b4c9420eebe58518e68e50598a571d039c6e9217ca3b98ee6a62b632b0eb
+false  DELETE /api/query/saved/{id}	94f8f047e55a642e10e6bdc8241afc2b8d26b0b0dd205d24c03c9c71d33ebf1d
+false  GET /api/agents-md	d5ab846ac4b357d5025d58c17148015781b340611d2d4738dae1914408a44339
+false  GET /api/agents-md/folders	46168e9051c9e34726978555284fac3499aa1a7e72a92a9db2d4d8424cdcc15f
+false  GET /api/chat/attachments	014aea428e544e7594a5ac1c9220d766f166d226b3ce418b342279c672706037
+false  GET /api/chat/attachments/{id}/download	b7b25adca83858209f536d585e0ba272098a0387ebcbefb1eaa533353689b58c
+false  GET /api/chat/pwcode/start/library	af841065e112af0bcf9aa5669f159c86ff38fabd7cda75b3e0b852674d7d0081
+false  GET /api/delegated	46551057b7f972970febe6c3ee83faf8659e2ff7171e4d0806407f5a84cdb816
+false  GET /api/extdb	59063c17ae75b3612538ba8226669da77676e765cdd8777c342bcef5996b4bfa
+false  GET /api/extensions/persona	93ab7b80c09e27e6d3c2f894dc2abee81aab9e6692900d93809b67eb490ef470
+false  GET /api/fleet	c5a9d4735e3e550baf1c732bfa3941dad067ef2be51e4624685c576260ba8285
+false  GET /api/fleet/{id}	5ce48eb692ab5efd066209bc8c41d02a468abf75b6d64116c167ae5663b4c7e2
+false  GET /api/index/extractors	f9100b7ba1daf79d9ebd4f8f7ffe34955b7c2fd1b8d1cc5a529cb1cf31708884
+false  GET /api/index/job/{id}	009a32d2e6e27f4513551d6306e88a3b263868760457ac7cc5af28462fd22a14
+false  GET /api/index/links	6de40900e9978ae9924689d27715ae680e7df61b4fb1f1e57ed9514457962a3c
+false  GET /api/index/log	4b1804e4852fd6f8c5b4d30792f10dbaf19dc5bd5304c593e1bd780f60b6e478
+false  GET /api/index/settings	e03e1215a4578a4dffa8e17fa556460162bd5a9ecceedcfdc61a8bab4384db8f
+false  GET /api/index/skip	460dd1efbccf2425ebaef03c1bc3dac7442e3e391c57779dc185109dc441511d
+false  GET /api/index/status	e10371fd559cd24cb2cd382a9486960c68f541d6cee22ef45f1b6bcb80f8494e
+false  GET /api/jobs/{id}	c16d665ebb1f7905cdfaf7aa3714b7f5cce1d676627e21d45d931e7845bb4c5a
+false  GET /api/kb/dag	3f9d4397c43490debc89938a0d848a726e4c699300e16aad04cb4298e42060ef
+false  GET /api/kb/details	7423c539c17802ebc9310cf0aa7a067152cddfd1cddb24b5495563b6b2b68cc9
+false  GET /api/kb/dirs	20766e69e9aabbdcb404ba1aed16d1daea8fda5e805ad2679ae0bfc097f20c47
+false  GET /api/kb/download	c0b767c90352cee53b46d7ba6a8a711105695b7ec3a0acec260dd42e9d8322c5
+false  GET /api/kb/download-items/{id}	6e6fe8f1eba8d354e2e094b72a0d07694c1219a2a567f3299417e7674fb41944
+false  GET /api/kb/file	7bb475aef7047a3acbab65822ecd54fc7b58cff26fcddc3e22b711a68e763163
+false  GET /api/kb/history	05bb33c555635e7693dd3115643626e95066a0be57dd4efc4cd2133598aca5b8
+false  GET /api/kb/history/diff	779e135e6447fbd9f6f3dd369e5c32d5b047731b65e5700d0eb58b3b45697782
+false  GET /api/kb/history/level	0801573c086fc6aecbc3656d17dba28c6b0f1243568d8a4c92954d6eb70b46c0
+false  GET /api/kb/html	2cfe3f9ecd3e2536830f2ce13d9f3ca88d2feab8ca38a73c74d14b17831bbde5
+false  GET /api/kb/model	cba88d9d501a345f584f0d78bcb1e0771e8b9aa15f730082fe42688e1486dede
+false  GET /api/kb/office-media	82847b7eba355e7022cc5c3a6063e5127c7016d181fa0f926daa4c610fb76d3e
+false  GET /api/kb/office-preview	58a7536d6d6b6b7037d0cd5432a2d42a8bad3843cc6927f791829f1db00bb5cb
+false  GET /api/kb/pdf	d78778c9bd376a2b63148279e6a006048d96d9a1b0587bffe11cdbda5a6fe980
+false  GET /api/kb/pdf-info	8542953ae3dfd9c8243757ef339e168f9e428ba0c04dcef9830a2c47c5058096
+false  GET /api/kb/pdf-page	8116b9cd6aa19d9206f4d09b0fc363ccfadc3db487666236b021a35fda0489a1
+false  GET /api/kb/raw	053b70cab681ec5f2cdae1ff23efd670ab731aba55fb2354bda11e7e64fb2183
+false  GET /api/kb/semantic-map	8006cdf66f72e048de3c1cff6ad731e85001980a439dfe59a5d653a2e38ccef5
+false  GET /api/kb/semantic-map/cluster/{c}	60b09af6194f63aeca0aae3b258d08f7c285302617e13eedb024d84ecba26916
+false  GET /api/kb/semantic-map/neighbors	3fcb4ac5c193ba6a2be47f3ad73ebfede918472a7c84d7f52c69540147f0e969
+false  GET /api/kb/sheet	794de5ff12b57ac6668e081c785135f770bcb2c1d6960998e0864817cfd39c76
+false  GET /api/kb/stat	f41f3788c2a5a77998dae7e1d0345b9dcd845f17097c72a77c00a83699e2b2ae
+false  GET /api/kb/stats	8846afc29db21df72df640370a9d7146f9be9e02b514495f1ea7eeb2357e0c87
+false  GET /api/kb/tags	94521b7be2d9234fc272c2701aec52486c06389afa498a303d19c5e192df3813
+false  GET /api/kb/text	8db47aac6a9d85bf6ff990de170195ae448d722a3d009fc44c9631edf219bdf5
+false  GET /api/kb/topology	2247b627b46b9ee6f1a56017bc77c1b0f58935cb93724953243ba4264bc37384
+false  GET /api/kb/tree	5e6753234f53788a1421163ff2b26724fd924a91cadc7bca4144080d2ca0a876
+false  GET /api/kb/which	6b4dc9475aabef8967a61ac6179b983cdace3a73238ccf9fcbecfca415d9b163
+false  GET /api/libraries/{id}/bucket/count	7833b12caba333665fd7877ad000b8ff3dfc026ca77a016d28569cb8f83b732f
+false  GET /api/libraries/{id}/bucket/text	b98b4cdf31a15ec2cd8d982032114eeb87f082203203a9375056bf2a032ba042
+false  GET /api/libraries/{id}/log	6569a7848376e533863266ff6ca898f2401ccb866ea0248bd5dea75fe140c275
+false  GET /api/libraries/{id}/semantic-map	05a2b4505184b6266544e484d6929f5fb0c21e15d917fb9844fd9919cfd522da
+false  GET /api/libraries/{id}/semantic-map/cluster/{c}	7a207460280b176f34f3ac0cad580f5d3eeb35748a9449aa8d518b18b28191ea
+false  GET /api/libraries/{id}/semantic-map/neighbors	83d41cfbddf17f61042b91a30d8b4f703760efa59f863ec1a28b889649127e10
+false  GET /api/libraries/{id}/skip	c66f731f34c7baa72d6f50be755943a345a331a915aadcc969d94d5518be56b4
+false  GET /api/libraries/{id}/support	71a591cbb7ba74af8aa72b7d95cf14796310edefd55025fa0e8d4db9d60d76b8
+false  GET /api/libraries/{id}/topology	f5e657974045e9527292fbc2451d05a80a198856fbd227ffc0558cc88a2d8e18
+false  GET /api/links/{id}	4f33a576ce53d11edebac07560567c597708f98d6745db7652f16ada19a69461
+false  GET /api/mcp	a34fd865cf2f531256286ba51a9cd9c51cc149ac3e8cb7d8d253ba4c49039cba
+false  GET /api/query/export-downloads/{token}	78e09b0814847a28b13a3f0a62ea44e203e6a9fbc91c51577e638d5c9482b46a
+false  GET /api/query/exports/{name}	814f38b1e54a20180b208b30f861bea488050680a06c8ce8b222c98e5ef09251
+false  GET /api/query/saved	e03190e02537f4126847894e066a61d20b0889b04043ce4c90b526669f20f8d1
+false  GET /api/rag/calls	f022df16502982d142ae201c55e53d5651008f395300b18a0e1efab61c801e51
+false  GET /api/rag/endpoint	3b23a46d954703d567ff6c4879f4c86c7f06a8894ff14de33465c19750561b95
+false  GET /api/search	661b72a5c6d02efd821b40194ecee64345775f4f4ce5698d668190c366b71f41
+false  GET /api/semantic-maps	45e09babe2ebcb26b465620da38c7cdd2ff040c775028bf6859549f8e2f9bd35
+false  GET /api/tags	fd67634951af647b2d4d53501f85dda2affe0f02b136f9f1d63d720bc2fdacce
+false  GET /api/tasks	68f1231f1aa96bfcc5419dc72542553e7c2b85c96aafed532cf3798dd0e0177e
+false  GET /api/tasks/{id}	cfe6438483247ef19fec4012e7450e927e34d96c6d7ab6df107ea408193f8e7c
+false  GET /api/tasks/{id}/agents/{name}/output	f6274979778f19e1c66f0ec0991a493ee336007047980543e82b6e7bb1bda562
+false  GET /api/transfers/browse	fd5f180b296ad734049ec2ef07831e4a7ea16d17ae1d4bc5ee164ee5b81d722b
+false  POST /api/agents-md/apply	3166080c58d5ab663dcc07375c56fda6424f64cff78f2095ad274840d313bcb2
+false  POST /api/agents-md/remove	17980d391cb7c7f8079036123fec0db567a9a96a8f9edb346efe80df361d07a2
+false  POST /api/chat/attachments	46aeac865afa755e9c13e1259f0dbb43785b8868b5cc67d2f04c6d7193843ca8
+false  POST /api/chat/conversations/{id}/save	053b664d43eadb3f6fccf57ddac8abaf162d56fd037260020c1e37b1632757b9
+false  POST /api/chat/pwcode/continue	a156aa0b762d389fabdbe66ee29fc6705211f66dc3ecd36cbde7613544af8aa0
+false  POST /api/extdb/{id}/write	9a49511f5298c09a0ca7b19a56ebc16586e2f4d20f1b3057ecad59a46d92fd96
+false  POST /api/extensions/persona	2d15e1192e93979951263aee9d5c9cb1417acea0291cd981150870c77ea22ad8
+false  POST /api/extensions/persona-icon	a242baa6018b431bda526059817a179ceb222c4b6f5fd93c6a003e14192ef83c
+false  POST /api/fleet	071c878aaf671a56094580f1c9e8f8259c4ec45e4aa310a69dd896299b50443e
+false  POST /api/fleet/{id}/approve	353a9017e600f0bfa5a8cc58af970c50934681f49984ac07e56a277f5f9ad9d7
+false  POST /api/fleet/{id}/message	fa5bcdefd5803397b956cd5b4c4bdaabf74a9b1c4dce21e03e39b0105245a1e0
+false  POST /api/fleet/{id}/pause	f9a90d7999fdedf6be511056b3c0e6e08a93288f8baf0b64b8e3dee6efa5ee5c
+false  POST /api/fleet/{id}/resume	ae0ce5e30f9baf938c311362d64f07f1eaa42ee7da93c5d8aa5d6b803e329702
+false  POST /api/fleet/{id}/retire	10cad412d6e3fda9fc8b4c196a917bfefad41144868513314980e4a3ff1d0ff1
+false  POST /api/fleet/{id}/tick	0c8973ce13b6e295a3eb8bfc7309e516c5de2c807e6c35e8af83aa4f25307130
+false  POST /api/index/build	b1c7d919398f2c8bfaf78064a3459326818b08db60f3ace6fb386344470bc447
+false  POST /api/index/cancel	4386bb22c2bc089c94efae7a899af14f60f676024eb93b02ef7fc383d2b3d05d
+false  POST /api/index/dir	479ff118cea324fa42bec874bfce5ced45e2fe45eaa5059c731d8656c8456bd9
+false  POST /api/index/job	7b8812e82b0af77ca6faec74a968b123fee00bc88c651ca2d882f8163ea0b4f9
+false  POST /api/index/job/{id}/cancel	ef4f3be2420948b1e3300ab0554d29d8d83f03fbb12fddc48f97f460b184d5e3
+false  POST /api/index/location	d86fd475a0d42178937c373887fe814654788ec9fc30e0be23cbd71b6cbdccde
+false  POST /api/index/log/reveal	5e79f83ed2f8c6819a46a8799772a6273c1655a7259a694ee29244c0f4df588f
+false  POST /api/index/sweep	482b15ab516e1d7cefbdad9b0a809cc6653c0fcc284ac4d9c7cce5a90d5d895b
+false  POST /api/kb/copy	ae1b17170d2c63424bd8cd58ab1d06fb24a30d5165d2ca371b1fd3bbdece836b
+false  POST /api/kb/delete	3bee988e7d7eee14edcde5e12584a473c21bb4345cfbb6888407d1594b531bd7
+false  POST /api/kb/download-items	8c61f5f151b7b471a60455c91b74883ea2f749863b1b7793d62bbc8aa85a9f7e
+false  POST /api/kb/history/capture	43291aeae586fbd927b38be3d4d801df541494c81fd8519de829e0d5460130e8
+false  POST /api/kb/history/prune	2bcbcc40a35c361b42a699141e66c079173679b1ca7b0f4a266bf2ec90ad22de
+false  POST /api/kb/label-suggestions	750ede2a7a6312e9ba7b5828dfbfc8df2573ca66c63039983c9a0450204d0937
+false  POST /api/kb/mkdir	39f3e60a6e59e0e87571b9ee2568bec2569c76b657a10debdacbe6e2b54f835d
+false  POST /api/kb/move	dfb0f8a77e9a4f953cad725dc8a38ba57e2432bb0944ca6e2a8d51aede162e77
+false  POST /api/kb/rename	7194bcf1af4cc3a8f69cf71f03b0554b6f4e697a00675969685ba260abe19a91
+false  POST /api/kb/semantic-map/refresh	a6dd17bb153c7af044ceebe6eab30be6896038dee4436d4a3bd8ec80d975c082
+false  POST /api/kb/tags	557af322eb0cbaf4ba03769781700873b24831b5e2198f56a9b6da986aabe171
+false  POST /api/kb/tags/recover	1c63550fe34c3e0be9c424603ca2dc2d26164b97bebe5709aa814a2f28828532
+false  POST /api/kb/upload	6e157b6316fa363aa7cffd2af1b544a657a54bf43401e7ddb2cbccad34677a6d
+false  POST /api/kb/upload-parts	e015f0f4286269492e944a4302f833067aa74e5faaa60d4da5dbc20fdbd9f592
+false  POST /api/kb/upload-parts/{id}/finish	aa6c3cfdf09d614b59a8c7b45871d8dd374beb0763a53ca7a21fc793076012f3
+false  POST /api/kb/upload-url	ffd187758d1984937c3774e3b47ff5c937d1bec43f84b54954e515c9f99c39be
+false  POST /api/libraries	6db4b0cf66b45556a28d4f0fe425c64fea622eb204f04d844d4c6c03a8295d8e
+false  POST /api/libraries/cited	ae18e042a6baeeb4ac59cf859a596cb277dd0fd9508b3d65345c57363d7f278a
+false  POST /api/libraries/{id}/bucket/text/stop	c53b05045da523a80eda6c2e1a9fea260a5949e000d803eff938c6e39eca44b1
+false  POST /api/libraries/{id}/read-through/test	ec3e532802b6c07dc5768c4c3b3e0e0c9ed5c09fc0bf83246dd24ad7878262ef
+false  POST /api/libraries/{id}/rebuild	0bb078ebba2e3ea9b849072dca54194636996f9a1b7f7ba098d1f2ff53a55e22
+false  POST /api/libraries/{id}/semantic-map/refresh	6f13b7b07601b79fbf012290669d13f87f2e8db792ec72be8a7961ccb4d836ec
+false  POST /api/links	7a4223cf725dd75adab7b5b348c23c3e8b8a7fcee449da899c866430a54a68e2
+false  POST /api/mcp	9b5a39525b1b9c7d3aee8f8d54cddb328b2c9ac6447b75c6a28bf70651c8d825
+false  POST /api/query	0a4a71c2d38e99027ed3844ee418ff957d06f8a25b23e2efef2e4c0077359bf8
+false  POST /api/query/export	94a129505fb9731be3c0470b99fd5553bbf50af088a181e49d6fc261ebedfe38
+false  POST /api/query/saved	5e5289be814c49852f2d6d378861133bc837475586d15004f0238be96d357974
+false  POST /api/query/sql	c01e8456fe22b9fc8b44fefbc619bf7743792d4537c133daa103b45290ab849f
+false  POST /api/rag/endpoint/start	f36cbcc9bba20cd8c7fcd350673b6e5f26a8e8c32dc5110a1ace0dff38cc7851
+false  POST /api/rag/endpoint/stop	759314ccff7639a30671b88cefb73ce4594e57c74e7a7dca6ed697578cdfcc62
+false  POST /api/reindex	4bfb86a6d2321d5a6e93b10c5274331d936d65d746332bac1b2076753895b562
+false  POST /api/transfers	623dfa2d71f73b9e06724fd21b736e0a097205f920758bf46cb14bc4e45c88a2
+false  POST /api/transfers/plan	3fb46083ecf1217e866e6a7888bdcfc3ca6858d5c052d6ed70c57b5e56c5a643
+false  POST /v1/chat/completions	866387a9a9415d101c9700cf5ceb26018686bccf0945bf0aa10f594dd463dc3e
+false  PUT /api/index/links	1f8a7a4768db212f493f1ffd901aa9c41d8ad5c7d45c62caa1960089a85cb76b
+false  PUT /api/index/settings	ead889b7bc6a746f85217083889732938f60951e2b43c10fb74102536c008f43
+false  PUT /api/index/skip	82326c8d95e002ea723715cea053752f16fc06bdb0d82614e38aef9889bdf2e6
+false  PUT /api/kb/text	dbafffbca6d66b1cc806bd4aadc9fdfcfd6af486b9c3864ce8f111b101812f86
+false  PUT /api/kb/upload-parts/{id}/{n}	7c0e2badc7495e90b0ffd19fe4e860067f516ca8bb5e920e6e2d5d2c1cbd173f
+false  PUT /api/libraries/{id}/bucket	9f2634690c7dca9b5f70d05ea3e8210e41967c889dde5c485a3f8d059db0fd07
+false  PUT /api/libraries/{id}/copy	08f2ad59696dabab8f9ccb8c33302ace8e842a6328ab2d5a2d373ce9dd481c36
+false  PUT /api/libraries/{id}/depth	c3c00567e34e5cd074b85abd784d1c731630d98a10757d0788cbe5845ba3b13e
+false  PUT /api/libraries/{id}/download	7bfba5283d65642b74c88903bb2b8c1d48ce8d1e025a4a58fe777126f378d3cc
+false  PUT /api/libraries/{id}/meaning	7232969a3a7283591f2f528e8383dd77b29211a61173885c69521aa6b81b6716
+false  PUT /api/libraries/{id}/name	9afad61e71a27b25f00ff2ba620b962073e5689e68834d4924d32b011810d2ae
+false  PUT /api/libraries/{id}/read-through	c09aec5fdf3cf098649d9413fec846fa3b978e7336d72b5932e8ee6316b57181
+false  PUT /api/libraries/{id}/skip	5edf44cd747fd9b7f3079b312415919bd8d46823a09e36cd57735db52d33174f
+false folders	4e8225c13c2b2e732ce4c14f2ffaa4dcbe25d95dd8a8023430255325a346e788
+true ada DELETE /api/chat/attachments/{id}	627941e2f14d1e1995a228a3a30530ec6e4be37c4c903d7b09d12660feba251e
+true boss DELETE /api/chat/attachments/{id}	5e29c53ce5599bbeced03fce2e0ffb79695d15cf72c413aa91f1cdb5f114cad3
+true  DELETE /api/chat/attachments/{id}	98868e1679731a312e82b7c36aa3f878c3b23332790990d6e8b79f052945e8b4
+true ada DELETE /api/extensions/persona	2e7fadf25fb07b898d79172420c65526269f045b16e8d7691faabf99e272a364
+true boss DELETE /api/extensions/persona	3e61604f8f393b11ae527a20d5047a3205a1eba03f1579f9747b4e6e8068cb35
+true  DELETE /api/extensions/persona	bd979baf91b3eee2f7bfdb3f4420be06bf0b306d5a43e3a28a9cceb3e0734ddf
+true ada DELETE /api/index	0354fd6a6c6b948191e84ca77f2d24db764ba34fc841f83cbcba1a0d65e620da
+true boss DELETE /api/index	392fda4187096c8d9353419fbe351194afabdb5cdee1589ace21b29f81cf6eb1
+true  DELETE /api/index	dbf68926723f7bd61dc0a25abd326f2c721f219353066cb8d817136cd7c0b335
+true ada DELETE /api/kb/dir	409ae65334b0d008fae372e3f5de2a44d23bb928e3a3e6665b57fef926781696
+true boss DELETE /api/kb/dir	142387d37c2c0bc410d1a5ddde3f33d1e1a46ab7a5a2c731c58c24344a87d109
+true  DELETE /api/kb/dir	17c94b9f0c099c1d2c5771db10153a56f79a8c52135624f94689ce2688b5aeaf
+true ada DELETE /api/kb/file	4ccdb8c356fca77b1b0eb0fa512ef7bbab77a29db5f75740eb0f10856a1c5b25
+true boss DELETE /api/kb/file	f5bf7ab8d9d1d2928012f24d3ff974d4945e9a07ca2d4e180c9ceeef9576840c
+true  DELETE /api/kb/file	8425f6186902f4bf54cf86c02c8820d537ee8558714165386568895d14520b22
+true ada DELETE /api/kb/history/snapshot	db1ad9089f87d693da773041aa4fb090396e04ca572997c5d15b697410848745
+true boss DELETE /api/kb/history/snapshot	5064ff191a3eda0850d430240b41550096fb5d738fc7ae102616567afa829181
+true  DELETE /api/kb/history/snapshot	ccd07b79283906d8a21ea2f93dd20480fd2bdbd1dff6a0ab810799baf99f5484
+true ada DELETE /api/kb/upload-parts/{id}	28e31e6cd8371ac165c1a2fc757d168efc3c041fb9321ce4c4126771235c1e6b
+true boss DELETE /api/kb/upload-parts/{id}	1a1ff97b3614025238e4ed5241f3c4b8841b8522a5ed13c8a391ddac3e75dd21
+true  DELETE /api/kb/upload-parts/{id}	0f8c3e0c984682e94c573a5040906c3e39521ad6a662c27fa06bff731fb53e5a
+true ada DELETE /api/libraries/{id}	830676b28cc52433cd523ea70eda91032141947a535dcddfaa7c3e5439e9e67e
+true boss DELETE /api/libraries/{id}	0090e13b95561233f8b813354f19e01015aeadd63634aa86cbc44a5661133df3
+true  DELETE /api/libraries/{id}	600d3aa59d328ae1dd1f7fcafc0696adf16062ad6316255e6b78d12e90368c68
+true ada DELETE /api/query/saved/{id}	f01f331b169b0aab42dba1b599b8731ec7b84f5cc657257ec0f4e2d2bce7d8e6
+true boss DELETE /api/query/saved/{id}	b05b1583bd2c66150172ae19954f78dd1cf39d3cda70e66c2fe1a5972f90ed47
+true  DELETE /api/query/saved/{id}	2199d1d4d3713d9c83cb365a0dd17d41988195b9e28653d4ba40b86b4a3ee51f
+true ada GET /api/agents-md	1f0a37a60bbcf32c243740b27f64bf0cfa7e0e06ac1555257025b767ae1c8bfc
+true boss GET /api/agents-md	310fd6b55c5cb07376a2277600c3fc82ed084cf8ed77037633ae049aa66032bc
+true  GET /api/agents-md	20d64d904c925f32cc0cd9f4aaaf0ac9974e69180f5c7757252272fd9268192d
+true ada GET /api/agents-md/folders	1705f5ba815795d7250e32ad9b53c46026a1e06be04492e2be098ea11e79de7a
+true boss GET /api/agents-md/folders	686883beabdf2961383e513dc7246f539144af58587e2a809d6960560fdfa14d
+true  GET /api/agents-md/folders	34afe29c03aa06f1b7baee6581a4006adb3cff2b3dcf1e6642894d9f96ef5389
+true ada GET /api/chat/attachments	8515a5c04d1de01346cc82519e3c0c7ad50f3dc92a40380fba84a3d7a6897664
+true boss GET /api/chat/attachments	189a32f1cb74b04cf5df74b8b19cb47889e89a45fde0431bbb49ee0026c57c3b
+true  GET /api/chat/attachments	772f058c1998ad5a64166e01fefcc2eb5cc9f070e2dca84bd20226071093775a
+true ada GET /api/chat/attachments/{id}/download	044dda182564a8ab92e5bb7f28b6441396a3d60c38597e9f816a77116fa1e4b9
+true boss GET /api/chat/attachments/{id}/download	d118f65f6e953d980798f82e7a12951d96448bea21dab746fa44f07c1cceb277
+true  GET /api/chat/attachments/{id}/download	4eb081dc50802d00beb33aa650473d2c3fe248c59de8382b90d1c218090a3b6b
+true ada GET /api/chat/pwcode/start/library	f001e0f47601339afff7d86cd1234443b8da4f98dae45ebff426dce4ba8b1b33
+true boss GET /api/chat/pwcode/start/library	9a901346060e333725bf29dab2d5e35834309281a5f5fdfdaad38b779847fb65
+true  GET /api/chat/pwcode/start/library	c1194d7010acad7e4622763fec79d59e3e292fa8b5de6b54bae7a118be0fde65
+true ada GET /api/delegated	5b314c1a764331d7f03a5a2c33b246f225acb0d44b9f88c3ccdf41b389b9d61e
+true boss GET /api/delegated	142709042188b1dad3e08741d951703dba59d63c02073b9799a69bef9da1bdb2
+true  GET /api/delegated	6d5645bf61c29d14af059e35730a293b2a6dce458d01959971777996e87e72b4
+true ada GET /api/extdb	f1d85bf6c9e6e57b0ea528a7234e8610d95e74e07bf617d75b6779d6ac7004ca
+true boss GET /api/extdb	b88c856d164ed5cf9d6930b4ca7c1ef34d5ba160a258a7ef8f2635f42f4320a9
+true  GET /api/extdb	881d67f1701c1cf56a4cadd8dc7cca62161e703514e27c13695d16bd2c9bdb43
+true ada GET /api/extensions/persona	f4826ff02e48136275aca39b43be292cb1e1fadc786f6a469351815b6a93d12c
+true boss GET /api/extensions/persona	114b97516e5e91d65a71b266a4e0c32ad3e20eeef2b243452e0896beb1b0afc7
+true  GET /api/extensions/persona	9126e22c0f8e3d167c15a8ce5e6c114fa1de9c348251f5b6b416545bc65bd55a
+true ada GET /api/fleet	71dd3fdb21f4291fbad76ff13c7db3a7d436f4653557005563bcc79494332f56
+true boss GET /api/fleet	71ef73ccd3a9322c1fdb2f290f1f07984d0476c7a343b93f2c92bbc143d01f7e
+true  GET /api/fleet	a22e39d0228b45fea56d25a09aa73e640d952ffc9f54e22441ae8cda2ee2afff
+true ada GET /api/fleet/{id}	e6cbb80fe78e8ed8338e1a4fee70d41ced1cd71728adc9999290a82695412aca
+true boss GET /api/fleet/{id}	97a8101ed7153e8bd993040d1b43db6c383e2a0508ba563c951cb82cdb08d38d
+true  GET /api/fleet/{id}	ec6e4f8eac3a150488c5a51a87ea2092e15d7f402abb14db57b83076d16581cb
+true ada GET /api/index/extractors	e39e22188def55416899739538fa0ad7147539c48cee422601aa053df7f046c3
+true boss GET /api/index/extractors	bab2099435b00a52c8045371ff5df749111b4cc5b5a4ab90c8cfc54369ea2687
+true  GET /api/index/extractors	9479398df08900b543bd110c3a6ff26f4e5352d42c45c90ea2fc12b0abe8d63e
+true ada GET /api/index/job/{id}	8f72ca68e0c01f719baa5147df0799f9e6f438bb1f5ab51b0325813bb15b3703
+true boss GET /api/index/job/{id}	fbd1537f116f4a6ede5d1884cbe09783448f1cdf9c33c6f9629f0d1672662996
+true  GET /api/index/job/{id}	c228620df84c8b05427e9152f3720b9f15c7961f572714d02fc9bde3cee6a277
+true ada GET /api/index/links	aa17b4a6b2750e7ab015a2d353d135eeac016d14fc7062c8ebaf6e54e6c29693
+true boss GET /api/index/links	ff1f9e34d8d9d8a1235a368c5c3a5ec0cc976f9851dc8ba892578dacc2a35abb
+true  GET /api/index/links	ae48643c5cf75deb56a654cf59f4688d96bd57ae907d0c4e9baf44d25733db86
+true ada GET /api/index/log	1fa145764b8a7b985421703f2f00ac47f4093c81a1a62e6da7ddb97bec95053c
+true boss GET /api/index/log	985251d4564d14d4bb843891f1e43e2be110e8a52ca78400eab4944cab8bd21f
+true  GET /api/index/log	0b43594d0a6be82a66d03d80703dfc124e3fc4c73c62a9d1e97b3aa38cf7efb0
+true ada GET /api/index/settings	cf480adf3586616ade26294fc038e8557f82e111bcfe3611371c0791dd9d32b2
+true boss GET /api/index/settings	3ac742fbaff96508f0efb67f4ce11f4af39f1b0c4bb80b07e928c8a43f8644a2
+true  GET /api/index/settings	adcb50814b0110fb002f8559670a48f99663da88905cfc9eb1856675aeb44849
+true ada GET /api/index/skip	e73e6d692f65f7fe8a23cab7cb2c3a152548f096c1da4f2fdd320084c7d2e80d
+true boss GET /api/index/skip	3cc96116abbe025f4a5972017e7ba998a38e23c4a16744ddd81e9d4b8e18661d
+true  GET /api/index/skip	43adea38fd83a7dcdf9f63557508ea1b3dd62ad5a1b88a00c6f798ac4aca4669
+true ada GET /api/index/status	cc7f6a7196b5279caf5964ddf9289b1122a80460e1974a14b8c5ae97dc5aa47a
+true boss GET /api/index/status	efc44e83dce47cc2773917697dc863ba1e9634375cd847691b7097df71c16f2f
+true  GET /api/index/status	b2a22c2546eca17cef2531537232da49aa07ca59e389c60bf5984cfdc6a5c604
+true ada GET /api/jobs/{id}	1f6e2f057b586e4b366399d5a2faef3c25d39783c1c960b8744fc7c390dd9c67
+true boss GET /api/jobs/{id}	1cbb308ac3dcbcf7ddde601b7c3aaa1b79904fc3efc42ed1bfcfc0eae2170a2c
+true  GET /api/jobs/{id}	617991115d51c4c3d7fcf87b9d6c7668ddfa722d31e9c1f2201580b44ec7975e
+true ada GET /api/kb/dag	025533784d01a5bd1d0895b58c6142e565eb7d5c4032f15acb1592e689613906
+true boss GET /api/kb/dag	0000eafa723b3efadcc7a4f549ce05b84dc931febcdd8c72680edf6d1e3f94ba
+true  GET /api/kb/dag	c4051cdc4d8e995201afbdd79b4579c174c53940b0729fff9742b5500cd0dd56
+true ada GET /api/kb/details	5dfde6cdcbdab843370b2ab4ab4ab1fff7c77f63756a32185463d1781d2a3e70
+true boss GET /api/kb/details	4d26494ad54e34113a78bdb21f00adf715177e4bdd117e217a5e556b1e945167
+true  GET /api/kb/details	f65f2482b53484b2c9bb57aa58ce46c1e698308ff0982a4d3b803b206ff7485b
+true ada GET /api/kb/dirs	824d85b177820f09dcf8ab2beede95b9d46eb2b739bdef799ef58f588fb3c2ae
+true boss GET /api/kb/dirs	5f33a201bb1cd68882c210ad2aac2f15725d6be9cd272dbecce82e42cb7db615
+true  GET /api/kb/dirs	3ee7f3aae10227d3c89e1c26d7d3c0ebd3c16c7741f9c64f3cc36b2bdb3a310c
+true ada GET /api/kb/download	caf30322455e7f0b0f2b58c88567139e1c629eb6eb5fe4c6dd88bb5e5c774671
+true boss GET /api/kb/download	93c7aaf081e148d10a705ad53ffb96d8dcf8772b701b9b8e0e4e081ca5695bd0
+true  GET /api/kb/download	c5b40f3ac8198ca5606133c07919e9d459eddb48f8f925ca34b28402d0e89df3
+true ada GET /api/kb/download-items/{id}	db35923a4d4c4f9e57f5326f0f6bc2d9a180e584d8600f9ed2ea9add23c6c798
+true boss GET /api/kb/download-items/{id}	5dab27ad643beb489a38892b55058a4448ddf99f5211276b5f63738b25ee0e04
+true  GET /api/kb/download-items/{id}	f76983b1046baf16af37c5922a8bbbd1d3c6b53d19f48eeab54b9fbdbaf7876a
+true ada GET /api/kb/file	bf00338cce79d5c392de40a02c3762c3a8230d16ff029b362d454b913ac8d9c4
+true boss GET /api/kb/file	1364ef8be7aedf74cd44c980107c2310346eefb5630ba44ef1192ea67e65fabd
+true  GET /api/kb/file	78660ef610c76c3156b06c654149dffc1476736f83e2a2af6593deb98b253af3
+true ada GET /api/kb/history	8ff72133b2934cabea0690f5e270fe19ea3f769b9205af58e9168556cbab60fe
+true boss GET /api/kb/history	a38f2a78a8ad3fb7491f56272206fa4fc77c6a8f385d219daa50f5b34bc754c1
+true  GET /api/kb/history	69a4aa2b3aff0c3927af560ca15f73e4bc7465d23e0266ad5ff3a0a6583a8175
+true ada GET /api/kb/history/diff	98135b9d2ab225dcd53f9d10115949a5106a15b561fae61d0598a2ad24cfa96e
+true boss GET /api/kb/history/diff	c57573a96f5ce97bfad5c72f38e68d907871bc26bf2a34391e4515f227b7428f
+true  GET /api/kb/history/diff	e7effe53d6cb5a22ae3776f70690b996a8ffb674b669c6c0febf3f804659f441
+true ada GET /api/kb/history/level	70719d019bebe00e6deb5bb4f59706b791baef4e19f146536c68b3dc91a9f966
+true boss GET /api/kb/history/level	c7e02fbb67e997654c34766695ce219745e43c6f780d3644c74ab4c008a763f4
+true  GET /api/kb/history/level	66100cad27f4012baddec8b11d5b4716364a75ec7d10e8dc8445a3afff1d2bbe
+true ada GET /api/kb/html	fd0240aea13e843d2813c513a1eb29aec593afaae734f96329b160cf9db1605f
+true boss GET /api/kb/html	2c92773d8d568bc3ea796ec984e39866356e253d07f43293cd1329a6041bbd35
+true  GET /api/kb/html	8133171f555dea8506de37e82987f32d10f7b9cd42d36151688f7a4091b711b6
+true ada GET /api/kb/model	7ae91296f7a03975be827280e61ffcd692a0f17413fdc547ebc048494b56f62b
+true boss GET /api/kb/model	612106077d73fe83a6429cc551214dac93cc839ef59af4c2ab393f6fdb67172c
+true  GET /api/kb/model	f79dc8e7c42dfbd7696c776619fa6d29f9a2ed469e9756e204446bc02945cd1b
+true ada GET /api/kb/office-media	5905d8415c25df5afab33b623b5255c01282023956b3ce52755e6f50bc5cb5ea
+true boss GET /api/kb/office-media	8eecb33a9fd22cdbc5ce50686a3f53aabb4e77db2b7d2bd8c27fe4a96ff95e4a
+true  GET /api/kb/office-media	8e88cdbba05343c629ca9e2a11a1f08990e5a138e0dd645fd5a80aa5f999f646
+true ada GET /api/kb/office-preview	e602325050cc6f32a284b1971858df52832d0a2f98757adcb1bc94f28e13a226
+true boss GET /api/kb/office-preview	22a1037f74a3d95e9d3a0bbd5568063a2643440b0ea7904704860b56e06f225b
+true  GET /api/kb/office-preview	dac633d44febba1223820ac20b7319c20f3bdf3160524c6115e670a4984622c4
+true ada GET /api/kb/pdf	cd1a804b6225e7529e7e3fd951b709fe0624b0b4197a8867e683297d958b0404
+true boss GET /api/kb/pdf	6563b51abf2beda789124d670a4289f976a917ef1500e2a5dd7993bfbcc7f958
+true  GET /api/kb/pdf	6d5552e335098574cabf104041dffd2e5ed33eedcd31417e6cb32745d1b08e83
+true ada GET /api/kb/pdf-info	508f24c5c829417b3c53497b13e345e8933585ee04cfe956c4eb6c28acce7d5e
+true boss GET /api/kb/pdf-info	d3b8efa0244825ed17f040202488d3b07ac6af3c087f2c6404ef2e231e056680
+true  GET /api/kb/pdf-info	324d845ecebc5bcd06c69b499cad04596cb6ca73a128a6914371f7d7535967ec
+true ada GET /api/kb/pdf-page	408724f956d72dc404dcd4faaef13c8c874ac02f68f55189e74d83c9a0238f9e
+true boss GET /api/kb/pdf-page	2a60c3af5715882faba6c1c15c9b6ba87e787c3be567b6317630805fa814ea66
+true  GET /api/kb/pdf-page	119e2e8a5d31108d53bc6dd056cef4c17dcb3483206fe073d832a15a6e255041
+true ada GET /api/kb/raw	86e8c972aa2f1797ddaae9bba14033f41f635b6e19fab7cae6b67789d6480f4a
+true boss GET /api/kb/raw	3c6ca5631fdf42f5b9d93ca8e747f1571ed523aebce8fa8651f4b7428f6fd539
+true  GET /api/kb/raw	29b3d3f2ab2c202c8aa5d51885e663226e6fa6544363fc3af82359b1f685c353
+true ada GET /api/kb/semantic-map	188fb417786a14f8d4a506d42131052792b99f8681e033677ed836f7d8940d26
+true boss GET /api/kb/semantic-map	8436071fbd05594ae4d2f466bf3b1ded22d78ec0784d70ad915ed06d5735802e
+true  GET /api/kb/semantic-map	0a9bef971ec8c18a471da7b172df1fa804e28d546a8b518eb915230c269b0907
+true ada GET /api/kb/semantic-map/cluster/{c}	5281a0751c14d6c96e2e83c8afb5abe1795ec6b198a29eb3cefb0ab8b55c0717
+true boss GET /api/kb/semantic-map/cluster/{c}	2523010ca12719f721ba286cd4e8e423acd9c196236e85c92f19669d37966a5b
+true  GET /api/kb/semantic-map/cluster/{c}	1d903b91c77263088051ddbe59ca7b0e3898f21e55409262029e5ed122002fdd
+true ada GET /api/kb/semantic-map/neighbors	8bd7eff28ea25a85ad451c6e84b7394c2fde97183b480b599b8285b30c1b13e8
+true boss GET /api/kb/semantic-map/neighbors	d55c0724ca70b92341a95e20bdbc4d945540d7d515e3d229b737a6705eda1c57
+true  GET /api/kb/semantic-map/neighbors	d9e426437273704e3f00a3501a30b86743037602317c6394d8e4de62a7fe9bcf
+true ada GET /api/kb/sheet	7cf69717db927f1d61a0a0e401660d1747330973731cb1ba749ce26cfda8e035
+true boss GET /api/kb/sheet	61f72d0ffd62e3c0ad8dc723b7b66664512de4621e49da9a532b6fde16e83dd5
+true  GET /api/kb/sheet	ab378b86f6686a0be7102cfd7090ff3fbe4dee9f2952b2fc2671a7418ab4f946
+true ada GET /api/kb/stat	85e99c7b4f656173d81591f150624d824402dd04def19a11f05cfb7f67c01fb2
+true boss GET /api/kb/stat	76b12586f8c385091949c6f2a0e900299ab2b00d8a47b9f53958dd374e546103
+true  GET /api/kb/stat	35e6ba7854b90fad715b4b5d092fe40a5b8de79c54c3566721cbf04e3e99dfdd
+true ada GET /api/kb/stats	48e5baef0a175aabb8ef653a76b9eb8e05eb2adfc599ddf3659acb41012cdba3
+true boss GET /api/kb/stats	8407a0a6894fcb24add4ed2304525a9de5b6382aed315bec8e29db8bd4c4e0fd
+true  GET /api/kb/stats	eca2086f6c38570889eed7744e473932bc9b6e4ff94bb7781087fd360c355940
+true ada GET /api/kb/tags	a931d81cb0d745f996bbbdd33ac0bbee7022e879eedcd21ed581643964dd12c8
+true boss GET /api/kb/tags	13980506ebe2ec7c7c01db3d317c9849814b3e6811719a528f9fb5f3ca7ec127
+true  GET /api/kb/tags	9bbb53973cd228efd249bf6c5c96f061b4d0db81b3f516b6e5e5ebba38f0431d
+true ada GET /api/kb/text	3153e907e14e1b017c7cb3ddacd99c70ce937cf289ef87f2c2e7282e8d1f7b6d
+true boss GET /api/kb/text	61cd13f7c177270d73ba44e31fceb92b199b1635eca4afc55591f6786a90692d
+true  GET /api/kb/text	9f9d78c2d76b3347a24cded04c2ef067a11cf3e779521b309e733c2611ea24e7
+true ada GET /api/kb/topology	da98d91dd349ffe7ed11aab3b7850ce8210dbd893446b64d903e3b6477632884
+true boss GET /api/kb/topology	1c9e079117a6e2c1f6ca6e06fb13363893771f158f5bddab06e9ffde3a1921e4
+true  GET /api/kb/topology	10fbd6b6310111f9d735b6617dc286d32aa3a3e9cc9b687163d5cc4860754add
+true ada GET /api/kb/tree	039c1040602f529cb6e195ab90d3b97be5db6ee917c896a3369aa9bf0f0d033b
+true boss GET /api/kb/tree	91018be3d11eed61f023e2c0dbf7171ec0e682c033cf1e243c49a2b3e4a56516
+true  GET /api/kb/tree	c32f1abd67631bd77ca36cb4c1609dc1ed938191bd30868fce39e2ddf862ad5f
+true ada GET /api/kb/which	29b00a954a6252e55bd43d3e54f7cdb0b60e933acd56116f585484455d729a50
+true boss GET /api/kb/which	85c4b8e4e419743f72f9bb5646d41e47a66b8b2b5361c24bcebc4edcc967a87b
+true  GET /api/kb/which	10189d5acd2b3bf263bf87b4fb7558f090a75b786079240a2a2a70ce58a04577
+true ada GET /api/libraries/{id}/bucket/count	6b4e644394b1e88d4c40cb6704b9e1535db993296fda2bcea66d6dd646acbb33
+true boss GET /api/libraries/{id}/bucket/count	b873d87df72aea2093f2fc6adcecdbd93ec393c69ce849760e03cfbd066043a4
+true  GET /api/libraries/{id}/bucket/count	d4ea4516ebc2d2bcaf2d8b3617c9549b9c43a3788ac8c1d70a710ba17b9fff6e
+true ada GET /api/libraries/{id}/bucket/text	b412787d69acffd3e0ed6aa2edeba17bd78f36739994c71d4d751216fc8c5b91
+true boss GET /api/libraries/{id}/bucket/text	f23804f39c053311e81ddc8e0ea1117f278de4d41e3be73f5cc3bba579046cb8
+true  GET /api/libraries/{id}/bucket/text	6177e684dcecb1b3e4f5ed9c486fc7c346940e3e6685037e179891053f15ccfb
+true ada GET /api/libraries/{id}/log	4f99e05c59b6ce32861393f4eb19fa25c3c45ec507011d3d1aa90d0f45443f94
+true boss GET /api/libraries/{id}/log	ad1b1e0c452b3fea91c88c014a1141abe6a802dcdc204ac5755647a41c3ac796
+true  GET /api/libraries/{id}/log	591973960e7e83f5549bda732e522e90a63296fb3d725ae2e537201da2f4b6bf
+true ada GET /api/libraries/{id}/semantic-map	a80c860f5576bc1e7e2cadb2fb26309c6078ba6e0f08c4cab253fd3daa118592
+true boss GET /api/libraries/{id}/semantic-map	dcddf7c1af5a297b3d42c82e0574637132be6a4500ab5e9c78e0ddc5cf60419b
+true  GET /api/libraries/{id}/semantic-map	afe7372fb3ca9cf56fc2180fabd3c6f9896f5fc39ec476a89d91f176f70deeeb
+true ada GET /api/libraries/{id}/semantic-map/cluster/{c}	da87fd82eb75a2266e87654fb06ea457050ce60a1494569c99147db78e909edc
+true boss GET /api/libraries/{id}/semantic-map/cluster/{c}	7a57e043549e9a5685db4734819c7031393891b2ac75ea245c8d4d4838480248
+true  GET /api/libraries/{id}/semantic-map/cluster/{c}	62c9ee2ce5ab8140b34e8c0570994de96d6f96d03197fc9ff5d361942efc213a
+true ada GET /api/libraries/{id}/semantic-map/neighbors	2df295fc29780749faefeb04010ca66f04f090e2d7bfe16252a7fac7777f6f6f
+true boss GET /api/libraries/{id}/semantic-map/neighbors	ba6502053290c5a80b30b4c028c847279369a928a6caa9f7a0d2dfcdf9fc9048
+true  GET /api/libraries/{id}/semantic-map/neighbors	bc2c0ac2f94db794142e0b12826d6deab016179b54c59dc2654e92a4cd167549
+true ada GET /api/libraries/{id}/skip	92f60b874a0c841fcc2b3abc4fa3f40e55e7382fe7648d77aa8a0db1aa078da2
+true boss GET /api/libraries/{id}/skip	092b9894450f388360511e78219e8628dd1aa5c1e23994c7cc2c03e8579a3027
+true  GET /api/libraries/{id}/skip	6f235c609c40ee2fe6ad7c303f063a08824b962d944a87823a91a0977e28d5cd
+true ada GET /api/libraries/{id}/support	ccdd7d8ef5e43aefd7f2e75527fd13a9f63c22ff1603af916a3a07ba598aff02
+true boss GET /api/libraries/{id}/support	f46540d91c3828006077eca6430f7bdb0ae2f68b15e74a06c6ed11af79a67d2d
+true  GET /api/libraries/{id}/support	02d75d9531d982c59a6eee7f42d0307310d6f9aadfa61dd5ffccf4807980b42b
+true ada GET /api/libraries/{id}/topology	4e0c1f84bf7e897be8b26fabc0a86f66466fe9e6f20d274aadfb54b97c0ae011
+true boss GET /api/libraries/{id}/topology	5a25e9baae0dfc721fa83e6984e3205ae763ecd6ffe9959dae6797fedd212441
+true  GET /api/libraries/{id}/topology	d92ec09a5c304a48d97a148254d61f8c756db44fe0a40f6b7bd5d7e2ed527295
+true ada GET /api/links/{id}	6832a809363799eae755369338ad4ab3aba7beb6c126592b3e742334eae49b7a
+true boss GET /api/links/{id}	9e4c836c0d2f5c56a6b65430ffaea7939e088dde9f7caf4caf503b624407d701
+true  GET /api/links/{id}	c8edf54053ca44bfbd839818058a0f5ab7a6565566d627c20e33e7ad65066fe8
+true ada GET /api/mcp	71576c7751048d0cadd448afa872bf1dbbdf50d9fc5167d14f916ac95aee8391
+true boss GET /api/mcp	5036350211a29c9e6c5a357f536038f8b4392fd4bdbd25af2b275dd0097544fe
+true  GET /api/mcp	fb7fd63d3193096fc5feb303ae78feadb69c41fb7a3a62fa2cfdad82f7a1d539
+true ada GET /api/query/export-downloads/{token}	96011e92f258b591d423ecc9eafaf8d35b1b8dd798732ed0468b6f41e791b881
+true boss GET /api/query/export-downloads/{token}	b08e5668d74cb266eca72b930d23fb85eb2d9d9bd44824b1765e7433dd253889
+true  GET /api/query/export-downloads/{token}	0faf3ed150ad41cf5db035e34291f0b9fb4fe4424e42c912fe8edb8587058a13
+true ada GET /api/query/exports/{name}	3583ded26549db5e672830bce99af672b0e80e6bd77683a5c68fa886900fa361
+true boss GET /api/query/exports/{name}	f027177ffc152dc18eb717a88dca5283fd1e5e11e486196f9506c0e5ce04aa61
+true  GET /api/query/exports/{name}	179a8752dd70cd0dd65d138ef0e4a05f5552d93a9f3f3a7701c8fe3d8b37f849
+true ada GET /api/query/saved	e571a5404d8405326545b6a35842027732d5b4ea7eeb26c19994860561939bf2
+true boss GET /api/query/saved	6f9688248794ebeeb5845860f7454b9e7790fe5f0a22ae6a90c4944aaab08712
+true  GET /api/query/saved	91293600b8abb7d48651b02bb3ab73cc53d3fcf2f6197db5c68f316c7cf2617f
+true ada GET /api/rag/calls	fcf67d5f07f1ca9af70450ab8a427dc079f2fbc74bd61c6cee79c638290682ae
+true boss GET /api/rag/calls	d8b4215dc4af494a651a2bf2ffe3d13643c9d07a8eeefcc7c4fe1961c42062cf
+true  GET /api/rag/calls	00be3cdd6d2d5b6e3f42e3a49e4cb96c20556ffbee35c31ee68d2493e57561e6
+true ada GET /api/rag/endpoint	b04b2d2bef53e2168988c841d6bc45ad35f00b1bc43a44da9cad6311af63b1e2
+true boss GET /api/rag/endpoint	c2d90220d52f6d35edd2e5df2eced38d6f3ee75916f577d8b26142fdaf3f8857
+true  GET /api/rag/endpoint	63c39a8ce923e99735bd184fcbee032b479c159e52ecf90c664d4b66981ba8bd
+true ada GET /api/search	f047ab2df9ec615916743b03505bf673ab702bd29605e120bd634839fff7e553
+true boss GET /api/search	3c44bfd0827217b372f0d903b3f18670dcdf2ab6cc925b047327fe9e5efab186
+true  GET /api/search	966cdc61239f23210d28c36b5827956c6b5e04efbce0a265300516a7f07d6fac
+true ada GET /api/semantic-maps	80a28ec40b747c9e0bf966f9efb44ae19ce5ba83918d8e9936e0179cf41eb1d9
+true boss GET /api/semantic-maps	a078bda7f94cc3beb917907065e9b8cca7334ea811a0611aedd62e1b6c34791b
+true  GET /api/semantic-maps	8a66b6de4e86238b0ec5545ad2931328e01be2fce7dc4d5e588ca1c4aff8a666
+true ada GET /api/tags	8f55c4443b2bd5a62c49d6968989d5cfa6622c781ef489bbd2089cce3a771fa2
+true boss GET /api/tags	55f03b964daedb9170c3cace4c7f736ced9913f1b211ecfdb60bd3881b45e22f
+true  GET /api/tags	b01b05bc072328f4b49019e27ffda363a93be538380a6510f0acd962d289eae5
+true ada GET /api/tasks	1b97ba64051a6ed0419dcee95406bebc1deacd3504c5a957d9bcc910bcfb1849
+true boss GET /api/tasks	bbeea8548b4338c0ccced05a3c0d0b94c98fd0ba37f4145e5c00fb60021b8b46
+true  GET /api/tasks	fd771dd3abd9a5a8b8387e5075447132e899f1aebe19bdd40dff6275e94bcaa9
+true ada GET /api/tasks/{id}	fe126f3c7f6b8103d1332b11af118afe6bf0f0cade2ba4e5fa2e016ff27d47f0
+true boss GET /api/tasks/{id}	2db607837e335fa3fd7395dc5b6e6b7913951a3beafd76b4d0466c82e47656b1
+true  GET /api/tasks/{id}	65841f997e0f3163e99eeca9433a0294803db7daa3e028f5629b042b8093a69c
+true ada GET /api/tasks/{id}/agents/{name}/output	08433d7e68a9359aec546fbc74d593c4297d56cc07e8f58a7a2f51dc870c9d52
+true boss GET /api/tasks/{id}/agents/{name}/output	0dc0f2d3af7638a66e67d17756bbc0640a139e8aba422b21a8000fa98ad83c34
+true  GET /api/tasks/{id}/agents/{name}/output	573f5b5d9df774ec56b6b6020510f916a756cfdccbeb2abb4ae18ca7a90ece04
+true ada GET /api/transfers/browse	0c0aa8d0762ff7a017f3ef3448f9654b08a46f75b8fca38c13af7018f5c6c6e9
+true boss GET /api/transfers/browse	ffd3d8ed2db3ef961c16b5bdb4b703bd577b19c5205cc0bf8bcbd762fe82f414
+true  GET /api/transfers/browse	3e324707b73ba12cca5b1d5e960e69bf06850457195ed2a562c55f6466a238e0
+true ada POST /api/agents-md/apply	5e994d4cd91cddf2a694e5a1a2f08830fb3ff77855a01ea8af81577bc261871d
+true boss POST /api/agents-md/apply	efcb57dcefdd5f23794a814234144f044d6c98584739a145f5e1095b61d51e41
+true  POST /api/agents-md/apply	c5f51e769f63558fcf0998ae7f4432fc71df42d9b5f6b13a7b71e7dcb8bee05a
+true ada POST /api/agents-md/remove	cd6be6fcf3a77cfd415f78aee66fd40dce54a5c839dc26d6468c606c7244d3d1
+true boss POST /api/agents-md/remove	187f14183aa5d411a0648b119f6d6beed97a4bbb1804751a0e2d10df3579cec6
+true  POST /api/agents-md/remove	8d1eac3d071cbffcac74cf5cbe7d450b4ebd9b4123f5a1bb12efe87236ed3a9d
+true ada POST /api/chat/attachments	c7080b3d591338c65bf9a35bc92ca86cb7faa8506dd256b6d552461218b2dcfe
+true boss POST /api/chat/attachments	ea80b1afdb79937edf5a3f39247ae96d68525739d4a1928e346feed0a95613ab
+true  POST /api/chat/attachments	6b9a430a967cb12d07a463812ed8785e4ada174c9e496a9486df816e848756b9
+true ada POST /api/chat/conversations/{id}/save	1eb371f79c0f429fabcb40e1e0567914efe8836ce0bf03eafb6fae971b451038
+true boss POST /api/chat/conversations/{id}/save	bb34a0a98b7c9ea81c52965a4c8635b74d20a88bb8b28e7a813228f6ca007cd9
+true  POST /api/chat/conversations/{id}/save	26414088ff4c41b48a3b6bd2dd5518cf7f8445ab952e21a6cd3d81ab18e22521
+true ada POST /api/chat/pwcode/continue	d0d3f24c4ef55b102fd534f2287a19802cb76c6ec47c42fc1bb5a0a0d66c1bc1
+true boss POST /api/chat/pwcode/continue	dc998bb5cea36ed7361737c6cd2a3761770427b9fd24a3bc4f165f5b0c475a1f
+true  POST /api/chat/pwcode/continue	7fb1c8bacc1e59f4a71c21b10cd14314409b41f8fc467e8bb5b82b36de6ccb81
+true ada POST /api/extdb/{id}/write	678406d08b1b92ed1a89fdd6cdeae6a981aaa76e41c06ab0c9a47ea06c4bf414
+true boss POST /api/extdb/{id}/write	9c2ae9530196b083682f61067c7ac06091ad387737dc4b1e76acca55d07fb478
+true  POST /api/extdb/{id}/write	1f58488663dfdf61523967e6bae50f56fcbade3e8358e491fb1ee76dd46ac9ea
+true ada POST /api/extensions/persona	1f35c77f4f1d3bc05669546e934dcfa75534b8b54e51ca62f58635343ba4859e
+true boss POST /api/extensions/persona	d56fc46728281288036e2c36ac2a1b285b492f99013d9e81a637db0e73ebbd0a
+true  POST /api/extensions/persona	3b94e839cc6a431b3840e2a93bb927909da7d2a572f775f956c3e0ba26585107
+true ada POST /api/extensions/persona-icon	37016f8527350af35f26e29627dab545800c886c17ad30c0e0f91a8d9265e2a9
+true boss POST /api/extensions/persona-icon	5c31bb9e0db1ba76946e8e8b92e3e6a3e69575e4d6fe40464f4405f99b98fac6
+true  POST /api/extensions/persona-icon	e71ac4708e1a26b88a40cae7e29390941ad90e55281e9d3a3157c931ed7e6420
+true ada POST /api/fleet	9f7a289642eb074442f3dcd42310804ce02991354b350fc881f129c6977716f4
+true boss POST /api/fleet	3af1f0e0505669f12d88d4e6d52092eacc9e5b05f0814e0bf5d1dba655e7ed06
+true  POST /api/fleet	52de893faaf90c0eab37ecb31b31a0eb3141e6bfd2da23ba643af365888c3d5d
+true ada POST /api/fleet/{id}/approve	bc1ad7372b538fbb6084b64b9099d71c9d2787b579b6a56865e5847182a9dfee
+true boss POST /api/fleet/{id}/approve	c6ec264c86cc2af8adf4f42b880bc875d7bf639bc0bb7945e241cdaf578b1ab1
+true  POST /api/fleet/{id}/approve	89b50fc38462d265d3d2f2f5a8a8f8b18dec283c7e0a3c674f88b096c274cbd5
+true ada POST /api/fleet/{id}/message	24cdbacf544deafd6258d490202cdc7b25b3e01db7e8315913ebe0bd36eaf66b
+true boss POST /api/fleet/{id}/message	5c91890894b8344387f976afd3e0a552ed970f1fd074bf47f957f2ee3f9cd954
+true  POST /api/fleet/{id}/message	8daa892fe63400637bdeb78b54d77533c16126b20251016a2ab4449f8f10061d
+true ada POST /api/fleet/{id}/pause	5fe184550e1cbc056653c0c9acba4cad17323618972f30ea0171990336d2efed
+true boss POST /api/fleet/{id}/pause	35653d277e4e403a2033c44af26d5d428de750c8e446c28c03c2e1fa7f0afaf3
+true  POST /api/fleet/{id}/pause	ac9df373a5e0299618986269b191582716345e114121df0a426b1d5799dad7ea
+true ada POST /api/fleet/{id}/resume	58de2bf7f8736f5f222269c4a1848a9e92362e913a6ff54746db1204a9fbdb75
+true boss POST /api/fleet/{id}/resume	db09669ef600fc1e227b3a9a6337057f90662bdd0d04c53cfd0cfa2491b614d1
+true  POST /api/fleet/{id}/resume	51f0e83aaf3ab8996984053c0637ddf5a240d8fcb567c2644fea47ee2da23872
+true ada POST /api/fleet/{id}/retire	6bc9c0be4ff84737e38512fe2a967a599646d383e481e9ac0abc307efe1e81cf
+true boss POST /api/fleet/{id}/retire	9afa437bba3fbaefccb42fe392fcfe6feb57096c1816a1688fd061567ff39e07
+true  POST /api/fleet/{id}/retire	d727eb80e99f33598f4c4a9bed4d74979dc84a1b036c6aea8288fc41f1751469
+true ada POST /api/fleet/{id}/tick	d73c1aaa22fc06ba0d42548526167021d1910da550e2a6233508fe46ea7eceaf
+true boss POST /api/fleet/{id}/tick	fad6e94e53231dd7c183c22000a9737d48e4d17f16697264787a668b867cddfc
+true  POST /api/fleet/{id}/tick	b996244140db26f000b925efe35cb520695abb34814aef1876302a1aa9b977eb
+true ada POST /api/index/build	421172ae3c8583f1d39c13ade3689a8cff0caeb142b632402039b6a3dbdfe061
+true boss POST /api/index/build	a2d94a95f64586c10f8e2ce3b0c190d0fab61d9d73b72c9628740cb969a9fad8
+true  POST /api/index/build	eaf158a75c19f6de7ad9f7e9ac13ea4eb1c80d90869be60e6414bf3b46e979c0
+true ada POST /api/index/cancel	2628b4f1a264e9f907f22e16e515f4707bc5673a62f9be38c66dcd9dfa7f82cc
+true boss POST /api/index/cancel	7c7aa852c15fcb0fb40b2bbdb7fdc4aa93d721a63047dec785798baf2e8392b9
+true  POST /api/index/cancel	0d46c1231f8d7cbe8e06bd86629d1ae8b92e17192bbb98b3d64a108144efe7b7
+true ada POST /api/index/dir	669c80d41ce4c136fc5d88b11b601c08e798dec1cd31f38e05cd89a540ed4ca1
+true boss POST /api/index/dir	c3db947366d56bbd441d3ec708b5118418299292b96bfe00d54c1cf53c5fb815
+true  POST /api/index/dir	f66186173a9cd7b216d11bdd0f46d0dc98662f00d4a05d21fe3bfe2bd34d50cd
+true ada POST /api/index/job	7ab9d606bcf2976807a88fbde7ba45f93a815e219ae91e526723b9b99749a510
+true boss POST /api/index/job	c42aae72f7753da11a213423d26748842398b8033f7cbf94a819da833d5208a2
+true  POST /api/index/job	0cfba3e429c447202e00bb08c2dc114cccef38369b183d48518d5aa7759243f7
+true ada POST /api/index/job/{id}/cancel	f545e3f7d2a053a0ac69c3fa0215d906d9d20f609a1296e9edae37721e4712e4
+true boss POST /api/index/job/{id}/cancel	9a94c25a2bc6a1cdab8718baae20ff45e10ab447217bc21d91fce6782661359e
+true  POST /api/index/job/{id}/cancel	1a1417570d03ac380f5242815489fe2c9f2245e1a81b9903aae73e58f69c0e15
+true ada POST /api/index/location	b570f6dd688e74bec792fd4a8c88a8409e1df54b728664f91c4f02bc37559d75
+true boss POST /api/index/location	11ba3bd163cbcd0bb12e64e947dc6030294e132298ee83eef182e39dadf0b8a4
+true  POST /api/index/location	fcf2a1cf614d31b4603fb4527192688ba46130e7dac6f792cbef7bb34e2d8fba
+true ada POST /api/index/log/reveal	d67e3e21d5473e6cc43048b3ac4695882dc150c7c4b497e301cdf5a3f5679bdc
+true boss POST /api/index/log/reveal	38d6c391928ecb3c72e7fa504c756c9cf496ea770fb6d7b451d1a590136ea143
+true  POST /api/index/log/reveal	0657136f961879d56fcec1cc3a6edcbe2f08bd8eb5cb00aed732455cf14f4aaf
+true ada POST /api/index/sweep	110046de1a532dc9c1341294d7aadaddb07e7c79b036d26f80d2bef1125d913c
+true boss POST /api/index/sweep	2ea242e3fe80f64415601279fa2d812cca792605a26bf7f1516bf8744dc01c20
+true  POST /api/index/sweep	f06ff61c177a2ac13032600c9befbdb26ce942d159eb1fe8ff521b94b35a45c4
+true ada POST /api/kb/copy	9b57c99d4d559ce98c16bb6af56f4f5e5715d8eab539885c041df56d13ba2f57
+true boss POST /api/kb/copy	3c3fd3f93502ce8e4916d36631e923485c87737696ebc40da6d96c20e81bd509
+true  POST /api/kb/copy	2a9d5e820cad7997aecd8c0eab4fba02ae71b2a53a3969d08b0729270cf773ab
+true ada POST /api/kb/delete	cfaaf881719e3dd9cb869b97cbf652bb83cbefd9a83c6b6b1121b75179085688
+true boss POST /api/kb/delete	7f651609ffece0879f3f685752e48a10f3baddeb0a09e73807592dd1b9bd0c95
+true  POST /api/kb/delete	25a97004e3c416a3404d2fb8c2cd59c7ba2e95435d5add6c1bd42af67c58280f
+true ada POST /api/kb/download-items	d4fb963602791c558007bc263ea372111db9fbe47cff31a953159dad042c9f47
+true boss POST /api/kb/download-items	b7a942d1dba20d958f101ab0ae80370de2d565625e5ccf18cb90c11f05108285
+true  POST /api/kb/download-items	47346bfe06b1b7f692aeb003c9cf1192fe8ce261d53e90dec05f72b93d648660
+true ada POST /api/kb/history/capture	5a617b5b86524b70558e550fb00bc82c8b2f639026f2db549871cf2fe779cb04
+true boss POST /api/kb/history/capture	dc98aef9ffded1b6cf7c78582892387ffe6f9789b5ad6eb7a98933db39760057
+true  POST /api/kb/history/capture	2f6846b4da80b486088536a90301c9a473831823a233acbc1bb01e87fd4fef60
+true ada POST /api/kb/history/prune	b1f388a8486fa30ecd5c7b020de29d9a5ec301b1540702af7740e68020e099fa
+true boss POST /api/kb/history/prune	9902784f9e059f9dee6ff9c7a01f94f8ab159cb845470af14c5d57ba222057e2
+true  POST /api/kb/history/prune	3ae6dd68b9470f74eca781a5413c5171f2b1583de707c425c2fcf1320d2102b5
+true ada POST /api/kb/label-suggestions	5cb692bbaca5dab5e6936c17230ceb507f0e6a7bb0761ce72ed5f0e77830037b
+true boss POST /api/kb/label-suggestions	ac51340a14ad877f7b7b960dc733fa99263c7ab84426a04f73aafe2bc99d67fd
+true  POST /api/kb/label-suggestions	7b208853203e44d7650140ec3f42a1d718f5591b045d14a0ad16159bb3d9f2f0
+true ada POST /api/kb/mkdir	42ef2e3ab902251f37cfd7d1bf95a391c61f930b62c84957b91b13835b3d8ed6
+true boss POST /api/kb/mkdir	22645480053ac63af215070a4a21c8e8218713aafc2cb5d64b2d08775c2dc8fa
+true  POST /api/kb/mkdir	cb0cae2e18deaabd219eb6ceeccee5be3b014ffaaee1018dabbd2e64bd0ff6d8
+true ada POST /api/kb/move	56158f87aabce6a33315c8658f4384e789cb15d8fbae2e9eb3cf32520264adf5
+true boss POST /api/kb/move	59fcc26157c963d9945cdfe29d3a4569be57367276e5d8ecd339aa018fbfea65
+true  POST /api/kb/move	f22074574ce2fbbc9b0f12426436566655e1b102464550c8fa103b597db38ffb
+true ada POST /api/kb/rename	daee596d9c7f5867a39af68c8c9743502f7df6a1f8b2dbb91bc87307b27517c5
+true boss POST /api/kb/rename	6602b7af3ca7a72239cbb54c995fb244c23abebbacdbbdab3b1f128f95537da1
+true  POST /api/kb/rename	bc165c85ee2b751988c07b7b1fb395a9e9585843bd87b2632e520a1f19ebff8b
+true ada POST /api/kb/semantic-map/refresh	89e9b06df9cba9c8f86d0c0f783b287359be3271f4f2d7dc8ed6a87c596196c5
+true boss POST /api/kb/semantic-map/refresh	856378384dc0fe0bc055c988a3596130ac9bf4ee8ccaf770f6cfff977767f54b
+true  POST /api/kb/semantic-map/refresh	d54b46746bcc29c0e5cb436496ba2c026f10ff51e6808feb7d26e9ff228c8a00
+true ada POST /api/kb/tags	c5413dd2b8b2a04607de3a350eace5f0946456ac85641c7beff9d3dd065e2d31
+true boss POST /api/kb/tags	02e81cc601aa086ba4c658e9f076f4b4095954f989ca268cfb9c0dd9caea10dc
+true  POST /api/kb/tags	38e5fb6dfd44c5ebea41793ee39a4ba5f901b74ffc18f035a59a4965bbaad2a8
+true ada POST /api/kb/tags/recover	19161ccaa567ab6794dde7cc0db2cd7f0eff89ef22fd425b74ba794da0bdb403
+true boss POST /api/kb/tags/recover	09c5428bd3702619ea20e0f7da1cf7dbd7473df0396b6a689759c9aa3d7962ed
+true  POST /api/kb/tags/recover	9751ff7fe1631b9e3b0217a2d029c7aed10b122ba35b8b89b55e0acb11ab30f0
+true ada POST /api/kb/upload	24f8254e018ad1e16de86a57f8455d566eab1d15bfadd7c200d21e2202e11fca
+true boss POST /api/kb/upload	a2462cd4bf3c6faeb3918452e347f85643b6591581c3fb38f887fd82ef337185
+true  POST /api/kb/upload	d2a08dc72687263ddfe523c8d0a0b8d6ca0dd4e5858ba285543fa8c18c8280d0
+true ada POST /api/kb/upload-parts	b79274a1ce1ec0e0d1595837aa3439ee8d07662932a39a0d655647cddf87370d
+true boss POST /api/kb/upload-parts	638f62db62b53755e68d80c30982e34ea505d93a40a88b960cd895a72e39cf02
+true  POST /api/kb/upload-parts	1fd453c051b6efc3318fbd62893fd362f7426d590b6a68d851534bbef132de74
+true ada POST /api/kb/upload-parts/{id}/finish	3ae3bb09c1dfae914d3f2769cef32b20e1b85f58988028cc9cef3256900ffc77
+true boss POST /api/kb/upload-parts/{id}/finish	0333376f016a610b8812def1b08b8dccd617df667d01d908d5b62204a69629d8
+true  POST /api/kb/upload-parts/{id}/finish	9b57d9abeb167281be8fa96e2cec564167e7cd7ecf95282100f0c6a94bce0251
+true ada POST /api/kb/upload-url	987c923d26d7b3b0e73a676be046970887e4055d916de166af9046944575a301
+true boss POST /api/kb/upload-url	a982a6a3d6c8d2081461dd2d33d0738f68b026e9437197ce43919dc927d5584e
+true  POST /api/kb/upload-url	05825a271f715f6f4488cfd5c3f75b5b8d815ef60a1f445c115b7d247ab16a91
+true ada POST /api/libraries	d9489a00d01d84f325d78de3b66535b875853617b3b54443b68cd2392b91cef2
+true boss POST /api/libraries	fda8a5c5b1a9d89bc6f5027cb9c8cb4b962ec927a430ef5aa689750ab413e74b
+true  POST /api/libraries	aecb837b0ffc528ab79b092e305b1ed1a35ca1087893f19ed276d1eaf9c5b220
+true ada POST /api/libraries/cited	f2a9325d88d247140b4a63a10043893c6a70fe367754af9a3cae821a10bd5bba
+true boss POST /api/libraries/cited	36ba0b9bddcb52b8066fafc47f2045b3d14150dc5b8a807dfd0a1bb218c32fd4
+true  POST /api/libraries/cited	d57764ca0c9169f50acb7f848d77c41ae3096c9891ec9ac058240aa28a6cd559
+true ada POST /api/libraries/{id}/bucket/text/stop	8f136360f1919f88ac60820713b874d94852d6e32912c228a16a3e3ed94b1bba
+true boss POST /api/libraries/{id}/bucket/text/stop	93b5cc9c4129ac49eae93cfa72279e09edcce404900ab496c0265bc9ae33fe49
+true  POST /api/libraries/{id}/bucket/text/stop	3209b93178b55745937aa69de1a46c79ee40489e4b72f722985d531a3dda155a
+true ada POST /api/libraries/{id}/read-through/test	91740d964780f9fdb661372bdde375ae4b2775f40085331452efb64ac03c7e41
+true boss POST /api/libraries/{id}/read-through/test	2801fa30521e384b68cba3fd4fe71e32ea6bbe12107e64e9519c128c9b58944d
+true  POST /api/libraries/{id}/read-through/test	dc0a9ef9bb6872990202356dd532a79372de190318a9adb5bbe48e810ad7f77f
+true ada POST /api/libraries/{id}/rebuild	b19dbcbd6052e82a9d6fa47c510618889cbbf98839218bc5c7ec5d062e2cd656
+true boss POST /api/libraries/{id}/rebuild	b3cfed6bf0dd6c954fccb23999829e3bf96faf136b44cf630782dee325ef43a8
+true  POST /api/libraries/{id}/rebuild	be6824bd12b4ed23f0189abddbd96fc2c3d18c3cfe06a263ddfe860f7b8e412d
+true ada POST /api/libraries/{id}/semantic-map/refresh	7384434914f526ce906423eb1a6530b08b485c08a22fa186cec836e2af2ecc9b
+true boss POST /api/libraries/{id}/semantic-map/refresh	7272c0568ec1b2379c12650079bd0edd92b6dc632e83a155f9d603223c8cac37
+true  POST /api/libraries/{id}/semantic-map/refresh	5804ecafcdd8f6db6296ac16ac821730e43f66764bc16160a0b89072d9204100
+true ada POST /api/links	0e316e00216933a327d7fd82360b5cfc0ed31c1977d77d476ffc137b2f562134
+true boss POST /api/links	645519c21247de07e0f1fb2d1cf8bc98431972613d961482b32c428ed621e803
+true  POST /api/links	c7a1840d3bdf441aed92880940699139217b05d8f2e6f5f3ef0748b728a4b594
+true ada POST /api/mcp	fbab22b89862171453917ccdf1f4f609c2b2ee84a95f939c5f5507c78d794e1d
+true boss POST /api/mcp	a04871d4e4dbd4cf148df0712970e70b1efe113f1c3d1ec3b49911881fe19e99
+true  POST /api/mcp	28d6c67f8955bc1a094e8ea8276cffc5418c11dbec806c75444f19de6f7b27de
+true ada POST /api/query	c379f0bb7bc9ca85d28dba7dd88af3ae76809142337596cc80b3c86b320235a8
+true boss POST /api/query	614d9cafaa424c538d124e20601e70554693968b09a33691d058f3cc7f7c9c2a
+true  POST /api/query	307e656247cc07cb7d02c38b5bb904e4ea6ae23153280fd7adfa8fff630e2b98
+true ada POST /api/query/export	ba5086ccd22595f818f20d194f229c64904f458f7b2f7d865355670490aab8a5
+true boss POST /api/query/export	264f1c48c2c783ab9b6a20b8468ef1b0d431e9cd45f7c65c83f38178ceee7dea
+true  POST /api/query/export	767c9c9f99a59a510954c3e7e1e74d38d8b6e547f445b90bc3589a0f749b2216
+true ada POST /api/query/saved	a414d3a2cd011ee370405fe26ebf9b15cd00517332d1634ea725f54309cf096d
+true boss POST /api/query/saved	6c12d0dbfbbc5496f28e5d82ab99d79c7e36e1aa47a3015e7f24fcc0ac105343
+true  POST /api/query/saved	5f0e9fbb31e57e7698b0612eeb78b6d005ea13124ee775f25f527839f446877b
+true ada POST /api/query/sql	037dad3ea3dc5c4c7a8dbd74f91df6e507ba9959cb33a1240002f12004666a5d
+true boss POST /api/query/sql	d36a2c380d17bae38509a4ffb8660f8687969f5e4e91eae4b7f56976da16d1bc
+true  POST /api/query/sql	329def39b3b7ed1741ac7ebd22ca5c1e96ad8bf85867da03dcf12c8254f0936e
+true ada POST /api/rag/endpoint/start	af49a96a44a613c1f2a3936eb9710f131ef5196aa5b3266b5dba56162dc48e4f
+true boss POST /api/rag/endpoint/start	f54b74fa78ecc306f31a9f1b6cb077712de3fc9068597e27d0051a9af7e24663
+true  POST /api/rag/endpoint/start	af83bd54bf0033278b07ed945e4fa1619031ba250fcc3b9462fe274039bd2689
+true ada POST /api/rag/endpoint/stop	04024986c923616dbd203d4b2ff9dec884df7538a085c1e9df8c7cfba22e9875
+true boss POST /api/rag/endpoint/stop	75d987339e959fc8b586fe7dc097f0b87dd26bff576ead070b89b383677c12d5
+true  POST /api/rag/endpoint/stop	908e32663a8df9a98ac7f525443f2d958ca379b008aa0c2a1eb4e812b363c88e
+true ada POST /api/reindex	3e3b1bd79a908e27ef43a6425e7708858c35fb6bbd22429cb08d99836219098e
+true boss POST /api/reindex	f7bf20cd94051d354c1373c27f6d648cae9211791d1716183602cde04236327b
+true  POST /api/reindex	df08637a31d4d31d61d6e784728da4e27370d44f6e0e272d9350e7943e37781c
+true ada POST /api/transfers	fe6ab369cf2edd2aec3322d91462256f540a18191e50cda264e5ec3c262af1bf
+true boss POST /api/transfers	51351ad0219a6367aa0af6578fc652f8cbd73fe1abf0299ecc4f03b52265f49b
+true  POST /api/transfers	b33fa526ee598b8ac86e8d350111150032da8e0cfe6b50b442b2630b738bf520
+true ada POST /api/transfers/plan	380f5a20958fa92ebffe0a7c53d65d5e4c962641187bad7effa8f8c62a5c884c
+true boss POST /api/transfers/plan	5026a39b8f4fa75ba5f173d5a5168f94860cc58bd94ce380e3d8ff25b94c511f
+true  POST /api/transfers/plan	c57ade538b35d0dee1a419c95f642640cce3ce9135c9f5b87dedec48a545e730
+true ada POST /v1/chat/completions	d6f5a5cd6d4904bd717cc897027412c03f2dcae8083fa70e7dc377d207ec7fd2
+true boss POST /v1/chat/completions	aad29fe0503b21e4efc6a2365353e73678e4c017e182ef36ddbaeb86855ea4f0
+true  POST /v1/chat/completions	81c8249f7e790228d5e46728545093427fcb61c3eebf52a2ac7a2d3030da297a
+true ada PUT /api/index/links	3d024bc2472a27139d949ee01c446f54e25610abb1edc65f9ad23e4a5b126c98
+true boss PUT /api/index/links	2ffa08788ee5cfc1585b7522030a8ebba625d2652297d8bf15f9e72c40979604
+true  PUT /api/index/links	5a9048e7a48c9b8f3ca1696310926bee4a2ef745da363b9f18f178b5437faf57
+true ada PUT /api/index/settings	514edf91b4b4cdc6bca45db4a7e58913cb192529587774fa5cb5b1d7baf3140e
+true boss PUT /api/index/settings	4f0b99b6d89a5d0ac065cf5594ac686b00e2f7137485d454edca520619df1e88
+true  PUT /api/index/settings	d45a8a260918bdc3d7417bc11d623f4efb324e895248fe1252e999e287916f0a
+true ada PUT /api/index/skip	9f5a4dc944baf8cf980bef1b1da48606b28b57074f205d3c33da0cda68f3a30d
+true boss PUT /api/index/skip	da7fe1313177851b459aa42977abd1f61986769d8a7a781585a88abac65510c3
+true  PUT /api/index/skip	ef6f2ad1e0deca2ce5649150a2764c410be6c89034950fa1e01934dfb79a5ba5
+true ada PUT /api/kb/text	679f961e8106b763cb9108b82c76e3e3da2a59b64655a4dcf8fdf2d7dce2985c
+true boss PUT /api/kb/text	0f6841ffd7ac1c5b21b25e73f3d3e834c8d91d4ee4d2d3b8b74e455430c5d6e4
+true  PUT /api/kb/text	651b21e62e39c47b5125b87082bf960a640a866b31fe1027ff61bbaa1582ec6e
+true ada PUT /api/kb/upload-parts/{id}/{n}	60321347fa4a369f994ffe9c337c2067f7492ed567ad7da28d36b713eccddd68
+true boss PUT /api/kb/upload-parts/{id}/{n}	b9e794f87588b2352cae5373d48316f1c9b04df71039eb93c1810cf050571703
+true  PUT /api/kb/upload-parts/{id}/{n}	2b96c421ac44d2ee8ab11240af4304ec404876f98a0c144fc9908237639be848
+true ada PUT /api/libraries/{id}/bucket	4e47c6682a6ff290a2ded1ffa39c6d6150928c936c6e9abdc0c50c43499f3f68
+true boss PUT /api/libraries/{id}/bucket	24c55a8dca8a963fe5fd4590f58121749676b50772a0bb668f667e5155e9372c
+true  PUT /api/libraries/{id}/bucket	77a8a18394647b8014fd8e79ba750e287eb20685918fea4213a62583ed757e3e
+true ada PUT /api/libraries/{id}/copy	7e552a95fed75b0df91bf9c3ae27cd7cebe1210a1f4114c6ac80f21d28abbbd3
+true boss PUT /api/libraries/{id}/copy	c6cd5dcfc908806f190a1a9d8a1a99cc9b2264b4c9a30c4b871eba8d386e8f01
+true  PUT /api/libraries/{id}/copy	a51906b1cc57813cf17a71f8970a2f56fced63ff87dcfd28a04ad48c4e3d6ebd
+true ada PUT /api/libraries/{id}/depth	0807a718e9950902d129027d5d517a965cb62da80b01487809e82061f0cff478
+true boss PUT /api/libraries/{id}/depth	1894438aa6627a932e7bbb5b0a230fa934a732fe24cd398d3747af9d6281fbf2
+true  PUT /api/libraries/{id}/depth	5c64c6615c3b4ac6b025b555fd15ee065c1151848521695d28dc81ad97cf01b2
+true ada PUT /api/libraries/{id}/download	d8d1acff7513f9bd6a13142f4ae70b953e62aa370a0543221754553bcc720caf
+true boss PUT /api/libraries/{id}/download	cdadd852520578ef26f220b6fb866e8579b7c597f503a175c59529ed536a426f
+true  PUT /api/libraries/{id}/download	69a4476f4aa9d2e449904099058d3209a6dac9826523376cb3504fb4037d665e
+true ada PUT /api/libraries/{id}/meaning	48209de8a10c4e70af1990c001666a0fa0c02a44c8090d4d4b55387a37c1084d
+true boss PUT /api/libraries/{id}/meaning	c4cada3eda73d44821bd00da4700ebe46337ed5310edcaf0548f73959b033e4d
+true  PUT /api/libraries/{id}/meaning	4e37d088ac7b04a5ede45c1de57e3e4dedb59c228d384b9178fc3a66265b9986
+true ada PUT /api/libraries/{id}/name	d9737d198e9ff2760fe3a7b915e5753e2041e7bcfa748e2909e8041ab045961e
+true boss PUT /api/libraries/{id}/name	eccb876b0b345c61fa2f6c7668cc445585f7a3926a1f3757258e5f4beaa55c19
+true  PUT /api/libraries/{id}/name	d450e3d68e3e9b93649778464013c62ad33d1667d7bf8a47fed4da4fa3aa7c3f
+true ada PUT /api/libraries/{id}/read-through	31d8406513b8e8701d4a76b96c83882365276808a9c8bcb559a0183f999c9727
+true boss PUT /api/libraries/{id}/read-through	9ef86f72a879b634292775e41271cea980e5d84b7196e9d5118826dee5c1f6fa
+true  PUT /api/libraries/{id}/read-through	9402bc72b94a004d13e44ef244c1f6fc24e985ba770c8ac4c178b97385726021
+true ada PUT /api/libraries/{id}/skip	e95e37d91859310e9046b5264e4fd461dfec649d368a5731fdff3b7bb50969e6
+true boss PUT /api/libraries/{id}/skip	9dcfda0b71134a07b10775c08261dd1139ffda642ea44d84213502eddc1fb829
+true  PUT /api/libraries/{id}/skip	7e04359063bc0bc20dd1ffc8e14b31f3b9df5e171620f0d6b4f6db80704d97f4
+true folders	4e8225c13c2b2e732ce4c14f2ffaa4dcbe25d95dd8a8023430255325a346e788

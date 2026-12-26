@@ -28,6 +28,8 @@ MODEL_SHA256=71f1d177171468fb5f186c07019e303015aea17af275a67767760bba7be8d2e6
 USAGE="usage: check_gufi.sh [--static] [--max-minos VERSION] TREE|ARCHIVE"
 
 die() { echo "check_gufi: $*" >&2; exit 1; }
+# shellcheck source=../common/download.sh
+. "$HERE/../common/download.sh"
 STATIC=0 MAX='' ARG=''
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -135,8 +137,8 @@ else
     MODEL="$CACHE_DIR/minilm384-$MODEL_COMMIT.gguf"
     if [ ! -f "$MODEL" ] || [ "$(sha256_of "$MODEL")" != "$MODEL_SHA256" ]; then
       mkdir -p "$CACHE_DIR"
-      curl -fsSL -o "$MODEL.part" \
-        "https://huggingface.co/asg017/sqlite-lembed-model-examples/resolve/$MODEL_COMMIT/all-MiniLM-L6-v2/all-MiniLM-L6-v2.e4ce9877.q8_0.gguf"
+      download "https://huggingface.co/asg017/sqlite-lembed-model-examples/resolve/$MODEL_COMMIT/all-MiniLM-L6-v2/all-MiniLM-L6-v2.e4ce9877.q8_0.gguf" \
+        "$MODEL.part" || die "could not fetch the model"
       mv "$MODEL.part" "$MODEL"
     fi
     [ "$(sha256_of "$MODEL")" = "$MODEL_SHA256" ] || die "$MODEL has SHA-256 $(sha256_of "$MODEL"), expected $MODEL_SHA256"

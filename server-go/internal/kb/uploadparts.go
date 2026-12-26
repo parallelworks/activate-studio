@@ -87,6 +87,10 @@ type uploads struct {
 	open   map[string]*partUpload
 	lefts  map[string][]leftUpload
 	record string // folder of the records, "" before the first
+	// cut and cutAt: what the Studio's stop cut off, and when
+	// (cutUploads), for waitUploads.
+	cut   []cutUpload
+	cutAt time.Time
 }
 
 // leftUpload is what is kept on disk of an upload under way, so that a
@@ -421,6 +425,17 @@ func (u *partUpload) end(pw *partWrite, n int, ok bool) {
 
 // stop ends every part being written, and waits for them to be.
 func (u *partUpload) stop() {
+	all := u.cancelParts()
+	for _, pw := range all {
+		select {
+		case <-pw.done:
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
+// cancelParts ends every part being written, and returns them.
+func (u *partUpload) cancelParts() []*partWrite {
 	u.mu.Lock()
 	var all []*partWrite
 	for _, pw := range u.busy {
@@ -430,12 +445,20 @@ func (u *partUpload) stop() {
 	for _, pw := range all {
 		pw.cancel()
 	}
+	return all
+}
+
+// partsEnded waits until the parts have ended, up to deadline: false where
+// one still writes then.
+func partsEnded(all []*partWrite, deadline time.Time) bool {
 	for _, pw := range all {
 		select {
 		case <-pw.done:
-		case <-time.After(30 * time.Second):
+		case <-time.After(time.Until(deadline)):
+			return false
 		}
 	}
+	return true
 }
 
 // arriving is a part's body: each read waits partStall and no longer.
@@ -768,6 +791,12 @@ func (m *Module) drop(u *partUpload) error {
 	u.state = "dropped"
 	u.mu.Unlock()
 	u.stop()
+	return m.dropped(u)
+}
+
+// dropped is drop's end, once u's parts have ended: what u wrote is
+// removed and u forgotten.
+func (m *Module) dropped(u *partUpload) error {
 	if err := m.discard(u); err != nil {
 		return err
 	}
@@ -818,6 +847,19 @@ func (m *Module) expire(u *partUpload) {
 // stopUploads removes what the uploads on this host wrote, as the Studio
 // stops; those in people's own libraries stay on record.
 func (m *Module) stopUploads() {
+	m.cutUploads()
+	m.waitUploads()
+}
+
+// uploadStopWait is how long the Studio's stop waits for the parts it cut
+// off to end: one still written then (a write on a file server that does
+// not answer) leaves its upload to the next start (clearUploads).
+const uploadStopWait = 20 * time.Second
+
+// cutUploads is stopUploads' first half, which the Studio's stop runs with
+// the other stop hooks (app.OnStopWait): every upload on this host is
+// dropped and the parts being written are cut off, at once.
+func (m *Module) cutUploads() {
 	m.up.mu.Lock()
 	var all []*partUpload
 	for _, u := range m.up.open {
@@ -826,9 +868,44 @@ func (m *Module) stopUploads() {
 		}
 	}
 	m.up.mu.Unlock()
+	var cut []cutUpload
 	for _, u := range all {
-		m.drop(u)
+		u.mu.Lock()
+		if u.state == "landing" || u.state == "landed" {
+			u.mu.Unlock()
+			continue
+		}
+		u.state = "dropped"
+		u.mu.Unlock()
+		cut = append(cut, cutUpload{u, u.cancelParts()})
 	}
+	m.up.mu.Lock()
+	m.up.cut, m.up.cutAt = cut, time.Now()
+	m.up.mu.Unlock()
+}
+
+// waitUploads is its second half: once an upload's parts have ended, up to
+// uploadStopWait from the cut, side by side, what it wrote is removed.
+func (m *Module) waitUploads() {
+	m.up.mu.Lock()
+	cut, deadline := m.up.cut, m.up.cutAt.Add(uploadStopWait)
+	m.up.cut = nil
+	m.up.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, c := range cut {
+		wg.Go(func() {
+			if partsEnded(c.parts, deadline) {
+				m.dropped(c.u)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// cutUpload is an upload the stop cut off, with its parts then.
+type cutUpload struct {
+	u     *partUpload
+	parts []*partWrite
 }
 
 // clearUploads removes what uploads an earlier run did not end left here,

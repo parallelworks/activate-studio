@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"math"
 	"net/http"
@@ -79,6 +80,15 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		return out, nil
 	}
+	a.Providers.PeopleGufi = func() (string, string, bool) {
+		if !ix.FollowsFiles() {
+			// The index in use does not follow its folders: the Studio's
+			// own, as before.
+			return a.Cfg.GufiBin, "", false
+		}
+		dir, why := ix.PeopleGufi()
+		return dir, why, why == gufiMaking
+	}
 	a.Providers.IndexDirMS = func(ctx context.Context, rel string) (int64, error) { return ix.IndexDir(ctx, rel) }
 	a.Providers.IndexRootDB = func(ctx context.Context) (int64, error) { return ix.IndexRootDb(ctx) }
 	// afterChange: the folder list and the assistant's view of the folder
@@ -94,7 +104,8 @@ func Register(mux *http.ServeMux, a *app.App) {
 			}
 		})
 	})
-	a.OnStop("index jobs", func() int { return ix.CancelAll() })
+	a.OnNoIndexWork("index: another Studio does the index work", func(context.Context) { ix.othersIndex() })
+	a.OnStopWait("index jobs", ix.cutJobs, ix.waitJobs)
 }
 
 // NodeJobIDs is where Go's index job ids start while Node runs beside it.
@@ -300,7 +311,18 @@ func realPath(p string) string {
 
 func (ix *Indexer) register(mux *http.ServeMux) {
 	var log = ix.App.Log
-	wrap := func(h func(http.ResponseWriter, *http.Request) error) http.HandlerFunc { return apierr.Handler(log, h) }
+	plain := func(h func(http.ResponseWriter, *http.Request) error) http.HandlerFunc { return apierr.Handler(log, h) }
+	// wrap is plain for a route of the shared library's index: while the
+	// shared library follows its folders' permissions, a request the route
+	// table closed is refused here too (internal/foldergate).
+	wrap := func(h func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+		return plain(func(w http.ResponseWriter, r *http.Request) error {
+			if err := foldergate.Require(r.Context(), ix.App.FolderGateOn()); err != nil {
+				return err
+			}
+			return h(w, r)
+		})
+	}
 	// with the request's body read once, and the library it names checked.
 	writable := func(h func(w http.ResponseWriter, r *http.Request, body map[string]any) error) http.HandlerFunc {
 		return wrap(func(w http.ResponseWriter, r *http.Request) error {
@@ -326,7 +348,7 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		apierr.JSON(w, 404, map[string]string{"error": "no such job"})
 		return nil
 	}
-	ix.registerEmbedEndpoint(mux, wrap)
+	ix.registerEmbedEndpoint(mux, plain)
 	jobID := func(r *http.Request) int {
 		f := jsNum(r.PathValue("id"))
 		if f != math.Trunc(f) || math.IsNaN(f) {
@@ -339,9 +361,27 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		return ix.Hooks.JobAllowed == nil || ix.Hooks.JobAllowed(r, j.Dir)
 	}
 
-	mux.HandleFunc("GET /api/index/status", wrap(func(w http.ResponseWriter, r *http.Request) error {
+	// Not checked again by the gate's second line: what it answers someone
+	// who does not administer, while folders' permissions apply or it is
+	// not known whether they do, names nothing (below).
+	mux.HandleFunc("GET /api/index/status", plain(func(w http.ResponseWriter, r *http.Request) error {
 		st := ix.Status()
 		o := st["\x00ordered"].(ordered)
+		if ix.App.FolderGateOn() && !administers(r) {
+			// While folders' permissions apply, everyone else is told
+			// whether it runs, is built, and when it last synced: no name,
+			// count or error.
+			brief := ordered{}
+			for _, kv := range o {
+				switch kv[0] {
+				case "running", "indexed", "lastSweepAt", "sweepIntervalSec":
+					brief = append(brief, kv)
+				case "scan":
+					brief = append(brief, [2]any{"scan", briefScan(kv[1])})
+				}
+			}
+			return writeOK(w, brief.Map())
+		}
 		// Where the log is, for those who may read it.
 		if !administers(r) {
 			return writeOK(w, o.Map())
@@ -501,6 +541,9 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 	}))
 
 	mux.HandleFunc("POST /api/index/sweep", writable(func(w http.ResponseWriter, r *http.Request, _ map[string]any) error {
+		if err := ix.refusesIndexWork(); err != nil {
+			return err
+		}
 		changed := ix.Sweep(r.Context(), func(m string) { log.Info(m) })
 		return writeOK(w, map[string][]string{"changed": changed})
 	}))
@@ -667,10 +710,19 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 	}))
 
 	ix.registerLinks(mux, wrap)
+	ix.registerAccess(mux, wrap)
+	if ix.library == "" {
+		kb.LabelWithheld = ix.labelWithheld
+	}
 
 	mux.HandleFunc("POST /api/index/location", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		if err := ix.requireSingleUser("Moving the index"); err != nil {
 			return err
+		}
+		if a := ix.savedAccess(); ix.unknown != "" || (a.On && ix.forHere(a)) {
+			// Its tree has its own place then, and a copy would not keep the
+			// access lists its folders have.
+			return apierr.New(409, "The main library's index follows its folders' permissions, in a place of its own. Turn that off first.")
 		}
 		if app.LauncherConfigFile() == "" {
 			return apierr.New(409, "Set STUDIO_INDEX_DIR in the Studio's environment and restart it.")
@@ -831,4 +883,22 @@ func RegisterMemory(mux *http.ServeMux, a *app.App) {
 		}
 		return memoryAnswer(w, r)
 	}))
+}
+
+// briefScan is the look for changes as the brief status gives it: null
+// when none runs, and one with no count or time while it does.
+func briefScan(v any) any {
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case bool:
+		if !x {
+			return nil
+		}
+	case *sweepScan:
+		if x == nil {
+			return nil
+		}
+	}
+	return map[string]any{"folders": nil, "since": nil}
 }

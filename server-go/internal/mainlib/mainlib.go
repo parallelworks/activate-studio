@@ -312,7 +312,15 @@ func AccessOf(p Person, rule Rule) (write, add bool, why string) {
 }
 
 // RuleOf is the rule a's Settings set; everyone, the default, without them.
+// While the shared library follows its folders' permissions, or it is not
+// known whether it does, only administrators change or add to it, whatever
+// Settings says: every check of who may change it (the routes, the tools,
+// the line on its card) asks this. Settings keeps its own choice, back in
+// force with the setting off.
 func RuleOf(a *app.App) Rule {
+	if a != nil && a.FolderGateOn() {
+		return Rule{AddersAdmins, EditorsAdmins}
+	}
 	if a == nil || a.Settings == nil {
 		return Rule{AddersEveryone, EditorsEveryone}
 	}
@@ -334,6 +342,12 @@ func Says(a *app.App, main bool) string {
 	switch {
 	case !main:
 		return read + "."
+	case a.FolderState() == app.FoldersNotKnown:
+		return "Only administrators can open it until its access setting is checked."
+	case a.FolderState() == app.FoldersOn:
+		// While its index follows the folders' permissions, those decide who
+		// opens it, and only administrators change files, through the Studio.
+		return "Only people the folder permissions allow can open its folders. Administrators change files."
 	case rule.Adders == AddersAdmins:
 		return read + ". Administrators change files."
 	case rule.Editors == EditorsAdmins && a.Cfg.Auth.Required:

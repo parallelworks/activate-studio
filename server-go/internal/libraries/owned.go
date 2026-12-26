@@ -1,6 +1,7 @@
 package libraries
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"os"
@@ -190,7 +191,7 @@ func (r *Registry) AddOwned(owner string, make func(id, dir string) Def) (Librar
 	d := make(id, filepath.Join(home, "buckets", id))
 	d.ID, d.Label = id, truncRunes(d.Label, 60)
 	r.mu.Lock()
-	err := os.WriteFile(filepath.Join(home, "owner"), []byte(owner), 0o600)
+	err := KeepOwner(home, owner)
 	if err == nil {
 		err = r.saveOwnedLocked(hash, append(append([]Def{}, r.ownedLocked(hash).defs...), d))
 	}
@@ -198,7 +199,8 @@ func (r *Registry) AddOwned(owner string, make func(id, dir string) Def) (Librar
 	if err != nil {
 		return Library{}, err
 	}
-	return r.Get(id, "", ViewerOf(owner))
+	// A bucket library of the owner's: never the shared one.
+	return r.Get(context.Background(), id, "", ViewerOf(owner))
 }
 
 // RemoveOwned removes an owner's bucket library and its index.

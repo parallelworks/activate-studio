@@ -177,6 +177,9 @@ func (m *Module) mentionBlock(c context.Context, mn mention, ctx ToolCtx, each i
 	if err != nil {
 		return head + "\nnot read: " + err.Error()
 	}
+	if lib.Primary && m.foldersOn() {
+		return head + "\nleft out: the shared library follows its folders' permissions (Preview), and a linked file of it is not read for the assistant yet."
+	}
 	t, err := m.indexTextForTool(c, lib, mn.path, ctx)
 	if err != nil {
 		return head + "\nnot read: " + err.Error()

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,7 +133,7 @@ func (o *Overlay) persist() error {
 	}
 	f := o.file()
 	tmp := fmt.Sprintf("%s.%d.tmp", f, os.Getpid())
-	if err := os.WriteFile(tmp, bytes.TrimRight(b.Bytes(), "\n"), 0o666); err != nil {
+	if err := os.WriteFile(tmp, bytes.TrimRight(b.Bytes(), "\n"), posixaccess.OwnFile(0o666)); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, f); err != nil {
@@ -359,7 +360,7 @@ func (o *Overlay) pruneLocked(seen map[string]bool) int {
 	}
 	if len(drop) > 0 {
 		if b, err := os.ReadFile(o.file()); err == nil {
-			os.WriteFile(o.file()+".bak", b, 0o666)
+			os.WriteFile(o.file()+".bak", b, posixaccess.OwnFile(0o666))
 		}
 		for _, k := range drop {
 			delete(all.Entries, k)

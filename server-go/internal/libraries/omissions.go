@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -288,7 +289,11 @@ func (r *Registry) RecordDenied(id string, folders []string, files int) {
 	os.MkdirAll(filepath.Dir(f), 0o755)
 	b, err := marshalJS(DeniedRecord{Folders: uniq, Files: files, At: nowISO()}, "")
 	if err == nil {
-		os.WriteFile(f, b, 0o644)
+		mode := os.FileMode(0o644)
+		if id == PrimaryID {
+			mode = posixaccess.OwnFile(mode)
+		}
+		os.WriteFile(f, b, mode)
 	}
 }
 

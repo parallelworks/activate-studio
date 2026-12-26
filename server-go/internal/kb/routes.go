@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"mime"
 	"net/http"
@@ -93,13 +94,14 @@ func New(a *app.App) *Module {
 	m.Previews = &Previews{Roots: roots}
 	m.Links, m.Audit = links.New(roots.IndexBase), links.NewAudit(roots.IndexBase)
 	m.Links.Warn = func(msg string, args ...any) { a.Log.Warn(msg, args...) }
-	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: ix, Links: m.Links}
+	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: ix, Links: m.Links, FoldersOn: a.FolderGateOn}
+	m.lookups()
 	runner := a.Gufi
 	if runner == nil {
 		runner = gufi.NewRunner(gufi.NewLocal(a.Cfg.GufiBin), a.Log, gufi.OptionsFrom(a.Cfg.Gufi))
 	}
 	m.Tags = &Tags{Roots: roots, Overlay: &Overlay{Roots: roots}, Library: &LibraryLabels{Roots: roots},
-		Runner: runner, Indexer: ix, GufiAvailable: a.Cfg.GufiAvailable}
+		Runner: runner, Indexer: ix, GufiAvailable: a.Cfg.GufiAvailable, FoldersOn: a.FolderGateOn}
 	return m
 }
 
@@ -119,7 +121,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	a.AddBusy(m.Jobs.Running)
 	a.AddBusy(m.up.active)
-	a.OnStop("files: end uploads", func() int { m.stopUploads(); return 0 })
+	a.OnStopWait("files: end uploads", func() int { m.cutUploads(); return 0 }, m.waitUploads)
 	a.OnIndexWork("files: clear ended uploads", func(context.Context) { m.clearUploads() })
 	// An empty overlay beside an index that still carries labels is a lost
 	// overlay; recover once the index is up. With Node behind the Go
@@ -806,7 +808,7 @@ func (m *Module) pdf(w http.ResponseWriter, r *http.Request) error {
 // renderingsOf names a library's renderings: "" for the main library, and
 // its StateKey for another.
 func renderingsOf(lib Library) string {
-	if lib.Primary {
+	if lib.Primary && !lib.AsPerson {
 		return ""
 	}
 	return lib.StateKey()
@@ -936,6 +938,11 @@ func (m *Module) officeMedia(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) dirs(w http.ResponseWriter, r *http.Request) error {
+	// The shared library's folders, read with the Studio's account,
+	// whatever library is asked for: refused for a request the gate closed.
+	if err := foldergate.Require(r.Context(), m.A.FolderGateOn()); err != nil {
+		return err
+	}
 	writeJSON(w, 200, O("dirs", Dirs(m.Roots.KBRoot)))
 	return nil
 }
@@ -1022,7 +1029,7 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 		dest, _ := b.str("dest")
 		if b.truthy("async") {
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "move", len(paths), nil, func(ctx context.Context, h *JobHandle) (any, error) {
-				o, err := m.Files.Move(paths, dest, func(done int, cur string) { h.Progress("moving", done, cur) })
+				o, err := m.Files.Move(ctx, paths, dest, func(done int, cur string) { h.Progress("moving", done, cur) })
 				if err != nil {
 					return nil, err
 				}
@@ -1038,7 +1045,7 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 			writeJSON(w, 200, job)
 			return nil
 		}
-		o, err := m.Files.Move(paths, dest, nil)
+		o, err := m.Files.Move(r.Context(), paths, dest, nil)
 		if err != nil {
 			return err
 		}
@@ -1061,7 +1068,7 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 		dest, _ := b.str("dest")
 		if b.truthy("async") {
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "move", len(paths), nil, func(ctx context.Context, h *JobHandle) (any, error) {
-				o, err := m.Files.Copy(paths, dest, func(done int, cur string) { h.Progress("copying", done, cur) })
+				o, err := m.Files.Copy(ctx, paths, dest, func(done int, cur string) { h.Progress("copying", done, cur) })
 				if err != nil {
 					return nil, err
 				}
@@ -1077,7 +1084,7 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 			writeJSON(w, 200, job)
 			return nil
 		}
-		o, err := m.Files.Copy(paths, dest, nil)
+		o, err := m.Files.Copy(r.Context(), paths, dest, nil)
 		if err != nil {
 			return err
 		}
@@ -1096,7 +1103,7 @@ func (m *Module) rename(w http.ResponseWriter, r *http.Request) error {
 		}
 		p, _ := b.str("path")
 		n, _ := b.str("name")
-		o, err := m.Files.Rename(p, n)
+		o, err := m.Files.Rename(r.Context(), p, n)
 		if err != nil {
 			return err
 		}
@@ -1127,7 +1134,10 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 		if b.truthy("async") {
 			first := func(h *JobHandle) { h.Progress("deleting", 0, trimSlashes(paths[0])) }
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "delete", len(paths), first, func(ctx context.Context, h *JobHandle) (any, error) {
-				d := m.Files.DeletePaths(paths, func(done int, cur string) { h.Progress("deleting", done, cur) })
+				d, err := m.Files.DeletePaths(ctx, paths, func(done int, cur string) { h.Progress("deleting", done, cur) })
+				if err != nil {
+					return nil, err
+				}
 				m.changed(r, "delete", d.Deleted...)
 				h.Progress("indexing", len(paths), "")
 				ms, err := reindex(ctx, d)
@@ -1139,7 +1149,10 @@ func (m *Module) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 			writeJSON(w, 200, job)
 			return nil
 		}
-		d := m.Files.DeletePaths(paths, nil)
+		d, err := m.Files.DeletePaths(r.Context(), paths, nil)
+		if err != nil {
+			return err
+		}
 		m.changed(r, "delete", d.Deleted...)
 		writeJSON(w, 200, m.indexAfter(r, "delete", d.Roots, d.RootDB, func(ms int64) *Obj {
 			return O("deleted", d.Deleted, "skipped", d.Skipped, "indexMs", ms)
@@ -1231,7 +1244,7 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	if !linked && !st.Mode().IsRegular() {
 		return Error(400, "only files can be deleted")
 	}
-	if err := m.Files.DeleteFile(rel, abs); err != nil {
+	if err := m.Files.DeleteFile(r.Context(), rel, abs); err != nil {
 		return err
 	}
 	m.changed(r, "delete", rel)
@@ -1259,7 +1272,7 @@ func (m *Module) mkdir(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		_, cleaned, err := m.Files.TargetDir(clean)
+		_, cleaned, err := m.Files.TargetDir(r.Context(), clean)
 		if err != nil {
 			return err
 		}
@@ -1367,11 +1380,48 @@ func stored(lib Library) string {
 }
 
 func (m *Module) vocabulary(w http.ResponseWriter, r *http.Request) error {
-	others, err := m.others(r)
+	if !m.A.FolderGateOn() {
+		others, err := m.others(r)
+		if err != nil {
+			return m.handled(w, r, err)
+		}
+		writeJSON(w, 200, O("tags", m.Tags.Vocabulary(r.Context(), others)))
+		return nil
+	}
+	// While the shared library follows its folders' permissions: its
+	// labels are those the person's own reading of its index gives
+	// (PersonLabelsOf), never the Studio's, and where it cannot be read as
+	// them it is left out, saying why, with the others counted.
+	libs, sharedErr, err := m.allLibsKeeping(r)
 	if err != nil {
 		return m.handled(w, r, err)
 	}
-	writeJSON(w, 200, O("tags", m.Tags.Vocabulary(r.Context(), others)))
+	others := m.othersOf(libs)
+	mine := NewLabelMap(nil, nil)
+	if sharedErr == nil {
+		for _, l := range libs {
+			if !l.Primary || !l.AsPerson {
+				continue
+			}
+			if PersonLabelsOf == nil {
+				sharedErr = Error(http.StatusServiceUnavailable, "The shared library cannot be read as you on this Studio.")
+			} else if got, err := PersonLabelsOf(r, l); err != nil {
+				sharedErr = err
+			} else {
+				mine = got
+			}
+		}
+	}
+	if sharedErr == nil {
+		writeJSON(w, 200, O("tags", m.Tags.VocabularyFrom(mine, others)))
+		return nil
+	}
+	label := ""
+	if all := m.Libs.List(); len(all) > 0 {
+		label = all[0].Label
+	}
+	writeJSON(w, 200, O("tags", m.Tags.VocabularyFrom(NewLabelMap(nil, nil), others),
+		"omitted", []*Obj{O("id", PrimaryID, "label", label, "reason", personReason(sharedErr), "partial", false)}))
 	return nil
 }
 
@@ -1493,6 +1543,9 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) recoverTags(w http.ResponseWriter, r *http.Request) error {
+	if err := foldergate.Require(r.Context(), m.A.FolderGateOn()); err != nil {
+		return m.handled(w, r, err)
+	}
 	// Taking labels back from the index is upkeep: the administrators'.
 	if MainAdmin != nil {
 		if ok, why := MainAdmin(r); !ok {
@@ -1515,6 +1568,13 @@ func (m *Module) job(w http.ResponseWriter, r *http.Request) error {
 		if JobOwner != nil {
 			viewer = JobOwner(r)
 		}
+		if m.A.FolderGateOn() && m.sharedJob(int(n)) && !m.adminRequest(r) {
+			// While the shared library follows its folders' permissions,
+			// its jobs are its administrators' changes, and their progress
+			// names its files.
+			writeJSON(w, 404, map[string]string{"error": "no such job"})
+			return nil
+		}
 		if j := m.Jobs.GetFor(int(n), viewer); j != nil {
 			writeJSON(w, 200, j)
 			return nil
@@ -1525,4 +1585,74 @@ func (m *Module) job(w http.ResponseWriter, r *http.Request) error {
 	// Every route that starts a job runs here, so Node has none to show.
 	writeJSON(w, 404, map[string]string{"error": "no such job"})
 	return nil
+}
+
+// sharedJob reports whether job n is one any viewer may read: a job of
+// no one's space, in the shared library or a library of the deployment.
+func (m *Module) sharedJob(n int) bool {
+	m.Jobs.mu.Lock()
+	defer m.Jobs.mu.Unlock()
+	job := m.Jobs.jobs[n]
+	return job != nil && job.Owner == ""
+}
+
+// adminRequest reports whether r is from an administrator of the shared
+// library (MainAdmin).
+func (m *Module) adminRequest(r *http.Request) bool {
+	if MainAdmin == nil {
+		return false
+	}
+	ok, _ := MainAdmin(r)
+	return ok
+}
+
+// lookups tell the route table (internal/foldergate) which library an id
+// this module made is in, for the person asking: a person's own goes on,
+// the shared library's is held to the table, and one that names nothing
+// goes on to be answered as gone.
+func (m *Module) lookups() {
+	own := func(shared bool, lib string) (string, bool) {
+		if shared {
+			return PrimaryID, true
+		}
+		return lib, true
+	}
+	foldergate.SetLookup(foldergate.Upload, func(r *http.Request, id string) (string, bool) {
+		m.up.mu.Lock()
+		u := m.up.open[id]
+		m.up.mu.Unlock()
+		if u == nil || u.owner != uploadOwner(r) {
+			return foldergate.NoSuch, true
+		}
+		return own(u.lib.Primary || u.lib.ID == PrimaryID, u.lib.ID)
+	})
+	foldergate.SetLookup(foldergate.Link, func(r *http.Request, id string) (string, bool) {
+		rec, ok, err := m.Links.Get(id)
+		if err != nil {
+			return "", false
+		}
+		if !ok {
+			return foldergate.NoSuch, true
+		}
+		return own(rec.Lib == "" || rec.Lib == PrimaryID, rec.Lib)
+	})
+	foldergate.SetLookup(foldergate.Job, func(r *http.Request, id string) (string, bool) {
+		n := int(jsNumberOr(id, -1))
+		m.Jobs.mu.Lock()
+		job := m.Jobs.jobs[n]
+		m.Jobs.mu.Unlock()
+		if job == nil {
+			return foldergate.NoSuch, true
+		}
+		// A job of no one's space works in the shared library, and its
+		// progress names its files.
+		return own(job.Owner == "", job.Owner)
+	})
+	foldergate.SetLookup(foldergate.Selection, func(r *http.Request, id string) (string, bool) {
+		sel := m.sel.get(id, uploadOwner(r))
+		if sel == nil {
+			return foldergate.NoSuch, true
+		}
+		return own(sel.shared, "own")
+	})
 }

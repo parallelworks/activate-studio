@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -397,11 +398,11 @@ func (e *Engine) MayExportFull(l libraries.Library, viewer libraries.Viewer) boo
 // for the owner of the one library body names. It is checked before the
 // body's name or a saved query it names, so a refusal tells a person who may
 // not export nothing about either.
-func (e *Engine) ExportPermit(body []byte, viewer libraries.Viewer, label string, access ExportAccess) error {
+func (e *Engine) ExportPermit(ctx context.Context, body []byte, viewer libraries.Viewer, label string, access ExportAccess) error {
 	if access.Admin || access.Everyone {
 		return nil
 	}
-	libs, _, err := e.Reg.Scope(libraryParam(body), viewer, label)
+	libs, _, err := e.Reg.Scope(ctx, libraryParam(body), viewer, label)
 	if err != nil {
 		return err
 	}
@@ -456,7 +457,10 @@ func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.
 	if !exportName.MatchString(o.Name) {
 		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, apierr.New(400, `name is a file name of up to 128 letters, digits, ".", "-" and "_", starting with a letter or digit, not "%s"`, o.Name)
 	}
-	libs, _, err := e.Reg.Scope(libraryParam(body), viewer, label)
+	libs, _, err := e.Reg.Scope(ctx, libraryParam(body), viewer, label)
+	if err == nil {
+		err = libraries.Reachable(ctx, e.foldersOn(), libs...)
+	}
 	if err != nil {
 		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, err
 	}
@@ -497,7 +501,7 @@ func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.
 // (query-<time>.tsv or .db by default). A file of that name is refused
 // unless body says overwrite.
 func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewer, label string, access ExportAccess) (*ExportResult, error) {
-	if err := e.ExportPermit(body, viewer, label, access); err != nil {
+	if err := e.ExportPermit(ctx, body, viewer, label, access); err != nil {
 		return nil, err
 	}
 	o, l, p, plan, res, err := e.exportSetup(ctx, body, viewer, label, ExportServer)
@@ -538,7 +542,12 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if !o.Overwrite && len(ExportFiles(file, pieces))+len(ExportFiles(file, !pieces)) > 0 {
 		return nil, exportExists(o.Name, dir)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	mode := os.FileMode(0o755)
+	if e.env("STUDIO_EXPORT_DIR") == "" {
+		// The Studio's own, beside its logs.
+		mode = posixaccess.OwnDir(mode)
+	}
+	if err := os.MkdirAll(dir, mode); err != nil {
 		return nil, apierr.New(500, "the export folder cannot be made: %v", err)
 	}
 	// gufi_query writes in a folder only this account can enter, and its

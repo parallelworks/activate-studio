@@ -40,11 +40,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
 
@@ -102,6 +105,9 @@ type Hooks struct {
 	// RequestAllLibrarySyncs is libraryBuild.ts's: the libraries built
 	// here follow the main folder's speed of search by meaning.
 	RequestAllLibrarySyncs func()
+	// OtherFormat reports whether the main library's text is kept in GUFI's
+	// common format, whose databases carry no permissions of their own yet.
+	OtherFormat func() bool
 	// SofficeFound is LibreOffice's soffice, or "" (extractors.ts).
 	SofficeFound func() string
 	// InvalidateContext drops the assistant's cached view of the folder
@@ -114,7 +120,10 @@ type Hooks struct {
 
 // Indexer is the main folder's index jobs and sync.
 type Indexer struct {
-	App      *app.App
+	App *app.App
+	// choice is the main library's config.IndexAccess, read once: this
+	// package alone saves it (saveAccess).
+	choice   atomic.Pointer[config.IndexAccess]
 	P        Paths
 	Settings *SettingsStore
 	Log      *Log
@@ -124,7 +133,15 @@ type Indexer struct {
 	// "" for the main folder's: its log lines carry it (LibraryTag).
 	library string
 
-	mu           sync.Mutex
+	mu sync.Mutex
+	// stopped, under mu: the Studio is stopping (cutJobs), from cutAt; no
+	// job is queued any more.
+	stopped bool
+	cutAt   time.Time
+	// removals removes set aside staging copies in the background.
+	removals removals
+	// syncs are the syncs running, and what comes with them (syncing).
+	syncs        sync.WaitGroup
 	seq          int
 	recs         map[int]*jobRec
 	order        []int
@@ -150,6 +167,61 @@ type Indexer struct {
 
 	reconcileMu sync.Mutex
 	mapState    mapState
+
+	// access is the administrator's choice about the index's permissions,
+	// moved true once the index was built somewhere this process does not
+	// read it from: nothing more is indexed until the next start.
+	access accessState
+	// people is the GUFI people run while it is on (PeopleGufi), and
+	// gufiMu keeps one write of its copy at a time.
+	people atomic.Pointer[gufiState]
+	gufiMu sync.Mutex
+	// looking: a start without what is noted of the tree's databases,
+	// until a pass has looked in every one (rollup.go).
+	looking, lookAll bool
+	// rolls finds the databases of the tree in use that GUFI's rollup
+	// wrote in (rollup.go).
+	rolls rollGuard
+	// treeMu keeps a pass over the index in use (mirrorAll) and a job putting
+	// folders in it (jobCtx.placing) from overlapping: each reads a source
+	// folder's access and gives it to what is in the index by then.
+	treeMu turn
+	// reliedMu is over the file of the groups the index rests on
+	// (keepRelied).
+	reliedMu sync.Mutex
+	// accessStep, for tests, is called at each step of turning the
+	// index's permissions on or off (startAccess); an error fails it there.
+	accessStep func(step string) error
+	// changingAccess, under mu: a change of the setting is under way, from
+	// its claim (claimAccessChange) to its job's end, or to its refusal.
+	// One at a time: a second, sent with the first, is refused outright.
+	changingAccess bool
+	// changingTo, under mu, while a change that builds the index runs
+	// (startAccessAs): "on" or "off", what was chosen, for the card.
+	changingTo string
+	// inUseDue, under mu: the read once the tree is in use, waiting for
+	// its administrator's own key (readInUse); inUseHooked, that the
+	// index listens for keys (Providers.OnOwnKey).
+	inUseDue    *dueRead
+	inUseHooked bool
+	// protected: the index in use is the main library's, built with its
+	// folders' permissions; unknown, why that cannot be told. Both are fixed
+	// as the server starts (config.Load), as is the tree in use.
+	protected bool
+	unknown   string
+	// inUse is config.ResolveIndex's answer for the main library, which
+	// all of the above follow; the zero value for another library.
+	inUse config.IndexInUse
+	// passing, for tests, is called as a pass over the index begins.
+	passing func()
+	// recording, for tests, is called as a job's run is written, before
+	// it is put in place (recordRun).
+	recording func()
+	// published, under mu, counts the jobs ended and runs recorded: Status
+	// reads the record again where it changed while the record was read.
+	published int64
+	// gufiDone, for tests, is called once GUFI has read what a job indexes.
+	gufiDone func()
 
 	// deniedTo, when set, takes the folders gufi_dir2index could not read
 	// or index in place of the main folder's record (a library's work).
@@ -198,6 +270,45 @@ func Of(a *app.App) *Indexer {
 // New is an indexer over p.
 func New(a *app.App, p Paths) *Indexer {
 	ix := &Indexer{App: a, P: p, Settings: NewSettingsStore(p.IndexBase), Log: NewLog(p.LogDir), recs: map[int]*jobRec{}}
+	if a != nil && p.GufiIndex == a.Cfg.GufiIndex {
+		// The main library's: what config.Load found its tree to be.
+		// What config.ResolveIndex found, alone; the choice read once.
+		ix.inUse = a.Cfg.IndexInUse
+		choice := ix.inUse.Choice
+		ix.choice.Store(&choice)
+		// On, or not known: the Studio's own files beside the tree are its
+		// account's alone, before anything is written. Off, as without the
+		// setting.
+		ix.closeOwn(ix.inUse.State != config.IndexOff)
+		state := app.FoldersOff
+		switch ix.inUse.State {
+		case config.IndexNotKnown:
+			state, ix.unknown = app.FoldersNotKnown, ix.inUse.Why
+			if ix.inUse.Rebuild {
+				// Built whole with the permissions at the start, and on
+				// once it is (rebuildAtStart).
+				ix.protected = true
+				ix.Log.Write("index: " + ix.unknown + "; until then only administrators can open the library")
+			} else {
+				ix.Log.Write("index: whether the main library's index follows its folders' permissions is not known, so it is not built or synced until an administrator turns that off: " + ix.unknown)
+			}
+		case config.IndexOn:
+			// Only administrators open the library until it is known whether
+			// this process does the index work (holds the index lock): if it
+			// does, until its start's pass has looked in each database
+			// changed while the Studio was stopped (beginLooking, at Start);
+			// if another does, at once (othersIndex). Nothing is closed or
+			// looked in before then.
+			ix.protected = true
+			state = app.FoldersNotKnown
+			a.SetFolderChecking(true)
+		}
+		if why := ix.inUse.RecordWhy; why != "" && !ix.inUse.Chosen && a.Log != nil {
+			// Also where the index log, in INDEX_BASE, cannot be written.
+			a.Log.Warn("index: " + why)
+		}
+		a.SetFolderState(state)
+	}
 	ix.status.LastChanges = []string{}
 	ix.status.SweepIntervalSec = 300
 	if v := os.Getenv("SWEEP_INTERVAL_SEC"); v != "" {
@@ -217,6 +328,7 @@ func New(a *app.App, p Paths) *Indexer {
 		RequestAllLibrarySyncs: func() {},
 		SofficeFound:           findSoffice,
 		InvalidateContext:      func() {},
+		OtherFormat:            func() bool { return false },
 	}
 	ix.Hooks.ScheduleMapRebuild = ix.scheduleMap
 	return ix
@@ -365,6 +477,10 @@ type jobRec struct {
 	done   chan struct{}
 	err    error
 	key    string
+	// doneLocked, set by the job's own run, is called with ix.mu held as
+	// the job is marked done: what it sets is seen as soon as Running
+	// says the job ended, never after.
+	doneLocked func()
 }
 
 // jobCtx is what a running job's work gets.
@@ -383,6 +499,12 @@ type jobCtx struct {
 	// whole: folders are written anew, with nothing kept of their index
 	// before (applyLinks).
 	whole bool
+	// mirror, when set, gives the index this job writes its source's
+	// permissions (access.go).
+	// apart: the tree this job builds is not the one in use until the next
+	// start (startAccess), so it is closed to other accounts until then.
+	apart  bool
+	mirror *posixaccess.Mirror
 	// read: what the last documents pass of a LibraryWork said.
 	read *DocumentsRead
 }
@@ -443,18 +565,50 @@ func (c *jobCtx) addUnread(count int, list []extract.Unread) {
 func (c *jobCtx) aborted() bool { return c.ctx.Err() != nil }
 
 func (ix *Indexer) requireIndexWork() error {
-	if ix.App != nil && ix.App.Lock != nil {
-		return ix.App.Lock.RequireIndexWork()
+	if ix.App == nil || ix.App.Lock == nil {
+		return nil
+	}
+	if err := ix.App.Lock.RequireIndexWork(); err != nil {
+		return err
+	}
+	// Where the setting is on, or not known, nothing changes the index
+	// until it is known whether this process does the index work.
+	if ix.library == "" && ix.inUse.State != config.IndexOff && ix.App.Lock.Waiting() {
+		return apierr.New(409, "%s", lockWaitLine)
 	}
 	return nil
+}
+
+// lockWaitLine refuses index work in the first seconds of a start, while
+// it is not yet known whether another Studio on the same INDEX_BASE does it.
+const lockWaitLine = "The Studio is finding out whether another Studio on the same index folder does the index work, for up to 20 seconds after it starts. Try again in a moment."
+
+// refusesIndexWork is requireIndexWork's refusal where the setting is on:
+// a process that does not do the index work neither looks in nor writes
+// the tree another keeps. Off, as on main, a sync goes as far as its job.
+func (ix *Indexer) refusesIndexWork() error {
+	if ix.library != "" || !ix.protected {
+		return nil
+	}
+	return ix.requireIndexWork()
 }
 
 func (ix *Indexer) enqueue(kind, dir, label string, run func(c *jobCtx) error, key string) (*jobRec, error) {
 	if err := ix.requireIndexWork(); err != nil {
 		return nil, err
 	}
+	if ix.movedAway() {
+		return nil, apierr.New(409, "The index was built in its new place. Restart the Studio to use it there.")
+	}
+	if ix.unknown != "" && ix.library == "" && key != "access" && key != "rebuild" {
+		// Only turning it off, which builds the plain index anew.
+		return nil, apierr.New(409, "%s", notKnown)
+	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
+	if ix.stopped {
+		return nil, apierr.New(503, "The Studio is stopping.")
+	}
 	if key != "" {
 		for _, r := range ix.queue {
 			if r.key == key {
@@ -505,7 +659,10 @@ func (ix *Indexer) pump() {
 	now := isoNow()
 	job.RunningAt = &now
 	job.Threads = ix.Settings.Threads("kb")
-	c := &jobCtx{ix: ix, rec: rec, ctx: rec.ctx, threads: job.Threads, settings: ix.Settings.Get("kb")}
+	c := &jobCtx{ix: ix, rec: rec, ctx: rec.ctx, threads: job.Threads, settings: ix.Settings.Get("kb"), mirror: ix.mirror()}
+	if c.mirror != nil {
+		c.mirror.Ctx = c.ctx
+	}
 	label := job.Label
 	ix.mu.Unlock()
 	t0 := time.Now()
@@ -520,23 +677,29 @@ func (ix *Indexer) pump() {
 		if err == nil && rec.ctx.Err() != nil {
 			err = ErrCancelled
 		}
+		// The job's end is made on a copy: its lines are logged and its
+		// run recorded before anyone sees it ended, so that a page that
+		// sees it done reads its run in the record (Status, PrimaryBuilt)
+		// and no next job starts before. It shows as running until then.
 		ix.mu.Lock()
+		fin := job.clone()
+		ix.mu.Unlock()
 		switch {
 		case err == nil:
-			job.State = "done"
+			fin.State = "done"
 		case rec.ctx.Err() != nil || errors.Is(err, ErrCancelled):
-			job.State = "cancelled"
-			for _, p := range job.Phases {
+			fin.State = "cancelled"
+			for _, p := range fin.Phases {
 				if p.State == "running" {
 					p.State = "failed"
 					p.Note = strp("stopped")
 				}
 			}
 		default:
-			job.State = "error"
+			fin.State = "error"
 			e := truncRunes(err.Error(), 600)
-			job.Error = &e
-			for _, p := range job.Phases {
+			fin.Error = &e
+			for _, p := range fin.Phases {
 				if p.State == "running" {
 					p.State = "failed"
 				}
@@ -544,27 +707,26 @@ func (ix *Indexer) pump() {
 		}
 		ms := time.Since(t0).Milliseconds()
 		f := isoNow()
-		job.MS, job.FinishedAt = &ms, &f
-		if job.Progress != nil {
-			if job.State == "done" {
-				job.Progress.Phase = "done"
+		fin.MS, fin.FinishedAt = &ms, &f
+		if fin.Progress != nil {
+			if fin.State == "done" {
+				fin.Progress.Phase = "done"
 			} else {
-				job.Progress.Phase = job.State
+				fin.Progress.Phase = fin.State
 			}
-			job.Progress.Current = nil
+			fin.Progress.Current = nil
 		}
-		line := fmt.Sprintf("%s: %s in %s", job.Label, job.State, fmtMs(ms))
-		if job.Error != nil {
-			line += ": " + *job.Error
+		line := fmt.Sprintf("%s: %s in %s", fin.Label, fin.State, fmtMs(ms))
+		if fin.Error != nil {
+			line += ": " + *fin.Error
 		}
-		if job.WarningCount > 0 {
-			line += fmt.Sprintf(" (%d files could not be read)", job.WarningCount)
+		if fin.WarningCount > 0 {
+			line += fmt.Sprintf(" (%d files could not be read)", fin.WarningCount)
 		}
-		routine := job.Kind == "folder" && job.State == "done"
-		var lines []string
-		lines = append(lines, line)
+		routine := fin.Kind == "folder" && fin.State == "done"
+		lines := []string{line}
 		if !routine {
-			for _, p := range job.Phases {
+			for _, p := range fin.Phases {
 				if p.MS != nil || p.State == "skipped" {
 					l := "  " + p.ID + ": " + p.State
 					if p.MS != nil {
@@ -580,6 +742,31 @@ func (ix *Indexer) pump() {
 				}
 			}
 		}
+		for _, l := range lines {
+			c.log(l)
+		}
+		var put func() error
+		if !routine {
+			var werr error
+			if werr = safeErr(func() (e error) { put, e = ix.recordRun(fin); return e }); werr != nil {
+				put = nil
+				c.log(fin.Label + ": its run could not be recorded: " + werr.Error())
+			}
+		}
+		ix.mu.Lock()
+		// The record is put in place as the job ends, under the lock:
+		// Status sees both or neither.
+		if put != nil {
+			if werr := put(); werr != nil {
+				ix.mu.Unlock()
+				c.log(fin.Label + ": its run could not be recorded: " + werr.Error())
+				ix.mu.Lock()
+			}
+		}
+		*job = fin
+		if job.State == "done" && rec.doneLocked != nil {
+			rec.doneLocked()
+		}
 		snap := job.clone()
 		ix.lastFinished = &snap
 		if job.State == "error" {
@@ -589,6 +776,7 @@ func (ix *Indexer) pump() {
 			ix.status.LastError = nil
 		}
 		ix.current = nil
+		ix.published++
 		if job.State != "done" {
 			if job.State == "cancelled" {
 				rec.err = ErrCancelled
@@ -598,12 +786,6 @@ func (ix *Indexer) pump() {
 		}
 		wantSweep := ix.sweepWanted && len(ix.queue) == 0
 		ix.mu.Unlock()
-		for _, l := range lines {
-			c.log(l)
-		}
-		if !routine {
-			ix.recordRun(snap)
-		}
 		close(rec.done)
 		go ix.pump()
 		if wantSweep {
@@ -773,16 +955,25 @@ func (ix *Indexer) Cancel(id int) (IndexJob, bool) {
 		ix.mu.Unlock()
 		return IndexJob{}, false
 	}
-	var msg string
 	if i := indexOf(ix.queue, rec); i >= 0 {
+		// Out of the queue at once, so it never starts; its line is logged
+		// before it shows as stopped, as at the end of a job that ran.
 		ix.queue = append(ix.queue[:i], ix.queue[i+1:]...)
+		msg := fmt.Sprintf("[%d %s] %s: dropped from the queue", rec.pub.ID, rec.pub.Kind, rec.pub.Label)
+		ix.mu.Unlock()
+		ix.Log.Write(msg)
+		ix.mu.Lock()
 		now := isoNow()
 		var zero int64
 		rec.pub.State, rec.pub.FinishedAt, rec.pub.MS = "cancelled", &now, &zero
-		msg = fmt.Sprintf("[%d %s] %s: dropped from the queue", rec.pub.ID, rec.pub.Kind, rec.pub.Label)
 		rec.err = ErrCancelled
 		close(rec.done)
-	} else if rec == ix.current && rec.ctx.Err() == nil {
+		snap := rec.pub.clone()
+		ix.mu.Unlock()
+		return snap, true
+	}
+	var msg string
+	if rec == ix.current && rec.ctx.Err() == nil {
 		msg = fmt.Sprintf("[%d %s] %s: stopping", rec.pub.ID, rec.pub.Kind, rec.pub.Label)
 		rec.cancel()
 	}
@@ -818,6 +1009,149 @@ func (ix *Indexer) CancelAll() int {
 		ix.Cancel(id)
 	}
 	return len(ids)
+}
+
+// jobStopWait bounds how long the Studio's stop waits for the running job
+// to end once stopped: a program it runs is killed 2 s after it is asked
+// to end (stopKillGrace), and a new Studio waits 20 s for the index lock
+// (app.lockWait), which is released after this wait (app.Drain).
+var jobStopWait = 10 * time.Second
+
+// cutJobs is the first half of the index's part in the Studio's stop
+// (app.OnStopWait): no job is queued any more, every job is stopped, and
+// the removal of set aside trees ends between folders. Returns how many
+// jobs it stopped.
+func (ix *Indexer) cutJobs() int {
+	ix.mu.Lock()
+	ix.stopped = true
+	ix.cutAt = time.Now()
+	ix.mu.Unlock()
+	ix.removals.stop()
+	return ix.CancelAll()
+}
+
+// waitJobs is its second half: it waits, up to jobStopWait from cutJobs,
+// until no job runs (the one that ran has ended, its run recorded) and no
+// set aside tree is being removed, before the index lock is released.
+// Where one still runs then, it says so in the logs and returns all the
+// same: a Studio never hangs at its stop.
+func (ix *Indexer) waitJobs() {
+	ix.mu.Lock()
+	end := time.After(time.Until(ix.cutAt.Add(jobStopWait)))
+	ix.mu.Unlock()
+	removed := make(chan struct{})
+	go func() {
+		ix.removals.wg.Wait()
+		close(removed)
+	}()
+	for {
+		// A job of the queue has ended once its done is closed, after its
+		// run is recorded.
+		var cur *jobRec
+		var what string
+		ix.mu.Lock()
+		for _, r := range ix.recs {
+			if r.run == nil {
+				continue
+			}
+			select {
+			case <-r.done:
+				continue
+			default:
+			}
+			cur, what = r, fmt.Sprintf("[%d %s] %s", r.pub.ID, r.pub.Kind, r.pub.Label)
+			break
+		}
+		ix.mu.Unlock()
+		if cur == nil {
+			break
+		}
+		select {
+		case <-cur.done:
+		case <-end:
+			ix.stillRunning(what + ": still ending " + jobStopWait.String() + " after the Studio began to stop; the stop goes on without it")
+			return
+		}
+	}
+	select {
+	case <-removed:
+	case <-end:
+		ix.stillRunning("index: the removal of a set aside staging copy was still ending " + jobStopWait.String() + " after the Studio began to stop; the stop goes on without it")
+		return
+	}
+	synced := make(chan struct{})
+	go func() {
+		ix.syncs.Wait()
+		close(synced)
+	}()
+	select {
+	case <-synced:
+	case <-end:
+		ix.stillRunning("index: the sync was still ending " + jobStopWait.String() + " after the Studio began to stop; the stop goes on without it")
+	}
+}
+
+func (ix *Indexer) stillRunning(msg string) {
+	ix.Log.Write(msg)
+	if ix.App != nil && ix.App.Log != nil {
+		ix.App.Log.Warn("index: " + strings.TrimPrefix(msg, "index: "))
+	}
+}
+
+// StopJobs is the index's part of the Studio's stop, whole: cutJobs, then
+// waitJobs. Returns how many jobs it stopped.
+func (ix *Indexer) StopJobs() int {
+	n := ix.cutJobs()
+	ix.waitJobs()
+	return n
+}
+
+// Quiet waits, up to d, until the indexer writes nothing more in its
+// folders, and reports whether it got there: no job runs or waits, every
+// job of the queue has ended (its done closed), and no sync runs. A sync
+// asked for and not yet started is dropped. Where syncs run on a timer, idle twice in a row,
+// 50 ms apart, so that a sync its timer has just started, and not yet
+// marked, is seen; where they do not, once is enough. A test's end uses
+// it, after CancelAll where what runs need not finish.
+func (ix *Indexer) Quiet(d time.Duration) bool {
+	end := time.Now().Add(d)
+	for idle := 0; ; {
+		need := 1
+		if ix.sweepInterval() > 0 {
+			need = 2
+		}
+		ix.mu.Lock()
+		if ix.kickTimer != nil && ix.kickTimer.Stop() {
+			ix.kickTimer, ix.sweepWanted = nil, false
+		}
+		busy := ix.current != nil || len(ix.queue) > 0 || ix.sweeping || ix.kickTimer != nil
+		for _, r := range ix.recs {
+			if r.pub.State == "queued" || r.pub.State == "running" {
+				busy = true
+				continue
+			}
+			// A job of the queue (one with a run) has ended once its done
+			// is closed; a job of its own (StartOwnJob) writes nothing
+			// after its state and has no done to close.
+			if r.run != nil {
+				select {
+				case <-r.done:
+				default:
+					busy = true
+				}
+			}
+		}
+		ix.mu.Unlock()
+		if busy {
+			idle = 0
+		} else if idle++; idle >= need {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // wait waits for a job and returns its ms or its error.
@@ -872,7 +1206,11 @@ func runRecord(j IndexJob, root string) json.RawMessage {
 	return append(append(b[:len(b)-1], []byte(`,"root":`)...), append(r, '}')...)
 }
 
-func (ix *Indexer) recordRun(j IndexJob) {
+// recordRun writes the record with j's run first, beside the record,
+// and returns what puts it in place (a rename), which the job's end calls
+// as it shows the job ended. The record is never half written: where it
+// cannot be written, the last one stays.
+func (ix *Indexer) recordRun(j IndexJob) (put func() error, err error) {
 	r := ix.loadRuns()
 	kept := runRecord(j, ix.P.KBRoot)
 	r.Runs = append([]json.RawMessage{kept}, r.Runs...)
@@ -882,9 +1220,28 @@ func (ix *Indexer) recordRun(j IndexJob) {
 	if j.Kind == "build" || j.Kind == "delete" {
 		r.LastBuild = kept
 	}
-	os.MkdirAll(filepath.Dir(ix.P.RunsFile), 0o755)
-	b, _ := json.Marshal(r)
-	os.WriteFile(ix.P.RunsFile, b, 0o644)
+	if ix.recording != nil {
+		ix.recording()
+	}
+	if err := os.MkdirAll(filepath.Dir(ix.P.RunsFile), 0o755); err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	tmp := fmt.Sprintf("%s.%d.tmp", ix.P.RunsFile, os.Getpid())
+	if err := os.WriteFile(tmp, b, posixaccess.OwnFile(0o644)); err != nil {
+		os.Remove(tmp)
+		return nil, err
+	}
+	return func() error {
+		if err := os.Rename(tmp, ix.P.RunsFile); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		return nil
+	}, nil
 }
 
 type runHead struct {
@@ -925,20 +1282,22 @@ func (ix *Indexer) PrimaryIndexing() bool {
 
 // Status is indexStatus(), in Node's key order.
 func (ix *Indexer) Status() map[string]any {
-	r := ix.loadRuns()
-	lastBuild := json.RawMessage("null")
-	if ix.mine(r.LastBuild) {
-		lastBuild = r.LastBuild
-	}
-	runs := []json.RawMessage{}
-	for _, x := range r.Runs {
-		if ix.mine(x) && len(runs) < 10 {
-			runs = append(runs, x)
-		}
-	}
-	var lb runHead
-	json.Unmarshal(lastBuild, &lb)
+	// The record and the job are read as of one moment: where a job ended
+	// (and its run was put in the record) while the record was read, it is
+	// read again.
 	ix.mu.Lock()
+	seen := ix.published
+	ix.mu.Unlock()
+	var r runsFile
+	for {
+		r = ix.loadRuns()
+		ix.mu.Lock()
+		if ix.published == seen {
+			break
+		}
+		seen = ix.published
+		ix.mu.Unlock()
+	}
 	var job any = nil
 	if ix.current != nil {
 		c := ix.current.pub.clone()
@@ -956,6 +1315,18 @@ func (ix *Indexer) Status() map[string]any {
 	st.LastChanges = append([]string{}, st.LastChanges...)
 	running := ix.current != nil || len(ix.queue) > 0
 	ix.mu.Unlock()
+	lastBuild := json.RawMessage("null")
+	if ix.mine(r.LastBuild) {
+		lastBuild = r.LastBuild
+	}
+	runs := []json.RawMessage{}
+	for _, x := range r.Runs {
+		if ix.mine(x) && len(runs) < 10 {
+			runs = append(runs, x)
+		}
+	}
+	var lb runHead
+	json.Unmarshal(lastBuild, &lb)
 	changes := ix.Changes()
 	_, err := os.Stat(filepath.Join(ix.P.GufiIndex, "db.db"))
 	return ordered{

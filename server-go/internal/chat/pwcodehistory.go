@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -215,7 +218,13 @@ func (m *Module) fillFromHistory(convID, session string, history []any, live str
 		}
 		fills = append(fills, conversations.PikoFill{First: first, Mark: mark, Add: add})
 	}
-	filled := m.Conv.FillPikoTurns(convID, fills)
+	// A read as the chat is opened that found every turn ended marks the
+	// chat filled; a turn's end marks it with its reply (fillOwnTurn).
+	marks := ""
+	if own == nil && allEnded(turns, live) {
+		marks = session
+	}
+	filled := m.Conv.FillPikoChat(convID, marks, fills)
 	if mine < 0 || !filled[mine].OK {
 		return ""
 	}
@@ -291,14 +300,15 @@ func beganTurn(c *conversations.Conversation, tn pikoTurn, from int) (int, int) 
 
 // fillOwnTurn fills the chat with what turn t took, from its session's
 // history, as the turn ends: the message its reply follows, nil to follow
-// the one the turn began with.
-func (m *Module) fillOwnTurn(t *pwTurn) *string {
+// the one the turn began with; done where the read found the turn and
+// every other ended, so the chat lacks nothing once its reply is kept.
+func (m *Module) fillOwnTurn(t *pwTurn) (follow *string, done bool) {
 	client := t.client
 	if client == nil {
 		client = t.reads
 	}
 	if t.id == "" || t.parent == nil || client == nil || t.convID == "" || t.link == nil {
-		return nil
+		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), historyRead)
 	defer cancel()
@@ -306,23 +316,45 @@ func (m *Module) fillOwnTurn(t *pwTurn) *string {
 	// The turn's end is in its history as it ends; read once more where it
 	// is not yet.
 	for try := 0; ; try++ {
-		d, err := pwcode.GetSession(ctx, client, t.link.Session)
+		d, err := readSession(ctx, client, t.link.Session)
 		if err != nil {
 			m.A.Log.Info("piko chat: the session's history was not read for the turn's messages", "conversation", t.convID, "session", t.link.Session, "err", err)
-			return nil
+			return nil, false
 		}
-		if last := m.fillFromHistory(t.convID, t.link.Session, jsonv.Arr(jsonv.Path(d, "history")), runningTurn(d), own); last != "" {
-			return &last
+		history, live := jsonv.Arr(jsonv.Path(d, "history")), runningTurn(d)
+		if last := m.fillFromHistory(t.convID, t.link.Session, history, live, own); last != "" {
+			return &last, allEnded(pikoTurns(t.link.Session, history, live), live)
 		}
 		if try > 0 || own.piko == "" || endShown(t.link.Session, d, own.piko) {
-			return nil
+			return nil, false
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return nil, false
 		case <-time.After(historyAgain):
 		}
 	}
+}
+
+// readSession is a session as a fill reads it: its pictures by reference
+// (previews=refs, as the page reads its transcript), not their data, which
+// a fill does not use. Every piko the Studio reaches takes it.
+func readSession(ctx context.Context, c pwcode.Client, id string) (any, error) {
+	return c.Call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(id)+"?previews=refs", nil, 0)
+}
+
+// allEnded: a read of a session (its turns, the one it runs) found it
+// running no turn, and every turn in its history ended.
+func allEnded(turns []pikoTurn, live string) bool {
+	if live != "" || len(turns) == 0 {
+		return false
+	}
+	for _, tn := range turns {
+		if !tn.ended {
+			return false
+		}
+	}
+	return true
 }
 
 // historyAgain is how long a turn's end waits to read its session's
@@ -386,7 +418,8 @@ func (m *Module) fillOnOpen(c *conversations.Conversation, detail any) {
 // and session. A read that fails fills nothing and does not count: the
 // next opening tries again.
 func (m *Module) fillOnTranscript(c *conversations.Conversation, client pwcode.Client) {
-	if c == nil || c.ID == "" || c.PWCode == nil || c.PWCode.Session == "" || client == nil {
+	// A chat marked filled since its last message lacks nothing: not read.
+	if c == nil || c.ID == "" || c.PWCode == nil || c.PWCode.Session == "" || client == nil || c.PikoFilled() {
 		return
 	}
 	convID, session := c.ID, c.PWCode.Session
@@ -397,7 +430,7 @@ func (m *Module) fillOnTranscript(c *conversations.Conversation, client pwcode.C
 	m.pw.bg.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), historyRead)
 		defer cancel()
-		d, err := pwcode.GetSession(ctx, client, session)
+		d, err := readSession(ctx, client, session)
 		if err != nil {
 			done(false)
 			m.A.Log.Info("piko chat: the session was not read to fill the chat as it was opened", "conversation", convID, "session", session, "err", err)
@@ -456,5 +489,289 @@ func (m *Module) awaitFill(convID string) {
 	select {
 	case <-ch:
 	case <-time.After(fillWait):
+	}
+}
+
+// PikoUnfinished begins the reply a chat keeps for a piko turn that ended
+// without one: piko's error, or its events ending before its reply did.
+const PikoUnfinished = "piko did not finish this reply: "
+
+// UnfinishedReason is the finish reason the chat keeps on the reply of a
+// piko turn that did not finish: also where the reply is piko's first
+// words, whose details then end with the chat's words for why.
+const UnfinishedReason = "unfinished"
+
+// pikoUnfinishedReply: mm is the chat's reply for a piko turn that did not
+// finish.
+func pikoUnfinishedReply(mm conversations.Message) bool {
+	return mm.Model != nil && conversations.PikoReply(*mm.Model) && (mm.FinishReason == UnfinishedReason || strings.HasPrefix(mm.Text(), PikoUnfinished))
+}
+
+// lostFrom is how long before its session's link a turn's message may have
+// been sent and still be of that session: a chat's first message is sent
+// as its session is made.
+const lostFrom = time.Minute
+
+// lostRun is the run of turns at the end of the chat, in the chat's piko
+// session, that the chat says did not finish: each a message of the
+// person's with piko's id for it, whose reply is an unfinished one
+// (pikoUnfinishedReply) or which has none, or a message already kept as
+// not sent. A turn the person stopped before piko's first word (its reply
+// "Stopped.") is part of the run too, never lost itself: piko may or may
+// not have it. run holds the turns in order; prev is piko's id for the
+// person's message before the run ("" for none). ok is false where no
+// turn of the run is still to be found lost: the last turn the Studio's
+// assistant answered, one that finished, a chat kept before piko's ids, a
+// message sent before the session. A message not sent without piko's id
+// (never sent to piko) is passed over.
+func lostRun(c *conversations.Conversation) (run []runTurn, prev string, ok bool) {
+	if c == nil || c.PWCode == nil || c.PWCode.Session == "" {
+		return nil, "", false
+	}
+	made, madeErr := time.Parse(time.RFC3339Nano, c.PWCode.CreatedAt)
+	i := len(c.Messages) - 1
+	for ; i >= 0; i-- {
+		u := c.Messages[i]
+		if u.Role != "user" || strings.HasPrefix(u.ID, "note-") {
+			continue
+		}
+		if u.Unsent && u.PikoMessage == "" {
+			continue
+		}
+		if u.PikoMessage == "" {
+			break
+		}
+		stopped := !u.Unsent && stoppedBeforeWords(c, i)
+		if !u.Unsent && !stopped && !endedUnfinished(c, i) {
+			break
+		}
+		if madeErr == nil {
+			if sent, err := time.Parse(time.RFC3339Nano, u.Timestamp); err != nil || sent.Before(made.Add(-lostFrom)) {
+				break
+			}
+		}
+		run = append([]runTurn{{at: i, stopped: stopped}}, run...)
+		if !u.Unsent && !stopped {
+			ok = true
+		}
+	}
+	for ; i >= 0; i-- {
+		if u := c.Messages[i]; u.Role == "user" && u.PikoMessage != "" {
+			prev = u.PikoMessage
+			break
+		}
+	}
+	return run, prev, ok
+}
+
+// runTurn is a turn of lostRun's: the place of its message of the
+// person's, and whether the person stopped it before piko's first word.
+type runTurn struct {
+	at      int
+	stopped bool
+}
+
+// stoppedBeforeWords: the person's message at i has one reply, piko's
+// "Stopped." of a turn stopped before piko's first word.
+func stoppedBeforeWords(c *conversations.Conversation, i int) bool {
+	id, n := c.Messages[i].ID, 0
+	for _, mm := range c.Messages[i+1:] {
+		if mm.Role != "assistant" || mm.ParentID == nil || *mm.ParentID != id {
+			continue
+		}
+		if mm.Model == nil || !conversations.PikoReply(*mm.Model) || mm.Text() != "Stopped." || mm.FinishReason == UnfinishedReason {
+			return false
+		}
+		n++
+	}
+	return n == 1
+}
+
+// endedUnfinished: the person's message at i has no reply, or only the
+// Studio's line for an unfinished piko turn.
+func endedUnfinished(c *conversations.Conversation, i int) bool {
+	id := c.Messages[i].ID
+	for _, mm := range c.Messages[i+1:] {
+		if mm.Role != "assistant" || mm.ParentID == nil || *mm.ParentID != id {
+			continue
+		}
+		if !pikoUnfinishedReply(mm) {
+			return false
+		}
+	}
+	return true
+}
+
+// settleLost keeps as not sent the turns at the end of the chat, in its
+// session, that did not finish and that piko kept nothing of. piko keeps a
+// message only once its model has taken it, so a turn cut before that
+// (piko's daemon ended mid-reply, the computer restarted, or the model
+// failed before it took the message) is not in the session at all, and
+// its view, read again, shows nothing of it: the view's Not sent card
+// shows it instead, with the chat's words for why, Retry and Dismiss. Its
+// turn is not told to piko as one it missed (an Unsent message never is).
+//
+// d is the session as a read of it begun at readAt answers. It must be
+// idle, the Studio following no turn of the chat's, and the last message
+// sent before the read began. The run of unfinished turns at the chat's
+// end (lostRun) is walked back to the last of them piko kept, or to the
+// turn before the run: piko's history must end where that turn ended (for
+// none, as the chat's first turns in the session: hold nothing at all),
+// with nothing after it, and the turns of the run after it are marked. So
+// a turn piko kept anything of (the message, its error, a stop) is left
+// as it is, as is a history piko changed since (compacted after that turn;
+// a rewind or a clear that took that turn away).
+func (m *Module) settleLost(convID string, d any, readAt time.Time) {
+	if convID == "" || d == nil || jsonv.String(jsonv.Path(d, "status")) != "idle" {
+		return
+	}
+	if m.Conv.Answering(convID) || m.following(convID) {
+		return
+	}
+	c := m.Conv.Get(convID)
+	run, prev, ok := lostRun(c)
+	if !ok {
+		return
+	}
+	last := c.Messages[run[len(run)-1].at]
+	if sent, err := time.Parse(time.RFC3339Nano, last.Timestamp); err != nil || sent.After(readAt) {
+		return
+	}
+	whole := true
+	if n, ok := jsonv.Num(jsonv.Path(d, "historyStart")); ok && n > 0 {
+		whole = false
+	}
+	history := jsonv.Arr(jsonv.Path(d, "history"))
+	// The history ends at the turn before the run, or at one of the run
+	// piko kept (a stopped one too): those after it are lost, but for a
+	// stopped one, which is never marked.
+	ids := make([]string, len(run))
+	for k, r := range run {
+		ids[k] = c.Messages[r.at].PikoMessage
+	}
+	from := -1
+	for k := len(run); k >= 0; k-- {
+		anchor := prev
+		if k > 0 {
+			anchor = ids[k-1]
+		}
+		if endsAt(history, anchor, ids[k:], whole) {
+			from = k
+			break
+		}
+	}
+	if from < 0 {
+		return
+	}
+	for _, r := range run[from:] {
+		if u := c.Messages[r.at]; !u.Unsent && !r.stopped {
+			m.Conv.MarkUnsent(convID, u.ID)
+			m.A.Log.Info("piko chat: a turn piko kept nothing of is kept as not sent", "conversation", convID, "session", c.PWCode.Session, "message", u.ID)
+		}
+	}
+}
+
+// endsAt: a session's history ends where the turn of piko's message prev
+// ended: prev is the history's last message of the person's but for the
+// turn's steers (messages of the person's before the turn's end, each
+// answered under its own id), what follows it answers prev or one of its
+// steers (its replyId, where it has one), and it closes with that turn's
+// end (a turn end, or the error or the mark of a stop that names the
+// turn), with nothing after that end but more of it. None of piko's
+// messages lost is in it. For prev "", the history is the whole session
+// (whole) and holds nothing.
+func endsAt(history []any, prev string, lost []string, whole bool) bool {
+	if prev == "" {
+		return whole && len(history) == 0
+	}
+	began := -1
+	for i, x := range history {
+		o := jsonv.Obj(x)
+		if jsonv.String(jsonv.Path(o, "kind")) != "user" {
+			continue
+		}
+		if id := jsonv.String(jsonv.Path(o, "messageId")); slices.Contains(lost, id) {
+			return false
+		} else if id == prev {
+			began = i
+		}
+	}
+	if began < 0 {
+		return false
+	}
+	ended := false
+	ours := map[string]bool{prev: true}
+	for _, x := range history[began+1:] {
+		o := jsonv.Obj(x)
+		kind := jsonv.String(jsonv.Path(o, "kind"))
+		if kind == "user" {
+			if ended {
+				// A later turn's message.
+				return false
+			}
+			// A steer of the turn.
+			ours[jsonv.String(jsonv.Path(o, "messageId"))] = true
+			continue
+		}
+		if r := jsonv.String(jsonv.Path(o, "replyId")); r != "" && !ours[r] {
+			return false
+		}
+		named := jsonv.String(jsonv.Path(o, "turnId")) != ""
+		switch {
+		case kind == "turn_end" || (named && (kind == "assistant" || kind == "error")):
+			ended = true
+		case ended:
+			// After the turn's end: a compaction, a note.
+			return false
+		}
+	}
+	return ended
+}
+
+// settleLostOnOpen is settleLost as the page opens the chat by its
+// streamed transcript, which brings no read of the session the Studio can
+// look at: where the chat's last turns may be lost (lostRun), the
+// session is read first (feedFrom at most), so the mark is made before the
+// page has the transcript and reads the chat's record again. A turn found
+// so while the session was idle is not read for again.
+func (m *Module) settleLostOnOpen(ctx context.Context, c *conversations.Conversation, client pwcode.Client) {
+	if c == nil || client == nil {
+		return
+	}
+	m.settleQueued(c.ID)
+	now := m.Conv.Get(c.ID)
+	if now == nil || now.PWCode == nil {
+		return
+	}
+	run, _, ok := lostRun(now)
+	key, seen := "", true
+	if ok {
+		key = c.ID + "\x00" + now.Messages[run[len(run)-1].at].ID
+		m.pw.mu.Lock()
+		seen = m.pw.lostRead[key]
+		m.pw.mu.Unlock()
+	}
+	// Steers not seen landing are read for too, unless a turn the Studio
+	// follows will say what became of them.
+	steers := m.Conv.HasPikoSteers(c.ID) && !m.following(c.ID)
+	if seen && !steers {
+		return
+	}
+	readAt := time.Now()
+	rctx, cancel := context.WithTimeout(ctx, feedFrom)
+	defer cancel()
+	d, err := pwcode.GetSession(rctx, client, now.PWCode.Session)
+	if err != nil {
+		return
+	}
+	m.settleLost(c.ID, d, readAt)
+	m.settleSteers(c.ID, d, readAt)
+	if key != "" && jsonv.String(jsonv.Path(d, "status")) == "idle" && !m.following(c.ID) {
+		m.pw.mu.Lock()
+		if m.pw.lostRead == nil || len(m.pw.lostRead) >= feedToldMax {
+			m.pw.lostRead = map[string]bool{}
+		}
+		m.pw.lostRead[key] = true
+		m.pw.mu.Unlock()
 	}
 }

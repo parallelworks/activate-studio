@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/live"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
@@ -75,6 +76,7 @@ func (s *Server) AttachNode(node *url.URL) {
 // NewWithApp makes the handler for an App made by the caller (main.go).
 func NewWithApp(cfg config.Config, log *slog.Logger, a *app.App, node *url.URL, front *auth.Front) *Server {
 	s := &Server{cfg: cfg, log: log, ported: http.NewServeMux(), static: newCompressCache(), front: front, App: a}
+	foldergate.Wait = func() foldergate.Waits { return foldergate.Waits(a.FolderWait()) }
 	go s.static.warm(cfg.WebDist)
 	if node != nil {
 		s.node = newProxy(node, log, front)
@@ -248,8 +250,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) string {
 	if _, pattern := s.ported.Handler(r); pattern != "" {
+		var f *foldergate.Refusal
+		if r, f = s.folderGate(r, pattern); f != nil {
+			foldergate.WriteRefusal(w, f)
+			return "folder-permissions"
+		}
 		s.ported.ServeHTTP(w, r)
 		return "go"
+	}
+	if _, f := s.folderGate(r, ""); f != nil {
+		foldergate.WriteRefusal(w, f)
+		return "folder-permissions"
 	}
 	if s.unported != nil {
 		if _, pattern := s.unported.Handler(r); pattern != "" {
@@ -408,4 +419,51 @@ func (r *recorder) Flush() {
 	if f, ok := r.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// folderGate is the answer to r while the shared library follows its
+// folders' permissions, nil where r goes on (foldergate), and r as it goes
+// on: marked, where its route is not built to read the shared library, so
+// that the place where its library becomes the shared one refuses it all
+// the same. pattern is the route r matched; "" for one no Go package
+// serves, which the table does not know and so refuses, except the web
+// app's own files.
+func (s *Server) folderGate(r *http.Request, pattern string) (*http.Request, *foldergate.Refusal) {
+	if !s.App.FolderGateOn() {
+		return r, nil
+	}
+	e, ok := foldergate.Routes[pattern]
+	if !ok {
+		if pattern == "" && !strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/v1/") && !strings.HasPrefix(r.URL.Path, "/internal/") {
+			return r, nil
+		}
+		e = foldergate.Unlisted
+	}
+	admin, _ := mainlib.AdminRequest(s.App, r)
+	if !admin && s.App.FolderState() == app.FoldersNotKnown {
+		// Not known whether the index in use follows the folders'
+		// permissions: the shared library is its administrators' alone.
+		if f := foldergate.DecideNotKnown(e, pattern, r); f != nil && !foldergate.KeepsOthers(e, r) {
+			return r, f
+		}
+		return r.WithContext(foldergate.Close(r.Context(), foldergate.NotKnownRefusal())), nil
+	}
+	if f := foldergate.Decide(true, e, pattern, r, admin); f != nil {
+		// A search over several libraries keeps the others: the shared
+		// library is left out where the request is closed.
+		if foldergate.KeepsOthers(e, r) {
+			return r.WithContext(foldergate.Close(r.Context(), f)), nil
+		}
+		return r, f
+	}
+	if c := foldergate.ClosedFor(e, admin); c != nil {
+		r = r.WithContext(foldergate.Close(r.Context(), c))
+	} else {
+		ctx := foldergate.Open(r.Context())
+		if foldergate.BuiltRead(e) {
+			ctx = foldergate.AsPerson(ctx)
+		}
+		r = r.WithContext(ctx)
+	}
+	return r, nil
 }

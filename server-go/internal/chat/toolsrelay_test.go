@@ -36,6 +36,7 @@ func relayPlatform(t *testing.T, host, key string) map[string]string {
 // platform, or where the Studio has no platform, it is not opened, and the
 // person is told why in plain words.
 func TestARelayGoesToTheStudiosPlatform(t *testing.T) {
+	platformFromCLI(t)
 	key := keyFor("platform.example")
 	m := parityModule(t, relayPlatform(t, "platform.example", key))
 	if h := m.pf.StudioHost(); h != "platform.example" {
@@ -83,6 +84,7 @@ func TestARelayGoesToTheStudiosPlatform(t *testing.T) {
 // a relay runs on the ACTIVATE credential the Studio works with. A request
 // that did not come over a relay is not theirs.
 func TestAStudioWithSignInOffHasOneViewer(t *testing.T) {
+	platformFromCLI(t)
 	key := keyFor("platform.example")
 	m := parityModule(t, relayPlatform(t, "platform.example", key))
 	m.Tools = goTools{m}
@@ -146,6 +148,7 @@ func TestAStudioWithSignInOffHasOneViewer(t *testing.T) {
 // relay too, at an address of their own; one the session proxy vouches for
 // keeps the Studio's address.
 func TestWhoGetsTheToolsOverARelay(t *testing.T) {
+	platformFromCLI(t)
 	key := keyFor("platform.example")
 	m := parityModule(t, relayPlatform(t, "platform.example", ""))
 	m.A.Cfg.Auth.JWKSURL = "https://platform.example/api/platform/keys"

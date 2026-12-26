@@ -68,7 +68,7 @@ func TestSearchWalksOnlyFoldersWithEntries(t *testing.T) {
 		if !list {
 			e.walkLists.unlisted.set(root, time.Now())
 		}
-		libs, _, err := reg.Scope([]string{"kb"}, libraries.ViewerOf(""), "kb")
+		libs, _, err := reg.Scope(context.Background(), []string{"kb"}, libraries.ViewerOf(""), "kb")
 		if err != nil || len(libs) != 1 {
 			t.Fatalf("scope: %v %v", libs, err)
 		}
@@ -271,7 +271,7 @@ func externalTextAfterTheCacheFills(t *testing.T, shard string, listed bool) {
 		if !list {
 			e.walkLists.unlisted.set(root, time.Now())
 		}
-		libs, _, err := reg.Scope([]string{"kb"}, libraries.ViewerOf(""), "kb")
+		libs, _, err := reg.Scope(context.Background(), []string{"kb"}, libraries.ViewerOf(""), "kb")
 		if err != nil || len(libs) != 1 {
 			t.Fatalf("scope: %v %v", libs, err)
 		}

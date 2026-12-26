@@ -576,6 +576,9 @@ export interface EntryDetails {
   /** False for a remote library's whole index before it is counted: files
    *  and dirs are from its connection test, size and types unknown. */
   counted?: boolean
+  /** Not counted, and nothing says how many files and folders it holds:
+   *  files and dirs are 0 then, not a count. */
+  unknown?: boolean
   ms: number
 }
 
@@ -790,7 +793,97 @@ export interface LibraryStats { id: string; label: string; site: string | null; 
  *  (GET /api/index/status; server/src/indexing.ts). */
 /** The sync's walk of the folder while it runs: folders read so far, and
  *  when it began. The total is not known until it ends. */
-export interface IndexScan { folders: number; since: string }
+/** A look for changes under way. Someone who does not administer the Studio,
+ *  while the shared library follows its folders' permissions, is told only
+ *  that one runs: no count, no time. */
+export interface IndexScan { folders: number | null; since: string | null }
+
+/** What a pass over the index found: how many of its folders let in someone
+ *  their own folder in the library does not (open), are kept to the Studio's
+ *  account (closed), or let in fewer than they could (narrowed). */
+export interface IndexAccessReport {
+  folders: number; open: number; closed: number; narrowed: number; unlisted?: number; examples?: string[]; modesOnly?: boolean
+  /** Folders of the library not everyone may open, and the first few with who may. */
+  restricted?: number; shut?: { path: string; users?: string[]; groups?: string[] }[]
+}
+export interface IndexAccess {
+  /** on: the choice saved. state: whether the index in use follows the
+   *  folders' permissions (a choice saved is in use from the next start);
+   *  unknown, why that is not known. restarts: the Studio restarts itself. */
+  state?: 'off' | 'on' | 'notKnown'; inUse?: boolean; unknown?: string; restarts?: boolean
+  on: boolean; why?: string; place?: string; tree: string; reached?: string; at?: string; by?: string; moved?: boolean; failed?: string; byHand?: boolean; rereading?: number; report?: IndexAccessReport
+  /** Not known: the trees it may concern, each closed to other accounts;
+   *  unread, the choice itself cannot be read. */
+  closed?: string[]; unread?: boolean
+  /** A choice made for another main folder: off for this one. */
+  other?: { root: string; tree?: string }
+  /** The launch asks for it (STUDIO_FOLDER_PERMISSIONS=required): off only
+   *  once an administrator turns it off. */
+  required?: boolean
+  /** Not known, as: the setting was on and is gone from the Studio's data
+   *  folder (lost); the library looks moved from movedFrom; the index's
+   *  place is not there (placeMissing); or the index is being built again
+   *  whole (rebuild). canTurnOn: it can be turned on all the same. */
+  lost?: boolean; movedFrom?: string; placeMissing?: boolean; rebuild?: boolean; canTurnOn?: boolean
+  /** Records of this library at this INDEX_BASE's path and main folder on
+   *  another disk, with no choice here: a warning each, first, which a
+   *  choice of off ends (keepIndexAccessOff). */
+  diskGone?: string[]
+  /** A start with no notes of the index's databases is looking in every
+   *  one for what GUFI's rollup writes; only administrators open the
+   *  library until it is done. */
+  looking?: string
+  /** An index turned off whose place is not there now: removed once it is. */
+  awaited?: string
+  /** Where there is a choice: why its second record, outside the Studio's
+   *  data, could not be read or written again at start. The choice still
+   *  decides; this is for the administrator to put right. */
+  recordWhy?: string
+  /** While it is on: why people's own accounts have no GUFI to run on the
+   *  index; and what the read as the administrator who turned it on said
+   *  once its tree was in use, where it failed. Neither closes anything. */
+  gufi?: string; inUseCheck?: string
+  /** That read waits for the own ACTIVATE key of the administrator named,
+   *  which comes back with their next request after a restart. */
+  inUseWaits?: string
+  /** The one it waits for is the administrator asking; inUseReading, their
+   *  key is back and the read runs now, as the one named. */
+  inUseWaitsYou?: boolean; inUseReading?: string
+  /** A change of the setting is being built: what was chosen. It is saved,
+   *  and in use from the next start, once it is built. */
+  changing?: 'on' | 'off'
+  /** Records of this library made for another INDEX_BASE: they decide
+   *  nothing here, and are lines for the administrator. */
+  elsewhere?: string[] }
+export interface IndexAccessCheck {
+  place?: string; tree: string; reached?: string; report?: IndexAccessReport; /** Bytes of the index in use. */ size?: number
+  /** The place's file system, and where it is mounted; goes, where that
+   *  disk goes with the container or the machine, what that means. */
+  fileSystem?: string; goes?: string
+  /** The bytes of the copy of GUFI every account runs, made beside the
+   *  tree, counted in size. */
+  gufiCopy?: number
+  /** Why the setting's record outside the Studio's data cannot be written:
+   *  turning it on is refused then. */
+  recordWhy?: string
+  /** The moved check: folders that keep some accounts out in the tree the
+   *  choice names and in the library now, and, where the first is above 0
+   *  and the second 0, the sentence that says so: building it again then
+   *  needs a second yes. */
+  closedBefore?: number; closedNow?: number; opens?: string
+  /** Files narrower than their folder, in that tree and in the library now. */
+  narrowBefore?: number; narrowNow?: number
+  /** INDEX_BASE is on a disk of its own and the launch does not require
+   *  the setting: what a start without that disk does. Turning it on then
+   *  needs a second yes. */
+  mount?: string
+  /** Why the administrator cannot read the library as themselves. */
+  readCheck?: string
+  /** Why the Studio's GUFI programs, their folders or their loader could
+   *  be changed by another account: it is not turned on then. */
+  gufiWhy?: string
+}
+export interface IndexAccessRecheck { state: 'off' | 'on' | 'notKnown'; why?: string; restarts?: boolean }
 
 export interface IndexStatus {
   /** The sync's walk of the folder, while it runs. */
@@ -900,8 +993,9 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   if (!res.ok) {
     // The server's own sentence where it gave one, such as why a search's
     // text cannot be read.
-    const body = await res.json().catch(() => null) as { error?: string } | null
-    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status })
+    const body = await res.json().catch(() => null) as { error?: string; folderPermissions?: boolean } | null
+    // folderPermissions: refused by the shared library's folder permissions.
+    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status, folderPermissions: body?.folderPermissions === true })
   }
   return res.json() as Promise<T>
 }
@@ -1276,6 +1370,20 @@ export const api = {
     postJson<{ models: string[] }>('/api/embed/endpoint/models', body, true),
   testEmbedEndpoint: (body: { baseUrl: string; key?: string; model?: string }) =>
     postJson<{ ok: boolean; model: string; dims: number; inputLimit?: EmbedInputLimit }>('/api/embed/endpoint/test', body, true),
+  /** Whether the main library's index takes its folders' permissions; administrators only. */
+  indexAccess: () => getJson<IndexAccess>('/api/index/access'),
+  checkIndexAccess: (place: string) => postJson<{ check: IndexAccessCheck }>('/api/index/access', { on: true, place }),
+  setIndexAccess: (on: boolean, place: string, confirmMount = false) => postJson<{ job: IndexJob | null; moves: boolean; restarts: boolean }>('/api/index/access', confirmMount ? { on, place, confirm: true, confirmMount: true } : { on, place, confirm: true }),
+  removeOtherIndexAccess: () => postJson<IndexAccess>('/api/index/access', { removeOther: true }),
+  /** Saves a choice of off where diskGone warns: it ends the warning and
+   *  touches nothing the record names. */
+  keepIndexAccessOff: () => postJson<IndexAccess>('/api/index/access', { keepOff: true }),
+  /** The read once the index is in use, again, as the administrator asking. */
+  readIndexAccessAgain: () => postJson<IndexAccess>('/api/index/access', { readAgain: true }),
+  /** What building it again for the library where it is now would do, as checkIndexAccess. */
+  checkMovedIndexAccess: () => postJson<{ from: string; check: IndexAccessCheck }>('/api/index/access', { moved: true }),
+  movedIndexAccess: (confirmOpens = false) => postJson<{ job: IndexJob | null; moves: boolean; restarts: boolean }>('/api/index/access', confirmOpens ? { moved: true, confirm: true, confirmOpens: true } : { moved: true, confirm: true }),
+  recheckIndexAccess: () => postJson<{ recheck: IndexAccessRecheck }>('/api/index/access', { recheck: true }),
   moveIndex: (path: string) => postJson<{ moved: boolean; restarting: boolean; note?: string; job?: IndexJob }>('/api/index/location', { path }),
 
   // In All mode the folder's prefix names its library, and a library's top
@@ -1492,6 +1600,8 @@ export interface UpdatesStatus {
    *  replaced, which Roll back downloads again (size: the download, null
    *  when the release is not known here). */
   previous: { version: string; size?: number | null } | null
+  /** `error` is why Roll back failed. */
+  rollbackFailed?: boolean
   /** The last update changed the app's own window, which reopening runs. */
   reopen?: boolean
   /** A hosted deployment that updates itself (docs/DEPLOY.md): no window to reopen. */
@@ -1658,14 +1768,27 @@ export interface IndexJob {
 // longer cache and refreshes in the background; this only stops the
 // client asking three times for one answer.
 export interface ModelsResponse {
-  models: { id: string; name?: string; callable?: boolean; [k: string]: unknown }[]
+  /** notAnswering: a model listed before whose list, or whose session's
+   *  part of it, cannot be read now; kept, and a message to it still sent. */
+  models: { id: string; name?: string; callable?: boolean; notAnswering?: boolean; [k: string]: unknown }[]
   impaired?: { id: string; locked: boolean; reason?: string; unlock_url: string | null }[]
   unreachableSessions?: unknown[]
+  /** The gateway's or the endpoint's list could not be read (why): the
+   *  models are not a list of what is offered. */
+  partial?: string
   error?: string
   /** 'credential': nothing is listed since there is no account to list with. */
   kind?: string
   credential?: string
 }
+/** The mark the listing puts on the id and the name of a model whose
+ *  provider refused the Studio's test request. The server takes it off a
+ *  message's model; the model is the same one. */
+const AVAILABILITY_MARK = / \[(locked|unavailable)\]$/
+/** A model's id without its mark. */
+export const unmarkedModelId = (id: string): string => id.replace(AVAILABILITY_MARK, '')
+/** The mark on a model's id (" [unavailable]"), or ''. */
+export const availabilityMark = (id: string): string => AVAILABILITY_MARK.exec(id)?.[0] ?? ''
 const MODELS_REUSE_MS = 15_000
 let modelsAt = 0
 let modelsLast: ModelsResponse | null = null

@@ -8,14 +8,24 @@ import { type RefObject, useEffect, useRef } from 'react'
 export function useTakeHandedBack(
   view: RefObject<SessionViewHandle | null>,
   composer: { handedBack: number; handedBackShown: boolean; dropShownHandedBack: () => void },
-  { shown = true, holdsImages = false }: { shown?: boolean; holdsImages?: boolean } = {},
+  { shown = true, holdsImages = false, hold = false, letGo }: {
+    shown?: boolean
+    holdsImages?: boolean
+    /** A message a stop gave back waits, not taken, while the chat is asked
+     *  whether it keeps it (stoppedTurns.ts, useStopHold). */
+    hold?: boolean
+    /** The chat keeps it: the next take lets go of it (useKeptRecall), and
+     *  only what else waits comes back. */
+    letGo?: () => void
+  } = {},
 ) {
-  const latest = useRef({ composer, holdsImages })
-  latest.current = { composer, holdsImages }
+  const latest = useRef({ composer, holdsImages, letGo })
+  latest.current = { composer, holdsImages, letGo }
   const handedBack = shown ? composer.handedBack : 0
+  const letting = !!letGo
   useEffect(() => {
     const current = view.current
-    if (handedBack === 0 || !current) return
+    if (handedBack === 0 || !current || hold) return
     // A failed turn's message still drawn where it was sent stands in the
     // chat as sent: the box stays empty, and it is let go (it stays in the
     // chat and behind ↑). Only one not shown comes back into the box; what
@@ -25,6 +35,7 @@ export function useTakeHandedBack(
       dropShownHandedBack()
       return
     }
+    latest.current.letGo?.()
     void current.recall()
-  }, [view, handedBack])
+  }, [view, handedBack, hold, letting])
 }

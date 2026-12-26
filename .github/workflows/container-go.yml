@@ -67,7 +67,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/in"
-          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/in" \
+          # gh_download: tried again where GitHub fails for a moment; plain gh
+          # in a release from before it.
+          if [ -f deploy/common/download.sh ]; then . deploy/common/download.sh; else gh_download() { gh "$@"; }; fi
+          gh_download release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/in" \
             --pattern activate-studio-linux-x86_64.tar.gz --pattern activate-studio-linux-x86_64.tar.gz.sha256
           (cd "$RUNNER_TEMP/in" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
 
@@ -151,7 +154,7 @@ jobs:
       attestations: write
     steps:
       # Audit, not block, as in container.yaml's push job. It runs no build code.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 

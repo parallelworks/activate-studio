@@ -53,6 +53,10 @@ export interface EngineInfo {
    *  gone, off nor refused. A chat of piko's stays with it, and the page
    *  asks again by itself until it answers. */
   stalled?: boolean
+  /** piko is this Studio's on an endpoint of its own (no ACTIVATE sign-in
+   *  here), answering or not: the menu keeps it, greyed with the reason
+   *  where it does not answer now. */
+  onEndpoint?: boolean
   /** Where the reason is that pw code runs on another ACTIVATE platform. */
   platform?: PWCodePlatform | null
   toolsDown?: string | null

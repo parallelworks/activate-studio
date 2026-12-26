@@ -87,6 +87,27 @@ func (m *Module) libraryHas(c context.Context, lib libraries.Library, rel string
 	return err == nil, nil
 }
 
+// viewerHas is libraryHas as the viewer in r may know it: while the shared
+// library follows its folders' permissions, whether their own account may
+// open rel there (kb.SharedHas), so a file they may not open answers as one
+// that is not there; every other library, and the shared one with the
+// setting off, as libraryHas.
+func (m *Module) viewerHas(r *http.Request, lib libraries.Library, rel string, ctx ToolCtx) (bool, error) {
+	if lib.Primary && m.foldersOn() {
+		// The second line: a call the tool table let through wrongly is
+		// refused here all the same.
+		if err := m.mainGate(r); err != nil {
+			return false, err
+		}
+		has, down := kb.SharedHas(r, lib.Label, rel)
+		if down {
+			return false, errors.New(lib.Label + " could not be read as you just now")
+		}
+		return has, nil
+	}
+	return m.libraryHas(r.Context(), lib, rel, ctx)
+}
+
 // viewerLibraries is the libraries a file with no library named is looked
 // for in: the chat's, as this viewer has them.
 func (m *Module) viewerLibraries(ctx ToolCtx) []libraries.Library {
@@ -103,12 +124,13 @@ func (m *Module) viewerLibraries(ctx ToolCtx) []libraries.Library {
 func (m *Module) findForViewer(r *http.Request, rel, named string, ctx ToolCtx) (viewerFound, error) {
 	c, cancel := context.WithTimeout(r.Context(), checkWait)
 	defer cancel()
+	rc := r.WithContext(c)
 	if named != "" {
 		lib, err := m.namedLibrary(named, ctx)
 		if err != nil {
 			return viewerFound{}, err
 		}
-		has, err := m.libraryHas(c, lib, rel, ctx)
+		has, err := m.viewerHas(rc, lib, rel, ctx)
 		switch {
 		case err != nil:
 			return viewerFound{answer: "Could not check " + rel + " in " + lib.Label + ": " + strings.TrimRight(err.Error(), ". ") + ". Say that it cannot be shown now; do not show it.", summary: "could not be checked"}, nil
@@ -129,7 +151,7 @@ func (m *Module) findForViewer(r *http.Request, rel, named string, ctx ToolCtx) 
 	answers := make(chan reply, len(libs))
 	for i, l := range libs {
 		go func(i int, l libraries.Library) {
-			h, err := m.libraryHas(c, l, rel, ctx)
+			h, err := m.viewerHas(rc, l, rel, ctx)
 			answers <- reply{i, h, err}
 		}(i, l)
 	}

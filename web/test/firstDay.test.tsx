@@ -176,6 +176,19 @@ describe('a new chat with no account for models', () => {
   })
 })
 
+describe('an endpoint saved with no key that asks for one', () => {
+  it("says no key was sent, and its button opens the endpoint's row", async () => {
+    const NONE_SENT = '127.0.0.1:7791 asks for a key, and none was sent. Type its key in Settings, Accounts and save again.'
+    models = { models: [], unreachableSessions: [], error: NONE_SENT }
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    await draw(<ChatView active />, 'one')
+    expect(await screen.findByText(NONE_SENT, {}, { timeout: 5000 })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Accounts' }))
+    expect(location.hash).toBe('#view=settings:accounts?open=endpoint')
+    location.hash = ''
+  })
+})
+
 describe('Settings, Accounts before signing in', () => {
   it('asks for ACTIVATE first in the strict posture, with its row open', async () => {
     await draw(<AccountsSection />, 'strict')

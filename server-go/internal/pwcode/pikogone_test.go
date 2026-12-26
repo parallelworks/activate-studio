@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode/pwcodetest"
 )
 
@@ -73,5 +74,30 @@ func TestTheAccountsDaemonWithPWGoneSaysSoAndStartsOnceItIsBack(t *testing.T) {
 	}()
 	if _, err := s.EnsureDaemon(context.Background()); err != nil {
 		t.Fatalf("pw back: %v", err)
+	}
+}
+
+// pw gone while the Studio's own daemon still runs and the account's does
+// not: the sessions are the own one's, as with pw there, not PikoGone for
+// the whole list (the account's is passed over as one not reached).
+func TestTheOwnDaemonsSessionsAreListedWithPWGoneAndTheAccountsDown(t *testing.T) {
+	ctx := context.Background()
+	b := newTwoDaemons(t, "")
+	b.begin(t)
+	if _, err := b.s.EnsureOwn(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CreateSession(ctx, b.s.Own(), jsonv.NewObject("workspace", "/w")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(b.state, "pw", "code-"+HostKey()+".sock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(b.s.p.Getenv("PW_CLI")); err != nil {
+		t.Fatal(err)
+	}
+	list, err := ListSessions(ctx, b.s.Local())
+	if err != nil || len(jsonv.Arr(list)) != 1 {
+		t.Fatalf("listed %v, %v", list, err)
 	}
 }

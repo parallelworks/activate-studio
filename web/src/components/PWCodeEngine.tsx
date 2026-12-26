@@ -183,7 +183,7 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   // Without ACTIVATE there is no pw code; signing in is under Settings,
   // Accounts.
   const cfg = useAppConfig()
-  const none = !!info && !info.pwcode && !info.stalled && (needsActivate(info.reason) || (cfg.loaded && !hasActivate(cfg)))
+  const none = !!info && !info.pwcode && !info.stalled && !info.onEndpoint && (needsActivate(info.reason) || (cfg.loaded && !hasActivate(cfg)))
   // A sign-in made outside the Studio, learned here first: Code and the
   // Library's New pw code chat here show with it. One after which pw code
   // still cannot answer says another reason than the sign-in.
@@ -195,8 +195,9 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   // way on.
   const here = !!session.session && !session.continued && !session.relay
   // piko that only stalls stays in the menu, greyed with why, on a Studio
-  // with no ACTIVATE sign-in too (piko on an endpoint).
-  const pwcode = !!info && ((info.current === 'pwcode' && here) || (!none && (info.pwcode || !!info.stalled || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url)))
+  // with no ACTIVATE sign-in too, and so does piko on an endpoint of its
+  // own that cannot answer now (its daemon did not start, say).
+  const pwcode = !!info && ((info.current === 'pwcode' && here) || (!none && (info.pwcode || !!info.stalled || !!info.onEndpoint || hasActivate(cfg) || info.setting === 'pwcode' || !!session.url)))
   // piko where it cannot answer yet, greyed with its next step (pikoOffer.ts).
   const offer = usePikoOffer()
   const offerRow = !pwcode && offered(offer) ? offer : null

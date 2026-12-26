@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
@@ -79,6 +80,11 @@ func mainLibraryWritable(r *http.Request) error {
 	if kb.Default == nil {
 		return errNotHere
 	}
+	// Where r may not reach the shared library, it is not written to: the
+	// second line, for every place that asks this before it writes there.
+	if err := foldergate.Require(reqCtx(r), kb.Default.A.FolderGateOn()); err != nil {
+		return &toolError{err.Error()}
+	}
 	lib, ok, err := kb.Default.Libs.Get("")
 	if err != nil {
 		return &toolError{err.Error()}
@@ -98,6 +104,10 @@ func mainLibraryWritable(r *http.Request) error {
 func mainLibraryAddable(r *http.Request) error {
 	if kb.Default == nil {
 		return errNotHere
+	}
+	// As mainLibraryWritable: nothing is added where r may not reach it.
+	if err := foldergate.Require(reqCtx(r), kb.Default.A.FolderGateOn()); err != nil {
+		return &toolError{err.Error()}
 	}
 	lib, ok, err := kb.Default.Libs.Get("")
 	if err != nil {
@@ -122,7 +132,7 @@ func folderArg(s string) string {
 }
 
 // ensureFolder makes the destination folder when it is missing.
-func (m *Module) ensureFolder(dest string) error {
+func (m *Module) ensureFolder(r *http.Request, dest string) error {
 	if dest == "" {
 		return nil
 	}
@@ -131,7 +141,7 @@ func (m *Module) ensureFolder(dest string) error {
 			return &toolError{"not writable: " + part + " is excluded"}
 		}
 	}
-	abs, err := kb.Resolve(dest, m.A.Cfg.KBRoot)
+	abs, err := kb.ResolveShared(reqCtx(r), m.foldersOn(), dest, m.A.Cfg.KBRoot)
 	if err != nil {
 		return &toolError{err.Error()}
 	}
@@ -225,22 +235,22 @@ func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx Tool
 	}
 	o := &kb.Outcome{}
 	if name != "" && dest == parent {
-		ren, err := files.Rename(paths[0], name)
+		ren, err := files.Rename(r.Context(), paths[0], name)
 		if err != nil {
 			return &Outcome{Result: "Could not rename " + paths[0] + ": " + err.Error(), Summary: "error", Failed: true}, nil
 		}
 		o = ren
 	} else {
-		if err := m.ensureFolder(dest); err != nil {
+		if err := m.ensureFolder(r, dest); err != nil {
 			return nil, err
 		}
-		mv, err := files.Move(paths, dest, nil)
+		mv, err := files.Move(r.Context(), paths, dest, nil)
 		if err != nil {
 			return &Outcome{Result: "Could not move: " + err.Error(), Summary: "error", Failed: true}, nil
 		}
 		o = mv
 		if name != "" && len(mv.Moved) == 1 {
-			ren, err := files.Rename(mv.Moved[0].To, name)
+			ren, err := files.Rename(r.Context(), mv.Moved[0].To, name)
 			if err != nil {
 				mv.Skipped = append(mv.Skipped, kb.Skipped{Path: mv.Moved[0].To, Reason: "moved, but not renamed: " + err.Error()})
 			} else if len(ren.Moved) == 1 {
@@ -323,10 +333,10 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 	if p.space {
 		return m.copyInSpace(r, tctx, p, paths, dest)
 	}
-	if err := m.ensureFolder(dest); err != nil {
+	if err := m.ensureFolder(r, dest); err != nil {
 		return nil, err
 	}
-	o, err := kb.Default.Files.Copy(paths, dest, nil)
+	o, err := kb.Default.Files.Copy(r.Context(), paths, dest, nil)
 	if err != nil {
 		return &Outcome{Result: "Could not copy: " + err.Error(), Summary: "error", Failed: true}, nil
 	}
@@ -379,7 +389,10 @@ func (m *Module) toolDeleteKBFiles(r *http.Request, args map[string]any, _ ToolC
 			}
 		}
 	}
-	d := kb.Default.Files.DeletePaths(paths, nil)
+	d, err := kb.Default.Files.DeletePaths(r.Context(), paths, nil)
+	if err != nil {
+		return nil, err
+	}
 	mainlib.Changed(m.A.Log, r, "delete", d.Deleted...)
 	o := &kb.Outcome{Roots: d.Roots, RootDB: d.RootDB}
 	lines := make([]string, 0, len(d.Deleted)+len(d.Skipped))
@@ -557,7 +570,11 @@ func (m *Module) runKBTool(r *http.Request, name string, args *jsonobj.Object) (
 		}
 		return out
 	}()}
-	o, err := exec(m, req, in, ToolCtx{})
+	if refused := m.folderRefusal(req, name, in, ToolCtx{}, false, false); refused != nil {
+		return refused.Result, true
+	}
+	req, tctx := m.folderMark(req, name, ToolCtx{}, false, false)
+	o, err := exec(m, req, in, tctx)
 	if err != nil {
 		return "Tool error: " + err.Error(), true
 	}

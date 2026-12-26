@@ -36,7 +36,7 @@ const ExportDir = "chat-sessions"
 
 // NoReplyNote is NO_REPLY_NOTE.
 // NotSentNote is what a message of the person's that was not sent says,
-// once messages came after it.
+// once messages came after it, or where it waited in the chat's queue.
 const NotSentNote = "This message was not sent. Retry sends it again at the end of the chat."
 
 const NoReplyNote = "No reply was saved for this message. It was stopped or interrupted, for example by a restart of the Studio, before the assistant answered."
@@ -49,7 +49,9 @@ type Hooks struct {
 
 // Store is the module's state.
 type Store struct {
-	file   string
+	file string
+	// kept is endpoints.go's file beside it: what an older version drops.
+	kept   string
 	kbRoot string
 	hooks  Hooks
 	now    func() time.Time
@@ -59,11 +61,19 @@ type Store struct {
 	stamp string
 
 	writeMu sync.Mutex
+	// keptWritten is the kept file's content as last written or read.
+	keptWritten []byte
 	// writes counts the chats file's writes (under writeMu), for tests.
 	writes int
 
 	answering map[string]int
 	steers    map[string][]Steer
+	// refused is the steers a chat's reply refused as too long for its
+	// model: the page sends them after the reply, else they are kept.
+	refused map[string][]Steer
+	// pikoSteers is the chats' steers piko took and the Studio has not
+	// seen landing (pikosteers.go), nil until read.
+	pikoSteers map[string][]PikoSteer
 }
 
 // Steer is a message sent while a reply runs.
@@ -76,8 +86,8 @@ type Steer struct {
 
 // New is the store of indexBase's conversations.json.
 func New(indexBase, kbRoot string, hooks Hooks) *Store {
-	s := &Store{file: filepath.Join(indexBase, "conversations.json"), kbRoot: kbRoot, hooks: hooks, now: time.Now,
-		answering: map[string]int{}, steers: map[string][]Steer{}}
+	s := &Store{file: filepath.Join(indexBase, "conversations.json"), kept: filepath.Join(indexBase, keptName), kbRoot: kbRoot, hooks: hooks, now: time.Now,
+		answering: map[string]int{}, steers: map[string][]Steer{}, refused: map[string][]Steer{}}
 	s.close()
 	return s
 }
@@ -90,7 +100,8 @@ const private = 0o600
 // write of its own that was cut short, back to the Studio's account.
 func (s *Store) close() {
 	left, _ := filepath.Glob(s.file + ".*.tmp")
-	for _, f := range append(left, s.file) {
+	keptLeft, _ := filepath.Glob(s.kept + ".*.tmp")
+	for _, f := range append(append(left, keptLeft...), s.file, s.kept) {
 		st, err := os.Lstat(f)
 		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&^private == 0 {
 			continue
@@ -123,7 +134,17 @@ func (s *Store) load() []*Conversation {
 	b, err := os.ReadFile(s.file)
 	var all []*Conversation
 	if err == nil && json.Unmarshal(b, &all) == nil {
+		// What an older version dropped from the links is put back before
+		// anything writes the file again from them.
+		s.restoreKept(all)
 		s.all = all
+		// Kept from the first read on, not only from a chat's write: a
+		// roll back before any write would leave nothing to restore from.
+		if slices.ContainsFunc(all, func(c *Conversation) bool { return keepable(c.PWCode) }) {
+			s.writeMu.Lock()
+			s.writeKept()
+			s.writeMu.Unlock()
+		}
 	} else if s.all == nil || err == nil {
 		// an unreadable file is no conversations, as JSON.parse failing
 		// is; a file gone after a read keeps what is in memory
@@ -161,6 +182,7 @@ func (s *Store) persist() {
 	if os.Rename(tmp, s.file) == nil {
 		s.stamp = st
 		s.writes++
+		s.writeKept()
 	}
 }
 
@@ -245,7 +267,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 				// Sent again (a Retry in its place): it may get there now.
 				changed := false
 				if m.Unsent {
-					m.Unsent, m.UnsentIn, m.SentAgainAs, m.Dismissed, changed = false, "", "", false, true
+					m.Unsent, m.UnsentIn, m.SentAgainAs, m.Dismissed, m.Refused, m.RefusedInstall, m.Queued, changed = false, "", "", false, "", false, false, true
 				}
 				// Edited before anything answered it: its words are the
 				// ones sent now, in its place.
@@ -264,6 +286,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 	if id == "" {
 		id = UUID()
 	}
+	parentID = dropQueued(c, content, attachments)(parentID)
 	// A Retry at the end of the chat of a message that was not sent: that
 	// message stays where it was, as history, and names its copy.
 	for i := range c.Messages {
@@ -278,6 +301,77 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 	}
 	c.UpdatedAt = now
 	s.persist()
+}
+
+// RetriedAs keeps that the message of the person's id was sent again as
+// the message as, at the end of the chat, by its Retry: it is marked as
+// not sent with its copy named (SentAgainAs), as a message not sent whose
+// Retry sent it at the end is, so the chat, its copies and the model have
+// the copy alone. Only a message with the copy's words and attachments
+// that no reply answers is marked: a failed reply's steps (parts, with no
+// words) answer it, and it stays with them, a tool may have changed a
+// file. Where the message names a copy the chat holds, the Retry was of
+// that copy (a copy's own Retry names the first message): the names are
+// followed to the last.
+func (s *Store) RetriedAs(conversationID, id, as string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return
+	}
+	at := func(id string) int {
+		return slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == id && m.Role == "user" })
+	}
+	i, j := at(id), at(as)
+	for n := 0; i >= 0 && n < len(c.Messages); n++ {
+		next := c.Messages[i].SentAgainAs
+		k := at(next)
+		if next == "" || k < 0 || k == j {
+			break
+		}
+		i, id = k, next
+	}
+	if i < 0 || j < 0 || i == j {
+		return
+	}
+	m, copied := &c.Messages[i], c.Messages[j]
+	replied := slices.ContainsFunc(c.Messages, func(x Message) bool {
+		return x.Role == "assistant" && x.ParentID != nil && *x.ParentID == id && (x.Text() != "" || len(x.Parts) > 0)
+	})
+	if replied || m.SentAgainAs == as || m.Text() != copied.Text() || !sameAttachments(m.Attachments, copied.Attachments) {
+		return
+	}
+	m.Unsent, m.SentAgainAs, m.Queued = true, as, false
+	s.persist()
+}
+
+// dropQueued takes out of c the first message kept as not sent from the
+// chat's queue (Queued) with these words and files: the page sent it after
+// all (it was on another chat as the reply ended), or its Retry did, so it
+// stands once, where it was sent. What hung under it hangs under its
+// parent. It answers the parent to use for one that named it.
+func dropQueued(c *Conversation, content string, attachments json.RawMessage) func(*string) *string {
+	i := slices.IndexFunc(c.Messages, func(m Message) bool {
+		return m.Role == "user" && m.Unsent && m.Queued && m.SentAgainAs == "" &&
+			strings.TrimSpace(m.Text()) == strings.TrimSpace(content) && sameAttachments(m.Attachments, attachments)
+	})
+	if i < 0 {
+		return func(p *string) *string { return p }
+	}
+	gone, up := c.Messages[i].ID, c.Messages[i].ParentID
+	lift := func(p *string) *string {
+		if p != nil && *p == gone {
+			return up
+		}
+		return p
+	}
+	c.Messages = slices.Delete(c.Messages, i, i+1)
+	for j := range c.Messages {
+		c.Messages[j].ParentID = lift(c.Messages[j].ParentID)
+	}
+	c.ActiveBranchID = lift(c.ActiveBranchID)
+	return lift
 }
 
 // answered reports whether a message hangs under the message id.
@@ -305,6 +399,33 @@ func sameAttachments(a, b json.RawMessage) bool {
 // code it was for. It stays in the chat, to be sent again.
 func (s *Store) MarkUnsent(conversationID, messageID string) {
 	s.MarkUnsentIn(conversationID, messageID, messageID)
+}
+
+// MarkUnsentOnce is MarkUnsent for a copy of a message that may have a
+// card already: an earlier message not sent with the same words and
+// attachments is named sent again as this one, so the chat offers one.
+func (s *Store) MarkUnsentOnce(conversationID, messageID string) {
+	s.MarkUnsent(conversationID, messageID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil {
+		return
+	}
+	i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" && m.Unsent })
+	if i < 0 {
+		return
+	}
+	own := c.Messages[i]
+	changed := false
+	for j := range c.Messages[:i] {
+		if m := &c.Messages[j]; m.Role == "user" && m.Unsent && m.SentAgainAs == "" && !m.Dismissed && m.Text() == own.Text() && sameAttachments(m.Attachments, own.Attachments) {
+			m.SentAgainAs, changed = messageID, true
+		}
+	}
+	if changed {
+		s.persist()
+	}
 }
 
 // DismissUnsent puts away a message of the person's that was not sent:
@@ -343,6 +464,23 @@ func (s *Store) MarkUnsentIn(conversationID, messageID, turn string) {
 	}
 	if i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" }); i >= 0 && (!c.Messages[i].Unsent || c.Messages[i].UnsentIn != turn) {
 		c.Messages[i].Unsent, c.Messages[i].UnsentIn = true, turn
+		s.persist()
+	}
+}
+
+// MarkRefused keeps why the Studio refused the turn a message not sent
+// began (what the page was told), and whether the way on is Install piko,
+// for the message to say again on read (WithUnanswered).
+func (s *Store) MarkRefused(conversationID, messageID, why string, install bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil || messageID == "" {
+		return
+	}
+	install = install && why != ""
+	if i := slices.IndexFunc(c.Messages, func(m Message) bool { return m.ID == messageID && m.Role == "user" && m.Unsent }); i >= 0 && (c.Messages[i].Refused != why || c.Messages[i].RefusedInstall != install) {
+		c.Messages[i].Refused, c.Messages[i].RefusedInstall = why, install
 		s.persist()
 	}
 }
@@ -591,17 +729,61 @@ func (s *Store) BeginAnswer(conversationID string) func() {
 			} else {
 				delete(s.answering, conversationID)
 				delete(s.steers, conversationID)
+				delete(s.refused, conversationID)
 			}
 		})
 	}
 }
 
-// WithdrawSteer takes back a steer the reply has not taken in.
+// WithdrawSteer takes back a steer the reply has not taken in, or one it
+// refused.
 func (s *Store) WithdrawSteer(conversationID, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, queue := range []map[string][]Steer{s.steers, s.refused} {
+		list := queue[conversationID]
+		if i := slices.IndexFunc(list, func(x Steer) bool { return x.ID == id }); i >= 0 {
+			queue[conversationID] = slices.Delete(slices.Clone(list), i, i+1)
+			return true
+		}
+	}
+	return false
+}
+
+// RefuseSteer keeps a steer the reply refused, until the reply's end.
+func (s *Store) RefuseSteer(conversationID string, steer Steer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refused[conversationID] = append(s.refused[conversationID], steer)
+}
+
+// TakeRefusedSteers is, as a reply that refused a steer ends, those it
+// refused that were not taken back, then those still in the chat's queue
+// (the reply takes none after one it refused): taken, for the caller to
+// keep. Nil where it refused none.
+func (s *Store) TakeRefusedSteers(conversationID string) []Steer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := s.refused[conversationID]
+	delete(s.refused, conversationID)
+	if len(list) == 0 {
+		return nil
+	}
+	if s.answering[conversationID] <= 1 {
+		list = append(list, s.steers[conversationID]...)
+		delete(s.steers, conversationID)
+	}
+	return list
+}
+
+// WithdrawSteerText takes a steer with these words out of the chat's
+// queue (the first, where several have them): the session's view passed
+// it on to piko itself.
+func (s *Store) WithdrawSteerText(conversationID, text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	list := s.steers[conversationID]
-	i := slices.IndexFunc(list, func(x Steer) bool { return x.ID == id })
+	i := slices.IndexFunc(list, func(x Steer) bool { return strings.TrimSpace(x.Text) == strings.TrimSpace(text) })
 	if i < 0 {
 		return false
 	}
@@ -638,6 +820,23 @@ func (s *Store) TakeSteers(conversationID string) []Steer {
 	return list
 }
 
+// TakeLeftSteers is the chat's queue of steers as its last answer ends
+// (the caller's own, still counted): taken, for the caller to keep. While
+// another answer runs, the queue is that one's, and nothing is taken.
+func (s *Store) TakeLeftSteers(conversationID string) []Steer {
+	if conversationID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answering[conversationID] > 1 {
+		return nil
+	}
+	list := s.steers[conversationID]
+	delete(s.steers, conversationID)
+	return list
+}
+
 // Answering says a reply is being written in the conversation.
 func (s *Store) Answering(id string) bool { return s.isAnswering(id) }
 
@@ -652,28 +851,68 @@ func (s *Store) isAnswering(id string) bool {
 // WithUnanswered is withUnanswered(c): a message of the person's that
 // nothing answered says so (NoReplyNote). In a chat the Studio answers, one
 // that was not sent says so too, with the Retry that sends it at the end
-// of the chat (NotSentNote), once messages came after it; one sent again
+// of the chat (NotSentNote), once messages came after it or where it
+// waited in the chat's queue (Queued); one sent again
 // so is marked NotSent, with no error: its copy at the end is the one that
-// counts.
+// counts. One the Studio refused before it kept its turn, with nothing
+// after it, says why (Refused) in place of NoReplyNote, flagged Install
+// where the way on is Install piko.
 func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	if s.isAnswering(c.ID) {
-		return c
+		return withoutSentAgain(c, c)
 	}
+	return withoutSentAgain(c, s.withUnanswered(c))
+}
+
+// withoutSentAgain is d, read from c, less the messages of the person's not
+// sent whose copy c holds (sentAgain) and what answers them: the chat shows
+// the copy, where its Retry sent it, and every other message where it was.
+// The record keeps them. A piko chat's session view needs none of them: its
+// Not sent cards leave them out too.
+func withoutSentAgain(c, d *Conversation) *Conversation {
+	out := againOut(c)
+	if len(out) == 0 {
+		return d
+	}
+	if d == c {
+		d = c.Clone()
+	}
+	d.Messages = slices.DeleteFunc(d.Messages, func(m Message) bool { return out[m.ID] })
+	return d
+}
+
+func (s *Store) withUnanswered(c *Conversation) *Conversation {
 	parents := map[string]bool{}
 	for _, m := range c.Messages {
 		if m.ParentID != nil && *m.ParentID != "" {
 			parents[*m.ParentID] = true
 		}
 	}
-	studios := c.PWCode == nil
+	// A piko chat's session view gives its messages not sent their cards;
+	// one moved to the Studio's assistant is drawn as the Studio's are.
+	studios := c.PWCode == nil || c.Engine == "studio"
+	// A message kept as not sent after another of the person's not sent
+	// waited behind it, for a reply that failed: it was not sent, and was
+	// not stopped either.
+	unsentUser := map[string]bool{}
+	for _, m := range c.Messages {
+		if m.Role == "user" && m.Unsent {
+			unsentUser[m.ID] = true
+		}
+	}
+	heldBehind := func(m Message) bool { return m.ParentID != nil && unsentUser[*m.ParentID] }
 	mark := func(m Message) (errText string, notSent bool) {
 		if m.Role != "user" {
 			return "", false
 		}
-		if m.Unsent && m.SentAgainAs != "" && slices.ContainsFunc(c.Messages, func(x Message) bool { return x.ID == m.SentAgainAs }) {
+		if sentAgain(c, m) {
 			return "", true
 		}
-		if !parents[m.ID] {
+		if m.Unsent && m.Refused != "" && !parents[m.ID] {
+			// Refused before its turn was kept: why, as the page was told.
+			return m.Refused, false
+		}
+		if !parents[m.ID] && !(m.Unsent && studios && (heldBehind(m) || m.Queued)) {
 			return NoReplyNote, false
 		}
 		if m.Unsent && studios {
@@ -692,7 +931,9 @@ func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	}
 	d := c.Clone()
 	for i := range d.Messages {
-		d.Messages[i].Error, d.Messages[i].NotSent = mark(d.Messages[i])
+		x := &d.Messages[i]
+		x.Error, x.NotSent = mark(*x)
+		x.Install = x.RefusedInstall && x.Error != "" && x.Error == x.Refused
 	}
 	return d
 }
@@ -789,8 +1030,49 @@ func sliceRunes(s string, n int) string {
 	return s
 }
 
+// sentAgain is whether m is a message of the person's that was not sent
+// and whose copy, which its Retry sent at the end of the chat, c holds.
+func sentAgain(c *Conversation, m Message) bool {
+	return m.Role == "user" && m.Unsent && m.SentAgainAs != "" && slices.ContainsFunc(c.Messages, func(x Message) bool { return x.ID == m.SentAgainAs })
+}
+
+// againOut is, by id, the messages of the person's not sent whose copy the
+// chat holds (sentAgain), and what answers them.
+func againOut(c *Conversation) map[string]bool {
+	return outWith(c, func(m Message) bool { return sentAgain(c, m) })
+}
+
+// notSaid is, by id, the messages a copy of the chat leaves out: one of the
+// person's that was not sent whose copy the chat holds (sentAgain), one put
+// away with Dismiss, and what answers either.
+func notSaid(c *Conversation) map[string]bool {
+	return outWith(c, func(m Message) bool { return sentAgain(c, m) || m.Role == "user" && m.Unsent && m.Dismissed })
+}
+
+// outWith is, by id, the messages of c that out names, and the assistant's
+// that answer one of them.
+func outWith(c *Conversation, out func(Message) bool) map[string]bool {
+	ids := map[string]bool{}
+	for _, m := range c.Messages {
+		if out(m) {
+			ids[m.ID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	for _, m := range c.Messages {
+		if m.Role == "assistant" && m.ParentID != nil && ids[*m.ParentID] {
+			ids[m.ID] = true
+		}
+	}
+	return ids
+}
+
 // Transcript is a conversation as Markdown: its title, who started it and
-// when, then each message of the user and the assistant.
+// when, then each message of the user and the assistant, less what was not
+// said (notSaid). A message of the person's that was not sent, and not
+// sent again, is marked (not sent).
 func Transcript(c *Conversation) string {
 	firstUser := ""
 	for _, m := range c.Messages {
@@ -815,11 +1097,15 @@ func Transcript(c *Conversation) string {
 		by = " by " + c.OwnerName()
 	}
 	lines := []string{"# " + title, "", fmt.Sprintf("Chat session %s, started %s%s.", c.ID, started, by), ""}
+	out := notSaid(c)
 	for _, m := range c.Messages {
-		if m.Role != "user" && m.Role != "assistant" {
+		if m.Role != "user" && m.Role != "assistant" || out[m.ID] {
 			continue
 		}
 		head := "User"
+		if m.Role == "user" && m.Unsent {
+			head = "User (not sent)"
+		}
 		if m.Role == "assistant" {
 			head = "Assistant"
 			if m.Model != nil && *m.Model != "" {
@@ -857,11 +1143,12 @@ func (s *Store) Delete(ids map[string]bool, keep func(*Conversation) bool) []str
 		s.all = rest
 		s.persist()
 	}
-	s.mu.Unlock()
 	var out []string
 	for _, c := range gone {
 		out = append(out, c.ID)
 	}
+	s.dropPikoSteersOf(out)
+	s.mu.Unlock()
 	return out
 }
 

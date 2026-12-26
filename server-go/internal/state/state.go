@@ -404,10 +404,17 @@ func (d Dir) prune(also string) {
 	}
 }
 
+// keptAsNow are files a restore leaves as they are now, there or not: the
+// setting of the shared library's index, which names a tree the snapshot
+// does not hold. Put back, it would say on for a tree turned off since, or
+// off for one in use.
+var keptAsNow = map[string]bool{"index-access.json": true, "index-access-groups.json": true}
+
 // RestoreSnapshot puts a snapshot's state back: what is there now is kept
 // as a snapshot first, then the state's files are replaced by the
 // snapshot's, and the marker says the snapshot's format. The update policy
-// (settings.json's updates) stays as it is now.
+// (settings.json's updates) and the index's setting (keptAsNow) stay as
+// they are now.
 func (d Dir) RestoreSnapshot(id, running string) (Snapshot, error) {
 	var snap *Snapshot
 	for _, s := range d.ListSnapshots() {
@@ -437,13 +444,13 @@ func (d Dir) RestoreSnapshot(id, running string) (Snapshot, error) {
 		in[f] = true
 	}
 	for _, rel := range d.Files() {
-		if !in[rel] {
+		if !in[rel] && !keptAsNow[rel] {
 			os.Remove(d.sourceOf(rel))
 		}
 	}
 	for _, rel := range snap.Files {
 		dest := d.sourceOf(rel)
-		if dest == "" {
+		if dest == "" || keptAsNow[rel] {
 			continue
 		}
 		tmp := fmt.Sprintf("%s.%d.restore", dest, os.Getpid())

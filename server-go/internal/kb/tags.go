@@ -3,13 +3,16 @@ package kb
 import (
 	"context"
 	"database/sql"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -83,6 +86,9 @@ type Tags struct {
 	Indexer Indexer
 	// GufiAvailable is config's GufiAvailable.
 	GufiAvailable func() bool
+	// FoldersOn is whether the shared library follows its folders'
+	// permissions (app.FolderGateOn): Apply then asks the gate itself.
+	FoldersOn func() bool
 
 	mu    sync.Mutex
 	cache *tagMaps
@@ -91,7 +97,8 @@ type Tags struct {
 	load *tagLoad
 	gen  uint64
 	// readHook, when set (tests), runs after a read has its index rows.
-	readHook func()
+	// It is set while reads run, so it is held atomically.
+	readHook atomic.Pointer[func()]
 	// dirs are index folders read for labels (hitLookup, folderMaps).
 	dirs map[string]*indexDir
 }
@@ -213,8 +220,8 @@ func (t *Tags) read(ctx context.Context) *tagMaps {
 	if t.gufiOK() && !t.folderMaps(ctx, m) {
 		t.walkMaps(ctx, m)
 	}
-	if t.readHook != nil {
-		t.readHook()
+	if h := t.readHook.Load(); h != nil && *h != nil {
+		(*h)()
 	}
 	// Overlay entries win over index rows, and give labels before a
 	// reindex or without GUFI.
@@ -419,14 +426,42 @@ func keepLabeled[T any](hits []T, labels [][]string, with func(T, []string) T, f
 // Vocabulary is GET /api/tags's counts: the main library's labels from its
 // index, then the other libraries', most used first.
 func (t *Tags) Vocabulary(ctx context.Context, others []Library) []*Obj {
+	return t.VocabularyKeeping(ctx, others, nil)
+}
+
+// MainLabelled is the main library's labelled folders and files, as its
+// index has them.
+func (t *Tags) MainLabelled(ctx context.Context) (dirs, files []string) {
 	m := t.maps(ctx)
+	return m.dirOrd, m.fileOrd
+}
+
+// VocabularyKeeping is Vocabulary with the main library's labels counted
+// only on the folders and files keep says (nil: every one).
+func (t *Tags) VocabularyKeeping(ctx context.Context, others []Library, keep func(rel string, dir bool) bool) []*Obj {
+	return t.vocabularyOf(t.maps(ctx), others, keep)
+}
+
+// VocabularyFrom is Vocabulary with the main library's labels from m (a
+// person's reading of it, PersonLabelsOf), the others' as kept.
+func (t *Tags) VocabularyFrom(m *LabelMap, others []Library) []*Obj {
+	return t.vocabularyOf(m, others, nil)
+}
+
+func (t *Tags) vocabularyOf(m *tagMaps, others []Library, keep func(rel string, dir bool) bool) []*Obj {
 	counts := &orderedCounts{}
 	for _, p := range m.dirOrd {
+		if keep != nil && !keep(p, true) {
+			continue
+		}
 		for _, x := range m.dirs[p] {
 			counts.add(x, 1)
 		}
 	}
 	for _, p := range m.fileOrd {
+		if keep != nil && !keep(p, false) {
+			continue
+		}
 		for _, x := range m.files[p] {
 			counts.add(x, 1)
 		}
@@ -459,6 +494,11 @@ func (t *Tags) Vocabulary(ctx context.Context, others []Library) []*Obj {
 // the index's label rows are updated in place, and a path where that
 // fails is re-indexed. It answers each path's labels after.
 func (t *Tags) Apply(ctx context.Context, rawPaths, addRaw, removeRaw []string) (*Obj, error) {
+	// Every path is in the shared library: a request the gate closed, or
+	// one it never saw while the setting is on, changes none (foldergate).
+	if err := foldergate.Require(ctx, t.FoldersOn != nil && t.FoldersOn()); err != nil {
+		return nil, err
+	}
 	paths := rawPaths[:min(len(rawPaths), 1000)]
 	add, remove := normalizeAll(addRaw), normalizeAll(removeRaw)
 	if len(paths) == 0 || (len(add) == 0 && len(remove) == 0) {
@@ -544,21 +584,35 @@ func normalizeAll(v []string) []string {
 	return out
 }
 
+// LabelWithheld is index's: for a change of labels, which files' labels stay
+// out of their folder's database, db, since more people can read that than
+// the file (docs/ACCESS-CONTROL.md), asked of the file and its folder
+// opened. Nil, or a nil answer, is none.
+var LabelWithheld func() func(dir, file *os.File, db string) bool
+
 // upsertIndexTags writes the label rows straight into the per-directory
 // index dbs, under the inode the index has for the path (a folder copied
 // or restored since it was indexed has new inodes on disk). It returns
 // the paths that could not be updated in place.
 func (t *Tags) upsertIndexTags(rels []string, tags map[string][]string) []string {
 	var failed []string
+	var withheld func(dir, file *os.File, db string) bool
+	if LabelWithheld != nil {
+		withheld = LabelWithheld()
+	}
 	for _, rel := range rels {
-		if !t.upsertOne(rel, strings.Join(tags[rel], ",")) {
+		if !t.upsertOne(rel, strings.Join(tags[rel], ","), withheld) {
 			failed = append(failed, rel)
 		}
 	}
 	return failed
 }
 
-func (t *Tags) upsertOne(rel, value string) bool {
+// LabelAsked, for tests, is called once whether a label may go into the
+// database db was asked, before it is written.
+var LabelAsked func(db string)
+
+func (t *Tags) upsertOne(rel, value string, withheld func(dir, file *os.File, db string) bool) bool {
 	abs, err := Resolve(rel, t.Roots.KBRoot)
 	if err != nil {
 		return false
@@ -578,7 +632,44 @@ func (t *Tags) upsertOne(rel, value string) bool {
 	if !exists(db) {
 		return false
 	}
-	conn, err := sql.Open("sqlite", sqliteuri.File(db, "_pragma=busy_timeout(5000)"))
+	// Where a label may be withheld, it is of the file opened in its folder
+	// opened, and goes on its own row alone (below).
+	var opened, checked os.FileInfo
+	if withheld != nil {
+		// The database asked about: the one written below must be it
+		// (checked again once its write lock is held).
+		if checked, err = os.Stat(db); err != nil {
+			return false
+		}
+	}
+	if !st.IsDir() && withheld != nil {
+		dir, err := reach.OpenDir(t.Roots.KBRoot, filepath.Dir(abs))
+		if err != nil {
+			return false
+		}
+		defer dir.Close()
+		file, err := dir.OpenIn(filepath.Base(abs))
+		if err != nil {
+			return false
+		}
+		defer file.Close()
+		if opened, err = file.Stat(); err != nil || !opened.Mode().IsRegular() {
+			return false
+		}
+		if value != "" && withheld(dir.File.File, file.File, db) {
+			value = ""
+		}
+	}
+	if withheld != nil && LabelAsked != nil {
+		LabelAsked(db)
+	}
+	opts := "_pragma=busy_timeout(5000)"
+	if withheld != nil {
+		// A label taken off leaves the pages it was on, and the write lock
+		// is taken at once, for PrivateJournal.
+		opts += "&_pragma=secure_delete(1)&" + sqliteuri.Immediate
+	}
+	conn, err := sql.Open("sqlite", sqliteuri.File(db, opts))
 	if err != nil {
 		return false
 	}
@@ -592,20 +683,46 @@ func (t *Tags) upsertOne(rel, value string) bool {
 	if err != nil {
 		return false
 	}
+	if opened != nil && inode != strconv.FormatUint(fileIno(abs, opened), 10) {
+		// Another file than the one the index has there: the next sync
+		// indexes it, and the overlay's label goes on its row then.
+		return false
+	}
 	tx, err := conn.Begin()
 	if err != nil {
 		return false
 	}
+	unused := func() {}
+	if withheld != nil {
+		// The connection opened the database by its path, which a sync may
+		// have swapped since it was asked about. With the write lock held (the
+		// transaction is IMMEDIATE), the database at the path is still the one
+		// asked about, so the one opened before is too: a tree swapped out is
+		// never swapped back. SQLite cannot be handed the file opened for
+		// the question (/proc/self/fd/N would put its journal in /proc).
+		if now, err := os.Stat(db); err != nil || !os.SameFile(checked, now) {
+			tx.Rollback()
+			return false
+		}
+		// Other accounts read this database by its access list.
+		if unused, err = sqliteuri.PrivateJournal(db); err != nil {
+			tx.Rollback()
+			return false
+		}
+	}
 	if _, err := tx.Exec("DELETE FROM xattrs_pwd WHERE CAST(inode AS TEXT) = ? AND CAST(name AS TEXT) = 'user.studio.tags'", inode); err != nil {
+		unused()
 		tx.Rollback()
 		return false
 	}
 	if value != "" {
 		if _, err := tx.Exec("INSERT INTO xattrs_pwd (inode, name, value) VALUES (?, 'user.studio.tags', ?)", inode, value); err != nil {
+			unused()
 			tx.Rollback()
 			return false
 		}
 	}
+	unused()
 	return tx.Commit() == nil
 }
 

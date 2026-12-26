@@ -94,6 +94,7 @@ func (p *Platform) FindCLI() (string, string) {
 	set := func(path, source string) (string, string) {
 		p.mu.Lock()
 		p.cliPath, p.cliSource = path, source
+		p.cliFound = p.cliFound || source != SourceNone
 		p.mu.Unlock()
 		return path, source
 	}
@@ -132,6 +133,11 @@ func (p *Platform) FindCLI() (string, string) {
 	set(env, SourceNone)
 	return "", SourceNone
 }
+
+// CLIFoundOnce is whether pw was found on this computer once since the
+// Studio started: a pw not found now has gone from it, where one never
+// found was not there to go.
+func (p *Platform) CLIFoundOnce() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.cliFound }
 
 // CLI is PW_CLI: what the Studio runs as the pw CLI.
 func (p *Platform) CLI() string { p.mu.Lock(); defer p.mu.Unlock(); return p.cliPath }

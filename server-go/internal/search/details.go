@@ -64,7 +64,11 @@ type Details struct {
 	Types    []TypeCount    `json:"types"`
 	Labels   DetailsLabels  `json:"labels"`
 	Counted  bool           `json:"counted"`
-	MS       int64          `json:"ms"`
+	// Unknown: not counted, and nothing else says how many files and
+	// folders it holds (no connection test, as for the shared library read
+	// as the person): Files and Dirs are 0 then, and not to be shown.
+	Unknown bool  `json:"unknown,omitempty"`
+	MS      int64 `json:"ms"`
 }
 
 // TreeStats is gufi.ts's TreeStats.
@@ -99,21 +103,65 @@ func InvalidateCounts() {
 	detailsCache.Unlock()
 }
 
-func (e *Engine) countStamp(root string) (string, bool) {
+func (e *Engine) countStamp(root string) (string, bool, bool) {
 	if !strings.HasPrefix(root, libraries.RemotePrefix) {
-		return "", false
+		return "", false, false
 	}
-	if t, err := e.Target(root); err == nil && t != nil {
-		return t.BuiltAt, true
+	t, err := e.Target(root)
+	if err == nil && t != nil && t.AsPerson {
+		// Read as the person: their key is asked for before anything
+		// kept (a stamp of "" matches nothing kept for them), and the
+		// index's place is part of the stamp.
+		return "person\x00" + t.IndexRoot + "\x00" + t.BuiltAt, true, true
 	}
-	return "", true
+	if err == nil && t != nil {
+		return t.BuiltAt, true, false
+	}
+	return "", true, false
+}
+
+// AsPersonTTL is how long what was read of the shared library as the
+// person is kept: their access or key may be gone after.
+const AsPersonTTL = 90 * time.Second
+
+// AsPersonCacheKey is, for root the shared library read as the person,
+// what a kept answer for it must be keyed with besides root (the index's
+// place there) and true, once their key is found; an error where it is
+// not. Other roots: "", false.
+func (e *Engine) AsPersonCacheKey(root string) (string, bool, error) {
+	if !strings.HasPrefix(root, libraries.RemotePrefix) {
+		return "", false, nil
+	}
+	t, err := e.Target(root)
+	if err != nil {
+		if e.readsAsPersonRoot(root) {
+			return "", true, err
+		}
+		return "", false, nil
+	}
+	if t == nil || !t.AsPerson {
+		return "", false, nil
+	}
+	return t.IndexRoot, true, nil
+}
+
+// AsPersonRoot is whether root names the shared library read as a
+// person, whether or not it can be read now.
+func (e *Engine) AsPersonRoot(root string) bool { return e.readsAsPersonRoot(root) }
+
+func (e *Engine) readsAsPersonRoot(root string) bool {
+	_, id, ok := strings.Cut(strings.TrimPrefix(root, libraries.RemotePrefix), ":")
+	return ok && id == libraries.PrimaryID
 }
 
 // kept is keptCount: a fresh entry, made or being made, or nil.
 func (e *Engine) kept(id, root string) (*countEntry, string) {
-	stamp, isRemote := e.countStamp(root)
+	stamp, isRemote, person := e.countStamp(root)
 	ttl := 10 * time.Minute
-	if isRemote && stamp != "" {
+	switch {
+	case person:
+		ttl = AsPersonTTL
+	case isRemote && stamp != "":
 		ttl = time.Hour
 	}
 	counts.Lock()
@@ -478,11 +526,20 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 	if viewer != nil {
 		vk = *viewer
 	}
-	key := vk + "|" + l.ID + "|" + sub
+	// The index's place is in the key: the same library id may be read
+	// from another index (the shared library as the person, or once the
+	// setting changes).
+	key := vk + "|" + l.ID + "|" + l.IndexRoot + "|" + sub
+	ttl := 20 * time.Second
+	if where, person, err := e.AsPersonCacheKey(l.IndexRoot); err != nil {
+		return Details{}, err
+	} else if person {
+		key += "|" + where
+	}
 	detailsCache.Lock()
 	hit, ok := detailsCache.m[key]
 	detailsCache.Unlock()
-	if ok && time.Since(hit.at) < 20*time.Second && (!count || hit.v.Counted) {
+	if ok && time.Since(hit.at) < ttl && (!count || hit.v.Counted) {
 		return e.withKeptLabels(l, sub, hit.v), nil
 	}
 	t0 := time.Now()
@@ -501,7 +558,11 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 	var isDir bool
 	if l.Site != "" {
 		if sub != "" {
-			en, _ = e.entryStats(ctx, l.IndexRoot, dir, name)
+			var err error
+			if en, err = e.entryStats(ctx, l.IndexRoot, dir, name); err != nil && e.readsAsPerson(l.IndexRoot) {
+				// Read as the person, a failure is not taken for a folder.
+				return Details{}, err
+			}
 		}
 		entryRead = true
 		isDir = en == nil
@@ -522,6 +583,7 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 	case unknown:
 		d := e.userDef(viewer, l.ID)
 		files, dirs := 0.0, 0.0
+		v.Unknown = d == nil || d.Files == nil
 		if d != nil {
 			if d.Files != nil {
 				files = float64(*d.Files)
@@ -639,8 +701,10 @@ func (e *Engine) labelsBelow(ctx context.Context, sub string) []LabelCount {
 }
 
 // withKeptLabels is withKeptLabels: a library's own kept labels added.
+// The shared library read as the person has none: its labels are those of
+// their own reading of its index (foldergate's rule).
 func (e *Engine) withKeptLabels(l libraries.Library, sub string, v Details) Details {
-	if l.Primary || e.Tags == nil {
+	if l.Primary || e.Tags == nil || e.readsAsPersonRoot(l.IndexRoot) {
 		return v
 	}
 	ents := e.Tags.Library.Entries(kb.StateKey(l.ID, l.IndexRoot))
@@ -690,3 +754,12 @@ func (e *Engine) withKeptLabels(l libraries.Library, sub string, v Details) Deta
 
 // CleanDetailsPath is the route's cleanRel.
 func CleanDetailsPath(p string) (string, error) { return cleanRelPath(p) }
+
+// readsAsPerson is whether root is the shared library read as the person.
+func (e *Engine) readsAsPerson(root string) bool {
+	if !strings.HasPrefix(root, libraries.RemotePrefix) {
+		return false
+	}
+	t, err := e.Target(root)
+	return err == nil && t != nil && t.AsPerson
+}

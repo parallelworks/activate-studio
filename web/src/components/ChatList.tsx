@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { isArchived, isMachineDown, isStarting, machinesById, type PwCodeMachine, type PwCodeSession, sessionRowState } from '@parallelworks/piko'
-import { type BadgeVariant, isPlainClick, RelativeTime, RunStatusIcon, SearchInput, StatusDot, statusTextClass, Tooltip, type MenuEntry, type useContextMenu } from '@parallelworks/ui'
+import { type BadgeVariant, isPlainClick, RelativeTime, RunStatusIcon, SearchInput, StatusDot, statusTextClass, toast, Tooltip, type MenuEntry, type useContextMenu } from '@parallelworks/ui'
 import { CodeIcon, ImageIcon, NewChatIcon, SearchIcon, UsersIcon } from '@parallelworks/ui/icons'
 import {
   ConversationLayout, ConversationSidebar, FOCUS_SIDEBAR_SEARCH_EVENT, groupConversationsByDate, KeyboardShortcutsProvider, ManageProvidersLink,
   SidebarEmpty, SidebarRailItem, SidebarRow, SidebarRowBody, type SidebarMode, useChat, useChatConfig, useConversationActions,
 } from '@parallelworks/ui/ai'
 import { prefetchChat } from '../chatRecord'
+import { chatFilename, chatMarkdown, downloadText } from '../chatDownload'
 import { useChatSessionHref } from '../code/chatSession'
 import { RowDetail, SessionMark, type Translate } from '../code/parts'
 import type { MachineRef } from '../machines'
@@ -99,6 +100,12 @@ export function chatRowState(n: ChatNotice | undefined, session: PwCodeSession |
     return { active: false, waiting: false, text, detail: false, tone: 'default', mark: dot('default', text) }
   }
   return null
+}
+
+/** A row's menu with the Studio's own Download, which leaves out what was
+ *  not said (chatDownload.ts), in place of the ui's. */
+export function withOwnDownload(items: MenuEntry[], download: () => void): MenuEntry[] {
+  return items.map(i => ('label' in i && i.label === 'Download' && typeof (i as { onClick?: unknown }).onClick === 'function' ? { ...i, onClick: download } as MenuEntry : i))
 }
 
 /** A row's menu for who may only read its chat: no rename, no delete. */
@@ -205,7 +212,10 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   } = useChat()
   const { menuItems: allItems, openMenu, overlays } = useConversationActions()
   // Another person's chat is read and downloaded, and nothing else.
-  const menuItems = (c: Conversation, row: HTMLLIElement) => readerItems(c, allItems(c, row))
+  const download = (id: string) => adapter.conversations.get(id)
+    .then(c => downloadText(chatFilename(c.title), chatMarkdown(c as Parameters<typeof chatMarkdown>[0])))
+    .catch(() => { toast.error(strings.chrome.exportError) })
+  const menuItems = (c: Conversation, row: HTMLLIElement) => readerItems(c, withOwnDownload(allItems(c, row), () => void download(c.id)))
   const drawer = sidebarPresentation === 'drawer'
   const collapsed = !drawer && sidebar !== 'expanded'
   const closeDrawer = () => setDrawerOpen(false)

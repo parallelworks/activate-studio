@@ -205,7 +205,7 @@ func (s *Routes) desktopSocket(w http.ResponseWriter, r *http.Request) {
 			keep.Set("User-Agent", "activate-studio")
 			pr.Out.Header = keep
 		},
-		Transport: s.desktopTransport(),
+		Transport: s.ownSignInTransport(r, key),
 		ModifyResponse: func(res *http.Response) error {
 			if res.StatusCode == http.StatusSwitchingProtocols {
 				// Only the handshake's own headers reach the browser: a
@@ -219,6 +219,9 @@ func (s *Routes) desktopSocket(w http.ResponseWriter, r *http.Request) {
 				}
 				res.Header = keep
 				return nil
+			}
+			if err := refusedForOwnSignIn(res); err != nil {
+				return err
 			}
 			return upstreamFailure(res.StatusCode)
 		},
@@ -281,7 +284,7 @@ func (s *Routes) desktopLogs(w http.ResponseWriter, r *http.Request) (any, error
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Transport: s.desktopTransport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: s.ownSignInTransport(r, key), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, platform.KbError(502, "The desktop did not answer.")
@@ -289,7 +292,11 @@ func (s *Routes) desktopLogs(w http.ResponseWriter, r *http.Request) (any, error
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		var ue *upstreamError
-		errors.As(upstreamFailure(res.StatusCode), &ue)
+		if err := refusedForOwnSignIn(res); err != nil {
+			errors.As(err, &ue)
+		} else {
+			errors.As(upstreamFailure(res.StatusCode), &ue)
+		}
 		return nil, platform.KbError(ue.status, ue.msg)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))

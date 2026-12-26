@@ -17,7 +17,10 @@ vi.mock('@parallelworks/ui/ai', () => ({
   }),
 }))
 
-import { SteerBridge, STEER_WITHIN_MS } from '../src/views/SteerBridge'
+const said = vi.hoisted(() => [] as string[])
+vi.mock('@parallelworks/ui', () => ({ toast: { info: (s: string) => { said.push(s) } } }))
+
+import { SteerBridge, STEER_REFUSED, STEER_WITHIN_MS } from '../src/views/SteerBridge'
 
 // Each post waits until the test answers it.
 type Post = { body: { id: string; text?: string; withdraw?: boolean; conversationId: string }; answer: (queued: boolean | 'fail') => void; signal?: AbortSignal }
@@ -25,7 +28,7 @@ let posts: Post[]
 
 beforeEach(() => {
   posts = []
-  chat.id = 'c1'; chat.streaming = true; chat.queued = []; chat.removed = []
+  chat.id = 'c1'; chat.streaming = true; chat.queued = []; chat.removed = []; said.length = 0
   vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
     const signal = init.signal ?? undefined
     signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
@@ -135,5 +138,40 @@ describe('messages queued while a reply runs go to it in the order sent', () => 
     await flush()
     posts[0].answer(true); await flush()
     expect(steers()).toEqual(['message 2'])
+  })
+
+  it('keeps one the reply refused as too long queued, with those after it, for the turn after the reply, and says so once', async () => {
+    chat.queued = queue('message 2', 'message 3', 'message 4')
+    const view = render(<SteerBridge />)
+    await flush()
+    posts[0].answer(true); await flush()
+    expect(steers()).toEqual(['message 2', 'message 3'])
+    const refused = (id: string, why: string) => act(() => { window.dispatchEvent(new CustomEvent('ade-steer-refused', { detail: { id, why } })) })
+    refused('q2', 'Too long for the reply.')
+    posts[1].answer(true); await flush()
+    refused('q3', 'Too long for the reply.')
+    view.rerender(<SteerBridge />); await flush()
+    // message 4 is posted too, so that the server holds it with them; the
+    // reply refuses it as well, and none leaves the queue.
+    expect(steers()).toEqual(['message 2', 'message 3', 'message 4'])
+    posts[2].answer(true); await flush()
+    refused('q4', 'Too long for the reply.')
+    expect(chat.removed).toEqual([])
+    expect(chat.queued.map(q => q.content)).toEqual(['message 2', 'message 3', 'message 4'])
+    expect(said).toEqual(['Too long for the reply.'])
+    // Taken out of the queue while the reply runs, it is taken back from
+    // the server, which would otherwise keep it.
+    chat.queued = chat.queued.filter(q => q.id !== 'q2')
+    view.rerender(<SteerBridge />); await flush()
+    expect(posts.filter(p => p.body.withdraw).map(p => p.body.id)).toEqual(['q2'])
+  })
+
+  it('says the Studio\'s own words where the server gave none', async () => {
+    chat.queued = queue('message 2')
+    render(<SteerBridge />)
+    await flush()
+    posts[0].answer(true); await flush()
+    act(() => { window.dispatchEvent(new CustomEvent('ade-steer-refused', { detail: { id: 'q2' } })) })
+    expect(said).toEqual([STEER_REFUSED])
   })
 })

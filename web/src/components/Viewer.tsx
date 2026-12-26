@@ -29,6 +29,7 @@ import { TextNote } from './TextNote'
 import { indexText, watchDeleted } from '../transfers'
 import { TEXT_MAX, TEXT_TOO_LARGE, TextConflict, toEdit } from '../textFiles'
 import { useShownPath } from '../libraryPath'
+import { PartBoundary } from './PartBoundary'
 
 const OFFICE_SUFFIXES = ['.docx', '.pptx', '.xlsx', '.doc', '.ppt', '.xls', '.odt', '.odp', '.ods']
 /** Office files the server reads without LibreOffice (officePreview.ts). */
@@ -949,7 +950,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
       className="html-preview-frame"
     />
   ) : isModel ? (
-    <Suspense fallback={<div className="muted pad"><Loader inline size={16} label="Loading the 3D viewer…" /></div>}><ModelViewer key={`${path}@${version}`} path={path} /></Suspense>
+    <PartBoundary><Suspense fallback={<div className="muted pad"><Loader inline size={16} label="Loading the 3D viewer…" /></div>}><ModelViewer key={`${path}@${version}`} path={path} /></Suspense></PartBoundary>
   ) : isImage ? (
     <ZoomView zooming={zooming} label="Image" className="image-zoom">
       {fit => <ZoomImage src={api.rawUrl(path, version)} alt={path} fit={fit} zoom={zoom} onError={() => { void recheck() }} />}

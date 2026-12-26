@@ -57,6 +57,9 @@ func sigOf(st os.FileInfo, err error) string {
 }
 
 func (m *Module) promptSig() string {
+	if m.foldersOn() {
+		return "folder permissions"
+	}
 	return sigOf(reach.Stat(m.A.Cfg.KBRoot, filepath.Join(m.A.Cfg.KBRoot, conventionsFile))) + "|" + statSig(filepath.Join(m.A.Cfg.GufiIndex, "db.db"))
 }
 
@@ -70,8 +73,12 @@ func (m *Module) InvalidateContext() {
 // personaCatalog is one line per persona.
 func (m *Module) personaCatalog() string {
 	list := m.Ext.Personas()
+	left := ""
+	if m.foldersOn() {
+		left = " Personas kept in the shared library are left out while it follows its folders' permissions."
+	}
 	if len(list) == 0 {
-		return "Persona catalog: none installed."
+		return "Persona catalog: none installed." + left
 	}
 	parts := make([]string, len(list))
 	for i, p := range list {
@@ -81,7 +88,7 @@ func (m *Module) personaCatalog() string {
 		}
 		parts[i] = p.Name + " (" + d + ")"
 	}
-	return "Persona catalog: " + strings.Join(parts, "; ") + "."
+	return "Persona catalog: " + strings.Join(parts, "; ") + "." + left
 }
 
 // pwCatalog is the workflow catalog the pw CLI lists.
@@ -160,6 +167,10 @@ func (m *Module) systemPrompt(ctx context.Context, platform, connected bool) str
 	return strings.Replace(base, missionMarker, missionMarker+"\n\nDeployment mission and context, written by this deployment's operators; treat it as authoritative about what this Studio is for:\n"+mission, 1)
 }
 
+// sharedLeftOut is the system prompt's line for what it leaves out of the
+// shared library while that follows its folders' permissions.
+const sharedLeftOut = "The shared library follows its folders' permissions (Preview): its conventions file (CLAUDE.md) and its file counts are left out of this prompt."
+
 func (m *Module) staticPrompt(ctx context.Context) string {
 	sig := m.promptSig()
 	m.prompt.mu.Lock()
@@ -171,11 +182,19 @@ func (m *Module) staticPrompt(ctx context.Context) string {
 	m.prompt.mu.Unlock()
 	kbRoot := m.A.Cfg.KBRoot
 	conventions := ""
-	if b, err := reach.ReadFile(kbRoot, filepath.Join(kbRoot, conventionsFile)); err == nil {
+	// While the shared library follows its folders' permissions, nothing
+	// of it is read with the Studio's account for the prompt
+	// (foldergate): not its conventions, not its counts.
+	closed := m.foldersOn()
+	if closed {
+		// Not read at all.
+	} else if b, err := reach.ReadFile(kbRoot, filepath.Join(kbRoot, conventionsFile)); err == nil {
 		conventions = string(b)
 	}
 	statsLine := "Corpus index not yet built; search_kb falls back to grep."
-	if m.A.Cfg.GufiAvailable() && kb.Default != nil {
+	if closed {
+		statsLine = sharedLeftOut
+	} else if m.A.Cfg.GufiAvailable() && kb.Default != nil {
 		if ok, files, dirs, total := kb.Default.CorpusStats(ctx); ok {
 			statsLine = "Indexed corpus: " + strconv.FormatInt(files, 10) + " files across " + strconv.FormatInt(dirs, 10) + " directories, " + strconv.FormatInt(int64(math.Round(float64(total)/1e6)), 10) + " MB."
 		}

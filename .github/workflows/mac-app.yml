@@ -147,6 +147,11 @@ jobs:
           go-version-file: server-go/go.mod
           # No cache: this job's output is what releases ship.
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
 
       - name: install and build
         run: |
@@ -187,16 +192,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
           mkdir -p "$RUNNER_TEMP/ocr"
           want="ocr-$(deploy/mac/ocr_key.sh)-macos14"
           ocr="ocr-macos-$ARCH.tar.gz"
           if [ "$ARCH" = arm64 ]; then sum="$OCR_SHA256_ARM64"; else sum="$OCR_SHA256_X86_64"; fi
           if [ -n "$OCR_RUN" ]; then
-            gh run download "$OCR_RUN" -R "$GITHUB_REPOSITORY" -n "ocr-macos-$ARCH" -D "$RUNNER_TEMP/ocr"
+            gh_download run download "$OCR_RUN" -R "$GITHUB_REPOSITORY" -n "ocr-macos-$ARCH" -D "$RUNNER_TEMP/ocr"
             (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c "$ocr.sha256")
             echo "OCR from the ocr-macos run $OCR_RUN"
           elif [ -n "$sum" ] && [ "$OCR_RELEASE" = "$want" ]; then
-            gh release download "$OCR_RELEASE" -R "$GITHUB_REPOSITORY" -p "$ocr*" -D "$RUNNER_TEMP/ocr"
+            gh_download release download "$OCR_RELEASE" -R "$GITHUB_REPOSITORY" -p "$ocr*" -D "$RUNNER_TEMP/ocr"
             echo "$sum  $ocr" >"$RUNNER_TEMP/ocr/pinned.sha256"
             (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c pinned.sha256 && shasum -a 256 -c "$ocr.sha256")
             echo "OCR from the release $OCR_RELEASE"
@@ -264,6 +270,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh desktop/wails
       - name: the Wails window's tests
         working-directory: desktop/wails
         run: go test -p 4 ./...
@@ -298,6 +309,11 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
       - name: install and build
         run: |
           pnpm install --frozen-lockfile
@@ -308,12 +324,13 @@ jobs:
           GUFI_RUN_INPUT: ${{ inputs.gufi_run }}
         run: |
           set -euo pipefail
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
           mkdir -p "$RUNNER_TEMP/gufi"
           run="${GUFI_RUN_INPUT:-$GUFI_RUN}"
           if [ -n "$run" ]; then
-            gh run download "$run" -R "$GITHUB_REPOSITORY" -n gufi-macos-arm64 -D "$RUNNER_TEMP/gufi"
+            gh_download run download "$run" -R "$GITHUB_REPOSITORY" -n gufi-macos-arm64 -D "$RUNNER_TEMP/gufi"
           else
-            gh release download "$GUFI_RELEASE" -R "$GITHUB_REPOSITORY" -p 'gufi-macos-arm64.tar.gz*' -D "$RUNNER_TEMP/gufi"
+            gh_download release download "$GUFI_RELEASE" -R "$GITHUB_REPOSITORY" -p 'gufi-macos-arm64.tar.gz*' -D "$RUNNER_TEMP/gufi"
           fi
           (cd "$RUNNER_TEMP/gufi" && shasum -a 256 -c gufi-macos-arm64.tar.gz.sha256)
           echo "GUFI_TARBALL=$RUNNER_TEMP/gufi/gufi-macos-arm64.tar.gz" >> "$GITHUB_ENV"
@@ -386,7 +403,8 @@ jobs:
           FROM: ${{ matrix.from }}
         run: |
           set -euo pipefail
-          gh release download "$FROM" -R "$GITHUB_REPOSITORY" -p activate-studio-macos-arm64.tar.gz \
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$FROM" -R "$GITHUB_REPOSITORY" -p activate-studio-macos-arm64.tar.gz \
             -p activate-studio-macos-arm64.tar.gz.sha256 -D "$RUNNER_TEMP/old"
           (cd "$RUNNER_TEMP/old" && shasum -a 256 -c activate-studio-macos-arm64.tar.gz.sha256)
       - name: what launchd allows here
@@ -700,7 +718,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >

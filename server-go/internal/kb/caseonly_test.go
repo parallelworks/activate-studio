@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,13 +19,13 @@ func TestRenameCaseOnly(t *testing.T) {
 	if err := os.Link(filepath.Join(kbRoot, "notes.md"), filepath.Join(kbRoot, "Notes.md")); err != nil {
 		t.Skip("no hard links here")
 	}
-	out, err := f.Rename("notes.md", "Notes.md")
+	out, err := f.Rename(context.Background(), "notes.md", "Notes.md")
 	if err != nil || len(out.Moved) != 1 || out.Moved[0].To != "Notes.md" {
 		t.Fatalf("case-only rename: %v %+v", err, out)
 	}
 	os.WriteFile(filepath.Join(kbRoot, "other.md"), []byte("b"), 0o644)
 	os.WriteFile(filepath.Join(kbRoot, "Other.md"), []byte("c"), 0o644)
-	if _, err := f.Rename("other.md", "Other.md"); status(err) != 409 {
+	if _, err := f.Rename(context.Background(), "other.md", "Other.md"); status(err) != 409 {
 		t.Fatalf("two files: %v", err)
 	}
 	if caseOnly("a/x.md", "a/x.md", "", "") || caseOnly("x.md", "y.md", "", "") {

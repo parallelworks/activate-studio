@@ -2,6 +2,8 @@ package transfers
 
 import (
 	"context"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,6 +60,13 @@ func (s *Service) resolve(ctx context.Context, v Viewer, id string) (*loc, error
 	}
 	for _, l := range s.all(ctx, v, kind) {
 		if l.ID == id {
+			if l.libID == libraries.PrimaryID {
+				// Where the request may not reach the shared library
+				// (foldergate), this is where it would.
+				if err := foldergate.Require(ctx, s.FoldersOn != nil && s.FoldersOn()); err != nil {
+					return nil, err
+				}
+			}
 			return l, nil
 		}
 	}

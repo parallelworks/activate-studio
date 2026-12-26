@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode/pwcodetest"
 )
@@ -27,6 +30,8 @@ type fakePW struct {
 	mu       sync.Mutex
 	created  []map[string]any
 	messages []string
+	// posts is the text of every message POST, a repeat under a name too.
+	posts []string
 	// images are the images each message was sent with.
 	images  [][]map[string]any
 	answers []string
@@ -297,6 +302,15 @@ func pwModuleOn(t *testing.T, h http.Handler, env map[string]string) (*Module, s
 	m, srv, gw, _ := newTestModule(t, e)
 	// The Studio runs under ACTIVATE: the platform is connected.
 	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
+	if e["PW_CLI"] == "" && os.Getenv("PW_CLI") == "" {
+		// pw is on this computer for piko's install state, whatever the
+		// host has; a test of a missing pw says so itself.
+		standIn := filepath.Join(t.TempDir(), "pw")
+		if err := os.WriteFile(standIn, []byte("#!/bin/sh\necho 'pw version v8.6.0'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pikoinstall.Of(m.A).FindPW = func() string { return standIn }
+	}
 	daemon := pwcode.New(m.pf)
 	// The work of the modules made before this one, past their requests,
 	// reads pwSites: it ends before pwSites names this one's daemon, so it
@@ -424,6 +438,25 @@ func TestPWCodeSessionHearsWhatItMissed(t *testing.T) {
 	c.PWCode.LastMessage = "a2"
 	if none := pwcodeContext(c, false, "u3"); none != "" {
 		t.Errorf("nothing missed: %q", none)
+	}
+}
+
+// A message of the person's that the session took into one of its turns
+// (its history gave it to the chat) is not told to that session again,
+// wherever the chat has it; a new session hears it with the rest.
+func TestPWCodeSessionIsNotToldWhatItTook(t *testing.T) {
+	c := &conversations.Conversation{Messages: []conversations.Message{
+		{ID: "u1", Role: "user", Content: sp("first question"), PikoTurn: "t1"},
+		{ID: "a1", Role: "assistant", Content: sp("piko's answer")},
+		{ID: "s1", Role: "user", Content: sp("steered in"), PikoTurn: "t1"},
+		{ID: "u2", Role: "user", Content: sp("second question")},
+		{ID: "u3", Role: "user", Content: sp("third")},
+	}, PWCode: &conversations.PWCodeLink{LastMessage: "a1"}}
+	if got := pwcodeContext(c, false, "u3"); !strings.Contains(got, "The person: second question") || strings.Contains(got, "steered in") {
+		t.Errorf("%q", got)
+	}
+	if all := pwcodeContext(c, true, "u3"); !strings.Contains(all, "steered in") || !strings.Contains(all, "first question") {
+		t.Errorf("a new session hears everything: %q", all)
 	}
 }
 

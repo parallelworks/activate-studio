@@ -64,4 +64,12 @@ func TestPWCodeReadsTheLibrarysConventions(t *testing.T) {
 	if p := m.pwcodePrompt(tools, folderInLibrary, true); !strings.Contains(p, "This library's conventions, "+conventionsFile+" at its top") || !strings.Contains(p, "a check of the writing") {
 		t.Errorf("prompt: %s", p)
 	}
+	// While the shared library follows its folders' permissions, whether
+	// its top holds the file is not looked at.
+	for _, st := range []app.FolderState{app.FoldersOn, app.FoldersNotKnown} {
+		m.A.SetFolderState(st)
+		if p := m.pwcodePrompt(tools, folderInLibrary, true); strings.Contains(p, "This library's conventions") {
+			t.Errorf("%v: the prompt names the conventions file", st)
+		}
+	}
 }

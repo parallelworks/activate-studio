@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChatMessage } from '@parallelworks/ui/ai'
 import { historyToMessages } from '@parallelworks/piko'
 import real from './piko-key-history.json'
-import { keyStopOf, REFUSED, REFUSED_OLDER, REFUSED_THEN, shownMessages, shownParts } from '../src/pwcode/turnFailure'
+import { keyStopOf, REFUSED, REFUSED_OLDER, REFUSED_THEN, shownMessages, shownParts, TRIES_ENDED } from '../src/pwcode/turnFailure'
 
 // As piko 0.14.0 writes them (pictures 8 to 10, a real pw v8.5.0).
 const REJECTED = "Inference server llm rejected its credential. Update its locally saved configuration on the session host with `pw piko inference-servers auth llm`, or update its configured environment variable or token file."
@@ -31,8 +31,10 @@ describe('a failed turn in the session view', () => {
   })
 
   it('draws only the latest of a run of lines before a try again', () => {
-    const parts = shownParts([{ kind: 'text', text: 'Looking.' }, ...[2, 3, 4, 5].map(n => ({ kind: 'notice' as const, text: retry(n) }))])
-    expect(parts).toEqual([{ kind: 'text', text: 'Looking.' }, { kind: 'notice', text: retry(5) }])
+    const run = [{ kind: 'text' as const, text: 'Looking.' }, ...[2, 3, 4, 5].map(n => ({ kind: 'notice' as const, text: retry(n) }))]
+    expect(shownParts(run, undefined, { live: true })).toEqual([{ kind: 'text', text: 'Looking.' }, { kind: 'notice', text: retry(5) }])
+    // In a reply that is over nobody tries again: what was so, piko's line behind it.
+    expect(shownParts(run)).toEqual([{ kind: 'text', text: 'Looking.' }, { kind: 'notice', text: TRIES_ENDED, detail: retry(5) }])
   })
 
   it('leaves the list itself where nothing changes, and the person’s messages alone', () => {

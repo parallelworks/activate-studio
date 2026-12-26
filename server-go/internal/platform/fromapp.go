@@ -35,6 +35,7 @@ func FromApp(a *app.App) *Platform {
 	}
 	p := New(Options{IndexBase: cfg.IndexBase, KBRoot: cfg.KBRoot, Log: a.Log, AuthEnabled: authEnabled})
 	p.ownsJobs = cfg.NodeURL == "" || os.Getenv("STUDIO_PLATFORM_JOBS") == "1"
+	p.foldersOn = a.FolderGateOn
 	if !a.NodeFree() {
 		// Node is attached after every module registers: resolved per call.
 		p.nodeOf = func() *NodeBridge {
@@ -63,3 +64,7 @@ func RequireSecret(r *http.Request) error {
 	}
 	return nil
 }
+
+// FoldersOn reports whether the shared library follows its folders'
+// permissions, or it is not known whether it does (internal/foldergate).
+func (p *Platform) FoldersOn() bool { return p.foldersOn != nil && p.foldersOn() }

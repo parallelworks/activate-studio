@@ -2,6 +2,7 @@ package libapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -162,7 +163,7 @@ func TestRenameALibraryOnAStudioOfOne(t *testing.T) {
 	}
 	// Ids, keys and what is kept under them stay.
 	reg := libraries.Of(b.a)
-	l, err := reg.Get("u-notes", b.a.Settings.Effective().KbLabel, libraries.ViewerOf(""))
+	l, err := reg.Get(context.Background(), "u-notes", b.a.Settings.Effective().KbLabel, libraries.ViewerOf(""))
 	if err != nil || l.StateKey() != "u-notes" || kb.StateKey(l.ID, l.IndexRoot) != "u-notes" {
 		t.Errorf("key of u-notes: %v %q", err, l.StateKey())
 	}
@@ -171,12 +172,12 @@ func TestRenameALibraryOnAStudioOfOne(t *testing.T) {
 	}
 	// Either name finds it where a person or the model names one.
 	for _, name := range []string{"Field notes", "field NOTES", "notes", "u-notes"} {
-		if l, err := reg.Find(name, "Research", libraries.ViewerOf("")); err != nil || l.ID != "u-notes" {
+		if l, err := reg.Find(context.Background(), name, "Research", libraries.ViewerOf("")); err != nil || l.ID != "u-notes" {
 			t.Errorf("Find(%q) = %v %v", name, l.ID, err)
 		}
 	}
 	// A search's library by name, searched or left out by its id.
-	libs, omitted, err := reg.Scope([]string{"Handbooks"}, libraries.ViewerOf(""), "Research")
+	libs, omitted, err := reg.Scope(context.Background(), []string{"Handbooks"}, libraries.ViewerOf(""), "Research")
 	ids := []string{}
 	for _, l := range libs {
 		ids = append(ids, l.ID)
@@ -188,7 +189,7 @@ func TestRenameALibraryOnAStudioOfOne(t *testing.T) {
 		t.Errorf("Scope by name: %v %v", err, ids)
 	}
 	// Get, which the routes that act on an id use, takes ids only.
-	if _, err := reg.Get("Field notes", "Research", libraries.ViewerOf("")); err == nil {
+	if _, err := reg.Get(context.Background(), "Field notes", "Research", libraries.ViewerOf("")); err == nil {
 		t.Error("Get took a name")
 	}
 

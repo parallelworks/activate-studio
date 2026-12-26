@@ -73,7 +73,7 @@ func (s *Service) removeLibrary(w http.ResponseWriter, r *http.Request) error {
 	if d := s.Reg.AddedDef(id); d != nil && d.Bucket != nil && s.otherSite(r) {
 		return otherSiteRefused()
 	}
-	if err := s.Reg.Remove(id); err != nil {
+	if err := s.Reg.Remove(r.Context(), id); err != nil {
 		return err
 	}
 	apierr.JSON(w, 200, map[string]bool{"ok": true})

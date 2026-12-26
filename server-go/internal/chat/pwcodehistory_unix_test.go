@@ -3,14 +3,17 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -344,6 +347,92 @@ func TestASteeredMessageAndOneSentBeforeTheSession(t *testing.T) {
 	}
 }
 
+// A message sent before the session was made, and so held until the
+// session's first turn ends, tells piko nothing it has already taken: not
+// a steer piko took into that turn (which its history gave the chat), and
+// not the turn's reply. The message works out what it tells piko just
+// after the first turn's end put the steer in the chat ("filled"), or
+// recorded the reply ("recorded"), before the chat notes piko has seen them.
+func TestAMessageHeldForTheFirstTurnRecapsNothingPikoTook(t *testing.T) {
+	for _, stage := range []string{"filled", "recorded"} {
+		t.Run(stage, func(t *testing.T) {
+			reached, release := make(chan struct{}), make(chan struct{})
+			held, letGo := make(chan struct{}), make(chan struct{})
+			var once, holdOnce, goOnce sync.Once
+			var armed atomic.Bool
+			var checks atomic.Int32
+			var told atomic.Value
+			b := newStandBedOn(t, func(h http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if armed.Load() && r.Method == http.MethodPost && r.URL.Path == "/v1/sessions" {
+						once.Do(func() { close(reached); <-release })
+					}
+					// The second message's check of the session, which comes
+					// before it works out what to tell piko, waits.
+					if armed.Load() && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/mcp") && checks.Add(1) == 2 {
+						holdOnce.Do(func() { close(held) })
+						<-letGo
+					}
+					if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/messages") {
+						body, _ := io.ReadAll(r.Body)
+						r.Body = io.NopCloser(bytes.NewReader(body))
+						if text := jsonv.String(jsonv.Path(mustDecode(body), "text")); strings.HasSuffix(text, "and two") {
+							told.Store(text)
+						}
+					}
+					h.ServeHTTP(w, r)
+				})
+			})
+			if err := os.MkdirAll(b.m.A.Cfg.KBRoot, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			conv := b.m.Conv.Create(nil, "").ID
+			// As the first turn's end reaches the stage, the second message
+			// goes on, and is sent, before the end goes further.
+			turnSettling = func(convID, at string) {
+				if convID != conv || at != stage {
+					return
+				}
+				goOnce.Do(func() {
+					close(letGo)
+					for end := time.Now().Add(5 * time.Second); told.Load() == nil && time.Now().Before(end); {
+						time.Sleep(10 * time.Millisecond)
+					}
+				})
+			}
+			t.Cleanup(func() { turnSettling = nil })
+			armed.Store(true)
+			_, ended1 := streamFor(t, b.base, conv, "take 3s tide one")
+			awaitClose(t, reached, "the session being made")
+			_, ended2 := streamFor(t, b.base, conv, "and two", "userMessageId", "u2", "parentMessageId", "u1",
+				"messages", []any{map[string]any{"role": "user", "content": "take 3s tide one"}, map[string]any{"role": "user", "content": "and two"}})
+			time.Sleep(200 * time.Millisecond)
+			close(release)
+			until(t, "the chat's session", func() bool { c := b.m.Conv.Get(conv); return c.PWCode != nil && c.PWCode.Session != "" })
+			b.conv, b.session = conv, b.m.Conv.Get(conv).PWCode.Session
+			awaitClose(t, held, "the second message held at its check of the session")
+			b.running(t)
+			b.steer(t, "steered three")
+			b.view(t, http.MethodPost, "/direction/now", map[string]any{})
+			awaitClose(t, ended1, "end of the first request")
+			awaitClose(t, ended2, "end of the second request")
+			b.ended(t)
+			if got, _ := told.Load().(string); got != "and two" {
+				t.Fatalf("piko was told %q, want only the new message", got)
+			}
+			want := "take 3s tide one | steered three | Answer to: steered three | and two | Answer to: and two"
+			if got, beside := thread(b.m, conv); got != want || beside != 0 {
+				t.Fatalf("chat: %q (%d beside it), want %q", got, beside, want)
+			}
+		})
+	}
+}
+
+func mustDecode(b []byte) any {
+	v, _ := jsonv.Decode(b)
+	return v
+}
+
 // The chat as the Studio reads it again at a restart.
 func (b *standBed) restart() {
 	b.m.Conv = conversations.New(b.m.A.Cfg.IndexBase, b.m.A.Cfg.KBRoot, conversations.Hooks{})
@@ -610,5 +699,107 @@ func TestAChatOnAnOlderPikoIsFilledFromItsOneRead(t *testing.T) {
 	}
 	if n := reads.Load(); n != 1 {
 		t.Errorf("the session was read %d times", n)
+	}
+}
+
+// sessionReads counts the reads of a session itself in front of the
+// stand-in daemon, with what they asked (their query); fail refuses those
+// that ask pictures by reference.
+type sessionReads struct {
+	mu      sync.Mutex
+	queries []string
+	fail    atomic.Bool
+}
+
+func (s *sessionReads) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sessionRead(r) {
+			s.mu.Lock()
+			s.queries = append(s.queries, r.URL.RawQuery)
+			s.mu.Unlock()
+			if s.fail.Load() && r.URL.Query().Get("previews") == "refs" {
+				http.Error(w, "not now", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// since is what was asked since the count before (n), and the count now.
+func (s *sessionReads) since(n int) ([]string, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.queries[n:]...), len(s.queries)
+}
+
+// A fill reads its session with the pictures in it by reference, as the
+// page reads its transcript, not their data: at a turn's end and as an
+// older chat is opened.
+func TestAFillReadsPicturesByReference(t *testing.T) {
+	reads := &sessionReads{}
+	b := newStandBedOn(t, reads.wrap)
+	_, n := reads.since(0)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "hello"})
+	b.ended(t)
+	got, n := reads.since(n)
+	if !slices.Contains(got, "previews=refs") {
+		t.Errorf("as the turn ended: %q", got)
+	}
+	b.olderChat(t)
+	_, n = reads.since(n)
+	b.opened(t)
+	if got, _ := reads.since(n); len(got) != 1 || got[0] != "previews=refs" {
+		t.Errorf("as an older chat was opened: %q", got)
+	}
+}
+
+// A chat whose every turn ended filled from its session is not read again
+// as it is opened, while it has no message since: a turn begun in a
+// terminal is not the chat's and adds nothing to it. One whose turn's end
+// was not read is read as it is opened, and filled.
+func TestAChatIsReadAsItIsOpenedOnlyWhereItMayLackSomething(t *testing.T) {
+	reads := &sessionReads{}
+	b := newStandBedOn(t, reads.wrap)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 1s alpha one"})
+	b.running(t)
+	b.direct(t, http.MethodPost, "/direction", map[string]any{"text": "bravo two"})
+	b.ended(t)
+	want, _ := thread(b.m, b.conv)
+	if !strings.HasPrefix(want, "take 1s alpha one | bravo two | ") {
+		t.Fatalf("as the turn ended: %q", want)
+	}
+	_, n := reads.since(0)
+	b.opened(t)
+	if got, _ := reads.since(n); len(got) != 0 {
+		t.Errorf("a chat that lacks nothing was read as it was opened: %q", got)
+	}
+	b.direct(t, http.MethodPost, "/messages", map[string]any{"text": "from a terminal"})
+	until(t, "the terminal's turn to end", func() bool { return b.status(t) == "idle" })
+	_, n = reads.since(0)
+	b.opened(t)
+	if got, _ := reads.since(n); len(got) != 0 {
+		t.Errorf("read as it was opened after a turn begun in a terminal: %q", got)
+	}
+	if got, _ := thread(b.m, b.conv); got != want {
+		t.Fatalf("chat: %q, want %q", got, want)
+	}
+	// A turn whose end is not read: the chat lacks what was steered in.
+	reads.fail.Store(true)
+	b.view(t, http.MethodPost, "/messages", map[string]any{"text": "take 1s charlie three"})
+	b.running(t)
+	b.direct(t, http.MethodPost, "/direction", map[string]any{"text": "delta four"})
+	b.ended(t)
+	reads.fail.Store(false)
+	if got, _ := thread(b.m, b.conv); strings.Contains(got, "| delta four |") {
+		t.Fatalf("filled from a read that failed: %q", got)
+	}
+	_, n = reads.since(0)
+	b.opened(t)
+	if got, _ := reads.since(n); len(got) != 1 {
+		t.Errorf("reads as a chat that may lack a message was opened: %q", got)
+	}
+	if got, _ := thread(b.m, b.conv); !strings.Contains(got, "take 1s charlie three | delta four | ") {
+		t.Fatalf("opened: %q", got)
 	}
 }

@@ -136,6 +136,10 @@ func (m *Module) retrieve(r *http.Request, query string, topK float64, tags []st
 	if m.Corpus == nil || !m.A.Cfg.GufiAvailable() {
 		return false, nil, nil
 	}
+	// The shared library's text, read as the Studio: the second line.
+	if err := m.mainGate(r); err != nil {
+		return true, nil, err
+	}
 	c, err := m.buildContext(r.Context(), query, int(topK), tags)
 	return true, c, err
 }

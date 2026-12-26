@@ -87,6 +87,7 @@ func Of(a *app.App) *Engine {
 			changed(ctx, what...)
 		}
 	}
+	e.FoldersOn = a.FolderGateOn
 	ofs[a] = e
 	return e
 }

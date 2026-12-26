@@ -63,6 +63,24 @@ type DaemonError struct {
 	// Late: the daemon took the request and did not answer it in time, as
 	// a stalled one does (a loaded computer, one waking up, a slow disk).
 	Late bool
+	// NotSent: the connection itself was not made (refused, or no
+	// socket), so nothing of the request went out.
+	NotSent bool
+}
+
+// notReached is a dial that found no daemon: refused, or no socket.
+type notReached struct{ err error }
+
+func (n *notReached) Error() string { return n.err.Error() }
+func (n *notReached) Unwrap() error { return n.err }
+
+// NotSent reports whether err is a request to this host's daemon whose
+// connection was not made (refused, or no socket), so nothing of it went
+// out and it may be sent again as it is. A reset or a timeout after the
+// connection was made is not.
+func NotSent(err error) bool {
+	var de *DaemonError
+	return errors.As(err, &de) && de.NotSent
 }
 
 // Stalled reports whether err is a daemon that did not answer in time
@@ -236,18 +254,24 @@ func (l *localClient) Call(ctx context.Context, method, route string, body any, 
 	return v, l.gone(err)
 }
 
-// gone is err, or Gone where err is this host's daemon not reached after a
-// start of the Studio's found pw nowhere, and pw is still not on this
-// computer: none answers until pw is back, and a person is told that, not
-// what the socket said. A daemon not reached with no such start (one the
-// Studio does not start, say) is said as before.
+// gone is err, or Gone where err is this host's daemon not reached and pw
+// has gone from this computer: none answers until pw is back, and a person
+// is told that, not what the socket said. So with no start of the Studio's
+// made first: a daemon that ended as pw went, under a chat left open, is
+// not started before that chat's next message is refused. One that took
+// the request and did not answer in time runs (a stall), and is said as
+// before, unless a start found pw nowhere; so is a daemon not reached on a
+// computer where pw was never found, from which it has not gone.
 func (l *localClient) gone(err error) error {
 	var de *DaemonError
-	if !errors.As(err, &de) || !de.Unreached || !l.s.pwGone.Load() {
+	if !errors.As(err, &de) || !de.Unreached || (de.Late && !l.s.pwGone.Load()) {
 		return err
 	}
 	if f, _ := l.s.p.FindCLI(); f != "" {
 		l.s.pwGone.Store(false)
+		return err
+	}
+	if !l.s.pwGone.Load() && !l.s.p.CLIFoundOnce() {
 		return err
 	}
 	return Gone()
@@ -538,7 +562,8 @@ func transportError(ctx context.Context, err error) error {
 		return &DaemonError{Message: "piko daemon did not answer in time", Unreached: true, Late: true}
 	}
 	var st *errStale
-	return &DaemonError{Message: "piko daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st)}
+	var nr *notReached
+	return &DaemonError{Message: "piko daemon unreachable: " + errCode(err), Unreached: true, stale: errors.As(err, &st), NotSent: errors.As(err, &nr)}
 }
 
 func errCode(err error) string {

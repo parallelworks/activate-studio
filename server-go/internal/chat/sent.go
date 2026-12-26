@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -19,6 +20,9 @@ type sentMessage struct {
 	// content is "" for content that is not text.
 	content  string
 	attached []string
+	// retryOf is the failed message whose Retry, held while a reply was
+	// written, this is (conversations.RetriedAs).
+	retryOf string
 }
 
 // sentWith reads the person's messages a turn brings: its own (the last
@@ -34,11 +38,12 @@ func sentWith(msgs []json.RawMessage) (before []sentMessage, own sentMessage, af
 			AttachmentIDs []string        `json:"attachment_ids"`
 			ID            string          `json:"id"`
 			ParentID      json.RawMessage `json:"parent_id"`
+			RetryOf       string          `json:"retry_of"`
 		}
 		if json.Unmarshal(b, &mm) != nil {
 			return sentMessage{}, ""
 		}
-		s := sentMessage{id: mm.ID, attached: mm.AttachmentIDs, hasParent: len(mm.ParentID) > 0}
+		s := sentMessage{id: mm.ID, attached: mm.AttachmentIDs, hasParent: len(mm.ParentID) > 0, retryOf: mm.RetryOf}
 		s.content, _ = mm.Content.(string)
 		if s.hasParent {
 			var p *string
@@ -78,7 +83,49 @@ func (m *Module) recordTurn(r *http.Request, convID string, body *streamBody, ow
 	ownID := deref(body.UserMessageID)
 	kept, parent := m.Conv.RecordSent(convID, ownID, own.content, body.ParentMessageID, sent, afterReply, owner)
 	m.Conv.RecordUserTurnWith(convID, ownID, own.content, parent, owner, m.attachmentRefs(r, own.attached))
+	if again := deref(body.RetryOf); again != "" && ownID != "" && again != ownID {
+		m.Conv.RetriedAs(convID, again, ownID)
+	}
+	for _, s := range before {
+		if s.retryOf != "" && s.id != "" && s.retryOf != s.id {
+			m.Conv.RetriedAs(convID, s.retryOf, s.id)
+		}
+	}
 	return own, kept
+}
+
+// keepRefused keeps the person's messages a turn brings, as recordTurn
+// does, each as not sent, where the Studio refuses the turn before it is
+// kept (piko or a harness cannot answer, sign-in is needed): the chat
+// then has them, with Retry, after the person leaves it or closes the
+// window. The chat's engine is left as it was. why is what the page is
+// told, which the turn's own message says again when the chat is read
+// (install: the way on is Install piko, not installed here or gone). A
+// resumed approval brings no message, and the request was refused already
+// where the chat is not the person's (stream).
+func (m *Module) keepRefused(r *http.Request, convID string, body *streamBody, why string, install bool) {
+	ownID := deref(body.UserMessageID)
+	if _, isResume := body.Resume.(map[string]any); isResume || convID == "" || ownID == "" {
+		return
+	}
+	owner := ""
+	if u := user(r); u != nil {
+		owner = u.Username
+	}
+	_, kept := m.recordTurn(r, convID, body, owner)
+	m.markRefused(convID, ownID, kept, why, install)
+}
+
+// markRefused keeps a turn's messages (kept, then its own, ownID) as not
+// sent, in that turn, and why the turn was refused on its own ("" for
+// nothing to say again; install: the way on is Install piko).
+func (m *Module) markRefused(convID, ownID string, kept []string, why string, install bool) {
+	for _, id := range append(slices.Clone(kept), ownID) {
+		if id != "" {
+			m.Conv.MarkUnsentIn(convID, id, ownID)
+		}
+	}
+	m.Conv.MarkRefused(convID, ownID, why, install)
 }
 
 // together is the text and attachments of the person's messages that go

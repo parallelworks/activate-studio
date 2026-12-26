@@ -288,6 +288,18 @@ describe('a newer version, in the footer', () => {
     intervals.mockRestore()
   })
 
+  it('a rollback that fails reads "Roll back failed", not "Update failed"', async () => {
+    setUpdateFlowOptions({ pollMs: 5 })
+    const why = 'Roll back could not download v1.139 (82.97 MB) from the release server: connection refused. Nothing was changed; this version is still installed. Try again once this computer is online.'
+    const s = server({ updates: status({ state: 'downloading', progress: { bytes: 10, total: 2048 } }) })
+    stubServer(s)
+    render(<StatusFooter />)
+    await action('Updating…')
+    s.updates = status({ state: 'error', error: why, rollbackFailed: true })
+    await action('Roll back failed')
+    expect(screen.queryByRole('button', { name: 'Update failed' })).toBeNull()
+  })
+
   it('an install that fails reads "update failed", and the Build panel says why; a failed check does not', async () => {
     setUpdateFlowOptions({ pollMs: 5 })
     const why = 'The update failed: the download did not match its checksum.'

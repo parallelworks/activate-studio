@@ -3,6 +3,7 @@ package fleet
 import (
 	"context"
 	"errors"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"math"
 	"net/http"
@@ -42,7 +43,10 @@ func instructions(a *Agent) string {
 func (f *Fleet) folder(a *Agent) (agentsmd.Folder, string, bool) {
 	root := f.A.Cfg.KBRoot
 	mayWrite, _ := mainlib.MayChange(mainlib.User(f.A.Cfg.AuthEnabled(), actsAs(a)), mainlib.RuleOf(f.A))
-	if kb.Default != nil && mayWrite {
+	// Woken with no request behind it: the agent's folder is in the shared
+	// library only while that does not follow its folders' permissions
+	// (internal/foldergate); wake refuses then too (refused).
+	if kb.Default != nil && mayWrite && foldergate.Require(context.Background(), f.A.FolderGateOn()) == nil {
 		if main, ok, err := kb.Default.Libs.Get(""); err == nil && ok && kb.RequireWritable(main) == nil {
 			ctx := context.Background()
 			return agentsmd.Local{Root: root, Rel: a.Folder, Label: main.Label, Index: func(rels []string) {
@@ -181,9 +185,17 @@ const SharedOff = "Standing agents run on this computer's piko, which acts as th
 const NeedsActivate = "Standing agents run on this computer's piko, which needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts."
 
 // refused is why no agent is made or woken now, or "".
+// FoldersOn is why no standing agent wakes while the shared library follows
+// its folders' permissions: it works as the Studio's account, with no one
+// signed in behind it (internal/foldergate).
+const FoldersOn = "Standing agents do not run while the shared library follows its folders' permissions."
+
 func (f *Fleet) refused() string {
 	if f.A.Cfg.AuthEnabled() {
 		return SharedOff
+	}
+	if f.A.FolderGateOn() {
+		return FoldersOn
 	}
 	if f.Refused != nil {
 		return f.Refused()

@@ -9,8 +9,13 @@ import (
 // activate-studio workflow included, which reads deploy/workflow.yaml from
 // main. The test fails before that, so the pull request that grows the file
 // fails rather than everyone's next launch.
+//
+// The cap was 95,000 until the launch's check of the folder permissions
+// (setup's .folder-permissions.sh). The 3.9 KB left under the limit is the
+// last of it: the next addition moves a step's script out of the file, into
+// the bundle or a file the launch fetches, instead of raising the cap again.
 func TestDeployWorkflowIsUnderActivatesSizeLimit(t *testing.T) {
-	const max = 95_000
+	const max = 98_500
 	b, err := os.ReadFile("../../../deploy/workflow.yaml")
 	if err != nil {
 		t.Fatal(err)

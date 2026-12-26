@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 )
@@ -64,7 +65,7 @@ func (c *Core) mayChangeMain(r *http.Request) error {
 	if ok, why := mainlib.AdminRequest(c.a, r); !ok {
 		return apierr.New(403, "%s", why)
 	}
-	return nil
+	return foldergate.Require(r.Context(), c.a.FolderGateOn())
 }
 
 // ExtensionsAdminOnly is the refusal of a new or changed skill or persona

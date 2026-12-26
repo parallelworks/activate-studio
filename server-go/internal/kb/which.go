@@ -94,6 +94,9 @@ func (m *Module) which(w http.ResponseWriter, r *http.Request) error {
 // libraryHas says whether lib has rel as the viewer in r sees it, and
 // whether the library could not say (a host that is down).
 func (m *Module) libraryHas(r *http.Request, lib Library, rel string) (has, down bool) {
+	if lib.AsPerson {
+		return sharedHas(r, lib, rel)
+	}
 	if !lib.Elsewhere() {
 		if lib.SourceRoot == "" {
 			return false, false
@@ -121,4 +124,42 @@ func (m *Module) libraryHas(r *http.Request, lib Library, rel string) (has, down
 		}
 	}
 	return false, false
+}
+
+// sharedHas is libraryHas for the shared library read as the person, while
+// it follows its folders' permissions: a file is there where their own
+// account may open it (Stater, on its system). One they may not open
+// answers as one that is not there, so no one learns from this that a file
+// exists that they may not see; only a reading that fails whatever the
+// path (their login, the system) is a library that could not say.
+func sharedHas(r *http.Request, lib Library, rel string) (has, down bool) {
+	st, ok := LibraryResolver.(Stater)
+	if !ok {
+		return false, true
+	}
+	size, _, err := st.Stat(r, lib, rel)
+	if err == nil {
+		return size >= 0, size < 0
+	}
+	var ae *apierr.Error
+	if errors.As(err, &ae) && (ae.Status == http.StatusForbidden || ae.Status == http.StatusNotFound) {
+		return false, false
+	}
+	return false, true
+}
+
+// SharedHas is sharedHas for show_in_viewer (internal/chat): whether the
+// person in r may open rel in the shared library, labelled label, on its
+// system with their own account; down where that could not be read for
+// them at all, whatever the path.
+func SharedHas(r *http.Request, label, rel string) (has, down bool) {
+	if SharedAsPerson == nil || LibraryResolver == nil {
+		return false, true
+	}
+	l, err := SharedAsPerson(r, Library{ID: PrimaryID, Label: label})
+	if err != nil {
+		return false, true
+	}
+	l.AsPerson, l.Primary, l.SourceRoot, l.Writable = true, true, "", false
+	return sharedHas(r, l, rel)
 }

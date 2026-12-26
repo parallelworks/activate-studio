@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chatSessionHref } from '../src/code/chatSession'
 import { SECTION_SWITCHES } from '../src/config'
 import type { Notices } from '../src/notices'
-import { HelpView } from '../src/views/HelpView'
+import { CHOOSE_HELP_PAGE, HelpView } from '../src/views/HelpView'
 
 const row = { id: 's1', machineId: 'm1', name: 'mesh' }
 const notices = (o: Partial<Notices>) => ({ chats: {}, sessions: [], machines: [], ...o }) as unknown as Notices
@@ -43,10 +43,12 @@ describe('the page named Assistant', () => {
       return url === '/api/help' ? new Response(md, { status: 200 })
         : new Response(JSON.stringify({ appName: 'Studio', aiEnabled: true }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }))
-    for (const slug of ['chat?note=engine', 'assistant']) {
+    // A chat's note on what answered it links its old address with
+    // note=engine, for the part on switching, now a page of its own.
+    for (const [slug, page] of [['chat', 'Assistant'], ['assistant', 'Assistant'], ['chat?note=engine', CHOOSE_HELP_PAGE]]) {
       history.replaceState(null, '', `${location.pathname}#view=help:${slug}`)
       const { unmount } = render(<HelpView />)
-      expect(await screen.findByRole('heading', { level: 1, name: 'Assistant' })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { level: 1, name: page })).toBeInTheDocument()
       unmount()
     }
   })

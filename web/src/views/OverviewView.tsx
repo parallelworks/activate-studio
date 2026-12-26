@@ -93,12 +93,19 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
   // while they load, so the last library's numbers never stand in for it,
   // and an answer for a library no longer selected is dropped.
   const [loading, setLoading] = useState(true)
+  // Why the library's counts and queries were refused, as the server said
+  // it: a refusal of the shared library's folder permissions (on, or not
+  // known). Nothing is left loading then; any other error is as before.
+  const [refused, setRefused] = useState<string | null>(null)
   const waiters = useRef<(() => void)[]>([])
   useEffect(() => {
     let live = true
     const keep = <T,>(set: (v: T) => void) => (v: T) => { if (live) set(v) }
-    setStats(null); setLargest(null); setRecent(null); setLoading(true)
-    api.stats().then(keep(setStats)).catch(() => {}).finally(() => {
+    setStats(null); setLargest(null); setRecent(null); setLoading(true); setRefused(null)
+    const refusal = (status: number, said: unknown, folders: unknown) => {
+      if (live && folders === true && (status === 403 || status === 503) && typeof said === 'string' && said) setRefused(said)
+    }
+    api.stats().then(keep(setStats)).catch((e: { status?: number; message?: string; folderPermissions?: boolean }) => refusal(e.status ?? 0, e.message, e.folderPermissions)).finally(() => {
       if (!live) return
       setLoading(false)
       setUpdatedAt(Date.now())
@@ -108,7 +115,11 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
     const q = (body: unknown, set: (r: QueryResult) => void) =>
       fetch('/api/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(body as object), ...(currentLibrary() !== 'kb' ? { library: currentLibrary() } : {}) }) })
         // An error payload parses as JSON too; only a shape with rows is a result.
-        .then(r => r.json()).then(r => { if (live && Array.isArray(r?.rows)) set(r) }).catch(() => {})
+        .then(async r => {
+          const body = await r.json()
+          if (!r.ok) refusal(r.status, body?.error, body?.folderPermissions)
+          else if (live && Array.isArray(body?.rows)) set(body)
+        }).catch(() => {})
     q({ canned: 'largest', n: 8 }, setLargest)
     q({ canned: 'recent', n: 8, days: 7 }, setRecent)
     return () => { live = false }
@@ -181,9 +192,9 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
         </section>
       )}
       <StatTileGroup>
-        <StatTile value={stats?.files ?? 0} loading={!stats} label="files indexed" />
-        <StatTile value={stats?.dirs ?? 0} loading={!stats} label="directories" />
-        <StatTile value={stats?.totalBytes ? fmtBytes(stats.totalBytes) : 0} loading={!stats} label="corpus size" />
+        <StatTile value={refused && !stats ? 'n/a' : stats?.files ?? 0} loading={!stats && !refused} label="files indexed" />
+        <StatTile value={refused && !stats ? 'n/a' : stats?.dirs ?? 0} loading={!stats && !refused} label="directories" />
+        <StatTile value={refused && !stats ? 'n/a' : stats?.totalBytes ? fmtBytes(stats.totalBytes) : 0} loading={!stats && !refused} label="corpus size" />
         <StatTile
           value={<span title={ix.detail ?? undefined}>{ix.running ? (phaseLine(idx?.job) ?? 'indexing') : ix.tone === 'success' ? 'healthy' : ix.tone === 'muted' ? 'not built' : 'attention'}</span>}
           label={ix.running ? 'indexing now' : `index · sync ${ago(idx?.lastSweepAt ?? null)}`}
@@ -207,6 +218,8 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
           ))}
         </Table>
       )}
+
+      {refused && <Callout tone="info">{refused}</Callout>}
 
       {idx?.lastError && !idx.running && (
         <Callout tone="error">Last index job reported: {idx.lastError.slice(0, 300)}</Callout>
@@ -247,7 +260,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
               <span className="ov-row-path">{f.path}</span>
               <span className="ov-row-meta">{fmtBytes(f.bytes)}</span>
             </div>
-          )) : <Loader size={24} />}
+          )) : refused ? <p className="muted pad">Not available.</p> : <Loader size={24} />}
         </section>
 
         <section className="card ov-list">
@@ -258,7 +271,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
               <span className="ov-row-path">{f.path}</span>
               <span className="ov-row-meta">{f.modified.slice(0, 10)}</span>
             </div>
-          )) : <Loader size={24} />}
+          )) : refused ? <p className="muted pad">Not available.</p> : <Loader size={24} />}
         </section>
 
         {tags.length > 0 && (

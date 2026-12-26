@@ -32,6 +32,10 @@ type HitLibrary struct {
 	// key is what the Studio keeps the library's labels under
 	// (kb.StateKey); "" for the id.
 	key string
+	// root is the index the hit was read from: for the shared library
+	// read as the person, their reading of it, whose labels are theirs
+	// (PersonLabels) and never the Studio's.
+	root string
 }
 
 // StateKey is the hit's library's kb.StateKey.
@@ -230,13 +234,31 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	}
 	refine := o.Refine
 	libs = e.withoutGaps(libs, o)
+	// The shared library read as the person, while it follows its folders'
+	// permissions, is never in GUFI's common format (the writer refuses
+	// it): its text and vectors are in its folders' own tables, and no
+	// external database is read there, a leftover one included.
+	person := false
+	for i, l := range libs {
+		if e.personRoot(l.IndexRoot) {
+			person = true
+			// The person's labels, which their hits take (Annotate), are
+			// read beside the search, not after it; a walk made or under
+			// way is not made again.
+			go e.PersonLabels(ctx, l.IndexRoot)
+			l.ExtText, l.ExtVectorsOnly, l.ExtCounting = false, false, false
+			l.Caps.ExtText, l.Caps.ExtVectors, l.Caps.ExtLegacy = false, false, false
+			libs[i] = l
+		}
+	}
 	// The gufi_vt setting reads the Studio's own tables alone: a library
 	// with text or vectors in GUFI's external databases is searched by the
-	// walk, which reads them.
+	// walk, which reads them. It reads every library in one statement as
+	// the Studio, so a person's reading goes through the walk too.
 	extOnly := slices.ContainsFunc(libs, func(l libraries.Library) bool {
 		return l.ExtText || l.Caps.ExtText || l.Caps.ExtVectors || l.ExtCounting
 	})
-	if refine == nil && len(libs) > 1 && !extOnly && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
+	if refine == nil && len(libs) > 1 && !extOnly && !person && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
 		return e.searchScopeVt(ctx, libs, q, limit, o)
 	}
 	nameLimit := o.NameLimit
@@ -258,7 +280,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		phrase = MeaningPhrase(refine.Text)
 	}
 	failed := func(l libraries.Library, err error, partial bool, what string) {
-		o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + libraries.FailureReason(l, err), Partial: partial})
+		o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + e.failureReason(ctx, l, err), Partial: partial})
 	}
 	wantVec := func(l libraries.Library) bool { return o.Semantic && e.Reg.MeaningSearched(l) }
 	// ownVec: the walk reads the Studio's own vectors (gvec) too, except
@@ -300,8 +322,12 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		if len(vectors) > 0 {
 			v = vecLimit
 		}
+		ext := external
+		if e.personRoot(members[0].IndexRoot) {
+			ext = nil
+		}
 		return gufi.WalkLimits{Names: nameLimit, Paths: nameLimit, Words: limit * 3, WordsPerDir: limit,
-			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: external, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
+			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: ext, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
 	}
 	// The host each remote library reaches, so libraries of one host share a walk.
 	hostKeys := map[string]*string{}
@@ -341,7 +367,9 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			}
 		}
 		key := "one\x00" + l.ID
-		if shared {
+		// A person's reading is a walk of its own: never one with a
+		// library read as the Studio, or as someone else.
+		if shared && !e.personRoot(l.IndexRoot) {
 			key = fmt.Sprintf("%s\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v", host, words, vec, ownVec(l), ownWords(l), guard(l), commonOnly(l))
 		}
 		if _, ok := groups[key]; !ok {
@@ -499,16 +527,56 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		i := strings.Index(h.Path, sep)
 		l := byID[h.Path[:i]]
 		h.Path = h.Path[i+1:]
-		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot)}})
+		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot), root: l.IndexRoot}})
 	}
 	return out
+}
+
+// labelWait is how long a search without a label to narrow it to waits,
+// past its hits, for the person's labels.
+var labelWait = 2 * time.Second
+
+// personLabelsWithin is PersonLabels until until (none: as long as the
+// walk takes): the map, or nil with why it is not there (said as a failed
+// search of the library is) and whether until came first.
+func (e *Engine) personLabelsWithin(ctx context.Context, root, label string, until time.Time) (*kb.LabelMap, string, bool) {
+	wctx := ctx
+	if !until.IsZero() {
+		var cancel context.CancelFunc
+		wctx, cancel = context.WithDeadline(ctx, until)
+		defer cancel()
+	}
+	m, err := e.PersonLabels(wctx, root)
+	if err == nil {
+		return m, "", false
+	}
+	if ctx.Err() == nil && wctx.Err() != nil {
+		return nil, "did not answer within " + deadlineText(e.TimeLimitMs(ScopeOpts{})), true
+	}
+	return nil, e.failureReason(ctx, libraries.Library{ID: libraries.PrimaryID, Label: label, IndexRoot: root}, err), false
 }
 
 // Annotate is the /api/search route's labels: the main library's from
 // its files and index (kb annotateHits), the others' from the Studio's
 // stores (annotateLibraryHits); with filter, only hits carrying one, in
-// the order searchScope gave them.
+// the order searchScope gave them. Hits of the shared library read as the
+// person carry the labels of their own reading of its index alone
+// (PersonLabels): a path it does not label has none, whoever named it, and
+// where it cannot be read they carry none.
 func (e *Engine) Annotate(ctx context.Context, hits []ScopedHit, filter []string) []ScopedHit {
+	return e.AnnotateOmitting(ctx, hits, filter, nil, time.Now())
+}
+
+// AnnotateOmitting is Annotate for a search, begun at started, that says
+// what it left out (om). It keeps the search's time limit while the
+// person's labels are read. With filter, it waits for what is left of the
+// limit; where the labels are not there by then, or cannot be read, the
+// shared library is left out with the reason, as for a search of it that
+// fails, and the others answer. Without filter, it waits at most labelWait
+// and never past the limit; their hits then carry none, and a walk still
+// under way (its labels are still being read) or one that failed, with
+// why, is said as a note. The walk goes on, so the next search has them.
+func (e *Engine) AnnotateOmitting(ctx context.Context, hits []ScopedHit, filter []string, om *libraries.Omissions, started time.Time) []ScopedHit {
 	if e.Tags == nil {
 		out := []ScopedHit{}
 		for _, h := range hits {
@@ -520,8 +588,11 @@ func (e *Engine) Annotate(ctx context.Context, hits []ScopedHit, filter []string
 		return out
 	}
 	var prim, other []ScopedHit
+	mine := map[string][]ScopedHit{}
 	for _, h := range hits {
-		if h.Library.ID == libraries.PrimaryID {
+		if h.Library.ID == libraries.PrimaryID && e.personRoot(h.Library.root) {
+			mine[h.Library.root] = append(mine[h.Library.root], h)
+		} else if h.Library.ID == libraries.PrimaryID {
 			prim = append(prim, h)
 		} else {
 			other = append(other, h)
@@ -536,6 +607,32 @@ func (e *Engine) Annotate(ctx context.Context, hits []ScopedHit, filter []string
 	}
 	pathOf := func(h ScopedHit) string { return h.Path }
 	prim = kb.AnnotateHits(ctx, e.Tags, prim, pathOf, with, filter)
+	var until time.Time
+	if limit := e.TimeLimitMs(ScopeOpts{}); limit > 0 {
+		until = started.Add(time.Duration(limit) * time.Millisecond)
+	}
+	if len(filter) == 0 {
+		if soon := time.Now().Add(labelWait); until.IsZero() || soon.Before(until) {
+			until = soon
+		}
+	}
+	for root, hs := range mine {
+		m, why, late := e.personLabelsWithin(ctx, root, hs[0].Library.Label, until)
+		if m == nil {
+			switch {
+			case om == nil:
+			case len(filter) > 0:
+				om.Add(libraries.Omission{ID: hs[0].Library.ID, Label: hs[0].Library.Label, Reason: why, TimeLimit: late})
+			case late:
+				om.Add(libraries.Omission{ID: hs[0].Library.ID, Label: hs[0].Library.Label, Reason: "its labels are still being read", Partial: true})
+			default:
+				// Its hits are shown without labels, and the note says why.
+				om.Add(libraries.Omission{ID: hs[0].Library.ID, Label: hs[0].Library.Label, Reason: why, Partial: true})
+			}
+			m = kb.NewLabelMap(nil, nil)
+		}
+		prim = append(prim, kb.AnnotateHitsFrom(m, hs, pathOf, with, filter)...)
+	}
 	other = kb.AnnotateLibraryHits(e.Tags, other, func(h ScopedHit) string { return h.Library.StateKey() }, pathOf,
 		func(h ScopedHit) []string {
 			if h.Tags == nil {

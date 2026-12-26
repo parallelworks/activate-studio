@@ -1,6 +1,10 @@
 package libraries
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestShownLabelFollowsTheMode(t *testing.T) {
 	own := UserDef{Label: SpaceLabel, SourceDir: "~/studio", Space: &SpaceInfo{}}
@@ -64,5 +68,63 @@ func TestTheFolderAboveIsNoLongerWarnedOf(t *testing.T) {
 		if str(d.Loose) != c.wantLoose || str(d.ReadOnly) != c.wantRO || d.Before != nil {
 			t.Errorf("%v %v: got %v, %v", str(c.loose), str(c.readOnly), str(d.Loose), str(d.ReadOnly))
 		}
+	}
+}
+
+// Whose a folder is, is read at any moment while the person's libraries
+// are saved: it was written again at each save, so a read between its
+// being emptied and filled gave nobody, and a write in their library then
+// was refused as "no such space".
+func TestTheOwnerIsReadWholeWhileTheListIsSaved(t *testing.T) {
+	u := &Users{IndexBase: t.TempDir()}
+	id := "u-0123456789abcdef"
+	if err := u.Save("ada", []UserDef{{ID: id}}); err != nil {
+		t.Fatal(err)
+	}
+	root := RemoteRootOf("ada", id)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 2000 {
+			u.Update("ada", id, func(d *UserDef) { d.Label = "runs" })
+		}
+	}()
+	for n := 0; ; n++ {
+		if o, err := u.OwnerOfRoot(root); err != nil || o != "ada" {
+			t.Fatalf("read %d: owner %q, %v", n, o, err)
+		}
+		select {
+		case <-done:
+			return
+		default:
+		}
+	}
+}
+
+// KeepOwner writes the name where it is missing or another's, for this
+// account alone, and leaves one that is right as it is.
+func TestKeepOwnerWritesOnce(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "owner")
+	for _, before := range []string{"", "someone"} {
+		if before != "" {
+			os.WriteFile(file, []byte(before), 0o644)
+		}
+		if err := KeepOwner(dir, "ada"); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(file); string(b) != "ada" {
+			t.Errorf("after %q: %q", before, b)
+		}
+	}
+	was, _ := os.Stat(file)
+	if err := KeepOwner(dir, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.Stat(file); !os.SameFile(was, now) || !was.ModTime().Equal(now.ModTime()) {
+		t.Error("written again")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("left beside it: %v", left)
 	}
 }

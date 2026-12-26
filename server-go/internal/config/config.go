@@ -26,8 +26,19 @@ type Config struct {
 	KBRoot    string // KB_ROOT
 	IndexBase string // INDEX_BASE
 	IndexDir  string // STUDIO_INDEX_DIR, else IndexBase
-	GufiIndex string // IndexDir/gufi/<basename of KBRoot>
-	GufiBin   string // GUFI_BIN, else the same search as config.ts
+	GufiIndex string // IndexDir/gufi/<basename of KBRoot>, or where IndexAccess puts it
+	// IndexInUse is ResolveIndex's answer: the main library's tree,
+	// GufiIndex, and whether it follows its folders' permissions.
+	IndexInUse IndexInUse
+	// IndexRecords is where the record of the setting is kept outside
+	// INDEX_BASE: the account's config folder (STUDIO_CONFIG_DIR, else
+	// XDG_CONFIG_HOME, else ~/.config), activate-studio/index-access.
+	IndexRecords string
+	// FolderPermissionsRequired: STUDIO_FOLDER_PERMISSIONS=required, the
+	// launch asking that the shared library follow its folders'
+	// permissions; off then only where an administrator turned it off.
+	FolderPermissionsRequired bool
+	GufiBin                   string // GUFI_BIN, else the same search as config.ts
 
 	// NodeURL is the Node server routes not yet ported go to
 	// (STUDIO_NODE_URL). Empty with NodeSpawn set: the Go server starts Node.
@@ -169,6 +180,16 @@ func Load(env Getenv) (Config, error) {
 	c.IndexBase = orDefault(env("INDEX_BASE"), filepath.Join(c.ProjectRoot, "index"))
 	c.IndexDir = orDefault(env("STUDIO_INDEX_DIR"), c.IndexBase)
 	c.GufiIndex = filepath.Join(c.IndexDir, "gufi", filepath.Base(c.KBRoot))
+	cfgDir := env("STUDIO_CONFIG_DIR")
+	if !filepath.IsAbs(cfgDir) {
+		cfgDir = configHome(env)
+	}
+	c.IndexRecords = RecordsDir(cfgDir)
+	c.FolderPermissionsRequired = strings.EqualFold(strings.TrimSpace(env("STUDIO_FOLDER_PERMISSIONS")), "required")
+	c.IndexInUse = ResolveIndex(IndexPlaces{IndexBase: c.IndexBase, DefaultTree: c.GufiIndex, Root: c.KBRoot,
+		Stash: filepath.Join(c.IndexDir, "folders"), Records: c.IndexRecords, Required: c.FolderPermissionsRequired,
+		RootMark: filepath.Join(c.IndexDir, "indexed-root")})
+	c.GufiIndex = c.IndexInUse.Tree
 	c.GufiBin = findGufiBin(env, c.ProjectRoot)
 
 	switch env("STUDIO_FRONT_AUTH") {
@@ -319,4 +340,20 @@ func findGufiBin(env Getenv, projectRoot string) string {
 // the main folder's index exists.
 func (c Config) GufiAvailable() bool {
 	return HasTool(c.GufiBin, "gufi_query") && exists(c.GufiIndex)
+}
+
+// configHome is the account's config folder: XDG_CONFIG_HOME, else
+// ~/.config, from env, else as the process has it.
+func configHome(env Getenv) string {
+	// Relative ones are ignored, as the XDG specification says.
+	if d := env("XDG_CONFIG_HOME"); filepath.IsAbs(d) {
+		return d
+	}
+	if h := env("HOME"); filepath.IsAbs(h) {
+		return filepath.Join(h, ".config")
+	}
+	if d, err := os.UserConfigDir(); err == nil && filepath.IsAbs(d) {
+		return d
+	}
+	return ""
 }
