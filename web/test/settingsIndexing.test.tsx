@@ -181,6 +181,14 @@ describe('Settings, Indexing', () => {
     expect(s.puts).toEqual([])
   })
 
+  it('Building says when a file of what is indexed cannot be read, and that nothing is indexed until it can', async () => {
+    const unread = '/data/index/indexing.json cannot be read (permission denied), so nothing is indexed until it can be read, and the Studio does not write over it. Make it readable by the Studio\'s account.'
+    stub({ ...INDEX_INFO, unread } as typeof INDEX_INFO)
+    at('#view=settings:building')
+    render(<SettingsView />)
+    expect(await screen.findByText(unread)).toBeInTheDocument()
+  })
+
   it('Storage and logs holds where the index is kept and the GUFI command log, which Save settings saves', async () => {
     const s = stub()
     at('#view=settings:storage')

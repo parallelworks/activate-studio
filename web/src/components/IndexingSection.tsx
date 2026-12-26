@@ -127,6 +127,7 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
         then on; Update index reads everything again.
       </p>
       {error && <Callout tone="error">{error}</Callout>}
+      {info.unread && <Callout tone="warning">{info.unread}</Callout>}
       {locked && <Callout tone="info">{locked}</Callout>}
 
       <div className="ix-cards">

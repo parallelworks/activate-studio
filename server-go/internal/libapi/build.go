@@ -68,6 +68,9 @@ type builds struct {
 	pwb     pwBuckets
 	ext     extWrites
 	bw      bucketWriting
+	// unreadSaid, under mu: the wait for a file that cannot be read last
+	// logged for each library (unreadWaits).
+	unreadSaid map[string]string
 }
 
 func newBuilds(s *Service) *builds {
@@ -653,6 +656,9 @@ func (s *Service) setDownload(w http.ResponseWriter, r *http.Request) error {
 func (b *builds) start(id string) (index.IndexJob, error) {
 	if j := b.jobOf(id); j != nil {
 		return *j, nil
+	}
+	if err := b.unread(id); err != nil {
+		return index.IndexJob{}, err
 	}
 	job, err := b.ix().StartOwnJob("library:"+id, func(own *index.OwnJob) (int64, error) {
 		if !b.begin() {
@@ -1317,6 +1323,34 @@ func (b *builds) indexAlone(w *index.LibraryWork, d *libraries.Def, rel string, 
 	return os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db"))
 }
 
+// unread is the refusal of library id's passes while a file of what is
+// indexed cannot be read (index/unread.go): its lists, its depth record,
+// the lists for all, indexing.json or the embedding endpoint's.
+func (b *builds) unread(id string) error {
+	return b.ix().UnreadLibrary(b.skipFile(id), b.skipTypesFile(id), b.depthFile(id))
+}
+
+// unreadWaits is whether library id's sync waits for such a file; the log
+// says why once, until it can be read.
+func (b *builds) unreadWaits(id string) bool {
+	err := b.unread(id)
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	b.mu.Lock()
+	if b.unreadSaid == nil {
+		b.unreadSaid = map[string]string{}
+	}
+	say := msg != "" && b.unreadSaid[id] != msg
+	b.unreadSaid[id] = msg
+	b.mu.Unlock()
+	if say {
+		b.logLib(id, fmt.Sprintf("library %s: not synced: %s", b.libName(id), msg))
+	}
+	return err != nil
+}
+
 // pendingDepthChange is the depth change the library's next sync applies:
 // nil when there is nothing to run; a depth that only went down, or a
 // library with no record yet, is recorded here.
@@ -1376,6 +1410,9 @@ func (b *builds) sync(id string) ([]string, error) {
 	if !isDir(*d.SourceRoot) {
 		msg := *d.SourceRoot + " is not a folder any more"
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.Error = &msg })
+		return []string{}, nil
+	}
+	if b.unreadWaits(id) {
 		return []string{}, nil
 	}
 	s := b.ix().Settings.Built(id)

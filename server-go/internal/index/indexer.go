@@ -209,6 +209,9 @@ type Indexer struct {
 	// as the server starts (config.Load), as is the tree in use.
 	protected bool
 	unknown   string
+	// unreadSaid is the wait for a file of what is indexed that cannot be
+	// read last logged, unreadShown the one last shown (unreadWaits).
+	unreadSaid, unreadShown string
 	// inUse is config.ResolveIndex's answer for the main library, which
 	// all of the above follow; the zero value for another library.
 	inUse config.IndexInUse
@@ -606,6 +609,12 @@ func (ix *Indexer) enqueue(kind, dir, label string, run func(c *jobCtx) error, k
 	if ix.unknown != "" && ix.library == "" && key != "access" && key != "rebuild" {
 		// Only turning it off, which builds the plain index anew.
 		return nil, apierr.New(409, "%s", notKnown)
+	}
+	if indexes(kind) {
+		// Not while a file of what is indexed cannot be read (unread.go).
+		if err := ix.UnreadFiles(); err != nil {
+			return nil, Unread(err)
+		}
 	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()

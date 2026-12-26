@@ -164,6 +164,9 @@ type SettingsStore struct {
 	// file changes on disk (Node writes it too while it runs).
 	cache map[string]map[string]any
 	stamp string
+	// unread: the file is there but cannot be read (unread.go). Reads then
+	// answer the defaults, no pass runs, and nothing writes over it.
+	unread error
 }
 
 func settingsStamp(f string) string { return FileStamp(f, "") }
@@ -203,6 +206,13 @@ func (s *SettingsStore) load() map[string]map[string]any {
 	}
 	s.stamp = stamp
 	s.cache = map[string]map[string]any{}
+	s.unread = UnreadFile(s.file, JSONObject)
+	if s.unread != nil {
+		// Read again on the next call: making it readable (chmod) does
+		// not change the stamp.
+		s.stamp = ""
+		return s.cache
+	}
 	b, err := os.ReadFile(s.file)
 	if err != nil {
 		return s.cache
@@ -219,6 +229,15 @@ func (s *SettingsStore) load() map[string]map[string]any {
 		}
 	}
 	return s.cache
+}
+
+// Unread is why indexing.json, there, cannot be read; nil where it can or
+// is not there.
+func (s *SettingsStore) Unread() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	return s.unread
 }
 
 // Forget drops the cache, so the file is read again.
@@ -322,6 +341,9 @@ func (s *SettingsStore) ForgetLibrary(library string) error {
 	if library == "kb" {
 		return nil
 	}
+	if s.unread != nil {
+		return NotWrittenOver(s.unread)
+	}
 	if _, ok := all[library]; !ok {
 		return nil
 	}
@@ -366,6 +388,9 @@ func (s *SettingsStore) Save(library string, body map[string]any) (Settings, err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all := s.load()
+	if s.unread != nil {
+		return Settings{}, NotWrittenOver(s.unread)
+	}
 	next := map[string]any{}
 	for k, v := range all[library] {
 		next[k] = v
