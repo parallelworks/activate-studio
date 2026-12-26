@@ -482,3 +482,29 @@ func TestTheSameMessageWithOtherWordsTakesItsPlace(t *testing.T) {
 		t.Errorf("the message is kept as %+v", x)
 	}
 }
+
+// TestAMessageThatWentSinceStaysSent: a message kept in the new chat that
+// was sent there since and answered is left as it is when the old page
+// sends it again, and one queued with it that is new is still kept.
+func TestAMessageThatWentSinceStaysSent(t *testing.T) {
+	b := newGoneBed(t)
+	_, a, _ := b.send("ada", goneID, "u1", "first", nil, nil)
+	b.m.Conv.RecordUserTurnWith(a.KeptIn, "u1", "first", nil, "ada", nil)
+	answer, to := "the answer", "u1"
+	b.m.Conv.RecordAssistantTurn(a.KeptIn, conversations.Message{ID: "r1", Role: "assistant", Content: &answer, ParentID: &to})
+	_, again, _ := b.sendTurn("ada", goneID, "u1", []any{
+		map[string]any{"role": "user", "content": "queued", "id": "q1", "parent_id": nil},
+		map[string]any{"role": "user", "content": "first", "id": "u1"},
+	})
+	if a.KeptIn == "" || again.KeptIn != a.KeptIn {
+		t.Fatalf("kept in %q, then %q", a.KeptIn, again.KeptIn)
+	}
+	if got := b.userTexts(a.KeptIn); strings.Join(got, "|") != "first|queued" {
+		t.Errorf("the new chat holds %q", got)
+	}
+	for _, x := range b.m.Conv.Get(a.KeptIn).Messages {
+		if x.Role == "user" && (x.Unsent != (x.ID == "q1") || x.Refused != "") {
+			t.Errorf("%s is kept as %+v", x.ID, x)
+		}
+	}
+}

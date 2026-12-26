@@ -131,6 +131,10 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 	has := func(id string) bool {
 		return slices.ContainsFunc(c.Messages, func(x conversations.Message) bool { return x.ID == id })
 	}
+	// One there that went since (Retry in the new chat) stays as it is.
+	went := func(id string) bool {
+		return slices.ContainsFunc(c.Messages, func(x conversations.Message) bool { return x.ID == id && !x.Unsent })
+	}
 	// A Retry of a message kept there stands for it: its copy is not added.
 	retried := retryOf != "" && !has(ownID) && has(retryOf)
 	// The first one kept has no parent; each after it follows the last.
@@ -144,6 +148,9 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 		if isOwn && retried {
 			break
 		}
+		if went(s.id) {
+			continue
+		}
 		// One there already is not added again; where nothing answered it,
 		// the words and files sent now take its place (RecordUserTurnWith).
 		there := has(s.id)
@@ -155,12 +162,16 @@ func (m *Module) keepGone(w http.ResponseWriter, r *http.Request, id string, bod
 			kept = append(kept, s.id)
 		}
 	}
-	if !retried {
+	if !retried && !went(ownID) {
 		// Not sent, in the turn of its own message, which says why.
 		m.markRefused(c.ID, ownID, kept, why, false)
 	} else {
+		in := ownID
+		if retried {
+			in = retryOf
+		}
 		for _, k := range kept {
-			m.Conv.MarkUnsentIn(c.ID, k, retryOf)
+			m.Conv.MarkUnsentIn(c.ID, k, in)
 		}
 	}
 	if m.Conv.InMemoryOnly() {
