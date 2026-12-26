@@ -37,7 +37,8 @@ describe('the user guide rail', () => {
     expect(off).toMatch(/indexed and searched on the cluster\.\n\n### Where to start/)
     expect(on).toMatch(/\*\*Assistant\*\* answers questions from the files/)
     expect(on).toMatch(/indexed and searched on the cluster\. The assistant sends text only/)
-    expect(`${on}${off}`).not.toMatch(/<!--/)
+    // The one mark left is the line naming the knowledge base, which the server fills in.
+    expect(`${on}${off}`.replaceAll('<!-- kbLabel -->', '')).not.toMatch(/<!--/)
   })
 
   it('drops a list item that held only Assistant text, and keeps the numbers of the rest', () => {

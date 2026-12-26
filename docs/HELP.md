@@ -10,6 +10,8 @@ A folder on your own computer is indexed and searched there, with no network con
 - On your own computer, read [Your first day on your own computer](#view=help:your-first-day-on-your-own-computer).
 - The **Getting started** checklist at the foot of the page has a button for each first step.
 
+<!-- kbLabel -->
+
 # Start here
 
 ## Your first day on a Studio you sign in to
@@ -143,7 +145,7 @@ Each result names its library and how it was found: **name** (part of the file's
 - Another library built on this computer is synced on the same interval.
 - In a library on a cluster, such a file is found at the next **Rebuild**, on the library's card in **Settings**, **Indexing**, **Libraries**. **Rebuild** also reads a library built on this computer at once.
 - Names are found first; text and meaning follow while the library is read.
-- A library's **index depth**, on its card, sets how far it is read. Names alone find no words inside files. See **Indexing**.
+- A library's **index depth**, on its card, sets how far it is read. Names alone find no words inside files. See [Indexing](#view=help:indexing).
 
 ### The line above the results
 
@@ -668,7 +670,7 @@ The folder is checked as soon as you choose it, as you.
 ### Before you index
 
 - **Name** is the library's name, the folder's to begin with.
-- **Index depth** says how much of each file is indexed; see **Indexing**.
+- **Index depth** says how much of each file is indexed; see [Indexing](#view=help:indexing).
 - **Who sees it** is **Only me** or **Shared**, for a folder you own.
 - **More options** holds **Index folder**, where the index is written, **Use as My library**, and folders and file types to leave out.
 
@@ -924,7 +926,7 @@ When a newer version is out, the version at the foot of the sidebar says **Updat
 
 - The macOS app, the Windows app and the Linux app in your home folder offer **Update now**. It downloads the release, checks its signature, installs it and restarts.
 - A Linux package updates with `apt` or `dnf`, and a copy run from the repository shows its commands.
-- On a Studio people sign in to, or one ACTIVATE launched, updates are for its administrators; see **Updates for everyone**.
+- On a Studio people sign in to, or one ACTIVATE launched, updates are for its administrators; see [Updates for everyone](#view=help:updates-for-everyone).
 
 **Settings**, **General**, **Updates** has:
 
@@ -965,6 +967,143 @@ Lets search by meaning use a model served by an OpenAI-compatible endpoint, set 
 
 Writes each library's text in the schema GUFI's own tools read, so `gufi_query` and `gufi_vt` can search it. [EXTDB-PREVIEW.md](https://github.com/parallelworks/activate-studio/blob/main/docs/EXTDB-PREVIEW.md) has what it writes and its risks.
 
+# For administrators
+
+## A new Studio: what to decide first
+
+Administrators of a Studio people sign in to are the deployment's owner and the accounts it names. Everyone else sees the settings read only. Decide these first:
+
+1. **Who may change files** in the shared library: everyone who signs in, everyone adds but only administrators change, or administrators only. It is on the shared library's card in **Settings**, **Indexing**, **Libraries**, under **Access**. See [Who may change files](#view=help:who-may-change-files).
+2. **Index depth** of the shared library: how far it is read, from names alone to search by meaning. It is under **Settings**, **Indexing**, **Building**. Deeper takes longer to build. See [Indexing](#view=help:indexing).
+<!-- ai -->3. **Shared chats**: whether people may read each other's chats. It is off until you turn it on, in **Settings**, **General**, **AI features**. Answers can quote files from people's own libraries, so sharing chats shares those quotes.<!-- /ai -->
+4. **Updates**: who installs them and when. Installing one restarts the Studio for everyone. See [Updates for everyone](#view=help:updates-for-everyone).
+
+Then see [Settings for everyone](#view=help:settings-for-everyone) for the sidebar, AI features and workflows.
+
+## Who may change files
+
+On a Studio people sign in to, each library's card under **Settings**, **Indexing**, **Libraries** has **Access**, which says who can open the library and who changes its files. The Library's picker says the same under each library's name.
+
+For the shared library, administrators choose **Who may change files**:
+
+- **Everyone who signs in**, the default: add, edit, rename, move, label and delete.
+- **Everyone adds; administrators change**: others only add new files and folders. A name already taken is refused, never replaced.
+- **Administrators only**: read only for everyone else.
+
+Administrators always may. What people add or change is written by the Studio's account, and everyone who signs in can read it. Each change is in the app log with the account that made it.
+
+For My library and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library. See [Share a folder or send a link](#view=help:share-a-folder-or-send-a-link).
+
+## Folder permissions (preview)
+
+This is a preview, in Preview releases only. **Who can open it**, on the shared library's card, is off until an administrator turns it on. **Only people the folder permissions allow** has each person open only the folders their own account on the cluster may open, in the Studio and in search.
+
+My library, buckets and shared folders are as before. It needs Linux.
+
+### Turn it on
+
+1. Make a folder for the index, such as `/shared/studio-index`, on a disk that outlives the machine. It must be owned by the Studio's account and be outside the library and the Studio's data.
+2. On the shared library's card, under **Access**, set **Who can open it** to **Only people the folder permissions allow**.
+3. Read **What happens**, type the folder, and click **Check**. It says which folders close to whom, and anything that stops it.
+4. Click **Turn it on**. The card says **Being turned on** while the index is built. Then the Studio restarts by itself, or the card says how to restart it. Until then everything is as before.
+5. Each person needs login access to the cluster and their own ACTIVATE sign-in.
+
+### What closes while it is on
+
+For everyone, administrators included, each saying why: the shared library to the assistant, its tools, attachments and personas; label suggestions; piko on the library; the meaning map; Query's runs and saved queries; transfers, AGENTS.md and agents. Only administrators change files. Search, the Library, My library and other libraries stay open.
+
+The assistant and piko go on with the shared library left out: with **All libraries** they read your other libraries; with no other library they answer without one, **Scope** says **No library**, and piko works in your own folder. Each tool call on the shared library is refused by itself. A message about the shared library alone is refused.
+
+A chat with the assistant begun before the setting came into use does not go on: start a new chat.
+
+### What each person sees
+
+Only the folders their account may open, in the tree, in search and in label counts. A file closed to someone who may open its folder still shows its name and size, as `ls` does, but its contents do not open and its words are not found.
+
+So a name that must be hidden belongs in a closed folder. New files get the access of the folder they are put in.
+
+A change of someone's groups on the cluster reaches the Studio within about seven minutes. Groups are ACTIVATE groups.
+
+### Turn it off
+
+Choose **Everyone who signs in**. The index is built again as it was, and everything is as before from the next start. Updates installs no version from before this setting while it is on.
+
+Where the card says something else, as after a move or when the index's folder is missing, it names the case and what to do; each case is in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md), with the rest of what closes.
+
+## Settings for everyone
+
+On a Studio people sign in to, the settings belong to its administrators: the deployment's owner and the accounts it names. Everyone else sees them read only, with the reason at the top. Each person's theme, sidebar width, accounts, keys and own libraries stay theirs.
+
+Most settings save as they change; where a **Save** button shows, click it.
+
+- **Settings**, **General**, **Appearance**: the product name, the icon, the accent color, and a classification banner.
+- **Sidebar**: which pages show. Workflows starts hidden on a new install.
+- **AI features**: off until turned on. Off, Assistant and Agents leave the sidebar and nothing is sent to a model; search, the Library, Query and Stats work the same. Here too are the endpoint for everyone<!-- ai -->, **Require each user to add their own model credential**, and whether people may see each other's chats<!-- /ai -->.
+- **Settings**, **Workflows**: which ACTIVATE workflows the Workflows page offers.
+- **Settings**, **Indexing**: the libraries, sync and search, how indexes are built, and full query exports. See [Indexing](#view=help:indexing).
+- **Settings**, **External access**: MCP access, the grounded model<!-- ai -->, delegation to piko agents<!-- /ai --> and attached MCP servers.
+- **Settings**, **Feature previews**: see [Feature previews](#view=help:feature-previews).
+
+## Indexing
+
+The Studio is built on GUFI, the Grand Unified File Index: a tree of small databases, one per folder, holding each file's details, its text and its search vectors. A change re-indexes only the folder it touched.
+
+### Index depth
+
+A library's **index depth** is how far its index goes, each stop adding to the one before and taking longer:
+
+- **Names**;
+- **Text**, the words inside files;
+- **Text + OCR**, text in images and scanned pages;
+- **Meaning on documents**, search by meaning over the first passages of documents and images, where libraries the Studio builds start;
+- **Meaning on all files**, about three times the indexing time;
+- **Meaning on whole files**, every passage of every file, which can take much longer.
+
+Change it on each library's card in **Settings**, **Indexing**, **Libraries**, or for the main library under **Building**. A library built here takes a new depth in the background at once. One on another computer offers **Rebuild now** or **Later**, and answers from its current index until then.
+
+### Builds
+
+A build runs in four phases: **names**, **documents** (PDFs and Office files read as text), **text** and **meaning**. The index line at the foot of the sidebar, Settings and Stats show its progress; click the line for **Stop** and **View log**.
+
+An update redoes only what changed, and a build cut off is taken up at the next start. Documents that could not be read, such as ones with a password, are counted on the card; click the line for each and why. Where a rebuild says **Ready; some files were not read**, **Rebuild** reads only those.
+
+### What is left out
+
+**Settings**, **Indexing**, **Building**, **What is left out** has two lists. A folder with a listed name, such as `.git` or `node_modules`, is not indexed at all. A file of a listed type, such as `.iso`, keeps its name in the index, but its text is not read.
+
+A library's card has **Left out**, where **Change…** gives it lists of its own. A change applies at the next sync.
+
+### Building
+
+**Building** also has the threads, how documents are read, **What this computer can read** with the command that installs each missing reader, and the **Memory limit**. **View log** on a library's card shows its own lines of the index log, and **Copy for support…** gathers what support needs, with no keys.
+
+On macOS, a folder in Desktop, Documents, Downloads, iCloud Drive or a removable or network volume is read only once macOS allows it, in **System Settings**, **Privacy & Security**.
+
+## Files the Studio cannot read
+
+The Studio keeps its settings, lists of libraries, labels, saved queries, saved keys, chats and smaller records in files of its own. Where it finds one and cannot read it (its permissions, another owner, a disk error, or a file that is not JSON), it never writes over it.
+
+- **Notices** tells administrators which file, why and what to do. Others are told in one sentence where it touches them, such as that chats from before could not be read.
+- A change that needs the file is refused and names it.
+- While the settings file cannot be read, what an administrator may have closed stays closed, such as AI features, the terminal and full query exports.
+- A file that is not JSON is first kept in the `unread` folder of the Studio's data folder, and a new one written. **Notices** says where the copy is and how to bring it back.
+
+Put the file right, such as its permissions, and it is read again; its notice goes by itself. The sign-in files are read again when the Studio restarts. Each file and what holds while it is out is in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
+
+## Updates for everyone
+
+On a hosted Studio, one people sign in to or one the ACTIVATE workflow launched, updates are its administrators', since installing one restarts the Studio for everyone. They see the version running and the newest one, with **Update now** where the Studio can replace itself.
+
+Where it cannot, **Settings**, **General**, **Updates** says why and what to do, such as launching it again from the current copy of its workflow. Everyone else sees the version and who installs updates.
+
+**Settings**, **General**, **Updates** also has:
+
+- **Check for updates automatically**, and **Install updates automatically when idle**;
+- **Channel**: **Stable** or **Preview**;
+- **Roll back**, which downloads the earlier version again. Where it cannot download it, it says so and nothing changes.
+
+Before every change of version the Studio saves its settings, chats and keys, and puts them back if an older version cannot read them.
+
 # If something goes wrong
 
 ## When piko does not answer
@@ -1000,119 +1139,3 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 
 - A note that another piko has the session open on that host: run `pw code daemon status` there to name it, and `pw code daemon stop` to close it when no turn of yours runs there. The chat goes on from your next message.
 - piko on a different ACTIVATE platform from the Studio's: the menu and the chat name both. On your own computer the Studio runs a piko of its own beside yours, with nothing to press. Elsewhere, press **Restart piko on** and the Studio's platform. It says how many sessions would end and asks first.
-
-# More
-
-## Setup and the sidebar
-
-On a computer of its own, Studio opens with a short setup. **Skip this step** moves past one without changing it, and **Finish later** closes setup; everything in it is also in Settings. On a Studio people sign in to there is no setup, since the settings are the deployment's.
-
-- **Your Studio**: the name and icon. **Appearance**: Light, Dark or System, and the accent color.
-- **AI features**: off on a new install until turned on. Set an OpenAI-compatible endpoint, its key and a default model; **Test** lists its models and whether the model calls tools. Off, Assistant and Agents leave the sidebar, the settings only they use are hidden, and nothing is sent to a model. Search, the library, query and statistics work the same. Turn it on in **Settings**, **General**, **AI features**.
-- **Sidebar**: which pages show. Workflows starts hidden on a new install; it needs an ACTIVATE credential.
-- **My library**: the folder to index. Choosing another folder restarts Studio on it in the macOS and Windows apps; elsewhere set `KB_ROOT` and restart. **Index depth** sets how far its index goes, and **Build the index** runs in the background.
-- **Other libraries**: another folder on this computer to index, or under **Other kinds** an existing GUFI index here, over ssh, or on one of your running clusters. A machine behind a jump host works with its Host alias, or `-J you@jumphost` in **SSH options**. A machine whose login runs only `gufi_query` can be browsed, searched and queried, but not opened or indexed. **Import a library list from your administrator** adds the libraries in a file.
-
-**Settings**, **General** has tabs for **Appearance**, **Sidebar**, **AI features**, **Updates** and **Server**. **Settings**, **Indexing** has **Libraries**, **Sync and search**, **Building** and **Storage and logs**. Each setting saves as it changes, except where a **Save** shows. The tab icon, and the icon of Studio added to an iPhone or iPad Home Screen, are the Studio's brand icon where it has one. When the icon this Studio was given cannot be shown (a missing file, a file the server cannot read, an address that fails), **Appearance** says why under **Branding**, and the Studio mark is shown instead. **Width**, on the Sidebar tab, sets how wide the sidebar is, and dragging its edge does the same.
-
-On a Studio with sign-in, settings belong to the administrators: the deployment's owner and the accounts they name. Everyone else sees them read only, with that reason at the top. The theme you pick, your sidebar width, your own accounts and keys, and your own libraries stay yours.
-
-Where the Studio cannot read its settings file (its permissions, another owner, a disk error, or a file that is not JSON), it never saves over it: a change says so and names the file, and Settings and **Notices** tell its administrators which file and why. On a Studio with sign-in where the file has not been read since the Studio started, **Notices** tells the others in one sentence that some features may be off until an administrator puts it right; where it went bad after a read, the settings read before stay in use and only administrators are told. On a Studio with sign-in, until the file can be read, what an administrator may have closed is closed: AI features and the tools, the terminal, full query exports, the grounded model's endpoint, the voice and URSA previews, delegation, MCP access, coding-agent accounts and shared chat history are off, only administrators add and change files in the shared library, and updates are neither looked for nor installed by themselves. Once the file reads again, Save settings on a form loaded before then saves nothing and loads the form again from the file, so make the change again. A file that goes bad while the Studio runs leaves the settings read before in use. On a Studio of one, an empty settings file counts as none.
-
-The same holds for the other files the Studio keeps of what people add and choose: the libraries added in Settings, each person's libraries and bucket libraries, the names given to libraries, labels, saved queries, saved model keys, the record of delegations and the folders shared from a library. Where the Studio cannot read one, a change to it says so and names the file for an administrator (renaming or sharing a library of your own too), **Notices** tells administrators which file and why, and nothing is saved over it until it can be read. A file that is not JSON is left as it is while it is only read, and counts there as empty, or as it last read; when something is saved to it, it is first kept in the `unread` folder of the Studio's data folder, open to the Studio's account alone, and a new one is written; **Notices** then tells administrators where the copy is, what is out of use since and how to bring it back. A file that reads again by then is not written over: the change is refused, so it can be made again with what the file holds. The record of shares is kept where it is instead, and while it cannot be read nothing is shared, taken back, moved or removed that it would have to record. A saved model key removed while the file of saved keys cannot be read is no longer used, and the Studio says that it is still in that file and must be removed again once the file can be read. The Studio's smaller records work the same way: the steers you gave piko that it has not shown landing, the model each person chose last for piko, the library each chat writes to, the documents made from others, and the calls waiting for your approval. Where one cannot be read, what changes meanwhile is kept until the Studio stops, nothing is written over the file, and it joins the file once that reads; a call held in the file cannot be approved until then, so none runs twice. **Notices** tells administrators which file and why. Saving a setting in the launcher's `studio.env` keeps its comments and other lines as they are.
-
-## The index
-
-Studio is built on GUFI, the Grand Unified File Index from Los Alamos National Laboratory: a tree of small databases, one per folder, holding each file's details, its text, and search vectors. Access follows the file system's permissions, and a change re-indexes only the folder it touched.
-
-A build runs in four phases, each with its count: **names**, **documents** (PDFs and Office files converted to text), **text** (images, other formats and full-text tables) and **meaning**. The index line at the bottom of the navigation, Settings and Stats show its progress; click the line for **Stop** and **View log**. Text and vectors are kept between builds, so an update redoes only what changed. A cut-off build is taken up at the next start.
-
-Studio uses GUFI 0.8.1. An index built by an earlier version keeps working. One from GUFI 0.7.0 or earlier with rolled-up folders lists some files more than once, so its library says to rebuild it.
-
-On macOS, a folder in Desktop, Documents or Downloads, in iCloud Drive, or on a removable or network volume can be read only once macOS allows it, in **System Settings**, **Privacy & Security**, **Files and Folders** (or Full Disk Access). Until then Studio indexes the rest and names what it could not read.
-
-**Settings**, **Indexing**, **Building** has the threads, how documents are read, and **What this computer can read**, with the command that installs each reader this computer lacks. Its **Memory limit** is the most memory the Studio and everything it starts may hold, as a share (`50%`) or an amount (`6G`), or `off`. It applies at once, and an empty field goes back to the deployment's. Under it the field shows what the Studio holds now and what was last stopped to stay within it; on Linux, indexing slows or pauses first, then other work stops. Only an administrator can change it, and a deployment can lock it. **Storage and logs** says where the index is and has **Log GUFI commands**. Where the Studio's own data is under home on a cloud cluster, which can lose it, it gives the steps to move it to shared storage. A format Studio does not read can be given a reader of your own, listed in `extractors.json`; CUSTOMIZATION.md has the details.
-
-With **Who can open it** set to **Only people the folder permissions allow** (on the shared library's card, above), the index is built so that each of its folders opens to the same accounts and groups as the library's own, and each sync keeps it so: people who read the index with GUFI from their own accounts see what they may open. It needs Linux.
-
-**Settings**, **Indexing**, **Building**, **What is left out** has two lists for every index Studio builds on this computer. A folder with a listed name is not indexed at all. By default that is `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `.cache`, `.pytest_cache`, `screenshots`, `.ipynb_checkpoints`, `.claude` and `.github`, and the folders file servers keep snapshots in: `.snapshot`, `~snapshot`, `.zfs`, `.snapshots` and `#snapshot`, each a copy of the files around it. A file of a listed type, such as `.iso` or `.vmdk`, keeps its name in the index, but its text and meaning are not read, so it costs no reading time. A library's card shows what it leaves out under **Left out**: **Change…** gives it lists of its own, and **Use the lists for all libraries** goes back. The Add a library forms that build here take more to leave out. A change applies at the next sync: folders newly left out are taken out of the index, and text is read or dropped for a file type. A folder no longer left out comes back at the next sync, dot folders too. The lists do not apply to an index connected as it is, or one built on another system. Each is a plain text file, one name a line: `skip-dirs.txt` and `skip-types.txt` beside Studio's settings, and a library's own in its folder; CUSTOMIZATION.md has the details. If one of them, or another of Studio's files that say what is indexed (its indexing settings, the depth an index was built at, which folder it is of, or the embedding endpoint), is there but Studio's account cannot read it, nothing is indexed until it can: **Building**, and **Notices** for administrators, say which file and why, the footer says **Sync failed**, and **Change…** is not offered, so the file is not written over with the defaults.
-
-A library built on this computer has **View log** on its card: its own lines of the index log, from its recent builds and syncs. **Copy the log** copies them. **Copy for support…** shows one block to read before you copy it into an email: Studio's version and this computer's system, what the library is and how it is built, what it leaves out, how its last build went, and its log lines. It has no keys, tokens or passwords.
-
-## Old text still to place
-
-### Updates, the hosted part
-
-On a hosted Studio, one people sign in to or that the ACTIVATE workflow launched, updates are its administrators' (the person who runs it and the others it names), since installing one restarts the Studio for everyone. They see the version running and the newest one, with **Update now** where the Studio can replace itself. Where it cannot, **Settings**, **General**, **Updates** says why in one line and what to do, such as launching it again from the current copy of its workflow. Anyone else sees the version there, and who installs updates.
-
-**Settings**, **General**, **Updates** also has **Roll back**, **Check for updates automatically**, and **Install updates automatically when idle**. **Roll back** downloads the earlier version again, so it needs the network: where it cannot download it, it says so beside the button, nothing is changed, and you can press it again later. Before every change of version Studio saves your settings, conversations and credentials, and puts them back if an older version cannot read them. A version before v1.236.1 does not know piko's endpoint. Rolled back to one, piko chats on your own endpoint lose their piko session there, and their pictures and messages not sent may not show. From the next update on, chats you did not write in there are as they were, and one the Studio answered there goes back to piko when you choose piko in its menu. **Channel** is **Stable** or **Preview**, which gets new versions first. If a new version fails to start three times, the app puts the earlier one back.
-
-### How deep a library is searched
-
-A library's **index depth** is how far its index goes, each stop adding to the one before and taking longer: **Names**; **Text** (the words inside files); **Text + OCR** (text in images and scanned pages); **Meaning on documents** (search by meaning over the first few passages of documents and images); **Meaning on all files**, about three times the indexing time; and **Meaning on whole files**, every passage of every file rather than the first twelve. Indexing whole files can take much longer. If you have many long files, use **Meaning on all files** unless you need to search beyond the first twelve passages. Libraries Studio builds start at Meaning on documents. Change it in **Settings**, **Indexing**, **Libraries**, in each card.
-
-Search by name works first, then text, then meaning in the background; the line above the results says when meaning is still being computed. Should a folder's meaning fail to save (a full disk, say), the folder is left out of search by meaning, with the error in that sync's log, until a file in it changes or the library is rebuilt. A library built on this computer takes a new depth at once. One on a remote computer offers **Rebuild now** or **Later**, and keeps answering from its current index until then. Where a rebuild says **Ready; some files were not read**, its card names the reason and **Rebuild** reads only those.
-
-On a Studio people sign in to, each library's card under **Settings**, **Indexing**, **Libraries** has **Access**, which says who can open the library and who changes its files. The Library's picker says the same under each library's name. For the shared library its administrators choose **Who may change files** there: **Everyone who signs in** (the default: add, edit, rename, move, label and delete), **Everyone adds; administrators change** (others only add new files and folders), or **Administrators only** (read only for others). Files a person adds or changes are written by the Studio's account and everyone who signs in can read them. Each change is recorded in the app log with the account that made it. For My library, and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library.
-
-#### Who can open it (Preview)
-
-**Who can open it**, on the shared library's card, is off until an administrator turns it on. **Only people the folder permissions allow** has each person open only the folders their own account on the cluster may open, in the Studio and in search. My library, buckets and shared folders are as before.
-
-To turn it on:
-
-1. Make a folder for the index, such as `/shared/studio-index`, on a disk that outlives the machine, owned by the Studio's account and outside the library and the Studio's data.
-2. On the shared library's card, under **Access**, set **Who can open it** to **Only people the folder permissions allow**.
-3. Read **What happens**, type the folder, and press **Check**: it says which folders close to whom, and anything that stops it.
-4. Press **Turn it on**. The card says **Being turned on** while the index is built; then the Studio restarts by itself, or the card says how to restart it. Until then everything is as before.
-5. Each person needs login access to the cluster and their own ACTIVATE sign-in: **Sign in with ACTIVATE** under **Settings**, **Accounts**, or their ACTIVATE API key there.
-
-##### What closes while it is on
-
-For everyone, administrators included, each saying why: the shared library to the assistant and its tools, attachments, personas, and to the Studio's MCP and harness tools; label suggestions, in every library for now; piko on the library; the meaning map; the move menu and the labels to add; Query's runs, saved queries and `/v1`; transfers, AGENTS.md, agents and past tasks, the assistant's agent and task tools among them. Only administrators change files. Search, the Library, My library and other libraries stay open. To use what is closed, turn the setting off. Query, **Stats** and the chat's **Attachments** say so as they open, with the reason a try would get; **Stats** names Query and the meaning map.
-
-The assistant and piko go on with the shared library left out: with **All libraries** they read your other libraries; with no other library they answer without one, **Scope** says **No library**, and piko works in your own folder. A piko session is told so as it starts, as left out for now, and your messages go to it as you wrote them. Each tool call on the shared library is refused by itself. A message about the shared library alone is refused.
-
-A chat with the assistant begun before the setting came into use does not go on: start a new chat for it. A piko chat from before still answers from what it holds, and the Studio's tools refuse it; a piko session from before cannot be continued in a chat. That counts from the restart that put the setting in use, not from the press, so a chat begun during the build is one of them; building it again (for the library moved too) and **Check again** change nothing, and after a start with another main folder, which opens the library to everyone, it counts from the restart that puts the setting back in use. Where the Studio cannot tell when that was, it counts from its own last start. A refused message stays in its chat as not sent, with the reason and **Retry**.
-
-In the chat, before anything is typed, a line says which it is: where the chat would read only the shared library, a piko chat started in it included, that the assistant does not read it, with no starters (with other libraries, leave it out under **Scope**); that the shared library is left out; or, with no other library, that the assistant answers without one, and that a library of your own, added under **Settings**, **Indexing**, **Libraries**, has it read your files.
-
-##### What each person sees
-
-Only the folders their account may open, in the tree, in search and in label counts. A file closed to someone who may open its folder still shows them its name and size, as `ls` does, while its contents do not open and its words are not found, so a name that must be hidden belongs in a closed folder. A file closed to some of the people who may open its folder shows its label to nobody. New folders and files get the access of the folder they are put in.
-
-##### Turning it off
-
-Choose **Everyone who signs in**: the index is built again as it was, and everything is as before from the next start. A version of the Studio from before this setting needs it turned off first; Updates does not install one while it is on.
-
-##### When the card says something else
-
-Where the setting or its index cannot be read at a start, only administrators open the shared library, and **Turn it off…** is always offered. The card says which case it is:
-
-- **The setting is gone with the Studio's data folder:** **Turn it on again…**.
-- **The library looks moved:** **This is the same library, moved…** shows who could open which folder now, then builds it again.
-- **The index's folder is not there**, as when its disk is mounted late: restart the Studio once it is. **Check again** says what a start would find.
-- **The index's record is not its own**, as after an older version ran: nothing to do; it is built again and on from the start after.
-- **Launched asking for this setting:** closed to all but administrators until one of them turns it on or off.
-- **Its record outside the Studio's data cannot be read or written:** the setting holds. Put the Studio account's config folder right.
-- **A record from a Studio with another index folder, or another computer:** it decides nothing here.
-- **A record that differs only by the index folder's disk:** everyone can open the library now; the card says how to close it. **Keep it off** ends the warning on a Studio that never had it on.
-- **Looking in every database of the index:** wait; it opens by itself.
-- **Made for another main folder:** off for this one; **Remove it…** removes the old folder's index.
-- **Read as an administrator once it was in use, and what failed**, as when the cluster did not answer in two minutes: nothing is closed for it. **Check again** reads it as you now.
-
-##### Groups
-
-A change of someone's groups on the cluster reaches what they open in the Studio within about seven minutes, or longer where the cluster itself keeps their groups for a while. On an existing cluster connected by the ACTIVATE agent, it reaches it once their agent there has been started again; an administrator who takes someone out of a group ends that person's processes on the cluster, the agent among them. A folder closed to their account by name or mode closes at the next sync.
-
-Groups are ACTIVATE groups, and they hold people, not other groups. Where one group should read a folder and only part of it should go to fewer people, use a folder below with another group on it: for example, **lab** reads `Projects`, and `Projects/Budget` is closed to all but **finance**.
-
-Drag files or folders onto the tree in the **Library**, or use **+ Add**, which also takes a web address to save a page or PDF. On a Studio you sign in to, you can add, edit, rename, move, label and delete files in the main library, unless its administrators limit you to adding or to reading. What you write there is written by the Studio's own account, and everyone who uses the Studio can read and change it, so keep private files in My library. Where you may only add, a name already taken is refused, never replaced. New material in the main library is searchable in about a second. Files copied in outside Studio are picked up within minutes by the background sync, or at once with **Sync now**, at the bottom of the navigation, for those who may change the main library.
-
-- **A folder on a network share** (SMB, NFS, AFP or WebDAV, or an sshfs or rclone mount) is indexed like any other folder: names first, then text and meaning. Each document is copied to this computer in one read from start to end, then read and the copy removed, since a reader that jumps around in a file waits on the network at every jump. A large share takes a while; the card shows how far it has got.
-
-- **A cloud storage folder** (OneDrive, Google Drive, Dropbox or Box on a Mac, in `~/Library/CloudStorage`) is offered among the suggested folders. Every file is indexed by name; text is read from the files already on the computer, and the card counts those kept online only. Its card always has **Download and read them**, which downloads and reads them at every pass, and **Stop downloading**. A file you open later is read at the next **Rebuild**.
-
-- **Documents that could not be read** are counted on the card. Click the line to see each one and why, such as password protected, no permission to open it, or could not be downloaded from the provider. The index log names them all; on a Studio with sign-in, its administrators read it. Documents read whose text did not reach the index get one line on the card; the index log says why, and **Rebuild** reads them again.
-
-<!-- kbLabel -->
