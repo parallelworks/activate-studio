@@ -187,7 +187,8 @@ func TestWithoutSignInASessionViewSendMakesTheChatAgain(t *testing.T) {
 	f := &fakePW{script: helloTurn}
 	m, base := pwModule(t, f, nil)
 	c := m.Conv.Create(nil, "")
-	post(t, base, hello(c.ID, map[string]any{"model": "m"}))
+	post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "model": "m",
+		"messages": []any{map[string]any{"role": "user", "content": "Hello"}}})
 	link := m.Conv.Get(c.ID).PWCode
 	if link == nil || link.Session != "s1" {
 		t.Fatalf("no session: %+v", link)
