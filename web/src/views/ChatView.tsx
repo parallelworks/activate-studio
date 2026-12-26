@@ -38,6 +38,7 @@ import { StudioChatLayout } from '../components/ChatList'
 import { ChatsManager } from '../components/ChatsManager'
 import { ManageChatsRailItem } from '../components/ManageChatsRailItem'
 import { createStudioAdapter, getChatListFilter, KEPT_IN_EVENT, type KeptIn, setChatListFilter, setViewerUsername } from '../adapter'
+import { KEPT_MORE_EVENT } from '../chatGone'
 import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
 import { api, fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
@@ -99,6 +100,40 @@ function FilterReloader() {
       window.removeEventListener('ade:chats-changed', on)
     }
   }, [loadConversations])
+  return null
+}
+
+/** Reads the open chat again when another message is kept in it
+ *  (KEPT_MORE_EVENT), so it shows there, not sent, with Retry: once a
+ *  reply being written ends, so the reply goes on as it is; what is typed
+ *  in the box stays. */
+function KeptReloader() {
+  const { activeConversationId, isStreaming, loadConversation } = useChat()
+  // Each message kept, numbered, so every one is read for, and the last
+  // number read for.
+  const [kept, setKept] = useState<{ id: string; n: number } | null>(null)
+  const readFor = useRef(0)
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<{ conversationId?: string }>).detail?.conversationId
+      if (id) setKept(k => ({ id, n: (k?.n ?? 0) + 1 }))
+    }
+    window.addEventListener(KEPT_MORE_EVENT, on)
+    return () => window.removeEventListener(KEPT_MORE_EVENT, on)
+  }, [])
+  // The provider reads no chat it wrote a reply to until half a second
+  // after the reply ends; one read waiting for a reply waits past that.
+  const waited = useRef(false)
+  useEffect(() => {
+    if (!kept || kept.n === readFor.current) return
+    if (isStreaming) { waited.current = true; return }
+    const later = setTimeout(() => {
+      readFor.current = kept.n
+      waited.current = false
+      if (kept.id === activeConversationId) void loadConversation(kept.id)
+    }, waited.current ? 600 : 0)
+    return () => clearTimeout(later)
+  }, [kept, isStreaming, activeConversationId, loadConversation])
   return null
 }
 
@@ -664,7 +699,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const openChat = useCallback(() => openRef.current, [])
   // A message sent to a chat the Studio no longer has is kept in a new chat
   // of the person's: that chat is opened, where they are still in the one
-  // they sent to, and the list shows it.
+  // they sent to, and the list shows it; where it is open already (one
+  // sent after another), it is read again, to show this one too.
   useEffect(() => {
     const on = (e: Event) => {
       const kept = (e as CustomEvent<KeptIn>).detail
@@ -672,6 +708,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       // After the send's failure is settled in the chat left.
       setTimeout(() => {
         if (kept.from && kept.from === openRef.current) setActiveId(kept.to)
+        else if (kept.to === openRef.current) window.dispatchEvent(new CustomEvent(KEPT_MORE_EVENT, { detail: { conversationId: kept.to } }))
         window.dispatchEvent(new Event('ade:chats-changed'))
         toast.info(kept.said)
       }, 0)
@@ -864,6 +901,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           <FilterReloader />
           <ModelsReloader />
+          <KeptReloader />
           <TransferNoteWatcher />
           <EngineNoteReader />
           {!pw.shown && <PWCodeWatcher />}

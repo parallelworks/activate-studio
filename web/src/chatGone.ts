@@ -33,3 +33,8 @@ export function chatGoneFromList(): void {
 export const KEPT_IN_EVENT = 'ade:chat-kept-in'
 
 export type KeptIn = { from?: string; to: string; said: string }
+
+/** Said when another message is kept in a chat the page has open already
+ *  (detail: its conversationId), so its view reads the chat again and
+ *  shows it, not sent, with Retry. */
+export const KEPT_MORE_EVENT = 'ade:chat-kept-more'
