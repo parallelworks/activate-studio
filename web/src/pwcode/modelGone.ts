@@ -84,6 +84,35 @@ export function namesModel(message: string, model: string): boolean {
   }
 }
 
+/** What piko adds to an endpoint's message for an answer of 404 or 502
+ *  whose body it reads (piko 0.9.0 in pw v8.3.0 to piko 0.17.0 in pw
+ *  v8.6.0): the message alone then, with no status and no JSON. vLLM
+ *  since v0.10.1, Ollama and OpenAI answer a model they do not serve so.
+ *  It names a command this chat does not have (pikoinstall.pikoAdvice). */
+const PIKO_ADVICE = '. Fix the connection, or pick another model with `/model`'
+
+/** text without what piko added to the endpoint's message: the endpoint's
+ *  answer, for Details (pikoinstall.AsAnswered). */
+export function asAnswered(text: string): string {
+  const t = text.trim()
+  return t.endsWith(PIKO_ADVICE) ? t.slice(0, -PIKO_ADVICE.length) : t
+}
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Whether message, an endpoint's message without its status or JSON, is
+ *  one of the servers' own sentences for a model it does not serve,
+ *  naming model: vLLM's and OpenAI's "The model `x` does not exist",
+ *  Ollama's and llama.cpp's "model 'x' not found", LiteLLM's "Invalid
+ *  model name passed in model=x" (pikoinstall.saysGone). Any other
+ *  sentence, one naming another model, or one that says a model was not
+ *  found without naming it, is not. */
+export function saysGone(message: string, model: string): boolean {
+  if (!model) return false
+  const q = escaped(model)
+  return new RegExp(`\\bmodel \`${q}\` does not exist\\b|\\bmodel '${q}' not found\\b|\\bmodel "${q}" not found\\b|\\binvalid model name passed in model=${q}(?:$|[\\s,;]|\\.(?:$|\\s))`, 'i').test(message)
+}
+
 /**
  * Whether text, piko's error for a reply on model (its name on the
  * endpoint), is the endpoint saying it does not serve that model. A 404
@@ -96,7 +125,7 @@ export function namesModel(message: string, model: string): boolean {
  */
 export function modelGone(text: string, model: string): boolean {
   const { status, message, code } = answerOf(text)
-  if (!message) return false
+  if (!message) return saysGone(asAnswered(text), model)
   if (status === 404) return code === 'model_not_found' || namesModel(message, model) || NOT_FOUND.test(message)
   if (status === 400) return code === 'model_not_found' || (namesModel(message, model) && NOT_FOUND.test(message))
   return false
@@ -105,7 +134,7 @@ export function modelGone(text: string, model: string): boolean {
 /** The name an answer gives the model it did not find, quoted as the
  *  servers quote it (`x`, 'x', "x", model=x); '' where it names none. */
 export function modelNamedIn(text: string): string {
-  const { message } = answerOf(text)
+  const message = answerOf(text).message || asAnswered(text)
   const m = /`([^`]+)`|'([^']+)'|"([^"]+)"|\bmodel=([^\s,;]+?)(?:\.(?:\s|$)|[\s,;]|$)/.exec(message)
   return m ? (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '') : ''
 }
@@ -183,7 +212,7 @@ export function goneParts(text: string, words: { said: string; fixed: string }):
   return [
     { kind: 'error', text: words.said },
     ...(words.fixed ? [{ kind: 'notice' as const, text: words.fixed }] : []),
-    { kind: 'notice', text: DETAILS, detail: `${fence}\n${text}\n${fence}` },
+    { kind: 'notice', text: DETAILS, detail: `${fence}\n${asAnswered(text)}\n${fence}` },
   ]
 }
 

@@ -52,6 +52,68 @@ func TestModelGoneIsToldFromEachServersAnswer(t *testing.T) {
 	}
 }
 
+// piko's error for a reply whose endpoint answered 404 or 502 with a body
+// it reads ({"error": {"message"}}, {"message"} or {"detail"}): the message
+// with piko's advice after it, no status and no JSON (piko 0.9.0 in pw
+// v8.3.0 to piko 0.17.0 in pw v8.6.0, agent.go). Recorded from the real pw
+// v8.6.0 against vLLM's, Ollama's and OpenAI's answers.
+func pikoRewrote(message string) string { return message + pikoAdvice }
+
+// What pw v8.6.0 says for the servers that answer a model they do not
+// serve with a body piko reads: told so where the words name the chat's
+// own model and say it is not there; any other line stays as it is.
+func TestModelGoneIsToldFromWhatPikoRewrote(t *testing.T) {
+	gone := []struct{ name, text string }{
+		{"vLLM since v0.10.1", pikoRewrote("The model `bed-coder` does not exist.")},
+		{"Ollama", pikoRewrote("model 'bed-coder' not found")},
+		{"OpenAI", pikoRewrote("The model `bed-coder` does not exist or you do not have access to it.")},
+		{"Ollama before 0.4", pikoRewrote(`model "bed-coder" not found, try pulling it first`)},
+		// A 400's message piko passes alone.
+		{"llama.cpp router", "model 'bed-coder' not found"},
+		{"LiteLLM", "/chat/completions: Invalid model name passed in model=bed-coder. Call `/v1/models` to view available models for your key."},
+		{"a compaction on the model", "compaction failed: The model `bed-coder` does not exist."},
+	}
+	for _, c := range gone {
+		if !ModelGone(c.text, "bed-coder") {
+			t.Errorf("%s: not told as the model not served: %s", c.name, c.text)
+		}
+	}
+	kept := []struct{ name, text string }{
+		{"a wrong path", pikoRewrote("Not Found")},
+		{"another model", pikoRewrote("model 'bed-coder-2' not found")},
+		{"a longer name", pikoRewrote("The model `bed-coder.v2` does not exist.")},
+		{"a model not named", pikoRewrote("model not found")},
+		{"the model named for another reason", pikoRewrote("The model `bed-coder` is still loading")},
+		{"a gateway that cannot reach the server", pikoRewrote("Connection error.")},
+		{"a wrong key", "Inference server epa rejected its credential. Update its locally saved configuration on the session host with `pw piko inference-servers auth epa`, or update its configured environment variable or token file."},
+		{"a full context", "This model's maximum context length is 4096 tokens. However, you requested 5000 tokens (4000 in the messages, 1000 in the completion). Please reduce the length of the messages or completion."},
+		{"the endpoint not reached", "piko couldn't reach 127.0.0.1:7793. Check the network connection and try again."},
+		{"a busy model", "The model bed-coder is overloaded; try again later."},
+	}
+	for _, c := range kept {
+		if ModelGone(c.text, "bed-coder") {
+			t.Errorf("%s: told as the model not served: %s", c.name, c.text)
+		}
+	}
+	if ModelGone(pikoRewrote("The model `bed-coder` does not exist."), "") {
+		t.Error("told for a reply of no endpoint's model")
+	}
+}
+
+// The endpoint's answer under the reply's details is its own words, not
+// piko's advice, which names a command this chat does not have.
+func TestAsAnsweredDropsPikosAdvice(t *testing.T) {
+	for in, want := range map[string]string{
+		pikoRewrote("The model `bed-two` does not exist."): "The model `bed-two` does not exist.",
+		pikoRewrote("model 'bed-two' not found"):           "model 'bed-two' not found",
+		pikoSaid("404 Not Found", `{"object": "error"}`):   pikoSaid("404 Not Found", `{"object": "error"}`),
+	} {
+		if got := AsAnswered(in); got != want {
+			t.Errorf("AsAnswered(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestModelGoneNamesTheModelAsAWordOfItsOwn(t *testing.T) {
 	for _, c := range []struct {
 		message string
