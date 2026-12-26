@@ -39,7 +39,7 @@ either mode. `/api/config` answers `signIn`, and the web app's
 
 Any library can be renamed: from its menu in the Library's tree, and in
 Settings, Indexing, Libraries (the pencil by its name). `PUT /api/libraries/{id}/name` takes `{"name": "..."}`, or an empty
-name or `null` to clear it. A name is a label only. The library's id,
+name or `null` to clear it. In the pencil's box, Enter keeps the new name and Escape the old one. A name is a label only, and the assistant knows a renamed library by both names. The library's id,
 index root, `kb.StateKey`, and everything kept under them (labels, index
 settings, saved queries, links, chats) stay. What a name is kept in
 (`server-go/internal/libraries/names.go`):
