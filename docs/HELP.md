@@ -135,7 +135,6 @@ Each result names its library and how it was found: **name** (part of the file's
 
 - Tick results, or **Select all**, then **Labels…** to label them or **Transfer…** to copy or move them.
 - **Export CSV** saves the results listed, and **Copy** copies them for a spreadsheet. **Load more matches (up to 1,000)** lists more.
-- The address holds the search, so it can be bookmarked.
 - **GUFI commands** shows the commands that ran and where, ready to copy.
 
 ### When a file is not found
@@ -144,12 +143,11 @@ Each result names its library and how it was found: **name** (part of the file's
 - A file put in the main library's folder from outside (a terminal, a job, another program) is found at the next background sync, every 5 minutes by default. **Sync now**, at the foot of the sidebar, finds it at once; it shows to those who may change the main library.
 - Another library built on this computer is synced on the same interval.
 - In a library on a cluster, such a file is found at the next **Rebuild**, on the library's card in **Settings**, **Indexing**, **Libraries**. **Rebuild** also reads a library built on this computer at once.
-- Names are found first; text and meaning follow while the library is read.
 - A library's **index depth**, on its card, sets how far it is read. Names alone find no words inside files. See [Indexing](#view=help:indexing).
 
 ### The line above the results
 
-When a library is left out or searched only in part, a line names it and says why, such as **Left out: Shared library (not indexed yet).** Other reasons are that it did not answer in time or could not be reached. Its name opens its card in Settings.
+When a library is left out or searched only in part, a line names it and says why, such as **Left out: Shared library (not indexed yet).** Its name opens its card in Settings.
 
 Each library has 20 seconds to answer by default. **Settings**, **Indexing**, **Sync and search** sets 10 seconds to an hour, or **No limit**. **Stop**, beside **Search**, ends a search.
 
@@ -202,10 +200,6 @@ Click a file in the **Library**, or a search result, to open it. Tabs above the 
 
 If search does not find text shown here, the library's card in **Settings**, **Indexing**, **Libraries** says why.
 
-### Details
-
-**Details**, in the status panel, describes what you last clicked: its size, files, latest change, kinds, labels and library.
-
 `.doc`, `.xls` and `.ppt` files on a Studio people sign in to, and the other limits of each viewer, are in [REFERENCE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE.md).
 
 ## Labels
@@ -216,7 +210,6 @@ Labels group files without moving them. Label a folder and everything in it carr
 2. Type a label under **New label** and click **Add**, or click a label already made.
 
 - To label several items, tick them in the tree or in search results, then click **Labels…**.
-- With several items chosen, **On some of these items** lists labels only some carry. Click one to add it to the rest.
 - **Show applied labels in the tree**, above the tree, shows each item's labels.
 - Search, Query<!-- ai --> and the chat's **Scope**<!-- /ai --> can keep only files with a label. In Search, click its chip under the box.
 - In the main library on your own computer, labels are saved on the files. Elsewhere, and in folders you may only read, the Studio keeps them and the panel says **Saved in the Studio; the files are read only.** They go when the library is removed.
@@ -261,7 +254,6 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 - **@** points at a library file. The assistant gets its text with your question.
 - **/** lists the commands, skills, agents and personas the chat can run. `/help` lists them all.
 - The model is chosen under the box. **Effort**, beside it, sets how long the model reasons before it answers; **Default** leaves it to the model.
-- **Allocation**, beside a model your organization shares, is what it bills; you can choose another.
 
 ### At the top right
 
@@ -272,16 +264,14 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 
 ### While a reply is written
 
-- Thinking and tool calls fold to one line each; click one to open it. A search says how many libraries it searched, and **GUFI command** shows the commands it ran.
+- Thinking and tool calls fold to one line each; click one to open it.
 - A message you send meanwhile steers the reply, which takes it in at its next step.
-- Escape or **Stop** stops the reply. If it could not be stopped, **Stop** says so and stays there to press again.
+- Escape or **Stop** stops the reply.
 - Ctrl+F (⌘F on a Mac) finds text in the conversation.
 
 ### In an answer
 
 - Equations are typeset. A picture, page or 3D model of a library file shows in place.
-- An image whose address is the Studio's own reads **[Image blocked: …]** and is not fetched.
-- Where two libraries have a file at the same path, the assistant asks which one you mean.
 - When a reply ends, chips above the box suggest what to do next.
 
 ### Messages
@@ -322,7 +312,7 @@ A piko chat runs a session of yours on a machine, in a folder, as your account t
 
 Where the session runs shows over the message box: the machine and the folder. Choose them before you send; after the first message they stay.
 
-- **The machine** starts at the one you chose last, else the Studio's own, marked **(this Studio)**. Your other machines connected to ACTIVATE are listed as ACTIVATE returns them. A mark beside each says whether piko there has the Studio's tools.
+- **The machine** starts at the one you chose last, else the Studio's own, marked **(this Studio)**. A mark beside each says whether piko there has the Studio's tools.
 - **The folder** starts at your library's folder, or `~/studio-chat`. **Your libraries**, at the top of the list, has the folders of your libraries on that machine. Any folder your account can read will do.
 - **The model** is under the box, starting with the one you chose last.
 - **The permission mode**, beside the effort, says what piko may do: **Read only**, **Plan**, **Accept edits**, **Auto** or **Bypass permissions**. A chat starts at **Auto**, or at the widest mode the machine allows below it. The list offers only what the machine allows.
@@ -331,17 +321,14 @@ To start in a folder of the Library, right-click it and choose **New piko chat h
 
 ### While piko works
 
-- **Approvals.** When piko asks to run a command, a bar over the message box shows it, with **Yes, allow this command** and **No, deny this command**. A plan shows with **Approve plan** and **Keep planning**. Hidden characters in it show as marks. You can answer in piko on the web instead.
+- **Approvals.** When piko asks to run a command, a bar over the message box shows it, with **Yes, allow this command** and **No, deny this command**. A plan shows with **Approve plan** and **Keep planning**. You can answer in piko on the web instead.
 - **Steering.** A message you send waits over the box, **Queued · reaches the agent after its current step**. **Send now** has piko read it at once; **Edit** takes it back until piko reads it.
 - **Pictures.** Paste or drop one, or add it with **+**, and piko's model sees it.
-- **Tokens.** The status panel's **Tokens** card shows what the session has used and how full the model's context is.
 - Escape interrupts the turn. A turn runs on when the page reloads.
 
 ### The Studio's tools
 
 piko searches with the index, reads files, writes reports into the library, applies labels, runs workflows and delegates work. Tools that only read run without asking; those that write ask first. Deletes, cluster changes and transfers stay with the Studio's own assistant.
-
-In a folder of the Studio's, such as My library, the Studio keeps a section in the folder's `AGENTS.md` that tells piko to search the index first. Your own text in the file stays.
 
 ### Elsewhere
 
@@ -362,8 +349,6 @@ Choose such a machine for a chat and the sign-in shows over the message box. A m
 3. Sign in to ACTIVATE as yourself if it asks, and approve the code.
 
 The Studio checks that the sign-in is yours and marks the machine signed in. **Cancel** ends it; a code nobody approves expires after about fifteen minutes.
-
-When you sign in to ACTIVATE in the Studio and piko on the Studio's own machine is not signed in, this follows as **Step 2 of 2**. **Not now** leaves it for later.
 
 ### Or sign it in by hand
 
@@ -411,20 +396,19 @@ The list beside the chat holds your conversations, newest first. Chats that are 
 - A blue dot, **New reply** or **New note**.
 - A green dot: its piko session is idle. A gray dot: that session has ended.
 
-A piko chat names the machine its session is on. **Assistant**, in the sidebar, counts the chats that need you.
+**Assistant**, in the sidebar, counts the chats that need you.
 
 ### Find, rename, download, delete
 
 - **Search conversations** (Ctrl+Shift+F, ⌘ on a Mac) finds chats.
 - A chat's menu (**⋯**) has **Rename**, **Download**, which saves it as a Markdown file, and **Delete**.
 - **Select chats**, above **New chat**, deletes several.
-- The button at the foot of the list folds it to a rail. On a phone the list opens over the page.
 
 ### Save a chat to a library
 
 **Save**, at the top right of an open chat, writes a copy to `chat-sessions/` in a library you choose.
 
-The dialog says who can read it there: in My library only you; in the shared library everyone who uses the Studio. Saving again replaces the copy; deleting the chat leaves it. You can also ask the assistant to save the chat.
+The dialog says who can read it there: in My library only you; in the shared library everyone who uses the Studio.
 
 ### Who sees your chats
 
@@ -444,14 +428,12 @@ The assistant writes files into your libraries, moves and deletes them, and star
 Ask for a note, a script, a PDF or Word report, or a table as an Excel workbook. The assistant writes the file, indexes it and links it. It replaces a file that exists only when you say so.
 
 - **Reports.** Ask for a cover page, landscape pages, a font, margins, page breaks, or a line at the top or bottom of every page. Images from the library go where the report names them.
-- **Several formats.** Ask for Markdown, PDF and Word together: it writes the Markdown once and makes the others from it. Ask for a change and it remakes them.
-- Slides are not made. Ask for a PDF or Word document with a heading per slide.
 
 ### Where it writes
 
 On a Studio with My library, the assistant writes to the library you name ("save it to my library", or a path that starts with its name).
 
-When you name none, it uses the library the chat has been working in, or asks **Where should this be saved?** with a button for each place. It writes to the shared library only when you ask for it there. In a bucket, it writes with your own ACTIVATE sign-in.
+When you name none, it uses the library the chat has been working in, or asks **Where should this be saved?** with a button for each place. It writes to the shared library only when you ask for it there.
 
 ### Move, copy and delete
 
@@ -461,13 +443,12 @@ When you name none, it uses the library the chat has been working in, or asks **
 
 ### Run work
 
-- Ask to run a workflow on a cluster. The assistant follows the run and explains a failure. A side view shows the run's form, its jobs and each step's log.
-- Ask to see your sessions or desktop. Each comes back as a card that opens it.
+- Ask to run a workflow on a cluster. The assistant follows the run and explains a failure.
 - Ask what storage you have, or to start, stop or destroy a cluster, or to cancel a run.
 
 ### Approvals
 
-Each change on the platform, and each transfer, shows the exact call and waits for **Yes, allow this call** or **No, deny this call**. Only the person who asked can answer, and it runs with their own sign-in. A request left for 30 minutes expires. Switch kinds of tools off under **+**, **Tools**.
+Each change on the platform, and each transfer, shows the exact call and waits for **Yes, allow this call** or **No, deny this call**. Only the person who asked can answer, and it runs with their own sign-in. Switch kinds of tools off under **+**, **Tools**.
 
 # Files and libraries
 
@@ -550,7 +531,7 @@ What you may not do shows greyed out, with the reason when you point at it. The 
 
 **Transfers** copies, moves and syncs files between libraries, folders on this computer, your clusters and saved locations.
 
-A transfer runs on its own while the Studio runs, and the page lists each one with its progress. **Transfers** in the sidebar shows how many are under way, and a red dot for a failure in the last day that you have not seen.
+A transfer runs on its own while the Studio runs, and the page lists each one with its progress.
 
 ### Start a transfer
 
@@ -563,9 +544,9 @@ A transfer runs on its own while the Studio runs, and the page lists each one wi
 - **Move** copies, checks the copy, and only then removes the originals.
 - **Sync** makes the other side match one folder by sending new and changed files. It deletes nothing unless you tick **Delete files at the destination that are not in the source**.
 
-**Transfer options** holds **Replace files that already exist at the destination**, **Compare by checksum**, **Keep modification times** and the **Mover**, which **Automatic** chooses for you. **Back to activity** returns to the list.
+**Transfer options** holds **Replace files that already exist at the destination**, **Compare by checksum**, **Keep modification times** and the **Mover**, which **Automatic** chooses for you.
 
-You can also tick results in **Search** or **Query** and press **Transfer…**. A selection in several libraries makes one transfer for each, confirmed one at a time.
+You can also tick results in **Search** or **Query** and press **Transfer…**.
 
 ### From the Library
 
@@ -577,7 +558,7 @@ Every transfer is confirmed. The plan says what goes where, how many files and h
 
 ### Locations
 
-- A library you may write to can be a destination. A read-only location is a source only. On your own computer, a read-only side offers **Save a location for its files…**.
+- A library you may write to can be a destination. A read-only location is a source only.
 - **Add a location**, here or in **Settings**, **Transfers**, takes a name, a host and a folder, and tests the connection before saving it.
 - On a Studio you sign in to, each person sees only their own transfers and reaches clusters with their own sign-in. Saved locations are not offered there.
 
@@ -597,11 +578,10 @@ Where you may change a file, a CSV or TSV file is edited as a table, and the tas
 
 - **Rows** and **Columns**, or a right-click, insert and delete rows and columns. **Rename column** changes a name in the first row.
 - Delete clears the selected cells. A block copied from a spreadsheet pastes over them.
-- Ctrl+Z undoes and Ctrl+Shift+Z redoes (⌘ on a Mac). Alt+Enter puts a line break in a value.
-- On a phone or tablet, tap a cell twice to change it.
+- Ctrl+Z undoes and Ctrl+Shift+Z redoes (⌘ on a Mac).
 - **Edit as text** opens the file in the text editor. A file of more than 10,000 rows, 256 columns or 300,000 values is edited as text, and its table says so.
 
-Rows you did not change are saved exactly as they were. A save never writes over a change someone made since you opened the file.
+A save never writes over a change someone made since you opened the file.
 
 ### Make a table
 
@@ -609,7 +589,7 @@ In **+ Add** or a folder's right-click menu, choose **New file…**, then **Tabl
 
 ### Task lists
 
-On a Markdown file's **Rendered** tab, click a box (`- [ ]` or `- [x]`) to tick or untick it. The click saves that one line. If the file changed after it was shown, nothing is saved and it shows as it is now.
+On a Markdown file's **Rendered** tab, click a box (`- [ ]` or `- [x]`) to tick or untick it. The click saves that one line.
 
 ## Share a folder or send a link
 
@@ -626,12 +606,11 @@ On a Studio you sign in to, you can share a folder of yours with other people, a
 The Studio sets the access on the cluster as you, with the cluster's own permissions. The dialog then lists who has access, with **Stop sharing** beside each.
 
 - A group marked **ACTIVATE** is one of your ACTIVATE groups. Groups the cluster does not have are listed under **Your ACTIVATE groups not available here**, with the reason, and cannot be chosen.
-- **Share…** is not offered for a folder on a host reached over ssh.
 - **Access** on the library's card in **Settings**, **Indexing**, **Libraries** lists every folder you shared.
 
 ### What the other person sees
 
-They get a notice, **… shared … with you**, with **Add to my libraries**. They also find the folder under **Shared with me** in **Add a library…** once they choose the same cluster. It is indexed and read as them. A folder shared with every account sends no notice. The notice goes if you stop sharing.
+They get a notice, **… shared … with you**, with **Add to my libraries**. They also find the folder under **Shared with me** in **Add a library…** once they choose the same cluster. It is indexed and read as them.
 
 ### Send a link
 
@@ -640,9 +619,7 @@ Right-click a file, folder or library and choose **Copy link**, or click **Copy 
 - **A link gives no access.** Whoever opens it signs in and needs their own access to the item. Share the folder first.
 - The link holds no file name or path, so it can go in an email or a ticket.
 - It follows the item when it is renamed or moved in the Studio. If the item was deleted or replaced, the link says so.
-- Someone you shared a folder with opens links into it once they have added the folder.
 - If signing in lands on the Studio's first page, open the link again.
-- In the app on your own computer the item reads **Copy link (this computer only)**, since nobody else reaches that Studio.
 
 ## Add libraries
 
@@ -650,12 +627,12 @@ A library is a folder that the Studio indexes and searches with the rest. Add a 
 
 ### Add a folder
 
-1. In **Library**, click the arrow beside **+ Add** and choose **Add a library…**. **Add a library** in **Settings**, **Indexing**, **Libraries** opens the same form.
+1. In **Library**, click the arrow beside **+ Add** and choose **Add a library…**.
 2. **Choose a place.** On a Studio you sign in to, it lists your clusters, with the one marked **Where this Studio runs**, and **Another cluster…**. On your own computer it lists **This computer**, the hosts in your `~/.ssh/config`, **Another host…** and **A bucket (rclone remote)**.
 3. **Choose a folder.** The list shows that place's folders as your account there sees them. Type a path or open a folder, and press Enter to use it.
 4. Read the card the Studio shows under the folder, then press **Index**, or **Make the folder and index** for a folder that is not there yet.
 
-The library joins the Library's picker, Search and the chat's scope when its build finishes. **Settings**, **Indexing**, **Libraries** shows it at once, with how far the build has got.
+The library joins the Library's picker, Search and the chat's scope when its build finishes.
 
 ### The card under the folder
 
@@ -663,8 +640,7 @@ The folder is checked as soon as you choose it, as you.
 
 - A red line stops and says what to do. **Check again** repeats the check.
 - An amber line, such as a folder another account could change, does not stop you.
-- A folder that is not there yet reads **New, made when you confirm**. Where you have sudo there without a password, it is made with sudo, owned by you and closed to other accounts.
-- **Did you mean** offers a folder one or two letters off what you typed.
+- A folder that is not there yet reads **New, made when you confirm**.
 - On a cloud cluster, a folder on the cluster's own disks can be lost when its nodes are replaced or it is destroyed. The card says so and offers a folder on storage attached to it, where there is some.
 
 ### Before you index
@@ -672,11 +648,10 @@ The folder is checked as soon as you choose it, as you.
 - **Name** is the library's name, the folder's to begin with.
 - **Index depth** says how much of each file is indexed; see [Indexing](#view=help:indexing).
 - **Who sees it** is **Only me** or **Shared**, for a folder you own.
-- **More options** holds **Index folder**, where the index is written, **Use as My library**, and folders and file types to leave out.
 
 ### An index that is already built
 
-**Connect an existing index**, under the place and folder, connects an index built elsewhere, read only. It is searched by words and meaning where the index holds them.
+**Connect an existing index**, under the place and folder, connects an index built elsewhere, read only.
 
 ### Folders shared with you
 
@@ -694,7 +669,7 @@ An ACTIVATE bucket can be a library. The Studio lists its objects, so search, St
 
 1. Click the arrow beside **+ Add** and choose **Add a library…**.
 2. Under **Choose a place**, choose the bucket from **ACTIVATE buckets**.
-3. Choose a folder of it, or the whole bucket. Tick others under **Add as well** to add several.
+3. Choose a folder of it, or the whole bucket.
 4. Press **List and index**.
 
 It needs your ACTIVATE sign-in, under **Settings**, **Accounts**. On a Studio you sign in to, the library is yours alone.
@@ -711,27 +686,20 @@ What the platform lets you do in that bucket, done with your own ACTIVATE sign-i
 
 - **New folder**, **Upload files…**, **Upload a folder…** and **New file…** add to it. A text file opens to edit and save.
 - **Rename** and **Move** copy each object and then delete the old one. **Delete** asks first and says how many objects go.
-- A save checks that the file is as you opened it, and keeps the other version if someone changed it since.
 - Labels stay with the Studio and are never written to the bucket.
 
 ### Limits
 
 - Where the bucket refuses a change, the action says so in one line, and the library is read only here until **List again**.
-- In Azure, every change goes through the pw CLI, which makes no empty folder. Add a file to a new folder instead.
-- A bucket in Oracle Cloud cannot be read.
 - Removing the library deletes its index, never the objects.
 
 ## Your libraries in Settings
 
 **Settings**, **Indexing**, **Libraries** shows each library as a card: what you may do in it, its state and counts, its folder and index, and the button that keeps its index current, such as **Update index**, **Rebuild** or **List again**.
 
-Wherever a library's name shows, the shared library is marked **(shared)** and a bucket **(bucket)**. Each browser tab remembers the library it shows.
-
 ### Rename a library
 
 Point at its name on the card and click the pencil, or right-click the library in the tree and choose **Rename library…**. The name is a label only: files, links, saved queries and chats that name it keep working. Clear the name to go back to the old one.
-
-On a Studio you sign in to, the dialog says who sees the new name. A name you give your own library is yours. An administrator's name for the shared library is everyone's.
 
 ### Remove a library
 
@@ -739,7 +707,6 @@ Open **More** (**⋯**) on the card and choose **Remove**. It asks first.
 
 - **Remove** never deletes the folder that was indexed.
 - For a library built on a cluster, **Remove** keeps the index there. **Remove and delete index** deletes it too, after naming its folder.
-- A library built on this computer and a bucket delete their index, which the Studio keeps in a folder of its own.
 - On a Studio you sign in to, you remove your own libraries only.
 
 ### A library on a cloud cluster's home
@@ -751,22 +718,20 @@ A cloud cluster's home is on its own disks, and can be lost when its nodes are r
 
 ### Export and import
 
-- **Export…** saves the libraries you tick as a file to share: where each one is and how it is built, with no keys or settings. **Leave out the user name**, on by default, lets each person connect with their own login.
-- **Import…** reads such a file, or one dropped on the page, and adds the libraries you tick. **Connect as** takes the login where the file names none.
-
-On your own computer, the page also suggests folders to add, such as Documents, Desktop and Downloads.
+- **Export…** saves the libraries you tick as a file to share: where each one is and how it is built, with no keys or settings.
+- **Import…** reads such a file, or one dropped on the page, and adds the libraries you tick.
 
 # Run work
 
 ## Code
 
-**Code** lists your piko sessions, as piko on the web does. It shows in the sidebar once you sign in with ACTIVATE under **Settings**, **Accounts**. It lists your sessions on the platform's machines, with your own sign-in, never the Studio's account. On your own computer with the pw CLI signed in, it lists this computer's sessions too.
+**Code** lists your piko sessions, as piko on the web does. It shows in the sidebar once you sign in with ACTIVATE under **Settings**, **Accounts**. It lists your sessions on the platform's machines, with your own sign-in, never the Studio's account.
 
 ### The list
 
 Sessions are grouped: what needs you, pinned, your own groups, active and inactive, then archived. Each row has its state, its machine and its pull requests, and **in a chat** or **delegated** where the Studio uses it.
 
-A row's **⋯** menu has **Open**, **Continue in Assistant**, **Open in ACTIVATE**, **Rename**, **Pin**, **Fork**, **Stop**, **Archive**, **Move to group** and **Delete**. To list a session you run in a terminal, run `/rc` in it, or start it with `pw code --remote`.
+A row's **⋯** menu has **Open**, **Continue in Assistant**, **Open in ACTIVATE**, **Rename**, **Pin**, **Fork**, **Stop**, **Archive**, **Move to group** and **Delete**.
 
 ### Start a session
 
@@ -774,7 +739,7 @@ A row's **⋯** menu has **Open**, **Continue in Assistant**, **Open in ACTIVATE
 2. Choose the machine (the Studio's own, marked **(this Studio)**, comes first), the folder, the permission mode, the model and the effort.
 3. Describe the task. It may start with `/goal` or `/plan`, and may hold pictures.
 
-If it does not start, your message is back in its box with the reason. What the session waits on is answered in place.<!-- ai --> See [A piko chat](#view=help:a-piko-chat).<!-- /ai -->
+ What the session waits on is answered in place.<!-- ai --> See [A piko chat](#view=help:a-piko-chat).<!-- /ai -->
 
 <!-- ai -->
 ### Continue in Assistant
@@ -844,7 +809,7 @@ On a Studio people sign in to, **+** opens a shell on your own ACTIVATE workspac
 **Settings**, **Accounts** holds the accounts the Studio uses for you. Click a row to open it.
 
 - On your own computer the Studio works without any<!-- ai -->, with a model of your own for the assistant<!-- /ai -->.
-- On a Studio you sign in to, browsing and searching the shared library need none. My library, buckets, piko, workflows and desktops need your own ACTIVATE sign-in. Where an administrator asks everyone to use their own, the ACTIVATE row starts open.
+- On a Studio you sign in to, browsing and searching the shared library need none. My library, buckets, piko, workflows and desktops need your own ACTIVATE sign-in.
 
 ### ACTIVATE
 
@@ -853,7 +818,7 @@ On a Studio people sign in to, **+** opens a shell on your own ACTIVATE workspac
 Choose how you sign in:
 
 - **Sign in with ACTIVATE**: a code to approve on the platform; see [Your first day on a Studio you sign in to](#view=help:your-first-day-on-a-studio-you-sign-in-to). The Studio keeps it for you alone and renews it until **Sign out**. If the platform stops taking it, click **Sign in again** and approve a new code.
-- **ACTIVATE API key**: a key from your ACTIVATE account. The host is the platform's own, such as `platform.example.com`.
+- **ACTIVATE API key**: a key from your ACTIVATE account.
 - **pw CLI on this computer**, on your own computer: the platforms the pw CLI is signed in to. **Use** picks one. **Stop using the pw CLI** makes the Studio read none of them; it never signs the CLI out.
 
 On a Studio several people use, every ACTIVATE part runs as you. Without your sign-in none runs.
@@ -868,11 +833,9 @@ Signing in to the Studio itself tells it who you are; acting for you on the plat
 2. Click **Test**: it lists the models and says whether the model calls tools, which search needs.
 3. Click **Save and use**.
 
-**Advanced** is for a service that differs, such as in the header the key goes in.
-
 ### Where models come from
 
-**Settings**, **Model access** says where the assistant's models come from, with the models found or what failed; **Re-check** asks again. The assistant uses your endpoint while one is saved, then your ACTIVATE sign-in, then your ACTIVATE API key. Models an administrator set for everyone show as **From the administrator's endpoint**.
+**Settings**, **Model access** says where the assistant's models come from, with the models found or what failed; **Re-check** asks again. The assistant uses your endpoint while one is saved, then your ACTIVATE sign-in, then your ACTIVATE API key.
 
 Where piko runs for you here, a row lists the accounts it signs in with and how much of each one's limits is used.
 <!-- /ai -->
@@ -884,10 +847,9 @@ Subscriptions through ACTIVATE, models an organization shares, and the rest of e
 
 ### The sidebar
 
-- The pages are under **Knowledge** and **Run**. Click a group's name to fold it. Drag the sidebar's edge to widen it.
+- The pages are under **Knowledge** and **Run**. Click a group's name to fold it.
 - **Search**, or Ctrl+K (⌘K on a Mac), opens Search from anywhere.
 - The foot of the sidebar shows who you are signed in as, whether models can be reached, the library's file count and the last background sync. Click any of them for more.
-- The address follows the page, so back and forward work.
 
 ### Notices
 
@@ -902,7 +864,7 @@ Each opens where it is dealt with. **Dismiss** takes one off until something els
 
 ### The status panel
 
-The panel button at the top right of each page opens the status panel: **Details** of what you last clicked, **Activity** (what is running), **Libraries**<!-- ai -->, **Model** (the model the open chat runs on)<!-- /ai --> and **Connections** (each machine reached over ssh). A card's header opens its detail.
+The panel button at the top right of each page opens the status panel: **Details** of what you last clicked, **Activity** (what is running), **Libraries**<!-- ai -->, **Model** (the model the open chat runs on)<!-- /ai --> and **Connections** (each machine reached over ssh).
 
 ### Lamps
 
@@ -912,13 +874,13 @@ A blue pulsing lamp is work under way, green is done or ready, red a failure, am
 
 - In the desktop app, Ctrl+= and Ctrl+- (⌘ on a Mac) zoom, and Ctrl+0 goes back.
 - **Install app**, in the sidebar, installs the Studio as an app in its own window. It has no address bar, so its sidebar has **Reload**.
-- On a window 760 pixels wide or narrower, as on a phone, the sidebar is a bar along the bottom, with the rest under **More**. In the Library the tree fills the page until you open a file.
+- On a window 760 pixels wide or narrower, as on a phone, the sidebar is a bar along the bottom, with the rest under **More**.
 
 ### Offline and behind a proxy
 
 - With no network, browsing, search, query, statistics and adding files keep working<!-- ai -->, and the assistant too with a model on this computer<!-- /ai -->. What needs the network says so in one line, such as **offline**.
 - Left to itself, the Studio contacts only GitHub, to look for updates, which **Settings**, **General**, **Updates** can turn off.
-- The Studio trusts the certificate authorities this computer trusts, so a network that inspects HTTPS works once its authority is installed. Behind a proxy it uses `HTTPS_PROXY` and `NO_PROXY`; the macOS and Windows apps take the system's proxy.
+- A network that inspects HTTPS works once its certificate authority is installed on this computer. Behind a proxy the Studio uses `HTTPS_PROXY` and `NO_PROXY`.
 
 ## Updates
 
@@ -1014,8 +976,6 @@ For everyone, administrators included, each saying why: the shared library to th
 
 The assistant and piko go on with the shared library left out: with **All libraries** they read your other libraries; with no other library they answer without one, **Scope** says **No library**, and piko works in your own folder. Each tool call on the shared library is refused by itself. A message about the shared library alone is refused.
 
-A chat with the assistant begun before the setting came into use does not go on: start a new chat.
-
 ### What each person sees
 
 Only the folders their account may open, in the tree, in search and in label counts. A file closed to someone who may open its folder still shows its name and size, as `ls` does, but its contents do not open and its words are not found.
@@ -1077,8 +1037,6 @@ A library's card has **Left out**, where **Change…** gives it lists of its own
 
 **Building** also has the threads, how documents are read, **What this computer can read** with the command that installs each missing reader, and the **Memory limit**. **View log** on a library's card shows its own lines of the index log, and **Copy for support…** gathers what support needs, with no keys.
 
-On macOS, a folder in Desktop, Documents, Downloads, iCloud Drive or a removable or network volume is read only once macOS allows it, in **System Settings**, **Privacy & Security**.
-
 ## Files the Studio cannot read
 
 The Studio keeps its settings, lists of libraries, labels, saved queries, saved keys, chats and smaller records in files of its own. Where it finds one and cannot read it (its permissions, another owner, a disk error, or a file that is not JSON), it never writes over it.
@@ -1113,15 +1071,15 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 ### piko is not there or cannot start
 
 - **piko is not installed**, or piko is not on this computer any more: press **Install piko** in the notice. To go on without piko, choose **Studio** at the top right.
-- **pw** named with its path and what is wrong with it, such as too old: where the Studio installed it, **Settings**, **piko** mends it with **Update**, or **Remove piko** and install it again. A pw you installed yourself is left to you.
+- **pw** named with its path and what is wrong with it, such as too old: where the Studio installed it, **Settings**, **piko** mends it with **Update**, or **Remove piko** and install it again.
 - piko cannot use your endpoint here: the line says why, such as an administrator turned it off, or the Studio runs as a system account or in a container. Use the Studio instead.
 - **piko is starting**: a message on a Studio of your own waits up to 45 seconds for piko to start, then goes once. **Do not send** ends the wait and puts the message back in the box.
 
 ### piko does not answer
 
-- While piko on this computer does not answer, as when the computer is loaded or has woken from sleep, each message says so, with **Retry**. The menu greys piko out and asks again every few seconds; **Check again** asks at once.
+- While piko on this computer does not answer, each message says so, with **Retry**. The menu greys piko out and asks again every few seconds; **Check again** asks at once.
 - If piko cannot reach the Studio's tools, the Studio answers that message, and new chats start with the Studio for the next ten minutes.
-- If the machine drops the connection, the Studio tries again for about ten seconds, then says your message was not sent. **Details of the message that was not sent** has what `ssh` said.
+- If the machine drops the connection, the Studio tries again for about ten seconds, then says your message was not sent.
 
 ### A message or reply that did not finish
 
@@ -1132,10 +1090,10 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 
 ### Your endpoint and its models
 
-- A key your endpoint refused shows in a notice above the message box. It opens **Settings**, **Accounts**: put the right key there, and piko is given it as you save. **Give it the key again** does so where piko lost it. **Retry** sends the refused message once.
+- A key your endpoint refused shows in a notice above the message box. It opens **Settings**, **Accounts**: put the right key there, and piko is given it as you save. **Retry** sends the refused message once.
 - A model marked **not offered now**: the endpoint no longer lists it. **Pick another model**, then **Retry**.
 
 ### Another piko, another platform
 
 - A note that another piko has the session open on that host: run `pw code daemon status` there to name it, and `pw code daemon stop` to close it when no turn of yours runs there. The chat goes on from your next message.
-- piko on a different ACTIVATE platform from the Studio's: the menu and the chat name both. On your own computer the Studio runs a piko of its own beside yours, with nothing to press. Elsewhere, press **Restart piko on** and the Studio's platform. It says how many sessions would end and asks first.
+- piko on a different ACTIVATE platform from the Studio's: the menu and the chat name both. On your own computer the Studio runs a piko of its own beside yours, with nothing to press. Elsewhere, press **Restart piko on** and the Studio's platform.

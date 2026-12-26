@@ -1078,3 +1078,74 @@ Drag files or folders onto the tree in the **Library**, or use **+ Add**, which 
 - **A cloud storage folder** (OneDrive, Google Drive, Dropbox or Box on a Mac, in `~/Library/CloudStorage`) is offered among the suggested folders. Every file is indexed by name; text is read from the files already on the computer, and the card counts those kept online only. Its card always has **Download and read them**, which downloads and reads them at every pass, and **Stop downloading**. A file you open later is read at the next **Rebuild**.
 
 - **Documents that could not be read** are counted on the card. Click the line to see each one and why, such as password protected, no permission to open it, or could not be downloaded from the provider. The index log names them all; on a Studio with sign-in, its administrators read it. Documents read whose text did not reach the index get one line on the card; the index log says why, and **Rebuild** reads them again.
+
+## The guide's pages, at their edges
+
+Facts the guide's pages had in December 2026 and left out to stay short, each under the page it was on.
+
+### Your libraries in Settings
+
+- Wherever a library's name shows, the shared library is marked **(shared)** and a bucket **(bucket)**. Each browser tab remembers the library it shows.
+- On a Studio you sign in to, the dialog says who sees the new name. A name you give your own library is yours. An administrator's name for the shared library is everyone's.
+- A library built on this computer and a bucket delete their index, which the Studio keeps in a folder of its own.
+- **Leave out the user name**, on by default, lets each person connect with their own login.
+- **Connect as** takes the login where the file names none.
+- On your own computer, the page also suggests folders to add, such as Documents, Desktop and Downloads.
+
+### Ask for files and reports
+
+- In a bucket, it writes with your own ACTIVATE sign-in.
+- A side view shows the run's form, its jobs and each step's log.
+
+### The chat list
+
+- Saving again replaces the copy; deleting the chat leaves it.
+
+### Add libraries
+
+- **Add a library** in **Settings**, **Indexing**, **Libraries** opens the same form.
+- **Settings**, **Indexing**, **Libraries** shows it at once, with how far the build has got.
+- Where you have sudo there without a password, it is made with sudo, owned by you and closed to other accounts.
+- **Did you mean** offers a folder one or two letters off what you typed.
+- **More options** holds **Index folder**, where the index is written, **Use as My library**, and folders and file types to leave out.
+- It is searched by words and meaning where the index holds them.
+
+### Add an ACTIVATE bucket
+
+- A save checks that the file is as you opened it, and keeps the other version if someone changed it since.
+- In Azure, every change goes through the pw CLI, which makes no empty folder. Add a file to a new folder instead.
+- A bucket in Oracle Cloud cannot be read.
+- Tick others under **Add as well** to add several.
+
+### Transfers
+
+- **Transfers** in the sidebar shows how many are under way, and a red dot for a failure in the last day that you have not seen.
+- **Back to activity** returns to the list.
+- A selection in several libraries makes one transfer for each, confirmed one at a time.
+- On your own computer, a read-only side offers **Save a location for its files…**.
+
+### Share a folder or send a link
+
+- **Share…** is not offered for a folder on a host reached over ssh.
+- A folder shared with every account sends no notice. The notice goes if you stop sharing.
+- Someone you shared a folder with opens links into it once they have added the folder.
+- In the app on your own computer the item reads **Copy link (this computer only)**, since nobody else reaches that Studio.
+
+### Search
+
+- The address holds the search, so it can be bookmarked.
+- Other reasons are that it did not answer in time or could not be reached.
+
+### Tables and task lists
+
+- On a phone or tablet, tap a cell twice to change it.
+- Alt+Enter puts a line break in a value.
+- If the file changed after it was shown, nothing is saved and it shows as it is now.
+
+### Open and read files
+
+- **Details**, in the status panel, describes what you last clicked: its size, files, latest change, kinds, labels and library.
+
+### Labels
+
+- With several items chosen, **On some of these items** lists labels only some carry. Click one to add it to the rest.
