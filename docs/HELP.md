@@ -1,6 +1,8 @@
 The Studio indexes folders so you can find a file without remembering where it was saved. **Search** finds files by name, by the words inside them and by meaning. **Query** answers questions about the files themselves, such as the largest, the newest or the totals by type.<!-- ai --> **Assistant** answers questions from the files and links each source it used.<!-- /ai -->
 
-Files stay where they are. The Studio keeps its index in a folder of its own, reads each file in place and follows the file system's permissions. Indexing, search and query run where the Studio runs and need no network connection.<!-- ai --> The assistant sends text only to the models you connect, which can be on the same computer.<!-- /ai -->
+Files stay where they are. The Studio keeps its index in a folder of its own and reads each file in place. On your own computer, and in a library of yours on a cluster, it reads as you. The shared library of a Studio people sign in to shows the same files to everyone who signs in.
+
+A folder on your own computer is indexed and searched there, with no network connection. A library on a cluster is indexed and searched on the cluster.<!-- ai --> The assistant sends text only to the models you connect, which can be on the same computer.<!-- /ai -->
 
 ### Where to start
 
@@ -83,9 +85,9 @@ Signing in with ACTIVATE adds piko, workflows, desktops, and libraries and model
 
 ### The app on each system
 
-- **macOS:** opened from its disk image, the app offers to install itself in `~/Applications`, where it updates itself. See `docs/MACOS.md`.
-- **Windows:** `ACTIVATE-Studio-Setup.exe` installs it for you alone, with no administrator rights. See `docs/WINDOWS-NATIVE.md`, or `docs/WINDOWS.md` for the Linux app in WSL2.
-- **Linux:** `install.sh` installs it for you alone, and a `.deb` or `.rpm` package for everyone. See `docs/LINUX-APP.md`.
+- **macOS:** opened from its disk image, the app offers to install itself in `~/Applications`, where it updates itself. See [MACOS.md](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
+- **Windows:** `ACTIVATE-Studio-Setup.exe`, from the [Windows release](https://github.com/parallelworks/activate-studio/releases/tag/windows), installs it for you alone, with no administrator rights. See [WINDOWS-NATIVE.md](https://github.com/parallelworks/activate-studio/blob/main/docs/WINDOWS-NATIVE.md), or [WINDOWS.md](https://github.com/parallelworks/activate-studio/blob/main/docs/WINDOWS.md) for the Linux app in WSL2.
+- **Linux:** `install.sh` installs it for you alone, and a `.deb` or `.rpm` package for everyone. See [LINUX-APP.md](https://github.com/parallelworks/activate-studio/blob/main/docs/LINUX-APP.md).
 
 On macOS and Windows the Studio's server keeps running after you close the window, so it opens at once next time. **Stop Background Server**, in the app's menu, stops it until you open the app again. On Linux, `activate-studio --stop` stops it.
 
@@ -113,13 +115,12 @@ A step that cannot apply here says why and does not hold up the rest. **Use piko
 
 ## Library
 
-The **Library** page shows your libraries as a folder tree beside the open file. You find, open, add, change, move and delete files here.
+The **Library** page shows your libraries as a folder tree beside the open file.
 
 ### Choose a library
 
 - The picker above the tree lists each library with what you may do in it, such as **Read/write** or **Read only**, and the system it is on. **All libraries** shows them all in one tree.
 - On a Studio you sign in to, the library everyone searches is marked **(shared)**. **My library** and the libraries you add (see **Add libraries**) are yours.
-- On your own computer, the main library is the folder you chose in setup, called **My library** unless you renamed it.
 
 ### Find a file
 
@@ -138,9 +139,9 @@ Click a file to open it beside the tree. Text, tables, images, PDFs, office docu
 
 1. To add or upload files, click the folder for them, then **+ Add**.
 2. Drop files or folders on the box, or click it to choose files. **Choose a folder** adds a whole folder.
-3. Progress shows below the tree. You can leave the page.
+3. Progress shows below the tree.
 
-Folders keep their structure. Names that start with a dot are left out. A file over 16 MB goes up in parts and shows in the tree once all of it has arrived.
+Folders keep their structure; names that start with a dot are left out.
 
 The same box makes a folder (**Create**) or a text file (**New file…**), and adds a web page or a PDF from its address (**Add**). You can also drop files onto a folder in the tree, or right-click it and choose **Upload files…** or **Upload a folder…**.
 
@@ -170,9 +171,11 @@ Right-click a file or folder for these:
 
 ### What others see
 
-- In the shared library, everyone who signs in sees your changes, and a delete removes the file for everyone. Each change is recorded with your account.
+- In the shared library, everyone who signs in sees your changes, and a delete removes the file for everyone.
 - An open file follows changes made elsewhere. **Reload** reads it again.
-- Search finds a new or changed file in the shared library at once. In a library of yours on a cluster, it does about 20 seconds after the last change.
+- Search finds a change made in the Studio at once in the main library, and about 20 seconds after the last change in a library on a cluster.
+- A file put in the folder from outside (a terminal, a job, another program) is found at the next background sync (every 5 minutes by default), or at once with **Sync now** at the foot of the sidebar.
+- In a library on a cluster, such a file is found at the next **Rebuild**, on the library's card in **Settings**, **Indexing**, **Libraries**.
 
 ### When you cannot change a file
 
@@ -316,7 +319,7 @@ The folder is checked as soon as you choose it, as you.
 
 ### An index that is already built
 
-**Connect an existing index**, under the place and folder, connects an index built elsewhere, read only. It is searched by words and meaning where the index holds them. Details are in `docs/LIBRARIES.md`.
+**Connect an existing index**, under the place and folder, connects an index built elsewhere, read only. It is searched by words and meaning where the index holds them.
 
 ### Folders shared with you
 

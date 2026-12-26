@@ -34,9 +34,9 @@ describe('the user guide rail', () => {
     const on = parseHelp(aiGuideText(md, true)).intro
     expect(off).not.toMatch(/Chat|assistant/i)
     expect(off).toMatch(/\*\*Query\*\* answers questions about the files themselves/)
-    expect(off).toMatch(/need no network connection\.\n\n### Where to start/)
+    expect(off).toMatch(/indexed and searched on the cluster\.\n\n### Where to start/)
     expect(on).toMatch(/\*\*Assistant\*\* answers questions from the files/)
-    expect(on).toMatch(/need no network connection\. The assistant sends text only/)
+    expect(on).toMatch(/indexed and searched on the cluster\. The assistant sends text only/)
     expect(`${on}${off}`).not.toMatch(/<!--/)
   })
 
