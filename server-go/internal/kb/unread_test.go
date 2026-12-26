@@ -88,3 +88,48 @@ func TestLabelFilesNotReadAreNotWrittenOver(t *testing.T) {
 		t.Errorf("not set aside: %v", got)
 	}
 }
+
+// The overlay's own housekeeping (a prune, an adoption) writes nothing
+// while its file is not read: the file stays where it is, and the last
+// good copy (.bak) as it was. Only a person's change makes way.
+func TestOverlayHousekeepingLeavesAFileNotRead(t *testing.T) {
+	ix := t.TempDir()
+	kbRoot := t.TempDir()
+	for _, f := range []string{"a.txt", "b.txt", "c.txt"} {
+		os.WriteFile(filepath.Join(kbRoot, f), []byte(f), 0o644)
+	}
+	o := &Overlay{Roots: Roots{IndexBase: ix, KBRoot: kbRoot}}
+	if err := o.Set("a.txt", []string{"keep"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Set("b.txt", []string{"gone"}); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(kbRoot, "b.txt"))
+	of := o.file()
+	os.WriteFile(of+".bak", []byte("the last good copy"), 0o644)
+	os.WriteFile(of, []byte(`{"version":2,"entries":`), 0o644)
+	o.mu.Lock()
+	n := o.pruneLocked(map[string]bool{})
+	o.mu.Unlock()
+	if n != 0 {
+		t.Errorf("pruned %d", n)
+	}
+	o.reapply(nil, "")
+	o.Adopt("c.txt", []string{"adopted"})
+	if b, _ := os.ReadFile(of); string(b) != `{"version":2,"entries":` {
+		t.Errorf("written: %q", b)
+	}
+	if b, _ := os.ReadFile(of + ".bak"); string(b) != "the last good copy" {
+		t.Errorf(".bak: %q", b)
+	}
+	if got, _ := filepath.Glob(filepath.Join(ix, "unread", "*")); len(got) != 0 {
+		t.Errorf("set aside: %v", got)
+	}
+	if err := o.Set("a.txt", []string{"changed"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := filepath.Glob(filepath.Join(ix, "unread", "tags-overlay.json.*")); len(got) != 1 {
+		t.Errorf("a change did not make way: %v", got)
+	}
+}

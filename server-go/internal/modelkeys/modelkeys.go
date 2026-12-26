@@ -456,7 +456,7 @@ type vaultEntry struct {
 }
 
 // loadVault is the vault, empty where it cannot be read: for what reads a
-// key. A change reads it with vaultForChange.
+// key. A removal reads it with vaultRead, a save with vaultForChange.
 func (s *Store) loadVault() *jsonobj.Object {
 	b, _ := unread.Read(s.indexBase, s.vaultFile, false, unread.Object)
 	return parseVault(b)
@@ -473,9 +473,18 @@ func parseVault(b []byte) *jsonobj.Object {
 	return o
 }
 
-// vaultForChange is the vault, or the refusal where it cannot be read: a
-// change made to what was not read is never saved over the keys in it. A
-// file that is not JSON is moved aside (internal/unread).
+// vaultRead is the vault, with the fault where it cannot be read or is
+// not JSON (internal/unread's Read); the file is left where it is. A
+// removal answers the fault (stillSaved), since the key is still in there.
+func (s *Store) vaultRead() (*jsonobj.Object, error) {
+	b, err := unread.Read(s.indexBase, s.vaultFile, false, unread.Object)
+	return parseVault(b), err
+}
+
+// vaultForChange is the vault for a key about to be saved into it, or the
+// refusal where it cannot be read: a change made to what was not read is
+// never saved over the keys in it. A file that is not JSON is moved aside
+// (internal/unread), since the save follows.
 func (s *Store) vaultForChange() (*jsonobj.Object, error) {
 	b, err := unread.ForChange(s.indexBase, s.vaultFile, unread.Object)
 	return parseVault(b), err
@@ -677,11 +686,14 @@ func (s *Store) SetPersist(sub, key string, baseURL *string, endpoint any, persi
 			fn(sub)
 		}
 	}
+	// The person's own key is not kept in the vault: an old entry of theirs
+	// is taken out where it can be read, and a vault that cannot be read
+	// (said in the log by unread.Read) does not decide.
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v, err := s.vaultForChange()
+	v, err := s.vaultRead()
 	if err != nil {
-		return err
+		return nil
 	}
 	if v.Has(sub) {
 		v.Delete(sub)
@@ -720,11 +732,12 @@ func ptrString(p *string) any {
 }
 
 // ScrubPersonal is scrubPersonalVaultEntries: personal entries leave the
-// vault so nothing personal stays at rest.
+// vault so nothing personal stays at rest. A vault that cannot be read,
+// or is not JSON, is left as it is.
 func (s *Store) ScrubPersonal() int {
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v, err := s.vaultForChange()
+	v, err := s.vaultRead()
 	if err != nil {
 		return 0
 	}
@@ -742,9 +755,9 @@ func (s *Store) ScrubPersonal() int {
 }
 
 // KeyStillSaved is the answer to a key removed while the vault cannot be
-// read: it went from memory, but not from the file, and once the file
-// reads it would be used again.
-const KeyStillSaved = "The key is not used now, but it is still saved in user-credentials.json in the Studio's data folder, which the Studio could not read. Once an administrator has made that file readable, remove the key again, or it is used again."
+// read, or is not JSON: it went from memory, but not from the file, and
+// once the file reads it would be used again.
+const KeyStillSaved = "The key is not used now, but it is still saved in user-credentials.json in the Studio's data folder, which the Studio could not read. Once an administrator has made that file readable or repaired it, remove the key again, or it is used again."
 
 // stillSaved is the refusal of a removal of sub's key from a vault not
 // read; nil for a person whose keys are not kept in it (onDisk), whom it
@@ -757,8 +770,8 @@ func (s *Store) stillSaved(sub string, err error) error {
 }
 
 // Clear is clearUserKey(sub): both of the person's keys. Where the vault
-// cannot be read they go from memory and the refusal is answered
-// (KeyStillSaved).
+// cannot be read, or is not JSON, they go from memory, the file is left as
+// it is, and the refusal is answered (KeyStillSaved).
 func (s *Store) Clear(sub string) error {
 	s.mu.Lock()
 	delete(s.sessions, sub)
@@ -766,7 +779,7 @@ func (s *Store) Clear(sub string) error {
 	s.mu.Unlock()
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v, err := s.vaultForChange()
+	v, err := s.vaultRead()
 	if err != nil {
 		return s.stillSaved(sub, err)
 	}
@@ -786,7 +799,7 @@ func (s *Store) ClearOne(sub string, endpoint bool) error {
 	s.mu.Unlock()
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v, err := s.vaultForChange()
+	v, err := s.vaultRead()
 	if err != nil {
 		return s.stillSaved(sub, err)
 	}
@@ -843,7 +856,7 @@ func (s *Store) Share(sub, sharedBy string) error {
 func (s *Store) ClearShared() error {
 	s.vaultMu.Lock()
 	defer s.vaultMu.Unlock()
-	v, err := s.vaultForChange()
+	v, err := s.vaultRead()
 	if err != nil {
 		return s.stillSaved(sharedSub, err)
 	}

@@ -394,19 +394,16 @@ func (u *Users) OwnerOf(viewer string) string {
 
 // Load is loadUserLibraries: none where the file cannot be read.
 func (u *Users) Load(owner string) []UserDef {
-	defs, _ := u.read(owner, false)
+	defs, _ := u.read(owner)
 	return defs
 }
 
 // read is the owner's libraries, or why their file was not read, which a
-// change is never saved over (internal/unread). For a change, a file that
-// is not a list is moved aside, and the change starts from none; a read
-// that lists leaves it.
-func (u *Users) read(owner string, change bool) ([]UserDef, error) {
+// change is never saved over (internal/unread). The file is left where it
+// is: one that is not a list (a NotKind) is moved aside by Modify only once
+// a write follows.
+func (u *Users) read(owner string) ([]UserDef, error) {
 	b, err := unread.Read(u.IndexBase, u.fileFor(owner), false, unread.Array)
-	if change {
-		b, err = unread.ForChange(u.IndexBase, u.fileFor(owner), unread.Array)
-	}
 	if err != nil || b == nil {
 		return []UserDef{}, err
 	}
@@ -490,7 +487,9 @@ func (u *Users) Save(owner string, defs []UserDef) error {
 func (u *Users) Update(owner, id string, patch func(*UserDef)) *UserDef {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	defs, err := u.read(owner, true)
+	// A list not read names no library to patch, so nothing is written
+	// and the file is left as it is.
+	defs, err := u.read(owner)
 	if err != nil {
 		return nil
 	}
@@ -505,16 +504,23 @@ func (u *Users) Update(owner, id string, patch func(*UserDef)) *UserDef {
 	return nil
 }
 
-// Modify loads, changes and saves an owner's list under the lock.
+// Modify loads, changes and saves an owner's list under the lock. A list
+// that cannot be read refuses; one that is not JSON counts as none, and
+// is moved aside only where fn answers a change to save.
 func (u *Users) Modify(owner string, fn func([]UserDef) ([]UserDef, error)) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	defs, err := u.read(owner, true)
-	if err != nil {
-		return err
+	defs, fault := u.read(owner)
+	if unread.Refuses(fault) {
+		return fault
 	}
 	next, err := fn(defs)
 	if err != nil {
+		return err
+	}
+	// A list that is not JSON is moved aside only now, with a write to
+	// follow.
+	if err := unread.MakeWay(u.IndexBase, u.fileFor(owner), unread.Array, fault); err != nil {
 		return err
 	}
 	return u.Save(owner, next)

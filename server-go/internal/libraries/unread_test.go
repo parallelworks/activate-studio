@@ -116,6 +116,21 @@ func TestLibraryListsNotReadAreNotWrittenOver(t *testing.T) {
 	if b, _ := os.ReadFile(mine); string(b) != `[{"id":` {
 		t.Errorf("moved by a listing: %q", b)
 	}
+	// Nothing to write: an update of a library the list does not name (what
+	// a build's state is, with the list counted as none), and a change fn
+	// refuses, leave it where it is.
+	if u.Update("ann", "home", func(d *UserDef) { d.Label = "Changed" }) != nil {
+		t.Error("an update of a library not listed")
+	}
+	if err := u.Modify("ann", func(d []UserDef) ([]UserDef, error) { return nil, errors.New("no such library") }); err == nil || err.Error() != "no such library" {
+		t.Errorf("modify: %v", err)
+	}
+	if b, _ := os.ReadFile(mine); string(b) != `[{"id":` {
+		t.Errorf("moved with nothing written: %q", b)
+	}
+	if got, _ := filepath.Glob(filepath.Join(ix, "unread", "users-*")); len(got) != 0 {
+		t.Errorf("set aside with nothing written: %v", got)
+	}
 	if err := u.Modify("ann", func(d []UserDef) ([]UserDef, error) { return append(d, UserDef{ID: "x"}), nil }); err != nil {
 		t.Fatal(err)
 	}

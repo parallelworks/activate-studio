@@ -54,6 +54,14 @@ func TestSavedQueriesNotReadAreNotWrittenOver(t *testing.T) {
 		t.Errorf("after the save: %s", b)
 	}
 	os.WriteFile(file, []byte(`[{"id":`), 0o600)
+	// A deletion finds no query in it to delete: nothing is written, and it
+	// is left where it is.
+	if err := del(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(file); string(b) != `[{"id":` {
+		t.Errorf("moved with nothing deleted: %q", b)
+	}
 	if err := add(); err != nil {
 		t.Fatal(err)
 	}

@@ -333,9 +333,9 @@ func (s *Service) loadSaved() []json.RawMessage {
 func (s *Service) savedForChange() ([]json.RawMessage, error) { return s.saved(true) }
 
 // saved is the saved queries, or why the file was not read: a change is
-// never saved over queries not read. For a change, a file that is not
-// JSON is moved aside, and the change starts from none; a read that lists
-// leaves it (internal/unread).
+// never saved over queries not read. For a change that writes (a query
+// saved), a file that is not JSON is moved aside, and the change starts
+// from none; any other read leaves it (internal/unread).
 func (s *Service) saved(change bool) ([]json.RawMessage, error) {
 	f := s.savedFile()
 	if _, err := os.Lstat(f); errors.Is(err, fs.ErrNotExist) {
@@ -445,8 +445,10 @@ func (s *Service) savedAdd(w http.ResponseWriter, r *http.Request) error {
 func (s *Service) savedDelete(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	var keep []json.RawMessage
-	was, err := s.savedForChange()
-	if err != nil {
+	// Read without moving: a file that is not JSON holds no query of id
+	// here, so nothing is written and it is left where it is.
+	was, err := s.saved(false)
+	if unread.Refuses(err) {
 		return err
 	}
 	for _, e := range was {
@@ -457,6 +459,10 @@ func (s *Service) savedDelete(w http.ResponseWriter, r *http.Request) error {
 		if x.ID != id {
 			keep = append(keep, e)
 		}
+	}
+	if len(keep) == len(was) {
+		apierr.JSON(w, 200, map[string]string{"deleted": id})
+		return nil
 	}
 	if keep == nil {
 		keep = []json.RawMessage{}

@@ -210,6 +210,12 @@ func (l *LibraryLabels) Prune(lib Library, force bool) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	store := l.load(lib.StateKey())
+	// While the file is not read, its housekeeping writes nothing and the
+	// last good copy (.bak) is left as it is; only a person's change (Set)
+	// makes way.
+	if l.errs[lib.StateKey()] != nil {
+		return 0
+	}
 	if !force && time.Since(l.pruned[lib.StateKey()]) < 10*time.Minute {
 		return 0
 	}

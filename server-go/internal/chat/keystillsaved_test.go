@@ -39,3 +39,38 @@ func TestAKeyRemovedFromAVaultNotReadSaysItIsStillSaved(t *testing.T) {
 		t.Errorf("the vault changed:\n%s\n%s", before, after)
 	}
 }
+
+// With sign-in, a person's own key is not kept in user-credentials.json:
+// with that file unreadable, or not JSON, saving one's own key is saved,
+// its cookies set and the key used, and the file is left as it is.
+func TestOwnKeySavedWithAVaultNotRead(t *testing.T) {
+	for _, c := range []struct {
+		name, content string
+		mode          os.FileMode
+	}{{"mode 000", `{"bob":{"blob":"sealed","last4":"abcd","addedAt":"t","expiresAt":null,"baseUrl":null}}`, 0}, {"not JSON", `{"bob":`, 0o600}} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newKeysStudio(t)
+			vault := filepath.Join(s.m.A.Cfg.IndexBase, "user-credentials.json")
+			os.WriteFile(vault, []byte(c.content), 0o600)
+			os.Chmod(vault, c.mode)
+			t.Cleanup(func() { os.Chmod(vault, 0o600) })
+			if c.mode == 0 {
+				if f, err := os.Open(vault); err == nil {
+					f.Close()
+					t.Skip("the file still reads at mode 000 (root)")
+				}
+			}
+			code, out, set := s.do("bob", "PUT", "/api/me/model-key", `{"key":"`+bobKey+`"}`, "")
+			if code != 200 || len(set) == 0 {
+				t.Fatalf("%d %v %v", code, out, set)
+			}
+			if k, _, _ := s.uses("bob", jar("", set)); k != bobKey {
+				t.Errorf("chat uses %q", k)
+			}
+			os.Chmod(vault, 0o600)
+			if b, _ := os.ReadFile(vault); string(b) != c.content {
+				t.Errorf("the vault changed: %q", b)
+			}
+		})
+	}
+}

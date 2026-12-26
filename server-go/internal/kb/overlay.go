@@ -158,6 +158,17 @@ func (o *Overlay) persist() error {
 	return nil
 }
 
+// tidy writes what the overlay's own housekeeping changed (an entry
+// retired, adopted, moved or re-keyed), only while the last read found no
+// fault: from a read of a file that is not read, nobody changing a label
+// moves it aside or writes the older state over it. Only Set, a person's
+// change, makes way (persist).
+func (o *Overlay) tidy() {
+	if o.err == nil {
+		o.persist()
+	}
+}
+
 // Get is overlayGet: a KB path's labels, ok false when the overlay has
 // none. An entry whose inode now belongs to another file is retired.
 func (o *Overlay) Get(rel string) ([]string, bool) {
@@ -190,7 +201,7 @@ func (o *Overlay) getLocked(id Identity) ([]string, bool) {
 	}
 	if !sameObject(e, id.Btime) {
 		delete(all.Entries, id.Key)
-		o.persist()
+		o.tidy()
 		return nil, false
 	}
 	return e.Tags, true
@@ -265,7 +276,7 @@ func (o *Overlay) Adopt(rel string, tags []string) bool {
 		return false
 	}
 	all.Entries[id.Key] = &OverlayEntry{Tags: tags, Path: rel, Dir: id.Dir, Btime: id.Btime, At: isoNow()}
-	o.persist()
+	o.tidy()
 	return true
 }
 
@@ -327,7 +338,7 @@ func (o *Overlay) reapply(rows []indexRow, scope string) map[string][]string {
 		updated[row.rel] = e.Tags
 	}
 	if moved {
-		o.persist()
+		o.tidy()
 	}
 	if scope == "" {
 		o.pruneLocked(seen)
@@ -340,7 +351,9 @@ func (o *Overlay) reapply(rows []indexRow, scope string) map[string][]string {
 // device id; refuse a pass that recognizes nothing; back up first.
 func (o *Overlay) pruneLocked(seen map[string]bool) int {
 	all := o.load()
-	if len(all.Entries) == 0 {
+	// While the file is not read nothing is pruned, and the last good copy
+	// (.bak) is left as it is.
+	if o.err != nil || len(all.Entries) == 0 {
 		return 0
 	}
 	total := len(all.Entries)

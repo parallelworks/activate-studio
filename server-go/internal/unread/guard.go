@@ -278,6 +278,13 @@ type NotKind struct{ err *apierr.Error }
 func (e *NotKind) Error() string { return e.err.Error() }
 func (e *NotKind) Unwrap() error { return e.err }
 
+// Refuses: err from Read refuses a change, as one that cannot be read
+// does; a NotKind does not (the change makes way for itself, MakeWay).
+func Refuses(err error) bool {
+	var nk *NotKind
+	return err != nil && !errors.As(err, &nk)
+}
+
 // ForChange is Read for a change that writes the file next, under the
 // store's lock: a file not of its kind is moved aside (MakeWay) and nil
 // answered, for the change to start from none.
