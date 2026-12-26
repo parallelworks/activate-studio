@@ -33,7 +33,7 @@ func (l *LocalFS) change(p string, fn func(p string) error) error { return reach
 func unixTime(s int64) time.Time { return time.Unix(s, 0) }
 
 func errTooMany(limit int) error {
-	return apierr.New(400, "more than %d files: transfer fewer at a time", limit)
+	return apierr.New(400, "more than %s files: transfer fewer at a time", apierr.Count(limit))
 }
 
 // realRoot is the root's real path; a missing root is a 502, since the

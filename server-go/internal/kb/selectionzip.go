@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 )
 
@@ -76,7 +77,7 @@ func (s *selections) get(id, owner string) *selection {
 
 // errSelectionTooBig is a selection over the zip's limits.
 func errSelectionTooBig(files, bytes int, where string) error {
-	return Error(413, "these items are over %d files or %d GB together, too large to download as one zip%s; copy them with Transfers, or download fewer at a time", files, bytes, where)
+	return Error(413, "these items are over %s files or %d GB together, too large to download as one zip%s; copy them with Transfers, or download fewer at a time", apierr.Count(files), bytes, where)
 }
 
 // downloadItems is POST /api/kb/download-items: {paths} in the library the
