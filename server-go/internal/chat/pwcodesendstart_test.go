@@ -84,11 +84,9 @@ func newStoppedPiko(t *testing.T, come, once bool) *stoppedPiko {
 // socket's path is read from the environment, the next test's by then.
 // The daemon comes, and the start is joined (one start for every caller)
 // and waited for, as #1437 does for its own; with the daemon answering,
-// none is begun here.
+// none is begun here. One whose pw has not run yet is waited for too: it
+// would run the next test's pw, which counts its starts.
 func (p *stoppedPiko) endStart() {
-	if p.starts() == 0 {
-		return
-	}
 	// The daemon answers first (a daemon of the test may still be going
 	// away), so the call below joins a start and never begins one.
 	var l net.Listener
@@ -103,6 +101,11 @@ func (p *stoppedPiko) endStart() {
 	srv := &http.Server{Handler: p.f}
 	go srv.Serve(l)
 	defer srv.Close()
+	joinStart()
+}
+
+// joinStart waits for the start under way, one for every caller, to end.
+func joinStart() {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_, _ = pwSites().Daemon.EnsureDaemon(ctx)
@@ -332,7 +335,9 @@ func TestDoNotSendEndsEveryWaitOfTheSession(t *testing.T) {
 		}
 	}
 	come()
-	until(t, "piko to run", func() bool { return !p.isStarting(t) })
+	// Nothing waits any more, so the page's starting is false while the
+	// start they asked for goes on: join it, and count when it is over.
+	joinStart()
 	if got, _ := p.sent(); len(got) != 0 || p.starts() != 1 {
 		t.Errorf("sent %v, pw started %d times", got, p.starts())
 	}
