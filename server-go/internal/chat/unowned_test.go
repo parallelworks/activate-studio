@@ -54,7 +54,7 @@ func TestAChatWithNoOwner(t *testing.T) {
 							body = stream(id)
 						}
 						code, out := do(who, c.method, strings.ReplaceAll(c.path, "ID", id), body)
-						return code, strings.ReplaceAll(out, id, "ID")
+						return code, keptInAs(strings.ReplaceAll(out, id, "ID"))
 					}
 					wantCode, want := ask(none)
 					// A chat that copies another machine's session is no

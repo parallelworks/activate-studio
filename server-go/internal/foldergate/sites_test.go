@@ -60,6 +60,7 @@ var noRequestSites = map[string]string{
 	"folder chat/attachments.go:Module.attachmentBytes":        "ResolveShared asks the gate of the request first",
 	"folder chat/attachments.go:Module.attachmentRoutes":       "every read asks ResolveShared or Closed of the request first",
 	"folder chat/attachments.go:Module.kbRoot":                 "the accessor; its callers are listed",
+	"folder chat/gonekept.go:Module.mayReadAttachment":         "ResolveShared asks the gate of the request first",
 	"folder chat/attachments.go:Module.refFor":                 "called by the attachment routes after mayAttach, or for a file just written there",
 	"folder chat/context.go:Module.promptSig":                  "a cache key for the prompt from the conventions file's and the index's stamps; never shown",
 	"folder chat/context.go:Module.staticPrompt":               "reads the conventions file and the counts only while the setting is off",

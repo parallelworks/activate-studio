@@ -433,3 +433,13 @@ func (s *Store) lookAgain() {
 	defer s.mu.Unlock()
 	s.load()
 }
+
+// InMemoryOnly says whether the chats written now are kept only until the
+// Studio stops: the chats file could not be read and could not be moved
+// aside, so nothing is written over it (setAside).
+func (s *Store) InMemoryOnly() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.unreadAt(s.file)
+	return u != nil && u.heldBack
+}

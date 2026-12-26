@@ -301,6 +301,11 @@ func (m *Module) streamTo(w http.ResponseWriter, r *http.Request, out **sseWrite
 		// made under an id the page did not get from the Studio.
 		if c != nil || m.Convs.AuthEnabled() {
 			if _, err := m.ownChat(r, id); err != nil {
+				// Not there for the person: their message is kept in a new
+				// chat of theirs, which the answer names (gonekept.go).
+				if m.keepGone(w, r, id, &body, err) {
+					return nil
+				}
 				return err
 			}
 		}

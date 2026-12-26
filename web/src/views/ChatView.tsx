@@ -11,7 +11,7 @@ import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
 import { InfoIcon } from '@parallelworks/ui/icons'
 import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
 import {
-  Button, Callout, Checkbox, EmptyState, Popover, PopoverClose, SearchInput, SegmentedControl,
+  Button, Callout, Checkbox, EmptyState, Popover, PopoverClose, SearchInput, SegmentedControl, toast,
 } from '@parallelworks/ui'
 import { useEffectiveTheme } from '../theme'
 import { SlashPalette } from '../components/SlashPalette'
@@ -37,7 +37,7 @@ import {
 import { StudioChatLayout } from '../components/ChatList'
 import { ChatsManager } from '../components/ChatsManager'
 import { ManageChatsRailItem } from '../components/ManageChatsRailItem'
-import { createStudioAdapter, getChatListFilter, setChatListFilter, setViewerUsername } from '../adapter'
+import { createStudioAdapter, getChatListFilter, KEPT_IN_EVENT, type KeptIn, setChatListFilter, setViewerUsername } from '../adapter'
 import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
 import { api, fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
@@ -662,6 +662,23 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   const openRef = useRef(activeId)
   openRef.current = activeId
   const openChat = useCallback(() => openRef.current, [])
+  // A message sent to a chat the Studio no longer has is kept in a new chat
+  // of the person's: that chat is opened, where they are still in the one
+  // they sent to, and the list shows it.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const kept = (e as CustomEvent<KeptIn>).detail
+      if (!kept || !/^[0-9a-f-]{8,}$/i.test(kept.to)) return
+      // After the send's failure is settled in the chat left.
+      setTimeout(() => {
+        if (kept.from && kept.from === openRef.current) setActiveId(kept.to)
+        window.dispatchEvent(new Event('ade:chats-changed'))
+        toast.info(kept.said)
+      }, 0)
+    }
+    window.addEventListener(KEPT_IN_EVENT, on)
+    return () => window.removeEventListener(KEPT_IN_EVENT, on)
+  }, [setActiveId])
   // The libraries the chat searches are part of its scope, ticked in the
   // same menu as the labels: every library until the user narrows it. The
   // button names the choice when there is more than one library.

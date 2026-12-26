@@ -79,6 +79,9 @@ type Module struct {
 	held *heldStore
 	// made is which documents were made from which library file.
 	made *renderStore
+	// gone is the new chat each chat no longer there was kept in
+	// (gonekept.go).
+	gone goneKept
 	// writeMu orders a write to a library file and a read of one as the
 	// source of a document: tool calls of one round run side by side.
 	writeMu sync.Mutex
