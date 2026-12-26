@@ -97,9 +97,58 @@ export function forgetHeld(ids: Iterable<string>): void {
   if (gone.size) change(all => all.filter(e => !gone.has(e.sendId)))
 }
 
-// The sends under way from this page, by session: the names their tries
-// carried, let go of when each ends.
-interface Under { chat: string; ids: Set<string>; seen: Seen | null | undefined }
+// The sends under way from this page, by session: the chat each is for,
+// fixed as the person sent it, the names their tries carried, let go of
+// when each ends, whether a try of it went yet, and the answer that ended
+// it early, where one did.
+interface Under { chat: string; ids: Set<string>; seen: Seen | null | undefined; begun: boolean; ended?: Ended }
+
+/** An answer that ended a send before its tries did: its status and body. */
+export interface Ended { status: number; body: string }
+
+/** A try of a send, as sendOfTry found it: the chat its send was sent
+ *  from, the answer that ended its send (none while it goes on), and how
+ *  to tell it this try's answer. */
+export interface TryOf { chat: string; ended?: Ended; answered: (ok: boolean, ended?: Ended) => void }
+
+// Which send each try is of, by what the try itself carries: the name
+// (sendId) piko's view gives every try of one message, or one steer;
+// the last steer each session was given, whose words piko's view sends
+// again at once as a message when the steer is refused.
+const byName = new Map<string, Under>()
+const lastSteer = new Map<string, { u: Under; text: string; refusedAt?: number }>()
+/** How soon after its steer's refusal piko's view sends it as a message. */
+const FALLBACK_MS = 2000
+
+/** The send under way from this page that a try to the session is of
+ *  (route: messages or direction; its name and words): the send its name
+ *  was first seen with; for a message with the words of the steer just
+ *  refused, which piko's view sends next of that steer, the steer's send;
+ *  else the oldest send that has not tried yet, as piko's view sends
+ *  each once the one before it has ended. Never one by its place alone,
+ *  so one that ended does not take the next one's tries. */
+export function sendOfTry(machine: string, session: string, route: string, sendId: string, text: string): TryOf | undefined {
+  const key = sessionKey(machine, session)
+  const steer = lastSteer.get(key)
+  lastSteer.delete(key)
+  let u = sendId ? byName.get(sendId) : undefined
+  if (!u && steer?.refusedAt && Date.now() - steer.refusedAt < FALLBACK_MS && route === 'messages' && steer.text === text) u = steer.u
+  if (!u) u = [...under.get(key) ?? []].find(x => !x.begun)
+  if (!u) return undefined
+  const of = u
+  of.begun = true
+  if (sendId) byName.set(sendId, of)
+  const mine: { u: Under; text: string; refusedAt?: number } | null = route === 'direction' ? { u: of, text } : null
+  if (mine) lastSteer.set(key, mine)
+  return {
+    chat: of.chat,
+    ended: of.ended,
+    answered: (ok, ended) => {
+      if (mine && !ok) mine.refusedAt = Date.now()
+      if (ended) of.ended = ended
+    },
+  }
+}
 const under = new Map<string, Set<Under>>()
 const sessionKey = (machine: string, session: string) => `${machine}/${session}`
 
@@ -112,7 +161,7 @@ export function heldWhile<T>(chat: string | undefined, machine: string, session:
   const send = start()
   setBack(chat, '')
   const key = sessionKey(machine, session)
-  const u: Under = { chat, ids: new Set(), seen }
+  const u: Under = { chat, ids: new Set(), seen, begun: false }
   let set = under.get(key)
   if (!set) under.set(key, set = new Set())
   set.add(u)
@@ -121,6 +170,7 @@ export function heldWhile<T>(chat: string | undefined, machine: string, session:
     set.delete(u)
     if (!set.size) under.delete(key)
     forgetHeld(u.ids)
+    for (const [name, of] of byName) if (of === u) byName.delete(name)
   }
   send.then(done, done)
   return send
@@ -144,10 +194,16 @@ async function keepTry(request: Request): Promise<void> {
   const body = await request.clone().json().catch(() => null) as { text?: unknown; sendId?: unknown; images?: unknown } | null
   const sendId = typeof body?.sendId === 'string' ? body.sendId : ''
   const text = typeof body?.text === 'string' ? body.text : ''
-  if (!sendId || !text.trim()) return
+  // Its send, as the chat's name was found for it (sendOfTry, api.ts);
+  // else the oldest that has not tried yet, as sendOfTry finds it.
+  let u = sendId ? byName.get(sendId) : undefined
+  if (!u && sendId) {
+    u = [...set].find(x => !x.begun)
+    if (u) { u.begun = true; byName.set(sendId, u) }
+  }
+  if (!u || !text.trim()) return
   lockPage()
   tryName.set(request, sendId)
-  const [u] = set
   u.ids.add(sendId)
   change(all => {
     const was = all.find(e => e.sendId === sendId)
