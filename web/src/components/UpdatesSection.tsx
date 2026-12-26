@@ -193,6 +193,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       {!rolledBack && status.state === 'error' && status.error && <Callout className="rag-banner" tone="error">{status.error}</Callout>}
       {(error && !(rolledBack && flow.error)) && <Callout className="rag-banner" tone="error" live>{error}</Callout>}
       {status.autoHeld && !underWay && <Callout className="rag-banner" tone="warning">{status.autoHeld}</Callout>}
+      {status.rolledBackFrom && !status.autoHeld && !underWay && <p className="muted key-note">You rolled back from {status.rolledBackFrom}, so it does not install by itself. Update now still does.</p>}
 
       {status.mode === 'hosted' && status.reason
         ? <Callout className="rag-banner" tone="info" title="Updates cannot be installed from here">{status.reason}</Callout>
