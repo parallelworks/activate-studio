@@ -567,7 +567,7 @@ jobs:
           echo "KB_ROOT=$KB_ROOT" >> $OUTPUTS
           # Folder permissions: docs/DEPLOY.md, Folder permissions.
           cat > "$WORKDIR/.folder-permissions.sh" << 'FP_EOF'
-          FIRST=
+          FIRST=v1.237.1
           fpb() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1; }
           fpv() { "$RUNTIME" exec "$1" cat /app/app/build-info.json 2>/dev/null | fpb; }
           # The folder as the Studio's JSON writes it.

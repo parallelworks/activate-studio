@@ -16,9 +16,9 @@ trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 
 # The script as the launch writes it: the heredoc's lines, the workflow's
 # indentation taken off, the input put in as the form would.
-check() { # $1 the input Folder Permissions Required (true or false), $2 FIRST
+check() { # $1 the input Folder Permissions Required (true or false), $2 FIRST, the first release with the setting ("" as before one was named)
 	awk '/<< .FP_EOF.$/ { on = 1; next } /^ *FP_EOF$/ { on = 0 } on { sub(/^          /, ""); print }' "$WF" |
-		sed "s/\${{ inputs.access_settings.folder_permissions }}/$1/; s/^FIRST=\$/FIRST=$2/" > "$T/fp.sh"
+		sed "s/\${{ inputs.access_settings.folder_permissions }}/$1/; s/^FIRST=.*\$/FIRST=$2/" > "$T/fp.sh"
 	[ -s "$T/fp.sh" ] || { echo "no check found in $WF"; exit 2; }
 }
 
@@ -110,6 +110,14 @@ expect go "first release named, between it and the one in place" v1.245 v1.250 "
 expect stop "first release named, older than it" v1.239 v1.250 "$T/ib-on" "$KB"
 expect stop "first release named, nothing in place, older" v1.239 "" "$T/ib-on" "$KB"
 expect go "first release named, off" v1.100 v1.250 "$T/ib-off" "$KB"
+
+# The one the workflow names, as it is there.
+NAMED=$(sed -n 's/^ *FIRST=//p' "$WF")
+if [ -n "$NAMED" ]; then
+	check false "$NAMED"
+	expect go "the release the workflow names, nothing in place" "$NAMED" "" "$T/ib-on" "$KB"
+	expect stop "the Stable before it, nothing in place" "${NAMED%.*}" "" "$T/ib-on" "$KB"
+fi
 
 # The versions read: from a bundle, and from an image (a stand-in runtime).
 printf '{\n "version": "v1.239",\n "commit": "0"\n}\n' > "$T/img-old/app/app/build-info.json"
