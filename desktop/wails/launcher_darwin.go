@@ -4,10 +4,11 @@ package main
 
 // The macOS app's window in Go, in place of the Swift shell
 // (deploy/mac/shell/StudioShell.swift; the feature list is in
-// docs/MACOS.md, "The window"). As there, the server is not a child of the
-// window: the app's launcher (Contents/Resources/launcher.sh) starts it as a
-// LaunchAgent, or where none can be loaded as a run loop of its own
-// (studio-server detach), and prints the address; the window follows it
+// docs/MACOS.md, "The Go version's window (Wails)"). As there, the server
+// is not a child of the window: the app's launcher
+// (Contents/Resources/launcher.sh) starts it as a LaunchAgent, or where
+// none can be loaded as a run loop of its own (studio-server detach), and
+// prints the address; the window follows it
 // and leaves it running when it closes. The launcher is also what hands
 // over from an older copy: a server still running another copy's build is
 // restarted from this one before the window shows it.
