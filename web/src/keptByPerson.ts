@@ -3,7 +3,9 @@
  * on a browser several people use. ui's ChatInput keeps a box's unsent words
  * under aiChatDraft:<chat or new> (its chatDraft), and the Code page keeps
  * the session groups under one name for everyone, so whoever signed in next
- * on that browser found them in their own box and list.
+ * on that browser found them in their own box and list. The messages held
+ * on their way to piko are kept the same way, for order's sake: only their
+ * own chat's view, which only its owner gets, ever reads them.
  *
  * The packages own those keys and are left as they are: what each key holds
  * is the signed-in person's. The page reads and writes each of them in a copy
@@ -35,9 +37,10 @@ const SEEN = 'studio.person.seen'
 const KEEP_MS = 30 * 24 * 60 * 60_000
 const DRAFT = 'aiChatDraft:'
 /** Keys of the person's own that are not drafts: the first messages a chat
- *  kept (startDraft.ts, which goes with the start screen's draft), and the
- *  Code page's session groups (code/parts.tsx). */
-const OWN = ['studioSentFromStart', 'studio.code.agentsSessionGroups:studio']
+ *  kept (startDraft.ts, which goes with the start screen's draft), the
+ *  Code page's session groups (code/parts.tsx), and the messages waiting to
+ *  go to piko (pwcode/session/heldSends.ts). */
+const OWN = ['studioSentFromStart', 'studio.code.agentsSessionGroups:studio', 'studio.pwcode.held']
 
 const isPersons = (key: string) => key.startsWith(DRAFT) || OWN.includes(key)
 
