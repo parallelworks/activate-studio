@@ -47,6 +47,54 @@ const BY_HAND = { name: 'stand', add: 'pw piko inference-servers add stand --url
 /** What the page knows: the reply was on bed-coder of stand. */
 const ON_STAND: GoneContext = { reply: 'inference-server/stand/bed-coder' }
 
+/** piko's error for a reply whose endpoint answered 404 or 502 with a body
+ *  it reads: the message with piko's advice after it, no status and no
+ *  JSON (piko 0.9.0 in pw v8.3.0 to piko 0.17.0 in pw v8.6.0). Recorded
+ *  from the real pw v8.6.0 against vLLM's, Ollama's and OpenAI's answers. */
+const pikoRewrote = (message: string) => `${message}. Fix the connection, or pick another model with \`/model\``
+const REWROTE_GONE: [string, string][] = [
+  ['vLLM since v0.10.1', pikoRewrote('The model `bed-coder` does not exist.')],
+  ['Ollama', pikoRewrote("model 'bed-coder' not found")],
+  ['OpenAI', pikoRewrote('The model `bed-coder` does not exist or you do not have access to it.')],
+  ['Ollama before 0.4', pikoRewrote('model "bed-coder" not found, try pulling it first')],
+  ['llama.cpp router, a 400 piko passes alone', "model 'bed-coder' not found"],
+  ['LiteLLM, a 400 piko passes alone', '/chat/completions: Invalid model name passed in model=bed-coder. Call `/v1/models` to view available models for your key.'],
+  ['a compaction on the model', 'compaction failed: The model `bed-coder` does not exist.'],
+]
+const REWROTE_KEPT: [string, string][] = [
+  ['a wrong path', pikoRewrote('Not Found')],
+  ['another model', pikoRewrote("model 'bed-coder-2' not found")],
+  ['a longer name', pikoRewrote('The model `bed-coder.v2` does not exist.')],
+  ['a model not named', pikoRewrote('model not found')],
+  ['the model named for another reason', pikoRewrote('The model `bed-coder` is still loading')],
+  ['a gateway that cannot reach the server', pikoRewrote('Connection error.')],
+  ['a wrong key', 'Inference server epa rejected its credential. Update its locally saved configuration on the session host with `pw piko inference-servers auth epa`, or update its configured environment variable or token file.'],
+  ['a full context', "This model's maximum context length is 4096 tokens. However, you requested 5000 tokens (4000 in the messages, 1000 in the completion). Please reduce the length of the messages or completion."],
+  ['the endpoint not reached', "piko couldn't reach 127.0.0.1:7793. Check the network connection and try again."],
+  ['a busy model', 'The model bed-coder is overloaded; try again later.'],
+]
+
+describe('a model the endpoint does not serve, as piko rewrites its answer', () => {
+  it.each(REWROTE_GONE)('is told from %s', (_name, text) => {
+    expect(modelGone(text, 'bed-coder')).toBe(true)
+    expect(modelNamedIn(text)).toBe('bed-coder')
+  })
+  it.each(REWROTE_KEPT)('is not told from %s', (_name, text) => {
+    expect(modelGone(text, 'bed-coder')).toBe(false)
+  })
+  it('draws the card, and under Details the endpoint\'s own words without piko\'s advice', () => {
+    const text = REWROTE_GONE[0]![1]
+    const parts = shownParts([{ kind: 'error', text }], { name: 'stand', ours: false, gone: () => ON_STAND })
+    expect(parts).toEqual([
+      { kind: 'error', text: modelGoneSaid('bed-coder', 'stand') },
+      { kind: 'notice', text: 'Details', detail: '```\nThe model `bed-coder` does not exist.\n```' },
+    ])
+    expect(JSON.stringify(parts)).not.toMatch(/\/model|\.\./)
+    // A wrong path keeps piko's words.
+    expect(shownParts([{ kind: 'error', text: REWROTE_KEPT[0]![1] }], { name: 'stand', ours: false, gone: () => ON_STAND })).toEqual([{ kind: 'error', text: REWROTE_KEPT[0]![1] }])
+  })
+})
+
 describe('a model the endpoint does not serve', () => {
   it.each(GONE)('is told from %s', (_name, text) => {
     expect(modelGone(text, 'bed-coder')).toBe(true)

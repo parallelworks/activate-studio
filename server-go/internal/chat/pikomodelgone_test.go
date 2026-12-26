@@ -29,6 +29,17 @@ func TestAModelTheEndpointDoesNotServeIsSaidFirst(t *testing.T) {
 			"big-coder is no longer served by disc. Pick another model under the message box, then send your message again."},
 		{"inference-server/disc/big-coder", `stream error: API error 404 Not Found: {"detail":"Not Found"}`,
 			`piko did not finish this reply: stream error: API error 404 Not Found: {"detail":"Not Found"}`},
+		// As pw v8.6.0 says vLLM's, Ollama's and OpenAI's answers now: the
+		// message with piko's advice after it, no status and no JSON.
+		{"inference-server/disc/big-coder", "The model `big-coder` does not exist.. Fix the connection, or pick another model with `/model`",
+			"big-coder is no longer served by disc. Pick another model under the message box, then send your message again."},
+		{"inference-server/disc/big-coder", "model 'big-coder' not found. Fix the connection, or pick another model with `/model`",
+			"big-coder is no longer served by disc. Pick another model under the message box, then send your message again."},
+		{"inference-server/disc/big-coder", "The model `big-coder` does not exist or you do not have access to it.. Fix the connection, or pick another model with `/model`",
+			"big-coder is no longer served by disc. Pick another model under the message box, then send your message again."},
+		// A wrong path, said so: piko's words as they are.
+		{"inference-server/disc/big-coder", "Not Found. Fix the connection, or pick another model with `/model`",
+			"piko did not finish this reply: Not Found. Fix the connection, or pick another model with `/model`"},
 	} {
 		// Whichever daemon answers the chat, piko says the same.
 		failing := func() *fakePW {
@@ -45,8 +56,12 @@ func TestAModelTheEndpointDoesNotServeIsSaidFirst(t *testing.T) {
 		if strings.HasPrefix(c.want, "piko did not finish") {
 			continue
 		}
-		if !strings.Contains(got.Reasoning, "What the endpoint answered: "+c.said) {
+		answered := strings.TrimSuffix(c.said, ". Fix the connection, or pick another model with `/model`")
+		if !strings.Contains(got.Reasoning, "What the endpoint answered: "+answered) {
 			t.Errorf("%s: the endpoint's answer is not behind the details: %q", c.model, got.Reasoning)
+		}
+		if strings.Contains(got.Reasoning, "/model") || strings.Contains(got.Reasoning, "..") {
+			t.Errorf("%s: the details keep piko's advice: %q", c.model, got.Reasoning)
 		}
 	}
 }

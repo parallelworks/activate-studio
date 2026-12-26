@@ -93,7 +93,7 @@ func ModelName(id string) (entry, model string) {
 func ModelGone(text, model string) bool {
 	status, message, code := answerOf(text)
 	if message == "" {
-		return false
+		return saysGone(AsAnswered(text), model)
 	}
 	switch status {
 	case 404:
@@ -102,6 +102,33 @@ func ModelGone(text, model string) bool {
 		return code == "model_not_found" || names(message, model) && notFound.MatchString(message)
 	}
 	return false
+}
+
+// pikoAdvice is what piko adds to an endpoint's message for an answer of
+// 404 or 502 whose body it reads (piko 0.9.0 in pw v8.3.0 to piko 0.17.0
+// in pw v8.6.0, agent.go): the message alone then, with no status and no
+// JSON. vLLM since v0.10.1, Ollama and OpenAI answer a model they do not
+// serve so. It names a command this chat does not have.
+const pikoAdvice = ". Fix the connection, or pick another model with `/model`"
+
+// AsAnswered is text without what piko added to the endpoint's message:
+// the endpoint's answer, for the reply's details.
+func AsAnswered(text string) string { return strings.TrimSuffix(strings.TrimSpace(text), pikoAdvice) }
+
+// saysGone is whether message, an endpoint's message without its status
+// or JSON, is one of the servers' own sentences for a model it does not
+// serve, naming model: vLLM's and OpenAI's "The model `x` does not exist",
+// Ollama's and llama.cpp's "model 'x' not found", LiteLLM's "Invalid model
+// name passed in model=x". piko passes a 400's message so too (llama.cpp's
+// server, LiteLLM), and a failed compaction's after "compaction failed: ".
+// Any other sentence, one naming another model, or one that says a model
+// was not found without naming it, is not.
+func saysGone(message, model string) bool {
+	if model == "" {
+		return false
+	}
+	q := regexp.QuoteMeta(model)
+	return regexp.MustCompile("(?i)\\bmodel `" + q + "` does not exist\\b|\\bmodel '" + q + "' not found\\b|\\bmodel \"" + q + "\" not found\\b|\\binvalid model name passed in model=" + q + "(?:$|[\\s,;]|\\.(?:$|\\s))").MatchString(message)
 }
 
 // names is whether message names model as a word of its own: not inside

@@ -2107,7 +2107,7 @@ func (t *pwTurn) finish() {
 		m.A.Log.Warn("piko chat turn did not finish: piko there is not signed in to ACTIVATE", "session", t.link.Session, "machine", t.machine, "why", raw)
 	}
 	if gone != "" {
-		said := "What the endpoint answered: " + gone
+		said := "What the endpoint answered: " + pikoinstall.AsAnswered(gone)
 		if reasoning != "" {
 			said = "\n\n" + said
 		}
