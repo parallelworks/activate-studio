@@ -37,6 +37,10 @@ const lib = (id: string, more: Record<string, unknown> = {}) => ({
 })
 let libraries: ReturnType<typeof lib>[]
 let sent: { library?: unknown; pwcodeLibrary?: unknown }[]
+/** The chat's messages as the Studio keeps them: a message the gate
+ *  refused is kept as not sent, with the refusal (chat keepGateRefused),
+ *  and read with it as its error (conversations.WithUnanswered). */
+let kept: Record<string, unknown>[]
 
 function studio() {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -51,9 +55,12 @@ function studio() {
     if (path === '/api/chat/engine') return json({ setting: 'auto', default: 'studio', current: 'studio', answered: false, pwcode: false, reason: null, model: 'm', lastModel: '' })
     if (path === '/api/chat/conversations' && method === 'GET') return json([])
     if (path === '/api/chat/conversations' && method === 'POST') return json({ id: '11111111-0000-4000-8000-000000000000', title: 'New', createdAt: now, updatedAt: now, isOwner: true })
-    if (/^\/api\/chat\/conversations\/[^/]+$/.test(path)) return json({ id: path.split('/').pop(), title: 'New', messages: [], activeBranchId: null, isOwner: true, canCollaborate: true, createdAt: now, updatedAt: now })
+    if (/^\/api\/chat\/conversations\/[^/]+$/.test(path)) return json({ id: path.split('/').pop(), title: 'New', messages: kept, activeBranchId: null, isOwner: true, canCollaborate: true, createdAt: now, updatedAt: now })
     if (path === '/api/chat/stream') {
-      sent.push(JSON.parse(String(init?.body ?? '{}')))
+      const body = JSON.parse(String(init?.body ?? '{}')) as { userMessageId?: string; messages?: { role: string; content: string }[] }
+      sent.push(body)
+      const own = body.messages?.filter(m => m.role === 'user').at(-1)
+      if (body.userMessageId && own) kept = [{ id: body.userMessageId, role: 'user', content: own.content, parentId: null, createdAt: now, unsent: true, refused: REFUSAL, error: REFUSAL }]
       return json({ error: REFUSAL, folderPermissions: true }, 403)
     }
     if (path.startsWith('/api/tags')) return json({ tags: [] })
@@ -74,6 +81,7 @@ const starters = () => STARTERS.filter(s => screen.queryByRole('button', { name:
 beforeEach(() => {
   libraries = [lib('kb', { assistantWhy: ONLY })]
   sent = []
+  kept = []
   localStorage.clear(); forgetEngines(); forgetModels(); clearChatRecords(); forgetStarts()
   location.hash = ''
   studio()
@@ -129,6 +137,24 @@ describe('a message sent all the same', () => {
     await waitFor(() => expect(screen.getByText(REFUSAL)).toBeTruthy())
     expect(document.body.textContent).not.toContain('chat stream')
     expect(document.body.textContent).not.toContain('folderPermissions')
+  })
+
+  it('says the same, with its words once and Retry, when the chat is opened again', async () => {
+    await show()
+    const box = document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!
+    fireEvent.change(box, { target: { value: 'What files are here?' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByText(REFUSAL)).toBeTruthy())
+    const now = () => ({ why: screen.getAllByText(REFUSAL).length, words: screen.getAllByText('What files are here?').length, retry: !!screen.queryByRole('button', { name: /Retry/ }) })
+    const before = now()
+    expect(before).toEqual({ why: 1, words: 1, retry: true })
+    // The page reloaded on the chat.
+    const id = location.hash
+    cleanup(); clearChatRecords(); forgetEngines(); forgetModels()
+    location.hash = id
+    render(<ChatView />)
+    await waitFor(() => expect(screen.getByText(REFUSAL)).toBeTruthy(), { timeout: 5000 })
+    expect(now()).toEqual(before)
   })
 })
 

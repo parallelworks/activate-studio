@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/harness"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
@@ -250,6 +251,12 @@ func lastSeg(model string) string {
 }
 
 func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
+	// Refused by the folder gate: the message is kept, and nothing is read.
+	if f := foldergate.RefusedBy(r.Context()); f != nil {
+		m.keepGateRefused(r, f)
+		foldergate.WriteRefusal(w, f)
+		return nil
+	}
 	var res *sseWriter
 	err := m.streamTo(w, r, &res)
 	if res == nil {

@@ -252,7 +252,12 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) string {
 	if _, pattern := s.ported.Handler(r); pattern != "" {
 		var f *foldergate.Refusal
 		if r, f = s.folderGate(r, pattern); f != nil {
-			foldergate.WriteRefusal(w, f)
+			if foldergate.Routes[pattern].Told {
+				// The route keeps what was sent, and answers the refusal.
+				s.ported.ServeHTTP(w, r.WithContext(foldergate.Refusing(r.Context(), f)))
+			} else {
+				foldergate.WriteRefusal(w, f)
+			}
 			return "folder-permissions"
 		}
 		s.ported.ServeHTTP(w, r)
