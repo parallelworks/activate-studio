@@ -134,6 +134,7 @@ var noRequestSites = map[string]string{
 	"folder config/indexseal.go:WriteIndexRecord":              "the setting's record and the tree's mark, read and written by the Studio at start and when the setting changes; they name the library's main folder and hold none of its files",
 	"folder index/access.go:Indexer.freeTree":                  "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/access.go:Indexer.startAccessAs":             "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
+	"folder index/buildmark.go:Indexer.countTreeTables":        "the Studio's own look, once at a start, at whether an earlier version's first build of the index ended: three counts, used only to begin that build",
 	"folder index/accessstart.go:Indexer.places":               "the setting's record and the tree's mark, read and written by the Studio at start and when the setting changes; they name the library's main folder and hold none of its files",
 	"folder index/accessstart.go:Indexer.rebuildAtStart":       "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/accessstart.go:Indexer.recordOf":             "the setting's record and the tree's mark, read and written by the Studio at start and when the setting changes; they name the library's main folder and hold none of its files",

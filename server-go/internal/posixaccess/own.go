@@ -46,7 +46,7 @@ func OwnDir(mode fs.FileMode) fs.FileMode { return OwnFile(mode) }
 var OwnNames = map[string]bool{
 	// The main library's sync state, and its seal.
 	"sweep-state.json": true, "sweep-state-ctime.json": true, "sweep-state-ino.json": true,
-	"index-depth.json": true, "sync-seal.json": true, "sync-next": true,
+	"index-depth.json": true, "sync-seal.json": true, "sync-next": true, "index-build.json": true,
 	// What its index runs and syncs record.
 	"denied.json": true, "index-runs.json": true, "history": true, "logs": true,
 	"left-out-for-memory.txt": true,

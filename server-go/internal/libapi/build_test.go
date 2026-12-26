@@ -74,13 +74,22 @@ func put(t *testing.T, file, text string) {
 
 func newBuildFixture(t *testing.T) *buildFixture {
 	t.Helper()
+	return newBuildFixtureIn(t, "")
+}
+
+// newBuildFixtureIn is newBuildFixture in dir, where a Studio before it
+// may have left its folders; "" is a new one.
+func newBuildFixtureIn(t *testing.T, dir string) *buildFixture {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a POSIX shell")
 	}
 	if _, err := os.Stat(filepath.Join(testGufi, "gufi_dir2index")); err != nil {
 		t.Skip("GUFI not installed")
 	}
-	dir := t.TempDir()
+	if dir == "" {
+		dir = t.TempDir()
+	}
 	f := &buildFixture{t: t, dir: dir, kb: filepath.Join(dir, "kb"), base: filepath.Join(dir, "ix")}
 	put(t, filepath.Join(f.kb, "main.md"), "# main\n")
 	exe, _ := os.Executable()

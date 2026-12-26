@@ -64,7 +64,7 @@ func (ix *Indexer) LibraryWork(ctx context.Context, p LibraryPaths, o LibraryWor
 	paths := ix.P
 	paths.KBRoot, paths.GufiIndex, paths.IndexDir = p.Source, p.Index, p.IndexDir
 	paths.ExtractCache, paths.EmbedCache, paths.SkipFile, paths.SkipTypesFile = p.Cache, p.EmbedCache, p.SkipFile, p.SkipTypesFile
-	sub := &Indexer{App: ix.App, P: paths, Settings: ix.Settings, Log: ix.Log, Hooks: ix.Hooks, recs: map[int]*jobRec{}, holdFile: ix.holdFile, library: o.Library}
+	sub := &Indexer{App: ix.App, P: paths, Settings: ix.Settings, Log: ix.Log, Hooks: ix.Hooks, recs: map[int]*jobRec{}, holdFile: ix.holdFile, phaseStep: ix.phaseStep, library: o.Library}
 	sub.Hooks.ScheduleMapRebuild = func(d time.Duration) {
 		if o.Embedded != nil {
 			o.Embedded(d)

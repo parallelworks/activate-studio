@@ -1250,9 +1250,11 @@ func (c *jobCtx) meaningRuns(o meaningScope) bool {
 // with the embedding cache, or why the meaning phase is skipped.
 // meaningSkip is why the meaning phase will not run, known before the job
 // starts, or "": the depth, the model and gufi_sqlite3.
-func (c *jobCtx) meaningSkip() string {
-	ix := c.ix
-	if MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed) == nil {
+func (c *jobCtx) meaningSkip() string { return c.ix.meaningWhy(c.settings) }
+
+// meaningWhy is why a job at settings s does not embed, "" where it does.
+func (ix *Indexer) meaningWhy(s Settings) string {
+	if MeaningArgs(s.Meaning, s.MeaningSpeed) == nil {
 		return "the index depth stops before search by meaning"
 	}
 	if !exists(ix.P.EmbedModel) && !embed.ModelPresent(embed.ModelDir(ix.P.IndexBase)) {
@@ -1897,6 +1899,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
 			{InoPath(p.SweepState), filepath.Join(to, "sweep-state-ino.json")},
 			{p.DepthState, filepath.Join(to, "index-depth.json")},
+			{ix.buildMarkFile(), filepath.Join(to, "index-build.json")},
 			{filepath.Join(p.IndexBase, config.IndexSealName), filepath.Join(to, config.IndexSealName)},
 		} {
 			moved, err := moveTree(m[0], m[1])
@@ -1947,6 +1950,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{filepath.Join(mine, "sweep-state-ctime.json"), CtimePath(p.SweepState)},
 			{filepath.Join(mine, "sweep-state-ino.json"), InoPath(p.SweepState)},
 			{filepath.Join(mine, "index-depth.json"), p.DepthState},
+			{filepath.Join(mine, "index-build.json"), ix.buildMarkFile()},
 			{filepath.Join(mine, config.IndexSealName), filepath.Join(p.IndexBase, config.IndexSealName)},
 		} {
 			if _, err := moveTree(m[0], m[1]); err != nil {
@@ -2038,6 +2042,7 @@ func (ix *Indexer) stashed(root, to string) [][2]string {
 		{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
 		{InoPath(p.SweepState), filepath.Join(to, "sweep-state-ino.json")},
 		{p.DepthState, filepath.Join(to, "index-depth.json")},
+		{ix.buildMarkFile(), filepath.Join(to, "index-build.json")},
 		{filepath.Join(p.IndexBase, config.IndexSealName), filepath.Join(to, config.IndexSealName)},
 	}
 }
@@ -2095,8 +2100,20 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 	// An index that takes its source's permissions is put in place once it
 	// has them, so its names do not answer before.
 	early := !live && c.mirror == nil && !c.apart
+	if c.wholeMain && !c.apart && ix.library == "" {
+		c.mark = ix.beginBuildMark(early)
+		// Built in place, its folders answer before its words and vectors
+		// are written: no sync state may say they are synced till then.
+		// Any other is swapped in whole, and its sync state with it.
+		if early && c.mark != nil {
+			if err := ix.clearSyncStateForBuild(); err != nil {
+				return err
+			}
+		}
+	}
 	c.with(func(j *IndexJob) {
-		if live {
+		// One the start began again is the build it was.
+		if live && (c.mark == nil || !c.mark.m.First) {
 			j.Label = "Updating the index"
 		} else {
 			j.Label = "Building the index"
@@ -2210,7 +2227,17 @@ func (ix *Indexer) StartBuild() (IndexJob, error) {
 		}
 	}
 	ix.mu.Unlock()
-	rec, err := ix.enqueue("build", "", "Building the index", func(c *jobCtx) error { return c.buildWholeFolder() }, "build")
+	rec, err := ix.enqueue("build", "", "Building the index", func(c *jobCtx) error {
+		c.wholeMain = true
+		// A panic is the build's failure here too, so its record says so.
+		err := safeErr(c.buildWholeFolder)
+		if err == nil {
+			// Its sync state is written: the tree is whole.
+			ix.setBuildMark(markWhole)
+		}
+		c.mark.end(err)
+		return err
+	}, "build")
 	if err != nil {
 		return IndexJob{}, err
 	}
@@ -2238,7 +2265,7 @@ func (ix *Indexer) StartDelete() (IndexJob, error) {
 	ix.CancelAll()
 	rec, err := ix.enqueue("delete", "", "Deleting the index", func(c *jobCtx) error {
 		p := ix.P
-		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), InoPath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir, kb.Roots{IndexBase: p.IndexBase}.Renderings("")} {
+		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), InoPath(p.SweepState), p.DepthState, ix.buildMarkFile(), p.RootMark, p.SemanticMapDir, kb.Roots{IndexBase: p.IndexBase}.Renderings("")} {
 			if err := rmTree(d); err != nil {
 				return err
 			}
