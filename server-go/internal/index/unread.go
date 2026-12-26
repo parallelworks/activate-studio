@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -119,6 +120,7 @@ func indexes(kind string) bool { return kind == "build" || kind == "folder" || k
 // says so once for each reason, until it can be read.
 func (ix *Indexer) unreadWaits() bool {
 	err := ix.UnreadFiles()
+	ix.hold(err)
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	if err == nil {
@@ -160,4 +162,23 @@ func (ix *Indexer) readMark() (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// hold puts the file the passes wait for (err, from UnreadFiles) on the
+// Notices page for administrators, with what the sync says (UnreadWait),
+// and takes it off once the files read (unread.Show). The page looks again
+// through unreadWaits.
+func (ix *Indexer) hold(err error) {
+	source := "index:" + ix.P.DepthState
+	if err == nil {
+		unread.Show(source, nil)
+		return
+	}
+	file := source
+	var ue *unread.Error
+	if errors.As(err, &ue) {
+		file = ue.File
+	}
+	unread.Show(source, []unread.Held{{File: file, Why: err.Error(), Title: filepath.Base(file) + " could not be read",
+		Admin: UnreadWait(err), Again: func() { ix.unreadWaits() }}})
 }

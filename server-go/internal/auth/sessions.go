@@ -68,6 +68,7 @@ func NewSessionStore(dir string) (*SessionStore, error) {
 		// the sessions last as long as the process, and people sign in
 		// again after a restart until it can be read.
 		s.Unread = s.keyFile + " could not be read: " + notKey.why + ". It is not replaced; sign-ins last until the Studio restarts"
+		held(s.keyFile, notKey.why, "It is not replaced, since the saved sign-ins are sealed with it")
 		s.file, s.keyFile = "", ""
 		return s, nil
 	}
@@ -83,6 +84,7 @@ func NewSessionStore(dir string) (*SessionStore, error) {
 		// starts the store empty and is written over, since sign-ins are
 		// all it held and people sign in again.
 		s.Unread = s.file + " could not be read: " + unread.Why(err) + ". It is not written over; sign-ins last until the Studio restarts"
+		held(s.file, unread.Why(err), "It is not written over")
 		s.file, s.keyFile = "", ""
 		return s, nil
 	}
@@ -96,6 +98,15 @@ func NewSessionStore(dir string) (*SessionStore, error) {
 	}
 	s.prune()
 	return s, nil
+}
+
+// held puts a sign-in file the store could not read at the start on the
+// Notices page for administrators: the store keeps sign-ins in memory
+// until the Studio restarts, so it stays listed until then.
+func held(file, why, kept string) {
+	name := filepath.Base(file)
+	unread.Show(file, []unread.Held{{File: file, Why: why, Title: name + " could not be read",
+		Admin: name + " in the Studio's data folder could not be read (" + why + "). " + kept + ": until the Studio restarts with it readable, sign-ins are kept only in memory, so people sign in again after each restart. Make it readable by the Studio's account, or repair it, then restart the Studio."}})
 }
 
 // keyUnread is a session key there that could not be read, or is not one.
@@ -115,7 +126,7 @@ func loadKey(file string) ([]byte, error) {
 	case err == nil && len(b) > 0:
 		return nil, &keyUnread{why: fmt.Sprintf("it holds %d bytes, not a key of 32", len(b))}
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return nil, &keyUnread{why: err.Error()}
+		return nil, &keyUnread{why: unread.Why(err)}
 	}
 	key := make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, key); err != nil {
