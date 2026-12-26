@@ -290,7 +290,7 @@ func (p *Platform) choiceNotRead(why string) (string, bool, string) {
 	// On the Notices page for administrators, looked at again as the
 	// Studio does (rereadChoice).
 	unread.Show(p.choiceFile(), []unread.Held{{File: p.choiceFile(), Why: why, Title: "access.json could not be read",
-		Admin: "access.json in the Studio's data folder could not be read (" + why + "). Until it can, the computer's ACTIVATE credentials are not used, and the choice it keeps (which ACTIVATE account, and whether to stop using them) is not changed or written over. Make it readable by the Studio's account, or repair it; it is read again at the next try.",
+		Admin: p.choiceFile() + " could not be read (" + why + "). Until it can, the computer's ACTIVATE credentials are not used, and the choice it keeps (which ACTIVATE account, and whether to stop using them) is not changed or written over. Make it readable by the Studio's account, or repair it; it is read again at the next try.",
 		Again: p.rereadChoice}})
 	return "", true, why
 }

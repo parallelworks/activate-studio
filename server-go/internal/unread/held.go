@@ -19,12 +19,15 @@ type Held struct {
 	Why      string
 	// Title is what could not be read, in a line.
 	Title string
-	// Admin is the administrators' text: the file by its name in the
-	// Studio's data folder, why, where it is kept, and what to do.
+	// Admin is the administrators' text: the file by its full path, why,
+	// where it is kept, and what to do.
 	Admin string
 	// Others is the sentence for the people who do not administer the
 	// Studio, without the path; "" where only administrators are told.
 	Others string
+	// OthersTitle is the line Others is shown under, Title where "" (a
+	// person's own list, whose Title names its file).
+	OthersTitle string
 	// Href is where the administrators' notice opens, "" for none.
 	Href string
 	// Again reads the file again as its store does, which shows it again

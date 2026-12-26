@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // LibraryName is the name library id is shown by, for the notices of its
@@ -16,6 +17,10 @@ var LibraryName func(id string) string
 // read is told, without the file's name: while it is not read, and once a
 // copy of it is kept.
 const OwnListSaid = "The list of your libraries could not be read, so some of your libraries may be missing. An administrator can bring them back."
+
+// OwnListTitle is the line OwnListSaid is shown under, without the file's
+// name either.
+const OwnListTitle = "Some of your libraries may be missing"
 
 var (
 	// ownListRe is a person's own list of libraries or bucket libraries,
@@ -30,16 +35,41 @@ var (
 )
 
 // whose is rel's person, for a person's own list (the hash of their
-// folder, and the sentence they are told); "" for a file of no one's.
-func whose(rel string) (hash, said string) {
+// folder, and the sentence they are told under its line); "" for a file of
+// no one's.
+func whose(rel string) (hash, said, title string) {
 	if m := ownListRe.FindStringSubmatch(rel); m != nil {
-		return m[1], OwnListSaid
+		return m[1], OwnListSaid, OwnListTitle
 	}
-	return "", ""
+	return "", "", ""
 }
 
-// what is what rel is, said after its name ("" for nothing to add).
-func what(rel string) string {
+// ownerOf is who the person's folder hash in INDEX_BASE/users is (its
+// owner file, libraries.KeepOwner), for administrators; "" where that does
+// not read or is not a name of one line.
+func ownerOf(indexBase, hash string) string {
+	b, err := os.ReadFile(filepath.Join(indexBase, "users", hash, "owner"))
+	o := strings.TrimSpace(string(b))
+	if err != nil || o == "" || len(o) > 200 || strings.ContainsFunc(o, unicode.IsControl) {
+		return ""
+	}
+	return o
+}
+
+// what is what rel is, said after its name ("" for nothing to add): whose
+// list it is for a person's own (nothing where their owner file does not
+// read).
+func what(indexBase, rel string) string {
+	if m := ownListRe.FindStringSubmatch(rel); m != nil {
+		o := ownerOf(indexBase, m[1])
+		switch {
+		case o == "":
+			return ""
+		case strings.HasSuffix(rel, "/buckets.json"):
+			return ", " + o + "'s list of bucket libraries,"
+		}
+		return ", " + o + "'s list of libraries,"
+	}
 	switch {
 	case noticesRe.MatchString(rel):
 		return ", one person's record of notices,"
@@ -85,10 +115,8 @@ func since(rel string) string {
 	switch {
 	case rel == "libraries.json":
 		return "The libraries added in Settings that were in it are not listed since."
-	case strings.HasSuffix(rel, "/libraries.json") && ownListRe.MatchString(rel):
-		return "That person's own libraries that were in it are not listed for them since."
-	case strings.HasSuffix(rel, "/buckets.json") && ownListRe.MatchString(rel):
-		return "That person's bucket libraries that were in it are not listed for them since."
+	case ownListRe.MatchString(rel):
+		return "Its libraries are not listed for its owner since."
 	case rel == "transfers/active.json":
 		return "The transfers that were in it are not listed since."
 	case rel == "held-tool-calls.json":
@@ -128,16 +156,16 @@ func Copies(indexBase string) []Held {
 		at := filepath.Join(dir, kept)
 		file, written := origin(indexBase, kept[:end[0]])
 		rel := name(indexBase, file)
-		hash, said := whose(rel)
-		then := " and a new one was written. "
+		hash, said, title := whose(rel)
+		then, back := ", and a new one written. ", "; this drops what was saved since."
 		if !written {
 			// The write after it failed (a full disk), or the new one
 			// was removed.
-			then = "; no new one is there now. "
+			then, back = "; no new one is there now. ", "."
 		}
-		admin := rel + what(rel) + " in the Studio's data folder did not hold what the Studio writes there, so before something was saved to it, it was kept as " + Dir + "/" + kept + then + since(rel) +
-			" To bring it back, repair the copy, stop the Studio, put the copy in the file's place, and start the Studio again; what was saved since is only in the file there now. This notice goes once the copy is removed from the " + Dir + " folder, or with Dismiss."
-		out = append(out, titled(Held{File: file, At: at, Why: "kept", Title: titleOf(rel) + "; a copy is kept", Admin: admin, Others: said, For: hash, rel: rel}))
+		admin := file + what(indexBase, rel) + " did not hold what the Studio writes there; before the next save it was moved to " + at + then + since(rel) +
+			" To restore it, repair the copy, stop the Studio, put it back as " + file + " and start it again" + back + " The notice goes with the copy, or with Dismiss."
+		out = append(out, titled(Held{File: file, At: at, Why: "kept", Title: titleOf(rel) + "; a copy is kept", Admin: admin, Others: said, OthersTitle: title, For: hash, rel: rel}))
 	}
 	return out
 }

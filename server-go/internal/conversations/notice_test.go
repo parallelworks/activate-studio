@@ -22,8 +22,8 @@ func heldFor(file string) []unread.Held {
 }
 
 // A chats file the Studio cannot read is on the list the Notices page
-// reads: for administrators its name, why, where it is kept and what to
-// do, without the index folder's path; for the others one sentence. Once
+// reads: for administrators its full path, why, where it is kept (the
+// copy's full path) and what to do; for the others one sentence. Once
 // it reads, it is gone from the list.
 func TestAChatsFileNotReadIsNoticed(t *testing.T) {
 	noRoot(t)
@@ -33,13 +33,13 @@ func TestAChatsFileNotReadIsNoticed(t *testing.T) {
 	s := New(ix, t.TempDir(), Hooks{})
 	s.List()
 	h := heldFor(file)
-	if len(h) != 1 || h[0].Title != chatsTitle || !strings.Contains(h[0].Admin, "conversations.json in the Studio's data folder could not be read (permission denied)") ||
-		!strings.Contains(h[0].Admin, "Make it readable by the Studio's account") || strings.Contains(h[0].Admin, ix) || h[0].Others == "" || strings.Contains(h[0].Others, "conversations.json") {
+	if len(h) != 1 || h[0].Title != chatsTitle || !strings.HasPrefix(h[0].Admin, file+" could not be read (permission denied)") ||
+		!strings.Contains(h[0].Admin, "Make it readable by the Studio's account") || !strings.Contains(h[0].Admin, filepath.Join(ix, unreadDir)) || strings.Contains(h[0].Admin, "data folder") || h[0].Others == "" || strings.Contains(h[0].Others, "conversations.json") {
 		t.Fatalf("%+v", h)
 	}
 	s.Create(strp("made meanwhile"), "bob")
 	h = heldFor(file)
-	if len(h) != 1 || !strings.Contains(h[0].Admin, "It is kept as conversations.json.unread/conversations.json.") || strings.Contains(h[0].Admin, ix) {
+	if len(h) != 1 || !strings.Contains(h[0].Admin, "It is kept as "+h[0].At+",") {
 		t.Fatalf("set aside: %+v", h)
 	}
 	if h[0].At == file || !strings.HasPrefix(h[0].At, filepath.Join(ix, unreadDir)) || h[0].Again == nil {

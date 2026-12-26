@@ -185,7 +185,7 @@ func (g *Guard) held(why string) Held {
 	if g.Words != nil {
 		then, others = g.Words()
 	}
-	admin := g.name() + " in the Studio's data folder could not be read (" + why + "). "
+	admin := g.File + " could not be read (" + why + "). "
 	if then != "" {
 		admin += then + " "
 	}
@@ -307,7 +307,7 @@ func Read(indexBase, file string, refuse bool, kind func([]byte) bool) ([]byte, 
 		return nil, refusal(indexBase, file, why)
 	}
 	say(file, why+". It is left as it is, and kept aside when something is saved")
-	hold(indexBase, file, why, "It is left as it is, and counts as empty, until something is saved to it: then it is kept in the "+Dir+" folder of the Studio's data folder and a new one is written. Repair it before then to keep what is in it.", refuse, kind)
+	hold(indexBase, file, why, "It is left as it is, and counts as empty, until something is saved to it: then it is moved into "+filepath.Join(indexBase, Dir)+" and a new one is written. Repair it before then to keep what is in it.", refuse, kind)
 	return nil, &NotKind{refusal(indexBase, file, why).(*apierr.Error)}
 }
 
@@ -392,13 +392,13 @@ func readsAgain(file string) {
 // reads and what to do. It is looked at again with the same read.
 func hold(indexBase, file, why, then string, refuse bool, kind func([]byte) bool) {
 	n := name(indexBase, file)
-	where := n
+	where := file
 	if !filepath.IsAbs(n) {
-		where += what(n) + " in the Studio's data folder"
+		where += what(indexBase, n)
 	}
-	hash, said := whose(n)
+	hash, said, title := whose(n)
 	Show(file, []Held{{File: file, Why: why, Title: titleOf(n), Admin: where + " could not be read (" + why + "). " + then,
-		Again: func() { Read(indexBase, file, refuse, kind) }, Others: said, For: hash, rel: n}})
+		Again: func() { Read(indexBase, file, refuse, kind) }, Others: said, OthersTitle: title, For: hash, rel: n}})
 }
 
 // refusal names file in INDEX_BASE where it is there, else by its path.

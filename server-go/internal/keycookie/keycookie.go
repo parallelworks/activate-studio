@@ -74,7 +74,7 @@ func (s *Sealer) refuse(why string) error {
 	// On the Notices page for administrators, looked at again with the
 	// next try (secret).
 	unread.Show(s.file, []unread.Held{{File: s.file, Why: why, Title: ".credentials-secret could not be read",
-		Admin: ".credentials-secret in the Studio's data folder could not be read (" + why + "). It is not replaced, since every key sealed with it would be lost: until it can be read, no saved key is opened and none is saved. Make it readable by the Studio's account, or put the secret back; it is read again at the next try. Removing the file makes a new secret, and the keys saved before then have to be entered again.",
+		Admin: s.file + " could not be read (" + why + "). It is not replaced, since every key sealed with it would be lost: until it can be read, no saved key is opened and none is saved. Make it readable by the Studio's account, or put the secret back; it is read again at the next try. Removing the file makes a new secret, and the keys saved before then have to be entered again.",
 		Again: func() { s.secret() }}})
 	return apierr.New(http.StatusConflict, "%s", unread.Refusal(".credentials-secret", why))
 }

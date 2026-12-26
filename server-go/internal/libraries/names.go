@@ -265,6 +265,64 @@ func (r *Registry) applyNames(libs []Library, viewer Viewer, primaryDefault stri
 	}
 }
 
+// ShownName is the name the library whose files are kept under key (its
+// StateKey) is shown by now, after any rename: the main library's
+// primaryLabel (its default where ""); one of the Studio's, as everyone
+// sees it; a person's own, as that person sees it. "" where no library has
+// key. It reads no index, for the Notices page.
+func (r *Registry) ShownName(key, primaryLabel string) string {
+	if key == PrimaryID {
+		if primaryLabel == "" {
+			primaryLabel = r.mainDefault()
+		}
+		return primaryLabel
+	}
+	if id, hash, ok := strings.Cut(key, "@"); ok {
+		owner, d, err := r.o.Users.FindRoot(RemotePrefix + hash + ":" + id)
+		if err != nil || d == nil {
+			return ""
+		}
+		return r.UserLabel(owner, d)
+	}
+	if n := r.readNames(r.deploymentNamesFile())[key]; n != "" {
+		return n
+	}
+	r.mu.Lock()
+	added := r.loadAddedLocked()
+	r.mu.Unlock()
+	for _, d := range append(r.pinnedDefs(), added...) {
+		if d.ID == key {
+			return r.fromDefLabel(d)
+		}
+	}
+	if d := r.BuiltDef(key); d != nil && d.Owner != "" {
+		if n := r.readNames(r.personNamesFile(d.Owner))[d.ID]; n != "" {
+			return n
+		}
+		return r.fromDefLabel(*d)
+	}
+	if !r.o.AuthEnabled {
+		owner := r.o.Users.OwnerOf("")
+		for _, d := range r.o.Users.Load(owner) {
+			if d.ID == key {
+				return r.UserLabel(owner, &d)
+			}
+		}
+	}
+	return ""
+}
+
+// fromDefLabel is the label fromDef gives d.
+func (r *Registry) fromDefLabel(d Def) string {
+	if d.Label != "" {
+		return d.Label
+	}
+	if b := filepath.Base(abs(d.IndexRoot)); b != "" && b != "/" {
+		return b
+	}
+	return d.ID
+}
+
 // NamesFor names libs, listed for the deployment (ProbeAll), as viewer sees
 // them.
 func (r *Registry) NamesFor(libs []Library, viewer Viewer) {

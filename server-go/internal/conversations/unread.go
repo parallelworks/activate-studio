@@ -411,19 +411,17 @@ func (s *Store) tell() {
 // heldText is the administrators' notice of u: the file, why, where it is
 // kept, and what to do.
 func (s *Store) heldText(u *unreadFile) string {
-	name := filepath.Base(s.file)
 	fix := "Make it readable by the Studio's account"
 	if strings.HasPrefix(u.why, "not JSON") {
 		fix = "Repair it as JSON"
 	}
 	switch {
 	case u.heldBack:
-		return name + " in the Studio's data folder could not be read (" + u.why + ") and could not be moved aside, so the chats begun since are kept only until the Studio stops. " + fix + ", and its chats come back by themselves."
+		return s.file + " could not be read (" + u.why + ") and could not be moved aside, so the chats begun since are kept only until the Studio stops. " + fix + ", and its chats come back by themselves."
 	case u.path == s.file:
-		return name + " in the Studio's data folder could not be read (" + u.why + "). It is not written over: before the next chat is saved it is moved into " + unreadDir + " beside it. " + fix + ", and its chats come back by themselves."
+		return s.file + " could not be read (" + u.why + "). It is not written over: before the next chat is saved it is moved into " + filepath.Join(filepath.Dir(s.file), unreadDir) + ". " + fix + ", and its chats come back by themselves."
 	}
-	kept := unreadDir + "/" + filepath.Base(u.path)
-	return name + " in the Studio's data folder could not be read (" + u.why + "). It is kept as " + kept + " in the same folder, and new chats are saved as usual. " + fix + " there, and its chats come back by themselves."
+	return s.file + " could not be read (" + u.why + "). It is kept as " + u.path + ", and new chats are saved as usual. " + fix + " there, and its chats come back by themselves."
 }
 
 // lookAgain reads the chats files not read again, for the Notices page
