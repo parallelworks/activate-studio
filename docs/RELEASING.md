@@ -151,7 +151,7 @@ A published tag is never moved or deleted: installs may already have it. A fix i
 
 Where a fix goes to Stable and what `main` holds since does not, the release is cut from a branch of its own:
 
-1. Push `release-X.Y` at the last Stable release's tag, and open the pull request against it: the changes, and the `vX.Y` section of `CHANGELOG.md`.
+1. Push `release-X.Y` at the last Stable release's tag, and open the pull request against it: the changes, and the `vX.Y` section of `CHANGELOG.md`. Where a Preview's commit of `main` goes to Stable, the branch may start at that commit instead. A fix merged to `main` since then comes in first as a pull request of its own, its commit picked from `main`, and the change log's pull request after it names both numbers.
 2. Merge it on green, then run `RELEASE_BRANCH=release-X.Y deploy/release_stable.sh vX.Y notes.md`, with the script as it is on that branch.
 3. Bring the same changes and the same change log section to `main` as a pull request, its number added to the section's headings. The next release from `main` needs that section: `vX.Y` is not an ancestor of `main`, and the script takes what the section names as released.
 
