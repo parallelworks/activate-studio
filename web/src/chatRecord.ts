@@ -13,6 +13,7 @@
  */
 
 import { SIGN_IN_TO_CHAT } from './signIn'
+import { chatRequestError } from './chatGone'
 
 export interface ChatRecord {
   id?: string
@@ -87,7 +88,7 @@ export function readChat(id: string): Promise<ChatRecord> {
         window.dispatchEvent(new Event(SIGN_IN_TO_CHAT))
         throw new Error('Sign in to chat.')
       }
-      if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
+      if (!r.ok) throw chatRequestError(r.status, await r.text())
       return r.json() as Promise<ChatRecord>
     })
     .then(rec => {

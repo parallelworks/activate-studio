@@ -147,6 +147,10 @@ type streamBody struct {
 	// NewChatEngine is the engine last chosen in this browser, which a
 	// chat nothing has answered yet starts with.
 	NewChatEngine *string `json:"newChatEngine"`
+	// ChatEngine is what answers the chat, as the page knows it: read only
+	// for a chat no longer there, whose message a new chat keeps
+	// (gonekept.go), as a new chat's choice.
+	ChatEngine *string `json:"chatEngine"`
 	// HarnessAgent is the way an outside harness works in this chat, as
 	// the person chose it (harness.Info's Agents); the chat's last without
 	// it.

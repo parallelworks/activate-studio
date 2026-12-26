@@ -19,7 +19,8 @@ import { firstMessagePick } from './pwcode/newChatPick'
 import { handFirstMessage } from './pwcode/firstMessage'
 import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ownModel'
 import { firstMessageStart } from './pwcode/newChatStart'
-import { askedAgent, askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
+import { askedAgent, askedEngine, knownEngine, newConversation, pwcodeAnswers } from './chatEngine'
+import { chatRequestError } from './chatGone'
 import { chatMade } from './pwcode/session/carryComposer'
 import { firstFromStart, forgetSoon, keptFromStart, madeFromStart } from './chat/startDraft'
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
@@ -168,6 +169,9 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
       // What answers is the conversation's, which the server keeps; the
       // last choice made here is for a chat nothing has answered yet.
       newChatEngine: getLastEngine() || null,
+      // What answers this chat as the page knows it: the Studio reads it
+      // only for a chat no longer there, whose message a new chat keeps.
+      chatEngine: knownEngine(req.conversationId) || null,
       // A chat started from the Library is pw code's, or says why not.
       ...askedEngine(req.conversationId),
       // The way an outside harness works in this chat, where one answers.
@@ -474,7 +478,7 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
 }
 
 async function json<T>(res: Response): Promise<T> {
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  if (!res.ok) throw chatRequestError(res.status, await res.text())
   return res.json()
 }
 
