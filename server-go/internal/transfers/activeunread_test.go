@@ -49,10 +49,62 @@ func TestTransfersUnderWayNotReadAreNotWrittenOver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read again: %v", err)
 	}
-	if old, _ := s.Get(single, "abc"); old.State != StateInterrupted {
-		t.Errorf("the transfer from before is not settled: %+v", old)
-	}
+	// Settled apart from the request.
+	settledSoon(t, s, "abc")
 	if tr = r.wait(single, tr.ID); tr.State != StateSucceeded {
 		t.Errorf("the new one: %+v", tr)
+	}
+}
+
+// settledSoon waits for the transfer id, from an earlier start, to be
+// marked interrupted.
+func settledSoon(t *testing.T, s *Service, id string) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if old, _ := s.Get(single, id); old.State == StateInterrupted {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	old, _ := s.Get(single, id)
+	t.Fatalf("the transfer from before is not settled: %+v", old)
+}
+
+// One not JSON at the start, repaired in place while the Studio runs, is
+// read again at the next save: its transfer is settled, and those started
+// since are written with it, so a restart has them all.
+func TestTransfersUnderWayRepairedInPlaceAreKept(t *testing.T) {
+	r := newRig(t)
+	write(t, filepath.Join(r.kb, "x.txt"), "x")
+	write(t, filepath.Join(r.kb, "y.txt"), "y")
+	running := Transfer{ID: "abc", State: StateRunning, RequestedAt: iso(time.Now()), Destination: End{Location: "saved:b"}}
+	good, _ := json.Marshal(activeFile{[]*rec{{Transfer: running}}})
+	file := filepath.Join(r.dir, "ix", "transfers", "active.json")
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	os.WriteFile(file, []byte(`{"transfers": [`), 0o600)
+
+	s := New(r.s.d)
+	s.Restore(context.Background())
+	r.s = s
+	os.WriteFile(file, good, 0o600)
+	// Held, so they stay under way.
+	var ids []string
+	for _, f := range []string{"x.txt", "y.txt"} {
+		p := r.mustPlan(single, req(ActionCopy, "library:kb", []string{f}, "saved:a", ""))
+		tr, err := s.Hold(context.Background(), single, p.ID, "c1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, tr.ID)
+	}
+	settledSoon(t, s, "abc")
+	again := New(r.s.d)
+	for _, id := range ids {
+		if tr, err := again.Get(single, id); err != nil || tr.State != StateAwaiting {
+			t.Errorf("after a restart, %s: %+v %v", id, tr, err)
+		}
+	}
+	if old, _ := again.Get(single, "abc"); old.State != StateInterrupted {
+		t.Errorf("after a restart, the one from before: %+v", old)
 	}
 }

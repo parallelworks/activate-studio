@@ -44,14 +44,20 @@ type lastModelStore struct {
 }
 
 func (s *lastModelStore) load() {
-	if s.all != nil && !s.kept.Refused() {
-		return
-	}
 	if s.all == nil {
 		s.all = map[string]lastModel{}
+		s.kept.IndexBase, s.kept.File, s.kept.Kind = filepath.Dir(s.file), s.file, lastModelsKind
+		s.take(s.kept.Load())
+		return
 	}
-	s.kept.IndexBase, s.kept.File, s.kept.Kind = filepath.Dir(s.file), s.file, lastModelsKind
-	s.take(s.kept.Load())
+	// One not read is looked at again; once it reads, what was chosen or
+	// forgotten meanwhile is written into it.
+	if b, ok := s.kept.Again(); ok {
+		s.take(b)
+		if s.kept.Owed() {
+			s.write()
+		}
+	}
 }
 
 // take takes into memory the models of a file read, for the people memory
@@ -87,7 +93,7 @@ func (s *lastModelStore) set(user string, l lastModel) {
 	had, ok := s.all[user]
 	// While the file cannot be read, one forgotten is kept as one of none
 	// even where memory has none: the file may have one.
-	if had.Model == l.Model && had.Allocation == l.Allocation && (ok || !s.kept.Refused()) {
+	if had.Model == l.Model && had.Allocation == l.Allocation && (ok || s.kept.Err() == nil) {
 		return
 	}
 	if l.Model != "" {
@@ -95,6 +101,12 @@ func (s *lastModelStore) set(user string, l lastModel) {
 	}
 	// One of none stands for a model forgotten until the file is written.
 	s.all[user] = lastModel{Model: l.Model, Allocation: l.Allocation, At: l.At}
+	s.write()
+}
+
+// write writes the models; kept in memory only while the file cannot be
+// read. Call with mu.
+func (s *lastModelStore) write() {
 	was, err := s.kept.Before()
 	if err != nil {
 		return

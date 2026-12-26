@@ -88,14 +88,20 @@ func (s *Store) steersFile() string {
 // read is read again at each look, and its steers join those kept in
 // memory meanwhile once it reads.
 func (s *Store) loadPikoSteers() map[string][]PikoSteer {
-	if s.pikoSteers != nil && !s.steersKept.Refused() {
-		return s.pikoSteers
-	}
 	if s.pikoSteers == nil {
 		s.pikoSteers = map[string][]PikoSteer{}
+		s.steersKept.IndexBase, s.steersKept.File, s.steersKept.Kind = filepath.Dir(s.file), s.steersFile(), steersKind
+		s.takeSteers(s.steersKept.Load())
+		return s.pikoSteers
 	}
-	s.steersKept.IndexBase, s.steersKept.File, s.steersKept.Kind = filepath.Dir(s.file), s.steersFile(), steersKind
-	s.takeSteers(s.steersKept.Load())
+	// One not read is looked at again; once it reads, the steers kept
+	// meanwhile are written into it.
+	if b, ok := s.steersKept.Again(); ok {
+		s.takeSteers(b)
+		if s.steersKept.Owed() {
+			s.persistPikoSteers()
+		}
+	}
 	return s.pikoSteers
 }
 

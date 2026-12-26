@@ -49,15 +49,21 @@ func sumOf(data []byte) string {
 
 // load reads the record once. The caller holds mu.
 func (s *renderStore) load() {
-	if s.read && !s.kept.Refused() {
+	if !s.read {
+		s.read = true
+		s.recs = map[string]madeFrom{}
+		s.kept.IndexBase, s.kept.File, s.kept.Kind = filepath.Dir(s.file), s.file, rendersKind
+		s.take(s.kept.Load())
 		return
 	}
-	s.read = true
-	if s.recs == nil {
-		s.recs = map[string]madeFrom{}
+	// One not read is looked at again; once it reads, what was made
+	// meanwhile is written into it.
+	if b, ok := s.kept.Again(); ok {
+		s.take(b)
+		if s.kept.Owed() {
+			s.persist()
+		}
 	}
-	s.kept.IndexBase, s.kept.File, s.kept.Kind = filepath.Dir(s.file), s.file, rendersKind
-	s.take(s.kept.Load())
 }
 
 // take takes into memory the records of a file read, for the documents

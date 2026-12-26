@@ -44,3 +44,22 @@ func TestABucketRefusalNotReadIsNotWrittenOver(t *testing.T) {
 		t.Errorf("not forgotten once it reads: %v", err)
 	}
 }
+
+// One not JSON, repaired in place while the Studio runs, is read at the
+// next look.
+func TestABucketRefusalRepairedInPlaceIsRead(t *testing.T) {
+	f := newBuildFixture(t)
+	s := f.s
+	s.builds.bw.refuse(s, "lib1", "AccessDenied")
+	file := s.refusalFile("lib1")
+	good, _ := os.ReadFile(file)
+	os.WriteFile(file, []byte("{not json"), 0o644)
+	s.builds.bw = bucketWriting{}
+	if why := s.builds.bw.refusedOf(s, "lib1"); why != "" {
+		t.Fatalf("not JSON: %q", why)
+	}
+	os.WriteFile(file, good, 0o644)
+	if why := s.builds.bw.refusedOf(s, "lib1"); why != "AccessDenied" {
+		t.Fatalf("repaired: %q", why)
+	}
+}

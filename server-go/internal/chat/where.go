@@ -197,12 +197,20 @@ func (t *chatTouches) loadChosen() {
 	if t.chosen == nil {
 		t.chosen = map[string]string{}
 	}
-	if t.read && !t.kept.Refused() {
+	if !t.read {
+		t.read = true
+		t.kept.IndexBase, t.kept.File, t.kept.Kind = filepath.Dir(t.file), t.file, chosenKind
+		t.takeChosen(t.kept.Load())
 		return
 	}
-	t.read = true
-	t.kept.IndexBase, t.kept.File, t.kept.Kind = filepath.Dir(t.file), t.file, chosenKind
-	t.takeChosen(t.kept.Load())
+	// One not read is looked at again; once it reads, a choice made
+	// meanwhile is written into it.
+	if b, ok := t.kept.Again(); ok {
+		t.takeChosen(b)
+		if t.kept.Owed() {
+			t.writeChosen()
+		}
+	}
 }
 
 // takeChosen takes into memory the choices of a file read, where memory
@@ -233,7 +241,12 @@ func (m *Module) choose(conv, lib string) {
 	defer t.mu.Unlock()
 	t.loadChosen()
 	t.chosen[conv] = lib
-	// Kept in memory only while the file cannot be read.
+	t.writeChosen()
+}
+
+// writeChosen writes the choices; kept in memory only while the file
+// cannot be read. Call with mu.
+func (t *chatTouches) writeChosen() {
 	was, err := t.kept.Before()
 	if err != nil {
 		return

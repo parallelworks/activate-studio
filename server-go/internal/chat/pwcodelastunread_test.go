@@ -39,6 +39,12 @@ func TestLastModelsNotReadAreNotWrittenOver(t *testing.T) {
 	if l := s.get("ann"); l.Model != "org:a" || l.Allocation != "a1" {
 		t.Fatalf("not read again: %+v", l)
 	}
+	// Written at that look: a restart right after keeps bob's, and cy's
+	// forgotten one does not come back.
+	after := &lastModelStore{file: file}
+	if after.get("bob").Model != "org:b" || after.get("cy").Model != "" || after.get("ann").Model != "org:a" {
+		t.Fatalf("after a restart: %+v %+v %+v", after.get("ann"), after.get("bob"), after.get("cy"))
+	}
 	s.set("dee", lastModel{Model: "org:d"})
 	var on map[string]lastModel
 	b, _ := os.ReadFile(file)
@@ -48,5 +54,22 @@ func TestLastModelsNotReadAreNotWrittenOver(t *testing.T) {
 	}
 	if _, ok := on["cy"]; ok {
 		t.Errorf("a model forgotten meanwhile came back: %s", b)
+	}
+}
+
+// One not JSON, repaired in place while the Studio runs, is read at the
+// next look.
+func TestLastModelsRepairedInPlaceAreRead(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pwcode-models.json")
+	(&lastModelStore{file: file}).set("ann", lastModel{Model: "org:a"})
+	good, _ := os.ReadFile(file)
+	os.WriteFile(file, []byte("{not json"), 0o600)
+	s := &lastModelStore{file: file}
+	if s.get("ann").Model != "" {
+		t.Fatal("read a file not JSON")
+	}
+	os.WriteFile(file, good, 0o600)
+	if s.get("ann").Model != "org:a" {
+		t.Fatal("not read once repaired")
 	}
 }

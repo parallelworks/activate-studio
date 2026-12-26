@@ -28,17 +28,21 @@ func (s *Service) Restore(ctx context.Context) {
 // this start, are settled as a start settles them.
 func (s *Service) activeReadable(ctx context.Context) error {
 	s.store.mu.Lock()
-	if !unread.Refuses(s.store.activeErr) {
+	if s.store.activeErr == nil {
 		s.store.mu.Unlock()
 		return nil
 	}
 	added := s.store.readActive()
 	err := s.store.activeErr
 	s.store.mu.Unlock()
+	if len(added) > 0 {
+		// Apart from the request: clearing a staging folder may wait on a
+		// place that does not answer, and the page may go meanwhile.
+		go s.settle(context.WithoutCancel(ctx), added)
+	}
 	if unread.Refuses(err) {
 		return err
 	}
-	s.settle(ctx, added)
 	return nil
 }
 

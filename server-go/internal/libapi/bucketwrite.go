@@ -75,7 +75,8 @@ func refusalKind(b []byte) bool {
 
 // refusedOf is why the bucket refused the Library's last write, "" for
 // none known. A record that cannot be read is a refusal of its own
-// (refusalUnread), read again at the next look; one not JSON says none.
+// (refusalUnread); one not JSON says none; either is read again at the
+// next look.
 func (w *bucketWriting) refusedOf(s *Service, id string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -93,7 +94,10 @@ func (w *bucketWriting) refusedOf(s *Service, id string) string {
 		}
 		_ = json.Unmarshal(raw, &rec)
 		why = rec.Refused
-		w.refusals[id] = why
+		// One not JSON is looked at again, in case it is repaired.
+		if err == nil {
+			w.refusals[id] = why
+		}
 	}
 	return why
 }

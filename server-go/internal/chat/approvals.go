@@ -71,12 +71,20 @@ func newHeldStore(indexBase string) *heldStore {
 }
 
 func (s *heldStore) load() {
-	if s.read && !s.kept.Refused() {
+	if !s.read {
+		s.read = true
+		s.kept.IndexBase, s.kept.File, s.kept.Kind = filepath.Dir(s.file), s.file, heldKind
+		s.take(s.kept.Load())
 		return
 	}
-	s.read = true
-	s.kept.IndexBase, s.kept.File, s.kept.Kind = filepath.Dir(s.file), s.file, heldKind
-	s.take(s.kept.Load())
+	// One not read is looked at again; once it reads, its calls can be
+	// answered, and those held meanwhile are written into it.
+	if b, ok := s.kept.Again(); ok {
+		s.take(b)
+		if s.kept.Owed() {
+			s.persist()
+		}
+	}
 }
 
 // take takes into memory the calls of a file read that memory does not

@@ -80,6 +80,9 @@ type store struct {
 	// new transfer waits for it (Service.activeReadable); one not JSON
 	// is kept aside before the next write.
 	activeErr error
+	// settleLater settles, in the background, transfers of an earlier
+	// start that a later read of the active file found (Service.settle).
+	settleLater func([]*rec)
 }
 
 type activeFile struct {
@@ -239,6 +242,12 @@ func (s *store) saveActiveLocked(force bool, now time.Time) {
 		return
 	}
 	if s.activeErr != nil {
+		// Read again first, as unread.Kept.Before does: the transfers in a
+		// file that reads now, from an earlier start, are taken in, settled
+		// apart, and written with the rest.
+		if added := s.readActive(); len(added) > 0 && s.settleLater != nil {
+			s.settleLater(added)
+		}
 		file := filepath.Join(s.dir, "active.json")
 		if unread.Refuses(s.activeErr) || unread.MakeWay(filepath.Dir(s.dir), file, activeKind, s.activeErr) != nil {
 			return

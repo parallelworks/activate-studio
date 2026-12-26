@@ -33,11 +33,33 @@ func TestMadeDocumentsNotReadAreNotWrittenOver(t *testing.T) {
 	if _, ok := s.get("a.pdf"); !ok {
 		t.Fatal("not read again")
 	}
+	// Written at that look: a restart right after keeps b.
+	if _, ok := newRenderStore(dir).get("b.pdf"); !ok {
+		t.Fatal("after a restart, the one made meanwhile is gone")
+	}
 	s.set("c.pdf", "c.md", []byte("c"))
 	again := newRenderStore(dir)
 	for _, out := range []string{"a.pdf", "b.pdf", "c.pdf"} {
 		if _, ok := again.get(out); !ok {
 			t.Errorf("%s not kept", out)
 		}
+	}
+}
+
+// One not JSON, repaired in place while the Studio runs, is read at the
+// next look.
+func TestMadeDocumentsRepairedInPlaceAreRead(t *testing.T) {
+	dir := t.TempDir()
+	newRenderStore(dir).set("a.pdf", "a.md", []byte("a"))
+	file := filepath.Join(dir, "made-documents.json")
+	good, _ := os.ReadFile(file)
+	os.WriteFile(file, []byte("{not json"), 0o600)
+	s := newRenderStore(dir)
+	if _, ok := s.get("a.pdf"); ok {
+		t.Fatal("read a file not JSON")
+	}
+	os.WriteFile(file, good, 0o600)
+	if _, ok := s.get("a.pdf"); !ok {
+		t.Fatal("not read once repaired")
 	}
 }
