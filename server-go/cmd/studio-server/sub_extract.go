@@ -16,5 +16,6 @@ func init() {
 			return cli.Main(args, stdout, stderr)
 		},
 		Summary: "fill the extract cache from the knowledge base's documents",
+		Net:     true, // image descriptions, from the model gateway
 	})
 }
