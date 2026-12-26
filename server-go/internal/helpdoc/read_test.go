@@ -105,18 +105,18 @@ func TestGuideSectionsFitOneAnswer(t *testing.T) {
 	// pages of their own after Assistant, and are still read by the names
 	// they had under it.
 	for name, want := range map[string]string{
-		"A piko chat": "**Where it runs** shows over the message box", "Assistant, A piko chat": "**Where it runs** shows over the message box",
+		"A piko chat": "shows over the message box: the machine and the folder", "Assistant, A piko chat": "shows over the message box: the machine and the folder",
 		"Sign piko in on a machine": "Press **Sign piko in on**",
-		"Assistant":                 "is under **Choose what answers: piko or the Studio**, after this page",
-		"Choose what answers":       "see **Sign piko in on a machine**", "Assistant, Choose what answers": "see **Sign piko in on a machine**",
-		"Assistant, Choose what answers: piko or the Studio": "see **Sign piko in on a machine**",
+		"Assistant":                 "how to switch between them is under",
+		"Choose what answers":       "How a piko chat works", "Assistant, Choose what answers": "How a piko chat works",
+		"Assistant, Choose what answers: piko or the Studio": "How a piko chat works",
 	} {
 		if got := Read(string(md), Request{Section: name}, 24_000); !strings.Contains(got, want) {
 			t.Errorf("section %q does not have %q", name, want)
 		}
 	}
-	for q, want := range map[string]string{"share folder person": "Share…", "copy link signed out": "open the link again", "add bucket": "List and index",
-		"sign piko in on a machine": "Press **Sign piko in on**", "piko chat permission mode": "**Permission mode:**"} {
+	for q, want := range map[string]string{"share folder person": "Share…", "copy link signed out": "open the link again", "add bucket": "An ACTIVATE bucket can be a library",
+		"sign piko in on a machine": "Press **Sign piko in on**", "piko chat permission mode": "**The permission mode**"} {
 		if got := Read(string(md), Request{Find: q}, 24_000); !strings.Contains(got, want) {
 			t.Errorf("%q does not find %q", q, want)
 		}

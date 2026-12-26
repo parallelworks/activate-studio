@@ -1,6 +1,6 @@
-import { ReactElement, useEffect, useState } from 'react'
+import { ReactElement, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { Button, Disclosure } from '@parallelworks/ui'
-import { Streamdown } from 'streamdown'
+import { Streamdown, defaultComponents } from 'streamdown'
 import { markdownRehypePlugins } from '../ownOriginImages'
 import { api, IndexStatus, onAbout, onWhatsNew } from '../api'
 import { aiOn, useAppConfig } from '../config'
@@ -92,10 +92,28 @@ const ABOUT_ICON = <svg viewBox="0 0 16 16" width="18" height="18" fill="none" s
 const ASSISTANT = 'Assistant'
 const ASSISTANT_SLUG = 'chat'
 
-const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? ABOUT_SLUG : t === ASSISTANT ? ASSISTANT_SLUG : t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+export const slugOf = (t: string) => (t === WHATS_NEW ? WHATS_NEW_SLUG : t === ABOUT ? ABOUT_SLUG : t === ASSISTANT ? ASSISTANT_SLUG : t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
 
 /** What answers a chat, once a part of Assistant's page. */
 export const CHOOSE_HELP_PAGE = 'Choose what answers: piko or the Studio'
+
+/** Addresses of pages the guide had before it was written again, each
+ *  leading to the page that holds what it said: the checklist, chats and
+ *  links people keep open them. A page by the old name, where there is
+ *  one, comes first. */
+export const OLD_HELP_PAGES: Record<string, string> = {
+  assistant: ASSISTANT_SLUG,
+  'adding-material': 'library',
+  stats: 'stats-and-history',
+  history: 'stats-and-history',
+  'setup-and-the-sidebar': 'your-first-day-on-your-own-computer',
+  'signing-in': 'your-first-day-on-a-studio-you-sign-in-to',
+  'model-access': 'accounts',
+  'working-offline': 'getting-around',
+  'networks-that-inspect-https-and-proxies': 'getting-around',
+  'using-it-from-other-tools': 'code',
+  'the-index': 'indexing',
+}
 
 /** A chat's note on what answered it links "About switching" to Assistant's
  *  address with note=engine (server-go chat engineNoteMark), kept chats
@@ -105,9 +123,14 @@ const pageAsked = (slug: string) =>
 
 /** The guide's pages about pages AI features off removes. */
 // The pages a chat needs; what answers it and piko's own were part of Assistant's.
-export const AI_HELP_PAGES = [ASSISTANT, CHOOSE_HELP_PAGE, 'A piko chat', 'Sign piko in on a machine', 'Agents']
+export const AI_HELP_PAGES = [ASSISTANT, CHOOSE_HELP_PAGE, 'A piko chat', 'Sign piko in on a machine', 'The chat list', 'Ask for files and reports', 'When piko does not answer', 'Agents']
 /** The guide's page about the Transfers page, shown where the server has it. */
 export const TRANSFERS_HELP_PAGE = 'Transfers'
+
+/** A link from one page of the guide to another: [Search](#view=help:search). */
+export const HELP_PAGE_LINK = /^#view=help:([a-z0-9-]+)$/
+
+const DefaultLink = defaultComponents.a!
 
 export function HelpView() {
   const cfg = useAppConfig()
@@ -121,6 +144,28 @@ export function HelpView() {
     setActive(title)
     history.replaceState(null, '', `${location.pathname}${location.search}#view=help:${slugOf(title)}`)
   }
+
+  // A link to another page of the guide opens it here and adds to the
+  // history, so Back returns to the page it was followed from (the app
+  // routes #view= links the same way); any other link goes as Streamdown
+  // sends it, through its question first. A click in the rail replaces the
+  // address instead.
+  const components = useMemo(() => ({
+    a: (props: ComponentProps<typeof DefaultLink>) => {
+      const slug = typeof props.href === 'string' ? props.href.match(HELP_PAGE_LINK)?.[1] : undefined
+      if (!slug) return <DefaultLink {...props} />
+      return (
+        <a href={props.href} className="help-page-link wrap-anywhere font-medium text-primary underline" onClick={e => {
+          e.preventDefault()
+          location.hash = `view=help:${slug}`
+        }}>{props.children}</a>
+      )
+    },
+  }), [])
+
+  // Each page opens at its top.
+  const contentRef = useRef<HTMLElement>(null)
+  useEffect(() => { contentRef.current?.scrollTo?.({ top: 0 }) }, [active])
 
   useEffect(() => {
     fetch('/api/help').then(r => r.text()).then(setMd).catch(() => setMd('Help content unavailable.'))
@@ -146,9 +191,12 @@ export function HelpView() {
       if (d?.view === 'help' && d.section) setPendingSlug(pageAsked(d.section))
     }
     window.addEventListener('ade-view-section', onSection)
+    // Back and Forward between pages, and a link followed, show the page of the address.
+    const onHash = () => { const slug = location.hash.match(/^#view=help:([a-z0-9-]+)/)?.[1]; if (slug) setPendingSlug(pageAsked(slug)) }
+    window.addEventListener('hashchange', onHash)
     const off = onWhatsNew(() => setActive(WHATS_NEW))
     const offAbout = onAbout(() => setActive(ABOUT))
-    return () => { window.removeEventListener('ade-view-section', onSection); off(); offAbout() }
+    return () => { window.removeEventListener('ade-view-section', onSection); window.removeEventListener('hashchange', onHash); off(); offAbout() }
   }, [])
 
   // Restore the section from the hash once the markdown has arrived. What's
@@ -159,7 +207,7 @@ export function HelpView() {
     if (pendingSlug === ABOUT_SLUG) { setActive(ABOUT); setPendingSlug(null); return }
     if (!sections.length) return
     if (pendingSlug === 'overview') { setActive('Overview'); setPendingSlug(null); return }
-    const hit = sections.find(s => slugOf(s.title) === (pendingSlug === 'assistant' ? ASSISTANT_SLUG : pendingSlug))
+    const hit = sections.find(s => slugOf(s.title) === pendingSlug) ?? sections.find(s => slugOf(s.title) === OLD_HELP_PAGES[pendingSlug])
     if (hit) setActive(hit.title)
     setPendingSlug(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -182,7 +230,7 @@ export function HelpView() {
   return (
     <div className="help-view">
       <div className="help-docs card">
-        <SectionStrip>
+        <SectionStrip active={active}>
           <div className="help-nav-head">
             {cfg.iconUrl ? <img className="help-nav-icon" src={cfg.iconUrl} alt="" /> : null}
             <span>User guide</span>
@@ -205,7 +253,7 @@ export function HelpView() {
           })}
           <button className={`help-nav-about${active === ABOUT ? ' active' : ''}`} onClick={() => goSection(ABOUT)}>{ABOUT_ICON} <span>{ABOUT}</span></button>
         </SectionStrip>
-        <article className="help-content">
+        <article className="help-content" ref={contentRef}>
           {active === WHATS_NEW ? (
             <WhatsNew />
           ) : active === ABOUT ? (
@@ -213,13 +261,13 @@ export function HelpView() {
           ) : current === null ? (
             <>
               <h1>{cfg.appName}</h1>
-              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{intro}</Streamdown></div>
+              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins} components={components}>{intro}</Streamdown></div>
               <p className="muted help-hint">Each section in the left rail covers one part of the application.{aiEnabled && ' The assistant reads this same guide, so asking it "how do I…" works too.'}</p>
             </>
           ) : (
             <>
               <h1>{current.title}</h1>
-              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{current.body}</Streamdown></div>
+              <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins} components={components}>{current.body}</Streamdown></div>
               {current.title === GETTING_STARTED_PAGE && <ShowChecklist />}
               {current.title.toLowerCase().includes('index') && (
                 <div className="help-stats">

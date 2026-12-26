@@ -237,7 +237,7 @@ describe('assistantClosed, noLibrary and sharedLeftOut', () => {
 describe('HELP', () => {
   it('says the assistant goes on with the shared library left out', () => {
     const md = readFileSync('../docs/HELP.md', 'utf8')
-    const closes = md.slice(md.indexOf('##### What closes while it is on'), md.indexOf('##### What each person sees'))
+    const closes = md.slice(md.indexOf('### What closes while it is on'), md.indexOf('### What each person sees'))
     expect(closes).toContain('The assistant and piko go on with the shared library left out')
     expect(closes).toContain('with no other library they answer without one, **Scope** says **No library**, and piko works in your own folder')
     expect(closes).toContain('Each tool call on the shared library is refused by itself')

@@ -963,7 +963,8 @@ if (Wait-Ready $h1) {
   Shot $hw 'settings-light'
   Show-View $h1 'dark' 'library'
   Shot $hw 'library-dark'
-  Show-View $h1 'light' 'help'
+  # The setup exe is named on the guide's page for one's own computer.
+  Show-View $h1 'light' 'help:your-first-day-on-your-own-computer'
   Shot $hw 'help'
   # The guide the page shows is the app's docs\HELP.md, served as /api/help.
   $guide = Ask $h1 "fetch('/api/help').then(r=>r.text()).then(t=>t.includes('releases/tag/windows')?'yes':'no')"
