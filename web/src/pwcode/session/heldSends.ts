@@ -341,6 +341,9 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
   const waiting = useRef<HeldSend[]>([])
   const kept = useRef<HeldSend[]>([])
   const toGive = useRef<HeldSend[]>([])
+  // How many times each send's ask got no answer, through the looks at
+  // piko between them.
+  const tries = useRef(new Map<string, number>())
   // Each run of the chat's effect has its own: a chat hidden and shown
   // again (Activity) keeps this view, and what the run before asked or
   // waited for is not this run's to settle.
@@ -388,15 +391,28 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
     }
     decide.current()
   }
-  const asked = async (run: Run, sends: HeldSend[], again: boolean, tries = 0) => {
+  const asked = async (run: Run, sends: HeldSend[], again: boolean) => {
     if (!chat || !sends.length) return
     const answer = await ask(chat, sends)
     if (run.off) return
     if (!answer) {
-      // Not answered: asked again a while later, then as the chat opens next.
-      const wait = ASK_AGAIN_MS[tries]
-      if (wait === undefined) { for (const e of sends) deciding.delete(e.sendId); return }
-      const timer = setTimeout(() => { run.timers.delete(timer); if (!run.off) void asked(run, sends, again, tries + 1) }, wait)
+      // Not answered: asked again a while later, then as the chat opens
+      // next, with nothing said meanwhile that nothing would take away.
+      const n = Math.max(...sends.map(e => tries.current.get(e.sendId) ?? 0))
+      const wait = ASK_AGAIN_MS[n]
+      if (wait === undefined) {
+        for (const e of sends) { said(e.chat, 'kept', e.sendId, ''); said(e.chat, 'unknown', e.sendId, ''); deciding.delete(e.sendId) }
+        return
+      }
+      for (const e of sends) tries.current.set(e.sendId, n + 1)
+      const timer = setTimeout(() => {
+        run.timers.delete(timer)
+        if (run.off) return
+        // One asked just before its words go back: piko went on meanwhile,
+        // and is looked at once more before the Studio is asked again.
+        if (again) { waiting.current.push(...sends); decide.current() }
+        else void asked(run, sends, false)
+      }, wait)
       run.timers.add(timer)
       return
     }
@@ -435,8 +451,9 @@ export function useHeldSends({ chat, live, transcript, drawn, putBack }: {
       run.off = true
       for (const timer of run.timers) clearTimeout(timer)
       if (current.current === run) current.current = null
-      for (const e of [...waiting.current, ...kept.current]) { said(e.chat, 'kept', e.sendId, ''); said(e.chat, 'unknown', e.sendId, '') }
-      waiting.current = []; kept.current = []; toGive.current = []
+      // Every send this run took up, those waiting to be asked again too.
+      for (const e of [...mine, ...waiting.current, ...kept.current]) { said(e.chat, 'kept', e.sendId, ''); said(e.chat, 'unknown', e.sendId, '') }
+      waiting.current = []; kept.current = []; toGive.current = []; tries.current.clear()
       for (const e of mine) deciding.delete(e.sendId)
     }
   }, [chat])

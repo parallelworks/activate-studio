@@ -51,6 +51,10 @@ let asked: string[]
  *  (by its number) it fails. */
 let failAsks: number
 let failAsk: number
+/** From which ask (by its number) on the Studio fails every ask. */
+let failFrom: number
+/** piko's feeds, as the page opened them. */
+let sockets: FakeSocket[] = []
 /** Each test's own chat. */
 let chatN = 0
 let CHAT = 'c1'
@@ -68,6 +72,7 @@ class FakeSocket extends EventTarget {
   constructor(url: string) {
     super()
     this.url = url
+    sockets.push(this)
     setTimeout(() => { if (feedOpens && this.readyState === 0) { this.readyState = 1; this.fire(new Event('open')) } }, 5)
   }
   private fire(e: Event) {
@@ -76,6 +81,7 @@ class FakeSocket extends EventTarget {
     h?.call(this, e)
   }
   send() {}
+  say(ev: Record<string, unknown>) { this.fire(new MessageEvent('message', { data: JSON.stringify(ev) })) }
   close() { if (this.readyState === 3) return; this.readyState = 3; this.fire(Object.assign(new Event('close'), { code: 1000, reason: '', wasClean: true })) }
 }
 
@@ -83,7 +89,7 @@ class FakeSocket extends EventTarget {
 let release: () => void
 
 function studio() {
-  answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; feedOpens = true; release = () => {}
+  answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; failFrom = 0; sockets = []; feedOpens = true; release = () => {}
   vi.stubGlobal('WebSocket', FakeSocket)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
@@ -109,7 +115,7 @@ function studio() {
         return json({ turnId: `t${got.length + 1}`, queued: false })
       case `/api/chat/pwcode/${CHAT}/sends`:
         asked.push(url.searchParams.get('ids') ?? '')
-        if (failAsks > 0 || asked.length === failAsk) { failAsks = Math.max(0, failAsks - 1); return json({ title: 'Bad Gateway', status: 502 }, 502) }
+        if (failAsks > 0 || asked.length === failAsk || (failFrom > 0 && asked.length >= failFrom)) { failAsks = Math.max(0, failAsks - 1); return json({ title: 'Bad Gateway', status: 502 }, 502) }
         try { return json(Object.fromEntries((url.searchParams.get('ids') ?? '').split(',').map(id => [id, kept[id] ?? 'none']))) } finally { kept = { ...kept, ...keptNext }; keptNext = {} }
       case `/api/chat/conversations/${CHAT}`: return json({ id: CHAT, title: 't', pwcode: { session: 's1' }, messages: [] })
       case '/api/code/machines/studio/sessions/s1/palette': return json({ commands: [{ name: 'help' }], prompts: [], notListed: [] })
@@ -422,6 +428,75 @@ describe('a message from a piko chat whose page goes before its send ends', () =
     await waitFor(() => expect(box().value).toBe('ask me again'), { timeout: 10000 })
     expect(said(NOT_SENT)).toBe(1)
     expect(asked.length).toBe(3)
+  })
+
+  it('is looked for in piko again where the ask before its words go back fails, and let go of where piko has it by then', async () => {
+    left({ sendId: 'h-1', text: 'reached piko meanwhile', landed: true })
+    failAsk = 2
+    await open()
+    await waitFor(() => expect(asked.length).toBe(2), { timeout: 5000 })
+    // piko took it while the Studio did not answer; the view reads it again.
+    inTranscript = ['reached piko meanwhile']
+    await act(async () => { sockets.at(-1)?.say({ type: 'history_changed', seq: 1000 }) })
+    await settle(6000)
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+    expect(screen.queryByTestId('held-not-sent')).toBeNull()
+    expect(held()).toEqual([])
+  })
+
+  it('is looked for in piko’s queue again where the ask before its words go back fails', async () => {
+    left({ sendId: 'h-2', text: 'queued meanwhile', landed: true })
+    failAsk = 2
+    await open()
+    await waitFor(() => expect(asked.length).toBe(2), { timeout: 5000 })
+    queuedInPiko = ['queued meanwhile']
+    await act(async () => { sockets.at(-1)?.say({ type: 'history_changed', seq: 1000 }) })
+    await settle(6000)
+    expect(box().value).toBe('')
+    expect(said(NOT_SENT)).toBe(0)
+    expect(held()).toEqual([])
+  })
+
+  it('stops asking where only the ask before its words go back fails, and leaves no line nothing takes away', async () => {
+    left({ sendId: 'h-3', text: 'only that ask fails', landed: true })
+    failFrom = 2
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await open()
+      for (let i = 0; i < 40; i++) await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      const n = asked.length
+      expect(n).toBeGreaterThan(3)
+      expect(n).toBeLessThan(10)
+      for (let i = 0; i < 20; i++) await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(asked.length).toBe(n)
+      expect(box().value).toBe('')
+      expect(screen.queryByTestId('held-not-sent')).toBeNull()
+      expect(held()).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves no line of a send waiting to be asked again once the chat is hidden', async () => {
+    const shown = (mode: 'visible' | 'hidden') => (
+      <ChatProvider adapter={adapter} currentUser={{ id: 'alex', username: 'alex' } as never} navigation={{ toConversation() {}, toNewChat() {} } as never}>
+        <Activity mode={mode}><PWCodeSession conversationId={CHAT} machine="studio" sessionId="s1" username="alex" /></Activity>
+      </ChatProvider>
+    )
+    left({ sendId: 'h-4', text: 'hidden while waiting', landed: true })
+    failFrom = 2
+    await readPikoOffer()
+    page = render(shown('visible'))
+    await waitFor(() => expect(asked.length).toBe(2), { timeout: 5000 })
+    page.rerender(shown('hidden')); await settle(200)
+    page.unmount()
+    page = render(wrap(true))
+    await waitFor(() => expect(box()).toBeEnabled(), { timeout: 5000 })
+    failFrom = 0
+    await waitFor(() => expect(box().value).toBe('hidden while waiting'), { timeout: 8000 })
+    expect(said(NOT_SENT)).toBe(1)
+    expect(document.body.textContent).not.toContain('not known yet')
   })
 
   it('stops asking a while after the Studio does not answer, and keeps the words in the line', async () => {
