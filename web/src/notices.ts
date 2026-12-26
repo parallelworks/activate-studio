@@ -18,11 +18,15 @@ import { watch, type Watch } from './live'
 
 export interface Notice {
   id: string
-  kind: 'chat' | 'code' | 'fleet' | 'delegated' | 'transfer' | 'library' | 'share'
+  /** unread: a file the Studio keeps that it could not read, for an
+   *  administrator with the file, why and what to do. */
+  kind: 'chat' | 'code' | 'fleet' | 'delegated' | 'transfer' | 'library' | 'share' | 'unread'
   what: 'waiting' | 'reply' | 'note' | 'finished' | 'failed' | 'shared'
   title: string
   text: string
   at: string
+  /** Where it opens; "" for one that opens nowhere (a file the Studio
+   *  could not read, other than the settings file). */
   href: string
   conversation?: string
   session?: string

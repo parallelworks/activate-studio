@@ -95,6 +95,18 @@ func (r *record) first(id string, now time.Time) string {
 	return r.First[id]
 }
 
+// keepUnread forgets the dismissal of a file not read once it is no longer
+// listed (listed, the ones listed now): put right and gone bad again, it
+// is told again. The other dismissals keep their rule (dismiss).
+func (r *record) keepUnread(listed map[string]bool) {
+	for k := range r.Dismissed {
+		if strings.HasPrefix(k, "unread:") && !listed[k] {
+			delete(r.Dismissed, k)
+			r.changed = true
+		}
+	}
+}
+
 // keepFirst forgets the times of the items no longer listed.
 func (r *record) keepFirst(listed map[string]bool) {
 	for id := range r.First {

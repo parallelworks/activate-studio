@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/fleet"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
@@ -45,6 +46,10 @@ type studio struct {
 	srv     *httptest.Server
 	seenXfr []string
 	asked   []map[string]bool
+	// held is the files the Studio could not read; admins who
+	// administers it.
+	held   []unread.Held
+	admins map[string]bool
 }
 
 func (s *studio) of(r *http.Request) *person {
@@ -91,6 +96,10 @@ func (s *studio) start() {
 		Libraries:    func(r *http.Request) []Library { return s.of(r).libs },
 		Shares: func(r *http.Request) ([]userlibs.SharedNew, bool) {
 			return s.of(r).shares, s.of(r).looking
+		},
+		Unread: func(r *http.Request) ([]unread.Held, bool) {
+			u := auth.UserOf(r)
+			return s.held, !s.authOn || (u != nil && s.admins[u.ID])
 		},
 	})
 	svc.now = func() time.Time { return s.now }

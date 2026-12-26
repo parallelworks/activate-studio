@@ -9,7 +9,7 @@ import { dismissNotices, type Notice, type Notices, type NoticeShare, refreshNot
 
 /** What each notice is of, in a word. */
 const KINDS: Record<Notice['kind'], string> = {
-  chat: 'Assistant chat', code: 'Code session', fleet: 'Fleet agent', delegated: 'Delegated work', transfer: 'Transfer', library: 'Library index', share: 'Shared folder',
+  chat: 'Assistant chat', code: 'Code session', fleet: 'Fleet agent', delegated: 'Delegated work', transfer: 'Transfer', library: 'Library index', share: 'Shared folder', unread: 'Studio file',
 }
 
 /** A notice that goes once it is read, rather than once it is answered. */
@@ -28,7 +28,7 @@ export function NoticesView() {
     return (
       <div className="notices-page">
         <EmptyState icon={<NotificationIcon />} title="Nothing needs you" headingLevel={2}
-          description="Chats, sessions and agents waiting on you are listed here, with replies you have not seen, delegated work that ended, transfers and library indexes that failed, and folders shared with you." />
+          description="Chats, sessions and agents waiting on you are listed here, with replies you have not seen, delegated work that ended, transfers and library indexes that failed, folders shared with you, and files the Studio could not read." />
       </div>
     )
   }
@@ -70,10 +70,15 @@ function NoticeRow({ notice: n }: { notice: Notice }) {
   return (
     <li className="notice-row" data-testid="notice" data-kind={n.kind}>
       <StatusDot variant={n.what === 'waiting' ? 'warning' : n.what === 'failed' ? 'error' : 'info'} pulse={n.what === 'waiting'} />
-      <a className="notice-open" href={n.href} onClick={() => { if (news(n)) void dismissNotices([n.id]) }}>
-        <span className="notice-title">{n.title}</span>
-        <span className="notice-text">{text}</span>
-      </a>
+      {n.href
+        ? <a className="notice-open" href={n.href} onClick={() => { if (news(n)) void dismissNotices([n.id]) }}>
+            <span className="notice-title">{n.title}</span>
+            <span className="notice-text">{text}</span>
+          </a>
+        : <div className="notice-open notice-still">
+            <span className="notice-title">{n.title}</span>
+            <span className="notice-text">{text}</span>
+          </div>}
       <span className="notice-meta muted"><span className="notice-of">{machine && <><MachineLabel machine={machine} /> · </>}{KINDS[n.kind]}</span><RelativeTime value={n.at} /></span>
       <Button variant="ghost" size="sm" className="notice-dismiss" aria-label={`Dismiss ${n.title}`} onClick={() => void dismissNotices([n.id])}>Dismiss</Button>
     </li>

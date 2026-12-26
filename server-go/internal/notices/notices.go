@@ -1,8 +1,9 @@
 // Package notices is what needs the person across the Studio: the chats
 // that wait on them or have a reply they have not seen, the Code page's
 // sessions and the standing agents that wait on them, delegated work that
-// ended, transfers that failed, library indexes that could not be built
-// and folders shared with them. The menu's marks, the chat list's marks and the Notices page all
+// ended, transfers that failed, library indexes that could not be built,
+// folders shared with them and files the Studio keeps that it could not
+// read. The menu's marks, the chat list's marks and the Notices page all
 // read one answer, GET /api/notices, which also carries the Code page's
 // listing, so none of them can disagree.
 //
@@ -23,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/fleet"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
@@ -32,7 +34,7 @@ type Item struct {
 	// dismissed comes back only when something else happens there.
 	ID string `json:"id"`
 	// Kind is where it is from: chat, code, fleet, delegated, transfer,
-	// library or share.
+	// library, share or unread (a file the Studio could not read).
 	Kind string `json:"kind"`
 	// What is waiting (it goes on when they answer), reply, note, finished,
 	// failed or shared.
@@ -117,6 +119,10 @@ type Sources struct {
 	Libraries    func(r *http.Request) []Library
 	// Shares is what is shared with them that they have not added, or nil.
 	Shares func(r *http.Request) (list []userlibs.SharedNew, looking bool)
+	// Unread is the files the Studio keeps that it could not read
+	// (unread.HeldFiles), and whether the person administers the Studio;
+	// or nil.
+	Unread func(r *http.Request) (list []unread.Held, admin bool)
 }
 
 // Library is a library whose index could not be built or updated.
@@ -298,6 +304,17 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 		}
 	}
 
+	held := map[string]bool{}
+	if src.Unread != nil {
+		list, admin := src.Unread(r)
+		for _, it := range heldItems(list, admin) {
+			held[it.ID] = true
+			items = append(items, it)
+		}
+	}
+	// A file put right and gone bad again is told again.
+	st.keepUnread(held)
+
 	kept := map[string]bool{}
 	a.Items = []Item{}
 	for _, it := range items {
@@ -343,6 +360,30 @@ func shared(s userlibs.SharedNew) Item {
 	return Item{ID: "share:" + s.ID + ":" + s.Access, Kind: "share", What: "shared", Title: s.From + " shared " + label + " with " + with,
 		Text: can + " · " + s.Folder + " · " + s.System, At: s.At, Href: "#view=notices",
 		Share: &Share{ID: s.ID, From: s.From, Label: label, Folder: s.Folder, Site: s.Site, System: s.System, Group: s.Group, Access: s.Access}}
+}
+
+// heldItems are the notices of the files the Studio could not read. An
+// administrator gets one for each, with the file, why and what to do,
+// named by where the file is now and why (two files set aside are two);
+// it opens where the store gives (Settings, for its file), else nowhere.
+// The others get one for each sentence there is for them, without the
+// path, named by the sentence alone, so that a file moved aside does not
+// bring it back; none for a file only administrators are told of.
+func heldItems(list []unread.Held, admin bool) []Item {
+	var out []Item
+	said := map[string]bool{}
+	for _, h := range list {
+		if admin {
+			out = append(out, Item{ID: "unread:" + sum(h.Where()+"\n"+h.Why), Kind: "unread", What: "failed", Title: h.Title, Text: h.Admin, Href: h.Href})
+			continue
+		}
+		if h.Others == "" || said[h.Others] {
+			continue
+		}
+		said[h.Others] = true
+		out = append(out, Item{ID: "unread:" + sum("others\n"+h.Others), Kind: "unread", What: "failed", Title: h.Title, Text: h.Others})
+	}
+	return out
 }
 
 // Waits: a session as pw code lists it waits on its person (waiting.ts's

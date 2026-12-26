@@ -20,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
@@ -146,6 +147,11 @@ func read(r *http.Request, src Sources) Sources {
 	if src.Shares != nil {
 		shares, looking = src.Shares(r)
 	}
+	var held []unread.Held
+	admin := false
+	if src.Unread != nil {
+		held, admin = src.Unread(r)
+	}
 	return Sources{
 		Listing:   func(*http.Request) ([]any, []any, error) { return machines, sessions, err },
 		Chats:     func(*http.Request) []chat.ChatState { return chats },
@@ -156,6 +162,7 @@ func read(r *http.Request, src Sources) Sources {
 		Summary:   func(*http.Request) *transfers.Summary { return sum },
 		Libraries: func(*http.Request) []Library { return libs },
 		Shares:    func(*http.Request) ([]userlibs.SharedNew, bool) { return shares, looking },
+		Unread:    func(*http.Request) ([]unread.Held, bool) { return held, admin },
 	}
 }
 
@@ -281,6 +288,18 @@ func sources(a *app.App) Sources {
 		},
 		Libraries: func(r *http.Request) []Library { return failedLibraries(a, r) },
 		Shares:    func(r *http.Request) ([]userlibs.SharedNew, bool) { return userlibs.Of(a).SharedNew(r) },
+		// Who administers the Studio is asked only while a file is held.
+		Unread: func(r *http.Request) ([]unread.Held, bool) {
+			// A file put right since is looked at again first, at most
+			// every few seconds each, and only while one is held.
+			unread.Recheck()
+			list := unread.HeldFiles()
+			if len(list) == 0 {
+				return nil, false
+			}
+			admin, _ := mainlib.AdminRequest(a, r)
+			return list, admin
+		},
 	}
 }
 
