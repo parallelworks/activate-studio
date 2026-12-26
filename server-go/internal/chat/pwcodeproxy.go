@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1089,7 +1090,7 @@ func (m *Module) ownMachine(r *http.Request, name string, st any) *jsonv.Object 
 	// What the session view offers follows what the daemon allows, as the
 	// platform's machine record carries it: signing an account in, removing
 	// one, and the Claude Code integration itself.
-	for _, k := range directFacts {
+	for _, k := range slices.Concat(directFacts, pageFacts) {
 		if v := jsonv.Path(st, k); v != nil {
 			rec.Set(k, v)
 		}
@@ -1112,6 +1113,11 @@ func (m *Module) ownMachine(r *http.Request, name string, st any) *jsonv.Object 
 // offers its older list, which has no auto. sendIds is whether it answers
 // a send repeated under its name as it did the first (pwcodesendid.go).
 var directFacts = []string{"claudeCodeAllowed", "claudeInstalled", "claudeLogin", "claudeAccountRemove", "remoteStart", "remoteMaxPermissionMode", "permissionModes", "sessionImages", "sendIds", "version"}
+
+// pageFacts are the daemon's status fields the Code page asks of a machine
+// for what it sends on (pwcode.PageRoute): Move to group (sessionGroups),
+// and Fork while a turn runs (forkMidTurn).
+var pageFacts = []string{"sessionGroups", "forkMidTurn"}
 
 // feedHeartbeat is the frame the platform sends a feed that asked for a
 // heartbeat; seq 0 keeps it out of the reader's cursor.
