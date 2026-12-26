@@ -239,9 +239,13 @@ func TestTheStopEndsTheSyncAndWaitsForIt(t *testing.T) {
 	var visits atomic.Int64
 	held := make(chan struct{})
 	release := make(chan struct{})
+	// Every reader waits from the fifth folder on: one that went on while
+	// the test was slow to begin the stop would count as after it.
 	scanVisit = func() {
-		if visits.Add(1) == 5 {
-			close(held)
+		if n := visits.Add(1); n >= 5 {
+			if n == 5 {
+				close(held)
+			}
 			<-release
 		}
 	}
