@@ -304,14 +304,16 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 		}
 	}
 
+	held := map[string]bool{}
 	if src.Unread != nil {
 		list, admin := src.Unread(r)
-		for _, h := range list {
-			if it, ok := heldItem(h, admin); ok {
-				items = append(items, it)
-			}
+		for _, it := range heldItems(list, admin) {
+			held[it.ID] = true
+			items = append(items, it)
 		}
 	}
+	// A file put right and gone bad again is told again.
+	st.keepUnread(held)
 
 	kept := map[string]bool{}
 	a.Items = []Item{}
@@ -360,19 +362,28 @@ func shared(s userlibs.SharedNew) Item {
 		Share: &Share{ID: s.ID, From: s.From, Label: label, Folder: s.Folder, Site: s.Site, System: s.System, Group: s.Group, Access: s.Access}}
 }
 
-// heldItem is the notice of a file the Studio could not read: for an
-// administrator the file, why and what to do; for the others the one
-// sentence without the path, or none (ok false) where only administrators
-// are told.
-func heldItem(h unread.Held, admin bool) (Item, bool) {
-	text := h.Others
-	if admin {
-		text = h.Admin
+// heldItems are the notices of the files the Studio could not read. An
+// administrator gets one for each, with the file, why and what to do,
+// named by where the file is now and why (two files set aside are two);
+// it opens where the store gives (Settings, for its file), else nowhere.
+// The others get one for each sentence there is for them, without the
+// path, named by the sentence alone, so that a file moved aside does not
+// bring it back; none for a file only administrators are told of.
+func heldItems(list []unread.Held, admin bool) []Item {
+	var out []Item
+	said := map[string]bool{}
+	for _, h := range list {
+		if admin {
+			out = append(out, Item{ID: "unread:" + sum(h.Where()+"\n"+h.Why), Kind: "unread", What: "failed", Title: h.Title, Text: h.Admin, Href: h.Href})
+			continue
+		}
+		if h.Others == "" || said[h.Others] {
+			continue
+		}
+		said[h.Others] = true
+		out = append(out, Item{ID: "unread:" + sum("others\n"+h.Others), Kind: "unread", What: "failed", Title: h.Title, Text: h.Others})
 	}
-	if text == "" {
-		return Item{}, false
-	}
-	return Item{ID: "unread:" + sum(h.File+"\n"+h.Why), Kind: "unread", What: "failed", Title: h.Title, Text: text, Href: "#view=notices"}, true
+	return out
 }
 
 // Waits: a session as pw code lists it waits on its person (waiting.ts's

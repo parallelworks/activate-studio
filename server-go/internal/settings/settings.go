@@ -57,11 +57,27 @@ func Open(indexBase, kbRoot string, authEnabled bool, lookup func(string) (strin
 	}
 	env := func(k string) string { v, _ := lookup(k); return v }
 	file := filepath.Join(indexBase, "settings.json")
-	return &Store{file: file, env: env, lookup: lookup, kbRoot: kbRoot, authEnabled: authEnabled,
-		guard: &unread.Guard{IndexBase: indexBase, File: file, Refuse: true,
-			Title:  "The Studio's settings could not be read",
-			Then:   "Until it can, nothing in Settings is saved, and on a Studio people sign in to, what an administrator may have turned off stays off.",
-			Others: "The Studio's settings could not be read, so some features may be off until an administrator puts it right."}}
+	s := &Store{file: file, env: env, lookup: lookup, kbRoot: kbRoot, authEnabled: authEnabled}
+	s.guard = &unread.Guard{IndexBase: indexBase, File: file, Refuse: true, Href: "#view=settings",
+		Title: "The Studio's settings could not be read", Words: s.unreadWords, Again: func() { s.Saved() }}
+	return s
+}
+
+// unreadWords is the notice of the settings file not read (unread.Guard's
+// Words), as it is at the read that failed: called with mu. Where the
+// settings were read since the start they stay in use, so nothing is off
+// and the others are not told; where not, on a Studio people sign in to
+// what an administrator may have turned off is off.
+func (s *Store) unreadWords() (then, others string) {
+	if s.read {
+		return "The settings read before it went bad stay in use, so nothing is turned off; nothing in Settings is saved until it can be read.", ""
+	}
+	then = "It has not been read since the Studio started, so nothing in Settings is saved"
+	if s.authEnabled {
+		return then + ", and what an administrator may have turned off is off, until it can be read.",
+			"The Studio's settings could not be read, so some features may be off until an administrator puts it right."
+	}
+	return then + " until it can be read.", ""
 }
 
 // SetLog is where the store says that its file could not be read.

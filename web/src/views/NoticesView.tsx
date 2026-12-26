@@ -70,10 +70,15 @@ function NoticeRow({ notice: n }: { notice: Notice }) {
   return (
     <li className="notice-row" data-testid="notice" data-kind={n.kind}>
       <StatusDot variant={n.what === 'waiting' ? 'warning' : n.what === 'failed' ? 'error' : 'info'} pulse={n.what === 'waiting'} />
-      <a className="notice-open" href={n.href} onClick={() => { if (news(n)) void dismissNotices([n.id]) }}>
-        <span className="notice-title">{n.title}</span>
-        <span className="notice-text">{text}</span>
-      </a>
+      {n.href
+        ? <a className="notice-open" href={n.href} onClick={() => { if (news(n)) void dismissNotices([n.id]) }}>
+            <span className="notice-title">{n.title}</span>
+            <span className="notice-text">{text}</span>
+          </a>
+        : <div className="notice-open notice-still">
+            <span className="notice-title">{n.title}</span>
+            <span className="notice-text">{text}</span>
+          </div>}
       <span className="notice-meta muted"><span className="notice-of">{machine && <><MachineLabel machine={machine} /> · </>}{KINDS[n.kind]}</span><RelativeTime value={n.at} /></span>
       <Button variant="ghost" size="sm" className="notice-dismiss" aria-label={`Dismiss ${n.title}`} onClick={() => void dismissNotices([n.id])}>Dismiss</Button>
     </li>

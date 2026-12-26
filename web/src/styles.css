@@ -3773,6 +3773,9 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 .notice-open { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: var(--pw-text); text-decoration: none; }
 .notice-open:hover .notice-title { text-decoration: underline; }
 .notice-open:focus-visible { outline: 2px solid var(--pw-link); outline-offset: 2px; border-radius: 3px; }
+/* A notice that opens nowhere (a file the Studio could not read): its text, not a link. */
+.notice-still:hover .notice-title { text-decoration: none; }
+.notice-still .notice-title { white-space: normal; overflow-wrap: anywhere; }
 .notice-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notice-text { font-size: 12.5px; color: var(--pw-muted); overflow-wrap: anywhere; }
 .notice-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; white-space: nowrap; }

@@ -315,16 +315,20 @@ describe('the Notices page', () => {
 describe('a file the Studio could not read', () => {
   it('says what could not be read and what to do, as a failure of the Studio, and dismisses', async () => {
     const held = notice({ id: 'unread:abc', kind: 'unread', what: 'failed', title: 'The chats from before could not be read',
-      text: 'conversations.json in the Studio’s data folder could not be read (permission denied).', href: '#view=notices', nav: [] })
-    answer = { ...answer, items: [held] }
+      text: 'conversations.json in the Studio’s data folder could not be read (permission denied).', href: '', nav: [] })
+    const settings = notice({ id: 'unread:def', kind: 'unread', what: 'failed', title: 'The Studio’s settings could not be read', text: 'settings.json …', href: '#view=settings', nav: [] })
+    answer = { ...answer, items: [held, settings] }
     render(<><Reader /><NoticesView /></>)
-    const [row] = await screen.findAllByTestId('notice')
+    const [row, other] = await screen.findAllByTestId('notice')
     expect(row.dataset.kind).toBe('unread')
+    // It opens nowhere, so it is no link; the settings file's opens Settings.
+    expect(within(row).queryByRole('link')).toBeNull()
+    expect(within(other).getByRole('link')).toHaveAttribute('href', '#view=settings')
     expect(row).toHaveTextContent('The chats from before could not be read')
     expect(row).toHaveTextContent('could not be read (permission denied)')
     expect(row).toHaveTextContent('Studio file')
     fireEvent.click(within(row).getByRole('button', { name: 'Dismiss The chats from before could not be read' }))
-    expect(await screen.findByText('Nothing needs you')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByTestId('notice')).toHaveLength(1))
     expect(asked('/api/notices/dismiss').at(-1)!.body).toEqual({ ids: [held.id] })
   })
 })

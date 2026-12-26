@@ -118,3 +118,46 @@ func TestAFileReadCouldNotReadIsHeld(t *testing.T) {
 	os.Chmod(out, 0o600)
 	Read("", out, false, nil)
 }
+
+// A file put right, or removed, leaves the list when the Notices page
+// looks again (Recheck), without its store reading it; not more often than
+// every few seconds a source.
+func TestRecheckLooksAgain(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("modes")
+	}
+	ix := t.TempDir()
+	file := filepath.Join(ix, "lists.json")
+	os.WriteFile(file, []byte(`[]`), 0)
+	Read(ix, file, false, Array)
+	os.Chmod(file, 0o600)
+	Recheck()
+	if h := heldOf(file); len(h) != 1 {
+		t.Fatalf("looked again at once: %+v", h)
+	}
+	was := lookEvery
+	lookEvery = 0
+	t.Cleanup(func() { lookEvery = was })
+	Recheck()
+	if h := heldOf(file); len(h) != 0 {
+		t.Fatalf("put right, still held: %+v", h)
+	}
+	os.WriteFile(file, []byte(`[{`), 0o600)
+	Read(ix, file, false, Array)
+	os.Remove(file)
+	Recheck()
+	if h := heldOf(file); len(h) != 0 {
+		t.Fatalf("removed, still held: %+v", h)
+	}
+	// A guarded file is looked at with the store's own read.
+	g := &Guard{IndexBase: ix, File: filepath.Join(ix, "g.json"), Refuse: true}
+	os.WriteFile(g.File, []byte(`{}`), 0)
+	looked := 0
+	g.Again = func() { looked++; g.Read(); g.Good() }
+	g.Read()
+	os.Chmod(g.File, 0o600)
+	Recheck()
+	if h := heldOf(g.File); len(h) != 0 || looked != 1 {
+		t.Fatalf("guarded: %d %+v", looked, h)
+	}
+}

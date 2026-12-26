@@ -66,7 +66,14 @@ type Guard struct {
 	// Notices page (Show): its line ("<name> could not be read" where
 	// none), what holds until it is read, for administrators, and the one
 	// sentence for the others ("" where only administrators are told).
-	Title, Then, Others string
+	// Words, where set, gives Then and Others as they are at the read
+	// that failed; it is called from the store's own read, with its lock.
+	// Href is where the administrators' notice opens.
+	Title, Then, Others, Href string
+	Words                     func() (then, others string)
+	// Again is the store's own read, for the Notices page to look at the
+	// file again while it is held (Recheck); the Guard's Read where nil.
+	Again func()
 
 	mu   sync.Mutex
 	bad  *apierr.Error
@@ -174,12 +181,20 @@ func (g *Guard) held(why string) Held {
 	if title == "" {
 		title = g.name() + " could not be read"
 	}
+	then, others := g.Then, g.Others
+	if g.Words != nil {
+		then, others = g.Words()
+	}
 	admin := g.name() + " in the Studio's data folder could not be read (" + why + "). "
-	if g.Then != "" {
-		admin += g.Then + " "
+	if then != "" {
+		admin += then + " "
 	}
 	admin += "Make it readable by the Studio's account, or repair it; it is read again at the next try."
-	return Held{File: g.File, Why: why, Title: title, Admin: admin, Others: g.Others}
+	again := g.Again
+	if again == nil {
+		again = func() { g.Read() }
+	}
+	return Held{File: g.File, Why: why, Title: title, Admin: admin, Others: others, Href: g.Href, Again: again}
 }
 
 // Bad is the refusal while the file is not read, else nil.
@@ -270,7 +285,7 @@ func Read(indexBase, file string, refuse bool, kind func([]byte) bool) ([]byte, 
 	var ue *Error
 	if errors.As(Of(file, b, err, kind), &ue) && !ue.Content {
 		say(file, ue.Why+". Nothing is written over it until it can be read")
-		hold(indexBase, file, ue.Why, "Nothing is written over it until it can be read. Make it readable by the Studio's account; it is read again at the next try.")
+		hold(indexBase, file, ue.Why, "Nothing is written over it until it can be read. Make it readable by the Studio's account; it is read again at the next try.", refuse, kind)
 		return nil, refusal(indexBase, file, ue.Why)
 	}
 	empty := len(bytes.TrimSpace(b)) == 0
@@ -288,11 +303,11 @@ func Read(indexBase, file string, refuse bool, kind func([]byte) bool) ([]byte, 
 	}
 	if refuse {
 		say(file, why+". Nothing is written over it until it can be read")
-		hold(indexBase, file, why, "Nothing is written over it until it can be read. Repair it; it is read again at the next try.")
+		hold(indexBase, file, why, "Nothing is written over it until it can be read. Repair it; it is read again at the next try.", refuse, kind)
 		return nil, refusal(indexBase, file, why)
 	}
 	say(file, why+". It is left as it is, and kept aside when something is saved")
-	hold(indexBase, file, why, "It is left as it is, and counts as empty, until something is saved to it: then it is kept in the "+Dir+" folder of the Studio's data folder and a new one is written. Repair it before then to keep what is in it.")
+	hold(indexBase, file, why, "It is left as it is, and counts as empty, until something is saved to it: then it is kept in the "+Dir+" folder of the Studio's data folder and a new one is written. Repair it before then to keep what is in it.", refuse, kind)
 	return nil, &NotKind{refusal(indexBase, file, why).(*apierr.Error)}
 }
 
@@ -374,14 +389,15 @@ func readsAgain(file string) {
 
 // hold puts file, which Read could not read for why, on the Notices page
 // for administrators (Show): its name, why, and then, what holds until it
-// reads and what to do.
-func hold(indexBase, file, why, then string) {
+// reads and what to do. It is looked at again with the same read.
+func hold(indexBase, file, why, then string, refuse bool, kind func([]byte) bool) {
 	n := name(indexBase, file)
 	where := n
 	if !filepath.IsAbs(n) {
 		where += " in the Studio's data folder"
 	}
-	Show(file, []Held{{File: file, Why: why, Title: filepath.Base(n) + " could not be read", Admin: where + " could not be read (" + why + "). " + then}})
+	Show(file, []Held{{File: file, Why: why, Title: filepath.Base(n) + " could not be read", Admin: where + " could not be read (" + why + "). " + then,
+		Again: func() { Read(indexBase, file, refuse, kind) }}})
 }
 
 // refusal names file in INDEX_BASE where it is there, else by its path.

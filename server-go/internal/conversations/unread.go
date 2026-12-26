@@ -402,7 +402,7 @@ func (s *Store) tell() {
 		if u.why == "" || strings.HasPrefix(u.why, "not all of it") {
 			continue
 		}
-		list = append(list, unread.Held{File: s.file, Why: u.why, Title: chatsTitle, Admin: s.heldText(u), Others: chatsOthers})
+		list = append(list, unread.Held{File: s.file, At: u.path, Why: u.why, Title: chatsTitle, Admin: s.heldText(u), Others: chatsOthers, Again: s.lookAgain})
 	}
 	unread.Show(s.file, list)
 	s.shown = len(list) > 0
@@ -424,4 +424,12 @@ func (s *Store) heldText(u *unreadFile) string {
 	}
 	kept := unreadDir + "/" + filepath.Base(u.path)
 	return name + " in the Studio's data folder could not be read (" + u.why + "). It is kept as " + kept + " in the same folder, and new chats are saved as usual. " + fix + " there, and its chats come back by themselves."
+}
+
+// lookAgain reads the chats files not read again, for the Notices page
+// (unread.Recheck).
+func (s *Store) lookAgain() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
 }

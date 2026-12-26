@@ -42,14 +42,40 @@ func TestAChatsFileNotReadIsNoticed(t *testing.T) {
 	if len(h) != 1 || !strings.Contains(h[0].Admin, "It is kept as conversations.json.unread/conversations.json.") || strings.Contains(h[0].Admin, ix) {
 		t.Fatalf("set aside: %+v", h)
 	}
+	if h[0].At == file || !strings.HasPrefix(h[0].At, filepath.Join(ix, unreadDir)) || h[0].Again == nil {
+		t.Fatalf("where it is: %+v", h)
+	}
 	aside, _ := filepath.Glob(filepath.Join(ix, unreadDir, "conversations.json.*"))
 	for _, f := range aside {
 		os.Chmod(f, 0o600)
 	}
-	s.List()
+	// The Notices page looks again with the entry's own read, without
+	// anyone opening the chats.
+	h[0].Again()
 	if h := heldFor(file); len(h) != 0 {
 		t.Errorf("still on the list once read: %+v", h)
 	}
+}
+
+// Two files set aside for the same reason are two entries, each named by
+// where it is.
+func TestTwoChatsFilesSetAsideAreTwo(t *testing.T) {
+	noRoot(t)
+	ix := t.TempDir()
+	os.Mkdir(filepath.Join(ix, unreadDir), 0o700)
+	for _, n := range []string{"conversations.json.1", "conversations.json.2"} {
+		os.WriteFile(filepath.Join(ix, unreadDir, n), []byte(`[]`), 0)
+	}
+	s := New(ix, t.TempDir(), Hooks{})
+	s.List()
+	h := heldFor(filepath.Join(ix, "conversations.json"))
+	if len(h) != 2 || h[0].Where() == h[1].Where() || h[0].Why != h[1].Why {
+		t.Fatalf("%+v", h)
+	}
+	for _, x := range h {
+		os.Chmod(x.Where(), 0o600)
+	}
+	s.List()
 }
 
 // One that is not JSON is to be repaired.

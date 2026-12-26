@@ -290,6 +290,9 @@ func sources(a *app.App) Sources {
 		Shares:    func(r *http.Request) ([]userlibs.SharedNew, bool) { return userlibs.Of(a).SharedNew(r) },
 		// Who administers the Studio is asked only while a file is held.
 		Unread: func(r *http.Request) ([]unread.Held, bool) {
+			// A file put right since is looked at again first, at most
+			// every few seconds each, and only while one is held.
+			unread.Recheck()
 			list := unread.HeldFiles()
 			if len(list) == 0 {
 				return nil, false

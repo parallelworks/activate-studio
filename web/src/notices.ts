@@ -25,6 +25,8 @@ export interface Notice {
   title: string
   text: string
   at: string
+  /** Where it opens; "" for one that opens nowhere (a file the Studio
+   *  could not read, other than the settings file). */
   href: string
   conversation?: string
   session?: string
