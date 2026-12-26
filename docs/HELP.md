@@ -111,6 +111,234 @@ A step that cannot apply here says why and does not hold up the rest. **Use piko
 - **Show the checklist**, below, brings it back.
 - It goes away by itself once every step is done.
 
+# Assistant and piko
+
+## Assistant
+
+Ask in plain language. The assistant searches your libraries, reads the files that matter, and links each source it used. A link opens the file in the Library, in the library it came from.
+
+### Start a chat
+
+1. Open **Assistant**. An empty chat is open; **New chat**, in the list, opens another.
+2. Type a question and press Enter. The starters under the box are examples to click.
+
+Chats are kept in the Studio, and go into a library only when you save one; see **The chat list**.
+
+### Around the message box
+
+- **+**, then **Add files**, attaches files or images. On a Studio you sign in to they go to `uploads/chat` in My library, read by you alone. **Attachments**, in the chat list, lists them.
+- **+**, then **Tools**, turns kinds of tools on or off, such as workflows, transfers or an MCP server. A dot on **+** means something is off.
+- **@** points at a library file. The assistant gets its text with your question.
+- **/** lists the commands, skills, agents and personas the chat can run. `/help` lists them all.
+- The model is chosen under the box. **Effort**, beside it, sets how long the model reasons before it answers; **Default** leaves it to the model.
+- **Allocation**, beside a model your organization shares, is what it bills; you can choose another.
+
+### At the top right
+
+- **Scope** chooses which libraries the chat searches, and can limit answers to labels. Every tool in the chat keeps to the libraries ticked.
+- **Persona** gives the chat a standing way of working; see **Agents**.
+- The next button names what answers, **Studio** or **piko**. What answers a chat, piko or the Studio, and how to switch between them is under **Choose what answers: piko or the Studio**.
+- **Save** writes a copy of the chat to a library.
+
+### While a reply is written
+
+- Thinking and tool calls fold to one line each; click one to open it. A search says how many libraries it searched, and **GUFI command** shows the commands it ran.
+- A message you send meanwhile steers the reply, which takes it in at its next step.
+- Escape or **Stop** stops the reply. If it could not be stopped, **Stop** says so and stays there to press again.
+- Ctrl+F (⌘F on a Mac) finds text in the conversation.
+
+### In an answer
+
+- Equations are typeset. A picture, page or 3D model of a library file shows in place.
+- An image whose address is the Studio's own reads **[Image blocked: …]** and is not fetched.
+- Where two libraries have a file at the same path, the assistant asks which one you mean.
+- When a reply ends, chips above the box suggest what to do next.
+
+### Messages
+
+- **Retry with** and a model's name: the reply had no answer, and the line says why. Nothing goes to another model until you click one.
+- **The connection to the Studio was lost. Open this chat again to see the reply.** Open the chat again; the reply may have finished meanwhile.
+- A message the model failed on stays where you typed it, with **Retry**, which sends it once.
+- **Sign in to chat**: this Studio asks you to sign in before your first chat. What you wrote stays in the box.
+
+## Choose what answers: piko or the Studio
+
+The button at the top right of a chat, **piko** or **Studio**, names what answers it. Press it to open **What answers this conversation** and choose.
+
+- **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs a model, not an ACTIVATE account; see **Accounts**.
+- **piko** is the ACTIVATE agent harness. It answers in a piko session of yours that searches the libraries with the Studio's tools, works in files and runs the commands you approve. On a Studio several people share, it runs as you once you sign in with ACTIVATE.
+- **URSA**, a preview, is listed once it is turned on; see **Feature previews**.
+
+How a piko chat works, from where it runs to its approvals, is under **A piko chat**. piko was called pw code before; `pw code` still starts it in a terminal.
+
+### About switching
+
+- A chat keeps what answered it last, in any browser, until you switch it.
+- A new chat starts with your last choice in this browser, marked **default** in the menu. An administrator can make new chats start with the Studio.
+- Switching keeps the conversation: piko is given the turns it did not see. In a chat both have answered, each reply names which one gave it.
+- You cannot switch while a reply is being written.
+
+### When piko is greyed out
+
+With an ACTIVATE sign-in the menu always lists piko. Where it cannot answer, it is greyed out with the reason, and the next step is beside it, such as **Install piko**, **Add an endpoint** or **Sign in with ACTIVATE**.
+
+Without a sign-in and without piko on this computer, the Studio answers and there may be no button. See **piko on your computer** and **When piko does not answer**.
+
+## A piko chat
+
+A piko chat runs a session of yours on a machine, in a folder, as your account there. piko works in files, runs the commands you approve, and searches your libraries with the Studio's tools.
+
+### Before the first message
+
+Where the session runs shows over the message box: the machine and the folder. Choose them before you send; after the first message they stay.
+
+- **The machine** starts at the one you chose last, else the Studio's own, marked **(this Studio)**. Your other machines connected to ACTIVATE are listed as ACTIVATE returns them. A mark beside each says whether piko there has the Studio's tools.
+- **The folder** starts at your library's folder, or `~/studio-chat`. **Your libraries**, at the top of the list, has the folders of your libraries on that machine. Any folder your account can read will do.
+- **The model** is under the box, starting with the one you chose last.
+- **The permission mode**, beside the effort, says what piko may do: **Read only**, **Plan**, **Accept edits**, **Auto** or **Bypass permissions**. A chat starts at **Auto**, or at the widest mode the machine allows below it. The list offers only what the machine allows.
+
+To start in a folder of the Library, right-click it and choose **New piko chat here**. **Add to chat**, on the same menu, puts a file or folder in the chat you have open.
+
+### While piko works
+
+- **Approvals.** When piko asks to run a command, a bar over the message box shows it, with **Yes, allow this command** and **No, deny this command**. A plan shows with **Approve plan** and **Keep planning**. Hidden characters in it show as marks. You can answer in piko on the web instead.
+- **Steering.** A message you send waits over the box, **Queued · reaches the agent after its current step**. **Send now** has piko read it at once; **Edit** takes it back until piko reads it.
+- **Pictures.** Paste or drop one, or add it with **+**, and piko's model sees it.
+- **Tokens.** The status panel's **Tokens** card shows what the session has used and how full the model's context is.
+- Escape interrupts the turn. A turn runs on when the page reloads.
+
+### The Studio's tools
+
+piko searches with the index, reads files, writes reports into the library, applies labels, runs workflows and delegates work. Tools that only read run without asking; those that write ask first. Deletes, cluster changes and transfers stay with the Studio's own assistant.
+
+In a folder of the Studio's, such as My library, the Studio keeps a section in the folder's `AGENTS.md` that tells piko to search the index first. Your own text in the file stays.
+
+### Elsewhere
+
+- **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
+- **/accounts** opens the AI accounts piko can use on that machine.
+- **Not sent** over the message box lists a message that did not reach piko, with **Retry** and **Dismiss**. See **When piko does not answer**.
+
+## Sign piko in on a machine
+
+piko on a cluster reaches its models through ACTIVATE, with the pw CLI's sign-in on that machine. A machine whose piko is not signed in, or whose sign-in expired, is marked **!** in the machine list with **piko not signed in to ACTIVATE**.
+
+Choose such a machine for a chat and the sign-in shows over the message box. A message waits until piko is signed in, and your words stay in the box.
+
+### Sign it in
+
+1. Press **Sign piko in on** and the machine's name.
+2. Press **Open**, or **Copy code** and open the link yourself.
+3. Sign in to ACTIVATE as yourself if it asks, and approve the code.
+
+The Studio checks that the sign-in is yours and marks the machine signed in. **Cancel** ends it; a code nobody approves expires after about fifteen minutes.
+
+When you sign in to ACTIVATE in the Studio and piko on the Studio's own machine is not signed in, this follows as **Step 2 of 2**. **Not now** leaves it for later.
+
+### Or sign it in by hand
+
+1. Open a terminal on that machine.
+2. Run `pw auth` with this Studio's ACTIVATE host, as the steps name it, and enter the code in a browser. Or run `pw auth --with-api-key` and paste a key.
+3. Press **Check again**.
+
+If a session already open there still cannot reach a model, run `pw code daemon stop` there while no reply is running, then send again.
+
+### Where the sign-in is kept
+
+It is the pw CLI's own sign-in, in `~/.config/pw/credentials` on that machine, readable only by your account (and by root). It renews itself while it is used, and lapses after 30 days unused or 90 days at most. Sign in again then. Nothing of the Studio's own sign-in goes to the machine.
+
+## piko on your computer
+
+On a Studio of your own, the Studio can install piko for you and give it a model. It is not offered on a Studio people sign in to, nor where an administrator turned it off.
+
+### Install
+
+1. Press **Install piko**, beside piko in the chat's menu of what answers, or on the checklist.
+2. The dialog says what goes where before anything happens: pw, which carries piko, from your ACTIVATE platform, checked against the platform's signed list, in `~/.local/bin`.
+3. Tick **Also use piko in a terminal** to add one line to your shell's start file. Without it, nothing of your shell changes.
+4. Press **Install**.
+
+Without an ACTIVATE sign-in, **Install and use my endpoint** gives piko the endpoint the Studio already uses, and piko sends those chats to it and nowhere else. With a sign-in, piko answers with ACTIVATE's models.
+
+### Update and remove
+
+- **Settings**, **piko** names a newer pw when there is one. **Update** never cuts a reply short.
+- **Remove piko**, in the same place, takes away what the Studio installed and the line it added. Your sessions stay saved.
+- After piko is gone, a piko chat says so in one line, with **Install piko**. To go on without it, choose **Studio** at the top right.
+
+### On Windows
+
+Where pw is not on this computer, the checklist's step is **Install pw yourself**. It gives one PowerShell command to paste, which installs pw from your platform and adds it to your own Path. piko on Windows needs bash, which comes with Git for Windows. Then sign in with ACTIVATE.
+
+## The chat list
+
+The list beside the chat holds your conversations, newest first. Chats that are working or waiting for you are at the top, under **Active**.
+
+### What the marks mean
+
+- A spinning ring: a reply is being written, or its session works.
+- An amber dot, **Waiting on you**: an approval or a question.
+- A blue dot, **New reply** or **New note**.
+- A green dot: its piko session is idle. A gray dot: that session has ended.
+
+A piko chat names the machine its session is on. **Assistant**, in the sidebar, counts the chats that need you.
+
+### Find, rename, download, delete
+
+- **Search conversations** (Ctrl+Shift+F, ⌘ on a Mac) finds chats.
+- A chat's menu (**⋯**) has **Rename**, **Download**, which saves it as a Markdown file, and **Delete**.
+- **Select chats**, above **New chat**, deletes several.
+- The button at the foot of the list folds it to a rail. On a phone the list opens over the page.
+
+### Save a chat to a library
+
+**Save**, at the top right of an open chat, writes a copy to `chat-sessions/` in a library you choose.
+
+The dialog says who can read it there: in My library only you; in the shared library everyone who uses the Studio. Saving again replaces the copy; deleting the chat leaves it. You can also ask the assistant to save the chat.
+
+### Who sees your chats
+
+On a Studio you sign in to, your chats are yours alone unless an administrator turns sharing on. Then **My chats** and **All chats** show over the list, and other people's chats are marked **Not your chat**. They open read only: **You can read this chat but not add to it**.
+
+### Messages
+
+- **This chat is no longer on the Studio. Your message is kept in a new chat, without the earlier messages.** The chat was deleted, in another tab say. Your message waits in a new chat with **Retry**.
+- **This chat is no longer on the Studio.** It was deleted; nothing more can be done with it.
+
+## Ask for files and reports
+
+The assistant writes files into your libraries, moves and deletes them, and starts work on your clusters, each when you ask.
+
+### Write a file
+
+Ask for a note, a script, a PDF or Word report, or a table as an Excel workbook. The assistant writes the file, indexes it and links it. It replaces a file that exists only when you say so.
+
+- **Reports.** Ask for a cover page, landscape pages, a font, margins, page breaks, or a line at the top or bottom of every page. Images from the library go where the report names them.
+- **Several formats.** Ask for Markdown, PDF and Word together: it writes the Markdown once and makes the others from it. Ask for a change and it remakes them.
+- Slides are not made. Ask for a PDF or Word document with a heading per slide.
+
+### Where it writes
+
+On a Studio with My library, the assistant writes to the library you name ("save it to my library", or a path that starts with its name).
+
+When you name none, it uses the library the chat has been working in, or asks **Where should this be saved?** with a button for each place. It writes to the shared library only when you ask for it there. In a bucket, it writes with your own ACTIVATE sign-in.
+
+### Move, copy and delete
+
+- Moves, renames and copies inside one library run at once and never replace a file.
+- A delete asks first and cannot be undone. Only files are deleted, never folders.
+- Copying to another library or system is a transfer: the chat shows the plan, the transfer then shows on **Transfers**, and a note in the chat says how it ended.
+
+### Run work
+
+- Ask to run a workflow on a cluster. The assistant follows the run and explains a failure. A side view shows the run's form, its jobs and each step's log.
+- Ask to see your sessions or desktop. Each comes back as a card that opens it.
+- Ask what storage you have, or to start, stop or destroy a cluster, or to cancel a run.
+
+### Approvals
+
+Each change on the platform, and each transfer, shows the exact call and waits for **Yes, allow this call** or **No, deny this call**. Only the person who asked can answer, and it runs with their own sign-in. A request left for 30 minutes expires. Switch kinds of tools off under **+**, **Tools**.
+
 # Files and libraries
 
 ## Library
@@ -399,218 +627,43 @@ A cloud cluster's home is on its own disks, and can be lost when its nodes are r
 
 On your own computer, the page also suggests folders to add, such as Documents, Desktop and Downloads.
 
+# If something goes wrong
+
+## When piko does not answer
+
+Each line below is what a piko chat says, and what to do. piko's sign-in on a cluster has its own page, **Sign piko in on a machine**.
+
+### piko is not there or cannot start
+
+- **piko is not installed**, or piko is not on this computer any more: press **Install piko** in the notice. To go on without piko, choose **Studio** at the top right.
+- **pw** named with its path and what is wrong with it, such as too old: where the Studio installed it, **Settings**, **piko** mends it with **Update**, or **Remove piko** and install it again. A pw you installed yourself is left to you.
+- piko cannot use your endpoint here: the line says why, such as an administrator turned it off, or the Studio runs as a system account or in a container. Use the Studio instead.
+- **piko is starting**: a message on a Studio of your own waits up to 45 seconds for piko to start, then goes once. **Do not send** ends the wait and puts the message back in the box.
+
+### piko does not answer
+
+- While piko on this computer does not answer, as when the computer is loaded or has woken from sleep, each message says so, with **Retry**. The menu greys piko out and asks again every few seconds; **Check again** asks at once.
+- If piko cannot reach the Studio's tools, the Studio answers that message, and new chats start with the Studio for the next ten minutes.
+- If the machine drops the connection, the Studio tries again for about ten seconds, then says your message was not sent. **Details of the message that was not sent** has what `ssh` said.
+
+### A message or reply that did not finish
+
+- **Not sent. Retry sends it at the end of this session.** The message did not reach piko. **Retry** sends it after the running turn; **Dismiss** puts it away.
+- **Stopped.** under a message: you stopped the turn before piko's first word. Send the message again to have piko answer it.
+- piko stopped during a reply (it was upgraded, or the computer restarted): a line says why the reply did not finish, with **Retry**, which sends the message once.
+- **The endpoint cannot be reached. piko tries again by itself. Stop ends the turn.** Wait, or press **Stop**.
+
+### Your endpoint and its models
+
+- A key your endpoint refused shows in a notice above the message box. It opens **Settings**, **Accounts**: put the right key there, and piko is given it as you save. **Give it the key again** does so where piko lost it. **Retry** sends the refused message once.
+- A model marked **not offered now**: the endpoint no longer lists it. **Pick another model**, then **Retry**.
+
+### Another piko, another platform
+
+- A note that another piko has the session open on that host: run `pw code daemon status` there to name it, and `pw code daemon stop` to close it when no turn of yours runs there. The chat goes on from your next message.
+- piko on a different ACTIVATE platform from the Studio's: the menu and the chat name both. On your own computer the Studio runs a piko of its own beside yours, with nothing to press. Elsewhere, press **Restart piko on** and the Studio's platform. It says how many sessions would end and asks first.
+
 # Basics
-
-## Assistant
-
-Ask in plain language. The assistant searches your libraries, reads the files that matter, and links each source; a link opens the file in the Library, in the library it came from. A file a reply only names, such as `reports/plan.docx` or its full path, opens the same way when it is in one of your libraries. Conversations are kept in the Studio. A chat goes into a library only when you save it, and is then searchable like any other file.
-
-Equations in an answer are typeset, whether the model writes them as `\( \)` and `\[ \]`, `$$ $$`, or single dollars such as `$x^2$`. Prices such as $5 and $10, shell variables such as `$HOME`, and code are left as written. A formula that cannot be read shows its source, dimmed; hold the pointer over it for the reason. A saved chat, and any Markdown file in the Library, shows its equations too.
-
-An image in an answer, a task's text or a Markdown file whose address is the Studio's own, written out or relative (`/api/…`, `pic.png`), reads **[Image blocked: …]** and is not asked for, whether the Studio or piko answers. A picture or page of a library file the assistant shows, and a live viewer such as a 3D model, still show.
-
-A picture, page or 3D model of a file in any of your libraries shows from the library the file is in, and its link, which names a library other than the main one, opens it there, whether the Studio or piko answers. Where two libraries the chat searches have a file at the same path, the assistant asks which one. In a chat from before, a picture whose address names no library shows the main library's copy where the main library has the file, and otherwise the copy in the one library the chat searches that has that path, or a line where more than one has it. Where a picture cannot show, a line in its place says why: the file is no longer in the library, more than one library has a file at that path (its link opens the one meant), its library cannot be reached right now, it was not found and one of the chat's libraries cannot be reached, or it is in a library you cannot open here. A library whose host is slow does not hold up a file another library has: it gets a moment more to answer, then the file is shown.
-
-### Start a chat
-
-**New chat** opens an empty one; the starters under the box are examples to click.
-
-- **+**, then **Add files**, attaches files or images. They are kept under `uploads/chat` and indexed: on a Studio you sign in to, in your My library, written as you and read by you alone; elsewhere in the main library. Without a My library there, add one first (the arrow beside **+ Add**, then **Add a library…**); an administrator with none attaches in the main library, where everyone who signs in reads it. **Attachments**, in the chat list, lists what was attached.
-- **@** points at a library file. The list starts at the top folder of the chat's library and narrows as you type; choosing a file writes `@[path]`, and the assistant gets its text with your question.
-- **+**, then **Tools**, switches kinds of tools on or off: the knowledge base, platform workflows, platform changes, agents, editing the library, transfers, extensions, and each attached MCP server. A dot on **+** means something is off. The choice is kept in this browser. Without ACTIVATE the platform switches are not shown.
-- **Scope**, at the top right, chooses which libraries the chat searches, and limits answers to the labels you choose. It starts at **All libraries**; at least one stays ticked. The libraries you tick are a limit for every tool in the chat, also in a piko chat: the assistant searches, reads and lists only those, and a step that asks for another library says it was not searched. Each search step says how many libraries it searched.
-- **Persona**, at the top right, gives the conversation a standing way of working; see **Agents**.
-- **Allocation**, beside a model your organization shares, is what it bills, with what that has spent; you can choose another.
-- **Effort**, beside the model, sets how long the model reasons before it answers. **Default** leaves it to the model; **Low**, **Medium**, **High**, **Extra high** and **Max** ask for less or more. Each conversation keeps its own, and a new chat starts with the last one you chose. A model without the setting answers as always. In a piko chat it is piko's own, from **Low** to **Max**, starting at piko's default: **High** unless that machine sets another.
-
-What answers a chat, piko or the Studio, and how to switch between them is under **Choose what answers: piko or the Studio**, after this page.
-
-### Use URSA
-
-URSA plans scientific work, writes and runs code, and proposes and tests explanations. It is a preview, off until you switch it on, and it writes files and runs commands on this computer without asking first. Those commands run as the Studio's own account, so where people sign in only the person the Studio runs as (who launched it) can use URSA, and the files it makes are in the shared library, where everyone reads them.
-
-1. Install it: run the two commands that **Settings**, **Feature previews**, **URSA in chat** shows. It needs Python 3.11 or newer, and on Linux the `bubblewrap` package to run commands. The code it writes runs in the same Python, so install what that code should have there too, such as `numpy` and `matplotlib`.
-2. Switch on **URSA in chat**, press **Save settings**, then **Check**.
-3. In a chat, press the button at the top right and choose **URSA**.
-4. Under the message box, choose the model and, beside it, the agent: plain chat, which it starts with, **Execute** (writes and runs code until its own review passes), **Plan and execute**, **Research** (also searches the web, arXiv and OSTI), **Hypothesize** or **Hypothesis symposium**. Then ask. The chat keeps its agent; change it between messages, and the next message uses it.
-
-URSA searches and reads the libraries the chat's **Scope** chooses, with the Studio's tools. Each tool it calls shows as it runs. Its answer comes whole at the end, with links to the files it made, which are in the `ursa` folder of **My library**. **Stop** ends the run. The next message goes on in the same folder, and you can switch to the Studio or piko and back as in any chat.
-
-### Type / for commands
-
-**/** lists what the chat can run, and narrows as you type.
-
-- With the Studio answering: skills, tools, personas, and `/help`, which lists them all.
-- With piko: piko's own commands, and the skills, custom commands and prompts of the session's folder. In a new chat they are those of the machine and folder chosen over the box.
-- Some piko commands are not sent from here: those that work only in a terminal, and those that manage the session (rename, fork, archive, resume, remote control), which the Code page's menu has. A line piko does not know comes back to the box with the reason.
-
-### The chat list
-
-- Each chat shows its state: a spinning ring while a reply is written or its session works, an amber dot with **Waiting on you**, a blue dot with **New reply** or **New note**, a green dot while its piko session is idle, and a gray dot when that session has ended. A piko chat names the machine its session is on, with the machine's icon. Chats that are working or waiting are first, under **Active**. **Assistant** in the menu counts the chats that need you.
-- On a Studio people sign in to, your chats are yours alone unless an administrator turns sharing on. Where it is on, **My chats** and **All chats** show over the list, and **All chats** lists everyone's, with a mark, **Not your chat**, on other people's. Others open a chat read only: its message box says **You can read this chat but not add to it**, and its menu has only **Download**. Only its owner sends to it, renames or deletes it. They read yours too, with what its answers quote from your own libraries, except a chat that continues a piko session on another of your machines.
-- The chats are kept in one file beside the index, `conversations.json`. Where the Studio finds it but cannot read it (its permissions, another owner, a disk error, or a file that is not JSON), it never writes over it: before the next chat is saved the file is moved into the folder `conversations.json.unread` beside it, readable by the Studio's account alone, and the log names it and says why. **Notices** says it too: to administrators with the file, why, where it is kept and what to do, and to everyone else in one sentence, that the chats from before could not be read and come back once an administrator puts it right. New chats are saved as usual, and the earlier ones come back by themselves once that file can be read (its permissions put right, say), after a restart too; a chat that went on meanwhile gets its earlier messages back, and a chat someone else began meanwhile stays theirs. Where it cannot be moved, nothing is saved over it, and the chats begun meanwhile are kept only until the Studio stops.
-- On a Studio people sign in to, a message sent to a chat that is no longer there (deleted in another tab, say) is not lost: a new chat of yours opens with it, not sent, with **Retry**, and a notice says **This chat is no longer on the Studio. Your message is kept in a new chat, without the earlier messages.** The new chat holds only that message, with any you queued while a reply was written, and the files with them that you may still open; the message says which files are not there. The new chat is titled from its first message, as a new chat is, and is answered by what answered the chat you sent to (piko or the Studio), so **Retry** there sends it without choosing anything first; where that one is not for you, it is answered as a new chat of yours would be, and a piko chat starts a new session on the model a new piko chat of yours starts with. Another message, or **Retry**, from the page you were on goes to the same new chat, each message once, also one sent while piko works, and none of them reaches piko; each shows there, not sent, as it is kept. While the Studio cannot save its chats (see above), the notice says the new chat is kept only until the Studio stops. A chat that is not there, opened at its address, renamed or downloaded from a list shown before it went, says **This chat is no longer on the Studio.**, the same for a chat of someone else's.
-- Where signing in is optional, you sign in before your first chat: a notice at the top of the chat says **Sign in to chat**, with **Sign in**, and what you wrote is still in the box after.
-- **Search conversations** (⌘/Ctrl+Shift+F) finds chats. **Select chats**, above New chat, deletes several.
-- A chat's menu has **Rename**, **Download** (a Markdown file; a notice says where it went) and **Delete**.
-- **Save**, at the top right of an open chat, writes a copy to `chat-sessions/` in a library you choose: My library, where only you read it (the default), the shared main library, which everyone who uses the Studio can read, or another library you may write in. Each choice says who can read the copy there. Saving again replaces the copy, except in the main library when you are not one of its administrators, where the first copy stays; deleting the chat leaves it. You can also ask the assistant to save or remember a chat, and name the library; it saves to My library unless you ask for another, and to the shared library only when you ask for it there. A download or a saved copy holds what was said: a message sent again at the end of the chat is in it once, where it was sent, a message put away with **Dismiss** is left out, and one that was never sent is headed **User (not sent)**.
-- The button at the foot of the list folds it to a rail of marks. The arrow keys, Home and End move between them. On a phone, and on a touch screen such as an iPad where the chat would be too narrow beside it, the list opens over the page from the button at the top left of the chat, as the Code page's **Sessions** list does.
-- **Model access**, at the foot of the list, opens the settings that say where models come from.
-
-### Ask for files and reports
-
-- **Write a file.** Ask for a note, a script, a PDF or Word report, or a table as an Excel workbook. It writes the file, indexes it and links it, and replaces a file that exists only when you say so. A large file is written in parts.
-- **Reports:** ask for a cover page, landscape, a font, text size, margins, line spacing, page breaks, or a line at the top or bottom of every page. Images from the library are placed where the report names them. Pages are numbered, footnotes are listed under Notes, and tables are fitted to the page. Slides are not made; ask for a PDF or Word document with a heading per slide.
-- **Several formats:** ask for Markdown, PDF and Word together and it writes the Markdown once and makes the others from it. Ask for a change and it edits the Markdown and remakes them in seconds. A PDF or Word document you replaced with your own is left alone. A text file in the library is edited in place too.
-- **Move, rename, copy and delete** in the library. Moves, renames and copies run at once, inside one library, and never replace a file. A delete asks first and cannot be undone; only files are deleted, never folders. Copying or moving to another library or system is a transfer (see **Transfers**).
-- When a reply ends, chips above the box suggest what to do next, and one for each file the reply wrote opens it in the Library.
-
-### Run work from a chat
-
-- Ask to run work on a connected HPC system. The assistant follows the run and explains a failure. A side view shows the run's form, the live graph of its jobs, each step's log, and the web session it opens. **Beside chat** adds a session as a tab there, **Full screen** shows it over the Studio, and **Pop out** opens it in a window.
-- Ask to see your sessions or your desktop. Each comes back as a card that opens it and keeps its state current. The assistant does not see what is on a desktop's screen.
-- Ask what storage you have, or to start, resume, stop or destroy a cluster, cancel a run, launch a Status Monitor, or start piko on a cluster. Each change shows the exact call and waits: **Yes, allow this call** or **No, deny this call**. A request left for 30 minutes expires. Only the person who asked can answer, and it runs with their own sign-in.
-
-### While a reply is written
-
-- A message sent while it runs steers it: the reply takes it in whole at its next step and shows "You added", several in the order sent. One the reply does not take in (sent as its final answer is written, with attachments, or to piko or an outside harness) goes after it, with those sent after it, in their order and with their attachments; piko and an outside harness get them as one message. So does one too long for the model to take in along with the reply so far, and a line says so; if the window is closed or reloaded before the reply ends, the chat keeps it as not sent after the reply, with its **Retry**. If that fails, they go with your next. Where the reply itself fails, nothing goes after it: each message waiting behind it is kept in the chat as not sent, after the failed message, in its order and with its attachments, with its own **Retry**. Neither your next message nor the failed message's **Retry** takes it along. This happens as the reply fails while the chat is open, or when you come back to the chat, and the messages kept stay there when you close the window. The same holds for messages sent while a new chat is made. Escape stops the reply while the chat is shown. A Stop that does not stop the reply (the Studio, piko or an outside harness did not take it) says so, with what refused it: the reply may still be running, and **Stop** stays there to press again. A piko chat on your own endpoint stops the same way. With piko gone from this computer, Stop says so, and that nothing is running. Where the page cannot tell which machine a session is on, Stop is not sent, and the chat says so: open the chat again and press it once more. A Stop that comes just as the reply ends says nothing. **Retry** right after **Stop** waits until the stopped reply has ended, up to the 10 seconds Stop itself waits, and is then answered.
-- Thinking and tool calls stay folded to one line each; click one to open it. Finished calls fold into a row such as "Ran 3 searches, read 2 files". A call still running reads in the present, such as "Searching for pumps" or "Opening plan.pdf"; a file looked for and not shown reads "Looked for plan.pdf". A search says how many libraries it searched: "7 hits, 2 libraries searched" where each of them had hits, or "10 hits in 3 of 10 libraries searched" where only some did. In a piko chat, its calls of the Studio's library tools are named as the Studio names them, such as "Searched for pumps", and a page or picture of a library file is drawn in the same frame as in the Studio's replies. A folder listing's row lists its folders and files, up to 200 and then "and N more", and a search's row lists the files it found, each opening in the viewer (with the searched words in the find bar when found by them). A search's row also has **GUFI command**, the commands it ran, as Search does. Only you see the commands, the listing and the files found.
-- A reply with no answer says why and offers **Retry with** links to the other models. Nothing goes to another model until you click one. A provider that rate limits is retried twice. A message whose reply was cut off offers **Retry**. A reply whose connection to the page drops before it ends is never shown as finished: where the Studio is still writing it, the message says so, and opening the chat again follows it to its end; where it was saved meanwhile, it shows, also where none of it had shown yet (a laptop closed during a long tool run, say); where the Studio cannot be reached, the message says **The connection to the Studio was lost. Open this chat again to see the reply.**; otherwise **Retry** sends the message again. A message the model failed on stays where you typed it, and the messages after it are not sent with it. **Retry** sends it once. Where nothing came after it, it is sent in its place. Where you sent others since, it is sent at the end of the chat, and the chat then shows it there alone, not also where you typed it, as do a download or saved copy of the chat; so does a message whose reply was cut off. One whose failed reply ran a tool stays where you typed it, with what the tool did, and its copy goes at the end. A piko chat moved to the Studio's assistant shows a message piko never got the same way, with **Retry**. A message refused before anything answers it (piko cannot start, an outside harness will not take it, or you need to sign in first) is kept the same way, with any messages it brought: it stays in the chat with **Retry** when you open another chat or close the window, and **Retry** sends it once, to whatever answers the chat then. When you come back to the chat, the message still says why it was refused, in the words it had when you sent it. Where that was piko gone from this computer, **Install piko** is at the top of the chat; **Retry** then sends the message.
-- Ctrl+F (⌘F on a Mac) finds text in the open conversation; Enter and Shift+Enter step through matches, Escape closes the bar.
-- Where the chat is narrow, the buttons at the top right show only icons; hover one for its name.
-
-## Choose what answers: piko or the Studio
-
-The button at the top right of a chat, **piko** or **Studio**, names what answers it. Press it to change that.
-
-- **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs no ACTIVATE account, only a model (see **Accounts**).
-- **piko** is the ACTIVATE agent harness. It answers in a piko session of yours that searches and reads the libraries with the Studio's tools, works in files, and runs the commands you approve. It is the default where the Studio runs under ACTIVATE and piko can be reached. On a Studio several people share, it runs as you once you sign in with ACTIVATE, and works in your own space.
-- **URSA** is an open source agent harness for scientific work, in preview. It is listed once someone switches it on in **Settings**, **Feature previews** (see **Use URSA** under **Assistant**). On a Studio with sign-in, only the person the Studio runs as can choose it.
-
-piko was called pw code before. Its commands in a terminal still start with `pw code`, which every version of pw takes; from pw 8.3.0, `pw piko` does the same.
-
-### About switching
-
-A conversation keeps what answered it last, in any browser, until you switch it. A new chat starts with your last choice in this browser, marked **default** in the menu. With **Engine** set to **The Studio** (**Settings**, **External access**, **What answers in Assistant**), new chats start with the Studio unless you choose piko in the chat's menu where it is listed, and a chat that already has a piko session goes on with piko, through ACTIVATE or your endpoint.
-
-Switching keeps the conversation: piko is given the turns it did not see, and the Studio reads them all. In a chat both have answered, each reply names which one gave it. You cannot switch while a reply is being written.
-
-### Without an ACTIVATE sign-in
-
-- With no other harness switched on, and piko not offered here (see **piko on your computer**), the Studio answers and there is no button.
-- A chat that piko answered keeps the button where piko cannot answer any more, so **Studio** can take it on.
-- Once piko has an endpoint of yours, the menu lists piko too, and it answers only a chat you give it (see **Your own endpoint**).
-
-### With an ACTIVATE sign-in
-
-- The menu always lists piko, greyed out with the reason where it cannot answer.
-- If you are no longer signed in, the Studio answers, with one line under the reply saying why and linking **Settings**, **Accounts**. The chat stays with the Studio until you sign in and switch back.
-
-### Your own endpoint
-
-- **Install and use my endpoint** gives piko your endpoint. Without an ACTIVATE sign-in, once it is done, piko has the open chat, on the model the Studio uses where your endpoint has it, and a chat with messages says so in a line that names the model. **Studio** in the menu takes it back.
-- A chat on the endpoint the Studio gave piko (**Install and use my endpoint**, or **Settings**, **piko**) goes to your endpoint and nowhere else, with or without a sign-in. It has no voice button and no link to piko on the web.
-- A chat on an endpoint you added to piko yourself is answered by your own piko where you are signed in, as before, with **Open in Code** and its web link. Without a sign-in, the Studio's piko for endpoints answers it. That piko is not given your environment, so an endpoint you added with its key in a variable says so and sends nothing: give the key in **Settings**, **piko**, or keep it in a file.
-- A chat stays with the piko it began with, whether you sign in or out later.
-- A model your endpoint no longer lists is marked **not offered now** in the message box, where piko reads the endpoint's list. A reply that fails because the endpoint does not serve its model (as vLLM, Ollama, OpenAI, llama.cpp's server and LiteLLM say it) says so, with what the endpoint answered under **Details**, **Pick another model** above the message box and **Retry** once you pick one; where the model list is fixed, the line says where to change it.
-
-**The key.** Your endpoint's key goes in **Settings**, **Accounts**.
-
-- If your endpoint refuses the key you gave the Studio, the dialog stops there and says so, with **Open Settings, Accounts**. Put the right key there: piko is given it as you save it, with nothing more to press in the dialog, and the chat's model list has it without a restart.
-- In a chat, a key the endpoint refused is said in a line under the reply and in a notice above the message box, which moves the messages up. The notice opens **Settings**, **Accounts**, and stays until the key works.
-- A key piko has lost on the entry the Studio gave it is said in the Studio's words. **Give it the key again**, in the notice, gives it again and checks that your endpoint takes it. Where piko still has an older key than the one saved in Settings (a change that did not reach it), the line says that instead, and the notice gives the saved key the same way.
-- **Retry** in the notice sends the refused message again, once.
-- When the key works, the notice and the model's warnings under **Status** and in the corner go. Once a later reply is answered, the failed reply's line turns quiet.
-- The notice shows for a reply that fails while the chat is open, not again when you come back to the chat.
-- Saving does not wait for piko, even while piko is still taking an earlier change: the newest key you saved is the one piko ends up with, after a restart too. A key or an address saved while the Studio was stopping, before piko had it, is given when the Studio next starts; a start with nothing waiting changes nothing in piko.
-
-### When piko cannot start or is not installed
-
-- Without a sign-in and with pw not on this computer, a message for piko says that piko is not installed, with **Install piko** in a notice at the top of the chat.
-- Without a sign-in, a pw that cannot run here, or one older than the Studio needs, is named with its path and what is wrong. Where the Studio installed it, **Settings**, **piko** mends it (**Update**, or **Remove piko** and install it again); a pw you installed yourself is left as it is.
-- Without a sign-in, where piko cannot use your endpoint on this Studio (an administrator turned it off, the Studio runs as root, as a system account or in a container, or on Windows), a message for piko says why, not that piko needs ACTIVATE.
-- If piko is installed but cannot start on this computer, the **Install and use my endpoint** dialog says why, and **Settings**, **piko** says it too. Where trying again would meet the same, the dialog offers only **Close**. The menu keeps piko, greyed out with why.
-
-### When piko does not answer
-
-- If piko cannot reach the Studio's tools, the Studio answers that message and is the default for the next ten minutes.
-- If piko is down or failing, the chat says so and does not answer another way.
-- If piko on this computer stops answering for a while, as when the computer is loaded or has just woken up, a chat you started with piko, or one that has a piko session, stays with piko. Each message says that piko is not answering, with **Retry**, and goes once when you press it. What a new chat starts with does not change.
-- While piko does not answer, the menu keeps piko, greyed out with why, and the chat asks again every few seconds while it is on screen, so piko is back in the menu within a few seconds of answering. **Retry**, a message, opening the piko menu and **Check again** ask again at once.
-- Where piko did not start, or another machine could not be reached, the Studio asks again by itself after 15 seconds, or after 5 minutes for another machine, where each ask logs in.
-- If the machine drops the connection, the Studio tries again for about ten seconds, then says that your message was not sent, with what `ssh` said under **Details of the message that was not sent**. A message that may have arrived is never sent again by itself, except as below.
-- On a Studio no one signs in to, a message to piko on this computer while piko is not running starts piko, and waits for it up to 45 seconds under **piko is starting**, then goes once; a picture attached meanwhile waits the same way. **Do not send** in that notice, or **Stop**, ends the wait: the message is not sent and comes back to the message box with its pictures. Where piko does not start, the message is not sent, and the chat says so with what to check.
-- A message to piko that has not gone when the page is reloaded or closed comes back to the message box as the chat opens again, with a line that says it was not sent, unless piko took it or the chat shows it as not sent with **Retry**. Until piko answers, a line with its words says what is known: not sent, shown with **Retry** once piko runs; or not known yet whether piko got it, back in the box if piko does not have it. Pictures sent with it are not kept.
-- Where the connection drops before piko answers a message or a steer, the chat sends it again by itself for up to a minute, where piko on that machine takes a send's name (as pw 8.6 does). The repeat gets the answer the first got, also where piko restarted in between, so piko takes the message once and it shows in the chat once.
-- A turn that fails says so once.
-- Once your message shows as sent, the message box is empty, even if its turn fails, and ↑ brings it back. The text stays there only if the message is not shown.
-
-**When piko tries a model again.** One line says so and is replaced at each try, not stacked. On your endpoint it reads **The endpoint cannot be reached. piko tries again by itself. Stop ends the turn.**, with what piko said under it. The words of the reply that came before stay on screen, also on that reply where you stop the turn, and the line goes when the reply comes or the turn ends. How often piko tries again is piko's own.
-
-Where piko itself stopped during its tries (it was stopped, or the computer restarted), nobody tries again. The reply then says **The endpoint could not be reached.**, or on another model that the reply ended while piko was trying the model again, unless the line over the message box already says why the reply did not finish.
-
-### When piko is on another ACTIVATE platform
-
-The Studio sends nothing to piko that runs on a different ACTIVATE platform from its own, or that does not say which; the menu and the chat name both platforms. piko that names no platform is taken to be on the Studio's where pw on that machine is signed in to the Studio's platform only.
-
-On your own computer the Studio then runs a piko of its own beside yours, with nothing to press, and yours stays as it is; a chat whose session was in yours goes on in a new one. A chat that goes on in a new session keeps its title, and one without a title is named after your message, not the earlier messages the new session is given. Where the Studio cannot run its own, and on a cluster, press **Restart piko on** and the Studio's platform, in the chat, to switch it. If sessions are running, it says how many would end and asks first.
-
-### More about piko
-
-When piko on a machine is not signed in to ACTIVATE, see **Sign piko in on a machine**. How a piko chat works, from where it runs to its approvals, is under **A piko chat**.
-
-## A piko chat
-
-- **Where it runs** shows over the message box: the machine and the folder. They start at the machine you chose last in this browser while it takes new sessions, else at the Studio's own, named with **(this Studio)** and listed first, where piko runs as you; and your library's folder, or `~/studio-chat`. Choose others before the first message; after it they stay.
-- **After the first message** the message box keeps the cursor as the session starts, with what you typed meanwhile. A message you sent as the session started goes once and does not come back into the box. Messages you send while the first reply is written reach piko once each, in the order you sent them: those sent before the session's view opened go to the running reply as it opens, ahead of what you send from its box, and one with files goes after the reply, with those sent after it; a message with a picture stays in the box, with a line that says why, until that one has gone. One that piko refuses after you opened another chat is back in that chat's box when you open it again, with a line that says it did not reach piko. Where you clicked elsewhere first, the cursor stays there, and what you typed still goes in the box. Opening another chat from the list takes nothing with it. The words of a new chat's first message that was not sent stay with that chat, with its **Retry** or its **Not sent** card, and **New chat** opens empty; only words that never reached the Studio come back in the New chat box.
-- **From the Library:** right-click a folder or file and choose **New piko chat here** (see **Library**). The machine and folder are set already.
-- **Another folder:** the list shows the folders your own account can read. The session has the Studio's tools as always, and the Studio writes nothing of its own into a folder you chose.
-- **Your libraries:** at the top of the folder list, under **Your libraries**, are the folders of your libraries on the machine you chose: the main library where it is on that machine, My library, the libraries you added on that cluster or host, and folders shared with you there, each by the name you see it by and its path. Pick one to start there. Bucket libraries are not listed, since a bucket has no folder on a machine. The folders are listed while the Studio looks, and the heading is not shown when none of your libraries is on that machine. Enter still uses the folder shown above the list; the up arrow reaches the libraries.
-- **Another machine:** one of yours that is connected to ACTIVATE and takes new sessions from it. The Studio's own machine can be chosen at once; your other machines are listed as ACTIVATE returns them, and until then the list says **Loading clusters…**. If ACTIVATE does not list them, the list says why and has **Retry**; **No clusters** means it listed none that take new sessions. A mark beside it says whether piko there has the Studio's tools, and **Add the Studio's tools to cluster-a** (the machine's name), ticked on your first message, adds them where it can. Its models and its widest permission mode are that machine's own. A persona does not go to another machine. A cluster whose login host already runs a piko of yours that connected to ACTIVATE by itself is listed once, by the cluster's name, and a session there starts in that piko. A chat that started on the cluster before then and finds its session open in that piko moves to it.
-- **Open in another piko:** piko lets one process run a session at a time. Where another piko has the chat's session open on a host the Studio cannot move the chat to, a note above the message box says so, with the commands to run in a terminal on that host: `pw code daemon status` names it and its pid, and `pw code daemon stop` closes it when no turn of yours is running there. The session stays saved, and the chat goes on from your next message. The Studio does not stop anything there for you.
-- **Model:** pick one under the message box. A new chat offers piko's models, starting with the one you chose last, else the one set under **Settings**, **External access**, **piko model**. If there is only one, the chat uses it. If it says "Choose a model to start", choose one with **Select a model** in the message box; its **Choose a model** button opens that list. Models under **Claude Code on** a machine run on its own Claude Code sign-in. If the model piko is set to use is not enabled for you, the chat moves to one that is and says so. A chat the Studio's assistant answered, opened again, goes on with the model of its last reply; where that model is not offered now (your endpoint's address changed, or the model was taken down), one quiet line says so and names the model in the box it goes on with, until you pick a model or the next reply comes. Where the list of models cannot be read for now (your endpoint or the gateway does not answer, or an inference session is not answering), the chat keeps its model: the picker shows it as **not answering now**, a message to it is still sent, and if no answer comes the error names the model, with **Retry**. A model the Studio has not listed since it started cannot be kept that way: the line then says it is not answering now and names the model the chat goes on with. Where a provider refuses the Studio's test request, its models show **[unavailable]** or **[locked]** in the picker until it answers again; a chat on one keeps it.
-- **Permission mode:** beside the effort, before the first message, choose what the agent may do: **Read only**, **Plan**, **Accept edits**, **Auto** or **Bypass permissions**. A new chat starts at **Auto**, or at the widest mode below it the machine takes, such as **Accept edits** where its ceiling is accept-edits. Where an administrator chose a mode under **Settings**, **External access**, **piko permissions**, a new chat starts there instead, still within the machine's ceiling. It never starts at **Bypass permissions**; pick it yourself where the machine allows it. The list offers only the modes the chosen machine's piko takes, up to its remote permission ceiling, which `pw code daemon status` names; **Plan** shows unavailable, with why, where the machine rules it out. Once the chat has a session, the picker in its message box changes the mode of the running session, as piko allows.
-- **Images:** paste one, drop it on the chat or add it with **+**, and piko's model sees it; a large picture is scaled down to fit. A message with a picture shows in the chat as you send it, and the line over the message box says **Uploading the image** until the picture is there and the message has gone to piko. Where the picture does not upload, the message is not sent: its words and picture are back in the box, with a line that says why. Files attached to the first message go too: a picture as a picture, any other file by its place in the library. Click a picture in the chat to see it larger.
-- **Tokens:** the status panel's **Tokens** card shows what the session has used, as piko in a terminal counts it: the context in use against the model's window, and the input and output tokens of the session, its main conversation and each subagent. It updates as each reply is written. A session that ran before the Studio opened shows its totals at once, and its context at once where piko on its machine reports it, else after its next reply. piko does not report cache reads and writes, so the card has none. On a phone, the chip after the folder over the message box opens the same counts. A session on the Code page shows them too.
-- **Approvals:** when piko asks to run a command, a bar over the message box shows it with **Allow** and **Deny**. A plan shows with **Approve** and **Reject**; what you type under it goes back with **Reject**. Hidden characters in it show as marks, and the bar counts them. You can also answer in piko on the web, and the bar leaves when either answers. Escape interrupts the turn. A turn runs on when the page reloads.
-- **While it works:** a message you send steers the turn. It waits over the message box with **reaches the agent after its current step**, and **Send now** there has piko read it at once, as Ctrl+Enter does in piko in a terminal: a reply being written is cut short and asked again with your message, a running shell command or subagent moves to the background, and any other step finishes first. **Edit** takes it back until piko reads it. Where piko on the machine is too old for Send now, pressing it says so, and it is not offered there again until the page reloads; the message is read after the current step all the same. One sent while a new chat's session is being made waits until the session is there. Each message a turn read is kept in the chat after the turn's first one and before its reply, so a chat saved to a library, exported, searched or continued with the Studio's assistant has it; a chat from v1.236 or before gets them when it is opened. **/accounts** opens the AI accounts piko can use on that machine, with their usage, where you can switch.
-- **Stopped before piko's first word:** the message stays in the chat once, with **Stopped.** under it, in every window that has the chat open and when you open the chat again. It does not come back into the message box; send it again to have piko answer it. A message with a picture or a long paste, or one in a session not opened from a chat, comes back into the box as before; one the chat did not keep that way comes back once the chat has been checked, within a few seconds.
-- **Not sent:** a message that did not reach piko, and that you sent others after, shows over the message box in the open chat, without opening it again, with its words, the names of its files, and **Not sent. Retry sends it at the end of this session.** **Retry** sends it to the session after a turn that is running, and it goes from the list: words alone go as the message box sends them, and a message with files goes the way the chat sends one, with its files. **Dismiss** puts it away without sending it. The chat keeps that, so it stays away in every browser, and the message stays in the chat's history.
-- **piko ended mid-reply:** where piko stopped during a reply (it was stopped or upgraded, or the computer restarted), the chat no longer shows the reply as still being written: it shows what piko kept of the turn. Where piko kept nothing of your message, it shows on the **Not sent** card, with why the reply did not finish. Where piko kept the message, a line over the message box says why the reply did not finish, with **Retry**, which sends the message again once; the line goes once another message follows. A message you sent during that reply that piko never kept (one it took to steer the reply, or one waiting for the reply to finish) shows on its own **Not sent** card after that turn, also where you had left the chat or closed the page meanwhile; it shows once you open the chat again if piko could not be asked as the reply ended. **Retry** sends its words at the end of the session; where the message had a picture, the card says the Studio did not keep it and that **Retry** sends the words without it. A message that waited behind a first message that failed shows on a **Not sent** card too, and that message's **Retry** does not take it along.
-- **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE to follow or continue it there. **Open in Code**, in that menu, in the chat's own menu and beside the button where there is room, opens it on the Code page, where the Studio knows the session's machine.
-- **The Studio's tools:** piko searches with the index, reads files, writes reports and other files into the library, applies labels, runs workflows, and starts delegated work. Tools that only read, and delegating, run without asking; those that write ask first, and kinds you switched off under **+**, **Tools** stay off. The menu says whether the session has them. Deletes, cluster changes and transfers stay with the Studio.
-- **Instructions:** in a folder of the Studio's, such as My library, the Studio keeps a section in that folder's `AGENTS.md` that tells piko to search with the index first. Your own text in the file stays.
-
-## Sign piko in on a machine
-
-**When piko on a machine is not signed in to ACTIVATE.** piko on a cluster reaches its models through ACTIVATE with the pw CLI's sign-in on that machine. A machine whose piko is not signed in, or whose sign-in expired or was revoked, is marked **!** in the machine list, with **piko not signed in to ACTIVATE**, and listed under **piko sign-in to ACTIVATE** in the status panel's **Connections**. Choose it for a new chat and the sign-in shows over the message box. A message is held until piko is signed in, with your words kept in the box; sending again checks once more. Where the Studio cannot reach the machine, it says that instead.
-
-When you sign in to ACTIVATE in the Studio with a code, and piko on the Studio's own machine is not signed in, that follows in the same place as **Step 2 of 2**. **Not now** leaves it for later.
-
-Press **Sign piko in on** and the machine's name. The Studio shows a link and a code: press **Open** (or **Copy code** and open the link yourself), sign in to ACTIVATE in your browser as yourself if asked, and approve the code. The Studio then checks that the sign-in is yours, has the sessions you already have open there use it, and marks the machine signed in. Until you approve, nothing is saved; **Cancel** ends the sign-in, and a code nobody approves expires after about fifteen minutes (start again for a new one). One sign-in runs at a time for you and a machine; another tab of the Studio, or the page after a reload, shows the same one with its code.
-
-The sign-in is the pw CLI's own, saved on that machine in your home folder, in `~/.config/pw/credentials`, readable only by your account there (mode 600), and also by root and anyone with sudo on that machine. It renews itself while it is used, and lapses after 30 days unused, or 90 days at most; sign in again then. Nothing of the Studio's own sign-in goes to the machine. ACTIVATE is to sign piko in on cloud clusters itself, as it does for workspaces; once it does, this step will not be needed.
-
-To sign it in by hand instead (under **Or sign it in by hand**):
-
-1. Open a terminal on that machine.
-2. Run `pw auth` with this Studio's ACTIVATE host, as the steps name it (for example `pw auth platform.example`), and enter the code it shows in a browser. Or save an API key instead: run `pw auth --with-api-key` and paste the key.
-3. Press **Check again**.
-
-piko there uses that sign-in from then on: a session it starts afterwards has it with nothing restarted, and **Check again** has the chat's session on the Studio's own machine read it too. If a session already open there still cannot reach a model, run `pw code daemon stop` there while no reply is running, then send again: piko starts again with the sign-in. A reply that fails for want of a sign-in shows the same steps in its place, with what piko said under the reply's details. A reply stopped in the session's own view, in piko on the web, says **Stopped.**
-
-## piko on your computer
-
-On a Studio of your own, run as your own account, the Studio can install piko for you. It is not offered on a Studio people sign in to, nor where an administrator turned it off.
-
-- **Install.** Choose **piko** at the top right of a chat, or **Use piko** in **Getting started**, and press **Install**. The Studio downloads pw, which carries piko, from your ACTIVATE platform, and checks it against the platform's signed list before it runs anything. It goes in `~/.local/bin`, with piko beside it. **Also use piko in a terminal** adds one line to your shell's start file; without the tick, nothing of your shell is changed. Nothing is installed until you press. If the platform cannot be reached, the dialog says so with the name it tried, such as "activate.parallel.works could not be reached. Check the connection.", with what the network said under **Details**, and **Try again** looks again.
-- **Use with your endpoint.** Without an ACTIVATE sign-in, **Install and use my endpoint** gives piko the model endpoint the Studio already uses. piko then sends those chats to that endpoint and nowhere else. With an ACTIVATE sign-in, piko answers with ACTIVATE's models; a chat on the endpoint the Studio gave piko still goes only to that endpoint.
-- **Update.** **Settings**, **piko** names a newer pw when there is one. **Update** never cuts a reply short: while one runs, it offers to wait for it.
-- **Remove.** **Remove piko**, in the same place, takes away the pw the Studio installed, the piko beside it and the line it added to your shell's start file, if it added one. Your sessions stay saved, and the page says what it took until piko is installed again. Before you remove it, the dialog says that reaching clusters and signing in to ACTIVATE stop working here only where this Studio is signed in to ACTIVATE or has a cluster through that pw. Once piko is not installed, **Settings**, **piko** says what it answers with once it is: with an ACTIVATE sign-in, ACTIVATE's models or an endpoint you give it; without one, an endpoint you give it, or ACTIVATE's models after you sign in under **Settings**, **Accounts**.
-- **After piko is gone.** A piko chat on this computer whose piko no longer answers, after **Remove piko** or after pw was deleted outside the Studio, says in one line that piko is not on this computer any more, with **Install piko** where the Studio can install it. A piko that still answers, such as one started from a terminal with a pw the Studio does not find, goes on as before. A chat open as piko goes shows that line as soon as the Studio learns it, without your leaving the window, a chat on your ACTIVATE account as well as one on your own endpoint: the first message you send after pw went is refused with that line and **Install piko**, and with no note on the Studio's tools. A message piko never got stays in the box as you sent it. Pictures that went with it, or were waiting in the box, are shown under the line, kept to go with the message, and are back in the box once piko is installed: send it again then, and piko gets it once, with its pictures. A picture taken out with its **×** under the line is not kept. The chat does not try to reconnect, and what you type stays in the box; sending checks once more whether piko answers. Once piko is installed again, the same chat goes on, with no restart of the Studio; when the install dialog closes, the chat's box has the focus again, so Enter sends what is in it. To go on without piko, choose **Studio** in the chat's menu at the top right: the Studio answers that chat from your next message. On Windows, where pw is in its folder but this Studio does not run it yet, the line offers **Choose it in Settings** in place of **Install piko**. Where pw is found but will not start, the line stays, alone, until pw changes, you send, or you open the chat again. Where an administrator turned the offer off, the line has no **Install piko**, and the menu still offers **Studio**.
-- **In a terminal.** piko in a terminal can also read web pages without asking. In the Studio, a chat on your endpoint cannot; commands it runs still ask first, except in the Auto and Bypass modes.
-
-On Windows, where pw is not on this computer, the step is **Install pw yourself**: it gives one Windows PowerShell command to paste. Where your ACTIVATE platform has pw v8.6.0 or newer, the command runs the platform's own installer for Windows (`irm https://<platform>/cli/install.ps1 | iex`). On an older platform it downloads pw from the platform, keeps it only where it matches the platform's signed list, and adds its folder to your own Path. piko on Windows needs bash, which comes with Git for Windows. Then sign in with ACTIVATE.
 
 ## Search
 
@@ -862,13 +915,20 @@ To use a voice service on another computer, set **Voice service address** to the
 
 ## Old text still to place
 
+### Use URSA
+
+URSA plans scientific work, writes and runs code, and proposes and tests explanations. It is a preview, off until you switch it on, and it writes files and runs commands on this computer without asking first. Those commands run as the Studio's own account, so where people sign in only the person the Studio runs as (who launched it) can use URSA, and the files it makes are in the shared library, where everyone reads them.
+
+1. Install it: run the two commands that **Settings**, **Feature previews**, **URSA in chat** shows. It needs Python 3.11 or newer, and on Linux the `bubblewrap` package to run commands. The code it writes runs in the same Python, so install what that code should have there too, such as `numpy` and `matplotlib`.
+2. Switch on **URSA in chat**, press **Save settings**, then **Check**.
+3. In a chat, press the button at the top right and choose **URSA**.
+4. Under the message box, choose the model and, beside it, the agent: plain chat, which it starts with, **Execute** (writes and runs code until its own review passes), **Plan and execute**, **Research** (also searches the web, arXiv and OSTI), **Hypothesize** or **Hypothesis symposium**. Then ask. The chat keeps its agent; change it between messages, and the next message uses it.
+
+URSA searches and reads the libraries the chat's **Scope** chooses, with the Studio's tools. Each tool it calls shows as it runs. Its answer comes whole at the end, with links to the files it made, which are in the `ursa` folder of **My library**. **Stop** ends the run. The next message goes on in the same folder, and you can switch to the Studio or piko and back as in any chat.
+
 A name too long for the tree shows whole when the pointer rests on it or the arrow keys reach it. Drag the edge between the tree and the file to widen the tree, or double-click it to fit the widest name. Tab reaches the tree: the arrow keys move between rows and open and close folders, and Enter opens.
 
 - **Edit**, in the viewer's header, changes a text file up to 1 MB in an editor with line numbers and colors for the file's kind (Markdown, JSON, YAML, Python, shell, Go, JavaScript, TypeScript, HTML, CSS, SQL, TOML, INI). On a Mac, Cmd for Ctrl: **Ctrl+S** saves and keeps editing, **Ctrl+F** or **Find** opens find and replace (Enter goes to the next match), **Ctrl+Z** undoes and **Ctrl+Shift+Z** redoes. **Wrap** turns line wrapping on or off; it starts on for Markdown and plain text. Leaving with unsaved changes asks first. A save never writes over a change made since you opened the file: the Studio offers **Keep theirs**, **Save mine as a copy**, **Overwrite** or **Keep editing**.
-
-<!-- ai -->- **New piko chat here**, on a right-click of a folder, file or library, opens a new piko chat whose session works in that folder, as you, on the machine that holds it. On a file it uses the file's folder and puts a link to the file in the message. Nothing starts until you send, and the choice is for that chat alone. It shows to people with ACTIVATE. Where a chat cannot start there, it is greyed out and says why, such as a bucket, a folder you cannot write in, or a machine with no piko connected; it is never started elsewhere instead. Where piko stops answering, the menu says so within seconds of being opened again, and offers it again once it answers. **Add to chat** puts the file in the chat you have open as a link, or a folder's path, with the library's name.<!-- /ai -->
-
-<!-- ai -->- **Where the assistant writes** on a Studio with My library: the library you name ("save it to my library", or a path that starts with its name, such as `My library/notes/plan.md`). When you name none, it uses the library the chat has been working in, or asks **Where should this be saved?** with a button for each place. A file the assistant may not change is refused with the reason. A delete shows the files and waits for **Yes, allow this call**.<!-- /ai -->
 
 ### View files
 
@@ -883,8 +943,6 @@ A name too long for the tree shows whole when the pointer rests on it or the arr
 - **Details**, in the status panel, describes what you last clicked: size, files, latest change, kinds, labels, and the library it comes from.
 
 On a Studio people sign in to, each library's card under **Settings**, **Indexing**, **Libraries** has **Access**, which says who can open the library and who changes its files. The Library's picker says the same under each library's name. For the shared library its administrators choose **Who may change files** there: **Everyone who signs in** (the default: add, edit, rename, move, label and delete), **Everyone adds; administrators change** (others only add new files and folders), or **Administrators only** (read only for others). Files a person adds or changes are written by the Studio's account and everyone who signs in can read them. Each change is recorded in the app log with the account that made it. For My library, and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library.
-
-- **Gone with a cluster.** piko keeps its sessions under home, so a cloud cluster whose home was lost has none of them, nor the folders they worked in. The Studio remembers the sessions and folders it opened, and names what is gone in one line rather than an empty list. A chat whose session is gone says so when you open it, and your next message starts a new session with its earlier messages, in the same folder, or in your own when that is gone too. Where piko has the session again by then (its home put back), the chat goes on in it. A folder you chose that is gone is named, and nothing is made in its place. The Code page names sessions the Studio opened that the cluster no longer has, and the folder picker says when a folder is gone. A library whose folder or index is gone says so on its card, with Rebuild or Remove.
 
 #### Who can open it (Preview)
 
@@ -938,10 +996,6 @@ A change of someone's groups on the cluster reaches what they open in the Studio
 
 Groups are ACTIVATE groups, and they hold people, not other groups. Where one group should read a folder and only part of it should go to fewer people, use a folder below with another group on it: for example, **lab** reads `Projects`, and `Projects/Budget` is closed to all but **finance**.
 
-<!-- ai -->### Ask the assistant for one
-
-Ask for a transfer, such as "copy the reports/2026 folder from the library to my cluster". The chat shows the plan and waits for **Yes, allow this call**; **No** cancels it. The transfer is then listed here, and a note in the chat says how it ended. The assistant can report on transfers and cancel one, which asks first. With sign-in off it can propose a saved location, tested before it is saved. Switch these tools off in the chat's Tools menu.<!-- /ai -->
-
 Drag files or folders onto the tree in the **Library**, or use **+ Add**, which also takes a web address to save a page or PDF. On a Studio you sign in to, you can add, edit, rename, move, label and delete files in the main library, unless its administrators limit you to adding or to reading. What you write there is written by the Studio's own account, and everyone who uses the Studio can read and change it, so keep private files in My library. Where you may only add, a name already taken is refused, never replaced. New material in the main library is searchable in about a second. Files copied in outside Studio are picked up within minutes by the background sync, or at once with **Sync now**, at the bottom of the navigation, for those who may change the main library.
 
 - **A folder on a network share** (SMB, NFS, AFP or WebDAV, or an sshfs or rclone mount) is indexed like any other folder: names first, then text and meaning. Each document is copied to this computer in one read from start to end, then read and the copy removed, since a reader that jumps around in a file waits on the network at every jump. A large share takes a while; the card shows how far it has got.
@@ -949,7 +1003,5 @@ Drag files or folders onto the tree in the **Library**, or use **+ Add**, which 
 - **A cloud storage folder** (OneDrive, Google Drive, Dropbox or Box on a Mac, in `~/Library/CloudStorage`) is offered among the suggested folders. Every file is indexed by name; text is read from the files already on the computer, and the card counts those kept online only. Its card always has **Download and read them**, which downloads and reads them at every pass, and **Stop downloading**. A file you open later is read at the next **Rebuild**.
 
 - **Documents that could not be read** are counted on the card. Click the line to see each one and why, such as password protected, no permission to open it, or could not be downloaded from the provider. The index log names them all; on a Studio with sign-in, its administrators read it. Documents read whose text did not reach the index get one line on the card; the index log says why, and **Rebuild** reads them again.
-
-<!-- ai -->- The assistant's file tools work there too, as you, within the chat's scope: writing, editing, moving, copying and deleting files, and saving a chat to it.<!-- /ai -->
 
 <!-- kbLabel -->

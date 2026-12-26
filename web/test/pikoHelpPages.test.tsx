@@ -53,7 +53,7 @@ describe('piko in Help', () => {
     // The configuration is cached from the last test; ask for it again.
     window.dispatchEvent(new Event('ade:config-changed'))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull())
-    for (const p of [CHOOSE_HELP_PAGE, ...PAGES]) expect(screen.queryByRole('button', { name: p })).toBeNull()
+    for (const p of [CHOOSE_HELP_PAGE, ...PAGES, 'The chat list', 'Ask for files and reports', 'When piko does not answer']) expect(screen.queryByRole('button', { name: p })).toBeNull()
   })
 
   // A chat's note on what answered it links "About switching" to Assistant's

@@ -123,7 +123,7 @@ const pageAsked = (slug: string) =>
 
 /** The guide's pages about pages AI features off removes. */
 // The pages a chat needs; what answers it and piko's own were part of Assistant's.
-export const AI_HELP_PAGES = [ASSISTANT, CHOOSE_HELP_PAGE, 'A piko chat', 'Sign piko in on a machine', 'Agents']
+export const AI_HELP_PAGES = [ASSISTANT, CHOOSE_HELP_PAGE, 'A piko chat', 'Sign piko in on a machine', 'The chat list', 'Ask for files and reports', 'When piko does not answer', 'Agents']
 /** The guide's page about the Transfers page, shown where the server has it. */
 export const TRANSFERS_HELP_PAGE = 'Transfers'
 
