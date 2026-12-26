@@ -672,6 +672,59 @@ PROVENANCE_PREFIX = '<!-- extracted by downmark '
 STAMP_PREFIX = '<!-- studio source '
 
 
+def _entry_encoding(head: bytes) -> tuple[str, int, int]:
+    """The encoding and text length an entry's stamp line names ('' and 0
+    for a plain entry), and where that line ends. The Go server writes the
+    text after the line brotli-compressed when that saves space; the line
+    itself stays plain (cacheentry.go)."""
+    nl = head.find(b'\n')
+    line = head[:nl if 0 <= nl <= 512 else 0].decode('utf-8', 'replace')
+    at = line.find(STAMP_PREFIX)
+    end = line.find(' -->', at) if at >= 0 else -1
+    f = line[at + len(STAMP_PREFIX):end].split() if end >= 0 else []
+    if len(f) == 6 and f[5].isdigit():
+        return f[4], int(f[5]), nl
+    return '', 0, nl
+
+
+def _plain_line(line: str) -> str:
+    """An encoded entry's first line without the encoding and length."""
+    at = line.find(STAMP_PREFIX) + len(STAMP_PREFIX)
+    end = line.find(' -->', at)
+    return line[:at] + ' '.join(line[at:end].split()[:4]) + line[end:]
+
+
+def read_entry(cache_file: Path) -> str:
+    """A cache entry's text, its newlines read as read_text reads them.
+    Raises OSError for one this Python cannot decode: a compressed entry
+    where the brotli module is not installed, or an encoding it does not
+    know. Such an entry stays as it is, and its text is not indexed here."""
+    b = cache_file.read_bytes()
+    enc, _, nl = _entry_encoding(b[:513])
+    if enc:
+        if enc != 'br':
+            raise OSError(f'{cache_file}: an encoding this version does not read ({enc})')
+        try:
+            import brotli
+        except ImportError:
+            raise OSError(f'{cache_file}: compressed, and this Python has no brotli module') from None
+        # The plain entry it stands for: the stamp without the encoding.
+        line = _plain_line(b[:nl].decode('utf-8', 'replace'))
+        b = line.encode() + b'\n' + brotli.decompress(b[nl + 1:])
+    return b.decode('utf-8', 'replace').replace('\r\n', '\n').replace('\r', '\n')
+
+
+def entry_size(cache_file: Path) -> int:
+    """The size of an entry as plain text: its file's, or for a compressed
+    one, its first line's and the text length that line names."""
+    with open(cache_file, 'rb') as fh:
+        head = fh.read(513)
+    enc, n, nl = _entry_encoding(head)
+    if not enc:
+        return cache_file.stat().st_size
+    return len(_plain_line(head[:nl].decode('utf-8', 'replace')).encode()) + 1 + n
+
+
 def index_text(text: str) -> str:
     """A cache entry's text as it is indexed: without the provenance line
     and a stamp line of its own, so neither is searched nor shown in a
@@ -742,7 +795,7 @@ def extract_task(task: tuple) -> tuple:
         # without its marker means the host had no tesseract when it was
         # written, so retry here and keep the result.
         try:
-            text = cache_file.read_text(errors='replace')[:MAX_TEXT]
+            text = read_entry(cache_file)[:MAX_TEXT]
             thick = ocr_if_thin(fpath, text)[:MAX_TEXT]
             if thick != text:
                 write_cache(cache_file, thick)
@@ -931,7 +984,7 @@ def main() -> int:
                     # An entry of more bytes than a UTF-8 text of the OCR
                     # ceiling can take is never thin; only shorter ones are
                     # read again to see.
-                    if suffix == '.pdf' and options['ocr'] and cache_file.stat().st_size < OCR_TEXT_CEILING * 4:
+                    if suffix == '.pdf' and options['ocr'] and entry_size(cache_file) < OCR_TEXT_CEILING * 4:
                         tasks.append((key, str(src_dir / e.name), str(cache_file), suffix, 'recheck'))
                     continue
                 if image and not images_useful:
@@ -986,7 +1039,7 @@ def main() -> int:
                 else:
                     cache_file = cache_root / rel_dir / (name + '.txt')
                     if cache_file.exists():
-                        text = cache_file.read_text(errors='replace')[:MAX_TEXT]
+                        text = read_entry(cache_file)[:MAX_TEXT]
                         if suffix in IMAGE_SUFFIXES and not image_cache_usable(text):
                             text = None
                         else:

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/cacheentry"
 	"github.com/parallelworks/activate-studio/server-go/internal/extdb"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
@@ -361,7 +362,7 @@ func readText(ctx context.Context, x *extract.Extractor, kind extract.Kind, loca
 		}
 		return "", extdb.StateFailed, u.Err
 	}
-	b, err := os.ReadFile(cf)
+	b, err := cacheentry.Read(cf)
 	if err != nil {
 		return "", extdb.StateFailed, err
 	}
