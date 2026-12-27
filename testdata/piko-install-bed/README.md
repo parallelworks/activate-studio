@@ -31,7 +31,7 @@ Each check prints `PASS` or `FAIL` and is marked **new** (what installing piko f
 | `platform.py` | The stand-in platform at `https://platform.bed:8443`: settings, deployment, the CLI manifest and file, OpenID discovery (`oidc.json`) and a device-code issuer. Its mode is read from `/run/bed/platform-mode` on each request: a release, and a fault of wrong-digest, wrong-signature, no-manifest, half, slow, redirect, 404 or down. |
 | `versions.py` | The release served and the stand-ins' versions, from the platform's manifest and `pikoinstall.Oldest`. |
 | `mkreleases.py` | The release as the platform served it, checked against the release key, and the stand-ins, signed by a key made for the run. |
-| `pw-upgrade.py` | `pw upgrade` for the stand-in releases. It checks manifests against the run's key, as the real pw checks them against the release key. Every other command runs the real pw the platform served. |
+| `pw-upgrade.py` | `pw upgrade` for the stand-in releases. It checks manifests against the run's key, as the real pw checks them against the release key. Every other command runs the real pw the platform served, from a test copy `start` makes for each stand-in version with the version text changed, so a daemon the stand-in starts says the stand-in's version. The copies are gone with the container and never served as a release. |
 | `endpoint.py` | OpenAI-style model endpoints: tools, notools, wrongtoken, owncert and redirect. The tools model reads and edits a file through piko's own tools. |
 | `proxy.py` | A CONNECT proxy that logs the hosts it was asked for. |
 | `scenarios.py` | The cases: routes, disk, login shells, and the token looked for everywhere it must not be. |

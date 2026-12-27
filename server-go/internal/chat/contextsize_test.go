@@ -20,8 +20,9 @@ import (
 
 // everyForm is an endpoint's list of models giving each model's context
 // size by each name endpoints use, at the top of its entry and inside a
-// model_info or limits object, and models that give none, or none that
-// counts.
+// model_info or limits object, a single-model llama-server's meta.n_ctx
+// (the window its slots take, never n_ctx_train, the model's trained
+// maximum), and models that give none, or none that counts.
 const everyForm = `{"object":"list","data":[
  {"id":"a-1m","object":"model","context_window":1000000},
  {"id":"b-vllm","object":"model","max_model_len":131072},
@@ -33,12 +34,16 @@ const everyForm = `{"object":"list","data":[
  {"id":"h-none","object":"model"},
  {"id":"i-zero","object":"model","context_length":0},
  {"id":"j-words","object":"model","context_length":"lots"},
- {"id":"k-half","object":"model","context_window":1.5}
+ {"id":"k-half","object":"model","context_window":1.5},
+ {"id":"l-llama","object":"model","created":1766800000,"owned_by":"llamacpp","meta":{"vocab_type":2,"n_vocab":151936,"n_ctx":4096,"n_ctx_train":131072,"n_embd":2048,"n_params":1720574976,"size":1104814080}},
+ {"id":"m-llama-asleep-zero","object":"model","owned_by":"llamacpp","meta":{"n_ctx":0,"n_ctx_train":131072}},
+ {"id":"n-llama-trained-none","object":"model","owned_by":"llamacpp","meta":{"n_ctx_train":131072}},
+ {"id":"o-meta-other-none","object":"model","meta":{"context_length":8192}}
 ]}`
 
 var everyFormWants = map[string]int64{
 	"a-1m": 1_000_000, "b-vllm": 131_072, "c-router": 262_144, "d-max": 200_000,
-	"e-input": 1_048_576, "f-info": 400_000, "g-limits": 32_768,
+	"e-input": 1_048_576, "f-info": 400_000, "g-limits": 32_768, "l-llama": 4_096,
 }
 
 // sizeStand is an OpenAI-compatible endpoint (not ACTIVATE) whose /models

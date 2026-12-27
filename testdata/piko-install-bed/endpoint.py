@@ -100,6 +100,14 @@ def plan(body):
     edit = tool_named(tools, r"^(edit|edit_?file|str_replace|replace)$") or tool_named(tools, r"edit", (r"notebook", r"multi", r"mcp"))
     write = tool_named(tools, r"^(write|write_?file|create)$")
     shell = tool_named(tools, r"^(bash|shell|run|exec|run_command)$")
+    # In plan mode (piko's instructions then say to call ExitPlanMode with
+    # the plan; the tool is offered in other modes too) the change is put to
+    # the person as a plan after the read, and nothing is edited.
+    exit_plan = tool_named(tools, r"exitplanmode")
+    every = " ".join(text_of(x.get("content")) for x in msgs)
+    if exit_plan and len(results) == 1 and "call ExitPlanMode with the full plan" in every:
+        props = (exit_plan.get("parameters") or {}).get("properties", {})
+        return ("tool", exit_plan["name"], {pick(props, ["plan", "plan_body", "body", "content"]) or "plan": f"Change {old} to {new} in {path}."})
     if len(results) == 0:
         if read:
             props = (read.get("parameters") or {}).get("properties", {})

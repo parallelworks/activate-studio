@@ -81,6 +81,20 @@ run_stand python3 -I /opt/bed/endpoint.py /run/bed/model-token /run/bed/endpoint
 run_stand python3 -I /opt/bed/proxy.py 0.0.0.0:3128 /run/bed/proxy.log platform.bed=127.0.0.1 >> /run/bed/stand.err 2>&1 &
 [ "${SHARED:-0}" = 1 ] && run_stand /opt/bed/pw-stand jwks 127.0.0.1:7701 /run/bed/jwt.pub >> /run/bed/stand.err 2>&1 &
 
+# Test copies of the real pw, one for each stand-in version, with the
+# version text changed in place, made here and gone with the container,
+# never served as a release. The stand-in runs its own copy, so a daemon it
+# starts says the stand-in's version, as the Studio's update checks.
+mkdir -p /opt/pw-test
+for v in $PW_OLD $PW_NEXT $PW_AFTER; do
+  python3 -I -c 'import sys
+src, base, v, out = sys.argv[1:]
+d = open(src, "rb").read()
+if len(base) != len(v) or base.encode() not in d:
+    sys.exit(f"no test copy for {v}: the version text {base} is not in pw, or not as long")
+open(out, "wb").write(d.replace(base.encode(), v.encode()))' /opt/pw-real "$PW_BASE" "$v" "/opt/pw-test/$v" >> /run/bed/stand.err 2>&1 && chmod 755 "/opt/pw-test/$v"
+done
+
 # The person's library, with the file the chat reads and edits.
 H=/home/$RUNNER
 mkdir -p "$H/library" "$H/.local/share/activate-studio/index" "$H/.local/share/activate-studio/data"
