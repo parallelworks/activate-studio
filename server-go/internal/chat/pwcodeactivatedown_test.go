@@ -184,8 +184,19 @@ func TestWhenTheAccountsDaemonAnswersAgainActivateIsBack(t *testing.T) {
 	c := m.Conv.Create(nil, "")
 	sendIn(t, base, c.ID, "u1", "Hello", map[string]any{"pwcodeModel": labModel})
 	thaw()
+	// The account's daemon was kept as not answering (pwcode silent.go).
+	// The page's first read once that mark is older than its check's time
+	// (twice the daemon's time to answer: 600 ms here, 10 s outside tests)
+	// is answered at once and starts one check behind it; a read after
+	// that check has ACTIVATE back.
+	time.Sleep(700 * time.Millisecond)
 	step(failKeep + time.Second)
-	out := get(t, base+"/api/chat/engine")
+	var out map[string]any
+	for until := time.Now().Add(3 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+		if out = get(t, base+"/api/chat/engine"); out["activateWhy"] == nil {
+			break
+		}
+	}
 	if out["activateWhy"] != nil || out["pwcode"] != true || out["reason"] != nil {
 		t.Fatalf("back: %v", out)
 	}

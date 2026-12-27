@@ -121,6 +121,11 @@ func (s *Service) endpointState() string {
 	return ""
 }
 
+// EndpointStateFolder is the endpoint daemon's state folder, where its
+// sessions are kept (pw/code-sessions in it), "" where it has none here.
+// It only reads: no daemon is started and nothing is made (endpointState).
+func (s *Service) EndpointStateFolder() string { return s.endpointState() }
+
 // shortState is a short path that leads to the endpoint daemon's state
 // folder in the Studio's (INDEX_BASE/piko/endpoint), for a Studio whose
 // folder and home both have too long a path for a socket, as at a site

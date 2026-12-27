@@ -66,6 +66,9 @@ type DaemonError struct {
 	// NotSent: the connection itself was not made (refused, or no
 	// socket), so nothing of the request went out.
 	NotSent bool
+	// kept: a page's read refused at once, as its daemon is kept as
+	// silent (silent.go); nothing was asked.
+	kept bool
 }
 
 // notReached is a dial that found no daemon: refused, or no socket.
@@ -199,6 +202,7 @@ type Service struct {
 	ownFields
 	endpointFields
 	reapFields
+	silentFields
 }
 
 type startFlight struct {
@@ -279,13 +283,19 @@ func (l *localClient) gone(err error) error {
 
 // call is Call without the endpoint daemon's rules.
 func (l *localClient) call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
-	if path, _, _ := strings.Cut(route, "?"); l.at == routed && method == http.MethodGet && path == "/v1/sessions" && l.s.ranOwn() {
+	if method == http.MethodGet {
+		ctx = pageRead(ctx)
+	}
+	path, _, _ := strings.Cut(route, "?")
+	if l.at == routed && method == http.MethodGet && path == "/v1/sessions" && l.s.ranOwn() {
 		return l.s.listBoth(ctx, route, timeout)
 	}
 	tr, used := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
+	asked := time.Now()
 	v, err := Request(ctx, client, method, route, body, timeout)
+	l.s.noteAnswer(ctx, used(), path, err, time.Since(asked))
 	if err == nil && used() == studios {
 		l.s.madeOwn(method, route, v)
 	}
@@ -521,6 +531,7 @@ func (c cancelOnClose) Close() error {
 
 // GetStream hands on a GET's answer from this host's daemon as it arrives.
 func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, error) {
+	ctx = pageRead(ctx)
 	tr, _ := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
 	st, err := RequestStream(ctx, client, route)
@@ -528,6 +539,7 @@ func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, err
 }
 
 func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*Bytes, error) {
+	ctx = pageRead(ctx)
 	tr, _ := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
@@ -686,7 +698,7 @@ func (s *Service) EnsureDaemon(ctx context.Context) (*jsonv.Object, error) {
 }
 
 func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
-	st := s.Status(ctx, s.account)
+	st, statusErr := s.statusOf(ctx, s.account)
 	if st == nil && s.p.Stopped() {
 		return nil, errStopped()
 	}
@@ -711,6 +723,11 @@ func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
 	}
 	if refused != nil {
 		return nil, refused
+	}
+	if Stalled(statusErr) {
+		// It took the request and did not answer: start would ask it its
+		// status again and say the same, answerWait later.
+		return nil, statusErr
 	}
 	st, err := s.start(ctx, s.account, nil)
 	if err != nil {

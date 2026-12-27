@@ -479,8 +479,11 @@ func (m *Module) pwNowLocked() time.Time {
 type pressKey struct{}
 
 // withPress marks ctx as a person's press: Retry, a message, Check again,
-// opening the piko menu.
-func withPress(ctx context.Context) context.Context { return context.WithValue(ctx, pressKey{}, true) }
+// opening the piko menu. What it asks of piko on this computer is asked
+// even where piko is kept as not answering (pwcode.Asked).
+func withPress(ctx context.Context) context.Context {
+	return context.WithValue(pwcode.Asked(ctx), pressKey{}, true)
+}
 
 // pressed reports whether ctx is a person's press (withPress).
 func pressed(ctx context.Context) bool { return ctx != nil && ctx.Value(pressKey{}) != nil }
@@ -514,22 +517,28 @@ func keepOfFailure(err error) time.Duration {
 
 // pwStamp is where this computer's pw is and which file it is, so a pw put
 // in place again (an install or update, by the Studio or by hand), gone,
-// or found at another place makes a kept answer stale. pw is looked for
+// or found at another place makes a kept answer stale; so does piko on
+// this computer answering again after it was kept as not answering
+// (pwcode.Service.SilenceEnds). pw is looked for
 // afresh each time (FindCLI: a few stats), so one that is back at its
 // place is used again at once, not when a later look finds it.
 func (m *Module) pwStamp() string {
 	if m.pf == nil {
 		return ""
 	}
+	silence := ""
+	if s := pwSites(); s != nil && s.Daemon != nil {
+		silence = " " + strconv.FormatInt(s.Daemon.SilenceEnds(), 10)
+	}
 	p, _ := m.pf.FindCLI()
 	if p == "" {
-		return "none"
+		return "none" + silence
 	}
 	st, err := os.Stat(p)
 	if err != nil {
-		return "none " + p
+		return "none " + p + silence
 	}
-	return p + " " + strconv.FormatInt(st.Size(), 10) + " " + strconv.FormatInt(st.ModTime().UnixNano(), 10)
+	return p + " " + strconv.FormatInt(st.Size(), 10) + " " + strconv.FormatInt(st.ModTime().UnixNano(), 10) + silence
 }
 
 // studioSignedIn says whether this computer gives the Studio an ACTIVATE

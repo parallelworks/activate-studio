@@ -185,7 +185,9 @@ func (m *Module) LocalSessions(r *http.Request, ids map[string]bool) map[string]
 	}
 	read := make(chan []*jsonv.Object, 1)
 	go func() { read <- endpointRows(r.Context(), onEndpoints) }()
-	if m.localPWCodeRefused() == nil {
+	// The local daemon is asked only for sessions that are not all on an
+	// endpoint: with none of its own, it is not asked at all.
+	if len(onEndpoints) < len(ids) && m.localPWCodeRefused() == nil {
 		if list, err := pwcode.ListSessions(r.Context(), s.Daemon.Local()); err == nil {
 			for _, x := range sessionRows(list) {
 				if o := jsonv.Obj(x); o != nil && ids[jsonv.String(jsonv.Path(o, "id"))] {
