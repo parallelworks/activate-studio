@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 
@@ -131,6 +133,20 @@ func folderArg(s string) string {
 	return s
 }
 
+// noneThere is each of paths skipped as not there when not one of them is,
+// and nil when one is or may be. A copy or move answers with it before it
+// makes the folder it names, so a call that finds nothing changes nothing.
+func noneThere(p place, paths []string) []kb.Skipped {
+	out := make([]kb.Skipped, 0, len(paths))
+	for _, rel := range paths {
+		if _, err := p.read(rel, 1); !errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		out = append(out, kb.Skipped{Path: rel, Reason: kb.NotThere(rel)})
+	}
+	return out
+}
+
 // ensureFolder makes the destination folder when it is missing.
 func (m *Module) ensureFolder(r *http.Request, dest string) error {
 	if dest == "" {
@@ -243,6 +259,8 @@ func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx Tool
 			return &Outcome{Result: "Could not rename " + paths[0] + ": " + err.Error(), Summary: "error", Failed: true}, nil
 		}
 		o = ren
+	} else if sk := noneThere(p, paths); sk != nil {
+		o = &kb.Outcome{Moved: []kb.Moved{}, Skipped: sk}
 	} else {
 		if err := m.ensureFolder(r, dest); err != nil {
 			return nil, err
@@ -339,12 +357,14 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 	if err := p.onMain(); err != nil {
 		return nil, err
 	}
-	if err := m.ensureFolder(r, dest); err != nil {
-		return nil, err
-	}
-	o, err := kb.Default.Files.Copy(r.Context(), paths, dest, nil)
-	if err != nil {
-		return &Outcome{Result: "Could not copy: " + err.Error(), Summary: "error", Failed: true}, nil
+	o := &kb.Outcome{Moved: []kb.Moved{}, Skipped: noneThere(p, paths)}
+	if o.Skipped == nil {
+		if err := m.ensureFolder(r, dest); err != nil {
+			return nil, err
+		}
+		if o, err = kb.Default.Files.Copy(r.Context(), paths, dest, nil); err != nil {
+			return &Outcome{Result: "Could not copy: " + err.Error(), Summary: "error", Failed: true}, nil
+		}
 	}
 	for _, mv := range o.Moved {
 		mainlib.ChangedTo(m.A.Log, mainlib.Account(r), "copy", mv.From, mv.To)

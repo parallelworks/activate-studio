@@ -95,6 +95,8 @@ func (m *Module) moveInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 			return &Outcome{Result: "Could not rename " + p.shown(paths[0]) + ": " + err.Error(), Summary: "error", Failed: true}, nil
 		}
 		moved = []kb.Moved{{From: paths[0], To: to}}
+	} else if sk := noneThere(p, paths); sk != nil {
+		skipped = sk
 	} else {
 		if err := p.mkdirs(dest); err != nil {
 			return nil, err
@@ -163,7 +165,14 @@ func (m *Module) copyInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 			}
 			in = append(in, rel)
 		}
-		copied, skipped, err := c.Copy(r, p.lib, in, dest)
+		var copied []kb.Moved
+		skipped := noneThere(p, in)
+		var err error
+		if skipped == nil {
+			if err = p.mkdirs(dest); err == nil {
+				copied, skipped, err = c.Copy(r, p.lib, in, dest)
+			}
+		}
 		for _, cp := range copied {
 			made = append(made, cp.To)
 			files = append(files, p.file(cp.To))

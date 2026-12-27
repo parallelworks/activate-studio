@@ -245,8 +245,7 @@ func (p place) writeNew(rel string, data []byte) error {
 	return nil
 }
 
-// mkdirs makes dir and the folders above it in a space; an error from a
-// folder already there is not one.
+// mkdirs makes dir and the folders above it in the library.
 func (p place) mkdirs(dir string) error {
 	if err := p.onMain(); err != nil {
 		return err
@@ -257,13 +256,28 @@ func (p place) mkdirs(dir string) error {
 	if !p.space {
 		return p.m.ensureFolder(p.r, dir)
 	}
-	// A bucket's folders are the start of its objects' names.
-	if p.lib.Bucket {
+	return mkdirsIn(p.r, p.lib, dir)
+}
+
+// mkdirsIn makes dir and the folders above it in lib, through the
+// library's own store (kb.FilesOf: a space, a folder library built here,
+// one on another system). A bucket's folders are the start of its objects'
+// names, so none is made there. A folder already there is not an error;
+// any other is.
+func mkdirsIn(r *http.Request, lib kb.Library, dir string) error {
+	if dir == "" || lib.Bucket {
 		return nil
+	}
+	fs := kb.FilesOf(lib)
+	if fs == nil {
+		return &toolError{lib.Label + " is read only here."}
 	}
 	parts := strings.Split(dir, "/")
 	for i := range parts {
-		_ = kb.SpaceFiles.Mkdir(p.r, p.lib, strings.Join(parts[:i+1], "/"))
+		d := strings.Join(parts[:i+1], "/")
+		if err := fs.Mkdir(r, lib, d); err != nil && !isFolderIn(r, lib, d) {
+			return err
+		}
 	}
 	return nil
 }
@@ -441,8 +455,11 @@ func (p place) folderAt(rel string) bool {
 	return p.isFolder(rel)
 }
 
-func (p place) isFolder(rel string) bool {
-	entries, err := kb.FilesOf(p.lib).List(p.r, p.lib, parentOf(rel))
+func (p place) isFolder(rel string) bool { return isFolderIn(p.r, p.lib, rel) }
+
+// isFolderIn says whether rel is a folder in lib, by its folder's listing.
+func isFolderIn(r *http.Request, lib kb.Library, rel string) bool {
+	entries, err := kb.FilesOf(lib).List(r, lib, parentOf(rel))
 	if err != nil {
 		return false
 	}

@@ -187,9 +187,8 @@ func (m *Module) saveChat(r *http.Request, c *conversations.Conversation, d chat
 		return apierr.New(413, "this chat is over %d MB as a transcript", maxTranscript>>20)
 	}
 	if d.writer == writeSpace {
-		// An error here is a folder already there; Put says if it is not.
-		if !d.lib.Bucket {
-			_ = kb.SpaceFiles.Mkdir(r, d.lib, conversations.ExportDir)
+		if err := mkdirsIn(r, d.lib, conversations.ExportDir); err != nil {
+			return err
 		}
 		if err := kb.FilesOf(d.lib).Put(r, d.lib, d.Path, strings.NewReader(body), maxTranscript); err != nil {
 			return err
