@@ -59,6 +59,10 @@ func run() int {
 		slog.Error("config", "err", err.Error())
 		return 2
 	}
+	// The stage's file is this server's alone: a Studio server started from
+	// one of its terminals, or by piko, would otherwise clear it at its
+	// start and write its own there.
+	os.Unsetenv(app.StopStageEnv)
 	opts := &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}
 	var handler slog.Handler = slog.NewJSONHandler(os.Stderr, opts)
 	if cfg.LogFormat == "text" {
@@ -92,6 +96,9 @@ func run() int {
 	// On macOS, the index's programs a Studio of this data folder that was
 	// killed left running, before this one takes the index lock.
 	memlimit.EndLeftIndexWriters(log, cfg.IndexBase, false)
+	// An earlier server's stop stage, so that it never stands for this
+	// server's stop (internal/app, stopstage.go).
+	app.ClearStopStage(cfg.StopStage)
 	go memlimit.Govern(ctx, log)
 
 	front, nodeEnv, err := identityFront(cfg, log)
@@ -212,14 +219,22 @@ func run() int {
 	// Node first: it lets open answers finish (up to 20 s), and they reach
 	// the browser through this server, which is still serving.
 	if proc != nil {
+		a.SetStopStage(app.StageNode)
 		proc.Stop(25 * time.Second)
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// What is still open after the drain (a page's event stream, a file
+	// being sent) is cut after 3 s; the page reconnects to the next start.
+	a.SetStopStage(app.StageConnections)
+	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdown); err != nil {
 		log.Warn("shutdown", "err", err.Error())
 	}
-	a.Wait(5 * time.Second)
+	// Background jobs had their context ended at endJobs; one still
+	// running after 2 s is named in the log and ends with the process.
+	a.SetStopStage(app.StageJobs)
+	a.Wait(2 * time.Second)
+	a.SetStopStage()
 	return code
 }
 

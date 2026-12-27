@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,11 @@ func TestHelperClosingShell(t *testing.T) {
 	}
 	inst.MarkClosing()
 	inst.Stage("the server's stop")
+	if os.Getenv("STUDIO_TEST_CLOSING_STAGE") == "1" {
+		// Its server stopping: the stage names a process that runs.
+		b, _ := json.Marshal(serverStage{PID: os.Getpid(), Began: time.Now(), Left: []string{"files being saved"}})
+		_ = os.WriteFile(stageFile(data), b, 0o644)
+	}
 	os.Stdout.WriteString("closing\n")
 	time.Sleep(time.Minute)
 	os.Exit(4)
@@ -80,6 +86,59 @@ func TestALaunchEndsAClosingShellThatDoesNotEnd(t *testing.T) {
 		"had not ended after ", "s of waiting (it waits for the server's stop", "this launch ended it", "this launch opens the window"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("the log has no %q:\n%s", want, log)
+		}
+	}
+}
+
+// The launch waits longer for a closing shell whose server says it is
+// stopping (its stage), and no longer than before for one whose server
+// says nothing: a frozen server is ended by its shell at stopNoStage.
+func TestALaunchWaitsOnlyForAStoppingServer(t *testing.T) {
+	for _, staged := range []bool{false, true} {
+		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+		data := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(data, "logs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stuck := exec.Command(os.Args[0], "-test.run=^TestHelperClosingShell$")
+		stuck.Env = append(os.Environ(), "STUDIO_TEST_CLOSING_SHELL="+data)
+		if staged {
+			stuck.Env = append(stuck.Env, "STUDIO_TEST_CLOSING_STAGE=1")
+		}
+		out, err := stuck.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stuck.Start(); err != nil {
+			t.Fatal(err)
+		}
+		line, _ := bufio.NewReader(out).ReadString('\n')
+		if strings.TrimSpace(line) != "closing" {
+			stuck.Process.Kill()
+			t.Fatalf("the stuck shell said %q", line)
+		}
+		go stuck.Wait()
+
+		wasWait, wasStaged := closingWait, closingStaged
+		closingWait, closingStaged = 300*time.Millisecond, 2*time.Second
+		t0 := time.Now()
+		inst, other, err := acquireInstance(data, func() {})
+		took := time.Since(t0)
+		closingWait, closingStaged = wasWait, wasStaged
+		stuck.Process.Kill()
+		if err != nil || other || inst == nil {
+			t.Fatalf("staged %v: the launch: %v %v %v", staged, inst, other, err)
+		}
+		inst.Release()
+		switch {
+		case staged && took < 1800*time.Millisecond:
+			t.Errorf("a launch waited %v for a shell whose server is stopping", took)
+		case !staged && took > 1500*time.Millisecond:
+			t.Errorf("a launch waited %v for a shell whose server said nothing", took)
+		}
+		b, _ := os.ReadFile(filepath.Join(data, "logs", "studio.log"))
+		if said := strings.Contains(string(b), "its server is stopping, so this launch waits up to 2s: it waits for files being saved"); said != staged {
+			t.Errorf("staged %v: the log says the server is stopping: %v\n%s", staged, said, b)
 		}
 	}
 }

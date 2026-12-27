@@ -1520,5 +1520,10 @@ func dirExists(p string) bool {
 }
 
 // stopWait is how long the Studio's stop waits for the ssh warm-ups under
-// way: past it the index lock is released all the same.
-const stopWait = 20 * time.Second
+// way: 3 s, past which the index lock is released all the same. A warm-up
+// still connecting then (its ssh -N -f may take 30 s) is not waited for:
+// its ssh ends with the server's process group where the desktop shell
+// ends that, and a shared connection it opened otherwise closes itself
+// once idle for STUDIO_SSH_PERSIST (600 s by default), or is used by the
+// next start.
+const stopWait = 3 * time.Second

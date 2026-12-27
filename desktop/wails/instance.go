@@ -39,8 +39,13 @@ import (
 
 // closingWait is how long a launch waits for a shell whose window is
 // closing to end: its server's stop and the page's helpers take seconds,
-// and stopping a server has limits of its own well inside this.
-var closingWait = 30 * time.Second
+// and a server that does not begin its stop is ended at stopNoStage.
+// closingStaged is that wait once the server's stage (stopstage.go) shows
+// it stopping, which the shell gives up to stopStaged.
+var (
+	closingWait   = 10 * time.Second
+	closingStaged = 35 * time.Second
+)
 
 type instance struct {
 	lock    *os.File
@@ -157,7 +162,14 @@ func askShow(c net.Conn) answer {
 func waitClosing(f *os.File, path, runDir string, show func()) (*instance, bool, error) {
 	dataDir, start := filepath.Dir(runDir), time.Now()
 	shellLog(dataDir, "a launch waits for the last window's shell to end: "+closingStage(runDir))
+	staged := false
 	for end := start.Add(closingWait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if !staged {
+			if s, ok := readStage(stageFile(dataDir), time.Time{}); ok {
+				staged, end = true, start.Add(closingStaged)
+				shellLog(dataDir, "its server is stopping, so this launch waits up to "+closingStaged.String()+": it waits for "+stageWords(s))
+			}
+		}
 		if lockFile(f) {
 			shellLog(dataDir, fmt.Sprintf("the last window's shell ended after %.1f s of waiting; this launch opens the window", time.Since(start).Seconds()))
 			return firstInstance(f, path, runDir, show)

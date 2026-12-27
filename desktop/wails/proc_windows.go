@@ -24,7 +24,8 @@ type serverProcess struct {
 	done chan struct{}
 }
 
-func startServerProcess(cmd *exec.Cmd) (*serverProcess, error) {
+// The stage (stopstage.go) is not read here: the server is ended at once.
+func startServerProcess(cmd *exec.Cmd, _ string) (*serverProcess, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("CreateJobObject: %w", err)
@@ -107,11 +108,11 @@ func (p *serverProcess) exited() { close(p.done) }
 // terminated, which ends the server and everything it started at once. A
 // graceful stop would need the server to offer one (an endpoint, or
 // exiting when its stdin closes).
-func (p *serverProcess) stop(timeout time.Duration) {
+func (p *serverProcess) stop() {
 	p.killTree()
 	select {
 	case <-p.done:
-	case <-time.After(timeout):
+	case <-time.After(stopNoStage):
 	}
 }
 
