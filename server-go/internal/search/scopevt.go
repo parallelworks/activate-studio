@@ -83,6 +83,11 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 	if nameLimit == 0 {
 		nameLimit = min(max(10, limit/5), 50)
 	}
+	// Where libraries' folders hold one another, each asks for that many
+	// times the hits, so as many are left once a file two of them found
+	// is given once (nested.Nesting).
+	nest := e.nestingFor(libs)
+	mult := nest.Depth()
 	var ftsLibs []libraries.Library
 	for _, l := range libs {
 		if e.Reg.WordsSearched(l) {
@@ -132,12 +137,12 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			across("fts", gufi.WordsInit, gufi.FtsSQL(bare, limit), ftsLibs, limit*3, FtsHit)
+			across("fts", gufi.WordsInit, gufi.FtsSQL(bare, limit*mult), ftsLibs, limit*3*mult, FtsHit)
 		}()
 	}
-	if nSQL := gufi.NamesSQL(q, nameLimit); nSQL != "" {
+	if nSQL := gufi.NamesSQL(q, nameLimit*mult); nSQL != "" {
 		wg.Add(1)
-		go func() { defer wg.Done(); across("names", "", nSQL, libs, nameLimit, NameHit) }()
+		go func() { defer wg.Done(); across("names", "", nSQL, libs, nameLimit*mult, NameHit) }()
 	}
 	wg.Wait()
 	deadline := e.TimeLimitMs(o)
@@ -159,10 +164,10 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 			defer wg.Done()
 			ftsLimit, namesLimit := 0, 0
 			if e.Reg.WordsSearched(l) && !viaVt["fts"][l.ID] {
-				ftsLimit = limit
+				ftsLimit = limit * mult
 			}
 			if !viaVt["names"][l.ID] {
-				namesLimit = nameLimit
+				namesLimit = nameLimit * mult
 			}
 			done := make(chan kinds, 1)
 			lctx, stop := context.WithCancel(ctx)
@@ -188,7 +193,7 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 					inner.Add(1)
 					go func() {
 						defer inner.Done()
-						v, err := e.SearchVector(lctx, q, min(limit, 10), l.IndexRoot)
+						v, err := e.SearchVector(lctx, q, min(limit, 10)*mult, l.IndexRoot)
 						if err != nil {
 							if lctx.Err() == nil {
 								failed(l, err, true, "not searched by meaning: ")
@@ -244,6 +249,11 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 	var fts, names, vec []gufi.SearchHit
 	for _, p := range per {
 		fts, names, vec = append(fts, p.fts...), append(names, p.names...), append(vec, p.vec...)
+	}
+	if o.JoinLater {
+		limit *= mult
+	} else {
+		moveHits(nest, fts, names, vec)
 	}
 	byID := map[string]libraries.Library{}
 	for _, l := range libs {

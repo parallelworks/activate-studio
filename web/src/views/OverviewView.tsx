@@ -65,7 +65,7 @@ function jumpToQuery(filters: { field: string; op: string; value: string }[], so
 }
 
 export function OverviewView({ active = true, onOpen }: { active?: boolean; onOpen: (path: string) => void }) {
-  const [stats, setStats] = useState<{ files?: number; dirs?: number; totalBytes?: number; byExt?: ExtRow[]; libraries?: LibraryStats[] } | null>(null)
+  const [stats, setStats] = useState<{ files?: number; dirs?: number; totalBytes?: number; byExt?: ExtRow[]; libraries?: LibraryStats[]; nested?: string } | null>(null)
   const cfg = useAppConfig()
   // The index status every view shows; the page follows a running job.
   const idx = useIndexStatus()
@@ -214,6 +214,8 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
         />
         <StatTile value={tags.length} label="labels in use" />
       </StatTileGroup>
+      {/* Across libraries, one inside another's folder: its files are counted once in the totals, though each line below keeps its own count. */}
+      {stats?.nested && <p className="muted ov-nested">{stats.nested}</p>}
       {stats?.libraries && (
         <Table density="compact" wrapperClassName="ov-libraries">
           <Table.Header>Library</Table.Header>

@@ -141,6 +141,8 @@ A step that cannot apply here says why and does not hold up the rest. **Use piko
 
 Each result names its library and how it was found: **name** (part of the file's name), **folder** (a folder it is in), **words** (whole words inside it, text in images included) or **meaning** (a passage that says it in other words). Results found more than one way come first. **How search works**, under the box, says more.
 
+A folder added as a library of its own inside another library's folder gives each of its files once, under the inner library. A file the inner library has not read yet, such as one just made through the outer library, is found through the outer one meanwhile.
+
 ### Narrow a search
 
 - `"wind tunnel"` finds the phrase, `pump OR valves` either word, `-draft` leaves a word out, and `calib*` finds words that start that way. These match words only, not meaning.
@@ -180,6 +182,7 @@ Each library has 20 seconds to answer by default. **Settings**, **Indexing**, **
 - **SQL** takes read-only SQL of your own. **Show SQL** shows the SQL a built query runs.
 - **Save query** keeps it under **Saved queries…**.
 - Tick rows with a path to label them or **Transfer…** them.
+- Across libraries, a file in a library inside another's folder is one row, under the inner library. Totals by type or owner count it in both, and a line above the rows says which libraries.
 - **GUFI command** shows what ran, ready to copy.
 
 ### Export
@@ -237,6 +240,7 @@ Labels group files without moving them. Label a folder and everything in it carr
 
 **Stats** shows what your libraries hold: files, folders, size, file types, the largest files, recent changes and labels. **Statistics for** picks a library. Click a figure to see the files behind it.
 
+- Across all libraries, files in a library inside another's folder are counted once in the totals and in recent changes. Each library's own line still counts them, so the lines can add up to more; a line under the totals says so.
 - **Refresh** reads it all again.
 - **Index runs** lists recent index builds and syncs and how long each took. **Update index** runs one now, and **View log** opens its log.
 - **Corpus topology** draws folders by size. Click a folder to open it; the crumbs back out.

@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/nested"
 )
 
 // ScopedHit is a hit with its library (libraryScope.ts ScopedHit).
@@ -54,6 +55,11 @@ type ScopeOpts struct {
 	Slow       *[]string
 	Omitted    *libraries.Omissions
 	Refine     *gufi.RefineSpec
+	// JoinLater leaves a file two nested libraries found as each one's
+	// hit, as many more as they take, for the caller to join with
+	// JoinNested after it filters by labels: labels are each library's
+	// own, so a file labelled in the outer library alone keeps its hit.
+	JoinLater bool
 }
 
 // TimeLimitMs is how long each library's search runs before it is
@@ -317,16 +323,20 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	commonOnly := func(l libraries.Library) bool {
 		return (l.ExtText || l.Caps.ExtText) && !l.Caps.ExtLegacy && !l.ExtCounting
 	}
+	// mult is the nesting's depth (nested.Nesting): each walk asks for that
+	// many times the rows, so the hits are as many once a file found in
+	// two libraries is given once.
+	mult := 1
 	limitsFor := func(words, vec, guarded, common bool, members []libraries.Library) gufi.WalkLimits {
 		v := 0
 		if len(vectors) > 0 {
-			v = vecLimit
+			v = vecLimit * mult
 		}
 		ext := external
 		if e.personRoot(members[0].IndexRoot) {
 			ext = nil
 		}
-		return gufi.WalkLimits{Names: nameLimit, Paths: nameLimit, Words: limit * 3, WordsPerDir: limit,
+		return gufi.WalkLimits{Names: nameLimit * mult, Paths: nameLimit * mult, Words: limit * 3 * mult, WordsPerDir: limit,
 			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: ext, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
 	}
 	// The host each remote library reaches, so libraries of one host share a walk.
@@ -353,6 +363,8 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		}
 		wg.Wait()
 	}
+	nest := nested.Of(e.libFolders(libs, hostKeys))
+	mult = nest.Depth()
 	var order []string
 	groups := map[string][]libraries.Library{}
 	for _, l := range libs {
@@ -454,7 +466,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 							continue
 						}
 					}
-					hits, err := e.SearchVector(wctx, phrase, vecLimit, l.IndexRoot)
+					hits, err := e.SearchVector(wctx, phrase, vecLimit*mult, l.IndexRoot)
 					if err != nil {
 						if wctx.Err() == nil {
 							failed(l, err, true, "not searched by meaning: ")
@@ -521,6 +533,25 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	byID := map[string]libraries.Library{}
 	for _, l := range libs {
 		byID[l.ID] = l
+	}
+	// A file two libraries found is the closer one's hit (nested.Nesting).
+	if nest != nil && o.JoinLater {
+		total *= mult
+		for k := range caps {
+			caps[k] *= mult
+		}
+	} else if nest != nil {
+		tags := make([]string, len(rows))
+		for i, r := range rows {
+			tags[i] = r.Path
+		}
+		moved := nest.Moves(tags, sep)
+		for i := range rows {
+			if to, ok := moved[rows[i].Path]; ok {
+				rows[i].Path = to
+				rows[i].Root = byID[to[:strings.Index(to, sep)]].IndexRoot
+			}
+		}
 	}
 	out := []ScopedHit{}
 	for _, h := range gufi.FuseRows(rows, caps, total) {
