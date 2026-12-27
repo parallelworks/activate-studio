@@ -79,4 +79,33 @@ func TestFollowUsesTheOwnersKeyNow(t *testing.T) {
 	}
 	os.Remove(hold)
 	match(t, l["error"], `^The build could not be followed: This library is reached with your own platform key`, "cleared")
+	// The listing that saw the error follows the build again, as it is
+	// still updating there, and that follow ends the same way a moment
+	// later, writing the library's error again under the users folder:
+	// waited for, or it writes there as the test's folder is removed.
+	followsEnded(t, h.m)
+}
+
+// followsEnded waits for every follow of a build (Module.follow) to end.
+func followsEnded(t *testing.T, m *Module) {
+	t.Helper()
+	end := time.Now().Add(30 * time.Second)
+	for {
+		m.mu.Lock()
+		running := 0
+		for _, f := range m.followers {
+			if f.running {
+				running++
+			}
+		}
+		m.mu.Unlock()
+		if running == 0 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Errorf("%d follows still run at the test's end", running)
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
