@@ -49,9 +49,17 @@ func (o *ownStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		send(w, 200, map[string]any{"protocolVersion": 2, "version": "v", "pid": pid, "platformHost": studioHost, "busy": o.busy})
 	case r.URL.Path == "/v1/shutdown":
+		// Gone as it answers, as a daemon whose pid is seen to end: its
+		// pid runs nowhere, so nothing waits for it. Its socket goes now
+		// and its server after, never the one a start brings up next.
 		o.stops++
+		srv, sock := o.srv, o.sock
+		o.srv, o.sock = nil, ""
+		os.Remove(sock)
 		w.WriteHeader(204)
-		go o.down()
+		if srv != nil {
+			go srv.Close()
+		}
 	case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/messages"):
 		o.sent = append(o.sent, o.stops)
 		send(w, 200, map[string]any{"ok": true})
@@ -234,7 +242,7 @@ func TestTheOwnDaemonStartsAgainWithTheKeyOnlyWhenIdle(t *testing.T) {
 	}
 	k.own.set("running", false)
 	*k.key = ""
-	if k.s.SettleOwnKey(ctx) || k.own.stops != 0 {
+	if k.s.SettleOwnKey(ctx) || k.own.stopped() != 0 {
 		t.Fatal("stopped while a turn ran")
 	}
 	k.own.set("idle", false)
@@ -242,7 +250,7 @@ func TestTheOwnDaemonStartsAgainWithTheKeyOnlyWhenIdle(t *testing.T) {
 		t.Fatal("asked again at once after it was busy")
 	}
 	k.s.ownBusyAt = time.Time{}
-	if !k.s.SettleOwnKey(ctx) || k.own.stops != 1 {
+	if !k.s.SettleOwnKey(ctx) || k.own.stopped() != 1 {
 		t.Fatal("not stopped once idle")
 	}
 	// The key back: the own daemon starts again with it.
