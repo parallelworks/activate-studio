@@ -158,3 +158,36 @@ func TestACopyWhoseOwnNameStaysIsDoneAndClearedAtTheNextStart(t *testing.T) {
 		t.Errorf("a.md after the next start: %q", got)
 	}
 }
+
+// While a copy is made, the name it is made under shows no more than its
+// own name will: it is in the same folder (which gives it the folder's
+// inherited ACL and group, as the copy would get), has the source's mode,
+// and becomes the copy itself, the same file, so nothing of it changes as
+// it takes its name.
+func TestACopysOwnNameIsTheCopyWithItsModeInItsFolder(t *testing.T) {
+	r := newStopRig(t)
+	os.MkdirAll(filepath.Join(r.root, "plans"), 0o755)
+	src := filepath.Join(r.root, "secret.md")
+	os.WriteFile(src, []byte("s"), 0o600)
+	os.Chmod(src, 0o600)
+	var during os.FileInfo
+	var tmp string
+	was := beforeName
+	beforeName = func(p string) { tmp = p; during, _ = os.Lstat(p) }
+	t.Cleanup(func() { beforeName = was })
+	req := httptest.NewRequest("POST", "/api/kb/copy", strings.NewReader(`{"paths":["secret.md"],"dest":"plans"}`))
+	req.Header.Set("Content-Type", "application/json")
+	if code, b := r.serve(req); code != 200 {
+		t.Fatalf("copy: %d %v", code, b)
+	}
+	if during == nil || filepath.Dir(tmp) != filepath.Join(r.root, "plans") {
+		t.Fatalf("the copy was made at %q", tmp)
+	}
+	if during.Mode().Perm() != 0o600 {
+		t.Errorf("made with mode %v, the source's is 0600", during.Mode().Perm())
+	}
+	after, err := os.Lstat(filepath.Join(r.root, "plans", "secret.md"))
+	if err != nil || !os.SameFile(during, after) || after.Mode().Perm() != 0o600 {
+		t.Errorf("the copy is not the file it was made as: %v %v", after, err)
+	}
+}
