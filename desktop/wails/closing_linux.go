@@ -33,7 +33,11 @@ static void flush_display(void) {
 static GtkWidget *notice_win = NULL;
 static GtkWidget *notice_label = NULL;
 
-static int notice_open(const char *title, const char *msg) {
+static int notice_open(const char *prg, const char *title, const char *msg) {
+  // The name Wails gives (its ProgramName), set before GTK starts as GDK
+  // takes the windows' class from it then: the small window and the main
+  // window after it carry the class they carry without the small window.
+  g_set_prgname(prg);
   if (!gtk_init_check(NULL, NULL)) return 0;
   GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(w), title);
@@ -133,10 +137,11 @@ func newNoticeWindow() noticeWindow {
 
 func (gtkNotice) open(title, text string) bool {
 	gdkBackendAsWails()
-	t, m := C.CString(title), C.CString(text)
+	p, t, m := C.CString(programName), C.CString(title), C.CString(text)
+	defer C.free(unsafe.Pointer(p))
 	defer C.free(unsafe.Pointer(t))
 	defer C.free(unsafe.Pointer(m))
-	return C.notice_open(t, m) != 0
+	return C.notice_open(p, t, m) != 0
 }
 
 func (gtkNotice) show() { C.notice_show() }
