@@ -400,3 +400,46 @@ func TestALongSessionIsReadInOnePass(t *testing.T) {
 		t.Errorf("read in %v", parsed)
 	}
 }
+
+// As the server starts, a daemon that takes a read and never answers is
+// asked once: its other chats catch up as they are opened. One that
+// answers with an error is asked for each chat.
+func TestASilentDaemonIsAskedOnceAsTheServerStarts(t *testing.T) {
+	was := startRead
+	startRead = 300 * time.Millisecond
+	t.Cleanup(func() { startRead = was })
+	sent := time.Now().Add(-10 * time.Minute)
+	for _, c := range []struct {
+		name   string
+		answer func(w http.ResponseWriter, r *http.Request)
+		asked  int
+	}{
+		{"silent", func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, 1},
+		{"an error", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakePW{routes: map[string]http.HandlerFunc{"GET /v1/sessions/s1": c.answer, "GET /v1/sessions/s2": c.answer}}
+			m, _ := pwModule(t, f, nil)
+			one := catchUpChat(m, sent, true)
+			two := catchUpChat(m, sent, true)
+			m.Conv.UpdatePWCode(two, "s1", func(l *conversations.PWCodeLink) { l.Session = "s2" })
+			n, _ := f.took()
+			m.catchUpAtStart(context.Background())
+			_, paths := f.took()
+			asked := 0
+			for _, p := range paths[n:] {
+				if p == "GET /v1/sessions/s1" || p == "GET /v1/sessions/s2" {
+					asked++
+				}
+			}
+			if asked != c.asked {
+				t.Errorf("asked %d times, want %d: %v", asked, c.asked, paths[n:])
+			}
+			for _, conv := range []string{one, two} {
+				if !m.Conv.Get(conv).LacksPikoReply() {
+					t.Errorf("%s marked read", conv)
+				}
+			}
+		})
+	}
+}

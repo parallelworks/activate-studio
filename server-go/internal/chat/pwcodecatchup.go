@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
 // A piko turn whose end the Studio did not follow (its window closed as
@@ -327,11 +329,14 @@ func (m *Module) catchUpOpen(convID, session string, d any) {
 // that lacks a reply (LacksPikoReply), one after another, and keeps what
 // it lacks: only on a Studio without sign-in, whose piko is this
 // computer's and is reached without a person. With sign-in, piko runs as
-// each person, and a chat catches up as it is next opened or sent to.
+// each person, and a chat catches up as it is next opened or sent to. A
+// daemon that gave no answer to one read (not reached, or not in time) is
+// not asked for its other chats: they catch up as they are opened.
 func (m *Module) catchUpAtStart(ctx context.Context) {
 	if m.A.Cfg.AuthEnabled() || pwSites() == nil {
 		return
 	}
+	silent := map[string]bool{}
 	for _, c := range m.Conv.List() {
 		if ctx.Err() != nil {
 			return
@@ -339,36 +344,57 @@ func (m *Module) catchUpAtStart(ctx context.Context) {
 		if c.PWCode == nil || c.PWCode.Relay || c.PWCode.Gone != "" || !c.LacksPikoReply() {
 			continue
 		}
-		m.catchUpChat(ctx, c)
+		daemon := c.PWCode.Site + "\x00" + c.PWCode.Endpoint
+		if silent[daemon] {
+			continue
+		}
+		if !m.catchUpChat(ctx, c) {
+			silent[daemon] = true
+		}
 	}
 }
 
+// startRead is how long the server's start waits for a chat's session.
+var startRead = historyRead
+
 // catchUpChat reads chat c's session as the server starts and keeps the
 // replies it lacks. A session that is not reached, or not read, keeps
-// nothing: the chat is read again as it is opened.
-func (m *Module) catchUpChat(ctx context.Context, c *conversations.Conversation) {
+// nothing: the chat is read again as it is opened. It answers false where
+// the daemon gave no answer to the read (unanswered).
+func (m *Module) catchUpChat(ctx context.Context, c *conversations.Conversation) bool {
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	if err != nil {
-		return
+		return true
 	}
 	t, err := m.pwcodeTarget(ctx, r, c.PWCode)
 	if err != nil || t == nil || t.client == nil || t.site != c.PWCode.Site {
-		return
+		return true
 	}
 	convID, session := c.ID, c.PWCode.Session
 	done, ok := m.startFill(convID, session)
 	if !ok {
-		return
+		return true
 	}
-	rctx, cancel := context.WithTimeout(ctx, historyRead)
+	rctx, cancel := context.WithTimeout(ctx, startRead)
 	defer cancel()
 	d, err := readSession(rctx, t.client, session)
 	if err != nil {
 		done(false)
 		m.A.Log.Info("piko chat: the session was not read for the replies the chat lacks", "conversation", convID, "session", session, "err", err)
-		return
+		return !unanswered(err)
 	}
 	defer done(true)
 	m.fillFromHistory(convID, session, jsonv.Arr(jsonv.Path(d, "history")), runningTurn(d), nil)
 	m.catchUpOpen(convID, session, d)
+	return true
+}
+
+// unanswered: a read got no answer (the daemon not reached, or not in
+// time), as against an answer that is an error.
+func unanswered(err error) bool {
+	var de *pwcode.DaemonError
+	if errors.As(err, &de) {
+		return de.Unreached
+	}
+	return true
 }
