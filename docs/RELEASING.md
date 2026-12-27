@@ -111,7 +111,7 @@ One person releases at a time. Tell the others before you start: nothing else me
    - Every pull request merged since the last Stable release is named in the section (dependency bumps under one entry), and the section has at least one entry. `deploy/release_stable.sh` checks both.
    - "Change log through …" is never an entry. Two tests read the file. `server/test/changelog.test.mjs` checks that every `## v` heading parses and that every entry carries a pull request number: `pnpm --filter @activate-studio/server build && node --import ./server/test/setup.mjs --test server/test/changelog.test.mjs`. `server-go/internal/updates/changelog_test.go` checks that the Go server's parser, which serves What's new, reads the v1.219 and v1.220 sections, whose headings list several pull requests: `cd server-go && go test ./internal/updates -run Changelog`.
 
-3. **Merge it on green, and never ahead of its checks.** Merged up to date with `main`, its commit has the same tree as the pull request's head, so the release script takes the pull request's passed checks and does not wait for `main`'s run.
+3. **Merge it on green, and never ahead of its checks.** Merged up to date with `main`, its commit has the same tree as the pull request's head, so the release script takes the pull request's passed checks and does not wait for `main`'s run. GitHub names the pull request a commit came from only some seconds after the merge; the script asks again each time it looks until it does (`deploy/test_require_ci.sh`).
 
    ```
    gh pr checks N --watch --required && gh pr merge N --squash --admin --delete-branch
