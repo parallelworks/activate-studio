@@ -16,7 +16,8 @@
 // run's keys), STAND (pw-stand), PLAYWRIGHT_DIR (a folder whose
 // node_modules holds playwright; the repository does not depend on it),
 // WALK_OUT (where the screenshots go; default a temp folder), ENGINES,
-// THEMES, WIDTHS (comma lists; default all).
+// THEMES, WIDTHS (comma lists; default all), WALK_RESULTS (a file for its
+// results as JSON).
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -261,4 +262,8 @@ for (const engineName of engines) {
 }
 const n = s => results.filter(r => r.state === s).length
 console.log(`== walk: ${n('PASS')} passed, ${n('FAIL')} failed, ${n('XFAIL')} expected to fail (pending), ${n('XPASS')} pass now and need their mark removed; screenshots in ${out}`)
+if (process.env.WALK_RESULTS) {
+  const counts = Object.fromEntries(['PASS', 'FAIL', 'XFAIL', 'XPASS'].map(k => [k, n(k)]))
+  fs.writeFileSync(process.env.WALK_RESULTS, JSON.stringify({ engines, counts, results }, null, 1))
+}
 process.exit(failed ? 1 : 0)
