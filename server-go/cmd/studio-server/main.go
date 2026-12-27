@@ -71,6 +71,9 @@ func run() int {
 	// (and before Node starts, which checks it again and finds it done).
 	log.Info(netx.Setup().Line())
 	ver := version.Of(cfg.ProjectRoot).Version
+	// Whether the folder was ever started on, before Reconcile marks it
+	// (the updates channel of a first start, internal/updates/firstchannel.go).
+	firstStart := state.Dir{Base: cfg.IndexBase}.FirstStart()
 	if _, err := (state.Dir{Base: cfg.IndexBase, Log: func(m string) { log.Info(m) }}).Reconcile(ver, func(m string) { log.Info(m) }); err != nil {
 		log.Warn("state: the state format could not be checked: " + err.Error())
 	}
@@ -104,6 +107,7 @@ func run() int {
 	// what a Node it fronts needs (bridge.RegisterNodeEnv) before Node
 	// starts; Node is attached once it is up.
 	a := app.New(cfg, log, nil, nil)
+	a.FirstStart = firstStart
 	// The embedding endpoint is a feature preview: off, the store answers
 	// as if none were set up.
 	embedendpoint.Enabled = func() bool { return a.Settings.Effective().EmbedEndpointPreview }

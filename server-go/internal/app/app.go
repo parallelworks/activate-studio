@@ -60,6 +60,9 @@ type App struct {
 	// this process does index work: in Node-free mode. With Node behind
 	// the Go server, Node holds it.
 	Lock *IndexLock
+	// FirstStart: this is the data folder's first start (state.Dir's
+	// FirstStart, read by main before the state marker is written).
+	FirstStart bool
 
 	mu       sync.Mutex
 	stopper  func(code int)

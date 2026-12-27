@@ -50,6 +50,9 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 			return err != nil || c.On && c.Root == config.RootOf(a.Cfg.KBRoot)
 		},
 	})
+	// A desktop app first started from a Preview build begins on Preview,
+	// before anything reads the policy (firstchannel.go).
+	u.FirstStart(a.FirstStart)
 	// While Node still answers chats and indexes, an automatic update also
 	// waits on Node's own busy check (main.ts), which it reports with the
 	// index status when it runs behind Go (STUDIO_BEHIND_GO); streams

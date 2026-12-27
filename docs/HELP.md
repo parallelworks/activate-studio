@@ -936,6 +936,8 @@ When a newer version is out, the version at the foot of the sidebar says **Updat
 - **Channel**: **Stable**, or **Preview**, which gets new versions first;
 - **Roll back**, which downloads the earlier version again, so it needs the network.
 
+An app first installed from a Preview starts on **Preview**, and gets each newer version, Stable ones too, until you choose **Stable**. Any other Studio starts on **Stable**.
+
 Your settings, chats and keys are saved before each change of version. If a new version fails to start three times, the app puts the earlier one back.
 
 A window left open while the Studio updates keeps working. A part that cannot load says so with **Reload**, and what you typed in a chat is kept.

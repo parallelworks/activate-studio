@@ -227,6 +227,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
             onValueChange={v => { if (v && v !== policy.channel) void savePolicy({ ...policy, channel: v }) }} />
         </Field>
       </div>
+      {status.channelFromInstall && policy.channel === 'preview' && <p className="muted key-note">This Studio was first installed from a Preview, so it gets Previews. Change it here.</p>}
 
       {status.mode === 'app' && pickItems.length > 0 && (
         <div className="settings-grid">

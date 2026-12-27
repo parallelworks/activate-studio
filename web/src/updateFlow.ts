@@ -316,7 +316,8 @@ export const updateActions = {
   },
   /** Shows a policy at once, before or after it is saved. */
   showPolicy: (policy: UpdatePolicy) => {
-    if (flow.status) set({ status: { ...flow.status, policy } })
+    // A policy saved is no longer the one the first start chose.
+    if (flow.status) set({ status: { ...flow.status, policy, channelFromInstall: false } })
   },
 }
 
