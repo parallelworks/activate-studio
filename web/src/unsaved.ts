@@ -4,6 +4,8 @@
  * file) goes through leaveUnsaved, which asks first. Another page of the
  * Studio does not: the Library stays as it was behind it.
  */
+import { tellUnsaved } from './nativeShell'
+
 interface Held {
   path: string
   /** Asks what to do with it, and runs `then` once it is saved or dropped. */
@@ -12,9 +14,16 @@ interface Held {
 
 let held: Held | null = null
 
+/** Holds h until the function returned is called. The app's window is told
+ *  each time (tellUnsaved). */
 export function holdUnsaved(h: Held): () => void {
   held = h
-  return () => { if (held === h) held = null }
+  tellUnsaved(true)
+  return () => {
+    if (held !== h) return
+    held = null
+    tellUnsaved(false)
+  }
 }
 
 /** Runs `then` now when nothing unsaved is in the way, else asks. With

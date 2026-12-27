@@ -55,6 +55,10 @@
           return call('StudioMoved', [Number(msg.port), String(msg.hash || '')]);
         case 'relaunch':
           return call('Relaunch', []);
+        // The file editor holds text not saved, or no longer does: a
+        // sign-out on Windows says so (sessionend.go).
+        case 'unsaved':
+          return call('Unsaved', [!!msg.held]);
         // Open in a terminal (pikoterminal.go): the page gives the chat's id
         // and nothing else.
         case 'terminalProgram':

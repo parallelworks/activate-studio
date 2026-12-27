@@ -308,7 +308,7 @@ func runServerHost(cfg Config, exe string) int {
 
 	h := newServerHost(l, exe)
 	var relaunch bool
-	h.sup = &Supervisor{
+	sup := &Supervisor{
 		Tree:        cfg.Tree,
 		RunScript:   cfg.RunScript,
 		Node:        cfg.Node,
@@ -326,7 +326,23 @@ func runServerHost(cfg Config, exe string) int {
 			h.event(e)
 		},
 	}
+	h.sup = sup
 	hostLog(cfg.DataDir, "the background server started (pid %d)", os.Getpid())
+	// Windows: the session's end stops the server from here, the first of
+	// the app's programs Windows asks (sessionend_windows.go); a window
+	// waits for that end.
+	if err := shutDownFirst(); err != nil {
+		hostLog(cfg.DataDir, "the background server's place in the sign-out order could not be set: %v", err)
+	}
+	if w, err := watchSessionEnd(sessionEnd{
+		reason: func() string { return sessionReason(false, stageFile(cfg.DataDir)) },
+		end:    sup.endSession,
+		log:    func(m string) { hostLog(cfg.DataDir, "%s", m) },
+	}); err != nil {
+		hostLog(cfg.DataDir, "the window that hears a sign-out could not be made: %v", err)
+	} else if w != nil {
+		defer w.close()
+	}
 	go h.serve()
 	h.sup.Run()
 	final := h.stoppedMsg()
@@ -372,6 +388,12 @@ type hostServer struct {
 	port    int
 	stopped bool
 	conn    net.Conn
+	// left is closed when the connection in conn ends; nil before the
+	// first. ending: the session is ending (endSession).
+	left   chan struct{}
+	ending bool
+	// running: Run's loop runs (endSession starts it again).
+	running bool
 	wake    chan string
 	done    chan struct{}
 }
@@ -384,6 +406,48 @@ func newHostServer(dataDir, exe string, start func() error, wait func(int, time.
 func (h *hostServer) Port() int { h.mu.Lock(); defer h.mu.Unlock(); return h.port }
 
 func (h *hostServer) isStopped() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.stopped }
+
+func (h *hostServer) isEnding() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.ending }
+
+// endSession: the session ends (sessionend.go). The background server stops
+// the server itself, first in the order Windows ends programs in; the window
+// waits for its connection to end (the server stopped, or the background
+// server gone), or for sessionEndLimit, and starts no background server
+// again, nor shows the page what the background server says meanwhile.
+func (h *hostServer) endSession() {
+	h.mu.Lock()
+	h.ending = true
+	left := h.left
+	h.mu.Unlock()
+	if left == nil {
+		return
+	}
+	select {
+	case <-left:
+	case <-time.After(sessionEndLimit):
+	}
+	// Windows may end this process once the handler returns, but the
+	// session can still go on: a person who presses Cancel on the screen
+	// that names the apps keeping Windows from signing out stays signed
+	// in, with the background server's server already stopped. A window
+	// still running sessionResume later follows a background server again,
+	// starting it where it is gone.
+	go func() {
+		time.Sleep(sessionResume)
+		h.mu.Lock()
+		resume := h.ending && !h.stopped
+		h.ending = false
+		again := resume && !h.running
+		h.mu.Unlock()
+		if again {
+			go h.Run()
+		}
+	}()
+}
+
+// sessionResume: how long after its session's end a window that is still
+// running goes back to following the background server.
+var sessionResume = 10 * time.Second
 
 // dial connects to the background server and reads its hello.
 func (h *hostServer) dial() (net.Conn, *bufio.Reader, hostMsg, error) {
@@ -450,7 +514,7 @@ func (h *hostServer) attach() (net.Conn, *bufio.Reader, error) {
 				return nil, nil, fmt.Errorf("the background server of %s (pid %d) did not stop", hello.Exe, hello.PID)
 			}
 			_ = writeLine(c, "stop")
-			drain(c, 15*time.Second)
+			drain(c, stopStaged+5*time.Second)
 			c.Close()
 			if hello.PID > 0 && h.wait != nil {
 				h.wait(hello.PID, 15*time.Second)
@@ -500,9 +564,20 @@ func drain(c net.Conn, timeout time.Duration) {
 // Studio answers, since the start page is showing whatever the server was
 // doing when the window attached.
 func (h *hostServer) Run() {
+	h.mu.Lock()
+	h.running = true
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		h.running = false
+		h.mu.Unlock()
+	}()
 	launching := true
 	reason := ""
 	for {
+		if h.isEnding() {
+			return
+		}
 		c, r, err := h.attach()
 		if h.isStopped() {
 			if c != nil {
@@ -525,6 +600,8 @@ func (h *hostServer) Run() {
 		}
 		h.mu.Lock()
 		h.conn = c
+		left := make(chan struct{})
+		h.left = left
 		h.mu.Unlock()
 		ended := ""
 		for {
@@ -564,13 +641,16 @@ func (h *hostServer) Run() {
 				// starts it again only on Try Again.
 				e = ServerEvent{Kind: "failed", Port: e.Port, Message: "The Studio's background server was stopped."}
 			}
-			h.events(e)
+			if !h.isEnding() {
+				h.events(e)
+			}
 		}
 		c.Close()
 		h.mu.Lock()
 		h.conn = nil
+		close(left)
 		h.mu.Unlock()
-		if h.isStopped() || ended == "relaunch" {
+		if h.isStopped() || ended == "relaunch" || h.isEnding() {
 			return
 		}
 		if ended == "stopped" {
@@ -660,8 +740,9 @@ func stopHost(sock, why string, wait func(int, time.Duration) bool) bool {
 		return false
 	}
 	// The answer comes once the server has ended, and the connection ends
-	// with the background server.
-	drain(c, 30*time.Second)
+	// with the background server: up to the server's staged stop
+	// (stopStaged, 30 s) and a moment more.
+	drain(c, stopStaged+5*time.Second)
 	if hello.PID > 0 && wait != nil {
 		wait(hello.PID, 15*time.Second)
 	}
