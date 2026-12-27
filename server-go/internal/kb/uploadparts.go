@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -55,6 +56,7 @@ type partUpload struct {
 	id, owner string
 	lib       Library // as it was at the start
 	space     bool
+	local     bool   // a space of a folder on this computer (Library.Local), cleared as the main library is
 	rel       string // the file, in its library
 	size      int64
 	dir       string   // its parts' folder: absolute here, in the library for a space
@@ -101,6 +103,19 @@ type leftUpload struct {
 	Lib   string `json:"library"`
 	Space bool   `json:"space"`
 	Dir   string `json:"dir"`
+	// Local and Root: the library is a folder on this computer the Studio
+	// writes as its own account, Root its folder at the start.
+	Local bool   `json:"local,omitempty"`
+	Root  string `json:"root,omitempty"`
+}
+
+// record is what is kept of u on disk.
+func (u *partUpload) record() leftUpload {
+	l := leftUpload{ID: u.id, Owner: u.owner, Lib: u.lib.ID, Space: u.space, Dir: u.dir}
+	if u.local {
+		l.Local, l.Root = true, u.lib.SourceRoot
+	}
+	return l
 }
 
 func (u *partUpload) parts() int { return int((u.size + UploadPart - 1) / UploadPart) }
@@ -186,7 +201,7 @@ func (m *Module) startParts(w http.ResponseWriter, r *http.Request) error {
 
 	lib, _, ok := m.spaceOf(r, body{}, "upload")
 	if ok {
-		u.lib, u.space = lib, true
+		u.lib, u.space, u.local = lib, true, lib.Local && lib.SourceRoot != ""
 		err = m.startSpaceParts(r, u, dir, rel)
 	} else {
 		if u.lib, err = m.addableLib(r, body{}); err != nil {
@@ -206,7 +221,7 @@ func (m *Module) startParts(w http.ResponseWriter, r *http.Request) error {
 	u.mu.Lock()
 	u.expiry = time.AfterFunc(UploadIdle, func() { m.expire(u) })
 	u.mu.Unlock()
-	if u.space {
+	if u.space && !u.local {
 		m.dropLeft(u.req, u.owner)
 	}
 	if r.Context().Err() != nil {
@@ -337,7 +352,7 @@ func (p *uploads) add(indexBase string, u *partUpload) error {
 	if err := os.MkdirAll(p.record, 0o700); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(leftUpload{ID: u.id, Owner: u.owner, Lib: u.lib.ID, Space: u.space, Dir: u.dir})
+	b, _ := json.Marshal(u.record())
 	if err := os.WriteFile(filepath.Join(p.record, u.id+".json"), b, 0o600); err != nil {
 		return err
 	}
@@ -839,13 +854,14 @@ func (m *Module) expire(u *partUpload) {
 		if err := m.drop(u); err != nil {
 			m.A.Log.Warn("an upload that stopped was not cleaned up", "library", u.lib.ID, "err", err.Error())
 			m.up.remove(u.id)
-			m.up.keepLeft(leftUpload{ID: u.id, Owner: u.owner, Lib: u.lib.ID, Space: u.space, Dir: u.dir})
+			m.up.keepLeft(u.record())
 		}
 	}
 }
 
 // stopUploads removes what the uploads on this host wrote, as the Studio
-// stops; those in people's own libraries stay on record.
+// stops: in the main library and in a library of a folder on this computer
+// (partUpload.local); those in people's own libraries stay on record.
 func (m *Module) stopUploads() {
 	m.cutUploads()
 	m.waitUploads()
@@ -866,7 +882,7 @@ func (m *Module) cutUploads() {
 	m.up.mu.Lock()
 	var all []*partUpload
 	for _, u := range m.up.open {
-		if !u.space {
+		if !u.space || u.local {
 			all = append(all, u)
 		}
 	}
@@ -912,7 +928,9 @@ type cutUpload struct {
 }
 
 // clearUploads removes what uploads an earlier run did not end left here,
-// and reads those left in people's own libraries, for dropLeft.
+// in the main library and in libraries of folders on this computer
+// (clearLocalLeft), and reads those left in people's own libraries, for
+// dropLeft.
 func (m *Module) clearUploads() {
 	dir := filepath.Join(m.Roots.IndexBase, "uploads")
 	names, _ := os.ReadDir(dir)
@@ -930,7 +948,16 @@ func (m *Module) clearUploads() {
 		if !open {
 			m.up.keepLeft(l)
 		}
-		if open || l.Space {
+		if open {
+			continue
+		}
+		if l.Local {
+			if m.clearLocalLeft(l) {
+				os.Remove(f)
+			}
+			continue
+		}
+		if l.Space {
 			continue
 		}
 		rel, err := filepath.Rel(m.Roots.KBRoot, l.Dir)
@@ -941,10 +968,50 @@ func (m *Module) clearUploads() {
 	}
 }
 
+// clearLocalLeft removes, as the Studio's own account, the parts folder an
+// upload in a library of a folder on this computer left: only the
+// .studio-upload- folder its record names, in that library's folder, while
+// the library is still here and still that folder, and nothing reached
+// through a link put in place of the folder or of one on the way. A
+// library switched to Read only since is still cleared of it. done is
+// false where it may be tried again at the next start: the library could
+// not be read, or the folder not removed.
+func (m *Module) clearLocalLeft(l leftUpload) (done bool) {
+	lib, ok, err := m.Libs.Get(l.Lib)
+	if err != nil {
+		return false
+	}
+	root := filepath.Clean(l.Root)
+	if !ok || lib.Primary || lib.Bucket || lib.ReadThrough || lib.Elsewhere() || l.Root == "" || filepath.Clean(lib.SourceRoot) != root {
+		// Gone, or no longer that folder: nothing there is this record's.
+		return true
+	}
+	rel, err := filepath.Rel(root, filepath.Clean(l.Dir))
+	if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || !strings.HasPrefix(filepath.Base(l.Dir), partsPrefix) {
+		return true
+	}
+	p := root
+	for _, part := range append([]string{""}, strings.Split(rel, string(filepath.Separator))...) {
+		p = filepath.Join(p, part)
+		st, err := os.Lstat(p)
+		if err != nil {
+			return true
+		}
+		if st.Mode()&fs.ModeSymlink != 0 || !st.IsDir() {
+			return true
+		}
+	}
+	if err := reach.Change(root, p, os.RemoveAll); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		m.A.Log.Warn("what an upload left in a folder library was not removed", "library", l.Lib, "err", err.Error())
+		return false
+	}
+	return true
+}
+
 // keepLeft keeps what a person's upload left in their own library for the
 // next time they add a large file there.
 func (p *uploads) keepLeft(l leftUpload) {
-	if !l.Space {
+	if !l.Space || l.Local {
 		return
 	}
 	p.mu.Lock()
