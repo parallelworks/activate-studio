@@ -47,7 +47,7 @@ func registerPackages(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 	// session starts).
 	fl := fleet.New(a, fleet.Local(daemon))
 	fl.Refused = func() string {
-		if !p.HasActivate() {
+		if !p.HasActivate() && !daemon.AccountsKeyOn() {
 			return fleet.NeedsActivate
 		}
 		return ""

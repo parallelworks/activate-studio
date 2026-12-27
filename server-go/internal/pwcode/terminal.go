@@ -167,7 +167,7 @@ func (s *Service) terminalAt(ctx context.Context, id string) (place, error) {
 		}
 		return at, nil
 	}
-	if !s.p.HasActivate() {
+	if !s.p.HasActivate() && !s.AccountsKeyOn() {
 		if !s.EndpointsOn() {
 			return 0, &TerminalError{Why: "This Studio is not signed in to ACTIVATE and runs no piko for endpoints here, so it has no piko chats on this computer."}
 		}

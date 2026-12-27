@@ -283,6 +283,16 @@ The Studio sends nothing to piko that runs on a different ACTIVATE platform from
 
 On the person's own computer the Studio then runs a piko of its own beside theirs, with nothing to press, and theirs stays as it is; a chat whose session was in theirs goes on in a new one. A chat that goes on in a new session keeps its title, and one without a title is named after the new message, not the earlier messages the new session is given. Where the Studio cannot run its own, and on a cluster, **Restart piko on** and the Studio's platform, in the chat, switches it. If sessions are running, it says how many would end and asks first.
 
+### piko with the ACTIVATE key saved under Accounts
+
+On a Studio without sign-in, where neither the Studio's environment nor pw's sign-in gives a credential for the Studio's platform, an ACTIVATE API key saved under **Settings**, **Accounts** turns piko on, as that page says. The Studio runs a piko of its own on this computer and gives it the key as `PW_API_KEY` in that piko's environment, with the Studio's host named on a TLS platform. The key is not written to pw's sign-ins or its config, and not put on a command line. Commands piko runs can use this key, as they can a `PW_API_KEY` in the Studio's environment.
+
+- A key for another ACTIVATE platform turns nothing on, and the menu names the key's platform and the Studio's.
+- New chats go to that piko while the key is what turns piko on. A chat stays on the piko its session is in, also once pw is signed in to the platform and new chats go to the person's own again.
+- Once the key is changed or removed, that piko starts again with the key as it is then, at the next request once it has nothing a stop would cut off, as piko itself tells it: no reply running, no approval or question waiting, and no command or monitor left in the background. A message sent meanwhile waits for the start and is sent once.
+- That piko started by pw in a terminal, with the command the chat shows while it was not running, has no key and names no platform, so the Studio does not use it while it runs and says why. pw in that terminal starts it again whenever it has stopped. One that names the Studio's platform, started some other way, is started again with the key the same way, once for that key, while the key is what turns piko on.
+- The piko for the person's endpoint is never given the key, and its chats stay on their endpoint.
+
 ### Where a piko chat runs
 
 - Where the session runs shows over the message box: the machine and the folder. They start at the machine chosen last in this browser while it takes new sessions, else at the Studio's own, named with **(this Studio)** and listed first, where piko runs as the person; and their library's folder, or `~/studio-chat`. Others can be chosen before the first message; after it they stay.
