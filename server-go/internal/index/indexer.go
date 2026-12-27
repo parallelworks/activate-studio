@@ -974,7 +974,6 @@ func (h *phaseH) skip(note string) {
 	})
 }
 
-// Job is getIndexJob.
 // EarlierJob reports whether id is one this start never gave out, below its
 // first or above its last: a job of an earlier start, which a page held
 // across a restart.
@@ -984,6 +983,7 @@ func (ix *Indexer) EarlierJob(id int) bool {
 	return id >= 0 && (id <= ix.jobsBefore || id > ix.seq)
 }
 
+// Job is getIndexJob.
 func (ix *Indexer) Job(id int) (IndexJob, bool) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
