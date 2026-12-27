@@ -82,7 +82,29 @@ func (f *Files) TargetDir(ctx context.Context, rel string) (abs, cleaned string,
 	if abs, cleaned, err = f.uploadDir(rel); err != nil {
 		return "", "", err
 	}
-	return abs, cleaned, reach.MkdirAll(f.Roots.KBRoot, abs, 0o777)
+	if err := reach.MkdirAll(f.Roots.KBRoot, abs, 0o777); err != nil {
+		if file := f.fileOnTheWay(cleaned); file != "" {
+			return "", "", Error(409, "%s is a file, so it cannot hold a folder", file)
+		}
+		return "", "", err
+	}
+	return abs, cleaned, nil
+}
+
+// fileOnTheWay is the first of cleaned and the folders above it that is
+// something other than a folder, by its name, or "" where none is.
+func (f *Files) fileOnTheWay(cleaned string) string {
+	parts := strings.Split(cleaned, "/")
+	for i := range parts {
+		abs, err := f.abs(strings.Join(parts[:i+1], "/"))
+		if err != nil {
+			return ""
+		}
+		if st, err := reach.Stat(f.Roots.KBRoot, abs); err == nil && !st.IsDir() {
+			return parts[i]
+		}
+	}
+	return ""
 }
 
 // uploadDir resolves an upload's directory, refusing machinery and hidden

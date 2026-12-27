@@ -310,6 +310,9 @@ func (f *Files) Rename(ctx context.Context, rel, nameRaw string) (*Outcome, erro
 		return nil, err
 	}
 	st, err := os.Stat(abs)
+	if missing(err) {
+		return nil, Error(404, "%s is not there; it may have been moved or deleted", jsBasename(cleaned))
+	}
 	if err != nil {
 		return nil, err
 	}
