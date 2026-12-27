@@ -422,5 +422,8 @@ type ownFields struct {
 	ownFailedAt time.Time
 	// ownBusyAt: when SettleOwnKey last found a turn of it running.
 	ownBusyAt time.Time
-	ownLog    *slog.Logger
+	// ownOtherStopped is the key (keyMark) for which SettleOwnKey stopped
+	// an own daemon the Studio did not start.
+	ownOtherStopped string
+	ownLog          *slog.Logger
 }

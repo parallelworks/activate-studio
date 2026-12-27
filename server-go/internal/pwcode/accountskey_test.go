@@ -30,10 +30,10 @@ type ownStandIn struct {
 	state string
 	busy  bool
 	// pid is what its status gives (ownStandInPID for 0).
-	pid int
-	srv     *http.Server
-	sock    string
-	stops   int
+	pid   int
+	srv   *http.Server
+	sock  string
+	stops int
 	// sent: for each message it took, how many stops it had seen then.
 	sent []int
 }
@@ -359,8 +359,8 @@ func TestTheOwnDaemonWaitsOutWhatAStopWouldCutOff(t *testing.T) {
 
 // A daemon the Studio did not start (pw in a terminal started it, with the
 // command the Studio showed, so without the key) is started again with the
-// key once idle, while the key is what turns piko on; one asked only for a
-// session's request is not asked its pid.
+// key once idle, while the key is what turns piko on, once for that key;
+// one asked only for a session's request is not asked its pid.
 func TestAnOwnDaemonStartedElsewhereStartsAgainWithTheKey(t *testing.T) {
 	ctx := context.Background()
 	k := newKeyedStudio(t, keyFor(studioHost))
@@ -381,5 +381,14 @@ func TestAnOwnDaemonStartedElsewhereStartsAgainWithTheKey(t *testing.T) {
 	}
 	if got := k.starts(); len(got) != 2 || !strings.Contains(got[1], "key=set") {
 		t.Fatalf("starts %v", got)
+	}
+	// pw in the terminal starts one again: it is left as it is, not
+	// stopped under that terminal again for the same key.
+	k.own.mu.Lock()
+	k.own.pid = ownStandInPID - 2
+	k.own.mu.Unlock()
+	k.s.EnsureDaemon(ctx)
+	if k.own.stopped() != 1 {
+		t.Fatal("stopped again")
 	}
 }

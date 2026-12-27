@@ -115,20 +115,28 @@ func noteOwnMark(state, mark string, pid int) {
 // with pid (the running one's, 0 for not asked) and a key wanted, it is
 // not the one the Studio started.
 func (s *Service) ownMarkStale(pid int) bool {
+	stale, _ := s.ownMarkStaleWhy(pid)
+	return stale
+}
+
+// ownMarkStaleWhy is ownMarkStale, and whether it is so only as the pid is
+// not the one the Studio started.
+func (s *Service) ownMarkStaleWhy(pid int) (bool, bool) {
 	state := s.ownState()
 	if state == "" {
-		return false
+		return false, false
 	}
 	b, err := os.ReadFile(ownMarkFile(state))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false
+		return false, false
 	}
 	mark, was, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
 	want := keyMark(AccountsKey(s.p))
 	if mark != want {
-		return true
+		return true, false
 	}
-	return want != "" && pid > 0 && was != strconv.Itoa(pid)
+	other := want != "" && pid > 0 && was != strconv.Itoa(pid)
+	return other, other
 }
 
 // SettleOwnKey stops the own daemon where it was started with another key
@@ -158,7 +166,15 @@ func (s *Service) settleOwnKey(ctx context.Context, asked bool) bool {
 		// Not running: the next start has the key it should.
 		return false
 	}
-	if !s.ownMarkStale(pidOf(st)) {
+	stale, other := s.ownMarkStaleWhy(pidOf(st))
+	if !stale {
+		return false
+	}
+	// One the Studio did not start is stopped once for a key: pw in a
+	// terminal starts one again at the next message typed there, and it
+	// is not stopped under that terminal over and over.
+	want := keyMark(AccountsKey(s.p))
+	if other && s.ownOtherStopped == want {
 		return false
 	}
 	if s.ownBusy(ctx, st) {
@@ -177,6 +193,9 @@ func (s *Service) settleOwnKey(ctx context.Context, asked bool) bool {
 			return false
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if other {
+		s.ownOtherStopped = want
 	}
 	s.ownFailed, s.ownFailedAt = nil, time.Time{}
 	if s.ownLog != nil {
