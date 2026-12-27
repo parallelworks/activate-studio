@@ -341,23 +341,30 @@ func TestSearchWordsAreInNoCommandLine(t *testing.T) {
 // noise.
 func TestSearchClosedWordTakesWhatAMissingWordTakes(t *testing.T) {
 	b := newTwoAccountBed(t, false)
-	median := func(q string) (time.Duration, string) {
-		var ds []time.Duration
-		var body string
-		for range 15 {
-			t0 := time.Now()
-			_, out, raw := b.search("nob", q, nil)
-			ds = append(ds, time.Since(t0))
-			out.Hits = nil
-			body = raw
-		}
+	timed := func(q string) (time.Duration, string) {
+		t0 := time.Now()
+		_, _, raw := b.search("nob", q, nil)
+		return time.Since(t0), raw
+	}
+	median := func(ds []time.Duration) time.Duration {
 		slices.Sort(ds)
-		return ds[len(ds)/2], body
+		return ds[len(ds)/2]
 	}
 	// Warm both.
-	median("zqwarm")
-	closed, cb := median(secretWord)
-	missing, mb := median("zqmissingword")
+	for range 15 {
+		timed("zqwarm")
+	}
+	// The two words in turn, so a machine that slows during the test slows
+	// the searches of both alike.
+	var cds, mds []time.Duration
+	var cb, mb string
+	for range 15 {
+		d, raw := timed(secretWord)
+		cds, cb = append(cds, d), raw
+		d, raw = timed("zqmissingword")
+		mds, mb = append(mds, d), raw
+	}
+	closed, missing := median(cds), median(mds)
 	strip := func(s, w string) string { return strings.ReplaceAll(s, w, "W") }
 	if strip(cb, secretWord) != strip(mb, "zqmissingword") {
 		t.Errorf("a closed word answers otherwise than a missing one:\n%s\n%s", cb, mb)
