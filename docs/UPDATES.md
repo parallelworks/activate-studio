@@ -101,7 +101,7 @@ A release with `requiresRelaunch: true` replaces the whole app. The updater veri
 - Windows: the app is one folder that holds the program that is running, which Windows keeps locked, so the server starts a PowerShell helper outside it (`updates\swap.ps1`) and exits 76; the window quits on that, the helper waits for it, renames the folder to `.<name>.previous`, renames the new copy in, starts its `ACTIVATE Studio.exe`, and the new server removes the previous copy after its first clean start (a minute), recording the version in `updates/previous.json`. A helper that could not swap leaves the app as it was and removes the marks.
 - The old run loop, if its server stops in the meantime and the copy at its path has no `node/bin/node`, stops instead of restarting.
 - The new version removes `relaunch.json` when it starts.
-- On macOS and Linux, the window that opens again opens at the chat or library place the page had; on Windows, at its start page (`updates/reopen-place`, see REFERENCE-APP.md, "After an update: What's new and Reopen").
+- The window that opens again opens at the chat or library place the page had: on macOS and Linux the place the page gave as Reopen was asked, on Windows the one it last told the window as the server exited for the update (`updates/reopen-place`, see REFERENCE-APP.md, "After an update: What's new and Reopen").
 
 ## Publishing a Preview release
 

@@ -156,6 +156,14 @@ func (b *Bridge) Relaunch(place, by string) (bool, error) {
 	return true, nil
 }
 
+// KeepPlace: where the page is now and who for, as it moves; the page on
+// Windows says it, where an update reopens the window with no word from the
+// page. Held in memory only, until the window quits for an update
+// (reopenplace.BeforeSwap). "" clears it.
+func (b *Bridge) KeepPlace(place, by string) (bool, error) {
+	return b.app.pagePlace.Set(reopenplace.Place{Place: place, By: by}), nil
+}
+
 // OpenExternal opens a page outside the Studio in the default browser.
 func (b *Bridge) OpenExternal(raw string) error {
 	u, err := url.Parse(raw)

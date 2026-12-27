@@ -62,6 +62,10 @@
         // sign-out on Windows says so (sessionend.go).
         case 'unsaved':
           return call('Unsaved', [!!msg.held]);
+        // Where the page is, as it moves, on Windows: an update there opens
+        // the window again at it (reopenplace.BeforeSwap).
+        case 'place':
+          return call('KeepPlace', [String(msg.place || ''), String(msg.by || '')]);
         // Open in a terminal (pikoterminal.go): the page gives the chat's id
         // and nothing else.
         case 'terminalProgram':

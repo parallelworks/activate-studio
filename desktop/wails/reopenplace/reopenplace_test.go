@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOnlyAPlaceThePageGivesIsKept(t *testing.T) {
@@ -124,5 +125,91 @@ func TestANameWithMarksTheViewerLeavesIsKept(t *testing.T) {
 		if err != nil || q.Get("reopen") != place || q.Get("by") != "ada@example.org" {
 			t.Errorf("%q carried as %q (%v)", place, p.Hash(), err)
 		}
+	}
+}
+
+// A place left by an update whose helper never opened the app is not used
+// at a start days later; one from a swap that took its longest is.
+func TestAnOldPlaceIsRemovedUnused(t *testing.T) {
+	p := Place{Place: "#chat=abc", By: "ada"}
+	for _, c := range []struct {
+		age  time.Duration
+		used bool
+	}{
+		{10 * time.Minute, true},
+		{maxAge + time.Minute, false},
+		{3 * 24 * time.Hour, false},
+	} {
+		dir := t.TempDir()
+		if !Keep(dir, p) {
+			t.Fatal("not kept")
+		}
+		at := time.Now().Add(-c.age)
+		if err := os.Chtimes(path(dir), at, at); err != nil {
+			t.Fatal(err)
+		}
+		if got := Take(dir); (got == p) != c.used || (!c.used && got != Place{}) {
+			t.Errorf("%v old: took %+v", c.age, got)
+		}
+		if _, err := os.Stat(path(dir)); !os.IsNotExist(err) {
+			t.Errorf("%v old: still there", c.age)
+		}
+	}
+}
+
+// The window holds where the page is, as it last said, in memory: a place
+// the page could not have given, or none, clears it.
+func TestHeldIsThePagesLastPlace(t *testing.T) {
+	var h Held
+	if h.Get() != nil {
+		t.Fatal("a new Held holds a place")
+	}
+	a := Place{Place: "#chat=abc", By: "ada"}
+	if !h.Set(a) || *h.Get() != a {
+		t.Fatalf("held %+v", h.Get())
+	}
+	b := Place{Place: "#view=library", By: "ada"}
+	h.Set(b)
+	if *h.Get() != b {
+		t.Errorf("held %+v after a move", h.Get())
+	}
+	for _, p := range []Place{{}, {Place: "", By: "ada"}, {Place: "#view=settings:accounts", By: "ada"}, {Place: "#chat=abc", By: "a b"}} {
+		h.Set(a)
+		if h.Set(p) || h.Get() != nil {
+			t.Errorf("%+v left %+v held", p, h.Get())
+		}
+	}
+}
+
+// As the window quits for a Windows update: the place held is kept for the
+// window the helper opens, with the note that a window was open; with none
+// held, an older place goes, and the note is still left.
+func TestBeforeSwapLeavesThePlaceAndTheNote(t *testing.T) {
+	note := func(dir string) string { return filepath.Join(dir, "updates", "open-window") }
+	dir := t.TempDir()
+	p := Place{Place: "#open=file:notes%2Fq4.md", By: "ada"}
+	BeforeSwap(dir, &p)
+	if _, err := os.Stat(note(dir)); err != nil {
+		t.Fatalf("no note: %v", err)
+	}
+	st, err := os.Stat(path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", st.Mode().Perm())
+	}
+	if got := Take(dir); got != p {
+		t.Errorf("took %+v", got)
+	}
+
+	dir = t.TempDir()
+	Keep(dir, Place{Place: "#chat=old", By: "ada"})
+	BeforeSwap(dir, nil)
+	if _, err := os.Stat(path(dir)); !os.IsNotExist(err) {
+		t.Error("an older place stays with none held")
+	}
+	if _, err := os.Stat(note(dir)); err != nil {
+		t.Errorf("no note with no place: %v", err)
 	}
 }

@@ -107,6 +107,20 @@ export function tellUnsaved(held: boolean): void {
   } catch { /* a window from before the request */ }
 }
 
+/** Tells the app's window on Windows where this page is and who for
+ *  (windowPlace.ts): an update there reopens the window with no word from
+ *  the page, at the place the window last heard (desktop/wails,
+ *  reopenplace.BeforeSwap). '' clears it. Nothing elsewhere, where Reopen
+ *  asks with the place (reopenApp); a window from before the request
+ *  refuses it, which is ignored. */
+export function tellPlace(place: string, by: string): void {
+  const h = handler()
+  if (!h || !/Windows/.test(navigator.userAgent)) return
+  try {
+    void h.postMessage({ action: 'place', place, by }).catch(() => {})
+  } catch { /* a window from before the request */ }
+}
+
 /** Asks the app's window to quit and open again, which runs the copy of the
  *  app an update put in place. False outside the app's window, and in a
  *  window from before the app could do this, which has to be reopened by
