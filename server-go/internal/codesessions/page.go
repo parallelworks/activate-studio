@@ -659,6 +659,13 @@ func (s *routes) pageCreate(w http.ResponseWriter, r *http.Request) {
 		if s.startInChat(w, r, machine, nil, body, mode) {
 			return
 		}
+		// The page's own start is held to piko's limit as a chat's start is.
+		if HeldToLimit != nil {
+			if err := HeldToLimit(r, t.local, mode); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
 		s.a.Log.Info("code page: started a session", "machine", machine, "mode", mode, "via", "this computer")
 		callLocalAbout(w, r, t.local, http.MethodPost, "/v1/sessions", body, &t.machine, "")
 		return
@@ -722,6 +729,11 @@ func (a *answered) WriteHeader(s int) { a.status = s; a.ResponseWriter.WriteHead
 // already held to the machine's ceiling. It answers the session, or false
 // where a chat is not offered here, and the page's own start goes on.
 var StartInChat func(r *http.Request, machine string, mach, body *jsonv.Object) (*jsonv.Object, bool, error)
+
+// HeldToLimit, set by the chat, refuses mode for a session the page starts
+// itself on this computer's daemon c where piko's limit, read from c right
+// then, leaves it out, by the chat's rules (chat pwcodelimitnow.go).
+var HeldToLimit func(r *http.Request, c pwcode.Client, mode string) error
 
 // startInChat answers the request with StartInChat's session; false where
 // it made none.

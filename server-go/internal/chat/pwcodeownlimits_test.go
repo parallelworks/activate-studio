@@ -105,15 +105,16 @@ func TestANewChatsModeIsHeldToTheStatusReadRightBeforeTheStart(t *testing.T) {
 	}
 }
 
-// Where no daemon names limits right before the start, the session starts
-// in the mode piko gives it (none is sent), and the log says so.
-func TestWithNoLimitsAtTheStartNoModeIsSentAndItIsLogged(t *testing.T) {
+// Where no daemon names limits right before the start, and Settings names
+// no mode, the session starts in read-only (piko's own default is the mode
+// last picked in any of its sessions), and the log says so.
+func TestWithNoLimitsAtTheStartReadOnlyIsSentAndItIsLogged(t *testing.T) {
 	f := &fakePW{script: helloTurn}
 	m, _ := pwModule(t, f, nil)
 	var logged bytes.Buffer
 	m.A.Log = slog.New(slog.NewTextHandler(&logged, nil))
-	if got := m.startModeNow(context.Background(), httpReq(t), &pwTarget{}, "c1", ""); got != "" {
-		t.Errorf("mode %q, want none", got)
+	if got := m.startModeNow(context.Background(), httpReq(t), &pwTarget{}, "c1", ""); got != "read-only" {
+		t.Errorf("mode %q, want read-only", got)
 	}
 	if !strings.Contains(logged.String(), "no limits were read right before the start") || !strings.Contains(logged.String(), "conversation=c1") {
 		t.Errorf("log: %s", logged.String())

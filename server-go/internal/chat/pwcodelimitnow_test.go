@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
@@ -287,5 +288,42 @@ func TestADaemonKeptAsNotAnsweringIsNotWaitedOnForItsLimit(t *testing.T) {
 	}
 	if _, err := m.limitNow(context.Background(), r, tgt, "accept-edits"); err != nil {
 		t.Errorf("Accept edits under the last limit, Bypass permissions: %v", err)
+	}
+}
+
+// A new chat whose start reads no status from any daemon, with no mode
+// in Settings, names Read only: piko's own default is the mode last
+// picked in any of its sessions. A mode Settings names is kept.
+func TestANewChatWithNoLimitReadAndNoModeInSettingsStartsInReadOnly(t *testing.T) {
+	stallWaits(t)
+	f := &fakePW{script: helloTurn}
+	m, _ := pwModule(t, f, nil)
+	freeze(t, f, "")
+	tgt := &pwTarget{client: pwSites().Daemon.Local()}
+	if got := m.startModeNow(context.Background(), httpReq(t), tgt, "c1", ""); got != "read-only" {
+		t.Errorf("no mode in Settings: %q, want read-only", got)
+	}
+	if got := m.startModeNow(context.Background(), httpReq(t), tgt, "c1", "accept-edits"); got != "accept-edits" {
+		t.Errorf("Settings' mode: %q, want accept-edits", got)
+	}
+}
+
+// The Code page's own start is held by the chat's rules: the chat hands
+// the page its limitNow, which reads the limit from the daemon it is given.
+func TestTheCodePageIsHandedTheChatsLimitCheck(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	limitAt(f, "accept-edits")
+	pwModule(t, f, nil)
+	held := codesessions.HeldToLimit
+	if held == nil {
+		t.Fatal("the chat set no check for the Code page")
+	}
+	c := pwSites().Daemon.Local()
+	err := held(httpReq(t), c, "auto")
+	if r := limitRefusalOf(err); r == nil || r.ceiling != "accept-edits" || !strings.Contains(err.Error(), "at most Accept edits") {
+		t.Errorf("Auto under a limit of Accept edits: %v", err)
+	}
+	if err := held(httpReq(t), c, "accept-edits"); err != nil {
+		t.Errorf("Accept edits: %v", err)
 	}
 }
