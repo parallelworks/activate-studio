@@ -39,7 +39,7 @@ import { KEPT_MORE_EVENT } from '../chatGone'
 import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
-import { DO_NOT_SEND, PIKO_STARTING, endWait, notSentAsNotRunning, usePikoStarting, usePikoStartingWhile, watchStart } from './pikoStarting'
+import { DO_NOT_SEND, PIKO_STARTING, endWait, notSentAsNotRunning, saysNotAnswering, usePikoStarting, usePikoStartingWhile, watchStart } from './pikoStarting'
 import { HELD_GOING, heldWhile, useHeldSends, useSendsGoing } from './session/heldSends'
 import { endKept, useKept } from './session/keptUntilAnswer'
 import { canRestart, RestartPWCode } from './platform'
@@ -313,6 +313,12 @@ function useChatMessages(conversationId: string | undefined): { record: ChatMess
 /** What a command typed in the composer opens here in place of being sent. */
 const PANELS = ['models', 'claude'] as const
 const NO_CARDS: Unsent[] = []
+/** A session drawn from the copy the Studio kept while piko on this
+ *  computer does not answer: its newest turns may be missing. */
+/** How long a kept copy's read may take before the Studio is asked afresh
+ *  whether piko answers. */
+export const OLD_COPY_ASK_MS = 4000
+export const OLD_COPY = 'piko on this computer is not answering, so this is the copy the Studio kept, and its newest turns may be missing. They show once piko answers.'
 // The reply running now, as turnFailure.ts draws it.
 const LIVE = { live: true }
 
@@ -504,6 +510,34 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     wasGoing.current = sendsGoing.length
     if (ended && failedNow) retryRead()
   }, [sendsGoing.length, failedNow, retryRead])
+  // piko on this computer not answering this chat (a stall; or, for one
+  // of the account's, the account's daemon), as the chat bar asks every few
+  // seconds (PWCodeEngine.tsx). The session is then undrawn, or drawn from
+  // the copy the Studio kept, which may lack its newest turns: its reads
+  // wait longer each time they fail, so once piko answers it is read at once.
+  const engineNow = useEngine(conversationId ?? null).info
+  const pikoSilent = machine === STUDIO_MACHINE && (!!engineNow?.stalled || (!!engineNow?.activateWhy && !onEndpoint))
+  // The copy is old until a read of this visit answers (a failed one still
+  // counts as the visit's read for fresh, so its error is looked at too).
+  const notRead = !fresh || !!read.error
+  const oldCopy = pikoSilent && !!detail && notRead && !failedNow
+  // The Studio keeps that piko answered for a while: a kept copy whose read
+  // has not answered in a few seconds asks it afresh, so the line comes.
+  const copyNotRead = machine === STUDIO_MACHINE && !!detail && notRead && !failedNow && !pikoSilent
+  useEffect(() => {
+    if (!copyNotRead) return
+    const t = window.setTimeout(() => void readEngine(conversationId ?? null, false, true), OLD_COPY_ASK_MS)
+    return () => window.clearTimeout(t)
+  }, [copyNotRead, conversationId])
+  // A stall that ends counts too: the Studio keeps the account's daemon as
+  // not answering a little longer, while its session can be read already.
+  const stalledNow = machine === STUDIO_MACHINE && !!engineNow?.stalled
+  const was = useRef({ silent: pikoSilent, stalled: stalledNow })
+  useEffect(() => {
+    const back = (was.current.silent && !pikoSilent) || (was.current.stalled && !stalledNow)
+    was.current = { silent: pikoSilent, stalled: stalledNow }
+    if (back && (failedNow || notRead)) retryRead()
+  }, [pikoSilent, stalledNow, failedNow, notRead, retryRead])
 
   // Less the commands the Studio does not send, and the terminal's, which
   // its palette names.
@@ -552,26 +586,38 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // one marked not sent since the record was read shows. It is read anew
   // after each, and as each turn ends.
   // A notice that an earlier message was not sent as piko was not running
-  // goes once one sent from here does.
+  // goes once one sent from here does; one that piko does not answer goes
+  // once it answers: a message taken, a turn ended, the session drawn again.
   const saidNow = useRef({ notice: notice?.text, note })
   saidNow.current = { notice: notice?.text, note }
+  const answered = useCallback((sent: boolean) => {
+    const untrue = (t: unknown) => saysNotAnswering(t) || (sent && notSentAsNotRunning(t))
+    if (untrue(saidNow.current.notice)) dismissNotice()
+    if (untrue(saidNow.current.note)) setNote('')
+  }, [dismissNotice])
   const send = useCallback(async (text: string) => {
     const took = await sendHeld(text)
     if (took) {
       reread()
-      if (notSentAsNotRunning(saidNow.current.notice)) dismissNotice()
-      if (notSentAsNotRunning(saidNow.current.note)) setNote('')
+      answered(true)
     }
     return took
-  }, [sendHeld, reread, dismissNotice])
+  }, [sendHeld, reread, answered])
   // What the chat queued while its first reply runs goes first, in order
   // (queuedToSession.ts); then what is sent from here.
   const sendInOrder = useQueuedToSession({ conversationId, open: !!detail && !!transcript && !state.disabled && pending === undefined, send, putBack, holdsImages: composerImages.images.length > 0, notify })
   const wasRunning = useRef(running)
   useEffect(() => {
-    if (wasRunning.current && !running) reread()
+    if (wasRunning.current && !running) { reread(); answered(false) }
     wasRunning.current = running
-  }, [running, reread])
+  }, [running, reread, answered])
+  // The session drawn again after it could not be.
+  const drawnNow = !!detail && !failedNow
+  const wasFailed = useRef(!!failedNow)
+  useEffect(() => {
+    if (failedNow) wasFailed.current = true
+    else if (drawnNow && wasFailed.current) { wasFailed.current = false; answered(false) }
+  }, [failedNow, drawnNow, answered])
   // The chat keeps a stopped turn's reply as its turn ends, which may come
   // after the record was read anew: the message the stop gave back is held
   // aside while it is read again, and goes back into the box where the
@@ -877,6 +923,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   {!running && <ModelGoneNotice reply={goneReply} current={settings.model.value} ours={goneOurs} onRetry={send} />}
                   {move.notice}
                   {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
+                  {oldCopy && <NoticeCard tone="warning" testId="pwcode-old-copy">{OLD_COPY}</NoticeCard>}
                   {detail && <NotSent messages={unsent} send={sendInOrder} resend={resend} dismiss={dismiss} disabled={state.disabled} />}
                   {detail && unfinished && !running && pikoKeptItSilently(transcript?.messages, unfinished.text) && (
                     <Unfinished key={unfinished.id} turn={unfinished} retry={retryUnfinished} disabled={state.disabled} />

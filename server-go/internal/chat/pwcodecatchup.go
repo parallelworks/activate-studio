@@ -87,15 +87,29 @@ func pikoEndedTurns(history []any, live string) []pikoEnded {
 			}
 		case "tool_call":
 			if cur != nil {
+				// Its result is a tool_result item of its own; a call
+				// with none when the turn ended is not ok, as a call the
+				// Studio's own end of a turn finds running.
 				name, _ := studioTool(str("toolName"))
-				result := str("result")
-				status := "ok"
-				if jsonv.Truthy(jsonv.Path(o, "isError")) || strings.HasPrefix(result, "Error:") {
-					status = "error"
-				}
-				r := sliceRunes(result, 4000)
-				cur.tools = append(cur.tools, conversations.Part{Kind: "tool_call", ID: str("callId"), Name: name, Args: str("args"), Status: status, Result: &r})
+				cur.tools = append(cur.tools, conversations.Part{Kind: "tool_call", ID: str("callId"), Name: name, Args: str("toolArgs"), Status: "error"})
 				cur.toolsTo = append(cur.toolsTo, to)
+			}
+		case "tool_result":
+			// Paired with its call by callId, since a result can come
+			// before an earlier call's. History has no isError: a failed
+			// call is known by its result's first word, as pw code marks it.
+			if cur != nil {
+				id, result := str("callId"), str("text")
+				for i := range cur.tools {
+					if p := &cur.tools[i]; p.Result == nil && p.ID == id {
+						r := sliceRunes(result, 4000)
+						p.Result, p.Status = &r, "ok"
+						if strings.HasPrefix(result, "Error:") {
+							p.Status = "error"
+						}
+						break
+					}
+				}
 			}
 		case "error":
 			if tid != "" {

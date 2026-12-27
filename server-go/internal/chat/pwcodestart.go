@@ -598,11 +598,20 @@ func (m *Module) pwcodeStartRoutes(h func(pattern string, fn func(http.ResponseW
 // platform was asked for the person's other machines, and `remoteError` why
 // it did not list them. With machines=own the platform is not asked: the
 // composer has the Studio's own machine at once, while it waits for the
-// others (`partial`).
+// others (`partial`). `stalled` says the reason is piko on this computer
+// not answering yet, which the page asks about again by itself; check=1
+// asks whether it answers afresh (withAfresh), as a Send does.
 func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.Query().Get("check") == "1" {
+		r = r.WithContext(withAfresh(r.Context()))
+	}
 	ctx := r.Context()
-	if why := m.pwcodeUnavailable(ctx, r); why != "" {
-		return reqbody.OK(w, reqbody.O("available", false, "reason", why, "machines", []any{}, "sessions", []any{}))
+	if a := m.pwcodeAnswer(ctx, r); a.why != "" {
+		out := reqbody.O("available", false, "reason", a.why, "machines", []any{}, "sessions", []any{})
+		if a.stalled {
+			out.SetValue("stalled", true)
+		}
+		return reqbody.OK(w, out)
 	}
 	ownOnly := r.URL.Query().Get("machines") == "own"
 	// The person's daemon and the platform are read together: either can

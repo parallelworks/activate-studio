@@ -114,3 +114,17 @@ const NOT_RUNNING = [
 export function notSentAsNotRunning(text: unknown): boolean {
   return typeof text === 'string' && NOT_RUNNING.some(r => r.test(text))
 }
+
+// The server's words for piko not answering (server-go chat, pwcodereach.go
+// notAnswering), here, for a viewer of a shared Studio, or on another machine.
+const NOT_ANSWERING = [
+  /^piko on this computer is not answering now\./,
+  /^piko does not answer for you on this Studio's machine now\./,
+  /^piko on \S+ does not answer for you now\./,
+]
+
+/** Whether a notice says piko does not answer now: once it answers (a
+ *  message taken, a turn ended, the session drawn again), it is not so. */
+export function saysNotAnswering(text: unknown): boolean {
+  return typeof text === 'string' && NOT_ANSWERING.some(r => r.test(text))
+}

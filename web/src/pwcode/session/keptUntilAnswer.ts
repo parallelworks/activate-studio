@@ -155,8 +155,11 @@ export async function keptUntilAnswer(request: Request, response: Response): Pro
   const id = decodeURIComponent(MESSAGES.exec(new URL(request.url).pathname)?.[1] ?? '')
   const session = new URL(request.url)
   session.pathname = session.pathname.replace(/\/messages$/, '')
+  // Stop: said at once, so a read under way when it comes sends nothing
+  // after it (pauseOr sees it only during a pause).
+  let stopped = false
   let end = () => {}
-  const ended = new Promise<void>(r => { end = r })
+  const ended = new Promise<void>(r => { end = () => { stopped = true; r() } })
   let ends = holding.get(id)
   if (!ends) holding.set(id, ends = new Set())
   ends.add(end)
@@ -172,6 +175,7 @@ export async function keptUntilAnswer(request: Request, response: Response): Pro
       const has = pikoHasNamed(sent.sendId, text, read.read)
       if (has) return taken(read.read, text)
       if (has === undefined) return json(409, { title: 'Not sent', status: 409, detail: KEPT_NOT_KNOWN, code: 'kept_not_known' }, 'application/problem+json')
+      if (stopped) return last
       const again = await fetch(new Request(request.url, { method: 'POST', headers: request.headers, body })).catch(() => null)
       if (!again) continue
       if (!(await noAnswer(again))) return again
