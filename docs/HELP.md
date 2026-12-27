@@ -348,6 +348,8 @@ To start in a folder of the Library, right-click it and choose **New piko chat h
 
 piko searches with the index, reads files, writes reports into the library, applies labels, runs workflows and delegates work. Tools that only read run without asking; those that write ask first. Deletes, cluster changes and transfers stay with the Studio's own assistant.
 
+Its rows read as in **Assistant**. A search says how many files it found; opened, it lists them, each opening in the viewer, then what the tool answered. A listing shows the folder, and a read or a query its summary. A call whose answer came from an older Studio shows that answer as it is.
+
 ### Elsewhere
 
 - **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
