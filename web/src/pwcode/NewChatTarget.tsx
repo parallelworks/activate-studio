@@ -53,6 +53,17 @@ interface StartListing {
 const isOwn = (m: { id: string }) => m.id === STUDIO_MACHINE
 
 const REREAD_MS = 5_000
+/** How often, and how many times, the Studio's own machine is read again
+ *  while its record names no limits (piko just installed, or slow to start):
+ *  until then the mode list is not shown and no mode is sent. */
+export const OWN_AGAIN_MS = 3_000
+export const OWN_TRIES = 6
+
+/** The Studio's own machine's record names no limits: piko did not answer. */
+export const limitsUnread = (d: { machines: { id: string; remoteMaxPermissionMode?: string | null; permissionModes?: readonly string[] | null }[] }) => {
+  const own = d.machines.find(isOwn)
+  return !!own && !own.remoteMaxPermissionMode && !own.permissionModes?.length
+}
 
 /** The person's other machines, as the picker says them: still on their
  *  way, not to be had (with why), or here, however many. */
@@ -82,12 +93,36 @@ export function useStartListing(persona: string | null): StartRead {
   const [tries, setTries] = useState(0)
   useEffect(() => {
     let gone = false, at = 0, whole = false
+    // The Studio's own machine, read again while it names no limits.
+    let asked = 0
+    let again: ReturnType<typeof setTimeout> | undefined
+    const soon = () => {
+      if (gone || again || asked >= OWN_TRIES) return
+      asked++
+      again = setTimeout(askOwn, OWN_AGAIN_MS)
+    }
+    const askOwn = () => {
+      again = undefined
+      fetch(startUrl(persona, true))
+        .then(r => (r.ok ? r.json() as Promise<StartListing> : null))
+        .then(d => {
+          if (gone || !d) return
+          const own = d.machines.find(isOwn)
+          if (own) setListing(l => (l ? { ...l, machines: l.machines.map(m => (isOwn(m) ? own : m)) } : d))
+          if (limitsUnread(d)) soon()
+        })
+        .catch(soon)
+    }
     const read = (first: boolean) => {
       at = Date.now()
       if (first) {
         fetch(startUrl(persona, true))
           .then(r => (r.ok ? r.json() as Promise<StartListing> : null))
-          .then(d => { if (!gone && d && !whole) setListing(d) })
+          .then(d => {
+            if (gone || !d || whole) return
+            setListing(d)
+            if (limitsUnread(d)) soon()
+          })
           .catch(() => {})
       }
       fetch(startUrl(persona, false))
@@ -100,6 +135,7 @@ export function useStartListing(persona: string | null): StartRead {
           whole = true
           setListing(d)
           setRemote(d.remoteError ? { state: 'failed', why: d.remoteError } : { state: 'done' })
+          if (limitsUnread(d)) soon()
         })
         .catch((e: Error) => {
           if (gone || whole) return
@@ -114,6 +150,7 @@ export function useStartListing(persona: string | null): StartRead {
     window.addEventListener(VIEWER_CACHES_CLEARED, changed)
     return () => {
       gone = true
+      clearTimeout(again)
       document.removeEventListener('visibilitychange', back)
       window.removeEventListener(VIEWER_CACHES_CLEARED, changed)
     }

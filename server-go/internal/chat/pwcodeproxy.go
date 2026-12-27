@@ -931,7 +931,8 @@ func (m *Module) checkMode(r *http.Request, c *conversations.Conversation, t *pw
 }
 
 // checkCommand holds a slash command to the chat's rules: /permissions with
-// a mode is a mode change, held to the same check as the picker's (and
+// a mode is a mode change (one without a mode it knows is pointed to the
+// picker), held to the same check as the picker's (and
 // logged once it succeeds); one that manages the session is refused.
 func (m *Module) checkCommand(r *http.Request, c *conversations.Conversation, t *pwTarget, body any) error {
 	o := jsonv.Obj(body)
@@ -959,7 +960,7 @@ func (m *Module) checkCommand(r *http.Request, c *conversations.Conversation, t 
 		return nil
 	}
 	if _, ok := modeRank[args]; !ok {
-		return pwErr(400, "Change the session's mode with the permission picker, or /permissions and one mode: read-only, accept-edits, auto or bypass-permissions.")
+		return pwErr(400, "Change the session's mode with the permission picker under the message box.")
 	}
 	return m.checkMode(r, c, t, args)
 }

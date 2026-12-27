@@ -102,6 +102,13 @@ function notify(): void {
 export function setMachineLimits(machines: readonly ({ id: string; remoteMaxPermissionMode?: string | null; permissionModes?: readonly string[] | null })[]): void {
   let changed = false
   for (const m of machines) {
+    // The Studio's own machine with neither: piko did not answer, so its
+    // limits are not known (none is guessed, and no mode is sent); another
+    // machine that names none is an older pw, held by its own rule.
+    if (m.id === STUDIO_MACHINE && !m.remoteMaxPermissionMode && !m.permissionModes?.length) {
+      if (limits.delete(m.id)) changed = true
+      continue
+    }
     const next: ModeLimits = { ceiling: m.remoteMaxPermissionMode ?? undefined, accepted: m.permissionModes ?? undefined }
     if (JSON.stringify(limits.get(m.id)) !== JSON.stringify(next)) { limits.set(m.id, next); changed = true }
   }
