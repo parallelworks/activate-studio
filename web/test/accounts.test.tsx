@@ -112,6 +112,14 @@ describe('Settings, Accounts on a Studio of one', () => {
     expect(screen.queryByText('Subscriptions through ACTIVATE')).toBeNull()
   })
 
+  it('says where pw is signed in when it is signed in only to another platform', async () => {
+    const none = { source: 'none' as const, host: null, context: null }
+    const said = 'pw on this computer is signed in to elsewhere.example; this Studio uses platform-a.example.com, so it does not send that sign-in there.'
+    stub(srv({ access: accessOf({ models: none, platform: none, deployment: none, signedInElsewhere: said }) }))
+    render(<AccountsSection />)
+    expect(await screen.findByText(`Not signed in. ${said}`)).toBeInTheDocument()
+  })
+
   it('names OPENAI_API_KEY beside a platform\'s gateway as the key in the Studio\'s environment', async () => {
     const env = { source: 'env' as const, host: 'platform-a.example.com', context: null, variable: 'OPENAI_API_KEY' }
     stub(srv({ access: accessOf({ models: env, platform: env, deployment: env, cli: { ...accessOf().cli!, envKey: true, envKeyName: 'OPENAI_API_KEY' } }) }))
@@ -477,6 +485,13 @@ describe('the pw CLI card with no sign-ins', () => {
     fireEvent.change(screen.getByLabelText('Platform host to sign in to'), { target: { value: '' } })
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
     expect(screen.getByText(/Type the platform's host to sign in to/)).toBeInTheDocument()
+  })
+
+  it('fills in the Studio\'s platform, not another one pw is signed in to', async () => {
+    const none = { source: 'none' as const, host: null, context: null }
+    stub(srv({ access: accessOf({ models: none, platform: none, deployment: none, cli: { ...accessOf().cli!, contexts: [{ ...accessOf().cli!.contexts[1], current: true }], active: 'lab', used: null } }) }))
+    render(<AccountsSection />)
+    expect(await screen.findByLabelText('Platform host to sign in to')).toHaveValue('platform-a.example.com')
   })
 
   it('says once, in the card, that it stopped', async () => {

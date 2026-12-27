@@ -383,6 +383,8 @@ The Studio checks that the sign-in is yours and marks the machine signed in. **C
 
 If a session already open there still cannot reach a model, run `pw code daemon stop` there while no reply is running, then send again.
 
+Where pw on that machine is signed in only to another ACTIVATE platform, or cannot list its sign-ins, nothing starts there, and the message says why and what to run.
+
 ### Where the sign-in is kept
 
 It is the pw CLI's own sign-in, in `~/.config/pw/credentials` on that machine, readable only by your account (and by root). It renews itself while it is used, and lapses after 30 days unused or 90 days at most. Sign in again then. Nothing of the Studio's own sign-in goes to the machine.

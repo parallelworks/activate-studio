@@ -110,6 +110,41 @@ func noteOwnMark(state, mark string, pid int) {
 	_ = os.WriteFile(ownMarkFile(state), []byte(mark+" "+strconv.Itoa(pid)), 0o600)
 }
 
+// readOwnMark is what noteOwnMark kept in state: the key mark ("" for no
+// key) and the pid, as written. The mark is "<key mark> <pid>", and with
+// no key its first field is empty (" 2794"): only the line's end is taken
+// off, never its front, or that pid would read as the mark. err is the
+// file's, os.ErrNotExist where none was kept.
+func readOwnMark(state string) (mark, pid string, err error) {
+	b, err := os.ReadFile(ownMarkFile(state))
+	if err != nil {
+		return "", "", err
+	}
+	mark, pid, _ = strings.Cut(strings.TrimRight(string(b), "\r\n"), " ")
+	return mark, pid, nil
+}
+
+// ownKeyHost is the platform of the Studio's own daemon with status st
+// where the Studio started it with the key saved under Settings, Accounts:
+// the mark beside its state names that key and the pid that answers. pw
+// writes its version over its environment, so the key it was given cannot
+// be read back from its process, and the login's variables and pw's
+// contexts say nothing of it. "" otherwise, and for a key that names no
+// platform: such a daemon is judged as any other.
+func (s *Service) ownKeyHost(st *jsonv.Object) string {
+	pid := pidOf(st)
+	key := AccountsKey(s.p)
+	state := s.ownState()
+	if pid <= 1 || key == "" || state == "" {
+		return ""
+	}
+	mark, was, err := readOwnMark(state)
+	if err != nil || mark != keyMark(key) || was != strconv.Itoa(pid) {
+		return ""
+	}
+	return platform.NormalPlatformHost(KeyHost(key))
+}
+
 // ownMarkStale: the own daemon was started with another key than the one
 // it would be started with now, or with one and none is wanted now; or,
 // with pid (the running one's, 0 for not asked) and a key wanted, it is
@@ -126,14 +161,10 @@ func (s *Service) ownMarkStaleWhy(pid int) (bool, bool) {
 	if state == "" {
 		return false, false
 	}
-	b, err := os.ReadFile(ownMarkFile(state))
+	mark, was, err := readOwnMark(state)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, false
 	}
-	// The mark is "<key mark> <pid>", and with no key its first field is
-	// empty (" 2794"): only the line's end is taken off, never its front,
-	// or that pid would read as the mark.
-	mark, was, _ := strings.Cut(strings.TrimRight(string(b), "\r\n"), " ")
 	want := keyMark(AccountsKey(s.p))
 	if mark != want {
 		return true, false

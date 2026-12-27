@@ -165,12 +165,6 @@ func (s *Sites) clientToRead(ctx context.Context, site, key string, authEnabled 
 	return s.Daemon.RemoteIfRunning(c.Site(), key), nil
 }
 
-// platformHost is the Studio's platform as pw's --platform-host names it
-// (platform.CLIHost), or "".
-func (s *Sites) platformHost() string {
-	return platform.CLIHost(s.P.GatewayBase())
-}
-
 // pwWithKey runs the CLI as the viewer: 90 s, 8 MiB, PW_API_KEY=key; a
 // failure is a 502 with the last line of what the CLI said.
 func (s *Sites) pwWithKey(ctx context.Context, args []string, key string) (string, error) {
@@ -186,13 +180,13 @@ func (s *Sites) pwWithKey(ctx context.Context, args []string, key string) (strin
 // pw ssh as key's owner. One whose connection was dropped before the login
 // ran nothing, and is tried again (pwssh.Do).
 func (s *Sites) onSite(ctx context.Context, site, key, command string) (string, error) {
-	args := []string{"ssh"}
-	if h := s.platformHost(); h != "" {
-		args = append(args, "--platform-host", h)
+	flags, err := s.P.PlatformFlags(key)
+	if err != nil {
+		return "", err
 	}
-	args = append(args, site, command)
+	args := append(append([]string{"ssh"}, flags...), site, command)
 	out := ""
-	err := pwssh.Do(ctx, func() error {
+	err = pwssh.Do(ctx, func() error {
 		var err error
 		out, err = s.P.Exec(context.WithoutCancel(ctx), args, platform.ExecOptions{Timeout: 90 * time.Second, MaxBuffer: 8 << 20, Env: map[string]string{"PW_API_KEY": key}})
 		if err == nil {
@@ -227,10 +221,11 @@ func (s *Sites) ListSites(ctx context.Context, key string, authEnabled bool) ([]
 	if key == "" {
 		return out, nil
 	}
-	args := []string{"clusters", "ls", "--status", "active", "-o", "json"}
-	if h := s.platformHost(); h != "" {
-		args = append(args, "--platform-host", h)
+	flags, err := s.P.PlatformFlags(key)
+	if err != nil {
+		return nil, err
 	}
+	args := append([]string{"clusters", "ls", "--status", "active", "-o", "json"}, flags...)
 	text, err := s.pwWithKey(ctx, args, key)
 	if err != nil {
 		return nil, err

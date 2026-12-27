@@ -206,7 +206,8 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
       filled.current = true
       // The platform to sign in to: a sign-in under way, the CLI's current
       // context, else the platform the Studio knows (its gateway's).
-      setLoginHost(h => h || a.login?.host || (a.cli?.contexts.find(c => c.name === a.cli?.active)?.server ?? '') || hostOf(a.platformOrigin))
+      // The Studio's own platform first: pw may be signed in to another.
+      setLoginHost(h => h || a.login?.host || hostOf(a.platformOrigin) || (a.cli?.contexts.find(c => c.name === a.cli?.active)?.server ?? ''))
       // Whether the platform takes a key that models take: asked after the
       // page shows, since it can take a moment.
       if (aiEnabled && a.models.source === 'key') void api<Health>(`/api/ai/health${fresh ? '?fresh=1' : ''}`).then(setHealth, () => setHealth(null))
@@ -451,6 +452,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
   // Who the Studio is signed in to ACTIVATE as, said first in its row.
   const who = access.cli?.stopped && !own ? 'Not using the pw CLI. The Studio works as for someone without ACTIVATE; sign in to use the parts below.'
     : stopped ? `${SIGN_IN_STOPPED}: the platform no longer accepts it. Sign in again to use the parts below.`
+    : !connected && access.signedInElsewhere ? `Not signed in. ${access.signedInElsewhere}`
     : !connected ? `Not signed in. ${signInFirst ? 'Sign in with ACTIVATE first: the parts below run with your own sign-in.'
       : single ? 'The Studio works without ACTIVATE; sign in to use the parts below.'
       : 'Browsing and search work without ACTIVATE; sign in to use the parts below.'}`

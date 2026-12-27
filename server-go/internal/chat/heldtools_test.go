@@ -23,6 +23,7 @@ func heldModule(t *testing.T, env map[string]string) (m *Module, calls func() []
 	os.WriteFile(pw, []byte(`#!/bin/sh
 printf '%s\n' "$*" >> '`+log+`'
 case "$*" in
+  *"pw context ls"*) printf 'studio-pw-contexts-begin\nstudio-pw-contexts-end 0\n' ;;
   *"daemon proxy --ensure"*) echo 'Error: started' >&2; exit 1 ;;
   *"daemon proxy"*) echo 'Error: dial daemon socket: no such file (is the daemon running? try --ensure)' >&2; echo 'exit status 1' >&2; exit 1 ;;
   clusters*) echo '[{"name":"cluster-a","type":"slurm","status":"active"}]' ;;
@@ -207,7 +208,7 @@ func TestActionsRunOnceApproved(t *testing.T) {
 	answer("4", true, &key)
 	// pw there is asked for its contexts first, to start pw code on the
 	// Studio's platform.
-	if got := calls(); len(got) != 2 || !strings.Contains(got[0], "cluster-a sh -c 'pw context ls") || !strings.HasSuffix(got[1], "cluster-a pw code daemon proxy --ensure --platform-host platform.example") {
+	if got := calls(); len(got) != 2 || !strings.Contains(got[0], "cluster-a sh -c 'echo studio-pw-contexts-begin; pw context ls") || !strings.HasSuffix(got[1], "cluster-a pw code daemon proxy --ensure --platform-host platform.example") {
 		t.Errorf("start ran %q", got)
 	}
 	for name, raw := range map[string]string{launchMonitorTool: `{"inputs":"not json"}`, startDaemonTool: `{}`} {

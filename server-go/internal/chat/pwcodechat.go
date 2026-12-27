@@ -24,6 +24,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwssh"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
@@ -627,6 +628,12 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (pikoAnswer, 
 	}
 	needs := "piko needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts."
 	if m.pf != nil {
+		// pw signed in, but only to other platforms: where, and what this
+		// Studio uses.
+		var elsewhere *platform.SignedInElsewhere
+		if _, err := m.pf.NoKeyContext(); errors.As(err, &elsewhere) {
+			needs = elsewhere.Error()
+		}
 		if host := pwcode.AccountsKeyElsewhere(m.pf); host != "" {
 			needs = "The ACTIVATE key under Settings, Accounts is for " + host + ", and this Studio uses " + m.pf.StudioHost() + ", so piko does not use it. Save a key for " + m.pf.StudioHost() + " there, or sign the pw CLI in to it."
 		}
@@ -2466,6 +2473,9 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		d, err := pwcode.GetSession(r.Context(), t.client, c.PWCode.Session)
 		if pwcode.IsGone(err) {
 			return pwErr(http.StatusServiceUnavailable, pwcode.PikoGone)
+		}
+		if why := pwcode.NotStartedWhy(err); why != "" {
+			return pwErr(http.StatusConflict, why)
 		}
 		if err != nil {
 			return err

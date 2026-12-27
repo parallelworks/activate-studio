@@ -57,7 +57,10 @@ type startTarget struct {
 	// other is the platform pw is signed in to there, where it is not
 	// signed in to the Studio's.
 	other string
-	at    time.Time
+	// unread says why pw there did not list its sign-ins, so the Studio
+	// does not know which platform it would start a daemon on.
+	unread string
+	at     time.Time
 }
 
 type bridge struct {
@@ -105,7 +108,7 @@ func (r *remoteClient) command(ctx context.Context) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	if t.other != "" {
+	if t.other != "" || t.unread != "" {
 		// Nothing is started there; one running is used if it is on the
 		// Studio's platform all the same.
 		return read(r.resource, r.key), nil
@@ -123,7 +126,7 @@ func (s *Service) target(ctx context.Context, at daemonAt) (startTarget, error) 
 	bs.mu.Lock()
 	t, ok := bs.targets[id]
 	bs.mu.Unlock()
-	if ok && (t.other == "" && time.Since(t.at) < time.Hour || time.Since(t.at) < time.Minute) {
+	if ok && (t.other == "" && t.unread == "" && time.Since(t.at) < time.Hour || time.Since(t.at) < time.Minute) {
 		return t, nil
 	}
 	out, err := s.run(ctx, at, remote.Sh(contextsScript))
@@ -133,9 +136,11 @@ func (s *Service) target(ctx context.Context, at daemonAt) (startTarget, error) 
 	if err != nil {
 		return t, &DaemonError{Message: err.Error(), Unreached: true, Site: at.resource}
 	}
-	names, current := contextsIn(out)
+	names, current, unread := contextsListed(out)
 	t = startTarget{at: time.Now()}
-	if host != "" && platform.NormalizeHost(host) != "" {
+	if unread != "" {
+		t.unread = "pw on " + remote.ShortName(at.resource) + " did not list its sign-ins: " + unread + ". Run pw context ls there to see why."
+	} else if host != "" && platform.NormalizeHost(host) != "" {
 		name := ""
 		if names[current] == host {
 			name = current
@@ -153,7 +158,7 @@ func (s *Service) target(ctx context.Context, at daemonAt) (startTarget, error) 
 			// Not signed in there yet.
 			t.flags = " --platform-host " + host
 		default:
-			t.other = names[current]
+			t.other = signedThere(names, current)
 		}
 	}
 	bs.mu.Lock()
@@ -163,18 +168,40 @@ func (s *Service) target(ctx context.Context, at daemonAt) (startTarget, error) 
 }
 
 // proxy is the command that bridges to a resource's daemon with remote.
+// Without a key it names the context of pw's on the Studio's platform
+// (platform.PlatformFlags); where pw has contexts and none is on it, the
+// command does not start, and Start says why.
 func (b *bridges) proxy(remote string) func(resource, key string) *exec.Cmd {
 	s := b.s
 	return func(resource, key string) *exec.Cmd {
-		args := []string{"ssh"}
-		if host := s.platformHost(); host != "" {
-			args = append(args, "--platform-host", host)
-		}
-		args = append(args, resource, remote)
+		flags, refused := s.p.PlatformFlags(key)
+		args := append(append([]string{"ssh"}, flags...), resource, remote)
 		cmd := exec.Command(s.p.CLI(), args...)
 		cmd.Env = s.p.Environ(map[string]string{"PW_API_KEY": key})
+		if refused != nil {
+			cmd.Err = refused
+		}
 		return cmd
 	}
+}
+
+// signedThere is the platform pw on a machine is signed in to, where none
+// of its contexts is on the Studio's: its current context's, else the
+// first by name's, else "another platform".
+func signedThere(names map[string]string, current string) string {
+	if h := names[current]; h != "" {
+		return h
+	}
+	first := ""
+	for n, h := range names {
+		if h != "" && (first == "" || n < first) {
+			first = n
+		}
+	}
+	if first != "" {
+		return names[first]
+	}
+	return "another platform"
 }
 
 // platformHost is the Studio's platform as pw's --platform-host names it
@@ -188,6 +215,23 @@ func (s *Service) platformHost() string {
 func (s *Service) SetBridgeSpawn(fn func(resource, key string) *exec.Cmd) {
 	s.bridges.mu.Lock()
 	s.bridges.spawn, s.bridges.spawnRead = fn, fn
+	s.bridges.mu.Unlock()
+}
+
+// SetBridgeSpawnRead replaces only what runs in place of the read-only
+// `pw ssh … daemon proxy`, which starts nothing; the Studio decides which
+// of the two to run as it does outside tests (tests).
+func (s *Service) SetBridgeSpawnRead(fn func(resource, key string) *exec.Cmd) {
+	s.bridges.mu.Lock()
+	s.bridges.spawn, s.bridges.spawnRead = nil, fn
+	s.bridges.mu.Unlock()
+}
+
+// SetContextsSpawn replaces the command that lists pw's sign-ins on a
+// machine (`pw ssh … pw context ls`) (tests).
+func (s *Service) SetContextsSpawn(fn func(resource, key, remote string) *exec.Cmd) {
+	s.bridges.mu.Lock()
+	s.bridges.command = fn
 	s.bridges.mu.Unlock()
 }
 
@@ -315,6 +359,9 @@ func (r *remoteClient) Call(ctx context.Context, method, route string, body any,
 		bs.mu.Unlock()
 		if t.other != "" {
 			return nil, &PlatformError{Site: r.resource, Daemon: t.other, Studio: host, Elsewhere: true}
+		}
+		if t.unread != "" {
+			return nil, &DaemonError{Message: t.unread, Site: r.resource}
 		}
 	}
 	if notRunning && r.read {

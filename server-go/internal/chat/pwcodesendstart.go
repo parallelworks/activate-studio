@@ -120,6 +120,9 @@ func (m *Module) startForSend(ctx context.Context, session string) (why string, 
 	m.A.Log.Warn("piko chat: piko did not start for a message, which was not sent", "err", err.Error())
 	if _, ok := unreached(err); ok || apiMessage(err) == pwcode.UnusableReason(nil) {
 		// pw ran and its daemon did not start, or did not answer.
+		if why := m.notStartedHere(); why != "" && !m.A.Cfg.AuthEnabled() {
+			return "This was not sent. " + why, false
+		}
 		return pikoNotStartedForSend, false
 	}
 	// One that may not run here: the setting, or another platform.

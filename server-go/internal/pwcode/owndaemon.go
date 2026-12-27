@@ -426,4 +426,7 @@ type ownFields struct {
 	// an own daemon the Studio did not start.
 	ownOtherStopped string
 	ownLog          *slog.Logger
+	// refusedSaid is the reason logRefused logged last.
+	refusedMu   sync.Mutex
+	refusedSaid string
 }

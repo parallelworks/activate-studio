@@ -129,7 +129,7 @@ func TestAccessSourcesAndChoice(t *testing.T) {
 	if !strings.HasPrefix(raw, `{"single":true,"authEnabled":false,"models":{"source":"endpoint","host":"127.0.0.1:11434","context":null,"baseUrl":"http://127.0.0.1:11434/v1","last4":"ocal","kind":"api-key"},"platform":{"source":"cli","host":"platform-a.example.com","context":"work"},"deployment":{"source":"cli","host":"platform-a.example.com","context":"work"},"gatewayHost":"platform-a.example.com","platformOrigin":"https://platform-a.example.com","signInOffered":false,"signInStopped":null,"cli":{"available":true,"version":"v7.1.0","path":"`+cli+`","source":"env","chosenPath":null,"commonDirs":[`) {
 		t.Fatal(raw)
 	}
-	if !strings.HasSuffix(raw, `"chosen":null,"active":"work","used":"work","gatewayFromEnv":false,"envKey":false,"envKeyName":null,"envModelKey":false,"stopped":false},"login":null}`) || strings.Contains(raw, "work-api-key") {
+	if !strings.HasSuffix(raw, `"chosen":null,"active":"work","used":"work","gatewayFromEnv":false,"envKey":false,"envKeyName":null,"envModelKey":false,"stopped":false},"login":null,"signedInElsewhere":null}`) || strings.Contains(raw, "work-api-key") {
 		t.Fatal(raw)
 	}
 	_ = body

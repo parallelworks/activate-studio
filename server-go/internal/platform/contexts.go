@@ -562,14 +562,16 @@ func (p *Platform) CredentialContextName() string {
 	if s == nil {
 		return ""
 	}
-	host := p.gatewayHost()
+	// Hosts compared as StudioContext compares them: lower case, no
+	// trailing dot, :443 the same as none.
+	host := NormalPlatformHost(p.gatewayHost())
 	if active := p.ActiveContextName(); active != "" {
-		if i, ok := s.identity(active); ok && i.Server == host {
+		if i, ok := s.identity(active); ok && NormalPlatformHost(i.Server) == host {
 			return active
 		}
 	}
 	for _, name := range s.Names {
-		if s.Identities[name].Server == host {
+		if NormalPlatformHost(s.Identities[name].Server) == host {
 			return name
 		}
 	}

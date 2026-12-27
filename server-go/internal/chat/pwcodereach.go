@@ -48,9 +48,24 @@ const pikoNotAnsweringHere = "piko on this computer is not answering now. It may
 // themselves, what they can do; elsewhere notAnswering.
 func (m *Module) notStarted() string {
 	if !m.A.Cfg.AuthEnabled() {
+		// Where the Studio starts none here, why, as the chat's box says.
+		if why := m.notStartedHere(); why != "" {
+			return why
+		}
 		return pikoNotStartedHere
 	}
 	return m.notAnswering("")
+}
+
+// notStartedHere is why the Studio starts no piko on this computer
+// (pwcode.Service.NotStarted), "" where it would.
+func (m *Module) notStartedHere() string {
+	if s := pwSites(); s != nil && s.Daemon != nil {
+		if why := s.Daemon.NotStarted(); why != nil {
+			return why.Error()
+		}
+	}
+	return ""
 }
 
 // pikoNotStartedHere is notStarted on a Studio a person runs for
