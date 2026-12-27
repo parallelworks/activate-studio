@@ -311,7 +311,7 @@ func (f *Files) Rename(ctx context.Context, rel, nameRaw string) (*Outcome, erro
 	}
 	st, err := os.Stat(abs)
 	if missing(err) {
-		return nil, Error(404, "%s is not there; it may have been moved or deleted", jsBasename(cleaned))
+		return nil, notThere(cleaned)
 	}
 	if err != nil {
 		return nil, err
@@ -561,14 +561,17 @@ func (f *Files) deleteOne(cleaned string) (string, error) {
 	}
 	st, err := os.Stat(abs)
 	if err != nil && !link {
-		return "not found", err
+		return errMessage(notThere(cleaned)), err
 	}
 	if !link && !st.Mode().IsRegular() {
 		e := Error(400, "directories are not deletable here")
 		return errMessage(e), e
 	}
 	if err := f.change(abs, os.Remove); err != nil {
-		return "not found", err
+		if missing(err) {
+			return errMessage(notThere(cleaned)), err
+		}
+		return errMessage(err), err
 	}
 	f.dropCaches(cleaned)
 	f.Links.Deleted("", PrimaryID, cleaned)

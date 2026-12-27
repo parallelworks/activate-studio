@@ -1,7 +1,11 @@
 package kb
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -28,12 +32,28 @@ func TestAPathThatIsNotThereIsNamed(t *testing.T) {
 	if code, o := b.upload("cy", true, "notes/a.md", map[string]string{"x.txt": "x"}); code != 409 || !strings.Contains(o, "a.md is a file") {
 		t.Errorf("an upload into a file: %d %s", code, o)
 	}
+	// What is skipped, and a delete of what is not there, says the name
+	// and why; no answer holds the server's path to the library.
+	os.MkdirAll(filepath.Join(b.root, "box"), 0o755)
+	for _, c := range []struct {
+		method, url, body string
+		code              int
+		says              string
+	}{
+		{"POST", "/api/kb/copy", `{"paths":["notes/gone.md"],"dest":"notes"}`, 200, `"reason":"gone.md is not there; it may have been moved or deleted"`},
+		{"POST", "/api/kb/move", `{"paths":["notes/gone.md"],"dest":"box"}`, 200, `"reason":"gone.md is not there; it may have been moved or deleted"`},
+		{"POST", "/api/kb/delete", `{"paths":["notes/gone.md"]}`, 200, `"reason":"gone.md is not there; it may have been moved or deleted"`},
+		{"POST", "/api/kb/move", `{"paths":["box"],"dest":"box"}`, 200, `"reason":"cannot move a directory into itself"`},
+		{"POST", "/api/kb/copy", `{"paths":["notes"],"dest":"notes"}`, 200, `"skipped"`},
+		{"DELETE", "/api/kb/file?path=notes/gone.md", "", 404, "gone.md is not there; it may have been moved or deleted"},
+		{"DELETE", "/api/kb/dir?path=gone", "", 404, "gone is not there; it may have been moved or deleted"},
+	} {
+		code, o := b.json("cy", true, c.method, c.url, c.body)
+		if code != c.code || !strings.Contains(o, c.says) || strings.Contains(o, b.root) {
+			t.Errorf("%s %s %s: %d %s", c.method, c.url, c.body, code, o)
+		}
+	}
 	for _, c := range []struct{ method, url, body string }{
-		{"POST", "/api/kb/move", `{"paths":["notes/gone.md"],"dest":"notes"}`},
-		{"POST", "/api/kb/copy", `{"paths":["notes/gone.md"],"dest":"notes"}`},
-		{"POST", "/api/kb/delete", `{"paths":["notes/gone.md"]}`},
-		{"DELETE", "/api/kb/file?path=notes/gone.md", ""},
-		{"DELETE", "/api/kb/dir?path=gone", ""},
 		{"GET", "/api/kb/stat?path=notes/gone.md", ""},
 		{"GET", "/api/kb/text?path=notes/gone.md", ""},
 		{"GET", "/api/kb/tags?path=notes/gone.md", ""},
@@ -45,5 +65,20 @@ func TestAPathThatIsNotThereIsNamed(t *testing.T) {
 	}
 	if got := b.read("notes/a.md"); got != "# A\n" {
 		t.Fatalf("a.md changed: %q", got)
+	}
+}
+
+// A file error a person reads names the file by its name alone.
+func TestAFileErrorNamesTheFileNotItsPath(t *testing.T) {
+	for err, want := range map[error]string{
+		&fs.PathError{Op: "stat", Path: "/srv/library/notes/gone.md", Err: syscall.ENOENT}:                    "gone.md is not there; it may have been moved or deleted",
+		&fs.PathError{Op: "open", Path: "/srv/library/notes/shut.md", Err: syscall.EACCES}:                    "shut.md: permission denied",
+		&os.LinkError{Op: "rename", Old: "/srv/library/a.md", New: "/srv/library/b/a.md", Err: syscall.EXDEV}: "a.md: cross-device link not permitted",
+		&fs.PathError{Op: "open", Path: "/srv/library/odd.md", Err: syscall.EOVERFLOW}:                        "odd.md: " + syscall.EOVERFLOW.Error(),
+		Error(409, "name already exists there"):                                                               "name already exists there",
+	} {
+		if got := errMessage(err); got != want || strings.Contains(got, "/srv") {
+			t.Errorf("%v: %q", err, got)
+		}
 	}
 }
