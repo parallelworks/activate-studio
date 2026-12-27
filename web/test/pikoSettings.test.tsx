@@ -51,6 +51,9 @@ describe('Settings, piko', () => {
     expect(screen.getByTestId('piko-update')).toHaveTextContent('A newer version is available: pw v8.5.0')
     expect(screen.getByTestId('piko-path')).toHaveTextContent('A new terminal finds piko: the Studio added its line to ~/.zshrc.')
     expect(calls).toContain('GET /api/piko/offer?look=1')
+    // Where its chats are kept, and why piko in a terminal does not list them.
+    expect(screen.getByTestId('piko-chats-kept')).toHaveTextContent("piko in a terminal does not list them")
+    expect(screen.getByTestId('piko-chats-kept')).toHaveTextContent('Continue in a terminal gives the command that opens it.')
     expect(screen.getByRole('link', { name: 'Settings, Accounts' })).toHaveAttribute('href', '#view=settings:accounts?open=activate')
   })
 

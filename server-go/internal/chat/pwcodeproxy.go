@@ -1453,6 +1453,15 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	for _, s := range rows {
 		m.sessionNamed(own[jsonv.String(jsonv.Path(s, "id"))], s)
 	}
+	// A session on this computer opens in a terminal here with the command
+	// of the daemon it is in (pwcoderesume.go).
+	if sites := pwSites(); sites != nil {
+		for _, s := range rows {
+			if o := jsonv.Obj(s); o != nil && jsonv.String(jsonv.Path(o, "machineId")) == directMachine {
+				o.Set("resumeCommand", resumeHere(sites, jsonv.String(jsonv.Path(o, "id"))))
+			}
+		}
+	}
 	return machines, rows
 }
 

@@ -149,6 +149,10 @@ export function PikoSection() {
           </p>
           <PikoUpdateLine offer={offer} progress={progress} update={update} stop={stop} />
           <PathState offer={offer} />
+          <p data-testid="piko-chats-kept">
+            Chats on your endpoint are kept in the folder of the Studio&apos;s piko for endpoints, apart from piko&apos;s own, so piko in a terminal does not list them, nor chats the Studio runs on another ACTIVATE than your terminal&apos;s.
+            A chat&apos;s <strong>Continue in a terminal</strong> gives the command that opens it.
+          </p>
           {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
         </>
       ) : (

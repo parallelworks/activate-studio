@@ -36,7 +36,7 @@ function HandoffPanel({ machine, sessionId, username, onOpenTerminal }: Terminal
   const { data } = pwCode.useSessions()
   const panel = terminalHandoffPanel(data, machine, sessionId, username, t)
   if (panel.status !== 'ready') return <p className="pwcode-handoff-muted">{panel.note}</p>
-  const command = pwCommand(panel.handoff.command)
+  const command = resumeHere(data?.sessions, machine, sessionId) ?? pwCommand(panel.handoff.command)
   return (
     <div className="pwcode-handoff">
       <p className="pwcode-handoff-muted">{panel.body}</p>
@@ -50,6 +50,18 @@ function HandoffPanel({ machine, sessionId, username, onOpenTerminal }: Terminal
       {onOpenTerminal && <OpenInTerminal command={command} onOpen={onOpenTerminal} />}
     </div>
   )
+}
+
+/** The command the server gives a session on this computer: it reaches the
+ *  daemon the session is in (the endpoint daemon's or the Studio's own) and
+ *  names pw by its path where a new terminal does not find it. The
+ *  package's command names neither. */
+function resumeHere(sessions: readonly unknown[] | null | undefined, machine: string, sessionId: string): string | undefined {
+  const row = sessions?.find((s): s is { resumeCommand?: unknown } => {
+    const o = s as { id?: unknown; machineId?: unknown }
+    return o?.id === sessionId && o?.machineId === machine
+  })
+  return typeof row?.resumeCommand === 'string' && row.resumeCommand !== '' ? row.resumeCommand : undefined
 }
 
 /** The session reference sits in an atomic box, so a narrow panel breaks the

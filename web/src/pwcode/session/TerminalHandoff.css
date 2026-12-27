@@ -4,7 +4,8 @@
 .pwcode-handoff-command { display: flex; flex-direction: column; gap: 6px; }
 .pwcode-handoff-muted { margin: 0; font-size: 13px; color: var(--pw-muted); }
 .pwcode-handoff-note { font-size: 12px; color: var(--pw-muted); }
-.pwcode-handoff-text { font-size: 13px; word-break: normal; }
+/* A folder in the command can be longer than the box: it breaks where it must. */
+.pwcode-handoff-text { font-size: 13px; word-break: normal; overflow-wrap: anywhere; }
 .pwcode-handoff-prompt { margin-inline-end: 1ch; color: var(--pw-muted); user-select: none; }
 .pwcode-handoff-session { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .pwcode-handoff-open { width: 100%; }
