@@ -388,6 +388,14 @@ Signed in and with an endpoint of the Studio's own, piko's model picker lists AC
 
 A size you set wins over the endpoint's; one in piko's own file stays as you put it. Set no more than the model takes: a chat that outgrows it is refused by the endpoint, and piko may then go on without its tools.
 
+### Permissions
+
+**Settings**, **piko**, under **Permissions**, has two settings. **New chats start in** is the mode a new chat starts in: **Auto** unless you pick another. **piko's limit on this computer** is the widest mode a chat here offers, and piko holds sessions from ACTIVATE to it. piko you type in a terminal is not held to it.
+
+**Bypass permissions** is allowed only after a confirm, since piko then runs every command without asking. No chat starts in it unless you pick it in that chat. Where this computer's administrator sets the limit, it is shown and not changed.
+
+A chat already open takes up a change at once, with no reload. Where piko is not running yet, **Start piko** starts it. Where a new chat's list stops below **Auto**, **Allow Auto** beside it raises the limit.
+
 ### Update and remove
 
 - **Settings**, **piko** names a newer pw when there is one. **Update** never cuts a reply short.
@@ -758,6 +766,8 @@ A row's **⋯** menu has **Open**, **Continue in Assistant**, **Open in ACTIVATE
 2. Choose the machine (the Studio's own, marked **(this Studio)**, comes first), the folder, the permission mode, the model and the effort.
 3. Describe the task. It may start with `/goal` or `/plan`, and may hold pictures.
 4. When the session waits on you, as for a command to approve, answer it in the session's view on this page.<!-- ai --> See [A piko chat](#view=help:a-piko-chat).<!-- /ai -->
+
+Where no machine allows remote start, **Allow remote start on this computer** turns it on for the Studio's own computer.
 
 <!-- ai -->
 ### Continue in Assistant

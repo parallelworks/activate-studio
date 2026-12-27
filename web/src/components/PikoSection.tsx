@@ -6,6 +6,7 @@ import { type EndpointModel, useEndpointModels } from '../pwcode/endpoints'
 import { PIKO_OFFER_EVENT, PIKO_WHAT, type PikoOffer, type PikoUse } from '../pwcode/pikoOffer'
 import { pikoSaid, removePiko, updating, usePikoUpdate, type PikoRemoved } from '../pwcode/pikoUpdate'
 import { PikoEndpoints } from './PikoEndpoints'
+import { PikoPermissions } from './PikoPermissions'
 import { PikoLinks, PikoNextStep } from './PikoSetup'
 import { PikoUpdateLine } from './PikoUpdate'
 
@@ -118,7 +119,12 @@ function ModelsSay({ offer }: { offer: PikoOffer }) {
  * the Studio installed, Remove piko at the end. Shown where the install
  * offer is on (by default on a Studio of one person; platform.PikoOff), like the rest of it.
  */
-export function PikoSection() {
+export function PikoSection({ startMode = '', onStartMode = () => {}, locked }: {
+  /** The Studio's setting for the mode new chats start in, and its change. */
+  startMode?: string
+  onStartMode?: (mode: string) => void
+  locked?: string
+} = {}) {
   const { offer, progress, update, stop } = usePikoUpdate(true)
   const [asking, setAsking] = useState(false)
   const [removed, setRemoved] = useState<PikoRemoved | null>(null)
@@ -190,6 +196,8 @@ export function PikoSection() {
       {offer.notStarted && <div data-testid="piko-not-started"><Callout tone="warning">{offer.notStarted} Chats on your endpoint cannot be answered until it can.</Callout></div>}
       <ModelsSay offer={offer} />
       <PikoEndpoints offer={offer} />
+
+      <PikoPermissions installed={!!pw} startMode={startMode} onStartMode={onStartMode} locked={locked} />
 
       {pw && offer.ours && (
         <>

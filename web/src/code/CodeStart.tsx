@@ -56,6 +56,7 @@ import { useComposerImages } from '../pwcode/session/useComposerImages'
 import { type PageSession, pwCodePage, setToolsChoice, startedWell } from './api'
 import { AgentModelControls, useLastAgentModel } from './AgentModelControls'
 import { DirectoryPicker } from './DirectoryPicker'
+import { RemoteStartHere } from './RemoteStartHere'
 import { isStudioMachine, studioMachineName, studioMachineTip } from './studioMachine'
 import { addsTools, asksTools, type MachineToolsControl, ToolsChoice, ToolsMark, ToolsMarkButton } from './machineTools'
 import { HowSessionsAppear, MachineIcon, SessionMark, type Translate, useCodeGroups, useStartAccount, useStartEffort, useStartMachine, useStartMode } from './parts'
@@ -125,7 +126,10 @@ export function CodeStart({ onOpen, onStarting, onStarted, tools, top }: {
       {top && <div className="code-start-top">{top(screen.answer)}</div>}
       {screen.showComposer
         ? <Composer location={location} finding={screen.loading} permission={startMode} tools={tools} onStarting={onStarting} onStarted={onStarted} t={t} />
-        : <p data-testid="agents-start-none" className="code-start-none">No machine allows remote session start yet. In piko on a machine you use, run /settings and turn on Allow remote session start, and it is listed here.</p>}
+        : <>
+            <p data-testid="agents-start-none" className="code-start-none">No machine allows remote session start yet. In piko on a machine you use, run /settings and turn on Allow remote session start, and it is listed here.</p>
+            <RemoteStartHere />
+          </>}
       <div className="code-start-below">
         {screen.loading && <ShortlistLoading t={t} />}
         {screen.explainEmpty && <HowSessionsAppear />}

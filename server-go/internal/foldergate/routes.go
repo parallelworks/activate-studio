@@ -398,7 +398,11 @@ var Routes = map[string]Entry{
 	// past the gate there; starting the endpoint daemon again gives it an
 	// empty sign-in folder, on a Studio with no sign-in only. None reads a
 	// library.
-	"POST /api/chat/pwcode/endpoint/start-again":   {},
+	"POST /api/chat/pwcode/endpoint/start-again": {},
+	// This computer's piko limit, in piko's own settings file: no library.
+	"GET /api/chat/pwcode/policy":                  {},
+	"PATCH /api/chat/pwcode/policy":                {},
+	"POST /api/chat/pwcode/policy/start":           {},
 	"POST /api/chat/pwcode/{id}/endpoint/continue": {},
 	"POST /api/chat/pwcode/{id}/move":              {},
 

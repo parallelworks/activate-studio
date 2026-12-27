@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { onPolicyChanged } from './pikoLimit'
 import { Button } from '@parallelworks/ui'
 import {
   EffortPicker,
@@ -333,6 +334,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // unfilled machine. It is the machine the session is open on.
   const detailOn = useMemo(() => detail && !detail.machineId ? { ...detail, machineId: machine } : detail, [detail, machine])
   const machineRead = pwCode.useMachine(machine)
+  // A limit changed in Settings, piko (here or in another tab) is read again
+  // at once: the listing may follow its feed, which does not carry it.
+  const recheckMachine = machineRead.recheck
+  useEffect(() => onPolicyChanged(() => recheckMachine()), [recheckMachine])
 
   const goalNotice = useGoalNotice()
   const conversation = usePwCodeConversation({
