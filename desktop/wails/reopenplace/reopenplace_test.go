@@ -104,3 +104,25 @@ func TestTheHashCarriesThePlaceAndThePerson(t *testing.T) {
 		t.Errorf("hash %q, read %v %v", h, q, err)
 	}
 }
+
+// The page writes names with encodeURIComponent, which leaves ! * ' ( ) as
+// they are: such a file open in the viewer is kept and carried whole.
+func TestANameWithMarksTheViewerLeavesIsKept(t *testing.T) {
+	for _, place := range []string{
+		"#open=file:report%20(1).pdf&lib=u-ada",
+		"#open=file:it's.md",
+		"#open=file:notes/draft!*.md",
+		"#view=library?path=report%20(1).pdf",
+		"#view=library?path=it's.md",
+	} {
+		p := Place{Place: place, By: "ada@example.org"}
+		if !p.Valid() {
+			t.Errorf("%q refused", place)
+			continue
+		}
+		q, err := url.ParseQuery(strings.TrimPrefix(p.Hash(), "#"))
+		if err != nil || q.Get("reopen") != place || q.Get("by") != "ada@example.org" {
+			t.Errorf("%q carried as %q (%v)", place, p.Hash(), err)
+		}
+	}
+}

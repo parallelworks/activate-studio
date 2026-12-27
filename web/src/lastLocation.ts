@@ -87,7 +87,7 @@ export function restoreLastHash(): void {
 /** A place the app's window keeps across Reopen: a chat, or a file or item
  *  open in a library, or the library page, as the window takes it
  *  (desktop/wails/reopenplace); '' for any other hash. */
-const PLACE = /^#(?:chat=[A-Za-z0-9_-]{1,128}|open=[A-Za-z0-9._~%/:&=+,-]+|view=library[A-Za-z0-9._~%/:&=?+,-]*)$/
+const PLACE = /^#(?:chat=[A-Za-z0-9_-]{1,128}|open=[A-Za-z0-9._~%/:&=+,!*'()-]+|view=library[A-Za-z0-9._~%/:&=?+,!*'()-]*)$/
 export function reopenPlaceOf(hash: string): string {
   return hash.length <= 2048 && PLACE.test(hash) ? hash : ''
 }

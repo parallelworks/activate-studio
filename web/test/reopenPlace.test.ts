@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from '@parallelworks/ui'
 import { forgetHash, reopenPlaceOf, restoreLastHash, takeReopenPlace } from '../src/lastLocation'
 import { reopenApp } from '../src/nativeShell'
+import { buildOpenHash } from '../src/nav'
 
 // The place after Reopen: the page gives the app's window where it is, and
 // the window that opens again opens the Studio at #reopen=<place>&by=<person>
@@ -34,6 +35,15 @@ describe('Reopen from Updates', () => {
     expect(sent[0]).toEqual({ action: 'relaunch', place: '#chat=0b8f3c2e-5d1a', by: '' })
     expect(reopenPlaceOf(`#open=${'a'.repeat(2100)}`)).toBe('')
     expect(reopenPlaceOf('#open=file:a"b')).toBe('')
+  })
+
+  it("keeps a file whose name has ! * ' ( ), as the viewer gives it", () => {
+    for (const name of ['report (1).pdf', "it's.md", 'notes/draft!*.md', 'é/@team.md']) {
+      const hash = buildOpenHash({ kind: 'file', target: name, lib: 'u-ada' })
+      expect(reopenPlaceOf(hash)).toBe(hash)
+      const page = `#view=library?path=${encodeURIComponent(name)}`
+      expect(reopenPlaceOf(page)).toBe(page)
+    }
   })
 
   it('opens again at the library place it was at, as a refresh does', () => {

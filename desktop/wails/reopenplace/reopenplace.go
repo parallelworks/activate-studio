@@ -31,7 +31,7 @@ const (
 // placeForm is a hash the page itself gives a place: a chat by its id, a
 // file or item open in a library (#open=kind:target, &lib=), or the
 // library page. Nothing else is kept.
-var placeForm = regexp.MustCompile(`^#(?:chat=[A-Za-z0-9_-]{1,128}|open=[A-Za-z0-9._~%/:&=+,-]+|view=library[A-Za-z0-9._~%/:&=?+,-]*)$`)
+var placeForm = regexp.MustCompile(`^#(?:chat=[A-Za-z0-9_-]{1,128}|open=[A-Za-z0-9._~%/:&=+,!*'()-]+|view=library[A-Za-z0-9._~%/:&=?+,!*'()-]*)$`)
 
 // personForm is who the page was for: a person's id, or "" for no one.
 var personForm = regexp.MustCompile(`^[A-Za-z0-9._@+-]{0,128}$`)
