@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -178,13 +177,10 @@ func (b *bridges) proxy(remote string) func(resource, key string) *exec.Cmd {
 	}
 }
 
-// platformHost is new URL(GATEWAY_BASE).hostname, or "".
+// platformHost is the Studio's platform as pw's --platform-host names it
+// (platform.CLIHost), or "".
 func (s *Service) platformHost() string {
-	u, err := url.Parse(s.p.GatewayBase())
-	if err != nil {
-		return ""
-	}
-	return u.Hostname()
+	return platform.CLIHost(s.p.GatewayBase())
 }
 
 // SetBridgeSpawn replaces what runs in place of `pw ssh … daemon proxy`

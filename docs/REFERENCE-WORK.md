@@ -115,6 +115,8 @@ The tools relay (`server-go/internal/chat/toolsrelay.go`) carries the same tools
 
 The Studio holds one `pw ssh --platform-host <the Studio's host> <site> sh -c <script> studio-relay relay:<id> <run>` per viewer and machine, with the viewer's own credential in `PW_API_KEY` and no `PW_CONTEXT`, so the pw CLI's current context is never used. It is refused where the Studio has no platform, the viewer no credential, or the credential is a key made on another platform. With sign-in off the viewer is `local` and the credential is the one the Studio's other platform work uses.
 
+The Studio's host in `--platform-host`, in every pw command the Studio runs, is `platform.CLIHost` of its platform's address: for an `https` platform its host with its port (none for 443), which every pw the Studio takes (from v8.3.0) reaches as given; for one that is not `https`, its host name alone. A piko daemon the Studio starts (`platform.DaemonTarget`) leaves the flag out for a platform that is not `https`, and takes the server of the context it names.
+
 How messages pass:
 
 - The script keeps `~/.local/state/studio-mcp/<host>-<cksum of the address>` (mode 0700) with a FIFO `in` (0600). The entry's shim, whose address is `relay:<id>`, writes a message to `q.<n>` there and `<n>` to the FIFO, and reads the answer from `a.<n>` when its own FIFO `w.<n>` says so.
