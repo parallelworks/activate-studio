@@ -1033,9 +1033,10 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   if (!res.ok) {
     // The server's own sentence where it gave one, such as why a search's
     // text cannot be read.
-    const body = await res.json().catch(() => null) as { error?: string; folderPermissions?: boolean } | null
+    const body = await res.json().catch(() => null) as { error?: string; folderPermissions?: boolean; restarted?: boolean } | null
     // folderPermissions: refused by the shared library's folder permissions.
-    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status, folderPermissions: body?.folderPermissions === true })
+    // restarted: a job of the Studio's from before it restarted.
+    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status, folderPermissions: body?.folderPermissions === true, restarted: body?.restarted === true })
   }
   return res.json() as Promise<T>
 }

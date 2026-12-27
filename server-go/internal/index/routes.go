@@ -8,6 +8,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,6 +43,11 @@ func Register(mux *http.ServeMux, a *app.App) {
 		// (a library's build) from 1: Go's start above them, and a job id
 		// below that is Node's.
 		ix.mu.Lock()
+		if ix.seq == ix.jobsBefore {
+			// No job given yet: this start's random place, above Node's.
+			ix.seq += NodeJobIDs
+			ix.jobsBefore = ix.seq
+		}
 		ix.seq = max(ix.seq, NodeJobIDs)
 		ix.mu.Unlock()
 	}
@@ -110,6 +116,15 @@ func Register(mux *http.ServeMux, a *app.App) {
 
 // NodeJobIDs is where Go's index job ids start while Node runs beside it.
 const NodeJobIDs = 1 << 21
+
+// jobIDRoom is how far a start's index job ids may begin above where they
+// start (1, or NodeJobIDs with Node beside). Each start begins at a random
+// place in it, so an id a page holds from before a restart is not given to
+// another job, and stays far below 2^53.
+const jobIDRoom = 1 << 30
+
+// jobIDStart is where a start's ids begin in jobIDRoom (a test puts its own).
+var jobIDStart = func() int { return rand.IntN(jobIDRoom) }
 
 func writeOK(w http.ResponseWriter, v any) error {
 	b, err := marshal(v)
@@ -477,6 +492,12 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		}
 		if !ok {
 			if nodeJob(w, r) {
+				return nil
+			}
+			if ix.EarlierJob(jobID(r)) {
+				// The Studio restarted since the job began: its jobs are
+				// kept only in memory.
+				apierr.JSON(w, 404, map[string]any{"error": "no such job", "restarted": true})
 				return nil
 			}
 			return notFound(w)

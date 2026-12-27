@@ -34,6 +34,11 @@ export interface UploadProgress {
   reindexing?: boolean
   /** Stopped part way; the files already sent are still there. */
   cancelled?: boolean
+  /** The Studio restarted while the job ran: its jobs are kept only in
+   *  memory, so whether it finished is to be seen in `lookIn`, the folder
+   *  it worked in. Neither done nor failed. */
+  restarted?: boolean
+  lookIn?: string
 }
 
 /**

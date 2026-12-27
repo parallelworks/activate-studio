@@ -415,7 +415,8 @@ func TestBuildSyncAndDelete(t *testing.T) {
 
 	// The log names the jobs.
 	_, _, log := f.do("GET", "/api/index/log?lines=200", nil)
-	if !strings.Contains(log, "[1 build] Building the index: started on") || !strings.Contains(log, "] Syncing changes: done in") {
+	// The job's id is where this start's ids began (jobIDStart).
+	if !strings.Contains(log, " build] Building the index: started on") || !strings.Contains(log, "] Syncing changes: done in") {
 		t.Fatalf("log:\n%s", log)
 	}
 

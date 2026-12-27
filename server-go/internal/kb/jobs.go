@@ -2,6 +2,7 @@ package kb
 
 import (
 	"context"
+	"math/rand/v2"
 	"net/http"
 	"sync"
 	"time"
@@ -12,6 +13,15 @@ import (
 // serves for both while Node runs behind the Go server: ids from here up
 // are Go's, the rest Node's.
 const JobIDBase = 1 << 20
+
+// jobIDRoom is how far above JobIDBase a start's ids may begin. Each start
+// begins at a random place in it, so an id a page holds from before a
+// restart is not given to another job, and stays far below 2^53.
+const jobIDRoom = 1 << 30
+
+// jobIDStart is where a start's ids begin above JobIDBase (a test puts its
+// own).
+var jobIDStart = func() int { return rand.IntN(jobIDRoom) }
 
 // Job is jobs.ts's Job, in memory: only interesting while the page that
 // started it is open.
@@ -53,10 +63,21 @@ type Progress struct {
 
 // Jobs keeps the jobs started here.
 type Jobs struct {
-	mu   sync.Mutex
-	seq  int
-	jobs map[int]*Job
-	ord  []int
+	mu sync.Mutex
+	// first is the id before this start's first, set once (begin); seq
+	// counts the ids given since, so this start gave first+1 to first+seq.
+	first int
+	begun bool
+	seq   int
+	jobs  map[int]*Job
+	ord   []int
+}
+
+// begin sets where this start's ids begin, once. Under mu.
+func (j *Jobs) begin() {
+	if !j.begun {
+		j.first, j.begun = JobIDBase+jobIDStart(), true
+	}
 }
 
 func isoNow() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
@@ -95,8 +116,9 @@ func (j *Jobs) StartFor(owner string, ctx context.Context, kind string, total in
 	if j.jobs == nil {
 		j.jobs = map[int]*Job{}
 	}
+	j.begin()
 	j.seq++
-	job := &Job{ID: JobIDBase + j.seq, Kind: kind, Phase: "starting", State: "running", Total: total, StartedAt: isoNow(), Owner: owner}
+	job := &Job{ID: j.first + j.seq, Kind: kind, Phase: "starting", State: "running", Total: total, StartedAt: isoNow(), Owner: owner}
 	j.jobs[job.ID] = job
 	j.ord = append(j.ord, job.ID)
 	// Finished jobs are kept only long enough to be read once or twice.
@@ -146,13 +168,24 @@ func (j *Jobs) Get(id int) *Obj { return j.GetFor(id, "") }
 // GetFor is a job viewer may read: nil when there is no such job, or it
 // works in another person's space.
 func (j *Jobs) GetFor(id int, viewer string) *Obj {
+	o, _ := j.Lookup(id, viewer)
+	return o
+}
+
+// Lookup is GetFor, and when it is nil, whether id is one this start never
+// gave out (below its first or above its last): a job of an earlier start,
+// which a page held across a restart. An id this start gave, whether
+// dropped since or another person's, is not.
+func (j *Jobs) Lookup(id int, viewer string) (*Obj, bool) {
 	j.mu.Lock()
+	j.begin()
 	job := j.jobs[id]
+	earlier := id <= j.first || id > j.first+j.seq
 	j.mu.Unlock()
 	if job == nil || (job.Owner != "" && job.Owner != viewer) {
-		return nil
+		return nil, job == nil && earlier
 	}
-	return j.snapshot(job)
+	return j.snapshot(job), false
 }
 
 // Running reports whether a job is running, for the update busy check.

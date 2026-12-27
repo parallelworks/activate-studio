@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -1590,17 +1591,32 @@ func (m *Module) job(w http.ResponseWriter, r *http.Request) error {
 			writeJSON(w, 404, map[string]string{"error": "no such job"})
 			return nil
 		}
-		if j := m.Jobs.GetFor(int(n), viewer); j != nil {
+		j, earlier := m.Jobs.Lookup(int(n), viewer)
+		if j != nil {
 			writeJSON(w, 200, j)
+			return nil
+		}
+		if earlier {
+			writeJSON(w, 404, restartedJob())
 			return nil
 		}
 		writeJSON(w, 404, map[string]string{"error": "no such job"})
 		return nil
 	}
-	// Every route that starts a job runs here, so Node has none to show.
+	// Every route that starts a job runs here, so Node has none to show:
+	// an id below JobIDBase is from an earlier start too.
+	if n >= 0 && n == math.Trunc(n) {
+		writeJSON(w, 404, restartedJob())
+		return nil
+	}
 	writeJSON(w, 404, map[string]string{"error": "no such job"})
 	return nil
 }
+
+// restartedJob answers a job this start did not give out: the Studio
+// restarted since it began, and its jobs are kept only in memory, so
+// whether it finished is to be seen in its folder.
+func restartedJob() map[string]any { return map[string]any{"error": "no such job", "restarted": true} }
 
 // sharedJob reports whether job n is one any viewer may read: a job of
 // no one's space, in the shared library or a library of the deployment.
