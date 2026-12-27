@@ -626,7 +626,8 @@ func (r *RemoteFS) sftpWrite(ctx context.Context, rel string, src io.Reader, mti
 	if err != nil {
 		return 0, op.fail(err, rel, "could not be written")
 	}
-	n, cerr := io.Copy(f, &ctxReader{ctx, src})
+	from := &failing{r: &ctxReader{ctx, src}}
+	n, cerr := io.Copy(f, from)
 	if err := f.Close(); cerr == nil && err != nil {
 		cerr = err
 	}
@@ -634,11 +635,16 @@ func (r *RemoteFS) sftpWrite(ctx context.Context, rel string, src io.Reader, mti
 		if ctx.Err() != nil {
 			return n, ctx.Err()
 		}
+		if from.err != nil {
+			// The file did not arrive whole.
+			return n, cerr
+		}
 		var se *sftp.StatusError
 		if errors.As(cerr, &se) {
 			return n, r.named(502, rel+" could not be written: "+cerr.Error())
 		}
-		return n, cerr
+		// The connection ended midway, as through the helper (endedEarly).
+		return n, r.endedEarly()
 	}
 	if mtime > 0 {
 		t := unixTime(mtime)

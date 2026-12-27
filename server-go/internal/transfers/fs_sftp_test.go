@@ -28,6 +28,8 @@ type sftpRunner struct {
 	probes   atomic.Int32
 	sessions atomic.Int32
 	open     atomic.Int32
+	// last is the newest session, for a test to cut.
+	last atomic.Pointer[pipeCmd]
 }
 
 func (s *sftpRunner) RunOnce(ctx context.Context, site, key string, argv []string, timeout time.Duration, input io.Reader) (remote.Result, error) {
@@ -44,7 +46,9 @@ func (s *sftpRunner) Subsystem(site, key, name string) (Cmd, error) {
 		return nil, errors.New("no subsystem " + name)
 	}
 	s.sessions.Add(1)
-	return &pipeCmd{run: s}, nil
+	c := &pipeCmd{run: s}
+	s.last.Store(c)
+	return c, nil
 }
 
 // pipeCmd is an sftp server on pipes, as an ssh process would be.
