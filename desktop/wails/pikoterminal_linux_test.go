@@ -22,7 +22,8 @@ func TestOpenInATerminalTriesTheNextWhenOneFails(t *testing.T) {
 	}
 	write("activate-studio", "exit 0\n")
 	write("gnome-terminal", "echo starting >&2\necho '# Error constructing proxy for org.gnome.Terminal' >&2\nexit 1\n")
-	write("xterm", "echo \"$@\" > \""+dir+"/xterm-ran\"\nexit 0\n")
+	// printf: where sh is bash, echo takes the leading -e for its own option.
+	write("xterm", "printf '%s\\n' \"$*\" > \""+dir+"/xterm-ran\"\nexit 0\n")
 	t.Setenv("PATH", dir)
 	saved := startEnviron
 	t.Cleanup(func() { startEnviron = saved })
