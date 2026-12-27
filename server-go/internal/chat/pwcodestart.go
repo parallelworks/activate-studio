@@ -738,8 +738,15 @@ func (m *Module) startHere(r *http.Request) <-chan *pwHere {
 func (m *Module) startMachine(r *http.Request, here *pwHere) *jsonv.Object {
 	name, signIn := "", m.A.Cfg.AuthEnabled()
 	var st any
-	if here != nil {
+	switch {
+	case m.endpointOnlyHere(r):
+		// piko answers with an endpoint here: the endpoint daemon's limits
+		// are the ones to offer (pwcodeownlimits.go).
+		st, name = m.ownStatus(r, true)
+	case here != nil:
 		name, st = here.hostname, here.status
+	default:
+		m.limitsUnread("piko did not answer within " + startHereWait.String())
 	}
 	if name == "" {
 		if signIn {
