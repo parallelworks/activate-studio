@@ -156,14 +156,40 @@ func (s *Service) Terminal(ctx context.Context, id string, rest, environ []strin
 	return Terminal{Daemon: placeName(at), PW: pw, Args: args, Env: env, Dir: dir}, nil
 }
 
-// terminalAt is the daemon a terminal opens on session id: the one it is
-// in; for none, the one the Studio starts new chats in, which is the
-// endpoint daemon on a Studio with no ACTIVATE sign-in.
-func (s *Service) terminalAt(ctx context.Context, id string) (place, error) {
+// TerminalCheck is why Terminal would not open piko on session id (""
+// or a resume word for piko's list of chats), nil where it would: what
+// Terminal checks before it starts anything. It starts no daemon and runs
+// no pw, so a page may ask it before it offers to open one.
+func (s *Service) TerminalCheck(id string) error {
+	named := id
+	if id == ResumePick || id == ResumeLatest {
+		named = ""
+	}
+	if named != "" && !IsRouteID(named) {
+		return &TerminalError{Why: id + " is not the id of a piko chat."}
+	}
+	if pw, _ := s.p.FindCLI(); pw == "" {
+		return &TerminalError{Why: NoPiko}
+	}
+	_, err := s.terminalHere(named)
+	return err
+}
+
+// NotKept is the line for a chat of this computer that piko holds nothing
+// of, so a terminal has nothing to open: it has not answered there yet.
+func NotKept(id string) string {
+	return "This Studio has no piko chat " + id + " on this computer. A chat is kept once piko has answered in it."
+}
+
+// terminalHere is terminalAt's answer where it needs no daemon: the daemon
+// session id is in, or for none the endpoint daemon on a Studio with no
+// ACTIVATE sign-in; routed where the daemon the Studio starts new chats in
+// decides (terminalAt asks it).
+func (s *Service) terminalHere(id string) (at place, err error) {
 	if id != "" {
 		at := s.daemonOf(id)
 		if at == accounts && !stored(s.stateHome(), id) {
-			return 0, &TerminalError{Why: "This Studio has no piko chat " + id + " on this computer. A chat is kept once piko has answered in it."}
+			return 0, &TerminalError{Why: NotKept(id)}
 		}
 		return at, nil
 	}
@@ -172,6 +198,16 @@ func (s *Service) terminalAt(ctx context.Context, id string) (place, error) {
 			return 0, &TerminalError{Why: "This Studio is not signed in to ACTIVATE and runs no piko for endpoints here, so it has no piko chats on this computer."}
 		}
 		return endpoints, nil
+	}
+	return routed, nil
+}
+
+// terminalAt is the daemon a terminal opens on session id: the one it is
+// in; for none, the one the Studio starts new chats in, which is the
+// endpoint daemon on a Studio with no ACTIVATE sign-in.
+func (s *Service) terminalAt(ctx context.Context, id string) (place, error) {
+	if at, err := s.terminalHere(id); err != nil || at != routed {
+		return at, err
 	}
 	// Where the Studio's requests with no session go (dialFor); the
 	// account's not running is pw's to start. Where the account's runs on

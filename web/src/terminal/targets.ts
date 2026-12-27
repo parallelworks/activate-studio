@@ -22,6 +22,15 @@ export function libraryPicks(libraries: TerminalLibrary[]): TerminalPick[] {
   }))
 }
 
+/** piko's list of chats on this computer, from the + arrow's menu, as
+ *  `activate-studio piko` opens it. */
+export const PIKO_LIST_PICK: TerminalPick = { key: 'piko:', label: 'piko', detail: "piko's list of chats on this computer", target: { kind: 'piko' } }
+
+/** piko on one chat's session, in a tab named after the chat. */
+export function pikoPick(session: string, label: string): TerminalPick {
+  return { key: `piko:${session}`, label, detail: 'piko on this computer', target: { kind: 'piko', session } }
+}
+
 /** A shell the terminal panel offers to open. */
 export interface TerminalPick {
   key: string
@@ -123,5 +132,6 @@ export function targetKey(t: TerminalTarget): string {
     case 'pw': return `pw:${t.site}`
     case 'ssh': return `ssh:${t.destination}`
     case 'library': return `lib:${t.library}`
+    case 'piko': return `piko:${t.session ?? ''}`
   }
 }

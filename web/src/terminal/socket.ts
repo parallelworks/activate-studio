@@ -25,6 +25,9 @@ export type TerminalTarget =
   /** A shell in a library's folder, on the system the library is on; the
    *  server finds which from the library's id. */
   | { kind: 'library'; library: string }
+  /** piko on this computer on a chat's session, or with none piko's list
+   *  of chats; the server builds pw's command from the id alone. */
+  | { kind: 'piko'; session?: string }
 
 export type TerminalState = 'connecting' | 'open' | 'closed' | 'failed'
 
@@ -56,6 +59,9 @@ export function targetQuery(t: TerminalTarget): URLSearchParams {
   } else if (t.kind === 'library') {
     q.set('kind', 'library')
     q.set('library', t.library)
+  } else if (t.kind === 'piko') {
+    q.set('kind', 'piko')
+    if (t.session) q.set('session', t.session)
   } else {
     q.set('kind', 'local')
   }
@@ -75,6 +81,28 @@ export async function checkTerminal(t: TerminalTarget): Promise<string | null> {
   if (res.ok) return null
   const body = await res.json().catch(() => ({})) as { error?: string }
   return body.error ?? `The terminal could not open (HTTP ${res.status}).`
+}
+
+/** Whether piko opens in the Studio's terminal on a chat's session: ready,
+ *  or the server's sentence and whether it stands whatever the person does
+ *  in the chat (terminal off, sign-in on, Windows), where the page offers
+ *  no button. */
+export type PikoReady = { ok: true } | { ok: false; why: string; standing: boolean }
+
+export async function pikoReady(session: string): Promise<PikoReady> {
+  const res = await fetch(`/api/terminal/ready?${targetQuery({ kind: 'piko', session }).toString()}`, { cache: 'no-store' })
+  if (res.ok) return { ok: true }
+  const body = await res.json().catch(() => ({})) as { error?: string; standing?: boolean }
+  return { ok: false, why: body.error ?? `The terminal could not open (HTTP ${res.status}).`, standing: body.standing === true }
+}
+
+/** The page's ask that the terminal panel open piko on a chat's session
+ *  (none: piko's list of chats), in a tab named label. */
+export const OPEN_PIKO_EVENT = 'ade:open-piko-terminal'
+export interface OpenPikoDetail { session?: string; label: string }
+
+export function openPikoInTerminal(detail: OpenPikoDetail): void {
+  window.dispatchEvent(new CustomEvent<OpenPikoDetail>(OPEN_PIKO_EVENT, { detail }))
 }
 
 function frame(kind: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {

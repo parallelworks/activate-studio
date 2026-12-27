@@ -979,7 +979,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     onEndpoint={onEndpoint}
                     onPick={move.onPick}
                   />
-                  <TerminalHandoff machine={machine} sessionId={sessionId} username={username} />
+                  <TerminalHandoff machine={machine} sessionId={sessionId} username={username} chatLabel={name || chatTitle(conversationId)} />
                   {/* Speech goes to a voice service of its own: a chat on
                       the person's own endpoint sends its text nowhere else. */}
                   {!onEndpoint && <VoiceButton />}
@@ -1007,4 +1007,11 @@ function SessionBanner({ banner }: { banner: PwCodeSessionScreen['banner'] }) {
       {banner.body}
     </NoticeBar>
   )
+}
+
+/** The chat's title as last read, which names its tab in the Studio's
+ *  terminal where the session has no name of its own. */
+function chatTitle(conversationId: string | null | undefined): string | undefined {
+  const t = cachedChat(conversationId)?.title
+  return typeof t === 'string' && t.trim() ? t : undefined
 }

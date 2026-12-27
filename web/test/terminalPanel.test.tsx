@@ -7,7 +7,9 @@ const mocks = vi.hoisted(() => {
   let answer: (why: string | null) => void = () => {}
   const checkTerminal = vi.fn(() => new Promise<string | null>(resolve => { answer = resolve }))
   const openTerminal = vi.fn()
-  return { checkTerminal, openTerminal, answer: (why: string | null) => answer(why) }
+  // Each shell's end, so a test can end one.
+  const exits: ((code: number | null) => void)[] = []
+  return { checkTerminal, openTerminal, exits, answer: (why: string | null) => answer(why) }
 })
 
 vi.mock('../src/terminal/socket', async importOriginal => {
@@ -18,7 +20,7 @@ vi.mock('../src/terminal/socket', async importOriginal => {
     resize() {},
     close() {},
     onState: () => () => {},
-    onExit: () => () => {},
+    onExit: (h: (code: number | null) => void) => { mocks.exits.push(h); return () => {} },
   })
   return {
     ...real,
@@ -30,13 +32,15 @@ vi.mock('../src/terminal/socket', async importOriginal => {
   }
 })
 
-import { TerminalPanel } from '../src/terminal/TerminalPanel'
+import { PIKO_ENDED, TerminalPanel } from '../src/terminal/TerminalPanel'
+import { openPikoInTerminal } from '../src/terminal/socket'
 import { share } from '../src/statusShare'
 
 describe('TerminalPanel', () => {
   beforeEach(() => {
     mocks.checkTerminal.mockClear()
     mocks.openTerminal.mockClear()
+    mocks.exits.length = 0
     share({ authEnabled: false })
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -224,5 +228,95 @@ describe('TerminalPanel', () => {
     await act(async () => { mocks.answer(null) })
     // The shell is on screen, in a tab of its own: not dropped with the tab.
     await waitFor(() => expect(document.querySelectorAll('.terminal-tab').length).toBe(1))
+  })
+  // A chat's Open in the Studio's terminal: the closed panel comes up with
+  // piko on the chat, by its id alone, in a tab named after the chat, and
+  // opens no shell of its own first.
+  it("opens piko on a chat in a tab named after it, and goes back to that tab when asked again", async () => {
+    render(<TerminalPanel />)
+    expect(screen.queryByLabelText('Terminal')).toBeNull()
+    act(() => { openPikoInTerminal({ session: 'e1', label: 'Fix the build' }) })
+    expect(screen.getByLabelText('Terminal')).toBeTruthy()
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledWith({ kind: 'piko', session: 'e1' }))
+    // A second press while the first is checked opens nothing more.
+    act(() => { openPikoInTerminal({ session: 'e1', label: 'Fix the build' }) })
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(mocks.openTerminal).toHaveBeenCalledTimes(1))
+    expect(mocks.checkTerminal).toHaveBeenCalledTimes(1)
+    expect(mocks.openTerminal.mock.calls[0][0]).toEqual({ kind: 'piko', session: 'e1' })
+    await waitFor(() => expect(document.querySelectorAll('.terminal-tab').length).toBe(1))
+    expect(document.querySelector('.terminal-tab')?.textContent).toContain('Fix the build')
+
+    // Asked again with its tab open: that tab, not a second piko.
+    act(() => { openPikoInTerminal({ session: 'e1', label: 'Fix the build' }) })
+    await act(async () => {})
+    expect(mocks.checkTerminal).toHaveBeenCalledTimes(1)
+    expect(document.querySelectorAll('.terminal-tab').length).toBe(1)
+
+    // Another chat is a tab of its own.
+    act(() => { openPikoInTerminal({ session: 'e2', label: 'Docs' }) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'piko', session: 'e2' }))
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(mocks.openTerminal).toHaveBeenCalledTimes(2))
+    expect(mocks.openTerminal.mock.calls[1][0]).toEqual({ kind: 'piko', session: 'e2' })
+    // Two tabs move to the list beside the panes, each by its chat's name.
+    await waitFor(() => expect(screen.getAllByText('Docs').length).toBeGreaterThan(0))
+    expect(screen.getAllByText('Fix the build').length).toBeGreaterThan(0)
+  })
+
+  // piko ending by itself is said as a shell's end is, with a way to open it
+  // again in the same tab; asking for the chat again does the same.
+  it('says when piko has ended, and opens it again in its tab', async () => {
+    render(<TerminalPanel />)
+    act(() => { openPikoInTerminal({ session: 'e1', label: 'Fix the build' }) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(mocks.exits.length).toBeGreaterThan(0))
+    act(() => { for (const h of mocks.exits) h(0) })
+    expect(await screen.findByText(PIKO_ENDED)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open piko again' }))
+    await waitFor(() => expect(mocks.openTerminal).toHaveBeenCalledTimes(2))
+    expect(mocks.openTerminal.mock.calls[1][0]).toEqual({ kind: 'piko', session: 'e1' })
+    expect(document.querySelectorAll('.terminal-tab').length).toBe(1)
+
+    act(() => { for (const h of mocks.exits) h(0) })
+    await screen.findByText(PIKO_ENDED)
+    act(() => { openPikoInTerminal({ session: 'e1', label: 'Fix the build' }) })
+    await waitFor(() => expect(mocks.openTerminal).toHaveBeenCalledTimes(3))
+    expect(mocks.checkTerminal).toHaveBeenCalledTimes(1)
+    expect(document.querySelectorAll('.terminal-tab').length).toBe(1)
+  })
+
+  // Where the server refuses, its sentence shows and no tab opens.
+  it("shows the server's sentence where piko does not open", async () => {
+    render(<TerminalPanel />)
+    act(() => { openPikoInTerminal({ session: 'e1', label: 'Fix the build' }) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+    await act(async () => { mocks.answer('piko is not installed on this computer.') })
+    expect(await screen.findByText(/piko is not installed on this computer\./)).toBeTruthy()
+    expect(mocks.openTerminal).not.toHaveBeenCalled()
+  })
+
+  // The + arrow's list has piko, which opens piko's list of chats.
+  it("offers piko in the menu, which opens piko's list of chats", async () => {
+    share({ authEnabled: false })
+    stubTargets(false)
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledWith({ kind: 'local' }))
+    await act(async () => { mocks.answer(null) })
+    fireEvent.click(await screen.findByLabelText('Start SSH session'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /piko's list of chats/ }))
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'piko' }))
+  })
+
+  it('offers no piko signed in', async () => {
+    share({ authEnabled: true })
+    stubTargets(true)
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    fireEvent.click(await screen.findByLabelText('Start SSH session'))
+    await screen.findByText('cluster-a')
+    expect(screen.queryByRole('menuitem', { name: /piko's list of chats/ })).toBeNull()
   })
 })

@@ -9,8 +9,8 @@ import { systemImage } from '../code/machineIcon'
 import { useShared } from '../statusShare'
 import { useEffectiveTheme } from '../theme'
 import { Terminal } from './Terminal'
-import { checkTerminal, openTerminal, type TerminalLink, type TerminalState } from './socket'
-import { libraryPicks, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
+import { checkTerminal, OPEN_PIKO_EVENT, openTerminal, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
+import { libraryPicks, PIKO_LIST_PICK, pikoPick, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
 
 /**
  * The terminal panel: a shell pulled up from the bottom of whatever page is
@@ -29,6 +29,9 @@ import { libraryPicks, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunne
  */
 
 const HEIGHT_KEY = 'ade-terminal-height'
+/** A piko tab whose piko ended, as a shell's end is said: the chat itself
+ *  goes on. */
+export const PIKO_ENDED = 'piko has ended here. The chat goes on in the Studio.'
 const SETTINGS_KEY = 'ade-terminal-settings'
 const DEFAULT_HEIGHT = 320
 const MIN_HEIGHT = 120
@@ -91,6 +94,7 @@ export function TerminalPanel() {
   const nextPane = useRef(0)
   const nextTab = useRef(0)
   const autoTried = useRef(false)
+  const pikoOpening = useRef(new Set<string>())
   const drag = useRef<{ y: number; h: number } | null>(null)
   // What each pane's shell has said, for the connection failures worth
   // naming; capped, since only the start of the output matters.
@@ -131,8 +135,9 @@ export function TerminalPanel() {
     })
   }, [])
 
-  /** Opens a shell in a tab of its own, or beside the panes of `into`. */
-  const openPick = useCallback(async (pick: TerminalPick, into: number | null = null) => {
+  /** Opens a shell in a tab of its own, or beside the panes of `into`; a
+   *  tab of its own may be given its name (piko's, the chat's). */
+  const openPick = useCallback(async (pick: TerminalPick, into: number | null = null, name?: string) => {
     setError(null)
     const tabAt = into
     let why: string | null = null
@@ -159,12 +164,52 @@ export function TerminalPanel() {
       return
     }
     const tabId = ++nextTab.current
-    setTabs(ts => [...ts, { id: tabId, panes: [pane], activePane: id }])
+    setTabs(ts => [...ts, { id: tabId, panes: [pane], activePane: id, name }])
     setActive(tabId)
     watch(link, id)
   }, [watch])
 
   const activeTab = tabs.find(t => t.id === active) ?? null
+
+  /** A pane's shell started again in place: Reconnect, and for piko Open
+   *  piko again. */
+  const reopen = useCallback((p: Pane) => {
+    p.link.close()
+    output.current.delete(p.id)
+    const link = openTerminal(p.pick.target, 80, 24)
+    setTabs(ts => ts.map(x => ({ ...x, panes: x.panes.map(y => (y.id === p.id ? { ...y, link, state: 'connecting', reason: null, exited: false } : y)) })))
+    watch(link, p.id)
+  }, [watch])
+
+  /** A chat's Open in the Studio's terminal (and the + arrow's piko): the
+   *  panel comes up, and piko opens in a tab named after the chat, which
+   *  takes the keyboard; a tab already open on that chat is shown instead,
+   *  piko opened again in it where it had ended. */
+  const openPiko = useCallback((detail: OpenPikoDetail) => {
+    const pick = detail.session ? pikoPick(detail.session, detail.label) : PIKO_LIST_PICK
+    // Coming up for piko, the panel opens no shell of its own first.
+    autoTried.current = true
+    setPanelOpen(true)
+    for (const t of tabsRef.current) {
+      const p = t.panes.find(x => x.pick.key === pick.key)
+      if (!p || !detail.session) continue
+      setActive(t.id)
+      setTabs(ts => ts.map(x => (x.id === t.id ? { ...x, activePane: p.id } : x)))
+      if (p.exited) reopen(p)
+      return
+    }
+    // A second press while the first is still being checked opens no
+    // second tab.
+    if (pikoOpening.current.has(pick.key)) return
+    pikoOpening.current.add(pick.key)
+    void openPick(pick, null, detail.session ? detail.label : undefined).finally(() => pikoOpening.current.delete(pick.key))
+  }, [openPick, reopen, setPanelOpen])
+
+  useEffect(() => {
+    const on = (e: Event) => openPiko((e as CustomEvent<OpenPikoDetail>).detail)
+    window.addEventListener(OPEN_PIKO_EVENT, on)
+    return () => window.removeEventListener(OPEN_PIKO_EVENT, on)
+  }, [openPiko])
 
   /** `+`: a shell on this computer, or signed in, on the viewer's own
    *  ACTIVATE workspace. */
@@ -417,8 +462,16 @@ export function TerminalPanel() {
           items: remotePicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
         }]
       : []),
+    // piko's list of chats on this computer, as `activate-studio piko`
+    // opens it: a Studio of one person's, as a shell here is.
+    ...(!signedIn
+      ? [{
+          group: 'piko',
+          items: [{ label: PIKO_LIST_PICK.label, description: PIKO_LIST_PICK.detail, icon: <TerminalIcon />, onClick: () => void openPick(PIKO_LIST_PICK) }],
+        }]
+      : []),
   ]
-  const menuOffered = libPicks.length > 0 || remotePicks.length > 0
+  const menuOffered = libPicks.length > 0 || remotePicks.length > 0 || !signedIn
 
   const actions: MenuEntry[] = [
     { label: 'Split terminal', icon: <SplitIcon />, disabled: !activePane, onClick: splitActive },
@@ -670,7 +723,8 @@ export function TerminalPanel() {
                     connection={p.link}
                     title={p.pick.label}
                     connecting={p.state === 'connecting'}
-                    closedText={p.reason ?? (p.state === 'failed' ? 'The terminal did not open.' : undefined)}
+                    closedText={p.reason ?? (p.state === 'failed' ? 'The terminal did not open.' : p.pick.target.kind === 'piko' ? PIKO_ENDED : undefined)}
+                    reconnectLabel={p.pick.target.kind === 'piko' ? 'Open piko again' : undefined}
                     clearTick={clear?.pane === p.id ? clear.tick : 0}
                     fontSize={settings.fontSize}
                     termTheme={settings.theme}
@@ -678,13 +732,7 @@ export function TerminalPanel() {
                       ...x,
                       panes: x.panes.map(y => (y.id === p.id && y.title !== title ? { ...y, title } : y)),
                     })))}
-                    onReconnect={() => {
-                      p.link.close()
-                      output.current.delete(p.id)
-                      const link = openTerminal(p.pick.target, 80, 24)
-                      setTabs(ts => ts.map(x => ({ ...x, panes: x.panes.map(y => (y.id === p.id ? { ...y, link, state: 'connecting', reason: null, exited: false } : y)) })))
-                      watch(link, p.id)
-                    }}
+                    onReconnect={() => reopen(p)}
                     autoFocus={t.id === active && p.id === t.activePane}
                   />
                 </div>

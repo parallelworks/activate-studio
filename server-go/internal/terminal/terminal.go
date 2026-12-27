@@ -51,6 +51,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
@@ -123,6 +124,12 @@ type Routes struct {
 	started map[string]time.Time
 	// startAhead requests a start without waiting; nil is the pw CLI's.
 	startAhead func(key string)
+	// piko is the Studio's piko service (piko.go), nil for its one;
+	// pikoOff is platform.PikoOff's answer, nil for its own; os is the
+	// system, "" for this one's. Tests set them.
+	piko    func() pikoSide
+	pikoOff func() string
+	os      string
 }
 
 // Register registers the terminal's WebSocket route.
@@ -199,6 +206,11 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 	}
 	if t.library != "" {
 		if t, err = s.libraryTarget(r, t.library); err != nil {
+			return target{}, "", err
+		}
+	}
+	if t.piko != "" {
+		if err := s.pikoAllowed(v); err != nil {
 			return target{}, "", err
 		}
 	}
@@ -330,10 +342,22 @@ func (s *Routes) libraries(w http.ResponseWriter, r *http.Request) (any, error) 
 // so a page can say why a terminal would be refused before opening one.
 func (s *Routes) ready(w http.ResponseWriter, r *http.Request) (any, error) {
 	t, key, err := s.prepare(r)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		if t.piko != "" {
+			// What the socket would check, starting no daemon.
+			err = s.pikoCheck(r, t)
+		} else {
+			_, err = s.command(t, key)
+		}
 	}
-	if _, err := s.command(t, key); err != nil {
+	if err != nil {
+		var kb *apierr.Error
+		if r.URL.Query().Get("kind") == "piko" && errors.As(err, &kb) {
+			// For piko, whether the refusal stands whatever the person
+			// does in the chat: the page then offers no button.
+			apierr.JSON(w, kb.Status, map[string]any{"error": kb.Message, "standing": isStanding(err)})
+			return nil, nil
+		}
 		return nil, err
 	}
 	return jsonv.NewObject("label", t.label, "local", t.local), nil
@@ -353,10 +377,14 @@ type target struct {
 	// workspace is the viewer's own user workspace (pw ssh workspace),
 	// which is started before its shell opens.
 	workspace bool
+	// piko is piko on this computer (piko.go): a chat's session ID, or
+	// pwcode.ResumePick for piko's list of chats; "" for a shell.
+	piko string
 }
 
 // parseTarget reads the request's connection: kind=local (the default),
-// kind=ssh with destination/port/sshOptions, or kind=pw with site.
+// kind=ssh with destination/port/sshOptions, kind=pw with site, kind=library
+// with library, or kind=piko with session (none for piko's list of chats).
 func parseTarget(q url.Values) (target, error) {
 	switch kind := q.Get("kind"); kind {
 	case "", "local":
@@ -388,8 +416,17 @@ func parseTarget(q url.Values) (target, error) {
 		}
 		// pw ssh reads "workspace" as the viewer's user workspace.
 		return target{site: site, label: remote.ShortName(site), workspace: site == "workspace"}, nil
+	case "piko":
+		id := strings.TrimSpace(q.Get("session"))
+		if id == "" {
+			return target{local: true, label: "piko", piko: pwcode.ResumePick}, nil
+		}
+		if !pwcode.IsRouteID(id) {
+			return target{}, platform.KbError(400, "session: a piko chat's id.")
+		}
+		return target{local: true, label: "piko", piko: id}, nil
 	default:
-		return target{}, platform.KbError(400, "kind: local, ssh, pw or library.")
+		return target{}, platform.KbError(400, "kind: local, ssh, pw, library or piko.")
 	}
 }
 
@@ -480,7 +517,12 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, s.a.Log, err)
 		return
 	}
-	cmd, err := s.command(t, key)
+	var cmd *exec.Cmd
+	if t.piko != "" {
+		cmd, err = s.pikoCommand(r.Context(), r, t)
+	} else {
+		cmd, err = s.command(t, key)
+	}
 	if err != nil {
 		apierr.Write(w, s.a.Log, err)
 		return

@@ -3,6 +3,7 @@ import { Button, CopyCodeBlock, IconButton, Popover, useClosePopover } from '@pa
 import { TerminalIcon } from '@parallelworks/ui/icons'
 import { useEffect, useState } from 'react'
 import { openPikoTerminal, terminalProgram } from '../../nativeShell'
+import { openPikoInTerminal, pikoReady, type PikoReady } from '../../terminal/socket'
 import { pwCode } from '../api'
 import { pwCommand } from '../pwCommand'
 import './TerminalHandoff.css'
@@ -12,13 +13,12 @@ export interface TerminalHandoffProps {
   sessionId: string
   /** The viewer, which a computer's command names. */
   username: string | undefined
-  /** Runs the command in the Studio's own terminal; given only where that
-   *  terminal reaches the session's machine. */
-  onOpenTerminal?: (command: string) => void
+  /** The chat's name, which its tab in the Studio's terminal takes. */
+  chatLabel?: string
 }
 
-/** Picks the open session up in pw code: the command copies for any terminal,
- *  and the Studio's terminal runs it in one press where it can. */
+/** Picks the open session up in pw code: the Studio's own terminal opens it
+ *  in one press where it can, and the command copies for any terminal. */
 export function TerminalHandoff(props: TerminalHandoffProps) {
   const t = usePwCodeTranslations('agents')
   const label = t('terminal.title')
@@ -33,11 +33,19 @@ export function TerminalHandoff(props: TerminalHandoffProps) {
   )
 }
 
-function HandoffPanel({ machine, sessionId, username, onOpenTerminal }: TerminalHandoffProps) {
+function HandoffPanel({ machine, sessionId, username, chatLabel }: TerminalHandoffProps) {
   const t = usePwCodeTranslations('agents')
   const { data } = pwCode.useSessions()
+  const studio = usePikoReady(sessionId)
   const panel = terminalHandoffPanel(data, machine, sessionId, username, t)
-  if (panel.status !== 'ready') return <p className="pwcode-handoff-muted">{panel.note}</p>
+  if (panel.status !== 'ready') {
+    return (
+      <div className="pwcode-handoff">
+        <StudioTerminal ready={studio} sessionId={sessionId} label={chatLabel} />
+        <p className="pwcode-handoff-muted">{panel.note}</p>
+      </div>
+    )
+  }
   const resume = sessionCommand(data?.sessions, machine, sessionId, 'resumeCommand') ?? pwCommand(panel.handoff.command)
   // The Studio's launcher's command, where the Studio has one: it finds the
   // chat's daemon itself. #1519's command stays under Details for a
@@ -46,6 +54,7 @@ function HandoffPanel({ machine, sessionId, username, onOpenTerminal }: Terminal
   const command = open ?? resume
   return (
     <div className="pwcode-handoff">
+      <StudioTerminal ready={studio} sessionId={sessionId} label={chatLabel} />
       <p className="pwcode-handoff-muted">{panel.body}</p>
       <div className="pwcode-handoff-command">
         <CopyCodeBlock text={command} label={panel.commandLabel} wrap>
@@ -53,7 +62,7 @@ function HandoffPanel({ machine, sessionId, username, onOpenTerminal }: Terminal
         </CopyCodeBlock>
         {panel.anyTerminal && <p className="pwcode-handoff-note">{panel.anyTerminal}</p>}
       </div>
-      {open && <OpenHere sessionId={sessionId} command={open} />}
+      {open && <OpenHere sessionId={sessionId} command={open} first={studio?.ok !== true} />}
       {open && (
         <details className="pwcode-handoff-details">
           <summary>Details</summary>
@@ -64,8 +73,37 @@ function HandoffPanel({ machine, sessionId, username, onOpenTerminal }: Terminal
         </details>
       )}
       {panel.archived && <p className="pwcode-handoff-note">{panel.archived}</p>}
-      {onOpenTerminal && <OpenInTerminal command={command} onOpen={onOpenTerminal} />}
     </div>
+  )
+}
+
+/** The server's answer on whether piko opens in the Studio's terminal on
+ *  this chat, asked as the panel opens; null until it comes. */
+function usePikoReady(sessionId: string): PikoReady | null {
+  const [ready, setReady] = useState<PikoReady | null>(null)
+  useEffect(() => {
+    let live = true
+    setReady(null)
+    pikoReady(sessionId).then(r => { if (live) setReady(r) }, () => { if (live) setReady(null) })
+    return () => { live = false }
+  }, [sessionId])
+  return ready
+}
+
+/** Open in the Studio's terminal: the panel below the page opens piko on
+ *  this chat, given its session ID only. Where it would be refused for now
+ *  (no piko here, piko has not answered yet, the chat on another computer)
+ *  the server's sentence shows in its place; where it never would here
+ *  (the terminal off, sign-in on, Windows), nothing does. */
+function StudioTerminal({ ready, sessionId, label }: { ready: PikoReady | null; sessionId: string; label?: string }) {
+  const close = useClosePopover()
+  if (!ready) return null
+  if (!ready.ok) return ready.standing ? null : <p className="pwcode-handoff-note pwcode-handoff-studio">{ready.why}</p>
+  return (
+    <Button variant="primary" icon={<TerminalIcon />} className="pwcode-handoff-open"
+      onClick={() => { openPikoInTerminal({ session: sessionId, label: label?.trim() || 'piko' }); close() }}>
+      Open in the Studio's terminal
+    </Button>
   )
 }
 
@@ -89,7 +127,7 @@ function sessionCommand(sessions: readonly unknown[] | null | undefined, machine
  *  finds a terminal program: the window opens the launcher's command in
  *  this computer's terminal, given only the chat's id. A browser tab shows
  *  the command only. */
-function OpenHere({ sessionId, command }: { sessionId: string; command: string }) {
+function OpenHere({ sessionId, command, first }: { sessionId: string; command: string; first: boolean }) {
   const [program, setProgram] = useState('')
   const [said, setSaid] = useState('')
   useEffect(() => {
@@ -101,7 +139,7 @@ function OpenHere({ sessionId, command }: { sessionId: string; command: string }
   return (
     <div className="pwcode-handoff-here">
       <div className="pwcode-handoff-buttons">
-        <Button variant="primary" icon={<TerminalIcon />}
+        <Button variant={first ? 'primary' : 'outline'} icon={<TerminalIcon />}
           onClick={() => { setSaid(''); openPikoTerminal(sessionId).catch((e: unknown) => setSaid(e instanceof Error ? e.message : String(e))) }}>
           Open in a terminal
         </Button>
@@ -125,15 +163,5 @@ function CommandText({ command }: { command: string }) {
       {head}
       <span className="pwcode-handoff-session">{session}</span>
     </span>
-  )
-}
-
-function OpenInTerminal({ command, onOpen }: { command: string; onOpen: (command: string) => void }) {
-  const t = usePwCodeTranslations('agents')
-  const close = useClosePopover()
-  return (
-    <Button variant="primary" icon={<TerminalIcon />} className="pwcode-handoff-open" onClick={() => { onOpen(command); close() }}>
-      {t('terminal.open')}
-    </Button>
   )
 }

@@ -12,11 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -177,6 +179,23 @@ func (m *Module) ownChats(r *http.Request) map[string]*conversations.Conversatio
 		}
 	}
 	return out
+}
+
+// pikoChatAt is where the viewer's chat on piko session id runs: "" for
+// this computer, else the machine's name (app.Providers.PikoChatAt).
+func (m *Module) pikoChatAt(r *http.Request, id string) (where string, known bool) {
+	c := m.ownChats(r)[id]
+	if c == nil {
+		return "", false
+	}
+	l := c.PWCode
+	switch {
+	case l.Relay:
+		return firstNonEmpty(l.MachineName, strings.TrimPrefix(l.Site, "relay:")), true
+	case l.Site == "" || l.Site == agentsites.Local:
+		return "", true
+	}
+	return firstNonEmpty(l.MachineName, remote.ShortName(l.Site)), true
 }
 
 // CodePageLink is the address of a pw code session on the Studio's Code

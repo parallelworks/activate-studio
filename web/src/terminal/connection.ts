@@ -37,6 +37,8 @@ export interface TerminalProps {
   closedText?: string
   /** Called when the person asks to connect again. */
   onReconnect?: () => void
+  /** The reconnect button's words, Reconnect where none are given. */
+  reconnectLabel?: string
   /** Forward named keys (Cmd/Ctrl+K and the like) to the page instead of
    *  the shell; foundation#362 item 11. */
   namedKeys?: boolean
