@@ -82,8 +82,9 @@ type App struct {
 	// running counts the jobs still running, by name (Wait names them).
 	running map[string]int
 	streams atomic.Int64
-	// stopping: Drain has begun.
-	stopping atomic.Bool
+	// stopping: Drain has begun; stopReason, its reason.
+	stopping   atomic.Bool
+	stopReason atomic.Value
 	// folderInUse is FolderInUse.
 	folderInUse atomic.Value
 	// startedAt is StartedAt.
@@ -293,6 +294,13 @@ func (a *App) OnStopWait(name string, stop func() int, wait func()) {
 // its programs get less time between TERM and KILL.
 func (a *App) Stopping() bool { return a.stopping.Load() }
 
+// StopReason is the reason Drain was given ("SIGTERM", "restart"), "" before
+// the stop.
+func (a *App) StopReason() string {
+	r, _ := a.stopReason.Load().(string)
+	return r
+}
+
 // AddBusy adds a check an automatic update waits on (main.ts:
 // setUpdateBusyCheck: an answer streaming, an index job running).
 func (a *App) AddBusy(fn func() bool) {
@@ -361,6 +369,7 @@ func (a *App) Start(ctx context.Context) {
 // released. It logs as Node does.
 func (a *App) Drain(reason string, grace time.Duration) {
 	deadline := time.Now().Add(grace)
+	a.stopReason.Store(reason)
 	a.stopping.Store(true)
 	a.Log.Info(reason + ": draining in-flight stream(s)")
 	a.mu.Lock()

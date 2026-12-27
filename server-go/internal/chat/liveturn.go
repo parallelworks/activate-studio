@@ -32,7 +32,9 @@ type liveTurn struct {
 	// who started it: only they stop it ("" when the Studio has no sign-in).
 	who    string
 	cancel context.CancelFunc
-	done   chan struct{}
+	// cut ends the reply with a cause: the server's stop (stopreplies.go).
+	cut  func(cause error)
+	done chan struct{}
 
 	mu        sync.Mutex
 	content   strings.Builder
@@ -104,6 +106,8 @@ func (t *liveTurn) generating() any {
 type liveTurns struct {
 	mu    sync.Mutex
 	turns map[string]*liveTurn
+	// stop is the replies' part in the server's stop (stopreplies.go).
+	stop replyStop
 }
 
 // begin keeps a new reply to msg as the conversation's; false, and none,
@@ -111,8 +115,8 @@ type liveTurns struct {
 // that reply is being stopped, it waits for its end, as long as the Stop
 // itself does, and then begins: a Retry or regenerate pressed right after
 // Stop is answered once the stopped reply has ended. ctx ends the wait.
-func (l *liveTurns) begin(ctx context.Context, convID, msg, who string, cancel context.CancelFunc) (*liveTurn, bool) {
-	t := &liveTurn{id: "live-" + strconv.FormatInt(time.Now().UnixNano(), 36), convID: convID, msg: msg, who: who, cancel: cancel, done: make(chan struct{})}
+func (l *liveTurns) begin(ctx context.Context, convID, msg, who string, cancel context.CancelFunc, cut func(error)) (*liveTurn, bool) {
+	t := &liveTurn{id: "live-" + strconv.FormatInt(time.Now().UnixNano(), 36), convID: convID, msg: msg, who: who, cancel: cancel, cut: cut, done: make(chan struct{})}
 	until := time.NewTimer(stopWait)
 	defer until.Stop()
 	for {
@@ -123,7 +127,12 @@ func (l *liveTurns) begin(ctx context.Context, convID, msg, who string, cancel c
 		old := l.turns[convID]
 		if old == nil || msg == "" || old.msg != msg {
 			l.turns[convID] = t
+			ended := l.stop.cause
 			l.mu.Unlock()
+			if ended != nil {
+				// Begun after the stop ended the replies: ended at once.
+				cut(ended)
+			}
 			return t, true
 		}
 		l.mu.Unlock()
@@ -169,12 +178,16 @@ func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID, msg strin
 	if convID == "" {
 		return answer(r)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), replyLimit)
-	t, ok := m.live.begin(r.Context(), convID, msg, userID(r), cancel)
+	// The server's stop ends it with a cause of its own (stopreplies.go);
+	// a Stop, with cancel.
+	base, cut := context.WithCancelCause(context.WithoutCancel(r.Context()))
+	ctx, cancel := context.WithTimeout(base, replyLimit)
+	t, ok := m.live.begin(r.Context(), convID, msg, userID(r), cancel, cut)
 	if !ok {
 		// A second reply to the same message would take the first's place
 		// (its Stop and what a page follows), and both would be stored.
 		cancel()
+		cut(nil)
 		res.event("error", reqbody.O("message", answeringAlready, "kind", "answering"))
 		return nil
 	}
@@ -183,6 +196,7 @@ func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID, msg strin
 	go func() {
 		defer close(t.done)
 		defer m.live.end(t)
+		defer cut(nil)
 		defer cancel()
 		defer m.A.Stream()()
 		// Steers kept as the reply ended are settled once it has, where the
@@ -195,8 +209,13 @@ func (m *Module) answerOnPast(r *http.Request, res *sseWriter, convID, msg strin
 			m.A.Log.Error("chat stream failed", "err", err.Error(), "errorId", ref)
 			res.event("error", reqbody.O("message", fmt.Sprintf("The reply failed with an internal error (ref %s).", ref), "kind", "error"))
 		} else if !res.saidEnd() && ctx.Err() != nil {
-			// Ended by its context with nothing said of it: stopped.
-			res.event("done", reqbody.O("finishReason", "stopped", "model", nil))
+			// Ended by its context with nothing said of it: stopped, or
+			// ended by the server's stop.
+			fr := "stopped"
+			if s := stopOf(ctx); s != nil {
+				fr = s.reason()
+			}
+			res.event("done", reqbody.O("finishReason", fr, "model", nil))
 		}
 	}()
 	select {

@@ -840,7 +840,9 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 	})
 	if failErr != nil && !recorded {
 		errorID := shortID()
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if e := stopOf(ctx); e != nil {
+			m.A.Log.Info("chat reply ended by the Studio's stop; what it had is stored", "conversation", convID)
+		} else if errors.Is(ctx.Err(), context.Canceled) {
 			// Stop, which the person asked for.
 			m.A.Log.Info("chat reply stopped", "conversation", convID)
 		} else {
@@ -905,13 +907,30 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		finalContent += cites.Flush()
 		citedMu.Unlock()
 	}
+	// Ended by the server's stop (stopreplies.go): stored as it is, with a
+	// notice under it; with nothing said yet, the person's messages are
+	// kept as not sent, with why, as where the model fails first.
+	ended := stopOf(ctx)
+	if !recorded && ended != nil && finalContent == "" && len(finalParts) == 0 {
+		for _, id := range turnIDs {
+			if id != "" {
+				m.Conv.MarkUnsentIn(convID, id, deref(body.UserMessageID))
+			}
+		}
+		m.Conv.MarkRefused(convID, deref(body.UserMessageID), ended.unanswered(), false)
+	}
+	if !recorded && ended != nil && (finalContent != "" || len(finalParts) > 0) {
+		finalContent = withNotice(finalContent, ended)
+	}
 	if !recorded && (finalContent != "" || len(finalParts) > 0) {
 		parent := resumedFrom
 		if parent == nil {
 			parent = body.UserMessageID
 		}
 		fr := ""
-		if ctx.Err() != nil {
+		if ended != nil {
+			fr = ended.reason()
+		} else if ctx.Err() != nil {
 			fr = "stopped"
 		}
 		storedID = srvID()
@@ -926,7 +945,11 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		// says so, with what was stored, so a page that still reads it, one
 		// whose Stop it was not, ends the reply there rather than taking
 		// it as cut.
-		done := reqbody.O("content", finalContent, "finishReason", "stopped", "model", finalModel)
+		fr := "stopped"
+		if ended != nil {
+			fr = ended.reason()
+		}
+		done := reqbody.O("content", finalContent, "finishReason", fr, "model", finalModel)
 		if storedID != "" {
 			done.SetValue("messageId", storedID)
 		}

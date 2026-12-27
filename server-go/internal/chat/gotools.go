@@ -125,6 +125,16 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 			continue
 		}
 		content := msg.Text()
+		if msg.Role == "assistant" {
+			// A reply the server's stop ended goes on without its notice
+			// (stopreplies.go), and a reply with no words (its tool calls
+			// alone, which never go on) is not sent as an empty message,
+			// which some providers refuse.
+			content = withoutNotice(content)
+			if strings.TrimSpace(content) == "" {
+				continue
+			}
+		}
 		if i == last && strings.HasPrefix(jsTrim(content), "/") {
 			text, listing := m.expandSlashCommand(r, content)
 			if listing != nil {
