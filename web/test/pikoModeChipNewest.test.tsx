@@ -103,6 +103,7 @@ const adapter = { listConversations: async () => [], getConversation: async () =
 const navigation = { push: () => {}, replace: () => {} } as never
 const settle = (ms = 300) => act(async () => { await new Promise(r => setTimeout(r, ms)) })
 const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message to this session' })
+const effort = () => screen.getByRole('button', { name: /^Effort: / }).getAttribute('aria-label')
 const chip = () => screen.getByRole('combobox', { name: 'Choose what the agent may do' }).textContent?.trim()
 const view = (id = sid) => (
   <ChatProvider adapter={adapter} currentUser={{ username: 'alex' }} navigation={navigation}>
@@ -151,6 +152,28 @@ describe('the mode chip of an open piko session', () => {
     detail = { ...idle(), permissionMode: 'accept-edits', lastSeq: 9 }
     await readAgain(say, 5)
   await waitFor(() => expect(chip()).toBe('Accept edits'))
+  })
+
+  it('keeps an effort picked during a turn when a read made after it says the running one', async () => {
+    detail = { ...idle(), effort: 'medium' }
+    const { say } = await open()
+    // Picked during a turn: piko holds high for the next turn and says so.
+    await say(4, state('accept-edits', { effort: 'high' }))
+    await waitFor(() => expect(effort()).toBe('Effort: high'))
+    // The read made after it gives the running turn's effort.
+    detail = { ...idle(), effort: 'medium', lastSeq: 6 }
+    await readAgain(say, 5)
+    expect(effort()).toBe('Effort: high')
+  })
+
+  it('leaves the mode where a read gives none, as an older pw', async () => {
+    const { say } = await open()
+    await say(4, state('auto'))
+    await waitFor(() => expect(chip()).toBe('Auto'))
+    const { permissionMode: _, ...older } = { ...idle(), lastSeq: 9 }
+    detail = older as typeof detail
+    await readAgain(say, 5)
+    expect(chip()).toBe('Auto')
   })
 
   it('lets go of a frame when piko numbers the session again', async () => {
