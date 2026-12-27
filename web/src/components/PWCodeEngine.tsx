@@ -16,6 +16,7 @@ import { pickModel } from '../pwcode/newChatPick'
 import { PikoOfferRow } from './PikoSetup'
 import { PikoUpdateLine } from './PikoUpdate'
 import { usePikoUpdate } from '../pwcode/pikoUpdate'
+import { boxHasFocus, followBoxFocus } from '../chat/focusAfterMove'
 
 /** How the Studio's tools stand in the conversation's pw code session. */
 interface ToolsState { connected: boolean; count: number; error?: string; relay?: boolean; has?: boolean; machineHas?: boolean }
@@ -395,6 +396,9 @@ export function EngineNoteReader() {
     const t = setTimeout(() => {
       owed.current.delete(id)
       takeReadAhead(id)
+      // The box is disabled while the chat loads, and a browser drops
+      // the focus: where the person was typing, it comes back after.
+      if (boxHasFocus()) followBoxFocus(id)
       void load.current(id)
     }, NOTE_READ_MS)
     return () => clearTimeout(t)
