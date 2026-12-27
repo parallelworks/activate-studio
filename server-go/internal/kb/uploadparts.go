@@ -104,9 +104,14 @@ type leftUpload struct {
 	Space bool   `json:"space"`
 	Dir   string `json:"dir"`
 	// Local and Root: the library is a folder on this computer the Studio
-	// writes as its own account, Root its folder at the start.
-	Local bool   `json:"local,omitempty"`
-	Root  string `json:"root,omitempty"`
+	// writes as its own account, Root its folder at the start. RootReal
+	// and Real are that folder and the parts' folder with every link on
+	// the way followed, then: where the parts are on disk, which may be
+	// through a link the library follows.
+	Local    bool   `json:"local,omitempty"`
+	Root     string `json:"root,omitempty"`
+	RootReal string `json:"rootReal,omitempty"`
+	Real     string `json:"real,omitempty"`
 }
 
 // record is what is kept of u on disk.
@@ -114,6 +119,8 @@ func (u *partUpload) record() leftUpload {
 	l := leftUpload{ID: u.id, Owner: u.owner, Lib: u.lib.ID, Space: u.space, Dir: u.dir}
 	if u.local {
 		l.Local, l.Root = true, u.lib.SourceRoot
+		l.RootReal, _ = filepath.EvalSymlinks(u.lib.SourceRoot)
+		l.Real, _ = filepath.EvalSymlinks(u.dir)
 	}
 	return l
 }
@@ -945,6 +952,7 @@ func (m *Module) clearUploads() {
 		_, open := m.up.open[l.ID]
 		m.up.record = dir
 		m.up.mu.Unlock()
+		l = m.localOf(l)
 		if !open {
 			m.up.keepLeft(l)
 		}
@@ -968,42 +976,94 @@ func (m *Module) clearUploads() {
 	}
 }
 
+// localOf is l, marked Local, where it is a record from before uploads in
+// a library of a folder on this computer were marked (v1.237.12 and
+// before): a space's upload whose library is one of this host's, on a
+// Studio nobody signs in to, with that library's folder as its root. A
+// person's own space is not one of this host's libraries and is left as it
+// is.
+func (m *Module) localOf(l leftUpload) leftUpload {
+	if l.Local || !l.Space || m.A.Cfg.AuthEnabled() {
+		return l
+	}
+	lib, ok, err := m.Libs.Get(l.Lib)
+	if err != nil || !ok || lib.Primary || lib.Elsewhere() || lib.SourceRoot == "" {
+		return l
+	}
+	l.Local, l.Root = true, lib.SourceRoot
+	return l
+}
+
 // clearLocalLeft removes, as the Studio's own account, the parts folder an
 // upload in a library of a folder on this computer left: only the
 // .studio-upload- folder its record names, in that library's folder, while
-// the library is still here and still that folder, and nothing reached
-// through a link put in place of the folder or of one on the way. A
-// library switched to Read only since is still cleared of it. done is
-// false where it may be tried again at the next start: the library could
-// not be read, or the folder not removed.
+// the library is still here and still that folder, and only where the
+// parts' folder is still the place on disk it was at the start: through a
+// link the library follows, or none. A link put in place of the library's
+// folder, or of a folder on the way, is not followed. A library switched
+// to Read only since is still cleared of it.
+//
+// done is false where the record is kept for the next start: the library
+// could not be read, the folder not removed, or its place on disk is no
+// longer the one recorded (a line in the log names it). It is true, and
+// the record goes, where the library is gone or now another folder, or the
+// parts are gone.
 func (m *Module) clearLocalLeft(l leftUpload) (done bool) {
 	lib, ok, err := m.Libs.Get(l.Lib)
 	if err != nil {
 		return false
 	}
 	root := filepath.Clean(l.Root)
-	if !ok || lib.Primary || lib.Bucket || lib.ReadThrough || lib.Elsewhere() || l.Root == "" || filepath.Clean(lib.SourceRoot) != root {
+	if !ok || lib.Primary || lib.Elsewhere() || l.Root == "" || filepath.Clean(lib.SourceRoot) != root {
 		// Gone, or no longer that folder: nothing there is this record's.
 		return true
 	}
-	rel, err := filepath.Rel(root, filepath.Clean(l.Dir))
-	if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || !strings.HasPrefix(filepath.Base(l.Dir), partsPrefix) {
+	dir := filepath.Clean(l.Dir)
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || !strings.HasPrefix(filepath.Base(dir), partsPrefix) {
 		return true
 	}
-	p := root
-	for _, part := range append([]string{""}, strings.Split(rel, string(filepath.Separator))...) {
-		p = filepath.Join(p, part)
-		st, err := os.Lstat(p)
-		if err != nil {
-			return true
-		}
-		if st.Mode()&fs.ModeSymlink != 0 || !st.IsDir() {
-			return true
-		}
-	}
-	if err := reach.Change(root, p, os.RemoveAll); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		m.A.Log.Warn("what an upload left in a folder library was not removed", "library", l.Lib, "err", err.Error())
+	kept := func(why, place string) bool {
+		m.A.Log.Warn("what an upload left in a folder library was not removed: "+why, "library", l.Lib, "parts", place)
 		return false
+	}
+	// The library's folder: the place it was at the start, or, for a
+	// record without it, a folder and not a link.
+	rootReal, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return kept("its library's folder cannot be reached", dir)
+	}
+	switch st, err := os.Lstat(root); {
+	case l.RootReal != "" && rootReal != filepath.Clean(l.RootReal),
+		l.RootReal == "" && (err != nil || st.Mode()&fs.ModeSymlink != 0):
+		return kept("its library's folder is now another place", dir)
+	}
+	// The parts' folder: the place on disk recorded at the start, or, for a
+	// record without it, that folder with no link below the library's.
+	want := filepath.Clean(l.Real)
+	if l.Real == "" {
+		want = filepath.Join(rootReal, rel)
+	}
+	if filepath.Base(want) != filepath.Base(dir) {
+		return true
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if _, err := os.Lstat(want); err == nil {
+			return kept("it is no longer reached where it was", want)
+		}
+		return true
+	case err != nil:
+		return kept(err.Error(), want)
+	case real != want:
+		return kept("it is now another place", want)
+	}
+	if st, err := os.Lstat(dir); err != nil || st.Mode()&fs.ModeSymlink != 0 || !st.IsDir() {
+		return kept("it is not a folder", want)
+	}
+	if err := reach.Change(root, dir, os.RemoveAll); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return kept(err.Error(), want)
 	}
 	return true
 }
