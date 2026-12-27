@@ -89,6 +89,36 @@ func TestOnlyWhatAServerNoLongerRunningLeftOfThisDataFolderIsEnded(t *testing.T)
 	}
 }
 
+// Once a pass that led its group has ended on TERM, a helper of the group
+// still there is a target of its own, chosen again after the TERM: its
+// parent and its group's leader gone.
+func TestAHelperThatOutlivesItsGroupsLeaderIsChosenAlone(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		w := newLeftWorld()
+		id := deadID
+		if own {
+			id = meID
+		}
+		w.add(procEntry{pid: 201, ppid: 1, pgid: 201, name: "index-extract"}, marked(id, here))
+		w.add(procEntry{pid: 202, ppid: 201, pgid: 201, name: "soffice"}, marked(id, here))
+		before := w.pick(meID, here, own)
+		if own {
+			// The pass has its parent here: neither is chosen until it is gone.
+			w.procs[2].ppid = 1
+			before = w.pick(meID, here, own)
+		}
+		if want := []string{"index-extract (group)"}; !slices.Equal(before, want) {
+			t.Fatalf("own %v, before the TERM: %q, want %q", own, before, want)
+		}
+		// The pass ended on TERM; its helper, now below 1, did not.
+		w.procs = slices.DeleteFunc(w.procs, func(p procEntry) bool { return p.pid == 201 })
+		w.procs[len(w.procs)-1].ppid = 1
+		if got, want := w.pick(meID, here, own), []string{"soffice"}; !slices.Equal(got, want) {
+			t.Fatalf("own %v, after the TERM: %q, want %q", own, got, want)
+		}
+	}
+}
+
 // This server's own index writers are ended only at its stop (own), and
 // only those that lost their parent; never the server or what it runs
 // under, though they carry its id.

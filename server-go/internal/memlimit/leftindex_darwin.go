@@ -11,28 +11,33 @@ import (
 )
 
 // leftTermWait is how long a program left behind has between TERM and
-// KILL.
-var leftTermWait = time.Second
+// KILL; leftLook, how often the table is read meanwhile, to end the wait
+// once nothing is left.
+var leftTermWait, leftLook = time.Second, 50 * time.Millisecond
 
 // EndLeftIndexWriters ends the index writers of the data folder indexBase
 // that a Studio no longer running left behind (leftIndexWriters), where
-// own also those of this server that lost their parent: TERM, then KILL
-// after leftTermWait, each signal only while the process still started
-// when it was read. It says what it ended in one log line, names and
-// count, and returns how many. macOS alone: Linux ends them with their
-// parent (Pdeathsig), and on Windows the window's job object ends the
-// server's whole tree.
+// own also those of this server that lost their parent: TERM, then, for
+// what is still there after leftTermWait, KILL. The table is read and the
+// choice made again after the TERM, so a helper that outlives its group's
+// leader is a target of its own then. Each signal goes only to a process
+// that still started when it was read. It says what it ended in one log
+// line, names and count, and returns how many. macOS alone: Linux ends
+// them with their parent (Pdeathsig), and on Windows the window's job
+// object ends the server's whole tree.
 func EndLeftIndexWriters(log *slog.Logger, indexBase string, own bool) int {
-	procs, err := darwinProcs()
-	if err != nil || indexBase == "" {
+	if indexBase == "" {
 		return 0
 	}
-	targets := leftIndexWriters(procs, environ, serverRunning, ownID(), IndexWriterMark(indexBase), own,
-		os.Getuid(), os.Getpid(), syscall.Getpgrp())
-	if len(targets) == 0 {
-		return 0
+	mark, me, uid, self, group := IndexWriterMark(indexBase), ownID(), os.Getuid(), os.Getpid(), syscall.Getpgrp()
+	choose := func() []leftTarget {
+		procs, err := darwinProcs()
+		if err != nil {
+			return nil
+		}
+		return leftIndexWriters(procs, environ, serverRunning, me, mark, own, uid, self, group)
 	}
-	signal := func(sig syscall.Signal) []leftTarget {
+	signal := func(targets []leftTarget, sig syscall.Signal) []leftTarget {
 		var sent []leftTarget
 		for _, t := range targets {
 			// The pid may be another program's by now.
@@ -49,12 +54,26 @@ func EndLeftIndexWriters(log *slog.Logger, indexBase string, own bool) int {
 		}
 		return sent
 	}
-	ended := signal(syscall.SIGTERM)
+	ended := signal(choose(), syscall.SIGTERM)
 	if len(ended) == 0 {
 		return 0
 	}
-	time.Sleep(leftTermWait)
-	signal(syscall.SIGKILL)
+	termed := map[int]bool{}
+	for _, t := range ended {
+		termed[t.pid] = true
+	}
+	var left []leftTarget
+	for end := time.Now().Add(leftTermWait); ; {
+		time.Sleep(leftLook)
+		if left = choose(); len(left) == 0 || !time.Now().Before(end) {
+			break
+		}
+	}
+	for _, t := range signal(left, syscall.SIGKILL) {
+		if !termed[t.pid] {
+			ended = append(ended, t)
+		}
+	}
 	what := "what a Studio that ended left running"
 	if own {
 		what = "programs of this Studio's that lost their parent"

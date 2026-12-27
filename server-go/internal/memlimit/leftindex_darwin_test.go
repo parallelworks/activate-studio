@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,6 +37,18 @@ func endedIn(ended chan struct{}, d time.Duration) bool {
 	case <-time.After(d):
 		return false
 	}
+}
+
+// parentOf is pid's parent, as the process table has it; 0 where it is
+// not there.
+func parentOf(pid int) int {
+	ps, _ := darwinProcs()
+	for _, p := range ps {
+		if p.pid == pid {
+			return p.ppid
+		}
+	}
+	return 0
 }
 
 // alivePid is whether pid still runs (and is not a zombie).
@@ -80,15 +93,38 @@ func TestAStartEndsWhatAKilledStudioOfItsDataFolderLeft(t *testing.T) {
 
 	// A pass with a helper in its group.
 	_, leftEnded := leftProgram(t, deadID, here, "sleep 30 & wait")
+	// A pass that ends on TERM, with a helper in its group that does not:
+	// once its leader is gone, the helper is ended by KILL on its own.
+	stubborn := filepath.Join(t.TempDir(), "helper")
+	_, stubbornPass := leftProgram(t, deadID, here, `sh -c "trap '' TERM; echo \$\$ > `+stubborn+`; exec sleep 30" & wait`)
 	_, runningEnded := leftProgram(t, liveID, here, "sleep 30")
 	_, otherEnded := leftProgram(t, deadID, other, "sleep 30")
 	time.Sleep(300 * time.Millisecond) // their environments are readable
 
-	if n := EndLeftIndexWriters(slog.New(slog.DiscardHandler), here, false); n < 1 {
-		t.Fatalf("ended %d", n)
+	var b []byte
+	for deadline := time.Now().Add(5 * time.Second); len(b) == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		b, _ = os.ReadFile(stubborn)
+	}
+	helper, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatalf("the stubborn helper: %q", b)
+	}
+	t.Cleanup(func() { syscall.Kill(helper, syscall.SIGKILL) })
+
+	if n := EndLeftIndexWriters(slog.New(slog.DiscardHandler), here, false); n < 3 {
+		t.Fatalf("ended %d, want the two passes and the stubborn helper", n)
 	}
 	if !endedIn(leftEnded, 5*time.Second) {
 		t.Error("what the killed Studio left still runs")
+	}
+	if !endedIn(stubbornPass, 5*time.Second) {
+		t.Error("the pass that ends on TERM still runs")
+	}
+	for deadline := time.Now().Add(5 * time.Second); alivePid(helper) && time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if alivePid(helper) {
+		t.Error("the helper that ignores TERM outlived its pass")
 	}
 	if endedIn(runningEnded, 500*time.Millisecond) {
 		t.Error("a running Studio's program was ended")
@@ -103,7 +139,9 @@ func TestAStartEndsWhatAKilledStudioOfItsDataFolderLeft(t *testing.T) {
 func TestTheStopEndsItsOwnThatLostTheirParent(t *testing.T) {
 	leftTermWait = 200 * time.Millisecond
 	here := t.TempDir()
-	cmd := exec.Command("sh", "-c", "sleep 30 & echo $!")
+	// The orphan writes nowhere the test reads, so the shell's output
+	// ends with the shell.
+	cmd := exec.Command("sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!")
 	cmd.Env = append(os.Environ(), ServerEnv+"="+ownID(), IndexWriterEnv+"="+IndexWriterMark(here))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out, _ := cmd.StdoutPipe()
@@ -113,6 +151,7 @@ func TestTheStopEndsItsOwnThatLostTheirParent(t *testing.T) {
 	line, _ := bufio.NewReader(out).ReadString('\n')
 	io.Copy(io.Discard, out)
 	cmd.Wait()
+	t0 := time.Now()
 	orphan, err := strconv.Atoi(strings.TrimSpace(line))
 	if err != nil {
 		t.Fatalf("%q", line)
@@ -121,6 +160,15 @@ func TestTheStopEndsItsOwnThatLostTheirParent(t *testing.T) {
 	_, childEnded := leftProgram(t, ownID(), here, "sleep 30")
 	time.Sleep(300 * time.Millisecond)
 
+	if !alivePid(orphan) {
+		t.Fatal("the helper that lost its parent ended before the test looked")
+	}
+	if p := parentOf(orphan); p != 1 {
+		t.Fatalf("the helper's parent is %d, not 1", p)
+	}
+	if e := environ(orphan); e[ServerEnv] != ownID() || e[IndexWriterEnv] != IndexWriterMark(here) {
+		t.Fatalf("the helper's environment, as read: %q %q", e[ServerEnv], e[IndexWriterEnv])
+	}
 	if n := EndLeftIndexWriters(slog.New(slog.DiscardHandler), here, false); n != 0 {
 		t.Fatalf("a start ended %d of this server's own", n)
 	}
@@ -132,6 +180,9 @@ func TestTheStopEndsItsOwnThatLostTheirParent(t *testing.T) {
 	}
 	if alivePid(orphan) {
 		t.Error("the helper that lost its parent still runs")
+	}
+	if d := time.Since(t0); d > 20*time.Second {
+		t.Errorf("it took %v: the helper ended by itself", d)
 	}
 	if endedIn(childEnded, 300*time.Millisecond) {
 		t.Error("a program with its parent was ended")
