@@ -317,10 +317,14 @@ describe('the Studio\'s own machine before piko answers', () => {
       answered = true
       await act(async () => { await vi.advanceTimersByTimeAsync(3_100) })
       await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'auto' }))
-      // Read no more once it names them.
-      const after = own1()
+      // Read no more for them once it names them; asked afresh every 10 s
+      // all the same, whether piko still answers.
+      const fresh = () => asked.filter(a => a.includes('machines=own') && a.includes('check=1')).length
+      const after = own1() - fresh()
+      const freshBefore = fresh()
       await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
-      expect(own1()).toBe(after)
+      expect(own1() - fresh()).toBe(after)
+      expect(fresh()).toBe(freshBefore + 2)
     } finally { vi.useRealTimers() }
   })
 
@@ -331,8 +335,9 @@ describe('the Studio\'s own machine before piko answers', () => {
       render(<Chat />)
       expect(await machineChip()).toHaveTextContent('box')
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-      // The first read, and six more.
-      expect(asked.filter(a => a.includes('machines=own'))).toHaveLength(7)
+      // The first read, and six more; then only the fresh ask of whether
+      // piko still answers, every 10 s.
+      expect(asked.filter(a => a.includes('machines=own') && !a.includes('check=1'))).toHaveLength(7)
       expect(firstMessageStart(null)).toEqual({})
     } finally { vi.useRealTimers() }
   })
@@ -363,9 +368,11 @@ describe('the Studio\'s own machine before piko answers', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(10_100) })
       await waitFor(() => expect(screen.queryByTestId('pwcode-start-quiet')).toBeNull())
       await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'auto' }))
+      // Then only the fresh ask of whether piko still answers, every 10 s.
       const after = ownReads()
       await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
-      expect(ownReads()).toBe(after)
+      expect(ownReads()).toBe(after + 3)
+      expect(asked.slice(-3).every(a => a.includes('machines=own') && a.includes('check=1'))).toBe(true)
     } finally { vi.useRealTimers() }
   })
 
@@ -838,8 +845,12 @@ describe('a new chat while piko on this computer is not answering yet (both its 
   /** A fresh ask (check=1) waits for this, where set. */
   let askGate: Promise<void> | null = null
   let held = 0
-  function stalledStudio() {
-    stalled = true
+  /** Only a fresh ask finds piko silent: the Studio still holds it as
+   *  answering, as it does for a while after it last asked. */
+  let freshOnly = false
+  function stalledStudio(o: { freshOnly?: boolean; stalled?: boolean } = {}) {
+    stalled = o.stalled ?? true
+    freshOnly = !!o.freshOnly
     sent = []
     askGate = null
     held = 0
@@ -848,7 +859,7 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
       if (url.pathname === '/api/chat/pwcode/start' && url.searchParams.get('check') === '1' && askGate) { held++; await askGate }
-      if (url.pathname === '/api/chat/pwcode/start' && stalled) {
+      if (url.pathname === '/api/chat/pwcode/start' && stalled && (!freshOnly || url.searchParams.get('check') === '1')) {
         asked.push(`GET ${url.pathname}${url.search}`)
         return new Response(JSON.stringify({ available: false, stalled: true, reason: REASON, machines: [], sessions: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
@@ -963,6 +974,51 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     await answer()
     expect(sent).toEqual([])
     expect(box.value).toBe('other words')
+  })
+
+  it('learns by itself, within 10 s, that piko stopped answering after the row was drawn', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      stalledStudio({ stalled: false })
+      render(<ChatSends />)
+      expect(await machineChip()).toHaveTextContent('box')
+      // piko stops answering; the Studio still says it answers to all but a fresh ask.
+      stalled = true; freshOnly = true
+      await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_AGAIN_MS + 100) })
+      await waitFor(() => expect(screen.getByTestId('pwcode-start-stalled')).toBeTruthy())
+      expect(screen.queryByTestId('agents-machine-chip')).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('keeps the words of a Send in the box, with the line, where piko turns out not to answer, and sends them once after it answers', async () => {
+    stalledStudio({ stalled: false })
+    render(<ChatSends />)
+    expect(await machineChip()).toHaveTextContent('box')
+    stalled = true; freshOnly = true
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
+    fireEvent.change(box, { target: { value: 'first words' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Send/ }))
+    expect(await screen.findByTestId('pwcode-start-stalled')).toBeTruthy()
+    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+    expect(sent).toEqual([])
+    expect(box.value).toBe('first words')
+    stalled = false
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(sent).toEqual(['first words']))
+    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+    expect(sent).toEqual(['first words'])
+  })
+
+  it('sends at once where piko answers the ask a Send makes', async () => {
+    stalledStudio({ stalled: false })
+    render(<ChatSends />)
+    expect(await machineChip()).toHaveTextContent('box')
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
+    fireEvent.change(box, { target: { value: 'first words' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(sent).toEqual(['first words']))
+    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+    expect(sent).toEqual(['first words'])
   })
 
   it('goes by itself once piko answers, asking afresh every 10 s meanwhile', async () => {

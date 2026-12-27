@@ -82,6 +82,8 @@ let engineStalled = false
 let accountSilent = false
 /** The Studio still says piko answers, as it kept, except to a fresh ask (check=1). */
 let engineKept = false
+/** The chat's own record of its turns, as the Studio keeps it. */
+let recordMessages: unknown[] = []
 class FakeSocket extends EventTarget {
   static readonly CONNECTING = 0; static readonly OPEN = 1; static readonly CLOSING = 2; static readonly CLOSED = 3
   readyState = 0
@@ -110,7 +112,7 @@ class FakeSocket extends EventTarget {
 let release: () => void
 
 function studio() {
-  shows = false; readGate = null; gated = 0; answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; failFrom = 0; sockets = []; feedOpens = true; readsFail = false; engineStalled = false; accountSilent = false; engineKept = false; forgetEngines(); release = () => {}
+  shows = false; readGate = null; gated = 0; answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; failFrom = 0; sockets = []; feedOpens = true; readsFail = false; engineStalled = false; accountSilent = false; engineKept = false; recordMessages = []; forgetEngines(); release = () => {}
   vi.stubGlobal('WebSocket', FakeSocket)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
@@ -149,7 +151,7 @@ function studio() {
         asked.push(url.searchParams.get('ids') ?? '')
         if (failAsks > 0 || asked.length === failAsk || (failFrom > 0 && asked.length >= failFrom)) { failAsks = Math.max(0, failAsks - 1); return json({ title: 'Bad Gateway', status: 502 }, 502) }
         try { return json(Object.fromEntries((url.searchParams.get('ids') ?? '').split(',').map(id => [id, kept[id] ?? 'none']))) } finally { kept = { ...kept, ...keptNext }; keptNext = {} }
-      case `/api/chat/conversations/${CHAT}`: return json({ id: CHAT, title: 't', pwcode: { session: SID }, messages: [] })
+      case `/api/chat/conversations/${CHAT}`: return json({ id: CHAT, title: 't', pwcode: { session: SID }, messages: recordMessages })
       case `/api/code/machines/studio/sessions/${SID}/palette`: return json({ commands: [{ name: 'help' }], prompts: [], notListed: [] })
       default: return json({})
     }
@@ -890,6 +892,45 @@ describe('a chat drawn from the copy the Studio kept while piko on this computer
       expect(screen.queryByTestId('pwcode-old-copy')).toBeNull()
     })
   }
+})
+
+describe('a chat opened in a fresh page while piko on this computer does not answer', () => {
+  for (const [which, silent] of [['both its daemons', () => { engineStalled = true }], ['the account\'s daemon', () => { accountSilent = true }]] as const) {
+    it(`with ${which} silent, keeps its own record on screen with the line, whatever the read says, and is read once piko answers`, async () => {
+      // A session this page has never read: only the chat's record has its turns.
+      SID = `s-fresh${chatN}`
+      recordMessages = [
+        { id: 'r1', role: 'user', content: 'alpha one', createdAt: now },
+        { id: 'r2', role: 'assistant', content: 'It says hello.', createdAt: now },
+      ]
+      inTranscript = ['the newest turn']
+      readsFail = true; feedOpens = false; silent()
+      await act(async () => { await readEngine(CHAT) })
+      await readPikoOffer()
+      page = render(wrap(true))
+      const line = await screen.findByTestId('pwcode-old-copy', {}, { timeout: 5000 })
+      expect(line.textContent).toBe(OLD_COPY)
+      // The session's read has failed by now; the turns stay, and no bare error takes their place.
+      await settle(3000)
+      expect(screen.getByText('It says hello.')).toBeTruthy()
+      expect(screen.getByTestId('pwcode-old-copy')).toBeTruthy()
+      expect(screen.queryByText('Try again')).toBeNull()
+      readsFail = false; feedOpens = true; engineStalled = false; accountSilent = false
+      await act(async () => { await readEngine(CHAT) })
+      await waitFor(() => expect(said('the newest turn')).toBe(1), { timeout: 5000 })
+      expect(screen.queryByTestId('pwcode-old-copy')).toBeNull()
+    })
+  }
+
+  it('with nothing to draw, says piko does not answer, with Try again', async () => {
+    SID = `s-none${chatN}`
+    readsFail = true; feedOpens = false; accountSilent = true
+    await act(async () => { await readEngine(CHAT) })
+    await readPikoOffer()
+    page = render(wrap(true))
+    await screen.findByText('Try again', {}, { timeout: 8000 })
+    expect(screen.queryByTestId('pwcode-old-copy')).toBeNull()
+  })
 })
 
 describe('a chat drawn from the kept copy while the Studio still says piko answers', () => {

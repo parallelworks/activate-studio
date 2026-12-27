@@ -520,7 +520,6 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // The copy is old until a read of this visit answers (a failed one still
   // counts as the visit's read for fresh, so its error is looked at too).
   const notRead = !fresh || !!read.error
-  const oldCopy = pikoSilent && !!detail && notRead && !failedNow
   // The Studio keeps that piko answered for a while: a kept copy whose read
   // has not answered in a few seconds asks it afresh, so the line comes.
   const copyNotRead = machine === STUDIO_MACHINE && !!detail && notRead && !failedNow && !pikoSilent
@@ -657,6 +656,12 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     const said = first ?? pending
     return record?.length ? record : (said ? [{ id: 'pw-first', role: 'user' as const, content: said }] as ChatMessage[] : undefined)
   }, [detail, record, first, pending])
+  // While piko does not answer, what there is to draw stays drawn with the
+  // line, whatever the session's read says: the copy the Studio kept, else
+  // the chat's own record. The read's error shows only where there is
+  // nothing to draw.
+  const oldCopy = pikoSilent && (detail ? notRead : !!record?.length)
+  const failedShown = screen.failed && !oldCopy
   // The session's transcript holds what the Studio sent it, the turns it
   // missed before the person's message: the chat draws those turns from
   // its record, where they came, and the message as the person typed it.
@@ -864,7 +869,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               showAuthor={screen.showAuthor}
               currentUsername={username}
               loading={screen.loading && !stored}
-              error={screen.failed ? (
+              error={failedShown ? (
                 <div className="pwcode-session-failed">
                   <p role="alert">{describeError(read.error) || 'The session could not be read.'}</p>
                   <button type="button" className="code-approval-more" onClick={screen.retry}>Try again</button>
@@ -922,7 +927,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   <EndpointStopNotice conversationId={conversationId} sessionId={sessionId} inComposer onRetry={send} />
                   {!running && <ModelGoneNotice reply={goneReply} current={settings.model.value} ours={goneOurs} onRetry={send} />}
                   {move.notice}
-                  {restart && !screen.failed && <NoticeCard tone="warning">{restart}</NoticeCard>}
+                  {restart && !failedShown && <NoticeCard tone="warning">{restart}</NoticeCard>}
                   {oldCopy && <NoticeCard tone="warning" testId="pwcode-old-copy">{OLD_COPY}</NoticeCard>}
                   {detail && <NotSent messages={unsent} send={sendInOrder} resend={resend} dismiss={dismiss} disabled={state.disabled} />}
                   {detail && unfinished && !running && pikoKeptItSilently(transcript?.messages, unfinished.text) && (
