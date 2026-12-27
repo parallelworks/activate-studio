@@ -3,6 +3,7 @@ package chat
 import (
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -133,15 +134,24 @@ func (m *Module) policyStart(w http.ResponseWriter, r *http.Request) error {
 	return reqbody.OK(w, policyAnswer(v, err, daemon))
 }
 
+// policyOwnAddress is why a page at another address than the Studio's own
+// changes no limit (sessions.FromOwnAddress).
+const policyOwnAddress = "piko's limit is changed only from the Studio's own address. In piko, run /settings."
+
 // policyFromPage says why r is not a change the person made on this
 // Studio's own page: another site's page, a request with no page behind it
-// (a tool, a script), or one that carries a token.
+// (a tool, a script), one that carries a token, or a page whose Origin is
+// not one of the Studio's own addresses: an IP address, localhost or a name
+// under .localhost, or STUDIO_SELF_URL's host.
 func policyFromPage(r *http.Request) string {
 	if f := r.Header.Get("Sec-Fetch-Site"); f != "" && f != "same-origin" {
 		return "piko's limit is changed only on this Studio's own pages."
 	}
 	if r.Header.Get("Authorization") != "" || !sessions.SameOrigin(r) {
 		return "piko's limit is changed only on this Studio's own pages."
+	}
+	if !sessions.FromOwnAddress(r, os.Getenv("STUDIO_SELF_URL")) {
+		return policyOwnAddress
 	}
 	return ""
 }

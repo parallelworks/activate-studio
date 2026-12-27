@@ -390,7 +390,7 @@ A size you set wins over the endpoint's; one in piko's own file stays as you put
 
 ### Permissions
 
-**Settings**, **piko**, under **Permissions**, has two settings. **New chats start in** is the mode a new chat starts in: **Auto** unless you pick another. **piko's limit on this computer** is the widest mode piko takes in chats here and from ACTIVATE. piko keeps it in its own settings. piko you type in a terminal is not held to it.
+**Settings**, **piko**, under **Permissions**, has two settings. **New chats start in** is the mode a new chat starts in: **Auto** unless you pick another. **piko's limit on this computer** is the widest mode a chat here offers, and piko holds sessions from ACTIVATE to it. piko you type in a terminal is not held to it.
 
 **Bypass permissions** is allowed only after a confirm, since piko then runs every command without asking. No chat starts in it unless you pick it in that chat. Where this computer's administrator sets the limit, it is shown and not changed.
 
