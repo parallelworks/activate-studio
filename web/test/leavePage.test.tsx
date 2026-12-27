@@ -262,8 +262,23 @@ describe('Reopen now, which quits the app\'s window', () => {
     expect(relaunches()).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Reopen now' }))
     fireEvent.click(within(await asked()).getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(relaunches()).toEqual([{ action: 'relaunch' }]))
+    await waitFor(() => expect(relaunches()).toEqual([expect.objectContaining({ action: 'relaunch' })]))
     expect(saves).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives the window the place the page has once the question is answered', async () => {
+    const told: { action?: string; place?: string }[] = []
+    ;(window as unknown as { webkit: unknown }).webkit = { messageHandlers: { studioShell: { postMessage: async (m: { action?: string; place?: string }) => { told.push(m); return true } } } }
+    history.replaceState(null, '', '#chat=before-the-question')
+    render(<><Editing /><ReopenApp /></>)
+    typeInto('new words')
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen now' }))
+    const dialog = await asked()
+    history.replaceState(null, '', '#open=file:plan.md')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(told.filter(m => m.action === 'relaunch')).toHaveLength(1))
+    expect(told.find(m => m.action === 'relaunch')?.place).toBe('#open=file:plan.md')
+    history.replaceState(null, '', '#')
   })
 })
 
