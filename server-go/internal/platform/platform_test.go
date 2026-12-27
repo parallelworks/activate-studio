@@ -191,6 +191,45 @@ func TestFindCLIOrder(t *testing.T) {
 	}
 }
 
+// Every pw where FindCLI looks is listed once, with each place; the usual
+// one leaves the choice out; a chosen file that has gone is said.
+func TestEveryPWFound(t *testing.T) {
+	home := t.TempDir()
+	onPath := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755)
+	common := filepath.Join(home, ".local", "bin", "pw")
+	os.WriteFile(common, []byte("#!/bin/sh\n"), 0o755)
+	first := filepath.Join(onPath, "pw")
+	os.WriteFile(first, []byte("#!/bin/sh\n"), 0o755)
+	p := New(Options{IndexBase: t.TempDir(), Home: home, LookupEnv: func(k string) (string, bool) {
+		if k == "PATH" {
+			return onPath + string(os.PathListSeparator) + filepath.Join(home, ".local", "bin"), true
+		}
+		return "", false
+	}})
+	dev, _ := fakeCLI(t, "echo pw version v8.7.0-dev")
+	p.ChooseCLI(dev)
+	got := p.FoundCLIs()
+	// The host's own /usr/local/bin and /usr/bin may add more after these.
+	if len(got) < 3 || got[0].Path != dev || got[0].Where[0] != SourceChosen || got[1].Path != first ||
+		got[2].Path != common || len(got[2].Where) != 2 || got[2].Where[0] != SourcePath || got[2].Where[1] != SourceCommon {
+		t.Fatalf("%+v", got)
+	}
+	if u, src := p.UsualCLI(); u != first || src != SourcePath {
+		t.Fatal(u, src)
+	}
+	if p.ChosenCLIGone() != "" {
+		t.Fatal("not gone")
+	}
+	os.Remove(dev)
+	if p.ChosenCLIGone() != dev {
+		t.Fatal("gone, not said")
+	}
+	if path, src := p.FindCLI(); path != first || src != SourcePath {
+		t.Fatal(path, src)
+	}
+}
+
 // On Windows pw.exe is found for piko's offer alone: on the PATH, else
 // where the platform's documented install puts it
 // (%LOCALAPPDATA%\Programs\pw). What the Studio runs (FindCLI) is as before.

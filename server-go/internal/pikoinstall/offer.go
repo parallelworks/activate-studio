@@ -186,8 +186,10 @@ type Module struct {
 	// upgrade` and the programs running, in tests.
 	ReceiptFile string
 	Daemons     func() []Daemon
-	Upgrade     func(ctx context.Context, pw, host string) (string, error)
-	Processes   func() []Proc
+	// CLIs stands in for where platform looks for pw, in tests.
+	CLIs      cliPlaces
+	Upgrade   func(ctx context.Context, pw, host string) (string, error)
+	Processes func() []Proc
 	// StudioCLI is the pw this Studio runs for clusters and its sign-in.
 	StudioCLI func() string
 	// ThroughPW is whether this Studio has something that goes through
@@ -938,6 +940,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 // Routes serves m's routes on mux.
 func (m *Module) Routes(mux *http.ServeMux) {
 	m.endpointRoutes(mux)
+	m.programRoutes(mux)
 	mux.HandleFunc("GET /api/piko/offer", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		o := m.State(r)
