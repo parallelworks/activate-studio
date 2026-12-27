@@ -530,7 +530,7 @@ func defaultStartMode(deployed, ceiling string, takes func(string) bool) string 
 // not kept from before, so a daemon that has just come up gives its limits;
 // else, for one not on an endpoint, the endpoint daemon's where it runs
 // (the same settings file). Where neither names any, the deployment's mode
-// as it is, or "" for piko's own default, and that is logged.
+// as it is, or read-only, and that is logged.
 func (m *Module) startModeNow(ctx context.Context, r *http.Request, t *pwTarget, conversation, deployed string) string {
 	var st *jsonv.Object
 	if s := pwSites(); s != nil && t.client != nil {
@@ -540,9 +540,13 @@ func (m *Module) startModeNow(ctx context.Context, r *http.Request, t *pwTarget,
 		st = m.endpointStatus(r)
 	}
 	if st == nil {
-		m.A.Log.Warn("piko chat: no limits were read right before the start, so the session starts in the mode piko gives it", "conversation", conversation,
-			"mode", firstNonEmpty(deployed, "piko's default"), "endpoint", t.endpoint != "")
-		return deployed
+		// Read only, where Settings names no mode: piko's own default is
+		// the mode last picked in any of its sessions, which may be wider
+		// than this computer's limit.
+		mode := firstNonEmpty(deployed, "read-only")
+		m.A.Log.Warn("piko chat: no limits were read right before the start, so the session starts in the mode Settings names, or read-only", "conversation", conversation,
+			"mode", mode, "endpoint", t.endpoint != "")
+		return mode
 	}
 	ceiling, _ := remoteCeiling(st)
 	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
@@ -575,6 +579,10 @@ func remoteCeiling(mach *jsonv.Object) (ceiling, why string) {
 
 func (m *Module) pwcodeStartRoutes(h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
 	codesessions.StartInChat = m.startFromCode
+	codesessions.HeldToLimit = func(r *http.Request, c pwcode.Client, mode string) error {
+		_, err := m.limitNow(r.Context(), r, &pwTarget{client: c}, mode)
+		return err
+	}
 	h("GET /api/chat/pwcode/start", m.startListing)
 	h("GET /api/chat/pwcode/start/library", m.startInLibrary)
 	h("GET /api/chat/pwcode/start/machines/{machine}/directories", m.startDirectories)
