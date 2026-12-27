@@ -323,9 +323,11 @@ func (m *Module) fillOwnTurn(t *pwTurn) (follow *string, done bool) {
 		}
 		history, live := jsonv.Arr(jsonv.Path(d, "history")), runningTurn(d)
 		if last := m.fillFromHistory(t.convID, t.link.Session, history, live, own); last != "" {
+			m.catchUp(t.convID, t.link.Session, d, own, last)
 			return &last, allEnded(pikoTurns(t.link.Session, history, live), live)
 		}
 		if try > 0 || own.piko == "" || endShown(t.link.Session, d, own.piko) {
+			m.catchUp(t.convID, t.link.Session, d, own, "")
 			return nil, false
 		}
 		select {
@@ -409,6 +411,7 @@ func (m *Module) fillOnOpen(c *conversations.Conversation, detail any) {
 	m.pw.bg.Go(func() {
 		defer done(true)
 		m.fillFromHistory(convID, session, history, live, nil)
+		m.catchUpOpen(convID, session, detail)
 	})
 }
 
@@ -418,8 +421,9 @@ func (m *Module) fillOnOpen(c *conversations.Conversation, detail any) {
 // and session. A read that fails fills nothing and does not count: the
 // next opening tries again.
 func (m *Module) fillOnTranscript(c *conversations.Conversation, client pwcode.Client) {
-	// A chat marked filled since its last message lacks nothing: not read.
-	if c == nil || c.ID == "" || c.PWCode == nil || c.PWCode.Session == "" || client == nil || c.PikoFilled() {
+	// A chat marked filled since its last message lacks nothing, but for a
+	// reply it was marked filled without: not read.
+	if c == nil || c.ID == "" || c.PWCode == nil || c.PWCode.Session == "" || client == nil || (c.PikoFilled() && !c.LacksPikoReply()) {
 		return
 	}
 	convID, session := c.ID, c.PWCode.Session
@@ -438,6 +442,7 @@ func (m *Module) fillOnTranscript(c *conversations.Conversation, client pwcode.C
 		}
 		defer done(true)
 		m.fillFromHistory(convID, session, jsonv.Arr(jsonv.Path(d, "history")), runningTurn(d), nil)
+		m.catchUpOpen(convID, session, d)
 	})
 }
 

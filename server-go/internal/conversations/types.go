@@ -660,6 +660,10 @@ type PWCodeLink struct {
 	// first: while that message is still the chat's last, the chat lacks
 	// nothing the history has (PikoFilled).
 	Filled string `json:"filled,omitempty"`
+	// RepliesRead is the session and the chat's last message, as a read of
+	// the session found no reply for a message of the chat's that lacks
+	// one (LacksPikoReply): not read for it again before another.
+	RepliesRead string `json:"repliesRead,omitempty"`
 }
 
 // MarkFilled marks the chat filled from its session as of tip, the chat's

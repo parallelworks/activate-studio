@@ -563,6 +563,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	// conversation; listen before the server starts, so one approved
 	// before a restart and ended by it is noted too.
 	m.transfers()
+	a.OnStart("chat: piko replies the chats lack", m.catchUpAtStart)
 	a.OnStart("chat: personal key vault scrub", func(context.Context) {
 		a.Log.Info("personal key vault scrub", "removed", m.Keys.ScrubPersonal())
 	})
