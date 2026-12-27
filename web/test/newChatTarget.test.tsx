@@ -336,6 +336,51 @@ describe('the Studio\'s own machine before piko answers', () => {
       expect(firstMessageStart(null)).toEqual({})
     } finally { vi.useRealTimers() }
   })
+
+  it('says piko on this computer is not answering, and that chats on the endpoint go on where its daemon answers, reading it every 10 s, not every 3', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let quiet = true
+      const unread = { ...own, permissionModes: undefined, remoteMaxPermissionMode: undefined }
+      const asked = studio({ machines: [unread, gpu] })
+      const fetchNow = globalThis.fetch as unknown as (i: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const res = await fetchNow(input, init)
+        const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
+        if (url.pathname !== '/api/chat/pwcode/start') return res
+        const d = await res.json() as { machines: { id: string }[] }
+        return new Response(JSON.stringify({ ...d, machines: d.machines.map(m => (m.id === 'studio' ? (quiet ? { ...m, notAnswering: true, endpointAnswers: true } : own) : m)) }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }))
+      render(<Chat />)
+      expect(await screen.findByTestId('pwcode-start-quiet')).toHaveTextContent(/^piko on this computer is not answering\. Chats on your endpoint go on\.$/)
+      const ownReads = () => asked.filter(a => a.includes('machines=own')).length
+      const before = ownReads()
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_500) })
+      // Three in thirty seconds, where a record with no limits alone is read
+      // every three.
+      expect(ownReads()).toBe(before + 3)
+      quiet = false
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_100) })
+      await waitFor(() => expect(screen.queryByTestId('pwcode-start-quiet')).toBeNull())
+      await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'auto' }))
+      const after = ownReads()
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      expect(ownReads()).toBe(after)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('says only that piko is not answering where the endpoint daemon does not answer either', async () => {
+    studio({ machines: [{ ...own, notAnswering: true, endpointAnswers: false }, gpu] })
+    render(<Chat />)
+    expect(await screen.findByTestId('pwcode-start-quiet')).toHaveTextContent(/^piko on this computer is not answering\.$/)
+  })
+
+  it('says nothing of it while piko answers, or on another machine', async () => {
+    studio({ machines: [own, { ...gpu, notAnswering: true }] })
+    render(<Chat />)
+    expect(await machineChip()).toHaveTextContent('box')
+    expect(screen.queryByTestId('pwcode-start-quiet')).toBeNull()
+  })
 })
 
 describe('the machine chosen last', () => {
@@ -580,10 +625,10 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
     }))
     return {
       asked,
-      release: async (machine: string) => {
+      release: async (machine: string, more: Record<string, unknown> = {}) => {
         await waitFor(() => expect(held.has(machine)).toBe(true), { timeout: 5000 })
         await act(async () => {
-          held.get(machine)!(json({ shortcuts: answers[machine] ?? [] }))
+          held.get(machine)!(json({ shortcuts: answers[machine] ?? [], ...more }))
           await new Promise(r => setTimeout(r, 0))
         })
       },
@@ -672,6 +717,15 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
     await waitFor(() => expect(within(screen.getByTestId('directory-shortcuts')).getAllByTestId('directory-shortcut').map(e => e.textContent)).toEqual(['Scratch/home/me/space']))
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '~/k' } })
     await waitFor(() => expect(within(screen.getByTestId('directory-shortcuts')).getAllByTestId('directory-shortcut').map(e => e.textContent)).toEqual(['Team notes (shared)/home/me/kb']))
+  })
+
+  it('says the libraries over ssh show once piko on this computer answers, where the Studio left them out for it', async () => {
+    const s = shortcutStudio({ studio: [{ library: 'kb', label: 'Knowledge Base', path: '/home/me/kb' }] }, libs)
+    renderChat()
+    await openPicker()
+    await s.release('studio', { notAnswering: true })
+    expect(await screen.findByTestId('directory-shortcuts-note')).toHaveTextContent('Your libraries reached over ssh show once piko on this computer answers.')
+    expect(await screen.findByTestId('directory-shortcuts')).toHaveTextContent('/home/me/kb')
   })
 
   it('has none where no library is on the machine, and asks for each machine\'s own', async () => {

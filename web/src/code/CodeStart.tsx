@@ -76,6 +76,10 @@ export type Machine = PwCodeStartMachine & PwCodeMachine & {
   /** Whether pw code there is signed in to ACTIVATE, where the Studio
    *  asked (pwcode/signIn.tsx). */
   signIn?: SignIn
+  /** piko on this computer is kept as not answering now (server-go pwcode
+   *  silent.go), and whether the Studio's endpoint daemon answers meanwhile. */
+  notAnswering?: boolean
+  endpointAnswers?: boolean
 }
 
 /** A session being started: where, and its first message. */

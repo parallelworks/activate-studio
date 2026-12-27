@@ -1,5 +1,5 @@
 import { steerMayHaveLanded } from '@parallelworks/piko'
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { typedPart } from '../carried'
 
 /**
@@ -101,7 +101,7 @@ export function forgetHeld(ids: Iterable<string>): void {
 // fixed as the person sent it, the names their tries carried, let go of
 // when each ends, whether a try of it went yet, and the answer that ended
 // it early, where one did.
-interface Under { chat: string; ids: Set<string>; seen: Seen | null | undefined; begun: boolean; ended?: Ended }
+interface Under { chat: string; ids: Set<string>; seen: Seen | null | undefined; begun: boolean; ended?: Ended; text?: string }
 
 /** An answer that ended a send before its tries did: its status and body. */
 export interface Ended { status: number; body: string }
@@ -150,6 +150,28 @@ export function sendOfTry(machine: string, session: string, route: string, sendI
   }
 }
 const under = new Map<string, Set<Under>>()
+
+// The words of the chat's sends under way from this page, once a try of
+// each went, as one string a snapshot can compare: what its view says it
+// keeps while it cannot draw the session (useSendsGoing).
+const goingWords = new Map<string, string>()
+const goingListeners = new Set<() => void>()
+const WORDS_APART = '\u0000'
+function tellGoing(chat: string): void {
+  const words = [...under.values()].flatMap(set => [...set].filter(u => u.chat === chat && u.text).map(u => u.text as string)).join(WORDS_APART)
+  if ((goingWords.get(chat) ?? '') === words) return
+  if (words) goingWords.set(chat, words)
+  else goingWords.delete(chat)
+  for (const l of goingListeners) l()
+}
+const onGoing = (l: () => void) => { goingListeners.add(l); return () => { goingListeners.delete(l) } }
+
+/** The words of the chat's sends under way from this page, each once a
+ *  try of it went, until it ends: sent, or its words back in the box. */
+export function useSendsGoing(chat: string | undefined): string[] {
+  const words = useSyncExternalStore(onGoing, () => (chat ? goingWords.get(chat) ?? '' : ''))
+  return useMemo(() => (words ? words.split(WORDS_APART) : []), [words])
+}
 const sessionKey = (machine: string, session: string) => `${machine}/${session}`
 
 /** heldWhile is send, a message from the chat's session view, its tries
@@ -171,6 +193,7 @@ export function heldWhile<T>(chat: string | undefined, machine: string, session:
     if (!set.size) under.delete(key)
     forgetHeld(u.ids)
     for (const [name, of] of byName) if (of === u) byName.delete(name)
+    if (u.text) tellGoing(chat)
   }
   send.then(done, done)
   return send
@@ -202,6 +225,7 @@ async function keepTry(request: Request): Promise<void> {
     if (u) { u.begun = true; byName.set(sendId, u) }
   }
   if (!u || !text.trim()) return
+  if (!u.text) { u.text = text; tellGoing(u.chat) }
   lockPage()
   tryName.set(request, sendId)
   u.ids.add(sendId)
@@ -255,6 +279,10 @@ const quoted = (text: string) => {
 /** The line for a message the chat keeps as not sent while piko does not
  *  answer, where the chat cannot show it yet. */
 export const heldKept = (text: string) => `This message was not sent, as piko did not start: ${quoted(text)}. It shows in the chat with Retry once piko runs.`
+/** What is said after the words of a message this page still sends while
+ *  its session cannot be drawn (piko does not answer): the words are
+ *  nowhere else on the page. */
+export const HELD_GOING = 'Kept. It is sent when piko answers.'
 /** The line for a message piko may have, while piko does not answer. */
 export const heldUnknown = (text: string) => `piko has not answered, so it is not known yet whether it got this message: ${quoted(text)}. It comes back to the box if piko does not have it.`
 
