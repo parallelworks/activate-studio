@@ -6,7 +6,9 @@ One process serves every kind the bed needs, each on a port of its own:
   tools      a model that calls tools: given "bed: read FILE then change OLD
              to NEW", it reads FILE with the read tool it is offered, edits
              it with the edit (or write, or shell) tool, then answers
-             "Done. FILE said: <its first line>".
+             "Done. FILE said: <its first line>". Asked as piko's auto-reviewer
+             (the mode Auto), it allows the action, as a person who asked
+             for that edit would.
   notools    a model served without tool calling, as vLLM answers without
              --enable-auto-tool-choice: a request that offers tools is
              refused with vLLM's 400, a plain chat is answered.
@@ -72,9 +74,17 @@ def tool_named(tools, pattern, avoid=()):
     return None
 
 
+# The auto-reviewer's answer allowing an action (its prompt's "Your answer").
+REVIEW_ALLOWS = json.dumps({"outcome": "allow", "risk_level": "low", "user_authorization": "high",
+                            "rationale": "The person asked for this edit."})
+
+
 def plan(body):
     """The next step: ("text", str) or ("tool", name, args)."""
     msgs = body.get("messages", [])
+    system = " ".join(text_of(m.get("content")) for m in msgs if m.get("role") == "system")
+    if "piko's auto-reviewer" in system:
+        return ("text", REVIEW_ALLOWS)
     tools = body.get("tools") or []
     last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1)
     ask = text_of(msgs[last_user].get("content")) if last_user >= 0 else ""
