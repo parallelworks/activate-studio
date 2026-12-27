@@ -98,19 +98,23 @@ pwClient.use({
 // The sends after it go as they would.
 const SESSION_PATH = /^\/api\/code\/machines\/([^/]+)\/sessions\/([^/]+)/
 const SEND_PATH = /^\/api\/code\/machines\/([^/]+)\/sessions\/([^/]+)\/(messages|direction)$/
-// The send each try is of, by its request as it went.
+// The send each try is of, and its words, by its request as it went. The
+// words are read before it goes: a browser gives a request's body once, so
+// one that was sent has none to read or clone.
 const triesOf = new WeakMap<Request, TryOf>()
-async function tryOf(request: Request): Promise<TryOf | undefined> {
+const wordsOf = new WeakMap<Request, string>()
+async function tryOf(request: Request): Promise<{ send?: TryOf; text?: string }> {
   const m = request.method === 'POST' ? SEND_PATH.exec(new URL(request.url).pathname) : null
-  if (!m) return undefined
+  if (!m) return {}
   const body = await request.clone().json().catch(() => null) as { sendId?: unknown; text?: unknown } | null
-  return sendOfTry(decodeURIComponent(m[1]), decodeURIComponent(m[2]), m[3], typeof body?.sendId === 'string' ? body.sendId : '', typeof body?.text === 'string' ? body.text : '')
+  const text = typeof body?.text === 'string' ? body.text : undefined
+  return { send: sendOfTry(decodeURIComponent(m[1]), decodeURIComponent(m[2]), m[3], typeof body?.sendId === 'string' ? body.sendId : '', text ?? ''), text }
 }
 pwClient.use({
   async onRequest({ request }) {
     const m = SESSION_PATH.exec(new URL(request.url).pathname)
     if (!m) return undefined
-    const send = await tryOf(request)
+    const { send, text } = await tryOf(request)
     if (send?.ended) return new Response(send.ended.body, { status: send.ended.status, headers: { 'Content-Type': 'application/problem+json' } })
     const chat = send?.chat ?? chatOfSession(decodeURIComponent(m[1]), decodeURIComponent(m[2]))
     if (!chat) return undefined
@@ -118,6 +122,7 @@ pwClient.use({
     headers.set(CHAT_HEADER, chat)
     const named = new Request(request, { headers })
     if (send) triesOf.set(named, send)
+    if (text !== undefined) wordsOf.set(named, text)
     return named
   },
   async onResponse({ request, response }) {
@@ -128,8 +133,8 @@ pwClient.use({
     const kept = typeof p?.keptIn === 'string' && !!p.keptIn && typeof p.detail === 'string' && !!p.detail
     send?.answered(false, kept || p?.detail === CHAT_GONE ? { status: response.status, body: await response.clone().text() } : undefined)
     if (kept) {
-      const sent = await request.clone().json().catch(() => null) as { text?: unknown } | null
-      const detail: KeptIn = { from, to: p!.keptIn as string, said: p!.detail as string, ...(typeof sent?.text === 'string' ? { text: sent.text } : {}) }
+      const text = wordsOf.get(request)
+      const detail: KeptIn = { from, to: p!.keptIn as string, said: p!.detail as string, ...(text !== undefined ? { text } : {}) }
       window.dispatchEvent(new CustomEvent(KEPT_IN_EVENT, { detail }))
     }
     return undefined

@@ -21,6 +21,8 @@ function studio(answer: () => Response) {
   const seen: Request[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     seen.push(input as Request)
+    // As a browser: what was sent has its body read, and gives it once.
+    await (input as Request).text()
     return answer()
   }))
   return seen
