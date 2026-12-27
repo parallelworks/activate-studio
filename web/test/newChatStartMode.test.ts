@@ -37,6 +37,19 @@ describe('the mode a new piko chat starts in', () => {
     expect(firstMessageStart(null)).toEqual({ pwcodeMode: want })
   })
 
+  it('takes a record of the Studio\'s own machine that names no limits for one not read yet, not for an old piko', () => {
+    own('auto')
+    setMachineLimits([{ id: 'studio' }])
+    expect(modeOf(null)).toBe('auto')
+    expect(firstMessageStart(null)).toEqual({})
+    setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: null, permissionModes: [] }])
+    expect(firstMessageStart(null)).toEqual({})
+    // Another machine that names none is an older pw, held by its own rule.
+    setMachineLimits([{ id: 'm2' }])
+    setStart(null, { machine: { id: 'm2' } })
+    expect(modeOf(null)).toBe('accept-edits')
+  })
+
   it('is accept-edits on a piko too old for auto', () => {
     setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'bypass-permissions' }])
     expect(modeOf(null)).toBe('accept-edits')

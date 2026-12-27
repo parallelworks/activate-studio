@@ -39,16 +39,29 @@ func (m *Module) ownStatus(r *http.Request, onEndpoint bool) (any, string) {
 		if err != nil {
 			why = err.Error()
 		}
-		m.limitsUnread(why)
-		return nil, ""
+		return m.endpointLimits(r, why)
 	}
 	m.limitsUnread("")
 	return h.status, h.hostname
 }
 
+// endpointLimits is the endpoint daemon's status where the account's
+// daemon gave none (why): signed in, with no network to the platform or a
+// start refused. The endpoint daemon runs this computer's pw with the same
+// settings file. It is asked only where it runs already, and not started for
+// this; nil, logged with why, where it gives none either.
+func (m *Module) endpointLimits(r *http.Request, why string) (any, string) {
+	if st := m.endpointStatus(r); st != nil {
+		m.limitsUnread("")
+		return st, jsonv.String(jsonv.Path(st, "hostname"))
+	}
+	m.limitsUnread(why)
+	return nil, ""
+}
+
 // endpointStatus is the endpoint daemon's status, nil where it does not
 // run here (a Studio several people use, piko's install off) or did not
-// answer.
+// answer. Asking does not start it (pwcode.Service.Status).
 func (m *Module) endpointStatus(r *http.Request) *jsonv.Object {
 	s := pwSites()
 	if s == nil || s.Daemon == nil || m.A.Cfg.AuthEnabled() || !s.Daemon.EndpointsOn() {

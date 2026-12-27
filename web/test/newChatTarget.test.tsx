@@ -289,6 +289,55 @@ describe('where a new piko chat starts', () => {
   })
 })
 
+describe('the Studio\'s own machine before piko answers', () => {
+  it('sends no mode while its record names no limits, reads it again, and takes them once piko answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let answered = false
+      const unread = { ...own, permissionModes: undefined, remoteMaxPermissionMode: undefined }
+      const asked = studio({ machines: [unread, gpu] })
+      // The listing gives the record piko answers with, once it does.
+      const fetchNow = globalThis.fetch as unknown as (i: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const res = await fetchNow(input, init)
+        const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
+        if (url.pathname !== '/api/chat/pwcode/start') return res
+        const d = await res.json() as { machines: { id: string }[] }
+        return new Response(JSON.stringify({ ...d, machines: d.machines.map(m => (m.id === 'studio' && answered ? own : m)) }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }))
+      render(<Chat />)
+      expect(await machineChip()).toHaveTextContent('box')
+      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+      // No limits: none is guessed, and the server starts it by its own rule.
+      expect(firstMessageStart(null)).toEqual({})
+      const own1 = () => asked.filter(a => a.includes('machines=own')).length
+      const before = own1()
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_100) })
+      expect(own1()).toBe(before + 1)
+      answered = true
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_100) })
+      await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'auto' }))
+      // Read no more once it names them.
+      const after = own1()
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      expect(own1()).toBe(after)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('reads it again a few times only, while piko does not answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const asked = studio({ machines: [{ ...own, permissionModes: undefined, remoteMaxPermissionMode: undefined }, gpu] })
+      render(<Chat />)
+      expect(await machineChip()).toHaveTextContent('box')
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      // The first read, and six more.
+      expect(asked.filter(a => a.includes('machines=own'))).toHaveLength(7)
+      expect(firstMessageStart(null)).toEqual({})
+    } finally { vi.useRealTimers() }
+  })
+})
+
 describe('the machine chosen last', () => {
   const reloaded = () => { cleanup(); forgetStarts() }
   it('is where the next new chat starts, after a reload too, with the folder used there', async () => {

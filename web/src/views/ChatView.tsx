@@ -75,6 +75,7 @@ import { CitedPaths } from '../citedPaths'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { prefetchChat } from '../chatRecord'
 import { setFrontChat } from '../notices'
+import { PIKO_PERMISSION_WORDS } from '../pwcode/permissionWords'
 import { chatListPlacement, TOUCH_QUERY, useMediaQuery } from '../phoneLayout'
 import { PWCodeToolsNote } from '../pwcode/ToolsNote'
 
@@ -859,6 +860,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           thinking: {
             thoughtFor: (duration: string) => `Worked for ${duration}`,
           },
+          permissions: PIKO_PERMISSION_WORDS,
           agentTranscript: {
             // A pw code chat answers a plan under the transcript
             // (pwcode/session/PlanAnswer.tsx); the Studio has no terminal.
