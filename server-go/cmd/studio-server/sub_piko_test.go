@@ -3,6 +3,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,6 +103,7 @@ func TestHelperPikoEnv(t *testing.T) {
 	if out == "" {
 		t.Skip("run by TestPikoGetsTheTerminalsEnvironment")
 	}
+	pikoFromWindow()
 	env, _, err := pikoFromLauncher()
 	if err != nil {
 		os.WriteFile(out, []byte("error: "+err.Error()), 0o600)
@@ -159,7 +161,10 @@ func TestPikoGetsTheTerminalsEnvironment(t *testing.T) {
 			cmd.Dir = root
 			// As the Linux launcher runs it: STUDIO_DEFAULT_KB its own.
 			cmd.Env = []string{"HOME=" + root, "PATH=" + path, "LANG=C.UTF-8", "TWO_LINES=first\nsecond", "SPACED=a  b ",
-				"STUDIO_DEFAULT_KB=" + filepath.Join(root, "kb"), "STUDIO_PIKO_ADDED=STUDIO_DEFAULT_KB", "STUDIO_PIKO_COMMAND=activate-studio"}
+				"STUDIO_DEFAULT_KB=" + filepath.Join(root, "kb"), "STUDIO_LAUNCHER=" + filepath.Join(root, "bin", "activate-studio"),
+				"STUDIO_PIKO_ADDED=STUDIO_LAUNCHER STUDIO_DEFAULT_KB ", "STUDIO_PIKO_COMMAND=activate-studio",
+				// Opened by the window's Open in a terminal.
+				"STUDIO_PIKO_FROM_WINDOW=1"}
 			if b, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%v: %s", err, b)
 			}
@@ -203,5 +208,120 @@ func TestPikoGetsTheTerminalsEnvironment(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// readsSeen is a reader that counts the reads asked of it.
+type readsSeen struct {
+	r     io.Reader
+	reads int
+}
+
+func (s *readsSeen) Read(p []byte) (int, error) {
+	s.reads++
+	return s.r.Read(p)
+}
+
+// Opened by the window's Open in a terminal, whose terminal closes with the
+// command, a refusal is followed by "Press Enter to close." and a wait for
+// a line; opened by hand, it ends at once.
+func TestPikoWaitsForEnterOnlyFromTheWindow(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("INDEX_BASE", filepath.Join(root, "never-opened"))
+	t.Setenv("STUDIO_PROJECT_ROOT", root)
+	t.Setenv("STUDIO_PIKO_TERMINAL_ENV", "")
+	t.Setenv("STUDIO_PIKO_COMMAND", "")
+	for _, c := range []struct {
+		name   string
+		window string
+		wait   bool
+	}{{"from the window", "1", true}, {"by hand", "", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("STUDIO_PIKO_FROM_WINDOW", c.window)
+			in := &readsSeen{r: strings.NewReader("\n")}
+			var errOut strings.Builder
+			if code := runPiko([]string{"-r", "s1"}, in, io.Discard, &errOut); code != 1 {
+				t.Fatalf("exit %d: %s", code, errOut.String())
+			}
+			lines := strings.Split(strings.TrimSpace(errOut.String()), "\n")
+			if !strings.HasPrefix(lines[0], "The Studio has not been opened on this account yet") {
+				t.Errorf("the refusal: %q", lines)
+			}
+			if got := len(lines) == 2 && lines[1] == "Press Enter to close."; got != c.wait {
+				t.Errorf("Press Enter to close.: %v, want %v (%q)", got, c.wait, lines)
+			}
+			if (in.reads > 0) != c.wait {
+				t.Errorf("read the terminal %d times", in.reads)
+			}
+			if _, set := os.LookupEnv("STUDIO_PIKO_FROM_WINDOW"); set {
+				t.Error("STUDIO_PIKO_FROM_WINDOW was left in the environment")
+			}
+		})
+	}
+}
+
+// The Linux launcher names itself by the path it was started by, with an
+// install's links kept (STUDIO_LAUNCHER), and passes piko what it added
+// (STUDIO_PIKO_ADDED), so neither reaches piko's terminal.
+func TestTheLinuxLauncherNamesItselfAndWhatItAdds(t *testing.T) {
+	launcher, err := os.ReadFile("../../../desktop/linux/activate-studio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	v1 := filepath.Join(home, ".local", "share", "activate-studio", "v1")
+	for _, d := range []string{filepath.Join(v1, "bin"), filepath.Join(home, ".local", "bin")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(home, "out")
+	if err := os.WriteFile(filepath.Join(v1, "bin", "activate-studio"), launcher, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := "#!/bin/bash\nprintf '%s\\n' \"launcher=$STUDIO_LAUNCHER\" \"added=$STUDIO_PIKO_ADDED\" \"command=$STUDIO_PIKO_COMMAND\" \"args=$*\" > '" + out + "'\n"
+	if err := os.WriteFile(filepath.Join(v1, "studio-run.sh"), []byte(run), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("v1", filepath.Join(home, ".local", "share", "activate-studio", "current")); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".local", "bin", "activate-studio")
+	if err := os.Symlink("../share/activate-studio/current/bin/activate-studio", link); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/bash", link, "piko", "-r", "s1")
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		k, v, _ := strings.Cut(line, "=")
+		got[k] = v
+	}
+	if got["launcher"] != link {
+		t.Errorf("STUDIO_LAUNCHER %q, want the path it was started by, %q", got["launcher"], link)
+	}
+	if added := strings.Fields(got["added"]); !slices.Contains(added, "STUDIO_LAUNCHER") || !slices.Contains(added, "STUDIO_DEFAULT_KB") {
+		t.Errorf("STUDIO_PIKO_ADDED %q, want STUDIO_LAUNCHER and STUDIO_DEFAULT_KB", got["added"])
+	}
+	if !strings.HasPrefix(got["args"], "--piko ") || !strings.HasSuffix(got["args"], " -r s1") {
+		t.Errorf("studio-run.sh got %q", got["args"])
+	}
+
+	// STUDIO_DEFAULT_KB the person set is theirs, and stays.
+	again := exec.Command("/bin/bash", link, "piko", "-r", "s1")
+	again.Env = append(cmd.Env, "STUDIO_DEFAULT_KB="+filepath.Join(home, "Docs"))
+	if b, err := again.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	b, _ = os.ReadFile(out)
+	if strings.Contains(string(b), "STUDIO_DEFAULT_KB") {
+		t.Errorf("the person's STUDIO_DEFAULT_KB is named as the launcher's: %s", b)
 	}
 }

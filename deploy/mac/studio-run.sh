@@ -96,6 +96,10 @@ studio_env() {
   # Defaults that studio.env may change; everything it sets is exported.
   export PORT=4180 INDEX_BASE="$DATA/index" PYTHON_BIN="$RES/python/bin/python3" \
     STUDIO_GUFI_PREFIX="$RES/gufi" NODE_ENV=production
+  # The app's own command, which Continue in a terminal shows for piko.
+  local app_cmd
+  app_cmd="$(dirname "$RES")/MacOS/ACTIVATE Studio"
+  if [ -x "$app_cmd" ]; then export STUDIO_LAUNCHER="$app_cmd"; fi
   if [ -f "$CONFIG" ]; then
     set -a
     # shellcheck source=/dev/null
@@ -139,12 +143,12 @@ if [ "$PIKO" = 1 ]; then
   # each KEY=VALUE ended by a NUL, before studio_env, and read by the
   # subcommand, which keeps the server's environment for itself. Nothing
   # goes to disk or into the arguments. What the launcher added
-  # (STUDIO_PIKO_ADDED names it), its own two variables and bash's $_ are
+  # (STUDIO_PIKO_ADDED names it), its own variables and bash's $_ are
   # left out. env -0 has the exported functions too (as Lmod's module,
   # BASH_FUNC_module%%); where env has no -0, compgen -e has the variables
   # only.
   terminal_env() {
-    local kv v skip=" ${STUDIO_PIKO_ADDED:-} STUDIO_PIKO_ADDED STUDIO_PIKO_COMMAND _ "
+    local kv v skip=" ${STUDIO_PIKO_ADDED:-} STUDIO_PIKO_ADDED STUDIO_PIKO_COMMAND STUDIO_PIKO_FROM_WINDOW _ "
     if env -0 </dev/null >/dev/null 2>&1; then
       while IFS= read -r -d '' kv; do
         case "$skip" in *" ${kv%%=*} "*) continue ;; esac

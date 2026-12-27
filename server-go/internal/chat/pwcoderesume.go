@@ -39,6 +39,34 @@ func resumeHere(s *agentsites.Sites, id string) string {
 	return s.Daemon.Command(id, cmd+" --resume "+shellWord(id))
 }
 
+// openHere is the command that opens session id in piko in a terminal on
+// this computer through the Studio's launcher (activate-studio piko -r ID,
+// or the Mac app's command), "" where the Studio was not started by one
+// (STUDIO_LAUNCHER), such as a Studio run from a workflow. The launcher is
+// named bare where every new terminal finds that name there, by its path
+// elsewhere.
+func openHere(s *agentsites.Sites, id string) string {
+	launcher := s.P.Getenv("STUDIO_LAUNCHER")
+	if !filepath.IsAbs(launcher) || id == "" {
+		return ""
+	}
+	return launcherWord(launcher) + " piko -r " + shellWord(id)
+}
+
+// launcherWord is how a command for a new terminal names launcher:
+// activate-studio where one of the folders every terminal has holds an
+// activate-studio that is the same file, its path otherwise.
+func launcherWord(launcher string) string {
+	if real, err := filepath.EvalSymlinks(launcher); err == nil {
+		for dir := range pathEveryTerminalHas {
+			if there, err := filepath.EvalSymlinks(filepath.Join(dir, "activate-studio")); err == nil && there == real {
+				return "activate-studio"
+			}
+		}
+	}
+	return shellWord(launcher)
+}
+
 // shellWord is v as one word of a shell's.
 func shellWord(v string) string {
 	if v != "" && !strings.ContainsFunc(v, func(r rune) bool {

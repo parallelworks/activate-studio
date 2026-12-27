@@ -101,6 +101,9 @@ func windowMaxSize(goos string) (w, h int) {
 var version = "dev"
 
 func main() {
+	// Before Wails or GTK change it: the environment Open in a terminal
+	// gives the terminal (pikoterminal.go).
+	startEnviron = os.Environ()
 	// Linux: the server's guard (pdeathsig_linux.go) is this executable.
 	if maybeRunGuard() {
 		return

@@ -55,6 +55,12 @@
           return call('StudioMoved', [Number(msg.port), String(msg.hash || '')]);
         case 'relaunch':
           return call('Relaunch', []);
+        // Open in a terminal (pikoterminal.go): the page gives the chat's id
+        // and nothing else.
+        case 'terminalProgram':
+          return call('TerminalProgram', []);
+        case 'openPikoTerminal':
+          return call('OpenPikoTerminal', [String(msg.id || '')]);
         default:
           return Promise.reject(new Error('unknown request ' + msg.action));
       }

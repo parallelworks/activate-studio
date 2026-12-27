@@ -61,11 +61,28 @@ default_kb() {
   case "$d" in ''|"$HOME"|"$HOME"/) d="$HOME/Documents" ;; esac
   printf '%s/ACTIVATE Studio' "$d"
 }
-# Named for piko in a terminal, which is given the terminal's environment
-# without what this script adds (studio-run.sh, --piko).
-PIKO_ADDED=
-[ -n "${STUDIO_DEFAULT_KB:-}" ] || PIKO_ADDED=STUDIO_DEFAULT_KB
-export STUDIO_DEFAULT_KB="${STUDIO_DEFAULT_KB:-$(default_kb)}"
+# What this script adds to the environment is named for piko in a terminal,
+# which is given the terminal's environment without it (studio-run.sh,
+# --piko), and for the window, which opens piko in a terminal without it
+# (STUDIO_LAUNCHER_ADDED). A window that opens this script again passes
+# its list back, and those names stay added.
+PRESET=" $(compgen -e | tr '\n' ' ') "
+EARLIER=" ${STUDIO_LAUNCHER_ADDED:-} "
+unset STUDIO_LAUNCHER_ADDED
+added() {
+  local n
+  for n in "$@"; do
+    case "$PRESET" in *" $n "*) case "$EARLIER" in *" $n "*) ;; *) continue ;; esac ;; esac
+    [ -n "${!n+x}" ] && printf '%s ' "$n"
+  done
+}
+# This script as a new terminal can run it: the path it was started by,
+# with the folders' links kept (an install's "current" link is followed
+# again at each run, so an update does not leave it naming an old copy).
+# The server shows it in Continue in a terminal, and the window runs it.
+STUDIO_LAUNCHER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+export STUDIO_LAUNCHER STUDIO_DEFAULT_KB="${STUDIO_DEFAULT_KB:-$(default_kb)}"
+PIKO_ADDED="STUDIO_LAUNCHER $(added STUDIO_DEFAULT_KB)"
 
 have_lib() {
   local d
@@ -247,6 +264,8 @@ window_mode() {
   # WSLg has no DRM device for WebKitGTK's DMA-BUF renderer, which can leave
   # the window blank; the renderer it falls back to draws (docs/WINDOWS.md).
   if in_wsl && [ ! -e /dev/dri ]; then export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"; fi
+  STUDIO_LAUNCHER_ADDED="STUDIO_LAUNCHER $(added STUDIO_DEFAULT_KB STUDIO_TREE STUDIO_DATA_DIR WEBKIT_DISABLE_DMABUF_RENDERER)"
+  export STUDIO_LAUNCHER_ADDED
   exec "$shell_bin" "$@"
 }
 

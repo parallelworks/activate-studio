@@ -24,6 +24,7 @@ package main
 // any account but the one that owns the Studio's data.
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -53,7 +54,30 @@ var pikoExec = syscall.Exec
 // pikoStartWait bounds the start of a daemon.
 const pikoStartWait = 90 * time.Second
 
-func runPiko(args []string, _ io.Reader, _, stderr io.Writer) int {
+func runPiko(args []string, stdin io.Reader, _, stderr io.Writer) int {
+	// Opened by the window's Open in a terminal, whose terminal closes with
+	// this command: a refusal of its own stays on the screen until Enter.
+	fromWindow := pikoFromWindow()
+	code := runPikoHere(args, stderr)
+	if code != 0 && fromWindow {
+		fmt.Fprintln(stderr, "Press Enter to close.")
+		bufio.NewReader(stdin).ReadString('\n')
+	}
+	return code
+}
+
+// pikoFromWindow reports whether the window's Open in a terminal opened
+// this (STUDIO_PIKO_FROM_WINDOW=1), and takes the variable out of this
+// process's environment, so no daemon started from here has it.
+func pikoFromWindow() bool {
+	v := os.Getenv("STUDIO_PIKO_FROM_WINDOW") == "1"
+	os.Unsetenv("STUDIO_PIKO_FROM_WINDOW")
+	return v
+}
+
+// runPikoHere is runPiko's work: it returns only where piko was not
+// started, having said why.
+func runPikoHere(args []string, stderr io.Writer) int {
 	id, rest := pikoArgs(args)
 	environ, command, err := pikoFromLauncher()
 	if err != nil {
