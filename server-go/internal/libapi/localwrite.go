@@ -414,17 +414,19 @@ func (s *Service) localLanded(id string, rels []string) {
 
 // wireLocalWrite sets what kb needs to write in a library built here.
 func (s *Service) wireLocalWrite() {
-	kb.LocalAllowed = func() bool { return !s.a.Cfg.AuthEnabled() }
-	kb.LocalFollow = s.localFollow
-	kb.LocalHolds = s.localHolds
-	kb.LocalRoots = s.localRoots
-	kb.MainFollowed = s.mainFollowed
-	kb.LocalLanded = s.localLanded
-	kb.LocalWritable = func(id string) bool {
-		d := s.Reg.AddedDef(id)
-		return d != nil && d.Write && libraries.LocalWriteOffered(*d, false, s.a.Cfg.AuthEnabled()) &&
-			libraries.FolderWriteWhy(*d.SourceRoot) == ""
-	}
+	kb.SetLocalHooks(&kb.LocalHooks{
+		Allowed:      func() bool { return !s.a.Cfg.AuthEnabled() },
+		Follow:       s.localFollow,
+		Holds:        s.localHolds,
+		Roots:        s.localRoots,
+		MainFollowed: s.mainFollowed,
+		Landed:       s.localLanded,
+		Writable: func(id string) bool {
+			d := s.Reg.AddedDef(id)
+			return d != nil && d.Write && libraries.LocalWriteOffered(*d, false, s.a.Cfg.AuthEnabled()) &&
+				libraries.FolderWriteWhy(*d.SourceRoot) == ""
+		},
+	})
 }
 
 // settleWrite is settle after a write: the caches that remember the old

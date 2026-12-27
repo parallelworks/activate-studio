@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
@@ -24,23 +25,72 @@ import (
 // something there, a copy named only once whole, a write the stop waits
 // for. Its index follows each write by itself (LocalFollow).
 
-// LocalAllowed says whether a library may be written here at all: a
-// Studio nobody signs in to. nil, and none may be.
-var LocalAllowed func() bool
+// LocalHooks are what the module that keeps the libraries (libapi) tells
+// this package about them, set once it is up (SetLocalHooks); any left
+// nil does nothing, and none may be written.
+type LocalHooks struct {
+	// Allowed says whether a library may be written here at all: a
+	// Studio nobody signs in to.
+	Allowed func() bool
+	// Follow asks the index of lib, and of every other library here that
+	// holds the same files, to follow a write at rels (paths in lib),
+	// soon and joined with the writes about it.
+	Follow func(lib Library, rels []string)
+	// MainFollowed is told the top-level folders of the main library, and
+	// whether its own files, that its index re-indexes after a write, so
+	// the other indexes here that hold them follow too.
+	MainFollowed func(rels []string, top bool)
+	// Landed is told the files a transfer wrote in, or removed from, a
+	// library other than the main one (by id).
+	Landed func(id string, rels []string)
+	// Writable says whether the library id, built here, was chosen Read
+	// and write and may be (libraries.WriteChoice).
+	Writable func(id string) bool
+	// Roots are the folders of the libraries built here, which a copy may
+	// have been made in.
+	Roots func() []string
+	// Holds is why the folder abs, in the library lib, may not be
+	// renamed, moved or deleted: it is, or holds, the folder of another
+	// library of this Studio. "" where not.
+	Holds func(lib Library, abs string) string
+}
 
-// LocalFollow asks the index of lib, and of every other library here that
-// holds the same files, to follow a write at rels (paths in lib), soon and
-// joined with the writes about it. nil in the tests that do not index.
-var LocalFollow func(lib Library, rels []string)
+// localHooks is read from requests and from index work that may outlive
+// them, so it changes as a whole.
+var localHooks atomic.Pointer[LocalHooks]
 
-// MainFollowed is told the top-level folders of the main library, and
-// whether its own files, that its index re-indexes after a write, so the
-// other indexes here that hold them follow too. nil, and none do.
-var MainFollowed func(rels []string, top bool)
+// SetLocalHooks sets the hooks.
+func SetLocalHooks(h *LocalHooks) { localHooks.Store(h) }
 
-// LocalLanded is told the files a transfer wrote in, or removed from, a
-// library other than the main one (by id), for such a library's index.
-var LocalLanded func(id string, rels []string)
+func hooks() LocalHooks {
+	if h := localHooks.Load(); h != nil {
+		return *h
+	}
+	return LocalHooks{}
+}
+
+// LocalAllowed is LocalHooks.Allowed, false where unset.
+func LocalAllowed() bool { h := hooks(); return h.Allowed != nil && h.Allowed() }
+
+// LocalFollow is LocalHooks.Follow.
+func LocalFollow(lib Library, rels []string) {
+	if h := hooks(); h.Follow != nil {
+		h.Follow(lib, rels)
+	}
+}
+
+// LocalLanded is LocalHooks.Landed.
+func LocalLanded(id string, rels []string) {
+	if h := hooks(); h.Landed != nil {
+		h.Landed(id, rels)
+	}
+}
+
+func mainFollowed(rels []string, top bool) {
+	if h := hooks(); h.MainFollowed != nil {
+		h.MainFollowed(rels, top)
+	}
+}
 
 // followingIndexer is the main library's Indexer, which tells
 // MainFollowed what it re-indexes after a write.
@@ -48,17 +98,13 @@ type followingIndexer struct{ Indexer }
 
 func (f followingIndexer) IndexDir(ctx context.Context, rel string) (int64, error) {
 	ms, err := f.Indexer.IndexDir(ctx, rel)
-	if MainFollowed != nil {
-		MainFollowed([]string{rel}, false)
-	}
+	mainFollowed([]string{rel}, false)
 	return ms, err
 }
 
 func (f followingIndexer) IndexRootDB(ctx context.Context) (int64, error) {
 	ms, err := f.Indexer.IndexRootDB(ctx)
-	if MainFollowed != nil {
-		MainFollowed(nil, true)
-	}
+	mainFollowed(nil, true)
 	return ms, err
 }
 
@@ -74,7 +120,7 @@ type localFiles struct{ m *Module }
 
 // files is the Files that writes in lib, or why it may not.
 func (l localFiles) files(lib Library) (*Files, error) {
-	if !lib.Local || lib.SourceRoot == "" || lib.Elsewhere() || LocalAllowed == nil || !LocalAllowed() {
+	if !lib.Local || lib.SourceRoot == "" || lib.Elsewhere() || !LocalAllowed() {
 		return nil, Error(403, "%s is read only", lib.Label)
 	}
 	m := l.m
@@ -95,12 +141,6 @@ func (l localFiles) abs(f *Files, rel string) (string, error) {
 	}
 	return abs, nil
 }
-
-// LocalHolds is why the folder abs, in the library lib, may not be
-// renamed, moved or deleted: it is, or holds, the folder of another
-// library of this Studio, which that would take away. "" where not, and
-// nil for none.
-var LocalHolds func(lib Library, abs string) string
 
 // ownFolder refuses the library's own folder, which is never renamed,
 // moved or deleted.
@@ -135,8 +175,8 @@ func keepWhy(id, abs string) string {
 	if why := appstore.Keep(abs); why != "" {
 		return why
 	}
-	if LocalHolds != nil {
-		return LocalHolds(Library{ID: id}, abs)
+	if h := hooks(); h.Holds != nil {
+		return h.Holds(Library{ID: id}, abs)
 	}
 	return ""
 }
@@ -438,7 +478,7 @@ func (l localFiles) Delete(r *http.Request, lib Library, rels []string) ([]strin
 }
 
 func (l localFiles) Changed(r *http.Request, lib Library, rels []string) {
-	if LocalFollow != nil && lib.Local {
+	if lib.Local {
 		LocalFollow(lib, rels)
 	}
 }

@@ -371,7 +371,7 @@ func touched(paths []string) ([]string, bool) {
 
 func (k kbIndex) Landed(ctx context.Context, libID string, files []string) {
 	m := k.module()
-	if m != nil && libID != libraries.PrimaryID && kb.LocalLanded != nil {
+	if m != nil && libID != libraries.PrimaryID {
 		// A library built here that the person writes in follows by itself.
 		kb.LocalLanded(libID, files)
 		return
@@ -387,7 +387,7 @@ func (k kbIndex) Landed(ctx context.Context, libID string, files []string) {
 
 func (k kbIndex) Removed(ctx context.Context, libID string, files, dirs []string) {
 	m := k.module()
-	if m != nil && libID != libraries.PrimaryID && kb.LocalLanded != nil {
+	if m != nil && libID != libraries.PrimaryID {
 		kb.LocalLanded(libID, append(append([]string{}, files...), dirs...))
 		return
 	}

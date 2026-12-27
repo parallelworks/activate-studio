@@ -139,10 +139,6 @@ func asTheCopy(err error, tmp, dst string) error {
 	return err
 }
 
-// LocalRoots are the folders of the libraries built here, which a copy
-// may have been made in (LocalFiles); nil, and none.
-var LocalRoots func() []string
-
 // clearCopies removes the copies a stop cut off, as INDEX_BASE/copies
 // keeps them: only a name of staging.Copy's, in the main library or in
 // the folder of a library built here that its record names.
@@ -162,13 +158,14 @@ func (m *Module) clearCopies() {
 		root := m.Roots.KBRoot
 		if l.Root != "" && filepath.Clean(l.Root) != filepath.Clean(root) {
 			known := false
-			if LocalRoots != nil {
-				for _, r := range LocalRoots() {
+			roots := hooks().Roots
+			if roots != nil {
+				for _, r := range roots() {
 					known = known || filepath.Clean(r) == filepath.Clean(l.Root)
 				}
 			}
 			if !known {
-				if LocalRoots != nil {
+				if roots != nil {
 					// A library gone since: its record goes, what it names stays.
 					os.Remove(f)
 				}

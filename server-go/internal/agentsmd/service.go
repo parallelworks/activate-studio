@@ -118,9 +118,7 @@ func (s *Service) Folder(r *http.Request, id, rel string) (Folder, Target, error
 			return nil, t, apierr.New(403, "%s", why)
 		}
 		return Local{Root: lib.SourceRoot, Rel: rel, Label: lib.Label, Index: func(rels []string) {
-			if kb.LocalFollow != nil {
-				kb.LocalFollow(lib, rels)
-			}
+			kb.LocalFollow(lib, rels)
 		}}, t, nil
 	}
 	return nil, t, apierr.New(409, "agent instructions go into the main library or a folder of your own on one of your remote computers, and %s is neither", lib.Label)

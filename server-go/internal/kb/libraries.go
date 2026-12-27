@@ -189,16 +189,18 @@ func fromDef(d libraryDef, pinned bool) Library {
 			lib.Writable, lib.ReadOnlyWhy = BucketWritable(d.ID)
 		}
 	}
-	if !pinned && !lib.Bucket && !lib.ReadThrough && lib.SourceRoot != "" && LocalWritable != nil && LocalWritable(d.ID) {
+	if !pinned && !lib.Bucket && !lib.ReadThrough && lib.SourceRoot != "" && localWritable(d.ID) {
 		lib.Writable, lib.Local = true, true
 	}
 	return lib
 }
 
-// LocalWritable says whether a library added here (by id) is one the
-// person writes in (Library.Local): libraries.WriteChoice, on and possible.
-// nil, and none is.
-var LocalWritable func(id string) bool
+// localWritable says whether a library added here (by id) is one the
+// person writes in (Library.Local): LocalHooks.Writable.
+func localWritable(id string) bool {
+	h := hooks()
+	return h.Writable != nil && h.Writable(id)
+}
 
 // BucketWritable says whether the Library may write in a bucket library
 // of this host, and why not (internal/libapi); nil, and none may be.

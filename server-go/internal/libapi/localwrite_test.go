@@ -263,9 +263,9 @@ func TestTheWriteChoice(t *testing.T) {
 		}
 	}
 	lib := ToKB(libraries.Library{ID: id, Label: "docs", SourceRoot: src, Writable: true, Local: true})
-	was := kb.LocalAllowed
-	kb.LocalAllowed = func() bool { return false }
-	defer func() { kb.LocalAllowed = was }()
+	// Sign-in on, as the hooks see it.
+	kb.SetLocalHooks(&kb.LocalHooks{Allowed: func() bool { return false }})
+	defer f.s.wireLocalWrite()
 	if err := kb.FilesOf(lib).Mkdir(nil, lib, "never"); err == nil {
 		t.Fatal("written with sign-in on")
 	}
