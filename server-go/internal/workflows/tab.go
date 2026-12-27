@@ -400,7 +400,7 @@ func IconCandidates(imageURL, fallbackURL, platformOrigin string) []string {
 	anonymous := true
 	if u, err := url.Parse(primary); err == nil && u.Scheme != "" && u.Host != "" {
 		h := u.Hostname()
-		anonymous = strings.HasPrefix(primary, platformOrigin) || h == "github.com" || strings.HasSuffix(h, ".githubusercontent.com") || strings.HasPrefix(primary, rawBase()+"/")
+		anonymous = platform.SameOrigin(primary, platformOrigin) || h == "github.com" || strings.HasSuffix(h, ".githubusercontent.com") || strings.HasPrefix(primary, rawBase()+"/")
 	}
 	ordered := []string{primary, fallback}
 	if !anonymous {
@@ -936,11 +936,9 @@ func (r *Routes) icon(w http.ResponseWriter, req *http.Request) (any, error) {
 		return nil, nil
 	}
 	for _, abs := range cands {
-		var h map[string]string
-		if strings.HasPrefix(abs, host) {
-			h = map[string]string{"Authorization": "Bearer " + v.key}
-		}
-		res, err := platform.Get(ctx, abs, h, 15*time.Second)
+		// The viewer's key goes only to the platform's own address, and
+		// not on a redirect from there to another (platform.GetKeyed).
+		res, err := platform.GetKeyed(ctx, abs, host, v.key, 15*time.Second)
 		if err != nil {
 			continue
 		}
