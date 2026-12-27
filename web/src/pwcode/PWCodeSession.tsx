@@ -66,7 +66,7 @@ import { useQueuedToSession } from './session/queuedToSession'
 import { useTakeHandedBack } from './session/useTakeHandedBack'
 import { type StopNote, type StoppedTurn, stoppedTurnsOf, useKeptRecall, useStopHold, useStopSeen, withStopped } from './session/stoppedTurns'
 import { usePlatformModels } from './session/usePlatformModels'
-import { useEngine } from '../chatEngine'
+import { readEngine, useEngine } from '../chatEngine'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { useSession } from '../components/PWCodeEngine'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
@@ -896,7 +896,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     allocation={settings.allocation}
                     account={settings.account.value ?? undefined}
                     panel={panel}
-                    onPanelChange={open => (open ? openPanel('models') : closePanel('models'))}
+                    onPanelChange={open => { if (!open) { closePanel('models'); return } openPanel('models'); void readEngine(conversationId ?? null, false, true) }}
                     onAccounts={openAccounts}
                     endpoints={endpoints}
                     onEndpoint={onEndpoint}

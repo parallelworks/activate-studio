@@ -1134,7 +1134,7 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 
 - A key your endpoint refused shows in a notice above the message box. It opens **Settings**, **Accounts**: put the right key there, and piko is given it as you save. **Retry** sends the refused message once.
 - A model marked **not offered now**: the endpoint no longer lists it. **Pick another model**, then **Retry**.
-- **ACTIVATE's models are not available now**: piko for your ACTIVATE account does not answer, and your endpoint's models still do. Chats on your endpoint go on, and new ones start there. A chat begun on ACTIVATE is not moved: it waits. ACTIVATE's models come back by themselves once it answers.
+- **ACTIVATE's models are not available now**: piko for your ACTIVATE account does not answer, and your endpoint's models still do. Chats on your endpoint go on, and new ones start there. A chat begun on ACTIVATE waits. The model list asks again as it opens, and says so in its ACTIVATE group. ACTIVATE's models come back by themselves.
 - **Use** *model* **on your endpoint**, under a new chat on an ACTIVATE model at such a time, sets the picker to your endpoint's model and keeps what you typed, for you to send.
 - **piko on this computer is not answering.** over a new chat's machine and folder, with **Chats on your endpoint go on.** where your endpoint's piko answers. The page does not wait on it meanwhile, and the line goes within half a minute of piko answering again. Libraries reached over ssh show in the folder list once it does.
 

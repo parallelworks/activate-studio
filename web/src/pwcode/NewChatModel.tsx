@@ -72,6 +72,13 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   const alone = only && on.id && !claudeReady ? only : ''
   useEffect(() => { if (alone) pickModel(conversationId, { model: alone }) }, [alone, conversationId])
   const [panel, setPanel] = useState<PwCodePanel | null>(null)
+  // The list opened asks afresh whether ACTIVATE's piko answers, not what
+  // the Studio kept of that, so a page left open since it stopped
+  // answering learns it at this read.
+  const openModels = (open: boolean) => {
+    setPanel(open ? 'models' : null)
+    if (open) void readEngine(conversationId, false, true)
+  }
   const { saved: effort, remember: rememberEffort } = useStartEffort()
   const choose = (change: Partial<NewChatPick>) => {
     pickModel(conversationId, change)
@@ -86,7 +93,7 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
     <span className="pwcode-new-model" data-testid="pwcode-new-model">
       <AgentModelControls key={chosen?.id ?? STUDIO_MACHINE} api={pwCode} platform={platform} machine={chosen?.id ?? STUDIO_MACHINE} machineName={on.name}
         claudeReady={claudeReady} canStart
-        model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} endpoints={endpoints} panel={panel} onPanelChange={open => setPanel(open ? 'models' : null)} />
+        model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} endpoints={endpoints} panel={panel} onPanelChange={openModels} />
       {activateWhy && <ActivateDown why={activateWhy} shown={shown} models={endpoints.models} onUse={id => choose({ model: id })} />}
       {limits && (
         <span className="pwcode-new-mode" data-testid="pwcode-new-mode">
