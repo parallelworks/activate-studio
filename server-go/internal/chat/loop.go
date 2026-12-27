@@ -266,7 +266,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 								line := "\n↳ " + upperFirst(be.asked()) + " could not be read; asking it again\n"
 								if cut {
 									line = "\n↳ " + upperFirst(be.asked()) + " was cut off; asking it again in smaller parts\n"
-									p.maxTokens = m.raisedCap(p, model)
+									p.maxTokens = m.raisedCap(p, st.userBase, model)
 								}
 								*st.finalReasoning += line
 								res.event("reasoning", reqbody.O("text", line))
@@ -549,7 +549,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			// the turn holds; otherwise refused, and the page sends it after
 			// the reply as its own message, whole, with each steer after it.
 			added := llm.Message{Role: "user", Content: sp("I am adding this while you work; take it into account from here on: " + s.Text)}
-			if st.steerRefused || !m.steerFits(*messages, model, jsval.Len(string(sb)), added) {
+			if st.steerRefused || !m.steerFits(*messages, st.userBase, model, jsval.Len(string(sb)), added) {
 				st.steerRefused = true
 				m.Conv.RefuseSteer(st.convID, s)
 				res.event("steer_refused", reqbody.O("id", s.ID, "why", steerTooLong))
@@ -561,7 +561,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			res.event("content", reqbody.O("text", note))
 			res.event("steer", reqbody.O("id", s.ID))
 		}
-		maxTokens := m.fitWindow(*messages, model, jsval.Len(string(sb)))
+		maxTokens := m.fitWindow(*messages, st.userBase, model, jsval.Len(string(sb)))
 		modelStart := time.Now()
 		turn, err := turnWithRetry(payload{model: model, messages: *messages, tools: selected, hasTools: true, maxTokens: maxTokens, kwargs: m.templateKwargsFor(model), effort: st.effort})
 		if err != nil {
@@ -956,7 +956,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 	var finalTurn *llm.Turn
 	for attempt := 0; attempt < 2; attempt++ {
 		*st.turnBreak = true
-		mt := m.fitWindow(finalMessages, model, 0)
+		mt := m.fitWindow(finalMessages, st.userBase, model, 0)
 		t, err := turnWithRetry(payload{model: model, messages: finalMessages, maxTokens: mt, kwargs: m.templateKwargsFor(model), effort: st.effort})
 		if err != nil {
 			return err
@@ -1207,9 +1207,9 @@ func turnNonces(messages []llm.Message, base int) []string {
 // off: twice the turn's, up to 32768 tokens, and no more than the model's
 // window leaves when that is known. A provider that refuses it is asked
 // without a limit (the token cap retry above).
-func (m *Module) raisedCap(p payload, model string) int {
+func (m *Module) raisedCap(p payload, base, model string) int {
 	up := min(max(p.maxTokens, MaxCompletionTokens)*2, 32768)
-	if w := m.windowFor(model); w > 0 {
+	if w := m.windowFor(base, model); w > 0 {
 		up = min(up, w-estimateTokens(p.messages)-512)
 	}
 	return max(up, p.maxTokens)
@@ -1550,13 +1550,13 @@ const steerTooLong = "This message is too long to add to the reply while it work
 // (fitWindow), with the tools (overheadChars) and the least a reply needs.
 // A model whose window the Studio does not know takes it, as it takes a
 // message of any length.
-func (m *Module) steerFits(messages []llm.Message, model string, overheadChars int, added llm.Message) bool {
-	window := m.windowFor(model)
+func (m *Module) steerFits(messages []llm.Message, base, model string, overheadChars int, added llm.Message) bool {
+	window := m.windowFor(base, model)
 	if window == 0 {
 		return true
 	}
 	trial := append(slices.Clone(messages), added)
-	m.fitWindow(trial, model, overheadChars)
+	m.fitWindow(trial, base, model, overheadChars)
 	overhead := int(math.Ceil(float64(overheadChars)/3)) + 512
 	return estimateTokens(trial) <= window-minCompletionTokens-overhead
 }

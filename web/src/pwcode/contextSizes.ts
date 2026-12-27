@@ -26,14 +26,25 @@ export function shortSaid(n: number): string {
   return n.toLocaleString('en-US')
 }
 
-/** The line a model's size reads, as its entry has it. */
-export function sizeSaid(size: ContextSize | undefined): string {
-  if (!size) return `Not reported, piko uses ${shortSaid(PIKO_DEFAULT_WINDOW)}.`
-  switch (size.by) {
-    case 'you': return `${tokensSaid(size.tokens)}, set by you.`
-    case 'endpoint': return `${tokensSaid(size.tokens)}, as its endpoint reports.`
-    default: return `${tokensSaid(size.tokens)}, set by you in piko's file.`
+/** A model's size, as its row says it: the number, or that none is
+ *  reported and what piko uses then. */
+export function sizeCell(size: ContextSize | undefined): { said: string; note?: string } {
+  return size ? { said: size.tokens.toLocaleString('en-US') } : { said: 'Not reported', note: `piko uses ${shortSaid(PIKO_DEFAULT_WINDOW)}` }
+}
+
+/** Who set a model's size, as its row says it. */
+export function whoSaid(size: ContextSize | undefined): string {
+  switch (size?.by) {
+    case undefined: return ''
+    case 'you': return 'You'
+    case 'endpoint': return 'Its endpoint'
+    default: return "You, in piko's file"
   }
+}
+
+/** Set by the person, here or in piko's file. */
+export function setByHand(size: ContextSize | undefined): boolean {
+  return size?.by === 'you' || size?.by === 'file'
 }
 
 /** A size typed: 1000000, 1,000,000, 1M or 128k. null where it is not one
@@ -48,11 +59,14 @@ export function parseSize(text: string): number | null {
 
 /** Families whose maker publishes one context size for them, by the start
  *  of a model's id (after any provider's prefix), the more particular
- *  first. */
-const FAMILIES: readonly { start: string; tokens: number; family: string }[] = [
+ *  first. The size is the most a request may send: where the maker counts
+ *  input and output together (GPT-5's 400,000), it is the input's part
+ *  (272,000), since an endpoint refuses a chat past it before piko would
+ *  compact. Ids in except have another size and are offered none. */
+const FAMILIES: readonly { start: string; tokens: number; family: string; except?: readonly string[] }[] = [
   { start: 'gpt-4.1', tokens: 1_047_576, family: 'GPT-4.1' },
   { start: 'gpt-4o', tokens: 128_000, family: 'GPT-4o' },
-  { start: 'gpt-5', tokens: 400_000, family: 'GPT-5' },
+  { start: 'gpt-5', tokens: 272_000, family: 'GPT-5', except: ['gpt-5-chat'] },
   { start: 'o3', tokens: 200_000, family: 'o3' },
   { start: 'o4-mini', tokens: 200_000, family: 'o4-mini' },
   { start: 'gemini-1.5-pro', tokens: 2_097_152, family: 'Gemini 1.5 Pro' },
@@ -67,7 +81,9 @@ const FAMILIES: readonly { start: string; tokens: number; family: string }[] = [
 export function suggestedSize(model: string): { tokens: number; family: string } | null {
   const id = model.toLowerCase().split('/').pop() ?? ''
   for (const f of FAMILIES) {
-    if (id === f.start || id.startsWith(`${f.start}-`)) return { tokens: f.tokens, family: f.family }
+    if (id !== f.start && !id.startsWith(`${f.start}-`)) continue
+    if (f.except?.some((x) => id === x || id.startsWith(`${x}-`))) return null
+    return { tokens: f.tokens, family: f.family }
   }
   return null
 }

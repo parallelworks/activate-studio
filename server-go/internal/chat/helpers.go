@@ -78,13 +78,16 @@ func anyIn(model string, keys []string) bool {
 func noStream(model string) bool      { return anyIn(model, noStreamModels) }
 func emulatesTools(model string) bool { return anyIn(model, systemInUserModel) }
 
-// windowFor is model's context window, 0 where none is known (nothing is
+// windowFor is the context window of model at the endpoint at base (the
+// turn's, "" for the deployment's own), 0 where none is known (nothing is
 // trimmed then): the chatModelWindows setting's, where the person set it
-// (in Settings or CHAT_MODEL_WINDOWS); else the size the model's endpoint
-// gives it in its list (windows); else the built-in setting's guess by
+// (in Settings or CHAT_MODEL_WINDOWS); else the size that endpoint gives
+// the model in its list (windows); else the built-in setting's guess by
 // name. A guess by name is never taken over a size the endpoint gives: a
 // model called qwen with a window of a million is not trimmed at 57,344.
-func (m *Module) windowFor(model string) int {
+// Two endpoints may serve one model id at two sizes: each turn takes its
+// own endpoint's.
+func (m *Module) windowFor(base, model string) int {
 	set := m.eff().ChatModelWindows
 	builtIn := set == settings.DefaultChatModelWindows
 	if !builtIn {
@@ -92,7 +95,7 @@ func (m *Module) windowFor(model string) int {
 			return n
 		}
 	}
-	if v, ok := m.windows.Load(model); ok {
+	if v, ok := m.windows.Load(windowKey(base, model)); ok {
 		if n, _ := v.(int64); n > 0 {
 			return int(min(n, math.MaxInt32))
 		}
@@ -102,6 +105,9 @@ func (m *Module) windowFor(model string) int {
 	}
 	return 0
 }
+
+// windowKey is the key of windows: a model id at an endpoint's address.
+func windowKey(base, model string) string { return base + "\x00" + model }
 
 // windowByName is the window of the first key of setting (a JSON object
 // of name parts and windows) that model's name holds, 0 for none.
@@ -474,9 +480,10 @@ func estimateTokens(messages []llm.Message) int {
 	return int(math.Ceil(float64(chars) / 3))
 }
 
-// fitWindow is fitWindow(messages, model, overheadChars): it trims in place.
-func (m *Module) fitWindow(messages []llm.Message, model string, overheadChars int) int {
-	window := m.windowFor(model)
+// fitWindow is fitWindow(messages, model, overheadChars): it trims in
+// place, to the window of model at the endpoint at base.
+func (m *Module) fitWindow(messages []llm.Message, base, model string, overheadChars int) int {
+	window := m.windowFor(base, model)
 	if window == 0 {
 		return MaxCompletionTokens
 	}

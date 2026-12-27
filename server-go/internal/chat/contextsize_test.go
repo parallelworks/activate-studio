@@ -135,7 +135,7 @@ func TestTheEnginesWindowIsTheEndpointsBeforeAGuess(t *testing.T) {
 	gw.models = `{"data":[{"id":"qwen-long-1m","context_length":1000000},{"id":"qwen-small"},{"id":"plain"},{"id":"plain-1m","max_model_len":1000000}]}`
 	get(t, srv.URL+"/api/chat/models")
 	for model, want := range map[string]int{"qwen-long-1m": 1_000_000, "qwen-small": 57_344, "plain": 0, "plain-1m": 1_000_000} {
-		if got := m.windowFor(model); got != want {
+		if got := m.windowFor("", model); got != want {
 			t.Errorf("%s: %d, want %d", model, got, want)
 		}
 	}
@@ -144,9 +144,68 @@ func TestTheEnginesWindowIsTheEndpointsBeforeAGuess(t *testing.T) {
 	gw2.models = gw.models
 	get(t, srv2.URL+"/api/chat/models")
 	for model, want := range map[string]int{"qwen-long-1m": 40_000, "qwen-small": 40_000, "plain": 0, "plain-1m": 1_000_000} {
-		if got := set.windowFor(model); got != want {
+		if got := set.windowFor("", model); got != want {
 			t.Errorf("set by the person, %s: %d, want %d", model, got, want)
 		}
+	}
+}
+
+// On a Studio people sign in to, two people's endpoints serve one model id
+// at two sizes: each person's turn takes their own endpoint's, never the
+// size the other's listing read last; a listing that no longer gives a
+// size takes only its own endpoint's away.
+func TestTwoEndpointsServeOneModelAtTwoSizes(t *testing.T) {
+	s := newKeysStudio(t)
+	stand := func(key string, list *atomic.Value) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+key || !strings.HasSuffix(r.URL.Path, "/models") {
+				http.Error(w, `{"error":{"message":"no"}}`, http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, list.Load().(string))
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	var aliceList, bobList atomic.Value
+	aliceList.Store(`{"data":[{"id":"gpt-oss-120b","context_length":131072}]}`)
+	bobList.Store(`{"data":[{"id":"gpt-oss-120b","max_model_len":32768}]}`)
+	aliceAt, bobAt := stand("sk-alice-1234", &aliceList), stand("sk-bob-5678", &bobList)
+	cookies := map[string]string{}
+	for user, at := range map[string]string{"alice": aliceAt.URL, "bob": bobAt.URL} {
+		code, out, set := s.do(user, "POST", "/api/me/model-key", `{"key":"sk-`+user+`-`+map[string]string{"alice": "1234", "bob": "5678"}[user]+`","baseUrl":"`+at+`/v1"}`, "")
+		if code != 200 {
+			t.Fatalf("%s: %d %v", user, code, out)
+		}
+		cookies[user] = jar("", set)
+	}
+	list := func(user string) {
+		t.Helper()
+		if code, out, _ := s.do(user, "GET", "/api/chat/models?refresh=1", "", cookies[user]); code != 200 {
+			t.Fatalf("%s lists: %d %v", user, code, out)
+		}
+	}
+	// The window each person's turn takes: its endpoint is the turn's
+	// (st.userBase, from m.cred).
+	window := func(user string) int {
+		return s.m.windowFor(s.m.cred(s.req(user, cookies[user])).Base(), "gpt-oss-120b")
+	}
+	list("alice")
+	list("bob")
+	if a, b := window("alice"), window("bob"); a != 131_072 || b != 32_768 {
+		t.Errorf("alice %d, bob %d; want 131072 and 32768", a, b)
+	}
+	list("alice")
+	if b := window("bob"); b != 32_768 {
+		t.Errorf("bob after alice listed again: %d", b)
+	}
+	// Bob's endpoint stops giving a size: his turn goes back to the guess
+	// by name; alice's keeps her endpoint's.
+	bobList.Store(`{"data":[{"id":"gpt-oss-120b"}]}`)
+	list("bob")
+	if a, b := window("alice"), window("bob"); a != 131_072 || b != 65_536 {
+		t.Errorf("alice %d, bob %d; want 131072 and the guess 65536", a, b)
 	}
 }
 

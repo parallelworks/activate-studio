@@ -379,6 +379,50 @@ func TestTheWriteTakesPikosLockAndKeepsTheRest(t *testing.T) {
 	unix.Flock(int(lock.Fd()), unix.LOCK_UN)
 }
 
+// A write of piko's list that fails (its lock held past ListLock) leaves
+// the receipt as it was: the size in the list, which the Studio wrote, is
+// still the Studio's, not taken for the person's, and once the lock is
+// free the entry follows the endpoint again.
+func TestAWriteThatFailsLeavesTheReceiptAsItWas(t *testing.T) {
+	b := newSizeBed(t, gw, map[string]int64{"coder": 1_000_000})
+	ctx := context.Background()
+	name, err := b.m.Hand(ctx, gw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := ListLock
+	ListLock = 200 * time.Millisecond
+	defer func() { ListLock = was }()
+	lock, err := os.OpenFile(b.m.ListFile()+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	b.report(map[string]int64{"coder": 2_000_000}, false)
+	if err := b.m.SyncSizes(ctx); err == nil {
+		t.Error("the sync wrote while piko held its lock")
+	}
+	if err := b.m.SetSize(ctx, name, "coder", 500_000); err == nil {
+		t.Error("the size was set while piko held its lock")
+	}
+	if got := b.m.readHanded()[name].Sizes["coder"]; got != (Size{Tokens: 1_000_000, By: byEndpoint}) {
+		t.Errorf("receipt after the failed writes: %v", got)
+	}
+	if s := b.sizes(t, name); s["coder"] != (Size{Tokens: 1_000_000, By: byEndpoint}) {
+		t.Errorf("said after the failed writes: %v", s)
+	}
+	unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+	if err := b.m.SyncSizes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if o, s := b.overrides(t, name), b.sizes(t, name); window(o, "coder") != float64(2_000_000) || s["coder"].By != byEndpoint {
+		t.Errorf("not followed once the lock was free: %v %v", o, s)
+	}
+}
+
 // PUT /api/piko/endpoints/{name}/sizes sets a size and answers with the
 // list as GET does, the size said with who set it; a page of another site
 // changes nothing.

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, Callout, Input } from '@parallelworks/ui'
-import { type ContextSize, parseSize, shortSaid, sizeSaid, suggestedSize, tokensSaid } from '../pwcode/contextSizes'
+import { type ContextSize, parseSize, setByHand, shortSaid, sizeCell, suggestedSize, tokensSaid, whoSaid } from '../pwcode/contextSizes'
 import { useEndpointModels } from '../pwcode/endpoints'
 import { PIKO_OFFER_EVENT, type PikoOffer } from '../pwcode/pikoOffer'
+import { useNewChatModel } from '../pwcode/useNewChatModel'
 
 /** An entry of piko's list (GET /api/piko/endpoints), never its key. */
 interface Entry {
@@ -30,17 +31,22 @@ async function readEntries(): Promise<Entry[] | null> {
   } catch { return null }
 }
 
+/** An entry with more models than this shows the ones set by hand and the
+ *  chat's own first, up to this many, with a filter and "Show all". */
+export const MANY_MODELS = 10
+
 /**
  * Settings, piko: the endpoints of piko's list under "Models and sign-ins",
- * with each model's context size and who set it. Where the endpoint gives
- * none, it says so and what piko uses then; for an entry the Studio made, a
- * field sets one, with the size published for the model's family offered
- * as a press. An entry made in a terminal shows what the person set in
- * piko's file, and the Studio changes nothing in it.
+ * each model a row with its context size and who set it. Where the endpoint
+ * gives none, it says so and what piko uses then; for an entry the Studio
+ * made, a field sets one, with the size published for the model's family
+ * offered as a press. An entry made in a terminal shows what the person set
+ * in piko's file, and the Studio changes nothing in it.
  */
 export function PikoEndpoints(_props: { offer: PikoOffer }) {
   const [entries, setEntries] = useState<Entry[] | null>(null)
   const { models } = useEndpointModels()
+  const chatModel = useNewChatModel(null).model
   const reload = useCallback(() => { void readEntries().then(setEntries) }, [])
   useEffect(() => {
     reload()
@@ -53,26 +59,50 @@ export function PikoEndpoints(_props: { offer: PikoOffer }) {
       {entries.map(e => {
         const ids = new Set<string>([...(e.models ?? []), ...Object.keys(e.sizes ?? {})])
         for (const m of models) if (m.endpoint === e.name) ids.add(m.model)
-        return <EntrySizes key={e.name} entry={e} ids={[...ids].sort()} onSaved={setEntries} />
+        return <EntrySizes key={e.name} entry={e} ids={[...ids].sort()} chatModel={chatModel} onSaved={setEntries} />
       })}
     </div>
   )
 }
 
-function EntrySizes({ entry, ids, onSaved }: { entry: Entry; ids: string[]; onSaved: (list: Entry[]) => void }) {
+function EntrySizes({ entry, ids, chatModel, onSaved }: { entry: Entry; ids: string[]; chatModel: string; onSaved: (list: Entry[]) => void }) {
   const [said, setSaid] = useState('')
+  const [filter, setFilter] = useState('')
+  const [all, setAll] = useState(false)
+  const many = ids.length > MANY_MODELS
+  // Set by hand, and the model a new chat goes to, come first.
+  const ordered = useMemo(() => {
+    const first = (id: string) => setByHand(entry.sizes?.[id]) || chatModel === `inference-server/${entry.name}/${id}`
+    return [...ids.filter(first), ...ids.filter(id => !first(id))]
+  }, [ids, entry, chatModel])
+  const wanted = filter.trim().toLowerCase()
+  const shown = !many ? ids : wanted ? ordered.filter(id => id.toLowerCase().includes(wanted)) : all ? ordered : ordered.slice(0, MANY_MODELS)
   return (
     <section className="piko-entry" data-testid="piko-entry" data-entry={entry.name}>
       <h3>{entry.name} <span className="muted">at <code>{entry.host}</code>{entry.ours ? ', given to piko by the Studio' : ', made in a terminal'}</span></h3>
+      {many && (
+        <div className="piko-sizes-find">
+          <Input label={`Find a model of ${entry.name}`} value={filter} onChange={ev => setFilter(ev.target.value)} autoComplete="off" placeholder="Model name" />
+          <span className="muted" data-testid="piko-sizes-count">{wanted ? `${shown.length} of ${ids.length} models` : all ? `All ${ids.length} models` : `${shown.length} of ${ids.length} models`}</span>
+          {!wanted && (
+            <Button size="sm" variant="secondary" onClick={() => setAll(a => !a)}>{all ? 'Show fewer' : `Show all ${ids.length}`}</Button>
+          )}
+        </div>
+      )}
       {ids.length === 0
         ? <p className="muted">Its models are not read yet.</p>
         : (
-          <ul className="piko-sizes">
-            {ids.map(id => (
-              <ModelSize key={id} entry={entry} model={id} size={entry.sizes?.[id]}
-                onSaved={list => { onSaved(list); setSaid(NEW_CHAT_HAS_IT) }} />
-            ))}
-          </ul>
+          <table className="piko-sizes">
+            <thead>
+              <tr><th scope="col">Model</th><th scope="col">Context size</th><th scope="col">Set by</th><th scope="col"><span className="sr-only">Change</span></th></tr>
+            </thead>
+            <tbody>
+              {shown.map(id => (
+                <ModelSize key={id} entry={entry} model={id} size={entry.sizes?.[id]}
+                  onSaved={list => { onSaved(list); setSaid(NEW_CHAT_HAS_IT) }} />
+              ))}
+            </tbody>
+          </table>
         )}
       {said && <p className="muted" role="status" data-testid="piko-size-saved">{said}</p>}
       {!entry.ours && ids.some(id => !entry.sizes?.[id]) && <p className="muted">{SET_IN_FILE}</p>}
@@ -104,31 +134,48 @@ function ModelSize({ entry, model, size, onSaved }: { entry: Entry; model: strin
     } finally { setBusy(false) }
   }
   const typed = parseSize(text)
+  const cell = sizeCell(size)
+  const who = whoSaid(size)
 
   return (
-    <li data-testid="piko-size" data-model={model}>
-      <code>{model}</code>: <span data-testid="piko-size-said">{sizeSaid(size)}</span>
-      {entry.ours && !open && (
-        <>
-          {' '}<Button size="sm" variant="secondary" onClick={() => { setOpen(true); setText(size ? String(size.tokens) : '') }}>Set size</Button>
-          {!size && suggestion && (
-            <>{' '}<Button size="sm" variant="secondary" disabled={busy} data-testid="piko-size-suggested" onClick={() => void save(suggestion.tokens)}>
-              Use {shortSaid(suggestion.tokens)}, published for {suggestion.family}
-            </Button></>
+    <>
+      <tr data-testid="piko-size" data-model={model}>
+        <td className="piko-size-model"><code>{model}</code></td>
+        <td className="piko-size-tokens" data-label="Context size" data-testid="piko-size-tokens">
+          {cell.said}{cell.note && <span className="muted">, {cell.note}</span>}
+        </td>
+        <td data-label="Set by" data-testid="piko-size-by" className={who ? 'piko-size-by' : 'piko-size-by piko-size-nobody'}>{who}</td>
+        <td className="piko-size-change">
+          {entry.ours && !open && (
+            <>
+              <Button size="sm" variant="secondary" aria-label={`Set size of ${model}`} onClick={() => { setOpen(true); setText(size ? String(size.tokens) : '') }}>Set size</Button>
+              {!size && suggestion && (
+                <Button size="sm" variant="secondary" disabled={busy} data-testid="piko-size-suggested" title={`The size published for ${suggestion.family}; your endpoint may serve it with less.`}
+                  onClick={() => void save(suggestion.tokens)}>
+                  Use {suggestion.family}&apos;s {shortSaid(suggestion.tokens)}
+                </Button>
+              )}
+              {size?.by === 'you' && <Button size="sm" variant="secondary" disabled={busy} aria-label={`Clear size of ${model}`} onClick={() => void save(0)}>Clear</Button>}
+            </>
           )}
-          {size?.by === 'you' && <>{' '}<Button size="sm" variant="secondary" disabled={busy} onClick={() => void save(0)}>Clear</Button></>}
-        </>
+        </td>
+      </tr>
+      {(open || error) && (
+        <tr className="piko-size-more">
+          <td colSpan={4}>
+            {open && (
+              <form className="piko-size-form" onSubmit={ev => { ev.preventDefault(); if (typed) void save(typed) }}>
+                <Input label={`Context size of ${model}, in tokens`} mono inputMode="numeric" autoComplete="off" value={text} autoFocus
+                  onChange={ev => setText(ev.target.value)} placeholder="1000000"
+                  hint={typed ? tokensSaid(typed) : 'A number, or 128k or 1M.'} />
+                <Button size="sm" type="submit" disabled={busy || !typed}>Save</Button>
+                <Button size="sm" variant="secondary" type="button" onClick={() => { setOpen(false); setError('') }}>Cancel</Button>
+              </form>
+            )}
+            {error && <Callout tone="error">{error}</Callout>}
+          </td>
+        </tr>
       )}
-      {open && (
-        <form className="piko-size-form" onSubmit={ev => { ev.preventDefault(); if (typed) void save(typed) }}>
-          <Input label={`Context size of ${model}, in tokens`} mono inputMode="numeric" autoComplete="off" value={text} autoFocus
-            onChange={ev => setText(ev.target.value)} placeholder="1000000"
-            hint={typed ? tokensSaid(typed) : 'A number, or 128k or 1M.'} />
-          <Button size="sm" type="submit" disabled={busy || !typed}>Save</Button>
-          {' '}<Button size="sm" variant="secondary" type="button" onClick={() => { setOpen(false); setError('') }}>Cancel</Button>
-        </form>
-      )}
-      {error && <Callout tone="error">{error}</Callout>}
-    </li>
+    </>
   )
 }

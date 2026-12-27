@@ -407,14 +407,17 @@ func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *ht
 	// endpoint's, and says nothing of sizes.
 	byHand := cred != nil && cred.Endpoint != nil && len(cred.Endpoint.Models) > 0
 	if !byHand {
+		// Kept by the endpoint's address and the id: two endpoints (two
+		// people's, on a Studio with sign-in) may serve one id at two sizes.
 		read := map[string]int64{}
+		base := cred.Base()
 		for _, mo := range models {
 			if id := objStr(mo, "id"); id != "" {
 				if n := llm.ReportedWindow(mo); n > 0 {
-					m.windows.Store(id, n)
+					m.windows.Store(windowKey(base, id), n)
 					read[id] = n
 				} else {
-					m.windows.Delete(id)
+					m.windows.Delete(windowKey(base, id))
 				}
 			}
 		}

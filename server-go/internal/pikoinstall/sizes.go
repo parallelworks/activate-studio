@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -93,6 +94,7 @@ func (m *Module) SetSize(ctx context.Context, name, model string, tokens int64) 
 	if !ok || !e.Ours {
 		return errNotOurs
 	}
+	before := maps.Clone(m.readHanded()[name].Sizes)
 	if err := m.editRow(name, func(h *handed) {
 		if tokens == 0 {
 			delete(h.Sizes, model)
@@ -106,7 +108,7 @@ func (m *Module) SetSize(ctx context.Context, name, model string, tokens int64) 
 		return err
 	}
 	if tokens > 0 {
-		return m.writeSizes(name, map[string]int64{model: tokens}, nil)
+		return m.writeOrPutBack(name, before, map[string]int64{model: tokens}, nil)
 	}
 	// Taken away: the endpoint's number, where it gave one, else none.
 	var reported map[string]int64
@@ -120,9 +122,23 @@ func (m *Module) SetSize(ctx context.Context, name, model string, tokens int64) 
 			}
 			h.Sizes[model] = Size{Tokens: n, By: byEndpoint}
 		})
-		return m.writeSizes(name, map[string]int64{model: n}, nil)
+		return m.writeOrPutBack(name, before, map[string]int64{model: n}, nil)
 	}
-	return m.writeSizes(name, nil, []string{model})
+	return m.writeOrPutBack(name, before, nil, []string{model})
+}
+
+// writeOrPutBack is writeSizes, after the receipt's row of name was given
+// the sizes written: where piko's list could not be written (its lock held
+// too long, a full disk), the row is put back as it was (before), so the
+// list's sizes, which the Studio wrote, are not taken for the person's.
+func (m *Module) writeOrPutBack(name string, before map[string]Size, set map[string]int64, unset []string) error {
+	err := m.writeSizes(name, set, unset)
+	if err != nil {
+		if perr := m.editRow(name, func(h *handed) { h.Sizes = before }); perr != nil {
+			m.log("piko: the receipt's sizes could not be put back", "error", perr)
+		}
+	}
+	return err
 }
 
 func validModel(id string) bool {
@@ -236,7 +252,7 @@ func (m *Module) syncSizes(ctx context.Context) error {
 	if len(set) == 0 && len(unset) == 0 {
 		return nil
 	}
-	return m.writeSizes(e.Name, set, unset)
+	return m.writeOrPutBack(e.Name, h.Sizes, set, unset)
 }
 
 // SyncSizesLater is SyncSizes in the background: as the Studio's list of

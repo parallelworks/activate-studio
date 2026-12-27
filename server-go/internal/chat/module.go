@@ -63,8 +63,9 @@ type Module struct {
 	// for its writes (where.go).
 	whereOnce sync.Once
 	where     *chatTouches
-	// windows is the context size each model's endpoint gives it in its
-	// list (llm.ReportedWindow), by model id, as the last listing read it.
+	// windows is the context size an endpoint gives each model in its list
+	// (llm.ReportedWindow), by windowKey (the endpoint's address and the
+	// model id), as the last listing of that endpoint read it.
 	windows sync.Map
 	// endpointSizes is the sizes the Studio's own endpoint gives its
 	// models, for piko's entry of it (pikoendpoint.go).
