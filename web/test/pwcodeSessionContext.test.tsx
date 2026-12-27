@@ -30,6 +30,20 @@ vi.mock('../src/nativeShell', async (importOriginal) => ({
   openPikoTerminal: (id: string) => shell.open(id),
 }))
 
+// The server's answer on piko in the Studio's terminal, and the page's ask
+// that the panel open it.
+const term = vi.hoisted(() => ({
+  ready: { ok: false, why: '', standing: true } as { ok: true } | { ok: false; why: string; standing: boolean },
+  asked: [] as string[],
+  pending: false,
+  open: vi.fn(),
+}))
+vi.mock('../src/terminal/socket', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/terminal/socket')>()),
+  pikoReady: (session: string) => { term.asked.push(session); return term.pending ? new Promise(() => {}) : Promise.resolve(term.ready) },
+  openPikoInTerminal: (detail: unknown) => term.open(detail),
+}))
+
 import { SessionContextRow } from '../src/pwcode/session/ContextRow'
 import { SessionTasks } from '../src/pwcode/session/SessionTasks'
 import { UsageLimitWait } from '../src/pwcode/session/UsageLimitWait'
@@ -44,6 +58,10 @@ beforeEach(() => {
   shell.program = ''
   shell.open.mockReset()
   shell.open.mockImplementation(async () => {})
+  term.ready = { ok: false, why: '', standing: true }
+  term.asked = []
+  term.pending = false
+  term.open.mockClear()
 })
 
 function withIntl(node: ReactNode) {
@@ -145,20 +163,11 @@ describe('The terminal handoff', () => {
     sessions: [{ id: 's1', machineId: 'm1' }],
   }
 
-  it('offers the attach command, and opens it in the terminal only when it can', async () => {
+  it('offers the attach command for a session on another computer', async () => {
     api.listing = listing
-    const onOpenTerminal = vi.fn()
-    const { unmount } = withIntl(<TerminalHandoff machine="m1" sessionId="s1" username="user" onOpenTerminal={onOpenTerminal} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
-    expect(await screen.findByText('gpu-box/s1')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Open in terminal/ }))
-    expect(onOpenTerminal).toHaveBeenCalledWith('pw code attach gpu-box/s1')
-    unmount()
-
     withIntl(<TerminalHandoff machine="m1" sessionId="s1" username="user" />)
     fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
     expect(await screen.findByText('gpu-box/s1')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Open in terminal/ })).toBeNull()
   })
 
   it("gives the server's command for a session on this computer, which reaches the daemon it is in", async () => {
@@ -167,13 +176,61 @@ describe('The terminal handoff', () => {
       machines: [{ id: 'studio', name: 'box', hostname: 'box', kind: 'local', status: 'connected' }],
       sessions: [{ id: 's9', machineId: 'studio', resumeCommand: resume }],
     }
-    const onOpenTerminal = vi.fn()
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" onOpenTerminal={onOpenTerminal} />)
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
     fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
     expect(await screen.findByText(/XDG_STATE_HOME=/)).toHaveTextContent('/home/me/.local/bin/pw code --resume s9')
     expect(screen.queryByText(/pw code -r/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Open in terminal/ }))
-    expect(onOpenTerminal).toHaveBeenCalledWith(resume)
+  })
+
+  // The Studio's own terminal comes first where the server says piko opens
+  // there on this chat: one press opens the panel on it, by the id alone.
+  it("opens the chat in the Studio's terminal first, where the server says it can", async () => {
+    listed('activate-studio piko -r s9')
+    shell.program = 'xterm'
+    term.ready = { ok: true }
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" chatLabel="  Fix the build  " />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    const studio = await screen.findByRole('button', { name: "Open in the Studio's terminal" })
+    expect(term.asked).toEqual(['s9'])
+    const window = await screen.findByRole('button', { name: 'Open in a terminal' })
+    const buttons = screen.getAllByRole('button').map(b => b.textContent)
+    expect(buttons.indexOf("Open in the Studio's terminal")).toBeLessThan(buttons.indexOf('Open in a terminal'))
+    expect(window.className).not.toBe(studio.className)
+    fireEvent.click(studio)
+    expect(term.open).toHaveBeenCalledWith({ session: 's9', label: 'Fix the build' })
+    await waitFor(() => expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull())
+  })
+
+  // While the answer is out its place is kept, unseen and out of reach,
+  // so nothing below moves under the pointer when it comes.
+  it("keeps the place of the Studio's terminal button while the answer is out", async () => {
+    listed('activate-studio piko -r s9')
+    term.pending = true
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    expect(await screen.findByText(/activate-studio piko -r/)).toBeInTheDocument()
+    const held = document.querySelector('.pwcode-handoff-held')
+    expect(held).not.toBeNull()
+    expect(held).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull()
+  })
+
+  it("says why the Studio's terminal does not open it yet, and offers nothing where it never would", async () => {
+    listed('activate-studio piko -r s9')
+    term.ready = { ok: false, why: 'piko has not answered in this chat yet, so a terminal has nothing to open.', standing: false }
+    const { unmount } = withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    expect(await screen.findByText(/piko has not answered in this chat yet/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull()
+    unmount()
+
+    term.ready = { ok: false, why: 'The terminal is switched off in Settings.', standing: true }
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    expect(await screen.findByText(/activate-studio piko -r/)).toBeInTheDocument()
+    await act(async () => {})
+    expect(screen.queryByText(/switched off/)).toBeNull()
+    expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull()
   })
 
   const resume = 'XDG_STATE_HOME=/home/me/.pw-studio/e1 PW_CREDENTIALS_DIR=/home/me/.pw-studio/e1/none /home/me/.local/bin/pw code --resume s9'

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UserLibrary } from '../src/api'
-import { libraryPicks, targetKey, terminalTargets, TUNNEL_MESSAGE, tunnelFailure } from '../src/terminal/targets'
+import { libraryPicks, PIKO_LIST_PICK, pikoPick, targetKey, terminalTargets, TUNNEL_MESSAGE, tunnelFailure } from '../src/terminal/targets'
 import { targetQuery } from '../src/terminal/socket'
 
 function library(over: Partial<UserLibrary>): UserLibrary {
@@ -128,5 +128,16 @@ describe('a cluster shell whose tunnel is down', () => {
   it('leaves ordinary output alone', () => {
     expect(tunnelFailure('$ hostname\r\nnode-0042\r\n')).toBeNull()
     expect(tunnelFailure('')).toBeNull()
+  })
+})
+
+// piko is asked for by a chat's id alone; the server builds pw's command.
+describe('piko in the terminal', () => {
+  it("sends the chat's id only, or nothing for piko's list", () => {
+    const pick = pikoPick('e1', 'Fix the build')
+    expect([pick.label, targetKey(pick.target)]).toEqual(['Fix the build', 'piko:e1'])
+    expect(targetQuery(pick.target).toString()).toBe('kind=piko&session=e1')
+    expect(targetKey(PIKO_LIST_PICK.target)).toBe('piko:')
+    expect(targetQuery(PIKO_LIST_PICK.target).toString()).toBe('kind=piko')
   })
 })

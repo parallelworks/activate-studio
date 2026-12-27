@@ -43,6 +43,12 @@ type Providers struct {
 	// credentials. Pages that need ACTIVATE then show, asking to sign in,
 	// instead of hiding. Owner: chat track. Unset: false.
 	Accounts func(r *http.Request) bool
+	// PikoChatAt is where the viewer's chat on piko session id runs, from
+	// the Studio's record of chats: "" for this computer, else the
+	// machine's name; known false where no chat of theirs has that
+	// session. The terminal says so before it opens piko on a chat.
+	// Owner: chat track. Unset: never known.
+	PikoChatAt func(r *http.Request, id string) (where string, known bool)
 	// OwnSessions are the pw code sessions the Studio started for the
 	// viewer of r, one source for each part that starts them: chats
 	// (chat), delegations (delegation) and standing agents (fleet). With

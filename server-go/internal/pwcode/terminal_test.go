@@ -199,3 +199,24 @@ func TestTerminalListSignedIn(t *testing.T) {
 		t.Errorf("args %q", got.Args)
 	}
 }
+
+// TerminalCheck says what Terminal would refuse, in its words, and starts
+// nothing: a word that is no chat's id, a chat piko holds nothing of, no
+// pw; a chat that is kept is ready.
+func TestTerminalCheckStartsNothing(t *testing.T) {
+	b := newEndpointBed(t, nil)
+	keepSession(t, b.s.endpointState(), "e1")
+	for id, want := range map[string]string{"e1": "", ResumePick: "", "nope1": NotKept("nope1"), "../x": "is not the id of a piko chat"} {
+		err := b.s.TerminalCheck(id)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	if b.started() != "" {
+		t.Errorf("a daemon was started: %q", b.started())
+	}
+	gone := newEndpointBed(t, map[string]string{"PW_CLI": filepath.Join(t.TempDir(), "gone"), "PATH": t.TempDir()})
+	if err := gone.s.TerminalCheck("e1"); err == nil || err.Error() != NoPiko {
+		t.Errorf("no pw: %v", err)
+	}
+}

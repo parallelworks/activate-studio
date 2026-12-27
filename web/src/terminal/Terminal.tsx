@@ -21,7 +21,7 @@ import type { TerminalProps } from './connection'
  * the package's colors following light and dark, and the connecting, closed
  * and reconnect states. It knows nothing of websockets or ssh.
  */
-export function Terminal({ connection, title, connecting, closedText, onReconnect, namedKeys, clearTick, className, autoFocus, fontSize = 14, termTheme = 'dark', onTitle }: TerminalProps & { autoFocus?: boolean; fontSize?: number; termTheme?: 'dark' | 'light'; onTitle?: (title: string) => void }) {
+export function Terminal({ connection, title, connecting, closedText, onReconnect, reconnectLabel, namedKeys, clearTick, className, autoFocus, fontSize = 14, termTheme = 'dark', onTitle }: TerminalProps & { autoFocus?: boolean; fontSize?: number; termTheme?: 'dark' | 'light'; onTitle?: (title: string) => void }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -181,7 +181,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
         {exited !== undefined && (
           <div className="terminal-cover" role="status">
             <p>{closedText ?? (exited === null ? 'The shell has ended.' : `The shell exited (${exited}).`)}</p>
-            {onReconnect && <button type="button" className="terminal-reconnect" onClick={reconnect}>Reconnect</button>}
+            {onReconnect && <button type="button" className="terminal-reconnect" onClick={reconnect}>{reconnectLabel ?? 'Reconnect'}</button>}
           </div>
         )}
       </div>

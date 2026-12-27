@@ -537,6 +537,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		return out
 	})
+	a.Providers.PikoChatAt = m.pikoChatAt
 	a.Providers.ConversationNote = m.Conv.AppendNote
 	changed := a.Providers.Changed
 	a.Providers.Changed = func(ctx context.Context, what ...string) {

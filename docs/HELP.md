@@ -360,6 +360,9 @@ Its rows read as in **Assistant**. A search says how many files it found; opened
 
 - **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
 - **Continue in a terminal**, the terminal button under the message box, gives the command that opens the session in piko in a terminal. In the Linux app it is `activate-studio piko -r ID`; on a Mac, the app's own command. Under **Details** is pw's own command, for a terminal that does not find it. Copy it whole.
+- **Open in the Studio's terminal**, first in that dialog, opens the chat in piko in the [Terminal](#view=help:terminal) panel, in a tab named after the chat, in the app or a browser tab. Pressed again, it goes back to that tab.
+- The page and that terminal follow the same session: a message or an approval in one shows in the other. Closing the tab leaves the chat going.
+- Where it cannot open yet, the dialog says why: piko not installed here, no answer from piko in the chat yet, or a chat on another computer. With sign-in on, or on Windows, it is not offered.
 - In the app's own window, **Open in a terminal** opens that command in this computer's terminal, and **Copy command** copies it. A browser tab shows the command only. Where piko cannot open the chat, the terminal says why and waits for Enter. Settings, piko names where chats on your endpoint are kept.
 - Where no terminal program on this computer opens, the dialog says what each one said. **Copy command** gives the command to run in a terminal of your own.
 - **/accounts** opens the AI accounts piko can use on that machine.
@@ -406,13 +409,13 @@ On a Studio of your own, the Studio can install piko for you and give it a model
 
 Without an ACTIVATE sign-in, **Install and use my endpoint** gives piko the endpoint the Studio already uses, and piko sends those chats to it and nowhere else. With a sign-in, piko answers with ACTIVATE's models.
 
-Signed in and with an endpoint of the Studio's own, piko's model picker lists ACTIVATE's models and your endpoint's, each in its own group, whatever the assistant itself uses.
+Signed in, with an endpoint of the Studio's own, piko's model picker lists ACTIVATE's models and your endpoint's in two groups, whatever the assistant uses.
 
-An endpoint added after piko is given to it with **Give it to piko** in **Settings**, **piko**, which leaves what answers your chats as it is, or says why piko cannot take it.
+**Give it to piko**, in **Settings**, **piko**, gives piko an endpoint added later, without changing what answers your chats, or says why piko cannot take it.
 
 ### Choose which pw is used
 
-**Settings**, **piko** and **Settings**, **Accounts** show the **Program** piko runs from: its path, versions, and how it was found. **Change…** lists each pw on this computer, or takes the full path of another of any name, such as a development build. The Studio runs it first, and says why if it refuses it.
+**Settings**, **piko** and **Settings**, **Accounts** show the **Program** piko runs from: its path, versions, and how it was found. **Change…** lists each pw on this computer, or takes the full path of another of any name, such as a development build. The Studio runs it first, and says why it refuses one.
 
 **Use the usual one** goes back to the first pw on your PATH or in the usual folders. Where `PW_CLI` names the program, it is changed where the Studio starts.
 
@@ -430,7 +433,7 @@ A size you set wins over the endpoint's; one in piko's own file stays as you put
 
 **Bypass permissions** is allowed only after a confirm, since piko then runs every command without asking. No chat starts in it unless you pick it in that chat. Where this computer's administrator sets the limit, it is shown and not changed.
 
-A chat already open takes up a change at once, with no reload. Where piko is not running yet, **Start piko** starts it. Where a new chat's list stops below **Auto**, **Allow Auto** beside it raises the limit.
+An open chat takes up a change at once. Where piko is not running yet, **Start piko** starts it. Where a new chat's list stops below **Auto**, **Allow Auto** beside it raises the limit.
 
 The limit is read from piko again when a chat, or a session on the Code page, starts or changes mode, so a limit lowered in piko's own settings holds at once. A wider mode is refused with the limit, and the list narrows to it. Where piko does not answer, **Auto** and **Bypass permissions** are refused until it does.
 
@@ -448,7 +451,7 @@ piko in a terminal starts in the mode last picked in any chat, here or there, bu
 
 `activate-studio piko` opens piko in a terminal on this Studio's chats, starting with their list. `activate-studio piko -r ID` opens one chat, and the rest of the line goes to piko. ID is the chat's, the end of the page's address after `#chat=`, or piko's own session ID; the whole address pasted works too.
 
-The Studio need not be open, though its tools need it; where it is, both show every reply. On a Mac, see [Running on a Mac](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
+The Studio need not be open, though its tools need it; where it is, both show every reply, and **Open in the Studio's terminal**, in a chat, opens it in the Studio's [Terminal](#view=help:terminal). On a Mac, see [Running on a Mac](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
 
 ### On Windows
 
@@ -899,6 +902,7 @@ Without ACTIVATE, run workflow files of your own with [Meridian](https://github.
 The terminal is a panel that opens over the foot of any page. Open it with the terminal button at the top of the sidebar, or Ctrl+` from anywhere. It stays open as you move between pages; drag its top edge to resize it.
 
 - **+** opens a shell. The arrow beside it picks where: **This computer**, **Your workspace** on ACTIVATE, a library's folder, a host the Studio reaches over ssh, or a cluster that is up.
+- **piko**, on the same list, opens piko on this computer with its list of chats. A chat's **Open in the Studio's terminal** opens that chat in a tab named after it. When piko ends, the tab says so, with **Open piko again**; the chat goes on in the Studio.
 - **Split** puts a second shell beside the first, **Maximize** fills the window, and **Hide terminal** puts it away. Each tab's **×** ends its shells.
 
 On a Studio people sign in to, **+** opens a shell on your own ACTIVATE workspace, as you, after your ACTIVATE sign-in. Shells on the Studio's own computer are not offered there, since they would run as the Studio's account. A cluster login always uses your own ACTIVATE sign-in.
