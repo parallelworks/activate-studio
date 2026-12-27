@@ -600,6 +600,8 @@ export interface EntryDetails {
   type: 'dir' | 'file'
   library: { id: string; label: string; kind: string; site: string | null; writable: boolean }
   index: string | null
+  /** The main folder's own path, shown in place of its index. */
+  folder?: string
   fullText: boolean
   size: number
   files: number

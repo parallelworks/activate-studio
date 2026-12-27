@@ -80,6 +80,20 @@ describe('the Details card', () => {
     expect(detailsAsked()).toEqual(['/api/kb/details?path=', '/api/kb/details?path=papers'])
   })
 
+  it('gives the main folder by its own folder, as Settings does, not its index', async () => {
+    const was = DETAILS['']
+    DETAILS[''] = { ...(was as object), folder: '/home/alex/Notes' }
+    try {
+      render(<StatusPanel view="library" cfg={cfg} />)
+      // Read afresh: the card keeps what it read for a while.
+      act(() => { window.dispatchEvent(new Event('ade-kb-changed')) })
+      const path = await within(card()).findByTitle('/home/alex/Notes')
+      expect(path).toHaveTextContent(/^\/home\/alex\/Notes$/)
+      expect(within(card()).queryByTitle('/home/alex/.studio/gufi/Notes')).toBeNull()
+      expect(within(card()).getByRole('button', { name: /folder path/i })).toBeInTheDocument()
+    } finally { DETAILS[''] = was }
+  })
+
   it('describes a file: its size, when it changed, and its own and inherited labels', async () => {
     selectLibraryEntry({ path: 'papers/a.pdf', isDir: false })
     render(<StatusPanel view="library" cfg={cfg} />)

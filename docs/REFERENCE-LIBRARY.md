@@ -11,7 +11,7 @@
 - **Edit** opens a text file up to 1 MB in an editor with line numbers and colors for the file's kind (Markdown, JSON, YAML, Python, shell, Go, JavaScript, TypeScript, HTML, CSS, SQL, TOML, INI). On a Mac, Cmd for Ctrl: **Ctrl+S** saves and keeps editing, **Ctrl+F** or **Find** opens find and replace (Enter goes to the next match), **Ctrl+Z** undoes and **Ctrl+Shift+Z** redoes. **Wrap** starts on for Markdown and plain text.
 - **Excel workbooks** show values as the file formats them. Filter rows, wrap text, and copy a selection in the grid. **Print view** shows the workbook as LibreOffice prints it. `.xls` and `.ods` open on their print view, an `.xls` on a Studio people sign in to on its text.
 - **Word and PowerPoint** pages show what is in the document itself: a picture, sheet or section it keeps in another file, or on a web page, is left blank. Charts and equations are drawn; fonts embedded in the file are not used. An RTF file, or a web page saved under an Office name, shows its text and not its pages. So does a `.doc`, `.xls` or `.ppt` file on a Studio people sign in to: save it as `.docx`, `.xlsx` or `.pptx` to see its pages.
-- The open file and its folder follow changes made elsewhere. A file moved or deleted says so, as does one changed as you edit, keeping your text.
+- The open file and its folder follow changes made elsewhere. A file moved or deleted says so, as does one changed as you edit, keeping your text. A Rename that finds the item not there says so, and the tree is read again, so it goes.
 
 **CSV and TSV** tables:
 
