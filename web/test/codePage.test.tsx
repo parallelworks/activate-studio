@@ -580,6 +580,26 @@ describe('the Code page', () => {
     expect(await screen.findByText(/not among your piko sessions/)).toBeInTheDocument()
   })
 
+  it('opens a fork the listing does not have yet as a session just started, not as one gone', async () => {
+    const sent = studio()
+    const answer = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
+      if (new URL(req.url).pathname === '/api/code-page/machines/m1/sessions/s1/fork') {
+        sent.push({ method: req.method, path: new URL(req.url).pathname, body: null })
+        return new Response(JSON.stringify(session({ id: 'f1', name: 'mesh refinement (fork)' })), { status: 201, headers: { 'Content-Type': 'application/json' } })
+      }
+      return answer(input, init)
+    })
+    render(<CodePage />)
+    fireEvent.contextMenu(await listed('mesh refinement'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Fork' }))
+    await waitFor(() => expect(location.hash).toContain('session=f1'))
+    expect(await pane()).toBeInTheDocument()
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    expect(screen.queryByText(/not among your piko sessions/)).toBeNull()
+  })
+
   it('offers nothing to open in ACTIVATE where it lists this computer\'s sessions', async () => {
     studio({ where: { local: true, codeUrl: '' }, machines: [{ ...machine, kind: 'local' }] })
     render(<CodePage />)

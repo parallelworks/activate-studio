@@ -315,8 +315,9 @@ type Message struct {
 	// again at the end of the chat, which stays where it was as history.
 	NotSent bool
 	// Refused is why the Studio refused the turn an Unsent message began,
-	// before it kept it: what the page was told then, which it says again
-	// on read (WithUnanswered). RefusedInstall: the way on is Install
+	// before it kept it, or why its reply failed before any of it was
+	// said: what the page was told then, which it says again on read
+	// (WithUnanswered). RefusedInstall: the way on is Install
 	// piko (it is not installed here, or gone from this computer).
 	Refused        string
 	RefusedInstall bool

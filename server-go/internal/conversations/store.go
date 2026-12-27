@@ -926,9 +926,10 @@ func (s *Store) isAnswering(id string) bool {
 // of the chat (NotSentNote), once messages came after it or where it
 // waited in the chat's queue (Queued); one sent again
 // so is marked NotSent, with no error: its copy at the end is the one that
-// counts. One the Studio refused before it kept its turn, with nothing
-// after it, says why (Refused) in place of NoReplyNote, flagged Install
-// where the way on is Install piko.
+// counts. One the Studio refused before it kept its turn, or whose reply
+// failed before any of it was said, with nothing after it, says why
+// (Refused) in place of NoReplyNote, flagged Install where the way on is
+// Install piko.
 func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	if s.isAnswering(c.ID) {
 		return withoutSentAgain(c, c)
@@ -981,7 +982,8 @@ func (s *Store) withUnanswered(c *Conversation) *Conversation {
 			return "", true
 		}
 		if m.Unsent && m.Refused != "" && !parents[m.ID] {
-			// Refused before its turn was kept: why, as the page was told.
+			// Refused before its turn was kept, or failed before a word of
+			// its reply: why, as the page was told.
 			return m.Refused, false
 		}
 		if !parents[m.ID] && !(m.Unsent && studios && (heldBehind(m) || m.Queued)) {

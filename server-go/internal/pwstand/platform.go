@@ -166,8 +166,11 @@ func (p *Platform) listing(w http.ResponseWriter, cfg *Config, a *Account, key s
 		if strings.Contains(out, "signed-in") {
 			status = "connected"
 		}
+		// sessionGroups and forkMidTurn as the platform has them for a pw
+		// that takes groups and a fork while a turn runs.
 		machines = append(machines, map[string]any{"id": id, "name": k.Name, "kind": kind, "owner": k.Owner, "hostname": k.Name, "status": status,
 			"remoteStart": true, "remoteMaxPermissionMode": "accept-edits", "permissionMode": "accept-edits", "directories": true,
+			"sessionGroups": true, "forkMidTurn": true,
 			"permissionModes": []string{"read-only", "accept-edits", "auto", "plan"}})
 		if status != "connected" || !strings.Contains(out, "Daemon running") {
 			continue

@@ -19,7 +19,7 @@ import {
 } from '@parallelworks/ui/icons'
 import { useTranslations } from 'use-intl'
 import { describeError } from '../pwcode/PWCodeSession'
-import { pwCodePage } from './api'
+import { knowSession, pwCodePage } from './api'
 
 /**
  * A session's menu on the Code page: @parallelworks/piko's session actions
@@ -89,7 +89,10 @@ export function useCodeSessionActions({ machineById, open, onOpen, showStart }: 
     onRefusal: refusal => toast.error(describeError(refusal)),
     onWarning: message => toast.warning(message),
     showStart,
-    showSession: s => onOpen(s),
+    // A fork is the person's before the listing has it (the platform may
+    // list it a moment later): its page waits for it as for a session just
+    // started, and does not say it is gone.
+    showSession: s => { knowSession(s.id, {}); onOpen(s) },
   })
   const toMenu = (items: SessionMenuItem[]): MenuEntry[] =>
     items.flatMap((item): MenuEntry[] => {
