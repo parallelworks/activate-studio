@@ -97,6 +97,8 @@ type App struct {
 	compactTitle bool
 	// zoom: the web view's page zoom (zoom.go).
 	zoom float64
+	// zoomOrder keeps each change of zoom with its apply (setZoom).
+	zoomOrder sync.Mutex
 	// placeRestored: the window took the place the last launch closed it
 	// in, already kept on a screen (window_windows.go), so fitWindow leaves
 	// it there.
