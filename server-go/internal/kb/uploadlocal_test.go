@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -137,6 +136,9 @@ func TestAStopTakesAwayAFolderLibrarysUpload(t *testing.T) {
 // follows has its parts in the folder the link names; the stop removes
 // them there.
 func TestAStopTakesAwayAnUploadThroughALinkedFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a link needs a privilege on Windows")
+	}
 	b := newLocalBed(t)
 	scratch := b.linked()
 	b.startLocal("data")
@@ -205,12 +207,12 @@ func TestUploadKilledChild(t *testing.T) {
 // library's folder, a linked folder or the parts' folder now names another
 // place, nothing is removed and the record stays for the next start.
 func TestAKillLeavesAFolderLibrarysUploadToTheNextStart(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("SIGKILL")
-	}
 	for _, c := range []string{"read and write", "read only since", "through a linked folder", "a linked folder repointed",
 		"a link in its place", "a link for the parts", "library removed", "another folder"} {
 		t.Run(c, func(t *testing.T) {
+			if runtime.GOOS == "windows" && strings.Contains(c, "link") {
+				t.Skip("a link needs a privilege on Windows")
+			}
 			b := newLocalBed(t)
 			in, at := "in", filepath.Join(b.folder, "in")
 			if strings.Contains(c, "linked folder") {
@@ -290,7 +292,8 @@ func (b *localBed) killed(t *testing.T, in string) {
 			break
 		}
 	}
-	syscall.Kill(cmd.Process.Pid, syscall.SIGKILL)
+	// SIGKILL on Linux and macOS; on Windows the process is ended.
+	cmd.Process.Kill()
 	cmd.Wait()
 	if !started {
 		t.Fatal("the child did not start the upload")
