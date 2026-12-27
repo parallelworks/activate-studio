@@ -721,7 +721,7 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
     <div className="access-panel">
       <Callout tone="info" className="rag-banner" title="The Studio is not using the pw CLI"
         action={<Button variant="primary" size="sm" disabled={busy} onClick={() => onUseCli(true)}>Use it again</Button>}>
-        It reads none of this computer's ACTIVATE sign-ins{cli.envKey ? ', nor PW_API_KEY' : ''}, so it works as for someone
+        It reads none of this computer's ACTIVATE sign-ins{cli.envKey ? `, nor ${cli.envKeyName ?? 'PW_API_KEY'}` : ''}, so it works as for someone
         without ACTIVATE: every ACTIVATE part asks to sign in. The pw CLI is still signed in, for the other tools on this computer.
       </Callout>
     </div>
@@ -747,7 +747,7 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
       {overridden && (
         <p className="identity-note access-override">Your ACTIVATE API key is used now. Use on a context removes it.</p>
       )}
-      {cli.envKey && <p className="identity-note">PW_API_KEY is set in the Studio's environment, and it is used before the pw CLI.</p>}
+      {cli.envKey && <p className="identity-note">{cli.envKeyName ?? 'PW_API_KEY'} is set in the Studio's environment, and it is used before the pw CLI.</p>}
       {(cli.contexts.length > 0 || cli.envKey) && (
         <div className="key-row cli-stop">
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => onUseCli(false)}>Stop using the pw CLI</Button>

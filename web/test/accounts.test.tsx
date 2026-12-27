@@ -112,6 +112,15 @@ describe('Settings, Accounts on a Studio of one', () => {
     expect(screen.queryByText('Subscriptions through ACTIVATE')).toBeNull()
   })
 
+  it('names OPENAI_API_KEY beside a platform\'s gateway as the key in the Studio\'s environment', async () => {
+    const env = { source: 'env' as const, host: 'platform-a.example.com', context: null, variable: 'OPENAI_API_KEY' }
+    stub(srv({ access: accessOf({ models: env, platform: env, deployment: env, cli: { ...accessOf().cli!, envKey: true, envKeyName: 'OPENAI_API_KEY' } }) }))
+    render(<AccountsSection />)
+    expect(await screen.findByText('Signed in: OPENAI_API_KEY in the Studio\'s environment (platform-a.example.com).')).toBeInTheDocument()
+    expect(screen.getByText('OPENAI_API_KEY is set in the Studio\'s environment, and it is used before the pw CLI.')).toBeInTheDocument()
+    expect(screen.queryByText(/PW_API_KEY/)).toBeNull()
+  })
+
   it('lists the pw CLI contexts and switches to another one, keeping an endpoint', async () => {
     const endpoint = { source: 'endpoint' as const, host: '127.0.0.1:11434', context: null, baseUrl: 'http://127.0.0.1:11434/v1' }
     const s = srv({ access: accessOf({ models: endpoint }) })

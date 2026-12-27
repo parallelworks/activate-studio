@@ -105,7 +105,9 @@ func (s *Routes) deploymentSource(v *platform.Viewer, single bool) *jsonv.Object
 		return jsonv.NewObject("source", "none", "host", nil, "context", nil)
 	}
 	if s.p.EnvKeyIsActivate() {
-		return jsonv.NewObject("source", "env", "host", host, "context", nil)
+		// Which variable, as the page names it: PW_API_KEY, or
+		// OPENAI_API_KEY beside a platform's gateway.
+		return jsonv.NewObject("source", "env", "host", host, "context", nil, "variable", s.p.APIKeyEnvName())
 	}
 	// OPENAI_API_KEY beside an endpoint that is not an ACTIVATE platform's
 	// is that endpoint's model key: models come from it, and it is no
@@ -253,6 +255,9 @@ func (s *Routes) get(w http.ResponseWriter, r *http.Request) (any, error) {
 			// PW_API_KEY, or OPENAI_API_KEY for an ACTIVATE platform's
 			// gateway; envModelKey is OPENAI_API_KEY for another endpoint.
 			"envKey", s.p.APIKeyEnv() != "" && (s.p.Getenv("PW_API_KEY") != "" || s.p.PlatformGateway()),
+			// The variable the environment's key is in, by name, for the
+			// page's words.
+			"envKeyName", nullable(s.p.APIKeyEnvName()),
 			"envModelKey", s.p.EnvModelKey(),
 			// Stop using the pw CLI: the Studio reads none of the computer's
 			// ACTIVATE credentials (stopped in access.json).
