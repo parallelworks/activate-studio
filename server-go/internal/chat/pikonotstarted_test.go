@@ -38,6 +38,17 @@ func TestPikoSaysWherePwIsSignedInWhenItStartsNothingHere(t *testing.T) {
 	if out := get(t, base+"/api/chat/models"); !strings.Contains(jsonText(out), said) || out["kind"] != "credential" {
 		t.Errorf("the banner: %v", out)
 	}
+	// After Stop using the pw CLI the Studio reads none of pw's sign-ins:
+	// the banner says there is no credential, and nothing of pw.
+	if err := m.pf.Stop(true); err != nil {
+		t.Fatal(err)
+	}
+	if out := get(t, base+"/api/chat/models"); strings.Contains(jsonText(out), "other.example") || !strings.HasPrefix(jsonText(out["error"]), `"No model credential.`) {
+		t.Errorf("the banner after Stop using the pw CLI: %v", out)
+	}
+	if err := m.pf.Stop(false); err != nil {
+		t.Fatal(err)
+	}
 	// An earlier chat's session, read for its menu and for its transcript:
 	// the ordinary refusal, with its status and the same reason.
 	conv := m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Site: "local", Session: "s-1", Workspace: dir, Model: "stand/model-a"}).ID
