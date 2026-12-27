@@ -4443,7 +4443,7 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .pw-program-what .muted { font-size: 12px; margin-top: 2px; }
 .pw-program > p, .pw-program-running { margin: 6px 0; font-size: 12px; }
 .pw-program-running { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.pw-program-usual { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pw-program-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0 0; }
 .pw-program-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
 .pw-program-option { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--theme-border); cursor: pointer; }
 .pw-program-option code { overflow-wrap: anywhere; }

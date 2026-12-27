@@ -145,6 +145,7 @@ export function PwProgram({ notFound, onChanged, ours, fallback, onlyIfSaid }: {
   if (onlyIfSaid && !state.env && !state.chosenGone) return null
   const p = state.inUse
   const differ = (state.running ?? []).filter(r => r.differs)
+  const usualOffered = state.canChange && (state.source === 'chosen' || !!state.chosenGone)
   return (
     <div className="pw-program" data-testid="pw-program">
       <div className="pw-program-row">
@@ -160,8 +161,20 @@ export function PwProgram({ notFound, onChanged, ours, fallback, onlyIfSaid }: {
             <span>The Studio finds no pw on this computer. It looked on your PATH and in the usual folders.{notFound ? <> {notFound}</> : null}</span>
           )}
         </div>
-        {state.canChange && <Button variant="secondary" size="sm" disabled={busy} onClick={() => { setOpen(true); setDone(''); setFailed('') }}>Change…</Button>}
       </div>
+      {state.canChange && (
+        <div className="pw-program-actions">
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => { setOpen(true); setDone(''); setFailed('') }}>Change…</Button>
+          {usualOffered && <Button variant="secondary" size="sm" disabled={busy} onClick={() => void useUsual()}>Use the usual one</Button>}
+        </div>
+      )}
+      {usualOffered && (
+        <p className="muted pw-program-usual" data-testid="pw-program-usual">
+          {state.usual
+            ? <>The usual one is <code>{state.usual.path}</code>: {pwSaid(state.usual)}, {FOUND_HOW[state.usual.where?.[0] ?? ''] ?? 'found'}.</>
+            : 'No usual one is found on your PATH or in the usual folders.'}
+        </p>
+      )}
       {state.env && (
         <p className="muted" data-testid="pw-program-env">PW_CLI names this program ({state.env}). It is changed where the Studio is started, not here.</p>
       )}
@@ -170,14 +183,6 @@ export function PwProgram({ notFound, onChanged, ours, fallback, onlyIfSaid }: {
           The pw chosen here, <code>{state.chosenGone}</code>, is not there now.
           {p ? <> The Studio runs <code>{p.path}</code> until you choose again.</> : ' Choose another, or use the usual one.'}
         </Callout>
-      )}
-      {state.canChange && (state.source === 'chosen' || state.chosenGone) && (
-        <p className="pw-program-usual">
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void useUsual()}>Use the usual one</Button>
-          <span className="muted">
-            {state.usual ? <> <code>{state.usual.path}</code>, {pwSaid(state.usual)}, {FOUND_HOW[state.usual.where?.[0] ?? ''] ?? 'found'}.</> : ' None is found on your PATH or in the usual folders.'}
-          </span>
-        </p>
       )}
       {differ.map(r => (
         <div key={r.name} className="pw-program-running" data-testid="pw-program-running">

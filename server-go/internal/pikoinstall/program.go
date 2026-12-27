@@ -230,8 +230,8 @@ func (m *Module) checkPW(path string) PW {
 	return p
 }
 
-// programChecks keeps each program's check while its file stays as it
-// was, so the dialog does not run every pw at each look.
+// programChecks keeps each program that passed its check while its file
+// stays as it was, so the dialog does not run every pw at each look.
 var programChecks sync.Map // path -> programSeen
 
 type programSeen struct {
@@ -247,8 +247,13 @@ func (m *Module) checked(path string) PW {
 		}
 	}
 	p := m.checkPW(path)
-	if err == nil {
+	// Only a pass is kept: a refusal may be a program slow to answer once
+	// (a first run under the system's own scan, a network folder), so it is
+	// checked again the next time it is asked.
+	if err == nil && p.Why == "" {
 		programChecks.Store(path, programSeen{fi: fi, pw: p})
+	} else {
+		programChecks.Delete(path)
 	}
 	return p
 }

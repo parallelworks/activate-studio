@@ -89,7 +89,9 @@ describe('Which pw the Studio runs', () => {
     const calls = serve(CHOSEN, { 'PUT /api/piko/program': [{ body: ON_PATH }] })
     render(<PwProgram />)
     const back = await screen.findByRole('button', { name: 'Use the usual one' })
-    expect(back.closest('p')).toHaveTextContent('/usr/local/bin/pw, pw 8.6.0, with piko 0.17.0, found on your PATH.')
+    // Beside Change…, with the usual one said in a sentence below.
+    expect(back.parentElement).toBe(screen.getByRole('button', { name: 'Change…' }).parentElement)
+    expect(screen.getByTestId('pw-program-usual')).toHaveTextContent('The usual one is /usr/local/bin/pw: pw 8.6.0, with piko 0.17.0, found on your PATH.')
     fireEvent.click(back)
     expect(await screen.findByText('The Studio runs the usual pw again: /usr/local/bin/pw.')).toBeInTheDocument()
     expect(calls.find(c => c.method === 'PUT')!.body).toEqual({ path: null })

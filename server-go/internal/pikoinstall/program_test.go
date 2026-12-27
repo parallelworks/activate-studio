@@ -393,3 +393,30 @@ func TestNoPathLineForAProgramOfAnotherName(t *testing.T) {
 		t.Fatal("no line for a program called pw")
 	}
 }
+
+// A pw slow to answer once (a first run under the system's own scan, a
+// network folder) is refused that time, and checked again the next: only
+// a pass is kept.
+func TestARefusalIsCheckedAgain(t *testing.T) {
+	m, _, _ := programModule(t, nil)
+	dir := t.TempDir()
+	slow := filepath.Join(dir, "src", "pw-slow")
+	os.MkdirAll(filepath.Dir(slow), 0o755)
+	once := filepath.Join(dir, "answered-once")
+	script := "#!/bin/sh\n[ -e " + once + " ] && echo 'pw version v8.5.0' && exit 0\ntouch " + once + "\nexit 1\n"
+	if err := os.WriteFile(slow, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pikoStandIns[slow] = "v0.13.0"
+	if p := m.checked(slow); p.Why == "" {
+		t.Fatalf("the first run passed: %+v", p)
+	}
+	if p := m.checked(slow); p.Why != "" || p.Version != "v8.5.0" {
+		t.Fatalf("the refusal was kept: %+v", p)
+	}
+	// A pass is kept: the file is not run again while it stays as it was.
+	os.Remove(once)
+	if p := m.checked(slow); p.Why != "" {
+		t.Fatalf("a pass was not kept: %+v", p)
+	}
+}

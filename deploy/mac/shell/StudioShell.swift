@@ -663,8 +663,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     return true
   }
 
-  /// The system folder chooser, as a sheet on the page's window; replies
-  /// with the folder's path, or nothing when the person cancels.
   /// Opens the system file chooser for one file of any name: a program
   /// built from source is often not called as the release is. Answers the
   /// file's path, or nil when the person cancels.
@@ -686,6 +684,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
   }
 
+  /// The system folder chooser, as a sheet on the page's window; replies
+  /// with the folder's path, or nothing when the person cancels.
   func chooseFolder(start: String?, message: String?, prompt: String?, in view: WKWebView?,
                     reply: @escaping (Any?, String?) -> Void) {
     let panel = NSOpenPanel()
