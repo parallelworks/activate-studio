@@ -435,6 +435,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.harnessRoutes(h)
 	m.pwcodeContinueRoutes(h)
 	m.pwcodeEndpointRoutes(h)
+	m.policyRoutes(h)
 	m.pwcodeProxyRoutes(h)
 	m.pwcodeStartRoutes(h)
 	m.pwcodeSignInRoutes(h)

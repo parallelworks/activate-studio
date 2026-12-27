@@ -11,6 +11,7 @@ import { type EndpointModel, useEndpointModels } from './endpoints'
 import { engineInfo, readEngine, useEngine } from '../chatEngine'
 import { type NewChatPick, pickModel, pickedModel, rememberPick } from './newChatPick'
 import { type MachineFacts, modeOf, onStart, setMode, shownLimits, startOf, STUDIO_MACHINE } from './newChatStart'
+import { LimitNote } from './LimitNote'
 import { useOnlyHeldModel, usePlatformModels } from './session/usePlatformModels'
 import { PwCodeWords } from './PWCodeSession'
 import { useNewChatModel } from './useNewChatModel'
@@ -78,6 +79,7 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
       {limits && (
         <span className="pwcode-new-mode" data-testid="pwcode-new-mode">
           <PermissionPicker mode={mode} ceiling={limits.ceiling} accepted={limits.accepted} onPick={m => setMode(conversationId, m)} />
+          <LimitNote machine={chosen?.id ?? STUDIO_MACHINE} machineName={on.name} ceiling={limits.ceiling} accepted={limits.accepted} />
         </span>
       )}
     </span>

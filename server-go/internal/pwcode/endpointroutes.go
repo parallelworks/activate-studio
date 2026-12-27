@@ -78,6 +78,9 @@ var endpointCreate = map[string]bool{
 // on an endpoint.
 var endpointSettings = map[string]bool{"permissionMode": true, "effort": true, "model": true}
 
+// endpointPolicy is the fields of piko's limit the Studio changes.
+var endpointPolicy = map[string]bool{"maxPermissionMode": true, "start": true}
+
 // sends is the routes that act in a session: before each, its model is
 // read, and one that is not on an endpoint is sent nothing.
 var sends = map[string]bool{
@@ -98,6 +101,21 @@ func (s *Service) endpointRefused(ctx context.Context, method, route string, bod
 	case path == "/v1/status" || path == "/v1/shutdown":
 		return nil
 	case path == "/v1/sessions" && method == http.MethodGet:
+		return nil
+	case path == "/v1/remote-policy" && method == http.MethodGet:
+		return nil
+	case path == "/v1/remote-policy" && method == http.MethodPatch:
+		// This computer's limit, from Settings, piko: the person's own
+		// settings file, which the account's daemon reads too.
+		o := jsonv.Obj(body)
+		if o == nil {
+			return apierr.New(http.StatusForbidden, "%s.", notEndpoint)
+		}
+		for _, k := range o.Keys() {
+			if !endpointPolicy[k] {
+				return apierr.New(http.StatusForbidden, "%s: not %s.", notEndpoint, k)
+			}
+		}
 		return nil
 	case path == "/v1/sessions" && method == http.MethodPost:
 		o := jsonv.Obj(body)

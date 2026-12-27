@@ -119,6 +119,12 @@ export function setMachineLimits(machines: readonly ({ id: string; remoteMaxPerm
   if (changed) notify()
 }
 
+/** What one machine gives now, else what it gave last: Settings, piko
+ *  keeps its list of modes as it changes the limit (pikoLimit.ts). */
+export function limitsOf(machineId: string): ModeLimits | undefined {
+  return limits.get(machineId) ?? seen.get(machineId)
+}
+
 /** The machine a chat is set to start on: another of the person's, or the
  *  Studio's own. */
 function machineOf(conversationId: string | null | undefined): string {

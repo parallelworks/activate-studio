@@ -1017,7 +1017,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
 
           {section === 'accounts' && <AccountsSection aiEnabled={aiEnabled} />}
           {section === 'access' && <ModelAccessSection requirePersonalKey={form.requirePersonalKey} />}
-          {section === 'piko' && <PikoSection />}
+          {section === 'piko' && <PikoSection startMode={form?.pwcodePermissionMode ?? ''} locked={locked} onStartMode={v => setForm(f => f && { ...f, pwcodePermissionMode: v as Effective['pwcodePermissionMode'] })} />}
 
           {section === 'tools' && (
             <>
@@ -1172,9 +1172,13 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 <Field label="piko model" description="The model a person's new piko chats start with until they choose another. Empty uses the piko default.">
                   <Input value={form.pwcodeModel ?? ''} placeholder="piko default" onChange={e => setForm({ ...form, pwcodeModel: e.target.value })} />
                 </Field>
-                <Field label="piko permissions" description="What new piko chats may do without asking. Studio tools that only read never ask.">
-                  <Select items={PWCODE_MODES} value={form.pwcodePermissionMode ?? ''} onValueChange={v => setForm({ ...form, pwcodePermissionMode: v ?? '' })} />
-                </Field>
+                {/* Where Settings has a piko part, the mode new chats start in is
+                    there, beside piko's own limit (PikoPermissions). */}
+                {!sections.some(x => x.id === 'piko') && (
+                  <Field label="piko permissions" description="What new piko chats may do without asking. Studio tools that only read never ask.">
+                    <Select items={PWCODE_MODES} value={form.pwcodePermissionMode ?? ''} onValueChange={v => setForm({ ...form, pwcodePermissionMode: v ?? '' })} />
+                  </Field>
+                )}
                 <Field label="Claude Code accounts"
                   description={<>
                     Whether piko may run on Anthropic's models through Claude Code accounts here. Automatic is on for a

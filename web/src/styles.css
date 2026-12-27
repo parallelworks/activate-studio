@@ -1194,6 +1194,17 @@ code, pre, kbd, .text-body, .viewer-path, .sql-box, [data-streamdown='code-block
 /* The line why ACTIVATE's models are missing wraps under the picker, as
    long as it is, where the picker's own row is cut short. */
 .pwcode-activate-down { flex: 1 0 100%; order: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 12px; line-height: 1.4; color: var(--pw-muted); white-space: normal; overflow-wrap: anywhere; }
+/* Beside a new chat's mode list: where the machine's limit leaves Auto out
+   (LimitNote), a short line, and on this computer a press that allows it. */
+.pwcode-new-mode { display: inline-flex; align-items: center; gap: 0.375rem; min-width: 0; }
+.pwcode-limit-note { display: inline-flex; flex: none; align-items: center; gap: 0.25rem; font-size: 0.8125rem; white-space: nowrap; }
+.pwcode-limit-allow { border: 0; background: none; padding: 0; font: inherit; color: var(--pw-link); text-decoration: underline; cursor: pointer; }
+.pwcode-limit-allow:disabled { cursor: default; opacity: 0.6; }
+.pwcode-limit-error { color: var(--theme-error-text); white-space: normal; }
+/* A narrower box keeps the press, whose accessible name and hover carry the
+   sentence; the narrowest, as for the effort above, leaves it to Settings. */
+@container (max-width: 34rem) { .chat-composer .pwcode-limit-note > .muted { display: none; } }
+@container (max-width: 28rem) { .chat-composer .pwcode-limit-note { display: none; } }
 /* The package's find bar (Ctrl+F in a conversation) spans the top of the
    thread, under these controls. It stops short of them, or sits below them
    where the thread is too narrow, so its count and buttons stay in view;
@@ -3422,6 +3433,7 @@ span[data-status='pending'] > svg { color: var(--theme-info); }
 .code-start-top { margin-bottom: 12px; }
 .code-start-below { display: flex; flex-direction: column; gap: 20px; padding-bottom: 24px; }
 .code-start-none { text-align: center; font-size: 12px; color: var(--pw-muted); padding: 0 24px 16px; }
+.code-start-allow { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 24px 16px; font-size: 12px; text-align: center; }
 .code-start-failed { padding: 24px; }
 .code-sketch-row { display: flex; align-items: center; justify-content: space-between; height: 36px; }
 /* The composer's chips: the machine and the folder, then the model and effort. */
