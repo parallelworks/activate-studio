@@ -1,6 +1,7 @@
 import { Button, Callout, ProgressBar } from '@parallelworks/ui'
-import { dismissTransfer, textTitle, type Transfer, useTransfers } from '../transfers'
+import { dismissTransfer, restartedIndexing, textTitle, type Transfer, useTransfers } from '../transfers'
 import { useShownPath } from '../libraryPath'
+import { mainWritable, useAppConfig } from '../config'
 
 function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`
@@ -19,9 +20,9 @@ const VERB = {
 
 /** `shown` reads a folder's path as a person does: in All libraries, its
  *  library's name in place of the id ("My library/uploads", not "kb/uploads"). */
-function title(t: Transfer, shown: (p: string) => string = p => p): string {
+function title(t: Transfer, shown: (p: string) => string = p => p, canSync = false): string {
   const kind = t.kind ?? 'upload'
-  if (kind === 'text') return `${shown(t.dir)}: ${textTitle(t)}`
+  if (kind === 'text') return `${shown(t.dir)}: ${textTitle(t, canSync)}`
   if (t.restarted) {
     const at = t.lookIn ? shown(t.lookIn) : 'root'
     return `The Studio restarted while this ran. Look in ${at} ${kind === 'delete' ? 'to see what is left' : 'to see whether it finished'}.`
@@ -56,6 +57,7 @@ export function TransferPanel({ openFile }: {
   const all = useTransfers()
   const transfers = all.filter(t => t.kind !== 'text' || t.dir !== openFile)
   const shown = useShownPath()
+  const canSync = mainWritable(useAppConfig())
   if (!transfers.length) return null
   return (
     <div className="upload-panels">
@@ -64,7 +66,7 @@ export function TransferPanel({ openFile }: {
         return (
           <div className="upload-panel" key={t.id}>
             <div className="upload-panel-head">
-              <span>{title(t, shown)}</span>
+              <span>{title(t, shown, canSync)}</span>
               {sending && t.cancel && <Button variant="ghost" size="sm" onClick={t.cancel}>cancel</Button>}
               {t.phase === 'done' && <Button variant="ghost" size="sm" onClick={() => dismissTransfer(t.id)}>dismiss</Button>}
             </div>
@@ -74,6 +76,9 @@ export function TransferPanel({ openFile }: {
               <Callout tone="error" size="sm" className="upload-failed">
                 {t.kind === 'upload' ? `Uploaded, but indexing failed, so these files are not searchable yet: ${t.indexError}` : t.indexError}
               </Callout>
+            )}
+            {t.indexRestarted && t.kind !== 'text' && (
+              <Callout tone="info" size="sm" className="upload-note">{restartedIndexing(t.indexRestarted, canSync)}</Callout>
             )}
             {t.failed.length > 0 && (
               <Callout tone="error" size="sm" className="upload-failed">

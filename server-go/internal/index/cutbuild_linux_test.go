@@ -234,6 +234,13 @@ func TestCutBuildChild(t *testing.T) {
 	case "sync":
 		f.ix.Sweep(context.Background(), func(string) {})
 		f.settledJobs()
+	case "folder":
+		// The pass an upload or a saved text asks for (POST /api/index/job).
+		j, err := f.ix.Enqueue("alpha")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("folder pass %s", f.finished(j.ID).State)
 	case "start":
 		f.ix.atStart(context.Background())
 		f.ix.earlier.Wait()

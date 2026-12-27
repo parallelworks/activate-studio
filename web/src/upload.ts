@@ -39,6 +39,9 @@ export interface UploadProgress {
    *  it worked in. Neither done nor failed. */
   restarted?: boolean
   lookIn?: string
+  /** The Studio restarted while the files were indexed; synced: its
+   *  background sync indexes them, where it runs. */
+  indexRestarted?: { synced: boolean }
 }
 
 /**
@@ -312,7 +315,9 @@ export async function uploadBatched(
         onProgress({ ...p })
       }
     } catch (e) {
-      p.indexError = String((e as Error).message ?? e)
+      const r = e as { restarted?: boolean; synced?: boolean }
+      if (r.restarted) p.indexRestarted = { synced: r.synced === true }
+      else p.indexError = String((e as Error).message ?? e)
     }
   }
 
