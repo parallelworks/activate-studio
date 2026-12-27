@@ -49,10 +49,12 @@ static gboolean bar_attach(GSignalInvocationHint *hint, guint n, const GValue *p
 
 static void bar_watch(const char *title) {
   // The shell's file is named for the WebKit it links, and GTK takes the
-  // window's class from it; desktop files and taskbars match the app's name.
-  // WebKit names its cache and storage folders from this too (uninstall.sh).
+  // window's class from the program name when it starts (Activate-studio);
+  // desktop files and taskbars match the app's name. WebKit names its cache
+  // and storage folders from this too (uninstall.sh). No class is set here:
+  // GTK starting replaced it, except where the small window (closing_linux.go)
+  // had started GTK first, which then gave the main window another class.
   g_set_prgname("activate-studio");
-  gdk_set_program_class("activate-studio");
   g_type_class_ref(GTK_TYPE_WIDGET);
   g_signal_add_emission_hook(g_signal_lookup("show", GTK_TYPE_WIDGET), 0, bar_attach, g_strdup(title), g_free);
 }

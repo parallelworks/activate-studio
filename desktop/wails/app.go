@@ -29,6 +29,9 @@ var shimJS string
 //go:embed shell/selftest.js
 var selftestJS string
 
+//go:embed shell/starthere.js
+var startHereJS string
+
 type Config struct {
 	Tree      string // the payload tree (Linux app); empty when run from a checkout
 	RunScript string // Tree/studio-run.sh
@@ -64,7 +67,7 @@ type Config struct {
 }
 
 type ShellState struct {
-	Phase     string `json:"phase"` // starting, ready, failed
+	Phase     string `json:"phase"` // starting, ready, failed, stopping
 	Message   string `json:"message"`
 	StudioURL string `json:"studioURL"`
 }
@@ -80,6 +83,9 @@ type App struct {
 	inst      *instance
 	localPort int
 	local     *http.Server
+	// starts counts the servers started (onServerEvent), so a stop's words
+	// never stand over the next server's state (whileStopping).
+	starts int
 
 	mu       sync.Mutex
 	state    ShellState
@@ -343,6 +349,9 @@ func (a *App) onServerEvent(e ServerEvent) {
 	switch e.Kind {
 	case "starting":
 		a.proxy.SetServer(e.Port, false)
+		a.mu.Lock()
+		a.starts++
+		a.mu.Unlock()
 		a.setState(ShellState{Phase: "starting", Message: "Starting ACTIVATE Studio…"})
 	case "ready":
 		a.proxy.SetServer(e.Port, true)
@@ -429,13 +438,84 @@ func (a *App) relaunch() {
 				wruntime.Quit(a.ctx)
 				return
 			}
-		} else if (a.shellChanged() || a.relaunchAsked()) && a.reopen(a.inst) {
-			a.sup.Stop()
-			wruntime.Quit(a.ctx)
-			return
+		} else if a.shellChanged() || a.relaunchAsked() {
+			reopened := false
+			a.whileStopping(stopReopen, func() { reopened = a.reopen(a.inst) })
+			if reopened {
+				a.sup.Stop()
+				wruntime.Quit(a.ctx)
+				return
+			}
 		}
-		a.sup.Restart("relaunch")
+		a.whileStopping(stopRestart, func() { a.sup.Restart("relaunch") })
 	}()
+}
+
+// whileStopping runs stop, the server's stop for a Restart or Reopen asked
+// for in this window. One that takes longer than noticeAfter shows the
+// shell's start page with what it waits for, as the small window says it
+// (stopnotice.go), so the window does not sit still for many seconds. The
+// start page opens the Studio again once the next server answers.
+func (a *App) whileStopping(kind string, stop func()) {
+	done := make(chan struct{})
+	a.mu.Lock()
+	starts := a.starts
+	a.mu.Unlock()
+	var once sync.Once
+	go func() {
+		t := time.NewTimer(noticeAfter)
+		defer t.Stop()
+		select {
+		case <-done:
+			return
+		case <-t.C:
+		}
+		tick := time.NewTicker(300 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			s, ok := readStage(stageFile(a.cfg.DataDir), time.Time{})
+			if !a.setStopping(done, starts, stopWords(kind, s, ok)) {
+				return
+			}
+			once.Do(a.showStartHere)
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	stop()
+	a.mu.Lock()
+	close(done)
+	a.mu.Unlock()
+}
+
+// setStopping sets the stopping words, unless the stop is over (done) or
+// the next server has started since it began (starts), whose state stands.
+func (a *App) setStopping(done <-chan struct{}, starts int, words string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	select {
+	case <-done:
+		return false
+	default:
+	}
+	if a.starts != starts {
+		return false
+	}
+	a.state = ShellState{Phase: "stopping", Message: words}
+	return true
+}
+
+// showStartHere shows the start page, keeping the Studio page's place
+// (its hash), which the page opened afterwards goes back to; a page with
+// unsaved text stays (shell/starthere.js).
+func (a *App) showStartHere() { a.execJS(startHereScript(a.cfg.StartOrigin + "/__shell/")) }
+
+// startHereScript is shell/starthere.js for the start page at u.
+func startHereScript(u string) string {
+	return strings.Replace(startHereJS, "__STUDIO_START__", jsString(u), 1)
 }
 
 // followTo: the server is restarting on port; open hash there once it

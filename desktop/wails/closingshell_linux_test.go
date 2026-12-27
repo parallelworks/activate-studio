@@ -142,3 +142,48 @@ func TestALaunchWaitsOnlyForAStoppingServer(t *testing.T) {
 		}
 	}
 }
+
+// A launch that waits for a closing shell shows the small window after
+// noticeAfter, with what the old server's stage says it waits for, and
+// takes it away when it opens its own window.
+func TestALaunchShowsTheSmallWindow(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	data := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(data, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stuck := exec.Command(os.Args[0], "-test.run=^TestHelperClosingShell$")
+	stuck.Env = append(os.Environ(), "STUDIO_TEST_CLOSING_SHELL="+data, "STUDIO_TEST_CLOSING_STAGE=1")
+	out, err := stuck.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stuck.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer stuck.Process.Kill()
+	if line, _ := bufio.NewReader(out).ReadString('\n'); strings.TrimSpace(line) != "closing" {
+		t.Fatalf("the stuck shell said %q", line)
+	}
+	go stuck.Wait()
+
+	f := &fakeNotice{}
+	wasWin, wasWait, wasStaged, wasAfter := noticeWindowFor, closingWait, closingStaged, noticeAfter
+	noticeWindowFor = func() noticeWindow { return f }
+	closingWait, closingStaged, noticeAfter = 300*time.Millisecond, 1500*time.Millisecond, 400*time.Millisecond
+	defer func() {
+		noticeWindowFor, closingWait, closingStaged, noticeAfter = wasWin, wasWait, wasStaged, wasAfter
+	}()
+	inst, other, err := acquireInstance(data, func() {})
+	if err != nil || other || inst == nil {
+		t.Fatalf("the launch: %v %v %v", inst, other, err)
+	}
+	inst.Release()
+	did, texts := f.got()
+	if len(did) < 3 || did[0] != "open" || did[1] != "show" || did[len(did)-1] != "close" {
+		t.Errorf("the small window: %v", did)
+	}
+	if len(texts) == 0 || texts[0] != "ACTIVATE Studio is still closing its last window.\n\nWaiting for files being saved." {
+		t.Errorf("it said %q", texts)
+	}
+}

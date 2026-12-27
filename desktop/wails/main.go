@@ -97,6 +97,11 @@ func windowMaxSize(goos string) (w, h int) {
 	return 0, 0
 }
 
+// programName is the Linux windows' name and class (WM_CLASS
+// activate-studio, Activate-studio), which the desktop entry's
+// StartupWMClass names; the small window sets it too (closing_linux.go).
+const programName = "activate-studio"
+
 // version is set at build time (-ldflags "-X main.version=...").
 var version = "dev"
 
@@ -110,8 +115,10 @@ func main() {
 	}
 	// Started again by a window that is closing (reopen.go): let it end first.
 	if v := os.Getenv("STUDIO_WAIT_PID"); v != "" {
+		data := os.Getenv("STUDIO_WAIT_DATA")
 		os.Unsetenv("STUDIO_WAIT_PID")
-		waitForPID(v)
+		os.Unsetenv("STUDIO_WAIT_DATA")
+		waitForPID(v, data)
 	}
 	// macOS: the launcher's flags (--install, --stop, --uninstall, --help)
 	// and piko.
@@ -208,7 +215,7 @@ func main() {
 		LogLevel:           logger.INFO,
 		LogLevelProduction: logger.WARNING,
 		Linux: &linux.Options{
-			ProgramName:      "activate-studio",
+			ProgramName:      programName,
 			WebviewGpuPolicy: linux.WebviewGpuPolicyOnDemand,
 		},
 		// macOS: the Swift window's menus and About panel (launcher_darwin.go);

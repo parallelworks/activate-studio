@@ -103,7 +103,7 @@ func (a *App) reopen(inst *instance) bool {
 	attr := &syscall.SysProcAttr{Setsid: true}
 	pid, err := syscall.ForkExec(launcher, []string{launcher}, &syscall.ProcAttr{
 		Dir:   a.cfg.DataDir,
-		Env:   append(os.Environ(), "STUDIO_WAIT_PID="+strconv.Itoa(os.Getpid())),
+		Env:   append(os.Environ(), "STUDIO_WAIT_PID="+strconv.Itoa(os.Getpid()), "STUDIO_WAIT_DATA="+a.cfg.DataDir),
 		Files: []uintptr{0, 1, 2},
 		Sys:   attr,
 	})
@@ -113,16 +113,27 @@ func (a *App) reopen(inst *instance) bool {
 	return true
 }
 
-// waitForPID waits (up to 30 s) for the process the previous window ran as.
-func waitForPID(v string) {
+// waitForPID waits (up to 30 s) for the process the previous window ran as,
+// with the small window after noticeAfter, as a launch waiting for a closing
+// shell shows it (instance.go). dataDir names where its server's stage is;
+// "" where it is not known yet.
+func waitForPID(v, dataDir string) {
 	pid, err := strconv.Atoi(v)
 	if err != nil || pid <= 1 {
 		return
 	}
-	for i := 0; i < 300; i++ {
-		if syscall.Kill(pid, 0) != nil {
+	alive := func() bool { return syscall.Kill(pid, 0) == nil }
+	notice := newStopNotice(noticeWindowFor(), func() string {
+		if dataDir == "" {
+			return stopWords(stopClosing, serverStage{}, false)
+		}
+		s, ok := readStage(stageFile(dataDir), time.Time{})
+		return stopWords(stopClosing, s, ok)
+	})
+	defer notice.close()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end) && alive(); notice.wait(100 * time.Millisecond) {
+		if notice.update(func() bool { return !alive() }) {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
 }

@@ -31,6 +31,9 @@ func TestMain(m *testing.M) {
 		fakeServer()
 		return
 	}
+	// No real small window from a test: those that look at it put their
+	// own in its place.
+	noticeWindowFor = func() noticeWindow { return nil }
 	os.Exit(m.Run())
 }
 
