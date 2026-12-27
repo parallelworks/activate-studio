@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +29,13 @@ type standInPiko struct {
 	asked   []string
 	environ []string
 	run     pwcode.Terminal
+	// there is the command TerminalThere gives, nil for none known.
+	there *exec.Cmd
+}
+
+func (p *standInPiko) TerminalThere(resource, key, id string) (*exec.Cmd, bool) {
+	p.asked = append(p.asked, "there "+resource+" "+id)
+	return p.there, p.there != nil
 }
 
 func (p *standInPiko) TerminalCheck(id string) error {
@@ -92,37 +100,52 @@ func TestPikoTargetIsASessionID(t *testing.T) {
 
 // Ready says, for each refusal, whether it stands whatever the person does
 // in the chat (no button then) and in what words; a chat on this computer
-// piko answered in is ready, and nothing is started for the look.
+// piko answered in is ready, and so is a chat on a cluster or the viewer's
+// workspace with their own sign-in, sign-in on or off. Nothing is started
+// for the look.
 func TestPikoReadySaysWhyAndWhetherItStands(t *testing.T) {
 	const id = "ses_abc12"
+	cluster := app.PikoPlace{Known: true, Name: "cluster-a", Resource: "pw://ada/cluster-a"}
 	for name, c := range map[string]struct {
 		signIn   bool
+		key      string
 		os, off  string
 		check    error
-		at       string
-		known    bool
+		at       app.PikoPlace
+		unknown  bool
 		status   int
 		standing bool
 		said     string
 	}{
-		"ready":                     {status: 200},
-		"ready, piko's install off": {off: platform.PikoOffAdministrator, status: 200},
-		"sign-in on":                {signIn: true, status: 409, standing: true, said: "a Studio of one person"},
-		"Windows":                   {os: "windows", status: 409, standing: true, said: "not on Windows yet"},
-		"run as root":               {off: platform.PikoOffRoot, status: 409, standing: true, said: platform.PikoOffRoot},
-		"not installed":             {check: &pwcode.TerminalError{Why: pwcode.NoPiko}, status: 409, said: "Press Install piko"},
-		"not answered yet":          {check: &pwcode.TerminalError{Why: pwcode.NotKept(id)}, known: true, status: 409, said: "has not answered in this chat yet"},
-		"not a chat of theirs":      {check: &pwcode.TerminalError{Why: pwcode.NotKept(id)}, status: 409, said: "no piko chat " + id},
-		"on another computer":       {at: "cluster-a", known: true, status: 409, said: "runs on cluster-a, not on this computer"},
+		"ready":                      {status: 200},
+		"ready, piko's install off":  {off: platform.PikoOffAdministrator, status: 200},
+		"sign-in on":                 {signIn: true, status: 409, standing: true, said: "a Studio of one person"},
+		"Windows":                    {os: "windows", status: 409, standing: true, said: "not on Windows yet"},
+		"run as root":                {off: platform.PikoOffRoot, status: 409, standing: true, said: platform.PikoOffRoot},
+		"not installed":              {check: &pwcode.TerminalError{Why: pwcode.NoPiko}, status: 409, said: "Press Install piko"},
+		"not answered yet":           {check: &pwcode.TerminalError{Why: pwcode.NotKept(id)}, at: app.PikoPlace{Known: true}, status: 409, said: "has not answered in this chat yet"},
+		"not a chat of theirs":       {check: &pwcode.TerminalError{Why: pwcode.NotKept(id)}, status: 409, said: "no piko chat " + id},
+		"relayed, or over plain ssh": {at: app.PikoPlace{Known: true, Name: "laptop"}, status: 409, said: "runs on laptop, and the Studio's terminal does not open it there"},
+		"on a cluster":               {at: cluster, key: "pwt_viewer.k", status: 200},
+		"on a cluster, sign-in on":   {at: cluster, key: "pwt_viewer.k", signIn: true, status: 200},
+		"on a cluster, root":         {at: cluster, key: "pwt_viewer.k", off: platform.PikoOffRoot, status: 200},
+		"on a cluster, no sign-in":   {at: cluster, status: 409, said: "own ACTIVATE sign-in"},
+		"on a cluster, not known":    {at: cluster, key: "pwt_viewer.k", unknown: true, status: 409, standing: true},
+		"on a cluster, Windows":      {at: cluster, key: "pwt_viewer.k", os: "windows", status: 409, standing: true, said: "not on Windows yet"},
+		"a cluster with an odd name": {at: app.PikoPlace{Known: true, Name: "x", Resource: "a b;c"}, key: "pwt_viewer.k", status: 409, said: "does not open it there"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := &standInPiko{check: c.check}
+			if !c.unknown {
+				p.there = exec.Command("/bin/true")
+			}
 			s := pikoRoutes(p, c.signIn)
-			s.a.Providers.PikoChatAt = func(_ *http.Request, got string) (string, bool) {
+			s.key = func(*platform.Viewer) (string, error) { return c.key, nil }
+			s.a.Providers.PikoChatAt = func(_ *http.Request, got string) app.PikoPlace {
 				if got != id {
 					t.Errorf("asked where %s runs", got)
 				}
-				return c.at, c.known
+				return c.at
 			}
 			if c.os != "" {
 				s.os = c.os
@@ -190,6 +213,94 @@ func TestPikoOpensInTheTerminal(t *testing.T) {
 	env := strings.Join(p.environ, "\n")
 	if strings.Contains(env, "pwt_deployment") || !strings.Contains(env, "STUDIO_TEST_PLAIN=kept") {
 		t.Fatalf("piko was given the deployment's secrets, or not the shell's environment")
+	}
+}
+
+// A chat on a cluster opens there: the command the piko service gives for
+// it (pw ssh as the person, pwcode.Service.TerminalThere) runs, and piko
+// on this computer is not asked.
+func TestPikoThereOpensOnTheCluster(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	p := &standInPiko{there: exec.Command("/bin/sh", "-c", "echo pw ssh -t pw://ada/cluster-a")}
+	s := pikoRoutes(p, true)
+	s.key = func(*platform.Viewer) (string, error) { return "pwt_viewer.k", nil }
+	s.a.Providers.PikoChatAt = func(*http.Request, string) app.PikoPlace {
+		return app.PikoPlace{Known: true, Name: "cluster-a", Resource: "pw://ada/cluster-a"}
+	}
+	if out := socketOutput(t, s, "kind=piko&session=ses_abc12"); !strings.Contains(out, "pw ssh -t pw://ada/cluster-a") {
+		t.Fatalf("output %q", out)
+	}
+	if !slices.Equal(p.asked, []string{"there pw://ada/cluster-a ses_abc12"}) {
+		t.Fatalf("asked %v", p.asked)
+	}
+}
+
+// socketOutput is what the terminal's socket for query prints until its
+// program ends.
+func socketOutput(t *testing.T, s *Routes, query string) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/terminal/socket", s.socket)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ws, err := websocket.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/terminal/socket?"+query, "", srv.URL)
+	if err != nil {
+		return "refused: " + err.Error()
+	}
+	defer ws.Close()
+	_ = ws.SetReadDeadline(time.Now().Add(20 * time.Second))
+	var out bytes.Buffer
+	for {
+		var b []byte
+		if err := websocket.Message.Receive(ws, &b); err != nil {
+			return out.String()
+		}
+		switch b[0] {
+		case frameOutput:
+			out.Write(b[1:])
+		case frameExit:
+			return out.String()
+		}
+	}
+}
+
+// The rule in piko.go: with sign-in on, no piko or pw code screen is ever
+// started on the Studio's host, whatever the chat record says: not on this
+// computer, not for piko's list, not for a machine named with a shell
+// character, and a cluster's opens only through the command the service
+// gives for it there. Neither ready nor the socket asks for one.
+func TestPikoScreenNeverOnTheHostWithSignIn(t *testing.T) {
+	for name, at := range map[string]app.PikoPlace{
+		"this computer":     {Known: true},
+		"no chat of theirs": {},
+		"relayed":           {Known: true, Name: "laptop"},
+		"odd machine name":  {Known: true, Name: "x", Resource: "x;sh"},
+		"a cluster":         {Known: true, Name: "cluster-a", Resource: "cluster-a"},
+	} {
+		for _, q := range []string{"kind=piko&session=ses_abc12", "kind=piko"} {
+			p := &standInPiko{there: exec.Command("/bin/true")}
+			s := pikoRoutes(p, true)
+			s.key = func(*platform.Viewer) (string, error) { return "pwt_viewer.k", nil }
+			s.a.Providers.PikoChatAt = func(*http.Request, string) app.PikoPlace { return at }
+			askReady(t, s, q)
+			socketOutput(t, s, q)
+			for _, a := range p.asked {
+				if strings.HasPrefix(a, "open") {
+					t.Errorf("%s, %s: piko's screen asked for on the host: %v", name, q, p.asked)
+				}
+				if strings.HasPrefix(a, "there") && (at.Resource != "cluster-a" || q == "kind=piko") {
+					t.Errorf("%s, %s: a cluster's command asked for: %v", name, q, p.asked)
+				}
+			}
+		}
+	}
+	// And the host's command refuses by itself with sign-in on, whatever
+	// prepare said.
+	s := pikoRoutes(&standInPiko{}, true)
+	if _, err := s.pikoCommand(context.Background(), httptest.NewRequest(http.MethodGet, "/", nil), target{local: true, piko: "ses_abc12"}); err == nil {
+		t.Fatal("piko's screen on the host with sign-in on")
 	}
 }
 

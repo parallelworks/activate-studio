@@ -1,13 +1,20 @@
 package terminal
 
-// piko in the Studio's terminal: a chat on this computer opened in a tab of
-// the panel, as `activate-studio piko -r ID` opens it in a terminal of the
-// person's own. The page sends the chat's session ID only (kind=piko,
-// session=ID), or nothing for piko's list of chats; the server finds the
-// daemon and builds pw's arguments (pwcode.Service.Terminal), so no command
-// comes from the page. It is a program on this computer, run as the
-// Studio's account, so it is a Studio of one person's only, as a shell
-// here is, and as `activate-studio piko` is.
+// piko in the Studio's terminal: a chat opened in a tab of the panel, as
+// `activate-studio piko -r ID` opens it in a terminal of the person's own.
+// The page sends the chat's session ID only (kind=piko, session=ID), or
+// nothing for piko's list of chats; the server builds pw's arguments, so no
+// command comes from the page.
+//
+// The rule to keep: piko's screen runs on the Studio's host only for a
+// Studio of one person, never where people sign in, whatever the target
+// says. piko's screen starts local programs as its own children (an editor
+// for a plan, $VISUAL or vim, from which :!sh is a shell; other agents'
+// programs; a file read by path), so on the host it is a shell as the
+// Studio's account, which sign-in on refuses to every person. A chat on a
+// cluster opens with piko's screen there instead, over the person's own
+// pw ssh (pwcode.Service.TerminalThere), where they have that shell
+// already.
 
 import (
 	"context"
@@ -20,14 +27,17 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // pikoSide is what the terminal asks of the Studio's piko service.
 type pikoSide interface {
 	TerminalCheck(id string) error
 	Terminal(ctx context.Context, id string, rest, environ []string) (pwcode.Terminal, error)
+	TerminalThere(resource, key, id string) (*exec.Cmd, bool)
 }
 
 // pikoService is the Studio's one piko service, the one its chats use, so
@@ -111,10 +121,7 @@ func (s *Routes) pikoCheck(r *http.Request, t target) error {
 	if svc == nil {
 		return platform.KbError(409, "This Studio runs no piko on this computer.")
 	}
-	where, known := s.chatAt(r, t.piko)
-	if known && where != "" {
-		return platform.KbError(409, "This chat's piko runs on "+where+", not on this computer, and the Studio's terminal opens piko on this computer only. The command below opens it in a terminal of your own.")
-	}
+	known := s.chatAt(r, t.piko).Known
 	err := svc.TerminalCheck(t.piko)
 	var te *pwcode.TerminalError
 	if !errors.As(err, &te) {
@@ -133,13 +140,62 @@ func (s *Routes) pikoCheck(r *http.Request, t target) error {
 const pikoNotInstalled = "piko is not installed on this computer. Press Install piko, beside piko in a chat's menu of what answers."
 
 // chatAt is where the viewer's chat on session id runs, from the Studio's
-// record of chats: "" for this computer, else the machine's name; known
-// false where no chat of theirs has it.
-func (s *Routes) chatAt(r *http.Request, id string) (where string, known bool) {
+// record of chats (app.PikoPlace); not known where no chat of theirs has
+// it, nor for piko's list.
+func (s *Routes) chatAt(r *http.Request, id string) app.PikoPlace {
 	if id == pwcode.ResumePick || s.a == nil || s.a.Providers.PikoChatAt == nil {
-		return "", false
+		return app.PikoPlace{}
 	}
 	return s.a.Providers.PikoChatAt(r, id)
+}
+
+// pikoPlace is t where the chat runs: on this computer as it was, or on
+// a cluster the Studio drives the chat on over pw ssh, which the terminal
+// reaches as the person (the rules of a pw target hold). A relayed chat, or
+// one on a host over plain ssh, is not opened here: the dialog's command
+// opens it in a terminal there.
+func (s *Routes) pikoPlace(r *http.Request, t target) (target, error) {
+	at := s.chatAt(r, t.piko)
+	switch {
+	case !at.Known || at.Name == "":
+		return t, nil
+	case at.Resource != "" && pwSiteRe.MatchString(at.Resource):
+		return target{site: at.Resource, label: t.label, piko: t.piko, pikoThere: true}, nil
+	}
+	return target{}, platform.KbError(409, "This chat's piko runs on "+at.Name+", and the Studio's terminal does not open it there. The command below opens it in a terminal of your own.")
+}
+
+// pikoThereAllowed is why piko on a cluster may not open in this Studio's
+// terminal: only not on Windows yet. Its screen runs there as the person,
+// with their own ACTIVATE sign-in, so sign-in on is no bar.
+func (s *Routes) pikoThereAllowed(*platform.Viewer) error {
+	if s.goos() == "windows" {
+		return standingRefusal(409, "piko in the Studio's terminal is not on Windows yet.")
+	}
+	return nil
+}
+
+// pikoThereCommand is pw ssh to the chat's cluster as the person, with a
+// terminal, running piko on the chat there with the pw, state folder and
+// flags its daemon was started with (pwcode.Service.TerminalThere). Where
+// the Studio does not know those for sure, nothing is offered and nothing
+// said (a standing refusal): the dialog's command stays.
+func (s *Routes) pikoThereCommand(t target, key string) (*exec.Cmd, error) {
+	if key == "" {
+		return nil, platform.KbError(409, "piko on "+remote.ShortName(t.site)+" opens with your own ACTIVATE sign-in. Sign in with ACTIVATE under Settings, Accounts, then try again.")
+	}
+	svc := s.pikoSide()
+	if svc == nil {
+		return nil, standingRefusal(409, "This Studio runs no piko.")
+	}
+	cmd, ok := svc.TerminalThere(t.site, key, t.piko)
+	if !ok {
+		return nil, standingRefusal(409, "The Studio does not know yet how piko on "+remote.ShortName(t.site)+" was started.")
+	}
+	if cmd.Err != nil {
+		return nil, platform.KbError(409, cmd.Err.Error())
+	}
+	return withTerm(cmd), nil
 }
 
 // pikoCommand is pw opening piko on t's chat, or piko's list of chats: the
@@ -147,6 +203,11 @@ func (s *Routes) chatAt(r *http.Request, id string) (where string, known bool) {
 // shell here has (no deployment secrets) under the daemon's own folders,
 // as pwcode.Service.Terminal gives it.
 func (s *Routes) pikoCommand(ctx context.Context, r *http.Request, t target) (*exec.Cmd, error) {
+	// The rule at the top of this file, held here too, whatever prepare
+	// decided: no piko screen on the Studio's host where people sign in.
+	if v, err := s.viewer(r); err != nil || v == nil || v.AuthEnabled || t.pikoThere {
+		return nil, standingRefusal(409, "piko's screen opens on this computer only on a Studio of one person.")
+	}
 	if err := s.pikoCheck(r, t); err != nil {
 		return nil, err
 	}

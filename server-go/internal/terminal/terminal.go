@@ -210,7 +210,14 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 		}
 	}
 	if t.piko != "" {
-		if err := s.pikoAllowed(v); err != nil {
+		if t, err = s.pikoPlace(r, t); err != nil {
+			return target{}, "", err
+		}
+		allowed := s.pikoAllowed
+		if t.pikoThere {
+			allowed = s.pikoThereAllowed
+		}
+		if err := allowed(v); err != nil {
 			return target{}, "", err
 		}
 	}
@@ -345,10 +352,14 @@ func (s *Routes) libraries(w http.ResponseWriter, r *http.Request) (any, error) 
 func (s *Routes) ready(w http.ResponseWriter, r *http.Request) (any, error) {
 	t, key, err := s.prepare(r)
 	if err == nil {
-		if t.piko != "" {
+		switch {
+		case t.pikoThere:
+			// Built, not started.
+			_, err = s.pikoThereCommand(t, key)
+		case t.piko != "":
 			// What the socket would check, starting no daemon.
 			err = s.pikoCheck(r, t)
-		} else {
+		default:
 			_, err = s.command(t, key)
 		}
 	}
@@ -379,9 +390,13 @@ type target struct {
 	// workspace is the viewer's own user workspace (pw ssh workspace),
 	// which is started before its shell opens.
 	workspace bool
-	// piko is piko on this computer (piko.go): a chat's session ID, or
+	// piko is piko on a chat (piko.go): a chat's session ID, or
 	// pwcode.ResumePick for piko's list of chats; "" for a shell.
 	piko string
+	// pikoThere: the chat runs on a cluster or the viewer's workspace, at
+	// site, which the terminal reaches as the viewer (pikoThereCommand);
+	// otherwise piko opens on this computer.
+	pikoThere bool
 }
 
 // parseTarget reads the request's connection: kind=local (the default),
@@ -520,9 +535,12 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cmd *exec.Cmd
-	if t.piko != "" {
+	switch {
+	case t.pikoThere:
+		cmd, err = s.pikoThereCommand(t, key)
+	case t.piko != "":
 		cmd, err = s.pikoCommand(r.Context(), r, t)
-	} else {
+	default:
 		cmd, err = s.command(t, key)
 	}
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -181,21 +182,27 @@ func (m *Module) ownChats(r *http.Request) map[string]*conversations.Conversatio
 	return out
 }
 
-// pikoChatAt is where the viewer's chat on piko session id runs: "" for
-// this computer, else the machine's name (app.Providers.PikoChatAt).
-func (m *Module) pikoChatAt(r *http.Request, id string) (where string, known bool) {
+// pikoChatAt is where the viewer's chat on piko session id runs, for the
+// Studio's terminal (app.PikoPlace). A chat on a cluster the Studio drives
+// over pw ssh is reached by its site. A relayed chat's daemon is the one
+// the platform's agent started there, whose pw and state folder the Studio
+// does not know, and a host over plain ssh is not reached as the person:
+// both are named only.
+func (m *Module) pikoChatAt(r *http.Request, id string) app.PikoPlace {
 	c := m.ownChats(r)[id]
 	if c == nil {
-		return "", false
+		return app.PikoPlace{}
 	}
 	l := c.PWCode
 	switch {
 	case l.Relay:
-		return firstNonEmpty(l.MachineName, strings.TrimPrefix(l.Site, "relay:")), true
+		return app.PikoPlace{Known: true, Name: firstNonEmpty(l.MachineName, strings.TrimPrefix(l.Site, "relay:"))}
 	case l.Site == "" || l.Site == agentsites.Local:
-		return "", true
+		return app.PikoPlace{Known: true}
+	case remote.IsSSH(l.Site):
+		return app.PikoPlace{Known: true, Name: firstNonEmpty(l.MachineName, remote.ShortName(l.Site))}
 	}
-	return firstNonEmpty(l.MachineName, remote.ShortName(l.Site)), true
+	return app.PikoPlace{Known: true, Name: firstNonEmpty(l.MachineName, remote.ShortName(l.Site)), Resource: l.Site}
 }
 
 // CodePageLink is the address of a pw code session on the Studio's Code
