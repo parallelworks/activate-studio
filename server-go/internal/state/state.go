@@ -735,3 +735,17 @@ func (d Dir) Reconcile(version string, log func(string)) (Reconciled, error) {
 	log(fmt.Sprintf("state: format %d is newer than this version reads; the snapshot taken %s (before %s changed to %s) was put back", have, snap.At, snap.From, to))
 	return Restored, nil
 }
+
+// FirstStart: the folder holds neither the marker nor settings.json, so no
+// Studio has started on it (every Go version since v1.189 writes the marker
+// at its start) and no setting was ever saved there. It is read before
+// Reconcile, which writes the marker. Anything but a missing file counts
+// as a folder used before.
+func (d Dir) FirstStart() bool {
+	for _, f := range []string{MarkerName, "settings.json"} {
+		if _, err := os.Lstat(filepath.Join(d.Base, f)); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}

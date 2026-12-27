@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -125,15 +126,49 @@ func headersFor(s Server, session string) http.Header {
 	h := http.Header{}
 	h.Set("Content-Type", "application/json")
 	h.Set("Accept", "application/json, text/event-stream")
-	if s.Header != "" {
-		if i := strings.Index(s.Header, ":"); i > 0 {
-			h.Set(jsval.Trim(s.Header[:i]), jsval.Trim(s.Header[i+1:]))
-		}
+	if name, value := ownHeader(s); name != "" {
+		h.Set(name, value)
 	}
 	if session != "" {
 		h.Set("Mcp-Session-Id", session)
 	}
 	return h
+}
+
+// client is c.HTTP with the header set for s kept where s is: a redirect
+// goes on with it only to s's own scheme, host and port, or from http on
+// port 80 to https on port 443 of its host (netx.KeepsCredential), and
+// without it anywhere else. net/http drops Authorization and Cookie for
+// another host name only, and any other header never.
+func (c *Client) client(s Server) *http.Client {
+	hc := *c.HTTP
+	name, value := ownHeader(s)
+	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if name != "" && !netx.KeepsCredential(via[0].URL.String(), req.URL.String()) {
+			// net/http hands every hop the first request's slices.
+			vv := slices.DeleteFunc(slices.Clone(req.Header[name]), func(v string) bool { return v == value })
+			if len(vv) == 0 {
+				delete(req.Header, name)
+			} else {
+				req.Header[name] = vv
+			}
+		}
+		return nil
+	}
+	return &hc
+}
+
+// ownHeader is the header set for s as headersFor sends it: its canonical
+// name and value, or "" where there is none.
+func ownHeader(s Server) (string, string) {
+	i := strings.Index(s.Header, ":")
+	if i <= 0 {
+		return "", ""
+	}
+	return http.CanonicalHeaderKey(jsval.Trim(s.Header[:i])), jsval.Trim(s.Header[i+1:])
 }
 
 type statusError struct{ msg string }
@@ -151,7 +186,7 @@ func (c *Client) rpc(ctx context.Context, s Server, method string, params any, s
 		return nil, session, err
 	}
 	req.Header = headersFor(s, session)
-	res, err := c.HTTP.Do(req)
+	res, err := c.client(s).Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, session, &timeoutError{err}

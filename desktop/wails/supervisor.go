@@ -349,8 +349,11 @@ func (s *Supervisor) logFile() string { return filepath.Join(s.DataDir, "logs", 
 var keepAliveFirst, keepAliveMost = 2 * time.Second, time.Minute
 
 // logLine adds one of the shell's lines to the server's log.
-func (s *Supervisor) logLine(msg string) {
-	f, err := os.OpenFile(s.logFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+func (s *Supervisor) logLine(msg string) { shellLog(s.DataDir, msg) }
+
+// shellLog adds one of the shell's lines to the server's log in dataDir.
+func shellLog(dataDir, msg string) {
+	f, err := os.OpenFile(filepath.Join(dataDir, "logs", "studio.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return
 	}

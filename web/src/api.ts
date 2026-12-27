@@ -1644,6 +1644,9 @@ export interface UpdatesStatus {
   versions?: UpdateVersion[]
   /** On Stable while running a newer Preview: the newest Stable to go back to. */
   moveToStable?: { version: string } | null
+  /** Preview was saved at the Studio's first start, from a Preview build,
+   *  and the updates policy has not been saved since. */
+  channelFromInstall?: boolean
   stateFormat?: number
   snapshots?: StateSnapshot[]
 }

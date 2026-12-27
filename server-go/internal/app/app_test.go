@@ -368,3 +368,25 @@ func TestWhatTheFoldersWaitFor(t *testing.T) {
 		t.Errorf("after: %v", a.FolderWait())
 	}
 }
+
+// A job a module starts as it registers, before the server's start, ends
+// at the stop as one started after it does. Such jobs had the App's first
+// context, which never ends, and every stop waited out its limit for them.
+func TestAJobStartedBeforeTheStartEndsAtTheStop(t *testing.T) {
+	a := testApp(t, nil, nil)
+	ended := make(chan struct{})
+	a.Go("early", func(ctx context.Context) { <-ctx.Done(); close(ended) })
+	ctx, cancel := context.WithCancel(context.Background())
+	a.Start(ctx)
+	select {
+	case <-ended:
+		t.Fatal("the job ended at the start")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the job started before the start did not end at the stop")
+	}
+}

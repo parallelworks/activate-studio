@@ -5,11 +5,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 )
 
 // SameOrigin is whether the address addr is at origin: both parse as http
@@ -17,44 +16,8 @@ import (
 // schemes, host names (lower case, without a trailing dot) and ports (the
 // scheme's own where none is given) are the same. An empty or unparsable
 // origin matches nothing. It is the one test for whether a key of the
-// platform goes to an address: no prefix of a string is.
-func SameOrigin(addr, origin string) bool {
-	a, ok := originOf(addr)
-	if !ok {
-		return false
-	}
-	o, ok := originOf(origin)
-	return ok && a == o
-}
-
-type originParts struct{ scheme, host, port string }
-
-func originOf(raw string) (originParts, bool) {
-	if strings.TrimSpace(raw) == "" {
-		return originParts{}, false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Opaque != "" {
-		return originParts{}, false
-	}
-	o := originParts{scheme: strings.ToLower(u.Scheme), host: strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), port: u.Port()}
-	if o.host == "" {
-		return originParts{}, false
-	}
-	switch o.scheme {
-	case "https":
-		if o.port == "" {
-			o.port = "443"
-		}
-	case "http":
-		if o.port == "" {
-			o.port = "80"
-		}
-	default:
-		return originParts{}, false
-	}
-	return o, true
-}
+// platform goes to an address: no prefix of a string is (netx.SameOrigin).
+func SameOrigin(addr, origin string) bool { return netx.SameOrigin(addr, origin) }
 
 // KeyOnlyTo is an http.Client's CheckRedirect that takes the Authorization
 // header off each redirect to an address not at origin (SameOrigin), and

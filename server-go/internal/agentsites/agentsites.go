@@ -164,21 +164,10 @@ func (s *Sites) clientToRead(ctx context.Context, site, key string, authEnabled 
 	return s.Daemon.RemoteIfRunning(c.Site(), key), nil
 }
 
+// platformHost is the Studio's platform as pw's --platform-host names it
+// (platform.CLIHost), or "".
 func (s *Sites) platformHost() string {
-	g := s.P.GatewayBase()
-	if i := strings.Index(g, "://"); i >= 0 {
-		g = g[i+3:]
-	}
-	if i := strings.IndexAny(g, "/?#"); i >= 0 {
-		g = g[:i]
-	}
-	if i := strings.LastIndex(g, "@"); i >= 0 {
-		g = g[i+1:]
-	}
-	if h, _, ok := strings.Cut(g, ":"); ok {
-		g = h
-	}
-	return strings.ToLower(g)
+	return platform.CLIHost(s.P.GatewayBase())
 }
 
 // pwWithKey runs the CLI as the viewer: 90 s, 8 MiB, PW_API_KEY=key; a

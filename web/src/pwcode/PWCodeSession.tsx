@@ -89,6 +89,7 @@ import { endpointOf, EndpointStopNotice, fixedOf, saidByStop, sessionKey, useEnd
 import { goneReplyOf, ModelGoneNotice } from './ModelGoneNotice'
 import { replyModelsOf } from './modelGone'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
+import { useNewestState } from './newestState'
 import { useKeptWords, withKeptWords } from './keptWords'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
 import { askPiko, pikoGoneImages, pikoSaid, usePikoSaid, whileSending } from './pikoGoneMark'
@@ -341,7 +342,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   useEffect(() => onPolicyChanged(() => recheckMachine()), [recheckMachine])
 
   const goalNotice = useGoalNotice()
-  const conversation = usePwCodeConversation({
+  const pkgConversation = usePwCodeConversation({
     api: pwCode,
     machine,
     sessionId,
@@ -354,15 +355,21 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     onMoved: noop,
     goalNotice,
   })
-  const { liveState, transcript, messages, streaming, queued, notice, dismissNotice, showError, addDirs, allowedDirs } = conversation
   // The words of a reply piko takes back to try its model again stay on
   // screen while it tries (keptWords.ts).
-  const keptWords = useKeptWords(conversation.onEvent)
+  const keptWords = useKeptWords(pkgConversation.onEvent)
   // A turn stopped before piko's first word: the chat keeps its message,
   // which then stays there and not in the box (stoppedTurns.ts).
   const [stop, setStop] = useState<StopNote | null>(null)
   const clearStop = useCallback(() => setStop(null), [])
-  const onFeed = useStopSeen(keptWords.onEvent, messages, setStop)
+  const stopSeen = useStopSeen(keptWords.onEvent, pkgConversation.messages, setStop)
+  // The mode, model and effort shown are the newer of the feed's newest
+  // state and the session as read (newestState.ts).
+  const newest = useNewestState(machine, sessionId, pkgConversation.liveState, detail, stopSeen)
+  const onFeed = newest.onEvent
+  const conversation = useMemo(() => newest.live === pkgConversation.liveState ? pkgConversation : { ...pkgConversation, liveState: newest.live },
+    [pkgConversation, newest.live])
+  const { liveState, transcript, messages, streaming, queued, notice, dismissNotice, showError, addDirs, allowedDirs } = conversation
 
   const imageNumbers = useRef(0)
   // A subagent's composer closes whenever another conversation is in view.
