@@ -8,7 +8,7 @@ import ReactDOM from 'react-dom/client'
 import { UIProvider, preloadMarkdown } from '@parallelworks/ui'
 import { useRunFile } from './runFile'
 import App from './App'
-import { rememberHashChanges, restoreLastHash } from './lastLocation'
+import { rememberHashChanges, restoreLastHash, takeReopenPlace } from './lastLocation'
 import { applyRememberedFavicon, applyRememberedNavWidth } from './config'
 import { fitToVisualViewport, keepShellInPlace, settleAfterKeyboard } from './shellScroll'
 import { installClipboardFallback, installPastedPictures } from './clipboard'
@@ -50,6 +50,7 @@ registerShellWorker()
 catchPartLoads()
 
 // Before the first render: components read the hash while initializing.
+takeReopenPlace()
 restoreLastHash()
 rememberHashChanges()
 applyRememberedFavicon()

@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/desktop/wails/reopenplace"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -203,7 +204,7 @@ func (t *SelfTest) watchReopen() {
 		if _, err := os.Stat(f); err == nil {
 			_ = os.Remove(f)
 			t.logf("relaunch asked for")
-			t.app.relaunch()
+			t.app.relaunch(reopenplace.Place{})
 			return
 		}
 		// A script for the page, from a check that drives it (the window

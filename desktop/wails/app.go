@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/parallelworks/activate-studio/desktop/wails/reopenplace"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -107,6 +108,9 @@ type App struct {
 	// unsaved: the page's file editor holds text not saved, as the page
 	// last said (Bridge.Unsaved).
 	unsaved atomic.Bool
+	// place: where the window that reopened this one was (package reopenplace),
+	// for the start page's first open of the Studio.
+	place reopenplace.Place
 }
 
 func NewApp(cfg Config) *App {
@@ -341,6 +345,12 @@ func (a *App) State() ShellState {
 	defer a.mu.Unlock()
 	s := a.state
 	s.StudioURL = a.studioURL()
+	// The start page opens the Studio at StudioURL once it is ready: the
+	// first time, where the window that reopened this one was.
+	if s.Phase == "ready" && a.place.Place != "" {
+		s.StudioURL += a.place.Hash()
+		a.place = reopenplace.Place{}
+	}
 	return s
 }
 
@@ -432,28 +442,13 @@ func (a *App) retry() {
 	a.sup.Retry()
 }
 
-func (a *App) relaunch() {
+func (a *App) relaunch(place reopenplace.Place) {
 	// After the reply has reached the page.
 	go func() {
 		time.Sleep(300 * time.Millisecond)
-		// An update that changed this window's own program, or one that
-		// replaces the whole app (relaunchAsked): open the new one
-		// (reopen.go). Otherwise only the server starts again.
-		if a.cfg.Bundle != "" {
-			// macOS: the bundle is opened again once this process has
-			// ended, which starts the copy the update put in place.
-			if a.reopenBundle() {
-				wruntime.Quit(a.ctx)
-				return
-			}
-		} else if a.shellChanged() || a.relaunchAsked() {
-			reopened := false
-			a.whileStopping(stopReopen, func() { reopened = a.reopen(a.inst) })
-			if reopened {
-				a.sup.Stop()
-				wruntime.Quit(a.ctx)
-				return
-			}
+		if a.reopenAt(place) {
+			wruntime.Quit(a.ctx)
+			return
 		}
 		a.whileStopping(stopRestart, func() { a.sup.Restart("relaunch") })
 	}()
@@ -524,6 +519,41 @@ func (a *App) showStartHere() { a.execJS(startHereScript(a.cfg.StartOrigin + "/_
 // startHereScript is shell/starthere.js for the start page at u.
 func startHereScript(u string) string {
 	return strings.Replace(startHereJS, "__STUDIO_START__", jsString(u), 1)
+}
+
+// reopenAt opens the window again as a new program where an update changed
+// this window's own program, or replaces the whole app (relaunchAsked), and
+// keeps place for it (package reopenplace); true when this one is to quit. Where
+// only the server starts again, or the new program could not be started,
+// nothing is kept: the page reloads with its place as it is.
+func (a *App) reopenAt(place reopenplace.Place) bool {
+	reopen := func() bool { return false }
+	switch {
+	case a.cfg.Bundle != "":
+		// macOS: the bundle is opened again once this process has ended,
+		// which starts the copy the update put in place.
+		reopen = a.reopenBundle
+	case a.shellChanged() || a.relaunchAsked():
+		reopen = func() bool {
+			reopened := false
+			a.whileStopping(stopReopen, func() { reopened = a.reopen(a.inst) })
+			if !reopened {
+				return false
+			}
+			a.sup.Stop()
+			return true
+		}
+	default:
+		return false
+	}
+	kept := reopenplace.Keep(a.cfg.DataDir, place)
+	if reopen() {
+		return true
+	}
+	if kept {
+		reopenplace.Drop(a.cfg.DataDir)
+	}
+	return false
 }
 
 // followTo: the server is restarting on port; open hash there once it

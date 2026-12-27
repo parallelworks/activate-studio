@@ -84,6 +84,55 @@ export function restoreLastHash(): void {
   } catch { /* storage unavailable, or a hash we cannot restore */ }
 }
 
+/** A place the app's window keeps across Reopen: a chat, or a file or item
+ *  open in a library, or the library page, as the window takes it
+ *  (desktop/wails/reopenplace); '' for any other hash. */
+const PLACE = /^#(?:chat=[A-Za-z0-9_-]{1,128}|open=[A-Za-z0-9._~%/:&=+,-]+|view=library[A-Za-z0-9._~%/:&=?+,-]*)$/
+export function reopenPlaceOf(hash: string): string {
+  return hash.length <= 2048 && PLACE.test(hash) ? hash : ''
+}
+
+/**
+ * The window that opened again after Reopen opens the Studio at
+ * #reopen=<place>&by=<person>. Before the first render, as restoreLastHash:
+ * the address is left bare, and the place is put back as a refresh's is,
+ * for the same person only. A chat is opened once the Studio says this
+ * person has it, and until then, or where it does not (deleted since, or
+ * one this person cannot see), New chat shows, with nothing said.
+ */
+export function takeReopenPlace(): void {
+  const m = /^#reopen=([^&]*)&by=([^&]*)$/.exec(location.hash)
+  if (!m) return
+  let place = '', by = ''
+  try {
+    place = decodeURIComponent(m[1].replace(/\+/g, ' '))
+    by = decodeURIComponent(m[2].replace(/\+/g, ' '))
+  } catch { /* not one the window wrote */ }
+  try { history.replaceState(null, '', location.pathname + location.search) } catch { return }
+  if (!reopenPlaceOf(place)) return
+  // Someone else was signed in on this browser since.
+  const now = recordedPerson()
+  if (now !== null && now !== by) return
+  const chat = /^#chat=(.+)$/.exec(place)?.[1]
+  if (!chat) {
+    try {
+      store()?.setItem(KEY, place)
+      if (by) store()?.setItem(BY, by)
+      else store()?.removeItem(BY)
+    } catch { /* storage unavailable */ }
+    return
+  }
+  const start = '#view=chat'
+  try { history.replaceState(null, '', location.pathname + location.search + start) } catch { return }
+  void fetch(`/api/chat/conversations/${encodeURIComponent(chat)}`).then(r => {
+    // Gone, or the person moved on before it answered.
+    if (!r.ok || location.hash !== start) return
+    const from = location.href
+    history.replaceState(null, '', location.pathname + location.search + place)
+    window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: from, newURL: location.href }))
+  }).catch(() => { /* New chat stays */ })
+}
+
 export function rememberHashChanges(): void {
   // Not a link to an item: what it opened is what to come back to.
   const save = () => { if (!itemInAddress({ search: '', hash: location.hash })) rememberHash(location.hash) }

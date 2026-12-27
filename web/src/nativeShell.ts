@@ -7,6 +7,9 @@
  * handler, and the page uses its own ways.
  */
 
+import { pagePerson } from './keptByPerson'
+import { reopenPlaceOf } from './lastLocation'
+
 interface ShellHandler { postMessage(message: unknown): Promise<unknown> }
 
 function handler(): ShellHandler | null {
@@ -85,12 +88,14 @@ export function tellUnsaved(held: boolean): void {
 /** Asks the app's window to quit and open again, which runs the copy of the
  *  app an update put in place. False outside the app's window, and in a
  *  window from before the app could do this, which has to be reopened by
- *  hand. */
+ *  hand. The window that opens again opens at the chat or library place
+ *  this page shows, for the person it shows it to (lastLocation.ts); a
+ *  window from before that opens as it did. */
 export async function reopenApp(): Promise<boolean> {
   const h = handler()
   if (!h) return false
   try {
-    return (await h.postMessage({ action: 'relaunch' })) === true
+    return (await h.postMessage({ action: 'relaunch', place: reopenPlaceOf(location.hash), by: pagePerson() ?? '' })) === true
   } catch { return false }
 }
 
