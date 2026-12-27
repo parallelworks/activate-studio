@@ -28,6 +28,10 @@
 # distribution, started under Xvfb, checked (the Studio draws, a search finds
 # a document), quit, and uninstalled (desktop/linux/test_install.sh).
 #
+# A pull request that changes the window shell's code, its build script or
+# this workflow runs the shell job alone (about 2.5 minutes on two runners
+# side by side): go vet, go test and the build of both variants in their own
+# images. No pull request builds the payload.
 #
 # Nothing publishes unless a run is started by hand with the release input,
 # as for mac-app: the archive is otherwise a workflow artifact for 30 days.
@@ -57,6 +61,13 @@ on:
       - deploy/common/**
       - desktop/linux/build_shell.sh
       - desktop/wails/**
+      - .github/workflows/linux-app.yml
+  # The shell job alone; every other job is left out of a pull request.
+  pull_request:
+    paths:
+      - desktop/linux/build_shell.sh
+      - desktop/wails/**
+      - deploy/linux/ci_mirrors.sh
       - .github/workflows/linux-app.yml
   workflow_dispatch:
     inputs:
@@ -97,6 +108,7 @@ jobs:
   # an earlier run's build of the same key, else built in a Rocky 8
   # container. They do not depend on each other, so they build side by side.
   native:
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -273,8 +285,9 @@ jobs:
   # The payload: the Go server and web app built here, the two archives
   # above and the window shells, put together and checked.
   app:
-    # A push to main only fills the cache (native, shell).
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    # A push to main only fills the cache (native, shell); a pull request
+    # only builds and tests the shell.
+    if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     needs: [native, shell]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
