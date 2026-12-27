@@ -316,7 +316,7 @@ Where the session runs shows over the message box: the machine and the folder. C
 
 - **The machine** starts at the one you chose last, else the Studio's own, marked **(this Studio)**. A mark beside each says whether piko there has the Studio's tools.
 - **The folder** starts at your library's folder, or `~/studio-chat`. **Your libraries**, at the top of the list, has the folders of your libraries on that machine. Any folder your account can read will do.
-- **The model** is under the box, starting with the one you chose last.
+- **The model** is under the box, starting with the one you chose last. The list is piko's own, so an endpoint you set up in piko before the Studio is in it; where piko lists just one model, it is chosen for you.
 - **The permission mode**, beside the effort, says what piko may do: **Read only**, **Plan**, **Accept edits**, **Auto** or **Bypass permissions**. A chat starts at **Auto**, or at the widest mode the machine allows below it. The list offers only that, once piko has said it. Where **Plan** is greyed out, type `/plan`.
 - **Plan**, picked before the first message, starts the session planning: piko changes nothing until you approve its plan.
 - **A mode you pick** stays, even if piko is slow to answer for a moment. Only **Bypass permissions** waits for piko to allow it; without that, the chat starts as if nothing was picked.

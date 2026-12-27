@@ -16,13 +16,13 @@ import {
 import { useEffectiveTheme } from '../theme'
 import { SlashPalette } from '../components/SlashPalette'
 import { ComposerEngineSlot, useAnsweredByPWCode } from '../pwcode/NewChatModel'
-import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwCodeOwnModel, useHeldModelCount, useModelHeld } from '../pwcode/ownModel'
+import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwCodeOwnModel, useHeldModelCount, useModelHeld, usePikoListedCount } from '../pwcode/ownModel'
 import { takeHanded, onFirstMessage } from '../pwcode/firstMessage'
 import { NewChatTargetSlot } from '../pwcode/NewChatTarget'
 import { dropLibraryStart, onStart, startOf } from '../pwcode/newChatStart'
 import { assistantClosed, closedSaid, LEFT_OUT, NO_LIBRARY, noLibrary, sharedLeftOut } from '../assistantFolders'
 import { CHAT_HERE_EVENT } from '../pwcode/chatHere'
-import { setNewChatEngine } from '../chatEngine'
+import { answersNow, setNewChatEngine, useEngine } from '../chatEngine'
 import { MentionPalette } from '../components/MentionPalette'
 import { MentionLinks } from '../components/MentionLinks'
 import { breakable } from '../components/breakable'
@@ -693,8 +693,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // Signed in and only a model missing, with models to choose: the empty
   // state's button opens the picker in the box, not Accounts.
   const heldCount = useHeldModelCount()
+  // piko's own count, where its picker has read it: an endpoint set in
+  // piko itself is one to choose, whatever the Studio assistant lists.
+  const pikoCount = usePikoListedCount()
+  // piko answers the open chat: the Studio assistant's listing, and its
+  // want of a model, are not this chat's.
+  const engineNow = useEngine(activeId)
+  const pikoAnswers = !!engineNow.info?.pwcode && answersNow(engineNow) === 'pwcode'
   const pwSignInFirst = useSignInFirst()
-  const choose = held && heldCount !== 0
+  const choose = held && (pikoCount >= 0 ? pikoCount !== 0 : heldCount !== 0)
   const keptSessions = useKeptSessions(activeId, pw)
   // The chat open now, read as a thread goes (session/carryComposer.ts).
   const openRef = useRef(activeId)
@@ -894,7 +901,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           onKeyDownCapture={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.target instanceof HTMLTextAreaElement) keepUnsent(e) }}
           onClickCapture={e => { if ((e.target as Element).closest?.('button')?.getAttribute('aria-label')?.startsWith('Send message')) keepUnsent(e) }}>
           {signedOut && !showAttachments && !showManage && <SignInToChat place={place} saidBelow={!activeId} />}
-          {credNote && !signedOut && (
+          {credNote && !signedOut && !(pikoAnswers && credNote === errorNote.current) && (
             <CredBanner note={credNote} onDismiss={dismissNote} row={signInFirst || stopped ? 'activate' : undefined} stopped={stopped}
               saidBelow={!!noCredential && !held && !activeId && !showAttachments && !showManage} />
           )}

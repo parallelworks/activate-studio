@@ -67,6 +67,21 @@ export function holdModels(models: ModelsList['models']): boolean {
  *  before they are known. */
 export function useHeldModelCount(): number { return useSyncExternalStore(onHeld, () => heldList?.length ?? -1) }
 
+// How many models piko itself lists for the open new chat: the picker's
+// (NewChatModel), ACTIVATE's that piko runs and its own list's; -1 where no
+// picker is open or they are not read yet.
+let pikoListed = -1
+
+/** Says how many models piko lists for the new chat's picker. */
+export function setPikoListed(n: number): void {
+  if (pikoListed === n) return
+  pikoListed = n
+  for (const l of [...listeners]) l()
+}
+
+/** How many models piko lists for the open new chat, -1 before it is known. */
+export function usePikoListedCount(): number { return useSyncExternalStore(onHeld, () => pikoListed) }
+
 /** What the no-model empty state says where pw code lists no model to
  *  choose: then Accounts is where one is added. */
 export const HELD_NONE_SAY = 'piko lists no model for you. Add one under Settings, Accounts.'
