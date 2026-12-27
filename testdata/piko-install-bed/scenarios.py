@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # The names of the feature, in one place (briefs/piko-install-bed.md).
@@ -929,12 +930,72 @@ def case_stall():
     no_leftovers("7. a cancelled download", "new")
 
 
+# A key made up for the run, in the form the platform gives (pwt_, its
+# host in base64url, a dot, a secret): pw signs in with it, and the bed's
+# platform answers it as the account's (platform.py, SIGNIN_FILE).
+SIGNIN_KEY = "pwt_" + base64.urlsafe_b64encode(b"platform.bed:8443").decode().rstrip("=") + ".bed" + "0" * 24
+
+
+def case_signed_endpoint_after():
+    """297: signed in with ACTIVATE, piko installed, and an endpoint added
+    after it. Settings, piko gives it to piko with one button, which makes
+    the request the install dialog makes and leaves what answers chats as
+    it is; a turn on ACTIVATE's model before, one on the endpoint's after."""
+    piko_on_here()
+    watch = CmdlineWatch()
+    code, seen, last = install(use_endpoint=False)
+    check("piko is installed with no endpoint", last.get("phase") == "done", (seen, last))
+    code, out = sh(f"printf '%s\\n' {shlex.quote(SIGNIN_KEY)} | PW_PLATFORM_HOST=platform.bed:8443 {HOME}/.local/bin/pw auth --with-api-key", user=RUNNER)
+    check("pw is signed in to the bed's platform with the run's made-up key", code == 0 and "Authenticated as" in out, out[-300:], "main")
+    code, o = offer(refresh=True)
+    check("the offer is ready, with ACTIVATE through pw's sign-in", o.get("state") == "ready" and o.get("signIn") == "pw", o)
+    code, js, text = api("GET", "/api/chat/models?refresh=1")
+    check("ACTIVATE's model is in the chat's list (bed:bed/bed-activate)", code == 200 and "bed:bed/bed-activate" in text, text[:300], "main")
+
+    def completions(log):
+        _, out = sh(f"grep -c chat/completions {log} || true")
+        return int(out.strip() or 0)
+
+    out = chat(TASK, "bed:bed/bed-activate")
+    _, notes = sh(f"cat {HOME}/library/notes.txt")
+    check("a piko turn on ACTIVATE's model edits notes.txt", "NEWWORD" in notes and "Done. notes.txt said" in out, out[-300:])
+    check("and its answers came from the platform", completions("/run/bed/platform.log") > 0, "", "main")
+    sh(f"printf 'first line OLDWORD here\\nsecond line\\n' > {HOME}/library/notes.txt", user=RUNNER)
+
+    seed_endpoint()
+    code, js, _ = api("GET", R["endpoints"])
+    studio = (js or {}).get("studio") or {}
+    check("the endpoint added after is the Studio's, which piko can take", studio.get("host") == "models.bed:8101" and studio.get("carries") is True and not studio.get("handed"), studio)
+    engine = lambda: {k: v for k, v in (api("GET", "/api/chat/engine")[1] or {}).items() if k in ("setting", "current", "model", "lastModel")}
+    before, at_platform = engine(), completions("/run/bed/platform.log")
+    walk("give-endpoint")
+    def writes(name):
+        f = os.path.join(RUN, name)
+        return [l.split(" ")[0] + " " + urllib.parse.urlparse(l.split(" ", 1)[1].strip()).path for l in open(f)] if os.path.exists(f) else []
+    check("Give it to piko made one request of piko's, the install dialog's (POST /api/piko/install)", writes("walk-piko-writes.txt") == ["POST " + R["install"]], writes("walk-piko-writes.txt"))
+    changed = [w for w in writes("walk-writes.txt") if re.search(r" /api/(chat/engine|chat/conversations|settings|me/)", w)]
+    check("and none to what answers chats, a chat or a setting", changed == [], changed)
+    _, js, _ = api("GET", R["install"])
+    check("which ran to its end", (js or {}).get("phase") == "done", js)
+    after = engine()
+    check("what answers chats is as it was (GET /api/chat/engine)", after == before, f"{before} then {after}")
+    endpoint_in_piko()
+    code, js, text = api("GET", R["models"])
+    check("piko's models now hold the endpoint's (bed-coder)", "bed-coder" in text, text[:300])
+
+    walk("chat-endpoint")
+    _, notes = sh(f"cat {HOME}/library/notes.txt")
+    check("the piko turn on the endpoint's model edited notes.txt", "NEWWORD" in notes, notes)
+    check("and the platform answered none of it", completions("/run/bed/platform.log") == at_platform, "")
+    token_nowhere(watch)
+
 CASES = {
     "install-endpoint": case_install_endpoint, "install-no-endpoint": case_install_no_endpoint, "install-settings": case_install_settings,
     "pw-there": case_pw_there, "update-remove": case_update_remove, "endpoints": case_endpoints,
     "shared": case_shared, "offer-off": case_offer_off, "broken-platform": case_broken, "release-key": case_release_key, "looks": case_looks,
     "other-site": case_other_site, "login-files": case_login_files, "other-shell": case_other_shell, "ticks": case_ticks,
     "new-release": case_new_release, "too-old": case_too_old, "stall": case_stall,
+    "signed-endpoint-after": case_signed_endpoint_after,
 }
 
 if __name__ == "__main__":
@@ -954,6 +1015,9 @@ if __name__ == "__main__":
             if envline:
                 open(os.path.join(RUN, "extra.env"), "a").write(envline.format(u=u) + "\n")
         extra = {"7a": "AI_ENABLED=0", "7b": "STUDIO_PIKO_OFFER=off"}.get(v)
+        if os.environ.get("CASE") == "signed-endpoint-after":
+            # The bed's platform answers this key as pat's (platform.py).
+            open(os.path.join(RUN, "activate-signin"), "w").write(f"{SIGNIN_KEY} {u}\n")
         if os.environ.get("CASE") == "release-key":
             # Every name a key might be given by, all of them the run's.
             k = open(os.path.join(RUN, "trust.b64")).read().strip()

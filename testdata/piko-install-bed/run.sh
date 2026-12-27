@@ -12,7 +12,7 @@
 #   CASE     install-endpoint, install-settings, install-no-endpoint,
 #            pw-there, update-remove,
 #            endpoints, shared, offer-off, broken-platform, release-key,
-#            looks (default
+#            looks, signed-endpoint-after (default
 #            all); pw-there:3b runs one variant
 # Environment:
 #   PW_CACHE=DIR   a folder for each release the platform served,
@@ -143,7 +143,7 @@ if [ -n "${TRUST_X:-}" ]; then
 fi
 
 # The cases: CASE[:VARIANT], each in every engine.
-all="install-endpoint install-settings install-no-endpoint pw-there:3a pw-there:3b pw-there:3c pw-there:3d update-remove endpoints shared offer-off:7a offer-off:7b offer-off:7c broken-platform broken-platform:8p release-key looks other-site login-files:profile login-files:bash_login other-shell:tcsh other-shell:ksh other-shell:zdotdir ticks:pathfail ticks:otherpiko new-release too-old stall"
+all="install-endpoint install-settings install-no-endpoint pw-there:3a pw-there:3b pw-there:3c pw-there:3d update-remove endpoints shared offer-off:7a offer-off:7b offer-off:7c broken-platform broken-platform:8p release-key looks other-site login-files:profile login-files:bash_login other-shell:tcsh other-shell:ksh other-shell:zdotdir ticks:pathfail ticks:otherpiko new-release too-old stall signed-endpoint-after"
 [ $# -gt 0 ] || set -- $all
 units=()
 for c in "$@"; do

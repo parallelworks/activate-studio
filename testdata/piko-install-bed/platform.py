@@ -13,6 +13,17 @@ and update pw with piko, and to sign pw in with a code:
                                      a device-code issuer that shows the code
                                      BEDC-0DE1 and never approves it
 
+With the file SIGNIN_FILE ("<key> <account>", a key made up for the run;
+the case signed-endpoint-after writes it), a request with that key (a
+bearer, or Basic as pw sends it) is the account's, as a signed-in pw and
+the Studio ask: who it is (GET /api/auth/whoami, and its organization),
+its sessions (none), ACTIVATE's one model (bed:bed/bed-activate, GET
+/api/openai/v1/models) and its answers (POST
+/api/openai/v1/chat/completions), which the bed's tools model gives
+(MODEL_UPSTREAM, with the run's model token). Any other request with the
+key answers {}. Without the file, or with another key, nothing of this is
+served: no sign-in is real.
+
 Which release it serves, and what goes wrong, is the file MODE_FILE, read at
 each request: "<release> [fault]", such as "v8.3.0" or "v8.4.0 half". The
 releases are folders of RELEASES (the one served, named in RELEASES/served,
@@ -35,18 +46,25 @@ Every request is logged as a JSON line to LOG.
 
 Usage: platform.py ADDR:PORT CERT KEY RELEASES MODE_FILE LOG [REDIRECT_PORT]
 """
+import base64
 import json
 import os
 import ssl
 import sys
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ADDR, CERT, KEY, RELEASES, MODE_FILE, LOG = sys.argv[1:7]
 REDIRECT_PORT = int(sys.argv[7]) if len(sys.argv) > 7 else 8444
 SERVED = open(os.path.join(RELEASES, "served")).read().strip()
 SLOW = int(os.environ.get("SLOW", "400"))
+SIGNIN_FILE = os.environ.get("SIGNIN_FILE", "/run/bed/activate-signin")
+MODEL_UPSTREAM = os.environ.get("MODEL_UPSTREAM", "https://models.bed:8101/v1")
+MODEL_TOKEN_FILE = os.environ.get("MODEL_TOKEN_FILE", "/run/bed/model-token")
+# The platform names a model owner:provider/model-name, as piko asks.
+ACTIVATE_MODEL, UPSTREAM_MODEL = "bed:bed/bed-activate", "bed-coder"
 lock = threading.Lock()
 
 
@@ -56,6 +74,15 @@ def mode():
     except OSError:
         parts = []
     return (parts[0] if parts else SERVED), (parts[1] if len(parts) > 1 else "")
+
+
+def signin():
+    """The made-up key and its account, or (None, None)."""
+    try:
+        key, account = open(SIGNIN_FILE).read().split()[:2]
+        return key, account
+    except (OSError, ValueError):
+        return None, None
 
 
 def log(rec):
@@ -90,7 +117,7 @@ class H(BaseHTTPRequestHandler):
         rel, fault = mode()
         path = self.path.split("?")[0]
         log({"t": time.time(), "method": self.command, "host": self.headers.get("Host", ""), "path": self.path, "release": rel, "fault": fault,
-             "via": self.headers.get("Via", ""), "ua": self.headers.get("User-Agent", ""), "accept": self.headers.get("Accept-Encoding", "")})
+             "via": self.headers.get("Via", ""), "ua": self.headers.get("User-Agent", ""), "accept": self.headers.get("Accept-Encoding", ""), "auth": self.auth_kind()})
         if fault == "down":
             return self.send_obj(503, {"error": "down"})
         d = os.path.join(RELEASES, rel)
@@ -161,7 +188,71 @@ class H(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(b)
             return
+        if self.signed_in():
+            return self.signed_get(path)
         self.send_obj(404, {"error": "not found"})
+
+    def auth_kind(self):
+        """How a request names its key, never the key itself."""
+        a = self.headers.get("Authorization", "").split(" ")[0]
+        return " ".join(x for x in (a, "X-Api-Key" if self.headers.get("X-Api-Key") else "") if x)
+
+    def signed_in(self):
+        """The key as a bearer, or as either part of Basic, as pw sends it."""
+        key, _ = signin()
+        if key is None:
+            return False
+        kind, _, val = self.headers.get("Authorization", "").partition(" ")
+        if kind == "Bearer":
+            return val == key
+        if kind == "Basic":
+            try:
+                return key in base64.b64decode(val).decode().split(":", 1)
+            except ValueError:
+                return False
+        return False
+
+    def signed_get(self, path):
+        _, account = signin()
+        if path == "/api/auth/whoami":
+            return self.send_bytes(200, ("user:" + account).encode(), "text/plain")
+        if path == "/api/auth/whoami/organization":
+            return self.send_obj(200, "bed")
+        if path == "/api/sessions":
+            return self.send_obj(200, [])
+        if path == "/api/code/sessions":
+            return self.send_obj(200, {"machines": [], "sessions": []})
+        if path.endswith("/openai/v1/models"):
+            return self.send_obj(200, {"object": "list", "data": [{"id": ACTIVATE_MODEL, "object": "model", "owned_by": "bed"}]})
+        return self.send_obj(200, {})
+
+    def signed_completion(self, body):
+        """ACTIVATE's model answers as the bed's tools model does."""
+        try:
+            q = json.loads(body or "{}")
+        except ValueError:
+            return self.send_obj(400, {"error": "not JSON"})
+        q["model"] = UPSTREAM_MODEL
+        token = open(MODEL_TOKEN_FILE).read().strip()
+        req = urllib.request.Request(MODEL_UPSTREAM + "/chat/completions", data=json.dumps(q).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": "Bearer " + token})
+        try:
+            res = urllib.request.urlopen(req, timeout=300)
+        except urllib.error.HTTPError as e:
+            return self.send_bytes(e.code, e.read())
+        except OSError as e:
+            return self.send_obj(502, {"error": str(e)})
+        self.send_response(res.status)
+        self.send_header("Content-Type", res.headers.get("Content-Type", "application/json"))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        while True:
+            b = res.read1(65536) if hasattr(res, "read1") else res.read(65536)
+            if not b:
+                break
+            self.wfile.write(b)
+            self.wfile.flush()
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -178,6 +269,10 @@ class H(BaseHTTPRequestHandler):
             return self.send_obj(400, {"error": "authorization_pending"})
         if path == "/api/oidc/register":
             return self.send_obj(201, {"client_id": "bed-client", "client_id_issued_at": 0, "token_endpoint_auth_method": "none"})
+        if self.signed_in():
+            if path.endswith("/openai/v1/chat/completions"):
+                return self.signed_completion(body)
+            return self.send_obj(200, {})
         self.send_obj(404, {"error": "not found"})
 
 
