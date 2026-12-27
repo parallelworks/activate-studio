@@ -26,6 +26,7 @@ import { firstFromStart, forgetSoon, keptFromStart, madeFromStart } from './chat
 import { foldRecovered, recoveryTracker } from './recoveredSteps'
 import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
 import { markPikoGone, saysPikoGone } from './pwcode/pikoGoneMark'
+import { limitRefused } from './pwcode/pikoLimit'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
@@ -372,6 +373,9 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
           setRefused(ofChat(req.conversationId), platform)
           if (canRestart(platform)) errorMessage = `${errorMessage} Restart piko below, then try again.`
         }
+        // Not sent: a mode above piko's limit on this computer as piko gave
+        // it then. The list narrows to it at once (pikoLimit.ts).
+        if ('pikoLimit' in payload) limitRefused(payload.pikoLimit)
         if (payload.kind === 'credential') {
           window.dispatchEvent(new CustomEvent('ade-credential-error', { detail: errorMessage }))
         }
