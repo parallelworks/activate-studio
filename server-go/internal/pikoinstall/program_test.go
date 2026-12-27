@@ -258,6 +258,7 @@ type pikoStandIn struct {
 	pid      int
 	exe      string
 	turns    int
+	busy     bool
 	restarts int
 	from     func() string
 }
@@ -271,6 +272,7 @@ func (p *pikoStandIn) daemon() Daemon {
 			return &DaemonState{PID: p.pid}
 		},
 		Turns: func(context.Context) (int, error) { p.mu.Lock(); defer p.mu.Unlock(); return p.turns, nil },
+		Busy:  func(context.Context) bool { p.mu.Lock(); defer p.mu.Unlock(); return p.busy },
 		Stop:  func(context.Context) error { return nil },
 		Start: func(context.Context) error {
 			p.mu.Lock()
@@ -289,6 +291,7 @@ func (p *pikoStandIn) said() (string, int) {
 	return p.exe, p.restarts
 }
 func (p *pikoStandIn) setTurns(n int) { p.mu.Lock(); p.turns = n; p.mu.Unlock() }
+func (p *pikoStandIn) setBusy(b bool) { p.mu.Lock(); p.busy = b; p.mu.Unlock() }
 
 // After a change, the Studio's own piko starts again on the new program
 // once nothing has run in it for a while, and not during a turn; the
@@ -334,7 +337,15 @@ func TestRunningPikosMoveOnceIdle(t *testing.T) {
 	if o := run[1].(map[string]any); o["moving"] != true || o["turns"] != float64(1) || o["differs"] != true {
 		t.Fatalf("the wait is not said: %v", o)
 	}
+	// The turn ends, but piko still counts it busy (a command left running
+	// in the background, say): it waits on.
+	own.setBusy(true)
 	own.setTurns(0)
+	time.Sleep(300 * time.Millisecond)
+	if _, n := own.said(); n != 0 {
+		t.Fatal("started again while piko said it was busy")
+	}
+	own.setBusy(false)
 	waitFor(t, func() bool { e, n := own.said(); return n == 1 && e == older })
 	// The account's piko is not moved without the person.
 	if e, n := acct.said(); n != 0 || e != pl.path {

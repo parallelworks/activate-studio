@@ -432,7 +432,8 @@ func (m *Module) moveWhenIdle(name string) bool {
 	return true
 }
 
-// moveDaemonWhenIdle waits until nothing has run in d for moveIdle, then
+// moveDaemonWhenIdle waits until nothing has run in d for moveIdle (no
+// turn, and nothing else piko counts as busy), then
 // stops it and starts it again. One that no longer answers is left for the
 // Studio to start when next needed, which is from the program in use.
 func (m *Module) moveDaemonWhenIdle(ctx context.Context, d Daemon) error {
@@ -451,14 +452,14 @@ func (m *Module) moveDaemonWhenIdle(ctx context.Context, d Daemon) error {
 		}
 		m.movesMu.Unlock()
 		switch {
-		case n > 0:
+		case n > 0 || busy(ctx, d):
 			idleSince = time.Time{}
 		case idleSince.IsZero():
 			idleSince = time.Now()
 		case time.Since(idleSince) >= moveIdle:
 			// Looked at once more just before the stop: a turn begun
 			// meanwhile is left to end first.
-			if n, err := d.Turns(ctx); err != nil || n > 0 {
+			if n, err := d.Turns(ctx); err != nil || n > 0 || busy(ctx, d) {
 				idleSince = time.Time{}
 				break
 			}
@@ -477,6 +478,10 @@ func (m *Module) moveDaemonWhenIdle(ctx context.Context, d Daemon) error {
 		}
 	}
 }
+
+// busy is d's own word that a stop would cut something off, where it has
+// one (Daemon.Busy).
+func busy(ctx context.Context, d Daemon) bool { return d.Busy != nil && d.Busy(ctx) }
 
 // moveOwn starts again, once idle, each of the Studio's own pikos that
 // runs another program than the one in use. The account's piko is shared
