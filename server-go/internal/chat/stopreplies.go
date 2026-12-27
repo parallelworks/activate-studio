@@ -64,12 +64,54 @@ const (
 	replyRestartedNotice = "*The Studio restarted while it was writing this reply, so the reply ends here. Send a message to have it go on.*"
 )
 
-// withNotice is content with the notice of how it ended under it.
+// withNotice is content with the notice of how it ended under it. A code
+// block the reply was cut inside is closed first, by the fence that opened
+// it, so that the notice is not a line of the code.
 func withNotice(content string, s *studioStop) string {
 	if strings.TrimSpace(content) == "" {
 		return s.notice()
 	}
-	return strings.TrimRight(content, "\n") + "\n\n" + s.notice()
+	content = strings.TrimRight(content, "\n")
+	if fence := openFence(content); fence != "" {
+		content += "\n" + fence
+	}
+	return content + "\n\n" + s.notice()
+}
+
+// openFence is the fence of the code block content ends inside ("```",
+// "~~~~", ...), "" where none is open. A fence is three or more backticks
+// or tildes after at most three spaces; the block ends at a line of the
+// same character, at least as many, and nothing else.
+func openFence(content string) string {
+	open := ""
+	for _, line := range strings.Split(content, "\n") {
+		l := strings.TrimRight(line, " \t\r")
+		lead := len(l) - len(strings.TrimLeft(l, " "))
+		if lead > 3 {
+			continue
+		}
+		l = l[lead:]
+		if len(l) < 3 || (l[0] != '`' && l[0] != '~') {
+			continue
+		}
+		n := len(l) - len(strings.TrimLeft(l, l[:1]))
+		if n < 3 {
+			continue
+		}
+		run := l[:n]
+		if open == "" {
+			// An opening fence of backticks has none in its info string.
+			if run[0] == '`' && strings.Contains(l[n:], "`") {
+				continue
+			}
+			open = run
+			continue
+		}
+		if run[0] == open[0] && n >= len(open) && strings.TrimSpace(l[n:]) == "" {
+			open = ""
+		}
+	}
+	return open
 }
 
 // withoutNotice is a stored reply's words without such a notice, as they

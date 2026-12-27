@@ -153,6 +153,23 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 			}
 		}
 		c := content
+		if msg.Role == "user" {
+			own := c
+			out.LastUser = &llm.Message{Role: "user", Content: &own}
+		}
+		// Two messages of the person's side by side (a reply left out
+		// above, a reply of tool calls alone) go as one, a blank line
+		// between, so the turns alternate: some open models' chat
+		// templates refuse them otherwise.
+		if n := len(out.History); n > 0 && msg.Role == "user" && out.History[n-1].Role == "user" {
+			joined := out.History[n-1].Text()
+			if joined != "" && c != "" {
+				joined += "\n\n"
+			}
+			joined += c
+			out.History[n-1] = llm.Message{Role: "user", Content: &joined}
+			continue
+		}
 		out.History = append(out.History, llm.Message{Role: msg.Role, Content: &c})
 	}
 	viewer := m.viewerOf(r)

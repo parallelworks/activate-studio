@@ -289,3 +289,91 @@ type goHistory struct {
 }
 
 func (h goHistory) Begin(r *http.Request, in map[string]any) (*Begin, error) { return h.g.Begin(r, in) }
+
+// modelHistory is the history the model is sent for msgs, as role: words.
+func modelHistory(t *testing.T, msgs []any) []string {
+	t.Helper()
+	m, srv, gw, _ := newTestModule(t, nil)
+	m.Tools = goHistory{m.Tools.(fakeTools), goTools{m}}
+	gw.load([]reply{text("Fine.")})
+	if out := post(t, srv.URL, map[string]any{"model": "test-model", "messages": msgs}); len(gw.requests) == 0 {
+		t.Fatalf("no model call: %s", out)
+	}
+	var req struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(gw.requests[0], &req); err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, x := range req.Messages {
+		if x.Role == "system" {
+			continue
+		}
+		var c string
+		json.Unmarshal(x.Content, &c)
+		said = append(said, x.Role+": "+c)
+	}
+	return said
+}
+
+// A reply left out of the history (no words, or tool calls alone) does not
+// leave two messages of the person's side by side: they go as one, so the
+// roles alternate strictly, with both messages' words.
+func TestHistoryAlternatesWhereAReplyIsLeftOut(t *testing.T) {
+	cases := []struct {
+		name  string
+		reply map[string]any
+	}{
+		{"a reply of tool calls alone", map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"id": "call_1", "type": "function", "function": map[string]any{"name": "search_kb", "arguments": "{}"}}}}},
+		{"a reply with no words", map[string]any{"role": "assistant", "content": ""}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			said := modelHistory(t, []any{
+				map[string]any{"role": "user", "content": "Find the plan."},
+				map[string]any{"role": "assistant", "content": "Here it is."},
+				map[string]any{"role": "user", "content": "Now the budget."},
+				c.reply,
+				map[string]any{"role": "user", "content": "And the dates."},
+			})
+			want := []string{"user: Find the plan.", "assistant: Here it is.", "user: Now the budget.\n\nAnd the dates."}
+			if strings.Join(said, "|") != strings.Join(want, "|") {
+				t.Fatalf("history = %q, want %q", said, want)
+			}
+			for i := 1; i < len(said); i++ {
+				if strings.SplitN(said[i], ":", 2)[0] == strings.SplitN(said[i-1], ":", 2)[0] {
+					t.Fatalf("roles do not alternate at %d: %q", i, said)
+				}
+			}
+		})
+	}
+}
+
+// The notice under a reply cut inside a code block comes after the block,
+// closed by the fence that opened it.
+func TestTheNoticeClosesAnOpenCodeBlock(t *testing.T) {
+	s := &studioStop{}
+	cases := []struct{ name, in, want string }{
+		{"no block", "Some words.", "Some words.\n\n" + replyClosedNotice},
+		{"a closed block", "```go\nx := 1\n```\nAfter.", "```go\nx := 1\n```\nAfter.\n\n" + replyClosedNotice},
+		{"an open block", "Here:\n```go\nx := 1\n", "Here:\n```go\nx := 1\n```\n\n" + replyClosedNotice},
+		{"an open block of tildes with backticks inside", "~~~~md\n```\ninner\n```\nmore", "~~~~md\n```\ninner\n```\nmore\n~~~~\n\n" + replyClosedNotice},
+		{"an open block of four backticks", "````\n```\nshown\n```\n", "````\n```\nshown\n```\n````\n\n" + replyClosedNotice},
+		{"an indented fence", "  ```sh\nls\n", "  ```sh\nls\n```\n\n" + replyClosedNotice},
+		{"a shorter line does not close", "````\ncode\n```\nstill code", "````\ncode\n```\nstill code\n````\n\n" + replyClosedNotice},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := withNotice(c.in, s); got != c.want {
+				t.Fatalf("withNotice(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+	if got := withoutNotice(withNotice("```\ncode", s)); got != "```\ncode\n```" {
+		t.Fatalf("withoutNotice = %q", got)
+	}
+}
