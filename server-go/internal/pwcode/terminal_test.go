@@ -28,7 +28,7 @@ func keepSession(t *testing.T, state, id string) {
 // Studio starts it, with the endpoint daemon's environment and nothing of
 // the Studio's or the terminal's: no platform variable, key or context.
 func TestTerminalEndpointChat(t *testing.T) {
-	b := newEndpointBed(t, nil)
+	b := newEndpointBed(t, map[string]string{"MADE_UP_KEY": "sk-made-up-123", "NODE_ENV": "production"})
 	keepSession(t, b.s.endpointState(), "e1")
 	term := []string{"PW_API_KEY=pwt_terminal.abc", "PW_CONTEXT=mine", "OPENAI_API_KEY=sk-terminal", "HOME=/home/me", "XDG_STATE_HOME=/elsewhere"}
 	got, err := b.s.Terminal(context.Background(), "e1", []string{"--model", "x"}, term)
@@ -45,7 +45,7 @@ func TestTerminalEndpointChat(t *testing.T) {
 		t.Errorf("env %q, want the endpoint daemon's %q", got.Env, b.s.endpointEnv())
 	}
 	all := strings.Join(got.Env, "\n") + "\n" + strings.Join(got.Args, " ")
-	for _, leak := range []string{"pwt_", "sk-", "PW_API_KEY", "PW_CONTEXT", "PW_PLATFORM_HOST", "STUDIO_", "/elsewhere", "--context"} {
+	for _, leak := range []string{"pwt_", "sk-", "PW_API_KEY", "PW_CONTEXT", "PW_PLATFORM_HOST", "STUDIO_", "/elsewhere", "--context", "MADE_UP_KEY", "NODE_ENV"} {
 		if strings.Contains(all, leak) {
 			t.Errorf("it carries %s:\n%s", leak, all)
 		}
@@ -121,12 +121,16 @@ func TestTerminalNoPiko(t *testing.T) {
 }
 
 // A chat in the Studio's own daemon opens there, started as the Studio
-// starts it, on the Studio's context; the terminal's environment is kept,
-// with the own daemon's state folder in place of its own.
+// starts it, on the Studio's context; pw gets the terminal's environment,
+// a value with a newline as it was, with the own daemon's state folder in
+// place of its own, and nothing of the Studio's: no key of its settings,
+// no NODE_ENV.
 func TestTerminalOwnChat(t *testing.T) {
 	b := newTwoDaemons(t, "")
+	t.Setenv("MADE_UP_KEY", "sk-made-up-123")
+	t.Setenv("NODE_ENV", "production")
 	keepSession(t, b.s.ownState(), "mine1")
-	got, err := b.s.Terminal(context.Background(), "mine1", nil, []string{"HOME=/home/me", "XDG_STATE_HOME=/elsewhere", "TERM=xterm"})
+	got, err := b.s.Terminal(context.Background(), "mine1", nil, []string{"HOME=/home/me", "XDG_STATE_HOME=/elsewhere", "TERM=xterm", "TWO_LINES=first\nsecond"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +140,7 @@ func TestTerminalOwnChat(t *testing.T) {
 	if want := []string{"code", "--context", "mine", "--resume", "mine1"}; !slices.Equal(got.Args, want) {
 		t.Errorf("args %q, want %q", got.Args, want)
 	}
-	if want := []string{"HOME=/home/me", "TERM=xterm", "XDG_STATE_HOME=" + b.s.ownState()}; !slices.Equal(got.Env, want) {
+	if want := []string{"HOME=/home/me", "TERM=xterm", "TWO_LINES=first\nsecond", "XDG_STATE_HOME=" + b.s.ownState()}; !slices.Equal(got.Env, want) {
 		t.Errorf("env %q, want %q", got.Env, want)
 	}
 	if !strings.Contains(b.starts(), "code daemon start") || !strings.Contains(b.starts(), "state="+b.s.ownState()) {
@@ -151,8 +155,10 @@ func TestTerminalOwnChat(t *testing.T) {
 // environment; nothing is started, as pw starts the account's itself.
 func TestTerminalAccountChat(t *testing.T) {
 	b := newTwoDaemons(t, "")
+	t.Setenv("MADE_UP_KEY", "sk-made-up-123")
+	t.Setenv("NODE_ENV", "production")
 	keepSession(t, b.state, "theirs1")
-	env := []string{"HOME=/home/me", "XDG_STATE_HOME=" + b.state}
+	env := []string{"HOME=/home/me", "XDG_STATE_HOME=" + b.state, "TWO_LINES=first\nsecond"}
 	got, err := b.s.Terminal(context.Background(), "theirs1", nil, env)
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +186,7 @@ func TestTerminalListSignedIn(t *testing.T) {
 	if !b.s.p.HasActivate() {
 		t.Fatal("the bed has no sign-in")
 	}
-	got, err := b.s.Terminal(context.Background(), "", nil, nil)
+	got, err := b.s.Terminal(context.Background(), "", nil, []string{"HOME=/home/me"})
 	if err != nil || got.Daemon != "account" || !slices.Equal(got.Args, []string{"code", "--context", "mine", "--resume=pick"}) {
 		t.Fatalf("%+v %v", got, err)
 	}

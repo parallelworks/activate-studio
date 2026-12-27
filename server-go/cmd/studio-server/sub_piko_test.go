@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/state"
 )
 
@@ -65,5 +67,121 @@ func TestPikoWhose(t *testing.T) {
 	says("", me+1, "another account's")
 	if es, _ := os.ReadDir(base); len(es) != 1 {
 		t.Errorf("it wrote into the data: %v", es)
+	}
+}
+
+// A value with newlines survives the terminal's environment as it is read.
+func TestReadTerminalEnv(t *testing.T) {
+	got, err := readTerminalEnv(strings.NewReader("A=1\x00TWO=first\nsecond\x00EMPTY=\x00=bad\x00noequals\x00"))
+	if err != nil || !slices.Equal(got, []string{"A=1", "TWO=first\nsecond", "EMPTY="}) {
+		t.Errorf("%q %v", got, err)
+	}
+}
+
+// The line on how to open the chat again names the launcher, and is not
+// given for a chat that a plain pw reaches.
+func TestPikoAgain(t *testing.T) {
+	mac := "/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio"
+	for _, c := range []struct{ daemon, id, command, want string }{
+		{"endpoint", "s1", "activate-studio", "To open this chat again: activate-studio piko -r s1"},
+		{"own", "", "activate-studio", "To open these chats again: activate-studio piko"},
+		{"endpoint", "pick", mac, "To open these chats again: '" + mac + "' piko"},
+		{"account", "s1", "activate-studio", ""},
+	} {
+		if got := pikoAgain(pwcode.Terminal{Daemon: c.daemon}, c.id, c.command); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}
+
+// TestHelperPikoEnv stands in for the server binary in
+// TestPikoGetsTheTerminalsEnvironment: it reads the terminal's environment
+// as the piko subcommand does and writes it, then its own.
+func TestHelperPikoEnv(t *testing.T) {
+	out := os.Getenv("PIKO_HELPER_OUT")
+	if out == "" {
+		t.Skip("run by TestPikoGetsTheTerminalsEnvironment")
+	}
+	env, _, err := pikoFromLauncher()
+	if err != nil {
+		os.WriteFile(out, []byte("error: "+err.Error()), 0o600)
+		os.Exit(0)
+	}
+	os.WriteFile(out, []byte(strings.Join(env, "\x00")+"\x01"+strings.Join(os.Environ(), "\x00")), 0o600)
+	os.Exit(0)
+}
+
+// Through each payload's studio-run.sh --piko (Linux, macOS), the piko
+// subcommand gets the terminal's environment as it was, a value with a
+// newline included, and without what the launcher and the run script add;
+// its own environment, which the Studio's code reads, is the server's, with
+// studio.env's settings. STUDIO_BASH runs the scripts with another bash
+// (macOS's is 3.2).
+func TestPikoGetsTheTerminalsEnvironment(t *testing.T) {
+	bash := os.Getenv("STUDIO_BASH")
+	if bash == "" {
+		bash = "/bin/bash"
+	}
+	for _, c := range []struct{ name, script, res string }{
+		{"linux", "../../../deploy/linux/studio-run.sh", "activate-studio"},
+		{"macos", "../../../deploy/mac/studio-run.sh", "ACTIVATE Studio.app/Contents/Resources"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			script, err := os.ReadFile(c.script)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			res, data, out := filepath.Join(root, c.res), filepath.Join(root, "data"), filepath.Join(root, "out")
+			write := func(f, body string, mode os.FileMode) {
+				os.MkdirAll(filepath.Dir(f), 0o755)
+				if err := os.WriteFile(f, []byte(body), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(res, "studio-run.sh"), string(script), 0o755)
+			write(filepath.Join(data, "studio.env"), "MADE_UP_KEY='sk-made-up-123'\nPIKO_HELPER_OUT='"+out+"'\n", 0o600)
+			write(filepath.Join(res, "app", "bin", "studio-server"), "#!/bin/sh\nexec '"+os.Args[0]+"' -test.run='^TestHelperPikoEnv$' -test.count=1\n", 0o755)
+			cmd := exec.Command(bash, filepath.Join(res, "studio-run.sh"), "--piko", data, "-r", "s1")
+			cmd.Dir = root
+			// As the Linux launcher runs it: STUDIO_DEFAULT_KB its own.
+			cmd.Env = []string{"HOME=" + root, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "TWO_LINES=first\nsecond", "SPACED=a  b ",
+				"STUDIO_DEFAULT_KB=" + filepath.Join(root, "kb"), "STUDIO_PIKO_ADDED=STUDIO_DEFAULT_KB", "STUDIO_PIKO_COMMAND=activate-studio"}
+			if b, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, b)
+			}
+			b, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			term, own, ok := strings.Cut(string(b), "\x01")
+			if !ok {
+				t.Fatalf("%s", b)
+			}
+			terminal, server := strings.Split(term, "\x00"), strings.Split(own, "\x00")
+			for _, want := range []string{"TWO_LINES=first\nsecond", "SPACED=a  b ", "HOME=" + root, "LANG=C.UTF-8"} {
+				if !slices.Contains(terminal, want) {
+					t.Errorf("the terminal's environment lacks %q: %q", want, terminal)
+				}
+			}
+			for _, kv := range terminal {
+				k, _, _ := strings.Cut(kv, "=")
+				switch {
+				case k == "MADE_UP_KEY", k == "NODE_ENV", k == "INDEX_BASE", k == "PORT", k == "HOST", k == "PIKO_HELPER_OUT", k == "_",
+					strings.HasPrefix(k, "STUDIO_"), strings.HasPrefix(k, "PYTHON"):
+					t.Errorf("the terminal's environment has %s", kv)
+				}
+			}
+			for _, want := range []string{"MADE_UP_KEY=sk-made-up-123", "NODE_ENV=production", "INDEX_BASE=" + filepath.Join(data, "index")} {
+				if !slices.Contains(server, want) {
+					t.Errorf("the server's environment lacks %q", want)
+				}
+			}
+			for _, kv := range server {
+				if strings.HasPrefix(kv, "STUDIO_PIKO_") {
+					t.Errorf("the server's environment keeps %s", kv)
+				}
+			}
+		})
 	}
 }

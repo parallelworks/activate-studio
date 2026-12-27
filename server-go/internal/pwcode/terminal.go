@@ -145,7 +145,13 @@ func (s *Service) Terminal(ctx context.Context, id string, rest, environ []strin
 		// Studio's or the terminal's: no platform's variables, no key.
 		env = s.endpointEnv()
 	} else {
-		env = setEnv(environ, s.daemonVars(at))
+		// The terminal's environment, which pw gives the commands a session
+		// runs, with the daemon's folders over it: nothing of the Studio's.
+		vars := s.daemonVars(at)
+		if dir != "" {
+			vars = append(vars, "PWD="+dir)
+		}
+		env = setEnv(environ, vars)
 	}
 	return Terminal{Daemon: placeName(at), PW: pw, Args: args, Env: env, Dir: dir}, nil
 }

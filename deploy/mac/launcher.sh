@@ -591,7 +591,7 @@ case "${1:-}" in
   --install) install_into "${2:-$HOME/Applications}" ;;
   --stop) stop; echo "ACTIVATE Studio is stopped; opening the app starts it again." ;;
   --uninstall) shift; uninstall "$@" ;;
-  piko) shift; exec /bin/bash "$RES/studio-run.sh" --piko "$DATA" "$@" ;;
+  piko) shift; STUDIO_PIKO_COMMAND="$CONTENTS/MacOS/ACTIVATE Studio" exec /bin/bash "$RES/studio-run.sh" --piko "$DATA" "$@" ;;
   --help|-h) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}" ;;
   *) start ;;    # Finder may pass -psn_... on older systems
 esac

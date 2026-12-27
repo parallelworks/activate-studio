@@ -392,7 +392,7 @@ A size you set wins over the endpoint's; one in piko's own file stays as you put
 
 ### In a terminal
 
-`activate-studio piko` opens piko in a terminal on this Studio's chats, starting with the list of them to resume. `activate-studio piko -r ID` opens one chat, and the rest of the line goes to piko. The Studio need not be open; where it is, both show every reply. On a Mac, see [Running on a Mac](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
+`activate-studio piko` opens piko in a terminal on this Studio's chats, starting with their list. `activate-studio piko -r ID` opens one chat, and the rest of the line goes to piko. The Studio need not be open, though its tools need it; where it is, both show every reply. On a Mac, see [Running on a Mac](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
 
 ### On Windows
 

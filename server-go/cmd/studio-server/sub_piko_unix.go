@@ -55,6 +55,11 @@ const pikoStartWait = 90 * time.Second
 
 func runPiko(args []string, _ io.Reader, _, stderr io.Writer) int {
 	id, rest := pikoArgs(args)
+	environ, command, err := pikoFromLauncher()
+	if err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 1
+	}
 	cfg, err := config.Load(nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
@@ -68,12 +73,15 @@ func runPiko(args []string, _ io.Reader, _, stderr io.Writer) int {
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), AuthEnabled: func() bool { return false }})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	ctx, cancel := context.WithTimeout(ctx, pikoStartWait)
-	t, err := pwcode.New(p).Terminal(ctx, id, rest, os.Environ())
+	t, err := pwcode.New(p).Terminal(ctx, id, rest, environ)
 	cancel()
 	stop()
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 1
+	}
+	if line := pikoAgain(t, id, command); line != "" && isTerminal(os.Stderr) {
+		fmt.Fprintln(stderr, line)
 	}
 	if t.Dir != "" {
 		if err := os.Chdir(t.Dir); err != nil {
@@ -84,6 +92,90 @@ func runPiko(args []string, _ io.Reader, _, stderr io.Writer) int {
 	err = pikoExec(t.PW, append([]string{t.PW}, t.Args...), t.Env)
 	fmt.Fprintln(stderr, "piko could not be started: "+err.Error())
 	return 1
+}
+
+// pikoFromLauncher is what the launcher and studio-run.sh --piko pass:
+// the terminal's environment (pikoTerminalEnv) and the launcher's command
+// (STUDIO_PIKO_COMMAND, activate-studio where none). Both variables are
+// taken out of this process's environment, so no daemon started from here
+// has them.
+func pikoFromLauncher() (environ []string, command string, err error) {
+	command = os.Getenv("STUDIO_PIKO_COMMAND")
+	os.Unsetenv("STUDIO_PIKO_COMMAND")
+	if command == "" {
+		command = "activate-studio"
+	}
+	environ, err = pikoTerminalEnv()
+	return environ, command, err
+}
+
+// pikoTerminalEnv is the environment of the terminal piko is opened in:
+// where studio-run.sh --piko ran this, what it wrote on descriptor 3 before
+// it set the server's environment (STUDIO_PIKO_TERMINAL_ENV=3), else this
+// process's. The variable is taken out of this process's environment, so
+// no daemon started from here has it.
+func pikoTerminalEnv() ([]string, error) {
+	fd := os.Getenv("STUDIO_PIKO_TERMINAL_ENV")
+	os.Unsetenv("STUDIO_PIKO_TERMINAL_ENV")
+	if fd == "" {
+		return os.Environ(), nil
+	}
+	if fd != "3" {
+		return nil, errors.New("piko was not given the terminal's environment (STUDIO_PIKO_TERMINAL_ENV=" + fd + ")")
+	}
+	f := os.NewFile(3, "the terminal's environment")
+	defer f.Close()
+	env, err := readTerminalEnv(f)
+	if err != nil {
+		return nil, errors.New("piko was not given the terminal's environment: " + err.Error())
+	}
+	return env, nil
+}
+
+// readTerminalEnv is r's KEY=VALUE entries, each ended by a NUL; a value
+// may hold newlines.
+func readTerminalEnv(r io.Reader) ([]string, error) {
+	b, err := io.ReadAll(io.LimitReader(r, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	var env []string
+	for _, kv := range strings.Split(string(b), "\x00") {
+		if k, _, ok := strings.Cut(kv, "="); ok && k != "" {
+			env = append(env, kv)
+		}
+	}
+	return env, nil
+}
+
+// pikoAgain is the line that says how to open what t opens again, for a
+// chat whose daemon a plain pw does not reach (the endpoint daemon's, the
+// Studio's own); "" for the account's. command is the launcher.
+func pikoAgain(t pwcode.Terminal, id, command string) string {
+	if t.Daemon == "account" {
+		return ""
+	}
+	cmd := shellWord(command) + " piko"
+	if id != "" && id != pwcode.ResumePick && id != pwcode.ResumeLatest {
+		return "To open this chat again: " + cmd + " -r " + id
+	}
+	return "To open these chats again: " + cmd
+}
+
+// isTerminal reports whether f is a terminal.
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// shellWord is v as one word of a shell's.
+func shellWord(v string) string {
+	if v != "" && !strings.ContainsFunc(v, func(r rune) bool {
+		return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-", r)
+	}) {
+		return v
+	}
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
 }
 
 // pikoArgs is the chat named with -r ID, --resume ID or --resume=ID (-r

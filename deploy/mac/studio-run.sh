@@ -134,6 +134,23 @@ studio_env() {
 
 if [ "$PIKO" = 1 ]; then
   shift
+  # piko is given the terminal's own environment, as it was before this
+  # script and the launcher changed it: written on a pipe (descriptor 3),
+  # each KEY=VALUE ended by a NUL, before studio_env, and read by the
+  # subcommand, which keeps the server's environment for itself. Nothing
+  # goes to disk or into the arguments. What the launcher added
+  # (STUDIO_PIKO_ADDED names it), its own two variables and bash's $_ are
+  # left out.
+  terminal_env() {
+    local v
+    for v in $(compgen -e); do
+      case " ${STUDIO_PIKO_ADDED:-} STUDIO_PIKO_ADDED STUDIO_PIKO_COMMAND _ " in *" $v "*) continue ;; esac
+      printf '%s=%s\0' "$v" "${!v}"
+    done
+  }
+  exec 3< <(terminal_env)
+  unset STUDIO_PIKO_ADDED
+  export STUDIO_PIKO_TERMINAL_ENV=3
   studio_env
   # pw where the server looks for it too; the terminal's PATH is the
   # person's own already.
