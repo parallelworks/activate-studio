@@ -90,6 +90,19 @@ describe('the mode a new piko chat starts in', () => {
     expect(modeOf(null)).toBe('read-only')
   })
 
+  it("is plan where the person picked it on the Studio's own machine, and the first message says so", () => {
+    own('auto')
+    setMode(null, 'plan')
+    expect(modeOf(null)).toBe('plan')
+    // It goes with the first message: the server starts the session in plan.
+    expect(firstMessageStart('c8')).toEqual({ pwcodeMode: 'plan' })
+    // Picked on another machine, which takes no plan from the Studio: read-only.
+    setMachineLimits([{ id: 'm2', remoteMaxPermissionMode: 'auto', permissionModes: ALL }])
+    setStart(null, { machine: { id: 'm2' } })
+    setMode(null, 'plan')
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMode: 'read-only', pwcodeMachine: 'm2' })
+  })
+
   it('is never wider than asked', () => {
     for (const ceiling of ['read-only', 'accept-edits', 'auto', 'bypass-permissions']) {
       for (const wanted of ['read-only', 'accept-edits', 'auto']) {

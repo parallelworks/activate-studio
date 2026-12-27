@@ -185,6 +185,17 @@ describe('a new piko chat, before its first message', () => {
       await waitFor(() => expect(modeOf('c20')).toBe('accept-edits'))
       expect(firstMessageStart('c20')).toEqual({ pwcodeMode: 'accept-edits' })
     })
+    it('is plan where the person picks Plan, and the first message starts the session in it', async () => {
+      act(() => setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'auto', permissionModes: ['read-only', 'accept-edits', 'auto', 'bypass-permissions', 'plan'] }]))
+      show('c22')
+      const u = userEvent.setup()
+      await u.click(await chip())
+      await u.click(await screen.findByRole('option', { name: /plan/i }))
+      await waitFor(() => expect(modeOf('c22')).toBe('plan'))
+      expect(await chip()).toHaveTextContent(/plan/i)
+      // It was left out of the message, and the session started in auto.
+      expect(firstMessageStart('c22')).toEqual({ pwcodeMode: 'plan' })
+    })
     it('is held to the ceiling of the machine the chat moves to, and left to the server where that is not known', async () => {
       act(() => setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'bypass-permissions' }, { id: 'm2', remoteMaxPermissionMode: 'read-only' }]))
       show('c21')

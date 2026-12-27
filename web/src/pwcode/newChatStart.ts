@@ -200,8 +200,10 @@ export function firstMessageStart(conversationId: string | null | undefined): { 
   const s = startOf(conversationId)
   const mode = modeOf(conversationId)
   // The machine's limits not known yet, or a plan from Settings: the
-  // server starts the session as Settings and the machine say.
-  const asks = limits.has(machineOf(conversationId)) && mode !== 'plan'
+  // server starts the session as Settings and the machine say. A plan the
+  // person picked goes with the message, so the session starts as the
+  // chip says (the server refuses it in words where piko takes no plan).
+  const asks = limits.has(machineOf(conversationId)) && (mode !== 'plan' || pickedOf(conversationId) === 'plan')
   if (conversationId && !starts.has(conversationId) && !starts.get(NEW_CHAT)?.library) {
     if (starts.has(NEW_CHAT)) {
       starts.set(conversationId, s)

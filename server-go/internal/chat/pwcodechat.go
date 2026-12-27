@@ -1068,6 +1068,13 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	// default its composer shows; another machine holds a session to its
 	// own ceiling.
 	mode := e.PWCodePermissionMode
+	// Plan the person picked starts as plan or not at all: never in a mode
+	// wider than the composer showed.
+	if !t.relay && t.start.mode == pwcode.PlanMode {
+		if why := m.planRefused(ctx, r, t); why != "" {
+			return nil, false, pwErr(409, why)
+		}
+	}
 	if !t.relay && t.start.mode == "" && !planning {
 		// A chat on an endpoint asks its own daemon, never the account's.
 		mode = m.startModeNow(ctx, r, t, c.ID, mode)
