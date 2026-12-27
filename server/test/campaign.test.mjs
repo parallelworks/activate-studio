@@ -32,6 +32,11 @@ const S = ${JSON.stringify(state)}
 const a = process.argv.slice(2)
 fs.appendFileSync(path.join(S, 'calls.log'), JSON.stringify(a) + '\\n')
 const sub = a.slice(0, 3).join(' ')
+// The run's progress, which two pollers read at once in the restart test:
+// written whole (a file of its own, then renamed), as a read between a
+// plain write's emptying and its writing gives no count, which read as a
+// run that finished with no result.
+const setTicks = n => { const tmp = path.join(S, 'ticks.' + process.pid); fs.writeFileSync(tmp, String(n)); fs.renameSync(tmp, path.join(S, 'ticks')) }
 if (sub.startsWith('workflows get')) {
   // First call: the runner does not exist yet; after create, it does.
   if (!fs.existsSync(path.join(S, 'runner-created'))) { process.stderr.write('[ERROR] workflow not found'); process.exit(1) }
@@ -41,7 +46,7 @@ if (sub.startsWith('workflows get')) {
   process.stdout.write('{}')
 } else if (sub.startsWith('workflows runs view')) {
   const t = Number(fs.readFileSync(path.join(S, 'ticks'), 'utf8')) + 1
-  fs.writeFileSync(path.join(S, 'ticks'), String(t))
+  setTicks(t)
   const status = t < 10 ? 'running' : 'completed'
   process.stdout.write(JSON.stringify({ slug: 'agent-run-00001', status,
     executedJobs: { agent: { status, steps: [{ name: 'Run agent', status: t < 3 ? 'running' : 'completed' }] } } }))
@@ -56,7 +61,7 @@ if (sub.startsWith('workflows get')) {
 } else if (sub.startsWith('workflows run')) {
   // Ordered after every 'workflows runs *' branch: 'workflows runs view'
   // startsWith 'workflows run' too, and the collision sent polls here.
-  fs.writeFileSync(path.join(S, 'ticks'), '0')
+  setTicks(0)
   process.stdout.write(JSON.stringify({ run: { slug: 'agent-run-00001', status: 'running' } }))
 } else { process.stdout.write('{}') }
 `, { mode: 0o755 })
