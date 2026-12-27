@@ -18,7 +18,7 @@ import { PwCodeWords } from './PWCodeSession'
 import { runsThere } from './useNewChatModel'
 import { MachineLabel } from '../components/MachineLabel'
 import { useLibraryShortcuts } from './libraryShortcuts'
-import { CheckAgain, SIGNIN_EVENT, type SignIn, signInBlocks, SignInSteps, useRowShowsSignIn, useSignInNow } from './signIn'
+import { CheckAgain, letHeldSendGo, SIGNIN_EVENT, type SignIn, signInBlocks, SignInSteps, useRowShowsSignIn, useSignInNow } from './signIn'
 
 /** Lists a machine's folders as the Studio reads them for this chat: on its
  *  own pw code machine as the person, on another through ACTIVATE. */
@@ -371,6 +371,11 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   const unsigned = signInBlocks(stands) || codeWaits
   const asking = !unsigned && (stands?.state === 'checking' || !!stands?.unreached)
   useRowShowsSignIn((!listing || listing.available) && unsigned)
+  // piko turned out not to be offered (for one, the Studio finds its daemon
+  // there signed out a moment after the row said so): a send the row held
+  // just before goes on, so the chat says why.
+  const notOffered = !!listing && !listing.available && !startStalled(listing)
+  useEffect(() => { if (notOffered) letHeldSendGo() }, [notOffered])
   const standsAt = stands?.machine || machine?.name || 'the machine'
   const signInNote = unsigned && stands
     ? (

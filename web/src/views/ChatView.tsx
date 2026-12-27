@@ -819,7 +819,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // it goes to the button instead.
   const keepUnsent = (e: React.SyntheticEvent) => {
     // Nor is it sent while pw code where it would go is not signed in.
-    if (!signedOut && holdForSignIn(canvasRef.current)) { e.preventDefault(); e.stopPropagation(); return }
+    if (!signedOut && holdForSignIn(canvasRef.current, e.target)) { e.preventDefault(); e.stopPropagation(); return }
     if (!signedOut || activeId) return
     e.preventDefault()
     e.stopPropagation()

@@ -145,14 +145,35 @@ export const useSignInFirst = useRowShowing
 /** Asks the row to look again (RowAsks). */
 const ASK_EVENT = 'ade-pwcode-signin-ask'
 
+/** The send the row held last: its composer and words, and when. */
+let heldSend: { composer: Element; words: string; at: number } | null = null
+/** How soon after a held send the row's going lets it go (letHeldSendGo). */
+export const HELD_LET_GO_MS = 5_000
+
 /** A send while the row asks for a sign-in: not sent, its words stay in the
  *  box. One made meanwhile at the machine's terminal is looked for, and the
- *  step is put under the person's hands. Whether the send was held. */
-export function holdForSignIn(root: ParentNode | null): boolean {
+ *  step is put under the person's hands. Whether the send was held. target
+ *  is what the send was pressed on, in its composer. */
+export function holdForSignIn(root: ParentNode | null, target?: EventTarget | null): boolean {
   if (rowShows === 0) return false
+  const composer = target instanceof Element ? target.closest('.chat-composer') : null
+  const words = composer?.querySelector('textarea')?.value
+  heldSend = composer && words ? { composer, words, at: Date.now() } : null
   window.dispatchEvent(new CustomEvent(ASK_EVENT))
   focusSignIn(root)
   return true
+}
+
+/** The send the row held a moment ago, where the row then went as piko
+ *  turned out not to be offered there: it goes on, as one made then would,
+ *  so the chat says why, not nothing. Only with the same words in the same
+ *  composer, and no row asking for a sign-in now. */
+export function letHeldSendGo(): void {
+  const h = heldSend
+  heldSend = null
+  if (!h || rowShows > 0 || Date.now() - h.at > HELD_LET_GO_MS || !h.composer.isConnected) return
+  if (h.composer.querySelector('textarea')?.value !== h.words) return
+  h.composer.querySelector<HTMLButtonElement>('button[aria-label^="Send"]')?.click()
 }
 
 /** Puts the focus on the sign-in's next button. */
