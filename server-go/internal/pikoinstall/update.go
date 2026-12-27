@@ -45,6 +45,9 @@ type Update struct {
 	// Command is then what to run, as whoever can.
 	Why     string `json:"why,omitempty"`
 	Command string `json:"command,omitempty"`
+	// Chosen: the pw updated is one chosen in Settings, so the page's
+	// confirm names the file it replaces.
+	Chosen bool `json:"chosen,omitempty"`
 }
 
 // Update phases.
@@ -120,16 +123,30 @@ func (m *Module) withUpdate(ctx context.Context, o *Offer, fresh bool) {
 	if o.ActivateOnly || o.Installed == nil || o.Installed.Kind != "pw" || o.Installed.Version == "" {
 		return
 	}
+	// A development build is never replaced by surprise: no release is
+	// offered over it, older or newer (devBuild).
+	if m.devAt(o.Installed.Path) {
+		return
+	}
 	v := m.latest(ctx, fresh)
 	have := o.Installed.Version
 	if v == "" || (!OlderThan(have, v) && !OlderThan(v, have)) {
 		return
 	}
-	u := &Update{Version: v, Older: OlderThan(v, have)}
+	u := &Update{Version: v, Older: OlderThan(v, have), Chosen: m.chosenHere(o.Installed.Path)}
 	if !u.Older {
 		u.Why, u.Command = m.notOurs(o.Installed.Path)
 	}
 	o.Update = u
+}
+
+// devAt is whether the pw at path is a development build.
+func (m *Module) devAt(path string) bool { return m.checked(path).Dev }
+
+// chosenHere is whether path is the location chosen in Settings.
+func (m *Module) chosenHere(path string) bool {
+	pl := m.places()
+	return pl != nil && pl.ChosenCLI() != "" && filepath.Clean(pl.ChosenCLI()) == filepath.Clean(path)
 }
 
 // notOurs says why pw at path is not this account's to update, and what to
@@ -208,6 +225,9 @@ func (m *Module) StartUpdate(r *http.Request, whenIdle bool) error {
 		return errors.New("There is no pw here to update.")
 	}
 	pw := o.Installed.Path
+	if m.devAt(pw) {
+		return errors.New("The pw at " + pw + " is a development build; the Studio does not replace it with a release.")
+	}
 	if why, cmd := m.notOurs(pw); why != "" {
 		if cmd != "" {
 			why += " " + cmd
