@@ -696,7 +696,7 @@ func TestCheckEndpoint(t *testing.T) {
 		{"http://127.0.0.1:9001", "", false, "!"},
 		{"http://169.254.169.254", "", false, "!"},
 		{"http://s3.gateway.example.com", "", false, "!"},
-		{vpce + ".evil.example", "", false, "!"},
+		{vpce + ".other.example", "", false, "!"},
 		{vpce + ":22", "", false, "!"},
 		{"https://user:pass@vpce-0example.s3.us-east-1.vpce.amazonaws.com", "", false, "!"},
 		{vpce + "/x?y", "", false, "!"},
@@ -780,7 +780,7 @@ func TestPlatformNames(t *testing.T) {
 			t.Errorf("%s: Google has no such names", legacy)
 		}
 	}
-	for _, b := range []Bucket{{Region: "evil.example/"}, {Region: "us-east-1.evil.example"}, {Region: "us-east-1\n"}, {Store: "evil.example/x"}, {Store: "a@evil"}, {Store: "evil.example#"}, {Store: "x..y"}, {Store: "Ex ample"}, {Store: "Ex/ample"}, {Store: "Ex..ample"}, {Store: ".."}, {Store: "Example?x"}, {Store: "A@evil"}, {Store: "Evil.example#"}, {Store: "Ex%2fample"}, {Store: "Example:1"}, {Store: "Example\n"}, {Store: strings.Repeat("A", 256)}} {
+	for _, b := range []Bucket{{Region: "other.example/"}, {Region: "us-east-1.other.example"}, {Region: "us-east-1\n"}, {Store: "other.example/x"}, {Store: "a@evil"}, {Store: "other.example#"}, {Store: "x..y"}, {Store: "Ex ample"}, {Store: "Ex/ample"}, {Store: "Ex..ample"}, {Store: ".."}, {Store: "Example?x"}, {Store: "A@evil"}, {Store: "Evil.example#"}, {Store: "Ex%2fample"}, {Store: "Example:1"}, {Store: "Example\n"}, {Store: strings.Repeat("A", 256)}} {
 		b.CSP = AWS
 		if b.Store == "" {
 			b.Store = "examplebucket"

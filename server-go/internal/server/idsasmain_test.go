@@ -265,7 +265,7 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 			idle()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			r := httptest.NewRequest(m, u, bytes.NewReader(body)).WithContext(ctx)
+			r := localRequest(m, u, bytes.NewReader(body)).WithContext(ctx)
 			if len(body) > 0 {
 				r.Header.Set("Content-Type", "application/json")
 			}

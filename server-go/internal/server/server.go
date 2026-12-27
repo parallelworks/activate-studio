@@ -7,6 +7,7 @@ package server
 import (
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 	"github.com/parallelworks/activate-studio/server-go/internal/people"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -42,6 +43,8 @@ type Server struct {
 	front *auth.Front
 	// App is the process every module shares (internal/app).
 	App *app.App
+	// own is the check of the Studio's own addresses, where sign-in is off.
+	own *sessions.Own
 	// live sends open pages what they show as it changes.
 	live *live.Service
 	// unported answers 501 for a Node route no Go package serves, in
@@ -76,6 +79,9 @@ func (s *Server) AttachNode(node *url.URL) {
 // NewWithApp makes the handler for an App made by the caller (main.go).
 func NewWithApp(cfg config.Config, log *slog.Logger, a *app.App, node *url.URL, front *auth.Front) *Server {
 	s := &Server{cfg: cfg, log: log, ported: http.NewServeMux(), static: newCompressCache(), front: front, App: a}
+	if !cfg.AuthEnabled() {
+		s.own = sessions.NewOwn(log, sessions.OwnOptions{Port: cfg.Port, IndexBase: cfg.IndexBase, RunFolder: sessions.RunFolder(cfg.ProjectRoot)})
+	}
 	foldergate.Wait = func() foldergate.Waits { return foldergate.Waits(a.FolderWait()) }
 	go s.static.warm(cfg.WebDist)
 	if node != nil {
@@ -227,6 +233,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		via = "bridge-refused"
 		http.NotFound(rec, r)
 		return
+	}
+	// With sign-in off, the Studio answers only at its own addresses
+	// (sessions.Own), before any route, Node's included.
+	if s.own != nil && !bridge.Authorized(r) && !sessions.Exempt(r) {
+		v := s.own.Check(r)
+		// In warn mode (a deployment), each way the Studio is reached is
+		// logged once, names only.
+		s.own.Observe(r, v)
+		if !v.OK {
+			via = "own-address"
+			s.own.Refuse(rec, r, v)
+			return
+		} else if v.Warned {
+			// The terminal and piko's limit hold it to their own rules.
+			r = sessions.MarkWarned(r)
+		}
 	}
 	if s.front != nil {
 		gated := s.front.Gate(rec, r)

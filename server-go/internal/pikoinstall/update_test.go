@@ -274,7 +274,7 @@ func TestUpdateNotOursToChange(t *testing.T) {
 func TestUpdateAndRemoveAreAskedByThisStudioAlone(t *testing.T) {
 	m, mux, looks, _ := updating(t, "v8.3.0")
 	m.Upgrade = func(context.Context, string, string) (string, error) { t.Error("pw upgrade ran"); return "", nil }
-	for _, h := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Origin", "https://evil.example"}} {
+	for _, h := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Origin", "https://other.example"}} {
 		for _, c := range [][2]string{{"/api/piko/update", `{"update":true}`}, {"/api/piko/update/stop", ""}, {"/api/piko/remove", `{"remove":true}`}} {
 			if w := call(mux, "POST", c[0], c[1], h...); w.Code != http.StatusForbidden {
 				t.Errorf("%s from %v: %d", c[0], h, w.Code)

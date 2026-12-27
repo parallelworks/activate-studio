@@ -395,7 +395,7 @@ func TestEndpointRoutesAndTheOffer(t *testing.T) {
 	if o := offer(); o.State != StateEndpoint || o.Endpoint == nil || o.Endpoint.Host != "lab.example.org:8443" || !o.Endpoint.Carries || o.SignIn != "" {
 		t.Fatalf("before: %+v", o)
 	}
-	if w := call(mux, "POST", "/api/piko/endpoints", `{"use":"studio"}`, "Origin", "https://evil.example", "Sec-Fetch-Site", "cross-site"); w.Code != http.StatusForbidden {
+	if w := call(mux, "POST", "/api/piko/endpoints", `{"use":"studio"}`, "Origin", "https://other.example", "Sec-Fetch-Site", "cross-site"); w.Code != http.StatusForbidden {
 		t.Fatalf("another site: %d %s", w.Code, w.Body)
 	}
 	if w := call(mux, "POST", "/api/piko/endpoints", `{}`); w.Code != http.StatusBadRequest {
