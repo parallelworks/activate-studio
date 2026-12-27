@@ -168,6 +168,11 @@ func (s *Routes) runFile(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	message := jsonv.String(msgV)
 	if workspace.IsDown(message) {
+		// Only the Studio's own page asks for a start: a read from anywhere
+		// else is told the workspace is down, and nothing starts.
+		if r.Header.Get(ownRequest) != "1" {
+			return nil, platform.KbError(503, "Your platform workspace is not running; open the run in the Studio to start it.")
+		}
 		s.mu.Lock()
 		due := time.Since(s.run[key]) > startEvery
 		if due {
