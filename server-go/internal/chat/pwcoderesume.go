@@ -1,10 +1,12 @@
 package chat
 
 import (
+	"net/http"
 	"path/filepath"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
+	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
 // The folders every new terminal has on its PATH, where pw is named bare.
@@ -45,4 +47,52 @@ func shellWord(v string) string {
 		return v
 	}
 	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+}
+
+// endpointKept answers where the viewer's chats on an endpoint are kept:
+// the endpoint daemon's sessions folder ({"folder": …}), or nothing where
+// they have none. The endpoint daemon runs only on a Studio of one.
+func (m *Module) endpointKept(w http.ResponseWriter, r *http.Request) error {
+	sites := pwSites()
+	if sites == nil || m.A.Cfg.AuthEnabled() {
+		return reqbody.OK(w, reqbody.O())
+	}
+	for _, c := range m.ownChats(r) {
+		if !onEndpoint(c) || !sites.Daemon.EndpointHas(c.PWCode.Session) {
+			continue
+		}
+		if state := stateIn(sites.Daemon.Command(c.PWCode.Session, "")); state != "" {
+			return reqbody.OK(w, reqbody.O("folder", filepath.Join(state, "pw", "code-sessions")))
+		}
+	}
+	return reqbody.OK(w, reqbody.O())
+}
+
+// stateIn is the state folder a command for a daemon of this computer
+// names (XDG_STATE_HOME, its first word, as shellWord wrote it), "" where
+// it names none.
+func stateIn(cmd string) string {
+	rest, ok := strings.CutPrefix(cmd, "XDG_STATE_HOME=")
+	if !ok {
+		return ""
+	}
+	if !strings.HasPrefix(rest, "'") {
+		word, _, _ := strings.Cut(rest, " ")
+		return word
+	}
+	var b strings.Builder
+	for rest = rest[1:]; rest != ""; {
+		i := strings.IndexByte(rest, '\'')
+		if i < 0 {
+			return ""
+		}
+		b.WriteString(rest[:i])
+		rest = rest[i+1:]
+		if !strings.HasPrefix(rest, `\''`) {
+			return b.String()
+		}
+		b.WriteByte('\'')
+		rest = rest[3:]
+	}
+	return ""
 }

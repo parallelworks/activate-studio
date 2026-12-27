@@ -226,6 +226,7 @@ func (m *Module) pwcodeProxyRoutes(h func(pattern string, fn func(http.ResponseW
 	h("POST /api/chat/pwcode/names", m.codeNames)
 	// Followed by an open page (internal/live), which reads with GET.
 	h("GET /api/chat/pwcode/names", m.codeNames)
+	h("GET /api/chat/pwcode/kept", m.endpointKept)
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		h(method+" /api/code/machines/{machine}/claude-code/{rest...}", m.codeAccounts)
 	}

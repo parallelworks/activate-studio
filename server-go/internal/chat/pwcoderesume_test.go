@@ -98,3 +98,37 @@ func TestPWIsNamedByItsPathWhereANewTerminalDoesNotLook(t *testing.T) {
 		}
 	}
 }
+
+// Settings, piko names the folder chats on the endpoint are kept in, and
+// only where the viewer has one.
+func TestTheFolderOfChatsOnTheEndpointIsNamedWhereThereAreSome(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	e := &fakePW{script: helloTurn, model: "inference-server/lab/coder"}
+	m, base, _, _ := endpointOnlyBed(t, f, e, "", true)
+	if out := get(t, base+"/api/chat/pwcode/kept"); len(out) != 0 {
+		t.Errorf("no chat on the endpoint: %v", out)
+	}
+	c := m.Conv.Create(nil, "")
+	post(t, base, hello(c.ID, map[string]any{"newChatEngine": "pwcode"}))
+	if l := m.Conv.Get(c.ID).PWCode; l == nil || l.Endpoint != "lab" {
+		t.Fatalf("link %+v", l)
+	}
+	folder, _ := get(t, base+"/api/chat/pwcode/kept")["folder"].(string)
+	if !strings.HasSuffix(folder, "/pw/code-sessions") || !filepath.IsAbs(folder) {
+		t.Errorf("folder %q, want the endpoint daemon's sessions folder", folder)
+	}
+}
+
+// The state folder is read back from a command however its word is quoted.
+func TestTheStateFolderIsReadFromTheCommand(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"XDG_STATE_HOME=/home/me/.pw-studio/e1 PW_CREDENTIALS_DIR=/x pw code": "/home/me/.pw-studio/e1",
+		"XDG_STATE_HOME='/home/me/my state' PW_CREDENTIALS_DIR=/x pw code":    "/home/me/my state",
+		`XDG_STATE_HOME='/home/it'\''s' pw code`:                              "/home/it's",
+		"pw code --resume s1":                                                 "",
+	} {
+		if got := stateIn(cmd); got != want {
+			t.Errorf("stateIn(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+}

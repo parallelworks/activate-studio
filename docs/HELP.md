@@ -335,7 +335,7 @@ piko searches with the index, reads files, writes reports into the library, appl
 ### Elsewhere
 
 - **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
-- **Continue in a terminal**, the terminal button under the message box, gives the command that opens the session in piko in a terminal. On this computer it names where the Studio keeps the session, so copy it whole: piko in a terminal does not list a chat on your endpoint by itself.
+- **Continue in a terminal**, the terminal button under the message box, gives the command that opens the session in piko in a terminal. Copy it whole: piko in a terminal does not list a chat on your endpoint, or one run on another ACTIVATE than your terminal's. Settings, piko names where chats on your endpoint are kept.
 - **/accounts** opens the AI accounts piko can use on that machine.
 - **Not sent** over the message box lists a message that did not reach piko, with **Retry** and **Dismiss**. See [When piko does not answer](#view=help:when-piko-does-not-answer).
 

@@ -26,6 +26,30 @@ function PathState({ offer }: { offer: PikoOffer }) {
   )
 }
 
+/** Where chats on the endpoint are kept, and how to open one in a terminal:
+ *  only where there are some (the server names their folder then). */
+function ChatsKept() {
+  const [folder, setFolder] = useState('')
+  useEffect(() => {
+    let live = true
+    fetch('/api/chat/pwcode/kept')
+      .then(r => (r.ok ? r.json() : {}))
+      .then((v: { folder?: unknown }) => { if (live && typeof v?.folder === 'string') setFolder(v.folder) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [])
+  if (!folder) return null
+  return (
+    <div data-testid="piko-chats-kept">
+      <p>
+        Chats on your endpoint are kept apart from piko&apos;s own, so piko in a terminal does not list them.
+        To open one there, use <strong>Continue in a terminal</strong> in the chat.
+      </p>
+      <p className="muted">Kept in <code>{folder}</code></p>
+    </div>
+  )
+}
+
 /** What else stops working, and what stays, as the question says it. */
 function RemovalSays({ offer }: { offer: PikoOffer }) {
   const r = offer.removal
@@ -149,10 +173,7 @@ export function PikoSection() {
           </p>
           <PikoUpdateLine offer={offer} progress={progress} update={update} stop={stop} />
           <PathState offer={offer} />
-          <p data-testid="piko-chats-kept">
-            Chats on your endpoint are kept in the folder of the Studio&apos;s piko for endpoints, apart from piko&apos;s own, so piko in a terminal does not list them, nor chats the Studio runs on another ACTIVATE than your terminal&apos;s.
-            A chat&apos;s <strong>Continue in a terminal</strong> gives the command that opens it.
-          </p>
+          <ChatsKept />
           {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
         </>
       ) : (
