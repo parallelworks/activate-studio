@@ -422,14 +422,21 @@ func (ix *Indexer) sweepInterval() float64 {
 	return ix.status.SweepIntervalSec
 }
 
+// SyncsByItself is whether the background sync runs: started here, on an
+// interval above 0. What a job cut off by a stop left undone is taken up
+// by it, or else by Sync now only.
+func (ix *Indexer) SyncsByItself() bool {
+	ix.mu.Lock()
+	on := ix.sweepTimerOn
+	ix.mu.Unlock()
+	return on && ix.sweepInterval() > 0
+}
+
 // RequestSweep asks for a sync soon, as a change of depth does: after a
 // short wait, and after the job running or waiting. Only where the
 // background sync runs and is not paused.
 func (ix *Indexer) RequestSweep(delay time.Duration) {
-	ix.mu.Lock()
-	on := ix.sweepTimerOn
-	ix.mu.Unlock()
-	if !on || ix.sweepInterval() <= 0 {
+	if !ix.SyncsByItself() {
 		return
 	}
 	ix.mu.Lock()

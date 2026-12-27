@@ -163,3 +163,39 @@ func TestOnlyAnIndexIdNeverGivenSaysRestarted(t *testing.T) {
 		}
 	}
 }
+
+// The restarted answer says whether the background sync takes up what a
+// cut off index job left: only where it was started and runs on an
+// interval above 0, as a requested sync does.
+func TestARestartedIndexJobSaysWhetherTheSyncTakesItUp(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		sweepSec int
+		started  bool
+		synced   bool
+	}{
+		{"every 300 s", 300, true, true},
+		{"set to 0", 0, true, false},
+		{"not started here", 300, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			kbRoot, base := t.TempDir(), t.TempDir()
+			ix, mux := startAt(t, kbRoot, base, 1000, false)
+			// The setting, as Settings saves it: the store reads the
+			// process's own environment, not the test's.
+			if err := ix.App.Settings.Update(map[string]any{"sweepIntervalSec": c.sweepSec}); err != nil {
+				t.Fatal(err)
+			}
+			ix.mu.Lock()
+			ix.sweepTimerOn = c.started
+			ix.mu.Unlock()
+			code, b := askIndexJob(mux, 5)
+			if code != 404 || b["restarted"] != true || b["synced"] != c.synced {
+				t.Errorf("%d %v, want synced %v", code, b, c.synced)
+			}
+			if ix.SyncsByItself() != c.synced {
+				t.Errorf("SyncsByItself is %v", !c.synced)
+			}
+		})
+	}
+}

@@ -934,7 +934,7 @@ textarea.field { line-height: 1.5; }
 .upload-panel { border-top: 1px solid var(--pw-border); padding: 8px 12px; font-size: 12px; }
 .upload-panel-head { display: flex; justify-content: space-between; gap: 8px; color: var(--pw-muted); }
 .upload-progress { margin: 6px 0 2px; }
-.upload-failed { margin-top: 4px; }
+.upload-failed, .upload-note { margin-top: 4px; }
 
 /* ---- labels / tags ---- */
 .row-check { display: inline-flex; flex-shrink: 0; opacity: 0; }

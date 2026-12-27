@@ -496,8 +496,10 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			}
 			if ix.EarlierJob(jobID(r)) {
 				// The Studio restarted since the job began: its jobs are
-				// kept only in memory.
-				apierr.JSON(w, 404, map[string]any{"error": "no such job", "restarted": true})
+				// kept only in memory. A folder pass cut off then writes no
+				// sync record, so the background sync takes it up, where it
+				// runs (synced); elsewhere only Sync now does.
+				apierr.JSON(w, 404, map[string]any{"error": "no such job", "restarted": true, "synced": ix.SyncsByItself()})
 				return nil
 			}
 			return notFound(w)
