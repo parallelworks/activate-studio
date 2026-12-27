@@ -58,6 +58,7 @@ var keptPlaces = map[string]string{
 	"libapi/pwbucket.go:pwBuckets.visits":          whyBucket,
 	"kb/jobs.go:Jobs.jobs":                         whyState,
 	"kb/remotepreview.go:copyLocks.m":              whyState,
+	"kb/copywhole.go:copying":                      "the names copies under way in this Studio are made under, which a start's clear-up leaves alone; holds no reading of anybody's",
 	"kb/textedit.go:textLocks":                     whyState,
 	"kb/uploadparts.go:partUpload.busy":            whyState,
 	"kb/uploadparts.go:uploads.lefts":              whyState,

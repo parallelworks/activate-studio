@@ -95,6 +95,8 @@ On macOS, a folder in Desktop, Documents, Downloads or iCloud Drive, or on a rem
 
 On macOS and Windows the Studio's server keeps running after you close the window, so it opens at once next time. **Stop Background Server**, in the app's menu, stops it until you open the app again. On Linux, `activate-studio --stop` stops it.
 
+A save, rename, move, copy or delete under way when the server stops is finished first. One asked for after that is not done and says so, and the editor keeps your text. A copy cut off leaves nothing under its name.
+
 ### The addresses it answers at
 
 A Studio without sign-in answers only at its own addresses: `localhost`, this computer's IP addresses, its name and the name's first part, and the address set in `STUDIO_SELF_URL`. A Studio the workflow started also answers at its session's address. On the computer it runs on, it always opens at `http://localhost` and its port.

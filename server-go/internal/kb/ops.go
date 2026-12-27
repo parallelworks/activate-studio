@@ -417,7 +417,7 @@ func (f *Files) copyOne(cleaned, dest string, out *Outcome) error {
 	if err != nil {
 		return err
 	}
-	if err := copyTree(f.Roots.KBRoot, abs, targetAbs); err != nil {
+	if err := f.copyWhole(abs, targetAbs); err != nil {
 		return err
 	}
 	out.Moved = append(out.Moved, Moved{cleaned, target})
