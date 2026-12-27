@@ -34,9 +34,10 @@ static GtkWidget *notice_win = NULL;
 static GtkWidget *notice_label = NULL;
 
 static int notice_open(const char *prg, const char *title, const char *msg) {
-  // The name Wails gives (its ProgramName), set before GTK starts as GDK
-  // takes the windows' class from it then: the small window and the main
-  // window after it carry the class they carry without the small window.
+  // The name Wails gives (its ProgramName), set before GTK starts, as GTK
+  // takes the windows' class from it then (Activate-studio): the small window
+  // and the main window after it carry the class the main window has without
+  // the small window (titlebar_linux.go).
   g_set_prgname(prg);
   if (!gtk_init_check(NULL, NULL)) return 0;
   GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL);
