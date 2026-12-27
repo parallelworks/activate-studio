@@ -527,7 +527,7 @@ The **Library** page shows your libraries as a folder tree beside the open file.
 
 ### Choose a library
 
-- The picker above the tree lists each library with what you may do in it, such as **Read/write** or **Read only**, and the system it is on. **All libraries** shows them all in one tree.
+- The picker above the tree lists each library with what you may do in it, such as **Read and write** or **Read only**, and the system it is on. **All libraries** shows them all in one tree.
 - On a Studio you sign in to, the library everyone searches is marked **(shared)**. **My library** and the libraries you add (see [Add libraries](#view=help:add-libraries)) are yours.
 
 ### Find a file
@@ -734,7 +734,9 @@ The library's own folder, and a folder in it that holds another library, are not
 
 A folder the Studio's account cannot write, or one where an app keeps its own data, such as Mail, is **Read only**, with the reason.
 
-A folder that is in a library already, such as the main one, says so before you press **Index**, with **Open in** to go to it there.
+A folder that is in a library already, such as the main one, says so before you press **Index**, with **Open in** to go to it there. Its card says so too, and names any folder in it the Studio could not read, as Search does.
+
+If the folder is moved, renamed or deleted outside the Studio, its card, **Details** and **Status** say **Folder not found**, with the folder. Put it back, or remove the library. Until then it is not synced, nothing is written in it, and search finds its files as they were.
 
 ### An index that is already built
 
@@ -992,6 +994,8 @@ When a newer version is out, the version at the foot of the sidebar says **Updat
 An app first installed from a Preview starts on **Preview**, and gets each newer version, Stable ones too, until you choose **Stable**. Any other Studio starts on **Stable**.
 
 Your settings, chats and keys are saved before each change of version. If a new version fails to start three times, the app puts the earlier one back.
+
+A roll back to a version before v1.237.11 shows your folder libraries as **Read only**. A **Rebuild** there forgets **Read and write**, so choose it again on the library's card after you update.
 
 A window left open while the Studio updates keeps working. A part that cannot load says so with **Reload**, and what you typed in a chat is kept.
 

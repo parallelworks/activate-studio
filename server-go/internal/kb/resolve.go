@@ -329,29 +329,16 @@ func (m *Module) remoteCorpus(ctx context.Context, indexRoot string, args []stri
 		}
 		if person {
 			key := indexRoot + "\x00" + where
-			m.stats.mu.Lock()
-			hit, ok := m.stats.m[key]
-			m.stats.mu.Unlock()
-			if ok && time.Since(hit.at) < AsPersonTTL {
-				return hit.c, nil
+			gen := countsGen.Load()
+			if at, c, ok := m.stats.get(key); ok && time.Since(at) < AsPersonTTL {
+				return c, nil
 			}
 			stdout, err := LibraryResolver.Aggregate(ctx, indexRoot, args)
 			if err != nil {
 				return corpus{}, err
 			}
 			c := parseCorpus(stdout)
-			m.stats.mu.Lock()
-			if m.stats.m == nil {
-				m.stats.m = map[string]struct {
-					at time.Time
-					c  corpus
-				}{}
-			}
-			m.stats.m[key] = struct {
-				at time.Time
-				c  corpus
-			}{time.Now(), c}
-			m.stats.mu.Unlock()
+			m.stats.put(key, gen, c)
 			return c, nil
 		}
 	}

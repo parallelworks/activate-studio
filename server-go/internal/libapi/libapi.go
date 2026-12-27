@@ -429,7 +429,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	out := make([]libraries.SettingsLibrary, 0, len(libs))
 	auth := s.authEnabled(r)
 	for _, l := range libs {
-		v := s.Reg.SettingsView(s.forRequest(r, l))
+		v := s.withOverlap(s.Reg.SettingsView(s.forRequest(r, l)))
 		// Where people sign in, the deployment's libraries are removed by
 		// its administrators.
 		if auth && !l.Primary && !l.Pinned {

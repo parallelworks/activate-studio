@@ -81,6 +81,8 @@ interface Server {
   /** An rclone remote among the Transfers locations. */
   rclone?: boolean
   libs: Record<string, unknown>[]
+  /** The app's configuration's libraries, where they are older than the listing. */
+  cfgLibs?: Record<string, unknown>[]
   user: Record<string, unknown>[]
   primary: string
   indexed: boolean
@@ -116,7 +118,7 @@ function stubServer(s: Server) {
     const skip = path.match(/^\/api\/libraries\/([^/]+)\/skip$/)
     if (skip && method === 'GET') return reply({ dirs: ['.git', '.snapshot'], types: ['.iso'], ownDirs: false, ownTypes: true, all: { dirs: ['.git', '.snapshot'], types: [] } })
     if (path === '/api/config') {
-      return reply({ appName: 'Studio', platform: s.platform, user: { id: 'u', username: 'u' }, libraries: s.libs.map(l => ({ ...l, indexRoot: undefined, sourceRoot: undefined })) })
+      return reply({ appName: 'Studio', platform: s.platform, user: { id: 'u', username: 'u' }, libraries: (s.cfgLibs ?? s.libs).map(l => ({ ...l, indexRoot: undefined, sourceRoot: undefined })) })
     }
     const depth = /^\/api\/libraries\/([^/]+)\/depth$/.exec(path)
     if (depth && method === 'PUT') {
@@ -506,7 +508,7 @@ describe('Settings, Indexing, Libraries', () => {
 
     const main = await waitFor(() => rowOf('Notes'))
     expect(within(main).getByText('Main folder')).toBeInTheDocument()
-    expect(within(main).getByText(/· Read\/write$/)).toBeInTheDocument()
+    expect(within(main).getByText(/· Read and write$/)).toBeInTheDocument()
     expect(within(main).getByTitle('/home/u/Notes')).toBeInTheDocument()
     expect(await within(main).findByText('12 files')).toBeInTheDocument()
     // Ready, as every other library that can be searched says.
@@ -1281,6 +1283,51 @@ describe('a library whose folder or index is gone', () => {
     await renderPage(s)
     await waitFor(() => expect(rowOf('data on box').textContent).toContain(line))
     expect(rowOf('data on box').textContent).toContain('Index gone')
+  })
+
+  const READY_HERE = { ...BUILT_HERE, writable: true, writeChoice: { on: true }, build: { ...BUILT_HERE.build, state: 'ready', builtAt: '2026-10-01T00:00:00Z', files: 100, dirs: 3, progress: null } }
+
+  it('a folder on this computer that is not there: the folder and what to do, once, and no Rebuild', async () => {
+    const lib = { ...READY_HERE, writable: false, writeChoice: { on: true, why: 'Its folder is not there any more: it was moved, renamed or deleted outside the Studio.' }, missing: '/home/u/papers',
+      build: { ...READY_HERE.build, error: '/home/u/papers is not a folder any more' } }
+    await renderPage(server({ libs: [PRIMARY, lib] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByText('Folder not found')).toBeInTheDocument()
+    expect(within(row).getByTestId('library-missing')).toHaveTextContent('Its folder, /home/u/papers, is not there any more: it was moved, renamed or deleted outside the Studio. Put it back, or remove the library. Until then it is not synced, and search finds its files as they were.')
+    expect(row.textContent).not.toContain('is not a folder any more')
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeDisabled()
+    expect(row.textContent).toContain('Read only')
+  })
+
+  it('a folder it could not read, as Search says it, and the libraries its folder is in', async () => {
+    const lib = { ...READY_HERE, unreadable: 'a folder could not be read (permission denied reading /home/u/papers/locked)',
+      overlap: [{ library: 'kb', label: 'Notes', path: 'papers', in: true, text: 'This folder is in Notes already, where you can change its files.' }] }
+    await renderPage(server({ libs: [{ ...PRIMARY, unreadable: 'a folder could not be read (permission denied reading /home/u/Notes/private)' }, lib] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByTestId('library-unreadable')).toHaveTextContent('Searched in part: a folder could not be read (permission denied reading /home/u/papers/locked).')
+    expect(within(row).getByTestId('library-overlap')).toHaveTextContent('This folder is in Notes already, where you can change its files.')
+    expect(within(row).getByText('Ready')).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeEnabled()
+    expect(rowOf('Notes').textContent).toContain('Searched in part: a folder could not be read (permission denied reading /home/u/Notes/private).')
+  })
+
+  it('a folder put back since the page loaded: the header reads the listing, and the config is read again', async () => {
+    const gone = { ...READY_HERE, writable: false, missing: '/home/u/papers', writeChoice: { on: true, why: 'Its folder is not there any more: it was moved, renamed or deleted outside the Studio.' } }
+    const s = server({ libs: [PRIMARY, READY_HERE], cfgLibs: [PRIMARY, gone] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    await waitFor(() => expect(row.querySelector('.lib-access')).toHaveTextContent('Read and write'))
+    await waitFor(() => expect(s.calls.filter(c => c.url === '/api/config').length).toBeGreaterThan(1))
+  })
+
+  it('a folder there, read and write, says neither', async () => {
+    await renderPage(server({ libs: [PRIMARY, READY_HERE] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).queryByTestId('library-missing')).toBeNull()
+    expect(within(row).queryByTestId('library-unreadable')).toBeNull()
+    expect(within(row).queryByTestId('library-overlap')).toBeNull()
+    expect(row.textContent).toContain('Read and write')
+    expect(row.textContent).not.toContain('Read/write')
   })
 })
 

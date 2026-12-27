@@ -1027,6 +1027,10 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 	if d.Build != nil {
 		l.CacheRoot = d.Build.CacheRoot
 		l.Meaning, l.Depth = r.o.Settings.Meaning(d.ID), r.o.Settings.Depth(d.ID)
+		// A copy's folder is the Studio's own, made again by its next look.
+		if l.SourceRoot != "" && d.CopyOf == nil && d.Bucket == nil && Gone(l.SourceRoot) {
+			l.Missing = l.SourceRoot
+		}
 	}
 	if l.WriteChoice = r.writeChoice(d, pinned); l.WriteChoice != nil && l.WriteChoice.On && l.WriteChoice.Why == "" {
 		l.Writable, l.Local = true, true
@@ -1640,8 +1644,17 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 // SettingsView is settingsLibrary.
 func (r *Registry) SettingsView(l Library) SettingsLibrary {
 	v := SettingsLibrary{PublicLibrary: Public(l), IndexRoot: l.IndexRoot, SourceRoot: strOrNil(l.SourceRoot), ReadThrough: PublicReadThrough(l.ReadThrough)}
+	if l.Site == "" {
+		v.Unreadable = r.DeniedText(l.ID)
+	}
 	if b := l.Build; b != nil {
-		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID), BuildNotes: b.BuildNotes, Cloud: l.SourceRoot != "" && dataless.CloudFolder(l.SourceRoot)}
+		// A folder put back since the last pass said it was not there: that
+		// line is not shown until the next pass, as it is not so any more.
+		bErr := b.Error
+		if bErr != nil && b.State != "failed" && l.SourceRoot != "" && *bErr == NotAFolderAnyMore(l.SourceRoot) && !Gone(l.SourceRoot) {
+			bErr = nil
+		}
+		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: bErr, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID), BuildNotes: b.BuildNotes, Cloud: l.SourceRoot != "" && dataless.CloudFolder(l.SourceRoot)}
 	}
 	if c := l.CopyOf; c != nil {
 		looking, running := r.copyRunning(l.ID)

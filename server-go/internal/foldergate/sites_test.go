@@ -51,6 +51,8 @@ var noRequestSites = map[string]string{
 	"root libapi/localwrite.go:Service.localHolds":       whyRecord,
 	"folder libapi/localwrite.go:Service.overlaps":       "Add a library's check, as the rest of the check: names the main folder to say a folder is in it; opens nothing",
 	"root libapi/localwrite.go:Service.overlaps":         whyRecord,
+	"root libapi/localwrite.go:Service.withOverlap":      whyRecord + "; the card of a library of a folder on this computer says what Add a library said",
+	"root libapi/build.go:Service.rebuild":               "looks whether a library's folder on this computer is still there, to refuse a build that would fail; opens nothing in it",
 	"root libraries/localwrite.go:LocalWriteOffered":     whyRecord,
 	"root libraries/localwrite.go:Registry.writeChoice":  whyRecord,
 	// Marks.

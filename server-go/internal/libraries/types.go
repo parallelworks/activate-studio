@@ -365,6 +365,10 @@ type Library struct {
 	// here now (kb.LocalFiles).
 	WriteChoice *WriteChoice
 	Local       bool
+	// Missing is the folder of a library built here of a folder on this
+	// computer, where it is not there any more (moved, renamed or deleted
+	// outside the Studio); "" where it is.
+	Missing string
 	// Space: written as the viewer (their own space, or a folder shared
 	// with them for writing).
 	Space bool
@@ -469,6 +473,10 @@ type PublicLibrary struct {
 	// Studio nobody signs in to, which may be made Read and write (or is),
 	// and why it cannot be where it cannot.
 	WriteChoice *WriteChoice `json:"writeChoice,omitempty"`
+	// Missing is the library's folder on this computer where it is not
+	// there any more: its sync waits, and nothing in it is written, until it
+	// is put back or the library is removed.
+	Missing string `json:"missing,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -486,7 +494,7 @@ func Public(l Library) PublicLibrary {
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
 		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,
-		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice}
+		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.
@@ -583,6 +591,25 @@ type SettingsLibrary struct {
 	// deployment's libraries on a Studio with sign-in, for a person who
 	// does not administer it.
 	RemoveWhy string `json:"removeWhy,omitempty"`
+	// Unreadable is what search says of the folders in it its last pass
+	// could not read (Registry.DeniedText), "" for none.
+	Unreadable string `json:"unreadable,omitempty"`
+	// Overlap is, for a library built here of a folder on this computer,
+	// the other libraries here its folder is in or holds, as Add a library
+	// said them (libapi's overlaps).
+	Overlap []Overlap `json:"overlap,omitempty"`
+}
+
+// Overlap is a library here whose folder holds a folder, is inside it, or
+// is it.
+type Overlap struct {
+	Library string `json:"library"`
+	Label   string `json:"label"`
+	// Path is the folder in that library, "" for its own folder; In is
+	// whether the folder is inside it (else it holds it).
+	Path string `json:"path"`
+	In   bool   `json:"in"`
+	Text string `json:"text"`
 }
 
 // PublicCopyOf is what Settings shows of a copy library: where its files

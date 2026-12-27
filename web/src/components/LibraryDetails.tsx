@@ -5,7 +5,7 @@ import { type MachineRef, shortMachine } from '../machines'
 import { MachineLabel } from './MachineLabel'
 import { useAppConfig } from '../config'
 import { libraryLabel } from '../libraryLabel'
-import { readOnlyHint } from './LibraryScope'
+import { missingFolderText, readOnlyHint } from './LibraryScope'
 
 /**
  * The folder or file selected in the Library view's tree, and what the
@@ -164,9 +164,8 @@ export function DetailsBody({ state }: { state: DetailsState }) {
       )}
       <div className="details-section details-source">
         <div className="details-label">Library</div>
-        <div><LibraryName library={d.library} /> <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
-        <ReadOnlyHint id={d.library.id} />
-        {/* The main folder by its own folder, as Settings names it; any other library by its index. */}
+        <AccessLine library={d.library} />
+        {/* The library by its own folder, as Settings names it, where it has one here; any other by its index. */}
         {d.folder ? (
           <div className="details-index">
             <code title={d.folder}>{breakAtSlashes(d.folder)}</code>
@@ -226,8 +225,7 @@ function Uncounted({ state, d }: { state: DetailsState; d: EntryDetails }) {
       <Button size="sm" loading={state.loading} onClick={() => state.count?.()}>{state.loading ? 'Counting…' : 'Count size and types'}</Button>
       <div className="details-section details-source">
         <div className="details-label">Library</div>
-        <div><LibraryName library={d.library} /> <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
-        <ReadOnlyHint id={d.library.id} />
+        <AccessLine library={d.library} />
         {d.index && (
           <div className="details-index">
             <code title={d.index}>{breakAtSlashes(d.index)}</code>
@@ -253,4 +251,18 @@ export function breakAtSlashes(path: string): ReactNode {
 function ReadOnlyHint({ id }: { id: string }) {
   const hint = readOnlyHint(useAppConfig().libraries?.find(l => l.id === id))
   return hint ? <div className="details-muted" data-testid="details-read-only-hint">{hint}</div> : null
+}
+
+/** The library's name, what it is and what the viewer may do in it; where
+ *  its folder on this computer is not there any more, that, as the details
+ *  say it now (the app's config may be older). */
+function AccessLine({ library }: { library: EntryDetails['library'] }) {
+  return (
+    <>
+      <div><LibraryName library={library} /> <span className="details-muted">· <LibraryKind library={library} />{library.missing ? ', folder not found' : library.writable ? ', read and write' : ', read only'}</span></div>
+      {library.missing
+        ? <div className="details-muted" data-testid="details-missing">{missingFolderText(library.missing)}</div>
+        : <ReadOnlyHint id={library.id} />}
+    </>
+  )
 }

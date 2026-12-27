@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
@@ -57,9 +58,54 @@ type statsCache struct {
 		at time.Time
 		c  corpus
 	}
+	// gen is countsGen when m was begun.
+	gen int64
 }
 
 func (s *statsCache) forget() { s.mu.Lock(); s.m = nil; s.mu.Unlock() }
+
+// countsGen counts ForgetCounts calls.
+var countsGen atomic.Int64
+
+// ForgetCounts drops the counts Stats keeps for every library: a change to
+// an index made outside this module, such as a sync of a library built
+// here, or a write in one followed by its index (libapi).
+func ForgetCounts() { countsGen.Add(1) }
+
+// get is what is kept for key, and when; counts kept before the last
+// ForgetCounts are dropped first.
+func (s *statsCache) get(key string) (time.Time, corpus, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g := countsGen.Load(); s.gen != g {
+		s.m, s.gen = nil, g
+	}
+	hit, ok := s.m[key]
+	return hit.at, hit.c, ok
+}
+
+// put keeps c for key, unless ForgetCounts ran since gen, read before c
+// was counted.
+func (s *statsCache) put(key string, gen int64, c corpus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if countsGen.Load() != gen {
+		return
+	}
+	if s.gen != gen {
+		s.m, s.gen = nil, gen
+	}
+	if s.m == nil {
+		s.m = map[string]struct {
+			at time.Time
+			c  corpus
+		}{}
+	}
+	s.m[key] = struct {
+		at time.Time
+		c  corpus
+	}{time.Now(), c}
+}
 
 var localThreads = strconv.Itoa(min(max(runtime.NumCPU(), 1), 16))
 
@@ -129,12 +175,10 @@ func (m *Module) corpusStats(ctx context.Context, indexRoot string) (corpus, err
 	if !config.HasTool(m.Roots.GufiBin, "gufi_query") || !exists(indexRoot) {
 		return corpus{}, nil
 	}
-	m.stats.mu.Lock()
-	if hit, ok := m.stats.m[indexRoot]; ok && time.Since(hit.at) < 10*time.Minute {
-		m.stats.mu.Unlock()
-		return hit.c, nil
+	gen := countsGen.Load()
+	if at, c, ok := m.stats.get(indexRoot); ok && time.Since(at) < 10*time.Minute {
+		return c, nil
 	}
-	m.stats.mu.Unlock()
 	var c corpus
 	if rows, _, ok := m.Tags.CountRows(ctx, indexRoot, "", false); ok {
 		c = corpusOf(slices.DeleteFunc(rows, func(r []string) bool { return r[0] == "\x01mtime" }))
@@ -144,18 +188,7 @@ func (m *Module) corpusStats(ctx context.Context, indexRoot string) (corpus, err
 			return corpus{}, err
 		}
 	}
-	m.stats.mu.Lock()
-	if m.stats.m == nil {
-		m.stats.m = map[string]struct {
-			at time.Time
-			c  corpus
-		}{}
-	}
-	m.stats.m[indexRoot] = struct {
-		at time.Time
-		c  corpus
-	}{time.Now(), c}
-	m.stats.mu.Unlock()
+	m.stats.put(indexRoot, gen, c)
 	return c, nil
 }
 

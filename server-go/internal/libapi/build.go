@@ -528,7 +528,7 @@ func (s *Service) settingsLibrary(ctx context.Context, id string) (libraries.Set
 	if err != nil {
 		return libraries.SettingsLibrary{}, err
 	}
-	return s.Reg.SettingsView(l), nil
+	return s.withOverlap(s.Reg.SettingsView(l)), nil
 }
 
 func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
@@ -637,8 +637,14 @@ func (s *Service) rebuild(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(403, singleUserBuild)
 	}
 	id := r.PathValue("id")
-	if d := s.Reg.AddedDef(id); d == nil || d.Build == nil {
+	d := s.Reg.AddedDef(id)
+	if d == nil || d.Build == nil {
 		return apierr.New(404, "%s is not a library the Studio built", id)
+	}
+	// Its folder not there: a build would fail and leave it failed, so
+	// that no sync ran once the folder was put back.
+	if d.CopyOf == nil && d.Bucket == nil && d.SourceRoot != nil && *d.SourceRoot != "" && libraries.Gone(*d.SourceRoot) {
+		return apierr.New(409, "%s", libraries.FolderGone)
 	}
 	// A listing asked for tries writing in a bucket again.
 	s.builds.bw.refuse(s, id, "")
@@ -978,6 +984,8 @@ func (b *builds) settle(d *libraries.Def, from *bucketSource) (counts, error) {
 	b.s.Reg.Probe(b.ctx, d.IndexRoot)
 	search.InvalidateDbList()
 	search.InvalidateCounts()
+	// And the counts Status shows (GET /api/kb/stats), kept ten minutes.
+	kb.ForgetCounts()
 	var c counts
 	if st, err := b.s.Engine.TreeStats(b.ctx, d.IndexRoot, ""); err == nil {
 		c.files, c.dirs = int64(st.Files), int64(st.Dirs)
@@ -1184,7 +1192,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 			}
 		}
 		if !isDir(src) {
-			return fmt.Errorf("%s is not a folder any more", src)
+			return errors.New(libraries.NotAFolderAnyMore(src))
 		}
 		// Taken first, so a change made during the build is still new to the sync.
 		sc := b.scan(id, src)
@@ -1505,7 +1513,7 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 		return []string{}, nil
 	}
 	if !isDir(*d.SourceRoot) {
-		msg := *d.SourceRoot + " is not a folder any more"
+		msg := libraries.NotAFolderAnyMore(*d.SourceRoot)
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.Error = &msg })
 		return []string{}, nil
 	}

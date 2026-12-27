@@ -27,6 +27,9 @@ type DetailsLibrary struct {
 	Kind     string  `json:"kind"`
 	Site     *string `json:"site"`
 	Writable bool    `json:"writable"`
+	// Missing is the library's folder on this computer where it is not
+	// there any more (libraries.Library.Missing).
+	Missing string `json:"missing,omitempty"`
 }
 
 // TypeCount is one extension's count.
@@ -69,8 +72,9 @@ type Details struct {
 	// as the person): Files and Dirs are 0 then, and not to be shown.
 	Unknown bool  `json:"unknown,omitempty"`
 	MS      int64 `json:"ms"`
-	// Folder is the main folder's own path, which its card shows in place
-	// of its index, as Settings does; nil for every other library.
+	// Folder is the main library's own folder, or a library's built here of
+	// a folder on this computer, which its card shows in place of its index,
+	// as Settings does; nil for every other library.
 	Folder *string `json:"folder,omitempty"`
 }
 
@@ -492,10 +496,12 @@ func (e *Engine) indexOf(l libraries.Library, authEnabled bool) *string {
 	return &s
 }
 
-// folderOf is the main folder's path on a Studio that signs no one in,
-// where Index gives its index too.
+// folderOf is, on a Studio that signs no one in, the folder of the main
+// library or of a library built here of a folder on this computer, which
+// its card shows in place of its index, as Settings does.
 func folderOf(l libraries.Library, authEnabled bool) *string {
-	if !l.Primary || authEnabled || l.SourceRoot == "" {
+	here := l.Build != nil && l.Site == "" && l.Bucket == nil && l.CopyOf == nil
+	if !(l.Primary || here) || authEnabled || l.SourceRoot == "" {
 		return nil
 	}
 	s := l.SourceRoot
@@ -560,7 +566,7 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 	if sub != "" {
 		name = path.Base(sub)
 	}
-	v := Details{Path: sub, Name: name, Library: DetailsLibrary{ID: l.ID, Label: l.Label, Kind: e.kindOf(l, viewer), Site: strPtr(l.Site), Writable: l.Writable},
+	v := Details{Path: sub, Name: name, Library: DetailsLibrary{ID: l.ID, Label: l.Label, Kind: e.kindOf(l, viewer), Site: strPtr(l.Site), Writable: l.Writable, Missing: l.Missing},
 		Index: e.indexOf(l, authEnabled), Folder: folderOf(l, authEnabled), FullText: !e.Reg.Lacks(l, "fullText"), Types: []TypeCount{}}
 	dir := ""
 	if i := strings.LastIndex(sub, "/"); i >= 0 {
