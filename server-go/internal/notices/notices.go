@@ -168,6 +168,7 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 	}
 
 	chats := src.Chats(r)
+	st.keepLooked(chats)
 	unlisted := map[string]bool{}
 	for _, c := range chats {
 		if c.Session != "" && c.Local && listed[c.Session] == nil {

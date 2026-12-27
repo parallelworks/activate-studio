@@ -672,6 +672,7 @@ func (s *Store) RecordReply(conversationID string, m Message) {
 	}
 	waiting := false
 	if m.ParentID != nil {
+		c.dropRecovered(*m.ParentID)
 		at := func(id string) int { return slices.IndexFunc(c.Messages, func(x Message) bool { return x.ID == id }) }
 		if i := at(*m.ParentID); i >= 0 {
 			if asked := c.Messages[i]; asked.ParentID != nil && at(*asked.ParentID) > i {

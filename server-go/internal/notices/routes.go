@@ -176,6 +176,7 @@ func (s *Service) seen(r *http.Request, owner string, conversations []string, se
 		for _, c := range chats {
 			if contains(conversations, c.ID) {
 				rec.see(c)
+				rec.look(c.ID, now)
 			}
 		}
 		if session == "" {

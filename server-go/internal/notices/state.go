@@ -34,6 +34,10 @@ type record struct {
 	Dismissed map[string]string    `json:"dismissed,omitempty"`
 	// First is when an item with no time of its own was first listed.
 	First map[string]string `json:"first,omitempty"`
+	// Looked is when the person last had each chat in front, as the page
+	// says it (look): a reply kept from a session's history after its turn
+	// ended is news only where it came after that.
+	Looked map[string]string `json:"looked,omitempty"`
 
 	changed bool
 	// fault: the file was there but not JSON (unread.Read), so it is
@@ -43,10 +47,18 @@ type record struct {
 
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
-// unread: c has a reply its person has not seen.
+// unread: c has a reply its person has not seen. A reply kept from its
+// session's history after its turn ended (Recovered), which may be an old
+// one the person saw in piko's own view, is news only where they looked at
+// the chat before it came, and not since.
 func (r *record) unread(c chat.ChatState) bool {
 	if c.Reply.ID == "" || !after(c.Reply.At, r.Baseline) {
 		return false
+	}
+	if c.Reply.Recovered {
+		if at := r.Looked[c.ID]; at == "" || !after(c.Reply.At, at) {
+			return false
+		}
 	}
 	s, ok := r.Seen[c.ID]
 	return !ok || (s.ID != c.Reply.ID && after(c.Reply.At, s.At))
@@ -62,6 +74,39 @@ func (r *record) see(c chat.ChatState) {
 	}
 	r.Seen[c.ID] = seenReply{c.Reply.ID, c.Reply.At}
 	r.changed = true
+}
+
+// lookAgain is how soon a look at a chat is noted again: the page says
+// the chat in front with each of its reads.
+const lookAgain = time.Minute
+
+// look notes that the person had chat id in front at now.
+func (r *record) look(id string, now time.Time) {
+	if at := parse(r.Looked[id]); !at.IsZero() && now.Sub(at) < lookAgain && !at.After(now) {
+		return
+	}
+	if r.Looked == nil {
+		r.Looked = map[string]string{}
+	}
+	r.Looked[id], r.changed = iso(now), true
+}
+
+// keepLooked forgets the looks at chats no longer listed (listed, the
+// person's chats now; none read keeps them all).
+func (r *record) keepLooked(chats []chat.ChatState) {
+	if len(chats) == 0 {
+		return
+	}
+	listed := map[string]bool{}
+	for _, c := range chats {
+		listed[c.ID] = true
+	}
+	for id := range r.Looked {
+		if !listed[id] {
+			delete(r.Looked, id)
+			r.changed = true
+		}
+	}
 }
 
 func (r *record) dismiss(id string, now time.Time) {
@@ -219,6 +264,14 @@ func (r *record) takeSeen(mem *record) {
 		}
 		if r.Seen[id] != seen {
 			r.Seen[id], r.changed = seen, true
+		}
+	}
+	for id, at := range mem.Looked {
+		if at > r.Looked[id] {
+			if r.Looked == nil {
+				r.Looked = map[string]string{}
+			}
+			r.Looked[id], r.changed = at, true
 		}
 	}
 	for id, at := range mem.First {

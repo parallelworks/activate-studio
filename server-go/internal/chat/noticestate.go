@@ -50,6 +50,9 @@ type ChatAsk struct {
 type ChatReply struct {
 	ID, At string
 	Note   bool
+	// Recovered: a reply kept from its session's history after its turn
+	// ended, which the Studio did not follow (conversations.KeepPikoReplies).
+	Recovered bool
 }
 
 // ask and answered keep the turn's open approvals.
@@ -141,7 +144,7 @@ func lastReply(c *conversations.Conversation) ChatReply {
 		if x.Role != "assistant" || isEngineNote(x.ID) {
 			continue
 		}
-		return ChatReply{ID: x.ID, At: x.Timestamp, Note: len(x.ID) > 5 && x.ID[:5] == "note-"}
+		return ChatReply{ID: x.ID, At: x.Timestamp, Note: len(x.ID) > 5 && x.ID[:5] == "note-", Recovered: conversations.IsRecoveredReply(x.ID)}
 	}
 	return ChatReply{}
 }
