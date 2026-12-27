@@ -285,15 +285,17 @@ func (s *Routes) cliPath(w http.ResponseWriter, r *http.Request) (any, error) {
 	if raw != nil && raw != jsonv.Undefined {
 		p = strings.TrimSpace(jsonv.String(raw))
 	}
+	// A program is run before it is kept: one refused leaves the choice
+	// there was before it.
+	if p != "" {
+		if _, err := s.p.ProbeCLI(r.Context(), p); err != nil {
+			return nil, platform.KbError(400, err.Error())
+		}
+	}
 	if _, _, err := s.p.ChooseCLI(p); err != nil {
 		return nil, platform.KbError(400, err.Error())
 	}
-	info := s.p.Info(true)
-	if p != "" && (!info.Available || info.Version == "") {
-		s.p.ChooseCLI("")
-		return nil, platform.KbError(400, p+" did not answer --version as the pw CLI does, so it was not kept.")
-	}
-	return jsonv.NewObject("cli", info.JSON()), nil
+	return jsonv.NewObject("cli", s.p.Info(true).JSON()), nil
 }
 
 // source is which context the Studio uses: a name, or null to follow the
