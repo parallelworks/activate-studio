@@ -39,3 +39,12 @@ export function buildOpenHash(display: Display): string {
   const lib = display.lib && display.lib !== 'kb' ? `&lib=${display.lib}` : ''
   return base + q + lib
 }
+
+/** The event revealFolder sends, which the app takes to the Library page. */
+export const REVEAL_FOLDER = 'ade-reveal-folder'
+
+/** Opens a folder of a library in the Library page, chosen in the tree;
+ *  path '' is the library's own top. A dialog open over the page closes. */
+export function revealFolder(library: string, path: string): void {
+  window.dispatchEvent(new CustomEvent<{ library: string; path: string }>(REVEAL_FOLDER, { detail: { library, path } }))
+}

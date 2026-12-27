@@ -48,6 +48,10 @@ const FILE_MIN = 480
 const DIVIDER = 5
 /** Said before a delete in the main library of a Studio people sign in to. */
 const SHARED_DELETE = 'This is the shared main library: it goes for everyone who uses this Studio, and cannot be restored.'
+/** What a delete in libraries of folders on this computer says first: which
+ *  library it is in, since the files go from the disk itself. */
+const localDelete = (labels: string[]) =>
+  `${labels.length === 1 ? 'It is' : 'They are'} deleted from ${labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`}, ${labels.length === 1 ? 'a folder' : 'folders'} on this computer, and cannot be restored.`
 
 /** How many objects a delete in bucket libraries removes, said before it
  *  runs: a folder there is every object whose name starts with it. */
@@ -305,6 +309,11 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // writable, and in the main library on a shared Studio where Settings
   // lets this person add to it (addOnly), though not change what is there.
   const addableAt = (p: string) => writableAt(p) || (!(inAll && !p.replace(/^\/+/, '')) && libraryAddOnly(cfg.libraries, libraryAt(p)))
+  // The names of the libraries of folders on this computer that paths are
+  // in (PublicLibrary.writeChoice), for the delete's question.
+  const localLabels = (paths: string[]) => [...new Set(paths.map(libraryAt))]
+    .map(id => cfg.libraries?.find(l => l.id === id))
+    .filter(l => !!l?.writeChoice).map(l => l!.label)
   // Whether a path is in the main library of a Studio people sign in to,
   // which everyone there shares: a delete there is everyone's loss.
   const sharedAt = (p: string) => !!cfg.signIn && libraryAt(p) === primaryId
@@ -896,6 +905,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                     onConfirm={bulkDelete}
                   >
                     {selPaths.some(sharedAt) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
+                    {confirmDelete && localLabels(selPaths).length > 0 && <Callout tone="warning" size="sm" testId="delete-local">{localDelete(localLabels(selPaths))}</Callout>}
                     {confirmDelete && bucketGroups(selPaths).length > 0 && <BucketObjects groups={bucketGroups(selPaths)} />}
                   </ConfirmModal>
                 </div>
@@ -1083,6 +1093,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
         onConfirm={ctxDelete}
       >
         {deleteTarget && sharedAt(deleteTarget.path) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
+        {deleteTarget && localLabels([deleteTarget.path]).length > 0 && <Callout tone="warning" size="sm" testId="delete-local">{localDelete(localLabels([deleteTarget.path]))}</Callout>}
         {deleteTarget?.isDir && bucketAt(deleteTarget.path) && <BucketObjects groups={bucketGroups([deleteTarget.path])} />}
         {deleteTarget?.error ? <Callout tone="error" size="sm">{deleteTarget.error}</Callout> : undefined}
       </ConfirmModal>

@@ -706,6 +706,15 @@ The folder is checked as soon as you choose it, as you.
 - **Name** is the library's name, the folder's to begin with.
 - **Index depth** says how much of each file is indexed; see [Indexing](#view=help:indexing).
 - **Who sees it** is **Only me** or **Shared**, for a folder you own.
+- **Access**, for a folder on this computer, is **Read and write** or **Read only**, as below.
+
+### A folder on this computer
+
+On your own computer, a folder you add can be changed in the Studio. **Read and write** is chosen to begin with where the Studio's account may write there. Uploads, new folders, renames, moves, deletes and edits then work as in the main library, and the index follows each change.
+
+A folder the Studio's account cannot write, or one where an app keeps its own data, such as Mail, is **Read only**, with the reason.
+
+A folder that is in a library already, such as the main one, says so before you press **Index**, with **Open in** to go to it there.
 
 ### An index that is already built
 
@@ -755,6 +764,10 @@ What the platform lets you do in that bucket, done with your own ACTIVATE sign-i
 ## Your libraries in Settings
 
 **Settings**, **Indexing**, **Libraries** shows each library as a card: what you may do in it, its state and counts, its folder and index, and the button that keeps its index current, such as **Update index**, **Rebuild** or **List again**.
+
+### Read only or Read and write
+
+On your own computer, the card of a folder you added has **Access**: **Read only** or **Read and write**. It is saved as soon as you choose. A library added before this was offered stays **Read only** until you change it here.
 
 ### Rename a library
 

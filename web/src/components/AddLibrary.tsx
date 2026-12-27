@@ -3,7 +3,7 @@ import { Button, Callout, Checkbox, Field, IconButton, Input, Loader, Popover, S
 import { ChevronDownIcon, FolderIcon, HelpIcon } from '@parallelworks/ui/icons'
 import { SIGN_IN_STOPPED, SIGN_IN_TO_USE, needsActivate } from '../accounts'
 import {
-  api, type FolderChoice, type FolderCount, type FolderShare, type IndexDepth, type PwSystems, type SettingsLibrary, type SpaceAsk, type SpaceCheck, type SpaceStatus, type UserLibrary,
+  api, type FolderChoice, type FolderCount, type FolderShare, type IndexDepth, type LibraryOverlap, type PwSystems, type SettingsLibrary, type SpaceAsk, type SpaceCheck, type SpaceStatus, type UserLibrary, type WriteOffer,
 } from '../api'
 import { useAppConfig } from '../config'
 import { plural } from '../plural'
@@ -28,6 +28,7 @@ import { useCheck } from './useCheck'
 import { knowSystems } from '../machines'
 import { clusterDiskFate, lastingWhy, storageFolderFor, useCloudHome, useMyFolder } from '../cloudHome'
 import { PartBoundary } from './PartBoundary'
+import { revealFolder } from '../nav'
 
 export type { AddOptions } from './addLibraryTarget'
 
@@ -74,8 +75,14 @@ interface IndexCheck {
    *  gufi_query: checked as an existing index, to connect. */
   queryOnly?: boolean
 }
-interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[]; sudo?: string[]; choices?: FolderChoice[] }
-type AnyCheck = Partial<SpaceCheck> & Partial<IndexCheck> & { ok: boolean; steps: CheckStep[] }
+interface BuildCheck {
+  ok: boolean; steps: CheckStep[]; create: string[]; sudo?: string[]; choices?: FolderChoice[]
+  /** Whether Read and write may be chosen, where the choice applies. */
+  write?: WriteOffer
+  /** Libraries here the folder is in, or holds, the main one included. */
+  overlap?: LibraryOverlap[]
+}
+type AnyCheck = Partial<SpaceCheck> & Partial<IndexCheck> & Partial<Pick<BuildCheck, 'write' | 'overlap'>> & { ok: boolean; steps: CheckStep[] }
 
 const EMPTY = { indexRoot: '', sourceRoot: '', gufiBin: '', sshOptions: '', id: '' }
 const say = (e: unknown) => String((e as Error)?.message ?? e)
@@ -209,7 +216,7 @@ function AddHelp({ options, clusters }: { options: AddOptions; clusters: boolean
   return (
     <Popover align="end" className="lib-help" aria-label="About adding a library"
       trigger={<IconButton icon={<HelpIcon />} label="About adding a library" size="sm" variant="ghost" />}>
-      {options.buildHere && <p><b>This computer</b> is read with the account the Studio runs as. The index follows the folder as it changes, and the folder is read only here.{options.home ? ` To read it as your own account instead, choose ${options.home}.` : ''}</p>}
+      {options.buildHere && <p><b>This computer</b> is read with the account the Studio runs as, and written as it where you choose <b>Read and write</b>. The index follows the folder as it changes.{options.home ? ` To read it as your own account instead, choose ${options.home}.` : ''}</p>}
       {remote && <p><b>A remote computer</b> is read as you, with {[...(clusters ? ['your ACTIVATE sign-in (or the API key you added under Settings, Accounts)'] : []), ...(options.ssh ? ['your own ssh keys, agent and ~/.ssh/config'] : [])].join(', or ')}. The index stays there, in your ~/.activate-studio. The Library writes there as you where your account may.</p>}
       <p><b>Index depth</b> says what search covers. Search by meaning is the slowest part and runs last: names are searchable first, then words.</p>
       {offeredConnect(options) && <p><b>An existing index</b> is one GUFI made already. It is searched as it is, and never written to.</p>}
@@ -340,6 +347,9 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   const [kind, setKind] = useState<Kind>('user')
   const [account, setAccount] = useState('')
   const [access, setAccess] = useState<Access>('read')
+  // Read and write for a folder on this computer: chosen to begin with
+  // wherever the check offers it.
+  const [writeTyped, setWrite] = useState<boolean | null>(null)
   const [myPicked, setMy] = useState<boolean | null>(null)
   const [more, setMore] = useState(false)
   const [leave, setLeave] = useState<LeaveOutAsked>(NO_LEAVE_OUT)
@@ -354,6 +364,8 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   // sign in, and is chosen to begin with for someone who has none.
   const mine = signIn && !!cluster && !connect && (myPicked ?? (!!status?.available && !status.spaces.length))
   const folder = (typedFolder ?? (mine && who === 'me' ? my.folder : '')).trim()
+  // Another folder starts again from what its own check offers.
+  useEffect(() => { setWrite(null) }, [folder])
   const sshOptions = ssh ? form.sshOptions.trim() : ''
   const sshProblem = sshOptions ? sshOptionsProblem(sshOptions) : null
   const trimmed = { indexRoot: form.indexRoot.trim(), sourceRoot: form.sourceRoot.trim(), gufiBin: form.gufiBin.trim(), id: form.id.trim() }
@@ -461,6 +473,12 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
         found.vectors ? 'searched by words and meaning' : found.fullText ? 'searched by words' : here ? 'searched by name' : ''].filter(Boolean).join(' · ') : undefined)
     : counted.result?.count ? countLine(counted.result.count) : counted.result || counted.error ? 'Not counted' : undefined
 
+  // Read only or Read and write, for a folder here, where the check says the
+  // choice applies; and the libraries here the folder is in or holds, said
+  // whether or not the check passed (the main folder itself fails it).
+  const writeOffer = here && !connect ? found?.write : undefined
+  const write = !!writeOffer?.offered && (writeTyped ?? true)
+  const overlap = here && !connect ? found?.overlap ?? [] : []
   const noShare = !cluster || queryOnly ? '' : passed && !found.canShare ? found.shareWhy ?? '' : ''
   const shared = who === 'shared' && !!cluster && !noShare && !queryOnly
   const noACL = passed && !!found.owned && found.acl === false
@@ -487,7 +505,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
         const r = await api.addLibrary({ id: trimmed.id, label, indexRoot: folder, sourceRoot: trimmed.sourceRoot || undefined })
         onAdded(r.library, false)
       } else if (here) {
-        const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...asked.body, label, depth, create: made, ...leaveOutBody(leave) })
+        const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...asked.body, label, depth, create: made, ...leaveOutBody(leave), ...(writeOffer?.offered ? { write } : {}) })
         reloadSuggestions()
         onAdded(r.library, true, true)
       } else if (connect) {
@@ -550,6 +568,12 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
           made={made} fate={fate && !lasting ? `${fate} To keep files past that, attach storage to the cluster on the platform.` : fate} picks={picks}
           busy={check.busy} blocked={blocked} notice={notice} warnings={warnings} steps={found?.steps ?? []} onAgain={check.again} />
       )}
+      {checks && !check.busy && overlap.map(o => (
+        <Callout key={`${o.library}/${o.path}`} tone="info" size="sm" testId="add-library-overlap">
+          {o.text}{' '}
+          <Button size="sm" variant="outline" onClick={() => revealFolder(o.library, o.path)}>Open in {o.label}</Button>
+        </Callout>
+      ))}
       {cloud && mine && onStorage && folder === onStorage && !fate && lastingWhy(cloud) && (
         <Callout tone="info" size="sm" title="On attached storage">
           {lastingWhy(cloud)} A folder under home, such as <code>~/studio</code>, can still be chosen.
@@ -593,6 +617,18 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
                   </div>
                 </Field>
               </>
+            )}
+            {writeOffer && (
+              <Field label="Access" layout="inline" size="sm" group description={!writeOffer.offered
+                ? <span data-testid="add-library-write-why">{writeOffer.why}</span>
+                : write ? 'Files can be added, changed and deleted here, as the account the Studio runs as.' : 'Its files are searched and opened here, and never changed.'}>
+                <div className="lib-review-row">
+                  {writeOffer.offered
+                    ? <SegmentedControl size="sm" label="Access" value={write ? 'write' : 'read'} onValueChange={v => { holdHeight(); setWrite(v === 'write') }}
+                      options={[{ value: 'read', label: 'Read only' }, { value: 'write', label: 'Read and write' }]} />
+                    : <span>Read only</span>}
+                </div>
+              </Field>
             )}
             {!asIndex && (
               <Field label="Index depth" layout="inline" size="sm" description={depthHelp(depth)}>

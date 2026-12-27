@@ -6,10 +6,13 @@ to, and every request that does not name a library means it, so nothing
 that existed before libraries has changed. Any other library is read only
 (a site's index built by root on a schedule, an index someone handed over
 on a drive, or an index the Studio builds itself of a folder on this
-computer), except those written as the person: My library, a folder
+computer and left Read only), except those written as the person: My library, a folder
 shared with them for writing, an index they built on one of their
 own systems ([Indexes built on a remote computer](#indexes-built-on-a-remote-computer)),
 and their own ACTIVATE buckets ([Writing in a bucket](#writing-in-a-bucket)).
+On a Studio with sign-in off, a folder on this computer the Studio indexes
+may be made Read and write too
+([Writing in a folder on this computer](#writing-in-a-folder-on-this-computer)).
 
 ## What the libraries are called
 
@@ -529,13 +532,42 @@ by the next sync, and removed whole by a rebuild or **Remove**. A folder
 `gufi_dir2index` still could not make an index folder for is named as left
 out, by its path in the source.
 
-These libraries are read only in the Studio for now: no uploads, new
-folders, renames, deletes, or labels from the Studio. Writing to them
-would need the write routes, the extraction and preview caches, the label
-overlay, and the incremental indexer, which all assume the main folder
-today, to take a library's own folder, index, and caches; that is one
-change across the indexing code, left for when it can be made in one
-piece.
+### Writing in a folder on this computer
+
+On a Studio with sign-in off, such a library is Read only or Read and
+write, one field in its stored definition (`write`). Everywhere else (sign-in
+on, a copy, a bucket, an index connected as it is, a library from
+`STUDIO_LIBRARIES`) it stays as it was, and a stored `write` counts for
+nothing.
+
+*Adding one:* the folder check (`POST /api/libraries/build/check`) answers
+`write: {offered, why}` and `overlap`. Where `offered` is true, Add a
+library shows **Access** with **Read and write** chosen, and the build
+(`POST /api/libraries/build`) carries `write`. Where it is false, the form
+shows **Read only** and `why` (a folder the Studio's account cannot write,
+or one where an app keeps its own data, such as Mail), and sends no
+`write`. Setup's folder form sends `write: true` where it is offered and
+says so. `overlap` lists the libraries here the folder is in, or holds,
+the main one included, each with `{library, label, path, in, text}`. The
+form shows each `text` with **Open in** that library, which opens `path`
+there in the Library page. The main folder itself still fails the check,
+with the same line and button under it.
+
+*Later:* the card's **Access** sends `PUT /api/libraries/{id}/write`
+`{write}`, saved at once, and takes the library it answers in place of
+its own. Going back to Read only asks nothing. A 409 is shown and the
+control stays as it was. A library added before the choice existed is
+Read only until changed there.
+
+*What the page reads:* each such library carries `writeChoice: {on, why}`
+in the listing and in the app's configuration; `writable` and
+`access.write` are true where `on` holds and there is no `why`, and the
+Library page offers upload, new folder, rename, move, copy, delete and
+editing by them as for the main library. A delete there names the library
+in its question, since the files go from the disk. A read-only one says,
+in the switcher and in Details, why it is read only or that its card can
+make it Read and write. While its index follows a write, the card reads
+**Updating** (`localIndexing`).
 
 While it builds, the card shows the phase and its counts
 (`build.progress.current`): "Extracting text, 12 of 340 documents",

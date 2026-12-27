@@ -11,6 +11,7 @@ import { LibraryMark } from '../libraryLabel'
 import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
 import { AccessText, libraryAccess } from './LibraryScope'
 import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
+import { LibraryWriteChoice } from './LibraryWrite'
 import { AddLibrary } from './AddLibrary'
 import { buildNotes } from './BuildNotes'
 import { LibraryExport } from './LibraryExport'
@@ -213,8 +214,9 @@ const counts = (dirs: number | null, files: number | null) =>
  * Settings > Indexing > Libraries: one list of every library the Studio searches, and
  * one control to add another (AddLibrary). The main folder is the one the
  * Studio indexes itself and writes to; on a single-user install it can be
- * changed and its index rebuilt here. Every other library is read only: an
- * index the Studio builds of a folder on this machine, or a GUFI index
+ * changed and its index rebuilt here. An index the Studio builds of a folder
+ * on this machine is read only unless its card says Read and write (sign-in
+ * off). Every other library is read only: a GUFI index
  * already there (/api/libraries); an index it builds on a remote system
  * over ssh or pw ssh, one already there, or one built on a cluster through
  * the platform (/api/user-libraries). Builds show their progress under
@@ -655,11 +657,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
         key: l.id, name: l.label, kind: 'Index of a folder on this machine, kept in step with it', access: libraryAccess(l),
         details: [
           { label: 'Folder', path: l.sourceRoot ?? undefined },
+          l.writeChoice && { label: 'Access', value: <LibraryWriteChoice library={l} onSaved={saved => { setLibs(ls => ls?.map(x => (x.id === saved.id ? saved : x)) ?? ls); reloadAppConfig() }} /> },
           { label: 'Index', path: l.indexRoot },
           { label: 'Left out', value: <LibraryLeaveOut id={l.id} label={l.label} disabled={busy !== null} /> },
         ],
         state: b.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
-          : b.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
+          : b.state === 'updating' || l.localIndexing ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
           : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
           // Its index was removed outside the Studio: search names it as left out.
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
@@ -874,9 +877,10 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
         Every library searched here. {cfg.signIn
           ? <>{cfg.kbLabel} is written here, unless its card says it is read only for you. My library and the
             libraries you index on your remote computers are written as your account there, where it may write.</>
-          : <>{cfg.kbLabel}, your folder on this computer, is written here. The libraries you index on your remote
-            computers are written as your account there, where it may write.</>}
-        {' '}The others are read only: folders indexed on this computer, indexes connected as they
+          : <>{cfg.kbLabel}, your folder on this computer, is written here, and so is another folder on this computer
+            whose card says Read and write. The libraries you index on your remote computers are written as your
+            account there, where it may write.</>}
+        {' '}The others are read only: {cfg.signIn ? 'folders indexed on this computer, ' : ''}indexes connected as they
         are, buckets, and kept copies.
       </p>
       {!libs ? <Loader inline size={16} label="Loading…" /> : (
