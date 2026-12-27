@@ -289,6 +289,7 @@ func (s *Store) SteerUnsent(conversationID string, p PikoSteer) string {
 		c.Messages = slices.Insert(c.Messages, at+1, msg)
 	}
 	c.UpdatedAt = iso(s.now())
+	c.turned(msg.Timestamp)
 	s.persist()
 	return id
 }
@@ -311,6 +312,7 @@ func (s *Store) KeepFailed(conversationID, id, text string, attachments json.Raw
 	c.Messages = append(c.Messages, Message{ID: id, Role: "user", Content: strp(text), ParentID: afterNotes(c, openAt(c)), Timestamp: now, Unsent: true, UnsentIn: id, Attachments: attachments})
 	c.ActiveBranchID = strp(id)
 	c.UpdatedAt = now
+	c.turned(now)
 	s.persist()
 	return true
 }

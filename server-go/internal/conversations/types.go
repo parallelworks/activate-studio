@@ -503,11 +503,16 @@ func refusedIf(unsent bool, why string) string {
 
 // Conversation is StoredConversation.
 type Conversation struct {
-	ID             string    `json:"id"`
-	Title          *string   `json:"title"`
-	Owner          *string   `json:"owner"`
-	CreatedAt      string    `json:"createdAt"`
-	UpdatedAt      string    `json:"updatedAt"`
+	ID        string  `json:"id"`
+	Title     *string `json:"title"`
+	Owner     *string `json:"owner"`
+	CreatedAt string  `json:"createdAt"`
+	UpdatedAt string  `json:"updatedAt"`
+	// LastTurnAt is when the chat's last turn was kept: a message of the
+	// person's sent or a reply kept. A rename or a note does not move it,
+	// as they move UpdatedAt. "" for a chat with no turn since it was
+	// kept (LastTurn).
+	LastTurnAt     string    `json:"lastTurnAt,omitempty"`
 	ActiveBranchID *string   `json:"activeBranchId"`
 	Messages       []Message `json:"messages"`
 	// PWCode is the pw code session this conversation runs in, when its
@@ -714,7 +719,7 @@ type PWCodeOwed struct {
 
 type conversationFields Conversation
 
-var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "activeBranchId", "messages", "pwcode", "harness", "engine", "sessionName")
+var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "lastTurnAt", "activeBranchId", "messages", "pwcode", "harness", "engine", "sessionName")
 
 // MarshalJSON writes the fields in their declared order over the stored object.
 func (c Conversation) MarshalJSON() ([]byte, error) {

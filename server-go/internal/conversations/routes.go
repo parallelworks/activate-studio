@@ -135,6 +135,7 @@ func Summary(c *Conversation, own bool) *jsonobj.Object {
 	reqbody.Put(o, "messageCount", len(c.Messages)-len(againOut(c)))
 	reqbody.Put(o, "createdAt", c.CreatedAt)
 	reqbody.Put(o, "updatedAt", c.UpdatedAt)
+	reqbody.Put(o, "lastTurnAt", c.LastTurn())
 	reqbody.Put(o, "isOwner", own)
 	reqbody.Put(o, "canCollaborate", own)
 	return o

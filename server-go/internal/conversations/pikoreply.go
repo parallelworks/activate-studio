@@ -74,6 +74,7 @@ func (s *Store) KeepPikoReplies(conversationID, session string, replies []PikoKe
 		if reply.Timestamp > c.UpdatedAt {
 			c.UpdatedAt = reply.Timestamp
 		}
+		c.turned(reply.Timestamp)
 	}
 	if len(after) == 0 {
 		return 0
