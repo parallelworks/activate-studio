@@ -392,3 +392,72 @@ func TestAnOwnDaemonStartedElsewhereStartsAgainWithTheKey(t *testing.T) {
 		t.Fatal("stopped again")
 	}
 }
+
+// With no key saved, the mark is an empty field before the pid (" 2794",
+// as builds before this one also write it), and it reads back as no key:
+// the own daemon is not stale, for the pid it had or another.
+func TestNoKeyMarkReadsBackAsNoKey(t *testing.T) {
+	k := newKeyedStudio(t, "")
+	state := k.s.ownState()
+	os.MkdirAll(state, 0o700)
+	noteOwnMark(state, "", 2794)
+	if b, _ := os.ReadFile(ownMarkFile(state)); string(b) != " 2794" {
+		t.Fatalf("mark %q", b)
+	}
+	for _, pid := range []int{0, 2794, 2795} {
+		if stale, other := k.s.ownMarkStaleWhy(pid); stale || other {
+			t.Errorf("pid %d: stale %v, other %v", pid, stale, other)
+		}
+	}
+}
+
+// With no key, requests in a row stop nothing: the own daemon was started
+// with the key there is, none.
+func TestNoKeyStopsNothingRequestAfterRequest(t *testing.T) {
+	ctx := context.Background()
+	k := newKeyedStudio(t, "")
+	if _, err := k.s.EnsureDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		k.s.ownBusyAt = time.Time{}
+		if k.s.SettleOwnKey(ctx) || k.s.settleOwnKey(ctx, true) {
+			t.Fatalf("request %d stopped it", i+1)
+		}
+	}
+	if n := k.own.stopped(); n != 0 {
+		t.Fatalf("%d stops", n)
+	}
+}
+
+// No key to a key, and back to none: each change moves the own daemon
+// once, and nothing more after it.
+func TestEachChangeOfKeyMovesTheOwnDaemonOnce(t *testing.T) {
+	ctx := context.Background()
+	k := newKeyedStudio(t, "")
+	if _, err := k.s.EnsureDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	settle := func(want int) {
+		t.Helper()
+		for i := 0; i < 5; i++ {
+			k.s.ownBusyAt = time.Time{}
+			k.s.SettleOwnKey(ctx)
+		}
+		if n := k.own.stopped(); n != want {
+			t.Fatalf("%d stops, want %d", n, want)
+		}
+	}
+	*k.key = keyFor(studioHost)
+	settle(1)
+	if _, err := k.s.EnsureDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	settle(1)
+	*k.key = ""
+	settle(2)
+	if _, err := k.s.EnsureDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	settle(2)
+}

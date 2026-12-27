@@ -130,7 +130,10 @@ func (s *Service) ownMarkStaleWhy(pid int) (bool, bool) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, false
 	}
-	mark, was, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
+	// The mark is "<key mark> <pid>", and with no key its first field is
+	// empty (" 2794"): only the line's end is taken off, never its front,
+	// or that pid would read as the mark.
+	mark, was, _ := strings.Cut(strings.TrimRight(string(b), "\r\n"), " ")
 	want := keyMark(AccountsKey(s.p))
 	if mark != want {
 		return true, false
