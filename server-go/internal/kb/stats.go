@@ -283,37 +283,35 @@ func (m *Module) nestedCounts(r *http.Request, libs []Library, counted []corpus)
 	if len(libs) < 2 {
 		return twice, ""
 	}
-	var fs []nested.Folder
-	remotes := 0
-	for _, l := range libs {
-		if strings.HasPrefix(l.IndexRoot, remotePrefix) && !l.Bucket && !l.ReadThrough {
-			remotes++
-		}
-	}
+	// The folders as the Library page names them for this request: a
+	// library here by its folder, the viewer's own on their systems by
+	// theirs. The shared library read as the person is left out: their
+	// reading of it counts only what they may read, so no count of
+	// another library can be taken off it.
+	at := map[string]int{}
 	for i, l := range libs {
-		if !counted[i].Available || l.Bucket || l.ReadThrough {
+		at[l.ID] = i
+	}
+	var fs []nested.Folder
+	for _, root := range m.libraryRootsOf(r, libs) {
+		i := at[root.Lib.ID]
+		if !counted[i].Available || root.Lib.AsPerson || root.Root == "" {
 			continue
 		}
-		if l.Site == "" && !strings.HasPrefix(l.IndexRoot, remotePrefix) {
-			if l.SourceRoot != "" {
-				fs = append(fs, nested.Folder{ID: l.ID, Root: nested.RealFolder(l.SourceRoot), IndexRoot: l.IndexRoot, Order: i})
-			}
-			continue
+		f := nested.Folder{ID: root.Lib.ID, IndexRoot: root.Lib.IndexRoot, Order: i}
+		if root.Site == "" {
+			f.Root = nested.RealFolder(root.Root)
+		} else {
+			f.Host, f.Root = "site\x00"+root.Site, strings.TrimRight(root.Root, "/")
 		}
-		if remotes > 1 && LibraryFolders != nil {
-			if at, ok := LibraryFolders.Root(r, l); ok && at.Root != "" {
-				fs = append(fs, nested.Folder{ID: l.ID, Host: "site\x00" + at.Site, Root: strings.TrimRight(at.Root, "/"), IndexRoot: l.IndexRoot, Order: i})
-			}
-		}
+		fs = append(fs, f)
 	}
 	n := nested.Of(fs)
 	if n == nil {
 		return twice, ""
 	}
-	at := map[string]int{}
 	byID := map[string]nested.Folder{}
 	for _, f := range fs {
-		at[f.ID] = f.Order
 		byID[f.ID] = f
 	}
 	var said []string

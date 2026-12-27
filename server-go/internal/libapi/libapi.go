@@ -402,8 +402,6 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	slow := []string{}
 	started := time.Now()
 	ctx, commands := gufitrace.Start(s.personReason(r.Context(), r), "search")
-	hits := s.Engine.SearchScope(ctx, libs, text, n, search.ScopeOpts{Semantic: semantic, Slow: &slow, Omitted: om, Refine: refine})
-	cmds := commands()
 	var filter []string
 	if t := first(qs, "tags"); t != "" {
 		for _, x := range strings.Split(t, ",") {
@@ -412,7 +410,16 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
+	// Labels are each library's own: with a label filter, a file two
+	// nested libraries found is joined after the filter, so one labelled
+	// in the outer library alone keeps its hit there.
+	later := len(filter) > 0
+	hits := s.Engine.SearchScope(ctx, libs, text, n, search.ScopeOpts{Semantic: semantic, Slow: &slow, Omitted: om, Refine: refine, JoinLater: later})
+	cmds := commands()
 	hits = s.Engine.AnnotateOmitting(ctx, hits, filter, om, started)
+	if later {
+		hits = s.Engine.JoinNested(libs, hits, n)
+	}
 	if cmds == nil {
 		cmds = []gufitrace.Command{}
 	}

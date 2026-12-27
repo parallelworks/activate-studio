@@ -55,6 +55,11 @@ type ScopeOpts struct {
 	Slow       *[]string
 	Omitted    *libraries.Omissions
 	Refine     *gufi.RefineSpec
+	// JoinLater leaves a file two nested libraries found as each one's
+	// hit, as many more as they take, for the caller to join with
+	// JoinNested after it filters by labels: labels are each library's
+	// own, so a file labelled in the outer library alone keeps its hit.
+	JoinLater bool
 }
 
 // TimeLimitMs is how long each library's search runs before it is
@@ -530,7 +535,12 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		byID[l.ID] = l
 	}
 	// A file two libraries found is the closer one's hit (nested.Nesting).
-	if nest != nil {
+	if nest != nil && o.JoinLater {
+		total *= mult
+		for k := range caps {
+			caps[k] *= mult
+		}
+	} else if nest != nil {
 		tags := make([]string, len(rows))
 		for i, r := range rows {
 			tags[i] = r.Path

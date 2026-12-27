@@ -250,7 +250,11 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 	for _, p := range per {
 		fts, names, vec = append(fts, p.fts...), append(names, p.names...), append(vec, p.vec...)
 	}
-	moveHits(nest, fts, names, vec)
+	if o.JoinLater {
+		limit *= mult
+	} else {
+		moveHits(nest, fts, names, vec)
+	}
 	byID := map[string]libraries.Library{}
 	for _, l := range libs {
 		byID[l.ID] = l

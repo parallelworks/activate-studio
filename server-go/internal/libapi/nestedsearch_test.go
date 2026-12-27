@@ -56,6 +56,9 @@ func (f *buildFixture) queryRows(body map[string]any) ([]string, string) {
 func TestALibraryInsideAnotherIsSearchedOnce(t *testing.T) {
 	f := newBuildFixture(t)
 	kb.Register(f.mux, f.a)
+	// The files track registers before search in the Studio; here after,
+	// so search is given its labels as it would have them.
+	f.s.Engine.Tags = kb.Default.Tags
 	inner := filepath.Join(f.kb, "inner")
 	put(t, filepath.Join(inner, "set000", "lynx.md"), "the lynx crossed the ridge\n")
 	put(t, filepath.Join(inner, "set000", "ocelot-notes.md"), "nothing here\n")
@@ -116,6 +119,23 @@ func TestALibraryInsideAnotherIsSearchedOnce(t *testing.T) {
 	if _, one := f.call("GET", "/api/kb/stats", nil); one["nested"] != nil {
 		t.Fatalf("one library's stats say nothing of nesting: %v", one["nested"])
 	}
+
+	// Labels are each library's own. A file labelled in the main library
+	// alone keeps its hit there under that label's filter; once the inner
+	// library has the label too, the file is the inner library's again.
+	if code, b := f.call("POST", "/api/kb/tags", map[string]any{"paths": []string{"inner/set000/lynx.md"}, "add": []string{"kept"}}); code != 200 {
+		t.Fatalf("label in main: %d %v", code, b)
+	}
+	eventually(t, "the label in main", func() bool {
+		return slices.Equal(f.hitsOf("lynx", "kb&tags=kept"), []string{"kb:inner/set000/lynx.md"})
+	})
+	want(t, "labelled in main alone, across all", f.hitsOf("lynx", "all&tags=kept"), []string{"kb:inner/set000/lynx.md"})
+	if code, b := f.call("POST", "/api/kb/tags", map[string]any{"paths": []string{"set000/lynx.md"}, "add": []string{"kept"}, "library": id}); code != 200 {
+		t.Fatalf("label in inner: %d %v", code, b)
+	}
+	eventually(t, "the label in inner", func() bool {
+		return slices.Equal(f.hitsOf("lynx", "all&tags=kept"), []string{id + ":set000/lynx.md"})
+	})
 
 	// A file the inner library has not taken yet, made in the main folder
 	// and indexed there: found through the main library meanwhile.

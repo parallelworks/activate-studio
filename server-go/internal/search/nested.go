@@ -29,8 +29,13 @@ func (e *Engine) libFolders(libs []libraries.Library, hostKeys map[string]*strin
 		}
 	}
 	for i, l := range libs {
-		if f, ok := localFolder(l, i); ok {
-			out = append(out, f)
+		// On this computer: a library's folder, unless it is a bucket's,
+		// one read through another host, a person's own on their system,
+		// or not known.
+		if l.Bucket == nil && l.ReadThrough == nil && !l.Remote() && l.Site == "" {
+			if l.SourceRoot != "" {
+				out = append(out, nested.Folder{ID: l.ID, Root: nested.RealFolder(l.SourceRoot), IndexRoot: l.IndexRoot, Order: i})
+			}
 			continue
 		}
 		if remotes < 2 || !l.Remote() || l.Bucket != nil || l.ReadThrough != nil || hostKeys[l.ID] == nil {
@@ -43,16 +48,6 @@ func (e *Engine) libFolders(libs []libraries.Library, hostKeys map[string]*strin
 		out = append(out, nested.Folder{ID: l.ID, Host: "remote\x00" + *hostKeys[l.ID], Root: strings.TrimRight(t.SourceRoot, "/"), IndexRoot: l.IndexRoot, Order: i})
 	}
 	return out
-}
-
-// localFolder is l's folder on this computer, false for a library with
-// none here: a bucket, one read through another host, a person's own on
-// their system, one whose folder is not known.
-func localFolder(l libraries.Library, order int) (nested.Folder, bool) {
-	if l.Bucket != nil || l.ReadThrough != nil || l.Remote() || l.Site != "" || l.SourceRoot == "" {
-		return nested.Folder{}, false
-	}
-	return nested.Folder{ID: l.ID, Root: nested.RealFolder(l.SourceRoot), IndexRoot: l.IndexRoot, Order: order}, true
 }
 
 // nestingFor is the nesting of libs' folders, finding the remote
@@ -147,4 +142,29 @@ func nestedTotals(n *nested.Nesting, gave map[string]bool, labels map[string]str
 		return ""
 	}
 	return strings.Join(said, ", ") + ": files there are counted in both."
+}
+
+// JoinNested is hits, of a search of libs with JoinLater, with each hit of
+// a file a closer library also gave left out, at most limit of them.
+func (e *Engine) JoinNested(libs []libraries.Library, hits []ScopedHit, limit int) []ScopedHit {
+	if n := e.nestingFor(libs); n != nil {
+		tags := make([]string, len(hits))
+		for i, h := range hits {
+			tags[i] = h.Library.ID + sep + h.Path
+		}
+		moved := n.Moves(tags, sep)
+		if len(moved) > 0 {
+			out := []ScopedHit{}
+			for i, h := range hits {
+				if _, ok := moved[tags[i]]; !ok {
+					out = append(out, h)
+				}
+			}
+			hits = out
+		}
+	}
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	return hits
 }

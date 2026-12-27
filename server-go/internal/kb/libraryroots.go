@@ -39,6 +39,11 @@ var LibraryFolders FolderRoots
 // through another host.
 func (m *Module) LibraryRoots(r *http.Request) ([]LibraryRoot, error) {
 	libs, err := m.allLibs(r)
+	return m.libraryRootsOf(r, libs), err
+}
+
+// libraryRootsOf is LibraryRoots of libs, which allLibs gave for r.
+func (m *Module) libraryRootsOf(r *http.Request, libs []Library) []LibraryRoot {
 	var out []LibraryRoot
 	for _, lib := range libs {
 		switch {
@@ -53,5 +58,5 @@ func (m *Module) LibraryRoots(r *http.Request) ([]LibraryRoot, error) {
 			}
 		}
 	}
-	return out, err
+	return out
 }
