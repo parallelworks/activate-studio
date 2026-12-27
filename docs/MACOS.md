@@ -134,7 +134,7 @@ The same from Terminal:
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" --uninstall --dry-run [--purge]
 ```
 
-The same command opens piko in Terminal on the Studio's chats, as `activate-studio piko` does on Linux (see LINUX-APP.md, Use): with `-r ID` the chat ID, without it the list of chats to resume, and the rest of the line goes to piko. The Studio need not be open. The line it prints to open a chat again names the command by this full path.
+The same command opens piko in Terminal on the Studio's chats, as `activate-studio piko` does on Linux (see LINUX-APP.md, Use): with `-r ID` the chat ID, without it the list of chats to resume, and the rest of the line goes to piko. The Studio need not be open. The line it prints to open a chat again names the command by this full path, and so does **Continue in a terminal** in a chat. In the app's window, **Open in a terminal** opens it in Terminal: the window writes a `.command` file, holding the app's command and the chat's id only, in a new folder only you can read, and opens it with `open -a Terminal`. The file removes its folder as it starts. No permission prompt is shown, as AppleScript would need.
 
 ```
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" piko [-r ID]

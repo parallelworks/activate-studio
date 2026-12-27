@@ -81,3 +81,26 @@ export async function reopenApp(): Promise<boolean> {
     return (await h.postMessage({ action: 'relaunch' })) === true
   } catch { return false }
 }
+
+let terminalProgramAsked: Promise<string> | null = null
+
+/** The terminal program the app's window opens piko in (Open in a
+ *  terminal), '' where there is none: outside the window, in a window from
+ *  before it could, on Windows, or where no terminal program or launcher is
+ *  found. Asked once. */
+export function terminalProgram(): Promise<string> {
+  const h = handler()
+  if (!h) return Promise.resolve('')
+  terminalProgramAsked ??= h.postMessage({ action: 'terminalProgram' })
+    .then((name) => (typeof name === 'string' ? name : ''), () => '')
+  return terminalProgramAsked
+}
+
+/** Opens piko on chat `id` in this computer's terminal, through the app's
+ *  window, which takes the id and nothing else from the page. Throws with
+ *  the window's reason where it cannot. */
+export async function openPikoTerminal(id: string): Promise<void> {
+  const h = handler()
+  if (!h) throw new Error("only the app's own window opens a terminal")
+  await h.postMessage({ action: 'openPikoTerminal', id })
+}

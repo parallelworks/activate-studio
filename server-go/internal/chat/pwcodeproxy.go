@@ -1460,7 +1460,13 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	if sites := pwSites(); sites != nil {
 		for _, s := range rows {
 			if o := jsonv.Obj(s); o != nil && jsonv.String(jsonv.Path(o, "machineId")) == directMachine {
-				o.Set("resumeCommand", resumeHere(sites, jsonv.String(jsonv.Path(o, "id"))))
+				id := jsonv.String(jsonv.Path(o, "id"))
+				o.Set("resumeCommand", resumeHere(sites, id))
+				// The launcher's command, on a Studio of one only: it
+				// refuses a Studio people sign in to.
+				if open := openHere(sites, id); open != "" && !m.A.Cfg.AuthEnabled() {
+					o.Set("openCommand", open)
+				}
 			}
 		}
 	}

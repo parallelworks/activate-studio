@@ -18,6 +18,17 @@ vi.mock('../src/pwcode/api', () => ({
   },
 }))
 vi.mock('../src/pwcode/PWCodeSession', () => ({ describeError: (e: unknown) => String(e) }))
+// The app's window: the terminal program it found ('' in a browser tab),
+// and what Open in a terminal asked of it.
+const shell = vi.hoisted(() => ({
+  program: '',
+  open: vi.fn(async (_id: string) => {}),
+}))
+vi.mock('../src/nativeShell', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/nativeShell')>()),
+  terminalProgram: () => Promise.resolve(shell.program),
+  openPikoTerminal: (id: string) => shell.open(id),
+}))
 
 import { SessionContextRow } from '../src/pwcode/session/ContextRow'
 import { SessionTasks } from '../src/pwcode/session/SessionTasks'
@@ -30,6 +41,9 @@ beforeEach(() => {
   api.states = []
   api.listing = undefined
   api.removeSessionDirectory.mockClear()
+  shell.program = ''
+  shell.open.mockReset()
+  shell.open.mockImplementation(async () => {})
 })
 
 function withIntl(node: ReactNode) {
@@ -160,6 +174,64 @@ describe('The terminal handoff', () => {
     expect(screen.queryByText(/pw code -r/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Open in terminal/ }))
     expect(onOpenTerminal).toHaveBeenCalledWith(resume)
+  })
+
+  const resume = 'XDG_STATE_HOME=/home/me/.pw-studio/e1 PW_CREDENTIALS_DIR=/home/me/.pw-studio/e1/none /home/me/.local/bin/pw code --resume s9'
+  const listed = (open?: string) => {
+    api.listing = {
+      machines: [{ id: 'studio', name: 'box', hostname: 'box', kind: 'local', status: 'connected' }],
+      sessions: [{ id: 's9', machineId: 'studio', resumeCommand: resume, ...(open ? { openCommand: open } : {}) }],
+    }
+  }
+
+  it("gives the launcher's command first, pw's under Details, and opens it in this computer's terminal by the id alone", async () => {
+    listed('activate-studio piko -r s9')
+    shell.program = 'xterm'
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    expect(await screen.findByText(/activate-studio piko -r/)).toHaveTextContent('activate-studio piko -r s9')
+    const details = screen.getByText('Details').closest('details')!
+    expect(details).not.toHaveAttribute('open')
+    expect(within(details).getByText(/XDG_STATE_HOME=/)).toHaveTextContent('/home/me/.local/bin/pw code --resume s9')
+    fireEvent.click(await screen.findByRole('button', { name: 'Open in a terminal' }))
+    await waitFor(() => expect(shell.open).toHaveBeenCalledWith('s9'))
+    expect(shell.open.mock.calls).toEqual([['s9']])
+    fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('activate-studio piko -r s9'))
+    expect(await screen.findByRole('status')).toHaveTextContent('Copied.')
+  })
+
+  it("says why the window could not open the terminal", async () => {
+    listed('activate-studio piko -r s9')
+    shell.program = 'xterm'
+    shell.open.mockRejectedValue(new Error('this computer has no terminal program the Studio knows'))
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open in a terminal' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('no terminal program')
+  })
+
+  it('shows a browser tab the command only', async () => {
+    listed('activate-studio piko -r s9')
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    expect(await screen.findByText(/activate-studio piko -r/)).toBeInTheDocument()
+    await act(async () => {})
+    expect(screen.queryByRole('button', { name: 'Open in a terminal' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy command' })).toBeNull()
+  })
+
+  it("gives pw's command alone, with no button, where the Studio has no launcher", async () => {
+    listed()
+    shell.program = 'xterm'
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    expect(await screen.findByText(/XDG_STATE_HOME=/)).toBeInTheDocument()
+    await act(async () => {})
+    expect(screen.queryByText('Details')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open in a terminal' })).toBeNull()
   })
 
   it('says so while the machine is not listed', async () => {

@@ -9,3 +9,7 @@
 .pwcode-handoff-prompt { margin-inline-end: 1ch; color: var(--pw-muted); user-select: none; }
 .pwcode-handoff-session { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .pwcode-handoff-open { width: 100%; }
+.pwcode-handoff-here { display: flex; flex-direction: column; gap: 6px; }
+.pwcode-handoff-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.pwcode-handoff-details summary { cursor: pointer; color: var(--pw-muted); font-size: 12px; }
+.pwcode-handoff-details[open] { display: flex; flex-direction: column; gap: 6px; }
