@@ -738,7 +738,7 @@ A folder that is in a library already, such as the main one, says so before you 
 
 ### An index that is already built
 
-**Connect an existing index**, under the place and folder, connects an index built elsewhere, read only.
+**Connect an existing index**, under the place and folder, connects an index built elsewhere. The Studio searches it and does not change it or its files. On a remote computer, Transfers can still copy files there where your account can write.
 
 ### Folders shared with you
 
@@ -788,6 +788,8 @@ What the platform lets you do in that bucket, done with your own ACTIVATE sign-i
 ### Read only or Read and write
 
 On your own computer, the card of a folder you added has **Access**: **Read only** or **Read and write**. It is saved as soon as you choose. A library added before this was offered stays **Read only** until you change it here.
+
+In a **Read only** folder the Studio does not change files. piko can, when you start it in the folder and allow it.
 
 ### Rename a library
 

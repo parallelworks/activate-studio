@@ -563,6 +563,14 @@ once for one call. Moves inside such a folder, and of the files in it, go
 on. An upload never puts a file in place of a folder (409), and a
 transfer's Replace refuses a file over a folder.
 
+Read only is what the Studio does: it does not change the folder's files.
+A piko session started in the folder (**New piko chat here**) is not
+refused there: it works under piko's own permission level, which asks
+before a file is changed. The card and the add form say so ("The Studio
+does not change them; piko can, when you start it in this folder and allow
+it."), and so does that menu entry ("The Studio does not change files
+here; piko can, where you allow it.").
+
 *Adding one:* the folder check (`POST /api/libraries/build/check`) answers
 `write: {offered, why}` and `overlap`. Where `offered` is true, Add a
 library shows **Access** with **Read and write** chosen, and the build
@@ -1504,7 +1512,8 @@ Studio then:
   binaries on the cluster, and marks the library ready.
 
 A ready library joins that user's Library switcher, labeled with its
-cluster, and nobody else's. It is read only. The tree lists each folder
+cluster, and nobody else's. The Studio does not change its files, and
+Transfers can copy files there where that user can write. The tree lists each folder
 from the index on the cluster (one `gufi_query` per level), name search
 runs there, and text files open as a preview read from the cluster.
 Full-text and semantic search need enrichment, which these libraries do not
@@ -1584,7 +1593,10 @@ characters. With no folder that will do, or with
 `STUDIO_SSH_SHARE=0`, each session logs in on its own. A socket left by a
 master that was killed is removed by the next ssh, which then logs in and
 becomes the master. Nothing is built or written on that machine: the
-library is ready once its connection test passes, and it is read only.
+library is ready once its connection test passes. The Studio reads its
+index and does not change files there; Transfers can copy files there
+where the account it reaches them with can write (docs/TRANSFERS.md, When
+a library is writable).
 
 The remote machine needs:
 
@@ -1855,7 +1867,9 @@ used yet, and `error` when the list could not be had, in which case the
 form shows it and takes a typed name. `pw ssh` acts with the owner's platform key; with
 sign-in off that is the deployment credential, which on a computer of its
 own is the pw CLI's sign-in there. Nothing is built or written on the cluster: the
-library is ready once its connection test passes, and it is read only.
+library is ready once its connection test passes. The Studio reads its
+index and does not change files there; Transfers can copy files there
+where the owner's account can write.
 An index the workflow built for another Studio can be connected this way.
 
 The test has the four steps of the ssh test, and the same messages:

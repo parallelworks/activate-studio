@@ -12,6 +12,7 @@ import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
 import { AccessText, libraryAccess } from './LibraryScope'
 import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { LibraryWriteChoice } from './LibraryWrite'
+import { REMOTE_INDEX } from '../libraryWords'
 import { AddLibrary } from './AddLibrary'
 import { buildNotes } from './BuildNotes'
 import { LibraryExport } from './LibraryExport'
@@ -38,9 +39,9 @@ interface UserList { libraries: UserLib[]; available: boolean; ssh: boolean; pw:
  *  step uses for the forms it shares with this page. */
 export type LibraryKind = 'local' | 'ssh' | 'pw' | 'cluster'
 export const KINDS: Record<LibraryKind, { label: string; description: string }> = {
-  local: { label: 'A GUFI index on this machine', description: 'An index already built here. Read only.' },
-  ssh: { label: 'A GUFI index on a remote computer over ssh', description: 'Read with your own ssh keys. Nothing is written there.' },
-  pw: { label: 'A GUFI index on a remote computer, over pw ssh', description: 'An index already on one of the remote computers the pw CLI reaches, read over pw ssh. Nothing is written there.' },
+  local: { label: 'A GUFI index on this machine', description: 'An index already built here. The Studio does not change it or its files.' },
+  ssh: { label: 'A GUFI index on a remote computer over ssh', description: `Read with your own ssh keys. ${REMOTE_INDEX}` },
+  pw: { label: 'A GUFI index on a remote computer, over pw ssh', description: `An index already on one of the remote computers the pw CLI reaches, read over pw ssh. ${REMOTE_INDEX}` },
   cluster: { label: 'An index built on a cluster', description: 'Built on one of your clusters with your own key. Only you see it.' },
 }
 
@@ -216,10 +217,12 @@ const counts = (dirs: number | null, files: number | null) =>
  * Studio indexes itself and writes to; on a single-user install it can be
  * changed and its index rebuilt here. An index the Studio builds of a folder
  * on this machine is read only unless its card says Read and write (sign-in
- * off). Every other library is read only: a GUFI index
- * already there (/api/libraries); an index it builds on a remote system
- * over ssh or pw ssh, one already there, or one built on a cluster through
- * the platform (/api/user-libraries). Builds show their progress under
+ * off); piko, started in its folder and allowed, can change its files all
+ * the same. The Studio changes no files of every other library: a GUFI
+ * index already there (/api/libraries); an index it builds on a remote
+ * system over ssh or pw ssh, one already there, or one built on a cluster
+ * through the platform (/api/user-libraries), where Transfers can copy
+ * files the person's account can write. Builds show their progress under
  * their row.
  */
 export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
@@ -880,8 +883,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
           : <>{cfg.kbLabel}, your folder on this computer, is written here, and so is another folder on this computer
             whose card says Read and write. The libraries you index on your remote computers are written as your
             account there, where it may write.</>}
-        {' '}The others are read only: {cfg.signIn ? 'folders indexed on this computer, ' : ''}indexes connected as they
-        are, buckets, and kept copies.
+        {' '}The Studio does not change the others: {cfg.signIn ? 'folders indexed on this computer, ' : ''}indexes connected as they
+        are, buckets, and kept copies.{cfg.signIn ? '' : ' piko can change files in a folder on this computer when you start it there and allow it.'} Transfers can copy files to an index on a remote computer where your account can write.
       </p>
       {!libs ? <Loader inline size={16} label="Loading…" /> : (
         <div className="lib-cards">

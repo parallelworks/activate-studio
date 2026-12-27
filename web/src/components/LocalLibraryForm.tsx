@@ -137,7 +137,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
         <p className="muted view-sub">
           {build
             ? 'A folder on this machine, indexed with GUFI here and kept in step with the folder.'
-            : 'An index already built on this machine with GUFI. Read only: the Studio searches it and never writes to it.'}
+            : 'An index already built on this machine with GUFI. The Studio searches it and does not change it or its files; piko can change the files when you start it in their folder and allow it.'}
         </p>
       )}
       {build && suggestions.length > 0 && (

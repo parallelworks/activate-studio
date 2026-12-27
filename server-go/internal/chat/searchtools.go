@@ -511,7 +511,12 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 		case writes[l.ID]:
 			kind = " (your library on " + l.Site + ", read and write)"
 		case l.Site != "":
-			kind = " (your library on " + l.Site + ", read only)"
+			// Transfers write there with the person's own access.
+			kind = " (your library on " + l.Site + ", read only to the file tools; transfer_files can copy files there where the person's account can write)"
+		case l.Local && l.Writable:
+			kind = " (a folder on this computer, read and write)"
+		case l.WriteChoice != nil:
+			kind = " (a folder on this computer, read only: the Studio does not change its files)"
 		}
 		s := l.ID + ": " + l.Label + kind
 		// The other names it answers to: the one everyone else sees, and the
