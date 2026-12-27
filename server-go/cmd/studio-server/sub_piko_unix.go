@@ -5,12 +5,16 @@ package main
 // `studio-server piko [-r ID] [piko's arguments]` opens piko in this
 // terminal on the Studio's chats: piko's list of the sessions of the daemon
 // the Studio starts new chats in, in the Studio's main folder, or with -r
-// the chat ID, in the daemon it is in
-// (pwcode.Service.Terminal decides which, and starts it as the Studio
-// does). The rest of the line goes to piko. It runs pw in place of itself,
-// with no shell between. `activate-studio piko` runs it through
-// studio-run.sh --piko, in the server's environment, on the Linux app and
-// the Mac app.
+// a chat, in the daemon it is in (pwcode.Service.Terminal decides which,
+// and starts it as the Studio does). -r takes piko's session ID, the
+// chat's ID in the Studio (#chat=ID in the page's address), or that whole
+// address; a chat's session is found in the Studio's record of chats,
+// read only. The rest of the line goes to piko. On the account's daemon it
+// runs pw in place of itself, with no shell between; on the endpoint
+// daemon and the Studio's own, as its child, and after it the line that
+// opens the chat again, as piko's own does not. `activate-studio piko`
+// runs it through studio-run.sh --piko, in the server's environment, on
+// the Linux app and the Mac app.
 //
 // It only reads the Studio's data: it takes no port and no lock, starts,
 // stops or changes no Studio, and writes no setting. What it may write is a
@@ -32,6 +36,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -58,8 +63,8 @@ func runPiko(args []string, stdin io.Reader, _, stderr io.Writer) int {
 	// Opened by the window's Open in a terminal, whose terminal closes with
 	// this command: a refusal of its own stays on the screen until Enter.
 	fromWindow := pikoFromWindow()
-	code := runPikoHere(args, stderr)
-	if code != 0 && fromWindow {
+	code, started := runPikoHere(args, stderr)
+	if code != 0 && !started && fromWindow {
 		fmt.Fprintln(stderr, "Press Enter to close.")
 		bufio.NewReader(stdin).ReadString('\n')
 	}
@@ -75,23 +80,41 @@ func pikoFromWindow() bool {
 	return v
 }
 
-// runPikoHere is runPiko's work: it returns only where piko was not
-// started, having said why.
-func runPikoHere(args []string, stderr io.Writer) int {
+// runPikoHere is runPiko's work. It returns where piko was not started,
+// having said why (started false), and, for the daemons whose piko runs as
+// its child, with piko's exit code once piko ended (started true). On the
+// account's daemon piko runs in place of this process.
+func runPikoHere(args []string, stderr io.Writer) (code int, started bool) {
 	id, rest := pikoArgs(args)
 	environ, command, err := pikoFromLauncher()
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
-		return 1
+		return 1, false
 	}
 	cfg, err := config.Load(nil)
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
-		return 1
+		return 1, false
 	}
 	if why := pikoWhose(cfg, platform.PikoOff(os.Getenv, cfg.AuthEnabled()), os.Geteuid()); why != "" {
 		fmt.Fprintln(stderr, why)
-		return 1
+		return 1, false
+	}
+	// -r takes piko's session ID, the chat's ID (the page's #chat=ID), or
+	// the page's whole address; a chat's is its session's, found in the
+	// Studio's record of chats. given is what the closing line names.
+	given := id
+	if id != "" && id != pwcode.ResumePick && id != pwcode.ResumeLatest {
+		id = pikoIDOf(id)
+		given = id
+		session, err := pikoChatSession(cfg.IndexBase, id)
+		switch {
+		case err == nil:
+			id = session
+		case !errors.Is(err, errNoSuchChat):
+			fmt.Fprintln(stderr, err.Error())
+			return 1, false
+		}
 	}
 	p := platform.New(platform.Options{IndexBase: cfg.IndexBase, KBRoot: cfg.KBRoot,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), AuthEnabled: func() bool { return false }})
@@ -102,20 +125,73 @@ func runPikoHere(args []string, stderr io.Writer) int {
 	stop()
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
-		return 1
-	}
-	if line := pikoAgain(t, id, command); line != "" && isTerminal(os.Stderr) {
-		fmt.Fprintln(stderr, line)
+		return 1, false
 	}
 	if t.Dir != "" {
 		if err := os.Chdir(t.Dir); err != nil {
 			fmt.Fprintln(stderr, "piko could not be started in "+t.Dir+": "+err.Error())
-			return 1
+			return 1, false
 		}
 	}
-	err = pikoExec(t.PW, append([]string{t.PW}, t.Args...), t.Env)
-	fmt.Fprintln(stderr, "piko could not be started: "+err.Error())
-	return 1
+	argv := append([]string{t.PW}, t.Args...)
+	if t.Daemon == "account" {
+		// piko's own closing line ("pw piko -r ID") is right for the
+		// account's daemon: pw takes its place.
+		err = pikoExec(t.PW, argv, t.Env)
+		fmt.Fprintln(stderr, "piko could not be started: "+err.Error())
+		return 1, false
+	}
+	// The endpoint daemon's and the Studio's own: a plain pw does not reach
+	// them, so piko's closing line is wrong for them, and the line that is
+	// right comes after it.
+	code, err = pikoChild(t.PW, argv, t.Env)
+	if err != nil {
+		fmt.Fprintln(stderr, "piko could not be started: "+err.Error())
+		return 1, false
+	}
+	if isTerminal(os.Stderr) {
+		fmt.Fprintln(stderr, pikoAfter(given, command))
+	}
+	return code, true
+}
+
+// pikoChild runs pw as this process's child; tests replace it.
+var pikoChild = runPikoChild
+
+// runPikoChild runs pw (argv, env) as a child in this process's process
+// group, on this terminal, and returns its exit code, 128 and the signal's
+// number where a signal ended it. The terminal's signals (Ctrl+C, Ctrl+\,
+// Ctrl+Z, a resize) reach piko by the process group; this process only
+// keeps Ctrl+C and Ctrl+\ from ending it before piko, and stops and goes on
+// with piko on Ctrl+Z and fg. SIGTERM and SIGHUP sent to this process go
+// on to piko, and this process ends when piko does.
+func runPikoChild(pw string, argv, env []string) (int, error) {
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	cmd := &exec.Cmd{Path: pw, Args: argv, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+	if err := cmd.Start(); err != nil {
+		return 1, err
+	}
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case s := <-sigs:
+				if s == syscall.SIGTERM || s == syscall.SIGHUP {
+					cmd.Process.Signal(s)
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	cmd.Wait()
+	close(done)
+	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal()), nil
+	}
+	return cmd.ProcessState.ExitCode(), nil
 }
 
 // pikoFromLauncher is what the launcher and studio-run.sh --piko pass:
@@ -172,18 +248,16 @@ func readTerminalEnv(r io.Reader) ([]string, error) {
 	return env, nil
 }
 
-// pikoAgain is the line that says how to open what t opens again, for a
-// chat whose daemon a plain pw does not reach (the endpoint daemon's, the
-// Studio's own); "" for the account's. command is the launcher.
-func pikoAgain(t pwcode.Terminal, id, command string) string {
-	if t.Daemon == "account" {
-		return ""
+// pikoAfter is the line after piko ends, on the endpoint daemon or the
+// Studio's own, below piko's own "pw piko -r ID", which a plain pw does not
+// open there: the launcher's command (command) for the chat given, or
+// with the ID piko printed where the chat was picked from piko's list.
+func pikoAfter(given, command string) string {
+	cmd := shellWord(command) + " piko -r"
+	if given != "" && given != pwcode.ResumePick && given != pwcode.ResumeLatest {
+		return "That is for piko outside the Studio. For this chat: " + cmd + " " + shellWord(given)
 	}
-	cmd := shellWord(command) + " piko"
-	if id != "" && id != pwcode.ResumePick && id != pwcode.ResumeLatest {
-		return "To open this chat again: " + cmd + " -r " + id
-	}
-	return "To open these chats again: " + cmd
+	return "That is for piko outside the Studio. For this chat: " + cmd + " with the ID above."
 }
 
 // isTerminal reports whether f is a terminal.

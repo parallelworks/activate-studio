@@ -406,7 +406,9 @@ A chat already open takes up a change at once, with no reload. Where piko is not
 
 ### In a terminal
 
-`activate-studio piko` opens piko in a terminal on this Studio's chats, starting with their list. `activate-studio piko -r ID` opens one chat, and the rest of the line goes to piko. The Studio need not be open, though its tools need it; where it is, both show every reply. On a Mac, see [Running on a Mac](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
+`activate-studio piko` opens piko in a terminal on this Studio's chats, starting with their list. `activate-studio piko -r ID` opens one chat, and the rest of the line goes to piko. ID is the chat's, the end of the page's address after `#chat=`, or piko's own session ID; the whole address pasted works too.
+
+The Studio need not be open, though its tools need it; where it is, both show every reply. On a Mac, see [Running on a Mac](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
 
 ### On Windows
 

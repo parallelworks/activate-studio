@@ -81,15 +81,18 @@ func TestReadTerminalEnv(t *testing.T) {
 
 // The line on how to open the chat again names the launcher, and is not
 // given for a chat that a plain pw reaches.
-func TestPikoAgain(t *testing.T) {
+// After piko on the endpoint daemon or the Studio's own, the line that
+// opens the chat again through the launcher: the chat given, or the ID
+// piko printed above where none was.
+func TestPikoAfter(t *testing.T) {
 	mac := "/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio"
-	for _, c := range []struct{ daemon, id, command, want string }{
-		{"endpoint", "s1", "activate-studio", "To open this chat again: activate-studio piko -r s1"},
-		{"own", "", "activate-studio", "To open these chats again: activate-studio piko"},
-		{"endpoint", "pick", mac, "To open these chats again: '" + mac + "' piko"},
-		{"account", "s1", "activate-studio", ""},
+	for _, c := range []struct{ given, command, want string }{
+		{"0b0ec750-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "activate-studio", "That is for piko outside the Studio. For this chat: activate-studio piko -r 0b0ec750-1c2d-4e5f-8a9b-0c1d2e3f4a5b"},
+		{"20261227-094828-aebf76fe", mac, "That is for piko outside the Studio. For this chat: '" + mac + "' piko -r 20261227-094828-aebf76fe"},
+		{"", "activate-studio", "That is for piko outside the Studio. For this chat: activate-studio piko -r with the ID above."},
+		{pwcode.ResumePick, "activate-studio", "That is for piko outside the Studio. For this chat: activate-studio piko -r with the ID above."},
 	} {
-		if got := pikoAgain(pwcode.Terminal{Daemon: c.daemon}, c.id, c.command); got != c.want {
+		if got := pikoAfter(c.given, c.command); got != c.want {
 			t.Errorf("%+v: %q", c, got)
 		}
 	}
