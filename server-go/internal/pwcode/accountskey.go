@@ -209,18 +209,35 @@ func (s *Service) settleOwnKey(ctx context.Context, asked bool) bool {
 var busyAgain = 2 * time.Second
 
 // ownBusy: the own daemon, with status st, has something a stop would cut
-// off, or what it has cannot be read. Its status's busy is piko's own
-// rule, the one its idle stop and its move to a newer pw go by: a turn, an
-// approval or a question waiting for an answer, a queued message, a goal,
-// a schedule, a subagent, a command or a monitor left running in the
-// background. And a session listed with any status but idle (what piko
-// also gives one not loaded) counts, a word not known here included: a
-// background command reads as running there.
+// off, or what it has cannot be read (busyWith).
 func (s *Service) ownBusy(ctx context.Context, st *jsonv.Object) bool {
+	return busyWith(ctx, s.own, st)
+}
+
+// Busy: the daemon c reaches has something a stop would cut off, or what
+// it has cannot be read, by the rule the own daemon's key change waits on
+// (busyWith); false where none answers.
+func (s *Service) Busy(ctx context.Context, c Client) bool {
+	st := s.Status(ctx, c)
+	if st == nil {
+		return false
+	}
+	return busyWith(ctx, c, st)
+}
+
+// busyWith: the daemon c reaches, with status st, has something a stop
+// would cut off, or what it has cannot be read. Its status's busy is
+// piko's own rule, the one its idle stop and its move to a newer pw go by:
+// a turn, an approval or a question waiting for an answer, a queued
+// message, a goal, a schedule, a subagent, a command or a monitor left
+// running in the background. And a session listed with any status but
+// idle (what piko also gives one not loaded) counts, a word not known here
+// included: a background command reads as running there.
+func busyWith(ctx context.Context, c Client, st *jsonv.Object) bool {
 	if b, ok := jsonv.Path(st, "busy").(bool); ok && b {
 		return true
 	}
-	v, err := s.own.Call(ctx, http.MethodGet, "/v1/sessions", nil, 0)
+	v, err := c.Call(ctx, http.MethodGet, "/v1/sessions", nil, 0)
 	if err != nil {
 		return true
 	}

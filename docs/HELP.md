@@ -404,11 +404,19 @@ Signed in and with an endpoint of the Studio's own, piko's model picker lists AC
 
 An endpoint added after piko is given to it with **Give it to piko** in **Settings**, **piko**, which leaves what answers your chats as it is, or says why piko cannot take it.
 
+### Choose which pw is used
+
+**Settings**, **piko** and **Settings**, **Accounts** show the **Program** piko runs from: its path, versions, and how it was found. **Change…** lists each pw on this computer, or takes the full path of another of any name, such as a development build. The Studio runs it first, and says why if it refuses it.
+
+**Use the usual one** goes back to the first pw on your PATH or in the usual folders. Where `PW_CLI` names the program, it is changed where the Studio starts.
+
+A running piko keeps its program until it starts again. The Studio's own start again once idle; piko for your sign-in, shared with your terminal, starts again with **Start it again**. **Update** never replaces a development build.
+
 ### A model's context size
 
 **Settings**, **piko** lists each model of your endpoint with its context size: how much of a chat piko keeps before it compacts it. A llama.cpp server's size is the one it was started with. Where the endpoint reports none, it says piko uses 128k. **Set size** gives the real one, and a new chat has it.
 
-A size you set wins over the endpoint's; one in piko's own file stays as you put it. Set no more than the model takes: a chat that outgrows it is refused by the endpoint, and piko may then go on without its tools.
+A size you set wins over the endpoint's; one in piko's own file stays as you put it. Where piko's file has settings for a model the endpoint does not list, it says so. Set no more than the model takes: a chat that outgrows it is refused by the endpoint, and piko may then go on without its tools.
 
 ### Permissions
 

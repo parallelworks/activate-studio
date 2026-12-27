@@ -17,6 +17,7 @@ import {
 import { useAppConfig } from '../config'
 import { type AccountRowId, OPEN_ACCOUNT, SIGN_IN_STOPPED, accountInHash, needsActivate } from '../accounts'
 import { NeedsActivate } from './NeedsActivate'
+import { PwProgram } from './PwProgram'
 
 /**
  * Settings, Accounts: the connections the Studio makes for the person, in
@@ -572,7 +573,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
             {shownMethod === 'cli' && access.cli && (
               <CliPanel access={access} busy={busy} login={login} loginHost={loginHost} setLoginHost={setLoginHost}
                 onUse={pickContext} onStartLogin={() => void startLogin()} onCancelLogin={() => void cancelLogin()} onDismissLogin={() => setLogin(null)}
-                onChoosePath={x => void chooseCliPath(x)} onUseCli={x => void useCli(x)} />
+                onChoosePath={x => void chooseCliPath(x)} onProgramChanged={() => void load(true)} onUseCli={x => void useCli(x)} />
             )}
 
             {shownMethod === 'signin' && (
@@ -699,7 +700,7 @@ function ActivatePartsTable({ parts }: { parts: ActivatePart[] }) {
   )
 }
 
-function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStartLogin, onCancelLogin, onDismissLogin, onChoosePath, onUseCli, aiEnabled = true }: {
+function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStartLogin, onCancelLogin, onDismissLogin, onChoosePath, onProgramChanged, onUseCli, aiEnabled = true }: {
   access: AccessStatus
   /** Off: the panel speaks of the platform only (Workflows and libraries on
    *  ACTIVATE systems), since no models are in use. */
@@ -713,6 +714,8 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
   onCancelLogin: () => void
   onDismissLogin: () => void
   onChoosePath: (path: string | null) => void
+  /** Another pw chosen in the Program row: the account settings are read again. */
+  onProgramChanged?: () => void
   /** Use it again (true) or Stop using the pw CLI (false). */
   onUseCli: (use: boolean) => void
 }) {
@@ -731,9 +734,13 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
   const overridden = access.platform.source === 'key'
   const following = cli.chosen === null
   const waiting = login?.state === 'waiting' || login?.state === 'starting'
+  const location = <PwProgram fallback={<CliLocation cli={cli} busy={busy} onChoose={onChoosePath} />} onChanged={onProgramChanged} notFound={<>
+    Without it the Studio cannot renew pw CLI sign-ins, show the Workflows page, or reach ACTIVATE systems over
+    pw ssh. If it is installed, choose where it is; <code>command -v pw</code> in Terminal prints it.
+  </>} />
   if (!cli.available && !cli.contexts.length) return (
     <div className="access-panel">
-      <CliLocation cli={cli} busy={busy} onChoose={onChoosePath} />
+      {location}
     </div>
   )
   return (
@@ -743,7 +750,7 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
           ? 'The context in use covers piko, the Workflows page, clusters, runs, libraries on ACTIVATE systems, and the platform\'s models.'
           : 'The context in use covers the Workflows page, clusters, runs, and libraries on ACTIVATE systems.'}
       </p>
-      <CliLocation cli={cli} busy={busy} onChoose={onChoosePath} />
+      {location}
       {overridden && (
         <p className="identity-note access-override">Your ACTIVATE API key is used now. Use on a context removes it.</p>
       )}
