@@ -408,10 +408,13 @@ func (m *Module) fillOnOpen(c *conversations.Conversation, detail any) {
 		return
 	}
 	live := runningTurn(detail)
+	// The fill reads a copy: the caller goes on to add to detail, for the
+	// answer it writes from it.
+	read := jsonv.Obj(detail).Clone()
 	m.pw.bg.Go(func() {
 		defer done(true)
 		m.fillFromHistory(convID, session, history, live, nil)
-		m.catchUpOpen(convID, session, detail)
+		m.catchUpOpen(convID, session, read)
 	})
 }
 
