@@ -165,7 +165,14 @@ func (m *Module) copyInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 			}
 			in = append(in, rel)
 		}
-		copied, skipped, err := c.Copy(r, p.lib, in, dest)
+		var copied []kb.Moved
+		skipped := noneThere(p, in)
+		var err error
+		if skipped == nil {
+			if err = p.mkdirs(dest); err == nil {
+				copied, skipped, err = c.Copy(r, p.lib, in, dest)
+			}
+		}
 		for _, cp := range copied {
 			made = append(made, cp.To)
 			files = append(files, p.file(cp.To))
