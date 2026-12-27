@@ -106,11 +106,20 @@ if [ "$PIKO" = 1 ]; then
   # subcommand, which keeps the server's environment for itself. Nothing
   # goes to disk or into the arguments. What the launcher added
   # (STUDIO_PIKO_ADDED names it), its own two variables and bash's $_ are
-  # left out.
+  # left out. env -0 has the exported functions too (as Lmod's module,
+  # BASH_FUNC_module%%); where env has no -0, compgen -e has the variables
+  # only.
   terminal_env() {
-    local v
+    local kv v skip=" ${STUDIO_PIKO_ADDED:-} STUDIO_PIKO_ADDED STUDIO_PIKO_COMMAND _ "
+    if env -0 </dev/null >/dev/null 2>&1; then
+      while IFS= read -r -d '' kv; do
+        case "$skip" in *" ${kv%%=*} "*) continue ;; esac
+        printf '%s\0' "$kv"
+      done < <(env -0)
+      return
+    fi
     for v in $(compgen -e); do
-      case " ${STUDIO_PIKO_ADDED:-} STUDIO_PIKO_ADDED STUDIO_PIKO_COMMAND _ " in *" $v "*) continue ;; esac
+      case "$skip" in *" $v "*) continue ;; esac
       printf '%s=%s\0' "$v" "${!v}"
     done
   }

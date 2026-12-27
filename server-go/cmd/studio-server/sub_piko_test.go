@@ -113,10 +113,11 @@ func TestHelperPikoEnv(t *testing.T) {
 
 // Through each payload's studio-run.sh --piko (Linux, macOS), the piko
 // subcommand gets the terminal's environment as it was, a value with a
-// newline included, and without what the launcher and the run script add;
-// its own environment, which the Studio's code reads, is the server's, with
-// studio.env's settings. STUDIO_BASH runs the scripts with another bash
-// (macOS's is 3.2).
+// newline included, an exported function whose body has newlines too, and
+// without what the launcher and the run script add; its own environment,
+// which the Studio's code reads, is the server's, with studio.env's
+// settings. Where env has no -0 (older macOS), the variables still come
+// through. STUDIO_BASH runs the scripts with another bash (macOS's is 3.2).
 func TestPikoGetsTheTerminalsEnvironment(t *testing.T) {
 	bash := os.Getenv("STUDIO_BASH")
 	if bash == "" {
@@ -124,9 +125,12 @@ func TestPikoGetsTheTerminalsEnvironment(t *testing.T) {
 	}
 	for _, c := range []struct{ name, script, res string }{
 		{"linux", "../../../deploy/linux/studio-run.sh", "activate-studio"},
+		{"linux-no-env-0", "../../../deploy/linux/studio-run.sh", "activate-studio"},
 		{"macos", "../../../deploy/mac/studio-run.sh", "ACTIVATE Studio.app/Contents/Resources"},
+		{"macos-no-env-0", "../../../deploy/mac/studio-run.sh", "ACTIVATE Studio.app/Contents/Resources"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			noEnv0 := strings.HasSuffix(c.name, "-no-env-0")
 			script, err := os.ReadFile(c.script)
 			if err != nil {
 				t.Fatal(err)
@@ -142,10 +146,19 @@ func TestPikoGetsTheTerminalsEnvironment(t *testing.T) {
 			write(filepath.Join(res, "studio-run.sh"), string(script), 0o755)
 			write(filepath.Join(data, "studio.env"), "MADE_UP_KEY='sk-made-up-123'\nPIKO_HELPER_OUT='"+out+"'\n", 0o600)
 			write(filepath.Join(res, "app", "bin", "studio-server"), "#!/bin/sh\nexec '"+os.Args[0]+"' -test.run='^TestHelperPikoEnv$' -test.count=1\n", 0o755)
-			cmd := exec.Command(bash, filepath.Join(res, "studio-run.sh"), "--piko", data, "-r", "s1")
+			path := "/usr/bin:/bin"
+			if noEnv0 {
+				// An env that refuses -0, as macOS's before it had it.
+				write(filepath.Join(root, "fake", "env"), "#!/bin/sh\nfor a; do [ \"$a\" = -0 ] && { echo 'env: illegal option -- 0' >&2; exit 1; }; done\nexec /usr/bin/env \"$@\"\n", 0o755)
+				path = filepath.Join(root, "fake") + ":" + path
+			}
+			// The terminal exports a function with newlines in its body, as
+			// Lmod exports module, in the format of the bash that runs it.
+			cmd := exec.Command(bash, "-c", "twolines() {\n  echo one\n  echo two\n}\nexport -f twolines\nexec \"$BASH\" \"$@\"",
+				"bash", filepath.Join(res, "studio-run.sh"), "--piko", data, "-r", "s1")
 			cmd.Dir = root
 			// As the Linux launcher runs it: STUDIO_DEFAULT_KB its own.
-			cmd.Env = []string{"HOME=" + root, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "TWO_LINES=first\nsecond", "SPACED=a  b ",
+			cmd.Env = []string{"HOME=" + root, "PATH=" + path, "LANG=C.UTF-8", "TWO_LINES=first\nsecond", "SPACED=a  b ",
 				"STUDIO_DEFAULT_KB=" + filepath.Join(root, "kb"), "STUDIO_PIKO_ADDED=STUDIO_DEFAULT_KB", "STUDIO_PIKO_COMMAND=activate-studio"}
 			if b, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%v: %s", err, b)
@@ -170,6 +183,13 @@ func TestPikoGetsTheTerminalsEnvironment(t *testing.T) {
 				case k == "MADE_UP_KEY", k == "NODE_ENV", k == "INDEX_BASE", k == "PORT", k == "HOST", k == "PIKO_HELPER_OUT", k == "_",
 					strings.HasPrefix(k, "STUDIO_"), strings.HasPrefix(k, "PYTHON"):
 					t.Errorf("the terminal's environment has %s", kv)
+				}
+			}
+			if !noEnv0 {
+				fn := exec.Command(bash, "-c", "twolines")
+				fn.Env = terminal
+				if b, err := fn.CombinedOutput(); err != nil || string(b) != "one\ntwo\n" {
+					t.Errorf("the terminal's exported function, in the environment received: %v %q (%q)", err, b, terminal)
 				}
 			}
 			for _, want := range []string{"MADE_UP_KEY=sk-made-up-123", "NODE_ENV=production", "INDEX_BASE=" + filepath.Join(data, "index")} {
