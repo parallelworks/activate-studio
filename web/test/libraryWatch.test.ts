@@ -9,9 +9,12 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../src/api', () => ({ api }))
 const reloadAppConfig = vi.hoisted(() => vi.fn())
-vi.mock('../src/config', () => ({ reloadAppConfig }))
+// What the page shows (known) and what the server has now (server).
+const libs = vi.hoisted(() => ({ known: [] as unknown[], server: [] as unknown[] }))
+const readLibraries = vi.hoisted(() => vi.fn())
+vi.mock('../src/config', () => ({ reloadAppConfig, knownLibraries: () => libs.known, readLibraries }))
 
-import { LIBRARIES_CHANGED_EVENT, reloadWhenLibrariesBuilt, resetLibraryWatchForTests } from '../src/libraryWatch'
+import { LIBRARIES_CHANGED_EVENT, followLibrariesOnReturn, reloadWhenLibrariesBuilt, resetLibraryWatchForTests } from '../src/libraryWatch'
 
 api.userLibraries.mockImplementation(async () => ({ libraries: state.user }))
 api.libraries.mockImplementation(async () => ({ libraries: state.here }))
@@ -101,5 +104,79 @@ describe('after a library is added', () => {
     state.user = [{ id: 'u-space-ada', state: 'ready' }]
     await vi.waitFor(() => expect(reloadAppConfig).toHaveBeenCalled())
     api.userLibraries.mockImplementation(async () => ({ libraries: state.user }))
+  })
+})
+
+describe('as the page comes back to the front', () => {
+  // A second tab or window of the Studio: the Access of ext-ro is changed in
+  // the first while this one shows it Read only.
+  const ro = { id: 'ext-ro', label: 'ext-ro', writable: false }
+  const rw = { ...ro, writable: true }
+  let visibility: DocumentVisibilityState = 'visible'
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+  const show = (v: DocumentVisibilityState) => { visibility = v; document.dispatchEvent(new Event('visibilitychange')) }
+  readLibraries.mockImplementation(async () => libs.server)
+  let stop: () => void = () => {}
+  const changed = vi.fn()
+  const follow = () => { stop = followLibrariesOnReturn(); window.addEventListener(LIBRARIES_CHANGED_EVENT, changed) }
+  afterEach(() => { stop(); window.removeEventListener(LIBRARIES_CHANGED_EVENT, changed); changed.mockClear(); readLibraries.mockClear(); visibility = 'visible' })
+
+  it('reads the libraries again when another tab changed them while it was hidden', async () => {
+    libs.known = [ro]; libs.server = [ro]
+    follow()
+    show('hidden')
+    libs.server = [rw]
+    expect(readLibraries).not.toHaveBeenCalled()
+    show('visible')
+    await vi.waitFor(() => expect(reloadAppConfig).toHaveBeenCalledTimes(1))
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(readLibraries).toHaveBeenCalledTimes(1)
+  })
+
+  it('does so when its window is focused after another window had it', async () => {
+    libs.known = [ro]; libs.server = [ro]
+    follow()
+    window.dispatchEvent(new Event('blur'))
+    libs.server = [rw]
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(reloadAppConfig).toHaveBeenCalledTimes(1))
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads once and tells nothing where the libraries are the same', async () => {
+    libs.known = [ro]; libs.server = [ro]
+    follow()
+    show('hidden')
+    show('visible')
+    // A switch of tab sends both: one look.
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(readLibraries).toHaveBeenCalledTimes(1))
+    await new Promise(r => setTimeout(r, 20))
+    expect(readLibraries).toHaveBeenCalledTimes(1)
+    expect(reloadAppConfig).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('reads nothing on a focus that did not follow a time away, nor after it stops', async () => {
+    libs.known = [ro]; libs.server = [rw]
+    follow()
+    window.dispatchEvent(new Event('focus'))
+    show('visible')
+    stop()
+    show('hidden')
+    show('visible')
+    await new Promise(r => setTimeout(r, 20))
+    expect(readLibraries).not.toHaveBeenCalled()
+  })
+
+  it('tells nothing when the read fails', async () => {
+    libs.known = [ro]
+    readLibraries.mockImplementationOnce(async () => { throw new Error('502') })
+    follow()
+    show('hidden')
+    show('visible')
+    await vi.waitFor(() => expect(readLibraries).toHaveBeenCalledTimes(1))
+    await new Promise(r => setTimeout(r, 20))
+    expect(reloadAppConfig).not.toHaveBeenCalled()
   })
 })

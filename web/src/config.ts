@@ -304,6 +304,18 @@ export async function saveNavWidth(px: number): Promise<void> {
  *  component that should not start a request of its own. */
 export function knownAppConfig(): { aiEnabled?: boolean } { return cached ?? rememberedBrand() }
 
+/** The libraries as the page last read them; undefined before the first read. */
+export function knownLibraries(): PublicLibrary[] | undefined { return cached?.libraries }
+
+/** The libraries as the server has them now, read with the page's other
+ *  reads of the configuration under way; undefined where it does not say. */
+export function readLibraries(): Promise<PublicLibrary[] | undefined> {
+  return sharedRead('/api/config', () => fetch('/api/config').then(r => {
+    if (!r.ok) throw new Error(`${r.status}`)
+    return r.json() as Promise<Partial<AppConfig>>
+  })).then(d => (Array.isArray(d.libraries) ? d.libraries : undefined))
+}
+
 /** Asks the app to fetch its configuration again, as after a library is added. */
 export function reloadAppConfig(): void { window.dispatchEvent(new Event('ade:config-changed')) }
 
