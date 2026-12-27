@@ -87,6 +87,7 @@ func TestALargeSetAsideCopyDoesNotHoldTheStart(t *testing.T) {
 // in is free; the next start removes both.
 func TestTwoStopsInARowSetTheirCopiesAside(t *testing.T) {
 	f := newFixture(t)
+	numberFromOne(f.ix)
 	staging := filepath.Join(f.ix.P.IndexDir, "gufi.staging-1")
 	write(t, filepath.Join(staging+".gone", "first"), "the first stop's")
 	started := make(chan struct{})
@@ -210,6 +211,7 @@ func TestAPendingPlaceStaysInTheRecordUntilNothingIsLeftBesideIt(t *testing.T) {
 // free at once, and the stop ends the removal between folders.
 func TestAPersonsStopThenAQuit(t *testing.T) {
 	f := newFixture(t)
+	numberFromOne(f.ix)
 	staging := filepath.Join(f.ix.P.IndexDir, "gufi.staging-1")
 	started := make(chan struct{})
 	rec, err := f.ix.enqueue("build", "", "test", func(c *jobCtx) error {
@@ -423,4 +425,13 @@ func TestAPendingTreeThatCannotBeSetAside(t *testing.T) {
 	if !strings.Contains(h.logText(), "removed an index a stop cut off at "+tree) {
 		t.Errorf("the log:\n%s", h.logText())
 	}
+}
+
+// numberFromOne makes ix's next job its first, numbered 1, as every start's
+// was before starts began their ids at a random place: a test whose job
+// builds in the name an earlier start's copy took.
+func numberFromOne(ix *Indexer) {
+	ix.mu.Lock()
+	ix.seq, ix.jobsBefore = 0, 0
+	ix.mu.Unlock()
 }

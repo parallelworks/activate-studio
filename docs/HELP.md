@@ -520,7 +520,7 @@ The **Library** page shows your libraries as a folder tree beside the open file.
 
 ### Find a file
 
-- To find a file by its name or by the words inside it, use **Search** in the sidebar, or press Ctrl+K (⌘K on a Mac).
+- To find a file by name or contents, use **Search** in the sidebar, or press Ctrl+K (⌘K on a Mac).
 - The eye button above the tree, **Show hidden files and folders**, shows names that start with a dot.
 
 ### Open a file
@@ -528,7 +528,7 @@ The **Library** page shows your libraries as a folder tree beside the open file.
 Click a file to open it beside the tree. Text, tables, images, PDFs, office documents, email and 3D models open in place; see [Open and read files](#view=help:open-and-read-files) for what each kind shows.
 
 - The bar above the file has **Find**, which searches it, **Edit** on a text file you may change, and **Copy link**, **Labels**, **Download** and **Delete**.
-- Tabs show what the file holds, such as **Rendered** and **Source** for Markdown, or **Pages** and **Indexed text** for a PDF. **Indexed text** is the text search reads in the file.
+- Tabs show what the file holds, such as **Rendered** and **Source** for Markdown, or **Pages** and **Indexed text** for a PDF. **Indexed text** is what search reads.
 
 ### Add files and folders
 
@@ -554,9 +554,11 @@ Right-click a file or folder for these:
 
 - **Rename…** changes its name.
 - **Cut** or **Copy**, then right-click a folder and choose **Paste 1 item** (or the number chosen), moves or copies it there. You can also drag it onto a folder to move it.
-- **Copy to another library…** copies it into another library and leaves the original.
+- **Copy to another library…** copies it there, keeping the original.
 - **New folder** and **New file…**, on a folder, make one inside it.
 - **Delete…** asks first. A deleted file cannot be restored.
+
+If the Studio restarts during a move, copy or delete, its progress row names the folder to check.
 
 ### Download
 
