@@ -568,6 +568,13 @@ in its question, since the files go from the disk. A read-only one says,
 in the switcher and in Details, why it is read only or that its card can
 make it Read and write.
 
+*Transfers:* a transfer copies into such a library, and moves out of it,
+only where `writable` holds. One left Read only, one that can only be
+Read only, and an index connected as it is are read only for transfers,
+with the reason in the location's `readOnly`, and can still be copied
+from. A plan is asked again when it is started and when it leaves the
+queue (docs/TRANSFERS.md, When a library is writable).
+
 While it builds, the card shows the phase and its counts
 (`build.progress.current`): "Extracting text, 12 of 340 documents",
 "Adding the text to the index, 3 of 9 folders", "Computing search by

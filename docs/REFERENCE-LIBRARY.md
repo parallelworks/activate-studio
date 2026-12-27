@@ -119,7 +119,8 @@ The server side of transfers (locations, plans, movers, history and routes) is i
 - **Transfers** in the sidebar shows how many are under way, and a red dot for a failure in the last day that you have not seen.
 - **Back to activity** returns to the list.
 - A selection in several libraries makes one transfer for each, confirmed one at a time.
-- On your own computer, a read-only side offers **Save a location for its files…** ([`TRANSFERS.md`](TRANSFERS.md#a-saved-location-for-a-librarys-files)).
+- On your own computer, a read-only side offers **Save a location for its files…** ([`TRANSFERS.md`](TRANSFERS.md#a-saved-location-for-a-librarys-files)), except for a folder on this computer.
+- A folder library on this computer takes a transfer, and gives files up to a move, only where its card in Settings, Indexing, Libraries says Read and write; otherwise it is read only for transfers, with the reason, and can still be copied from ([`TRANSFERS.md`](TRANSFERS.md#when-a-library-is-writable)). **Copy to another library…**, dragging and **Paste** do not offer it as a destination.
 
 ## Search
 

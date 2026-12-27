@@ -15,49 +15,74 @@ type Access int
 const (
 	// AccessNone: Studio cannot reach the files (an index only).
 	AccessNone Access = iota
-	// AccessServer: the account the Studio runs as reaches them: a folder
-	// on this computer, a library over ssh with that account's keys, or a
-	// read-through host.
+	// AccessServer: the account the Studio runs as reaches them on another
+	// host: a library over ssh with that account's keys, or a read-through
+	// host.
 	AccessServer
 	// AccessViewer: the viewer's own platform key reaches them, so the
 	// viewer's own permissions on that host apply.
 	AccessViewer
+	// AccessHere: they are in a folder on this computer, reached with the
+	// account the Studio runs as.
+	AccessHere
 )
 
 // ServerAccountReadOnly is why a library reached with the server
 // account's own access is read only with sign-in on.
 const ServerAccountReadOnly = "read only for transfers: its files are reached with the account the Studio runs as, whose permissions are not yours"
 
+// HereReadOnly is why a folder library on this computer whose card says
+// Read only is read only for transfers with sign-in off; libraryLocs says
+// which kind of Read only it is where it knows.
+const HereReadOnly = "it is Read only in Settings, Indexing, Libraries"
+
+// ChosenReadOnly is why a folder library on this computer that the person
+// left Read only, where its card offers Read and write, is read only for
+// transfers.
+const ChosenReadOnly = "it is Read only; choose Read and write on its card in Settings, Indexing, Libraries"
+
 // LibraryWritable is whether a transfer may copy into a library and move
 // out of it, and if not, why (for the location's Detail).
 //
-// The registry's own Writable (indexWritable) says Studio may edit the
-// library through its file operations and index; only the main library
-// has it. Transfers do not need that: they write the files, and the index
-// catches up when it is next refreshed. So writing follows who reaches the
-// files:
+// The registry's own Writable (indexWritable) says Studio may change the
+// library's files here: the main library, and a library built here of a
+// folder on this computer that the person made Read and write on its card
+// (sign-in off only). Transfers write the files and the index catches up,
+// so beyond that, writing follows who reaches the files:
 //
-//   - Sign-in off: there is one user, and the account the Studio runs as
-//     is theirs. Every library whose files Studio reaches is writable: a
-//     folder on this computer, a library on another host through the
-//     user's key, or a read-through host.
+//   - A folder on this computer follows its card: written only where the
+//     registry says so. A folder the person left Read only, one that can
+//     only be Read only (an app's store, or a folder the account cannot
+//     write), an index connected as it is and a library the deployment
+//     gives take no transfer and give nothing up to a move; they can still
+//     be copied out of.
+//   - Sign-in off, another host: there is one user, and the account the
+//     Studio runs as is theirs, so a library on another host reached with
+//     that account's keys or the user's own, or a read-through host, is
+//     writable.
 //   - Sign-in on: a library reached with the server account's own access
-//     (a folder on this computer; ssh and read-through libraries are not
-//     offered at all, see readThroughOff) keeps the registry's rule, since
-//     that account's permissions are not the viewer's. A library on a host
-//     reached with the viewer's own platform key is writable, because the
-//     viewer's own permissions apply there.
+//     (ssh and read-through libraries are not offered at all, see
+//     readThroughOff) is read only, since that account's permissions are
+//     not the viewer's. A library on a host reached with the viewer's own
+//     platform key is writable, because the viewer's own permissions apply
+//     there.
 //
-// In every case the file system decides in the end: a plan checks that the
-// folders it writes in can be written (checkWritable) before it is offered.
+// Spaces, copies and buckets have rules of their own (libraryLocs). In
+// every case the file system decides in the end: a plan checks that the
+// folders it writes in can be written (checkWritable) before it is offered,
+// and a transfer asks again when it leaves the queue (stillWritable).
 func LibraryWritable(indexWritable bool, by Access, authOn bool) (bool, string) {
 	switch {
 	case by == AccessNone:
 		return false, ""
-	case indexWritable, by == AccessViewer, !authOn:
+	case indexWritable, by == AccessViewer:
 		return true, ""
+	case authOn:
+		return false, ServerAccountReadOnly
+	case by == AccessHere:
+		return false, HereReadOnly
 	}
-	return false, ServerAccountReadOnly
+	return true, ""
 }
 
 // probesMax caps the folders a move's source is checked in, two calls each
