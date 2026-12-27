@@ -111,7 +111,8 @@ export async function startPathJob(
   }
   publish([...transfers, { ...p, id }])
   // A path a delete finds gone already is done: an earlier delete, answered
-  // too late for (NoAnswer), took it.
+  // too late for (NoAnswer), took it. The server gives exactly "not found"
+  // for it (kb/ops.go goneReason, held by a Go test of its answer).
   const missed = (skipped: { path: string; reason: string }[]) =>
     kind === 'delete' ? skipped.filter(x => x.reason !== 'not found') : skipped
   try {

@@ -1,12 +1,15 @@
 package kb
 
 import (
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // A change to a path that is not there, or below a file, is answered with
@@ -42,7 +45,6 @@ func TestAPathThatIsNotThereIsNamed(t *testing.T) {
 	}{
 		{"POST", "/api/kb/copy", `{"paths":["notes/gone.md"],"dest":"notes"}`, 200, `"reason":"gone.md is not there; it may have been moved or deleted"`},
 		{"POST", "/api/kb/move", `{"paths":["notes/gone.md"],"dest":"box"}`, 200, `"reason":"gone.md is not there; it may have been moved or deleted"`},
-		{"POST", "/api/kb/delete", `{"paths":["notes/gone.md"]}`, 200, `"reason":"gone.md is not there; it may have been moved or deleted"`},
 		{"POST", "/api/kb/move", `{"paths":["box"],"dest":"box"}`, 200, `"reason":"cannot move a directory into itself"`},
 		{"POST", "/api/kb/copy", `{"paths":["notes"],"dest":"notes"}`, 200, `"skipped"`},
 		{"DELETE", "/api/kb/file?path=notes/gone.md", "", 404, "gone.md is not there; it may have been moved or deleted"},
@@ -65,6 +67,36 @@ func TestAPathThatIsNotThereIsNamed(t *testing.T) {
 	}
 	if got := b.read("notes/a.md"); got != "# A\n" {
 		t.Fatalf("a.md changed: %q", got)
+	}
+}
+
+// A delete's skip for a path that is not there says exactly "not found",
+// in its answer and in its job's: the page reads the word and takes such
+// a path as done (web/src/transfers.ts), since an earlier delete answered
+// too late took it. The page's own test has a stand-in server, so this is
+// where the word is held.
+func TestADeleteOfWhatIsGoneSaysNotFound(t *testing.T) {
+	b := mainAddBed(t, false)
+	const want = `"skipped":[{"path":"notes/gone.md","reason":"not found"}]`
+	if code, o := b.json("cy", true, "POST", "/api/kb/delete", `{"paths":["notes/gone.md"]}`); code != 200 || !strings.Contains(o, want) {
+		t.Fatalf("delete: %d %s", code, o)
+	}
+	code, o := b.json("cy", true, "POST", "/api/kb/delete", `{"paths":["notes/gone.md"],"async":true}`)
+	var job struct {
+		ID any `json:"id"`
+	}
+	if code != 200 || json.Unmarshal([]byte(o), &job) != nil || job.ID == nil {
+		t.Fatalf("delete as a job: %d %s", code, o)
+	}
+	for range 400 {
+		code, o = b.json("cy", true, "GET", fmt.Sprintf("/api/jobs/%v", job.ID), "")
+		if code != 200 || !strings.Contains(o, `"state":"running"`) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if code != 200 || !strings.Contains(o, want) {
+		t.Fatalf("the delete's job: %d %s", code, o)
 	}
 }
 
