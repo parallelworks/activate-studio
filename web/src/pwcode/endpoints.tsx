@@ -143,7 +143,8 @@ export function useEndpointModels(): EndpointModels {
 export function endpointGroups(list: readonly EndpointModel[], failed: readonly EndpointFailure[] = []): PwCodeModelGroup[] {
   const byHost = new Map<string, PwCodeModelGroup>()
   for (const m of list) {
-    const g = byHost.get(m.host) ?? { label: m.host, description: `Your endpoint ${m.endpoint}`, items: [] }
+    // An entry called endpoint is not said twice.
+    const g = byHost.get(m.host) ?? { label: m.host, description: /^endpoint$/i.test(m.endpoint) ? 'Your endpoint' : `Your endpoint ${m.endpoint}`, items: [] }
     g.items.push({ value: m.id, label: m.model })
     byHost.set(m.host, g)
   }

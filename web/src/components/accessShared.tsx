@@ -18,6 +18,8 @@ export type Source = 'endpoint' | 'key' | 'signin' | 'shared' | 'env' | 'cli' | 
 export type CliSource = 'env' | 'chosen' | 'path' | 'common' | 'none'
 export interface SourceInfo {
   source: Source; host: string | null; context: string | null; baseUrl?: string | null; last4?: string | null; kind?: string | null
+  /** For source env, the variable the key is in: PW_API_KEY, or OPENAI_API_KEY beside a platform's gateway. */
+  variable?: string | null
   /** An endpoint saved with no key (NO_KEY), as a server on this computer is. */
   noKey?: boolean
 }
@@ -44,6 +46,8 @@ export interface AccessStatus {
     /** Where the Studio found the CLI, and how. */
     path: string | null; source: CliSource; chosenPath: string | null; commonDirs: string[]
     contexts: CliContext[]; chosen: string | null; active: string | null; used: string | null; gatewayFromEnv: boolean; envKey: boolean
+    /** The variable the environment's key is in, by name. */
+    envKeyName?: string | null
     /** OPENAI_API_KEY in the environment is a model endpoint's key, not ACTIVATE's. */
     envModelKey?: boolean
     /** Stop using the pw CLI: the Studio reads none of the computer's ACTIVATE credentials. */
@@ -206,7 +210,7 @@ export function describeSource(s: SourceInfo, single: boolean): string {
     case 'key': return `your ${s.kind === 'token' ? 'token' : 'key'}${s.last4 ? ` ending ${s.last4}` : ''}${at}`
     case 'endpoint': return `the endpoint ${s.baseUrl ?? s.host ?? ''}`
     case 'shared': return `the key${s.last4 ? ` ending ${s.last4}` : ''} shared with everyone here${at}`
-    case 'env': return `${single ? 'PW_API_KEY in the Studio\'s environment' : 'the deployment credential'}${at}`
+    case 'env': return `${single ? `${s.variable ?? 'PW_API_KEY'} in the Studio's environment` : 'the deployment credential'}${at}`
     case 'sidecar': return 'the model served beside this Studio'
     case 'env-endpoint': return `the model endpoint in the Studio's environment${s.baseUrl ? ` (${s.baseUrl})` : at}`
     case 'admin-endpoint': return `the endpoint the administrator set${s.baseUrl ? ` (${s.baseUrl})` : at}`

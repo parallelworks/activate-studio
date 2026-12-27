@@ -48,6 +48,11 @@ describe('the picker\'s list of them', () => {
     ])
   })
 
+  it('does not say endpoint twice for an entry called endpoint', () => {
+    const groups = endpointGroups([{ id: 'inference-server/endpoint/coder', model: 'coder', endpoint: 'endpoint', host: '127.0.0.2:7790' }])
+    expect(groups.map(g => [g.label, g.description])).toEqual([['127.0.0.2:7790', 'Your endpoint']])
+  })
+
   it('is kept a minute: back in front asks nothing, an endpoint handed over asks again', async () => {
     forgetEndpointModels()
     const calls = serve(() => ({ status: 200, body: { models: [{ id: 'inference-server/lab/coder', model: 'coder', endpoint: 'lab', host: 'lab.example.org' }], failed: [] } }))
