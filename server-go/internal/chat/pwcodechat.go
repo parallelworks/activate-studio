@@ -1069,13 +1069,8 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	// own ceiling.
 	mode := e.PWCodePermissionMode
 	if !t.relay && t.start.mode == "" && !planning {
-		if t.endpoint != "" {
-			// A chat on an endpoint asks its own daemon, never the
-			// account's.
-			mode = endpointStartMode(ctx, t, mode)
-		} else {
-			mode = m.ownStartMode(ctx, r, mode)
-		}
+		// A chat on an endpoint asks its own daemon, never the account's.
+		mode = m.startModeNow(ctx, r, t, c.ID, mode)
 	}
 	// Only the endpoint daemon's chats start without WebFetch: one on the
 	// person's own entry in the account's daemon has it as they have it.

@@ -522,33 +522,25 @@ func defaultStartMode(deployed, ceiling string, takes func(string) bool) string 
 	return mode
 }
 
-// ownStartMode is the mode a session the Studio makes on its own machine
+// startModeNow is the mode a session the Studio makes on its own machine
 // starts in where nobody chose one: the default, held to what that
-// machine's pw code says it takes, as the composer holds it. Where the
-// daemon has not said, the deployment's mode as it is, or "" for pw
-// code's own default.
-func (m *Module) ownStartMode(ctx context.Context, r *http.Request, deployed string) string {
-	here, err := m.pwcodeHereCached(ctx, r)
-	if err != nil || here == nil || here.status == nil {
-		return deployed
+// machine's pw code says it takes, as the composer holds it. The status is
+// read right before the start from the daemon the session goes to (t's),
+// not kept from before, so a daemon that has just come up gives its limits;
+// else, for one not on an endpoint, the endpoint daemon's where it runs
+// (the same settings file). Where neither names any, the deployment's mode
+// as it is, or "" for piko's own default, and that is logged.
+func (m *Module) startModeNow(ctx context.Context, r *http.Request, t *pwTarget, conversation, deployed string) string {
+	var st *jsonv.Object
+	if s := pwSites(); s != nil && t.client != nil {
+		st = s.Daemon.Status(ctx, t.client)
 	}
-	st := jsonv.Obj(here.status)
+	if st == nil && t.endpoint == "" {
+		st = m.endpointStatus(r)
+	}
 	if st == nil {
-		return deployed
-	}
-	ceiling, _ := remoteCeiling(st)
-	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
-}
-
-// endpointStartMode is ownStartMode for a chat on an endpoint, from the
-// endpoint daemon's status.
-func endpointStartMode(ctx context.Context, t *pwTarget, deployed string) string {
-	s := pwSites()
-	if s == nil || t.client == nil {
-		return deployed
-	}
-	st := s.Daemon.Status(ctx, t.client)
-	if st == nil {
+		m.A.Log.Warn("piko chat: no limits were read right before the start, so the session starts in the mode piko gives it", "conversation", conversation,
+			"mode", firstNonEmpty(deployed, "piko's default"), "endpoint", t.endpoint != "")
 		return deployed
 	}
 	ceiling, _ := remoteCeiling(st)
@@ -746,7 +738,7 @@ func (m *Module) startMachine(r *http.Request, here *pwHere) *jsonv.Object {
 	case here != nil:
 		name, st = here.hostname, here.status
 	default:
-		m.limitsUnread("piko did not answer within " + startHereWait.String())
+		st, name = m.endpointLimits(r, "piko did not answer within "+startHereWait.String())
 	}
 	if name == "" {
 		if signIn {

@@ -3,7 +3,14 @@
 package chat
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 )
 
 // pw v8.6.0's status, where nobody set a limit: the Studio may start and
@@ -56,4 +63,59 @@ func TestWithNoSignInThisComputersLimitsAreTheEndpointDaemons(t *testing.T) {
 		t.Fatalf("start: %v", start)
 	}
 	limitsOf(t, "the start's machine", ms[0])
+}
+
+// Signed in, but the account's daemon does not answer (no network to the
+// platform, a start refused): the record takes the limits of the endpoint
+// daemon, which runs this computer's pw with the same settings file, where
+// it runs.
+func TestSignedInWithTheAccountsDaemonSilentTheLimitsAreTheEndpointDaemons(t *testing.T) {
+	f, e := &fakePW{script: helloTurn}, &fakePW{script: helloTurn, status: v860Limits}
+	m, _, _, _ := endpointOnlyBed(t, f, e, "", true)
+	m.A.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
+	f.routes = map[string]http.HandlerFunc{"GET /v1/status": func(w http.ResponseWriter, r *http.Request) { http.Error(w, "refused", http.StatusServiceUnavailable) }}
+	if m.endpointOnlyHere(httpReq(t)) {
+		t.Fatal("the bed is still endpoint-only")
+	}
+	st, host := m.ownStatus(httpReq(t), false)
+	limitsOf(t, "this computer's status", map[string]any{"remoteMaxPermissionMode": jsonv.String(jsonv.Path(st, "remoteMaxPermissionMode")), "permissionModes": jsonv.Arr(jsonv.Path(st, "permissionModes"))})
+	if host != "box" {
+		t.Errorf("host %q", host)
+	}
+}
+
+// The limits a new chat's session starts by are read from its daemon right
+// before the start, not kept from an earlier read: a daemon that named none
+// a moment ago (just started) and names auto now starts the chat in auto.
+func TestANewChatsModeIsHeldToTheStatusReadRightBeforeTheStart(t *testing.T) {
+	f := &fakePW{script: helloTurn, status: map[string]any{"pid": 4242}}
+	m, base := pwModule(t, f, nil)
+	if h, err := m.pwcodeHereCached(context.Background(), httpReq(t)); err != nil || h == nil {
+		t.Fatalf("here: %v", err)
+	}
+	f.mu.Lock()
+	f.status = v860Limits
+	f.mu.Unlock()
+	conv := m.Conv.Create(nil, "")
+	startMessage(t, base, conv.ID, "u1", nil)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.created) != 1 || f.created[0]["permissionMode"] != "auto" {
+		t.Fatalf("made %v, want auto", f.created)
+	}
+}
+
+// Where no daemon names limits right before the start, the session starts
+// in the mode piko gives it (none is sent), and the log says so.
+func TestWithNoLimitsAtTheStartNoModeIsSentAndItIsLogged(t *testing.T) {
+	f := &fakePW{script: helloTurn}
+	m, _ := pwModule(t, f, nil)
+	var logged bytes.Buffer
+	m.A.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	if got := m.startModeNow(context.Background(), httpReq(t), &pwTarget{}, "c1", ""); got != "" {
+		t.Errorf("mode %q, want none", got)
+	}
+	if !strings.Contains(logged.String(), "no limits were read right before the start") || !strings.Contains(logged.String(), "conversation=c1") {
+		t.Errorf("log: %s", logged.String())
+	}
 }
