@@ -122,6 +122,7 @@ func fillPikoTurn(c *Conversation, now string, f PikoFill) (string, bool, bool) 
 			}
 		}
 		c.Messages = slices.Insert(c.Messages, at(cur)+1, a)
+		c.turned(a.Timestamp)
 		if c.ActiveBranchID != nil && *c.ActiveBranchID == cur {
 			c.ActiveBranchID = strp(a.ID)
 		}

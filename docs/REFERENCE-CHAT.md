@@ -174,7 +174,8 @@ A transfer asked for in a chat ("copy the reports/2026 folder from the library t
 
 ## The chat list
 
-- A piko chat names the machine its session is on, with the machine's icon. Chats that are working or waiting are first, under **Active**.
+- The list is by each chat's last turn, the latest first: `lastTurnAt` in `GET /api/chat/conversations`, when a message of the person's was sent or a reply kept (a rename or a note moves only `updatedAt`). A chat kept before that field is listed by its last message's time, else `updatedAt`, else `createdAt`, worked out as it is read and never written. The row's time and its day group are that same time.
+- A piko chat names the machine its session is on, with the machine's icon. Chats that are working or waiting are first, under **Active**, and the list is read again as a turn starts or ends. While the pointer is over the rows, or a row or its menu has focus, the order is held (times and marks still change, a deleted chat goes at once) and applied when they leave.
 - **Select chats** selects conversations by click, or a range with Shift-click, and deletes the selection after a confirmation. A copy of a chat saved to a library stays there.
 - A chat's **Download** writes a Markdown file, and a notice says where it went.
 - Where signing in is optional, a person signs in before their first chat: a notice at the top of the chat says **Sign in to chat**, with **Sign in**, and what they wrote is still in the box after.

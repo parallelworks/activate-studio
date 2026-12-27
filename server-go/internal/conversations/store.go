@@ -308,7 +308,8 @@ func (s *Store) ownedChat(conversationID, owner, now string) *Conversation {
 		if owner != "" {
 			o = strp(owner)
 		}
-		c = &Conversation{ID: conversationID, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: []Message{}}
+		// Made: listed by that until its first turn (LastTurn).
+		c = &Conversation{ID: conversationID, Owner: o, CreatedAt: now, UpdatedAt: now, LastTurnAt: now, Messages: []Message{}}
 		s.all = append(s.load(), c)
 		s.begunAnew(conversationID)
 	}
@@ -348,6 +349,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 				}
 				if changed {
 					c.UpdatedAt = now
+					c.turned(now)
 					s.persist()
 				}
 				return
@@ -372,6 +374,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 		c.ActiveBranchID = strp(userMessageID)
 	}
 	c.UpdatedAt = now
+	c.turned(now)
 	s.persist()
 }
 
@@ -655,6 +658,7 @@ func (s *Store) RecordAssistantTurn(conversationID string, m Message) {
 	c.Messages = append(c.Messages, m)
 	c.ActiveBranchID = strp(m.ID)
 	c.UpdatedAt = m.Timestamp
+	c.turned(m.Timestamp)
 	s.persist()
 	s.mu.Unlock()
 }
@@ -690,6 +694,7 @@ func (s *Store) RecordReply(conversationID string, m Message) {
 		c.ActiveBranchID = strp(m.ID)
 	}
 	c.UpdatedAt = m.Timestamp
+	c.turned(m.Timestamp)
 	s.persist()
 }
 
@@ -1252,7 +1257,7 @@ func (s *Store) Create(title *string, owner string) *Conversation {
 	if owner != "" {
 		o = strp(owner)
 	}
-	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: []Message{}}
+	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, LastTurnAt: now, Messages: []Message{}}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all := append(s.load(), c)
@@ -1276,6 +1281,10 @@ func (s *Store) CreateWith(title *string, owner string, msgs []Message, link *PW
 		msgs = []Message{}
 	}
 	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: msgs, PWCode: link.clone()}
+	// Its last turn is the session's, where its messages say when.
+	if c.LastTurnAt = c.lastMessageAt(); c.LastTurnAt == "" {
+		c.LastTurnAt = now
+	}
 	if n := len(msgs); n > 0 {
 		c.ActiveBranchID = strp(msgs[n-1].ID)
 	}
@@ -1488,10 +1497,64 @@ func (s *Store) SetEngine(id, engine string) bool {
 	return true
 }
 
-// Sorted is the conversations newest first by creation.
+// Sorted is the conversations newest first by their last turn (LastTurn).
 func Sorted(cs []*Conversation) []*Conversation {
-	sort.SliceStable(cs, func(i, j int) bool { return cs[i].CreatedAt > cs[j].CreatedAt })
+	at := make(map[*Conversation]time.Time, len(cs))
+	for _, c := range cs {
+		at[c] = whenOf(c.LastTurn())
+	}
+	sort.SliceStable(cs, func(i, j int) bool { return at[cs[i]].After(at[cs[j]]) })
 	return cs
+}
+
+// LastTurn is when the chat's last turn was: LastTurnAt, else, for a chat
+// kept before that was, the time of its last message that is not a note,
+// else when it changed, else when it was made. It is worked out as it is
+// read, so chats kept before it are not written again for it.
+func (c *Conversation) LastTurn() string {
+	if c.LastTurnAt != "" {
+		return c.LastTurnAt
+	}
+	if at := c.lastMessageAt(); at != "" {
+		return at
+	}
+	if c.UpdatedAt != "" {
+		return c.UpdatedAt
+	}
+	return c.CreatedAt
+}
+
+// lastMessageAt is the time of the chat's latest message that is not a
+// note; "" where none says one.
+func (c *Conversation) lastMessageAt() string {
+	last, lastAt := "", time.Time{}
+	for _, m := range c.Messages {
+		if strings.HasPrefix(m.ID, "note-") || m.Timestamp == "" {
+			continue
+		}
+		if t := whenOf(m.Timestamp); last == "" || t.After(lastAt) {
+			last, lastAt = m.Timestamp, t
+		}
+	}
+	return last
+}
+
+// turned keeps at, a turn's time, as the chat's last turn, unless the one
+// kept, or for a chat kept before that was its latest message, is later.
+func (c *Conversation) turned(at string) {
+	kept := c.LastTurnAt
+	if kept == "" {
+		kept = c.lastMessageAt()
+	}
+	if at != "" && (kept == "" || !whenOf(at).Before(whenOf(kept))) {
+		c.LastTurnAt = at
+	}
+}
+
+// whenOf is the time at says; the zero time where it says none.
+func whenOf(at string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, at)
+	return t
 }
 
 const b36 = "0123456789abcdefghijklmnopqrstuvwxyz"
