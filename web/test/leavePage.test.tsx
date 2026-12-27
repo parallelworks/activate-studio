@@ -250,17 +250,19 @@ describe('Reload', () => {
 
 describe('Reopen now, which quits the app\'s window', () => {
   it('asks first: Keep editing reopens nothing; Save reopens once', async () => {
-    const told: unknown[] = []
-    ;(window as unknown as { webkit: unknown }).webkit = { messageHandlers: { studioShell: { postMessage: async (m: unknown) => { told.push(m); return true } } } }
+    const told: { action?: string }[] = []
+    ;(window as unknown as { webkit: unknown }).webkit = { messageHandlers: { studioShell: { postMessage: async (m: { action?: string }) => { told.push(m); return true } } } }
+    // The window is also told when text is held (unsaved); this is about relaunch.
+    const relaunches = () => told.filter(m => m.action === 'relaunch')
     render(<><Editing /><ReopenApp /></>)
     typeInto('new words')
     fireEvent.click(screen.getByRole('button', { name: 'Reopen now' }))
     fireEvent.click(within(await asked()).getByRole('button', { name: 'Keep editing' }))
     await new Promise(r => setTimeout(r, 20))
-    expect(told).toEqual([])
+    expect(relaunches()).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Reopen now' }))
     fireEvent.click(within(await asked()).getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(told).toEqual([{ action: 'relaunch' }]))
+    await waitFor(() => expect(relaunches()).toEqual([{ action: 'relaunch' }]))
     expect(saves).toHaveBeenCalledTimes(1)
   })
 })
