@@ -883,8 +883,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
           : <>{cfg.kbLabel}, your folder on this computer, is written here, and so is another folder on this computer
             whose card says Read and write. The libraries you index on your remote computers are written as your
             account there, where it may write.</>}
-        {' '}The Studio does not change the others: {cfg.signIn ? 'folders indexed on this computer, ' : ''}indexes connected as they
-        are, buckets, and kept copies.{cfg.signIn ? '' : ' piko can change files in a folder on this computer when you start it there and allow it.'} Transfers can copy files to an index on a remote computer where your account can write.
+        {' '}The Studio does not change the others itself: {cfg.signIn ? 'folders indexed on this computer, ' : ''}indexes connected as they
+        are, buckets, and kept copies.{cfg.signIn ? '' : ' piko can change files in a folder on this computer when you start it there and allow it.'} Transfers can copy files to an index on a remote computer, where your account can write.
       </p>
       {!libs ? <Loader inline size={16} label="Loading…" /> : (
         <div className="lib-cards">

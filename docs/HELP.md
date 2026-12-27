@@ -738,7 +738,7 @@ A folder that is in a library already, such as the main one, says so before you 
 
 ### An index that is already built
 
-**Connect an existing index**, under the place and folder, connects an index built elsewhere. The Studio searches it and does not change it or its files. On a remote computer, Transfers can still copy files there where your account can write.
+**Connect an existing index**, under the place and folder, connects an index built elsewhere. The Studio searches it and changes neither it nor its files itself. On a remote computer, Transfers can still copy files there, where your account can write.
 
 ### Folders shared with you
 

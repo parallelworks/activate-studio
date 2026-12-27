@@ -8,4 +8,4 @@ export const READ_ONLY_FOLDER = 'Its files are searched and opened here. The Stu
 /** What holds for an index connected on another computer: the Studio reads
  *  it and changes nothing there itself, and Transfers can copy files there
  *  with the person's own access (server-go transfers, LibraryWritable). */
-export const REMOTE_INDEX = 'The Studio reads the index and does not change files there. Transfers can copy files there where your account can write.'
+export const REMOTE_INDEX = 'The Studio reads the index and changes no files there itself; Transfers can copy files there, where your account can write.'
