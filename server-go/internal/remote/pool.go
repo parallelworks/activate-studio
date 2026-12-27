@@ -253,8 +253,11 @@ type Options struct {
 	// at (--platform-host); nil: PW_GATEWAY_URL or OPENAI_BASE_URL.
 	GatewayBase func() string
 	// Context is the pw CLI context a pw ssh without a person's credential
-	// signs in with; nil, or "", leaves it to the CLI.
-	Context func() string
+	// signs in with (platform.NoKeyContext): one on the Studio's platform;
+	// "" where the CLI has none at all, which leaves it to the CLI; an
+	// error where it has contexts and none is on that platform, and
+	// nothing is run. nil leaves it to the CLI.
+	Context func() (string, error)
 	// Spawn starts a session or a direct call; nil: ssh or pw ssh. Tests
 	// replace it (remoteExec.ts setRemoteSpawn). STUDIO_REMOTE_SPAWN names
 	// a program run as `<program> <site> <command>` with PW_API_KEY set,
@@ -643,7 +646,11 @@ func (p *Pool) spawnLogin(site, key, command, login string) (*exec.Cmd, error) {
 		}
 		return exec.Command("ssh", argv...), nil
 	}
-	args := append([]string{"ssh"}, p.pwTarget(key)...)
+	target, err := p.pwTarget(key)
+	if err != nil {
+		return nil, err
+	}
+	args := append([]string{"ssh"}, target...)
 	cmd := exec.Command(p.o.PwCLI(), append(args, site, command)...)
 	// Without a key of its own the CLI uses its own sign-in.
 	if key != "" {
@@ -654,17 +661,24 @@ func (p *Pool) spawnLogin(site, key, command, login string) (*exec.Cmd, error) {
 
 // pwTarget is the flags that point pw ssh at the Studio's platform, signed
 // in to it: never the CLI's current context, which can be another's.
-func (p *Pool) pwTarget(key string) []string {
+// Without a key it names the context Options.Context gives; where pw has
+// contexts and none is on the Studio's platform, nothing runs, unless
+// PW_API_KEY in the Studio's environment, which pw then takes, signs it in.
+func (p *Pool) pwTarget(key string) ([]string, error) {
 	var args []string
 	if h := platform.CLIHost(p.o.GatewayBase()); h != "" {
 		args = append(args, "--platform-host", h)
 	}
 	if key == "" && p.o.Context != nil {
-		if c := p.o.Context(); c != "" {
+		c, err := p.o.Context()
+		if err != nil && p.o.Getenv("PW_API_KEY") == "" {
+			return nil, err
+		}
+		if c != "" {
 			args = append(args, "--context", c)
 		}
 	}
-	return args
+	return args, nil
 }
 
 // Command is argv on the site as one ssh (or pw ssh) call, not started,
@@ -715,7 +729,11 @@ func (p *Pool) RemoteShell(site, key string) (argv []string, env []string, err e
 		}
 		return append([]string{"ssh"}, b...), nil, nil
 	}
-	args := append([]string{p.o.PwCLI(), "ssh"}, p.pwTarget(key)...)
+	target, err := p.pwTarget(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	args := append([]string{p.o.PwCLI(), "ssh"}, target...)
 	if key != "" {
 		env = append([]string{"PW_API_KEY=" + key}, pwhome.Env(key)...)
 	}
@@ -764,10 +782,14 @@ func (p *Pool) InteractiveCommand(site, key, dir string) (*exec.Cmd, error) {
 		}
 		return exec.Command("ssh", argv...), nil
 	}
-	args := []string{"ssh"}
-	if h := platform.CLIHost(p.o.GatewayBase()); h != "" {
-		args = append(args, "--platform-host", h)
+	// The same flags as any pw ssh: without a key, the context of pw's on
+	// the Studio's platform, so the terminal never takes pw's current
+	// sign-in to it from another platform.
+	target, err := p.pwTarget(key)
+	if err != nil {
+		return nil, err
 	}
+	args := append([]string{"ssh"}, target...)
 	cmd := exec.Command(p.o.PwCLI(), append(args, site)...)
 	// Without a key of its own the CLI uses its own sign-in.
 	if key != "" {

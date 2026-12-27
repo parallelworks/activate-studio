@@ -25,9 +25,11 @@ func (m *Module) pw(ctx context.Context, args []string, key string, timeout time
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
-	if h := platform.CLIHost(m.P.GatewayBase()); h != "" {
-		args = append(append([]string{}, args...), "--platform-host", h)
+	flags, err := m.P.PlatformFlags(key)
+	if err != nil {
+		return "", err
 	}
+	args = append(append([]string{}, args...), flags...)
 	out, err := m.P.Exec(ctx, args, platform.ExecOptions{Timeout: timeout, MaxBuffer: 16 * 1024 * 1024, Env: map[string]string{"PW_API_KEY": key}})
 	if err != nil {
 		msg := lastOf(platform.StripANSI(platform.ErrText(err)))

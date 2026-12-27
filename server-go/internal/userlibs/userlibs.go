@@ -126,7 +126,7 @@ func Of(a *app.App) *Module {
 	}
 	p := platform.Of(a)
 	pool, runners := remote.Shared(a, func() remote.Options {
-		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase, Context: p.StudioContext}
+		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase, Context: p.NoKeyContext}
 	})
 	m := New(p, pool, runners, a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Log)
 	// The libraries track's one registry keeps the same stores, so both

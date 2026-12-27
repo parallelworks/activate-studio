@@ -267,7 +267,7 @@ func bridgeCLI(t *testing.T, dir string) (cli, calls, log string) {
 	cli = filepath.Join(dir, "pw")
 	exe, _ := os.Executable()
 	// pw there has no context of its own to start a daemon with.
-	script := "#!/bin/sh\ncase \"$*\" in *'pw context ls'*) echo '[]'; exit 0;; esac\necho \"$# $1 $2 $3 $4|$5|key=$PW_API_KEY\" >> " + calls + "\necho 'Warning: Permanently added host' >&2\n" +
+	script := "#!/bin/sh\ncase \"$*\" in *'pw context ls'*) printf 'studio-pw-contexts-begin\\n[]\\nstudio-pw-contexts-end 0\\n'; exit 0;; esac\necho \"$# $1 $2 $3 $4|$5|key=$PW_API_KEY\" >> " + calls + "\necho 'Warning: Permanently added host' >&2\n" +
 		"PWC_HELPER=1 PWC_LOG=" + log + " exec " + exe + " -test.run=TestHelperStdioDaemon\n"
 	os.WriteFile(cli, []byte(script), 0o755)
 	return

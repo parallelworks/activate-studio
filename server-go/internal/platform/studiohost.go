@@ -85,18 +85,27 @@ func (p *Platform) StudioContext() string {
 
 // DaemonTarget is the flags that hold a pw code daemon the Studio starts to
 // the Studio's platform, whatever the CLI's current context is then or
-// later. A daemon keeps the flags it was started with.
-func (p *Platform) DaemonTarget() []string {
+// later. A daemon keeps the flags it was started with. Its context is
+// NoKeyContext's; where pw has no context at all it is PWContext, as
+// before, and where pw has contexts and none is on the Studio's platform,
+// *SignedInElsewhere, and nothing is started, unless PW_API_KEY in the
+// Studio's environment, which the daemon inherits, signs it in instead.
+func (p *Platform) DaemonTarget() ([]string, error) {
 	var args []string
-	if c := p.StudioContext(); c != "" {
-		args = append(args, "--context", c)
-	} else if c := p.PWContext(); c != "" {
+	c, err := p.NoKeyContext()
+	if err != nil && p.envPWKey() == "" {
+		return nil, err
+	}
+	if err == nil && c == "" {
+		c = p.PWContext()
+	}
+	if c != "" {
 		args = append(args, "--context", c)
 	}
 	if h := p.StudioHost(); h != "" && p.httpsPlatform() {
 		args = append(args, "--platform-host", h)
 	}
-	return args
+	return args, nil
 }
 
 // httpsPlatform is whether the Studio's platform is one pw reaches by its

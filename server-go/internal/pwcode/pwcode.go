@@ -767,7 +767,11 @@ func (s *Service) start(ctx context.Context, c *localClient, env map[string]stri
 		// say so in its own words.
 		return nil, err
 	}
-	args := append([]string{"code", "daemon", "start"}, s.p.DaemonTarget()...)
+	target, err := s.p.DaemonTarget()
+	if err != nil {
+		return nil, &DaemonError{Message: err.Error()}
+	}
+	args := append([]string{"code", "daemon", "start"}, target...)
 	// pw waits out a daemon that is still stopping before it starts one.
 	if err := s.startCommand(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Env: env}); err != nil {
 		if IsGone(err) {

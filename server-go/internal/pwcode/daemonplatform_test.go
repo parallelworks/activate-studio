@@ -433,7 +433,7 @@ func TestRemoteStartNamesThePlatform(t *testing.T) {
 	ctx := context.Background()
 	s := checkedService(t, filepath.Join(t.TempDir(), "none.sock"))
 	list := ""
-	s.bridges.command = func(resource, key, remote string) *exec.Cmd { return exec.Command("printf", "%s", list) }
+	s.bridges.command = func(resource, key, remote string) *exec.Cmd { return exec.Command("printf", "%s", answered(list, 0)) }
 	start := func(resource string) string {
 		cmd, err := s.Remote(resource, "k").(*remoteClient).command(ctx)
 		if err != nil {
@@ -445,7 +445,7 @@ func TestRemoteStartNamesThePlatform(t *testing.T) {
 	if got := start("one"); got != "pw code daemon proxy --ensure --context a --platform-host "+studioHost {
 		t.Fatal(got)
 	}
-	list = "a banner\n[]"
+	list = "[]"
 	if got := start("two"); got != "pw code daemon proxy --ensure --platform-host "+studioHost {
 		t.Fatal(got)
 	}

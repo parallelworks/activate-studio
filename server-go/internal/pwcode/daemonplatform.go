@@ -360,8 +360,62 @@ HOME="$h" PW_CREDENTIALS_DIR="$d" XDG_CONFIG_HOME="$x" PW_API_KEY= PW_CONTEXT= P
 exit 0
 `
 
-// contextsScript is pw's contexts on another machine.
-const contextsScript = `pw context ls -o json 2>/dev/null || echo "[]"`
+// contextsScript is pw's contexts on another machine, between markers of
+// the Studio's own, the second with pw's exit status, so what a login file
+// prints before it is not taken for pw's answer.
+const contextsScript = `echo ` + contextsBegin + `; pw context ls -o json 2>/dev/null; echo "` + contextsEnd + ` $?"`
+
+const (
+	contextsBegin = "studio-pw-contexts-begin"
+	contextsEnd   = "studio-pw-contexts-end"
+)
+
+// contextsEndRe is the end marker and pw's exit status, wherever it is:
+// a list printed with no newline at its end runs on into it.
+var contextsEndRe = regexp.MustCompile(`(?m)` + contextsEnd + ` (\d+)\r?$`)
+
+// contextsListed is contextsScript's answer: the contexts pw listed (an
+// empty map where it has none: pw prints nothing and ends with 0) and its
+// current one; or, with no contexts, why they could not be read: pw ended
+// with another status (127: no pw there), what it printed is not a list,
+// or the answer was cut off.
+func contextsListed(out string) (map[string]string, string, string) {
+	b := strings.Index(out, contextsBegin+"\n")
+	if b < 0 {
+		b = strings.Index(out, contextsBegin+"\r\n")
+	}
+	if b < 0 {
+		return nil, "", "its answer was cut off"
+	}
+	body := out[b+len(contextsBegin):]
+	body = body[strings.IndexByte(body, '\n')+1:]
+	m := contextsEndRe.FindStringSubmatchIndex(body)
+	if m == nil {
+		return nil, "", "its answer was cut off"
+	}
+	code, list := body[m[2]:m[3]], strings.TrimSpace(body[:m[0]])
+	switch {
+	case code == "127":
+		return nil, "", "pw is not on its PATH"
+	case code != "0":
+		return nil, "", "pw context ls ended with status " + code
+	case list == "":
+		return map[string]string{}, "", ""
+	}
+	at := listRe.FindStringIndex(list)
+	if at == nil {
+		if strings.HasPrefix(list, "[") && strings.TrimSpace(strings.TrimPrefix(list, "[")) == "]" {
+			return map[string]string{}, "", ""
+		}
+		return nil, "", "what it printed is not a list of contexts"
+	}
+	v, err := platform.FirstJSON(list[at[0]:])
+	if err != nil {
+		return nil, "", "what it printed is not a list of contexts"
+	}
+	names, current := listedContexts(v)
+	return names, current, ""
+}
 
 // readProcess is processScript's output for the daemon at with pid.
 func (s *Service) readProcess(ctx context.Context, at daemonAt, pid int) (string, error) {
@@ -713,13 +767,7 @@ func (s *Service) logUnknown(at daemonAt, why string) {
 
 // KeyHost is the host of the platform an ACTIVATE credential names, or ""
 // for one that names none.
-func KeyHost(key string) string {
-	named, _, _ := strings.Cut(key, ".")
-	if !strings.HasPrefix(named, "pwt_") {
-		return ""
-	}
-	return keyHost(named)
-}
+func KeyHost(key string) string { return platform.KeyHost(key) }
 
 // keyHost is the platform an ACTIVATE credential names before its first
 // dot ("pwt_<host in base64>"), or "".
