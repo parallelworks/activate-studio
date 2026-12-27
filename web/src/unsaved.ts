@@ -58,16 +58,26 @@ export function leavePage(): Promise<boolean> {
 
 /** Runs `fn` once nothing unsaved is in the way: now, or when the text is
  *  saved or discarded. For a move the person did not ask for, which never
- *  raises a question of its own. Returns what calls it off. */
+ *  raises a question of its own. Returns what calls it off. A release is
+ *  looked at again a moment later (a microtask) before `fn` runs: the
+ *  editor lets go and holds again in one go where only the file's path
+ *  changes, and the text is still there then. */
 export function whenSaved(fn: () => void): () => void {
   if (!held) { fn(); return () => {} }
+  let off = false, looking = false
   const check = () => {
-    if (held) return
-    listeners.delete(check)
-    fn()
+    if (held || looking) return
+    looking = true
+    queueMicrotask(() => {
+      looking = false
+      if (off || held) return
+      off = true
+      listeners.delete(check)
+      fn()
+    })
   }
   listeners.add(check)
-  return () => { listeners.delete(check) }
+  return () => { off = true; listeners.delete(check) }
 }
 
 /** The file whose edit is not saved, or null. */

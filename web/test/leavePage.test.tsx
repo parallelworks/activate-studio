@@ -10,13 +10,13 @@ import { reloadOntoNewest } from '../src/shellWorker'
 import { ReopenApp } from '../src/components/ReopenApp'
 
 /** A file being edited, as the Library's text editor holds it. */
-function Editing() {
+function Editing({ path = 'notes/plan.md' }: { path?: string } = {}) {
   const text = useRef('old')
   const [shown, setShown] = useState('old')
   const root = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(true)
   const s = useEditSession({
-    path: 'notes/plan.md', name: 'plan.md', version: 'v1', initial: 'old',
+    path, name: 'plan.md', version: 'v1', initial: 'old',
     value: () => text.current, toFile: v => v, root,
     onClose: () => setOpen(false), onSaved: () => {}, onCopied: () => {},
   })
@@ -91,8 +91,50 @@ describe('leavePage and whenSaved', () => {
     off()
     expect(ran).toBe(1)
     drop()
+    // A moment later, once nothing holds the text again.
+    await Promise.resolve()
     expect(ran).toBe(2)
     expect(unsavedPath()).toBeNull()
+  })
+})
+
+describe('whenSaved where the text is let go and held again at once', () => {
+  it('waits on, and runs once it is let go for good', async () => {
+    let drop = holdUnsaved({ path: 'a.md', ask: () => {} })
+    let ran = 0
+    whenSaved(() => ran++)
+    // Let go and held again in one go, as the editor does when only the path changes.
+    drop()
+    drop = holdUnsaved({ path: 'b.md', ask: () => {} })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(ran).toBe(0)
+    drop()
+    expect(ran).toBe(0)
+    await Promise.resolve()
+    expect(ran).toBe(1)
+    // Called off while it looks again: it does not run.
+    drop = holdUnsaved({ path: 'c.md', ask: () => {} })
+    const off = whenSaved(() => ran++)
+    drop()
+    off()
+    await Promise.resolve()
+    expect(ran).toBe(1)
+  })
+
+  it('does not run where the open file only moved, its text still not saved', async () => {
+    const page = render(<Editing />)
+    typeInto('new words')
+    await waitFor(() => expect(unsavedPath()).toBe('notes/plan.md'))
+    let ran = 0
+    whenSaved(() => ran++)
+    page.rerender(<Editing path="notes/moved.md" />)
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(unsavedPath()).toBe('notes/moved.md')
+    expect(ran).toBe(0)
+    page.unmount()
+    await act(async () => { await Promise.resolve() })
+    expect(ran).toBe(1)
   })
 })
 
