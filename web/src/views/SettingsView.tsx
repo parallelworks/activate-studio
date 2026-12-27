@@ -36,6 +36,7 @@ import { type ThemeChoice, currentThemeChoice, setThemeChoice } from '../theme'
 import { useUpdateFlow } from '../updateFlow'
 import { SidebarSwitches, THEME_OPTIONS, saveThemeChoice } from './SetupWizard'
 import { bannerInk } from '../components/ClassificationBanner'
+import { leavePage } from '../unsaved'
 
 interface Effective {
   appName: string
@@ -591,6 +592,9 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   }
   const save = async (where: string, reload = true) => {
     if (!form) return
+    // The reload after it takes the page away: text not saved in the
+    // Library is asked about first, and keeping it saves nothing.
+    if (reload && !(await leavePage())) return
     setBusy(true)
     setSavedAt(where)
     setNote('')

@@ -9,6 +9,7 @@ import { onUpdatesFocus, openWhatsNew, updatesApi, type UpdatePolicy, type Updat
 import { installTarget, reloadPage, rollbackFailed, setUpdateFlowOptions, underWay as isUnderWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
 import { ReleaseList } from './ChangeList'
 import { ReopenApp } from './ReopenApp'
+import { useUnsavedPath } from '../unsaved'
 
 export { bare } from '../updateFlow'
 
@@ -282,6 +283,7 @@ function RunningVersion({ current }: { current: UpdatesStatus['current'] }) {
  *  the restart, and a restart that did not come back in time. */
 export function UpdateProgress({ flow, barClassName = 'settings-field' }: { flow: UpdateFlow; barClassName?: string }) {
   const { status, waiting } = flow
+  const unsaved = useUnsavedPath()
   if (!status) return null
   const expected = waiting?.version ?? installTarget() ?? status.latest?.version ?? ''
   const progress = status.progress
@@ -295,7 +297,12 @@ export function UpdateProgress({ flow, barClassName = 'settings-field' }: { flow
       )}
       {status.state === 'verifying' && !waiting && <p className="key-note"><Loader inline size={14} label="Checking the download's signature and checksum" /></p>}
       {status.state === 'installing' && !waiting && <p className="key-note"><Loader inline size={14} label={`Installing version ${expected}`} /></p>}
-      {waiting && !waiting.timedOut && (
+      {waiting?.held ? (
+        <p className="key-note" role="status">
+          {waiting.version ? `Version ${waiting.version}` : 'The new version'} is running. This page reloads once your changes
+          to {(unsaved ?? '').split('/').pop()} are saved or discarded.
+        </p>
+      ) : waiting && !waiting.timedOut && (
         <div className="key-note">
           <Loader inline size={14} label="Restarting…" />
           <p className="muted key-note">This page reloads when {waiting.version ? `version ${waiting.version}` : 'the new version'} is running.</p>

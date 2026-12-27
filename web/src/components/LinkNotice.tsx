@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, CopyButton, Input, Loader, Modal } from '@parallelworks/ui'
 import { onLinkToShow, type Opened } from '../itemLinks'
-import { embedded, signInHref } from '../signIn'
+import { embedded, signInClick, signInHref } from '../signIn'
 
 export type LinkState = { id: string; state: 'opening' } | ({ id: string } & Exclude<Opened, { state: 'opened' }>)
 
@@ -37,7 +37,7 @@ export function LinkNotice({ link, onClose, onRetry }: { link: LinkState | null;
           <Button variant={again || link.state === 'signed-out' ? 'ghost' : 'primary'} size="sm" onClick={onClose}>{link.state === 'opening' ? 'Cancel' : 'Close'}</Button>
           {again && <Button variant="primary" size="sm" onClick={() => onRetry(link.id)}>Try again</Button>}
           {link.state === 'signed-out' && link.signIn && (
-            <Button variant="primary" size="sm" href={signInHref(link.signIn)} reloadDocument {...(embedded() ? { target: '_blank' as const, rel: 'noopener' } : {})}>Sign in</Button>
+            <Button variant="primary" size="sm" href={signInHref(link.signIn)} reloadDocument onClick={signInClick} {...(embedded() ? { target: '_blank' as const, rel: 'noopener' } : {})}>Sign in</Button>
           )}
         </>
       }

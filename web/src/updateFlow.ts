@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { updatesApi, type UpdatePolicy, type UpdateState, type UpdatesStatus } from './api'
 import { reopenApp } from './nativeShell'
 import { reloadOntoNewest } from './shellWorker'
+import { leavePage, unsavedPath, whenSaved } from './unsaved'
 
 /**
  * The page's one view of updates: the status the server reports, a check,
@@ -29,6 +30,9 @@ export interface Waiting {
   version: string | null
   from: string
   timedOut: boolean
+  /** The new version runs, and the reload waits for text not saved in the
+   *  Library to be saved or discarded. */
+  held?: boolean
 }
 
 export interface UpdateFlow {
@@ -126,9 +130,19 @@ function set(patch: Partial<UpdateFlow>): void {
  *  reopen the app's window, when the update changed it (afterUpdate.ts). */
 const REOPEN_KEY = 'ade-reopen-after-update'
 
+/** A reload waiting for text not saved in the Library: what calls it off. */
+let heldReload: (() => void) | null = null
+/** The same for the window's reopen after an update that changed it. */
+let heldReopen: (() => void) | null = null
+
 function reloadOnNewVersion(): void {
   if (asked && target) { try { sessionStorage.setItem(REOPEN_KEY, target) } catch { /* reopened by hand */ } }
-  options.reload()
+  // Nobody pressed anything just now: text not saved in the Library holds
+  // the reload, with no question, until it is saved or discarded.
+  if (heldReload) return
+  if (unsavedPath() === null) { options.reload(); return }
+  heldReload = whenSaved(() => { heldReload = null; options.reload() })
+  set({ waiting: { version: target, from: '', timedOut: false, ...flow.waiting, held: true } })
 }
 
 /** Whether this page loaded after an install or rollback of `version` that
@@ -164,7 +178,9 @@ function apply(s: UpdatesStatus): void {
   // In place, and runs once the app reopens: asked for at once when the
   // person started it here; otherwise Settings offers Reopen now.
   if (s.state === 'relaunch') {
-    if (asked && !reopenAsked) { reopenAsked = true; void reopenApp() }
+    // Text typed in the Library since, not saved, holds it with no
+    // question; Reopen now asks.
+    if (asked && !reopenAsked) { reopenAsked = true; heldReopen = whenSaved(() => { heldReopen = null; void reopenApp() }) }
     return
   }
   // An install the server started on its own is followed the same way.
@@ -260,6 +276,10 @@ function reset(): void {
   target = null
   asked = false
   reopenAsked = false
+  heldReload?.()
+  heldReload = null
+  heldReopen?.()
+  heldReopen = null
   lastState = 'idle'
   flow = EMPTY
   Object.assign(options, DEFAULTS)
@@ -296,20 +316,25 @@ async function act(kind: 'check' | 'install' | 'rollback', call: () => Promise<U
 
 export const updateActions = {
   check: () => act('check', updatesApi.check),
-  install: () => {
+  // An install or rollback ends in a restart and a reload: text not saved
+  // in the Library is asked about first, and keeping it starts nothing.
+  install: async () => {
+    if (!(await leavePage())) return false
     target = flow.status?.latest?.version ?? null
     asked = true
     return act('install', updatesApi.install)
   },
   /** A version the person picked, which may be older than the one running. */
-  installVersion: (version: string, restoreState = false) => {
+  installVersion: async (version: string, restoreState = false) => {
+    if (!(await leavePage())) return false
     target = version
     asked = true
     return act('install', () => updatesApi.installVersion(version, restoreState))
   },
   /** The version the last update replaced, downloaded and installed as a
    *  picked version is, then the restart; followed as an install is. */
-  rollback: () => {
+  rollback: async () => {
+    if (!(await leavePage())) return false
     target = flow.status?.previous?.version ?? null
     asked = true
     return act('rollback', updatesApi.rollback)

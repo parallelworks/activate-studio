@@ -20,7 +20,8 @@ import { libraryLabel, LibraryLabel } from '../libraryLabel'
 import { reloadOntoNewest, useShellUpdate } from '../shellWorker'
 import { plural } from '../plural'
 import { steadyCount } from '../steady'
-import { embedded, signInHref } from '../signIn'
+import { embedded, signInClick, signInHref } from '../signIn'
+import { unsavedPath, whenSaved } from '../unsaved'
 import { forgetHash } from '../lastLocation'
 
 /** The sync row's words: when the background sync last finished, or that
@@ -334,7 +335,7 @@ interface WhoAmI {
 
 function SignInLink({ loginUrl }: { loginUrl: string }) {
   return (
-    <a className="identity-btn" href={signInHref(loginUrl)} {...(embedded() ? { target: '_blank', rel: 'noopener' } : {})}>
+    <a className="identity-btn" href={signInHref(loginUrl)} onClick={signInClick} {...(embedded() ? { target: '_blank', rel: 'noopener' } : {})}>
       <StatusDot variant="muted" size={7} />
       Sign in
     </a>
@@ -445,11 +446,32 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
     if (b?.folderPermissions === true && (e.status === 403 || e.status === 503) && typeof said === 'string' && lib === currentLibrary()) { setStats(null); setStatsWhy(said) }
     done('stats')
   })
+  // The move to sign-in, held while text in the Library is not saved:
+  // where it goes, once it is saved or discarded.
+  const signInHeld = useRef<{ to: string; off: () => void } | null>(null)
+  const [heldFor, setHeldFor] = useState<string | null>(null)
   const takeWho = (w: WhoAmI) => {
     setWho(w); share({ authEnabled: !!w.authEnabled })
     // A sign-in that ended while the page was open, on a Studio that
-    // requires one: go through sign-in again and come back here.
-    if (w.signIn?.required && w.signIn.loginUrl && !w.verified && !embedded()) location.assign(signInHref(w.signIn.loginUrl))
+    // requires one: go through sign-in again and come back here. Nobody
+    // pressed anything, so text not saved in the Library holds the move,
+    // with no question, until it is saved or discarded.
+    if (w.signIn?.required && w.signIn.loginUrl && !w.verified && !embedded()) {
+      const to = signInHref(w.signIn.loginUrl)
+      if (unsavedPath() === null) location.assign(to)
+      else if (signInHeld.current) signInHeld.current.to = to
+      else {
+        setHeldFor(unsavedPath())
+        const held = { to, off: () => {} }
+        signInHeld.current = held
+        held.off = whenSaved(() => location.assign(held.to))
+      }
+    } else if (signInHeld.current) {
+      // Signed in again (in another tab): nothing to go through any more.
+      signInHeld.current.off()
+      signInHeld.current = null
+      setHeldFor(null)
+    }
     done('whoami')
   }
   useWatch<WhoAmI>('/api/whoami', 60_000, true, takeWho, e => { if (e.body) takeWho(e.body as WhoAmI); else done('whoami') })
@@ -608,6 +630,13 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
               </button>
             }
           />
+        </div>
+      )}
+      {heldFor && (
+        <div className="status-line" data-testid="footer-signin-held" role="status"
+          title={`Your sign-in ended. Your changes to ${heldFor.split('/').pop()} are kept on this page, which goes to sign-in once they are saved or discarded. Saving needs a sign-in: sign in again in another tab, then save here.`}>
+          <StatusDot variant="warning" size={7} />
+          <span className="identity-text">Signed out<span className="footer-long">, {heldFor.split('/').pop()} not saved</span></span>
         </div>
       )}
       {(updated || (shellNewer && build)) && (

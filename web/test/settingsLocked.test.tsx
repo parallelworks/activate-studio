@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsView } from '../src/views/SettingsView'
 import { WorkflowsSection } from '../src/components/WorkflowsSection'
 import { ownNavWidth, saveNavWidth } from '../src/config'
+import { holdUnsaved } from '../src/unsaved'
 
 const LOCKED = "On a Studio with sign-in, only its administrators change its settings."
 
@@ -196,6 +197,33 @@ describe('Save settings that reloads the page', () => {
     const { reload } = await savedAndReloading()
     expect(reload).not.toHaveBeenCalled()
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: 2000 })
+  })
+
+  it('asks first where text in the Library is not saved: Keep editing saves nothing; Save or Discard saves once', async () => {
+    const puts = stub(false)
+    at('#view=settings:tools')
+    const view = render(<SettingsView />)
+    const asks: { then: () => void; o?: { stay?: () => void } }[] = []
+    const drop = holdUnsaved({ path: 'notes/plan.md', ask: (then, o) => asks.push({ then, o }) })
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Save settings' }))
+      await waitFor(() => expect(asks).toHaveLength(1))
+      asks[0].o?.stay?.()
+      await new Promise(r => setTimeout(r, 20))
+      expect(puts).toEqual([])
+      fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+      await waitFor(() => expect(asks).toHaveLength(2))
+      drop()
+      asks[1].then()
+      expect(await screen.findByText('Saved. Reloading…')).toBeInTheDocument()
+      expect(puts).toHaveLength(1)
+    } finally { drop() }
+    // The reload it ends in, stood in for (jsdom cannot reload).
+    const real = window.location
+    const reload = vi.fn()
+    vi.stubGlobal('location', new Proxy({}, { get: (_, k) => k === 'reload' ? reload : Reflect.get(real, k) }))
+    view.unmount()
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   it('reloads at once where Settings is left before then, and leaves no timer behind', async () => {

@@ -14,6 +14,7 @@ import { IndexGroup } from './IndexGroup'
 import { AllLeaveOut } from './LeaveOut'
 import { StudioUnderHome } from './StudioUnderHome'
 import { libraryNames } from '../libraryNames'
+import { leavePage } from '../unsaved'
 
 const MEANING_SPEED_OPTIONS = [{ value: 'standard', label: 'Standard' }, { value: 'faster', label: 'Faster' }]
 const MEANING_SPEED_HELP: Record<IndexSettings['meaningSpeed'], string> = {
@@ -250,6 +251,9 @@ export function IndexStorageSettings() {
 
   const move = async (path: string) => {
     setMoveNote('')
+    // The move restarts the Studio and reloads the page: text not saved in
+    // the Library is asked about first, and keeping it moves nothing.
+    if (!(await leavePage())) return
     try {
       const before = await fetch('/api/version').then(r => r.json()).then((v: { startedAt?: string }) => v.startedAt ?? '').catch(() => '')
       const r = await api.moveIndex(path)
