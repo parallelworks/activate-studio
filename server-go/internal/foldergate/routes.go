@@ -196,6 +196,7 @@ var Routes = map[string]Entry{
 	"PUT /api/libraries/{id}/name":               {Reach: Manages, Target: IDPath},
 	"PUT /api/libraries/{id}/read-through":       {Reach: Manages, Target: IDPath},
 	"PUT /api/libraries/{id}/skip":               {Reach: Manages, Target: IDPath},
+	"PUT /api/libraries/{id}/write":              {Reach: Manages, Target: IDPath},
 
 	// Sign-in, the person's keys, model access and their own settings: nothing
 	// of a library.

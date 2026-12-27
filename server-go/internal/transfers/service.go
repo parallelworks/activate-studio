@@ -67,6 +67,10 @@ type LibraryLoc struct {
 	// FS is where its files are, nil when Studio cannot reach them (Why).
 	FS  FS
 	Why string
+	// Keep is why a transfer may not take rel out of the library, or
+	// delete in it, when own, rel itself, and otherwise what is in rel
+	// that its source does not have (kb.LocalKeep); nil, and none.
+	Keep func(rel string, own bool) string
 	// Space is the index root of a person's space, a library written as
 	// the viewer (their My library, or a folder shared with them for
 	// writing); "" for any other library. A transfer that changes a space

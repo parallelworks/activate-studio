@@ -106,9 +106,13 @@ func (r Roots) ModelCachePath(lib, rel string) string { return r.rendering(lib, 
 
 // RemoveFolderRenderings drops what is kept of everything in a folder of
 // the main library.
-func (r Roots) RemoveFolderRenderings(rel string) {
+func (r Roots) RemoveFolderRenderings(rel string) { r.RemoveFolderRenderingsIn("", rel) }
+
+// RemoveFolderRenderingsIn is RemoveFolderRenderings in the library lib
+// (its StateKey).
+func (r Roots) RemoveFolderRenderingsIn(lib, rel string) {
 	for _, kind := range renderingKinds {
-		os.RemoveAll(r.rendering("", kind, rel))
+		os.RemoveAll(r.rendering(lib, kind, rel))
 	}
 }
 

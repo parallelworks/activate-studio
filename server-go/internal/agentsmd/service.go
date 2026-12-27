@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
@@ -109,6 +111,15 @@ func (s *Service) Folder(r *http.Request, id, rel string) (Folder, Target, error
 		return Space{R: r, Lib: lib, Rel: rel}, t, nil
 	case lib.Space:
 		return nil, t, apierr.New(403, "%s is shared with you by %s; agent instructions go into your own library or the main library", lib.Label, lib.SharedFrom)
+	case lib.Local && lib.Writable && kb.FilesOf(lib) != nil && lib.SourceRoot != "":
+		// A library of a folder on this computer that the person writes
+		// in, where nobody signs in: written as the main library is.
+		if why := appstore.Store(filepath.Join(lib.SourceRoot, filepath.FromSlash(rel))); why != "" {
+			return nil, t, apierr.New(403, "%s", why)
+		}
+		return Local{Root: lib.SourceRoot, Rel: rel, Label: lib.Label, Index: func(rels []string) {
+			kb.LocalFollow(lib, rels)
+		}}, t, nil
 	}
 	return nil, t, apierr.New(409, "agent instructions go into the main library or a folder of your own on one of your remote computers, and %s is neither", lib.Label)
 }
