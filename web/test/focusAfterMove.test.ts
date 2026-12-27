@@ -75,4 +75,19 @@ describe('the focus after a move to a kept chat', () => {
     await later(150)
     expect(document.activeElement).toBe(elsewhere)
   })
+
+  it('ends at a press of the pointer, which may leave the focus on the body', async () => {
+    const { shown } = movedPage()
+    shown.disabled = true
+    followBoxFocus('new-chat', 10)
+    await later(60)
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    const key = new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(key)
+    expect(key.defaultPrevented).toBe(false)
+    shown.disabled = false
+    await later(150)
+    expect(document.activeElement).toBe(document.body)
+    expect(shown.value).toBe('')
+  })
 })

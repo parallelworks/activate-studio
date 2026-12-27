@@ -62,7 +62,9 @@ function focusAtEnd(box: HTMLTextAreaElement, held: string): void {
  * the thread's), so for a few seconds a box that went is followed by the
  * one that came. A key typed while no box takes it is held, and typed in
  * the box once there is one. Where the person took the focus elsewhere on
- * the page, it stays there.
+ * the page, it stays there, and a press outside a box ends it: one on the
+ * page's text leaves the focus on the body, and some browsers give a link
+ * or a button none, so the focus alone does not say so.
  */
 export function followBoxFocus(chat: string, tries = 60): void {
   stopFollowing()
@@ -74,11 +76,14 @@ export function followBoxFocus(chat: string, tries = 60): void {
     if (box) { focusAtEnd(box, held); held = ''; return }
     if (e.key.length === 1) { held += e.key; e.preventDefault() }
   }
+  const onPress = (e: Event) => { if (!(e.target instanceof HTMLTextAreaElement)) stop() }
   window.addEventListener('keydown', onKey, true)
+  window.addEventListener('pointerdown', onPress, true)
   let timer: ReturnType<typeof setTimeout>
   const stop = () => {
     clearTimeout(timer)
     window.removeEventListener('keydown', onKey, true)
+    window.removeEventListener('pointerdown', onPress, true)
     if (stopFollowing === stop) stopFollowing = () => {}
   }
   const step = (left: number) => { timer = setTimeout(() => {
