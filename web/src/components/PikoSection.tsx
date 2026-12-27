@@ -6,6 +6,7 @@ import { type EndpointModel, useEndpointModels } from '../pwcode/endpoints'
 import { PIKO_OFFER_EVENT, PIKO_WHAT, type PikoOffer, type PikoUse } from '../pwcode/pikoOffer'
 import { pikoSaid, removePiko, updating, usePikoUpdate, type PikoRemoved } from '../pwcode/pikoUpdate'
 import { PikoEndpoints } from './PikoEndpoints'
+import { PikoGiveEndpoint } from './PikoGiveEndpoint'
 import { PikoPermissions } from './PikoPermissions'
 import { PikoLinks, PikoNextStep } from './PikoSetup'
 import { PikoUpdateLine } from './PikoUpdate'
@@ -195,6 +196,7 @@ export function PikoSection({ startMode = '', onStartMode = () => {}, locked }: 
           below reads as if all were well. */}
       {offer.notStarted && <div data-testid="piko-not-started"><Callout tone="warning">{offer.notStarted} Chats on your endpoint cannot be answered until it can.</Callout></div>}
       <ModelsSay offer={offer} />
+      <PikoGiveEndpoint offer={offer} />
       <PikoEndpoints offer={offer} />
 
       <PikoPermissions installed={!!pw} startMode={startMode} onStartMode={onStartMode} locked={locked} />

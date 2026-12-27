@@ -1522,7 +1522,7 @@ func FromCred(c *modelkeys.Cred, activate ...string) *StudioEndpoint {
 	switch auth := o.AuthOr(); {
 	case p.User != nil:
 		e.Why = "its address (" + withoutUser(c.Base()) + ") has a name and password in it, which piko's command would show every account on this computer: give the key in its own field instead"
-	case onHosts(p.Hostname(), activate):
+	case onHosts(p, activate):
 		e.Why = "it is ACTIVATE itself: sign piko in to ACTIVATE instead"
 	case o != nil && o.Protocol == "anthropic":
 		e.Why = "it speaks Anthropic's Messages API, and piko speaks the OpenAI one"
@@ -1559,20 +1559,45 @@ func withoutUser(u string) string {
 	return p.String()
 }
 
-func onHosts(host string, hosts []string) bool {
-	host = strings.ToLower(host)
+// onHosts is whether the endpoint at u is on one of hosts: the same host
+// name and the same port, the scheme's own where none is given. A host
+// given without a scheme is an https one, as the platform's are.
+func onHosts(u *url.URL, hosts []string) bool {
+	host, port := hostPort(u)
+	if host == "" {
+		return false
+	}
 	for _, h := range hosts {
-		if h = strings.ToLower(strings.TrimSpace(h)); h == "" {
+		if h = strings.TrimSpace(h); h == "" {
 			continue
 		}
-		if p, err := url.Parse("https://" + h); err == nil {
-			h = p.Hostname()
+		if !strings.Contains(h, "://") {
+			h = "https://" + h
 		}
-		if host == h {
+		p, err := url.Parse(h)
+		if err != nil {
+			continue
+		}
+		if ph, pp := hostPort(p); ph == host && pp == port {
 			return true
 		}
 	}
 	return false
+}
+
+// hostPort is u's host name, in lower case, and its port: the one given,
+// else 443 for https and 80 for http.
+func hostPort(u *url.URL) (string, string) {
+	host, port := strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return host, port
 }
 
 // EndpointModel is one model of an entry of piko's list, as a picker

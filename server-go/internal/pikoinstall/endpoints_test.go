@@ -477,6 +477,38 @@ func TestFromCred(t *testing.T) {
 	}
 }
 
+// ACTIVATE is its host and its port, the scheme's own where none is
+// given: an endpoint on the platform's host name at another port is an
+// endpoint of the person's, which piko can take.
+func TestFromCredPlatformPort(t *testing.T) {
+	for _, c := range []struct {
+		endpoint string
+		activate []string
+		platform bool
+	}{
+		{"https://activate.example.org/api/openai/v1", []string{"activate.example.org"}, true},
+		{"https://activate.example.org:443/api/openai/v1", []string{"activate.example.org"}, true},
+		{"https://activate.example.org/api/openai/v1", []string{"https://activate.example.org"}, true},
+		{"https://ACTIVATE.example.org/v1", []string{"activate.example.org:443"}, true},
+		{"http://127.0.0.1:7760/api/openai/v1", []string{"127.0.0.1:7760"}, true},
+		{"http://127.0.0.1:7760/v1", []string{"", "http://127.0.0.1:7760"}, true},
+		{"http://platform.lab/v1", []string{"http://platform.lab"}, true},
+		{"http://127.0.0.1:7790/v1", []string{"127.0.0.1:7760", "http://127.0.0.1:7760"}, false},
+		{"https://activate.example.org:8443/v1", []string{"activate.example.org"}, false},
+		{"http://activate.example.org/v1", []string{"activate.example.org"}, false},
+		{"https://activate.example.org/v1", []string{"http://activate.example.org"}, false},
+		{"https://lab.example.org/v1", []string{"activate.example.org"}, false},
+		{"http://[::1]:7790/v1", []string{"[::1]:7760"}, false},
+		{"http://[::1]:7760/v1", []string{"[::1]:7760"}, true},
+	} {
+		base := c.endpoint
+		e := FromCred(&modelkeys.Cred{Key: "k", BaseURL: &base}, c.activate...)
+		if e == nil || strings.Contains(e.Why, "ACTIVATE itself") != c.platform {
+			t.Errorf("%s with ACTIVATE at %q: ACTIVATE %v, want %v (%+v)", c.endpoint, c.activate, !c.platform, c.platform, e)
+		}
+	}
+}
+
 // An entry made elsewhere with a name and password in its address is
 // listed without them.
 func TestEndpointsListNoPassword(t *testing.T) {

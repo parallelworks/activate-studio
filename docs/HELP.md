@@ -384,6 +384,8 @@ Without an ACTIVATE sign-in, **Install and use my endpoint** gives piko the endp
 
 Signed in and with an endpoint of the Studio's own, piko's model picker lists ACTIVATE's models and your endpoint's, each in its own group, whatever the assistant itself uses.
 
+An endpoint added after piko is given to it with **Give it to piko** in **Settings**, **piko**, which leaves what answers your chats as it is, or says why piko cannot take it.
+
 ### A model's context size
 
 **Settings**, **piko** lists each model of your endpoint with its context size: how much of a chat piko keeps before it compacts it. A llama.cpp server's size is the one it was started with. Where the endpoint reports none, it says piko uses 128k. **Set size** gives the real one, and a new chat has it.

@@ -4436,6 +4436,8 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .piko-path-state { margin: 6px 0; }
 .piko-entry { container-type: inline-size; }
 .piko-entry h3 { margin: 14px 0 4px; font-size: 13px; }
+.piko-give h3 { margin: 14px 0 4px; font-size: 13px; }
+.piko-give .muted { margin: 4px 0 8px; }
 .piko-sizes-find { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 10px; margin: 6px 0; }
 .piko-sizes-find > :first-child { flex: 1 1 14rem; max-width: 20rem; }
 .piko-sizes-find .muted { font-size: 12px; padding-bottom: 6px; }

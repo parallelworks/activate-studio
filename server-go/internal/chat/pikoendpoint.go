@@ -13,12 +13,14 @@ import (
 
 // studioEndpointForPiko is the Studio's own endpoint as piko can take it,
 // on a Studio of one: the person's, as Settings keeps it.
+// ACTIVATE is the platform's host and the gateway's origin, each with its
+// port (pikoinstall.FromCred).
 func (m *Module) studioEndpointForPiko() *pikoinstall.StudioEndpoint {
 	if m.A.Cfg.AuthEnabled() || m.Keys == nil {
 		return nil
 	}
 	p := platform.Of(m.A)
-	e := pikoinstall.FromCred(m.Keys.ResolveEndpoint(modelkeys.SingleOwner), p.StudioHost(), hostOf(p.GatewayBase()))
+	e := pikoinstall.FromCred(m.Keys.ResolveEndpoint(modelkeys.SingleOwner), p.StudioHost(), p.Origin())
 	if e != nil {
 		e.Kept = m.Keys.KeepsOnDisk(modelkeys.SingleOwner)
 	}
