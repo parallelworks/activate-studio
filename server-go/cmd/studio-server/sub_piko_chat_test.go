@@ -42,7 +42,9 @@ func chatsBed(t *testing.T) string {
 	os.WriteFile(filepath.Join(base, state.MarkerName), []byte("{}"), 0o600)
 	chats := `[
  {"id":"c-piko","title":"a","messages":[{"id":"m1","role":"user","content":"hi"}],"pwcode":{"site":"local","session":"20261227-094828-aebf76fe","createdAt":"x","endpoint":"stand"}},
- {"id":"c-studio","title":"b","messages":[]},
+ {"id":"c-studio","title":"b","messages":[{"id":"m1","role":"user","content":"hi"},{"id":"a1","role":"assistant","content":"hello"}]},
+ {"id":"c-refused","title":"e","engine":"pwcode","messages":[{"id":"m1","role":"user","content":"hi","unsent":true,"refused":"piko is not installed on this computer."}]},
+ {"id":"c-new","title":"f","messages":[{"id":"m1","role":"user","content":"hi"}]},
  {"id":"c-relay","title":"c","messages":[],"pwcode":{"site":"relay:m-123","relay":true,"session":"s-far","machine":"m-123","machineName":"lab-box","createdAt":"x"}},
  {"id":"c-cluster","title":"d","messages":[],"pwcode":{"site":"cluster-a","session":"s-cluster","createdAt":"x"}}
 ]`
@@ -53,8 +55,9 @@ func chatsBed(t *testing.T) string {
 }
 
 // A chat's session is found in the Studio's record of chats, read only;
-// a chat piko never answered in, or whose session is on another machine,
-// gets its own line; one not there is told apart.
+// a chat the Studio answered, one piko has not answered in yet (its only
+// message refused, or nothing answered it), and one whose session is on
+// another machine each get their own line; one not there is told apart.
 func TestPikoChatSession(t *testing.T) {
 	base := chatsBed(t)
 	file := filepath.Join(base, "conversations.json")
@@ -64,6 +67,8 @@ func TestPikoChatSession(t *testing.T) {
 	}
 	for id, want := range map[string]string{
 		"c-studio":  "This chat was answered by the Studio, not by piko.",
+		"c-refused": "piko has not answered in this chat yet, so there is nothing to continue. Send a message in it in the Studio, or start piko with `activate-studio piko`.",
+		"c-new":     "piko has not answered in this chat yet, so there is nothing to continue. Send a message in it in the Studio, or start piko with `activate-studio piko`.",
 		"c-relay":   "This chat's piko session (s-far) is on lab-box, not on this computer, so it is not opened here.",
 		"c-cluster": "This chat's piko session (s-cluster) is on cluster-a, not on this computer, so it is not opened here.",
 	} {
@@ -98,6 +103,7 @@ func TestPikoSaysWhyAChatIsNotOpened(t *testing.T) {
 	t.Setenv("PW_CLI", filepath.Join(base, "no-pw"))
 	for arg, want := range map[string]string{
 		"c-studio":                            "This chat was answered by the Studio, not by piko.",
+		"c-refused":                           "piko has not answered in this chat yet, so there is nothing to continue. Send a message in it in the Studio, or start piko with `activate-studio piko`.",
 		"http://127.0.0.1:4180/#chat=c-relay": "This chat's piko session (s-far) is on lab-box, not on this computer, so it is not opened here.",
 	} {
 		var errOut strings.Builder
