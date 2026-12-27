@@ -97,7 +97,16 @@ function usePikoReady(sessionId: string): PikoReady | null {
  *  (the terminal off, sign-in on, Windows), nothing does. */
 function StudioTerminal({ ready, sessionId, label }: { ready: PikoReady | null; sessionId: string; label?: string }) {
   const close = useClosePopover()
-  if (!ready) return null
+  // While the answer is out, the button's place is kept, so what is under
+  // it does not move down under the pointer when it comes.
+  if (!ready) {
+    return (
+      <Button variant="primary" icon={<TerminalIcon />} className="pwcode-handoff-open pwcode-handoff-held"
+        aria-hidden="true" tabIndex={-1} disabled>
+        Open in the Studio's terminal
+      </Button>
+    )
+  }
   if (!ready.ok) return ready.standing ? null : <p className="pwcode-handoff-note pwcode-handoff-studio">{ready.why}</p>
   return (
     <Button variant="primary" icon={<TerminalIcon />} className="pwcode-handoff-open"

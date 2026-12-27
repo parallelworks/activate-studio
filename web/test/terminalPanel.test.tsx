@@ -59,11 +59,12 @@ describe('TerminalPanel', () => {
   })
 
   // The server's answer to the panel's target check, as the test wants it.
-  function stubTargets(pwUsable: boolean) {
+  function stubTargets(pwUsable: boolean, piko = false) {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
       const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.pathname === '/api/user-libraries') return json({ libraries: [], available: true })
+      if (url.pathname === '/api/terminal/libraries') return json({ libraries: [], piko })
       if (url.pathname === '/api/user-libraries/pw/systems') {
         return json(pwUsable
           ? { usable: true, systems: [{ name: 'cluster-a', status: 'active' }], error: null }
@@ -300,7 +301,7 @@ describe('TerminalPanel', () => {
   // The + arrow's list has piko, which opens piko's list of chats.
   it("offers piko in the menu, which opens piko's list of chats", async () => {
     share({ authEnabled: false })
-    stubTargets(false)
+    stubTargets(false, true)
     render(<TerminalPanel />)
     act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
     await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledWith({ kind: 'local' }))
@@ -318,5 +319,35 @@ describe('TerminalPanel', () => {
     fireEvent.click(await screen.findByLabelText('Start SSH session'))
     await screen.findByText('cluster-a')
     expect(screen.queryByRole('menuitem', { name: /piko's list of chats/ })).toBeNull()
+  })
+
+  // Where the server says piko never opens here (Windows, for one), the
+  // menu has no piko, and with nothing else no arrow at all.
+  it('offers no piko where the server says it never opens', async () => {
+    share({ authEnabled: false })
+    stubTargets(false, false)
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledWith({ kind: 'local' }))
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/terminal/libraries', expect.anything()))
+    await act(async () => {})
+    expect(screen.queryByLabelText('Start SSH session')).toBeNull()
+  })
+
+  // Split beside piko is a shell on this computer, not a second piko on
+  // the same session.
+  it('splits a piko tab with a shell on this computer', async () => {
+    render(<TerminalPanel />)
+    act(() => { openPikoInTerminal({ session: 'e1', label: 'Fix the build' }) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(mocks.openTerminal).toHaveBeenCalledTimes(1))
+    act(() => { screen.getByLabelText('Split terminal').click() })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledTimes(2))
+    expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'local' })
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(mocks.openTerminal).toHaveBeenCalledTimes(2))
+    expect(mocks.openTerminal.mock.calls[1][0]).toEqual({ kind: 'local' })
   })
 })

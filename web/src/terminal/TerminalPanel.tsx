@@ -10,7 +10,7 @@ import { useShared } from '../statusShare'
 import { useEffectiveTheme } from '../theme'
 import { Terminal } from './Terminal'
 import { checkTerminal, OPEN_PIKO_EVENT, openTerminal, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
-import { libraryPicks, PIKO_LIST_PICK, pikoPick, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
+import { libraryPicks, LOCAL_PICK, PIKO_LIST_PICK, pikoPick, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
 
 /**
  * The terminal panel: a shell pulled up from the bottom of whatever page is
@@ -77,6 +77,8 @@ export function TerminalPanel() {
   const [confirmClose, setConfirmClose] = useState(false)
   const [libraries, setLibraries] = useState<UserLibrary[] | null>(null)
   const [termLibs, setTermLibs] = useState<TerminalLibrary[]>([])
+  // Whether piko opens in the terminal here, as the server says.
+  const [pikoHere, setPikoHere] = useState(false)
   const [systems, setSystems] = useState<PwSystem[]>([])
   const [pw, setPw] = useState<PwSystems | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -221,7 +223,8 @@ export function TerminalPanel() {
   const splitActive = useCallback(() => {
     if (!activeTab) return
     const pane = activeTab.panes.find(p => p.id === activeTab.activePane)
-    if (pane) void openPick(pane.pick, activeTab.id)
+    // Beside piko, a shell: a second piko on the same session helps nobody.
+    if (pane) void openPick(pane.pick.target.kind === 'piko' ? LOCAL_PICK : pane.pick, activeTab.id)
   }, [activeTab, openPick])
 
   /** Unsplit moves the active pane into a tab of its own, leaving the rest. */
@@ -375,7 +378,8 @@ export function TerminalPanel() {
     const [libs, sys, here] = await Promise.allSettled([api.userLibraries(), api.pwSystems(), terminalLibraries()])
     if (libs.status === 'fulfilled') setLibraries(libs.value.libraries ?? [])
     else setLibraries([])
-    setTermLibs(here.status === 'fulfilled' ? here.value : [])
+    setTermLibs(here.status === 'fulfilled' ? here.value.libraries : [])
+    setPikoHere(here.status === 'fulfilled' && here.value.piko)
     if (sys.status === 'fulfilled') {
       setPw(sys.value)
       setSystems(sys.value.systems ?? [])
@@ -463,15 +467,16 @@ export function TerminalPanel() {
         }]
       : []),
     // piko's list of chats on this computer, as `activate-studio piko`
-    // opens it: a Studio of one person's, as a shell here is.
-    ...(!signedIn
+    // opens it: a Studio of one person's, as a shell here is, and only
+    // where the server says piko opens (not on Windows yet).
+    ...(!signedIn && pikoHere
       ? [{
           group: 'piko',
           items: [{ label: PIKO_LIST_PICK.label, description: PIKO_LIST_PICK.detail, icon: <TerminalIcon />, onClick: () => void openPick(PIKO_LIST_PICK) }],
         }]
       : []),
   ]
-  const menuOffered = libPicks.length > 0 || remotePicks.length > 0 || !signedIn
+  const menuOffered = libPicks.length > 0 || remotePicks.length > 0 || (!signedIn && pikoHere)
 
   const actions: MenuEntry[] = [
     { label: 'Split terminal', icon: <SplitIcon />, disabled: !activePane, onClick: splitActive },

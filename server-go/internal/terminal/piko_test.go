@@ -16,6 +16,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
@@ -197,5 +198,41 @@ func TestPikoListOpensWithNoSession(t *testing.T) {
 	p := &standInPiko{}
 	if code, _ := askReady(t, pikoRoutes(p, false), "kind=piko"); code != 200 || !slices.Equal(p.asked, []string{"check " + pwcode.ResumePick}) {
 		t.Fatalf("%d %v", code, p.asked)
+	}
+}
+
+// The + arrow's list offers piko only where it opens: the list of
+// libraries says so, from the same rules, since the page does not know the
+// system it runs on.
+func TestPikoOfferedWhereItOpens(t *testing.T) {
+	for name, c := range map[string]struct {
+		signIn  bool
+		os, off string
+		want    bool
+	}{
+		"a Studio of one":    {want: true},
+		"piko's install off": {off: platform.PikoOffAdministrator, want: true},
+		"sign-in on":         {signIn: true},
+		"Windows":            {os: "windows"},
+		"run as root":        {off: platform.PikoOffRoot},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := pikoRoutes(&standInPiko{}, c.signIn)
+			s.roots = func(*http.Request) ([]kb.LibraryRoot, error) { return nil, nil }
+			if c.os != "" {
+				s.os = c.os
+			}
+			s.pikoOff = func() string { return c.off }
+			v, err := s.libraries(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/terminal/libraries", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := json.Marshal(v)
+			var got struct{ Piko *bool }
+			json.Unmarshal(b, &got)
+			if got.Piko == nil || *got.Piko != c.want {
+				t.Fatalf("libraries %s, want piko %v", b, c.want)
+			}
+		})
 	}
 }

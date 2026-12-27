@@ -35,11 +35,12 @@ vi.mock('../src/nativeShell', async (importOriginal) => ({
 const term = vi.hoisted(() => ({
   ready: { ok: false, why: '', standing: true } as { ok: true } | { ok: false; why: string; standing: boolean },
   asked: [] as string[],
+  pending: false,
   open: vi.fn(),
 }))
 vi.mock('../src/terminal/socket', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/terminal/socket')>()),
-  pikoReady: async (session: string) => { term.asked.push(session); return term.ready },
+  pikoReady: (session: string) => { term.asked.push(session); return term.pending ? new Promise(() => {}) : Promise.resolve(term.ready) },
   openPikoInTerminal: (detail: unknown) => term.open(detail),
 }))
 
@@ -59,6 +60,7 @@ beforeEach(() => {
   shell.open.mockImplementation(async () => {})
   term.ready = { ok: false, why: '', standing: true }
   term.asked = []
+  term.pending = false
   term.open.mockClear()
 })
 
@@ -197,6 +199,20 @@ describe('The terminal handoff', () => {
     fireEvent.click(studio)
     expect(term.open).toHaveBeenCalledWith({ session: 's9', label: 'Fix the build' })
     await waitFor(() => expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull())
+  })
+
+  // While the answer is out its place is kept, unseen and out of reach,
+  // so nothing below moves under the pointer when it comes.
+  it("keeps the place of the Studio's terminal button while the answer is out", async () => {
+    listed('activate-studio piko -r s9')
+    term.pending = true
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    expect(await screen.findByText(/activate-studio piko -r/)).toBeInTheDocument()
+    const held = document.querySelector('.pwcode-handoff-held')
+    expect(held).not.toBeNull()
+    expect(held).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull()
   })
 
   it("says why the Studio's terminal does not open it yet, and offers nothing where it never would", async () => {

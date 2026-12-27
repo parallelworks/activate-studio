@@ -311,7 +311,9 @@ func (s *Routes) startWorkspace(w http.ResponseWriter, r *http.Request) (any, er
 
 // libraries is GET /api/terminal/libraries: the libraries a shell can open
 // in, for the menu beside +. A library on this computer or on an ssh host
-// is left out where sign-in is on, as those shells are.
+// is left out where sign-in is on, as those shells are. piko says whether
+// the menu offers piko's list of chats: false where it never opens here
+// (sign-in on, Windows, piko off for this account), as pikoAllowed says.
 func (s *Routes) libraries(w http.ResponseWriter, r *http.Request) (any, error) {
 	v, err := s.viewer(r)
 	if err != nil {
@@ -335,7 +337,7 @@ func (s *Routes) libraries(w http.ResponseWriter, r *http.Request) (any, error) 
 		}
 		out = append(out, jsonv.NewObject("id", at.Lib.ID, "label", at.Lib.Label, "where", where, "folder", at.Root))
 	}
-	return jsonv.NewObject("libraries", out), nil
+	return jsonv.NewObject("libraries", out, "piko", s.pikoAllowed(v) == nil), nil
 }
 
 // ready is GET /api/terminal/ready: the checks the socket makes, as JSON,
