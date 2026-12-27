@@ -45,6 +45,7 @@ import { applyAccent, applySurface } from './accents'
 import { onThemeChoice, rememberGround } from './theme'
 import { FullViewHost, RunPane } from './components/RunPane'
 import { startLive, useWatch } from './live'
+import { followLibrariesOnReturn } from './libraryWatch'
 import { PageHeadSlot } from './pageHead'
 import { PanelToggle, StatusPanel } from './components/StatusPanel'
 import { setPanelView } from './panelState'
@@ -275,6 +276,8 @@ export default function App() {
   useNoticesRead(cfg.loaded)
   // What the pages follow comes over one socket (live.ts).
   useEffect(() => startLive(), [])
+  // Libraries changed in another tab or window show as this one comes back.
+  useEffect(() => followLibrariesOnReturn(), [])
   const notices = useNotices()
   const onTransfers = view === 'transfers'
   useEffect(() => { setTransfersShown(onTransfers) }, [onTransfers])

@@ -1,5 +1,5 @@
 import { api } from './api'
-import { reloadAppConfig } from './config'
+import { knownLibraries, readLibraries, reloadAppConfig } from './config'
 
 /**
  * After a library is added, the page's library list (the app config, which
@@ -84,6 +84,41 @@ export function reloadWhenLibrariesBuilt(opts: { everyMs?: number; forMs?: numbe
 export function libraryAdded(): void {
   reloadAppConfig()
   reloadWhenLibrariesBuilt()
+}
+
+/** Another tab or window of the Studio may change the libraries (add or
+ *  remove one, or change its Access) while this one is away, and nothing
+ *  here would show it until something was clicked. As the page comes back
+ *  to the front (shown again, or its window focused after another had it),
+ *  it reads the libraries once; where they are not what the page shows, it
+ *  reads them again as after a change made here. Nothing is read while it
+ *  is away or between, and nothing more where they are the same. Returns
+ *  the stop. */
+export function followLibrariesOnReturn(): () => void {
+  let away = false
+  let looking = false
+  const leave = () => { away = true }
+  const back = () => {
+    if (!away || looking || document.visibilityState === 'hidden') return
+    away = false
+    looking = true
+    readLibraries()
+      .then(now => {
+        if (JSON.stringify(now ?? null) === JSON.stringify(knownLibraries() ?? null)) return
+        reloadAppConfig()
+        librariesChanged()
+      }, () => {})
+      .finally(() => { looking = false })
+  }
+  const onVisibility = () => (document.visibilityState === 'hidden' ? leave() : back())
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('blur', leave)
+  window.addEventListener('focus', back)
+  return () => {
+    document.removeEventListener('visibilitychange', onVisibility)
+    window.removeEventListener('blur', leave)
+    window.removeEventListener('focus', back)
+  }
 }
 
 /** For tests: forget a watch left running. */
