@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
@@ -59,7 +60,13 @@ func Start(ctx context.Context, log *slog.Logger, nodeBin, main string, wait tim
 	deadline := time.Now().Add(wait)
 	delay := 5 * time.Millisecond
 	for {
-		if res, err := client.Get(p.URL.String() + "/healthz"); err == nil {
+		// A Node behind the Go server answers only with the bridge
+		// secret (frontBridge.ts, fromGoOnly).
+		probe, _ := http.NewRequest(http.MethodGet, p.URL.String()+"/healthz", nil)
+		if s := secretOf(env); s != "" {
+			probe.Header.Set(bridge.Header, s)
+		}
+		if res, err := client.Do(probe); err == nil {
 			res.Body.Close()
 			if res.StatusCode == http.StatusOK {
 				log.Info("node ready", "pid", cmd.Process.Pid, "by", "healthz")
@@ -147,4 +154,13 @@ func freePort() (int, error) {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// secretOf is the bridge secret Node is started with: env's, else the Go
+// server's own environment's.
+func secretOf(env map[string]string) string {
+	if s, ok := env["STUDIO_BRIDGE_SECRET"]; ok {
+		return s
+	}
+	return os.Getenv("STUDIO_BRIDGE_SECRET")
 }

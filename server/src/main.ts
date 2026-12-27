@@ -31,7 +31,7 @@ import { settingsRoutes } from './settings.js'
 import { setupRoutes } from './setup.js'
 import { chatRoutes } from './chat/routes.js'
 import { mcpRoutes } from './mcp.js'
-import { frontBridgeRoutes, goOwnsPlatform } from './frontBridge.js'
+import { frontBridgeRoutes, fromGoOnly, goOwnsPlatform } from './frontBridge.js'
 import { taskRoutes } from './tasks.js'
 import { ragProxyRoutes } from './ragProxy.js'
 import { maybeAutoStart, ragEndpointRoutes } from './ragEndpoint.js'
@@ -54,6 +54,7 @@ import { workflowReadmeRoutes } from './workflowReadme.js'
 import { setUpdateBusyCheck, startUpdates, updateRoutes } from './updates.js'
 
 const app = Fastify({ logger: { level: 'info' } })
+fromGoOnly(app)
 await app.register(fastifyMultipart)
 await authHook(app)
 // Browser-held personal keys: a request from a verified user whose memory

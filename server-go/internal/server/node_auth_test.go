@@ -54,7 +54,7 @@ func TestNodeTrustsTheFrontOnly(t *testing.T) {
 		return in + "." + b64.EncodeToString(sig)
 	}
 	dir := t.TempDir()
-	cfg := config.Config{WebDist: webDist(t), GufiBin: t.TempDir(), GufiIndex: filepath.Join(dir, "none"), IndexBase: filepath.Join(dir, "ix"),
+	cfg := config.Config{WebDist: webDist(t), GufiBin: t.TempDir(), GufiIndex: filepath.Join(dir, "none"), IndexBase: filepath.Join(dir, "ix"), FrontAuth: true,
 		Auth: config.Auth{JWKSURL: platform.URL, Header: "x-pw-user-token", Issuer: "pw-session-proxy", Required: true}}
 	h, err := auth.StartHandoff("127.0.0.1:0")
 	if err != nil {

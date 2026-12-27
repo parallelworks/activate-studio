@@ -344,6 +344,9 @@ func newProxy(target *url.URL, log *slog.Logger, front *auth.Front) http.Handler
 			// to Node directly) and marked hand-offs carry this; a
 			// client's is dropped.
 			pr.Out.Header.Del(app.InternalHeader)
+			// Node answers only what carries the bridge secret
+			// (frontBridge.ts, fromGoOnly): every request handed on.
+			bridge.Sign(pr.Out)
 			// A Go route's deliberate hand-off (app.HandOff) is marked.
 			if _, ok := app.IsHandOff(pr.In); ok {
 				pr.Out.Header.Set(app.InternalHeader, "1")
