@@ -131,6 +131,11 @@ type Module struct {
 	// last start said, "" where nothing stops it: the chat module gives it,
 	// and the offer carries it (NotStarted).
 	EndpointNotStarted func() string
+	// EndpointWindows is the context size the Studio's endpoint gives each
+	// of its models in its own list (/models), by model id, as the chat
+	// module's list of models last read it (an error where it has not):
+	// the Studio's entry in piko's list is given them (SyncSizes).
+	EndpointWindows func(ctx context.Context) (map[string]int64, error)
 
 	// The background changes to piko's entry of the Studio's endpoint.
 	followMu   sync.Mutex

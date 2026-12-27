@@ -321,15 +321,12 @@ func labelled(mo *jsonobj.Object, provider, engine string) *jsonobj.Object {
 	_ = c.SetValue("provider_type", "local")
 	_ = c.SetValue("provider_name", engine)
 	_ = c.SetValue("name", orStr(objStr(mo, "name"), objStr(mo, "id")))
-	cw := mo.Get("context_window")
-	if jsonobj.IsNullish(cw) {
-		cw = mo.Get("max_model_len")
-	}
-	if jsonobj.IsNullish(cw) {
-		// context_window: undefined leaves it out of the JSON
-		c.Delete("context_window")
+	// Whichever of the names an endpoint gives its size by
+	// (llm.WindowFields), as context_window; none, left out of the JSON.
+	if n := llm.ReportedWindow(mo); n > 0 {
+		_ = c.SetValue("context_window", n)
 	} else {
-		c.Set("context_window", cw)
+		c.Delete("context_window")
 	}
 	return c
 }
@@ -405,6 +402,34 @@ func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *ht
 	var models []*jsonobj.Object
 	if wire != nil {
 		models = wire.Items
+	}
+	// A list set by hand (Settings, Accounts, Advanced) is not the
+	// endpoint's, and says nothing of sizes.
+	byHand := cred != nil && cred.Endpoint != nil && len(cred.Endpoint.Models) > 0
+	if !byHand {
+		// Kept by the endpoint's address and the id: two endpoints (two
+		// people's, on a Studio with sign-in) may serve one id at two sizes.
+		read := map[string]int64{}
+		base := cred.Base()
+		for _, mo := range models {
+			if id := objStr(mo, "id"); id != "" {
+				if n := llm.ReportedWindow(mo); n > 0 {
+					m.windows.Store(windowKey(base, id), n)
+					read[id] = n
+				} else {
+					m.windows.Delete(windowKey(base, id))
+				}
+			}
+		}
+		if cred != nil && cred.Base() != "" && wire != nil {
+			m.noteEndpointWindows(cred.Base(), read)
+		}
+	} else {
+		// Not the endpoint's list: its sizes are not known now, and piko's
+		// entry keeps the ones it was given.
+		m.endpointSizes.mu.Lock()
+		m.endpointSizes.read = false
+		m.endpointSizes.mu.Unlock()
 	}
 	// An organization's shared providers (org: models) are listed with the
 	// rest: each turn on one bills the allocation picked beside the model

@@ -4410,6 +4410,34 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .piko-settings code, .piko-settings p { overflow-wrap: anywhere; }
 .piko-settings > p, .piko-path-state p { margin: 6px 0; }
 .piko-path-state { margin: 6px 0; }
+.piko-entry { container-type: inline-size; }
+.piko-entry h3 { margin: 14px 0 4px; font-size: 13px; }
+.piko-sizes-find { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 10px; margin: 6px 0; }
+.piko-sizes-find > :first-child { flex: 1 1 14rem; max-width: 20rem; }
+.piko-sizes-find .muted { font-size: 12px; padding-bottom: 6px; }
+.piko-sizes { width: 100%; border-collapse: collapse; margin: 4px 0; font-size: 13px; }
+.piko-sizes th { text-align: left; font-weight: 600; font-size: 12px; color: var(--pw-muted); padding: 4px 8px 4px 0; border-bottom: 1px solid var(--theme-border); }
+.piko-sizes td { padding: 5px 8px 5px 0; vertical-align: middle; border-bottom: 1px solid var(--theme-border); }
+.piko-sizes td.piko-size-model { overflow-wrap: anywhere; }
+.piko-sizes td.piko-size-change { white-space: nowrap; text-align: right; padding-right: 0; }
+.piko-sizes td.piko-size-change > * + * { margin-left: 6px; }
+.piko-sizes tr.piko-size-more td { border-bottom: 1px solid var(--theme-border); }
+.piko-size-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin: 4px 0; }
+/* A narrow pane (a phone): each model's row stacks, its labels said. */
+@container (max-width: 34rem) {
+  .piko-sizes thead { display: none; }
+  .piko-sizes tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "model change" "size by"; gap: 2px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--theme-border); }
+  .piko-sizes td { border: 0; padding: 0; }
+  .piko-sizes td.piko-size-model { grid-area: model; }
+  .piko-sizes td.piko-size-change { grid-area: change; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; white-space: normal; }
+  .piko-sizes td.piko-size-change > * + * { margin-left: 0; }
+  .piko-sizes td.piko-size-tokens { grid-area: size; }
+  .piko-sizes td.piko-size-by { grid-area: by; }
+  .piko-sizes tr.piko-size-more { display: block; }
+  .piko-sizes td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--pw-muted); }
+  .piko-sizes td.piko-size-nobody { display: none; }
+  .piko-sizes tr:has(td.piko-size-nobody) { grid-template-areas: "model change" "size size"; }
+}
 .piko-update { margin: 6px 0; }
 .piko-update p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; }
 .piko-update-compact { padding: 6px 10px; font-size: 12px; border-top: 1px solid var(--theme-border); }

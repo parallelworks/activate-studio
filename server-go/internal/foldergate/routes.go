@@ -373,14 +373,15 @@ var Routes = map[string]Entry{
 	// with their own sign-in, and piko's list of endpoints with its token
 	// files in the Studio's own folder, and the count of the Studio's
 	// changes to that list; nothing of a library on this host.
-	"DELETE /api/piko/endpoints/{name}": {},
-	"GET /api/piko/changes":             {},
-	"GET /api/piko/endpoints":           {},
-	"GET /api/piko/install":             {},
-	"GET /api/piko/offer":               {},
-	"POST /api/piko/endpoints":          {},
-	"POST /api/piko/install":            {},
-	"POST /api/piko/install/stop":       {},
+	"DELETE /api/piko/endpoints/{name}":    {},
+	"GET /api/piko/changes":                {},
+	"GET /api/piko/endpoints":              {},
+	"GET /api/piko/install":                {},
+	"GET /api/piko/offer":                  {},
+	"POST /api/piko/endpoints":             {},
+	"PUT /api/piko/endpoints/{name}/sizes": {},
+	"POST /api/piko/install":               {},
+	"POST /api/piko/install/stop":          {},
 	// Updating and removing the pw that piko runs, and the update's
 	// progress: the program on the machine, nothing of a library.
 	"GET /api/piko/update":       {},

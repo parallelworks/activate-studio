@@ -38,6 +38,10 @@ type Endpoint struct {
 	// Ours: the Studio made it, so the Studio may change or remove it; it
 	// changes no other.
 	Ours bool `json:"ours,omitempty"`
+	// Sizes is each model's context size the entry gives piko (its
+	// modelOverrides' contextWindow), with who set it. A model not in it
+	// is taken by piko as DefaultWindow.
+	Sizes map[string]Size `json:"sizes,omitempty"`
 	// raw is URL as the list has it, a name and password in it included;
 	// URL leaves those out.
 	raw string
@@ -89,6 +93,10 @@ type handed struct {
 	// before then leaves them for the next start, which finishes the add.
 	Remaking bool `json:"remaking,omitempty"`
 	Pid      int  `json:"pid,omitempty"`
+	// Sizes is the context sizes the Studio put in the entry (SyncSizes,
+	// SetSize), by model: written again after piko's add makes the entry
+	// again, and gone with the row when the entry is removed.
+	Sizes map[string]Size `json:"sizes,omitempty"`
 }
 
 // TokenService is the credential-store service piko keeps an endpoint's
@@ -181,6 +189,9 @@ func (m *Module) Endpoints() ([]Endpoint, error) {
 		Models     []struct {
 			ID string `json:"id"`
 		} `json:"models"`
+		ModelOverrides map[string]struct {
+			ContextWindow *int64 `json:"contextWindow"`
+		} `json:"modelOverrides"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return nil, fmt.Errorf("%s could not be read: %v", m.ListFile(), err)
@@ -200,12 +211,14 @@ func (m *Module) Endpoints() ([]Endpoint, error) {
 		case r.APIKeyEnv != "":
 			e.Token = "env"
 		}
-		if h, ok := ours[name]; ok && h.URL == e.raw {
+		h, mine := ours[name]
+		if mine && h.URL == e.raw {
 			e.Ours = true
 			if h.Token == "keychain" {
 				e.Token = "keychain"
 			}
 		}
+		e.Sizes = whose(sizesOf(r.ModelOverrides), h.Sizes, e.Ours)
 		out = append(out, e)
 	}
 	slices.SortFunc(out, func(a, b Endpoint) int { return strings.Compare(a.Name, b.Name) })
@@ -414,6 +427,9 @@ func (m *Module) learnHanded(ctx context.Context) (string, *EndpointError) {
 	m.handedMu.Lock()
 	defer m.handedMu.Unlock()
 	m.handed = handedSeen{name: e.Name, url: e.raw, models: ids, at: time.Now()}
+	// The sizes its endpoint gives its models, read again with them: an
+	// entry handed over before the Studio gave piko sizes gets them here.
+	m.SyncSizesLater()
 	return handedID(e.Name, handedPick(ids, want)), said
 }
 
@@ -544,6 +560,9 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 		return errStopped
 	}
 	err := m.editHanded(func(all map[string]handed) bool {
+		// The sizes the Studio gave the entry before it was made again
+		// (a new address, a remake): piko's add made it without them.
+		h.Sizes = all[name].Sizes
 		if studio {
 			h.Chat = m.chatModelFor(all)
 			// The Studio has one entry of its endpoint: a remake of another
@@ -566,6 +585,11 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 		return err
 	}
 	m.setSum(name, sumOf(e))
+	if studio {
+		if err := m.syncSizes(ctx); err != nil {
+			m.log("piko: the context sizes of its entry could not be given", "error", err)
+		}
+	}
 	return nil
 }
 

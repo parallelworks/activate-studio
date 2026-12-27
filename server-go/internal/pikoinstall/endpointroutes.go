@@ -194,6 +194,30 @@ func (m *Module) endpointRoutes(mux *http.ServeMux) {
 		}
 		view(w, http.StatusCreated)
 	})
+	// A model's context size in an entry the Studio made, as the person
+	// sets it in Settings, piko: tokens 0 takes theirs away.
+	mux.HandleFunc("PUT /api/piko/endpoints/{name}/sizes", func(w http.ResponseWriter, r *http.Request) {
+		if m.otherSite(r) {
+			apierr.JSON(w, http.StatusForbidden, map[string]string{"error": "A page of another site cannot change piko's endpoints." + sessions.OtherSiteRemedy})
+			return
+		}
+		if !shown(w, r) {
+			return
+		}
+		var b struct {
+			Model  string `json:"model"`
+			Tokens int64  `json:"tokens"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&b); err != nil || b.Model == "" {
+			apierr.JSON(w, http.StatusBadRequest, map[string]string{"error": `Nothing was asked for: send {"model": "<id>", "tokens": <size>}.`})
+			return
+		}
+		if err := m.SetSize(r.Context(), r.PathValue("name"), b.Model, b.Tokens); err != nil {
+			apierr.JSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+			return
+		}
+		view(w, http.StatusOK)
+	})
 	mux.HandleFunc("DELETE /api/piko/endpoints/{name}", func(w http.ResponseWriter, r *http.Request) {
 		if m.otherSite(r) {
 			apierr.JSON(w, http.StatusForbidden, map[string]string{"error": "A page of another site cannot change piko's endpoints." + sessions.OtherSiteRemedy})

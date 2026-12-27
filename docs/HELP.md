@@ -377,6 +377,12 @@ On a Studio of your own, the Studio can install piko for you and give it a model
 
 Without an ACTIVATE sign-in, **Install and use my endpoint** gives piko the endpoint the Studio already uses, and piko sends those chats to it and nowhere else. With a sign-in, piko answers with ACTIVATE's models.
 
+### A model's context size
+
+**Settings**, **piko** lists each model of your endpoint with its context size: how much of a chat piko keeps before it compacts it. Where the endpoint reports none, it says piko uses 128k. **Set size** gives the real one, and a new chat has it.
+
+A size you set wins over the endpoint's; one in piko's own file stays as you put it. Set no more than the model takes: a chat that outgrows it is refused by the endpoint, and piko may then go on without its tools.
+
 ### Update and remove
 
 - **Settings**, **piko** names a newer pw when there is one. **Update** never cuts a reply short.

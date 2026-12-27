@@ -183,7 +183,7 @@ Most of what Settings changes takes its default from the environment: a value sa
 | `BANNER_WHEN_EMBEDDED` | `1`: draw the banner also when the Studio is open inside the platform's session frame, which by default draws its own |
 | `APP_USER_ID`, `APP_USERNAME` | the person's ID and user name when sign-in is off; default `user` for each |
 | `CHAT_MAX_TOKENS` | the most tokens one model reply may ask for, default 8192 |
-| `CHAT_MODEL_WINDOWS` | a JSON object from part of a model's name to its context window in tokens, used to size replies; default `{"qwen":57344,"gpt-oss":65536}` |
+| `CHAT_MODEL_WINDOWS` | a JSON object from part of a model's name to its context window in tokens, used to size replies; default `{"qwen":57344,"gpt-oss":65536}`, which gives way to the size a model's endpoint reports; a value set here does not |
 | `CHAT_TEMPLATE_KWARGS` | a JSON object from part of a model's name to the `chat_template_kwargs` sent with its requests; default `{"qwen":{"enable_thinking":false},"gpt-oss":{"reasoning_effort":"low"}}` |
 | `STUDIO_STREAM_IDLE_MS` | how long, in milliseconds, a model's reply may send nothing before it is stopped; default 300000 |
 | `DELEGATION_ENABLED` | `0` turns delegation off: the assistant's `delegate` and `task_status` tools and the agent fleet |
