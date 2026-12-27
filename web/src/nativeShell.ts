@@ -107,6 +107,12 @@ export function tellUnsaved(held: boolean): void {
   } catch { /* a window from before the request */ }
 }
 
+/** True in the app's own window on Windows, where an update replaces the
+ *  app once the window has quit, with no word from the page. */
+export function inWindowsAppWindow(): boolean {
+  return !!handler() && /Windows/.test(navigator.userAgent)
+}
+
 /** Tells the app's window on Windows where this page is and who for
  *  (windowPlace.ts): an update there reopens the window with no word from
  *  the page, at the place the window last heard (desktop/wails,
@@ -115,7 +121,7 @@ export function tellUnsaved(held: boolean): void {
  *  refuses it, which is ignored. */
 export function tellPlace(place: string, by: string): void {
   const h = handler()
-  if (!h || !/Windows/.test(navigator.userAgent)) return
+  if (!h || !inWindowsAppWindow()) return
   try {
     void h.postMessage({ action: 'place', place, by }).catch(() => {})
   } catch { /* a window from before the request */ }

@@ -1653,6 +1653,9 @@ export interface UpdatesStatus {
   previous: { version: string; size?: number | null } | null
   /** `error` is why Roll back failed. */
   rollbackFailed?: boolean
+  /** On Windows the install waits before it replaces the app, for text not
+   *  saved in the app's window (updateHold.ts). */
+  heldForText?: boolean
   /** Install is set to auto and the update available is not installed by
    *  itself, since updates/rolled-back.json cannot be read: why, and what to do. */
   autoHeld?: string
@@ -1702,6 +1705,9 @@ export const updatesApi = {
     sendUpdates('/api/updates/install', 'POST', { version, restoreState }) as Promise<UpdatesStatus>,
   inspect: (version: string) => sendUpdates('/api/updates/inspect', 'POST', { version }) as Promise<VersionCheck>,
   rollback: () => sendUpdates('/api/updates/rollback', 'POST') as Promise<UpdatesStatus>,
+  /** The app window's page on Windows holds text not saved (renewed), or no
+   *  longer does; no file name is sent. */
+  holdForText: (on: boolean) => fetch('/api/updates/held', { method: on ? 'PUT' : 'DELETE' }).then(() => undefined),
   /** Saved with the other settings. */
   savePolicy: (updates: UpdatePolicy) => sendUpdates('/api/settings', 'PUT', { updates }).then(() => undefined),
 }
