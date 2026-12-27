@@ -42,6 +42,9 @@ type Endpoint struct {
 	// modelOverrides' contextWindow), with who set it. A model not in it
 	// is taken by piko as DefaultWindow.
 	Sizes map[string]Size `json:"sizes,omitempty"`
+	// Overrides is every model the entry's modelOverrides names, whatever
+	// it sets for it, by name as the file has it.
+	Overrides []string `json:"overrides,omitempty"`
 	// raw is URL as the list has it, a name and password in it included;
 	// URL leaves those out.
 	raw string
@@ -219,6 +222,10 @@ func (m *Module) Endpoints() ([]Endpoint, error) {
 			}
 		}
 		e.Sizes = whose(sizesOf(r.ModelOverrides), h.Sizes, e.Ours)
+		for id := range r.ModelOverrides {
+			e.Overrides = append(e.Overrides, id)
+		}
+		slices.Sort(e.Overrides)
 		out = append(out, e)
 	}
 	slices.SortFunc(out, func(a, b Endpoint) int { return strings.Compare(a.Name, b.Name) })

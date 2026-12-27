@@ -12,6 +12,8 @@ interface Entry {
   models?: string[]
   ours?: boolean
   sizes?: Record<string, ContextSize>
+  /** Every model the entry's modelOverrides names in piko's file. */
+  overrides?: string[]
 }
 
 /** Said under a size the person set: piko reads a model's size as a chat
@@ -45,7 +47,7 @@ export const MANY_MODELS = 10
  */
 export function PikoEndpoints(_props: { offer: PikoOffer }) {
   const [entries, setEntries] = useState<Entry[] | null>(null)
-  const { models } = useEndpointModels()
+  const { models, entries: notes } = useEndpointModels()
   const chatModel = useNewChatModel(null).model
   const reload = useCallback(() => { void readEntries().then(setEntries) }, [])
   useEffect(() => {
@@ -58,14 +60,19 @@ export function PikoEndpoints(_props: { offer: PikoOffer }) {
     <div className="piko-endpoints" data-testid="piko-endpoints">
       {entries.map(e => {
         const ids = new Set<string>([...(e.models ?? []), ...Object.keys(e.sizes ?? {})])
-        for (const m of models) if (m.endpoint === e.name) ids.add(m.model)
-        return <EntrySizes key={e.name} entry={e} ids={[...ids].sort()} chatModel={chatModel} onSaved={setEntries} />
+        const listed = new Set<string>(e.models ?? [])
+        for (const m of models) if (m.endpoint === e.name) { ids.add(m.model); listed.add(m.model) }
+        // Said only where the endpoint's list is known: fixed in the entry,
+        // or read from it just now.
+        const known = !!e.models?.length || !!notes?.some(n => n.endpoint === e.name && n.read)
+        const unlisted = known ? (e.overrides ?? []).filter(id => !listed.has(id)) : []
+        return <EntrySizes key={e.name} entry={e} ids={[...ids].sort()} unlisted={unlisted} chatModel={chatModel} onSaved={setEntries} />
       })}
     </div>
   )
 }
 
-function EntrySizes({ entry, ids, chatModel, onSaved }: { entry: Entry; ids: string[]; chatModel: string; onSaved: (list: Entry[]) => void }) {
+function EntrySizes({ entry, ids, unlisted, chatModel, onSaved }: { entry: Entry; ids: string[]; unlisted: string[]; chatModel: string; onSaved: (list: Entry[]) => void }) {
   const [said, setSaid] = useState('')
   const [filter, setFilter] = useState('')
   const [all, setAll] = useState(false)
@@ -106,6 +113,9 @@ function EntrySizes({ entry, ids, chatModel, onSaved }: { entry: Entry; ids: str
         )}
       {said && <p className="muted" role="status" data-testid="piko-size-saved">{said}</p>}
       {!entry.ours && ids.some(id => !entry.sizes?.[id]) && <p className="muted">{SET_IN_FILE}</p>}
+      {unlisted.map(id => (
+        <p key={id} className="muted" data-testid="piko-override-unlisted">piko's file has settings for <code>{id}</code>, which this endpoint does not list.</p>
+      ))}
     </section>
   )
 }

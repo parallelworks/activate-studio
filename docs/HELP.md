@@ -416,7 +416,7 @@ A running piko keeps its program until it starts again. The Studio's own start a
 
 **Settings**, **piko** lists each model of your endpoint with its context size: how much of a chat piko keeps before it compacts it. A llama.cpp server's size is the one it was started with. Where the endpoint reports none, it says piko uses 128k. **Set size** gives the real one, and a new chat has it.
 
-A size you set wins over the endpoint's; one in piko's own file stays as you put it. Set no more than the model takes: a chat that outgrows it is refused by the endpoint, and piko may then go on without its tools.
+A size you set wins over the endpoint's; one in piko's own file stays as you put it. Where piko's file has settings for a model the endpoint does not list, it says so. Set no more than the model takes: a chat that outgrows it is refused by the endpoint, and piko may then go on without its tools.
 
 ### Permissions
 
