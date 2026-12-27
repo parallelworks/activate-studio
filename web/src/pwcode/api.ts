@@ -7,6 +7,7 @@ import { endpointStopOf, sessionKey, setEndpointStop } from './endpoints'
 import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
 import { feedClosed, markPikoGone, saysPikoGone, sessionOfPath } from './pikoGoneMark'
 import { STUDIO_MACHINE } from './newChatStart'
+import { limitRefused } from './pikoLimit'
 import { heldAnswer, heldTry, sendOfTry, type TryOf } from './session/heldSends'
 import { chatOfSession } from './sessionChat'
 import { CHAT_GONE, KEPT_IN_EVENT, type KeptIn } from '../chatGone'
@@ -228,6 +229,18 @@ pwClient.use({
       const p = await response.clone().json().catch(() => null) as { platform?: PWCodePlatform } | null
       if (p?.platform) setRefused(key, p.platform)
     }
+    return undefined
+  },
+})
+
+// A mode refused at piko's limit on this computer as piko gave it then
+// (server-go chat/pwcodelimitnow.go): the list narrows to it at once, and
+// the open chat reads its machine again (pikoLimit.ts).
+pwClient.use({
+  async onResponse({ response }) {
+    if (response.status !== 409) return undefined
+    const p = await response.clone().json().catch(() => null) as { pikoLimit?: unknown } | null
+    if (p && 'pikoLimit' in p) limitRefused(p.pikoLimit)
     return undefined
   },
 })

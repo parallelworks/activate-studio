@@ -71,6 +71,15 @@ export function leavesAutoOut(ceiling: string | undefined, accepted?: readonly s
   return r >= 0 && r < rank('auto')
 }
 
+/** A mode refused at piko's limit on this computer, as the Studio read it
+ *  then (server-go chat/pwcodelimitnow.go): the limit, or none where piko
+ *  did not answer. A new chat's list follows the limit at once, and the
+ *  pages that show it read it again (onPolicyChanged, with no policy). */
+export function limitRefused(ceiling: unknown): void {
+  if (typeof ceiling === 'string' && rank(ceiling) >= 0) followCeiling({ policy: { maxPermissionMode: ceiling } })
+  window.dispatchEvent(new CustomEvent(PIKO_POLICY_EVENT, { detail: {} }))
+}
+
 export function limitLabel(mode: string | undefined): string {
   return LIMIT_LABELS[mode as LimitMode] ?? mode ?? ''
 }

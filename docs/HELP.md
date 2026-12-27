@@ -397,6 +397,10 @@ A size you set wins over the endpoint's; one in piko's own file stays as you put
 
 A chat already open takes up a change at once, with no reload. Where piko is not running yet, **Start piko** starts it. Where a new chat's list stops below **Auto**, **Allow Auto** beside it raises the limit.
 
+The limit is read from piko again when a chat starts or its mode changes, so a limit lowered in piko's own settings holds at once. A wider mode is refused with the limit, and the list narrows to it. Where piko does not answer, **Auto** and **Bypass permissions** are refused until it does.
+
+piko in a terminal starts in the mode last picked in any chat, here or there, but never in **Bypass permissions**.
+
 ### Update and remove
 
 - **Settings**, **piko** names a newer pw when there is one. **Update** never cuts a reply short.

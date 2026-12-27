@@ -100,6 +100,9 @@ type pwState struct {
 	// here is, by viewer, the daemon their pw code chat reached a moment
 	// ago, for the Code page's reads.
 	here map[string]pwHereAt
+	// limits is, by viewer, the last limit piko on this computer gave the
+	// Studio (pwcodelimitnow.go).
+	limits map[string]string
 	// needs is whether the viewer's pw code has no model of its own.
 	needs map[string]pwNeedsAt
 	// commands is pw code's own commands, by release; releases is the one
@@ -1145,11 +1148,18 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	// default its composer shows; another machine holds a session to its
 	// own ceiling.
 	mode := e.PWCodePermissionMode
-	// Plan the person picked starts as plan or not at all: never in a mode
-	// wider than the composer showed.
-	if !t.relay && t.start.mode == pwcode.PlanMode {
-		if why := m.planRefused(ctx, r, t); why != "" {
-			return nil, false, pwErr(409, why)
+	// A mode the person picked is held to piko's limit as piko gives it
+	// now (pwcodelimitnow.go). Plan they picked starts as plan or not at
+	// all: never in a mode wider than the composer showed.
+	if !t.relay && t.start.mode != "" {
+		st, err := m.limitNow(ctx, r, t, t.start.mode)
+		if err != nil {
+			return nil, false, err
+		}
+		if t.start.mode == pwcode.PlanMode {
+			if why := m.planRefused(r, t, st); why != "" {
+				return nil, false, pwErr(409, why)
+			}
 		}
 	}
 	if !t.relay && t.start.mode == "" && !planning {
@@ -1468,6 +1478,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		// piko's list: nothing went, and the page offers to go on there.
 		if mv := pwcode.EndpointMoved(err); mv != nil {
 			res.event("error", reqbody.O("message", mv.Error(), "kind", "pwcode", "endpoint", mv.JSON()))
+			return nil
+		}
+		// A mode refused at piko's limit on this computer: the page narrows
+		// its list to the limit at once (web pwcode/pikoLimit.ts).
+		if lr := limitRefusalOf(err); lr != nil {
+			res.event("error", reqbody.O("message", lr.Error(), "kind", "pwcode", "pikoLimit", lr.ceiling))
 			return nil
 		}
 		// The endpoint daemon found a sign-in in its empty folder: the page
@@ -2542,6 +2558,11 @@ func (m *Module) answerApproval(w http.ResponseWriter, r *http.Request, c *conve
 	mode := ""
 	if in.Kind == "plan" && in.Allowed {
 		mode = planMode(in.Mode, t.relay)
+		// The mode it leaves plan mode into is held to piko's limit on
+		// this computer as piko gives it now (pwcodelimitnow.go).
+		if _, err := m.limitNow(r.Context(), r, t, mode); err != nil {
+			return err
+		}
 		answer.Set("mode", mode)
 	} else if in.Kind == "plan" && !in.Allowed {
 		if msg := sliceRunes(strings.TrimSpace(in.Message), 2000); msg != "" {
