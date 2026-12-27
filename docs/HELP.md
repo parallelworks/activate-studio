@@ -923,7 +923,7 @@ On a Studio people sign in to, **+** opens a shell on your own ACTIVATE workspac
 Choose how you sign in:
 
 - **Sign in with ACTIVATE**: a code to approve on the platform; see [Your first day on a Studio you sign in to](#view=help:your-first-day-on-a-studio-you-sign-in-to). The Studio keeps it for you alone and renews it until **Sign out**. If the platform stops taking it, click **Sign in again** and approve a new code.
-- **ACTIVATE API key**: a key from your ACTIVATE account.
+- **ACTIVATE API key**: a key from your ACTIVATE account. Where it is what turns piko on, piko starts again with it once nothing of piko's is running; until then a new chat says what it waits for.
 - **pw CLI on this computer**, on your own computer: the platforms the pw CLI is signed in to. **Use** picks one. **Stop using the pw CLI** makes the Studio read none of them; it never signs the CLI out.
 
 On a Studio several people use, every ACTIVATE part runs as you. Without your sign-in none runs.

@@ -200,11 +200,24 @@ func (p *Platform) ChosenCLIGone() string {
 	return ""
 }
 
+// NotFullPath is the refusal of a location for pw that is not a full
+// path, with an example of a path on the system the Studio runs on.
+func NotFullPath() string {
+	example := "/home/me/bin/pw"
+	switch runtime.GOOS {
+	case "darwin":
+		example = "/Users/me/bin/pw"
+	case "windows":
+		example = `C:\Users\me\bin\pw.exe`
+	}
+	return "The location has to be a full path, such as " + example + "."
+}
+
 // ProbeCLI runs path --version, as Info runs the pw found, for a program
 // not chosen yet: its version, or why it is not taken, in a sentence.
 func (p *Platform) ProbeCLI(ctx context.Context, path string) (string, error) {
 	if !filepath.IsAbs(path) {
-		return "", errors.New("The location has to be a full path, such as /Users/me/bin/pw.")
+		return "", errors.New(NotFullPath())
 	}
 	if !runnableFile(path) {
 		return "", errors.New("There is no program at " + path + ", or it cannot be run.")
@@ -233,7 +246,7 @@ func (p *Platform) ChooseCLI(path string) (string, string, error) {
 		os.Remove(p.cliChoiceFile())
 	} else {
 		if !filepath.IsAbs(path) {
-			return "", "", errors.New("The location has to be a full path, such as /Users/me/bin/pw.")
+			return "", "", errors.New(NotFullPath())
 		}
 		if !runnableFile(path) {
 			return "", "", errors.New("There is no program at " + path + ", or it cannot be run.")

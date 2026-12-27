@@ -186,7 +186,7 @@ func (m *Module) checkPW(path string) PW {
 	}
 	refuse := func(why string) PW { p.Why = why; return p }
 	if !filepath.IsAbs(path) {
-		return refuse("The location has to be a full path, such as /Users/me/bin/pw.")
+		return refuse(platform.NotFullPath())
 	}
 	fi, err := os.Stat(path)
 	if err != nil {

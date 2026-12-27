@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
@@ -184,17 +185,20 @@ func (s *Service) SettleOwnKey(ctx context.Context) bool { return s.settleOwnKey
 // to start again one the Studio did not start (EnsureDaemon does).
 func (s *Service) settleOwnKey(ctx context.Context, asked bool) bool {
 	if !asked && !s.ownMarkStale(0) {
+		s.ownWaits.Store(false)
 		return false
 	}
 	s.ownStart.Lock()
 	defer s.ownStart.Unlock()
 	if !asked && !s.ownMarkStale(0) {
+		s.ownWaits.Store(false)
 		return false
 	}
 	// Found busy a moment ago: not asked again on each request meanwhile.
 	if time.Since(s.ownBusyAt) < busyAgain {
 		return false
 	}
+	s.ownWaits.Store(false)
 	st := s.Status(ctx, s.own)
 	if st == nil {
 		// Not running: the next start has the key it should.
@@ -211,8 +215,13 @@ func (s *Service) settleOwnKey(ctx context.Context, asked bool) bool {
 	if other && s.ownOtherStopped == want {
 		return false
 	}
+	// What it refused under the key it was started with is not kept as
+	// the answer under the key there is now (ensureOwn keeps a failure a
+	// minute).
+	s.ownFailed, s.ownFailedAt = nil, time.Time{}
 	if s.ownBusy(ctx, st) {
 		s.ownBusyAt = time.Now()
+		s.ownWaits.Store(true)
 		return false
 	}
 	old := pidOf(st)
@@ -243,9 +252,47 @@ func (s *Service) settleOwnKey(ctx context.Context, asked bool) bool {
 var busyAgain = 2 * time.Second
 
 // ownBusy: the own daemon, with status st, has something a stop would cut
-// off, or what it has cannot be read (busyWith).
+// off, or what it has cannot be read (busyWith). Where the platform check
+// alone refuses its sessions (it does not say which platform it runs on,
+// or names another), its status, which the check lets through, decides:
+// busy there and false is idle, busy true or missing is busy. Its key
+// changing is what would start it on the Studio's platform, so waiting
+// for its sessions to be read would wait for ever.
 func (s *Service) ownBusy(ctx context.Context, st *jsonv.Object) bool {
-	return busyWith(ctx, s.own, st)
+	return busyRead(ctx, s.own, st, true)
+}
+
+// ownWaitsWhy is what the page is told while the own daemon, refused by
+// the platform check, is left running until it is idle.
+const ownWaitsWhy = "piko on this computer is finishing what it was doing: a turn, an approval or a question waiting for an answer, or work left running in the background. It starts again with the ACTIVATE key under Settings, Accounts as it is now once that is done."
+
+// OwnWaitsError is the own daemon refused by the platform check while it
+// is left to finish what it is doing, to start again with the key saved
+// under Settings, Accounts as it is now (ownBusy).
+type OwnWaitsError struct{}
+
+func (e *OwnWaitsError) Error() string { return ownWaitsWhy }
+
+// Unwrap gives the routes the status and the words to answer with.
+func (e *OwnWaitsError) Unwrap() error { return apierr.New(http.StatusConflict, "%s", ownWaitsWhy) }
+
+// OwnWaits is the OwnWaitsError in err, or nil.
+func OwnWaits(err error) *OwnWaitsError {
+	var w *OwnWaitsError
+	if errors.As(err, &w) {
+		return w
+	}
+	return nil
+}
+
+// ownWaitsFor is err, the own daemon's, or where the platform check
+// refused it while SettleOwnKey last found it busy, OwnWaitsError: what
+// the page says then is that it waits, not which platform it is on.
+func (s *Service) ownWaitsFor(err error) error {
+	if err != nil && s.ownWaits.Load() && OnAnotherPlatform(err) != nil {
+		return &OwnWaitsError{}
+	}
+	return err
 }
 
 // Busy: the daemon c reaches has something a stop would cut off, or what
@@ -268,12 +315,19 @@ func (s *Service) Busy(ctx context.Context, c Client) bool {
 // idle (what piko also gives one not loaded) counts, a word not known here
 // included: a background command reads as running there.
 func busyWith(ctx context.Context, c Client, st *jsonv.Object) bool {
-	if b, ok := jsonv.Path(st, "busy").(bool); ok && b {
+	return busyRead(ctx, c, st, false)
+}
+
+// busyRead is busyWith; byStatus, a refusal of the platform check's for
+// its sessions goes by its status alone (ownBusy).
+func busyRead(ctx context.Context, c Client, st *jsonv.Object, byStatus bool) bool {
+	b, said := jsonv.Path(st, "busy").(bool)
+	if said && b {
 		return true
 	}
 	v, err := c.Call(ctx, http.MethodGet, "/v1/sessions", nil, 0)
 	if err != nil {
-		return true
+		return !(byStatus && said && OnAnotherPlatform(err) != nil)
 	}
 	rows := jsonv.Arr(v)
 	if rows == nil {

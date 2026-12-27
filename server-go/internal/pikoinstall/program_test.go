@@ -160,7 +160,7 @@ func TestAProgramIsCheckedBeforeItIsKept(t *testing.T) {
 	noRun := filepath.Join(dir, "not-a-program")
 	os.WriteFile(noRun, []byte("x"), 0o644)
 	for path, want := range map[string]string{
-		"bin/pw":                 "The location has to be a full path, such as /Users/me/bin/pw.",
+		"bin/pw":                 platform.NotFullPath(),
 		filepath.Join(dir, "no"): "There is nothing at " + filepath.Join(dir, "no") + ".",
 		dir:                      dir + " is a folder, not a program.",
 		hello:                    hello + " does not answer --version as pw does.",

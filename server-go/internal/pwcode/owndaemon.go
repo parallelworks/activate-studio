@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -246,7 +247,7 @@ func (s *Service) dialFor(ctx context.Context, id string) (net.Conn, place, erro
 				conn, err = s.dialCheckedAt(ctx, studios)
 			}
 		}
-		return conn, studios, err
+		return conn, studios, s.ownWaitsFor(err)
 	}
 	conn, err := s.dialCheckedAt(ctx, accounts)
 	if notRunning(err) && id != "" && !s.sharesStart() {
@@ -296,8 +297,9 @@ func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 	}
 	st, err := s.startOwn(ctx)
 	s.ownFailed, s.ownFailedAt = nil, time.Time{}
-	// One that stalled may answer in a moment: it is asked again then.
-	if err != nil && ctx.Err() == nil && !IsGone(err) && !Stalled(err) {
+	// One that stalled may answer in a moment, and one left to finish is
+	// asked again at the next request: neither is kept.
+	if err != nil && ctx.Err() == nil && !IsGone(err) && !Stalled(err) && OwnWaits(err) == nil {
 		s.ownFailed, s.ownFailedAt = err, time.Now()
 		if s.ownLog != nil {
 			s.ownLog.Warn("piko: the Studio's own did not start", "err", err.Error())
@@ -331,7 +333,7 @@ func (s *Service) startOwn(ctx context.Context) (*jsonv.Object, error) {
 		return nil, &DaemonError{Message: why}
 	}
 	if err := s.allowed(ctx, daemonAt{own: true}, st); err != nil {
-		return nil, err
+		return nil, s.ownWaitsFor(err)
 	}
 	return st, nil
 }
@@ -422,6 +424,8 @@ type ownFields struct {
 	ownFailedAt time.Time
 	// ownBusyAt: when SettleOwnKey last found a turn of it running.
 	ownBusyAt time.Time
+	// ownWaits: SettleOwnKey last left it running as it was busy.
+	ownWaits atomic.Bool
 	// ownOtherStopped is the key (keyMark) for which SettleOwnKey stopped
 	// an own daemon the Studio did not start.
 	ownOtherStopped string

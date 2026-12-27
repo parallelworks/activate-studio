@@ -599,6 +599,9 @@ func transportError(ctx context.Context, err error) error {
 	if pe := OnAnotherPlatform(err); pe != nil {
 		return pe
 	}
+	if w := OwnWaits(err); w != nil {
+		return w
+	}
 	var ee *EndpointDaemonError
 	if errors.As(err, &ee) {
 		return ee
