@@ -162,6 +162,9 @@ type Indexer struct {
 	sweepTimerOn bool
 	kickTimer    *time.Timer
 	kbDenied     []string
+	// folderEmpty: the last sync found nothing at all in the main folder
+	// while its index holds files, and kept the index as it was (EmptyNow).
+	folderEmpty bool
 	// prunedAll is when a sync last pruned the whole caches.
 	prunedAll time.Time
 
@@ -1371,6 +1374,16 @@ func (ix *Indexer) PrimaryIndexing() bool {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	return ix.current != nil && ix.current.pub.Kind == "build"
+}
+
+// FolderEmpty says the last sync of the main folder found nothing at all in
+// it while its index holds files, and kept the index as it was: the line on
+// its card, and search's note, until a sync finds files again or Rebuild
+// empties the index.
+func (ix *Indexer) FolderEmpty() bool {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ix.folderEmpty
 }
 
 // ---- the status every view reads ----

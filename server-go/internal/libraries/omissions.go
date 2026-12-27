@@ -154,11 +154,14 @@ func (r *Registry) ReadDenied(id string) *DeniedRecord {
 }
 
 // PrimaryIndexing and PrimaryBuilt say whether the main folder's index is
-// being built and was ever built (indexing.ts).
+// being built and was ever built (indexing.ts); PrimaryEmpty, that its last
+// sync found nothing at all in the folder and kept the index as it was
+// (index.Indexer.FolderEmpty).
 // TODO(index track): set these from internal/index.
 var (
 	PrimaryIndexing = func() bool { return false }
 	PrimaryBuilt    = func() bool { return false }
+	PrimaryEmpty    = func() bool { return false }
 )
 
 func expectsWords(l Library) bool { return !l.Primary && l.Depth != "" && l.Depth != "names" }
@@ -191,6 +194,9 @@ func (r *Registry) Gap(l Library, words, meaning bool) *Omission {
 			return o("its folder, "+l.Missing+", is not there now; results are from its last pass", true)
 		}
 		return o("its folder, "+l.Missing+", is not there now", false)
+	}
+	if l.Empty != "" && l.Caps.Index {
+		return o("its folder, "+l.Empty+", is empty now; results are from its last pass", true)
 	}
 	if root := l.SourceRoot; root != "" && l.Site == "" && RootDenied(root) {
 		if l.Caps.Index {

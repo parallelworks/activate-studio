@@ -9,7 +9,7 @@ import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './
 import { reloadAppConfig, useAppConfig } from '../config'
 import { LibraryMark } from '../libraryLabel'
 import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
-import { AccessText, libraryAccess, missingFolderText } from './LibraryScope'
+import { AccessText, emptyFolderText, libraryAccess, missingFolderText } from './LibraryScope'
 import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { LibraryWriteChoice } from './LibraryWrite'
 import { REMOTE_INDEX } from '../libraryWords'
@@ -297,7 +297,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     readyHere.current = now
     // A folder gone or put back since the page loaded: the switcher, Details
     // and Status read the app's config, so it is read again.
-    if (r.libraries.some(l => { const c = cfg.libraries?.find(x => x.id === l.id); return c && (c.writable !== l.writable || c.missing !== l.missing) })) reloadAppConfig()
+    if (r.libraries.some(l => { const c = cfg.libraries?.find(x => x.id === l.id); return c && (c.writable !== l.writable || c.missing !== l.missing || c.empty !== l.empty) })) reloadAppConfig()
   }).catch(e => setLoadError(errText(e)))
   // The list reloads while a build runs; one toast stands for a failure
   // that repeats rather than stacking another each time.
@@ -492,7 +492,10 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       let state: Row['state']
       if (job) state = { tone: 'info', text: job.kind === 'delete' ? 'Deleting' : job.kind === 'move' ? 'Moving' : job.kind === 'build' ? 'Indexing' : 'Syncing', pulse: true, facts, notes }
       else if (p && !p.exists) state = { tone: 'error', text: 'Folder not found', facts, notes }
-      else if (indexed) {
+      else if (indexed && l.empty) {
+        state = { tone: 'warning', text: 'Folder empty', facts, notes }
+        notes.push(<span data-testid="library-empty">{emptyFolderText(l.empty, standalone ? 'Update index' : 'a new build of the index')}</span>)
+      } else if (indexed) {
         // Ready, as every other library that can be searched says.
         state = ix?.incomplete ? { tone: 'warning', text: 'Incomplete', facts, notes } : { tone: 'success', text: 'Ready', facts, notes }
         if (p?.files !== undefined) facts.push(plural(p.files, 'file'))
@@ -661,6 +664,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       // Its folder not there: said once, with what to do, in place of the
       // sync's own line for it.
       const notes: ReactNode[] = [l.missing ? <span data-testid="library-missing">{missingFolderText(l.missing)} Until then it is not synced, and search finds its files as they were.</span> : b.error,
+        l.empty && !l.missing && <span data-testid="library-empty">{emptyFolderText(l.empty)}</span>,
         l.unreadable && !l.missing && <span data-testid="library-unreadable">{searchedInPart(l.unreadable)}</span>,
         ...(l.overlap ?? []).map(o => <span key={o.library} data-testid="library-overlap">{o.text}</span>),
         ...buildNotes(l.id, b, loadLibs)].filter(Boolean)
@@ -677,6 +681,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
           : b.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
           : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
           : l.missing ? { tone: 'error', text: 'Folder not found', facts, notes }
+          // Nothing at all in its folder: its index kept, and said, not as an error.
+          : l.empty && l.caps.index ? { tone: 'warning', text: 'Folder empty', facts, notes }
           // Its index was removed outside the Studio: search names it as left out.
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
           : b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }

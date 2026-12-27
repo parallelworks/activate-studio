@@ -646,6 +646,26 @@ Once the folder is back, the listing looks again each time it is read, so
 `missing` goes and the sync's line is no longer shown, before the next sync
 runs.
 
+*Its folder empty:* a sync that finds nothing at all in the folder, while
+the index holds files, changes nothing (`index.EmptyNow`, `index.IndexHolds`).
+A mount point whose drive is not connected, or not mounted yet, looks so,
+and an index with meaning can take hours to make. Nothing at all is no file
+but what a file manager leaves (`finderFiles`: `.DS_Store`, `.localized`,
+`desktop.ini`, `Thumbs.db`) in folders the scan lists; folders it passes
+over (the skip list) and folders with no files, such as `lost+found`, do
+not count. The library carries `empty`, the folder (`build.folderEmpty`
+for a library built here, `Indexer.FolderEmpty` for the main one), and the
+card and Status say **Folder empty**, not as an error, with "The index is
+kept as it was; Rebuild empties it." Search says "its folder, X, is empty
+now; results are from its last pass". The sync state is not written, so
+once the files are back the next sync finds them as they were and indexes
+again only what changed; the line goes. A Rebuild (Update index for the
+main library) builds from the folder as it is, and so empties the index. A
+folder empty from the start has an index that holds no file, and a delete
+in the Studio is followed as a write (`syncIn` with a region), so neither
+shows the line; a delete of the last file outside the Studio shows it till
+Rebuild. A main folder not there at all is kept too, with no line yet.
+
 *Details:* on a Studio that signs no one in, `GET /api/kb/details` of any
 file or folder in such a library carries `folder`, the library's folder,
 which Details shows in place of its index, as for the main library.

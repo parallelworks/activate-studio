@@ -57,6 +57,10 @@ type LocalBuild struct {
 	// HasPending says whether the stored entry has the key.
 	Pending    *string `json:"pending"`
 	HasPending bool    `json:"-"`
+	// FolderEmpty: the last sync found nothing at all in the folder while
+	// the index held files, and kept the index as it was (index.EmptyNow),
+	// until a sync finds files again or Rebuild empties it.
+	FolderEmpty bool `json:"folderEmpty,omitempty"`
 	BuildNotes
 }
 
@@ -90,13 +94,16 @@ type localBuildJSON struct {
 	BuiltAt   *string `json:"builtAt"`
 	Files     *int64  `json:"files"`
 	Dirs      *int64  `json:"dirs"`
+	// FolderEmpty is after them, and left out where false: entries from
+	// before it are written as they were.
+	FolderEmpty bool `json:"folderEmpty,omitempty"`
 	BuildNotes
 }
 
 // MarshalJSON writes the keys in the order Node's entries have them, with
 // pending last and only where the entry has it.
 func (b LocalBuild) MarshalJSON() ([]byte, error) {
-	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.BuildNotes})
+	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.FolderEmpty, b.BuildNotes})
 	if err != nil || !(b.HasPending || b.Pending != nil) {
 		return base, err
 	}
@@ -115,7 +122,7 @@ func (b *LocalBuild) UnmarshalJSON(data []byte) error {
 	}
 	var keys map[string]json.RawMessage
 	json.Unmarshal(data, &keys)
-	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, BuildNotes: j.BuildNotes}
+	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, FolderEmpty: j.FolderEmpty, BuildNotes: j.BuildNotes}
 	if raw, ok := keys["pending"]; ok {
 		b.HasPending = true
 		var s *string
@@ -369,6 +376,10 @@ type Library struct {
 	// computer, where it is not there now (moved, renamed or deleted, or on
 	// a drive that is not connected); "" where it is.
 	Missing string
+	// Empty is the folder of a library built here, or the main folder,
+	// where the last sync found nothing at all in it and kept the index as
+	// it was (index.EmptyNow); "" otherwise.
+	Empty string
 	// Space: written as the viewer (their own space, or a folder shared
 	// with them for writing).
 	Space bool
@@ -477,6 +488,10 @@ type PublicLibrary struct {
 	// there any more: its sync waits, and nothing in it is written, until it
 	// is put back or the library is removed.
 	Missing string `json:"missing,omitempty"`
+	// Empty is the library's folder where the last sync found nothing at
+	// all in it, most likely a drive not connected: the index is kept as
+	// it was until the folder has files again, or Rebuild empties it.
+	Empty string `json:"empty,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -494,7 +509,7 @@ func Public(l Library) PublicLibrary {
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
 		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,
-		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing}
+		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing, Empty: l.Empty}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.

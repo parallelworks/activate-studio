@@ -19,7 +19,7 @@ import { keepMissing } from '../steady'
 import type { MachineRef } from '../machines'
 import { MachineLabel } from './MachineLabel'
 import { libraryMark } from '../libraryLabel'
-import { missingFolderText } from './LibraryScope'
+import { emptyFolderText, missingFolderText } from './LibraryScope'
 import { useShownSessionTokens } from '../pwcode/session/tokenCounts'
 import { SessionTokensBody, tokensSummary } from '../pwcode/session/SessionTokens'
 
@@ -156,7 +156,7 @@ export function freshLibraries(cfg: PublicLibrary[], live: PublicLibrary[] | nul
   const byId = new Map(live.map(l => [l.id, l]))
   return cfg.map(l => {
     const n = byId.get(l.id)
-    return n ? { ...l, caps: n.caps, writable: n.writable, access: n.access, writeChoice: n.writeChoice, missing: n.missing } : l
+    return n ? { ...l, caps: n.caps, writable: n.writable, access: n.access, writeChoice: n.writeChoice, missing: n.missing, empty: n.empty } : l
   })
 }
 
@@ -186,10 +186,10 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
       // The mark its name carries everywhere else (libraryLabel.tsx).
       kind: l.primary && !signIn ? 'on this computer' : mark ? (mark.kind === 'on' ? `on ${mark.machine.name}` : mark.kind) : l.writable ? 'read and write' : 'read only',
       ...(!l.primary && mark?.kind === 'on' ? { machine: mark.machine } : {}),
-      state: st && !st.available ? 'unavailable' : indexed ? 'indexed' : 'not indexed',
-      tone: st && !st.available ? 'warning' : indexed ? 'success' : 'muted', pulse: false,
+      state: st && !st.available ? 'unavailable' : indexed && l.empty ? 'folder empty' : indexed ? 'indexed' : 'not indexed',
+      tone: st && !st.available ? 'warning' : indexed && l.empty ? 'warning' : indexed ? 'success' : 'muted', pulse: false,
       count: n != null ? plural(n, 'file') : null,
-      note: st && !st.available ? st.error ?? null : null,
+      note: st && !st.available ? st.error ?? null : indexed && l.empty ? emptyFolderText(l.empty, !l.primary ? 'Rebuild' : signIn ? 'a new build of the index' : 'Update index') : null,
     })
   }
   for (const u of userLibs ?? []) {
@@ -207,10 +207,13 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
 
 export function librariesSummary(lines: LibLine[], idx: IndexStatus | null): Summary {
   const failed = lines.filter(l => l.tone === 'error').length
-  const unavailable = lines.filter(l => l.tone === 'warning').length
+  // A library whose folder was found empty is searched as it was indexed.
+  const empty = lines.filter(l => l.state === 'folder empty').length
+  const unavailable = lines.filter(l => l.tone === 'warning' && l.state !== 'folder empty').length
   const building = lines.filter(l => l.pulse).length
   if (failed) return { text: `${failed} failed`, tone: 'error' }
   if (unavailable) return { text: `${unavailable} unavailable`, tone: 'warning' }
+  if (empty) return { text: empty === 1 ? '1 folder empty' : `${empty} folders empty`, tone: 'warning' }
   if (idx?.running) return { text: indexSummary(idx).text.replace(/^Indexing/, 'indexing'), tone: 'info', pulse: true }
   if (idx?.lastError) return { text: 'sync failed', tone: 'error' }
   if (building) return { text: `${building} building`, tone: 'info', pulse: true }

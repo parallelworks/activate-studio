@@ -1283,6 +1283,8 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		}
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) {
 			lb.State, lb.Error, lb.BuiltAt, lb.Files, lb.Dirs = "ready", nil, &c.builtAt, &c.files, &c.dirs
+			// Built of the folder as it is: an empty one makes an empty index.
+			lb.FolderEmpty = false
 		})
 		b.remapAfterMeaning(id, s, 5*time.Second)
 		b.extChanged(id)
@@ -1533,6 +1535,21 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 		sc = b.scanRegion(id, *d.SourceRoot, *saved, ct, *rg)
 	} else {
 		sc = b.scan(id, *d.SourceRoot)
+	}
+	// Nothing at all in the folder, where its index holds files, is most
+	// likely a drive not connected: nothing of the index is taken for
+	// removed, and the card says so till a sync finds files again (with
+	// nothing indexed again that did not change) or Rebuild empties it. A
+	// write the Studio made itself (rg) is followed as it is.
+	empty := rg == nil && index.EmptyNow(sc) && index.IndexHolds(d.IndexRoot)
+	if rg == nil && empty != d.Build.FolderEmpty {
+		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.FolderEmpty = empty })
+		if empty {
+			b.logLib(id, fmt.Sprintf("library %s: its folder %s is empty now; its index is kept as it was until it has files again or is rebuilt", b.libName(id), *d.SourceRoot))
+		}
+	}
+	if empty {
+		return []string{}, nil
 	}
 	index.OpenIndex(d.IndexRoot, sc.Locked)
 	scan := stateOf(sc)

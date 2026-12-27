@@ -42,6 +42,9 @@ type Scan struct {
 	Ino map[string]uint64
 	// Files is how many files each folder holds directly.
 	Files map[string]int
+	// Held is how many of those are not a file manager's own
+	// (finderFiles). A scan of one folder alone (ScanOne) has none.
+	Held  map[string]int
 	Order []string
 	// Denied are the folders that could not be listed for want of
 	// permission.
@@ -49,10 +52,11 @@ type Scan struct {
 	Locked []Locked
 }
 
-// finderFiles are the files Finder writes in a folder it shows. Their times
-// do not move their folder's: opening a folder in Finder is no change to
-// its files, and would have the next sync read it again.
-var finderFiles = map[string]bool{".DS_Store": true, ".localized": true}
+// finderFiles are the files Finder, and Windows Explorer, write in a folder
+// they show. Their times do not move their folder's: opening a folder in a
+// file manager is no change to its files, and would have the next sync read
+// it again. Nor do they keep a folder from being empty (EmptyNow).
+var finderFiles = map[string]bool{".DS_Store": true, ".localized": true, "desktop.ini": true, "Thumbs.db": true}
 
 // ScanLatest is dirScan.ts's scanLatestDetail over what gufi_dir2index
 // indexes: the folders the skip file names (and the defaults skipfile.Set
@@ -98,6 +102,7 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 		ctime  int64
 		ino    uint64
 		files  int
+		held   int
 		locked *Locked
 		kids   []*folder
 	}
@@ -149,6 +154,9 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 				continue
 			}
 			files = append(files, e.Name())
+			if !finderFiles[e.Name()] {
+				f.held++
+			}
 		}
 		f.files = len(files)
 		if alone {
@@ -186,6 +194,9 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 		return f
 	}
 	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Files: map[string]int{}, Denied: []string{}}
+	if !alone {
+		s.Held = map[string]int{}
+	}
 	var add func(f *folder)
 	add = func(f *folder) {
 		if !f.listed {
@@ -201,6 +212,9 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 		s.Ctime[f.rel] = f.ctime
 		s.Ino[f.rel] = f.ino
 		s.Files[f.rel] = f.files
+		if s.Held != nil {
+			s.Held[f.rel] = f.held
+		}
 		s.Order = append(s.Order, f.rel)
 		for _, k := range f.kids {
 			add(k)

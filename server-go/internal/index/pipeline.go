@@ -2100,6 +2100,13 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 	if err := ix.ReconcileFolder(c.log); err != nil {
 		return err
 	}
+	if ix.library == "" {
+		// Built of the folder as it is: an empty one makes an empty index,
+		// which is no folder found empty (FolderEmpty).
+		ix.mu.Lock()
+		ix.folderEmpty = false
+		ix.mu.Unlock()
+	}
 	snapshot, snapScan := ix.sweepSnapshot()
 	live := exists(filepath.Join(dest, "db.db"))
 	// An index that takes its source's permissions is put in place once it

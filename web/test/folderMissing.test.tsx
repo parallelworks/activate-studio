@@ -4,7 +4,7 @@ import { setLibrary, type PublicLibrary } from '../src/api'
 import type { AppConfig } from '../src/config'
 import { reloadPanelState } from '../src/panelState'
 import { selectLibraryEntry } from '../src/components/LibraryDetails'
-import { freshLibraries, libraryLines, resetStatusPanelForTests, StatusPanel } from '../src/components/StatusPanel'
+import { freshLibraries, librariesSummary, libraryLines, resetStatusPanelForTests, StatusPanel } from '../src/components/StatusPanel'
 import { libraryAccess, readOnlyHint } from '../src/components/LibraryScope'
 
 // A library of a folder on this computer whose folder was moved, renamed or
@@ -25,6 +25,18 @@ describe('Status', () => {
   it('says the folder is not found, with the folder, and what to do; no count and never writable', () => {
     const [line] = libraryLines([GONE], null, { libraries: [{ id: 'inner', label: 'inner', site: null, writable: false, available: true, files: 102 }] } as never)
     expect(line).toMatchObject({ kind: '/home/u/notes/inner', state: 'folder not found', tone: 'warning', count: null, note: SAID })
+  })
+  it('a folder found empty: indexed and counted as its index is, in amber, with the folder and what to do', () => {
+    const empty = { ...INNER, empty: '/home/u/notes/inner' }
+    expect(freshLibraries([INNER], [empty])[0].empty).toBe('/home/u/notes/inner')
+    const [line] = libraryLines([empty], null, { libraries: [{ id: 'inner', label: 'inner', site: null, writable: true, available: true, files: 102 }] } as never)
+    expect(line).toMatchObject({ kind: 'read and write', state: 'folder empty', tone: 'warning', count: '102 files',
+      note: 'Its folder, /home/u/notes/inner, is empty now. If it is on a drive that is not connected, connect it. The index is kept as it was; Rebuild empties it.' })
+  })
+  it('a folder found empty is not called unavailable in the heading', () => {
+    const lines = libraryLines([INNER, { ...INNER, id: 'b', label: 'b', empty: '/home/u/b' }, { ...INNER, id: 'c', label: 'c', empty: '/home/u/c' }], null, null)
+    expect(librariesSummary(lines, null)).toEqual({ text: '2 folders empty', tone: 'warning' })
+    expect(librariesSummary([...lines, ...libraryLines([GONE], null, null)], null)).toEqual({ text: '1 unavailable', tone: 'warning' })
   })
   it('a folder there is counted as before', () => {
     const [line] = libraryLines([INNER], null, { libraries: [{ id: 'inner', label: 'inner', site: null, writable: true, available: true, files: 102 }] } as never)

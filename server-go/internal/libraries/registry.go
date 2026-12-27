@@ -992,9 +992,13 @@ func (r *Registry) primaryLibrary(label string) Library {
 	} else {
 		c = Caps{}
 	}
-	return Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
+	l := Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
 		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a),
 		ExtText: c.ExtTextOnly, ExtVectorsOnly: c.ExtVectorsOnly}
+	if PrimaryEmpty() {
+		l.Empty = r.o.KBRoot
+	}
+	return l
 }
 
 func (r *Registry) formatOf(a string) *FormatRecord {
@@ -1030,6 +1034,8 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 		// A copy's folder is the Studio's own, made again by its next look.
 		if l.SourceRoot != "" && d.CopyOf == nil && d.Bucket == nil && Gone(l.SourceRoot) {
 			l.Missing = l.SourceRoot
+		} else if d.Build.FolderEmpty && l.SourceRoot != "" {
+			l.Empty = l.SourceRoot
 		}
 	}
 	if l.WriteChoice = r.writeChoice(d, pinned); l.WriteChoice != nil && l.WriteChoice.On && l.WriteChoice.Why == "" {

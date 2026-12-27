@@ -560,6 +560,31 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	if ctx.Err() != nil {
 		return []string{}
 	}
+	// A main folder not there now, or with nothing at all in it, is most
+	// likely a drive not connected, or not mounted yet: nothing of the
+	// index is taken for removed (EmptyNow). One the Studio may not list
+	// is Denied, and kept below.
+	if _, listed := scan.Latest[""]; !listed && !slices.Contains(scan.Denied, "") {
+		log("sweep: " + ix.P.KBRoot + " is not there now; the index is kept as it was")
+		ix.mu.Lock()
+		ix.status.LastChanges = []string{}
+		ix.mu.Unlock()
+		return []string{}
+	}
+	empty := EmptyNow(scan) && IndexHolds(ix.P.GufiIndex)
+	ix.mu.Lock()
+	was := ix.folderEmpty
+	ix.folderEmpty = empty
+	if empty {
+		ix.status.LastChanges = []string{}
+	}
+	ix.mu.Unlock()
+	if empty {
+		if !was {
+			log("sweep: " + ix.P.KBRoot + " is empty now; the index is kept as it was until it has files again or is rebuilt")
+		}
+		return []string{}
+	}
 	rootChanged := false
 	var changed []string
 	for _, rel := range scan.Order {

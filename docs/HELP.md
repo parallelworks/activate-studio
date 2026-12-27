@@ -745,6 +745,10 @@ A folder that is in a library already, such as the main one, says so before you 
 
 If the folder is moved, renamed or deleted, or its drive is not connected, its card, **Details** and **Status** say **Folder not found**, with the folder. Put it back or connect the drive, or remove the library. Until then it is not synced, nothing is written in it, and search finds its files as they were.
 
+If a sync finds the folder with nothing in it, its card and **Status** say **Folder empty**. That is most often a drive that is not connected, so the index is kept and search finds the files as they were. Once the files are back, the next sync goes on by itself.
+
+If you emptied the folder yourself, **Rebuild** empties the index. The main library does the same, with **Update index**.
+
 ### An index that is already built
 
 **Connect an existing index**, under the place and folder, connects an index built elsewhere. The Studio searches it and changes neither it nor its files itself. On a remote computer, Transfers can still copy files there, where your account can write.

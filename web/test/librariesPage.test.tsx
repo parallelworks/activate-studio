@@ -1304,6 +1304,26 @@ describe('a library whose folder or index is gone', () => {
     expect(row.textContent.split('is not there now').length - 1).toBe(1)
   })
 
+  it('a folder found empty: the folder and what to do, once, not as an error, and Rebuild', async () => {
+    await renderPage(server({ libs: [PRIMARY, { ...READY_HERE, empty: '/home/u/papers' }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    const badge = within(row).getByText('Folder empty')
+    expect(badge.closest('[class*="warning"]')).not.toBeNull()
+    expect(badge.closest('[class*="error"]')).toBeNull()
+    expect(within(row).getByTestId('library-empty')).toHaveTextContent('Its folder, /home/u/papers, is empty now. If it is on a drive that is not connected, connect it. The index is kept as it was; Rebuild empties it.')
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeEnabled()
+    expect(row.textContent.split('is empty now').length - 1).toBe(1)
+  })
+
+  it('the main folder found empty: said on its card, not as an error', async () => {
+    await renderPage(server({ libs: [{ ...PRIMARY, empty: '/home/u/Notes' }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    const badge = within(main).getByText('Folder empty')
+    expect(badge.closest('[class*="error"]')).toBeNull()
+    expect(within(main).getByTestId('library-empty')).toHaveTextContent(/^Its folder, \/home\/u\/Notes, is empty now\. If it is on a drive that is not connected, connect it\. The index is kept as it was; .+ empties it\.$/)
+    expect(within(rowOf('Papers')).queryByTestId('library-empty')).toBeNull()
+  })
+
   it('a folder it could not read, as Search says it, and the libraries its folder is in', async () => {
     const lib = { ...READY_HERE, unreadable: 'a folder could not be read (permission denied reading /home/u/papers/locked)',
       overlap: [{ library: 'kb', label: 'Notes', path: 'papers', in: true, text: 'This folder is in Notes already, where you can change its files.' }] }
