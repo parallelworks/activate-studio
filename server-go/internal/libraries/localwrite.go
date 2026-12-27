@@ -1,6 +1,11 @@
 package libraries
 
 import (
+	"errors"
+	"io/fs"
+	"os"
+	"syscall"
+
 	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
 )
 
@@ -29,9 +34,31 @@ func LocalWriteOffered(d Def, pinned, authEnabled bool) bool {
 		d.Owner == "" && d.SourceRoot != nil && *d.SourceRoot != ""
 }
 
-// FolderWriteWhy is why the folder dir cannot be written here: an app's own
-// store, or a folder the account cannot write. "" where it can.
+// FolderGone is why a library whose folder is not there any more is read
+// only.
+const FolderGone = "Its folder is not there now: it was moved, renamed or deleted, or its drive is not connected."
+
+// Gone: dir is not a folder now, nothing being there, or a file. A folder
+// that cannot be looked at for another reason (permissions) is not gone.
+func Gone(dir string) bool {
+	st, err := os.Stat(dir)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	}
+	return !st.IsDir()
+}
+
+// NotAFolderAnyMore is what a build or a sync records of a library whose
+// folder root is not there (libapi).
+func NotAFolderAnyMore(root string) string { return root + " is not a folder any more" }
+
+// FolderWriteWhy is why the folder dir cannot be written here: not there
+// any more, an app's own store, or a folder the account cannot write. ""
+// where it can.
 func FolderWriteWhy(dir string) string {
+	if Gone(dir) {
+		return FolderGone
+	}
 	if why := appstore.Store(dir); why != "" {
 		return why
 	}

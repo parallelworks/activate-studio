@@ -166,10 +166,31 @@ func building(l Library) bool {
 	return l.Build != nil && (l.Build.State == "building" || l.Build.State == "updating")
 }
 
+// DeniedText is what search says of the folders the library id's last
+// pass could not read: "a folder could not be read (…)", "" for none.
+// Settings shows it on the library's card too.
+func (r *Registry) DeniedText(id string) string {
+	d := r.ReadDenied(id)
+	if d == nil || len(d.Folders) == 0 {
+		return ""
+	}
+	what := "a folder"
+	if n := len(d.Folders); n != 1 {
+		what = fmt.Sprintf("%d folders", n)
+	}
+	return what + " could not be read (" + DeniedReason(d.Folders[0]) + ")"
+}
+
 // Gap is libraryGap: what a library's state leaves out, nil for nothing.
 func (r *Registry) Gap(l Library, words, meaning bool) *Omission {
 	o := func(reason string, partial bool) *Omission {
 		return &Omission{ID: l.ID, Label: l.Label, Reason: reason, Partial: partial}
+	}
+	if l.Missing != "" {
+		if l.Caps.Index {
+			return o("its folder, "+l.Missing+", is not there now; results are from its last pass", true)
+		}
+		return o("its folder, "+l.Missing+", is not there now", false)
 	}
 	if root := l.SourceRoot; root != "" && l.Site == "" && RootDenied(root) {
 		if l.Caps.Index {
@@ -194,13 +215,8 @@ func (r *Registry) Gap(l Library, words, meaning bool) *Omission {
 		return o("index not found", false)
 	}
 	var reasons []string
-	if d := r.ReadDenied(l.ID); d != nil && len(d.Folders) > 0 {
-		n := len(d.Folders)
-		what := "a folder"
-		if n != 1 {
-			what = fmt.Sprintf("%d folders", n)
-		}
-		reasons = append(reasons, what+" could not be read ("+DeniedReason(d.Folders[0])+")")
+	if t := r.DeniedText(l.ID); t != "" {
+		reasons = append(reasons, t)
 	}
 	if g := FormatGap(l.Format); g != "" {
 		reasons = append(reasons, g)

@@ -128,8 +128,8 @@ describe('the label', () => {
     expect(images()[0]).toContain('google')
   })
   it('stands in a library\'s access and before a transfer\'s end', () => {
-    const { container } = render(<><p><AccessText text="Read/write (on labcluster)" machine={{ name: 'labcluster' }} /></p><em><TransferEnd location="cluster:labcluster">labcluster: /data</TransferEnd></em></>)
-    expect(container.querySelector('p')).toHaveTextContent('Read/write (on labcluster)')
+    const { container } = render(<><p><AccessText text="Read and write (on labcluster)" machine={{ name: 'labcluster' }} /></p><em><TransferEnd location="cluster:labcluster">labcluster: /data</TransferEnd></em></>)
+    expect(container.querySelector('p')).toHaveTextContent('Read and write (on labcluster)')
     expect(container.querySelectorAll('p .machine-label')).toHaveLength(1)
     expect(container.querySelector('em')).toHaveTextContent('labcluster: /data')
     expect(container.querySelectorAll('em .machine-glyph')).toHaveLength(1)

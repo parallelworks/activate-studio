@@ -102,6 +102,11 @@ export interface PublicLibrary {
    *  folder cannot be written now (then writable is false, whatever on
    *  says). Absent for every other library. */
   writeChoice?: WriteChoice
+  /** A library built here of a folder on this computer whose folder is not
+   *  there now (moved, renamed or deleted, or its drive not connected): the
+   *  folder. Its sync waits and nothing is written in it until it is put
+   *  back or the library is removed. */
+  missing?: string
 }
 /** PublicLibrary.writeChoice. */
 export interface WriteChoice { on: boolean; why?: string }
@@ -140,6 +145,12 @@ export interface SettingsLibrary extends PublicLibrary {
   /** Why the viewer may not remove it: one of the deployment's libraries on a
    *  Studio with sign-in, for someone who does not administer it. */
   removeWhy?: string
+  /** What search says of the folders its last pass could not read, as
+   *  "a folder could not be read (…)". */
+  unreadable?: string
+  /** A library of a folder on this computer: the other libraries here its
+   *  folder is in or holds, as Add a library said them. */
+  overlap?: LibraryOverlap[]
 }
 /** Where a bucket library's listing comes from, how often Studio lists it,
  *  and what the last listing found (POST /api/libraries/bucket). */
@@ -598,9 +609,12 @@ export interface EntryDetails {
   path: string
   name: string
   type: 'dir' | 'file'
-  library: { id: string; label: string; kind: string; site: string | null; writable: boolean }
+  library: { id: string; label: string; kind: string; site: string | null; writable: boolean
+    /** Its folder on this computer, where it is not there any more (PublicLibrary.missing). */
+    missing?: string }
   index: string | null
-  /** The main folder's own path, shown in place of its index. */
+  /** The library's own folder, for the main library or one built here of a
+   *  folder on this computer, shown in place of its index. */
   folder?: string
   fullText: boolean
   size: number

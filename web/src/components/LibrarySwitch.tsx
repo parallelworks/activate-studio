@@ -19,7 +19,7 @@ export function LibrarySwitch({ libraries }: { libraries: PublicLibrary[] }) {
   useEffect(() => onLibraryChange(setId), [])
   const known = id === ALL_LIBRARIES || libraries.some(l => l.id === id) ? id : (libraries[0]?.id ?? 'kb')
   if (libraries.length < 2) return null
-  // The access (Read/write, Read only, Shared, and the system a library is
+  // The access (Read and write, Read only, Shared, and the system a library is
   // on) is a line of its own under the name, in the list and on the button,
   // so neither is cut off in a narrow tree pane. The list also says who can
   // open each library; on the button that is its hint.

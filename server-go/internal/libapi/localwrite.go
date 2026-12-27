@@ -535,6 +535,9 @@ func (s *Service) wireLocalWrite() {
 func (b *builds) settleWrite(d *libraries.Def) counts {
 	search.InvalidateDbList()
 	search.InvalidateCounts()
+	// And the counts Status shows of this library (GET /api/kb/stats), kept
+	// ten minutes; the others' stay.
+	kb.ForgetCounts(d.IndexRoot)
 	var c counts
 	if st, err := b.s.Engine.TreeStats(b.ctx, d.IndexRoot, ""); err == nil {
 		c.files, c.dirs = int64(st.Files), int64(st.Dirs)
@@ -555,14 +558,21 @@ type writeCheck struct {
 }
 
 // overlap is a library here whose folder holds the folder, or is inside it.
-type overlap struct {
-	Library string `json:"library"`
-	Label   string `json:"label"`
-	// Path is the folder in that library, "" for its own folder; In is
-	// whether the folder is inside it (else it holds it).
-	Path string `json:"path"`
-	In   bool   `json:"in"`
-	Text string `json:"text"`
+type overlap = libraries.Overlap
+
+// withOverlap is v with the other libraries here its folder is in or
+// holds, for a library built here of a folder on this computer: its card
+// says them as Add a library did.
+func (s *Service) withOverlap(v libraries.SettingsLibrary) libraries.SettingsLibrary {
+	if v.Build == nil || v.Site != nil || v.SourceRoot == nil || *v.SourceRoot == "" || v.Bucket != nil || v.CopyOf != nil {
+		return v
+	}
+	for _, o := range s.overlaps(*v.SourceRoot) {
+		if o.Library != v.ID {
+			v.Overlap = append(v.Overlap, o)
+		}
+	}
+	return v
 }
 
 func (s *Service) checkWrite(src string, made bool) writeCheck {

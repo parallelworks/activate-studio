@@ -98,7 +98,7 @@ nothing is stored or migrated. It has four parts:
   read only, and `sharedFrom`, the account that shared a folder.
 
 The switcher, the scope pickers and Settings name a library by these:
-Read/write, Read only or Shared, then "(on" its system")".
+Read and write, Read only or Shared, then "(on" its system")".
 
 When a library is added the Studio probes it once and records what it
 found: whether it is a GUFI index, whether the Studio's full-text tables
@@ -175,7 +175,7 @@ on each entry's result.
 Settings, Indexing, Libraries is one list of every library the Studio searches, and
 one **Add a library** control. Each library is a card, laid out the same
 for every kind. Its head gives the library's name with its access as the
-Library switcher names it (Read/write, Read only or Shared, and the
+Library switcher names it (Read and write, Read only or Shared, and the
 computer it is on), its kind in plain words, its state with its counts and
 when it was last indexed, and at the right the action that keeps its
 index current (**Update index**, **Rebuild**, **List again**, **Check** or
@@ -605,6 +605,46 @@ Read only, and an index connected as it is are read only for transfers,
 with the reason in the location's `readOnly`, and can still be copied
 from. A plan is asked again when it is started and when it leaves the
 queue (docs/TRANSFERS.md, When a library is writable).
+
+*On its card:* `overlap`, the same list the folder check gives, less the
+library itself, so a library inside the main one says so there too; and
+`unreadable`, what search says of the folders its last pass could not
+read ("a folder could not be read (…)", `Registry.DeniedText`), shown as
+"Searched in part: …". The main library's card shows `unreadable` too.
+
+*Its folder not there:* where the folder was moved, renamed or deleted,
+or is on a drive or share that is not connected, the library carries `missing`, the folder, in the
+listing, the app's configuration and `GET /api/kb/details`. The card says
+**Folder not found** with the folder and what to do, in place of the
+sync's line, and offers no **Rebuild** (`POST /api/libraries/{id}/rebuild`
+answers 409, since a failed build would leave it failed and no sync would
+run once the folder was back). Details and Status say the same, and
+`writeChoice.why` is `libraries.FolderGone` ("Its folder is not there
+now…"), so it is read only; the card's Access says only "Read only, until
+its folder is back", since its line says why. A sync stops before it looks at the folder and records "… is not a
+folder any more" (`syncIn`), so nothing is taken for deleted, and search
+finds the files as they were, saying so ("Searched in part"). A copy
+library's folder is the Studio's own and is made again by its next look,
+so it never carries `missing`.
+Once the folder is back, the listing looks again each time it is read, so
+`missing` goes and the sync's line is no longer shown, before the next sync
+runs.
+
+*Details:* on a Studio that signs no one in, `GET /api/kb/details` of any
+file or folder in such a library carries `folder`, the library's folder,
+which Details shows in place of its index, as for the main library.
+
+*A write the file system refuses* (a folder in it made 555, say) answers
+403 "Permission denied: the account the Studio runs as cannot write in
+this folder." (`kb.localFiles`), where it said the account could not open
+it.
+
+*Counts:* the card's count is the one the last build, sync or write
+recorded (`build.files`, from `TreeStats`); Status's is `GET
+/api/kb/stats`, kept ten minutes. Each sync of a library built here, and
+each write it follows, drops what Status kept for that library alone
+(`kb.ForgetCounts` with its index root), so the two agree and no other
+library is counted again; a count begun before the drop is not kept.
 
 While it builds, the card shows the phase and its counts
 (`build.progress.current`): "Extracting text, 12 of 340 documents",

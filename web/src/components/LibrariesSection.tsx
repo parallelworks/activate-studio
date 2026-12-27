@@ -9,7 +9,7 @@ import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './
 import { reloadAppConfig, useAppConfig } from '../config'
 import { LibraryMark } from '../libraryLabel'
 import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
-import { AccessText, libraryAccess } from './LibraryScope'
+import { AccessText, libraryAccess, missingFolderText } from './LibraryScope'
 import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { LibraryWriteChoice } from './LibraryWrite'
 import { REMOTE_INDEX } from '../libraryWords'
@@ -295,6 +295,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     const now = new Set(r.libraries.filter(l => l.build && !isBuilding(l.build.state) && l.caps.index).map(l => l.id))
     if (readyHere.current && [...now].some(id => !readyHere.current!.has(id))) reloadAppConfig()
     readyHere.current = now
+    // A folder gone or put back since the page loaded: the switcher, Details
+    // and Status read the app's config, so it is read again.
+    if (r.libraries.some(l => { const c = cfg.libraries?.find(x => x.id === l.id); return c && (c.writable !== l.writable || c.missing !== l.missing) })) reloadAppConfig()
   }).catch(e => setLoadError(errText(e)))
   // The list reloads while a build runs; one toast stands for a failure
   // that repeats rather than stacking another each time.
@@ -503,6 +506,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       // index, and removing it here would take search away from everyone.
       if (!standalone) notes.push('On a Studio that signs people in, the deployment builds and deletes this index.')
       if (l.readOnlyWhy) notes.push(l.readOnlyWhy)
+      if (l.unreadable) notes.push(searchedInPart(l.unreadable))
       const canDelete = !!standalone && !!indexed && !ix?.running
       rows.push({
         key: l.id, name: l.label, kind: l.readOnlyWhy ? 'Main folder, read only for you' : 'Main folder', access: libraryAccess(l),
@@ -654,7 +658,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     if (l.build) {
       const b = l.build
       const facts: ReactNode[] = [counts(b.dirs, b.files), b.builtAt && `indexed ${when(b.builtAt)}`].filter(Boolean)
-      const notes: ReactNode[] = [b.error, ...buildNotes(l.id, b, loadLibs)].filter(Boolean)
+      // Its folder not there: said once, with what to do, in place of the
+      // sync's own line for it.
+      const notes: ReactNode[] = [l.missing ? <span data-testid="library-missing">{missingFolderText(l.missing)} Until then it is not synced, and search finds its files as they were.</span> : b.error,
+        l.unreadable && !l.missing && <span data-testid="library-unreadable">{searchedInPart(l.unreadable)}</span>,
+        ...(l.overlap ?? []).map(o => <span key={o.library} data-testid="library-overlap">{o.text}</span>),
+        ...buildNotes(l.id, b, loadLibs)].filter(Boolean)
       const busyHere = busy !== null || isBuilding(b.state)
       rows.push({
         key: l.id, name: l.label, kind: 'Index of a folder on this machine, kept in step with it', access: libraryAccess(l),
@@ -667,6 +676,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
         state: b.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
           : b.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
           : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
+          : l.missing ? { tone: 'error', text: 'Folder not found', facts, notes }
           // Its index was removed outside the Studio: search names it as left out.
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
           : b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
@@ -674,7 +684,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
         fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
-          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
+          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere || !!l.missing}
             onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)}>Rebuild</Button>
         ),
         more: [removeEntry(l.label, busyHere, b.managed, () => askRemove(l.label, b.managed
@@ -891,7 +901,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
           {rows.map(r => {
             // Its access, as the Library switcher names it.
             const listed = cfg.libraries?.find(x => x.id === r.key)
-            const access = listed ? libraryAccess(listed) : r.access
+            // The card's own listing first: the app's config may be older.
+            const fresh = libs.find(x => x.id === r.key)
+            const access = fresh ? libraryAccess(fresh) : listed ? libraryAccess(listed) : r.access
             const machine = r.machine ?? (listed ? libraryMachine(listed) : null)
             const details = r.details.filter((d): d is Detail => !!d)
             // Its name as the person sees it, renamed in place by the pencil
@@ -1035,6 +1047,10 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     </>
   )
 }
+
+/** A card's line for the folders its last pass could not read, as Search
+ *  says it (SettingsLibrary.unreadable). */
+const searchedInPart = (what: string) => `Searched in part: ${what}.`
 
 /** What an index with no files reachable from here can be searched by. */
 /** Whether search by meaning reads a library: the Studio's own vectors, or

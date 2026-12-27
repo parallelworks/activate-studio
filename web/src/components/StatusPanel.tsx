@@ -19,6 +19,7 @@ import { keepMissing } from '../steady'
 import type { MachineRef } from '../machines'
 import { MachineLabel } from './MachineLabel'
 import { libraryMark } from '../libraryLabel'
+import { missingFolderText } from './LibraryScope'
 import { useShownSessionTokens } from '../pwcode/session/tokenCounts'
 import { SessionTokensBody, tokensSummary } from '../pwcode/session/SessionTokens'
 
@@ -147,12 +148,16 @@ export interface LibLine { id: string; label: string; kind: string; state: strin
  *  the main library's index as the index status says now (the footer's
  *  source); the app's config, read when the page loaded, may predate a
  *  build that finished since. */
-/** The config's libraries, each with its capabilities as the live list
- *  has them. Which libraries are listed stays the config's. */
+/** The config's libraries, each with its capabilities, what may be done in
+ *  it and whether its folder is there as the live list has them. Which
+ *  libraries are listed stays the config's. */
 export function freshLibraries(cfg: PublicLibrary[], live: PublicLibrary[] | null): PublicLibrary[] {
   if (!live) return cfg
   const byId = new Map(live.map(l => [l.id, l]))
-  return cfg.map(l => { const n = byId.get(l.id); return n ? { ...l, caps: n.caps } : l })
+  return cfg.map(l => {
+    const n = byId.get(l.id)
+    return n ? { ...l, caps: n.caps, writable: n.writable, access: n.access, writeChoice: n.writeChoice, missing: n.missing } : l
+  })
 }
 
 /** `signIn`: the main library is the one people share; without it, the
@@ -170,10 +175,16 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
     const n = counted(l.id)
     const indexed = l.primary && mainIndexed !== undefined ? mainIndexed : l.caps.index
     const mark = libraryMark(l, signIn)
+    // Its folder on this computer is not there any more: the folder, and
+    // what to do, as the card and Details say it.
+    if (l.missing) {
+      lines.push({ id: l.id, label: l.label, kind: l.missing, state: 'folder not found', tone: 'warning', pulse: false, count: null, note: missingFolderText(l.missing) })
+      continue
+    }
     lines.push({
       id: l.id, label: l.label,
       // The mark its name carries everywhere else (libraryLabel.tsx).
-      kind: l.primary && !signIn ? 'on this computer' : mark ? (mark.kind === 'on' ? `on ${mark.machine.name}` : mark.kind) : l.writable ? 'writable' : 'read only',
+      kind: l.primary && !signIn ? 'on this computer' : mark ? (mark.kind === 'on' ? `on ${mark.machine.name}` : mark.kind) : l.writable ? 'read and write' : 'read only',
       ...(!l.primary && mark?.kind === 'on' ? { machine: mark.machine } : {}),
       state: st && !st.available ? 'unavailable' : indexed ? 'indexed' : 'not indexed',
       tone: st && !st.available ? 'warning' : indexed ? 'success' : 'muted', pulse: false,

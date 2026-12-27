@@ -148,6 +148,16 @@ func (l localFiles) abs(f *Files, rel string) (string, error) {
 	return abs, nil
 }
 
+// cannotWrite is err, where the file system refused a write: that the
+// account cannot write in the folder, where a bare refusal would say it
+// cannot open it (apierr.PermissionMessage).
+func cannotWrite(err error) error {
+	if err != nil && errors.Is(err, fs.ErrPermission) {
+		return Error(403, "Permission denied: the account the Studio runs as cannot write in this folder.")
+	}
+	return err
+}
+
 // ownFolder refuses the library's own folder, which is never renamed,
 // moved or deleted.
 const ownFolder = "This is the library's own folder, which Studio does not rename, move or delete."
@@ -248,7 +258,8 @@ func (l localFiles) List(r *http.Request, lib Library, rel string) ([]Entry, err
 	return ListDir(trimSlashes(rel), f.Roots.KBRoot, false)
 }
 
-func (l localFiles) Mkdir(r *http.Request, lib Library, rel string) error {
+func (l localFiles) Mkdir(r *http.Request, lib Library, rel string) (err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return err
@@ -260,7 +271,8 @@ func (l localFiles) Mkdir(r *http.Request, lib Library, rel string) error {
 	return err
 }
 
-func (l localFiles) Put(r *http.Request, lib Library, rel string, src io.Reader, max int64) error {
+func (l localFiles) Put(r *http.Request, lib Library, rel string, src io.Reader, max int64) (err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return err
@@ -297,7 +309,8 @@ func (l localFiles) partsDir(f *Files, dir string) (string, error) {
 	return dir, nil
 }
 
-func (l localFiles) StartParts(r *http.Request, lib Library, rel string, size, need int64) (string, error) {
+func (l localFiles) StartParts(r *http.Request, lib Library, rel string, size, need int64) (_ string, err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return "", err
@@ -337,7 +350,8 @@ func (l localFiles) StartParts(r *http.Request, lib Library, rel string, size, n
 	return dir, err
 }
 
-func (l localFiles) WritePart(r *http.Request, lib Library, dir string, off, n int64, src io.Reader) error {
+func (l localFiles) WritePart(r *http.Request, lib Library, dir string, off, n int64, src io.Reader) (err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return err
@@ -361,7 +375,8 @@ func (l localFiles) WritePart(r *http.Request, lib Library, dir string, off, n i
 	})
 }
 
-func (l localFiles) LandParts(r *http.Request, lib Library, dir, rel string, size int64) error {
+func (l localFiles) LandParts(r *http.Request, lib Library, dir, rel string, size int64) (err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return err
@@ -407,7 +422,8 @@ func (l localFiles) DropParts(r *http.Request, lib Library, dir string) error {
 	return nil
 }
 
-func (l localFiles) Rename(r *http.Request, lib Library, rel, name string) (string, error) {
+func (l localFiles) Rename(r *http.Request, lib Library, rel, name string) (_ string, err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return "", err
@@ -428,7 +444,8 @@ func (l localFiles) Rename(r *http.Request, lib Library, rel, name string) (stri
 	return o.Moved[0].To, nil
 }
 
-func (l localFiles) Move(r *http.Request, lib Library, rels []string, dest string) ([]Moved, []Skipped, error) {
+func (l localFiles) Move(r *http.Request, lib Library, rels []string, dest string) (_ []Moved, _ []Skipped, err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return nil, nil, err
@@ -457,7 +474,8 @@ func (l localFiles) Move(r *http.Request, lib Library, rels []string, dest strin
 	return o.Moved, append(skipped, o.Skipped...), nil
 }
 
-func (l localFiles) Copy(r *http.Request, lib Library, rels []string, dest string) ([]Moved, []Skipped, error) {
+func (l localFiles) Copy(r *http.Request, lib Library, rels []string, dest string) (_ []Moved, _ []Skipped, err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return nil, nil, err
@@ -485,7 +503,8 @@ func movedPaths(ms []Moved, from bool) []string {
 	return out
 }
 
-func (l localFiles) Delete(r *http.Request, lib Library, rels []string) ([]string, []Skipped, error) {
+func (l localFiles) Delete(r *http.Request, lib Library, rels []string) (_ []string, _ []Skipped, err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return nil, nil, err
@@ -568,7 +587,8 @@ func (l localFiles) OpenText(r *http.Request, lib Library, rel string, max int) 
 	return readLocalText(f.Roots.KBRoot, rel)
 }
 
-func (l localFiles) CreateText(r *http.Request, lib Library, rel string, data []byte) error {
+func (l localFiles) CreateText(r *http.Request, lib Library, rel string, data []byte) (err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return err
@@ -582,7 +602,8 @@ func (l localFiles) CreateText(r *http.Request, lib Library, rel string, data []
 	return createLocalText(f.Roots.KBRoot, rel, data)
 }
 
-func (l localFiles) SaveText(r *http.Request, lib Library, rel string, data []byte, base string) error {
+func (l localFiles) SaveText(r *http.Request, lib Library, rel string, data []byte, base string) (err error) {
+	defer func() { err = cannotWrite(err) }()
 	f, err := l.files(lib)
 	if err != nil {
 		return err
