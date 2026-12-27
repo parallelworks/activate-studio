@@ -27,7 +27,7 @@ Each check prints `PASS` or `FAIL` and is marked **new** (what installing piko f
 | File | What it is |
 |---|---|
 | `run.sh` | Makes the run's CA, certificates, model token, sign-in keys and releases. Builds the image and the network, then runs each case in a container of its own. |
-| `Dockerfile`, `start` | ubuntu:24.04 with bash, zsh and fish. `start` makes the accounts, trusts the run's CA, starts the stand-ins as the user `stand`, and runs the Studio as the case's person on port 7700. |
+| `Dockerfile`, `start` | ubuntu:24.04 with bash, zsh and fish. `start` takes away the container's mark (`/.dockerenv`, since the Studio turns piko off in a container), makes the accounts, trusts the run's CA, starts the stand-ins as the user `stand`, and runs the Studio as the case's person on port 7700. |
 | `platform.py` | The stand-in platform at `https://platform.bed:8443`: settings, deployment, the CLI manifest and file, OpenID discovery (`oidc.json`) and a device-code issuer. Its mode is read from `/run/bed/platform-mode` on each request: a release, and a fault of wrong-digest, wrong-signature, no-manifest, half, slow, redirect, 404 or down. |
 | `versions.py` | The release served and the stand-ins' versions, from the platform's manifest and `pikoinstall.Oldest`. |
 | `mkreleases.py` | The release as the platform served it, checked against the release key, and the stand-ins, signed by a key made for the run. |

@@ -136,9 +136,17 @@ async function installFromMenu(page, primary) {
   }
   if (!check('the dialog opens', await dialog(page).waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) return false
   const t = await dialog(page).innerText()
-  check('the dialog says the version, the size, where from and where to', /8\.3\.0|8\.4\.0/.test(t) && /\d\s*(bytes|B|KB|MB)\b/.test(t) && /platform\.bed/.test(t) && /\.local\/bin/.test(t), t.slice(0, 300))
-  check('the dialog has "Install it yourself" and Details, folded', /Install it yourself/.test(t) && /Details/.test(t), t.slice(0, 300))
+  // The release the bed serves (run.sh's PW_BASE, from the platform's).
+  const version = (process.env.PW_BASE || '').replace(/^v/, '')
+  check('the dialog says the version, the size and where from', (version ? t.includes(version) : /\d+\.\d+\.\d+/.test(t)) && /\d\s*(bytes|B|KB|MB)\b/.test(t) && /platform\.bed/.test(t), t.slice(0, 300))
   await shot(page, 'dialog')
+  // Where it goes, and the command to install it yourself, are under
+  // Details, folded.
+  const folded = /Details/.test(t) && !/What it installs/.test(t)
+  await dialog(page).getByRole('button', { name: 'Details' }).first().click().catch(() => {})
+  await dialog(page).getByText('What it installs').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+  const d = await dialog(page).innerText()
+  check('Details, folded, says where it goes and has "Install it yourself"', folded && /\.local\/bin/.test(d) && /Install it yourself/.test(d), d.slice(-500))
   let go = dialog(page).getByRole('button', { name: primary }).first()
   if (!check(`its primary button is "${primary}"`, await go.isVisible().catch(() => false), t.slice(-200))) {
     // So that the install's own checks still run: plain Install.
@@ -157,7 +165,7 @@ const steps = {
     try {
       await chatPage(page)
       await page.locator('.chat-canvas textarea').first().fill(TASK).catch(() => {})
-      const f = await installFromMenu(page, /Install and use models\.bed/)
+      const f = await installFromMenu(page, /Install and use my endpoint/)
       if (!f) return
       check('its steps go download, verify, install, then done', f.end === 'done' && ['download', 'verify', 'install'].every(p => f.seen.includes(p)), JSON.stringify(f))
       await dialog(page).getByRole('button', { name: 'Done' }).click().catch(() => {})

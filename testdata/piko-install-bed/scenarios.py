@@ -235,12 +235,24 @@ def token_nowhere(watch, extra_text=""):
     check("the token is in no address the page asked for", TOKEN not in seen, "", "main")
 
 
+def own_shell():
+    """The case's person's login shell (bash, zsh, fish...), as the Studio reads it."""
+    code, out = sh(f"getent passwd {RUNNER} | cut -d: -f7")
+    return os.path.basename(out.strip())
+
+
+# Each shell's start file, where the Studio writes its PATH line for a person
+# whose login shell it is: that file alone.
+SHELL_FILES = {"bash": ".bashrc", "zsh": ".zshrc"}
+
+
 def login_shells():
-    for shell, cmd in (("zsh", "zsh -l -i -c"), ("bash", "bash -l -i -c"), ("fish", "fish -l -i -c")):
-        code, out = sh(f"{cmd} 'command -v pw; command -v piko; piko inference-servers list' 2>&1 </dev/null", user=RUNNER)
-        lines = out.strip().splitlines()
-        check(f"a new {shell} login shell finds pw and piko in ~/.local/bin", f"{HOME}/.local/bin/pw" in lines and f"{HOME}/.local/bin/piko" in lines, out[-300:])
-        check(f"piko in a new {shell} login shell lists the endpoint's model", "bed-coder" in out, out[-300:])
+    """A new login shell of the person's own finds pw and piko, and piko lists the endpoint's model."""
+    shell = own_shell()
+    code, out = sh(f"{shell} -l -i -c 'command -v pw; command -v piko; piko inference-servers list' 2>&1 </dev/null", user=RUNNER)
+    lines = out.strip().splitlines()
+    check(f"a new {shell} login shell finds pw and piko in ~/.local/bin", f"{HOME}/.local/bin/pw" in lines and f"{HOME}/.local/bin/piko" in lines, out[-300:])
+    check(f"piko in a new {shell} login shell lists the endpoint's model", "bed-coder" in out, out[-300:])
 
 
 def served_sha256():
@@ -286,8 +298,12 @@ def endpoint_in_piko(expect_name=None):
 def path_lines(present=True, removed=True):
     code, out = sh(f"grep -c -F -- {shlex.quote(MARKER)} {HOME}/.bashrc {HOME}/.zshrc 2>/dev/null; test -f {HOME}/{FISH_FILE} && echo fish-file", user=RUNNER)
     if present:
-        check("the PATH line is in ~/.bashrc and ~/.zshrc, marked", f"{HOME}/.bashrc:1" in out and f"{HOME}/.zshrc:1" in out, out)
-        check(f"fish has ~/{FISH_FILE}", "fish-file" in out, out)
+        shell = own_shell()
+        own = SHELL_FILES.get(shell, FISH_FILE if shell == "fish" else "")
+        others = [f for f in list(SHELL_FILES.values()) + [FISH_FILE] if f != own]
+        has = lambda f: "fish-file" in out if f == FISH_FILE else f"{HOME}/{f}:1" in out
+        check(f"the PATH line is in ~/{own}, marked, for the person's {shell}", bool(own) and has(own), out)
+        check("and in no other shell's file", not any(has(f) for f in others), out)
     else:
         check("after Remove, no marked PATH line is left in ~/.bashrc or ~/.zshrc", removed and ":1" not in out and ":2" not in out, out)
         check(f"after Remove, ~/{FISH_FILE} is gone", removed and "fish-file" not in out, out)

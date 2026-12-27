@@ -10,6 +10,11 @@
 # HOME starts empty (the library and the Studio's own files are in
 # /srv/studio); the only way out is the proxy at REAL_PROXY.
 set -e
+# The Studio turns piko off in a container (platform.PikoOffContainer, from
+# /.dockerenv): a container's HOME is gone with it. The bed's container
+# stands for a person's own computer, whose HOME stays, so the mark goes
+# before the Studio starts.
+rm -f /.dockerenv
 mkdir -p /etc/bed-empty-skel
 for spec in $ACCOUNTS; do
   n=${spec%%:*}; r=${spec#*:}; uid=${r%%:*}; sh=${r#*:}
