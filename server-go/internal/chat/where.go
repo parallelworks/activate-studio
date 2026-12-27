@@ -176,6 +176,12 @@ func (m *Module) namedPlace(r *http.Request, libArg, rel string) (p place, rest 
 // folder, as before: nil. whole says rel is a folder (a destination), so
 // the name alone counts; a file's path needs a part after it.
 func (m *Module) readOnlyAt(r *http.Request, rel string, whole bool) (place, error) {
+	return m.readOnlyAtIn(r, m.mainPlace(r), rel, whole)
+}
+
+// readOnlyAtIn is readOnlyAt for a path in the library in: a folder of
+// that name at its top is that folder.
+func (m *Module) readOnlyAtIn(r *http.Request, in place, rel string, whole bool) (place, error) {
 	first, rest, _ := strings.Cut(strings.Trim(rel, "/"), "/")
 	if first == "" || rest == "" && !whole {
 		return place{}, nil
@@ -184,7 +190,7 @@ func (m *Module) readOnlyAt(r *http.Request, rel string, whole bool) (place, err
 		return place{}, nil
 	}
 	q, ok := m.placeNamed(r, first)
-	if !ok || q.lib.Primary || m.mainPlace(r).folderAt(first) {
+	if !ok || q.lib.Primary || in.folderAt(first) {
 		return place{}, nil
 	}
 	if err := q.writable(); err != nil {

@@ -338,10 +338,15 @@ func TestChatChangesInMyLibrary(t *testing.T) {
 	if out.Failed || f["space-ada:archive/idea-2.md"] == "" || !b.space.dirs["space-ada:archive"] || !strings.Contains(out.Result, "Moved My library/notes/idea-2.md to [My library/archive/idea-2.md]") {
 		t.Fatalf("move %+v %v", out, keys(f))
 	}
-	// Between libraries is transfer_files' work.
-	out = b.call(r, "c-ops", "move_kb_files", `{"paths":["My library/archive/idea-2.md"],"dest":"Team library/team"}`)
+	// Between libraries is transfer_files' work, for an administrator of
+	// the main library; for this person the main library is what stops it.
+	out = b.call(b.req(true), "c-ops", "move_kb_files", `{"paths":["My library/archive/idea-2.md"],"dest":"Team library/team"}`)
 	if out == nil || !strings.Contains(out.Result, "transfer_files") || f["space-ada:archive/idea-2.md"] == "" {
 		t.Errorf("between libraries %+v", out)
+	}
+	out = b.call(r, "c-ops", "move_kb_files", `{"paths":["My library/archive/idea-2.md"],"dest":"Team library/team"}`)
+	if out == nil || !strings.Contains(out.Result, "the main library is read only") || f["space-ada:archive/idea-2.md"] == "" {
+		t.Errorf("into a library the person may not change %+v", out)
 	}
 	// None of it touched the main library, which this person may not change.
 	if b.inMain("notes") || b.inMain("archive") {

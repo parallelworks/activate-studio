@@ -932,6 +932,12 @@ textarea.field { line-height: 1.5; }
    with a not-allowed cursor. */
 .explorer.dragging .tree-row.dir.drop-ok { box-shadow: inset 2px 0 0 var(--pw-link); }
 .explorer.dragging .tree-row.dir.drop-refused { opacity: 0.45; cursor: not-allowed; }
+/* The folder under the pointer that does not take the drag says why on its
+   row (a read-only library), and a drop there that did nothing says it
+   above the tree, as Paste says it on its menu item. */
+.tree-row.dir.drop-why-over, .explorer.dragging .tree-row.dir.drop-refused.drop-why-over { opacity: 1; outline: 2px dashed var(--theme-warning); outline-offset: -2px; }
+.tree-row .drop-why { flex-shrink: 1; min-width: 0; margin-left: 8px; font-size: 11px; color: var(--theme-warning-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drop-note { margin: 4px 8px; font-size: 12px; color: var(--theme-warning-text); }
 .upload-panels { max-height: 40%; overflow-y: auto; flex-shrink: 0; }
 .upload-panel { border-top: 1px solid var(--pw-border); padding: 8px 12px; font-size: 12px; }
 .upload-panel-head { display: flex; justify-content: space-between; gap: 8px; color: var(--pw-muted); }

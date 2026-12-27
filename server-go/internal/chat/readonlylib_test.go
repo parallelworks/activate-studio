@@ -18,29 +18,31 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libapi"
 )
 
-// roBed is a Studio one person uses, with My library and two libraries of
-// folders on this computer the Studio builds: ext-ro left Read only, and
-// ext-rw that the person chose Read and write for.
+// roBed is a Studio one person uses, with My library and three libraries
+// of folders on this computer the Studio builds: ext-ro and old-ro left
+// Read only, and ext-rw that the person chose Read and write for.
 type roBed struct {
-	m              *Module
-	srv            *httptest.Server
-	kb, ro, rw     string
-	mainTop, roTop map[string]string
+	m               *Module
+	srv             *httptest.Server
+	kb, ro, rw, ro2 string
+	mainTop, roTop  map[string]string
 }
 
 func newROBed(t *testing.T) *roBed {
 	dir := t.TempDir()
-	b := &roBed{kb: filepath.Join(dir, "kb"), ro: filepath.Join(dir, "ro"), rw: filepath.Join(dir, "rw")}
+	b := &roBed{kb: filepath.Join(dir, "kb"), ro: filepath.Join(dir, "ro"), rw: filepath.Join(dir, "rw"), ro2: filepath.Join(dir, "ro2")}
 	files := map[string]string{
-		"kb/main.md":        "# Main\n",
-		"kb/probe-both.md":  "in My library\n",
-		"ro/a.md":           "alpha in the Read only library\n",
-		"ro/probe-both.md":  "in the Read only library\n",
-		"ro/sub/b.md":       "beta\n",
-		"rw/c.md":           "gamma\n",
-		"ix/ro-index/db.db": "",
-		"ix/rw-index/db.db": "",
-		"web/index.html":    "",
+		"kb/main.md":         "# Main\n",
+		"kb/probe-both.md":   "in My library\n",
+		"ro/a.md":            "alpha in the Read only library\n",
+		"ro/probe-both.md":   "in the Read only library\n",
+		"ro/sub/b.md":        "beta\n",
+		"rw/c.md":            "gamma\n",
+		"ro2/d.md":           "delta\n",
+		"ix/ro2-index/db.db": "",
+		"ix/ro-index/db.db":  "",
+		"ix/rw-index/db.db":  "",
+		"web/index.html":     "",
 	}
 	for rel, text := range files {
 		p := filepath.Join(dir, rel)
@@ -49,6 +51,7 @@ func newROBed(t *testing.T) *roBed {
 	}
 	defs, _ := json.Marshal([]map[string]any{
 		{"id": "ext-ro", "label": "ext-ro", "indexRoot": filepath.Join(dir, "ix", "ro-index"), "sourceRoot": b.ro, "build": map[string]any{"state": "ready"}},
+		{"id": "old-ro", "label": "old-ro", "indexRoot": filepath.Join(dir, "ix", "ro2-index"), "sourceRoot": b.ro2, "build": map[string]any{"state": "ready"}},
 		{"id": "ext-rw", "label": "ext-rw", "indexRoot": filepath.Join(dir, "ix", "rw-index"), "sourceRoot": b.rw, "build": map[string]any{"state": "ready"}, "write": true},
 	})
 	os.WriteFile(filepath.Join(dir, "ix", "libraries.json"), defs, 0o644)
