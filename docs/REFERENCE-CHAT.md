@@ -365,7 +365,7 @@ The list offers only the modes the chosen machine's piko takes, up to its remote
 
 ### piko's sign-in on a machine
 
-piko on a cluster reaches its models through ACTIVATE with the pw CLI's sign-in on that machine. A machine whose piko is not signed in, or whose sign-in expired or was revoked, is marked **!** in the machine list, with **piko not signed in to ACTIVATE**, and listed under **piko sign-in to ACTIVATE** in the status panel's **Connections**. A message is held until piko is signed in, with its words kept in the box; sending again checks once more. Where the Studio cannot reach the machine, it says that instead.
+piko on a cluster reaches its models through ACTIVATE with the pw CLI's sign-in on that machine. A machine whose piko is not signed in, or whose sign-in expired or was revoked, is marked **!** in the machine list, with **piko not signed in to ACTIVATE**, and listed under **piko sign-in to ACTIVATE** in the status panel's **Connections**. A message is held until piko is signed in, with its words kept in the box; sending again checks once more. Where piko there turns out not to be offered within a few seconds of the hold, as when the Studio then finds its daemon signed out, the message held goes on, so the chat says why. Where the Studio cannot reach the machine, it says that instead.
 
 When a person signs in to ACTIVATE in the Studio with a code, and piko on the Studio's own machine is not signed in, that follows in the same place as **Step 2 of 2**. **Not now** leaves it for later.
 

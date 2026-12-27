@@ -6,7 +6,7 @@ const chat: { isStreaming: boolean; models?: unknown[] } = { isStreaming: false 
 vi.mock('@parallelworks/ui/ai', async original => ({ ...(await original<object>()), useChat: () => chat }))
 
 import { createStudioAdapter } from '../src/adapter'
-import { holdForSignIn } from '../src/pwcode/signIn'
+import { HELD_LET_GO_MS, holdForSignIn, letHeldSendGo } from '../src/pwcode/signIn'
 import { NewChatTargetSlot, QUIET_AGAIN_MS, SEND_ASK_MS, SEND_FRESH_MS, STALLED_SAY, STUDIO_GOES_ON } from '../src/pwcode/NewChatTarget'
 import { pickModel, pickedModel } from '../src/pwcode/newChatPick'
 import { bindLibraryStart, firstMessageStart, forgetStarts, lastStart, modeOf, setMode, setStart, setStartViewer, startOf } from '../src/pwcode/newChatStart'
@@ -813,6 +813,75 @@ describe('how piko on the machine stands, as the page opens', () => {
     await waitFor(() => expect(screen.queryByTestId('pwcode-start-signin')).toBeNull())
     expect(asked).toContain('POST /api/chat/pwcode/signin/check')
     expect(holdForSignIn(document)).toBe(false)
+  })
+
+  it('lets a send it held go, where piko turns out not to be offered a moment later, so the chat says why', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const asked = studio({ now: () => ({ signIn: unsigned, device: null }), check: () => unsigned })
+      // The Studio finds piko there not offered once it has asked afresh.
+      const answer = vi.mocked(fetch).getMockImplementation()!
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = new URL(String(input instanceof Request ? input.url : input), 'http://studio.example')
+        if (url.pathname === '/api/chat/pwcode/start' && url.searchParams.get('check') === '1') {
+          asked.push(`GET ${url.pathname}${url.search}`)
+          return new Response(JSON.stringify({ available: false, reason: 'piko on box does not say which ACTIVATE platform it runs on.', machines: [], sessions: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        }
+        return answer(input, init)
+      })
+      const sent: string[] = []
+      // The chat's composer, whose sends the row holds as ChatView does.
+      function Held() {
+        const canvas = useRef<HTMLDivElement>(null)
+        const box = useRef<HTMLTextAreaElement>(null)
+        const send = () => { if (box.current?.value) { sent.push(box.current.value); box.current.value = '' } }
+        return (
+          <div ref={canvas} className="chat-canvas" data-engine="pwcode"
+            onKeyDownCapture={e => { if (e.key === 'Enter' && holdForSignIn(canvas.current, e.target)) { e.preventDefault(); e.stopPropagation() } }}
+            onClickCapture={e => { if ((e.target as Element).closest('button')?.getAttribute('aria-label')?.startsWith('Send') && holdForSignIn(canvas.current, e.target)) { e.preventDefault(); e.stopPropagation() } }}>
+            <div className="chat-composer-dock"><div><div className="relative"><div className="chat-composer">
+              <textarea ref={box} aria-label="Ask" onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); send() } }} />
+              <button type="button" aria-label="Send message (Enter)" onClick={send}>Send</button>
+            </div></div></div></div>
+            <NewChatTargetSlot conversationId={null} hasSession={false} persona={null} canvas={canvas} />
+          </div>
+        )
+      }
+      render(<Held />)
+      await screen.findByTestId('pwcode-start-signin', {}, { timeout: 3000 })
+      // Pressed a couple of seconds before the row reads again.
+      await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_AGAIN_MS - 2000) })
+      const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
+      fireEvent.change(box, { target: { value: 'first words' } })
+      fireEvent.keyDown(box, { key: 'Enter' })
+      expect(sent).toEqual([])
+      expect(box.value).toBe('first words')
+      expect(screen.getByTestId('pwcode-start-signin')).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(2500) })
+      await waitFor(() => expect(screen.queryByTestId('pwcode-start-signin')).toBeNull())
+      await waitFor(() => expect(sent).toEqual(['first words']))
+    } finally { vi.useRealTimers() }
+  })
+
+  it('keeps a send it held where the row goes later than a moment after', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      studio({ now: () => ({ signIn: unsigned, device: null }) })
+      render(<Chat id="c1" />)
+      await screen.findByTestId('pwcode-start-signin', {}, { timeout: 3000 })
+      const composer = document.querySelector('.chat-composer')!
+      const textarea = composer.querySelector('textarea')!
+      textarea.value = 'first words'
+      const button = document.createElement('button')
+      button.setAttribute('aria-label', 'Send message')
+      let pressed = 0
+      button.addEventListener('click', () => { pressed++ })
+      composer.append(button)
+      expect(holdForSignIn(document, textarea)).toBe(true)
+      await act(async () => { await vi.advanceTimersByTimeAsync(HELD_LET_GO_MS + 100) })
+      letHeldSendGo()
+      expect(pressed).toBe(0)
+    } finally { vi.useRealTimers() }
   })
 
   it('shows a code that waits for approval after a reload, and nothing else to do', async () => {
