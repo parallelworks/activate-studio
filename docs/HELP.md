@@ -420,7 +420,7 @@ piko in a terminal starts in the mode last picked in any chat, here or there, bu
 
 ### Update and remove
 
-- **Settings**, **piko** names a newer pw when there is one. **Update** never cuts a reply short.
+- **Settings**, **piko** names a newer pw when there is one. **Update** never cuts a reply short. The Studio reads the platform's piko version without a sign-in.
 - **Remove piko**, in the same place, takes away what the Studio installed and the line it added. Your sessions stay saved.
 - After piko is gone, a piko chat says so in one line, with **Install piko**. To go on without it, choose **Studio** at the top right.
 

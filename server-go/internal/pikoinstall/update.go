@@ -155,13 +155,45 @@ func (m *Module) upgrade(ctx context.Context, pw, host string) (string, error) {
 	if m.Upgrade != nil {
 		return m.Upgrade(ctx, pw, host)
 	}
-	out, err := bounded(UpdateLimit, m.Home, pw, "upgrade", "--platform-host", host)
+	// A home of its own, empty and removed after, and only the environment
+	// below: pw reads the platform's version with no sign-in, so it is
+	// given none, neither the person's stored one nor one in the
+	// environment.
+	home, err := os.MkdirTemp("", "studio-pw-upgrade-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(home)
+	out, err := boundedEnv(UpdateLimit, home, upgradeEnv(m.Getenv, home), pw, "upgrade", "--platform-host", host)
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
 		// What pw says when it fails, it says on stderr.
 		out = append(out, ee.Stderr...)
 	}
 	return string(out), err
+}
+
+// upgradeKeeps is what of the Studio's environment `pw upgrade` is given:
+// where to find programs, the language, where temporary files go, how the
+// platform is reached (a proxy, the certificates trusted), and whether
+// updates are turned off.
+var upgradeKeeps = []string{
+	"PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
+	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+	"SSL_CERT_FILE", "SSL_CERT_DIR",
+	"PW_AGENT_UPGRADE_DISABLE",
+}
+
+// upgradeEnv is `pw upgrade`'s environment: upgradeKeeps from getenv, with
+// home as its home.
+func upgradeEnv(getenv func(string) string, home string) []string {
+	env := []string{"HOME=" + home}
+	for _, k := range upgradeKeeps {
+		if v := getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
 }
 
 // StartUpdate begins `pw upgrade` in the background: the person pressed
