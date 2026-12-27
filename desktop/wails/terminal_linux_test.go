@@ -36,7 +36,7 @@ func TestServerGroupIsNotStoppedByTheWindowsTerminal(t *testing.T) {
 		{"a read from /dev/tty", "read -r _ </dev/tty; exit 7"},
 	} {
 		cmd := exec.Command("/bin/bash", "-c", c.script)
-		p, err := startServerProcess(cmd)
+		p, err := startServerProcess(cmd, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestLoginProbeDoesNotOutliveServerStartup(t *testing.T) {
 				startup += "wait\n"
 			}
 			cmd, _ := loginProbeCommand(t, startup)
-			p, err := startServerProcess(cmd)
+			p, err := startServerProcess(cmd, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +131,10 @@ func TestLoginProbeDoesNotOutliveServerStartup(t *testing.T) {
 			deadline := time.Now().Add(2 * time.Second)
 			switch mode {
 			case "stop":
-				p.stop(time.Second)
+				was := stopNoStage
+				stopNoStage = time.Second
+				p.stop()
+				stopNoStage = was
 			case "kill":
 				p.killTree()
 			}

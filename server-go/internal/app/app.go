@@ -28,6 +28,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -85,6 +86,12 @@ type App struct {
 	// stopping: Drain has begun; stopReason, its reason.
 	stopping   atomic.Bool
 	stopReason atomic.Value
+	// The stop's stage (stopstage.go): when it began, the words of the
+	// waits left, and whether a failed write was logged.
+	stageMu     sync.Mutex
+	stageBegan  time.Time
+	stageLeft   []string
+	stageWarned bool
 	// folderInUse is FolderInUse.
 	folderInUse atomic.Value
 	// startedAt is StartedAt.
@@ -369,12 +376,24 @@ func (a *App) Start(ctx context.Context) {
 // released. It logs as Node does.
 func (a *App) Drain(reason string, grace time.Duration) {
 	deadline := time.Now().Add(grace)
-	a.stopReason.Store(reason)
-	a.stopping.Store(true)
-	a.Log.Info(reason + ": draining in-flight stream(s)")
 	a.mu.Lock()
 	stops := append([]stopHook(nil), a.stops...)
 	a.mu.Unlock()
+	// The stage first, before any cut: whoever ends this server reads in
+	// it that the stop has begun, and what it waits for.
+	var left []string
+	for _, s := range stops {
+		if s.wait != nil && !slices.Contains(left, stageWord(s.name)) {
+			left = append(left, stageWord(s.name))
+		}
+	}
+	if a.streams.Load() > 0 {
+		left = append(left, StageStreams)
+	}
+	a.beginStage(left)
+	a.stopReason.Store(reason)
+	a.stopping.Store(true)
+	a.Log.Info(reason + ": draining in-flight stream(s)")
 	guard := func(name string, fn func()) {
 		defer func() {
 			if p := recover(); p != nil {
@@ -391,15 +410,36 @@ func (a *App) Drain(reason string, grace time.Duration) {
 		a.Log.Info(reason+": stopped indexing job(s)", "programs", programs)
 	}
 	var waits sync.WaitGroup
+	word := map[string]int{}
 	for _, s := range stops {
 		if s.wait != nil {
-			waits.Go(func() { guard(s.name, s.wait) })
+			word[stageWord(s.name)]++
+		}
+	}
+	var wordMu sync.Mutex
+	for _, s := range stops {
+		if s.wait != nil {
+			waits.Go(func() {
+				guard(s.name, s.wait)
+				w := stageWord(s.name)
+				wordMu.Lock()
+				word[w]--
+				last := word[w] == 0
+				wordMu.Unlock()
+				if last {
+					a.stageDone(w)
+				}
+			})
 		}
 	}
 	waits.Wait()
+	if a.streams.Load() > 0 {
+		a.SetStopStage(StageStreams)
+	}
 	for a.streams.Load() > 0 && time.Now().Before(deadline) {
 		time.Sleep(250 * time.Millisecond)
 	}
+	a.SetStopStage()
 	a.Lock.Release()
 }
 

@@ -49,19 +49,20 @@ func maybeRunGuard() bool {
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	child := exec.Command(os.Args[2], os.Args[3:]...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	since := time.Now()
 	if err := child.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "guard:", err)
 		os.Exit(127)
 	}
-	done := make(chan error, 1)
-	go func() { done <- child.Wait() }()
+	done := make(chan struct{})
+	go func() { _ = child.Wait(); close(done) }()
 	select {
 	case <-sig:
+		// As the shell's stop: 5 s for a server that does not begin its
+		// stop, 30 s for one whose stage shows it stopping (stopstage.go).
+		term := time.Now()
 		_ = child.Process.Signal(syscall.SIGTERM)
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-		}
+		waitStopped(done, os.Getenv(stageEnv), since, term)
 		// The group: the guard is its leader, so this ends the guard too.
 		_ = syscall.Kill(0, syscall.SIGKILL)
 		os.Exit(1)

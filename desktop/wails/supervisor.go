@@ -303,7 +303,7 @@ func (s *Supervisor) Restart(reason string) {
 	c := s.child
 	s.mu.Unlock()
 	if c != nil {
-		c.stop(5 * time.Second)
+		c.stop()
 	}
 }
 
@@ -333,7 +333,7 @@ func (s *Supervisor) Stop() {
 	}
 	s.mu.Unlock()
 	if c != nil {
-		c.stop(5 * time.Second)
+		c.stop()
 	}
 }
 
@@ -396,7 +396,15 @@ func (s *Supervisor) runOnce(reason, retryOf string) (code int, ready bool, err 
 	cmd := s.command(port, settings)
 	cmd.Stdout = log
 	cmd.Stderr = log
-	child, err := startServerProcess(cmd)
+	// Where the server says that its stop has begun, and what it waits for
+	// (stopstage.go), beside the shell's own files.
+	stage := stageFile(s.DataDir)
+	_ = os.MkdirAll(filepath.Dir(stage), 0o755)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(envWithout(cmd.Env, stageEnv), stageEnv+"="+stage)
+	child, err := startServerProcess(cmd, stage)
 	if err != nil {
 		return -1, false, err
 	}
@@ -416,7 +424,7 @@ func (s *Supervisor) runOnce(reason, retryOf string) (code int, ready bool, err 
 		s.emit(ServerEvent{Kind: "ready", Port: port, Reason: reason, RetryOf: retryOf})
 	} else {
 		fmt.Fprintf(log, "%s shell: %v\n", time.Now().Format(time.RFC3339), readyErr)
-		child.stop(5 * time.Second)
+		child.stop()
 	}
 	<-child.done
 	// Whatever the server left behind (a build it started, a helper) goes
