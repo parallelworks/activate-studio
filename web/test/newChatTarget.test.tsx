@@ -7,7 +7,7 @@ vi.mock('@parallelworks/ui/ai', async original => ({ ...(await original<object>(
 
 import { createStudioAdapter } from '../src/adapter'
 import { holdForSignIn } from '../src/pwcode/signIn'
-import { NewChatTargetSlot, QUIET_AGAIN_MS, SEND_ASK_MS, STALLED_SAY, STUDIO_GOES_ON } from '../src/pwcode/NewChatTarget'
+import { NewChatTargetSlot, QUIET_AGAIN_MS, SEND_ASK_MS, SEND_FRESH_MS, STALLED_SAY, STUDIO_GOES_ON } from '../src/pwcode/NewChatTarget'
 import { pickModel, pickedModel } from '../src/pwcode/newChatPick'
 import { bindLibraryStart, firstMessageStart, forgetStarts, lastStart, modeOf, setMode, setStart, setStartViewer, startOf } from '../src/pwcode/newChatStart'
 
@@ -871,7 +871,8 @@ describe('a new chat while piko on this computer is not answering yet (both its 
   function ChatSends({ composer = 1, words }: { composer?: number; words?: string } = {}) {
     const canvas = useRef<HTMLDivElement>(null)
     const box = useRef<HTMLTextAreaElement>(null)
-    const send = () => { if (box.current?.value) sent.push(box.current.value) }
+    // Sends what its box holds, and empties it, as the composer does.
+    const send = () => { if (box.current?.value) { sent.push(box.current.value); box.current.value = '' } }
     return (
       <div ref={canvas} className="chat-canvas" data-engine="pwcode">
         <div className="chat-composer-dock"><div><div className="relative"><div className="chat-composer" key={composer}>
@@ -996,6 +997,33 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     expect(box.value).toBe('other words')
   })
 
+  it('sends the words pressed where more was typed after them while the ask was out, and keeps that as text of its own', async () => {
+    stalledStudio()
+    render(<ChatSends />)
+    const { box, answer } = await sendWhileAsking()
+    fireEvent.change(box, { target: { value: 'first wordsmore words' } })
+    await answer()
+    await waitFor(() => expect(sent).toEqual(['first words']))
+    await waitFor(() => expect(box.value).toBe('more words'))
+  })
+
+  it('keeps the words where piko still does not answer, and what was typed after them goes on a line of its own', async () => {
+    stalledStudio()
+    render(<ChatSends />)
+    await screen.findByTestId('pwcode-start-stalled')
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
+    fireEvent.change(box, { target: { value: 'first words' } })
+    let open = () => {}
+    askGate = new Promise<void>(r => { open = r })
+    fireEvent.click(screen.getByRole('button', { name: /^Send/ }))
+    await waitFor(() => expect(held).toBe(1))
+    fireEvent.change(box, { target: { value: 'first wordsmore words' } })
+    askGate = null
+    await act(async () => { open(); await new Promise(r => setTimeout(r, 100)) })
+    expect(sent).toEqual([])
+    expect(box.value).toBe('first words\nmore words')
+  })
+
   it('learns by itself, within 10 s, that piko stopped answering after the row was drawn', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
@@ -1010,59 +1038,101 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     } finally { vi.useRealTimers() }
   })
 
-  it('keeps the words of a Send in the box, with the line, where piko turns out not to answer, and sends them once after it answers', async () => {
-    stalledStudio({ stalled: false })
-    render(<ChatSends />)
-    expect(await machineChip()).toHaveTextContent('box')
-    stalled = true; freshOnly = true
-    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
-    fireEvent.change(box, { target: { value: 'first words' } })
-    fireEvent.click(screen.getByRole('button', { name: /^Send/ }))
-    expect(await screen.findByTestId('pwcode-start-stalled')).toBeTruthy()
-    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
-    expect(sent).toEqual([])
-    expect(box.value).toBe('first words')
-    stalled = false
-    fireEvent.keyDown(box, { key: 'Enter' })
-    await waitFor(() => expect(sent).toEqual(['first words']))
-    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
-    expect(sent).toEqual(['first words'])
-  })
+  /** Nothing heard of piko for longer than lets a Send go at once: the page
+   *  hidden meanwhile, so the row asked nothing. Needs fake timers. */
+  async function heardLongAgo() {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    try { await act(async () => { await vi.advanceTimersByTimeAsync(SEND_FRESH_MS + 1000) }) }
+    finally { Object.defineProperty(document, 'hidden', { value: false, configurable: true }) }
+  }
 
-  it('sends at once where piko answers the ask a Send makes', async () => {
-    stalledStudio({ stalled: false })
-    render(<ChatSends />)
-    expect(await machineChip()).toHaveTextContent('box')
-    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
-    fireEvent.change(box, { target: { value: 'first words' } })
-    fireEvent.keyDown(box, { key: 'Enter' })
-    await waitFor(() => expect(sent).toEqual(['first words']))
-    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
-    expect(sent).toEqual(['first words'])
-  })
-
-  it('sends after a few seconds where piko was said to answer and the ask a Send makes does not come back', async () => {
-    stalledStudio({ stalled: false })
-    render(<ChatSends />)
-    expect(await machineChip()).toHaveTextContent('box')
-    let open = () => {}
-    askGate = new Promise<void>(r => { open = r })
+  it('keeps the words of a Send in the box, with the line, where nothing was heard lately and piko turns out not to answer, and sends them once after it answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
+      stalledStudio({ stalled: false })
+      render(<ChatSends />)
+      expect(await machineChip()).toHaveTextContent('box')
+      await heardLongAgo()
+      stalled = true; freshOnly = true
       const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
       fireEvent.change(box, { target: { value: 'first words' } })
-      const pressed = Date.now()
+      fireEvent.click(screen.getByRole('button', { name: /^Send/ }))
+      expect(await screen.findByTestId('pwcode-start-stalled')).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+      expect(sent).toEqual([])
+      expect(box.value).toBe('first words')
+      stalled = false
+      fireEvent.keyDown(box, { key: 'Enter' })
+      await waitFor(() => expect(sent).toEqual(['first words']))
+      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+      expect(sent).toEqual(['first words'])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('sends at once, asking nothing, where piko was said to answer a moment ago, and what is typed next is text of its own', async () => {
+    stalledStudio({ stalled: false })
+    render(<ChatSends />)
+    expect(await machineChip()).toHaveTextContent('box')
+    const freshAsks = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u instanceof Request ? u.url : u).includes('check=1')).length
+    const before = freshAsks()
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
+    fireEvent.change(box, { target: { value: 'first words' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(sent).toEqual(['first words'])
+    fireEvent.change(box, { target: { value: 'more words' } })
+    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+    expect(sent).toEqual(['first words'])
+    expect(box.value).toBe('more words')
+    expect(freshAsks()).toBe(before)
+  })
+
+  it('goes on where nothing was heard lately and the Studio gives another reason than piko not answering, which the chat then says', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const asked = stalledStudio({ stalled: false })
+      render(<ChatSends />)
+      expect(await machineChip()).toHaveTextContent('box')
+      await heardLongAgo()
+      const fetchNow = globalThis.fetch as unknown as (i: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input)
+        if (url.includes('/api/chat/pwcode/start') && url.includes('check=1')) {
+          asked.push(url)
+          return new Response(JSON.stringify({ available: false, reason: 'pw on this computer is not signed in to ACTIVATE.', machines: [], sessions: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        }
+        return fetchNow(input, init)
+      }))
+      const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
+      fireEvent.change(box, { target: { value: 'first words' } })
+      fireEvent.keyDown(box, { key: 'Enter' })
+      await waitFor(() => expect(sent).toEqual(['first words']))
+      expect(asked.some(u => u.includes('check=1'))).toBe(true)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('sends after a few seconds where nothing was heard lately, piko was said to answer, and the ask a Send makes does not come back', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let open = () => {}
+    try {
+      stalledStudio({ stalled: false })
+      render(<ChatSends />)
+      expect(await machineChip()).toHaveTextContent('box')
+      await heardLongAgo()
+      askGate = new Promise<void>(r => { open = r })
+      const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
+      fireEvent.change(box, { target: { value: 'first words' } })
       fireEvent.keyDown(box, { key: 'Enter' })
       await waitFor(() => expect(held).toBe(1))
-      await act(async () => { await new Promise(r => setTimeout(r, SEND_ASK_MS - 1000)) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(SEND_ASK_MS - 1000) })
       expect(sent).toEqual([])
-      await waitFor(() => expect(sent).toEqual(['first words']), { timeout: 3000 })
-      expect(Date.now() - pressed).toBeGreaterThanOrEqual(SEND_ASK_MS - 50)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1100) })
+      await waitFor(() => expect(sent).toEqual(['first words']))
       // The ask that comes back late sends nothing more.
       askGate = null
-      await act(async () => { open(); await new Promise(r => setTimeout(r, 100)) })
+      await act(async () => { open(); await vi.advanceTimersByTimeAsync(100) })
       expect(sent).toEqual(['first words'])
-    } finally { askGate = null; open() }
-  }, SEND_ASK_MS + 8000)
+    } finally { askGate = null; open(); vi.useRealTimers() }
+  })
 
   it('keeps the words where piko was said not to answer and the ask a Send makes does not come back', async () => {
     stalledStudio()
