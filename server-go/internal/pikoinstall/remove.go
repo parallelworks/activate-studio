@@ -117,10 +117,10 @@ func (m *Module) RemovePW(r *http.Request, inUseOK bool) (*Removed, error) {
 		out.Removed = append(out.Removed, tilde(m.Home, rec.PW))
 	}
 	if rec.PathFile != "" {
-		pl := PathLine{File: tilde(m.Home, rec.PathFile), path: rec.PathFile, fish: strings.HasSuffix(rec.PathFile, ".fish")}
-		if err := pl.Remove(); err != nil {
+		pl := PathLine{File: tilde(m.Home, rec.PathFile), path: rec.PathFile, fish: strings.HasSuffix(rec.PathFile, ".fish"), home: m.Home}
+		if kept, err := pl.remove(); err != nil {
 			out.Notes = append(out.Notes, "The PATH line was left in "+pl.File+": "+err.Error())
-		} else {
+		} else if !kept {
 			out.Removed = append(out.Removed, "the PATH line in "+pl.File)
 		}
 	}

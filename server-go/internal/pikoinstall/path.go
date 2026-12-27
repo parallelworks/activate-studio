@@ -16,6 +16,12 @@ import (
 // that Remove finds it again and nothing else.
 const PathMark = "# added by ACTIVATE Studio for piko"
 
+// CommandMark ends the line the Linux install script adds for the Studio's
+// own command in ~/.local/bin (desktop/linux/shortcuts.sh): the line piko's
+// install writes for that folder, with this mark. Where either line is
+// there the other is not added, so the folder is on the PATH once.
+const CommandMark = "# added by ACTIVATE Studio for its command"
+
 // PathLine is where a new terminal finds piko: which file of the person's
 // login shell takes which line, and whether the folder is there already.
 type PathLine struct {
@@ -39,6 +45,8 @@ type PathLine struct {
 	path string
 	fish bool
 	dir  string
+	// home is the home folder, where the Studio's command may be.
+	home string
 }
 
 // Shells is what PathFor needs to know of the account.
@@ -63,7 +71,7 @@ func PathFor(s Shells, dir string) PathLine {
 		s.GOOS = runtime.GOOS
 	}
 	home := s.Home
-	p := PathLine{OnPath: onPath(dir, s.PathEnv), Shell: filepath.Base(s.Shell), dir: dir}
+	p := PathLine{OnPath: onPath(dir, s.PathEnv), Shell: filepath.Base(s.Shell), dir: dir, home: home}
 	posix := `export PATH=` + shellWord(home, dir, `\"$`+"`") + `:$PATH"  ` + PathMark
 	switch p.Shell {
 	case "fish":
@@ -191,14 +199,52 @@ func writableFile(f string) bool {
 	return canWrite(f)
 }
 
-// has is whether the Studio's line for this folder is in the file: its
-// line for another folder is not.
+// has is whether the Studio's line for this folder is in the file, or the
+// install script's for the same folder: a line for another folder is not.
 func (p PathLine) has() bool {
 	if p.path == "" || p.Line == "" {
 		return false
 	}
 	b, err := os.ReadFile(p.path)
-	return err == nil && bytes.Contains(b, []byte(p.Line))
+	return err == nil && bytes.Contains(b, []byte(p.Line)) || p.hasCommandLine()
+}
+
+// commandFile is the file the install script's line goes in: fish's file
+// of its own beside piko's, else the same file.
+func (p PathLine) commandFile() string {
+	if p.fish {
+		return filepath.Join(filepath.Dir(p.path), "activate-studio.fish")
+	}
+	return p.path
+}
+
+// hasCommandLine is whether the install script's line for this folder is
+// there.
+func (p PathLine) hasCommandLine() bool {
+	if p.path == "" || p.Line == "" {
+		return false
+	}
+	b, err := os.ReadFile(p.commandFile())
+	return err == nil && bytes.Contains(b, []byte(strings.TrimSuffix(p.Line, PathMark)+CommandMark))
+}
+
+// commandLines are piko's lines for ~/.local/bin, the folder of the
+// Studio's command, without the mark.
+var commandLines = [][]byte{[]byte(`export PATH="$HOME/.local/bin:$PATH"  `), []byte(`fish_add_path -g "$HOME/.local/bin"  `)}
+
+// commandUses is whether the Studio's own command, written by the Linux
+// install script, is in ~/.local/bin and no line of the script's puts it on
+// the PATH: piko's line for that folder then stays, as the script's.
+func (p PathLine) commandUses() bool {
+	if p.home == "" {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(p.home, ".local", "bin", "activate-studio"))
+	if err != nil || !bytes.Contains(b, []byte("# ACTIVATE Studio command")) {
+		return false
+	}
+	theirs, _ := os.ReadFile(p.commandFile())
+	return !bytes.Contains(theirs, []byte(CommandMark))
 }
 
 // Add puts the line in its file, once.
@@ -213,7 +259,7 @@ func (p PathLine) Add() error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if bytes.Contains(old, []byte(PathMark)) {
+	if bytes.Contains(old, []byte(PathMark)) || p.hasCommandLine() {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(p.path), 0o755); err != nil {
@@ -242,29 +288,31 @@ func (p PathLine) Add() error {
 // ending included, and a file that is no longer a plain file is left as it
 // is.
 func (p PathLine) Remove() error {
+	_, err := p.remove()
+	return err
+}
+
+// remove is Remove, and whether the line for ~/.local/bin stayed for the
+// Studio's own command (commandUses), with the install script's mark.
+func (p PathLine) remove() (kept bool, err error) {
 	if p.path == "" {
-		return nil
+		return false, nil
 	}
 	fi, err := os.Lstat(p.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return false, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a plain file now, so the line was left in it", p.File)
+		return false, fmt.Errorf("%s is not a plain file now, so the line was left in it", p.File)
 	}
 	b, err := os.ReadFile(p.path)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if p.fish {
-		if strings.TrimSpace(string(b)) == p.Line {
-			return os.Remove(p.path)
-		}
-		// The person added to the file: only the line goes.
-	}
-	var out []byte
+	keep := p.commandUses()
+	var out, handed []byte
 	found := false
 	for rest := b; len(rest) > 0; {
 		line := rest
@@ -273,36 +321,54 @@ func (p PathLine) Remove() error {
 		} else {
 			rest = nil
 		}
-		if bytes.HasSuffix(bytes.TrimRight(line, "\r\n \t"), []byte(PathMark)) {
+		trimmed := bytes.TrimRight(line, "\r\n \t")
+		if bytes.HasSuffix(trimmed, []byte(PathMark)) {
 			found = true
+			body := bytes.TrimSuffix(trimmed, []byte(PathMark))
+			if keep && handed == nil && (bytes.Equal(body, commandLines[0]) || bytes.Equal(body, commandLines[1])) {
+				handed = append(append(append([]byte{}, body...), CommandMark...), line[len(trimmed):]...)
+				if !p.fish {
+					out = append(out, handed...)
+				}
+			}
 			continue
 		}
 		out = append(out, line...)
 	}
 	if !found {
-		return nil
+		return false, nil
+	}
+	if p.fish && handed != nil {
+		// fish's line moves to the script's file of its own.
+		if err := os.WriteFile(p.commandFile(), handed, 0o644); err != nil {
+			return false, err
+		}
+	}
+	if p.fish && len(bytes.TrimSpace(out)) == 0 {
+		// Nothing of the person's was in the file.
+		return handed != nil, os.Remove(p.path)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(p.path), ".piko-path-*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(out); err != nil {
 		tmp.Close()
-		return err
+		return false, err
 	}
 	if err := tmp.Chmod(fi.Mode().Perm()); err != nil {
 		tmp.Close()
-		return err
+		return false, err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return false, err
 	}
 	// The file may have become a link meanwhile: then it is left as it is.
 	if now, err := os.Lstat(p.path); err != nil || !now.Mode().IsRegular() || !os.SameFile(fi, now) {
-		return fmt.Errorf("%s changed while the line was taken out, so it was left as it is", p.File)
+		return false, fmt.Errorf("%s changed while the line was taken out, so it was left as it is", p.File)
 	}
-	return os.Rename(tmp.Name(), p.path)
+	return handed != nil, os.Rename(tmp.Name(), p.path)
 }
 
 // loginShell is the person's login shell: $SHELL, else the account's.

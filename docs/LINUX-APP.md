@@ -49,6 +49,12 @@ activate-studio/install.sh
 
 The script copies the tree to `~/.local/lib/activate-studio` (a real directory, the same path for every version), writes `install-kind` (`user`) in it, the command `~/.local/bin/activate-studio`, a menu entry and icons under `~/.local/share`, and tells you if WebKitGTK is missing. `--move` moves the unpacked folder instead of copying it. Running it again replaces the install with the one unpacked, and keeps your data. Open ACTIVATE Studio from the applications menu, or run `activate-studio`.
 
+Run at a terminal, a first install asks two questions, and Enter answers yes. The first, asked only where a new terminal would not find `~/.local/bin`, adds one marked line to the file your login shell reads: `~/.bashrc` for bash, `~/.zshrc` (or `$ZDOTDIR/.zshrc`) for zsh, and `~/.config/fish/conf.d/activate-studio.fish` for fish. For other shells, or a file that is a link or that you cannot write, it shows the line to add yourself. It is the line the Studio's piko install writes for the same folder, and neither adds its line where the other's is there. Where a login shell, as over ssh, does not read `~/.bashrc`, the script names the file it reads instead.
+
+The second question puts a copy of the menu entry in the desktop folder that `xdg-user-dir DESKTOP` names, executable, and marked trusted with `gio` for GNOME's desktop icons and for XFCE where that works. GNOME shows no desktop icons without its desktop icons extension (Ubuntu turns it on), so there the question is not asked and the end of the script points to the applications menu. XFCE's menu shows the menu entry at once, and GNOME's search within about ten seconds, with nothing to run. Plasma's menu reads a cache that did not show a new entry at once, so on KDE the script rebuilds it with `kbuildsycoca6` or `kbuildsycoca5`.
+
+`--path`, `--no-path`, `--desktop-icon` and `--no-desktop-icon` answer the questions ahead, and `activate-studio` takes the same flags for an install that is there already. With no terminal, in a container or on CI, nothing is asked or added, and the script prints the line and the file. Installing over an earlier install asks nothing and adds neither back. The end of the script says where to click to open the Studio, then the command for a terminal: a new one, or the line to run first in this one. The packages need neither: `/usr/bin` is on the PATH.
+
 For everyone on the computer, from a package that is not published: build both from the tarball with `desktop/linux/build_packages.sh activate-studio-linux-x86_64.tar.gz OUT_DIR` (which needs nfpm), or take them from a `linux-app` workflow run's artifacts:
 
 ```
@@ -138,7 +144,7 @@ A `deb` copy shows, in the **What's new** dialog of the footer's Build panel and
 
 ## Uninstall
 
-Per user: `activate-studio --uninstall`. It lists what it removes (the program and any copy an update left beside it, the command, the menu entry and icons, the window's cache), keeps your index, settings and logs, and never touches your documents. `--purge` removes the index, settings and logs too, and `--dry-run` lists what would go and what stays, one `kind<TAB>path` line each. Packages: `sudo apt remove activate-studio` or `sudo dnf remove activate-studio`. Data in your home folder stays until you delete `~/.local/share/activate-studio-data`.
+Per user: `activate-studio --uninstall`. It lists what it removes (the program and any copy an update left beside it, the command, the menu entry and icons, the desktop icon, the PATH line, the window's cache), keeps your index, settings and logs, and never touches your documents. `--purge` removes the index, settings and logs too, and `--dry-run` lists what would go and what stays, one `kind<TAB>path` line each. Only the PATH line leaves its file, and it stays where piko's `pw` is in `~/.local/bin` and no line of piko's own puts the folder on the PATH. Packages: `sudo apt remove activate-studio` or `sudo dnf remove activate-studio`. Data in your home folder stays until you delete `~/.local/share/activate-studio-data`.
 
 ## What is in the tree
 

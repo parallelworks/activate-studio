@@ -42,8 +42,18 @@ func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 // installing is a module on s, and a mux serving its routes.
 func installing(t *testing.T, s *stand) (*Module, *http.ServeMux) {
 	t.Helper()
+	return installingWith(t, s, nil)
+}
+
+// installingWith is installing with more of the environment.
+func installingWith(t *testing.T, s *stand, env map[string]string) (*Module, *http.ServeMux) {
+	t.Helper()
 	s.trust(t)
-	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on"})
+	all := map[string]string{"STUDIO_PIKO_SETUP": "on"}
+	for k, v := range env {
+		all[k] = v
+	}
+	m := testModule(t, all)
 	m.sourceFor = func() (*Source, error) { return s.src, nil }
 	mux := http.NewServeMux()
 	m.Routes(mux)
