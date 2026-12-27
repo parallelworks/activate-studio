@@ -40,6 +40,7 @@ import { ManageChatsRailItem } from '../components/ManageChatsRailItem'
 import { createStudioAdapter, getChatListFilter, KEPT_IN_EVENT, type KeptIn, setChatListFilter, setViewerUsername } from '../adapter'
 import { KEPT_MORE_EVENT } from '../chatGone'
 import { carryTypedOnMove } from '../chat/carryKept'
+import { boxHasFocus, followBoxFocus } from '../chat/focusAfterMove'
 import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
 import { api, fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
@@ -712,8 +713,10 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       // After the send's failure is settled in the chat left.
       setTimeout(() => {
         if (kept.from && kept.from === openRef.current) {
-          // What was typed in its box meanwhile comes along (carryKept.ts).
+          // What was typed in its box meanwhile comes along (carryKept.ts),
+          // and the focus too, where the box had it.
           carryTypedOnMove(kept, shownSession.current)
+          if (boxHasFocus()) followBoxFocus(kept.to)
           setActiveId(kept.to)
         }
         else if (kept.to === openRef.current) window.dispatchEvent(new CustomEvent(KEPT_MORE_EVENT, { detail: { conversationId: kept.to } }))

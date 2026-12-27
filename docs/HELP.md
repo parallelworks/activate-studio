@@ -280,7 +280,7 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 
 - **Retry with** and a model's name: the reply had no answer, and the line says why. Nothing goes to another model until you click one.
 - **The connection to the Studio was lost. Open this chat again to see the reply.** Open the chat again; the reply may have finished meanwhile.
-- A message the model failed on stays where you typed it, with **Retry**, which sends it once.
+- A message the model failed on stays where you typed it, saying why, with **Retry**, which sends it once.
 - **Sign in to chat**: this Studio asks you to sign in before your first chat. What you wrote stays in the box.
 
 ## Choose what answers: piko or the Studio
@@ -418,7 +418,7 @@ On a Studio you sign in to, your chats are yours alone unless an administrator t
 
 ### Messages
 
-- **This chat is no longer on the Studio. Your message is kept in a new chat, without the earlier messages.** The chat was deleted, in another tab say. Your message waits in a new chat with **Retry**, as does each one you send after it from that page. Words typed meanwhile follow, where its box is empty.
+- **This chat is no longer on the Studio. Your message is kept in a new chat, without the earlier messages.** The chat was deleted, in another tab say. Your message waits in a new chat with **Retry**, as does each one sent after it from that page. Its box gets the cursor, and, if empty, what was typed meanwhile.
 - **This chat is no longer on the Studio.** It was deleted; nothing more can be done with it.
 
 ## Ask for files and reports

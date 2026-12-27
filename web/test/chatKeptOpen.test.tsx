@@ -243,6 +243,31 @@ describe('messages kept in a new chat that is open', () => {
     expect(readDraft(OLD)).toBe('')
   })
 
+  it('the new chat\'s box has the focus where the old one had it, so keys typed next go there', async () => {
+    slow = 600
+    await show()
+    await send('the kept words')
+    document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!.focus()
+    await waitFor(() => expect(location.hash).toBe(`#chat=${NEW}`), { timeout: 4000 })
+    await waitFor(() => expect(screen.getByText('the kept words')).toBeTruthy(), { timeout: 4000 })
+    await act(async () => { await new Promise(r => setTimeout(r, 600)) })
+    const box = document.querySelector<HTMLTextAreaElement>('.chat-canvas textarea')!
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('where the person was elsewhere on the page, the focus stays there', async () => {
+    slow = 600
+    await show()
+    await send('the kept words')
+    const elsewhere = document.createElement('button')
+    document.body.append(elsewhere)
+    elsewhere.focus()
+    await waitFor(() => expect(location.hash).toBe(`#chat=${NEW}`), { timeout: 4000 })
+    await act(async () => { await new Promise(r => setTimeout(r, 600)) })
+    expect(document.activeElement).toBe(elsewhere)
+    elsewhere.remove()
+  })
+
   it('where the new chat\'s box holds words already, they stay, and what was typed stays the old chat\'s', async () => {
     slow = 600
     localStorage.setItem(`aiChatDraft:${NEW}`, JSON.stringify({ text: 'already there', savedAt: Date.now() }))

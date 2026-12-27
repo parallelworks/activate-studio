@@ -3,6 +3,7 @@
 package pwstand
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -120,6 +121,41 @@ func TestSessionProxyStreamAnsweredBeforeTheBodysEndIsWhole(t *testing.T) {
 		tr.CloseIdleConnections()
 		if err != nil || !strings.Contains(string(got), "event: done") {
 			t.Fatalf("request %d: the stream was cut: %d %q, %v", i, res.StatusCode, got, err)
+		}
+	}
+}
+
+// The listing's machine record carries sessionGroups and forkMidTurn, as
+// the platform's has, so the Code page offers Move to group and Fork while
+// a turn runs on a machine of the stand-in as on the platform's.
+func TestListingMachineHasGroupsAndForkMidTurn(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "platform.json")
+	cfg := &Config{Accounts: []Account{{Name: "o", Key: standKey}}, Clusters: []Cluster{{Owner: "o", Name: "c1"}}}
+	if err := cfg.Save(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(&Platform{Config: cfgPath})
+	defer srv.Close()
+	req, _ := http.NewRequest("GET", srv.URL+"/api/code/sessions", nil)
+	req.Header.Set("Authorization", "Bearer "+standKey)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var got struct {
+		Machines []map[string]any `json:"machines"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Machines) != 1 {
+		t.Fatalf("machines = %v, want one", got.Machines)
+	}
+	for _, k := range []string{"sessionGroups", "forkMidTurn"} {
+		if got.Machines[0][k] != true {
+			t.Errorf("machine %s = %v, want true", k, got.Machines[0][k])
 		}
 	}
 }

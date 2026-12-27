@@ -893,6 +893,9 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 						m.Conv.MarkUnsentIn(convID, id, deref(body.UserMessageID))
 					}
 				}
+				// Read again, the message says what the page was told, not
+				// a restart that did not happen (WithUnanswered).
+				m.Conv.MarkRefused(convID, deref(body.UserMessageID), text, false)
 			}
 		}
 	}
