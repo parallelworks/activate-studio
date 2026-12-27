@@ -54,8 +54,9 @@ describe('Settings, piko', () => {
     expect(screen.getByTestId('piko-update')).toHaveTextContent('A newer version is available: pw v8.5.0')
     expect(screen.getByTestId('piko-path')).toHaveTextContent('A new terminal finds piko: the Studio added its line to ~/.zshrc.')
     expect(calls).toContain('GET /api/piko/offer?look=1')
-    // No chat on the endpoint: nothing about where they are kept.
-    expect(calls).toContain('GET /api/chat/pwcode/kept')
+    // No chat on the endpoint: nothing about where they are kept. The line
+    // asks after the offer has drawn the section, so this waits for it.
+    await waitFor(() => expect(calls).toContain('GET /api/chat/pwcode/kept'))
     expect(screen.queryByTestId('piko-chats-kept')).toBeNull()
     expect(screen.getByRole('link', { name: 'Settings, Accounts' })).toHaveAttribute('href', '#view=settings:accounts?open=activate')
   })
