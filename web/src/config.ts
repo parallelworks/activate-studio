@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { sharedRead } from './sharedRead'
 import { pagePerson, personOf, signedInAs } from './keptByPerson'
 import { settleHashFor } from './lastLocation'
+import { tellWindowPlace } from './windowPlace'
 
 export interface AppConfig {
   appName: string
@@ -219,6 +220,7 @@ export function useAppConfig(): AppConfig {
         const first = pagePerson() === undefined
         signedInAs(person)
         settleHashFor(person, first)
+        tellWindowPlace()
         setCfg(cached)
       })
       .catch(() => setCfg(n < kept && cached ? cached : { ...DEFAULTS, theme: rememberedTheme(), loaded: true }))

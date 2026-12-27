@@ -9,6 +9,7 @@ import { UIProvider, preloadMarkdown } from '@parallelworks/ui'
 import { useRunFile } from './runFile'
 import App from './App'
 import { rememberHashChanges, restoreLastHash, takeReopenPlace } from './lastLocation'
+import { tellWindowPlaceChanges } from './windowPlace'
 import { applyRememberedFavicon, applyRememberedNavWidth } from './config'
 import { fitToVisualViewport, keepShellInPlace, settleAfterKeyboard } from './shellScroll'
 import { installClipboardFallback, installPastedPictures } from './clipboard'
@@ -53,6 +54,8 @@ catchPartLoads()
 takeReopenPlace()
 restoreLastHash()
 rememberHashChanges()
+// On Windows the app's window is told where the page is (windowPlace.ts).
+tellWindowPlaceChanges()
 applyRememberedFavicon()
 applyRememberedNavWidth()
 

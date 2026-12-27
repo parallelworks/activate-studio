@@ -111,6 +111,10 @@ type App struct {
 	// place: where the window that reopened this one was (package reopenplace),
 	// for the start page's first open of the Studio.
 	place reopenplace.Place
+	// pagePlace: where the page is now and who for, as it last said
+	// (Bridge.KeepPlace, Windows only), kept as the window quits for an
+	// update there.
+	pagePlace reopenplace.Held
 }
 
 func NewApp(cfg Config) *App {
@@ -420,8 +424,8 @@ func (a *App) onServerEvent(e ServerEvent) {
 		// open, so it opens the window again rather than the background
 		// server alone; it reads the note once every program of the app has
 		// ended, so the window's quitting cannot race it.
-		_ = os.MkdirAll(filepath.Join(a.cfg.DataDir, "updates"), 0o755)
-		_ = os.WriteFile(filepath.Join(a.cfg.DataDir, "updates", "open-window"), nil, 0o644)
+		// The page's place goes first, for the window the helper opens.
+		reopenplace.BeforeSwap(a.cfg.DataDir, a.pagePlace.Get())
 		a.setState(ShellState{Phase: "starting", Message: "Installing the update…"})
 		go func() {
 			time.Sleep(300 * time.Millisecond)

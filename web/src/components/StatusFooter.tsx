@@ -23,6 +23,7 @@ import { steadyCount } from '../steady'
 import { embedded, signInClick, signInHref } from '../signIn'
 import { unsavedPath, whenSaved } from '../unsaved'
 import { forgetHash } from '../lastLocation'
+import { forgetWindowPlace } from '../windowPlace'
 
 /** The sync row's words: when the background sync last finished, or that
  *  there is no index yet (indexed false), which no sync has made. */
@@ -385,7 +386,7 @@ function IdentityPanel({ trigger, who }: { trigger: ReactElement; who: WhoAmI })
         <span className="muted identity-src">GET /api/whoami</span>
         <span className="identity-actions">
           {who.signIn?.logoutUrl && (
-            <form method="post" action={who.signIn.logoutUrl} onSubmit={forgetHash}>
+            <form method="post" action={who.signIn.logoutUrl} onSubmit={() => { forgetHash(); forgetWindowPlace() }}>
               <Button type="submit" variant="secondary" size="sm">Sign out</Button>
             </form>
           )}
