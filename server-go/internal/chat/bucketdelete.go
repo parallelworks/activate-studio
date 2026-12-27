@@ -23,6 +23,13 @@ func (m *Module) bucketDeletePlace(r *http.Request, paths []string) (p place, re
 		return place{}, nil, false, ""
 	}
 	first, _, found := m.splitNamed(r, paths[0])
+	if !found {
+		// A Read only library named at the front: refused with its
+		// reason, not looked for in the main library.
+		if q, err := m.readOnlyAt(r, paths[0], false); err != nil {
+			return q, nil, true, err.Error()
+		}
+	}
 	// A bucket library, or a library of a folder on this computer that
 	// the person writes in: the same files-only delete through its own
 	// operations.
@@ -42,6 +49,28 @@ func (m *Module) bucketDeletePlace(r *http.Request, paths []string) (p place, re
 		rels = append(rels, rel)
 	}
 	return first, rels, true, ""
+}
+
+// deleteNamesReadOnly is the refusal for a delete whose library argument,
+// one the tool does not take, names a library the person may only read:
+// its paths are not then looked for in the main library.
+func (m *Module) deleteNamesReadOnly(r *http.Request, args string) string {
+	var v map[string]any
+	if json.Unmarshal([]byte(args), &v) != nil {
+		return ""
+	}
+	name, _ := v["library"].(string)
+	if strings.TrimSpace(name) == "" {
+		return ""
+	}
+	q, ok := m.placeNamed(r, name)
+	if !ok || q.lib.Primary {
+		return ""
+	}
+	if err := q.writable(); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // prepareBucketDelete is a delete's arguments for its card when they name

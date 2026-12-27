@@ -351,6 +351,9 @@ func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepar
 		username = account.Username
 	}
 	if name == "delete_kb_files" {
+		if why := m.deleteNamesReadOnly(r, args); why != "" {
+			return &Prepared{Problem: why + " Nothing ran."}, nil
+		}
 		if p, ok := m.prepareBucketDelete(r, args); ok {
 			return p, nil
 		}
