@@ -24,23 +24,29 @@ export function namedShortcuts(answer: readonly ShortcutAnswer[], libraries: rea
   })
 }
 
+/** What the picker says where the Studio left out the folders over ssh, as
+ *  piko on this computer is not answering. */
+export const SHORTCUTS_QUIET = 'Your libraries reached over ssh show once piko on this computer answers.'
+
 /** The shortcuts on machine, '' for none chosen: loading until the Studio
  *  answers, and none where it cannot say. */
 export function useLibraryShortcuts(machine: string): FolderShortcuts {
   const { libraries, signIn } = useAppConfig()
-  const [read, setRead] = useState<{ machine: string; answer: ShortcutAnswer[] } | null>(null)
+  const [read, setRead] = useState<{ machine: string; answer: ShortcutAnswer[]; quiet?: boolean } | null>(null)
   const [tries, setTries] = useState(0)
   useEffect(() => {
     if (!machine) return
     let gone = false
     fetch(shortcutsUrl(machine), { cache: 'no-store', credentials: 'same-origin' })
-      .then(r => (r.ok ? r.json() as Promise<{ shortcuts?: ShortcutAnswer[] }> : null))
-      .then(d => { if (!gone) setRead({ machine, answer: Array.isArray(d?.shortcuts) ? d.shortcuts : [] }) })
+      .then(r => (r.ok ? r.json() as Promise<{ shortcuts?: ShortcutAnswer[]; notAnswering?: boolean }> : null))
+      .then(d => { if (!gone) setRead({ machine, answer: Array.isArray(d?.shortcuts) ? d.shortcuts : [], quiet: d?.notAnswering === true }) })
       .catch(() => { if (!gone) setRead({ machine, answer: [] }) })
     const changed = () => { setRead(null); setTries(n => n + 1) }
     window.addEventListener(VIEWER_CACHES_CLEARED, changed)
     return () => { gone = true; window.removeEventListener(VIEWER_CACHES_CLEARED, changed) }
   }, [machine, tries])
   const answer = read?.machine === machine ? read.answer : null
-  return useMemo(() => ({ loading: !!machine && answer === null, items: answer ? namedShortcuts(answer, libraries, signIn) : [] }), [machine, answer, libraries, signIn])
+  const quiet = read?.machine === machine && !!read.quiet
+  return useMemo(() => ({ loading: !!machine && answer === null, items: answer ? namedShortcuts(answer, libraries, signIn) : [], ...(quiet ? { note: SHORTCUTS_QUIET } : {}) }),
+    [machine, answer, quiet, libraries, signIn])
 }

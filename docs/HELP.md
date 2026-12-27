@@ -1117,6 +1117,7 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 ### A message or reply that did not finish
 
 - **Not sent. Retry sends it at the end of this session.** The message did not reach piko. **Retry** sends it after the running turn; **Dismiss** puts it away.
+- **Kept. It is sent when piko answers.** after your message's words: piko on this computer took the connection but does not answer, so the chat cannot show its session. The message goes once by itself when piko answers, so do not send it again. A message gets **Not sent** instead when piko was not running and did not start.
 - **piko stopped while answering this and kept nothing of it. Retry sends it again at the end of this session.** piko had the message and began a reply, then stopped (its daemon ended, for example), and its session holds nothing of that turn. **Retry** and **Dismiss** work as for **Not sent**.
 - **Stopped.** under a message: you stopped the turn before piko's first word. Send the message again to have piko answer it.
 - piko stopped during a reply (it was upgraded, or the computer restarted): a line says why the reply did not finish, with **Retry**, which sends the message once.
@@ -1128,6 +1129,7 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 - A model marked **not offered now**: the endpoint no longer lists it. **Pick another model**, then **Retry**.
 - **ACTIVATE's models are not available now**: piko for your ACTIVATE account does not answer, and your endpoint's models still do. Chats on your endpoint go on, and new ones start there. A chat begun on ACTIVATE is not moved: it waits. ACTIVATE's models come back by themselves once it answers.
 - **Use** *model* **on your endpoint**, under a new chat on an ACTIVATE model at such a time, sets the picker to your endpoint's model and keeps what you typed, for you to send.
+- **piko on this computer is not answering.** over a new chat's machine and folder, with **Chats on your endpoint go on.** where your endpoint's piko answers. The page does not wait on it meanwhile, and the line goes within half a minute of piko answering again. Libraries reached over ssh show in the folder list once it does.
 
 ### Another piko, another platform
 

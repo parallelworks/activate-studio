@@ -39,7 +39,7 @@ import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
 import { DO_NOT_SEND, PIKO_STARTING, endWait, notSentAsNotRunning, usePikoStarting, usePikoStartingWhile, watchStart } from './pikoStarting'
-import { heldWhile, useHeldSends } from './session/heldSends'
+import { HELD_GOING, heldWhile, useHeldSends, useSendsGoing } from './session/heldSends'
 import { canRestart, RestartPWCode } from './platform'
 import { ofMachine, useRefused } from './refused'
 import { type Owed, withEarlier, withoutCarried } from './carried'
@@ -428,6 +428,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // What a page closed before its send ended left: back in the box with a
   // line where neither the chat nor piko has it (heldSends.ts).
   const held = useHeldSends({ chat: conversationId, live: connected, transcript, drawn: !agent, putBack })
+  // What this page still sends, where the session cannot be drawn (piko
+  // does not answer): its words with a line, as they are nowhere else on
+  // the page while the send waits for piko.
+  const sendsGoing = useSendsGoing(conversationId)
   const switcher = useSwitcherState()
   const agents = useSessionAgents(conversation)
   const [tasksOpen, setTasksOpen] = useState(tasksStartOpen)
@@ -473,6 +477,17 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     images: composerImages.images,
     describeError,
   })
+
+  // A send that waited for piko (sendsGoing) ended: piko answered it, so the session is read again at
+  // once, and its words show there in place of the line.
+  const wasGoing = useRef(0)
+  const failedNow = screen.failed
+  const retryRead = screen.retry
+  useEffect(() => {
+    const ended = sendsGoing.length < wasGoing.current
+    wasGoing.current = sendsGoing.length
+    if (ended && failedNow) retryRead()
+  }, [sendsGoing.length, failedNow, retryRead])
 
   // Less the commands the Studio does not send, and the terminal's, which
   // its palette names.
@@ -832,6 +847,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                 }),
                 notices: <>
                   {held.line && <NoticeCard testId="held-not-sent" onDismiss={held.dismiss}>{held.line}</NoticeCard>}
+                  {screen.failed && sendsGoing.map((words, i) => (
+                    <NoticeCard key={i} testId="held-going"><span role="status"><q className="pwcode-held-words">{words}</q> {HELD_GOING}</span></NoticeCard>
+                  ))}
                   {pikoStarting && <NoticeCard testId="piko-starting"><span role="status">{PIKO_STARTING}</span>{' '}<Button size="sm" variant="secondary" onClick={() => { void endWait(machine, sessionId) }}>{DO_NOT_SEND}</Button></NoticeCard>}
                   {screen.untrusted && <NoticeCard tone="warning">{screen.untrusted}</NoticeCard>}
                   {pwUpdate.notice && (

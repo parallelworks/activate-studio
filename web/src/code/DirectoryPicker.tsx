@@ -34,8 +34,9 @@ type Machine = Parameters<typeof pwCodePage.usePathCompletion>[0]['machine'] & {
 export interface FolderShortcut { library: string; name: string; path: string }
 
 /** The shortcuts the picker offers, and whether they are still being found:
- *  the folders are listed and usable meanwhile. */
-export interface FolderShortcuts { loading: boolean; items: readonly FolderShortcut[] }
+ *  the folders are listed and usable meanwhile. note says why some are left
+ *  out for now. */
+export interface FolderShortcuts { loading: boolean; items: readonly FolderShortcut[]; note?: string }
 
 /** A shortcut as a row of the list. */
 type ShortcutRow = { kind: 'library'; library: string; name: string; path: string; opens: false; detail: string }
@@ -253,6 +254,9 @@ function PathField({ placeholder, anew, api, machine, directory, recents, shortc
           <p role="status" data-testid="directory-shortcuts-finding" className="code-path-note code-path-finding">
             <Loader inline decorative size={12} /> Finding your libraries on this machine…
           </p>
+        )}
+        {shortcuts?.note && untouched && (
+          <p role="status" data-testid="directory-shortcuts-note" className="code-path-note">{shortcuts.note}</p>
         )}
         <div id={nav.listProps.id} role="listbox" aria-label={t('start.directorySuggestions')}>
           {libraryRows.length > 0 && <div role="presentation" data-testid="directory-shortcuts"><ListboxGroup label="Your libraries">{libraryRows.map(option)}</ListboxGroup></div>}

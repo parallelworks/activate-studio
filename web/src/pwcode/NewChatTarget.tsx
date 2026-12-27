@@ -58,6 +58,18 @@ const REREAD_MS = 5_000
  *  until then the mode list is not shown and no mode is sent. */
 export const OWN_AGAIN_MS = 3_000
 export const OWN_TRIES = 6
+/** How often the Studio's own machine is read while piko there is not
+ *  answering: the Studio answers that at once, and asks piko again itself
+ *  every 10 s behind such a read. */
+export const QUIET_AGAIN_MS = 10_000
+
+/** piko on the Studio's own machine is not answering now. */
+export const ownQuiet = (d: { machines: { id: string; notAnswering?: boolean }[] }) => !!d.machines.find(isOwn)?.notAnswering
+
+/** What the row says of piko on this computer not answering: chats on the
+ *  endpoint go on only where its daemon answers. */
+export const quietSay = (m: { endpointAnswers?: boolean }) =>
+  `piko on this computer is not answering.${m.endpointAnswers ? ' Chats on your endpoint go on.' : ''}`
 
 /** The Studio's own machine's record names no limits: piko did not answer. */
 export const limitsUnread = (d: { machines: { id: string; remoteMaxPermissionMode?: string | null; permissionModes?: readonly string[] | null }[] }) => {
@@ -93,13 +105,20 @@ export function useStartListing(persona: string | null): StartRead {
   const [tries, setTries] = useState(0)
   useEffect(() => {
     let gone = false, at = 0, whole = false
-    // The Studio's own machine, read again while it names no limits.
+    // The Studio's own machine, read again while it names no limits, a few
+    // times; while piko there is not answering, every QUIET_AGAIN_MS, which
+    // asks nothing of piko itself.
     let asked = 0
     let again: ReturnType<typeof setTimeout> | undefined
-    const soon = () => {
-      if (gone || again || asked >= OWN_TRIES) return
+    const later = (ms: number) => {
+      if (gone || again) return
+      again = setTimeout(askOwn, ms)
+    }
+    const soon = (d?: StartListing) => {
+      if (d && ownQuiet(d)) return later(QUIET_AGAIN_MS)
+      if ((d && !limitsUnread(d)) || gone || again || asked >= OWN_TRIES) return
       asked++
-      again = setTimeout(askOwn, OWN_AGAIN_MS)
+      later(OWN_AGAIN_MS)
     }
     const askOwn = () => {
       again = undefined
@@ -109,9 +128,9 @@ export function useStartListing(persona: string | null): StartRead {
           if (gone || !d) return
           const own = d.machines.find(isOwn)
           if (own) setListing(l => (l ? { ...l, machines: l.machines.map(m => (isOwn(m) ? own : m)) } : d))
-          if (limitsUnread(d)) soon()
+          soon(d)
         })
-        .catch(soon)
+        .catch(() => soon())
     }
     const read = (first: boolean) => {
       at = Date.now()
@@ -121,7 +140,7 @@ export function useStartListing(persona: string | null): StartRead {
           .then(d => {
             if (gone || !d || whole) return
             setListing(d)
-            if (limitsUnread(d)) soon()
+            soon(d)
           })
           .catch(() => {})
       }
@@ -135,7 +154,7 @@ export function useStartListing(persona: string | null): StartRead {
           whole = true
           setListing(d)
           setRemote(d.remoteError ? { state: 'failed', why: d.remoteError } : { state: 'done' })
-          if (limitsUnread(d)) soon()
+          soon(d)
         })
         .catch((e: Error) => {
           if (gone || whole) return
@@ -354,6 +373,9 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
         </p>
       )}
       {!lost && !waiting && signInNote}
+      {!lost && !waiting && !other && machine?.notAnswering && (
+        <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-quiet">{quietSay(machine)}</p>
+      )}
       {waits && conversationId && !unsigned && !asking && (
         <p className="pwcode-start-note" role="status">{HELD_SAY}</p>
       )}
