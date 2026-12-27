@@ -159,4 +159,42 @@ describe('the chat list', () => {
     await waitFor(() => expect(shown(container)).toEqual(['Today: Chat A, Chat B']))
     expect(timeOf(container, 'Chat A')).toBe(Date.parse(sent))
   })
+
+  it('holds for a row the keyboard reached, not for one a click left the focus on', async () => {
+    // jsdom shows every focus; a browser shows the keyboard's only.
+    let keyboard = false
+    const matches = Element.prototype.matches
+    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, q: string) {
+      return q === ':focus-visible' ? keyboard && this === document.activeElement : matches.call(this, q)
+    })
+    rows = [
+      { id: 'c-a', title: 'Chat A', createdAt: ago(30 * min), lastTurnAt: ago(min), isOwner: true },
+      { id: 'c-b', title: 'Chat B', createdAt: ago(20 * min), lastTurnAt: ago(2 * min), isOwner: true },
+    ]
+    const { container } = render(<><Reader /><Page /></>)
+    await screen.findByText('Chat B')
+    await waitFor(() => expect(shown(container)).toEqual(['Today: Chat A, Chat B']))
+
+    // A clicked, the pointer gone to the chat: B's turn moves it.
+    const a = rowOf(container, 'Chat A')
+    fireEvent.pointerOver(a)
+    fireEvent.pointerDown(a)
+    act(() => { a.querySelector('a')!.focus() })
+    fireEvent.pointerOut(a, { relatedTarget: document.body })
+    await notices({ 'c-b': { working: true } })
+    await waitFor(() => expect(shown(container)).toEqual(['Active: Chat B', 'Today: Chat A']))
+    expect(document.activeElement).toBe(rowOf(container, 'Chat A').querySelector('a'))
+
+    // A reached by Tab: B's turn ends and nothing moves until the focus leaves.
+    keyboard = true
+    act(() => { (document.activeElement as HTMLElement).blur(); rowOf(container, 'Chat A').querySelector('a')!.focus() })
+    rows[1] = { ...rows[1], lastTurnAt: new Date().toISOString() }
+    await notices({})
+    await waitFor(() => expect(lists).toBeGreaterThan(2))
+    await new Promise(r => setTimeout(r, 50))
+    expect(shown(container)).toEqual(['Active: Chat B', 'Today: Chat A'])
+    act(() => { (document.activeElement as HTMLElement).blur() })
+    await waitFor(() => expect(shown(container)).toEqual(['Today: Chat B, Chat A']))
+    vi.restoreAllMocks()
+  })
 })

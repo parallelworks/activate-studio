@@ -141,3 +141,21 @@ func TestAChatTakenUpIsListedByItsLastTurn(t *testing.T) {
 		t.Errorf("listed %s", got)
 	}
 }
+
+// A chat used on an older version after a roll back kept its lastTurnAt
+// while its messages went on: it is listed by the later of the two.
+func TestAChatUsedAfterARollBackIsListedByItsLatestMessage(t *testing.T) {
+	convs := `[` +
+		`{"id":"rolled","title":"rolled","owner":"me","createdAt":"2026-10-01T00:00:00.000Z","updatedAt":"2026-12-27T09:00:00.000Z","lastTurnAt":"2026-12-01T00:00:00.000Z","activeBranchId":null,"messages":[` +
+		`{"id":"m1","role":"user","content":"x","parentId":null,"timestamp":"2026-12-01T00:00:00.000Z"},` +
+		`{"id":"m2","role":"user","content":"y","parentId":"m1","timestamp":"2026-12-27T09:00:00.000Z"},` +
+		`{"id":"note-1","role":"assistant","content":"n","parentId":"m2","timestamp":"2026-12-27T11:00:00.000Z"}]},` +
+		`{"id":"other","title":"other","owner":"me","createdAt":"2026-12-20T00:00:00.000Z","updatedAt":"2026-12-27T08:00:00.000Z","lastTurnAt":"2026-12-27T08:00:00.000Z","activeBranchId":null,"messages":[]}]`
+	s, mux := serve(t, convs, false)
+	if got := strings.Join(listed(t, s), ","); got != "rolled,other" {
+		t.Errorf("listed %s", got)
+	}
+	if r := httpGet(mux, "/api/chat/conversations"); !strings.Contains(r, `"lastTurnAt":"2026-12-27T09:00:00.000Z"`) {
+		t.Errorf("listing %s", r)
+	}
+}

@@ -72,6 +72,13 @@ export function keptPlaces(shown: Group[], now: Group[]): Group[] {
 /** Over or in the list's top (New chat, search), not its rows. */
 const inTop = (t: EventTarget | null) => t instanceof Element && !!t.closest('[data-chat-list-top]')
 
+/** Focus the keyboard put there, which shows: a click on a row leaves the
+ *  focus on it, and a list held for that would not move while the person
+ *  reads the chat they opened. */
+const keyboardFocus = (t: EventTarget | null) => {
+  try { return t instanceof Element && t.matches(':focus-visible') } catch { return false }
+}
+
 /** What a chat's row says of it. */
 export interface ChatRowState {
   /** Listed under Active, and what comes first there. */
@@ -320,8 +327,8 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   }, [listed, states, words])
 
   // Nothing moves under the person: while the pointer is over the rows, a
-  // row or its menu has focus, the list keeps the order it showed, and
-  // takes the new one when they leave. Each is read once its event's
+  // row has the keyboard's focus or its menu is open, the list keeps the
+  // order it showed, and takes the new one when they leave. Each is read once its event's
   // partner (out then over, blur then focus) has come.
   const over = useRef(false)
   const focused = useRef(false)
@@ -333,7 +340,7 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
     settle.current = window.setTimeout(() => {
       // A focused element taken away (a menu that closed) says no blur.
       const at = document.activeElement
-      if (!at || at === document.body) focused.current = false
+      if (!at || at === document.body || !keyboardFocus(at)) focused.current = false
       setHeld(over.current || focused.current || menuOpen.current)
     }, 0)
   }
@@ -375,7 +382,7 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
     <div className="contents"
       onPointerOver={e => { over.current = !inTop(e.target); holdNow() }}
       onPointerOut={() => { over.current = false; holdNow() }}
-      onFocus={e => { focused.current = !inTop(e.target); holdNow() }}
+      onFocus={e => { focused.current = !inTop(e.target) && keyboardFocus(e.target); holdNow() }}
       onBlur={() => { focused.current = false; holdNow() }}>
       {(drawer || sidebar !== 'hidden') && (
         <ConversationSidebar<Conversation>

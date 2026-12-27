@@ -1507,15 +1507,18 @@ func Sorted(cs []*Conversation) []*Conversation {
 	return cs
 }
 
-// LastTurn is when the chat's last turn was: LastTurnAt, else, for a chat
-// kept before that was, the time of its last message that is not a note,
-// else when it changed, else when it was made. It is worked out as it is
-// read, so chats kept before it are not written again for it.
+// LastTurn is when the chat's last turn was: the later of LastTurnAt and
+// the time of its last message that is not a note, else when it changed,
+// else when it was made. The messages count as well: a chat used on an
+// older version (after a roll back) has messages newer than the
+// LastTurnAt it kept, and a chat kept before LastTurnAt was has messages
+// only. It is worked out as it is read, so no chat is written again for it.
 func (c *Conversation) LastTurn() string {
-	if c.LastTurnAt != "" {
-		return c.LastTurnAt
+	at, msg := c.LastTurnAt, c.lastMessageAt()
+	if at == "" || msg != "" && whenOf(msg).After(whenOf(at)) {
+		at = msg
 	}
-	if at := c.lastMessageAt(); at != "" {
+	if at != "" {
 		return at
 	}
 	if c.UpdatedAt != "" {
@@ -1539,14 +1542,10 @@ func (c *Conversation) lastMessageAt() string {
 	return last
 }
 
-// turned keeps at, a turn's time, as the chat's last turn, unless the one
-// kept, or for a chat kept before that was its latest message, is later.
+// turned keeps at, a turn's time, as the chat's last turn where it is
+// later than the one kept (LastTurn weighs the messages too).
 func (c *Conversation) turned(at string) {
-	kept := c.LastTurnAt
-	if kept == "" {
-		kept = c.lastMessageAt()
-	}
-	if at != "" && (kept == "" || !whenOf(at).Before(whenOf(kept))) {
+	if at != "" && (c.LastTurnAt == "" || whenOf(at).After(whenOf(c.LastTurnAt))) {
 		c.LastTurnAt = at
 	}
 }
