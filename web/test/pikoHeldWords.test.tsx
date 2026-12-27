@@ -5,6 +5,7 @@ import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
 import { PWCodeSession } from '../src/pwcode/PWCodeSession'
 import { readPikoOffer } from '../src/pwcode/pikoOffer'
 import { heldAnswer, heldTry, heldWhile } from '../src/pwcode/session/heldSends'
+import { setKeptAsk } from '../src/pwcode/session/keptUntilAnswer'
 
 // A message from a piko chat's session view is the page's alone until its
 // send ends: tried again while no answer comes, or held while the Studio
@@ -642,5 +643,69 @@ describe('a message sent while piko does not answer and its session cannot be dr
     await waitFor(() => expect(screen.queryByText('Try again')).toBeNull(), { timeout: 1500 })
     expect(said('words kept meanwhile')).toBeGreaterThanOrEqual(1)
     expect(got).toEqual(['words kept meanwhile'])
+  })
+})
+
+describe('a message to piko on this computer while piko gives it no answer', () => {
+  const GOING = 'Kept. It is sent when piko answers.'
+  let restore = () => {}
+  beforeEach(() => { restore = setKeptAsk(50) })
+  afterEach(() => restore())
+  const sameName = () => expect(new Set(tries).size).toBe(1)
+
+  it('is held, not handed back, and goes once under its name when piko answers', async () => {
+    SID = 's-kept'; readsFail = true; feedOpens = false
+    await open()
+    answer = 'lost'
+    await send('kept until piko answers')
+    expect((await screen.findByTestId('held-going', {}, { timeout: 3000 })).textContent).toBe(`kept until piko answers ${GOING}`)
+    // piko still gives no answer: the try is held; nothing more is sent.
+    await settle(600)
+    expect(tries).toHaveLength(1)
+    expect(box().value).toBe('')
+    expect(screen.getByTestId('held-going')).toBeTruthy()
+    // piko answers again: the same request goes once more, and is taken.
+    answer = 'take'; readsFail = false; feedOpens = true; inTranscript = ['kept until piko answers']
+    await waitFor(() => expect(got).toEqual(['kept until piko answers']), { timeout: 3000 })
+    expect(tries).toHaveLength(2)
+    sameName()
+    await waitFor(() => expect(screen.queryByTestId('held-going')).toBeNull(), { timeout: 3000 })
+    await settle(300)
+    expect(box().value).toBe('')
+    expect(got).toEqual(['kept until piko answers'])
+  })
+
+  it('stays held while piko reads but gives the message no answer, under the one name', async () => {
+    SID = 's-kept-2'; readsFail = true; feedOpens = false
+    await open()
+    answer = 'lost'
+    await send('still no answer')
+    await screen.findByTestId('held-going', {}, { timeout: 3000 })
+    readsFail = false
+    await waitFor(() => expect(tries.length).toBeGreaterThan(2), { timeout: 3000 })
+    expect(got).toEqual([])
+    expect(box().value).toBe('')
+    answer = 'take'; feedOpens = true; inTranscript = ['still no answer']
+    await waitFor(() => expect(got).toEqual(['still no answer']), { timeout: 3000 })
+    sameName()
+    await settle(300)
+    expect(got).toEqual(['still no answer'])
+  })
+
+  it('ends at Stop: the words come back in the box, and nothing goes when piko answers', async () => {
+    // Its session drawn, piko reads, and gives the message no answer.
+    SID = 's-kept-3'
+    await open()
+    answer = 'lost'
+    await send('stopped while held')
+    await waitFor(() => expect(tries.length).toBeGreaterThan(2), { timeout: 3000 })
+    expect(box().value).toBe('')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /stop/i })) })
+    await waitFor(() => expect(box().value).toBe('stopped while held'), { timeout: 3000 })
+    const n = tries.length
+    answer = 'take'
+    await settle(400)
+    expect(tries).toHaveLength(n)
+    expect(got).toEqual([])
   })
 })

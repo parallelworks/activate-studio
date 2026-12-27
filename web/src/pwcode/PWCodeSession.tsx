@@ -40,6 +40,7 @@ import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
 import { DO_NOT_SEND, PIKO_STARTING, endWait, notSentAsNotRunning, usePikoStarting, usePikoStartingWhile, watchStart } from './pikoStarting'
 import { HELD_GOING, heldWhile, useHeldSends, useSendsGoing } from './session/heldSends'
+import { endKept } from './session/keptUntilAnswer'
 import { canRestart, RestartPWCode } from './platform'
 import { ofMachine, useRefused } from './refused'
 import { type Owed, withEarlier, withoutCarried } from './carried'
@@ -403,8 +404,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const pikoStarting = usePikoStarting(machine, sessionId) && machine === STUDIO_MACHINE
   // Stop while piko starts ends the wait, as Do not send does: piko's own
   // Stop waits for the send it would end, which then goes and is stopped.
+  // A send held while piko gives no answer ends too (keptUntilAnswer).
   const pageStop = page.turn.stop
-  const stopTurn = useCallback(() => { void (pikoStarting ? endWait(machine, sessionId) : pageStop()) }, [pikoStarting, machine, sessionId, pageStop])
+  const stopTurn = useCallback(() => {
+    if (pikoStarting) { void endWait(machine, sessionId); return }
+    if (machine === STUDIO_MACHINE) endKept(sessionId)
+    void pageStop()
+  }, [pikoStarting, machine, sessionId, pageStop])
 
   // A subagent is shown in place of the main transcript, as PW Code on the
   // web shows one picked in its status row.
