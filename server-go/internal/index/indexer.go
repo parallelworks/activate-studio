@@ -47,6 +47,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
 )
@@ -138,6 +139,9 @@ type Indexer struct {
 	// job is queued any more.
 	stopped bool
 	cutAt   time.Time
+	// building, under mu: the whole build of the main library under way,
+	// whose record the stop marks as its own cut (cutJobs).
+	building *buildRun
 	// removals removes set aside staging copies in the background.
 	removals removals
 	// syncs are the syncs running, and what comes with them (syncing).
@@ -1056,6 +1060,15 @@ func (ix *Indexer) CancelAll() int {
 	return len(ids)
 }
 
+// dataFolder is the Studio's INDEX_BASE, which the index's programs are
+// marked with; "" where there is no App.
+func (ix *Indexer) dataFolder() string {
+	if ix.App == nil {
+		return ""
+	}
+	return ix.App.Cfg.IndexBase
+}
+
 // jobStopWait bounds how long the Studio's stop waits for the running job
 // to end once stopped: a program it runs is killed 2 s after it is asked
 // to end (stopKillGrace), and a new Studio waits 20 s for the index lock
@@ -1070,7 +1083,13 @@ func (ix *Indexer) cutJobs() int {
 	ix.mu.Lock()
 	ix.stopped = true
 	ix.cutAt = time.Now()
+	run := ix.building
 	ix.mu.Unlock()
+	// The record says the Studio's own stop cut the build before the build
+	// is stopped, so the cut never counts toward stuck, even where the
+	// server is ended before the build has (a shell's or the system's
+	// limit at a logout).
+	run.cutInOrder()
 	ix.removals.stop()
 	return ix.CancelAll()
 }
@@ -1081,6 +1100,11 @@ func (ix *Indexer) cutJobs() int {
 // Where one still runs then, it says so in the logs and returns all the
 // same: a Studio never hangs at its stop.
 func (ix *Indexer) waitJobs() {
+	// Then the helpers of a pass killed before it ended them, which macOS
+	// leaves running, are ended before the index lock is let go.
+	if base := ix.dataFolder(); base != "" && ix.library == "" {
+		defer memlimit.EndLeftIndexWriters(ix.App.Log, base, true)
+	}
 	ix.mu.Lock()
 	end := time.After(time.Until(ix.cutAt.Add(jobStopWait)))
 	ix.mu.Unlock()
@@ -1153,8 +1177,10 @@ func (ix *Indexer) StopJobs() int {
 
 // Quiet waits, up to d, until the indexer writes nothing more in its
 // folders, and reports whether it got there: no job runs or waits, every
-// job of the queue has ended (its done closed), and no sync runs. A sync
-// asked for and not yet started is dropped. Where syncs run on a timer, idle twice in a row,
+// job of the queue has ended (its done closed), no sync runs, and no
+// semantic map the index builds itself (where no maps module took its
+// hook, as in the index's tests) is being built. A sync or a map asked
+// for and not yet started is dropped. Where syncs run on a timer, idle twice in a row,
 // 50 ms apart, so that a sync its timer has just started, and not yet
 // marked, is seen; where they do not, once is enough. A test's end uses
 // it, after CancelAll where what runs need not finish.
@@ -1187,6 +1213,16 @@ func (ix *Indexer) Quiet(d time.Duration) bool {
 			}
 		}
 		ix.mu.Unlock()
+		// The semantic map the index builds itself, where no maps module
+		// took its hook (scheduleMap): one waiting is not built, one being
+		// built is waited for.
+		st := &ix.mapState
+		st.mu.Lock()
+		if st.timer != nil && st.timer.Stop() {
+			st.timer = nil
+		}
+		busy = busy || st.running
+		st.mu.Unlock()
 		if busy {
 			idle = 0
 		} else if idle++; idle >= need {

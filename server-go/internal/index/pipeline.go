@@ -140,6 +140,11 @@ func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
 	}
 	r.mem = memlimit.Track(class)
 	memlimit.Prepare(cmd, class)
+	// Marked as writing in this data folder's index, so one a server that
+	// was killed left running is ended (memlimit.EndLeftIndexWriters).
+	if base := c.ix.dataFolder(); base != "" {
+		cmd.Env = append(cmd.Env, memlimit.IndexWriterEnv+"="+memlimit.IndexWriterMark(base))
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("%s: %s", t.name, err.Error())
 	}
@@ -2233,7 +2238,11 @@ func (ix *Indexer) StartBuild() (IndexJob, error) {
 		err := safeErr(c.buildWholeFolder)
 		if err == nil {
 			// Its sync state is written: the tree is whole.
-			ix.setBuildMark(markWhole)
+			if c.mark != nil {
+				c.mark.whole()
+			} else {
+				ix.setBuildMark(markWhole)
+			}
 		}
 		c.mark.end(err)
 		return err

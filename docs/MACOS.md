@@ -134,6 +134,19 @@ The same from Terminal:
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" --uninstall --dry-run [--purge]
 ```
 
+*A server that was killed:* macOS does not end a program when the program
+that started it dies, as Linux does. Each program the index starts carries
+the Studio's data folder and its server in its environment, and so does
+what it starts. At its next start, before it takes the index lock, the
+Studio ends those of its own data folder whose server is no longer
+running, with their process groups where the group's leader is one of
+them: TERM, then KILL a second later. It never ends those of another data
+folder (a Preview beside a Stable), of a server still running, or of
+another account, and a server it cannot read counts as running. At its
+stop, after the index's wait, it also ends its own whose parent is gone,
+such as the helpers of an extraction pass that was killed. The log has
+one line with their names and count.
+
 The same command opens piko in Terminal on the Studio's chats, as `activate-studio piko` does on Linux (see LINUX-APP.md, Use): with `-r ID` one chat, by the chat's ID or piko's session ID, without it the list of chats to resume, and the rest of the line goes to piko. The Studio need not be open. The line it prints after piko, to open a chat again, names the command by this full path, and so does **Continue in a terminal** in a chat. In the app's window, **Open in a terminal** opens it in Terminal: the window writes a `.command` file, holding the app's command and the chat's id only, in a new folder only you can read, and opens it with `open -a Terminal`. The file removes its folder as it starts. No permission prompt is shown, as AppleScript would need.
 
 ```

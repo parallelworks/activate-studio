@@ -89,6 +89,9 @@ func run() int {
 		log.Warn("memory limit: " + err.Error() + "; the Studio runs without one")
 	}
 	memlimit.KeepTemp(cfg.IndexBase, log)
+	// On macOS, the index's programs a Studio of this data folder that was
+	// killed left running, before this one takes the index lock.
+	memlimit.EndLeftIndexWriters(log, cfg.IndexBase, false)
 	go memlimit.Govern(ctx, log)
 
 	front, nodeEnv, err := identityFront(cfg, log)

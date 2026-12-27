@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // stoppingJob queues a build that, once stopped, ends only when release is
@@ -291,5 +293,30 @@ func TestTheStopEndsTheSyncAndWaitsForIt(t *testing.T) {
 	f.ix.Sweep(context.Background(), func(string) {})
 	if visits.Load() != before {
 		t.Error("a sync ran after the stop")
+	}
+}
+
+// Each program the index starts is marked with the Studio's data folder
+// (its server's id it has from memlimit.Init, as every program does), so
+// one a killed server left running is found by the
+// next start of the same data folder (memlimit.EndLeftIndexWriters), and
+// what it starts inherits the mark.
+func TestTheIndexsProgramsAreMarkedWithTheDataFolder(t *testing.T) {
+	f := newFixture(t)
+	out := filepath.Join(t.TempDir(), "env")
+	rec, err := f.ix.enqueue("build", "", "test", func(c *jobCtx) error {
+		_, err := c.runTool(nil, tool{name: "marked", cmd: "/bin/sh", args: []string{"-c",
+			`sh -c 'printf "%s\n" "$` + memlimit.IndexWriterEnv + `"' > ` + out}})
+		return err
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := f.finished(rec.pub.ID); j.State != "done" {
+		t.Fatalf("the job: %s", j.State)
+	}
+	b, _ := os.ReadFile(out)
+	if got, want := strings.TrimSpace(string(b)), memlimit.IndexWriterMark(f.a.Cfg.IndexBase); got != want || want == "" {
+		t.Fatalf("the program's child has %q, want %q", got, want)
 	}
 }

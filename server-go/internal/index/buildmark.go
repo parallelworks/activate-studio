@@ -136,6 +136,9 @@ type buildRun struct {
 	mu      sync.Mutex
 	m       buildMark
 	written time.Time
+	// ended: the build has ended, and the record is no longer its to
+	// write.
+	ended bool
 }
 
 const markEvery = 2 * time.Second
@@ -156,7 +159,53 @@ func (ix *Indexer) beginBuildMark(first bool) *buildRun {
 		ix.Log.Write("index: the build record could not be written, so a stop during this build is not finished at the next start: " + err.Error())
 		return nil
 	}
-	return &buildRun{ix: ix, m: m, written: time.Now()}
+	r := &buildRun{ix: ix, m: m, written: time.Now()}
+	ix.mu.Lock()
+	ix.building = r
+	stopping := ix.stopped
+	ix.mu.Unlock()
+	if stopping {
+		r.cutInOrder()
+	}
+	return r
+}
+
+// cutInOrder writes in the record that the Studio's own stop cut the build
+// off, as the stop begins (cutJobs).
+func (r *buildRun) cutInOrder() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ended || r.m.InOrder {
+		return
+	}
+	r.m.InOrder = true
+	r.written = time.Now()
+	r.ix.writeBuildMark(r.m)
+}
+
+// done ends the run's hold on the record: what is written after is the
+// build's end alone.
+func (r *buildRun) done() {
+	if r == nil {
+		return
+	}
+	r.ix.mu.Lock()
+	if r.ix.building == r {
+		r.ix.building = nil
+	}
+	r.ix.mu.Unlock()
+	r.mu.Lock()
+	r.ended = true
+	r.mu.Unlock()
+}
+
+// whole is the build's end, done: the record says whole.
+func (r *buildRun) whole() {
+	r.done()
+	r.ix.setBuildMark(markWhole)
 }
 
 // reach notes that the build got to (phase, done).
@@ -167,7 +216,7 @@ func (r *buildRun) reach(phase, done int) {
 	at := [2]int{phase, done}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !further(at, r.m.Reached) {
+	if r.ended || !further(at, r.m.Reached) {
 		return
 	}
 	r.m.Reached = at
@@ -190,12 +239,12 @@ func (r *buildRun) end(err error) {
 	stopping := r.ix.stopped
 	r.ix.mu.Unlock()
 	if stopping {
-		r.mu.Lock()
-		r.m.InOrder = true
-		r.ix.writeBuildMark(r.m)
-		r.mu.Unlock()
+		// Written at the cut already, unless the build began after it.
+		r.cutInOrder()
+		r.done()
 		return
 	}
+	r.done()
 	r.ix.setBuildMark(markStopped)
 }
 

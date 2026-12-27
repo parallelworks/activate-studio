@@ -216,6 +216,12 @@ func TestCutBuildChild(t *testing.T) {
 		}
 		once.Do(func() { close(stop) })
 		<-c.ctx.Done()
+		if how == "stop, then kill" {
+			// The Studio's stop has cut the build, and the server is ended
+			// before the build has: a shell's or the system's limit.
+			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			select {}
+		}
 	}
 	go func() {
 		<-stop
@@ -568,6 +574,31 @@ func TestTheStudiosStopsDoNotCountAsCutsThatGetNoFurther(t *testing.T) {
 	}
 	for i := 2; i <= cutsBeforeStuck+1; i++ {
 		if !f.cutAt("start", "meaning", 1, "stop") {
+			t.Fatalf("start %d did not begin the build again", i)
+		}
+	}
+	g := f.startedAsTheServer()
+	if got, want := treeContents(t, g), wholeOfCutFiles(t); got != want {
+		t.Fatalf("after the last start:\n%s\nwant:\n%s", got, want)
+	}
+	if g.incomplete() {
+		t.Error("the page says the index is incomplete")
+	}
+}
+
+// The Studio's own stop, with the server ended right after it cut the
+// build and before the build ended, again and again at the same place,
+// still does not count: the record says so from the cut on.
+func TestTheStudiosStopsCutShortByAKillDoNotCount(t *testing.T) {
+	f := cutFixture(t)
+	if !f.cutAt("build", "meaning", 1, "stop, then kill") {
+		t.Fatal("the build never reached its meaning phase")
+	}
+	if m := f.ix.readBuildMark(); m.State != markBuilding || !m.InOrder {
+		t.Fatalf("the record after the cut: %+v", m)
+	}
+	for i := 2; i <= cutsBeforeStuck+1; i++ {
+		if !f.cutAt("start", "meaning", 1, "stop, then kill") {
 			t.Fatalf("start %d did not begin the build again", i)
 		}
 	}

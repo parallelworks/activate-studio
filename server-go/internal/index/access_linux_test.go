@@ -41,6 +41,9 @@ func (f *fixture) startOn(jwks string) *fixture {
 	Register(n.mux, n.a)
 	n.ix = Of(n.a)
 	n.ix.removeLeftover()
+	// Registered after the folders, so this Studio writes nothing more in
+	// them once the test has ended, as the first one (fixtureOf).
+	f.t.Cleanup(n.quiet)
 	return n
 }
 
