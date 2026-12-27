@@ -113,7 +113,40 @@ func (r *remoteClient) command(ctx context.Context) (*exec.Cmd, error) {
 		// Studio's platform all the same.
 		return read(r.resource, r.key), nil
 	}
-	return bs.proxy("pw code daemon proxy --ensure"+t.flags)(r.resource, r.key), nil
+	return bs.proxy(remoteCode("daemon proxy --ensure", t))(r.resource, r.key), nil
+}
+
+// remoteCode is the pw command run on a cluster for its daemon: the pw
+// first on the login's PATH there, with its own state folder, and the
+// flags that put a daemon it starts on the Studio's platform (t). The
+// bridge reaches the daemon with it, and the Studio's terminal opens piko
+// on a chat there with it (TerminalThere), so the two take the same pw,
+// state folder and flags, and the terminal joins the session that daemon
+// holds instead of starting another.
+func remoteCode(args string, t startTarget) string {
+	return "pw code " + args + t.flags
+}
+
+// TerminalThere is the Studio's terminal on a chat a cluster's daemon
+// holds: pw ssh to resource as the person (key), with a terminal, running
+// pw code -r id there (remoteCode). piko's screen then runs on the
+// cluster, as the person, never on the Studio's host. It is given only
+// where the Studio has read how the bridge starts that daemon (target) and
+// it is on the Studio's platform; otherwise ok is false, and nothing is run
+// to find out. id must be a route id, which no shell reads as more than
+// one word, and it is quoted all the same.
+func (s *Service) TerminalThere(resource, key, id string) (cmd *exec.Cmd, ok bool) {
+	if !IsRouteID(id) || resource == "" || key == "" {
+		return nil, false
+	}
+	bs := s.bridges
+	bs.mu.Lock()
+	t, read := bs.targets[daemonAt{resource: resource, key: key}.id()+"|"+s.p.StudioHost()]
+	bs.mu.Unlock()
+	if !read || t.other != "" || t.unread != "" {
+		return nil, false
+	}
+	return bs.pwSSH(resource, key, remoteCode("-r "+remote.ShQuote(id), t), true), true
 }
 
 // target is the flags that start a daemon at on the Studio's platform: the
@@ -172,17 +205,24 @@ func (s *Service) target(ctx context.Context, at daemonAt) (startTarget, error) 
 // (platform.PlatformFlags); where pw has contexts and none is on it, the
 // command does not start, and Start says why.
 func (b *bridges) proxy(remote string) func(resource, key string) *exec.Cmd {
+	return func(resource, key string) *exec.Cmd { return b.pwSSH(resource, key, remote, false) }
+}
+
+// pwSSH is pw ssh to resource running remote there, as key's person, with
+// a terminal where tty: the one command the bridge and the terminal build.
+func (b *bridges) pwSSH(resource, key, remote string, tty bool) *exec.Cmd {
 	s := b.s
-	return func(resource, key string) *exec.Cmd {
-		flags, refused := s.p.PlatformFlags(key)
-		args := append(append([]string{"ssh"}, flags...), resource, remote)
-		cmd := exec.Command(s.p.CLI(), args...)
-		cmd.Env = s.p.Environ(map[string]string{"PW_API_KEY": key})
-		if refused != nil {
-			cmd.Err = refused
-		}
-		return cmd
+	flags, refused := s.p.PlatformFlags(key)
+	args := append([]string{"ssh"}, flags...)
+	if tty {
+		args = append(args, "-t")
 	}
+	cmd := exec.Command(s.p.CLI(), append(args, resource, remote)...)
+	cmd.Env = s.p.Environ(map[string]string{"PW_API_KEY": key})
+	if refused != nil {
+		cmd.Err = refused
+	}
+	return cmd
 }
 
 // signedThere is the platform pw on a machine is signed in to, where none

@@ -36,7 +36,7 @@ export const PIKO_LIST_PICK: TerminalPick = { key: 'piko:', label: 'piko', detai
 
 /** piko on one chat's session, in a tab named after the chat. */
 export function pikoPick(session: string, label: string): TerminalPick {
-  return { key: `piko:${session}`, label, detail: 'piko on this computer', target: { kind: 'piko', session } }
+  return { key: `piko:${session}`, label, detail: 'piko on this chat', target: { kind: 'piko', session } }
 }
 
 /** A shell the terminal panel offers to open. */

@@ -131,7 +131,8 @@ export function TerminalPanel() {
       if (!tunnelFailure(seen)) return
       setTabs(ts => ts.map(t => {
         const p = t.panes.find(x => x.id === paneId)
-        if (!p || p.link !== link || p.pick.target.kind !== 'pw' || p.reason === TUNNEL_MESSAGE) return t
+        // A cluster's shell, or piko on a chat there, over pw ssh.
+        if (!p || p.link !== link || (p.pick.target.kind !== 'pw' && p.pick.target.kind !== 'piko') || p.reason === TUNNEL_MESSAGE) return t
         return { ...t, panes: t.panes.map(x => (x.id === paneId ? { ...x, reason: TUNNEL_MESSAGE } : x)) }
       }))
     })
@@ -223,9 +224,10 @@ export function TerminalPanel() {
   const splitActive = useCallback(() => {
     if (!activeTab) return
     const pane = activeTab.panes.find(p => p.id === activeTab.activePane)
-    // Beside piko, a shell: a second piko on the same session helps nobody.
-    if (pane) void openPick(pane.pick.target.kind === 'piko' ? LOCAL_PICK : pane.pick, activeTab.id)
-  }, [activeTab, openPick])
+    // Beside piko, a shell, the one + opens: a second piko on the same
+    // session helps nobody.
+    if (pane) void openPick(pane.pick.target.kind === 'piko' ? (localPick ?? LOCAL_PICK) : pane.pick, activeTab.id)
+  }, [activeTab, openPick, localPick])
 
   /** Unsplit moves the active pane into a tab of its own, leaving the rest. */
   const unsplitActive = useCallback(() => {

@@ -350,4 +350,19 @@ describe('TerminalPanel', () => {
     await waitFor(() => expect(mocks.openTerminal).toHaveBeenCalledTimes(2))
     expect(mocks.openTerminal.mock.calls[1][0]).toEqual({ kind: 'local' })
   })
+
+  // Signed in, Split beside piko on a cluster chat is what + opens, the
+  // viewer's workspace: never a shell on the Studio's computer.
+  it('splits a piko tab with the workspace when signed in', async () => {
+    share({ authEnabled: true })
+    stubTargets(true)
+    render(<TerminalPanel />)
+    act(() => { openPikoInTerminal({ session: 'e1', label: 'On the cluster' }) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledWith({ kind: 'piko', session: 'e1' }))
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(mocks.openTerminal).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByLabelText('Start SSH session')).toBeTruthy())
+    act(() => { screen.getByLabelText('Split terminal').click() })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'pw', site: 'workspace' }))
+  })
 })
