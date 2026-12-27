@@ -352,7 +352,7 @@
     "id": "call_show_in_viewer",
     "name": "show_in_viewer",
     "args": "{\"kind\":\"workflow_dag\",\"target\":\"nosuch\"}",
-    "status": "ok",
+    "status": "error",
     "result": "error"
    }
   },
@@ -366,7 +366,7 @@
     "kind": "tool_call",
     "name": "mcp__studio__show_in_viewer",
     "result": "Tool error: pw: not here",
-    "status": "ok"
+    "status": "error"
    }
   }
  ]

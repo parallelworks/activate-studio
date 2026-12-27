@@ -189,7 +189,7 @@ func traced(r *http.Request, fn func(ctx context.Context) (*Outcome, error)) (*O
 	if err != nil {
 		// executeToolImpl's catch: the error is the result, and the
 		// commands that ran before it stay on it.
-		out, err = &Outcome{Result: "Tool error: " + err.Error(), Summary: "error"}, nil
+		out, err = &Outcome{Result: "Tool error: " + err.Error(), Summary: "error", Failed: true}, nil
 	}
 	if out != nil {
 		if cs := commands(); len(cs) > 0 {

@@ -2068,7 +2068,7 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 			id, result := str("callId"), str("result")
 			name, _ := studioTool(str("name"))
 			// pw code marks a failed call by its result's first word.
-			bad := jsonv.Truthy(jsonv.Path(ev, "isError")) || strings.HasPrefix(result, "Error:")
+			bad := jsonv.Truthy(jsonv.Path(ev, "isError")) || failedResult(result)
 			for i := range t.parts {
 				if t.parts[i].ID == id {
 					status := "ok"
@@ -2709,4 +2709,11 @@ func (t *pwTurn) emit(name string, payload any) {
 	if t.res != nil {
 		t.res.event(name, payload)
 	}
+}
+
+// failedResult says whether a piko tool result is a failed call's: pw code
+// begins one with "Error:", and a Studio tool that refused with "Tool
+// error:", from before the Studio's MCP server marked it isError.
+func failedResult(result string) bool {
+	return strings.HasPrefix(result, "Error:") || strings.HasPrefix(result, "Tool error:")
 }

@@ -23,7 +23,7 @@ import { askedAgent, askedEngine, knownEngine, newConversation, pwcodeAnswers } 
 import { CHAT_GONE, chatGoneFromList, chatRequestError, KEPT_IN_EVENT, type KeptIn } from './chatGone'
 import { chatMade } from './pwcode/session/carryComposer'
 import { firstFromStart, forgetSoon, keptFromStart, madeFromStart } from './chat/startDraft'
-import { foldRecovered, recoveryTracker } from './recoveredSteps'
+import { failedByResult, foldRecovered, recoveryTracker } from './recoveredSteps'
 import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
 import { markPikoGone, saysPikoGone } from './pwcode/pikoGoneMark'
 import { limitRefused } from './pwcode/pikoLimit'
@@ -546,11 +546,12 @@ interface NoteMessage { id: string; role?: string; error?: string; install?: boo
  *  styles.css hides Regenerate in the message holding that link. Notes
  *  saved before this are marked too. */
 export const CONTINUED_NOTE_MARK = 'note=continued'
-// It also settles the failed steps a later call recovered (recoveredSteps.ts),
+// It also marks a stored call that failed as failed, settles the failed
+// steps a later call recovered (recoveredSteps.ts),
 // and marks a reply ended by Stop as stopped.
 export function markNotes<T extends { id?: string; messages?: NoteMessage[] }>(c: T): T {
   for (const m of c.messages ?? []) {
-    if (Array.isArray(m.parts)) m.parts = foldRecovered(m.parts)
+    if (Array.isArray(m.parts)) m.parts = foldRecovered(failedByResult(m.parts))
     // A reply ended by Stop is stored so; the chat marks it Stopped.
     if (m.finishReason === 'stopped') m.stopped = true
     if (m.id.startsWith('note-continued-') && m.content && !m.content.includes(CONTINUED_NOTE_MARK)) {

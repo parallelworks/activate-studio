@@ -7,7 +7,7 @@
 == the main library named -- stream 7c34f1012f7f2818c508f53ad4bd9b33a026e7e3e34bb757060ff7596b716479 2489
 == the main library named -- model call 1 32e34505d91150fbc2c041059265832834835bdc0a02538e9701d782b447a817 34954
 == the main library named -- model call 2 ffbc17a54c656f9f0e30760971c1f55486d77d85597f39510308ca6af42d48d3 36906
-== another library -- stream a255f24a0a314b8efae22ba7b630edd9967898060ff547298a61923fe13a5f7a 2277
+== another library -- stream 3d86e2b3314c444b9a678cb35cfd0fb7631bca63b650c34cfd75fe35eaf14e35 2276
 == another library -- model call 1 32e34505d91150fbc2c041059265832834835bdc0a02538e9701d782b447a817 34954
 == another library -- model call 2 05c60a1b649eeac68001165b7182209012575783909da77da151b462d322d243 37445
 == several -- stream e4f4784cc6c73a3c9a3aa6072b6e4f0beb9b7ea0683ba883bd7d4a854e52de33 2484
@@ -37,9 +37,9 @@
 == piko, scope desktop -- search_kb {"query":"budgets"} 4b1d86d53331e633468502eff87b7a054b5befe2180e4fa576fc3047e0ef3fad 266
 == piko, scope desktop -- search_kb {"query":"budgets","library":"kb"} fd0bd12325f75e51722eb716558e7808504dd0486bcf6747640877ca54f5a3df 280
 == piko, scope desktop -- search_kb {"query":"budgets","library":"all"} 4b1d86d53331e633468502eff87b7a054b5befe2180e4fa576fc3047e0ef3fad 266
-== piko, scope desktop -- read_kb_file {"path":"notes.md"} 8d9eea7019ff46dd091c209dc3304544286dc6a8b65057770107206cd8b35990 353
-== piko, scope desktop -- read_kb_file {"path":"notes.md","library":"kb"} bc98b5366b04209e2e035f5b5889904ab0e99a2f7fe7e62a82f5d23cae5b97cd 212
+== piko, scope desktop -- read_kb_file {"path":"notes.md"} 8a112a902debea0f62e3d9eb543e301834b15f4839bbb7a3142f1b40f0a5911b 312
+== piko, scope desktop -- read_kb_file {"path":"notes.md","library":"kb"} 8b4e4582937d293bca891197da46c5d056a7a86f8e84fd464d5ed76daa6f6827 211
 == piko, scope desktop -- read_kb_file {"path":"mine.md","library":"desktop"} 67c5a0a5be0dd0e058b59387bd39620ae633fc0cd0c7c6fd323fc3299c2bf98f 294
 == piko, scope desktop -- list_kb_dir {"path":""} 93947758069f3c214e53a23302f6d65ba095e8a401feb6197ae2a5587cc5f943 254
-== piko, scope desktop -- list_kb_dir {"path":"shut","library":"kb"} bc98b5366b04209e2e035f5b5889904ab0e99a2f7fe7e62a82f5d23cae5b97cd 212
+== piko, scope desktop -- list_kb_dir {"path":"shut","library":"kb"} 8b4e4582937d293bca891197da46c5d056a7a86f8e84fd464d5ed76daa6f6827 211
 == piko, scope desktop -- get_labels {} 5732b8a703f31997d9aa84e0482d35273f7707169848de96c5a5dd47db0db588 111

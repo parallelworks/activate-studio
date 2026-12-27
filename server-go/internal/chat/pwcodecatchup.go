@@ -97,14 +97,15 @@ func pikoEndedTurns(history []any, live string) []pikoEnded {
 		case "tool_result":
 			// Paired with its call by callId, since a result can come
 			// before an earlier call's. History has no isError: a failed
-			// call is known by its result's first word, as pw code marks it.
+			// call is known by its result's first word, as pw code marks it
+			// (or the Studio's own tools' "Tool error:").
 			if cur != nil {
 				id, result := str("callId"), str("text")
 				for i := range cur.tools {
 					if p := &cur.tools[i]; p.Result == nil && p.ID == id {
 						r := sliceRunes(result, 4000)
 						p.Result, p.Status = &r, "ok"
-						if strings.HasPrefix(result, "Error:") {
+						if failedResult(result) {
 							p.Status = "error"
 						}
 						break
