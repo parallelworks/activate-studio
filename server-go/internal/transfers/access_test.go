@@ -19,9 +19,13 @@ func TestLibraryWritableRule(t *testing.T) {
 		by            Access
 		authOn, want  bool
 	}{
-		{"main library, sign-in on", true, AccessServer, true, true},
-		{"folder here, sign-in off", false, AccessServer, false, true},
-		{"folder here, sign-in on", false, AccessServer, true, false},
+		{"main library, sign-in off", true, AccessHere, false, true},
+		{"main library, sign-in on", true, AccessHere, true, true},
+		{"folder here, Read and write, sign-in off", true, AccessHere, false, true},
+		{"folder here, Read only, sign-in off", false, AccessHere, false, false},
+		{"folder here, sign-in on", false, AccessHere, true, false},
+		{"another host, server's keys, sign-in off", false, AccessServer, false, true},
+		{"another host, server's keys, sign-in on", false, AccessServer, true, false},
 		{"viewer's key, sign-in off", false, AccessViewer, false, true},
 		{"viewer's key, sign-in on", false, AccessViewer, true, true},
 		{"index only", false, AccessNone, false, false},

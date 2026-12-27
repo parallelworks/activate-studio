@@ -18,24 +18,27 @@ A location is a place files live, by id `<kind>:<name>`.
 
 ### When a library is writable
 
-The library registry marks only the main library writable. That flag means Studio edits the library through its own file operations and index. Transfers do not use it alone. A transfer writes files, so a library location is writable when Studio can reach its files with write access, and the file system's permissions decide (`LibraryWritable` in `access.go`):
+The library registry marks a library writable where Studio changes its files here: the main library, and, with sign-in off, a library built here of a folder on this computer whose card says Read and write. A folder on this computer follows that flag for transfers too. For a library on another host, a transfer writes files, so its location is writable when Studio can reach its files with write access, and the file system's permissions decide (`LibraryWritable` in `access.go`):
 
 | Files reached through | Sign-in off | Sign-in on |
 | --- | --- | --- |
 | The main folder | Writable | Writable |
-| A folder on this computer (`SourceRoot`) | Writable | Read only: the account the Studio runs as is not the viewer |
+| A folder on this computer (`SourceRoot`) whose card says Read and write | Writable | Read only: the account the Studio runs as is not the viewer |
+| A folder on this computer whose card says Read only: one the person left so, one that can only be Read only (an app's store, a folder the account cannot write), an index connected as it is, a library from `STUDIO_LIBRARIES` | Read only | Read only: the account the Studio runs as is not the viewer |
 | The library's own host, with the viewer's platform key | Writable | Writable: the viewer's own permissions apply there |
 | The library's own host over ssh, with the server account's keys | Writable | Not offered |
 | The host its originals are read through | Writable | Not offered |
 | Nothing (an index only) | Not a source or a destination | Not a source or a destination |
 
-A read-only library can still be copied from. Its location's `detail` and `readOnly` say why it is read only.
+A read-only library can still be copied from. Its location's `detail` and `readOnly` say why it is read only. For a folder on this computer with sign-in off, `readOnly` is "it is Read only; choose Read and write on its card in Settings, Indexing, Libraries" where the card offers the choice, the folder's own reason where it can only be Read only, and "it is an index connected as it is, which Studio searches and never writes in" for such an index (`hereReadOnly` in `of.go`).
+
+The plan checks this, and so does the start: a plan made before a library became Read only is refused when it is started, since starting lists the plan again. A transfer that waits in the queue asks again when it leaves the queue (`stillWritable` in `jobs.go`) and fails with the reason, writing nothing, if its destination, or the library a move takes from, is read only by then. A copy library's own pull is not asked, since its destination is not a library location (`Request.into`).
 
 Before a transfer writes, Studio checks that it can write in each destination folder (`checkWritable` in `access.go`): it makes and removes a staging-named folder there, and on an object store, which has no real folders, writes and deletes a zero-byte object instead, so read-only credentials are refused before anything is sent.
 
 ### A saved location for a library's files
 
-A library location that is not writable (read only, or its files not reachable) carries one of two more fields. With sign-in off it has `suggest: { label, host?, root?, port?, sshOptions? }`, a saved location for its files with what Studio knows of them: the label is `<library> files`; the host, port and ssh options come from the library's own ssh host, or else the host its originals are read through; the folder is the library's folder on that host. A field Studio does not know is left out, and a host reached through `pw ssh` (a platform cluster) is not given, since a saved location takes an ssh destination. The Transfers page and the assistant use it to offer saving a location where the person has ssh access to that folder. With sign-in on, saved locations are off, and the location has `hint` instead, which names what can be written: the viewer's clusters, reached with their own key, or adding that key in Settings, Accounts when the viewer has none.
+A library location that is not writable (read only, or its files not reachable) carries one of two more fields. With sign-in off it has, except for a folder on this computer, whose card is what makes it writable, `suggest: { label, host?, root?, port?, sshOptions? }`, a saved location for its files with what Studio knows of them: the label is `<library> files`; the host, port and ssh options come from the library's own ssh host, or else the host its originals are read through; the folder is the library's folder on that host. A field Studio does not know is left out, and a host reached through `pw ssh` (a platform cluster) is not given, since a saved location takes an ssh destination. The Transfers page and the assistant use it to offer saving a location where the person has ssh access to that folder. With sign-in on, saved locations are off, and the location has `hint` instead, which names what can be written: the viewer's clusters, reached with their own key, or adding that key in Settings, Accounts when the viewer has none.
 
 `LibraryLoc.Site` and `LibraryLoc.Folder` carry where the files are, whether or not Studio reaches them (`libraryLocs` in `of.go`); `suggestFor` and `signedInHint` in `locations.go` build the two fields.
 

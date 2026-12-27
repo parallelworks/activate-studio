@@ -348,6 +348,8 @@ describe('the destination it starts at', () => {
     // Only libraries take files: another library, never the items' own.
     const libs = [loc('library:kb', 'library'), loc('library:ro', 'library', false), loc('library:archive', 'library')]
     expect(defaultDestination(libs, items)?.id).toBe('library:archive')
+    // Copy to another library: a folder library left Read only, listed first, is passed over.
+    expect(defaultDestination([loc('library:old-ro', 'library', false), ...libs, loc('computer:x', 'computer')], items, 'library')?.id).toBe('library:archive')
     // Items in both writable libraries: nothing else takes files.
     expect(defaultDestination(libs, [...items, { library: 'archive', path: 'b.txt' }])).toBeNull()
     expect(defaultDestination([loc('library:kb', 'library'), loc('computer:x', 'computer', true, false)], items)).toBeNull()

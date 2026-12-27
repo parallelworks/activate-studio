@@ -166,10 +166,12 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 			// A library built here that is written here: never in an app's
 			// store, nor taking away one or another library's folder.
 			id, root := l.ID, l.SourceRoot
-			x.FS, by = &LocalFS{Dir: root, Refuse: appstore.Store}, AccessServer
+			x.FS, by = &LocalFS{Dir: root, Refuse: appstore.Store}, AccessHere
 			x.Keep = func(rel string, own bool) string { return kb.LocalKeep(id, root, rel, own) }
 		case l.SourceRoot != "":
-			x.FS, by = &LocalFS{Dir: l.SourceRoot}, AccessServer
+			// The main library, and any other folder here, which follows
+			// its card (LibraryWritable).
+			x.FS, by = &LocalFS{Dir: l.SourceRoot}, AccessHere
 		case l.Site != "":
 			t, err := reg.Users().Target(l.IndexRoot, viewerKeys{v.Key}, remote.SSHSite)
 			x.Site = sshOnly(l.Site)
@@ -225,6 +227,9 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 			}
 		}
 		x.Writable, x.ReadOnly = LibraryWritable(l.Writable, by, v.AuthOn)
+		if x.ReadOnly == HereReadOnly {
+			x.ReadOnly = hereReadOnly(l)
+		}
 		if why := libraryReadOnly(l, v); why != "" {
 			x.Writable, x.ReadOnly = false, why
 		} else if l.Primary && v.MainAddOnly {
@@ -265,6 +270,32 @@ func userFS(run Runner, t *libraries.Target, l libraries.Library, p app.Provider
 		}
 	}
 	return fs
+}
+
+// hereReadOnly is why a folder library on this computer is read only for
+// transfers with sign-in off, as its card says it.
+func hereReadOnly(l libraries.Library) string {
+	switch c := l.WriteChoice; {
+	case c != nil && c.Why != "":
+		// An app's store, or a folder the account cannot write.
+		return said(c.Why)
+	case c != nil:
+		return ChosenReadOnly
+	case l.Build == nil:
+		return "it is an index connected as it is, which Studio searches and never writes in"
+	case l.Pinned:
+		return "it is set by the deployment, which keeps it Read only"
+	}
+	return HereReadOnly
+}
+
+// said is a sentence as words that follow "is read only: ".
+func said(s string) string {
+	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
+	if s == "" {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
 }
 
 // libraryReadOnly is why the viewer writes nothing in a library they reach: the

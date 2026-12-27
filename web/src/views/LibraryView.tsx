@@ -348,8 +348,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   })
   // Which libraries a transfer can write in, as Transfers lists them: this
   // follows who reaches the files, which can differ from the Library's own
-  // writes (a library on this computer with sign-in off takes a transfer,
-  // and only the main library and spaces take the Library's edits).
+  // writes (a library on another host reached with sign-in off takes a
+  // transfer; a folder on this computer only where its card says Read and
+  // write).
   const [xferInto, setXferInto] = useState<Set<string> | null>(null)
   useEffect(() => {
     if (!canCopyOut) return

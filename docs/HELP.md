@@ -621,6 +621,8 @@ You can also tick results in **Search** or **Query** and press **Transfer…**.
 
 **Copy to another library…** on a right-click, dragging an item to another library, and **Paste** into another library all copy through Transfers: choose the folder, check the plan, then start. A download that is too large offers **Copy with Transfers**.
 
+A library of a folder on this computer is a place to copy to only when its card in **Settings**, **Indexing**, **Libraries** says **Read and write**.
+
 ### The plan
 
 Every transfer is confirmed. The plan says what goes where, how many files and how large, what is replaced or deleted, the free space there, and how the files move. A name already at the destination stops the plan unless **Replace files that already exist at the destination** is ticked.
