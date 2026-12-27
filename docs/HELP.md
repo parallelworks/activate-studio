@@ -735,7 +735,7 @@ A cloud cluster's home is on its own disks, and can be lost when its nodes are r
 
 Sessions are grouped: what needs you, pinned, your own groups, active and inactive, then archived. Each row has its state, its machine and its pull requests, and **in a chat** or **delegated** where the Studio uses it.
 
-A row's **⋯** menu has **Open**, **Continue in Assistant**, **Open in ACTIVATE**, **Rename**, **Pin**, **Fork**, **Stop**, **Archive**, **Move to group** and **Delete**.
+A row's **⋯** menu has **Open**, **Continue in Assistant**, **Open in ACTIVATE**, **Rename**, **Pin**, **Fork**, **Stop**, **Archive**, **Move to group** and **Delete**. **Move to group**, and **Fork** while a turn runs, are offered where pw on the session's machine takes them; otherwise they are greyed, with why.
 
 ### Start a session
 

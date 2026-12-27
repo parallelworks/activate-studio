@@ -312,11 +312,20 @@ func (t *pageTarget) localMachineView(r *http.Request) *jsonv.Object {
 	o := jsonv.NewObject("id", m.ID, "name", m.Name, "kind", "local", "owner", "", "hostname", m.Hostname,
 		"status", m.Status, "os", runtime.GOOS, "daemonId", m.DaemonID, "claudeCodeAllowed", m.ClaudeAllowed && !t.only,
 		"claudeInstalled", m.ClaudeInstalled, "remoteStart", !t.only,
-		"directories", !t.only, "sessionGroups", true, StudioHome, true)
+		"directories", !t.only, StudioHome, true)
 	// The new session form offers the modes the daemon accepts; without
 	// them the package falls back to a list that has no auto.
 	if len(m.PermissionModes) > 0 {
 		o.Set("permissionModes", m.PermissionModes)
+	}
+	// Move to group and Fork while a turn runs, where its pw says it takes
+	// them: an older pw keeps no groups, and is not offered a move it
+	// would refuse.
+	if m.SessionGroups {
+		o.Set("sessionGroups", true)
+	}
+	if m.ForkMidTurn {
+		o.Set("forkMidTurn", true)
 	}
 	return ClaudeCodeShown(r, o)
 }
