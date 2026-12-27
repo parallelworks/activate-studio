@@ -1,18 +1,17 @@
 package agentsmd
 
 import (
-	"path/filepath"
-
 	"context"
 	"encoding/json"
-	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
 	"github.com/parallelworks/activate-studio/server-go/internal/extensions"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"

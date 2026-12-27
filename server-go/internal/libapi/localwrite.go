@@ -51,6 +51,14 @@ func (rg *region) add(rel string) {
 	}
 }
 
+// regionIf is rg where the sync read only it, else nil.
+func regionIf(partial bool, rg *region) *region {
+	if partial {
+		return rg
+	}
+	return nil
+}
+
 func under(rel, dir string) bool {
 	return dir == "" || rel == dir || strings.HasPrefix(rel, dir+"/")
 }
@@ -215,6 +223,10 @@ func (b *builds) followRuns(id string) {
 			return
 		}
 		f.mu.Unlock()
+		if id == libraries.PrimaryID {
+			b.followMain(rg)
+			continue
+		}
 		start := time.Now()
 		changed, err := b.syncIn(id, rg)
 		switch {
@@ -223,6 +235,24 @@ func (b *builds) followRuns(id string) {
 		case len(changed) > 0:
 			b.logLib(id, "library "+b.libName(id)+": indexed again after a write, in "+time.Since(start).Round(time.Millisecond).String()+": "+strings.Join(changed, ", "))
 		}
+	}
+}
+
+// followMain re-indexes the main library where rg's writes, made through
+// another library here, touched it: the top-level folders they are in,
+// and its own files where one is at the top or holds it all.
+func (b *builds) followMain(rg *region) {
+	var roots []string
+	top := slices.Contains(rg.shallow, "")
+	for _, rel := range rg.deep {
+		if i := strings.IndexByte(rel, '/'); i >= 0 {
+			roots = append(roots, rel[:i])
+		}
+	}
+	slices.Sort(roots)
+	roots = slices.Compact(roots)
+	if _, err := kb.ReindexRoots(b.ctx, kb.ProviderIndexer{A: b.s.a}, roots, top); err != nil {
+		b.s.a.Log.Warn("files: the main library's index did not follow a write in another library", "err", err.Error())
 	}
 }
 
@@ -255,7 +285,8 @@ func (s *Service) localRoots() []string {
 	return out
 }
 
-// within reports p inside dir or dir itself, by real paths.
+// heldIn is p's path in dir where p is inside dir or dir itself (""),
+// by real paths.
 func heldIn(p, dir string) (string, bool) {
 	rel, err := filepath.Rel(dir, p)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -281,28 +312,17 @@ func (s *Service) alsoHeld(from string, abs []string) {
 	}
 	if from != libraries.PrimaryID && kb.Default != nil && kb.Default.A == s.a {
 		main := realOr(s.a.Cfg.KBRoot)
-		var roots []string
-		top := false
+		var rels []string
 		for _, p := range real {
 			if rel, ok := heldIn(p, main); ok {
-				if i := strings.IndexByte(rel, '/'); i >= 0 {
-					roots = append(roots, rel[:i])
-				} else {
-					top = true
-				}
+				rels = append(rels, rel)
 			} else if _, ok := heldIn(main, p); ok {
-				top = true
+				rels = append(rels, "")
 			}
 		}
-		if len(roots) > 0 || top {
-			slices.Sort(roots)
-			roots = slices.Compact(roots)
-			ix := kb.ProviderIndexer{A: s.a}
-			s.builds.goWork(func() {
-				if _, err := kb.ReindexRoots(s.builds.ctx, ix, roots, top); err != nil {
-					s.a.Log.Warn("files: the main library's index did not follow a write in another library", "err", err.Error())
-				}
-			})
+		// Joined as a library's writes are, one run at a time.
+		if len(rels) > 0 {
+			s.builds.followWrite(libraries.PrimaryID, rels)
 		}
 	}
 	for _, d := range s.Reg.AddedDefs() {
@@ -322,6 +342,28 @@ func (s *Service) alsoHeld(from string, abs []string) {
 			s.builds.followWrite(d.ID, rels)
 		}
 	}
+}
+
+// localHolds is kb.LocalHolds: abs, in lib, is or holds the main
+// library's folder or another library's here.
+func (s *Service) localHolds(lib kb.Library, abs string) string {
+	real := appstore.Real(abs)
+	if s.a.Cfg.KBRoot != "" && appstore.Within(appstore.Real(s.a.Cfg.KBRoot), real) {
+		return "This folder holds " + s.kbLabel() + ", the main library of this Studio. Change its folder first."
+	}
+	for _, d := range s.Reg.AddedDefs() {
+		if d.ID == lib.ID || d.Build == nil || d.CopyOf != nil || d.Bucket != nil || d.SourceRoot == nil || *d.SourceRoot == "" {
+			continue
+		}
+		if appstore.Within(appstore.Real(*d.SourceRoot), real) {
+			label := d.Label
+			if strings.TrimSpace(label) == "" {
+				label = d.ID
+			}
+			return "This folder holds " + label + ", a library of this Studio. Remove that library first."
+		}
+	}
+	return ""
 }
 
 // localFollow is kb.LocalFollow: lib's own index follows rels, and so does
@@ -374,6 +416,7 @@ func (s *Service) localLanded(id string, rels []string) {
 func (s *Service) wireLocalWrite() {
 	kb.LocalAllowed = func() bool { return !s.a.Cfg.AuthEnabled() }
 	kb.LocalFollow = s.localFollow
+	kb.LocalHolds = s.localHolds
 	kb.LocalRoots = s.localRoots
 	kb.MainFollowed = s.mainFollowed
 	kb.LocalLanded = s.localLanded

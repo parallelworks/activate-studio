@@ -14,6 +14,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -161,6 +162,12 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 		x := LibraryLoc{ID: l.ID, Label: l.Label, Indexed: l.Primary || l.Caps.Index, Reindexed: l.Primary || l.Local, Refresh: libraryRefresh(l)}
 		by := AccessNone
 		switch {
+		case l.SourceRoot != "" && l.Local:
+			// A library built here that is written here: never in an app's
+			// store, nor taking away one or another library's folder.
+			id, root := l.ID, l.SourceRoot
+			x.FS, by = &LocalFS{Dir: root, Refuse: appstore.Store}, AccessServer
+			x.Keep = func(rel string, own bool) string { return kb.LocalKeep(id, root, rel, own) }
 		case l.SourceRoot != "":
 			x.FS, by = &LocalFS{Dir: l.SourceRoot}, AccessServer
 		case l.Site != "":

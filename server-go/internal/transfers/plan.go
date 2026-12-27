@@ -327,6 +327,18 @@ func (s *Service) planListed(ctx context.Context, p *planRec) error {
 			}
 		}
 	}
+	if req.Action == ActionMove && p.src.keep != nil {
+		for _, it := range p.items {
+			if why := p.src.keep(it, true); why != "" {
+				return apierr.New(409, "%s: %s", it, why)
+			}
+		}
+	}
+	if req.Options.DeleteExtra && p.dst.keep != nil {
+		if why := p.dst.keep(p.dstPath, false); why != "" {
+			return apierr.New(409, "%s", why)
+		}
+	}
 	w, err := p.src.fs.Walk(ctx, p.items, MaxFiles)
 	if err != nil {
 		if statusOf(err) == 404 {

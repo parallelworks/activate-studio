@@ -3,6 +3,7 @@ package libapi
 import (
 	"bytes"
 	"mime/multipart"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -410,4 +411,99 @@ func TestALocalLibraryThroughALink(t *testing.T) {
 	}
 	f.s.builds.followed(id)
 	want(t, "found", f.hits("bravo", id), []string{"b.md"})
+}
+
+// The library's own folder is never deleted, moved or renamed, whoever
+// asks LocalFiles (the routes refuse it before; the chat's delete reaches
+// it another way); nor is a folder that holds another library's folder or
+// the main one, from a wider library.
+func TestTheFoldersALocalLibraryKeeps(t *testing.T) {
+	f := newBuildFixture(t)
+	kb.Register(f.mux, f.a)
+	wide := filepath.Join(f.dir, "wide")
+	put(t, filepath.Join(wide, "inner", "a.md"), "inner text\n")
+	put(t, filepath.Join(wide, "other", "b.md"), "other text\n")
+	inner := f.addLocal(filepath.Join(wide, "inner"), false)
+	id := f.addLocal(wide, true)
+	lib := ToKB(libraries.Library{ID: id, Label: "wide", SourceRoot: wide, Writable: true, Local: true})
+	r := httptest.NewRequest("POST", "/", nil)
+	for _, rel := range []string{"", "/", "//", ".", "other/.."} {
+		if d, sk, err := kb.LocalFiles.Delete(r, lib, []string{rel}); err != nil || len(d) != 0 || len(sk) != 1 {
+			t.Fatalf("delete %q: %v %v %v", rel, d, sk, err)
+		}
+		if _, err := kb.LocalFiles.Rename(r, lib, rel, "gone"); err == nil {
+			t.Fatalf("rename %q", rel)
+		}
+		if m, sk, err := kb.LocalFiles.Move(r, lib, []string{rel}, "other"); err != nil || len(m) != 0 || len(sk) != 1 {
+			t.Fatalf("move %q: %v %v %v", rel, m, sk, err)
+		}
+	}
+	if onDisk(t, filepath.Join(wide, "other", "b.md")) != "other text\n" {
+		t.Fatal("the library's folder changed")
+	}
+
+	label := f.s.Reg.BuiltDef(inner).Label
+	holds := "This folder holds " + label + ", a library of this Studio. Remove that library first."
+	if _, err := kb.LocalFiles.Rename(r, lib, "inner", "moved"); err == nil || !strings.Contains(err.Error(), holds) {
+		t.Fatalf("rename of another library's folder: %v", err)
+	}
+	if _, sk, _ := kb.LocalFiles.Delete(r, lib, []string{"inner"}); len(sk) != 1 || sk[0].Reason != holds {
+		t.Fatalf("delete of another library's folder: %v", sk)
+	}
+	if code, b := f.call("POST", "/api/kb/move", map[string]any{"library": id, "paths": []string{"inner"}, "dest": "other"}); code == 200 && len(b["moved"].([]any)) != 0 {
+		t.Fatalf("moved through the route: %v", b)
+	}
+	if onDisk(t, filepath.Join(wide, "inner", "a.md")) != "inner text\n" {
+		t.Fatal("the other library's folder changed")
+	}
+	// What is in it is written as any other file.
+	if _, err := kb.LocalFiles.Rename(r, lib, "inner/a.md", "c.md"); err != nil {
+		t.Fatal(err)
+	}
+	if why := f.s.localHolds(kb.Library{ID: id}, filepath.Dir(f.kb)); !strings.Contains(why, ", the main library of this Studio. Change its folder first.") {
+		t.Fatalf("holding the main library: %q", why)
+	}
+	if why := f.s.localHolds(kb.Library{ID: id}, filepath.Join(wide, "other")); why != "" {
+		t.Fatalf("a plain folder: %q", why)
+	}
+}
+
+// A write's sync reads only the folders it touched: what the last whole
+// sync recorded it could not read elsewhere stays on the card.
+func TestAWriteKeepsWhatCouldNotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	f := newBuildFixture(t)
+	kb.Register(f.mux, f.a)
+	src := filepath.Join(f.dir, "notes")
+	put(t, filepath.Join(src, "open", "a.md"), "a\n")
+	put(t, filepath.Join(src, "shut", "b.md"), "b\n")
+	id := f.addLocal(src, true)
+	os.Chmod(filepath.Join(src, "shut"), 0)
+	defer os.Chmod(filepath.Join(src, "shut"), 0o755)
+	if _, err := f.s.builds.sync(id); err != nil {
+		t.Fatal(err)
+	}
+	shut := func() bool {
+		d := f.s.Reg.ReadDenied(id)
+		return d != nil && slices.Contains(d.Folders, filepath.Join(src, "shut"))
+	}
+	if !shut() {
+		t.Fatalf("not recorded: %+v", f.s.Reg.ReadDenied(id))
+	}
+	if code, b := f.upload(id, "open", "c.md", "c\n"); code != 200 {
+		t.Fatalf("upload: %d %v", code, b)
+	}
+	f.s.builds.followed(id)
+	if !shut() {
+		t.Fatalf("lost after a write elsewhere: %+v", f.s.Reg.ReadDenied(id))
+	}
+	if code, b := f.upload(id, "", "d.md", "d\n"); code != 200 {
+		t.Fatalf("upload: %d %v", code, b)
+	}
+	f.s.builds.followed(id)
+	if !shut() {
+		t.Fatalf("lost after a write at the top: %+v", f.s.Reg.ReadDenied(id))
+	}
 }

@@ -1,17 +1,19 @@
 // Package appstore says where a write on this computer would reach an
-// app's own store: on a Mac, ~/Library, where Mail, Messages, Outlook and
-// the rest keep their data in files they alone may change. A library over
+// app's own store: on a Mac, ~/Library, and on Windows, the account's
+// AppData, where Mail, Messages, Outlook and the rest keep their data in
+// files they alone may change. A library over
 // such a folder is read only, and in a library that holds one (the home
 // folder), a write there is refused, as is a rename, move or delete of a
 // folder that holds one.
 //
-// ~/Library/CloudStorage (Google Drive, OneDrive, Dropbox and others) and
+// On a Mac, ~/Library/CloudStorage (Google Drive, OneDrive, Dropbox and others) and
 // ~/Library/Mobile Documents (iCloud Drive) are folders people keep their
 // own files in, so they are written as any other; only their own roots,
 // each account's folder, are not renamed, moved or deleted.
 //
 // Paths are compared as the file system has them: links followed (a Mac's
-// /var is /private/var), and on a Mac or Windows without regard to case.
+// /var is /private/var, and /System/Volumes/Data/Users is /Users), and on
+// a Mac or Windows without regard to case.
 package appstore
 
 import (
@@ -29,34 +31,51 @@ var (
 )
 
 // The reasons: in a store, holding one, and a cloud drive's own folder.
-const storeWhy = "This is in ~/Library, where Mail, Messages, Outlook and other apps keep their own data, so Studio does not change it."
+const (
+	storeWhy = "This is in ~/Library, where Mail, Messages, Outlook and other apps keep their own data, so Studio does not change it."
+	holdsWhy = "This folder holds ~/Library, where Mail, Messages, Outlook and other apps keep their own data, so Studio does not rename, move or delete it."
+	rootWhy  = "This is a folder a cloud drive keeps in step, so Studio does not rename, move or delete it. Change what is in it instead."
 
-const holdsWhy = "This folder holds ~/Library, where Mail, Messages, Outlook and other apps keep their own data, so Studio does not rename, move or delete it."
-
-const rootWhy = "This is a folder a cloud drive keeps in step, so Studio does not rename, move or delete it. Change what is in it instead."
+	winStoreWhy = "This is in AppData, where Outlook, Mail and other apps keep their own data, so Studio does not change it."
+	winHoldsWhy = "This folder holds AppData, where Outlook, Mail and other apps keep their own data, so Studio does not rename, move or delete it."
+)
 
 type rules struct {
-	lib  string // ~/Library, its real path
-	open []string
-	fold bool
+	lib   string   // the store, its real path
+	open  []string // folders in it people keep their own files in
+	fold  bool
+	store string // storeWhy, or Windows' own
+	holds string
 }
 
 func current() (rules, bool) {
-	if GOOS != "darwin" {
+	if GOOS != "darwin" && GOOS != "windows" {
 		return rules{}, false
 	}
 	h := Home()
 	if h == "" {
 		return rules{}, false
 	}
+	if GOOS == "windows" {
+		// Outlook's, Mail's and the rest under AppData, Roaming and Local
+		// alike; none of it is a folder people keep their own files in.
+		return rules{lib: Real(filepath.Join(h, "AppData")), fold: true, store: winStoreWhy, holds: winHoldsWhy}, true
+	}
 	lib := Real(filepath.Join(h, "Library"))
-	return rules{lib: lib, open: []string{filepath.Join(lib, "CloudStorage"), filepath.Join(lib, "Mobile Documents")}, fold: true}, true
+	return rules{lib: lib, open: []string{filepath.Join(lib, "CloudStorage"), filepath.Join(lib, "Mobile Documents")}, fold: true, store: storeWhy, holds: holdsWhy}, true
 }
+
+// dataVolume is where a Mac's own folders are also reached: the same
+// folder as the path without it, which links do not say.
+const dataVolume = "/System/Volumes/Data/"
 
 // Real is p with every link in the part of it that exists followed, and
 // the rest as it is.
 func Real(p string) string {
 	p = filepath.Clean(p)
+	if GOOS == "darwin" && len(p) > len(dataVolume) && strings.EqualFold(p[:len(dataVolume)], dataVolume) {
+		p = "/" + p[len(dataVolume):]
+	}
 	rest := ""
 	for q := p; ; {
 		if r, err := filepath.EvalSymlinks(q); err == nil {
@@ -99,9 +118,15 @@ func Store(p string) string {
 		return ""
 	}
 	if r.inStore(Real(p)) {
-		return storeWhy
+		return r.store
 	}
 	return ""
+}
+
+// Within reports p inside dir or dir itself, both real paths, without
+// regard to case where the disk usually ignores it (a Mac, Windows).
+func Within(p, dir string) bool {
+	return rules{fold: GOOS == "darwin" || GOOS == "windows"}.under(p, dir)
 }
 
 // Keep is why p may not be renamed, moved or deleted: it is in a store,
@@ -115,9 +140,9 @@ func Keep(p string) string {
 	real := Real(p)
 	switch {
 	case r.inStore(real):
-		return storeWhy
+		return r.store
 	case r.under(r.lib, real):
-		return holdsWhy
+		return r.holds
 	}
 	for _, o := range r.open {
 		if r.under(real, o) && (r.under(o, real) || r.under(filepath.Dir(real), o) && r.under(o, filepath.Dir(real))) {

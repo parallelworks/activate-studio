@@ -69,7 +69,7 @@ func (f *Files) takeName(tmp, dst string) (left bool, err error) {
 	if _, err := os.Lstat(dst); err == nil {
 		return false, taken
 	}
-	return false, f.rename(tmp, dst)
+	return false, f.renameHere(tmp, dst)
 }
 
 // sameFile is whether a and b are one file.

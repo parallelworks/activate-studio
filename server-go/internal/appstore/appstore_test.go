@@ -98,3 +98,47 @@ func TestReal(t *testing.T) {
 		t.Fatalf("Real of nothing: %s", got)
 	}
 }
+
+// A Mac reaches its own folders also under /System/Volumes/Data, which no
+// link says: the same folder, so the same rule.
+func TestTheDataVolume(t *testing.T) {
+	was, wasHome := GOOS, Home
+	GOOS, Home = "darwin", func() string { return "/Users/someone" }
+	defer func() { GOOS, Home = was, wasHome }()
+	for _, p := range []string{"/System/Volumes/Data/Users/someone/Library/Mail", "/system/volumes/data/users/someone/library/mail"} {
+		if got := Store(p); got != storeWhy {
+			t.Errorf("Store(%s) = %q", p, got)
+		}
+	}
+	if got := Keep("/System/Volumes/Data/Users/someone"); got != holdsWhy {
+		t.Errorf("Keep of the home folder there: %q", got)
+	}
+	if got := Store("/System/Volumes/Data/Users/someone/Library/CloudStorage/Drive-me/a.md"); got != "" {
+		t.Errorf("a cloud drive there: %q", got)
+	}
+}
+
+// On Windows the account's AppData is the store, all of it.
+func TestAppData(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, "AppData", "Local", "Microsoft", "Outlook"), 0o755)
+	was, wasHome := GOOS, Home
+	GOOS, Home = "windows", func() string { return home }
+	defer func() { GOOS, Home = was, wasHome }()
+	for p, want := range map[string]string{
+		"AppData/Local/Microsoft/Outlook/a.pst": winStoreWhy,
+		"appdata/roaming/x":                     winStoreWhy,
+		"AppData":                               winStoreWhy,
+		"Documents/a.md":                        "",
+	} {
+		if got := Store(filepath.Join(home, p)); got != want {
+			t.Errorf("Store(%s) = %q, want %q", p, got, want)
+		}
+	}
+	if got := Keep(home); got != winHoldsWhy {
+		t.Errorf("Keep of the home folder: %q", got)
+	}
+	if got := Keep(filepath.Join(home, "Documents")); got != "" {
+		t.Errorf("Keep of Documents: %q", got)
+	}
+}

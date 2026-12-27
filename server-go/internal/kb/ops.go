@@ -2,12 +2,14 @@ package kb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
@@ -134,10 +136,27 @@ func (f *Files) change(abs string, fn func(p string) error) error {
 	return reach.Change(f.Roots.KBRoot, abs, fn)
 }
 
-func (f *Files) rename(from, to string) error {
+// renameFile is os.Rename; the tests make it refuse across devices.
+var renameFile = os.Rename
+
+// renameHere renames from to to, both in the library, as the device does.
+func (f *Files) renameHere(from, to string) error {
 	return f.change(from, func(a string) error {
-		return f.change(to, func(b string) error { return os.Rename(a, b) })
+		return f.change(to, func(b string) error { return renameFile(a, b) })
 	})
+}
+
+func (f *Files) rename(from, to string) error {
+	err := f.renameHere(from, to)
+	if f.Lib != "" && errors.Is(err, syscall.EXDEV) {
+		// A library built here may hold more than one device (the home
+		// folder, a synced drive that refuses such a rename): there the
+		// move is a whole copy, then the delete.
+		if err = f.copyWhole(from, to); err == nil {
+			err = f.change(from, os.RemoveAll)
+		}
+	}
+	return err
 }
 
 // linkOr is abs, also for a link the library does not follow, which is

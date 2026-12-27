@@ -135,7 +135,12 @@ func (b *builds) deny(id string, paths ...string) {
 
 // settleDenied records what this build or sync could not read, and starts
 // the next count afresh.
-func (b *builds) settleDenied(id string) {
+func (b *builds) settleDenied(id string) { b.settleDeniedIn(id, "", nil) }
+
+// settleDeniedIn is settleDenied after a sync that read again only the
+// folders rg names in the library at root (a write's): what the record
+// had outside them stays, as the files it counted, until a whole sync.
+func (b *builds) settleDeniedIn(id, root string, rg *region) {
 	b.mu.Lock()
 	d := b.denials[id]
 	delete(b.denials, id)
@@ -146,7 +151,20 @@ func (b *builds) settleDenied(id string) {
 			folders = append(folders, p)
 		}
 	}
-	b.s.Reg.RecordDenied(id, folders, len(d)-len(folders))
+	files := len(d) - len(folders)
+	if was := b.s.Reg.ReadDenied(id); rg != nil && was != nil {
+		for _, p := range was.Folders {
+			rel, err := filepath.Rel(root, p)
+			rel = filepath.ToSlash(rel)
+			read := err == nil && rel != ".." && !strings.HasPrefix(rel, "../") &&
+				slices.ContainsFunc(rg.deep, func(dir string) bool { return under(rel, dir) })
+			if !read && !slices.Contains(folders, p) {
+				folders = append(folders, p)
+			}
+		}
+		files = max(files, was.Files)
+	}
+	b.s.Reg.RecordDenied(id, folders, files)
 }
 
 // libName is a library as the index log names it, which people read in
@@ -1566,7 +1584,7 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 		if !ct.Recorded() {
 			ct.Save(sc, nil)
 		}
-		b.settleDenied(id)
+		b.settleDeniedIn(id, *d.SourceRoot, regionIf(partial, rg))
 		return []string{}, nil
 	}
 	done := []string{}
@@ -1664,7 +1682,7 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 	} else {
 		c, _ = b.settle(d, nil)
 	}
-	b.settleDenied(id)
+	b.settleDeniedIn(id, *d.SourceRoot, regionIf(partial, rg))
 	var errMsg *string
 	if len(failed) > 0 {
 		e := truncRunes(strings.Join(failed, "; "), 400)

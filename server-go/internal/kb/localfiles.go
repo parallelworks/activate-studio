@@ -96,16 +96,61 @@ func (l localFiles) abs(f *Files, rel string) (string, error) {
 	return abs, nil
 }
 
-// keep refuses a rename, move or delete of rel where appstore.Keep does.
+// LocalHolds is why the folder abs, in the library lib, may not be
+// renamed, moved or deleted: it is, or holds, the folder of another
+// library of this Studio, which that would take away. "" where not, and
+// nil for none.
+var LocalHolds func(lib Library, abs string) string
+
+// ownFolder refuses the library's own folder, which is never renamed,
+// moved or deleted.
+const ownFolder = "This is the library's own folder, which Studio does not rename, move or delete."
+
+// keep refuses a rename, move or delete of rel: the library's own folder,
+// where appstore.Keep does, and a folder that holds another library's.
 func (l localFiles) keep(f *Files, rel string) error {
+	if strings.Trim(path.Clean("/"+filepath.ToSlash(rel)), "/") == "" {
+		return Error(400, "%s", ownFolder)
+	}
 	abs, err := f.abs(rel)
 	if err != nil {
 		return err
 	}
+	if filepath.Clean(abs) == filepath.Clean(f.Roots.KBRoot) {
+		return Error(400, "%s", ownFolder)
+	}
 	if why := appstore.Keep(abs); why != "" {
 		return Error(403, "%s", why)
 	}
+	if why := keepWhy(f.Lib, abs); why != "" {
+		return Error(409, "%s", why)
+	}
 	return nil
+}
+
+// keepWhy is why the folder or file abs, in the library id, may not be
+// renamed, moved or deleted, or have files deleted in it: an app's store,
+// or a folder that holds one or another library's. "" where none holds.
+func keepWhy(id, abs string) string {
+	if why := appstore.Keep(abs); why != "" {
+		return why
+	}
+	if LocalHolds != nil {
+		return LocalHolds(Library{ID: id}, abs)
+	}
+	return ""
+}
+
+// LocalKeep is why a transfer may not take rel out of the library id at
+// root, or delete in it what its source does not have: own says rel is
+// moved itself, so the library's own folder is refused too. "" where none
+// holds.
+func LocalKeep(id, root, rel string, own bool) string {
+	rel = strings.Trim(path.Clean("/"+filepath.ToSlash(rel)), "/")
+	if own && rel == "" {
+		return ownFolder
+	}
+	return keepWhy(id, filepath.Join(root, filepath.FromSlash(rel)))
 }
 
 func (l localFiles) List(r *http.Request, lib Library, rel string) ([]Entry, error) {
