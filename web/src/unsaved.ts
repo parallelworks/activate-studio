@@ -10,6 +10,7 @@ import { useSyncExternalStore } from 'react'
  * for waits through whenSaved.
  */
 import { tellUnsaved } from './nativeShell'
+import { holdUpdateForText } from './updateHold'
 
 export interface Held {
   path: string
@@ -25,15 +26,18 @@ const listeners = new Set<() => void>()
 const told = () => { for (const fn of [...listeners]) fn() }
 
 /** Holds h until the function returned is called. The app's window is told
- *  each time (tellUnsaved). */
+ *  each time (tellUnsaved), and on Windows an update waits for it
+ *  (updateHold.ts). */
 export function holdUnsaved(h: Held): () => void {
   held = h
   tellUnsaved(true)
+  holdUpdateForText(true)
   told()
   return () => {
     if (held !== h) return
     held = null
     tellUnsaved(false)
+    holdUpdateForText(false)
     told()
   }
 }

@@ -10,6 +10,7 @@ import { installTarget, reloadPage, rollbackFailed, setUpdateFlowOptions, underW
 import { ReleaseList } from './ChangeList'
 import { ReopenApp } from './ReopenApp'
 import { useUnsavedPath } from '../unsaved'
+import { inWindowsAppWindow } from '../nativeShell'
 
 export { bare } from '../updateFlow'
 
@@ -296,7 +297,14 @@ export function UpdateProgress({ flow, barClassName = 'settings-field' }: { flow
           detail={progress ? (percentKnown ? `${formatBytes(progress.bytes)} of ${formatBytes(progress.total!)}` : formatBytes(progress.bytes)) : undefined} />
       )}
       {status.state === 'verifying' && !waiting && <p className="key-note"><Loader inline size={14} label="Checking the download's signature and checksum" /></p>}
-      {status.state === 'installing' && !waiting && <p className="key-note"><Loader inline size={14} label={`Installing version ${expected}`} /></p>}
+      {status.state === 'installing' && !waiting && !status.heldForText && <p className="key-note"><Loader inline size={14} label={`Installing version ${expected}`} /></p>}
+      {status.state === 'installing' && !waiting && status.heldForText && (
+        <p className="key-note" role="status">
+          {unsaved && inWindowsAppWindow()
+            ? `Version ${expected} is ready. The app closes to install it once your changes to ${unsaved.split('/').pop()} are saved or discarded.`
+            : `Version ${expected} is ready. It installs once the changes open in the app's window are saved or discarded.`}
+        </p>
+      )}
       {waiting?.held ? (
         <p className="key-note" role="status">
           {waiting.version ? `Version ${waiting.version}` : 'The new version'} is running. This page reloads once your changes
