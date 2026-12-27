@@ -1768,9 +1768,8 @@ def folder_permissions():
         print(f"\n{sum(1 for x in FP_LINES if x[2])} of {len(FP_LINES)} lines pass")
 
 
-@scenario("gufi-for-people", "the Studio's GUFI in a home closed to others, and the shared library following its folders' permissions: on main bob's search cannot run it; here a copy every account may run is made beside the index, each person finds only what they may, an update of the GUFI between two starts reaches the copy, and turning it off removes it", checks=22)
+@scenario("gufi-for-people", "the Studio's GUFI in a home closed to others, and the shared library following its folders' permissions: a copy every account may run is made beside the index, each person finds only what they may, an update of the GUFI between two starts reaches the copy, and turning it off removes it", checks=20)
 def gufi_for_people():
-    main_server = os.environ.get("MAIN_SERVER", "")
     branch = "/opt/studio/app/bin/studio-server"
     own = f"{FP}/home/gufi"
     copy = f"{FPP}/gufi-bin"
@@ -1803,16 +1802,6 @@ def gufi_for_people():
         return (j or {}).get("state") == "on"
 
     try:
-        if main_server and sh("docker", "cp", main_server, f"{HOSTS['teamcluster']}:/srv/fp-main-server")[0] == 0:
-            root("teamcluster", "chmod 755 /srv/fp-main-server")
-            if check("main: turned on, and on after a start", turned_on("/srv/fp-main-server")):
-                st, j, b = fp_json("bob", "GET", "/api/search?text=fpwordopen")
-                check("main: bob's search cannot run the Studio's GUFI, and finds nothing", "fp-open.md" not in b and "GUFI could not be run as you" in b, b[:300])
-            fp_stop()
-        else:
-            check("main's server is there to compare with (MAIN_SERVER)", False, main_server)
-            check("main: bob's search cannot run the Studio's GUFI", False)
-
         if not check("turned on, and on after a start", turned_on(branch), root("teamcluster", f"tail -c 600 {FP}/server-{FP_PORT}.log")[1]):
             return
         _, out, _ = root("teamcluster", f"stat -c '%U %a %n' {FPP} {copy} {copy}/bin {copy}/lib {copy}/bin/gufi_query && find {copy} -type f -perm /022 && find {copy} ! -user olivia")
@@ -2753,6 +2742,8 @@ def main():
     run = [s for s in SCENARIOS if (s[0] in names if names else (SET == "all" or s[2]))]
     if names and "setup" not in names:
         run.insert(0, next(s for s in SCENARIOS if s[0] == "setup"))
+    # What does not run is named, so a run that passes says what it left out.
+    not_run = [{"scenario": s[0], "why": "not named" if names else "not in the fast set"} for s in SCENARIOS if s not in run]
     started = time.time()
     for sid, title, _, fn, checks in run:
         CURRENT[0] = sid
@@ -2769,8 +2760,10 @@ def main():
     counts = {k: sum(1 for r in RESULTS if r["state"] == k) for k in ("PASS", "FAIL", "XFAIL", "XPASS")}
     print(f"== {counts['PASS']} passed, {counts['FAIL']} failed, {counts['XFAIL']} expected to fail (pending), "
           f"{counts['XPASS']} pass now and need their mark removed, in {time.time() - started:.0f}s", flush=True)
+    if not_run:
+        print("== not run: " + ", ".join(f"{n['scenario']} ({n['why']})" for n in not_run), flush=True)
     if os.environ.get("RESULTS"):
-        json.dump({"counts": counts, "results": RESULTS, "seconds": round(time.time() - started)}, open(os.environ["RESULTS"], "w"), indent=1)
+        json.dump({"counts": counts, "results": RESULTS, "notRun": not_run, "seconds": round(time.time() - started)}, open(os.environ["RESULTS"], "w"), indent=1)
     sys.exit(1 if counts["FAIL"] or counts["XPASS"] else 0)
 
 

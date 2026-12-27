@@ -26,6 +26,7 @@
 #   RETRY_SCALE   pw code's retry waits, as a share of its own (default 0.02)
 #   PULL          docker's --pull for rockylinux:8 (default missing)
 #   RESULTS=FILE  the scenarios' results as JSON
+#   WALK_RESULTS=FILE  the walk's results as JSON
 #   ADMIN_SHELL   olivia's login shell in extdb-remote: tcsh (default) or bash
 #   CLUSTER_PROVIDER  the platform's provider of teamcluster as the workflow
 #                 passes it (aws makes it a cloud cluster, whose home is
