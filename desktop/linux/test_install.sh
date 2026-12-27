@@ -169,10 +169,18 @@ PY
     mkdir -p "/home/$1/Desktop"
     chown -R "$1:$1" "/home/$1"
   }
+  # installed USER LOG STATUS: install.sh ended with 0 and said all it says
+  # at its end (the folder it was run from is the last line).
+  installed() {
+    if [ "$3" = 0 ] && tail -n 1 "$2" | grep -q 'is no longer needed'; then return 0; fi
+    bad "install.sh for $1 exited with $3, or stopped before its last line ($(basename "$2")):"
+    tail -n 4 "$2" | sed 's/^/        /'
+    return 1
+  }
   # inst USER SHELL LOG [ARGS...]: install.sh with no terminal.
-  inst() { local u="$1" sh="$2" log="$3"; shift 3; as "$u" env SHELL="$sh" bash "$SRCTREE/install.sh" "$@" </dev/null >"$log" 2>&1; }
+  inst() { local u="$1" sh="$2" log="$3" rc; shift 3; as "$u" env SHELL="$sh" bash "$SRCTREE/install.sh" "$@" </dev/null >"$log" 2>&1; rc=$?; installed "$u" "$log" "$rc"; }
   # inst_pty USER SHELL ANSWERS LOG [ARGS...]: at a terminal, asked as on a desktop.
-  inst_pty() { local u="$1" sh="$2" a="$3" log="$4"; shift 4; as "$u" env SHELL="$sh" STUDIO_INSTALL_ASK=1 python3 -I "$T/answer.py" "$a" "$log" bash "$SRCTREE/install.sh" "$@" >/dev/null 2>&1; }
+  inst_pty() { local u="$1" sh="$2" a="$3" log="$4" rc; shift 4; as "$u" env SHELL="$sh" STUDIO_INSTALL_ASK=1 python3 -I "$T/answer.py" "$a" "$log" bash "$SRCTREE/install.sh" "$@" >/dev/null 2>&1; rc=$?; installed "$u" "$log" "$rc"; }
   # finds USER SHELL: a new interactive shell of that kind finds the command.
   finds() {
     case "$2" in
@@ -231,6 +239,26 @@ PY
   check "--path again adds nothing" sh -c "[ \"\$(grep -cF -- '$MARK' /home/tfish/.config/fish/conf.d/activate-studio.fish)\" = 1 ]"
   as tfish /home/tfish/.local/bin/activate-studio --uninstall >/dev/null 2>&1
   check "the uninstall removes fish's file" test ! -e /home/tfish/.config/fish/conf.d/activate-studio.fish
+
+  echo "  shells and files the script does not write, with no flag and with --path"
+  chuser ttcsh
+  inst ttcsh /bin/tcsh "$L/choices-tcsh.log" && ok "tcsh with no start file: install.sh ends with 0 and its last line"
+  check "and it gives tcsh's line and file, and writes neither" sh -c "grep -q 'reads ~/.tcshrc' '$L/choices-tcsh.log' && grep -qF \"set path = ( ~/'.local/bin' \\\$path )\" '$L/choices-tcsh.log' && ! test -e /home/ttcsh/.tcshrc && ! test -e /home/ttcsh/.cshrc"
+  as ttcsh /home/ttcsh/.local/bin/activate-studio --uninstall >/dev/null 2>&1
+  chuser tksh
+  inst tksh /bin/ksh "$L/choices-ksh.log" && ok "ksh: install.sh ends with 0 and its last line"
+  check "and it gives the line to copy" grep -qxF -- "  $POSIX_LINE" "$L/choices-ksh.log"
+  as tksh /home/tksh/.local/bin/activate-studio --uninstall >/dev/null 2>&1
+  chuser tlink
+  mkdir -p /home/tlink/dotfiles
+  mv /home/tlink/.bashrc /home/tlink/dotfiles/bashrc
+  ln -s dotfiles/bashrc /home/tlink/.bashrc
+  chown -R tlink:tlink /home/tlink
+  cp /home/tlink/dotfiles/bashrc "$T/tlink.bashrc"
+  inst tlink /bin/bash "$L/choices-link.log" && ok "bash with ~/.bashrc a link: install.sh ends with 0 and its last line"
+  inst tlink /bin/bash "$L/choices-link-path.log" --path && ok "and with --path too"
+  check "the link and the file it leads to are left as they were, and the line is given" sh -c "test -L /home/tlink/.bashrc && cmp -s /home/tlink/dotfiles/bashrc '$T/tlink.bashrc' && grep -qxF -- '  $POSIX_LINE' '$L/choices-link-path.log'"
+  as tlink /home/tlink/.local/bin/activate-studio --uninstall >/dev/null 2>&1
 
   echo "  in a container, at a terminal, with no flag"
   chuser tcont

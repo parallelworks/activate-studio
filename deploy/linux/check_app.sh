@@ -166,12 +166,12 @@ PY
   # 22.04, so glibc 2.35; the 4.0 shell on RHEL 8, glibc 2.28).
   if [ -d "$APP/bin" ]; then
     echo "Desktop"
-    for f in bin/activate-studio bin/activate-studio-wk41 bin/activate-studio-wk40 install.sh uninstall.sh \
+    for f in bin/activate-studio bin/activate-studio-wk41 bin/activate-studio-wk40 install.sh uninstall.sh shortcuts.sh \
       share/applications/activate-studio.desktop share/icons/hicolor/48x48/apps/activate-studio.png \
       share/icons/hicolor/512x512/apps/activate-studio.png; do
       check "$f" test -s "$APP/$f"
     done
-    for s in "$APP/bin/activate-studio" "$APP/install.sh" "$APP/uninstall.sh"; do check "bash -n $(basename "$s")" bash -n "$s"; done
+    for s in "$APP/bin/activate-studio" "$APP/install.sh" "$APP/uninstall.sh" "$APP/shortcuts.sh"; do check "bash -n $(basename "$s")" bash -n "$s"; done
     check "the 4.1 shell is x86-64 and needs no glibc newer than 2.35" "$PY" -I "$HERE/elf_check.py" --root "$APP" --no-libs --max-glibc 2.35 "$APP/bin/activate-studio-wk41"
     check "the 4.0 shell is x86-64 and needs no glibc newer than $MAX_GLIBC" "$PY" -I "$HERE/elf_check.py" --root "$APP" --no-libs --max-glibc "$MAX_GLIBC" "$APP/bin/activate-studio-wk40"
     check "the menu entry takes its command from the installer (@BIN@)" grep -q '^Exec=@BIN@' "$APP/share/applications/activate-studio.desktop"

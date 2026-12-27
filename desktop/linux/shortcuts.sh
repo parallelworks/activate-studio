@@ -24,7 +24,7 @@ sc_tilde() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf 
 # The login shell: $SHELL, else the account's.
 sc_login_shell() {
   if [ -n "${SHELL:-}" ]; then printf '%s' "$SHELL"; return; fi
-  getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7
+  getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7 || true
 }
 
 # A plain file this account can write, or none yet where the nearest folder
@@ -68,6 +68,7 @@ sc_where() {
       [ "$SC_SHELL" != fish ] || SC_SHOW="~/.config/fish/config.fish"
     fi
   fi
+  return 0
 }
 
 # piko's line for the same folder, and the file it is in.

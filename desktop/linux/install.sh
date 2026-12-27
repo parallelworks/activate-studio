@@ -181,7 +181,7 @@ if sc_on_path; then
 elif [ -n "$(sc_line_state)" ] || sc_shell_adds; then
   echo "From a new terminal, run: activate-studio"
   echo "In this terminal, first run: $cmd_line"
-  misses="$(sc_login_misses)"
+  misses="$(sc_login_misses || true)"
   if [ -n "$misses" ]; then echo "A login shell (as over ssh) reads $misses here and not $SC_SHOW; add the same line to $misses for those."; fi
 else
   echo "From a terminal, run: $(sc_tilde "$BIN_DIR")/activate-studio"
@@ -192,7 +192,8 @@ else
     echo "  $SC_LINE"
     echo "or run: $(sc_tilde "$BIN_DIR")/activate-studio --path"
   elif [ "$WANT_PATH" != yes ]; then
-    sc_path_add
+    # Only shows the line here (SC_FILE is empty), and says 1 for that.
+    sc_path_add || true
   fi
 fi
 have=0
