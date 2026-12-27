@@ -39,6 +39,9 @@ export interface AccessStatus {
   signInOffered?: boolean
   /** Why the person's kept ACTIVATE sign-in stopped working, or null. */
   signInStopped?: string | null
+  /** pw signed in only to other platforms: where, and what this Studio
+   *  uses (a Studio of one), or null. */
+  signedInElsewhere?: string | null
   cli: {
     available: boolean; version: string | null
     /** Where the Studio found the CLI, and how. */

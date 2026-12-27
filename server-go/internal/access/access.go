@@ -259,6 +259,14 @@ func (s *Routes) get(w http.ResponseWriter, r *http.Request) (any, error) {
 			"stopped", s.p.Stopped(),
 		))
 		out.Set("login", s.p.Login().JSON())
+		// pw signed in only to other platforms: where, and what this
+		// Studio uses, in the words every page has for it; null otherwise.
+		why := ""
+		var elsewhere *platform.SignedInElsewhere
+		if _, err := s.p.NoKeyContext(); !s.p.Stopped() && errors.As(err, &elsewhere) {
+			why = elsewhere.Error()
+		}
+		out.Set("signedInElsewhere", nullable(why))
 	} else {
 		out.Set("cli", nil)
 		out.Set("login", nil)

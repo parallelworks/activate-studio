@@ -451,6 +451,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
   // Who the Studio is signed in to ACTIVATE as, said first in its row.
   const who = access.cli?.stopped && !own ? 'Not using the pw CLI. The Studio works as for someone without ACTIVATE; sign in to use the parts below.'
     : stopped ? `${SIGN_IN_STOPPED}: the platform no longer accepts it. Sign in again to use the parts below.`
+    : !connected && access.signedInElsewhere ? `Not signed in. ${access.signedInElsewhere}`
     : !connected ? `Not signed in. ${signInFirst ? 'Sign in with ACTIVATE first: the parts below run with your own sign-in.'
       : single ? 'The Studio works without ACTIVATE; sign in to use the parts below.'
       : 'Browsing and search work without ACTIVATE; sign in to use the parts below.'}`

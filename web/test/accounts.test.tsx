@@ -112,6 +112,14 @@ describe('Settings, Accounts on a Studio of one', () => {
     expect(screen.queryByText('Subscriptions through ACTIVATE')).toBeNull()
   })
 
+  it('says where pw is signed in when it is signed in only to another platform', async () => {
+    const none = { source: 'none' as const, host: null, context: null }
+    const said = 'pw on this computer is signed in to elsewhere.example; this Studio uses platform-a.example.com, so it does not send that sign-in there.'
+    stub(srv({ access: accessOf({ models: none, platform: none, deployment: none, signedInElsewhere: said }) }))
+    render(<AccountsSection />)
+    expect(await screen.findByText(`Not signed in. ${said}`)).toBeInTheDocument()
+  })
+
   it('lists the pw CLI contexts and switches to another one, keeping an endpoint', async () => {
     const endpoint = { source: 'endpoint' as const, host: '127.0.0.1:11434', context: null, baseUrl: 'http://127.0.0.1:11434/v1' }
     const s = srv({ access: accessOf({ models: endpoint }) })

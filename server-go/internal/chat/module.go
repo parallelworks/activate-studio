@@ -641,5 +641,13 @@ func (m *Module) noCredential(r *http.Request) string {
 	if m.personalRequired(nil) {
 		return m.signInFirstFor(r)
 	}
+	// On a Studio of one whose pw is signed in only to other platforms:
+	// where, and what this Studio uses, as Settings, Accounts says it.
+	if !m.A.Cfg.AuthEnabled() {
+		var elsewhere *platform.SignedInElsewhere
+		if _, err := m.pf.NoKeyContext(); errors.As(err, &elsewhere) {
+			return elsewhere.Error()
+		}
+	}
 	return noModelCredential(m.A.Cfg.AuthEnabled())
 }
