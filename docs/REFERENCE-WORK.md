@@ -245,6 +245,8 @@ What answers a conversation is kept on it (`engine`: `pwcode`, `studio`, or an o
 
 `GET /api/chat/engine?conversation=&last=` judges that conversation by the rule its next message is sent by (a relayed chat by the relay, any other by this Studio's own piko). It answers `default` (what a new chat starts with), `current` (the conversation's, else `last`, the browser's last choice, else `default`), `answered`, `pwcode`, `reason` and `toolsDown`. A message's `engine` overrides; `newChatEngine` (the last choice) applies only to a conversation nothing has answered. The web client sends no `engine` (a switch is the PUT), only `newChatEngine`.
 
+On a Studio of one, the last choice is also kept on the Studio, in `chat-engine.json` in INDEX_BASE (`server-go/internal/chat/pwcodeenginekept.go`), so a new chat in another window starts with it: `PUT /api/chat/engine {engine}` (from the Studio's own pages only; 400 for an engine it does not know, 409 for one not offered here) and a switch of a conversation's engine set it, and it stands in for `last`. A Studio shared with others keeps none and answers that PUT `{"kept": false}`.
+
 #### When piko is not for the person
 
 Where the conversation's engine (or, for a new one, the last choice or the deployment's setting) is piko but piko is not for this person here, `current` is `studio` and `default` is `studio` for them. That is so with no ACTIVATE sign-in of their own, `STUDIO_HOME_CLUSTER` unset, piko not set up, a Studio of one without ACTIVATE, or no relay for a relayed chat.

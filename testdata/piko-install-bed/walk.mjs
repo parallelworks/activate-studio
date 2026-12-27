@@ -177,6 +177,16 @@ const steps = {
       check('piko answers the draft, having read and edited notes.txt', await page.getByText(ANSWER).first().waitFor({ state: 'visible', timeout: 180000 }).then(() => true, () => false))
       await shot(page, 'answered')
     } finally { await browser.close() }
+    // Another browser, new to this Studio of one, starts its new chats with
+    // piko too: the choice is the Studio's, not that browser's.
+    const other = await open()
+    try {
+      await chatPage(other.page)
+      const what = other.page.locator('button[title^="What answers this conversation"]').first()
+      await what.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+      check('another browser\'s new chat starts with piko', /piko/.test(await what.innerText().catch(() => '')), await what.innerText().catch(() => ''))
+      await shot(other.page, 'other-browser')
+    } finally { await other.browser.close() }
   },
   // A chat from before (CHAT, its words SAID and the answer HEARD) opens
   // with its history.
@@ -189,6 +199,46 @@ const steps = {
       check('the chat from before piko was removed opens with its history', said && heard, `said ${said}, answer ${heard}`)
       await shot(page, 'chat-history')
     } finally { await browser.close() }
+  },
+  // Install and use my endpoint pressed in Settings, piko, with no chat
+  // open: a new chat in that window, and in another browser new to this
+  // Studio of one, starts with piko.
+  async 'install-settings'() {
+    const { browser, page } = await open()
+    try {
+      await page.goto(`${base}/#view=settings:piko`, { waitUntil: 'domcontentloaded' })
+      const btn = page.getByRole('button', { name: 'Install piko' }).first()
+      if (!check('Settings, piko has Install piko', await btn.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false))) return
+      await btn.click()
+      if (!check('it opens the dialog', await dialog(page).waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) return
+      const go = dialog(page).getByRole('button', { name: /Install and use my endpoint/ }).first()
+      if (!check('its primary button is "Install and use my endpoint"', await go.isVisible().catch(() => false))) return
+      await go.click()
+      const f = await followSteps(page)
+      check('the install ends done', f.end === 'done', JSON.stringify(f))
+      await shot(page, 'settings-done')
+      await dialog(page).getByRole('button', { name: 'Done' }).click().catch(() => {})
+      await page.goto(`${base}/#view=chat`, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'New chat' }).first().click().catch(() => {})
+      const what = page.locator('button[title^="What answers this conversation"]').first()
+      await what.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+      await page.waitForTimeout(1500)
+      check('a new chat in the same window starts with piko', /piko/.test(await what.innerText().catch(() => '')), await what.innerText().catch(() => ''))
+      await shot(page, 'settings-same-window')
+    } finally { await browser.close() }
+    const other = await open()
+    try {
+      await chatPage(other.page)
+      const what = other.page.locator('button[title^="What answers this conversation"]').first()
+      await what.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+      await other.page.waitForTimeout(1500)
+      check('a new chat in another browser starts with piko', /piko/.test(await what.innerText().catch(() => '')), await what.innerText().catch(() => ''))
+      const box = other.page.locator('.chat-canvas textarea').first()
+      await box.fill(TASK).catch(() => {})
+      await box.press('Enter').catch(() => {})
+      check('and piko answers it, having read and edited notes.txt', await other.page.getByText(ANSWER).first().waitFor({ state: 'visible', timeout: 180000 }).then(() => true, () => false))
+      await shot(other.page, 'settings-other-browser')
+    } finally { await other.browser.close() }
   },
   async 'install-plain'() {
     const { browser, page } = await open()

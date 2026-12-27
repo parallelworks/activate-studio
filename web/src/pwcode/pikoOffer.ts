@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { switchEngine } from '../chatEngine'
 
 /**
  * Whether piko can answer here, and the one next step where it cannot,
@@ -224,9 +225,12 @@ export const PIKO_SETUP_CLOSED_EVENT = 'ade:piko-setup-closed'
 
 /** Install and use is done: the open chat answers with piko, on model, the
  *  entry the Studio handed it. The first listener (the chat's engine
- *  button) takes it and marks it handled. */
+ *  button) takes it and marks it handled. Where none does (Settings, with
+ *  no chat open), new chats start with piko all the same. */
 export const PIKO_USE_ENDPOINT_EVENT = 'ade:piko-use-endpoint'
 export interface PikoUseEndpoint { model?: string; handled?: boolean }
 export function choosePikoEndpoint(model?: string): void {
-  window.dispatchEvent(new CustomEvent<PikoUseEndpoint>(PIKO_USE_ENDPOINT_EVENT, { detail: { model } }))
+  const detail: PikoUseEndpoint = { model }
+  window.dispatchEvent(new CustomEvent<PikoUseEndpoint>(PIKO_USE_ENDPOINT_EVENT, { detail }))
+  if (!detail.handled) switchEngine('pwcode', null).catch(() => { /* the menu still offers it */ })
 }
