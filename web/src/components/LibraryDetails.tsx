@@ -5,6 +5,7 @@ import { type MachineRef, shortMachine } from '../machines'
 import { MachineLabel } from './MachineLabel'
 import { useAppConfig } from '../config'
 import { libraryLabel } from '../libraryLabel'
+import { readOnlyHint } from './LibraryScope'
 
 /**
  * The folder or file selected in the Library view's tree, and what the
@@ -164,6 +165,7 @@ export function DetailsBody({ state }: { state: DetailsState }) {
       <div className="details-section details-source">
         <div className="details-label">Library</div>
         <div><LibraryName library={d.library} /> <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
+        <ReadOnlyHint id={d.library.id} />
         {d.index && (
           <div className="details-index">
             <code title={d.index}>{breakAtSlashes(d.index)}</code>
@@ -219,6 +221,7 @@ function Uncounted({ state, d }: { state: DetailsState; d: EntryDetails }) {
       <div className="details-section details-source">
         <div className="details-label">Library</div>
         <div><LibraryName library={d.library} /> <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
+        <ReadOnlyHint id={d.library.id} />
         {d.index && (
           <div className="details-index">
             <code title={d.index}>{breakAtSlashes(d.index)}</code>
@@ -237,4 +240,11 @@ export function breakAtSlashes(path: string): ReactNode {
   return path.split('/').map((part, i) => (
     <Fragment key={i}>{i > 0 && <>/<wbr /></>}{part.length <= 32 ? <span className="path-part">{part}</span> : part}</Fragment>
   ))
+}
+
+/** Under a library's access in Details: why a library of a folder on this
+ *  computer is read only, or where to make it Read and write. */
+function ReadOnlyHint({ id }: { id: string }) {
+  const hint = readOnlyHint(useAppConfig().libraries?.find(l => l.id === id))
+  return hint ? <div className="details-muted" data-testid="details-read-only-hint">{hint}</div> : null
 }

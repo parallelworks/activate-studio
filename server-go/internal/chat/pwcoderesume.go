@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -13,10 +14,13 @@ import (
 var pathEveryTerminalHas = map[string]bool{"/usr/local/bin": true, "/usr/bin": true, "/bin": true}
 
 // pwWord is how a command for a new terminal names the Studio's pw (cli,
-// "" when not found): bare where every new terminal finds it, by its path
-// elsewhere, as a terminal opened for it may not have that folder.
-func pwWord(cli string) string {
-	if cli == "" || (filepath.Base(cli) == "pw" && pathEveryTerminalHas[filepath.Dir(cli)]) {
+// "" when not found, and how it was found): bare where every new terminal
+// finds it first, by its path elsewhere, as a terminal opened for it may
+// not have that folder. Only a pw the Studio found first on its PATH is
+// bare: one chosen in Settings or set by PW_CLI may not be the pw a
+// terminal finds first, a development build beside a release say.
+func pwWord(cli, source string) string {
+	if cli == "" || (source == platform.SourcePath && filepath.Base(cli) == "pw" && pathEveryTerminalHas[filepath.Dir(cli)]) {
 		return "pw"
 	}
 	return shellWord(cli)
@@ -28,11 +32,11 @@ func pwWord(cli string) string {
 // the daemon the session is in: a session of the endpoint daemon is opened
 // as that daemon runs, with no sign-in and so with no --context.
 func resumeHere(s *agentsites.Sites, id string) string {
-	cli := s.P.CLI()
+	cli, source := s.P.CLI(), s.P.CLISource()
 	if cli == "" {
-		cli, _ = s.P.FindCLI()
+		cli, source = s.P.FindCLI()
 	}
-	cmd := pwWord(cli) + " code"
+	cmd := pwWord(cli, source) + " code"
 	if c := s.P.StudioContext(); c != "" && !s.Daemon.EndpointHas(id) {
 		cmd += " --context " + shellWord(c)
 	}

@@ -24,6 +24,17 @@ describe('Model access', () => {
     expect(screen.queryByText('Subscriptions through ACTIVATE')).toBeNull()
   })
 
+  it('names the variable the key in the Studio\'s environment is in', async () => {
+    for (const variable of ['OPENAI_API_KEY', 'PW_API_KEY']) {
+      const env = { source: 'env' as const, host: 'platform-a.example.com', context: null, variable }
+      stub(srv({ access: accessOf({ models: env, platform: env, deployment: env }) }))
+      const { unmount } = render(<ModelAccessSection />)
+      expect(await screen.findByText(`Models: ${variable} in the Studio's environment (platform-a.example.com)`)).toBeInTheDocument()
+      unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('says offline plainly, as a warning rather than an error', async () => {
     stub(srv({ health: { status: 'offline', models: 0, gatewayHost: 'platform-a.example.com', message: 'Could not reach platform-a.example.com (ENOTFOUND). This computer may be offline, or the server is down. Local libraries and a local model keep working.' }, models: [] }))
     render(<ModelAccessSection />)

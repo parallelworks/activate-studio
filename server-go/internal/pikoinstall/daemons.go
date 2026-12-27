@@ -22,6 +22,10 @@ type Daemon struct {
 	State func(ctx context.Context) *DaemonState
 	// Turns is how many turns run in it, approvals waited on included.
 	Turns func(ctx context.Context) (int, error)
+	// Busy: it has something a stop would cut off, by piko's own rule
+	// (pwcode's Busy): more than a turn, a command left running in the
+	// background say. Nil where only Turns is known.
+	Busy func(ctx context.Context) bool
 	// Stop asks it to stop and returns once it has; its sessions stay
 	// saved. Start starts it again, from the pw found.
 	Stop  func(ctx context.Context) error
@@ -58,6 +62,7 @@ type daemonSource interface {
 	Own() pwcode.Client
 	Endpoint() pwcode.Client
 	Status(ctx context.Context, c pwcode.Client) *jsonv.Object
+	Busy(ctx context.Context, c pwcode.Client) bool
 	EnsureDaemon(ctx context.Context) (*jsonv.Object, error)
 	EnsureOwn(ctx context.Context) (*jsonv.Object, error)
 	EnsureEndpoint(ctx context.Context) (*jsonv.Object, error)
@@ -90,6 +95,7 @@ func daemonAt(name string, src daemonSource, c pwcode.Client, ensure func(ctx co
 	return Daemon{
 		Name:  name,
 		State: state,
+		Busy:  func(ctx context.Context) bool { return src.Busy(ctx, c) },
 		Turns: func(ctx context.Context) (int, error) {
 			if state(ctx) == nil {
 				return 0, nil

@@ -75,6 +75,16 @@ func ScanLatestProgress(root string, skip []string, progress func(done int)) Sca
 // ScanLatestUntil is ScanLatestProgress, which reads no folder more once
 // ctx ends: the scan it returns then is cut short, and is not to be used.
 func ScanLatestUntil(ctx context.Context, root string, skip []string, progress func(done int)) Scan {
+	return scanLatest(ctx, root, skip, progress, false)
+}
+
+// ScanOne is ScanLatest of root alone: its own time, ctime and inode and
+// the newest of the files directly in it, without the folders in it.
+func ScanOne(root string, skip []string) Scan {
+	return scanLatest(context.Background(), root, skip, nil, true)
+}
+
+func scanLatest(ctx context.Context, root string, skip []string, progress func(done int), alone bool) Scan {
 	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
 	// cluster or network filesystem each stat waits on a server; the
@@ -141,6 +151,9 @@ func ScanLatestUntil(ctx context.Context, root string, skip []string, progress f
 			files = append(files, e.Name())
 		}
 		f.files = len(files)
+		if alone {
+			dirs = nil
+		}
 		var wg sync.WaitGroup
 		parts := (len(files) + scanFilesPerPart - 1) / scanFilesPerPart
 		latest, ctime := make([]float64, parts), make([]int64, parts)

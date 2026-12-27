@@ -145,8 +145,11 @@ type Indexer struct {
 	// removals removes set aside staging copies in the background.
 	removals removals
 	// syncs are the syncs running, and what comes with them (syncing).
-	syncs        sync.WaitGroup
-	seq          int
+	syncs sync.WaitGroup
+	seq   int
+	// jobsBefore is the id before this start's first job (jobIDStart):
+	// ids from jobsBefore+1 to seq are this start's.
+	jobsBefore   int
 	recs         map[int]*jobRec
 	order        []int
 	queue        []*jobRec
@@ -282,6 +285,8 @@ func Of(a *app.App) *Indexer {
 // New is an indexer over p.
 func New(a *app.App, p Paths) *Indexer {
 	ix := &Indexer{App: a, P: p, Settings: NewSettingsStore(p.IndexBase), Log: NewLog(p.LogDir), recs: map[int]*jobRec{}}
+	ix.seq = jobIDStart()
+	ix.jobsBefore = ix.seq
 	if a != nil && p.GufiIndex == a.Cfg.GufiIndex {
 		// The main library's: what config.Load found its tree to be.
 		// What config.ResolveIndex found, alone; the choice read once.
@@ -967,6 +972,15 @@ func (h *phaseH) skip(note string) {
 	h.c.with(func(*IndexJob) {
 		h.p.State, h.p.Note, h.p.MS, h.p.Step = "skipped", &note, nil, nil
 	})
+}
+
+// EarlierJob reports whether id is one this start never gave out, below its
+// first or above its last: a job of an earlier start, which a page held
+// across a restart.
+func (ix *Indexer) EarlierJob(id int) bool {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return id >= 0 && (id <= ix.jobsBefore || id > ix.seq)
 }
 
 // Job is getIndexJob.

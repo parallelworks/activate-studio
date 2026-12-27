@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Select, cx, fieldBox } from '@parallelworks/ui'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { currentLibrary, onLibraryChange, setLibrary, type PublicLibrary } from '../api'
-import { libraryAccess, LibraryAccessText } from './LibraryScope'
+import { libraryAccess, LibraryAccessText, readOnlyHint } from './LibraryScope'
 import { LibraryGlyph, libraryMachine } from './MachineLabel'
 import { leaveUnsaved } from '../unsaved'
 import { useLibraryLabel } from '../libraryLabel'
@@ -25,7 +25,7 @@ export function LibrarySwitch({ libraries }: { libraries: PublicLibrary[] }) {
   // open each library; on the button that is its hint.
   const marked = libraries.some(l => libraryMachine(l))
   const items = [
-    ...libraries.map(l => ({ value: l.id, label: named(l, { machine: false }), description: [libraryAccess(l), l.access?.who].filter(Boolean).join('. ') as string | undefined, icon: marked ? <LibraryGlyph library={l} /> : undefined })),
+    ...libraries.map(l => ({ value: l.id, label: named(l, { machine: false }), description: [libraryAccess(l), readOnlyHint(l).replace(/\.$/, ''), l.access?.who].filter(Boolean).join('. ') as string | undefined, icon: marked ? <LibraryGlyph library={l} /> : undefined })),
     { value: ALL_LIBRARIES, label: 'All libraries', description: undefined, icon: marked ? <LibraryGlyph /> : undefined },
   ]
   const shown = items.find(i => i.value === known)

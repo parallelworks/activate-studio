@@ -7,6 +7,9 @@
  * handler, and the page uses its own ways.
  */
 
+import { pagePerson } from './keptByPerson'
+import { reopenPlaceOf } from './lastLocation'
+
 interface ShellHandler { postMessage(message: unknown): Promise<unknown> }
 
 function handler(): ShellHandler | null {
@@ -26,6 +29,28 @@ export async function chooseFolderNatively(opts: { start?: string; message?: str
   const h = handler()
   if (!h) throw new Error('no system folder chooser here')
   const picked = await h.postMessage({ action: 'chooseFolder', ...opts })
+  return typeof picked === 'string' && picked ? picked : null
+}
+
+/** True where the app's window can give the system file chooser (the macOS
+ *  app and the desktop app answer `chooseFile`). */
+export function hasNativeFileChooser(): boolean {
+  return !!handler()
+}
+
+/** Opens the system file chooser for one file of any name. Resolves with
+ *  its path, or null when the person cancels; throws where the window
+ *  cannot open one (a window older than the request says so). */
+export async function chooseFileNatively(opts: { start?: string; message?: string } = {}): Promise<string | null> {
+  const h = handler()
+  if (!h) throw new Error('no system file chooser here')
+  let picked: unknown
+  try {
+    picked = await h.postMessage({ action: 'chooseFile', ...opts })
+  } catch (e) {
+    if (/unknown request/.test(String(e))) throw new Error('This window cannot open a file chooser; type the full path instead.')
+    throw e
+  }
   return typeof picked === 'string' && picked ? picked : null
 }
 
@@ -85,12 +110,14 @@ export function tellUnsaved(held: boolean): void {
 /** Asks the app's window to quit and open again, which runs the copy of the
  *  app an update put in place. False outside the app's window, and in a
  *  window from before the app could do this, which has to be reopened by
- *  hand. */
+ *  hand. The window that opens again opens at the chat or library place
+ *  this page shows, for the person it shows it to (lastLocation.ts); a
+ *  window from before that opens as it did. */
 export async function reopenApp(): Promise<boolean> {
   const h = handler()
   if (!h) return false
   try {
-    return (await h.postMessage({ action: 'relaunch' })) === true
+    return (await h.postMessage({ action: 'relaunch', place: reopenPlaceOf(location.hash), by: pagePerson() ?? '' })) === true
   } catch { return false }
 }
 

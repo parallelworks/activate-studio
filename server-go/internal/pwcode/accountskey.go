@@ -110,6 +110,20 @@ func noteOwnMark(state, mark string, pid int) {
 	_ = os.WriteFile(ownMarkFile(state), []byte(mark+" "+strconv.Itoa(pid)), 0o600)
 }
 
+// readOwnMark is what noteOwnMark kept in state: the key mark ("" for no
+// key) and the pid, as written. The mark is "<key mark> <pid>", and with
+// no key its first field is empty (" 2794"): only the line's end is taken
+// off, never its front, or that pid would read as the mark. err is the
+// file's, os.ErrNotExist where none was kept.
+func readOwnMark(state string) (mark, pid string, err error) {
+	b, err := os.ReadFile(ownMarkFile(state))
+	if err != nil {
+		return "", "", err
+	}
+	mark, pid, _ = strings.Cut(strings.TrimRight(string(b), "\r\n"), " ")
+	return mark, pid, nil
+}
+
 // ownKeyHost is the platform of the Studio's own daemon with status st
 // where the Studio started it with the key saved under Settings, Accounts:
 // the mark beside its state names that key and the pid that answers. pw
@@ -124,13 +138,8 @@ func (s *Service) ownKeyHost(st *jsonv.Object) string {
 	if pid <= 1 || key == "" || state == "" {
 		return ""
 	}
-	b, err := os.ReadFile(ownMarkFile(state))
-	if err != nil {
-		return ""
-	}
-	// "<key mark> <pid>": only the line's end is taken off.
-	mark, was, _ := strings.Cut(strings.TrimRight(string(b), "\r\n"), " ")
-	if mark != keyMark(key) || was != strconv.Itoa(pid) {
+	mark, was, err := readOwnMark(state)
+	if err != nil || mark != keyMark(key) || was != strconv.Itoa(pid) {
 		return ""
 	}
 	return platform.NormalPlatformHost(KeyHost(key))
@@ -152,11 +161,10 @@ func (s *Service) ownMarkStaleWhy(pid int) (bool, bool) {
 	if state == "" {
 		return false, false
 	}
-	b, err := os.ReadFile(ownMarkFile(state))
+	mark, was, err := readOwnMark(state)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, false
 	}
-	mark, was, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
 	want := keyMark(AccountsKey(s.p))
 	if mark != want {
 		return true, false
@@ -235,18 +243,35 @@ func (s *Service) settleOwnKey(ctx context.Context, asked bool) bool {
 var busyAgain = 2 * time.Second
 
 // ownBusy: the own daemon, with status st, has something a stop would cut
-// off, or what it has cannot be read. Its status's busy is piko's own
-// rule, the one its idle stop and its move to a newer pw go by: a turn, an
-// approval or a question waiting for an answer, a queued message, a goal,
-// a schedule, a subagent, a command or a monitor left running in the
-// background. And a session listed with any status but idle (what piko
-// also gives one not loaded) counts, a word not known here included: a
-// background command reads as running there.
+// off, or what it has cannot be read (busyWith).
 func (s *Service) ownBusy(ctx context.Context, st *jsonv.Object) bool {
+	return busyWith(ctx, s.own, st)
+}
+
+// Busy: the daemon c reaches has something a stop would cut off, or what
+// it has cannot be read, by the rule the own daemon's key change waits on
+// (busyWith); false where none answers.
+func (s *Service) Busy(ctx context.Context, c Client) bool {
+	st := s.Status(ctx, c)
+	if st == nil {
+		return false
+	}
+	return busyWith(ctx, c, st)
+}
+
+// busyWith: the daemon c reaches, with status st, has something a stop
+// would cut off, or what it has cannot be read. Its status's busy is
+// piko's own rule, the one its idle stop and its move to a newer pw go by:
+// a turn, an approval or a question waiting for an answer, a queued
+// message, a goal, a schedule, a subagent, a command or a monitor left
+// running in the background. And a session listed with any status but
+// idle (what piko also gives one not loaded) counts, a word not known here
+// included: a background command reads as running there.
+func busyWith(ctx context.Context, c Client, st *jsonv.Object) bool {
 	if b, ok := jsonv.Path(st, "busy").(bool); ok && b {
 		return true
 	}
-	v, err := s.own.Call(ctx, http.MethodGet, "/v1/sessions", nil, 0)
+	v, err := c.Call(ctx, http.MethodGet, "/v1/sessions", nil, 0)
 	if err != nil {
 		return true
 	}

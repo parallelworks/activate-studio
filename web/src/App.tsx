@@ -1,7 +1,7 @@
 import { ReactElement, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { CountBadge, IconButton, RunStatusIcon, SearchInput, StatusDot } from '@parallelworks/ui'
 import { TerminalIcon } from '@parallelworks/ui/icons'
-import { buildOpenHash, parseOpenHash } from './nav'
+import { REVEAL_FOLDER, buildOpenHash, parseOpenHash } from './nav'
 import { currentLibrary, linkTarget, setLibrary, settleLibraries } from './api'
 import { rememberHash } from './lastLocation'
 import { dropItem, itemInAddress, openItem, replacedText } from './itemLinks'
@@ -423,6 +423,21 @@ export default function App() {
     })
     return () => { live = false }
   }, [opening, cfg.loaded])
+  // A folder of a library opened from elsewhere (revealFolder): Add a
+  // library's line about a folder already in another library, say.
+  useEffect(() => {
+    const onReveal = (e: Event) => {
+      const { library, path } = (e as CustomEvent<{ library: string; path: string }>).detail
+      leaveUnsaved(() => {
+        const to = inOpenLibrary({ kind: 'file', target: path, lib: library }) as { target: string }
+        setDisplay(null)
+        setReveal({ path: to.target.replace(/\/$/, '') })
+        setView('library')
+      })
+    }
+    window.addEventListener(REVEAL_FOLDER, onReveal)
+    return () => window.removeEventListener(REVEAL_FOLDER, onReveal)
+  }, [])
   const effectiveTheme = theme ?? (sysDark ? 'dark' : cfg.theme)
   // A mark drawn in dark ink disappears on a dark background, so a
   // deployment may configure a second image; fall back to the one image

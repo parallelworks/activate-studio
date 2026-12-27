@@ -196,6 +196,7 @@ var Routes = map[string]Entry{
 	"PUT /api/libraries/{id}/name":               {Reach: Manages, Target: IDPath},
 	"PUT /api/libraries/{id}/read-through":       {Reach: Manages, Target: IDPath},
 	"PUT /api/libraries/{id}/skip":               {Reach: Manages, Target: IDPath},
+	"PUT /api/libraries/{id}/write":              {Reach: Manages, Target: IDPath},
 
 	// Sign-in, the person's keys, model access and their own settings: nothing
 	// of a library.
@@ -388,6 +389,13 @@ var Routes = map[string]Entry{
 	"POST /api/piko/remove":      {},
 	"POST /api/piko/update":      {},
 	"POST /api/piko/update/stop": {},
+	// Which pw the Studio runs piko from: the programs on the machine, a
+	// check of one, the location chosen in the Studio's own folder, and a
+	// daemon started again on it; nothing of a library.
+	"GET /api/piko/program":          {},
+	"POST /api/piko/program/check":   {},
+	"POST /api/piko/program/restart": {},
+	"PUT /api/piko/program":          {},
 	// The models of piko's list, asked of its endpoints for a new chat's
 	// picker.
 	"GET /api/piko/models": {},

@@ -470,7 +470,7 @@ describe('after an update that changed the app\'s window', () => {
     stubServer(server({ version: 'v1.142', updates: updated() }))
     const post = appWindow(async () => true)
     render(<StatusFooter />)
-    await waitFor(() => expect(post).toHaveBeenCalledWith({ action: 'relaunch' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ action: 'relaunch' })))
     await screen.findByText('v1.142')
     await settle()
     expect(line()).toBeNull()
@@ -492,7 +492,7 @@ describe('after an update that changed the app\'s window', () => {
     expect(localStorage.getItem(SEEN_KEY)).toBe('v1.142')
     fireEvent.click(within(reopen).getByRole('button', { name: 'Reopen now' }))
     await waitFor(() => expect(within(reopen).queryByRole('button', { name: 'Reopen now' })).toBeNull())
-    expect(post).toHaveBeenCalledWith({ action: 'relaunch' })
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ action: 'relaunch' }))
     expect(reopen.textContent).toBe('Reopen to update')
     expect(reopen.title).toContain('Quit and reopen the app to finish.')
   })
@@ -556,7 +556,7 @@ describe('after an update that changed the app\'s window', () => {
 
     render(<StatusFooter />)
     fireEvent.click(within(await screen.findByTestId('footer-reopen')).getByRole('button', { name: 'Reopen now' }))
-    await waitFor(() => expect(post).toHaveBeenCalledWith({ action: 'relaunch' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ action: 'relaunch' })))
   })
 
   it('a release that waits for the app to reopen has the line, and no "updating…"', async () => {
@@ -585,7 +585,7 @@ describe('after an update that changed the app\'s window', () => {
     const post = appWindow(async () => true)
     render(<UpdatesSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Reopen now' }))
-    await waitFor(() => expect(post).toHaveBeenCalledWith({ action: 'relaunch' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ action: 'relaunch' })))
     expect(screen.queryByText('Quit and reopen ACTIVATE Studio to finish.')).toBeNull()
   })
 })

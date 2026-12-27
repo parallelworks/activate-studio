@@ -107,6 +107,11 @@ func (m *Module) libraryNameAt(r *http.Request, first string) (place, bool) {
 	if n != "" && (n == strings.ToLower(m.primaryLabel()) || n == "my library" && !m.A.Settings.SignIn()) {
 		return m.mainPlace(r), true
 	}
+	// A library of a folder on this computer that the person writes in,
+	// where nobody signs in: by its name or id.
+	if p, ok := m.placeNamed(r, first); ok && p.lib.Local && p.lib.Writable {
+		return p, true
+	}
 	return place{}, false
 }
 

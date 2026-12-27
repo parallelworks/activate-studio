@@ -482,6 +482,18 @@ func (p *Platform) GatewayBase() string {
 // APIKeyEnv is PW_API_KEY ?? OPENAI_API_KEY ?? ”.
 func (p *Platform) APIKeyEnv() string { return p.apiKey }
 
+// APIKeyEnvName is the variable APIKeyEnv comes from: PW_API_KEY,
+// OPENAI_API_KEY, or "" with no key. Its name only, never the key.
+func (p *Platform) APIKeyEnvName() string {
+	if p.apiKey == "" {
+		return ""
+	}
+	if _, ok := p.lookup("PW_API_KEY"); ok {
+		return "PW_API_KEY"
+	}
+	return "OPENAI_API_KEY"
+}
+
 func (p *Platform) gatewayHost() string {
 	p.mu.Lock()
 	base := p.gatewayBase

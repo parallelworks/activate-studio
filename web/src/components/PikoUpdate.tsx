@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Callout, CopyCodeBlock } from '@parallelworks/ui'
+import { Button, Callout, ConfirmModal, CopyCodeBlock } from '@parallelworks/ui'
 import type { PikoOffer } from '../pwcode/pikoOffer'
 import { pikoSaid, type PikoAnswer, type PikoUpdateProgress } from '../pwcode/pikoUpdate'
 
@@ -27,7 +27,11 @@ export function PikoUpdateLine({ offer, progress, update, stop, compact = false 
   const [pressed, setPressed] = useState(false)
   const [busyTurns, setBusyTurns] = useState(0)
   const [error, setError] = useState('')
+  // A pw chosen here is replaced only once the person has seen which file.
+  const [confirming, setConfirming] = useState<boolean | null>(null)
   const press = async (whenIdle: boolean) => {
+    if (offer?.update?.chosen && confirming === null) { setConfirming(whenIdle); return }
+    setConfirming(null)
     setPressed(true); setError('')
     const a = await update(whenIdle)
     setPressed(false)
@@ -89,6 +93,16 @@ export function PikoUpdateLine({ offer, progress, update, stop, compact = false 
         </>
       )}
       {(failed || error) && <Callout tone="error">{error || failed}</Callout>}
+      {u?.chosen && offer?.installed && (
+        <ConfirmModal
+          open={confirming !== null}
+          onClose={() => setConfirming(null)}
+          title={`Replace the pw chosen here with pw ${u.version}?`}
+          description={<p>The update writes pw {u.version} over <code>{offer.installed.path}</code>, the pw chosen in Program. The file is replaced; the version there now ({offer.installed.version || 'not read'}) goes.</p>}
+          confirmLabel="Update"
+          onConfirm={() => void press(confirming ?? false)}
+        />
+      )}
     </div>
   )
 }

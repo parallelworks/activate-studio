@@ -50,7 +50,7 @@ export function dismissTransfer(id: number): void {
 
 function finish(id: number, p: Partial<Transfer> & Pick<Transfer, 'failed' | 'indexError'>): void {
   update(id, { ...p, phase: 'done', finished: true, cancel: undefined })
-  if (!p.failed.length && !p.indexError) setTimeout(() => dismissTransfer(id), STAYS_MS)
+  if (!p.failed.length && !p.indexError && !p.restarted) setTimeout(() => dismissTransfer(id), STAYS_MS)
 }
 
 export function useTransfers(): readonly Transfer[] {
@@ -116,7 +116,7 @@ export async function startPathJob(
   const missed = (skipped: { path: string; reason: string }[]) =>
     kind === 'delete' ? skipped.filter(x => x.reason !== 'not found') : skipped
   try {
-    for (let i = 0; i < paths.length && !p.indexError; i += PATHS_PER_JOB) {
+    jobs: for (let i = 0; i < paths.length && !p.indexError; i += PATHS_PER_JOB) {
       let job: Job
       try {
         job = await start(paths.slice(i, i + PATHS_PER_JOB))
@@ -147,7 +147,18 @@ export async function startPathJob(
       let landed = false
       for (;;) {
         await new Promise(r => setTimeout(r, 500))
-        const s = await api.job(job.id)
+        let s: Job
+        try {
+          s = await api.job(job.id)
+        } catch (e) {
+          // The Studio restarted since the job began, and its jobs are
+          // kept only in memory: what it did is in the folder, read again
+          // below. The paths not started yet are left as they are.
+          if (!(e as { restarted?: boolean }).restarted) throw e
+          p.restarted = true
+          p.lookIn = kind === 'delete' ? (paths[0] ?? '').split('/').slice(0, -1).join('/') : dir
+          break jobs
+        }
         p.done = i + s.done
         p.current = s.current
         p.phase = s.phase === 'indexing' ? 'indexing' : 'uploading'

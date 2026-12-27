@@ -55,9 +55,17 @@ func (o *ownStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		send(w, 200, st)
 	case r.URL.Path == "/v1/shutdown":
+		// Gone as it answers, as a daemon whose pid is seen to end: its
+		// pid runs nowhere, so nothing waits for it. Its socket goes now
+		// and its server after, never the one a start brings up next.
 		o.stops++
+		srv, sock := o.srv, o.sock
+		o.srv, o.sock = nil, ""
+		os.Remove(sock)
 		w.WriteHeader(204)
-		go o.down()
+		if srv != nil {
+			go srv.Close()
+		}
 	case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/messages"):
 		o.sent = append(o.sent, o.stops)
 		send(w, 200, map[string]any{"ok": true})
@@ -123,6 +131,13 @@ type keyedStudio struct {
 	calls string
 	key   *string
 	creds string
+}
+
+// signInHere signs pw in to the Studio's platform as well, so the own
+// daemon is started without a key: with pw signed in only to another
+// platform, none is.
+func (k *keyedStudio) signInHere() {
+	os.WriteFile(k.creds, []byte(`{"currentIdentity":"theirs","identities":{"theirs":{"server":"`+otherHost+`","token":"pwt_x.y"},"mine":{"server":"`+studioHost+`","token":"pwt_x.y"}}}`), 0o600)
 }
 
 func (k *keyedStudio) starts() []string {
@@ -240,7 +255,7 @@ func TestTheOwnDaemonStartsAgainWithTheKeyOnlyWhenIdle(t *testing.T) {
 	}
 	k.own.set("running", false)
 	*k.key = ""
-	if k.s.SettleOwnKey(ctx) || k.own.stops != 0 {
+	if k.s.SettleOwnKey(ctx) || k.own.stopped() != 0 {
 		t.Fatal("stopped while a turn ran")
 	}
 	k.own.set("idle", false)
@@ -248,7 +263,7 @@ func TestTheOwnDaemonStartsAgainWithTheKeyOnlyWhenIdle(t *testing.T) {
 		t.Fatal("asked again at once after it was busy")
 	}
 	k.s.ownBusyAt = time.Time{}
-	if !k.s.SettleOwnKey(ctx) || k.own.stops != 1 {
+	if !k.s.SettleOwnKey(ctx) || k.own.stopped() != 1 {
 		t.Fatal("not stopped once idle")
 	}
 	// The key back: the own daemon starts again with it.
@@ -400,4 +415,79 @@ func TestAnOwnDaemonStartedElsewhereStartsAgainWithTheKey(t *testing.T) {
 	if k.own.stopped() != 1 {
 		t.Fatal("stopped again")
 	}
+}
+
+// With no key saved, the mark is an empty field before the pid (" 2794",
+// as builds before this one also write it), and it reads back as no key:
+// the own daemon is not stale, for the pid it had or another.
+func TestNoKeyMarkReadsBackAsNoKey(t *testing.T) {
+	k := newKeyedStudio(t, "")
+	state := k.s.ownState()
+	os.MkdirAll(state, 0o700)
+	noteOwnMark(state, "", 2794)
+	if b, _ := os.ReadFile(ownMarkFile(state)); string(b) != " 2794" {
+		t.Fatalf("mark %q", b)
+	}
+	for _, pid := range []int{0, 2794, 2795} {
+		if stale, other := k.s.ownMarkStaleWhy(pid); stale || other {
+			t.Errorf("pid %d: stale %v, other %v", pid, stale, other)
+		}
+	}
+}
+
+// With no key, requests in a row stop nothing: the own daemon was started
+// with the key there is, none (pw signed in to the Studio's platform too).
+func TestNoKeyStopsNothingRequestAfterRequest(t *testing.T) {
+	ctx := context.Background()
+	k := newKeyedStudio(t, "")
+	k.signInHere()
+	if _, err := k.s.EnsureDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		k.s.ownBusyAt = time.Time{}
+		if k.s.SettleOwnKey(ctx) || k.s.settleOwnKey(ctx, true) {
+			t.Fatalf("request %d stopped it", i+1)
+		}
+	}
+	if n := k.own.stopped(); n != 0 {
+		t.Fatalf("%d stops", n)
+	}
+}
+
+// No key to a key, and back to none: each change moves the own daemon
+// once, and nothing more after it.
+func TestEachChangeOfKeyMovesTheOwnDaemonOnce(t *testing.T) {
+	ctx := context.Background()
+	k := newKeyedStudio(t, "")
+	// Running without the key, as a start without one leaves it: with pw
+	// signed in only to another platform, none is started without one.
+	state := k.s.ownState()
+	os.MkdirAll(filepath.Join(state, "pw"), 0o700)
+	k.own.up(t, filepath.Join(state, "pw", "code-"+HostKey()+".sock"))
+	noteOwnMark(state, "", ownStandInPID)
+	settle := func(want int) {
+		t.Helper()
+		for i := 0; i < 5; i++ {
+			k.s.ownBusyAt = time.Time{}
+			k.s.SettleOwnKey(ctx)
+		}
+		if n := k.own.stopped(); n != want {
+			t.Fatalf("%d stops, want %d", n, want)
+		}
+	}
+	*k.key = keyFor(studioHost)
+	settle(1)
+	if _, err := k.s.EnsureDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	settle(1)
+	*k.key = ""
+	settle(2)
+	// Started again without a key, now that pw is signed in here too.
+	k.signInHere()
+	if _, err := k.s.EnsureDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	settle(2)
 }

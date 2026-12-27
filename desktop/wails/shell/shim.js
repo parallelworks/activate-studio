@@ -49,12 +49,15 @@
         case 'chooseFolder':
           return call('ChooseFolder', [msg.start || '', msg.message || '', msg.prompt || ''])
             .then(function (p) { return p ? p : null; });
+        case 'chooseFile':
+          return call('ChooseFile', [msg.start || '', msg.message || ''])
+            .then(function (p) { return p ? p : null; });
         case 'chooseUpload':
           return call('ChooseUpload', [msg.message || '']);
         case 'studioMoved':
           return call('StudioMoved', [Number(msg.port), String(msg.hash || '')]);
         case 'relaunch':
-          return call('Relaunch', []);
+          return call('Relaunch', [String(msg.place || ''), String(msg.by || '')]);
         // The file editor holds text not saved, or no longer does: a
         // sign-out on Windows says so (sessionend.go).
         case 'unsaved':

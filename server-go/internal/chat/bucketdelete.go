@@ -23,7 +23,10 @@ func (m *Module) bucketDeletePlace(r *http.Request, paths []string) (p place, re
 		return place{}, nil, false, ""
 	}
 	first, _, found := m.splitNamed(r, paths[0])
-	if !found || !first.lib.Bucket {
+	// A bucket library, or a library of a folder on this computer that
+	// the person writes in: the same files-only delete through its own
+	// operations.
+	if !found || !first.lib.Bucket && !(first.lib.Local && first.space) {
 		return place{}, nil, false, ""
 	}
 	if !first.space {
@@ -97,6 +100,9 @@ func (m *Module) prepareBucketDelete(r *http.Request, args string) (prep *Prepar
 // deleteInBucket runs an approved delete in a bucket library.
 func (m *Module) deleteInBucket(r *http.Request, p place, rels []string) (*Outcome, error) {
 	deleted, skipped, err := kb.FilesOf(p.lib).Delete(r, p.lib, rels)
+	if p.lib.Local && len(deleted) > 0 {
+		kb.FilesOf(p.lib).Changed(r, p.lib, deleted)
+	}
 	lines := make([]string, 0, len(deleted)+len(skipped)+1)
 	for _, d := range deleted {
 		lines = append(lines, "Deleted "+p.shown(d))

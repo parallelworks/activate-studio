@@ -272,6 +272,28 @@ describe('path jobs', () => {
     expect(r.failed).toEqual([{ name: 'b.md', error: 'already there' }])
   })
 
+  it('after a restart, end neither done nor failed, name the folder to look in, read it again, and stay', async () => {
+    const changed = vi.fn()
+    window.addEventListener('ade-kb-changed', changed)
+    const gone = () => Object.assign(new Error('no such job'), { status: 404, restarted: true })
+    api.job.mockRejectedValue(gone())
+    const copy = await startPathJob('copy', ['notes/a.md'], 'plans', vi.fn(async () => ({ id: 9 }) as never))
+    expect(copy).toMatchObject({ restarted: true, lookIn: 'plans', done: 0, failed: [] })
+    expect(copy.indexError).toBeUndefined()
+    expect(changed).toHaveBeenCalled()
+    const del = await startPathJob('delete', ['notes/old/a.md', 'notes/old/b.md'], '', vi.fn(async () => ({ id: 10 }) as never))
+    expect(del).toMatchObject({ restarted: true, lookIn: 'notes/old' })
+    window.removeEventListener('ade-kb-changed', changed)
+    const { result } = renderHook(() => useTransfers())
+    await new Promise(r => setTimeout(r, 4300))
+    expect(result.current.filter(t => t.restarted).map(t => t.kind)).toEqual(['copy', 'delete'])
+    // Any other answer is the error it was.
+    api.job.mockRejectedValue(failed(404, 'no such job'))
+    const other = await startPathJob('move', ['a.md'], 'd', vi.fn(async () => ({ id: 11 }) as never))
+    expect(other.indexError).toBe('no such job')
+    expect(other.restarted).toBeUndefined()
+  }, 10000)
+
   it('say why a move did not start, not "no such job"', async () => {
     const refused = await startPathJob('move', ['a.md'], 'd', vi.fn(async () => { throw new Error('Your library is read only here') }))
     expect(refused.indexError).toBe('Your library is read only here')

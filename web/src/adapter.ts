@@ -501,7 +501,8 @@ let chatFilter: 'all' | 'mine' = (localStorage.getItem('ade-chat-filter') as 'al
 let viewerUsername = ''
 export function setChatListFilter(f: 'all' | 'mine'): void {
   chatFilter = f
-  localStorage.setItem('ade-chat-filter', f)
+  // A storage that is full or off keeps the choice for this page only.
+  try { localStorage.setItem('ade-chat-filter', f) } catch { /* full or off */ }
 }
 export function getChatListFilter(): 'all' | 'mine' { return chatFilter }
 export function setViewerUsername(u: string): void {

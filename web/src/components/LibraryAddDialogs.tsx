@@ -7,6 +7,7 @@ import type { ListCheck } from '../libraryLists'
 import { AddLibrary, type AddOptions } from './AddLibrary'
 import { LibraryImport } from './LibraryImport'
 import { json, type SetupStatus } from './PrimaryFolder'
+import { REVEAL_FOLDER } from '../nav'
 
 /** What GET /api/user-libraries says this viewer may add of their own. */
 export interface UserOffer { available: boolean; ssh: boolean; pwOffered: boolean; workflow: boolean; space?: boolean; home?: string }
@@ -113,6 +114,13 @@ export function AddLibraryDialog({ open, onClose, offer, onAdded }: {
   /** A library was added or its build started. */
   onAdded?: () => void
 }) {
+  // Add a library's Open in, for a folder in another library already,
+  // leaves for the Library page.
+  useEffect(() => {
+    if (!open) return
+    window.addEventListener(REVEAL_FOLDER, onClose)
+    return () => window.removeEventListener(REVEAL_FOLDER, onClose)
+  }, [open, onClose])
   const done = (message: string) => {
     toast.success(message)
     // A build that finishes later joins the switcher then, though Settings

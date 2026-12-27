@@ -35,11 +35,16 @@ const asked = () => screen.findByRole('alertdialog', { name: 'Save your changes?
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
 /** The Studio as Settings, General, Server reads it, counting what is posted. */
-function server(over: { portReply?: Record<string, unknown> } = {}) {
+// over.held: the Studio at the new port answers only once it resolves.
+function server(over: { portReply?: Record<string, unknown>; held?: Promise<void> } = {}) {
   const s = { posts: [] as unknown[], noCors: [] as string[] }
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input)
-    if (init?.mode === 'no-cors') { s.noCors.push(url); return new Response(null, { status: 200 }) }
+    if (init?.mode === 'no-cors') {
+      s.noCors.push(url)
+      await over.held
+      return new Response(null, { status: 200 })
+    }
     if (url === '/api/setup/status') return reply({ firstRun: false, standalone: true, canRestart: true, launcher: true, port: 4180, portNext: null })
     if (url === '/api/setup/port') { s.posts.push(JSON.parse(String(init?.body))); return reply(over.portReply ?? { saved: true, restarting: true, port: 4190 }) }
     return reply({})
@@ -185,12 +190,15 @@ describe('Settings, General, Server with text not saved', () => {
   }
 
   it('with text typed during the restart, does not move by itself: it says where the Studio is, and goes there once asked', async () => {
-    server()
+    // The Studio comes up at the new port only once the text is typed.
+    let typed = () => {}
+    server({ held: new Promise<void>(r => { typed = r }) })
     const went: string[] = []
     render(<><Editing /><ServerSection pollMs={5} stillHereMs={5} navigate={u => went.push(u)} /></>)
     await pressSaveAndRestart()
     await screen.findByText('Restarting the Studio on port 4190…')
     typeInto('typed meanwhile')
+    typed()
     const line = await screen.findByText(/The Studio is now at/)
     expect(line).toHaveTextContent('The Studio is now at http://localhost:4190.')
     expect(went).toEqual([])
@@ -262,8 +270,23 @@ describe('Reopen now, which quits the app\'s window', () => {
     expect(relaunches()).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Reopen now' }))
     fireEvent.click(within(await asked()).getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(relaunches()).toEqual([{ action: 'relaunch' }]))
+    await waitFor(() => expect(relaunches()).toEqual([expect.objectContaining({ action: 'relaunch' })]))
     expect(saves).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives the window the place the page has once the question is answered', async () => {
+    const told: { action?: string; place?: string }[] = []
+    ;(window as unknown as { webkit: unknown }).webkit = { messageHandlers: { studioShell: { postMessage: async (m: { action?: string; place?: string }) => { told.push(m); return true } } } }
+    history.replaceState(null, '', '#chat=before-the-question')
+    render(<><Editing /><ReopenApp /></>)
+    typeInto('new words')
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen now' }))
+    const dialog = await asked()
+    history.replaceState(null, '', '#open=file:plan.md')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(told.filter(m => m.action === 'relaunch')).toHaveLength(1))
+    expect(told.find(m => m.action === 'relaunch')?.place).toBe('#open=file:plan.md')
+    history.replaceState(null, '', '#')
   })
 })
 

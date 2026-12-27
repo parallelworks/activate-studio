@@ -186,8 +186,10 @@ type Module struct {
 	// upgrade` and the programs running, in tests.
 	ReceiptFile string
 	Daemons     func() []Daemon
-	Upgrade     func(ctx context.Context, pw, host string) (string, error)
-	Processes   func() []Proc
+	// CLIs stands in for where platform looks for pw, in tests.
+	CLIs      cliPlaces
+	Upgrade   func(ctx context.Context, pw, host string) (string, error)
+	Processes func() []Proc
 	// StudioCLI is the pw this Studio runs for clusters and its sign-in.
 	StudioCLI func() string
 	// ThroughPW is whether this Studio has something that goes through
@@ -236,6 +238,11 @@ type Module struct {
 	updCancel   context.CancelFunc
 	loginPath   string
 	loginPathAt time.Time
+
+	// moves is each piko started again on the program now in use once
+	// nothing runs in it (program.go), by its name.
+	movesMu sync.Mutex
+	moves   map[string]*move
 }
 
 type cachedRelease struct {
@@ -387,9 +394,13 @@ func (m *Module) offer(r *http.Request, adopt bool) (o Offer) {
 	_, o.Ours = m.ours(found)
 	// Whether a new terminal finds it: the line for its folder, and whether
 	// the Studio's line is in that file already.
-	pl := PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH")}, filepath.Dir(found))
-	pl.Added = pl.has()
-	o.Path = &pl
+	// A program of another name (a development build, say) is not what a
+	// terminal's pw or piko runs, whatever folder is on its PATH: no line.
+	if filepath.Base(found) == "pw" {
+		pl := PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH")}, filepath.Dir(found))
+		pl.Added = pl.has()
+		o.Path = &pl
+	}
 	if m.Connected(r) {
 		// Signed in as today: the Studio's chat is piko's, and nothing here
 		// changes it.
@@ -938,6 +949,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 // Routes serves m's routes on mux.
 func (m *Module) Routes(mux *http.ServeMux) {
 	m.endpointRoutes(mux)
+	m.programRoutes(mux)
 	mux.HandleFunc("GET /api/piko/offer", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		o := m.State(r)
