@@ -131,7 +131,11 @@ func newGatedPiko(t *testing.T) (*stoppedPiko, func()) {
 }
 
 // comeWhenStarted serves the daemon on the socket once pw's start command
-// ran; once, it closes after its first answer, as a daemon that dies.
+// ran; once, it answers one request and is gone, as a daemon that dies:
+// its socket is closed before that answer goes, the connection after it,
+// and a message is never taken. Closing the socket after the answer, from
+// a goroutine, let a busy machine bring the message in first, which the
+// stand-in then took.
 func (p *stoppedPiko) comeWhenStarted(stop chan struct{}, once bool) {
 	for p.starts() == 0 {
 		select {
@@ -149,8 +153,17 @@ func (p *stoppedPiko) comeWhenStarted(stop chan struct{}, once bool) {
 	if once {
 		var o sync.Once
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			first := false
+			o.Do(func() { first = true; l.Close() })
+			if !first || strings.HasSuffix(r.URL.Path, "/messages") {
+				// Gone: no answer, as from a daemon that died.
+				if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+					c.Close()
+				}
+				return
+			}
+			w.Header().Set("Connection", "close")
 			p.f.ServeHTTP(w, r)
-			o.Do(func() { go func() { l.Close() }() })
 		})
 	}
 	srv.Handler = h
