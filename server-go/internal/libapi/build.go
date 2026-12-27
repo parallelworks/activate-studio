@@ -1284,7 +1284,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) {
 			lb.State, lb.Error, lb.BuiltAt, lb.Files, lb.Dirs = "ready", nil, &c.builtAt, &c.files, &c.dirs
 			// Built of the folder as it is: an empty one makes an empty index.
-			lb.FolderEmpty = false
+			lb.FolderEmpty, lb.FolderOther = false, false
 		})
 		b.remapAfterMeaning(id, s, 5*time.Second)
 		b.extChanged(id)
@@ -1536,15 +1536,21 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 	} else {
 		sc = b.scan(id, *d.SourceRoot)
 	}
-	// Nothing at all in the folder, where its index holds files, is most
-	// likely a drive not connected: nothing of the index is taken for
-	// removed, and the card says so till a sync finds files again (with
-	// nothing indexed again that did not change) or Rebuild empties it. A
-	// write the Studio made itself (rg) is followed as it is.
-	empty := rg == nil && index.EmptyNow(sc) && index.IndexHolds(d.IndexRoot)
-	if rg == nil && empty != d.Build.FolderEmpty {
-		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.FolderEmpty = empty })
-		if empty {
+	// Nothing at all in the folder, where its index holds files, and it is
+	// not the folder indexed last (index.HoldOf): most likely a drive not
+	// connected. Nothing of the index is taken for removed, and the card
+	// says so till a sync finds files again (with nothing indexed again
+	// that did not change) or Rebuild empties it. A folder its owner
+	// emptied is synced as any. A write the Studio made itself (rg) is
+	// followed as it is.
+	hold := index.NoHold
+	if rg == nil {
+		hold = index.HoldOf(sc, ct, d.IndexRoot)
+	}
+	empty, other := hold != index.NoHold, hold == index.HoldOther
+	if rg == nil && (empty != d.Build.FolderEmpty || other != d.Build.FolderOther) {
+		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.FolderEmpty, lb.FolderOther = empty, other })
+		if empty && !d.Build.FolderEmpty {
 			b.logLib(id, fmt.Sprintf("library %s: its folder %s is empty now; its index is kept as it was until it has files again or is rebuilt", b.libName(id), *d.SourceRoot))
 		}
 	}

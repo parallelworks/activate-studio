@@ -19,7 +19,7 @@ import { keepMissing } from '../steady'
 import type { MachineRef } from '../machines'
 import { MachineLabel } from './MachineLabel'
 import { libraryMark } from '../libraryLabel'
-import { emptyFolderText, missingFolderText } from './LibraryScope'
+import { emptyFolderText, MAIN_FOLDER_OTHER, missingFolderText } from './LibraryScope'
 import { useShownSessionTokens } from '../pwcode/session/tokenCounts'
 import { SessionTokensBody, tokensSummary } from '../pwcode/session/SessionTokens'
 
@@ -156,7 +156,7 @@ export function freshLibraries(cfg: PublicLibrary[], live: PublicLibrary[] | nul
   const byId = new Map(live.map(l => [l.id, l]))
   return cfg.map(l => {
     const n = byId.get(l.id)
-    return n ? { ...l, caps: n.caps, writable: n.writable, access: n.access, writeChoice: n.writeChoice, missing: n.missing, empty: n.empty } : l
+    return n ? { ...l, caps: n.caps, writable: n.writable, access: n.access, writeChoice: n.writeChoice, missing: n.missing, empty: n.empty, emptyOther: n.emptyOther } : l
   })
 }
 
@@ -178,7 +178,7 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
     // Its folder on this computer is not there any more: the folder, and
     // what to do, as the card and Details say it.
     if (l.missing) {
-      lines.push({ id: l.id, label: l.label, kind: l.missing, state: 'folder not found', tone: 'warning', pulse: false, count: null, note: missingFolderText(l.missing) })
+      lines.push({ id: l.id, label: l.label, kind: l.missing, state: 'folder not found', tone: 'warning', pulse: false, count: null, note: missingFolderText(l.missing, l.primary ? MAIN_FOLDER_OTHER : undefined) })
       continue
     }
     lines.push({

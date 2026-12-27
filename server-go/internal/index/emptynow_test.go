@@ -3,7 +3,9 @@ package index
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,12 +44,15 @@ func TestEmptyNow(t *testing.T) {
 	}
 }
 
-// The main folder found with nothing at all in it, or not there, as a
-// drive not connected leaves it: a sync keeps its index as it was, and
-// says so till a sync finds files again, with nothing in it indexed again
-// that did not change. Rebuild empties it.
+// The main folder found with nothing at all in it and another folder than
+// the one indexed, or not there, as a drive not connected leaves it: a sync
+// keeps its index as it was, and says so till a sync finds files again,
+// with nothing in it indexed again that did not change. Rebuild empties
+// it. Emptied by its owner, the same folder, it syncs as before.
 func TestTheMainFolderFoundEmptyKeepsItsIndex(t *testing.T) {
 	f := newFixture(t)
+	said := func() bool { e, _ := f.ix.FolderEmpty(); return e }
+	other := func() bool { _, o := f.ix.FolderEmpty(); return o }
 	f.build()
 	sync := func() []string { return f.ix.Sweep(context.Background(), func(string) {}) }
 	sync()
@@ -86,11 +91,11 @@ func TestTheMainFolderFoundEmptyKeepsItsIndex(t *testing.T) {
 	if got := sync(); len(got) != 0 {
 		t.Fatalf("a sync of a main folder found empty: %v", got)
 	}
-	if got := dbs(); len(got) != len(before) || !f.ix.FolderEmpty() {
-		t.Fatalf("a main folder found empty: %v left of %v, said %v", got, before, f.ix.FolderEmpty())
+	if got := dbs(); len(got) != len(before) || !said() || !other() {
+		t.Fatalf("a main folder found empty: %v left of %v, said %v, another folder %v", got, before, said(), other())
 	}
 	sync()
-	if !f.ix.FolderEmpty() {
+	if !said() {
 		t.Fatal("a second sync: not said")
 	}
 
@@ -101,7 +106,7 @@ func TestTheMainFolderFoundEmptyKeepsItsIndex(t *testing.T) {
 	}
 	time.Sleep(10 * time.Millisecond)
 	sync()
-	if f.ix.FolderEmpty() {
+	if said() {
 		t.Fatal("its files back: still said")
 	}
 	if got := dbs(); len(got) != len(before) {
@@ -117,17 +122,85 @@ func TestTheMainFolderFoundEmptyKeepsItsIndex(t *testing.T) {
 	}
 	os.Mkdir(f.kb, 0o755)
 	sync()
-	if !f.ix.FolderEmpty() {
+	if !said() {
 		t.Fatal("emptied: not said")
 	}
 	f.build()
 	sync()
-	if f.ix.FolderEmpty() || IndexHolds(f.ix.P.GufiIndex) {
-		t.Fatalf("after Rebuild: said %v, holds %v", f.ix.FolderEmpty(), IndexHolds(f.ix.P.GufiIndex))
+	if said() || IndexHolds(f.ix.P.GufiIndex) {
+		t.Fatalf("after Rebuild: said %v, holds %v", said(), IndexHolds(f.ix.P.GufiIndex))
 	}
 	// Empty from the start of this index: a sync says nothing.
 	sync()
-	if f.ix.FolderEmpty() {
+	if said() {
 		t.Fatal("an index of an empty folder: said")
+	}
+
+	// Its owner empties the folder itself: the same folder, so the sync
+	// goes on as before and the index follows.
+	os.RemoveAll(f.kb)
+	if err := os.Rename(away, f.kb); err != nil {
+		t.Fatal(err)
+	}
+	f.build()
+	sync()
+	if len(dbs()) != len(before) || !IndexHolds(f.ix.P.GufiIndex) {
+		t.Fatalf("built again: %v", dbs())
+	}
+	entries, _ := os.ReadDir(f.kb)
+	for _, e := range entries {
+		os.RemoveAll(filepath.Join(f.kb, e.Name()))
+	}
+	sync()
+	if said() || IndexHolds(f.ix.P.GufiIndex) || len(dbs()) != 1 {
+		t.Fatalf("emptied by its owner: said %v, holds %v, %v", said(), IndexHolds(f.ix.P.GufiIndex), dbs())
+	}
+}
+
+// HoldOf goes by the top folder's inode: the folder indexed last, emptied,
+// is synced; another folder is held, and written in by nothing; where
+// either inode is not known, held but written in. A device number changed
+// by a restart is not looked at.
+func TestHoldOf(t *testing.T) {
+	f := newFixture(t)
+	f.build()
+	f.ix.Sweep(context.Background(), func(string) {})
+	ct := LoadCtimes(f.ix.P.SweepState)
+	if _, ino := ct.Of(""); ino == 0 {
+		t.Fatal("the last pass recorded no inode of the top folder")
+	}
+	entries, _ := os.ReadDir(f.kb)
+	for _, e := range entries {
+		os.RemoveAll(filepath.Join(f.kb, e.Name()))
+	}
+	sc := ScanLatest(f.kb, f.ix.SkipDirs())
+	if h := HoldOf(sc, ct, f.ix.P.GufiIndex); h != NoHold {
+		t.Fatalf("the folder indexed last, emptied: %v", h)
+	}
+	other := sc
+	other.Ino = map[string]uint64{"": sc.Ino[""] + 1}
+	if h := HoldOf(other, ct, f.ix.P.GufiIndex); h != HoldOther {
+		t.Fatalf("another folder: %v", h)
+	}
+	unknown := sc
+	unknown.Ino = map[string]uint64{"": 0}
+	if h := HoldOf(unknown, ct, f.ix.P.GufiIndex); h != HoldUnknown {
+		t.Fatalf("a folder with no inode: %v", h)
+	}
+	if h := HoldOf(sc, Ctimes{}, f.ix.P.GufiIndex); h != HoldUnknown {
+		t.Fatalf("an index from before the inodes were recorded: %v", h)
+	}
+	// The numbers of a network file system changed by a restart: the
+	// index's device numbers move, the inode stays.
+	if out, err := exec.Command(filepath.Join(gufiBin, "gufi_sqlite3"), filepath.Join(f.ix.P.GufiIndex, "db.db"), "UPDATE summary SET dev = dev + 7;").CombinedOutput(); err != nil || strings.Contains(string(out), "Error") {
+		t.Fatalf("%s %v", out, err)
+	}
+	if h := HoldOf(sc, ct, f.ix.P.GufiIndex); h != NoHold {
+		t.Fatalf("another device number, the same inode: %v", h)
+	}
+	// A whole folder is never held, whatever is recorded.
+	write(t, filepath.Join(f.kb, "a.md"), "a")
+	if h := HoldOf(ScanLatest(f.kb, f.ix.SkipDirs()), Ctimes{}, f.ix.P.GufiIndex); h != NoHold {
+		t.Fatalf("a folder with a file: %v", h)
 	}
 }

@@ -58,9 +58,12 @@ type LocalBuild struct {
 	Pending    *string `json:"pending"`
 	HasPending bool    `json:"-"`
 	// FolderEmpty: the last sync found nothing at all in the folder while
-	// the index held files, and kept the index as it was (index.EmptyNow),
-	// until a sync finds files again or Rebuild empties it.
+	// the index held files, and kept the index as it was (index.HoldOf),
+	// until a sync finds files again or Rebuild empties it. FolderOther:
+	// the folder was another than the one indexed (index.HoldOther), so
+	// nothing is written in it meanwhile (Registry.HeldWhy).
 	FolderEmpty bool `json:"folderEmpty,omitempty"`
+	FolderOther bool `json:"folderOther,omitempty"`
 	BuildNotes
 }
 
@@ -97,13 +100,14 @@ type localBuildJSON struct {
 	// FolderEmpty is after them, and left out where false: entries from
 	// before it are written as they were.
 	FolderEmpty bool `json:"folderEmpty,omitempty"`
+	FolderOther bool `json:"folderOther,omitempty"`
 	BuildNotes
 }
 
 // MarshalJSON writes the keys in the order Node's entries have them, with
 // pending last and only where the entry has it.
 func (b LocalBuild) MarshalJSON() ([]byte, error) {
-	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.FolderEmpty, b.BuildNotes})
+	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.FolderEmpty, b.FolderOther, b.BuildNotes})
 	if err != nil || !(b.HasPending || b.Pending != nil) {
 		return base, err
 	}
@@ -122,7 +126,7 @@ func (b *LocalBuild) UnmarshalJSON(data []byte) error {
 	}
 	var keys map[string]json.RawMessage
 	json.Unmarshal(data, &keys)
-	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, FolderEmpty: j.FolderEmpty, BuildNotes: j.BuildNotes}
+	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, FolderEmpty: j.FolderEmpty, FolderOther: j.FolderOther, BuildNotes: j.BuildNotes}
 	if raw, ok := keys["pending"]; ok {
 		b.HasPending = true
 		var s *string
@@ -378,8 +382,10 @@ type Library struct {
 	Missing string
 	// Empty is the folder of a library built here, or the main folder,
 	// where the last sync found nothing at all in it and kept the index as
-	// it was (index.EmptyNow); "" otherwise.
-	Empty string
+	// it was (index.HoldOf); "" otherwise. EmptyOther: it was another
+	// folder than the one indexed, so nothing is written in it (HeldWhy).
+	Empty      string
+	EmptyOther bool
 	// Space: written as the viewer (their own space, or a folder shared
 	// with them for writing).
 	Space bool
@@ -492,6 +498,9 @@ type PublicLibrary struct {
 	// all in it, most likely a drive not connected: the index is kept as
 	// it was until the folder has files again, or Rebuild empties it.
 	Empty string `json:"empty,omitempty"`
+	// EmptyOther: that folder is another than the one indexed, so its
+	// drive is most likely not connected, and nothing is written in it.
+	EmptyOther bool `json:"emptyOther,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -509,7 +518,7 @@ func Public(l Library) PublicLibrary {
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
 		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,
-		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing, Empty: l.Empty}
+		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing, Empty: l.Empty, EmptyOther: l.EmptyOther}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.

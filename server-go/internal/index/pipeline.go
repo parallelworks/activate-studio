@@ -2104,7 +2104,7 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 		// Built of the folder as it is: an empty one makes an empty index,
 		// which is no folder found empty (FolderEmpty).
 		ix.mu.Lock()
-		ix.folderEmpty = false
+		ix.folderEmpty, ix.folderOther = false, false
 		ix.mu.Unlock()
 	}
 	snapshot, snapScan := ix.sweepSnapshot()

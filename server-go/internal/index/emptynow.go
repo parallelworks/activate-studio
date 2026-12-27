@@ -16,10 +16,9 @@ import (
 // could list. That is what a sync sees of a mount point whose drive is not
 // connected, or which is not mounted yet: an empty folder, or one with
 // lost+found. A sync that takes it for every file deleted empties an index
-// that can take hours to make, so a sync that finds it changes nothing
-// where the index holds files (IndexHolds), and says so; Rebuild empties
-// it. A root it could not list is not empty (it is Denied, or gone), and
-// a scan of one folder alone tells nothing of the tree.
+// that can take hours to make; HoldOf says when it must not. A root it
+// could not list is not empty (it is Denied, or gone), and a scan of one
+// folder alone tells nothing of the tree.
 func EmptyNow(s Scan) bool {
 	if s.Held == nil {
 		return false
@@ -33,6 +32,51 @@ func EmptyNow(s Scan) bool {
 		}
 	}
 	return true
+}
+
+// Hold is what a sync does with a folder it found empty (EmptyNow).
+type Hold int
+
+const (
+	// NoHold: synced as any folder is, its index emptied with it.
+	NoHold Hold = iota
+	// HoldOther: another folder than the one the last pass indexed, most
+	// likely the mount point of a drive not connected. The index is kept
+	// as it was, and nothing is written in the folder, which would land
+	// beside the mount and be taken for all there is at the next sync.
+	HoldOther
+	// HoldUnknown: which folder it is is not known. The index is kept as
+	// it was; writes go on as usual.
+	HoldUnknown
+)
+
+// HoldOf is what a sync does with the scan sc of a tree, given the record
+// ct of the last pass and the index tree tree.
+//
+// The inode of the top folder decides. A person who empties a folder
+// leaves that folder, with the inode the last pass recorded: the sync goes
+// on as before, and empties the index. A drive not connected leaves the
+// folder under its mount, another one with an inode of its own, also where
+// the mount was a bind of a folder on the same disk: the index is kept. A
+// folder deleted and made again is another one too, which Rebuild settles.
+// The device number is not used: a network file system, or a restart, can
+// give the same folder another one, and it would take a folder its owner
+// emptied for a drive not connected. Where either inode is not known (an
+// index from before the inodes were recorded, or a file system that gives
+// none), the index is kept, and writes are not refused.
+func HoldOf(sc Scan, ct Ctimes, tree string) Hold {
+	if !EmptyNow(sc) || !IndexHolds(tree) {
+		return NoHold
+	}
+	_, was := ct.Of("")
+	now := sc.Ino[""]
+	switch {
+	case was == 0 || now == 0:
+		return HoldUnknown
+	case was == now:
+		return NoHold
+	}
+	return HoldOther
 }
 
 // IndexHolds says an index tree holds the entry of a file other than a

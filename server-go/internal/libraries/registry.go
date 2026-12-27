@@ -995,8 +995,13 @@ func (r *Registry) primaryLibrary(label string) Library {
 	l := Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
 		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a),
 		ExtText: c.ExtTextOnly, ExtVectorsOnly: c.ExtVectorsOnly}
-	if PrimaryEmpty() {
-		l.Empty = r.o.KBRoot
+	if Gone(r.o.KBRoot) {
+		l.Missing = r.o.KBRoot
+	} else if empty, other := PrimaryEmpty(); empty {
+		l.Empty, l.EmptyOther = r.o.KBRoot, other
+	}
+	if r.heldWhy(l) != "" {
+		l.Writable = false
 	}
 	return l
 }
@@ -1035,11 +1040,17 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 		if l.SourceRoot != "" && d.CopyOf == nil && d.Bucket == nil && Gone(l.SourceRoot) {
 			l.Missing = l.SourceRoot
 		} else if d.Build.FolderEmpty && l.SourceRoot != "" {
-			l.Empty = l.SourceRoot
+			l.Empty, l.EmptyOther = l.SourceRoot, d.Build.FolderOther
 		}
 	}
 	if l.WriteChoice = r.writeChoice(d, pinned); l.WriteChoice != nil && l.WriteChoice.On && l.WriteChoice.Why == "" {
 		l.Writable, l.Local = true, true
+	}
+	if why := r.heldWhy(l); why != "" {
+		l.Writable, l.Local = false, false
+		if l.WriteChoice != nil {
+			l.WriteChoice = &WriteChoice{On: l.WriteChoice.On, Why: why}
+		}
 	}
 	return l
 }

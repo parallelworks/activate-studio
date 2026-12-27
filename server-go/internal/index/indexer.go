@@ -163,8 +163,10 @@ type Indexer struct {
 	kickTimer    *time.Timer
 	kbDenied     []string
 	// folderEmpty: the last sync found nothing at all in the main folder
-	// while its index holds files, and kept the index as it was (EmptyNow).
-	folderEmpty bool
+	// while its index holds files, and kept the index as it was (HoldOf);
+	// folderOther, that the folder was another than the one indexed, so
+	// nothing is written in it.
+	folderEmpty, folderOther bool
 	// prunedAll is when a sync last pruned the whole caches.
 	prunedAll time.Time
 
@@ -1378,12 +1380,13 @@ func (ix *Indexer) PrimaryIndexing() bool {
 
 // FolderEmpty says the last sync of the main folder found nothing at all in
 // it while its index holds files, and kept the index as it was: the line on
-// its card, and search's note, until a sync finds files again or Rebuild
-// empties the index.
-func (ix *Indexer) FolderEmpty() bool {
+// its card, and search's note, until a sync finds files again or Update
+// index empties it. other says the folder was another than the one indexed
+// (HoldOther), so the Studio writes nothing in it meanwhile.
+func (ix *Indexer) FolderEmpty() (empty, other bool) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	return ix.folderEmpty
+	return ix.folderEmpty, ix.folderOther
 }
 
 // ---- the status every view reads ----

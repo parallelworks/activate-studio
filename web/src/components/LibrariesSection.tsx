@@ -9,7 +9,7 @@ import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './
 import { reloadAppConfig, useAppConfig } from '../config'
 import { LibraryMark } from '../libraryLabel'
 import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
-import { AccessText, emptyFolderText, libraryAccess, missingFolderText } from './LibraryScope'
+import { AccessText, emptyFolderText, libraryAccess, MAIN_FOLDER_OTHER, missingFolderText } from './LibraryScope'
 import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { LibraryWriteChoice } from './LibraryWrite'
 import { REMOTE_INDEX } from '../libraryWords'
@@ -491,7 +491,10 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       const indexed = ix?.indexed ?? (p ? p.indexed : l.caps.index)
       let state: Row['state']
       if (job) state = { tone: 'info', text: job.kind === 'delete' ? 'Deleting' : job.kind === 'move' ? 'Moving' : job.kind === 'build' ? 'Indexing' : 'Syncing', pulse: true, facts, notes }
-      else if (p && !p.exists) state = { tone: 'error', text: 'Folder not found', facts, notes }
+      else if ((p && !p.exists) || l.missing) {
+        state = { tone: 'error', text: 'Folder not found', facts, notes }
+        if (l.missing) notes.push(<span data-testid="library-missing">{missingFolderText(l.missing, MAIN_FOLDER_OTHER)} Until then it is not synced, nothing is written in it, and search finds its files as they were.</span>)
+      }
       else if (indexed && l.empty) {
         state = { tone: 'warning', text: 'Folder empty', facts, notes }
         notes.push(<span data-testid="library-empty">{emptyFolderText(l.empty, standalone ? 'Update index' : 'a new build of the index')}</span>)

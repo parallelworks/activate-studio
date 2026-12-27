@@ -55,6 +55,9 @@ var noRequestSites = map[string]string{
 	"root libapi/build.go:Service.rebuild":               "looks whether a library's folder on this computer is still there, to refuse a build that would fail; opens nothing in it",
 	"root libraries/localwrite.go:LocalWriteOffered":     whyRecord,
 	"root libraries/localwrite.go:Registry.writeChoice":  whyRecord,
+	"folder libraries/localwrite.go:Registry.HeldWhy":    whyHeld,
+	"root libraries/localwrite.go:Registry.HeldWhy":      whyHeld,
+	"root kb/localfiles.go:held":                         whyHeld + "; the hook kb asks with, for the library its own request looked up",
 	// Marks.
 	"open app/seed.go:App.SeedKnowledgeBase":    "the Studio laying out its own empty library at start",
 	"open core/core.go:register":                "the Studio labeling its own personas at start",
@@ -417,6 +420,9 @@ const (
 	// the shared library follows no folder's permissions.
 	whyLocalWrite = "a library of a folder on this computer written by the one person of a Studio nobody signs in to (kb.LocalFiles, kb.LocalAllowed); never the shared library, which follows no permissions there"
 	whyOwn        = "a person's own library (internal/userlibs), never the shared one"
+	// whyHeld: the one check that refuses writes in a library whose folder
+	// is not there, or is empty and not the folder indexed.
+	whyHeld = "looks whether a library's folder is still there and reads what its last sync recorded, to refuse a write in it while it is held; opens nothing in it"
 )
 
 // noRequestMethods take a context first and reach the shared library with

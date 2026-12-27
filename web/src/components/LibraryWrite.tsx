@@ -18,6 +18,10 @@ export function LibraryWriteChoice({ library, onSaved }: { library: SettingsLibr
   if (library.missing) {
     return <div className="lib-write" data-testid="library-write-why"><span>Read only</span><div className="muted">Until its folder is back.</div></div>
   }
+  // Another folder than the one indexed, found empty: the card's line says why.
+  if (library.emptyOther) {
+    return <div className="lib-write" data-testid="library-write-why"><span>Read only</span><div className="muted">Until its drive is connected, or Rebuild uses the folder as it is.</div></div>
+  }
   if (choice.why) {
     return <div className="lib-write" data-testid="library-write-why"><span>Read only</span><div className="muted">{choice.why}</div></div>
   }

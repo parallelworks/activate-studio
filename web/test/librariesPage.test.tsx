@@ -1315,6 +1315,23 @@ describe('a library whose folder or index is gone', () => {
     expect(row.textContent.split('is empty now').length - 1).toBe(1)
   })
 
+  it('a folder found empty that is not the one indexed: read only until its drive is back, said once', async () => {
+    const why = '/home/u/papers is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press Rebuild to use the folder as it is.'
+    await renderPage(server({ libs: [PRIMARY, { ...READY_HERE, writable: false, empty: '/home/u/papers', emptyOther: true, writeChoice: { on: true, why } }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByTestId('library-write-why')).toHaveTextContent('Read onlyUntil its drive is connected, or Rebuild uses the folder as it is.')
+    expect(row.textContent).not.toContain(why)
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeEnabled()
+    expect(row.querySelector('.lib-access')).toHaveTextContent('Read only')
+  })
+
+  it('the main folder not there: Folder not found, with the folder and what to do', async () => {
+    await renderPage(server({ libs: [{ ...PRIMARY, writable: false, missing: '/home/u/Notes' }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    expect(within(main).getByText('Folder not found')).toBeInTheDocument()
+    expect(within(main).getByTestId('library-missing')).toHaveTextContent('Its folder, /home/u/Notes, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or choose another with Change folder. Until then it is not synced, nothing is written in it, and search finds its files as they were.')
+  })
+
   it('the main folder found empty: said on its card, not as an error', async () => {
     await renderPage(server({ libs: [{ ...PRIMARY, empty: '/home/u/Notes' }, READY_HERE] }))
     const main = await waitFor(() => rowOf('Notes'))

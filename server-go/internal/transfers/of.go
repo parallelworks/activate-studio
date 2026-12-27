@@ -245,6 +245,11 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 		} else if l.Primary && v.MainAddOnly {
 			x.AddOnly = x.Writable
 		}
+		// A folder found empty that is not the one indexed, or the main
+		// folder not there: nothing lands in it (libraries.Registry.HeldWhy).
+		if why := reg.HeldWhy(l.ID); why != "" && l.Site == "" {
+			x.Writable, x.AddOnly, x.ReadOnly = false, false, said(why)
+		}
 		if l.CopyOf != nil {
 			// Studio's next look at its location would remove what lands here.
 			x.Writable, x.ReadOnly = false, copyReadOnly(l.CopyOf)

@@ -292,6 +292,22 @@ func TestSeed(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(a.Cfg.KBRoot, "README.md")); string(b) != "mine" {
 		t.Fatal("seeded a folder with files in it")
 	}
+	// Empty, or not there, after it was indexed: as a drive not connected
+	// leaves it. Nothing is written there.
+	for _, gone := range []bool{false, true} {
+		os.RemoveAll(a.Cfg.KBRoot)
+		if !gone {
+			os.MkdirAll(a.Cfg.KBRoot, 0o755)
+		}
+		os.MkdirAll(a.Cfg.GufiIndex, 0o755)
+		a.SeedKnowledgeBase(context.Background(), func(string) {})
+		if _, err := os.Stat(filepath.Join(a.Cfg.KBRoot, "README.md")); err == nil {
+			t.Fatalf("seeded a folder indexed before (not there: %v)", gone)
+		}
+		if _, err := os.Stat(a.Cfg.KBRoot); gone && err == nil {
+			t.Fatal("made a folder indexed before again")
+		}
+	}
 }
 
 // Where another Studio holds the index lock, the hooks for a process

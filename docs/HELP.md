@@ -745,9 +745,9 @@ A folder that is in a library already, such as the main one, says so before you 
 
 If the folder is moved, renamed or deleted, or its drive is not connected, its card, **Details** and **Status** say **Folder not found**, with the folder. Put it back or connect the drive, or remove the library. Until then it is not synced, nothing is written in it, and search finds its files as they were.
 
-If a sync finds the folder with nothing in it, its card and **Status** say **Folder empty**. That is most often a drive that is not connected, so the index is kept and search finds the files as they were. Once the files are back, the next sync goes on by itself.
+If a sync finds the folder empty and it is not the folder that was indexed, its card and **Status** say **Folder empty**. That is most often a drive that is not connected. The index is kept, and nothing is written in the folder. Once the drive is back, the next sync goes on by itself.
 
-If you emptied the folder yourself, **Rebuild** empties the index. The main library does the same, with **Update index**.
+A folder you emptied yourself is still the same folder, so the index follows it as usual. If the drive is not coming back, **Rebuild** uses the folder as it is. The main library does the same with **Update index**, and says **Folder not found** when its folder is not there at all.
 
 ### An index that is already built
 

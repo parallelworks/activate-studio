@@ -33,6 +33,10 @@ describe('Status', () => {
     expect(line).toMatchObject({ kind: 'read and write', state: 'folder empty', tone: 'warning', count: '102 files',
       note: 'Its folder, /home/u/notes/inner, is empty now. If it is on a drive that is not connected, connect it. The index is kept as it was; Rebuild empties it.' })
   })
+  it('the main folder not there: its way out is Change folder', () => {
+    const [line] = libraryLines([{ ...INNER, id: 'kb', label: 'Notes', primary: true, writable: false, missing: '/home/u/Notes' }], null, null)
+    expect(line).toMatchObject({ state: 'folder not found', note: 'Its folder, /home/u/Notes, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or choose another with Change folder.' })
+  })
   it('a folder found empty is not called unavailable in the heading', () => {
     const lines = libraryLines([INNER, { ...INNER, id: 'b', label: 'b', empty: '/home/u/b' }, { ...INNER, id: 'c', label: 'c', empty: '/home/u/c' }], null, null)
     expect(librariesSummary(lines, null)).toEqual({ text: '2 folders empty', tone: 'warning' })

@@ -125,6 +125,10 @@ export interface PublicLibrary {
    *  the folder. The index is kept as it was until the folder has files
    *  again, or Rebuild empties it. */
   empty?: string
+  /** That folder is another than the one indexed, so its drive is most
+   *  likely not connected: nothing is written in it until it is back, or
+   *  Rebuild uses it as it is. */
+  emptyOther?: boolean
 }
 /** PublicLibrary.writeChoice. */
 export interface WriteChoice { on: boolean; why?: string }
