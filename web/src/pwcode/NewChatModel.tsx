@@ -10,7 +10,7 @@ import { pwCode } from './api'
 import { type EndpointModel, useEndpointModels } from './endpoints'
 import { engineInfo, readEngine, useEngine } from '../chatEngine'
 import { type NewChatPick, pickModel, pickedModel, rememberPick } from './newChatPick'
-import { limitsOf, type MachineFacts, modeOf, onStart, setMode, startOf, STUDIO_MACHINE } from './newChatStart'
+import { type MachineFacts, modeOf, onStart, setMode, shownLimits, startOf, STUDIO_MACHINE } from './newChatStart'
 import { useOnlyHeldModel, usePlatformModels } from './session/usePlatformModels'
 import { PwCodeWords } from './PWCodeSession'
 import { useNewChatModel } from './useNewChatModel'
@@ -56,7 +56,7 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   // The machine the chat is set to start on, whose models these are.
   const chosen = useSyncExternalStore(onStart, () => startOf(conversationId)).machine
   const mode = useSyncExternalStore(onStart, () => modeOf(conversationId))
-  const limits = useSyncExternalStore(onStart, () => limitsOf(chosen?.id ?? STUDIO_MACHINE))
+  const limits = useSyncExternalStore(onStart, () => shownLimits(conversationId))
   const on = chosen ?? machine
   const claudeReady = !!(on.claudeCodeAllowed && on.claudeInstalled)
   // No model is set and there is one to choose: it is chosen. Claude's are

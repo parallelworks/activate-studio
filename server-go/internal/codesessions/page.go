@@ -650,7 +650,9 @@ func (s *routes) pageCreate(w http.ResponseWriter, r *http.Request) {
 			writeProblem(w, http.StatusForbidden, "Sessions on this computer start from a chat in Assistant, which works in your own folder.")
 			return
 		}
-		if _, ok := modeRank[mode]; !ok {
+		// Plan, where the person picked it, starts as plan: the chat's start
+		// refuses it in words where piko here does not take it.
+		if _, ok := modeRank[mode]; !ok && mode != "plan" {
 			writeProblem(w, http.StatusBadRequest, "The Studio does not start a session in "+mode+" mode.")
 			return
 		}

@@ -185,6 +185,30 @@ describe('a new piko chat, before its first message', () => {
       await waitFor(() => expect(modeOf('c20')).toBe('accept-edits'))
       expect(firstMessageStart('c20')).toEqual({ pwcodeMode: 'accept-edits' })
     })
+    it('is plan where the person picks Plan, and the first message starts the session in it', async () => {
+      act(() => setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'auto', permissionModes: ['read-only', 'accept-edits', 'auto', 'bypass-permissions', 'plan'] }]))
+      show('c22')
+      const u = userEvent.setup()
+      await u.click(await chip())
+      await u.click(await screen.findByRole('option', { name: /plan/i }))
+      await waitFor(() => expect(modeOf('c22')).toBe('plan'))
+      expect(await chip()).toHaveTextContent(/plan/i)
+      // It was left out of the message, and the session started in auto.
+      expect(firstMessageStart('c22')).toEqual({ pwcodeMode: 'plan' })
+    })
+    it('keeps Read only picked, shown and sent, when piko is silent at the next listing', async () => {
+      act(() => setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'auto', permissionModes: ['read-only', 'accept-edits', 'auto', 'bypass-permissions', 'plan'] }]))
+      show('c23')
+      const u = userEvent.setup()
+      await u.click(await chip())
+      await u.click(await screen.findByRole('option', { name: /read only/i }))
+      await waitFor(() => expect(modeOf('c23')).toBe('read-only'))
+      act(() => setMachineLimits([{ id: 'studio' }]))
+      // The picker went away, and the chat started in auto.
+      expect(await chip()).toHaveTextContent(/read only/i)
+      expect(modeOf('c23')).toBe('read-only')
+      expect(firstMessageStart('c23')).toEqual({ pwcodeMode: 'read-only' })
+    })
     it('is held to the ceiling of the machine the chat moves to, and left to the server where that is not known', async () => {
       act(() => setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'bypass-permissions' }, { id: 'm2', remoteMaxPermissionMode: 'read-only' }]))
       show('c21')
