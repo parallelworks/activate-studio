@@ -83,8 +83,8 @@ function TagPanel({ paths, headId, onApplied }: {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  // Kept by the Studio rather than on the files: a library whose files it
-  // does not write, such as a read-only folder or an index on another machine.
+  // Kept by the Studio, not on the files: every library but the main one,
+  // a folder on this computer that is Read and write included.
   const [keptByStudio, setKeptByStudio] = useState(false)
   const inputId = useId()
 
@@ -140,7 +140,7 @@ function TagPanel({ paths, headId, onApplied }: {
         <PopoverClose render={<Button variant="secondary" size="sm" />}>Close</PopoverClose>
       </div>
       {keptByStudio && (
-        <p className="muted tag-note">Saved in the Studio; the files are read only.</p>
+        <p className="muted tag-note">Saved in the Studio, not on the files.</p>
       )}
       {paths.length > 1000 && (
         <p className="muted tag-note">Labels apply to the first 1,000 selected items per action.</p>
