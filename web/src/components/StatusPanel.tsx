@@ -219,6 +219,8 @@ export function modelSummary(ai: AiHealth | null, model: string | null, stopped?
  *  machine that holds remote libraries, or pw code's sign-in on a machine. */
 export type ConnKind = 'platform' | 'mcp' | 'site' | 'pwcode'
 export interface ConnLine { key: string; kind: ConnKind; name: string; meta: string; tone: BadgeVariant; title?: string; onClick?: () => void
+  /** A line under the name. */
+  sub?: string
   /** The machine it is, for a site. */
   machine?: MachineRef }
 
@@ -237,9 +239,15 @@ export function connectionLines(o: {
 }): ConnLine[] {
   const rows: ConnLine[] = []
   if (o.platform) {
-    rows.push(o.ai?.platformAccess === false
-      ? { key: 'platform', kind: 'platform', name: 'Platform', meta: 'your key does not reach it', tone: 'warning', onClick: () => go(accountsHref('activate')) }
-      : { key: 'platform', kind: 'platform', name: 'Platform', meta: 'connected', tone: 'success' })
+    // Models from an endpoint of the Studio's own: its key never goes to the
+    // platform, so platformAccess false is not a refusal, and the ACTIVATE
+    // sign-in beside it is not tried here. The row says no more than that.
+    rows.push(o.ai?.endpoint
+      ? { key: 'platform', kind: 'platform', name: 'Platform', meta: 'not checked', sub: "Signed in to ACTIVATE. The assistant uses this Studio's own endpoint.", tone: 'muted',
+          title: "Signed in to ACTIVATE, not checked here. The assistant uses this Studio's own endpoint." }
+      : o.ai?.platformAccess === false
+        ? { key: 'platform', kind: 'platform', name: 'Platform', meta: 'your key does not reach it', tone: 'warning', onClick: () => go(accountsHref('activate')) }
+        : { key: 'platform', kind: 'platform', name: 'Platform', meta: 'connected', tone: 'success' })
   } else if (o.authEnabled) {
     rows.push({ key: 'platform', kind: 'platform', name: 'Platform', meta: o.signInStopped ? 'sign in again to use it' : 'sign in with ACTIVATE to use it', tone: 'warning', onClick: () => go(accountsHref('activate')) })
   }
@@ -287,7 +295,11 @@ export function connectionLines(o: {
 export function connectionsSummary(rows: ConnLine[]): Summary {
   const attention = rows.filter(r => r.tone === 'warning' || r.tone === 'error').length
   if (attention) return { text: `${attention} need${attention === 1 ? 's' : ''} attention`, tone: 'warning' }
-  return { text: `${rows.filter(r => r.tone === 'success').length} connected`, tone: null }
+  // A row not checked (muted) is counted apart, not as connected.
+  const connected = rows.filter(r => r.tone === 'success').length
+  const unchecked = rows.filter(r => r.tone === 'muted').length
+  if (unchecked && !connected) return { text: `${unchecked} not checked`, tone: null }
+  return { text: `${connected} connected${unchecked ? `, ${unchecked} not checked` : ''}`, tone: null }
 }
 
 // ---- what it reads ----
@@ -361,14 +373,16 @@ function Card({ id, title, summary, children }: { id: string; title: string; sum
   )
 }
 
-function Row({ tone, pulse, name, sub, meta, title, onClick }: {
+function Row({ tone, pulse, name, sub, subWraps, meta, title, onClick }: {
   tone: BadgeVariant; pulse?: boolean; name: ReactNode; sub?: ReactNode; meta?: ReactNode; title?: string; onClick?: () => void
+  /** The line under the name wraps, where all of it is to be read. */
+  subWraps?: boolean
 }) {
   const inner = (
     <>
       <StatusDot variant={tone} pulse={pulse} size={7} className="status-row-dot" />
       {sub
-        ? <span className="status-row-text"><span className="status-row-name">{name}</span><span className="status-row-sub">{sub}</span></span>
+        ? <span className="status-row-text"><span className="status-row-name">{name}</span><span className={`status-row-sub${subWraps ? ' wraps' : ''}`}>{sub}</span></span>
         : <span className="status-row-name">{name}</span>}
       {meta && <span className="status-row-meta">{meta}</span>}
     </>
@@ -567,7 +581,7 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
             const rows = conns.filter(c => c.kind === g.kind)
             return rows.length > 0 && (
               <Group key={g.kind} label={g.label}>
-                {rows.map(c => <Row key={c.key} tone={c.tone} name={c.machine ? <MachineLabel machine={c.machine} /> : c.name} meta={c.meta} title={c.title} onClick={c.onClick} />)}
+                {rows.map(c => <Row key={c.key} tone={c.tone} name={c.machine ? <MachineLabel machine={c.machine} /> : c.name} sub={c.sub} subWraps meta={c.meta} title={c.title} onClick={c.onClick} />)}
               </Group>
             )
           })}

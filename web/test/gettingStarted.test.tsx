@@ -7,7 +7,7 @@ import { LibraryAddMenu } from '../src/components/UploadMenu'
 import { CHAT_HERE_EVENT } from '../src/pwcode/chatHere'
 import { WINDOWS } from '../src/pwcode/pikoOffer'
 import {
-  LIBRARY_ACTION_EVENT, libraryForChat, libraryForFiles, progress, setShownFor, type Checklist, type ChecklistStep,
+  LIBRARY_ACTION_EVENT, libraryForChat, libraryForFiles, progress, progressText, setShownFor, type Checklist, type ChecklistStep,
 } from '../src/gettingStarted'
 import type { PublicLibrary } from '../src/api'
 
@@ -60,7 +60,7 @@ describe('the getting-started checklist', () => {
     await draw()
     const card = screen.getByRole('region', { name: 'Getting started' })
     expect([...card.querySelectorAll('li')].map(li => li.dataset.step)).toEqual(['signin', 'data', 'index', 'pwcode'])
-    expect(card).toHaveTextContent('2 of 3 done')
+    expect(card).toHaveTextContent('2 of 3 done, 1 not available here')
     expect(within(step('signin')).queryByRole('button')).toBeNull()
     expect(within(step('data')).queryByRole('button')).toBeNull()
     expect(within(step('index')).getByRole('button', { name: 'Add a library' })).toBeEnabled()
@@ -254,7 +254,15 @@ describe('the getting-started checklist', () => {
     await draw()
     expect(step('signin')).toHaveTextContent("Optional here. It adds ACTIVATE's models, clusters and buckets.")
     expect(step('index')).toHaveTextContent('Index another folder, on this computer or a cluster, or an ACTIVATE bucket')
-    expect(screen.getByRole('region', { name: 'Getting started' })).toHaveTextContent('1 of 2 done')
+    expect(screen.getByRole('region', { name: 'Getting started' })).toHaveTextContent('1 of 2 done, 1 optional, 1 not available here')
+  })
+
+  it('names the optional step its count leaves out, so four rows do not read as three', async () => {
+    config = { appName: 'Studio', kbLabel: 'My library', libraries: [lib('kb', 'My library')] }
+    checklist = { single: true, finished: false, steps: [{ id: 'signin', state: 'todo', optional: true }, ...steps(['data', 'done'], ['index', 'todo'], ['pwcode', 'todo'])] }
+    await draw()
+    expect(document.querySelectorAll('.getting-started-step')).toHaveLength(4)
+    expect(screen.getByRole('button', { name: /Getting started/ })).toHaveTextContent('Getting started1 of 3 done, 1 optional')
   })
 
   it('is not drawn inside a frame', async () => {
@@ -277,6 +285,13 @@ describe('progress', () => {
     const c = (s: ChecklistStep[]): Checklist => ({ single: true, finished: false, steps: s })
     expect(progress(c([{ id: 'signin', state: 'todo', optional: true }, ...steps(['data', 'done'], ['index', 'todo'], ['pwcode', 'unavailable'])]))).toEqual({ done: 1, of: 2 })
     expect(progress(c([{ id: 'signin', state: 'done', optional: true }, ...steps(['data', 'done'], ['index', 'todo'], ['pwcode', 'todo'])]))).toEqual({ done: 2, of: 4 })
+  })
+
+  it('says beside the count the steps it leaves out', () => {
+    const c = (s: ChecklistStep[]): Checklist => ({ single: true, finished: false, steps: s })
+    expect(progressText(c([{ id: 'signin', state: 'todo', optional: true }, ...steps(['data', 'done'], ['index', 'todo'], ['pwcode', 'todo'])]))).toBe('1 of 3 done, 1 optional')
+    expect(progressText(c([{ id: 'signin', state: 'done', optional: true }, ...steps(['data', 'done'], ['index', 'todo'], ['pwcode', 'todo'])]))).toBe('2 of 4 done')
+    expect(progressText(c(steps(['signin', 'done'], ['data', 'todo'], ['index', 'unavailable'], ['pwcode', 'unavailable'])))).toBe('1 of 2 done, 2 not available here')
   })
 })
 

@@ -47,6 +47,16 @@ export function progress(c: Checklist): { done: number; of: number } {
   return { done, of }
 }
 
+/** The card's count, with the steps it leaves out named beside it, so a
+ *  list of four rows never reads as "of 3" alone: "1 of 3 done, 1 optional". */
+export function progressText(c: Checklist): string {
+  const { done, of } = progress(c)
+  const optional = c.steps.filter(s => s.optional && s.state !== 'done' && s.state !== 'unavailable').length
+  const unavailable = c.steps.filter(s => s.state === 'unavailable').length
+  return [`${done} of ${of} done`, optional ? `${optional} optional` : '', unavailable ? `${unavailable} not available here` : '']
+    .filter(Boolean).join(', ')
+}
+
 /** open: the steps show; folded: one line; closed: gone until Help brings
  *  it back. */
 export type Shown = 'open' | 'folded' | 'closed'

@@ -3182,6 +3182,8 @@ button.status-row:hover { background: var(--pw-hover-row); }
 .status-row-meta { flex: 0 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--pw-muted); }
 .status-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .status-row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--pw-muted); }
+.status-row-sub.wraps { white-space: normal; }
+.status-row:has(.status-row-sub.wraps) .status-row-meta { align-self: flex-start; }
 .status-row:has(.status-row-sub) .status-row-dot { align-self: flex-start; margin-top: 6px; }
 .status-sync { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 6px 6px 2px; border-top: 1px solid color-mix(in srgb, var(--pw-border) 70%, transparent); font-size: 12px; color: var(--pw-muted); }
 .status-link, .status-more {

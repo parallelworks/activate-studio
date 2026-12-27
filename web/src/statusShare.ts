@@ -22,6 +22,10 @@ export interface AiHealth {
   noKey?: boolean
   /** Whether the viewer's own key reaches the platform API; null when not known. */
   platformAccess?: boolean | null
+  /** The models come from an endpoint of the viewer's own, whose key is not
+   *  a platform credential: platformAccess false then says nothing of the
+   *  ACTIVATE sign-in, which health does not try. */
+  endpoint?: boolean
 }
 
 export interface KbStats { files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[] }
