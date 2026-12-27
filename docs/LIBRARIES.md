@@ -73,7 +73,7 @@ share finds neither. Removing a library drops its names.
 | `id`, `label` | what the user picks in the Library switcher, and which library a path belongs to |
 | `indexRoot` | the GUFI tree: a directory with a `db.db` at its root |
 | `sourceRoot`, optional | whether files can be opened, or only searched and described |
-| writable | whether the Studio may add files, index, and enrich; the primary only |
+| `writable` | whether the Studio may add files, index, and enrich; the primary, and a folder on this computer that is Read and write (below) |
 | `access` | what the library is, in the terms Add a library uses (below) |
 
 `access` is worked out from the library's record each time it is listed

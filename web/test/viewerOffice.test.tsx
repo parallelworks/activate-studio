@@ -139,10 +139,10 @@ describe('read-only libraries', () => {
     expect(screen.getByRole('button', { name: 'Labels' })).not.toHaveAttribute('aria-disabled')
   })
 
-  it('the Labels panel says where labels are saved for a library whose files are not written', async () => {
+  it('the Labels panel says where labels are saved for a library other than the main one', async () => {
     serve([], { stored: 'studio' })
     render(<TagMenu paths={['reports/q3.md']} onApplied={() => {}} onClose={() => {}} />)
-    expect(await screen.findByText('Saved in the Studio; the files are read only.')).toBeInTheDocument()
+    expect(await screen.findByText('Saved in the Studio, not on the files.')).toBeInTheDocument()
   })
 
   it('no such line for the main library', async () => {

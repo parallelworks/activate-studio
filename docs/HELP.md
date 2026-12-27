@@ -228,7 +228,7 @@ Labels group files without moving them. Label a folder and everything in it carr
 - To label several items, tick them in the tree or in search results, then click **Labels…**.
 - **Show applied labels in the tree**, above the tree, shows each item's labels.
 - Search, Query<!-- ai --> and the chat's **Scope**<!-- /ai --> can keep only files with a label. In Search, click its chip under the box.
-- In the main library on your own computer, labels are saved on the files. Elsewhere, and in folders you may only read, the Studio keeps them and the panel says **Saved in the Studio; the files are read only.** They go when the library is removed.
+- In the main library, labels are saved on the files. In every other library, a folder on this computer that is **Read and write** included, the Studio keeps them and the panel says **Saved in the Studio, not on the files.** They go when the library is removed.
 <!-- ai -->- **Suggest labels…**, on a folder's right-click menu, asks the model for labels for the files in it that have none. Nothing is saved until you accept.<!-- /ai -->
 
 ## Stats and History
@@ -720,7 +720,11 @@ The folder is checked as soon as you choose it, as you.
 
 ### A folder on this computer
 
-On your own computer, a folder you add can be changed in the Studio. **Read and write** is chosen to begin with where the Studio's account may write there. Uploads, new folders, renames, moves, deletes and edits then work as in the main library, and the index follows each change.
+On your own computer, a folder you add can be changed in the Studio. **Read and write** is chosen to begin with where the Studio's account may write there. Uploads, new folders, renames, moves, copies, deletes and edits then work as in the main library, and the index follows each change.
+
+A folder added before this was offered stays **Read only** until you choose **Read and write** on its card in **Settings**, **Indexing**, **Libraries**.
+
+The library's own folder, and a folder in it that holds another library, are not renamed, moved or deleted.
 
 A folder the Studio's account cannot write, or one where an app keeps its own data, such as Mail, is **Read only**, with the reason.
 
