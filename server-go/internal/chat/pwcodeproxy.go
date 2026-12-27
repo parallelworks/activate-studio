@@ -211,6 +211,17 @@ func (m *Module) inAnothersChat(session string) error {
 	return nil
 }
 
+// personsOwn is r marked as a person's own action where it is one: a
+// request of a session's or a machine's that is not a GET (a message, a
+// stop, an answer). What it asks of piko on this computer is asked even
+// where piko is kept as not answering (pwcode.Asked), reads included.
+func personsOwn(r *http.Request) *http.Request {
+	if r.Method == http.MethodGet {
+		return r
+	}
+	return r.WithContext(pwcode.Asked(r.Context()))
+}
+
 func (m *Module) pwcodeProxyRoutes(h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
 	for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
 		h(method+" /api/code/machines/{machine}/sessions/{id}", m.codeProxy)
@@ -252,6 +263,7 @@ func (m *Module) machineTarget(r *http.Request, machine string) (pwcode.Client, 
 // pw code on the machine: its Claude Code accounts, their models, signing
 // one in, removing one and moving its sessions. A change is logged.
 func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
+	r = personsOwn(r)
 	suffix := "/" + r.PathValue("rest")
 	key := pwcode.MachineRoute(r.Method, suffix)
 	if key == "" {
@@ -555,6 +567,7 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 
 // codeProxy sends one of the view's requests on to the session.
 func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
+	r = personsOwn(r)
 	suffix := ""
 	if rest := r.PathValue("rest"); rest != "" {
 		suffix = "/" + rest
@@ -1102,7 +1115,20 @@ func (m *Module) ownMachine(r *http.Request, name string, st any) *jsonv.Object 
 			rec.Set("hostname", host)
 		}
 	}
+	// piko on this computer is kept as not answering: its row says so, and
+	// whether the endpoint daemon answers meanwhile.
+	if m.accountSilent() {
+		rec.Set("notAnswering", true)
+		rec.Set("endpointAnswers", m.endpointStatus(r) != nil)
+	}
 	return codesessions.ClaudeCodeShown(r, rec)
+}
+
+// accountSilent reports whether piko on this computer is kept as not
+// answering (pwcode silent.go), on a Studio of one. It asks nothing.
+func (m *Module) accountSilent() bool {
+	s := pwSites()
+	return s != nil && s.Daemon != nil && !m.A.Cfg.AuthEnabled() && s.Daemon.Silent(s.Daemon.Local())
 }
 
 // directFacts are the daemon's status fields the machine record passes on.
@@ -1360,11 +1386,19 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	ctx := r.Context()
 	own := m.ownChats(r)
 	machines, rows = []any{}, []any{}
+	// direct: a chat of the viewer's runs in the account's daemon (or the
+	// Studio's own beside it); a chat on an endpoint is the endpoint
+	// daemon's, which is read on its own below, so with only those the
+	// account's daemon is not asked. ours is such a chat's link.
 	relayed, direct := map[string]bool{}, false
+	var ours *conversations.PWCodeLink
 	for _, c := range own {
-		if c.PWCode.Relay {
+		switch {
+		case c.PWCode.Relay:
 			relayed[c.PWCode.Machine] = true
-		} else {
+		case onEndpoint(c):
+			ours = c.PWCode
+		default:
 			direct = true
 		}
 	}
@@ -1372,6 +1406,9 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	if openID != "" && openMachine != directMachine {
 		relayed[openMachine] = true
 	}
+	// A session of this computer's the Code page has open is read where
+	// it was before: beside a chat on an endpoint.
+	direct = direct || ours != nil && openID != "" && openMachine == directMachine
 	// shown is whether the row of a session on machine is listed: a chat of
 	// the viewer's holds it there, or the Code page has it open.
 	shown := func(s *jsonv.Object, relay bool, machine string) bool {
@@ -1408,15 +1445,24 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	// The Studio's own machine is listed whenever pw code is offered to
 	// the person, chats or not: a new pw code chat's composer offers its
 	// models before the first message makes a session there.
-	if direct || (ownMachine && m.pwcodeUnavailable(ctx, r) == "") {
+	direct = direct || ownMachine && m.pwcodeUnavailable(ctx, r) == ""
+	if direct || ours != nil {
+		// The machine, from the daemon its chats run in: the endpoint
+		// daemon's where they are all on an endpoint.
+		link := &conversations.PWCodeLink{}
+		if !direct {
+			link.Endpoint = ours.Endpoint
+		}
 		wg.Go(func() {
 			rec := &bodyRecorder{header: http.Header{}}
-			if m.writeMachine(rec, machineReq, &conversations.PWCodeLink{}) == nil && rec.status < 400 {
+			if m.writeMachine(rec, machineReq, link) == nil && rec.status < 400 {
 				if v, err := jsonv.Decode(rec.body); err == nil && jsonv.Obj(v) != nil {
 					nearMachines = append(nearMachines, v)
 				}
 			}
 		})
+	}
+	if direct {
 		wg.Go(func() {
 			client, _, err := m.pwcodeDaemon(rowsReq)
 			if err != nil {

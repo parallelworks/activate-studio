@@ -89,38 +89,9 @@ func (m *Module) endpointKept(w http.ResponseWriter, r *http.Request) error {
 		if !onEndpoint(c) || !sites.Daemon.EndpointHas(c.PWCode.Session) {
 			continue
 		}
-		if state := stateIn(sites.Daemon.Command(c.PWCode.Session, "")); state != "" {
+		if state := sites.Daemon.EndpointStateFolder(); state != "" {
 			return reqbody.OK(w, reqbody.O("folder", filepath.Join(state, "pw", "code-sessions")))
 		}
 	}
 	return reqbody.OK(w, reqbody.O())
-}
-
-// stateIn is the state folder a command for a daemon of this computer
-// names (XDG_STATE_HOME, its first word, as shellWord wrote it), "" where
-// it names none.
-func stateIn(cmd string) string {
-	rest, ok := strings.CutPrefix(cmd, "XDG_STATE_HOME=")
-	if !ok {
-		return ""
-	}
-	if !strings.HasPrefix(rest, "'") {
-		word, _, _ := strings.Cut(rest, " ")
-		return word
-	}
-	var b strings.Builder
-	for rest = rest[1:]; rest != ""; {
-		i := strings.IndexByte(rest, '\'')
-		if i < 0 {
-			return ""
-		}
-		b.WriteString(rest[:i])
-		rest = rest[i+1:]
-		if !strings.HasPrefix(rest, `\''`) {
-			return b.String()
-		}
-		b.WriteByte('\'')
-		rest = rest[3:]
-	}
-	return ""
 }

@@ -159,6 +159,9 @@ func notRunning(err error) bool {
 
 // dialAt connects to the account's daemon or the Studio's own.
 func (s *Service) dialAt(ctx context.Context, at place) (net.Conn, error) {
+	if err := s.heldBack(ctx, at); err != nil {
+		return nil, err
+	}
 	if at == endpoints {
 		return s.dialEndpoint(ctx)
 	}
@@ -200,8 +203,10 @@ func (s *Service) dialCheckedOnce(ctx context.Context, at place) (net.Conn, erro
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	conn.SetDeadline(time.Now().Add(answerWait))
+	asked := time.Now()
+	conn.SetDeadline(asked.Add(answerWait))
 	st, err := statusOn(conn, bufio.NewReader(conn))
+	s.noteStatus(ctx, at, err, time.Since(asked))
 	if err == nil {
 		conn.SetDeadline(time.Time{})
 		if at == endpoints {

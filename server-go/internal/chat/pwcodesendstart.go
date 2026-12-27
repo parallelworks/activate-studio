@@ -85,7 +85,9 @@ func sendsWork(key string) bool {
 // waits for it: why is the words for a send not sent as piko did not start
 // ("" where it did); gone, a page that went away meanwhile.
 func (m *Module) startForSend(ctx context.Context, session string) (why string, gone bool) {
-	wctx, cancel := context.WithTimeout(ctx, sendStartWait)
+	// A message sent is a person's own: piko is asked, kept as not
+	// answering or not (pwcode.Asked).
+	wctx, cancel := context.WithTimeout(pwcode.Asked(ctx), sendStartWait)
 	defer cancel()
 	w := &startWait{cancel: cancel}
 	m.pw.startsMu.Lock()

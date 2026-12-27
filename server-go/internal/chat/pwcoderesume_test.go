@@ -3,6 +3,7 @@
 package chat
 
 import (
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -119,17 +120,63 @@ func TestTheFolderOfChatsOnTheEndpointIsNamedWhereThereAreSome(t *testing.T) {
 	}
 }
 
-// The state folder is read back from a command however its word is quoted.
-func TestTheStateFolderIsReadFromTheCommand(t *testing.T) {
-	for cmd, want := range map[string]string{
-		"XDG_STATE_HOME=/home/me/.pw-studio/e1 PW_CREDENTIALS_DIR=/x pw code": "/home/me/.pw-studio/e1",
-		"XDG_STATE_HOME='/home/me/my state' PW_CREDENTIALS_DIR=/x pw code":    "/home/me/my state",
-		`XDG_STATE_HOME='/home/it'\''s' pw code`:                              "/home/it's",
-		"pw code --resume s1":                                                 "",
-	} {
-		if got := stateIn(cmd); got != want {
-			t.Errorf("stateIn(%q) = %q, want %q", cmd, got, want)
+// The folder chats on the endpoint are kept in is the endpoint daemon's,
+// the one its command names, read without starting anything: with its
+// daemon not answering and pw logging each run, asking for the folder runs
+// no pw, asks no daemon, and makes no file or folder.
+func TestTheFolderOfChatsOnTheEndpointIsReadWithoutStartingAnything(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	os.WriteFile(filepath.Join(bin, "pw"), []byte("#!/bin/sh\necho \"$*\" >> "+log+"\n[ \"$1\" = --version ] && echo 'pw version v8.6.0'\nexit 0\n"), 0o755)
+	t.Setenv("PW_CLI", filepath.Join(bin, "pw"))
+	f := &fakePW{script: helloTurn}
+	e := &fakePW{script: helloTurn, model: "inference-server/lab/coder"}
+	m, base, _, _ := endpointOnlyBed(t, f, e, "", true)
+	c := m.Conv.Create(nil, "")
+	post(t, base, hello(c.ID, map[string]any{"newChatEngine": "pwcode"}))
+	l := m.Conv.Get(c.ID).PWCode
+	if l == nil || l.Endpoint != "lab" {
+		t.Fatalf("link %+v", l)
+	}
+	settle(m)
+	state := pwSites().Daemon.EndpointStateFolder()
+	if cmd := pwSites().Daemon.Command(l.Session, ""); state == "" || !strings.HasPrefix(cmd, "XDG_STATE_HOME="+shellWord(state)+" ") {
+		t.Fatalf("the folder %q is not the one the command names: %q", state, cmd)
+	}
+	// From here its daemon does not answer.
+	thaw := freeze(t, e, "")
+	defer thaw()
+	took := func(p *fakePW) int {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.calls
+	}
+	paths := func() []string {
+		var out []string
+		for _, root := range []string{m.A.Cfg.IndexBase, os.Getenv("HOME")} {
+			filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+				if err == nil {
+					out = append(out, p)
+				}
+				return nil
+			})
 		}
+		return out
+	}
+	ranBefore, _ := os.ReadFile(log)
+	asked, askedAccount, before := took(e), took(f), paths()
+	folder, _ := get(t, base+"/api/chat/pwcode/kept")["folder"].(string)
+	if want := filepath.Join(state, "pw", "code-sessions"); folder != want {
+		t.Errorf("folder %q, want %q", folder, want)
+	}
+	if ran, _ := os.ReadFile(log); string(ran) != string(ranBefore) {
+		t.Errorf("pw was run: %q", strings.TrimPrefix(string(ran), string(ranBefore)))
+	}
+	if took(e) != asked || took(f) != askedAccount {
+		t.Errorf("a daemon was asked: endpoint %d, account %d", took(e)-asked, took(f)-askedAccount)
+	}
+	if after := paths(); strings.Join(after, "\n") != strings.Join(before, "\n") {
+		t.Errorf("files changed:\nbefore %q\nafter  %q", before, after)
 	}
 }
 
