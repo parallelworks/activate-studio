@@ -275,6 +275,25 @@ func get(m map[string]any, keys ...string) any {
 
 func same(a, b any) bool { return a != nil && b != nil && fmt.Sprint(a) == fmt.Sprint(b) }
 
+// pikoTerminalChecked: the page's Open in a terminal checks (selftest.js)
+// found every id with a shell's or an option's characters refused, and two
+// presses at once opened one terminal.
+func (t *SelfTest) pikoTerminalChecked(r map[string]any) bool {
+	refused, _ := get(r, "checks", "bridge", "pikoTerminal", "refused").(map[string]any)
+	if len(refused) == 0 {
+		return false
+	}
+	for _, v := range refused {
+		if s, _ := v.(string); s == "" {
+			return false
+		}
+	}
+	t.mu.Lock()
+	opened := fmt.Sprint(t.notes["openPikoTerminal"])
+	t.mu.Unlock()
+	return get(r, "checks", "bridge", "pikoTerminal", "opened") == true && opened == "[selftest-1]"
+}
+
 // summary: each item true or false, and ok when all are.
 func (t *SelfTest) summary() map[string]any {
 	t.mu.Lock()
@@ -285,9 +304,10 @@ func (t *SelfTest) summary() map[string]any {
 	out["bridge"] = get(r, "checks", "bridge", "present") == true &&
 		same(get(r, "checks", "bridge", "chooseFolder"), t.app.cfg.TestFolder) &&
 		get(r, "checks", "bridge", "unknownRejects") != nil
+	out["pikoTerminal"] = t.pikoTerminalChecked(r)
 	out["version"] = get(r, "checks", "version", "status") == float64(200)
 	out["search"] = get(r, "checks", "search", "found") == true
-	all := out["appMounted"] == true && out["bridge"] == true && out["version"] == true && out["search"] == true
+	all := out["appMounted"] == true && out["bridge"] == true && out["pikoTerminal"] == true && out["version"] == true && out["search"] == true
 	if t.app.cfg.TestPlan != "hold" {
 		out["relaunch"] = get(r, "relaunchAnswer", "answer") == true &&
 			get(r, "afterRelaunch", "appMounted", "mounted") == true && get(r, "afterRelaunch", "version", "status") == float64(200)
