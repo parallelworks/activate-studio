@@ -10,6 +10,7 @@ import { STUDIO_MACHINE } from './newChatStart'
 import { limitRefused } from './pikoLimit'
 import { heldAnswer, heldTry, sendOfTry, type TryOf } from './session/heldSends'
 import { chatOfSession } from './sessionChat'
+import { keepBody, keptUntilAnswer } from './session/keptUntilAnswer'
 import { CHAT_GONE, KEPT_IN_EVENT, type KeptIn } from '../chatGone'
 
 /** The header that names the chat a session request is for. */
@@ -258,6 +259,15 @@ pwClient.use({
     const detail = refusedSendNow(decodeURIComponent(machine))
     return new Response(JSON.stringify({ title: 'Send now unavailable', status: 404, detail, code: 'send_now_unsupported' }), { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
   },
+})
+
+// A message to piko on this computer that got no answer is held until
+// piko answers, then sent once under its name (session/keptUntilAnswer.ts).
+// Last, so it has each try as it went, and its answer is the one the
+// middlewares above are given.
+pwClient.use({
+  async onRequest({ request }) { await keepBody(request); return undefined },
+  async onResponse({ request, response }) { return keptUntilAnswer(request, response) },
 })
 
 /** The Studio's address for a feed the package names by its platform path. */
