@@ -21,6 +21,7 @@
 package outbound
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -96,13 +97,27 @@ func (o *Outbound) For(r *http.Request, target *url.URL) Credential {
 	if target.Scheme != "https" || Loopback(target.Host) {
 		return Credential{}
 	}
-	c := o.activate(r, target)
+	return o.orStored(o.activate(r, target), target)
+}
+
+// orStored is c, else what an administrator stored for target.
+func (o *Outbound) orStored(c Credential, target *url.URL) Credential {
 	if c.Kind == None && o.Store != nil {
 		if h, v, ok := o.Store.Get(target); ok {
 			return Credential{Kind: Stored, Header: h, Value: v, lookup: c.lookup, err: c.err}
 		}
 	}
 	return c
+}
+
+// ForKey is For with the person's ACTIVATE key given, as a tool that runs
+// with it has it, in place of the one the request's viewer has; "" for
+// none. The rule is For's.
+func (o *Outbound) ForKey(ctx context.Context, key string, target *url.URL) Credential {
+	if target.Scheme != "https" || Loopback(target.Host) {
+		return Credential{}
+	}
+	return o.orStored(o.activateKey(ctx, key, target), target)
 }
 
 // activate is the person's ACTIVATE credential, where the platform lists
@@ -116,7 +131,16 @@ func (o *Outbound) activate(r *http.Request, target *url.URL) Credential {
 		return Credential{lookup: noKey}
 	}
 	key, _ := o.P.KeyFor(v)
-	rows, err := sessions.List(r.Context(), o.P, key)
+	return o.activateKey(r.Context(), key, target)
+}
+
+// activateKey is key as a bearer, where the platform lists target among
+// the sessions key's account may open.
+func (o *Outbound) activateKey(ctx context.Context, key string, target *url.URL) Credential {
+	if key == "" {
+		return Credential{lookup: noKey}
+	}
+	rows, err := sessions.List(ctx, o.P, key)
 	if err != nil {
 		var ke *apierr.Error
 		if errors.As(err, &ke) && ke.Status == http.StatusConflict {

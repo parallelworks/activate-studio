@@ -2,8 +2,11 @@ package chat
 
 import (
 	"context"
+	"errors"
+	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -14,7 +17,10 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/outbound"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/workflows"
 )
 
@@ -1086,9 +1092,13 @@ func (m *Module) toolWatchRun(r *http.Request, args map[string]any, ctx ToolCtx)
 
 /* ---- the Status Monitor (hpc_status) ---- */
 
+// monitorCache is the Status Monitor found for one viewer (viewerID), with
+// the key it was found with: never handed to another viewer, nor kept
+// past a change of key.
 type monitorCache struct {
-	at  time.Time
-	url string
+	at    time.Time
+	keyID string
+	url   string
 }
 
 const monitorTTL = 300 * time.Second
@@ -1101,19 +1111,24 @@ func gatewayAuth(k string) map[string]string {
 }
 
 var monitorName = regexp.MustCompile(`(?i)status|hpc.?mon`)
-var httpURL = regexp.MustCompile(`(?i)^https?:`)
 var trailingSlashes = regexp.MustCompile(`/+$`)
 
-func (m *Module) probeMonitor(ctx context.Context, base, key string) bool {
-	c := &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/fleet/summary", nil)
+// monitorGet asks the Status Monitor at target with cred, which
+// internal/outbound gave for that address (ACTIVATE's key only where the
+// platform lists the address among the person's sessions). A redirect is
+// never followed: it is the answer.
+func monitorGet(ctx context.Context, target *url.URL, cred outbound.Credential, timeout time.Duration) (*http.Response, error) {
+	c := &http.Client{Transport: platform.HTTPClient.Transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	for k, v := range gatewayAuth(key) {
-		req.Header.Set(k, v)
-	}
-	res, err := c.Do(req)
+	cred.Set(req.Header)
+	return c.Do(req)
+}
+
+func (m *Module) probeMonitor(ctx context.Context, target *url.URL, cred outbound.Credential) bool {
+	res, err := monitorGet(ctx, target, cred, 6*time.Second)
 	if err != nil {
 		return false
 	}
@@ -1121,43 +1136,61 @@ func (m *Module) probeMonitor(ctx context.Context, base, key string) bool {
 	return res.StatusCode >= 200 && res.StatusCode < 300 && strings.Contains(res.Header.Get("Content-Type"), "json")
 }
 
-// discoverStatusMonitor is tools.ts's: a running session of this account
-// that answers as a Status Monitor, remembered five minutes.
+// discoverStatusMonitor is a running session of the viewer's own, as the
+// platform lists their sessions with their key, that answers as a Status
+// Monitor; remembered five minutes for that viewer. A session another
+// person shared is not asked: being listed is not being asked for.
 func (m *Module) discoverStatusMonitor(r *http.Request, ctx ToolCtx) string {
+	key := m.platformKey(ctx)
+	if key == "" {
+		return ""
+	}
+	id, keyID := viewerID(r), remote.KeyID(key)
 	m.monitorMu.Lock()
-	c := m.monitor
+	c, kept := m.monitors[id]
 	m.monitorMu.Unlock()
-	if !c.at.IsZero() && time.Since(c.at) < monitorTTL {
+	if kept && c.keyID == keyID && time.Since(c.at) < monitorTTL {
 		return c.url
 	}
 	found := ""
-	if out, err := m.cli(r, ctx, []string{"sessions", "ls", "-o", "json"}, 20*time.Second); err == nil {
-		if v, err := parseJSON(out); err == nil {
-			var cands []any
-			for _, x := range jsonv.Arr(v) {
-				href, ok := prop(x, "externalHref").(string)
-				if tmpl(prop(x, "status")) == "running" && ok && httpURL.MatchString(href) {
-					cands = append(cands, x)
-				}
+	account, ok, _ := m.platformAccountOf(r.Context(), m.pf.Origin(), key)
+	rows, err := sessions.List(r.Context(), m.pf, key)
+	if ok && err == nil {
+		var cands []*sessions.SessionRow
+		for _, s := range rows {
+			if s.Status == "running" && s.URL != "" && strings.EqualFold(s.User, account) {
+				cands = append(cands, s)
 			}
-			looks := func(x any) bool {
-				return monitorName.MatchString(tmplOr(prop(x, "name"), "") + " " + tmplOr(prop(x, "targetName"), ""))
+		}
+		looks := func(s *sessions.SessionRow) bool {
+			w := ""
+			if s.Run != nil {
+				w = s.Run.Workflow
 			}
-			sort.SliceStable(cands, func(i, j int) bool { return looks(cands[i]) && !looks(cands[j]) })
-			if len(cands) > 8 {
-				cands = cands[:8]
+			return monitorName.MatchString(s.Name + " " + w)
+		}
+		sort.SliceStable(cands, func(i, j int) bool { return looks(cands[i]) && !looks(cands[j]) })
+		if len(cands) > 8 {
+			cands = cands[:8]
+		}
+		ob := outbound.Of(m.A)
+		for _, s := range cands {
+			base := trailingSlashes.ReplaceAllString(s.URL, "")
+			target, err := url.Parse(base + "/api/fleet/summary")
+			if err != nil {
+				continue
 			}
-			for _, x := range cands {
-				base := trailingSlashes.ReplaceAllString(tmpl(prop(x, "externalHref")), "")
-				if m.probeMonitor(r.Context(), base, m.platformKey(ctx)) {
-					found = base
-					break
-				}
+			if m.probeMonitor(r.Context(), target, ob.ForKey(r.Context(), key, target)) {
+				found = base
+				break
 			}
 		}
 	}
 	m.monitorMu.Lock()
-	m.monitor = monitorCache{at: time.Now(), url: found}
+	if m.monitors == nil {
+		m.monitors = map[string]monitorCache{}
+	}
+	m.monitors[id] = monitorCache{at: time.Now(), keyID: keyID, url: found}
 	m.monitorMu.Unlock()
 	return found
 }
@@ -1198,20 +1231,47 @@ func (m *Module) toolHpcStatus(r *http.Request, args map[string]any, ctx ToolCtx
 	if path == "" {
 		return &Outcome{Result: "Unknown view: " + view + ". Views: " + strings.Join(names, ", "), Summary: "bad view"}, nil
 	}
-	res, err := platform.Get(r.Context(), base+path, gatewayAuth(m.platformKey(ctx)), 30*time.Second)
+	target, err := url.Parse(base + path)
+	if err != nil || target.Host == "" {
+		return &Outcome{Result: "The Status Monitor's address, " + base + ", is not one that can be read. Check it in Settings.", Summary: "bad address"}, nil
+	}
+	ob := outbound.Of(m.A)
+	cred := ob.ForKey(r.Context(), m.platformKey(ctx), target)
+	res, err := monitorGet(r.Context(), target, cred, 30*time.Second)
 	if err != nil {
 		msg := "fetch failed"
-		if r.Context().Err() == nil && strings.Contains(err.Error(), "deadline") {
+		if r.Context().Err() == nil && (strings.Contains(err.Error(), "deadline") || strings.Contains(err.Error(), "Timeout")) {
 			msg = "The operation was aborted due to timeout"
 		}
 		return &Outcome{Result: "Status Monitor unreachable at " + base + ": " + msg, Summary: "unreachable"}, nil
 	}
-	if res.Status < 200 || res.Status >= 300 {
-		return &Outcome{Result: "Status Monitor returned " + strconv.Itoa(res.Status) + " for " + path + ".", Summary: "http " + strconv.Itoa(res.Status)}, nil
+	defer res.Body.Close()
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		// A sign-in page, mostly: said as the voice service says it.
+		why := ob.Redirected(target, cred, res)
+		var na *outbound.NeedsActivate
+		if errors.As(why, &na) {
+			return &Outcome{Result: "The Status Monitor at " + base + " asks for a sign-in this Studio does not have for you: " + why.Error(), Summary: "sign-in needed"}, nil
+		}
+		return &Outcome{Result: "The Status Monitor at " + base + " did not answer: " + why.Error(), Summary: "redirected"}, nil
+	}
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		said := "this Studio sent it no sign-in of yours, as ACTIVATE does not list that address among your sessions."
+		if cred.Kind != outbound.None {
+			said = "it did not accept the sign-in this Studio sent."
+		}
+		return &Outcome{Result: "The Status Monitor at " + base + " asks for a sign-in (" + strconv.Itoa(res.StatusCode) + "): " + said, Summary: "sign-in needed"}, nil
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return &Outcome{Result: "Status Monitor returned " + strconv.Itoa(res.StatusCode) + " for " + path + ".", Summary: "http " + strconv.Itoa(res.StatusCode)}, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	if err != nil {
+		return &Outcome{Result: "Status Monitor unreachable at " + base + ": its answer stopped part way", Summary: "unreachable"}, nil
 	}
 	sum := view
 	if cluster != "" {
 		sum += ":" + cluster
 	}
-	return &Outcome{Result: capText(string(res.Raw)), Summary: sum}, nil
+	return &Outcome{Result: capText(string(raw)), Summary: sum}, nil
 }
