@@ -267,8 +267,10 @@ func TestASessionOnTheOwnDaemonStaysThereAfterASignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What decides it after a sign-in: the key is no longer what turns
-	// piko on, and the session is the own daemon's.
+	// piko on, and the session is the own daemon's. pw is now signed in to
+	// the Studio's platform, so a start without the key is not refused.
 	*k.key = ""
+	os.WriteFile(k.creds, []byte(`{"currentIdentity":"mine","identities":{"mine":{"server":"`+studioHost+`","token":"pwt_x.y"}}}`), 0o600)
 	if k.s.AccountsKeyOn() {
 		t.Fatal("still on")
 	}
@@ -288,9 +290,10 @@ func TestASessionOnTheOwnDaemonStaysThereAfterASignIn(t *testing.T) {
 func TestAMessageSentAsTheKeyIsSavedWaitsForItsStart(t *testing.T) {
 	ctx := context.Background()
 	k := newKeyedStudio(t, "")
-	if _, err := k.s.EnsureOwn(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// Running without the key, as an earlier Studio left it: with pw
+	// signed in only to another platform, none is started without one.
+	os.MkdirAll(filepath.Join(k.s.ownState(), "pw"), 0o700)
+	k.own.up(t, filepath.Join(k.s.ownState(), "pw", "code-"+HostKey()+".sock"))
 	*k.key = keyFor(studioHost)
 	settled := make(chan bool)
 	go func() { settled <- k.s.SettleOwnKey(ctx) }()
@@ -308,8 +311,7 @@ func TestAMessageSentAsTheKeyIsSavedWaitsForItsStart(t *testing.T) {
 	if stops != 1 || len(sent) != 1 || sent[0] != 1 {
 		t.Fatalf("stops %d, sent %v", stops, sent)
 	}
-	got := k.starts()
-	if len(got) != 2 || strings.Contains(got[0], "key=set") || !strings.Contains(got[1], "key=set") {
+	if got := k.starts(); len(got) != 1 || !strings.Contains(got[0], "key=set") {
 		t.Fatalf("starts %v", got)
 	}
 }
@@ -341,16 +343,17 @@ func TestTheOwnDaemonWaitsOutWhatAStopWouldCutOff(t *testing.T) {
 				t.Fatal("stopped under it")
 			}
 			// The approval answered, the work done: the next request
-			// after the pause stops it, and the next start has no key.
+			// after the pause stops it. With no key, and pw signed in only
+			// to another platform, none starts again, and that says why.
 			k.own.set("idle", false)
 			k.s.ownBusyAt = time.Time{}
 			if !k.s.SettleOwnKey(ctx) || k.own.stopped() != 1 {
 				t.Fatal("not stopped once idle")
 			}
-			if _, err := k.s.EnsureOwn(ctx); err != nil {
+			if _, err := k.s.EnsureOwn(ctx); err == nil || !strings.Contains(err.Error(), "signed in to other.example") {
 				t.Fatal(err)
 			}
-			if got := k.starts(); len(got) != 2 || strings.Contains(got[1], "key=set") {
+			if got := k.starts(); len(got) != 1 {
 				t.Fatalf("starts %v", got)
 			}
 		})

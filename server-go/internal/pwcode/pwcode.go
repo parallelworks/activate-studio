@@ -302,6 +302,10 @@ func (l *localClient) notStarted(err error, de *DaemonError) error {
 // chats (the account's or its own), in the words the chat says it with:
 // what start finds (platform.DaemonTarget). nil where it would start one.
 func (s *Service) NotStarted() error {
+	if s.AccountsKeyOn() {
+		// The Studio's own starts with the key saved under Accounts.
+		return nil
+	}
 	_, err := s.p.DaemonTarget()
 	return err
 }
@@ -802,7 +806,7 @@ func (s *Service) start(ctx context.Context, c *localClient, env map[string]stri
 		// say so in its own words.
 		return nil, err
 	}
-	target, err := s.p.DaemonTarget()
+	target, err := s.p.DaemonTargetWith(env["PW_API_KEY"])
 	if err != nil {
 		s.logRefused(err)
 		return nil, &DaemonError{Message: err.Error()}

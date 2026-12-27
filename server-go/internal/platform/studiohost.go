@@ -90,10 +90,16 @@ func (p *Platform) StudioContext() string {
 // before, and where pw has contexts and none is on the Studio's platform,
 // *SignedInElsewhere, and nothing is started, unless PW_API_KEY in the
 // Studio's environment, which the daemon inherits, signs it in instead.
-func (p *Platform) DaemonTarget() ([]string, error) {
+func (p *Platform) DaemonTarget() ([]string, error) { return p.DaemonTargetWith("") }
+
+// DaemonTargetWith is DaemonTarget for a daemon started with key as its
+// PW_API_KEY ("" for none), which signs it in as one in the Studio's
+// environment does: the key saved under Settings, Accounts, which the
+// Studio gives its own daemon.
+func (p *Platform) DaemonTargetWith(key string) ([]string, error) {
 	var args []string
 	c, err := p.NoKeyContext()
-	if err != nil && p.envPWKey() == "" {
+	if err != nil && p.envPWKey() == "" && key == "" {
 		return nil, err
 	}
 	if err == nil && c == "" {

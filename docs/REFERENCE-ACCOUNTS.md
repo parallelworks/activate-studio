@@ -70,7 +70,7 @@ The update check reads releases and uses no ACTIVATE credential. Models may stil
 ### The order credentials are taken in
 
 - Models: the person's own endpoint while one is saved, then their ACTIVATE sign-in, then their ACTIVATE API key; then on a Studio of one `PW_API_KEY`, then the pw CLI. On a Studio several people use, after the person's own, the administrator's endpoint or the sidecar only.
-- Platform calls (the Workflows page, the DAG viewer, the assistant's platform tools, sessions): the person's own ACTIVATE sign-in or platform key (one saved without a base URL), then on a Studio of one the same chain. An endpoint never reaches the platform. With sign-in off, a platform key saved under Settings, Accounts reaches the Workflows page and sessions as it reaches chat.
+- Platform calls (the Workflows page, the DAG viewer, the assistant's platform tools, sessions): the person's own ACTIVATE sign-in or platform key (one saved without a base URL), then on a Studio of one the same chain. An endpoint never reaches the platform. With sign-in off, a platform key saved under Settings, Accounts reaches the Workflows page, sessions and libraries over pw ssh as it reaches chat. piko on this computer takes it only where neither `PW_API_KEY` nor the pw CLI gives a credential for the Studio's platform (see REFERENCE-CHAT, piko with the ACTIVATE key saved under Accounts).
 
 On a Studio several people use, keys are sealed for the person alone in a cookie in their browser, the server holding them in memory only. With **Remember in this browser** unticked, a key is kept only in the server's memory, for about 12 hours.
 

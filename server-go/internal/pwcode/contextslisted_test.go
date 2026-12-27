@@ -113,7 +113,7 @@ func TestTheStudiosPwSshWithNoKey(t *testing.T) {
 			writeCredentials(t, creds, c.ids)
 		}
 		s := New(newPlatform(t, env))
-		cmd := s.bridges.proxy("pw auth --device " + s.platformHost())("pw://me/cluster-a", "")
+		cmd := s.bridges.proxy("pw auth --device "+s.platformHost())("pw://me/cluster-a", "")
 		var se *platform.SignedInElsewhere
 		if c.refused {
 			if err := cmd.Start(); !errors.As(err, &se) || se.Signed != "elsewhere.test" {
