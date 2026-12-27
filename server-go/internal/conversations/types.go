@@ -509,7 +509,8 @@ type Conversation struct {
 	CreatedAt string  `json:"createdAt"`
 	UpdatedAt string  `json:"updatedAt"`
 	// LastTurnAt is when the chat's last turn was kept: a message of the
-	// person's sent or a reply kept. A rename or a note does not move it,
+	// person's sent or a reply kept, or a message its piko session took
+	// elsewhere, seen on its page (PikoTurnSeen). A rename or a note does not move it,
 	// as they move UpdatedAt. "" for a chat with no turn since it was
 	// kept (LastTurn).
 	LastTurnAt     string    `json:"lastTurnAt,omitempty"`

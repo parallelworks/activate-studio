@@ -171,3 +171,24 @@ func (s *Store) MarkPikoTurn(conversationID, msgID string, mark PikoMark) {
 	}
 	s.persist()
 }
+
+// PikoTurnSeen moves the chat's last turn to now, where the chat is still
+// on session: its session took a message the chat does not keep (typed
+// into piko in a terminal or on the web), seen on the feed of the session
+// that the chat's page follows. The page shows that turn, so the list says
+// it too. Nothing else of the chat changes, and a later last turn stays.
+func (s *Store) PikoTurnSeen(conversationID, session string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil || c.PWCode == nil || session == "" || c.PWCode.Session != session {
+		return false
+	}
+	was := c.LastTurnAt
+	c.turned(iso(s.now()))
+	if c.LastTurnAt == was {
+		return false
+	}
+	s.persist()
+	return true
+}

@@ -121,8 +121,8 @@ func TestTerminalNoPiko(t *testing.T) {
 }
 
 // A chat in the Studio's own daemon opens there, started as the Studio
-// starts it, on the Studio's context; pw gets the terminal's environment,
-// a value with a newline as it was, with the own daemon's state folder in
+// starts it, with the flags it starts with; pw gets the terminal's
+// environment, a value with a newline as it was, with the own daemon's state folder in
 // place of its own, and nothing of the Studio's: no key of its settings,
 // no NODE_ENV.
 func TestTerminalOwnChat(t *testing.T) {
@@ -137,7 +137,7 @@ func TestTerminalOwnChat(t *testing.T) {
 	if got.Daemon != "own" {
 		t.Errorf("daemon %q", got.Daemon)
 	}
-	if want := []string{"code", "--context", "mine", "--resume", "mine1"}; !slices.Equal(got.Args, want) {
+	if want := []string{"code", "--context", "mine", "--platform-host", studioHost, "--resume", "mine1"}; !slices.Equal(got.Args, want) {
 		t.Errorf("args %q, want %q", got.Args, want)
 	}
 	if want := []string{"HOME=/home/me", "TERM=xterm", "TWO_LINES=first\nsecond", "XDG_STATE_HOME=" + b.s.ownState()}; !slices.Equal(got.Env, want) {
@@ -187,7 +187,7 @@ func TestTerminalListSignedIn(t *testing.T) {
 		t.Fatal("the bed has no sign-in")
 	}
 	got, err := b.s.Terminal(context.Background(), "", nil, []string{"HOME=/home/me"})
-	if err != nil || got.Daemon != "account" || !slices.Equal(got.Args, []string{"code", "--context", "mine", "--resume=pick"}) {
+	if err != nil || got.Daemon != "account" || !slices.Equal(got.Args, []string{"code", "--context", "mine", "--platform-host", studioHost, "--resume=pick"}) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	b.begin(t)
@@ -218,5 +218,96 @@ func TestTerminalCheckStartsNothing(t *testing.T) {
 	gone := newEndpointBed(t, map[string]string{"PW_CLI": filepath.Join(t.TempDir(), "gone"), "PATH": t.TempDir()})
 	if err := gone.s.TerminalCheck("e1"); err == nil || err.Error() != NoPiko {
 		t.Errorf("no pw: %v", err)
+	}
+}
+
+// startedFlags is the flags the Studio's own daemon was started with, as the
+// stand-in pw wrote its words (code daemon start FLAGS state=...).
+func startedFlags(t *testing.T, starts string) []string {
+	t.Helper()
+	for _, line := range strings.Split(starts, "\n") {
+		w := strings.Fields(line)
+		if len(w) >= 3 && w[0] == "code" && w[1] == "daemon" && w[2] == "start" {
+			var flags []string
+			for _, f := range w[3:] {
+				if strings.Contains(f, "=") {
+					break
+				}
+				flags = append(flags, f)
+			}
+			return flags
+		}
+	}
+	t.Fatalf("the own daemon was not started: %q", starts)
+	return nil
+}
+
+// screenFlags is what a screen is given between code and --resume.
+func screenFlags(args []string) []string {
+	i := slices.Index(args, "--resume")
+	if i < 1 {
+		return nil
+	}
+	return args[1:i]
+}
+
+// piko's screen names, in its header, the platform its own pw resolves:
+// the flags it is given, else the CLI's current context. So it is given
+// the flags the daemon the chat runs in was started with, from the one
+// function, with pw's current context on another platform: the Studio's
+// context, and one under another name whose key the Studio's platform
+// issued. No key is on its line.
+func TestTerminalScreenTakesTheDaemonsFlags(t *testing.T) {
+	for _, c := range []struct {
+		name, creds, context string
+	}{
+		{"the Studio's context", `{"currentIdentity":"theirs","identities":{"mine":{"server":"https://studio.example"},"theirs":{"server":"https://other.example"}}}`, "mine"},
+		{"a key the Studio's platform issued", `{"currentIdentity":"theirs","identities":{"lab":{"server":"https://alias.example","apikey":"` + keyFor(studioHost) + `"},"theirs":{"server":"https://other.example","apikey":"` + keyFor(otherHost) + `"}}}`, "lab"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newTwoDaemons(t, "")
+			if err := os.WriteFile(filepath.Join(b.s.p.Getenv("PW_CREDENTIALS_DIR"), "credentials"), []byte(c.creds), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			keepSession(t, b.s.ownState(), "mine1")
+			got, err := b.s.Terminal(context.Background(), "mine1", nil, []string{"HOME=/home/me"})
+			if err != nil || got.Daemon != "own" {
+				t.Fatalf("%+v %v", got, err)
+			}
+			daemon := startedFlags(t, b.starts())
+			if want := []string{"--context", c.context, "--platform-host", studioHost}; !slices.Equal(daemon, want) {
+				t.Fatalf("the daemon started with %q, want %q", daemon, want)
+			}
+			if screen := screenFlags(got.Args); !slices.Equal(screen, daemon) {
+				t.Errorf("the screen is given %q, the daemon was started with %q", screen, daemon)
+			}
+			if all := strings.Join(got.Args, " ") + "\n" + strings.Join(got.Env, "\n"); strings.Contains(all, "pwt_") || strings.Contains(all, "PW_API_KEY") {
+				t.Errorf("a key is on the screen's line or in its environment:\n%s", all)
+			}
+		})
+	}
+}
+
+// Where the Studio's own daemon runs on the key saved under Settings,
+// Accounts alone, as pw has no context on the Studio's platform, the
+// daemon names only the host. The screen is given nothing: --platform-host
+// by itself would send the CLI's current context's sign-in, another
+// platform's, to the Studio's host. Nor is it given the key.
+func TestTerminalScreenOfAKeyedDaemonIsGivenNoHost(t *testing.T) {
+	k := newKeyedStudio(t, keyFor(studioHost))
+	keepSession(t, k.s.ownState(), "mine1")
+	got, err := k.s.Terminal(context.Background(), "mine1", nil, []string{"HOME=/home/me"})
+	if err != nil || got.Daemon != "own" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	started := strings.Join(k.starts(), "\n")
+	if !strings.Contains(started, "code_daemon_start_--platform-host_"+studioHost+"_key=set") {
+		t.Fatalf("the own daemon was not started on the key with the host alone: %q", started)
+	}
+	if want := []string{"code", "--resume", "mine1"}; !slices.Equal(got.Args, want) {
+		t.Errorf("args %q, want %q", got.Args, want)
+	}
+	if all := strings.Join(got.Args, " ") + "\n" + strings.Join(got.Env, "\n"); strings.Contains(all, "pwt_") || strings.Contains(all, "PW_API_KEY") || strings.Contains(all, "made-up-secret") {
+		t.Errorf("a key is on the screen's line or in its environment:\n%s", all)
 	}
 }
