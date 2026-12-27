@@ -95,6 +95,8 @@ func (m *Module) moveInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 			return &Outcome{Result: "Could not rename " + p.shown(paths[0]) + ": " + err.Error(), Summary: "error", Failed: true}, nil
 		}
 		moved = []kb.Moved{{From: paths[0], To: to}}
+	} else if sk := noneThere(p, paths); sk != nil {
+		skipped = sk
 	} else {
 		if err := p.mkdirs(dest); err != nil {
 			return nil, err

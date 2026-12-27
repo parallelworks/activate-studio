@@ -60,7 +60,13 @@ func errMessage(err error) string {
 // notThere is the 404 for a file or folder a change names that is not
 // there, by its name.
 func notThere(rel string) error {
-	return Error(404, "%s is not there; it may have been moved or deleted", jsBasename(rel))
+	return Error(404, "%s", NotThere(rel))
+}
+
+// NotThere is the reason a skipped item that is not there is given, by
+// its name.
+func NotThere(rel string) string {
+	return jsBasename(rel) + " is not there; it may have been moved or deleted"
 }
 
 // missing says whether err is a file that is not there, or one whose
