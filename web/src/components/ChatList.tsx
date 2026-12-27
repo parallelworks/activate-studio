@@ -7,6 +7,7 @@ import {
   SidebarEmpty, SidebarRailItem, SidebarRow, SidebarRowBody, type SidebarMode, useChat, useChatConfig, useConversationActions,
 } from '@parallelworks/ui/ai'
 import { prefetchChat } from '../chatRecord'
+import { CHAT_TURN_EVENT } from '../chatTurn'
 import { chatFilename, chatMarkdown, downloadText } from '../chatDownload'
 import { CHAT_GONE, chatGoneFromList } from '../chatGone'
 import { useChatSessionHref } from '../code/chatSession'
@@ -348,8 +349,13 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   const shown = held && prev && prev.search === search && prev.collapsed === collapsed ? keptPlaces(prev.groups, groups) : groups
   useLayoutEffect(() => { before.current = { groups: shown, search, collapsed } })
 
-  // A chat's turn that starts or ends moves its last turn: the list is
-  // read again then, as it is not otherwise.
+  // A chat's turn that is kept, starts or ends moves its last turn: the
+  // list is read again then, as it is not otherwise.
+  useEffect(() => {
+    const read = () => void loadConversations()
+    window.addEventListener(CHAT_TURN_EVENT, read)
+    return () => window.removeEventListener(CHAT_TURN_EVENT, read)
+  }, [loadConversations])
   const activeKey = useMemo(() => [...states].filter(([, s]) => s.active).map(([id]) => id).sort().join(), [states])
   const seenActive = useRef<string | null>(null)
   useEffect(() => {

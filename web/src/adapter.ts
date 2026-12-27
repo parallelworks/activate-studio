@@ -27,6 +27,7 @@ import { foldRecovered, recoveryTracker } from './recoveredSteps'
 import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
 import { markPikoGone, saysPikoGone } from './pwcode/pikoGoneMark'
 import { limitRefused } from './pwcode/pikoLimit'
+import { chatTurned } from './chatTurn'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
@@ -409,6 +410,8 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
     throw new Error(content ? CUT_SHORT : CUT_OFF)
   }
   let cut: StoredReply | null = null
+  // The server keeps the person's message before the stream's first word.
+  let turned = false
   for (;;) {
     let chunk: ReadableStreamReadResult<Uint8Array>
     try { chunk = await reader.read() } catch (e) {
@@ -420,6 +423,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
       break
     }
     const { done, value } = chunk
+    if (!turned && req.conversationId) { turned = true; chatTurned(req.conversationId) }
     if (done) break
     buf += decoder.decode(value, { stream: true })
     let sep

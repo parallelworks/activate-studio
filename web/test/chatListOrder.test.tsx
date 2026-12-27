@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
 import type { PwCodeMachine } from '@parallelworks/piko'
 import { StudioChatLayout } from '../src/components/ChatList'
+import { chatTurned } from '../src/chatTurn'
 import { type Notices, refreshNotices, setFrontChat, useNoticesRead } from '../src/notices'
 
 // The chat list's order: by each chat's last turn, the chats that work or
@@ -142,5 +143,20 @@ describe('the chat list', () => {
     await waitFor(() => expect(screen.queryAllByRole('menuitem')).toHaveLength(0))
     act(() => { (document.activeElement as HTMLElement | null)?.blur() })
     await waitFor(() => expect(shown(container)).toEqual(['Active: Chat C', 'Today: Chat A']))
+  })
+
+  it('reads itself again when a chat’s turn is kept, before the chat is marked working', async () => {
+    rows = [
+      { id: 'c-a', title: 'Chat A', createdAt: ago(30 * min), lastTurnAt: ago(2 * min), isOwner: true },
+      { id: 'c-b', title: 'Chat B', createdAt: ago(20 * min), lastTurnAt: ago(min), isOwner: true },
+    ]
+    const { container } = render(<><Reader /><Page /></>)
+    await screen.findByText('Chat A')
+    await waitFor(() => expect(shown(container)).toEqual(['Today: Chat B, Chat A']))
+    const sent = new Date().toISOString()
+    rows[0] = { ...rows[0], lastTurnAt: sent }
+    act(() => chatTurned('c-a'))
+    await waitFor(() => expect(shown(container)).toEqual(['Today: Chat A, Chat B']))
+    expect(timeOf(container, 'Chat A')).toBe(Date.parse(sent))
   })
 })

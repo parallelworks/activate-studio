@@ -12,6 +12,7 @@ import { heldAnswer, heldTry, sendOfTry, type TryOf } from './session/heldSends'
 import { chatOfSession } from './sessionChat'
 import { keepBody, keptUntilAnswer } from './session/keptUntilAnswer'
 import { CHAT_GONE, KEPT_IN_EVENT, type KeptIn } from '../chatGone'
+import { chatTurned } from '../chatTurn'
 
 /** The header that names the chat a session request is for. */
 const CHAT_HEADER = 'X-Studio-Chat'
@@ -130,7 +131,12 @@ pwClient.use({
   async onResponse({ request, response }) {
     const send = triesOf.get(request)
     const from = request.headers.get(CHAT_HEADER)
-    if (response.status !== 404 || !from) { send?.answered(response.ok); return undefined }
+    if (response.status !== 404 || !from) {
+      send?.answered(response.ok)
+      // A message or steer the Studio kept in the chat as it went to piko.
+      if (response.ok && from && request.method === 'POST' && SEND_PATH.test(new URL(request.url).pathname)) chatTurned(from)
+      return undefined
+    }
     const p = await response.clone().json().catch(() => null) as { keptIn?: unknown; detail?: unknown } | null
     const kept = typeof p?.keptIn === 'string' && !!p.keptIn && typeof p.detail === 'string' && !!p.detail
     send?.answered(false, kept || p?.detail === CHAT_GONE ? { status: response.status, body: await response.clone().text() } : undefined)
