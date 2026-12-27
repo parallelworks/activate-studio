@@ -91,10 +91,70 @@ func TestACopyNeverTakesANameMadeMeanwhile(t *testing.T) {
 	os.WriteFile(tmp, []byte("copy"), 0o644)
 	os.WriteFile(dst, []byte("made meanwhile"), 0o644)
 	f := &Files{Roots: Roots{KBRoot: dir}}
-	if err := f.takeName(tmp, dst); err == nil || !strings.Contains(err.Error(), "was made while it was copied") {
+	if _, err := f.takeName(tmp, dst); err == nil || !strings.Contains(err.Error(), "was made while it was copied") {
 		t.Fatalf("took the name: %v", err)
 	}
 	if got, _ := os.ReadFile(dst); string(got) != "made meanwhile" {
 		t.Fatalf("plan.md: %q", got)
+	}
+}
+
+// Where the link answers "exists" for the link it made itself (NFS, its
+// first answer lost), the name is the copy's, and the copy is done.
+func TestACopyKnowsTheNameItsOwnLinkMade(t *testing.T) {
+	dir := t.TempDir()
+	tmp, dst := filepath.Join(dir, ".studio-copy-x"), filepath.Join(dir, "plan.md")
+	os.WriteFile(tmp, []byte("copy"), 0o644)
+	// The first link was made, and its answer lost.
+	if err := os.Link(tmp, dst); err != nil {
+		t.Skip("no links here:", err)
+	}
+	f := &Files{Roots: Roots{KBRoot: dir}}
+	if left, err := f.takeName(tmp, dst); err != nil || left {
+		t.Fatalf("the copy: left %v, %v", left, err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "copy" {
+		t.Fatalf("plan.md: %q", got)
+	}
+	if _, err := os.Lstat(tmp); !os.IsNotExist(err) {
+		t.Errorf("its own name is still there: %v", err)
+	}
+}
+
+// A copy that has its name is done, though the name it was made under
+// cannot be removed: the person is told it was copied, and the record
+// stays for the next start, which removes that name and leaves the copy.
+func TestACopyWhoseOwnNameStaysIsDoneAndClearedAtTheNextStart(t *testing.T) {
+	r := newStopRig(t)
+	os.MkdirAll(filepath.Join(r.root, "notes"), 0o755)
+	os.WriteFile(filepath.Join(r.root, "notes", "a.md"), []byte("words"), 0o644)
+	was := removeName
+	removeName = func(string) error { return os.ErrPermission }
+	t.Cleanup(func() { removeName = was })
+	req := httptest.NewRequest("POST", "/api/kb/copy", strings.NewReader(`{"paths":["notes/a.md"],"dest":""}`))
+	req.Header.Set("Content-Type", "application/json")
+	if code, b := r.serve(req); code != 200 || !strings.Contains(jsonText(b), `"to":"a.md"`) {
+		t.Fatalf("the copy: %d %v", code, b)
+	}
+	if got, _ := os.ReadFile(filepath.Join(r.root, "a.md")); string(got) != "words" {
+		t.Fatalf("a.md: %q", got)
+	}
+	left, _ := filepath.Glob(filepath.Join(r.root, ".studio-copy-*"))
+	recs, _ := os.ReadDir(filepath.Join(r.ix, "copies"))
+	if len(left) != 1 || len(recs) != 1 {
+		t.Fatalf("left %v, records %v", left, recs)
+	}
+	removeName = was
+	r.a.Start(t.Context())
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if recs, _ = os.ReadDir(filepath.Join(r.ix, "copies")); len(recs) == 0 {
+			break
+		}
+	}
+	if _, err := os.Lstat(left[0]); !os.IsNotExist(err) {
+		t.Errorf("the next start left %s: %v", left[0], err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(r.root, "a.md")); string(got) != "words" {
+		t.Errorf("a.md after the next start: %q", got)
 	}
 }

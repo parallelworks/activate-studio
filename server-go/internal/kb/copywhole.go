@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,33 +31,55 @@ var beforeName = func(tmp string) {}
 // clearCopies leaves alone.
 var copying sync.Map
 
+// removeName removes the copy's own name once it has its name; the tests
+// make it fail.
+var removeName = os.Remove
+
 // takeName gives the whole copy at tmp its name dst, never over something
 // made there meanwhile (a copy never replaces): a file is linked to the
 // name, which fails where the name is taken; a folder or a link is renamed
 // once the name is seen free (a rename onto a folder with anything in it
-// fails, but onto a file or an empty folder would replace it).
-func (f *Files) takeName(tmp, dst string) error {
+// fails, but onto a file or an empty folder would replace it). left: the
+// copy has its name, and its own name could not be removed, which the
+// next start does (the record stays).
+func (f *Files) takeName(tmp, dst string) (left bool, err error) {
 	taken := Error(409, "%s was made while it was copied", filepath.Base(dst))
 	st, err := os.Lstat(tmp)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if st.Mode().IsRegular() {
 		err = f.change(tmp, func(a string) error {
 			return f.change(dst, func(b string) error { return os.Link(a, b) })
 		})
+		if errors.Is(err, fs.ErrExist) && sameFile(tmp, dst) {
+			// Made by this link: NFS can answer "exists" to a link it made,
+			// where its first answer was lost.
+			err = nil
+		}
 		if errors.Is(err, fs.ErrExist) {
-			return taken
+			return false, taken
 		}
 		if err == nil {
-			return f.change(tmp, os.Remove)
+			// The copy is done: its own name left over is not its failure.
+			return f.change(tmp, removeName) != nil, nil
 		}
 		// A disk with no links (FAT, some shares): renamed as a folder is.
 	}
 	if _, err := os.Lstat(dst); err == nil {
-		return taken
+		return false, taken
 	}
-	return f.rename(tmp, dst)
+	return false, f.rename(tmp, dst)
+}
+
+// sameFile is whether a and b are one file.
+func sameFile(a, b string) bool {
+	sa, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Lstat(b)
+	return err == nil && os.SameFile(sa, sb)
 }
 
 // copyWhole copies src to dst through a name of its own beside dst.
@@ -76,14 +99,18 @@ func (f *Files) copyWhole(src, dst string) error {
 	copying.Store(tmp, true)
 	defer copying.Delete(tmp)
 	err := copyTree(f.Roots.KBRoot, src, tmp)
+	left := false
 	if err == nil {
 		beforeName(tmp)
-		err = f.takeName(tmp, dst)
+		left, err = f.takeName(tmp, dst)
 	}
 	if err != nil {
 		reach.Change(f.Roots.KBRoot, tmp, os.RemoveAll)
 	}
-	if record != "" {
+	if left {
+		slog.Warn("files: a copy has its name, and the name it was made under could not be removed; the next start removes it",
+			"name", filepath.Base(tmp), "copy", filepath.Base(dst))
+	} else if record != "" {
 		os.Remove(record)
 	}
 	return err
