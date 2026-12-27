@@ -159,3 +159,44 @@ func TestListingMachineHasGroupsAndForkMidTurn(t *testing.T) {
 		}
 	}
 }
+
+// The stand-in's model calls the tool a message names ("stand-tool NAME
+// {args}"), by its name as offered, says back a tool's answer in short,
+// and allows what pw's review asks it to assess.
+func TestTheModelCallsANamedTool(t *testing.T) {
+	cfgPath, _ := standConfig(t, t.TempDir())
+	srv := httptest.NewServer(&Platform{Config: cfgPath})
+	defer srv.Close()
+	ask := func(body string) string {
+		t.Helper()
+		req, _ := http.NewRequest("POST", srv.URL+"/api/openai/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+standKey)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	tools := `"tools":[{"type":"function","function":{"name":"Read"}},{"type":"function","function":{"name":"mcp__studio__search_kb"}}]`
+	got := ask(`{"messages":[{"role":"user","content":"stand-tool search_kb {\"query\":\"pump\"}"}],` + tools + `}`)
+	if !strings.Contains(got, `"name":"mcp__studio__search_kb"`) || !strings.Contains(got, `"arguments":"{\"query\":\"pump\"}"`) || !strings.Contains(got, `"finish_reason":"tool_calls"`) {
+		t.Errorf("the call: %s", got)
+	}
+	// Text parts, and no arguments: an empty object.
+	if got := ask(`{"messages":[{"role":"user","content":[{"type":"text","text":"stand-tool search_kb"}]}],` + tools + `}`); !strings.Contains(got, `"arguments":"{}"`) {
+		t.Errorf("text parts: %s", got)
+	}
+	// A tool not offered is not called.
+	if got := ask(`{"messages":[{"role":"user","content":"stand-tool list_kb_dir {}"}],` + tools + `}`); strings.Contains(got, "tool_calls") || !strings.Contains(got, "The model answers o: stand-tool list_kb_dir {}") {
+		t.Errorf("not offered: %s", got)
+	}
+	if got := ask(`{"messages":[{"role":"tool","content":"pump.txt\n  The pump margin"}]}`); !strings.Contains(got, `The model read the tool's answer: pump.txt\n  The pump margin`) {
+		t.Errorf("the answer: %s", got)
+	}
+	review := `{"messages":[{"role":"system","content":"Answer with ` + "`outcome`" + ` and risk_level."},{"role":"user","content":"stand-tool search_kb {}"}],` + tools + `}`
+	if got := ask(review); strings.Contains(got, "tool_calls") || !strings.Contains(got, `{\"outcome\": \"allow\"}`) {
+		t.Errorf("a review: %s", got)
+	}
+}
