@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
@@ -246,4 +248,119 @@ func TestEachRunningPikoSaysItsProgram(t *testing.T) {
 	if got["inUse"].(map[string]any)["dev"] != true || got["inUse"].(map[string]any)["pikoVersion"] != nil {
 		t.Fatalf("a piko built from a working copy: %v", got["inUse"])
 	}
+}
+
+// pikoStandIn is a daemon whose program, turns and restarts the test
+// sets and counts; it starts again from whatever program is in use.
+type pikoStandIn struct {
+	mu       sync.Mutex
+	name     string
+	pid      int
+	exe      string
+	turns    int
+	restarts int
+	from     func() string
+}
+
+func (p *pikoStandIn) daemon() Daemon {
+	return Daemon{
+		Name: p.name,
+		State: func(context.Context) *DaemonState {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return &DaemonState{PID: p.pid}
+		},
+		Turns: func(context.Context) (int, error) { p.mu.Lock(); defer p.mu.Unlock(); return p.turns, nil },
+		Stop:  func(context.Context) error { return nil },
+		Start: func(context.Context) error {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.restarts++
+			p.pid += 100
+			p.exe = p.from()
+			return nil
+		},
+	}
+}
+
+func (p *pikoStandIn) said() (string, int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.exe, p.restarts
+}
+func (p *pikoStandIn) setTurns(n int) { p.mu.Lock(); p.turns = n; p.mu.Unlock() }
+
+// After a change, the Studio's own piko starts again on the new program
+// once nothing has run in it for a while, and not during a turn; the
+// account's piko, shared with the person's terminal, stays on the old one
+// and is said to, until Start it again, which also waits for it to be idle.
+func TestRunningPikosMoveOnceIdle(t *testing.T) {
+	m, pl, mux := programModule(t, nil)
+	dir := t.TempDir()
+	pl.path = pwStandIn(t, filepath.Join(dir, "bin"), "pw", "pw version v8.6.0", "v0.17.0")
+	older := pwStandIn(t, filepath.Join(dir, "old"), "pw", "pw version v8.5.0", "v0.13.0")
+	wasIdle, wasEvery := moveIdle, waitEvery
+	t.Cleanup(func() { moveIdle, waitEvery = wasIdle, wasEvery })
+	moveIdle, waitEvery = 50*time.Millisecond, 50*time.Millisecond
+	inUse := func() string { p, _ := pl.FindCLI(); return p }
+	acct := &pikoStandIn{name: "piko", pid: 11, exe: pl.path, from: inUse}
+	own := &pikoStandIn{name: "the Studio's own piko", pid: 12, exe: pl.path, turns: 1, from: inUse}
+	wasExe := exeOf
+	t.Cleanup(func() { exeOf = wasExe })
+	exeOf = func(pid int) string {
+		for _, p := range []*pikoStandIn{acct, own} {
+			p.mu.Lock()
+			hit := p.pid == pid
+			p.mu.Unlock()
+			if hit {
+				e, _ := p.said()
+				return e
+			}
+		}
+		return ""
+	}
+	m.Daemons = func() []Daemon { return []Daemon{acct.daemon(), own.daemon()} }
+
+	if code, got := ask(t, mux, "PUT", "/api/piko/program", `{"path":"`+older+`"}`); code != 200 {
+		t.Fatalf("%d %v", code, got)
+	}
+	// A turn runs in the Studio's own piko: it waits.
+	time.Sleep(300 * time.Millisecond)
+	if _, n := own.said(); n != 0 {
+		t.Fatal("started again during a turn")
+	}
+	_, got := ask(t, mux, "GET", "/api/piko/program", "")
+	run := got["running"].([]any)
+	if o := run[1].(map[string]any); o["moving"] != true || o["turns"] != float64(1) || o["differs"] != true {
+		t.Fatalf("the wait is not said: %v", o)
+	}
+	own.setTurns(0)
+	waitFor(t, func() bool { e, n := own.said(); return n == 1 && e == older })
+	// The account's piko is not moved without the person.
+	if e, n := acct.said(); n != 0 || e != pl.path {
+		t.Fatalf("the shared piko was started again: %s %d", e, n)
+	}
+	_, got = ask(t, mux, "GET", "/api/piko/program", "")
+	run = got["running"].([]any)
+	if a, o := run[0].(map[string]any), run[1].(map[string]any); a["differs"] != true || a["path"] != pl.path || o["differs"] != nil || o["moving"] != nil {
+		t.Fatalf("%v", run)
+	}
+	// Start it again.
+	if code, got := ask(t, mux, "POST", "/api/piko/program/restart", `{"name":"piko"}`); code != 200 {
+		t.Fatalf("%d %v", code, got)
+	}
+	waitFor(t, func() bool { e, n := acct.said(); return n == 1 && e == older })
+	if code, _ := ask(t, mux, "POST", "/api/piko/program/restart", `{"name":"no such piko"}`); code != 404 {
+		t.Fatalf("a piko not running: %d", code)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal("not within 5 s")
 }

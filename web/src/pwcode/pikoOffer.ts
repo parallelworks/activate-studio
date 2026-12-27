@@ -52,7 +52,9 @@ export interface PikoOffer {
    *  every six hours: a newer one, or an older one (older) where the
    *  platform went back. why is set where this pw is not ours to update,
    *  and command is then what to run, as whoever can. */
-  update?: { version: string; pikoVersion?: string; notes?: string; why?: string; command?: string; older?: boolean } | null
+  update?: { version: string; pikoVersion?: string; notes?: string; why?: string; command?: string; older?: boolean
+    /** The pw it replaces was chosen in Program: the press names the file first. */
+    chosen?: boolean } | null
   /** The pw in use is the one the Studio installed, which it may remove. */
   ours?: boolean
   /** What Remove would take with it (read with the page's look): this

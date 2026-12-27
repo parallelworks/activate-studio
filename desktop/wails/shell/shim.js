@@ -49,6 +49,9 @@
         case 'chooseFolder':
           return call('ChooseFolder', [msg.start || '', msg.message || '', msg.prompt || ''])
             .then(function (p) { return p ? p : null; });
+        case 'chooseFile':
+          return call('ChooseFile', [msg.start || '', msg.message || ''])
+            .then(function (p) { return p ? p : null; });
         case 'chooseUpload':
           return call('ChooseUpload', [msg.message || '']);
         case 'studioMoved':

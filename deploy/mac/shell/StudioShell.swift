@@ -619,6 +619,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     case "chooseFolder":
       chooseFolder(start: body["start"] as? String, message: body["message"] as? String,
                    prompt: body["prompt"] as? String, in: message.webView, reply: replyHandler)
+    case "chooseFile":
+      chooseFile(start: body["start"] as? String, message: body["message"] as? String,
+                 in: message.webView, reply: replyHandler)
     case "studioMoved":
       // The server saved another port and is restarting on it: follow it,
       // to the page the request names. The load retries until it answers.
@@ -662,6 +665,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   /// The system folder chooser, as a sheet on the page's window; replies
   /// with the folder's path, or nothing when the person cancels.
+  /// Opens the system file chooser for one file of any name: a program
+  /// built from source is often not called as the release is. Answers the
+  /// file's path, or nil when the person cancels.
+  func chooseFile(start: String?, message: String?, in view: WKWebView?,
+                  reply: @escaping (Any?, String?) -> Void) {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    panel.allowsMultipleSelection = false
+    panel.showsHiddenFiles = true
+    panel.treatsFilePackagesAsDirectories = true
+    panel.message = message ?? "Choose a file."
+    panel.prompt = "Choose"
+    if let start, !start.isEmpty {
+      panel.directoryURL = URL(fileURLWithPath: (start as NSString).expandingTildeInPath, isDirectory: true)
+    }
+    panel.beginSheetModal(for: view?.window ?? window) { result in
+      reply(result == .OK ? panel.url?.path : nil, nil)
+    }
+  }
+
   func chooseFolder(start: String?, message: String?, prompt: String?, in view: WKWebView?,
                     reply: @escaping (Any?, String?) -> Void) {
     let panel = NSOpenPanel()

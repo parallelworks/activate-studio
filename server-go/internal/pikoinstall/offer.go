@@ -238,6 +238,11 @@ type Module struct {
 	updCancel   context.CancelFunc
 	loginPath   string
 	loginPathAt time.Time
+
+	// moves is each piko started again on the program now in use once
+	// nothing runs in it (program.go), by its name.
+	movesMu sync.Mutex
+	moves   map[string]*move
 }
 
 type cachedRelease struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"debug/buildinfo"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -58,6 +59,9 @@ type Program struct {
 	// CanChange: this Studio is one person's and PW_CLI does not name the
 	// program, so Settings may change it.
 	CanChange bool `json:"canChange"`
+	// CanRestart: a running piko may be started again from here (a Studio
+	// of one person, PW_CLI set or not).
+	CanRestart bool `json:"canRestart"`
 	// Source is how the pw in use was found: env, chosen, path, common or
 	// none (platform's sources).
 	Source string `json:"source"`
@@ -88,6 +92,12 @@ type Running struct {
 	Version string `json:"version,omitempty"`
 	// Differs: it runs another program than the one in use.
 	Differs bool `json:"differs,omitempty"`
+	// Moving: the Studio starts it again on the program in use once
+	// nothing runs in it; Turns is what runs in it now. MoveError is why
+	// the last start again did not happen.
+	Moving    bool   `json:"moving,omitempty"`
+	Turns     int    `json:"turns,omitempty"`
+	MoveError string `json:"moveError,omitempty"`
 }
 
 // places is where pw is looked for: platform's, or the test's.
@@ -104,8 +114,11 @@ func (m *Module) places() cliPlaces {
 // canChange is whether a person may change the program here: a Studio of
 // one person, with no PW_CLI.
 func (m *Module) canChange() bool {
-	return (m.A == nil || !m.A.Cfg.AuthEnabled()) && m.Getenv("PW_CLI") == ""
+	return m.onePerson() && m.Getenv("PW_CLI") == ""
 }
+
+// onePerson is a Studio with no sign-in: one person's.
+func (m *Module) onePerson() bool { return m.A == nil || !m.A.Cfg.AuthEnabled() }
 
 // pikoIn is the piko module a program carries, by its build record, and
 // whether it carries one: tests give their own.
@@ -244,7 +257,7 @@ func (m *Module) checked(path string) PW {
 // looks, each checked, for the dialog.
 func (m *Module) Program(ctx context.Context, all bool) Program {
 	pl := m.places()
-	out := Program{CanChange: m.canChange(), Env: m.Getenv("PW_CLI"), Source: platform.SourceNone}
+	out := Program{CanChange: m.canChange(), CanRestart: m.onePerson(), Env: m.Getenv("PW_CLI"), Source: platform.SourceNone}
 	if pl == nil {
 		return out
 	}
@@ -340,9 +353,141 @@ func (m *Module) running(ctx context.Context, inUse string) []Running {
 		case want != "" && st.Version != "":
 			r.Differs = strings.TrimPrefix(st.Version, "v") != strings.TrimPrefix(want, "v")
 		}
+		if mv := m.moveOf(d.Name); mv != nil {
+			r.Moving, r.Turns, r.MoveError = mv.waiting, mv.turns, mv.err
+		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// move is one piko being started again on the program in use.
+type move struct {
+	waiting bool
+	turns   int
+	err     string
+}
+
+// moveOf is a copy of what is known of name's move; nil for none.
+func (m *Module) moveOf(name string) *move {
+	m.movesMu.Lock()
+	defer m.movesMu.Unlock()
+	if mv := m.moves[name]; mv != nil {
+		c := *mv
+		return &c
+	}
+	return nil
+}
+
+// moveIdle is how long a piko has had nothing running in it before it is
+// stopped and started again: a turn that just ended is often followed by
+// the next one.
+var moveIdle = 10 * time.Second
+
+// moveWhenIdle starts the piko named again on the program in use, once
+// nothing has run in it for moveIdle: it is stopped (its chats stay saved)
+// and started as the Studio starts it, which is from the pw found. piko
+// does not move by itself to another file: its daemon hands over only when
+// its own file is replaced, as an update does, and a client of another
+// program does not take a running daemon over. It waits up to waitLimit;
+// a second ask while it waits is the same move. False where no piko of
+// that name answers.
+func (m *Module) moveWhenIdle(name string) bool {
+	var d *Daemon
+	for _, x := range m.daemons() {
+		if x.Name == name {
+			d = &x
+			break
+		}
+	}
+	if d == nil {
+		return false
+	}
+	m.movesMu.Lock()
+	if m.moves == nil {
+		m.moves = map[string]*move{}
+	}
+	if mv := m.moves[name]; mv != nil && mv.waiting {
+		m.movesMu.Unlock()
+		return true
+	}
+	m.moves[name] = &move{waiting: true}
+	m.movesMu.Unlock()
+	// The request's context ends with its answer; the wait runs on, so it
+	// takes its own, bounded by waitLimit. d holds clients of the daemons,
+	// which outlive any one request.
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	go func() {
+		defer cancel()
+		err := m.moveDaemonWhenIdle(ctx, *d)
+		m.movesMu.Lock()
+		defer m.movesMu.Unlock()
+		if err != nil {
+			m.moves[name] = &move{err: err.Error()}
+			m.log("piko: not started again on the pw chosen", "daemon", name, "err", err.Error())
+			return
+		}
+		delete(m.moves, name)
+	}()
+	return true
+}
+
+// moveDaemonWhenIdle waits until nothing has run in d for moveIdle, then
+// stops it and starts it again. One that no longer answers is left for the
+// Studio to start when next needed, which is from the program in use.
+func (m *Module) moveDaemonWhenIdle(ctx context.Context, d Daemon) error {
+	idleSince := time.Time{}
+	for {
+		if d.State(ctx) == nil {
+			return nil
+		}
+		n, err := d.Turns(ctx)
+		if err != nil {
+			return err
+		}
+		m.movesMu.Lock()
+		if mv := m.moves[d.Name]; mv != nil {
+			mv.turns = n
+		}
+		m.movesMu.Unlock()
+		switch {
+		case n > 0:
+			idleSince = time.Time{}
+		case idleSince.IsZero():
+			idleSince = time.Now()
+		case time.Since(idleSince) >= moveIdle:
+			// Looked at once more just before the stop: a turn begun
+			// meanwhile is left to end first.
+			if n, err := d.Turns(ctx); err != nil || n > 0 {
+				idleSince = time.Time{}
+				break
+			}
+			if err := d.Stop(ctx); err != nil {
+				return errors.New("it did not stop (" + err.Error() + ")")
+			}
+			if err := d.Start(ctx); err != nil {
+				return errors.New("it did not start again (" + err.Error() + ")")
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("what runs in it did not end within 12 hours; it moves when it is started again")
+		case <-time.After(waitEvery / 5):
+		}
+	}
+}
+
+// moveOwn starts again, once idle, each of the Studio's own pikos that
+// runs another program than the one in use. The account's piko is shared
+// with the person's terminal, so it moves only when they ask (Start it
+// again).
+func (m *Module) moveOwn(ctx context.Context, inUse string) {
+	for _, r := range m.running(ctx, inUse) {
+		if r.Differs && !r.Shared {
+			m.moveWhenIdle(r.Name)
+		}
+	}
 }
 
 // programBody is PUT /api/piko/program and POST /api/piko/program/check.
@@ -412,6 +557,33 @@ func (m *Module) programRoutes(mux *http.ServeMux) {
 		}
 		if _, _, err := pl.ChooseCLI(path); err != nil {
 			apierr.JSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+			return
+		}
+		if now, _ := pl.FindCLI(); now != "" {
+			m.moveOwn(r.Context(), now)
+		}
+		apierr.JSON(w, http.StatusOK, m.Program(r.Context(), false))
+	})
+	// Start it again: the piko named is started again on the program in
+	// use once nothing runs in it.
+	mux.HandleFunc("POST /api/piko/program/restart", func(w http.ResponseWriter, r *http.Request) {
+		if m.otherSite(r) {
+			apierr.JSON(w, http.StatusForbidden, map[string]string{"error": "A page of another site cannot start piko again."})
+			return
+		}
+		if !m.onePerson() {
+			apierr.JSON(w, http.StatusConflict, map[string]string{"error": "piko is started again from here only on a Studio of one person."})
+			return
+		}
+		var b struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&b); err != nil || b.Name == "" {
+			apierr.JSON(w, http.StatusBadRequest, map[string]string{"error": `Send {"name": "piko"}.`})
+			return
+		}
+		if !m.moveWhenIdle(b.Name) {
+			apierr.JSON(w, http.StatusNotFound, map[string]string{"error": b.Name + " is not running."})
 			return
 		}
 		apierr.JSON(w, http.StatusOK, m.Program(r.Context(), false))

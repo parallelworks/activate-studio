@@ -89,6 +89,32 @@ func (b *Bridge) ChooseFolder(start, message, prompt string) (string, error) {
 	})
 }
 
+// ChooseFile opens the system file chooser at start, for one program or
+// file of any name (a pw built from source is often not called pw). It
+// returns the file chosen, or "" when the person cancels. In the self test
+// it answers "" without opening a dialog.
+func (b *Bridge) ChooseFile(start, message string) (string, error) {
+	if t := b.app.test; t != nil {
+		t.note("chooseFile", map[string]any{"start": start, "message": message})
+		return "", nil
+	}
+	if strings.HasPrefix(start, "~") {
+		if home, err := os.UserHomeDir(); err == nil {
+			start = filepath.Join(home, strings.TrimPrefix(start, "~"))
+		}
+	}
+	title := message
+	if title == "" {
+		title = "Choose a file."
+	}
+	defer holdFocus(b.app.cfg.FocusGuard, func(string) {})()
+	return wruntime.OpenFileDialog(b.app.ctx, wruntime.OpenDialogOptions{
+		DefaultDirectory: start,
+		Title:            title,
+		ShowHiddenFiles:  true,
+	})
+}
+
 // ChooseUpload asks for a folder and lists the files under it, with an id
 // for the page to have each sent by. Nothing when the person cancels.
 func (b *Bridge) ChooseUpload(message string) ([]DroppedFile, error) {

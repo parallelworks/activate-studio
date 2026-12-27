@@ -4434,6 +4434,24 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .piko-settings code, .piko-settings p { overflow-wrap: anywhere; }
 .piko-settings > p, .piko-path-state p { margin: 6px 0; }
 .piko-path-state { margin: 6px 0; }
+/* Which pw the Studio runs piko from (PwProgram: Settings, piko and Accounts). */
+.pw-program { margin: 6px 0 10px; }
+.pw-program code { overflow-wrap: anywhere; }
+.pw-program-row { display: flex; align-items: flex-start; gap: 6px 12px; flex-wrap: wrap; }
+.pw-program-label { font-weight: 600; min-width: 5rem; }
+.pw-program-what { flex: 1 1 18rem; min-width: 0; }
+.pw-program-what .muted { font-size: 12px; margin-top: 2px; }
+.pw-program > p, .pw-program-running { margin: 6px 0; font-size: 12px; }
+.pw-program-running { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pw-program-usual { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pw-program-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
+.pw-program-option { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--theme-border); cursor: pointer; }
+.pw-program-option code { overflow-wrap: anywhere; }
+.pw-program-option .block { display: block; font-size: 12px; margin-top: 2px; }
+.pw-program-option.refused { cursor: default; opacity: 0.75; }
+.pw-program-inuse { font-size: 11px; margin-left: 6px; color: var(--pw-accent, inherit); }
+.pw-program-other { display: block; font-weight: 600; font-size: 13px; margin: 8px 0 4px; }
+.pw-program .small, .pw-program-other + .key-row + .small { font-size: 12px; }
 .piko-entry { container-type: inline-size; }
 .piko-entry h3 { margin: 14px 0 4px; font-size: 13px; }
 .piko-give h3 { margin: 14px 0 4px; font-size: 13px; }
