@@ -158,7 +158,7 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 	reg := libraries.Of(a)
 	var out []LibraryLoc
 	for _, l := range reg.List(a.Settings.Effective().KbLabel, libViewer(v)) {
-		x := LibraryLoc{ID: l.ID, Label: l.Label, Indexed: l.Primary || l.Caps.Index, Reindexed: l.Primary, Refresh: libraryRefresh(l)}
+		x := LibraryLoc{ID: l.ID, Label: l.Label, Indexed: l.Primary || l.Caps.Index, Reindexed: l.Primary || l.Local, Refresh: libraryRefresh(l)}
 		by := AccessNone
 		switch {
 		case l.SourceRoot != "":
@@ -320,7 +320,9 @@ func sshOnly(site string) string {
 // connected as it is, when it is rebuilt where it is built.
 func libraryRefresh(l libraries.Library) string {
 	switch {
-	case l.Primary:
+	case l.Primary, l.Local:
+		// A library built here that the person writes in follows each
+		// change by itself, as the main library does.
 		return ""
 	case l.Space || l.Mine:
 		return "when Studio builds it again, shortly after the transfer ends"
@@ -362,6 +364,11 @@ func touched(paths []string) ([]string, bool) {
 
 func (k kbIndex) Landed(ctx context.Context, libID string, files []string) {
 	m := k.module()
+	if m != nil && libID != libraries.PrimaryID && kb.LocalLanded != nil {
+		// A library built here that the person writes in follows by itself.
+		kb.LocalLanded(libID, files)
+		return
+	}
 	if m == nil || libID != libraries.PrimaryID {
 		return
 	}
@@ -373,6 +380,10 @@ func (k kbIndex) Landed(ctx context.Context, libID string, files []string) {
 
 func (k kbIndex) Removed(ctx context.Context, libID string, files, dirs []string) {
 	m := k.module()
+	if m != nil && libID != libraries.PrimaryID && kb.LocalLanded != nil {
+		kb.LocalLanded(libID, append(append([]string{}, files...), dirs...))
+		return
+	}
 	if m == nil || libID != libraries.PrimaryID {
 		return
 	}

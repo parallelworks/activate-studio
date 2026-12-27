@@ -1025,6 +1025,9 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 		l.CacheRoot = d.Build.CacheRoot
 		l.Meaning, l.Depth = r.o.Settings.Meaning(d.ID), r.o.Settings.Depth(d.ID)
 	}
+	if l.WriteChoice = r.writeChoice(d, pinned); l.WriteChoice != nil && l.WriteChoice.On && l.WriteChoice.Why == "" {
+		l.Writable, l.Local = true, true
+	}
 	return l
 }
 
@@ -1392,7 +1395,8 @@ func (r *Registry) AddBuilt(def Def) (Library, error) {
 	if err := r.CheckNewID(def.ID); err != nil {
 		return Library{}, err
 	}
-	d := Def{ID: def.ID, Label: truncRunes(def.Label, 60), IndexRoot: abs(def.IndexRoot), Build: def.Build, CopyOf: def.CopyOf, Bucket: def.Bucket}
+	d := Def{ID: def.ID, Label: truncRunes(def.Label, 60), IndexRoot: abs(def.IndexRoot), Build: def.Build, CopyOf: def.CopyOf, Bucket: def.Bucket,
+		Write: def.Write && def.Build != nil && def.CopyOf == nil && def.Bucket == nil}
 	if def.SourceRoot != nil && *def.SourceRoot != "" {
 		d.SourceRoot = ptr(abs(*def.SourceRoot))
 	}

@@ -26,6 +26,36 @@ type Files struct {
 	// FoldersOn is whether the shared library follows its folders'
 	// permissions, or it is not known whether it does; nil for neither.
 	FoldersOn func() bool
+	// Lib is the library these write in, by its id, and Cache its
+	// extracted text: "" for the main library and its own cache. Set for a
+	// library built here that is written here (LocalFiles).
+	Lib, Cache string
+}
+
+// libID is the library's id, as links name it.
+func (f *Files) libID() string {
+	if f.Lib == "" {
+		return PrimaryID
+	}
+	return f.Lib
+}
+
+// stateKey is the library as what is kept for it is named: "" for the main
+// library (Renderings).
+func (f *Files) stateKey() string { return f.Lib }
+
+func (f *Files) extractCache() string {
+	if f.Cache != "" {
+		return f.Cache
+	}
+	return f.Roots.ExtractCache()
+}
+
+func (f *Files) extractPath(rel string) string {
+	if f.Cache != "" {
+		return filepath.Join(f.Cache, ExtractRel(rel))
+	}
+	return f.Roots.ExtractPath(rel)
 }
 
 // reach is nil, or the refusal where ctx may not reach the shared library
@@ -153,21 +183,21 @@ func (f *Files) moveCaches(from, to string, st os.FileInfo) {
 		os.Rename(a, b)
 	}
 	if st.IsDir() {
-		mv(filepath.Join(f.Roots.ExtractCache(), from), filepath.Join(f.Roots.ExtractCache(), to))
+		mv(filepath.Join(f.extractCache(), from), filepath.Join(f.extractCache(), to))
 		for _, kind := range renderingKinds {
-			mv(f.Roots.rendering("", kind, from), f.Roots.rendering("", kind, to))
+			mv(f.Roots.rendering(f.stateKey(), kind, from), f.Roots.rendering(f.stateKey(), kind, to))
 		}
 		return
 	}
 	if !st.Mode().IsRegular() {
 		return
 	}
-	mv(f.Roots.ExtractPath(from), f.Roots.ExtractPath(to))
-	ff, fp := f.Previews.PreviewPaths(from)
-	tf, tp := f.Previews.PreviewPaths(to)
+	mv(f.extractPath(from), f.extractPath(to))
+	ff, fp := f.Previews.PreviewPathsIn(f.stateKey(), from)
+	tf, tp := f.Previews.PreviewPathsIn(f.stateKey(), to)
 	mv(ff, tf)
 	mv(fp, tp)
-	mv(f.Roots.ModelCachePath("", from), f.Roots.ModelCachePath("", to))
+	mv(f.Roots.ModelCachePath(f.stateKey(), from), f.Roots.ModelCachePath(f.stateKey(), to))
 }
 
 func skipReason(err error) string { return errMessage(err) }
@@ -262,7 +292,7 @@ func (f *Files) moveOne(cleaned, dest string, out *Outcome) error {
 		return err
 	}
 	f.moveCaches(cleaned, target, st)
-	f.Links.Moved("", PrimaryID, cleaned, target)
+	f.Links.Moved("", f.libID(), cleaned, target)
 	out.Moved = append(out.Moved, Moved{cleaned, target})
 	out.touch(cleaned)
 	out.touch(target)
@@ -323,7 +353,7 @@ func (f *Files) Rename(ctx context.Context, rel, nameRaw string) (*Outcome, erro
 		return nil, err
 	}
 	f.moveCaches(cleaned, target, st)
-	f.Links.Moved("", PrimaryID, cleaned, target)
+	f.Links.Moved("", f.libID(), cleaned, target)
 	out.Moved = append(out.Moved, Moved{cleaned, target})
 	if parent != "" {
 		out.Roots = append(out.Roots, strings.SplitN(parent, "/", 2)[0])
@@ -582,14 +612,14 @@ func (f *Files) deleteOne(cleaned string) (string, error) {
 		return errMessage(err), err
 	}
 	f.dropCaches(cleaned)
-	f.Links.Deleted("", PrimaryID, cleaned)
+	f.Links.Deleted("", f.libID(), cleaned)
 	return "", nil
 }
 
 func (f *Files) dropCaches(rel string) {
-	f.Roots.DropExtract(rel)
-	f.Previews.RemovePreview(rel)
-	os.Remove(f.Roots.ModelCachePath("", rel))
+	os.Remove(f.extractPath(rel))
+	f.Previews.RemovePreviewIn(f.stateKey(), rel)
+	os.Remove(f.Roots.ModelCachePath(f.stateKey(), rel))
 }
 
 // DeleteDir is DELETE /api/kb/dir's removal: the subtree, its caches and
@@ -601,9 +631,13 @@ func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
 	if err := f.change(abs, os.RemoveAll); err != nil {
 		return err
 	}
-	f.Links.Deleted("", PrimaryID, trimSlashes(cleaned))
-	os.RemoveAll(filepath.Join(f.Roots.IndexBase, "extract", cleaned))
-	f.Roots.RemoveFolderRenderings(cleaned)
+	f.Links.Deleted("", f.libID(), trimSlashes(cleaned))
+	if f.Cache != "" {
+		os.RemoveAll(filepath.Join(f.Cache, cleaned))
+	} else {
+		os.RemoveAll(filepath.Join(f.Roots.IndexBase, "extract", cleaned))
+	}
+	f.Roots.RemoveFolderRenderingsIn(f.stateKey(), cleaned)
 	os.RemoveAll(filepath.Join(f.Roots.GufiIndex, cleaned))
 	f.Indexer.Changed(ctx, "dbList", "context")
 	return nil
@@ -619,6 +653,6 @@ func (f *Files) DeleteFile(ctx context.Context, rel, abs string) error {
 		return err
 	}
 	f.dropCaches(rel)
-	f.Links.Deleted("", PrimaryID, trimSlashes(rel))
+	f.Links.Deleted("", f.libID(), trimSlashes(rel))
 	return nil
 }

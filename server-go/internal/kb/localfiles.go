@@ -1,0 +1,470 @@
+package kb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
+)
+
+// A library the Studio builds of a folder on this computer is read only,
+// unless, on a Studio nobody signs in to, the person chose Read and write
+// for it (libraries.WriteChoice). Then the Library writes its files here,
+// as the main library's are written, through the same Files with the
+// library's own folder, index and caches (Local, LocalFiles): never over
+// something there, a copy named only once whole, a write the stop waits
+// for. Its index follows each write by itself (LocalFollow).
+
+// LocalAllowed says whether a library may be written here at all: a
+// Studio nobody signs in to. nil, and none may be.
+var LocalAllowed func() bool
+
+// LocalFollow asks the index of lib, and of every other library here that
+// holds the same files, to follow a write at rels (paths in lib), soon and
+// joined with the writes about it. nil in the tests that do not index.
+var LocalFollow func(lib Library, rels []string)
+
+// MainFollowed is told the top-level folders of the main library, and
+// whether its own files, that its index re-indexes after a write, so the
+// other indexes here that hold them follow too. nil, and none do.
+var MainFollowed func(rels []string, top bool)
+
+// LocalLanded is told the files a transfer wrote in, or removed from, a
+// library other than the main one (by id), for such a library's index.
+var LocalLanded func(id string, rels []string)
+
+// followingIndexer is the main library's Indexer, which tells
+// MainFollowed what it re-indexes after a write.
+type followingIndexer struct{ Indexer }
+
+func (f followingIndexer) IndexDir(ctx context.Context, rel string) (int64, error) {
+	ms, err := f.Indexer.IndexDir(ctx, rel)
+	if MainFollowed != nil {
+		MainFollowed([]string{rel}, false)
+	}
+	return ms, err
+}
+
+func (f followingIndexer) IndexRootDB(ctx context.Context) (int64, error) {
+	ms, err := f.Indexer.IndexRootDB(ctx)
+	if MainFollowed != nil {
+		MainFollowed(nil, true)
+	}
+	return ms, err
+}
+
+// LocalFiles is the SpaceFS (and Copier, and TextFS) of such a library;
+// set by the module.
+var LocalFiles interface {
+	SpaceFS
+	Copier
+	TextFS
+}
+
+type localFiles struct{ m *Module }
+
+// files is the Files that writes in lib, or why it may not.
+func (l localFiles) files(lib Library) (*Files, error) {
+	if !lib.Local || lib.SourceRoot == "" || lib.Elsewhere() || LocalAllowed == nil || !LocalAllowed() {
+		return nil, Error(403, "%s is read only", lib.Label)
+	}
+	m := l.m
+	roots := m.Roots
+	roots.KBRoot, roots.GufiIndex = lib.SourceRoot, lib.IndexRoot
+	return &Files{Roots: roots, Previews: m.Previews, Indexer: NoIndexer{}, Links: m.Links, Lib: lib.ID, Cache: lib.CacheRoot}, nil
+}
+
+// abs is rel in lib's folder, refused where a write there would reach an
+// app's own store.
+func (l localFiles) abs(f *Files, rel string) (string, error) {
+	abs, err := f.abs(rel)
+	if err != nil {
+		return "", err
+	}
+	if why := appstore.Store(abs); why != "" {
+		return "", Error(403, "%s", why)
+	}
+	return abs, nil
+}
+
+// keep refuses a rename, move or delete of rel where appstore.Keep does.
+func (l localFiles) keep(f *Files, rel string) error {
+	abs, err := f.abs(rel)
+	if err != nil {
+		return err
+	}
+	if why := appstore.Keep(abs); why != "" {
+		return Error(403, "%s", why)
+	}
+	return nil
+}
+
+func (l localFiles) List(r *http.Request, lib Library, rel string) ([]Entry, error) {
+	f, err := l.files(lib)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.abs(rel); err != nil {
+		return nil, err
+	}
+	return ListDir(trimSlashes(rel), f.Roots.KBRoot, false)
+}
+
+func (l localFiles) Mkdir(r *http.Request, lib Library, rel string) error {
+	f, err := l.files(lib)
+	if err != nil {
+		return err
+	}
+	if _, err := l.abs(f, rel); err != nil {
+		return err
+	}
+	_, _, err = f.TargetDir(r.Context(), rel)
+	return err
+}
+
+func (l localFiles) Put(r *http.Request, lib Library, rel string, src io.Reader, max int64) error {
+	f, err := l.files(lib)
+	if err != nil {
+		return err
+	}
+	dest, err := l.abs(f, rel)
+	if err != nil {
+		return err
+	}
+	if _, _, err := f.TargetDir(r.Context(), trimSlashes(path.Dir("/"+rel))); err != nil {
+		return err
+	}
+	if st, err := os.Lstat(dest); err == nil && st.IsDir() {
+		return Error(409, "%s is already there and is a folder", rel)
+	}
+	rewrote := f.rewriting(rel, dest)
+	err = f.change(dest, func(p string) error { return saveLimited(p, src, max, false) })
+	if errors.Is(err, errInternal) && strings.Contains(err.Error(), "too large") {
+		return Error(413, "%s is larger than the most a file added here may be", path.Base(rel))
+	}
+	if err != nil {
+		return err
+	}
+	rewrote()
+	return nil
+}
+
+// partsDir is dir, a place StartParts made in lib's folder, or a refusal.
+func (l localFiles) partsDir(f *Files, dir string) (string, error) {
+	dir = filepath.Clean(dir)
+	rel, err := filepath.Rel(f.Roots.KBRoot, dir)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || !strings.HasPrefix(filepath.Base(dir), partsPrefix) {
+		return "", Error(400, "not a place for the parts of a file")
+	}
+	return dir, nil
+}
+
+func (l localFiles) StartParts(r *http.Request, lib Library, rel string, size, need int64) (string, error) {
+	f, err := l.files(lib)
+	if err != nil {
+		return "", err
+	}
+	dest, err := l.abs(f, rel)
+	if err != nil {
+		return "", err
+	}
+	if st, err := os.Lstat(dest); err == nil && st.IsDir() {
+		return "", Error(409, "%s is already there and is a folder", rel)
+	}
+	at := filepath.Dir(dest)
+	for !statOK(at) && filepath.Dir(at) != at {
+		at = filepath.Dir(at)
+	}
+	if free, ok := FreeBytes(at); ok && free < need {
+		return "", NoRoom(size, free-(need-size))
+	}
+	if _, _, err := f.TargetDir(r.Context(), trimSlashes(path.Dir("/"+rel))); err != nil {
+		return "", err
+	}
+	var dir string
+	err = f.change(dest, func(p string) error {
+		d, err := os.MkdirTemp(filepath.Dir(p), partsPrefix+"*")
+		if err != nil {
+			return err
+		}
+		data, err := os.OpenFile(filepath.Join(d, "data"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+		if err != nil {
+			os.Remove(d)
+			return err
+		}
+		data.Close()
+		dir = filepath.Join(filepath.Dir(dest), filepath.Base(d))
+		return nil
+	})
+	return dir, err
+}
+
+func (l localFiles) WritePart(r *http.Request, lib Library, dir string, off, n int64, src io.Reader) error {
+	f, err := l.files(lib)
+	if err != nil {
+		return err
+	}
+	if dir, err = l.partsDir(f, dir); err != nil {
+		return err
+	}
+	return f.change(filepath.Join(dir, "data"), func(p string) error {
+		data, err := os.OpenFile(p, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		got, err := io.Copy(io.NewOffsetWriter(data, off), io.LimitReader(src, n))
+		if cerr := data.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil && got != n {
+			err = io.ErrUnexpectedEOF
+		}
+		return err
+	})
+}
+
+func (l localFiles) LandParts(r *http.Request, lib Library, dir, rel string, size int64) error {
+	f, err := l.files(lib)
+	if err != nil {
+		return err
+	}
+	if dir, err = l.partsDir(f, dir); err != nil {
+		return err
+	}
+	dest, err := l.abs(f, rel)
+	if err != nil {
+		return err
+	}
+	data := filepath.Join(dir, "data")
+	st, err := os.Lstat(data)
+	if err != nil {
+		return err
+	}
+	if st.Size() != size {
+		return fmt.Errorf("the file has %d bytes of %d", st.Size(), size)
+	}
+	if st, err := os.Lstat(dest); err == nil && st.IsDir() {
+		return Error(409, "%s is already there and is a folder", rel)
+	}
+	rewrote := f.rewriting(rel, dest)
+	if err := f.rename(data, dest); err != nil {
+		return err
+	}
+	rewrote()
+	f.change(dir, os.Remove)
+	return nil
+}
+
+func (l localFiles) DropParts(r *http.Request, lib Library, dir string) error {
+	f, err := l.files(lib)
+	if err != nil {
+		return err
+	}
+	if dir, err = l.partsDir(f, dir); err != nil {
+		return err
+	}
+	if err := f.change(dir, os.RemoveAll); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (l localFiles) Rename(r *http.Request, lib Library, rel, name string) (string, error) {
+	f, err := l.files(lib)
+	if err != nil {
+		return "", err
+	}
+	if err := l.keep(f, rel); err != nil {
+		return "", err
+	}
+	o, err := f.Rename(r.Context(), rel, name)
+	if err != nil {
+		return "", err
+	}
+	if len(o.Moved) == 0 {
+		if len(o.Skipped) > 0 {
+			return "", Error(409, "%s", o.Skipped[0].Reason)
+		}
+		return "", Error(409, "%s was not renamed", path.Base(rel))
+	}
+	return o.Moved[0].To, nil
+}
+
+func (l localFiles) Move(r *http.Request, lib Library, rels []string, dest string) ([]Moved, []Skipped, error) {
+	f, err := l.files(lib)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := l.abs(f, dest); err != nil {
+		return nil, nil, err
+	}
+	var go_ []string
+	var skipped []Skipped
+	for _, rel := range rels {
+		if err := l.keep(f, rel); err != nil {
+			skipped = append(skipped, Skipped{trimSlashes(rel), errMessage(err)})
+			continue
+		}
+		go_ = append(go_, rel)
+	}
+	if len(go_) == 0 {
+		return nil, skipped, nil
+	}
+	o, err := f.Move(r.Context(), go_, dest, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Where each went, which the caller, naming only the folder, cannot.
+	l.Changed(r, lib, movedPaths(o.Moved, true))
+	return o.Moved, append(skipped, o.Skipped...), nil
+}
+
+func (l localFiles) Copy(r *http.Request, lib Library, rels []string, dest string) ([]Moved, []Skipped, error) {
+	f, err := l.files(lib)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := l.abs(f, dest); err != nil {
+		return nil, nil, err
+	}
+	o, err := f.Copy(r.Context(), rels, dest, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	l.Changed(r, lib, movedPaths(o.Moved, false))
+	return o.Moved, o.Skipped, nil
+}
+
+// movedPaths is where each item went, and where it was when from says so.
+func movedPaths(ms []Moved, from bool) []string {
+	out := make([]string, 0, 2*len(ms))
+	for _, m := range ms {
+		out = append(out, m.To)
+		if from {
+			out = append(out, m.From)
+		}
+	}
+	return out
+}
+
+func (l localFiles) Delete(r *http.Request, lib Library, rels []string) ([]string, []Skipped, error) {
+	f, err := l.files(lib)
+	if err != nil {
+		return nil, nil, err
+	}
+	deleted := []string{}
+	var skipped []Skipped
+	for _, rel := range rels {
+		cleaned := trimSlashes(rel)
+		if err := l.keep(f, cleaned); err != nil {
+			skipped = append(skipped, Skipped{cleaned, errMessage(err)})
+			continue
+		}
+		abs, link, err := f.linkOr(cleaned)
+		if err != nil {
+			skipped = append(skipped, Skipped{cleaned, errMessage(err)})
+			continue
+		}
+		if st, err := os.Lstat(abs); err == nil && st.IsDir() && !link && !protected(cleaned) {
+			if err := f.DeleteDir(r.Context(), cleaned, abs); err != nil {
+				skipped = append(skipped, Skipped{cleaned, errMessage(err)})
+				continue
+			}
+			deleted = append(deleted, cleaned)
+			continue
+		}
+		d, err := f.DeletePaths(r.Context(), []string{cleaned}, nil)
+		if err != nil {
+			return deleted, skipped, err
+		}
+		deleted = append(deleted, d.Deleted...)
+		skipped = append(skipped, d.Skipped...)
+	}
+	return deleted, skipped, nil
+}
+
+func (l localFiles) Changed(r *http.Request, lib Library, rels []string) {
+	if LocalFollow != nil && lib.Local {
+		LocalFollow(lib, rels)
+	}
+}
+
+func (l localFiles) Get(r *http.Request, lib Library, rel string, max int64) ([]byte, error) {
+	f, err := l.files(lib)
+	if err != nil {
+		return nil, err
+	}
+	abs, err := f.abs(rel)
+	if err != nil {
+		return nil, err
+	}
+	st, err := os.Lstat(abs)
+	switch {
+	case missing(err):
+		return nil, Error(404, "no such file")
+	case err != nil:
+		return nil, err
+	case !st.Mode().IsRegular():
+		return nil, Error(409, "%s is not a plain file", path.Base(rel))
+	case st.Size() > max:
+		return nil, Error(413, "%s is too large", path.Base(rel))
+	}
+	file, err := reach.Open(f.Roots.KBRoot, abs)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	b, err := io.ReadAll(io.LimitReader(file, max+1))
+	if err == nil && int64(len(b)) > max {
+		return nil, Error(413, "%s is too large", path.Base(rel))
+	}
+	return b, err
+}
+
+func (l localFiles) OpenText(r *http.Request, lib Library, rel string, max int) ([]byte, error) {
+	f, err := l.files(lib)
+	if err != nil {
+		return nil, err
+	}
+	return readLocalText(f.Roots.KBRoot, rel)
+}
+
+func (l localFiles) CreateText(r *http.Request, lib Library, rel string, data []byte) error {
+	f, err := l.files(lib)
+	if err != nil {
+		return err
+	}
+	if _, err := l.abs(f, rel); err != nil {
+		return err
+	}
+	if err := f.reach(r.Context()); err != nil {
+		return err
+	}
+	return createLocalText(f.Roots.KBRoot, rel, data)
+}
+
+func (l localFiles) SaveText(r *http.Request, lib Library, rel string, data []byte, base string) error {
+	f, err := l.files(lib)
+	if err != nil {
+		return err
+	}
+	abs, err := l.abs(f, rel)
+	if err != nil {
+		return err
+	}
+	rewrote := f.rewriting(rel, abs)
+	if err := saveLocalText(f.Roots.KBRoot, rel, data, base); err != nil {
+		return err
+	}
+	rewrote()
+	return nil
+}

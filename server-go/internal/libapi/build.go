@@ -72,6 +72,9 @@ type builds struct {
 	// unreadSaid, under mu: the wait for a file that cannot be read last
 	// logged for each library (unreadWaits).
 	unreadSaid map[string]string
+	// followers joins the writes to each library here into runs of its
+	// sync (followWrite).
+	followers follower
 }
 
 func newBuilds(s *Service) *builds {
@@ -489,7 +492,11 @@ func (s *Service) buildCheck(w http.ResponseWriter, r *http.Request) error {
 		Choices    []folderChoice `json:"choices"`
 		SourceRoot string         `json:"sourceRoot"`
 		IndexDir   *string        `json:"indexDir"`
-	}{c.OK, c.Steps, c.Create, c.Sudo, c.Choices, c.SourceRoot, dir})
+		// Overlap: the libraries here the folder is in, holds, or is.
+		Overlap []overlap `json:"overlap"`
+		// Write is whether the folder can be Read and write, and why not.
+		Write writeCheck `json:"write"`
+	}{c.OK, c.Steps, c.Create, c.Sudo, c.Choices, c.SourceRoot, dir, s.overlaps(c.SourceRoot), s.checkWrite(c.SourceRoot, slices.Contains(c.Create, c.SourceRoot))})
 	return nil
 }
 
@@ -540,6 +547,19 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 	if err := checkLeaveOut(body); err != nil {
 		return err
 	}
+	write := false
+	if body.Has("write") {
+		on, ok := body.Get("write").(bool)
+		if !ok {
+			return apierr.New(400, "write: true or false")
+		}
+		if on {
+			if wc := s.checkWrite(c.SourceRoot, slices.Contains(c.Create, c.SourceRoot)); !wc.Offered {
+				return apierr.New(409, "%s", wc.Why)
+			}
+		}
+		write = on
+	}
 	for _, d := range c.Sudo {
 		if err := userlibs.SudoMakeHere(r.Context(), d); err != nil {
 			return err
@@ -556,7 +576,7 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 		label = filepath.Base(src)
 	}
 	if _, err := s.Reg.AddBuilt(libraries.Def{
-		ID: c.ID, Label: label, IndexRoot: filepath.Join(c.IndexDir, filepath.Base(src)), SourceRoot: &src,
+		ID: c.ID, Label: label, IndexRoot: filepath.Join(c.IndexDir, filepath.Base(src)), SourceRoot: &src, Write: write,
 		Build: &libraries.LocalBuild{IndexDir: c.IndexDir, CacheRoot: filepath.Join(s.Reg.BuiltLibraryDir(c.ID), "extract"), Managed: c.Managed, State: "building"},
 	}); err != nil {
 		return err
@@ -1454,7 +1474,12 @@ func (b *builds) applyDepthChange(w *index.LibraryWork, d *libraries.Def, ch *in
 // the index of a folder that is gone is removed; then a change of depth
 // since the last build or sync is applied over the whole library.
 // Returns what changed.
-func (b *builds) sync(id string) ([]string, error) {
+func (b *builds) sync(id string) ([]string, error) { return b.syncIn(id, nil) }
+
+// syncIn is sync, of the folders rg names alone when it names some and a
+// sync has recorded the library before: what a write here touched
+// (follow). Everything else is taken as the last sync left it.
+func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 	unlock := b.lock(id)
 	defer unlock()
 	d := b.s.Reg.AddedDef(id)
@@ -1473,11 +1498,17 @@ func (b *builds) sync(id string) ([]string, error) {
 	depth := b.pendingDepthChange(id, s)
 	// An index from before the provenance line was dropped: cleaned in place once.
 	tidy := index.TextCleanNeeded(d.IndexRoot)
-	sc := b.scan(id, *d.SourceRoot)
-	index.OpenIndex(d.IndexRoot, sc.Locked)
-	scan := stateOf(sc)
 	saved := b.loadState(id)
 	ct := index.LoadCtimes(b.stateFile(id))
+	partial := rg != nil && saved != nil && ct.Recorded() && depth == nil && !tidy
+	var sc index.Scan
+	if partial {
+		sc = b.scanRegion(id, *d.SourceRoot, *saved, ct, *rg)
+	} else {
+		sc = b.scan(id, *d.SourceRoot)
+	}
+	index.OpenIndex(d.IndexRoot, sc.Locked)
+	scan := stateOf(sc)
 	moved := func(rel string) bool { return saved != nil && ct.Moved(sc, rel) }
 	before := scan.clone()
 	if saved != nil {
@@ -1547,7 +1578,17 @@ func (b *builds) sync(id string) ([]string, error) {
 		index.RmTree(filepath.Join(d.IndexRoot, rel))
 		done = append(done, rel+" (removed)")
 	}
-	for _, st := range index.MergeSyncSteps(steps, sc) {
+	merged := steps
+	if partial {
+		// The folders a write touched: what they hold is known, the rest's
+		// size is not, so each is indexed as it is.
+		for i := range merged {
+			merged[i].Covers = []string{merged[i].Rel}
+		}
+	} else {
+		merged = index.MergeSyncSteps(steps, sc)
+	}
+	for _, st := range merged {
 		rel := st.Rel
 		var err error
 		if st.Alone {
@@ -1617,7 +1658,12 @@ func (b *builds) sync(id string) ([]string, error) {
 			}
 		}
 	}
-	c, _ := b.settle(d, nil)
+	var c counts
+	if partial {
+		c = b.settleWrite(d)
+	} else {
+		c, _ = b.settle(d, nil)
+	}
 	b.settleDenied(id)
 	var errMsg *string
 	if len(failed) > 0 {
@@ -1705,7 +1751,7 @@ func (s *Service) localIndexing(lib kb.Library) (kb.LocalIndex, bool) {
 	b.mu.Lock()
 	kicked := b.kicks[lib.ID] != nil
 	b.mu.Unlock()
-	busy := kicked || b.jobOf(lib.ID) != nil || d.Build.State == "building" || d.Build.State == "updating"
+	busy := kicked || b.jobOf(lib.ID) != nil || d.Build.State == "building" || d.Build.State == "updating" || b.following(lib.ID)
 	return kb.LocalIndex{Busy: busy, SyncEvery: every, CatchUp: "rebuild"}, true
 }
 

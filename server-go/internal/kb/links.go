@@ -659,7 +659,7 @@ func (m *Module) lookIndex(r *http.Request, lib Library, rel string) (LinkStat, 
 // Studio writes it anew, and answers what to call after: a link made for
 // the file goes on to the file that took its place.
 func (f *Files) rewriting(rel, abs string) func() {
-	p := links.Place{Lib: PrimaryID, Rel: trimSlashes(filepath.ToSlash(rel))}
+	p := links.Place{Lib: f.libID(), Rel: trimSlashes(filepath.ToSlash(rel))}
 	if !f.Links.At(p) {
 		return func() {}
 	}
