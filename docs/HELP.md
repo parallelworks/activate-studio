@@ -863,7 +863,7 @@ Subscriptions through ACTIVATE, models an organization shares, and the rest of e
 - folders shared with you, with who shared them and whether you may write there;
 - for administrators, files the Studio keeps that it could not read.
 
-Each opens where it is dealt with. **Dismiss** takes one off until something else happens there.<!-- ai --> Assistant, Code and Agents in the sidebar count from the same list: amber where something waits on you, blue where there is only something to read.<!-- /ai --> Where people sign in, each person sees their own.
+Each opens where it is dealt with. **Dismiss** takes one off until something else happens there.<!-- ai --> Assistant, Code and Agents in the sidebar count what waits on you in amber, show the spinning ring while something works there, and a blue dot for what ended unseen; hover for which.<!-- /ai --> Where people sign in, each person sees their own.
 
 ### The status panel
 

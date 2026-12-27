@@ -243,7 +243,9 @@ describe('the menu', () => {
     answer = { ...answer, items: [WAITING, REPLY, FLEET, DONE], sessions: [session({ status: 'awaiting_approval' })] }
     const { container } = render(<App />)
     const nav = container.querySelector('.sidenav') as HTMLElement
-    expect(await within(nav).findByTestId('nav-chat-waiting')).toHaveTextContent('2 need you')
+    expect(await within(nav).findByTestId('nav-chat-waiting')).toHaveTextContent('1 needs you')
+    // The end of delegated work is new on Code, where it opens.
+    expect(within(nav).getByTestId('nav-code-new')).toHaveTextContent('Finished: Draft the report')
     expect(within(nav).getByTestId('nav-code-waiting')).toHaveTextContent('1 waiting for you')
     expect(within(nav).getByTestId('nav-agents-waiting')).toHaveTextContent('1 waiting for you')
     // At the sidebar's foot, and in the phone's bar.
@@ -647,5 +649,74 @@ describe('a chat in the list', () => {
       expect(marks()).toEqual([])
       expect(screen.queryByRole('button', { name: /^Search conversations/ })).toBeNull()
     })
+  })
+})
+
+describe('what is working, in the menu', () => {
+  const nav = (c: HTMLElement) => c.querySelector('.sidenav') as HTMLElement
+  const mark = (c: HTMLElement, id: string) => within(nav(c)).queryByTestId(`nav-${id}-mark`)
+
+  it('marks Assistant at once from the page\'s own reply, names it after one read, and turns to the new reply dot until the chat is opened', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { container } = render(<App />)
+    await tick(1000)
+    expect(mark(container, 'chat')).toBeNull()
+    sent.length = 0
+    // The reply starts: the mark is on before any read answers.
+    answer = { ...answer, chats: { bbbbbbbb: { working: true, title: 'Weather' } } }
+    act(() => setReplying('bbbbbbbb', true))
+    expect(within(nav(container)).getByTestId('nav-chat-running')).toHaveTextContent('Working: Untitled chat')
+    // One read soon after brings its title; nothing else is read.
+    await tick(1000)
+    expect(asked('/api/notices')).toHaveLength(1)
+    expect(within(nav(container)).getByTestId('nav-chat-running')).toHaveTextContent('Working: Weather')
+    expect(mark(container, 'chat')).toHaveAttribute('title', 'Working: Weather')
+    expect(within(nav(container)).queryByTestId('nav-chat-new')).toBeNull()
+    // It ends while the person is elsewhere: the new reply dot.
+    answer = { ...answer, chats: { bbbbbbbb: { unread: 'reply', title: 'Weather' } } }
+    act(() => setReplying('bbbbbbbb', false))
+    // Off at once: the read from before the end said it was working.
+    expect(within(nav(container)).queryByTestId('nav-chat-running')).toBeNull()
+    await tick(1000)
+    expect(within(nav(container)).getByTestId('nav-chat-new')).toHaveTextContent('New reply: Weather')
+    // Opened, it is seen.
+    answer = { ...answer, chats: {} }
+    act(() => setFrontChat('bbbbbbbb'))
+    expect(mark(container, 'chat')).toBeNull()
+  })
+
+  it('counts from two, names three and how many more, with the count of what waits first', async () => {
+    const titles = ['One', 'Two', 'Three', 'Four', 'Five']
+    answer = {
+      ...answer, items: [WAITING],
+      chats: { ...Object.fromEntries(titles.map((t, i) => [`c${i}`, { working: true, title: t }])), aaaaaaaa: { waiting: true, session: 's1', title: 'Budget' } },
+    }
+    const { container } = render(<App />)
+    const running = await within(nav(container)).findByTestId('nav-chat-running')
+    expect(running).toHaveTextContent('5Working: One, Two, Three and 2 more')
+    const m = mark(container, 'chat')!
+    expect(m.firstElementChild).toHaveAttribute('data-testid', 'nav-chat-waiting')
+    expect(m).toHaveAttribute('title', '1 needs you\nWorking: One, Two, Three and 2 more')
+    // Folded, the count shows alone and the rest stays in its words.
+    expect(m).toHaveClass('nav-work-counted')
+    // One alone has no number.
+    answer = { ...answer, items: [], chats: { c0: { working: true, title: 'One' } } }
+    act(() => refreshNotices())
+    await waitFor(() => expect(within(nav(container)).getByTestId('nav-chat-running')).toHaveTextContent(/^Working: One$/))
+  })
+
+  it('marks Code for piko sessions running that are not a chat\'s, and Agents for standing agents in a wake-up', async () => {
+    answer = {
+      ...answer,
+      chats: { aaaaaaaa: { session: 's1', working: true, title: 'Budget' } },
+      sessions: [session({ status: 'running' }), session({ id: 's2', name: '', autoName: 'Fix the build', status: 'running' }), session({ id: 's3', status: 'idle' })],
+      agents: [{ id: 'a1', name: 'Reporter' }],
+    }
+    const { container } = render(<App />)
+    expect(await within(nav(container)).findByTestId('nav-code-running')).toHaveTextContent(/^Working: Fix the build$/)
+    expect(within(nav(container)).getByTestId('nav-agents-running')).toHaveTextContent('Working: Reporter')
+    expect(within(nav(container)).getByTestId('nav-chat-running')).toHaveTextContent('Working: Budget')
+    expect(asked('/api/code-page/sessions')).toEqual([])
+    expect(asked('/api/notices')).toHaveLength(1)
   })
 })

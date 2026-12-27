@@ -1,5 +1,5 @@
 import { ReactElement, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
-import { CountBadge, IconButton, SearchInput, StatusDot } from '@parallelworks/ui'
+import { CountBadge, IconButton, RunStatusIcon, SearchInput, StatusDot } from '@parallelworks/ui'
 import { TerminalIcon } from '@parallelworks/ui/icons'
 import { buildOpenHash, parseOpenHash } from './nav'
 import { currentLibrary, linkTarget, setLibrary, settleLibraries } from './api'
@@ -23,7 +23,7 @@ import { reloadOntoNewest } from './shellWorker'
 import { WorkflowsView } from './views/WorkflowsView'
 import { CodePage } from './code/CodePage'
 import { useCodeWaiting } from './code/waiting'
-import { countFor, setTransfersShown, useNotices, useNoticesRead } from './notices'
+import { type EntryMark, entryMark, setTransfersShown, someOf, useNotices, useNoticesRead } from './notices'
 import { NoticesView } from './views/NoticesView'
 import { AgentsView } from './views/AgentsView'
 import { HelpView } from './views/HelpView'
@@ -636,13 +636,15 @@ export default function App() {
   const framedBySelf = (() => { try { return window.parent !== window && window.parent.location.origin === window.location.origin } catch { return false } })()
   if (embedKind || framedBySelf) return <UnknownEmbed kind={embedKind ?? 'page'} />
 
-  // A menu entry's mark: what there needs the person (notices.ts).
+  // A menu entry's mark: what there needs the person, and on Assistant,
+  // Code and Agents what is working there or ended unseen (notices.ts).
   const navMark = (id: ViewId): ReactElement | null => {
     if (id === 'transfers') return <TransferMark summary={xferSummary} />
-    const of = id === 'code' ? codeWaiting : id === 'notices' ? notices.items.length : id === 'chat' || id === 'agents' ? countFor(notices, id) : 0
+    if (id === 'chat' || id === 'code' || id === 'agents') return <WorkMark id={id} mark={entryMark(notices, id, codeWaiting ?? 0)} />
+    const of = id === 'notices' ? notices.items.length : 0
     if (!of) return null
-    const waits = notices.items.some(i => i.what === 'waiting' && (id === 'notices' || i.nav.includes(id)))
-    return <CountMark id={id} count={of} waiting={waits} said={id === 'code' || id === 'agents' ? `${of} waiting for you` : `${of} ${of === 1 ? 'needs' : 'need'} you`} />
+    const waits = notices.items.some(i => i.what === 'waiting')
+    return <CountMark id={id} count={of} waiting={waits} said={`${of} ${of === 1 ? 'needs' : 'need'} you`} />
   }
 
   return (
@@ -885,6 +887,43 @@ function CountMark({ id, count, waiting, said }: { id: string; count: number; wa
     <span className="nav-xfer-mark" title={said} data-testid={`nav-${id}-waiting`}>
       <CountBadge count={count} max={99} size="sm" variant={waiting ? 'warning' : 'info'} />
       <span className="sr-only">{said}</span>
+    </span>
+  )
+}
+
+/** The mark of Assistant, Code or Agents: the count of what waits on the
+ *  person first, as the other entries have it; then the running mark the
+ *  chat list gives a working chat, with how many from two on; then its "new
+ *  reply" dot for what ended unseen. Hover and a screen reader say which, by
+ *  name. Folded, or in the phone's bar, the count alone shows beside the
+ *  icon where there is one, and the rest is in its words. */
+function WorkMark({ id, mark }: { id: 'chat' | 'code' | 'agents'; mark: EntryMark }) {
+  const { waiting, running, ended } = mark
+  if (!waiting && !running.length && !ended.length) return null
+  const said = waiting ? (id === 'chat' ? `${waiting} ${waiting === 1 ? 'needs' : 'need'} you` : `${waiting} waiting for you`) : ''
+  const work = running.length ? `Working: ${someOf(running)}` : ''
+  const news = ended.map(e => `${e.words}: ${someOf(e.titles)}`)
+  return (
+    <span className={`nav-xfer-mark nav-work-mark${waiting ? ' nav-work-counted' : ''}`} title={[said, work, ...news].filter(Boolean).join('\n')} data-testid={`nav-${id}-mark`}>
+      {waiting > 0 && (
+        <span data-testid={`nav-${id}-waiting`}>
+          <CountBadge count={waiting} max={99} size="sm" variant="warning" />
+          <span className="sr-only">{said}</span>
+        </span>
+      )}
+      {running.length > 0 && (
+        <span className="nav-run-mark" data-testid={`nav-${id}-running`}>
+          <RunStatusIcon status="running" label="" />
+          {running.length > 1 && <span className="nav-run-count" aria-hidden="true">{running.length > 99 ? '99+' : running.length}</span>}
+          <span className="sr-only">{work}</span>
+        </span>
+      )}
+      {ended.length > 0 && (
+        <span className="nav-new-mark" data-testid={`nav-${id}-new`}>
+          <StatusDot variant="info" size={6} />
+          <span className="sr-only">{news.join('. ')}</span>
+        </span>
+      )}
     </span>
   )
 }
