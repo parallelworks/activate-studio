@@ -274,12 +274,45 @@ func (m *Module) keepQueued(r *http.Request, convID, msgID string) {
 // after the reply, and one it did not send (it was closed or reloaded
 // first) goes into the chat as a message not sent, after the turn. After
 // Stop none is kept: the page that stopped the reply keeps them queued.
+//
+// Ended by the server's stop (stopreplies.go), no page sends them after
+// it: those it refused, and those still in the chat's queue, are kept as
+// messages not sent as the reply ends, with no moment for a page.
 func (m *Module) keepRefusedSteers(r *http.Request, convID, msgID string) {
 	left := m.Conv.TakeRefusedSteers(convID)
+	if stopOf(r.Context()) != nil {
+		m.keepAtStop(r, convID, msgID, append(left, m.Conv.TakeSteers(convID)...))
+		return
+	}
 	if len(left) == 0 || errors.Is(r.Context().Err(), context.Canceled) {
 		return
 	}
 	m.keepSteers(r, convID, "", msgID, left, true)
+}
+
+// keepAtStop keeps steers as messages not sent after msgID's turn at once,
+// as settleQueued does after the page's moment: the server is stopping.
+func (m *Module) keepAtStop(r *http.Request, convID, msgID string, left []conversations.Steer) {
+	c := m.Conv.Get(convID)
+	if c == nil {
+		return
+	}
+	session := noSession
+	if c.PWCode != nil && c.PWCode.Session != "" {
+		session = c.PWCode.Session
+	}
+	owner := ""
+	if u := user(r); u != nil {
+		owner = u.Username
+	}
+	for _, q := range left {
+		if strings.TrimSpace(q.Text) == "" {
+			continue
+		}
+		id := m.Conv.SteerUnsent(convID, conversations.PikoSteer{Session: session, Note: queuedNote + q.ID, After: msgID,
+			At: m.Conv.Now(), Text: q.Text, Owner: owner, Queued: true})
+		m.A.Log.Info("a message that waited for a reply the Studio's stop ended is kept as not sent", "conversation", convID, "message", id)
+	}
 }
 
 // keepSteers keeps steers that waited for a reply (in turn, after the

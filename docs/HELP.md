@@ -277,6 +277,7 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 - Thinking and tool calls fold to one line each; click one to open it.
 - A message you send meanwhile steers the reply, which takes it in at its next step.
 - Escape or **Stop** stops the reply.
+- Closing the Studio while it writes keeps what the reply has so far, with a line under it; send a message to have it go on. A message it had not begun to answer is kept as not sent, with **Send again**.
 - Ctrl+F (⌘F on a Mac) finds text in the conversation.
 
 ### In an answer

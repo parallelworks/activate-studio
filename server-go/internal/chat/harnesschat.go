@@ -516,6 +516,8 @@ type harnessTurn struct {
 	// stopped it.
 	why     string
 	stopped bool
+	// ended: the server's stop ended it (stopreplies.go).
+	ended *studioStop
 }
 
 func (t *harnessTurn) handle(ev harness.Event) {
@@ -591,6 +593,7 @@ func (t *harnessTurn) failed(ctx context.Context, why string) {
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
 		t.stopped = true
+		t.ended = stopOf(ctx)
 	case ctx.Err() != nil:
 		t.why = "it ran past " + replyLimit.String()
 	case t.why == "":
@@ -721,12 +724,16 @@ func (t *harnessTurn) finish(made []harness.File) {
 	}
 	took := float64(time.Since(t.started).Milliseconds())
 	reason := "stop"
+	content := t.content.String()
 	if t.stopped {
 		reason = "stopped"
 	}
+	if t.stopped && t.ended != nil {
+		reason, content = t.ended.reason(), withNotice(content, t.ended)
+	}
 	id := harnessReplyPrefix + strconv.FormatInt(time.Now().UnixMilli(), 10)
 	m.Conv.RecordAssistantTurn(t.convID, conversations.Message{
-		ID: id, Role: "assistant", Content: sp(t.content.String()), ParentID: t.parent, Timestamp: nowISO(),
+		ID: id, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),
 		Model: sp(shown), HasModel: true, Reasoning: t.reasoning.String(), ReasoningDuration: &took, Parts: t.parts, FinishReason: reason,
 	})
 	m.Conv.UpdateHarness(t.convID, t.info.ID, func(l *conversations.HarnessLink) {
@@ -735,7 +742,7 @@ func (t *harnessTurn) finish(made []harness.File) {
 			l.LastMessage = id
 		}
 	})
-	t.res.event("done", reqbody.O("content", t.content.String(), "finishReason", reason, "model", shown, "messageId", id))
+	t.res.event("done", reqbody.O("content", content, "finishReason", reason, "model", shown, "messageId", id))
 	t.res.end()
 }
 

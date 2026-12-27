@@ -431,6 +431,8 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.Convs.Register(mux, h)
 	m.chatSaveRoutes(h)
 	m.liveRoutes(h)
+	// The replies still running are stored at the stop (stopreplies.go).
+	m.A.OnStopWait("chat replies", m.cutReplies, m.waitReplies)
 	m.pwcodeRoutes(h)
 	m.harnessRoutes(h)
 	m.pwcodeContinueRoutes(h)
