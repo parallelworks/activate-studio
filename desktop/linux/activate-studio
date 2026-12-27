@@ -173,12 +173,15 @@ exit 1' _ "$1" >/dev/null 2>&1
 # (setsid, from util-linux), which outlives this script and the browser, and
 # ignores hangups (nohup). A background job of this script leads no process
 # group, so setsid runs it in place and $! is the run loop's own process.
+# It does not get the launch's lock (fd 9, browser_mode): the server and a
+# pw daemon it starts would hold it, and a daemon left after --stop would
+# keep the next launch waiting for it.
 start_detached() {
   local port="$1" p
   if command -v setsid >/dev/null 2>&1; then
-    STUDIO_RUN_PORT="$port" nohup setsid /bin/bash "$TREE/studio-run.sh" "$DATA" </dev/null >>"$DATA/logs/background.log" 2>&1 &
+    STUDIO_RUN_PORT="$port" nohup setsid /bin/bash "$TREE/studio-run.sh" "$DATA" </dev/null >>"$DATA/logs/background.log" 2>&1 9>&- &
   else
-    STUDIO_RUN_PORT="$port" nohup /bin/bash "$TREE/studio-run.sh" "$DATA" </dev/null >>"$DATA/logs/background.log" 2>&1 &
+    STUDIO_RUN_PORT="$port" nohup /bin/bash "$TREE/studio-run.sh" "$DATA" </dev/null >>"$DATA/logs/background.log" 2>&1 9>&- &
   fi
   p=$!
   disown "$p" 2>/dev/null || true
@@ -244,6 +247,9 @@ browser_mode() {
       port="$(choose_port)"
       start_detached "$port"
     fi
+    # The server is started (run/server.pid), which a second launch now
+    # finds; the browser opened below must not keep the lock either.
+    exec 9>&-
   fi
   url="http://127.0.0.1:$port/"
   while ! up "$port"; do
