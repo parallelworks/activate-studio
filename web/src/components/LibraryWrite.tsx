@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { SegmentedControl, toast } from '@parallelworks/ui'
 import { api, type SettingsLibrary } from '../api'
 import { errText } from './PrimaryFolder'
+import { READ_ONLY_FOLDER } from '../libraryWords'
 
 /**
  * A library card's Access, for a library built here of a folder on this
@@ -31,7 +32,7 @@ export function LibraryWriteChoice({ library, onSaved }: { library: SettingsLibr
         options={[{ value: 'read', label: 'Read only' }, { value: 'write', label: 'Read and write' }]} />
       <div className="muted">{choice.on
         ? 'Files in the folder can be added, changed and deleted here, as the account the Studio runs as.'
-        : 'Its files are searched and opened here, and never changed.'}</div>
+        : READ_ONLY_FOLDER}</div>
     </div>
   )
 }

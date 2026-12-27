@@ -16,6 +16,7 @@ import { LeaveOutFields, leaveOutBody, NO_LEAVE_OUT, type LeaveOutAsked } from '
 import { CreateConfirm, intoView, makeLabel, postJson, type CheckStep } from './LibraryFormParts'
 import { LibraryImport } from './LibraryImport'
 import { useFolderSuggestions, type FolderSuggestion } from './LocalLibraryForm'
+import { READ_ONLY_FOLDER } from '../libraryWords'
 import { NeedsActivate } from './NeedsActivate'
 import { PwBucketForm } from './PwBucketForm'
 import { PlatformSignInPanel } from './PlatformSignInPanel'
@@ -219,7 +220,7 @@ function AddHelp({ options, clusters }: { options: AddOptions; clusters: boolean
       {options.buildHere && <p><b>This computer</b> is read with the account the Studio runs as, and written as it where you choose <b>Read and write</b>. The index follows the folder as it changes.{options.home ? ` To read it as your own account instead, choose ${options.home}.` : ''}</p>}
       {remote && <p><b>A remote computer</b> is read as you, with {[...(clusters ? ['your ACTIVATE sign-in (or the API key you added under Settings, Accounts)'] : []), ...(options.ssh ? ['your own ssh keys, agent and ~/.ssh/config'] : [])].join(', or ')}. The index stays there, in your ~/.activate-studio. The Library writes there as you where your account may.</p>}
       <p><b>Index depth</b> says what search covers. Search by meaning is the slowest part and runs last: names are searchable first, then words.</p>
-      {offeredConnect(options) && <p><b>An existing index</b> is one GUFI made already. It is searched as it is, and never written to.</p>}
+      {offeredConnect(options) && <p><b>An existing index</b> is one GUFI made already. It is searched as it is, and the Studio changes neither it nor its files itself. piko can change files in its folder when you start it there and allow it, and Transfers can copy files to one on a remote computer, where your account can write.</p>}
       {options.buckets && <p><b>An ACTIVATE bucket</b> is one you can read on the platform. It is listed and read with your own ACTIVATE sign-in, with no rclone and no keys to enter: searched by name, size and time, from its listing, and an object is read only when you open it.</p>}
       {options.bucket && <p><b>{options.buckets ? 'Another bucket' : 'A bucket'}</b> is of an rclone remote set up on this computer: any S3 compatible store, AWS or on premises. It is searched by name, size and time, from its listing, and an object is read only when you open it.</p>}
       {options.copy && <p>A host that takes SFTP only, or a cloud drive: <a href="#view=transfers">Transfers</a> keeps a local copy of a folder there and indexes it.</p>}
@@ -621,7 +622,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
             {writeOffer && (
               <Field label="Access" layout="inline" size="sm" group description={!writeOffer.offered
                 ? <span data-testid="add-library-write-why">{writeOffer.why}</span>
-                : write ? 'Files can be added, changed and deleted here, as the account the Studio runs as.' : 'Its files are searched and opened here, and never changed.'}>
+                : write ? 'Files can be added, changed and deleted here, as the account the Studio runs as.' : READ_ONLY_FOLDER}>
                 <div className="lib-review-row">
                   {writeOffer.offered
                     ? <SegmentedControl size="sm" label="Access" value={write ? 'write' : 'read'} onValueChange={v => { holdHeight(); setWrite(v === 'write') }}

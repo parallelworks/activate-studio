@@ -84,7 +84,7 @@ describe('Add a library, a folder on this computer', () => {
     const calls = stub()
     await show()
     fireEvent.click(option('Read only'))
-    expect(screen.getByText(/searched and opened here, and never changed/)).toBeInTheDocument()
+    expect(screen.getByText(/The Studio does not change them; piko can, when you start it in this folder and allow it\./)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Index' }))
     await waitFor(() => expect(built(calls)).toBeTruthy())
     expect(built(calls)!.body).toMatchObject({ write: false })
