@@ -350,3 +350,63 @@ func TestAtTheSessionsEndAWindowWithNothingToFollowGoesAtOnce(t *testing.T) {
 		t.Fatalf("waited %v", d)
 	}
 }
+
+// A sign-out the person cancels on Windows' own screen after the background
+// server stopped its server. A window not asked yet shows that the
+// background server was stopped, with Try Again, which starts it again. A
+// window that was asked, and still runs a while after, follows a background
+// server again on its own.
+func TestASignOutCancelledAfterTheBackgroundServerStopped(t *testing.T) {
+	t.Run("window not asked", func(t *testing.T) {
+		shortRuntimeDir(t)
+		data := t.TempDir()
+		sock := hostSocketPath(data)
+		w := newWindow(t, data, "/app/s.exe", func() {
+			f := startFakeHost(t, sock, "/app/s.exe")
+			f.h.event(ServerEvent{Kind: "ready", Port: 4181, Reason: "launch"})
+			go func() { time.Sleep(200 * time.Millisecond); f.run.Stop() }()
+		})
+		w.next("ready")
+		if e := w.next("failed"); !strings.Contains(e.Message, "background server was stopped") {
+			t.Fatalf("failed %+v", e)
+		}
+		if n := len(w.starts); n != 1 {
+			t.Fatalf("started %d times before Try Again", n)
+		}
+		w.h.Retry()
+		w.next("ready")
+		if n := len(w.starts); n != 2 {
+			t.Fatalf("Try Again started it %d times", n-1)
+		}
+	})
+	t.Run("window asked", func(t *testing.T) {
+		old := sessionResume
+		sessionResume = 300 * time.Millisecond
+		t.Cleanup(func() { sessionResume = old })
+		shortRuntimeDir(t)
+		data := t.TempDir()
+		sock := hostSocketPath(data)
+		hosts := make(chan *fakeHost, 4)
+		w := newWindow(t, data, "/app/s.exe", func() {
+			f := startFakeHost(t, sock, "/app/s.exe")
+			f.h.event(ServerEvent{Kind: "ready", Port: 4181, Reason: "launch"})
+			hosts <- f
+		})
+		w.next("ready")
+		f := <-hosts
+		done := make(chan struct{})
+		go func() { w.h.endSession(); close(done) }()
+		time.Sleep(100 * time.Millisecond)
+		f.run.Stop()
+		<-done
+		if e := w.next("ready"); e.Reason != "launch" {
+			t.Fatalf("ready %+v", e)
+		}
+		if n := len(w.starts); n != 2 {
+			t.Fatalf("started %d times", n)
+		}
+		if w.h.isEnding() {
+			t.Fatal("still ending")
+		}
+	})
+}

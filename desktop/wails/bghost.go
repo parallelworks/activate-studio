@@ -392,8 +392,10 @@ type hostServer struct {
 	// first. ending: the session is ending (endSession).
 	left   chan struct{}
 	ending bool
-	wake   chan string
-	done   chan struct{}
+	// running: Run's loop runs (endSession starts it again).
+	running bool
+	wake    chan string
+	done    chan struct{}
 }
 
 func newHostServer(dataDir, exe string, start func() error, wait func(int, time.Duration) bool, events func(ServerEvent)) *hostServer {
@@ -424,7 +426,28 @@ func (h *hostServer) endSession() {
 	case <-left:
 	case <-time.After(sessionEndLimit):
 	}
+	// Windows may end this process once the handler returns, but the
+	// session can still go on: a person who presses Cancel on the screen
+	// that names the apps keeping Windows from signing out stays signed
+	// in, with the background server's server already stopped. A window
+	// still running sessionResume later follows a background server again,
+	// starting it where it is gone.
+	go func() {
+		time.Sleep(sessionResume)
+		h.mu.Lock()
+		resume := h.ending && !h.stopped
+		h.ending = false
+		again := resume && !h.running
+		h.mu.Unlock()
+		if again {
+			go h.Run()
+		}
+	}()
 }
+
+// sessionResume: how long after its session's end a window that is still
+// running goes back to following the background server.
+var sessionResume = 10 * time.Second
 
 // dial connects to the background server and reads its hello.
 func (h *hostServer) dial() (net.Conn, *bufio.Reader, hostMsg, error) {
@@ -541,6 +564,14 @@ func drain(c net.Conn, timeout time.Duration) {
 // Studio answers, since the start page is showing whatever the server was
 // doing when the window attached.
 func (h *hostServer) Run() {
+	h.mu.Lock()
+	h.running = true
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		h.running = false
+		h.mu.Unlock()
+	}()
 	launching := true
 	reason := ""
 	for {
