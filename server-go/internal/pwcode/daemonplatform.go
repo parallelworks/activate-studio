@@ -186,6 +186,9 @@ func (s *Service) allowed(ctx context.Context, at daemonAt, st *jsonv.Object) er
 	defer seen.mu.Unlock()
 	seen.unread, seen.lost = false, nil
 	host := platform.NormalPlatformHost(jsonv.Str(jsonv.Path(st, "platformHost")))
+	if host == "" && at.own {
+		host = s.ownKeyHost(st)
+	}
 	if host == "" {
 		host = s.daemonHost(ctx, at, st, seen)
 		// Its status names its platform only where that serves a newer pw.

@@ -2,10 +2,13 @@ package chat
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 )
 
 // No key in the Studio, and pw signed in only to another platform: the
@@ -30,4 +33,18 @@ func TestPikoSaysWherePwIsSignedInWhenItStartsNothingHere(t *testing.T) {
 	if b, _ := json.Marshal(policy); !strings.Contains(string(b), said) || policy["stopped"] != nil {
 		t.Errorf("policy: %s", b)
 	}
+	// An earlier chat's session, read for its menu and for its transcript:
+	// the ordinary refusal, with its status and the same reason.
+	conv := m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Site: "local", Session: "s-1", Workspace: dir, Model: "stand/model-a"}).ID
+	if code, out, _ := send(t, http.MethodGet, base+"/api/chat/pwcode/"+conv, ""); code != http.StatusConflict || !strings.Contains(jsonText(out), said) {
+		t.Errorf("the menu's read: %d %v", code, out)
+	}
+	if code, out, _ := send(t, http.MethodGet, base+"/api/code/machines/"+directMachine+"/sessions/s-1/transcript", ""); code != http.StatusConflict || !strings.Contains(jsonText(out), said) {
+		t.Errorf("the transcript: %d %v", code, out)
+	}
+}
+
+func jsonText(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }

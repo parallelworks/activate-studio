@@ -1321,6 +1321,10 @@ func apiStatus(err error) int {
 // Studio's machine not reached is said in the words a chat says it in
 // (unreachedWords), never by the socket's error, which goes to the log.
 func (m *Module) writeErr(w http.ResponseWriter, err error) error {
+	// No piko started on this computer, and why: refused, not unanswered.
+	if why := pwcode.NotStartedWhy(err); why != "" {
+		return writeProblem(w, http.StatusConflict, why)
+	}
 	if site, ok := unreached(err); ok && site == "" && pwssh.Of(err) == nil {
 		m.A.Log.Warn("piko: piko did not answer", "err", err.Error())
 		return writeProblem(w, http.StatusBadGateway, m.unreachedWords("", err))

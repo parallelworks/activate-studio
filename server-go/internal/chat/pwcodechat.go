@@ -2474,6 +2474,9 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		if pwcode.IsGone(err) {
 			return pwErr(http.StatusServiceUnavailable, pwcode.PikoGone)
 		}
+		if why := pwcode.NotStartedWhy(err); why != "" {
+			return pwErr(http.StatusConflict, why)
+		}
 		if err != nil {
 			return err
 		}

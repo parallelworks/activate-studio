@@ -30,10 +30,12 @@ type ownStandIn struct {
 	state string
 	busy  bool
 	// pid is what its status gives (ownStandInPID for 0).
-	pid   int
-	srv   *http.Server
-	sock  string
-	stops int
+	pid int
+	// noHost: its status names no platform, as pw v8.6.0's does not.
+	noHost bool
+	srv    *http.Server
+	sock   string
+	stops  int
 	// sent: for each message it took, how many stops it had seen then.
 	sent []int
 }
@@ -47,7 +49,11 @@ func (o *ownStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if pid == 0 {
 			pid = ownStandInPID
 		}
-		send(w, 200, map[string]any{"protocolVersion": 2, "version": "v", "pid": pid, "platformHost": studioHost, "busy": o.busy})
+		st := map[string]any{"protocolVersion": 2, "version": "v", "pid": pid, "platformHost": studioHost, "busy": o.busy}
+		if o.noHost {
+			delete(st, "platformHost")
+		}
+		send(w, 200, st)
 	case r.URL.Path == "/v1/shutdown":
 		o.stops++
 		w.WriteHeader(204)
