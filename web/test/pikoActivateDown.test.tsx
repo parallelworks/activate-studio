@@ -5,8 +5,9 @@ import type { BoundSetting } from '@parallelworks/ui/ai'
 // The package's picker is stood in for: it shows the model it is given and
 // the line ACTIVATE's group has in place of its models.
 vi.mock('../src/code/AgentModelControls', () => ({
-  AgentModelControls: ({ model, platform }: { model: BoundSetting; platform?: { error?: { message?: string } | null; models?: unknown[] } }) => (
+  AgentModelControls: ({ model, platform, onPanelChange }: { model: BoundSetting; platform?: { error?: { message?: string } | null; models?: unknown[] }; onPanelChange?: (open: boolean) => void }) => (
     <>
+      <button type="button" data-testid="open-models" onClick={() => onPanelChange?.(true)}>models</button>
       <span data-testid="picked">{model.value ?? 'none'}</span>
       <span data-testid="activate-group">{platform?.error?.message ?? `${platform?.models?.length ?? 0} models`}</span>
     </>
@@ -47,6 +48,23 @@ beforeEach(() => {
   }))
 })
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); clearModelPick(null); document.body.innerHTML = '' })
+
+describe("a new piko chat's model list opened after ACTIVATE's piko stopped answering", () => {
+  it('asks again as it opens, so it says so at that read and lists no ACTIVATE model', async () => {
+    engine = { ...engine, activateWhy: null, onEndpoint: false }
+    render(<ComposerEngineSlot conversationId={null} hasSession={false} />, { container: canvas.appendChild(document.createElement('div')) })
+    await waitFor(() => expect(screen.getByTestId('activate-group')).toHaveTextContent('1 models'))
+    // piko for the account stops answering; the page asks nothing by itself.
+    engine = { ...engine, activateWhy: WHY, onEndpoint: true }
+    const reads = () => vi.mocked(fetch).mock.calls.map(([u]) => String(u)).filter(u => u.startsWith('/api/chat/engine'))
+    const before = reads().length
+    fireEvent.click(screen.getByTestId('open-models'))
+    await waitFor(() => expect(screen.getByTestId('activate-group')).toHaveTextContent(WHY))
+    // One read, which asks afresh, not for the answer kept.
+    expect(reads().slice(before)).toHaveLength(1)
+    expect(new URL(reads().at(-1)!, 'http://studio.example').searchParams.get('check')).toBe('1')
+  })
+})
 
 describe("a new piko chat while ACTIVATE's piko does not answer and the Studio's endpoint does", () => {
   it("keeps the person's model, says why in one line, and a press sets the endpoint's model", async () => {

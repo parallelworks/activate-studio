@@ -33,14 +33,14 @@ type silentFields struct {
 	silentMu   sync.Mutex
 	silentAt   map[place]time.Time
 	rechecking map[place]bool
-	// silenceEnds counts the marks ended (SilenceEnds).
-	silenceEnds atomic.Int64
+	// silenceTurns counts the marks begun and ended (SilenceTurns).
+	silenceTurns atomic.Int64
 }
 
-// SilenceEnds counts the times a daemon on this host kept as silent
-// answered again, so what was kept of it while it was silent can be
-// asked afresh at once.
-func (s *Service) SilenceEnds() int64 { return s.silenceEnds.Load() }
+// SilenceTurns counts the times a daemon on this host came to be kept as
+// silent, and the times one so kept answered again, so what was kept of
+// it before either can be asked afresh at once.
+func (s *Service) SilenceTurns() int64 { return s.silenceTurns.Load() }
 
 // Silent reports whether c, a daemon on this host, is kept as silent now:
 // for Local, the account's daemon or the Studio's own beside it. It asks
@@ -146,6 +146,9 @@ func (s *Service) markSilent(at place) {
 	if s.silentAt == nil {
 		s.silentAt = map[place]time.Time{}
 	}
+	if _, was := s.silentAt[at]; !was {
+		s.silenceTurns.Add(1)
+	}
 	s.silentAt[at] = time.Now()
 }
 
@@ -155,7 +158,7 @@ func (s *Service) answered(at place) {
 	defer s.silentMu.Unlock()
 	if _, ok := s.silentAt[at]; ok {
 		delete(s.silentAt, at)
-		s.silenceEnds.Add(1)
+		s.silenceTurns.Add(1)
 	}
 }
 

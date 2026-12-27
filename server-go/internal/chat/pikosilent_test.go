@@ -94,3 +94,64 @@ func TestWithEveryChatOnTheEndpointTheAccountsDaemonIsNotAsked(t *testing.T) {
 		t.Errorf("the account's daemon was asked %q", after[len(before):])
 	}
 }
+
+// ACTIVATE's piko answered, and that is kept a while. Once a read of the
+// page's finds the account's daemon silent, the next read of the engine
+// says ACTIVATE's models are not available, at once: the answer kept
+// from before the daemon was found silent is not given.
+func TestOnceTheAccountsDaemonIsFoundSilentTheEngineSaysSoAtTheNextRead(t *testing.T) {
+	t.Cleanup(pwcode.TestWaits(1500*time.Millisecond, 3*time.Second))
+	f, e := &fakePW{script: helloTurn}, &fakePW{script: helloTurn, model: labModel}
+	m, base, _ := activateDownBed(t, f, e, nil)
+	m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Site: "local", Session: "s1", Workspace: "/w"})
+	if out := get(t, base+"/api/chat/engine"); out["activateWhy"] != nil || out["pwcode"] != true {
+		t.Fatalf("answering: %v", out)
+	}
+	thaw := freeze(t, f, "")
+	defer thaw()
+	// The chats' sessions, as the page reads them: this read finds it.
+	get(t, base+"/api/code/sessions")
+	if !pwSites().Daemon.Silent(pwSites().Daemon.Local()) {
+		t.Fatal("not kept as silent")
+	}
+	start := time.Now()
+	if out := get(t, base+"/api/chat/engine"); out["activateWhy"] == nil {
+		t.Fatalf("the engine still says ACTIVATE's piko answers: %v", out)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("the engine took %v", took)
+	}
+}
+
+// A model list opened asks the engine afresh (check=1): with ACTIVATE's
+// piko kept as answering a minute and its daemon silent since, nothing
+// having asked it, that read asks it, waits its time to answer, and says
+// ACTIVATE's models are not available. The next such read, the daemon
+// now kept as silent, is answered at once.
+func TestAModelListOpenedAsksTheEngineAfresh(t *testing.T) {
+	t.Cleanup(pwcode.TestWaits(1500*time.Millisecond, 3*time.Second))
+	f, e := &fakePW{script: helloTurn}, &fakePW{script: helloTurn, model: labModel}
+	_, base, _ := activateDownBed(t, f, e, nil)
+	if out := get(t, base+"/api/chat/engine"); out["activateWhy"] != nil || out["pwcode"] != true {
+		t.Fatalf("answering: %v", out)
+	}
+	thaw := freeze(t, f, "")
+	defer thaw()
+	if out := get(t, base+"/api/chat/engine"); out["activateWhy"] != nil {
+		t.Fatalf("a read of the page's own was not given the kept answer: %v", out)
+	}
+	start := time.Now()
+	if out := get(t, base+"/api/chat/engine?check=1"); out["activateWhy"] == nil {
+		t.Fatalf("the list's read was given the kept answer: %v", out)
+	}
+	if took := time.Since(start); took < time.Second {
+		t.Errorf("the list's read took %v: the daemon was not asked", took)
+	}
+	start = time.Now()
+	if out := get(t, base+"/api/chat/engine?check=1"); out["activateWhy"] == nil {
+		t.Fatalf("again: %v", out)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("the next list's read took %v", took)
+	}
+}

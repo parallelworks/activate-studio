@@ -405,10 +405,10 @@ func (m *Module) pwcodeAnswer(ctx context.Context, r *http.Request) pikoAnswer {
 	who := userID(r)
 	cli, ep := m.studioSignedIn(), m.endpointOnlyHere(r)
 	stamp := m.pwStamp()
-	press := pressed(ctx)
+	press, fresh := pressed(ctx), afresh(ctx)
 	for {
 		m.pw.mu.Lock()
-		if a, ok := m.pw.avail[who]; ok && m.pwNowLocked().Sub(a.at) < a.ttl && a.cli == cli && a.ep == ep && a.pw == stamp && !(press && a.why != "") {
+		if a, ok := m.pw.avail[who]; ok && m.pwNowLocked().Sub(a.at) < a.ttl && a.cli == cli && a.ep == ep && a.pw == stamp && !(press && a.why != "") && !fresh {
 			m.pw.mu.Unlock()
 			return pikoAnswer{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy, accountWhy: a.accountWhy}
 		}
@@ -488,6 +488,20 @@ func withPress(ctx context.Context) context.Context {
 // pressed reports whether ctx is a person's press (withPress).
 func pressed(ctx context.Context) bool { return ctx != nil && ctx.Value(pressKey{}) != nil }
 
+type afreshKey struct{}
+
+// withAfresh marks ctx as a read that is not given the answer kept of
+// whether piko answers, even one that it did: a model list opened, which
+// lists ACTIVATE's models as usable only while piko for the account
+// answers. Not a press: piko kept as not answering is not asked again, so
+// such a read is answered at once then.
+func withAfresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, afreshKey{}, true)
+}
+
+// afresh reports whether ctx is such a read (withAfresh).
+func afresh(ctx context.Context) bool { return ctx != nil && ctx.Value(afreshKey{}) != nil }
+
 const (
 	// failKeep is how long what the page asks by itself keeps a failed
 	// start of piko on this computer: one that has piko again shows it
@@ -518,8 +532,8 @@ func keepOfFailure(err error) time.Duration {
 // pwStamp is where this computer's pw is and which file it is, so a pw put
 // in place again (an install or update, by the Studio or by hand), gone,
 // or found at another place makes a kept answer stale; so does piko on
-// this computer answering again after it was kept as not answering
-// (pwcode.Service.SilenceEnds). pw is looked for
+// this computer coming to be kept as not answering, or answering again
+// after it was (pwcode.Service.SilenceTurns). pw is looked for
 // afresh each time (FindCLI: a few stats), so one that is back at its
 // place is used again at once, not when a later look finds it.
 func (m *Module) pwStamp() string {
@@ -528,7 +542,7 @@ func (m *Module) pwStamp() string {
 	}
 	silence := ""
 	if s := pwSites(); s != nil && s.Daemon != nil {
-		silence = " " + strconv.FormatInt(s.Daemon.SilenceEnds(), 10)
+		silence = " " + strconv.FormatInt(s.Daemon.SilenceTurns(), 10)
 	}
 	p, _ := m.pf.FindCLI()
 	if p == "" {
@@ -2317,9 +2331,13 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 				c = v
 			}
 		}
-		// ask=1: the piko menu opened, a person's press.
+		// ask=1: the piko menu opened, a person's press. check=1: a model
+		// list opened, which asks whether piko answers afresh (withAfresh).
 		if r.URL.Query().Get("ask") == "1" {
 			r = r.WithContext(withPress(r.Context()))
+		}
+		if r.URL.Query().Get("check") == "1" {
+			r = r.WithContext(withAfresh(r.Context()))
 		}
 		v := m.engineState(r, c, r.URL.Query().Get("last"))
 		def, current, why, down, stalled := v.newChat, v.current, v.why, v.toolsDown, v.stalled
