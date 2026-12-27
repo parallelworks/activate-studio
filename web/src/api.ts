@@ -103,7 +103,7 @@ export interface PublicLibrary {
    *  says). Absent for every other library. */
   writeChoice?: WriteChoice
   /** A library built here of a folder on this computer whose folder is not
-   *  there any more (moved, renamed or deleted outside the Studio): the
+   *  there now (moved, renamed or deleted, or its drive not connected): the
    *  folder. Its sync waits and nothing is written in it until it is put
    *  back or the library is removed. */
   missing?: string

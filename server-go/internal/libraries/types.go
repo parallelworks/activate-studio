@@ -366,8 +366,8 @@ type Library struct {
 	WriteChoice *WriteChoice
 	Local       bool
 	// Missing is the folder of a library built here of a folder on this
-	// computer, where it is not there any more (moved, renamed or deleted
-	// outside the Studio); "" where it is.
+	// computer, where it is not there now (moved, renamed or deleted, or on
+	// a drive that is not connected); "" where it is.
 	Missing string
 	// Space: written as the viewer (their own space, or a folder shared
 	// with them for writing).

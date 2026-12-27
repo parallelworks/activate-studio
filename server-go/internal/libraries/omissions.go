@@ -188,9 +188,9 @@ func (r *Registry) Gap(l Library, words, meaning bool) *Omission {
 	}
 	if l.Missing != "" {
 		if l.Caps.Index {
-			return o("its folder, "+l.Missing+", is not there any more; results are from its last pass", true)
+			return o("its folder, "+l.Missing+", is not there now; results are from its last pass", true)
 		}
-		return o("its folder, "+l.Missing+", is not there any more", false)
+		return o("its folder, "+l.Missing+", is not there now", false)
 	}
 	if root := l.SourceRoot; root != "" && l.Site == "" && RootDenied(root) {
 		if l.Caps.Index {

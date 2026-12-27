@@ -736,7 +736,7 @@ A folder the Studio's account cannot write, or one where an app keeps its own da
 
 A folder that is in a library already, such as the main one, says so before you press **Index**, with **Open in** to go to it there. Its card says so too, and names any folder in it the Studio could not read, as Search does.
 
-If the folder is moved, renamed or deleted outside the Studio, its card, **Details** and **Status** say **Folder not found**, with the folder. Put it back, or remove the library. Until then it is not synced, nothing is written in it, and search finds its files as they were.
+If the folder is moved, renamed or deleted, or its drive is not connected, its card, **Details** and **Status** say **Folder not found**, with the folder. Put it back or connect the drive, or remove the library. Until then it is not synced, nothing is written in it, and search finds its files as they were.
 
 ### An index that is already built
 

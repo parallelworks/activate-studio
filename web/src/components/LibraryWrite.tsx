@@ -13,6 +13,10 @@ export function LibraryWriteChoice({ library, onSaved }: { library: SettingsLibr
   const [saving, setSaving] = useState(false)
   const choice = library.writeChoice
   if (!choice) return null
+  // Its folder not there: the card's own line says why, once.
+  if (library.missing) {
+    return <div className="lib-write" data-testid="library-write-why"><span>Read only</span><div className="muted">Until its folder is back.</div></div>
+  }
   if (choice.why) {
     return <div className="lib-write" data-testid="library-write-why"><span>Read only</span><div className="muted">{choice.why}</div></div>
   }

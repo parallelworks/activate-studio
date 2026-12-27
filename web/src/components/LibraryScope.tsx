@@ -26,7 +26,7 @@ export const libraryAccess = (l: Named) => {
 /** What the card, Details, Status and the switcher say of a library whose
  *  folder on this computer is not there any more (PublicLibrary.missing). */
 export const missingFolderText = (folder: string) =>
-  `Its folder, ${folder}, is not there any more: it was moved, renamed or deleted outside the Studio. Put it back, or remove the library.`
+  `Its folder, ${folder}, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or remove the library.`
 
 /** Why a library of a folder on this computer is read only, where it could
  *  be written (PublicLibrary.writeChoice): that its folder is not there, the

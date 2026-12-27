@@ -535,8 +535,9 @@ func (s *Service) wireLocalWrite() {
 func (b *builds) settleWrite(d *libraries.Def) counts {
 	search.InvalidateDbList()
 	search.InvalidateCounts()
-	// And the counts Status shows (GET /api/kb/stats), kept ten minutes.
-	kb.ForgetCounts()
+	// And the counts Status shows of this library (GET /api/kb/stats), kept
+	// ten minutes; the others' stay.
+	kb.ForgetCounts(d.IndexRoot)
 	var c counts
 	if st, err := b.s.Engine.TreeStats(b.ctx, d.IndexRoot, ""); err == nil {
 		c.files, c.dirs = int64(st.Files), int64(st.Dirs)

@@ -28,6 +28,8 @@ var keptPlaces = map[string]string{
 	"search/details.go:detailsCache.m":             whyReader,
 	"search/topology.go:topoCache.m":               whyReader,
 	"kb/stats.go:statsCache.m":                     whyLocal,
+	"kb/stats.go:statsCache.gens":                  whyState,
+	"kb/stats.go:countsDrops.at":                   whyState,
 	"search/kept.go:keptState.listing":             whyLocal,
 	"search/recent.go:recent.m":                    whyLocal,
 	"search/walk.go:dbCache.dbs":                   whyLocal,

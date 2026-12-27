@@ -11,10 +11,10 @@ import { libraryAccess, readOnlyHint } from '../src/components/LibraryScope'
 // deleted outside the Studio: Details and Status say so, with the folder
 // and what to do, as the card does, never "writable".
 
-const SAID = 'Its folder, /home/u/notes/inner, is not there any more: it was moved, renamed or deleted outside the Studio. Put it back, or remove the library.'
+const SAID = 'Its folder, /home/u/notes/inner, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or remove the library.'
 const caps = { index: true, fullText: true, vectors: false }
 const INNER: PublicLibrary = { id: 'inner', label: 'inner', primary: false, writable: true, pinned: false, source: true, caps, writeChoice: { on: true } }
-const GONE: PublicLibrary = { ...INNER, writable: false, writeChoice: { on: true, why: 'Its folder is not there any more: it was moved, renamed or deleted outside the Studio.' }, missing: '/home/u/notes/inner' }
+const GONE: PublicLibrary = { ...INNER, writable: false, writeChoice: { on: true, why: 'Its folder is not there now: it was moved, renamed or deleted, or its drive is not connected.' }, missing: '/home/u/notes/inner' }
 
 describe('Status', () => {
   it('takes what may be done in a library and whether its folder is there from the live list', () => {
@@ -61,11 +61,12 @@ describe('Details', () => {
   const card = () => screen.getByRole('button', { name: /^Details/ }).closest('section') as HTMLElement
 
   it('says the folder is not found, as the details say now, though the config read before says writable', async () => {
-    answer = details({ id: 'inner', label: 'inner', kind: 'Built from a folder on this computer', site: null, writable: false, missing: '/home/u/notes/inner' })
+    answer = { ...details({ id: 'inner', label: 'inner', kind: 'Built from a folder on this computer', site: null, writable: false, missing: '/home/u/notes/inner' }), folder: '/home/u/notes/inner' }
     render(<StatusPanel view="library" cfg={cfg} />)
     expect(await within(card()).findByTestId('details-missing')).toHaveTextContent(SAID)
     expect(card().textContent).toContain('Built from a folder on this computer, folder not found')
     expect(card().textContent).not.toContain('read only')
+    expect(card().textContent.split('/home/u/notes/inner').length - 1).toBe(1)
   })
   it('a folder there: read and write, and nothing more', async () => {
     // Another library, so the details kept of the one before are not read.

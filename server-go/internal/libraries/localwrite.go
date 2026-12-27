@@ -36,7 +36,7 @@ func LocalWriteOffered(d Def, pinned, authEnabled bool) bool {
 
 // FolderGone is why a library whose folder is not there any more is read
 // only.
-const FolderGone = "Its folder is not there any more: it was moved, renamed or deleted outside the Studio."
+const FolderGone = "Its folder is not there now: it was moved, renamed or deleted, or its drive is not connected."
 
 // Gone: dir is not a folder now, nothing being there, or a file. A folder
 // that cannot be looked at for another reason (permissions) is not gone.

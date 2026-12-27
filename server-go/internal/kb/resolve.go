@@ -329,8 +329,8 @@ func (m *Module) remoteCorpus(ctx context.Context, indexRoot string, args []stri
 		}
 		if person {
 			key := indexRoot + "\x00" + where
-			gen := countsGen.Load()
-			if at, c, ok := m.stats.get(key); ok && time.Since(at) < AsPersonTTL {
+			drop := dropOf(indexRoot)
+			if at, c, ok := m.stats.get(key, indexRoot); ok && time.Since(at) < AsPersonTTL {
 				return c, nil
 			}
 			stdout, err := LibraryResolver.Aggregate(ctx, indexRoot, args)
@@ -338,7 +338,7 @@ func (m *Module) remoteCorpus(ctx context.Context, indexRoot string, args []stri
 				return corpus{}, err
 			}
 			c := parseCorpus(stdout)
-			m.stats.put(key, gen, c)
+			m.stats.put(key, indexRoot, drop, c)
 			return c, nil
 		}
 	}

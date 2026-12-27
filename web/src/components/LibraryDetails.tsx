@@ -165,8 +165,9 @@ export function DetailsBody({ state }: { state: DetailsState }) {
       <div className="details-section details-source">
         <div className="details-label">Library</div>
         <AccessLine library={d.library} />
-        {/* The library by its own folder, as Settings names it, where it has one here; any other by its index. */}
-        {d.folder ? (
+        {/* The library by its own folder, as Settings names it, where it has one here; any other by its index.
+            A folder not there is named in the line above, once. */}
+        {d.library.missing ? null : d.folder ? (
           <div className="details-index">
             <code title={d.folder}>{breakAtSlashes(d.folder)}</code>
             <CopyButton text={d.folder} label="folder path" size="xs" />

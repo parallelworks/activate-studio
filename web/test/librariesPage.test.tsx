@@ -1288,15 +1288,16 @@ describe('a library whose folder or index is gone', () => {
   const READY_HERE = { ...BUILT_HERE, writable: true, writeChoice: { on: true }, build: { ...BUILT_HERE.build, state: 'ready', builtAt: '2026-10-01T00:00:00Z', files: 100, dirs: 3, progress: null } }
 
   it('a folder on this computer that is not there: the folder and what to do, once, and no Rebuild', async () => {
-    const lib = { ...READY_HERE, writable: false, writeChoice: { on: true, why: 'Its folder is not there any more: it was moved, renamed or deleted outside the Studio.' }, missing: '/home/u/papers',
+    const lib = { ...READY_HERE, writable: false, writeChoice: { on: true, why: 'Its folder is not there now: it was moved, renamed or deleted, or its drive is not connected.' }, missing: '/home/u/papers',
       build: { ...READY_HERE.build, error: '/home/u/papers is not a folder any more' } }
     await renderPage(server({ libs: [PRIMARY, lib] }))
     const row = await waitFor(() => rowOf('Papers'))
     expect(within(row).getByText('Folder not found')).toBeInTheDocument()
-    expect(within(row).getByTestId('library-missing')).toHaveTextContent('Its folder, /home/u/papers, is not there any more: it was moved, renamed or deleted outside the Studio. Put it back, or remove the library. Until then it is not synced, and search finds its files as they were.')
+    expect(within(row).getByTestId('library-missing')).toHaveTextContent('Its folder, /home/u/papers, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or remove the library. Until then it is not synced, and search finds its files as they were.')
     expect(row.textContent).not.toContain('is not a folder any more')
     expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeDisabled()
-    expect(row.textContent).toContain('Read only')
+    expect(within(row).getByTestId('library-write-why')).toHaveTextContent('Read onlyUntil its folder is back.')
+    expect(row.textContent.split('is not there now').length - 1).toBe(1)
   })
 
   it('a folder it could not read, as Search says it, and the libraries its folder is in', async () => {
@@ -1312,7 +1313,7 @@ describe('a library whose folder or index is gone', () => {
   })
 
   it('a folder put back since the page loaded: the header reads the listing, and the config is read again', async () => {
-    const gone = { ...READY_HERE, writable: false, missing: '/home/u/papers', writeChoice: { on: true, why: 'Its folder is not there any more: it was moved, renamed or deleted outside the Studio.' } }
+    const gone = { ...READY_HERE, writable: false, missing: '/home/u/papers', writeChoice: { on: true, why: 'Its folder is not there now: it was moved, renamed or deleted, or its drive is not connected.' } }
     const s = server({ libs: [PRIMARY, READY_HERE], cfgLibs: [PRIMARY, gone] })
     await renderPage(s)
     const row = await waitFor(() => rowOf('Papers'))

@@ -604,15 +604,16 @@ library itself, so a library inside the main one says so there too; and
 read ("a folder could not be read (…)", `Registry.DeniedText`), shown as
 "Searched in part: …". The main library's card shows `unreadable` too.
 
-*Its folder not there:* where the folder was moved, renamed or deleted
-outside the Studio, the library carries `missing`, the folder, in the
+*Its folder not there:* where the folder was moved, renamed or deleted,
+or is on a drive or share that is not connected, the library carries `missing`, the folder, in the
 listing, the app's configuration and `GET /api/kb/details`. The card says
 **Folder not found** with the folder and what to do, in place of the
 sync's line, and offers no **Rebuild** (`POST /api/libraries/{id}/rebuild`
 answers 409, since a failed build would leave it failed and no sync would
 run once the folder was back). Details and Status say the same, and
-`writeChoice.why` is "Its folder is not there any more…", so it is read
-only. A sync stops before it looks at the folder and records "… is not a
+`writeChoice.why` is `libraries.FolderGone` ("Its folder is not there
+now…"), so it is read only; the card's Access says only "Read only, until
+its folder is back", since its line says why. A sync stops before it looks at the folder and records "… is not a
 folder any more" (`syncIn`), so nothing is taken for deleted, and search
 finds the files as they were, saying so ("Searched in part"). A copy
 library's folder is the Studio's own and is made again by its next look,
@@ -633,8 +634,9 @@ it.
 *Counts:* the card's count is the one the last build, sync or write
 recorded (`build.files`, from `TreeStats`); Status's is `GET
 /api/kb/stats`, kept ten minutes. Each sync of a library built here, and
-each write it follows, drops what Status kept (`kb.ForgetCounts`), so the
-two agree.
+each write it follows, drops what Status kept for that library alone
+(`kb.ForgetCounts` with its index root), so the two agree and no other
+library is counted again; a count begun before the drop is not kept.
 
 While it builds, the card shows the phase and its counts
 (`build.progress.current`): "Extracting text, 12 of 340 documents",

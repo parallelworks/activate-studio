@@ -137,7 +137,7 @@ func TestTheCardOfAFolderLibrary(t *testing.T) {
 			continue
 		}
 		g := f.s.Reg.Gap(x, true, true)
-		if g == nil || !g.Partial || g.Reason != "its folder, "+src+", is not there any more; results are from its last pass" {
+		if g == nil || !g.Partial || g.Reason != "its folder, "+src+", is not there now; results are from its last pass" {
 			t.Fatalf("what search says: %+v", g)
 		}
 	}

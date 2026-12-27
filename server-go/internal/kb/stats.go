@@ -5,13 +5,13 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
@@ -58,53 +58,88 @@ type statsCache struct {
 		at time.Time
 		c  corpus
 	}
-	// gen is countsGen when m was begun.
-	gen int64
+	// gens is, for each key, its index root's drop (countsDrops) when it
+	// was counted.
+	gens map[string]int64
 }
 
-func (s *statsCache) forget() { s.mu.Lock(); s.m = nil; s.mu.Unlock() }
+func (s *statsCache) forget() { s.mu.Lock(); s.m, s.gens = nil, nil; s.mu.Unlock() }
 
-// countsGen counts ForgetCounts calls.
-var countsGen atomic.Int64
+// countsDrops numbers the ForgetCounts calls, and keeps the last for each
+// index root.
+var countsDrops struct {
+	mu sync.Mutex
+	n  int64
+	at map[string]int64
+}
 
-// ForgetCounts drops the counts Stats keeps for every library: a change to
-// an index made outside this module, such as a sync of a library built
-// here, or a write in one followed by its index (libapi).
-func ForgetCounts() { countsGen.Add(1) }
+// ForgetCounts drops the counts Stats keeps for the index at indexRoot,
+// and only those: a change to it made outside this module, such as a sync
+// of a library built here, or a write in one followed by its index
+// (libapi).
+func ForgetCounts(indexRoot string) {
+	countsDrops.mu.Lock()
+	defer countsDrops.mu.Unlock()
+	if countsDrops.at == nil {
+		countsDrops.at = map[string]int64{}
+	}
+	countsDrops.n++
+	countsDrops.at[rootKey(indexRoot)] = countsDrops.n
+}
 
-// get is what is kept for key, and when; counts kept before the last
-// ForgetCounts are dropped first.
-func (s *statsCache) get(key string) (time.Time, corpus, bool) {
+// rootKey is indexRoot as the drops are kept: absolute, as the registry
+// gives a library's index root.
+func rootKey(indexRoot string) string {
+	if a, err := filepath.Abs(indexRoot); err == nil {
+		return a
+	}
+	return filepath.Clean(indexRoot)
+}
+
+// dropOf is the last ForgetCounts of indexRoot, 0 for none.
+func dropOf(indexRoot string) int64 {
+	countsDrops.mu.Lock()
+	defer countsDrops.mu.Unlock()
+	return countsDrops.at[rootKey(indexRoot)]
+}
+
+// get is what is kept for key, of the index at root, and when; counts
+// kept before root's last ForgetCounts are dropped first.
+func (s *statsCache) get(key, root string) (time.Time, corpus, bool) {
+	drop := dropOf(root)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if g := countsGen.Load(); s.gen != g {
-		s.m, s.gen = nil, g
-	}
 	hit, ok := s.m[key]
+	if ok && s.gens[key] != drop {
+		delete(s.m, key)
+		delete(s.gens, key)
+		return time.Time{}, corpus{}, false
+	}
 	return hit.at, hit.c, ok
 }
 
-// put keeps c for key, unless ForgetCounts ran since gen, read before c
-// was counted.
-func (s *statsCache) put(key string, gen int64, c corpus) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if countsGen.Load() != gen {
+// put keeps c for key, of the index at root, unless root was dropped
+// since drop, read before c was counted.
+func (s *statsCache) put(key, root string, drop int64, c corpus) {
+	if dropOf(root) != drop {
 		return
 	}
-	if s.gen != gen {
-		s.m, s.gen = nil, gen
-	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.m == nil {
 		s.m = map[string]struct {
 			at time.Time
 			c  corpus
 		}{}
 	}
+	if s.gens == nil {
+		s.gens = map[string]int64{}
+	}
 	s.m[key] = struct {
 		at time.Time
 		c  corpus
 	}{time.Now(), c}
+	s.gens[key] = drop
 }
 
 var localThreads = strconv.Itoa(min(max(runtime.NumCPU(), 1), 16))
@@ -175,8 +210,8 @@ func (m *Module) corpusStats(ctx context.Context, indexRoot string) (corpus, err
 	if !config.HasTool(m.Roots.GufiBin, "gufi_query") || !exists(indexRoot) {
 		return corpus{}, nil
 	}
-	gen := countsGen.Load()
-	if at, c, ok := m.stats.get(indexRoot); ok && time.Since(at) < 10*time.Minute {
+	drop := dropOf(indexRoot)
+	if at, c, ok := m.stats.get(indexRoot, indexRoot); ok && time.Since(at) < 10*time.Minute {
 		return c, nil
 	}
 	var c corpus
@@ -188,7 +223,7 @@ func (m *Module) corpusStats(ctx context.Context, indexRoot string) (corpus, err
 			return corpus{}, err
 		}
 	}
-	m.stats.put(indexRoot, gen, c)
+	m.stats.put(indexRoot, indexRoot, drop, c)
 	return c, nil
 }
 
