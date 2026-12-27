@@ -129,7 +129,7 @@ type Module struct {
 	pikoLists pikoListings
 
 	monitorMu sync.Mutex
-	monitor   monitorCache
+	monitors  map[string]monitorCache // by viewerID
 	// siteDefaults' answers per system, ten minutes each (tools.ts siteCache)
 	siteMu    sync.Mutex
 	siteCache map[string]siteCacheEntry
