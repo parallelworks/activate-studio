@@ -207,9 +207,9 @@ type pwAvail struct {
 	// endpoint: the answer is piko's on an endpoint of its own here
 	// (pikoAnswer.endpoint).
 	endpoint bool
-	// activateWhy: pikoAnswer.activateWhy.
-	activateWhy string
-	at          time.Time
+	// activateWhy, accountWhy: pikoAnswer's.
+	activateWhy, accountWhy string
+	at                      time.Time
 	// ttl is how long the answer holds for the page's own reads: a minute;
 	// a failed start 15 seconds, or 5 minutes on a machine reached over pw
 	// ssh (keepOfFailure). A person's press asks afresh what failed.
@@ -395,6 +395,9 @@ type pikoAnswer struct {
 	// the account's daemon does not answer now, and this is why (Studio of
 	// one, signed in: pwcodeactivatedown.go). why is "" then.
 	activateWhy string
+	// accountWhy is then the account's daemon's own reason, as it said it
+	// (another platform, say), for what the page offers for it.
+	accountWhy string
 }
 
 // pwcodeAnswer is pwcodeAvailability's answer, with whether it is a stall.
@@ -407,7 +410,7 @@ func (m *Module) pwcodeAnswer(ctx context.Context, r *http.Request) pikoAnswer {
 		m.pw.mu.Lock()
 		if a, ok := m.pw.avail[who]; ok && m.pwNowLocked().Sub(a.at) < a.ttl && a.cli == cli && a.ep == ep && a.pw == stamp && !(press && a.why != "") {
 			m.pw.mu.Unlock()
-			return pikoAnswer{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy}
+			return pikoAnswer{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy, accountWhy: a.accountWhy}
 		}
 		if f := m.pw.checking[who]; f != nil {
 			m.pw.mu.Unlock()
@@ -450,7 +453,7 @@ func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *a
 	if m.pw.avail == nil {
 		m.pw.avail = map[string]pwAvail{}
 	}
-	m.pw.avail[who] = pwAvail{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
+	m.pw.avail[who] = pwAvail{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy, accountWhy: a.accountWhy, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
 	f.answer, f.learned = a, ttl > 0
 	m.pw.mu.Unlock()
 	return a
@@ -735,8 +738,9 @@ type engineView struct {
 	// cannot now (pikoAnswer.endpoint).
 	endpoint bool
 	// activateWhy: only the Studio's own endpoint answers now, and why
-	// ACTIVATE's models do not (pikoAnswer.activateWhy).
-	activateWhy string
+	// ACTIVATE's models do not (pikoAnswer.activateWhy); accountWhy, the
+	// account's daemon's own reason then (pikoAnswer.accountWhy).
+	activateWhy, accountWhy string
 	// toolsDown says why auto answers with the Studio assistant for now.
 	toolsDown string
 	// fallback is the note on a reply the Studio assistant gives in pw
@@ -744,6 +748,16 @@ type engineView struct {
 	// last choice, or the deployment's setting), but pw code is not for
 	// this viewer here. "" when the conversation's engine answers.
 	fallback string
+}
+
+// platformWhy is the reason the page's restart for another platform is
+// for (platformRefused): the account's daemon's own where only the
+// Studio's endpoint answers, which why does not say then.
+func (v engineView) platformWhy() string {
+	if v.accountWhy != "" {
+		return v.accountWhy
+	}
+	return v.why
 }
 
 // fallbackNote is the line under the Studio assistant's reply when it
@@ -792,7 +806,7 @@ func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hin
 		a.why = a.activateWhy
 	}
 	why, barred := a.why, a.barred
-	v := engineView{why: why, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy}
+	v := engineView{why: why, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy, accountWhy: a.accountWhy}
 	switch setting := m.eff().ChatEngine; {
 	case setting == engineStudio:
 		v.newChat = engineStudio
@@ -869,7 +883,7 @@ func (m *Module) engineForMessage(r *http.Request, asked, hint, convID, picked, 
 			return "", "", pwErr(409, why)
 		}
 	}
-	var why, activateWhy string
+	var why, activateWhy, refusedWhy string
 	if engine == enginePWCode || engine == "" {
 		// A message sent (a new chat's first, Retry) is a person's press.
 		ctx := withPress(r.Context())
@@ -877,21 +891,22 @@ func (m *Module) engineForMessage(r *http.Request, asked, hint, convID, picked, 
 			ctx = withEndpointFirst(ctx)
 		}
 		v := m.engineState(r.WithContext(ctx), c, hint)
-		why, activateWhy = v.why, v.activateWhy
+		why, activateWhy, refusedWhy = v.why, v.activateWhy, v.platformWhy()
 		if engine == "" {
 			engine, note = v.current, v.fallback
 		}
 	}
-	if engine == enginePWCode && why == "" && activateWhy != "" {
+	if engine == enginePWCode && why == "" && activateWhy != "" && m.platformRefused(r, c, refusedWhy) == nil {
 		// Only the Studio's own endpoint answers now, and this message is
-		// for the account's daemon: sent nothing, moved nowhere.
+		// for the account's daemon: sent nothing, moved nowhere. (One on
+		// another platform goes on to its refusal, which has its restart.)
 		return "", "", pwErr(409, activateRefused(activateWhy, c))
 	}
 	if engine != enginePWCode {
 		if m.harnessNamed(engine) == nil {
 			engine = engineStudio
 		}
-	} else if why != "" && m.platformRefused(r, c, why) == nil {
+	} else if why != "" && m.platformRefused(r, c, refusedWhy) == nil {
 		return "", "", pwErr(409, why)
 	}
 	// (A refusal for pw code's platform is only what it said last: the
@@ -2317,7 +2332,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			agent = c.Harness.Agent
 		}
 		return reqbody.OK(w, reqbody.O("setting", m.eff().ChatEngine, "default", def, "current", current, "answered", conversationEngine(c) != "",
-			"pwcode", why == "", "reason", reason, "stalled", stalled, "onEndpoint", v.endpoint, "activateWhy", activateWhy, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
+			"pwcode", why == "", "reason", reason, "stalled", stalled, "onEndpoint", v.endpoint, "activateWhy", activateWhy, "platform", m.platformRefused(r, c, v.platformWhy()), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
 			"harnesses", m.harnessList(r), "harnessAgent", agent))
 	})
 	h("POST /api/chat/pwcode/restart", m.pwcodeRestart)

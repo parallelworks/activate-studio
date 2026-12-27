@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode/pwcodetest"
 )
 
@@ -120,6 +121,51 @@ func TestTheStudiosEndpointGoesOnWhenTheAccountsDaemonDoesNot(t *testing.T) {
 				t.Errorf("an ACTIVATE chat's words reached the endpoint daemon: %v", e.posts)
 			}
 		})
+	}
+}
+
+// The account's daemon on another platform, with the Studio's endpoint
+// handed: the endpoint goes on and the line says why, and the way out the
+// page has for that today stays: the engine names the platform (the
+// restart card), and a message on an ACTIVATE model goes as before to the
+// refusal that carries it, new chat or begun.
+func TestTheAccountsOtherPlatformKeepsItsRestartBesideTheEndpoint(t *testing.T) {
+	pwcode.TestPlatformCheck(true)
+	t.Cleanup(func() { pwcode.TestPlatformCheck(false) })
+	f := &fakePW{script: helloTurn, status: map[string]any{"platformHost": "other.example", "sessions": 2, "pid": 7}}
+	e := &fakePW{script: helloTurn, model: labModel}
+	m, base, _ := activateDownBed(t, f, e, nil)
+	began := m.Conv.Create(nil, "")
+	m.Conv.SetPWCode(began.ID, &conversations.PWCodeLink{Session: "s1", Model: "me:openai/gpt-5"})
+	m.Conv.SetEngine(began.ID, enginePWCode)
+	studio := m.pf.StudioHost()
+	want := "piko on this computer runs on other.example; this Studio uses " + studio + "."
+
+	out := get(t, base+"/api/chat/engine")
+	pl, _ := out["platform"].(map[string]any)
+	why, _ := out["activateWhy"].(string)
+	if out["pwcode"] != true || out["onEndpoint"] != true || !strings.Contains(why, want) || pl["daemon"] != "other.example" || pl["studio"] != studio {
+		t.Fatalf("engine: %v", out)
+	}
+	out = get(t, base+"/api/chat/engine?conversation="+began.ID)
+	if pl, _ = out["platform"].(map[string]any); out["pwcode"] != false || pl["daemon"] != "other.example" {
+		t.Fatalf("engine of the chat begun on ACTIVATE: %v", out)
+	}
+	// The endpoint goes on.
+	c := m.Conv.Create(nil, "")
+	if sse := sendIn(t, base, c.ID, "u1", "Hello", map[string]any{"pwcodeModel": labModel}); len(e.created) != 1 || !strings.Contains(sse, `"content":"Hello"`) {
+		t.Fatalf("a new endpoint chat:\n%s", sse)
+	}
+	// ACTIVATE's: the refusal with the platform, sent nothing.
+	c2 := m.Conv.Create(nil, "")
+	for _, id := range []string{c2.ID, began.ID} {
+		sse := sendIn(t, base, id, "u2", "secret", map[string]any{"pwcodeModel": "me:openai/gpt-5"})
+		if !strings.Contains(sse, `"message":"`+want+`"`) || !strings.Contains(sse, `"daemon":"other.example"`) {
+			t.Fatalf("a message on ACTIVATE's model (%s):\n%s", id, sse)
+		}
+	}
+	if len(f.created) != 0 || len(f.messages) != 0 || strings.Contains(strings.Join(e.posts, "\n"), "secret") {
+		t.Errorf("sent: account %v %v; endpoint %v", f.created, f.messages, e.posts)
 	}
 }
 

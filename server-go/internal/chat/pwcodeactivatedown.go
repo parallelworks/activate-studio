@@ -63,7 +63,8 @@ func (m *Module) endpointAnswer(ctx context.Context) pikoAnswer {
 
 // endpointInstead is piko's answer where the account's daemon did not
 // answer (a), on the Studio's own endpoint: ok where piko can answer there,
-// with a's reason kept as activateWhy.
+// with the line from a's reason as activateWhy and that reason as it is as
+// accountWhy.
 func (m *Module) endpointInstead(ctx context.Context, r *http.Request, a pikoAnswer) (pikoAnswer, bool) {
 	if a.why == "" || ctx.Err() != nil || !m.ourEndpointHere(r) {
 		return pikoAnswer{}, false
@@ -71,7 +72,7 @@ func (m *Module) endpointInstead(ctx context.Context, r *http.Request, a pikoAns
 	if e := m.endpointAnswer(ctx); e.why != "" {
 		return pikoAnswer{}, false
 	}
-	return pikoAnswer{endpoint: true, activateWhy: activateDownWhy(a)}, true
+	return pikoAnswer{endpoint: true, activateWhy: activateDownWhy(a), accountWhy: a.why}, true
 }
 
 // activateDownWhy is the one line that says why ACTIVATE's models are not
