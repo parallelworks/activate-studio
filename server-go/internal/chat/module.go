@@ -192,7 +192,19 @@ func New(a *app.App) *Module {
 	a.Providers.CredentialChanged = func(owner string) {
 		m.forgetPWCodeAvailability(owner)
 		if owner == modelkeys.SingleOwner {
+			// Without sign-in the one person's answer is kept under "".
+			m.forgetPWCodeAvailability("")
 			m.followPikoEndpoint()
+			// The Studio's own piko, started with the key saved under
+			// Accounts or without it, stops once none of its turns runs,
+			// to start again as the key now is (pwcode/accountskey.go).
+			if s := pwSites(); s != nil && s.Daemon != nil {
+				m.pw.bg.Go(func() {
+					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+					defer cancel()
+					s.Daemon.SettleOwnKey(ctx)
+				})
+			}
 		}
 		if prev != nil {
 			prev(owner)

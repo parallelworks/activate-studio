@@ -1,4 +1,6 @@
+import type { MouseEvent } from 'react'
 import { linkStart } from './itemLinks'
+import { leavePage, unsavedPath } from './unsaved'
 
 /** Inside the platform's embedded session view a provider's sign-in does
  *  not complete, so there it opens in a tab of its own. */
@@ -8,6 +10,17 @@ export function embedded(): boolean {
 
 export function signInHref(loginUrl: string): string {
   return `${loginUrl}?returnTo=${encodeURIComponent(location.pathname + location.search + location.hash)}`
+}
+
+/** A sign-in link's click, where the link takes this tab: with text in the
+ *  Library not saved it asks first, and goes only after Save or Discard. A
+ *  click that opens another tab or window goes as it is. */
+export function signInClick(e: MouseEvent<HTMLElement>) {
+  const href = e.currentTarget.getAttribute('href')
+  if (!href || embedded() || unsavedPath() === null) return
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+  e.preventDefault()
+  void leavePage().then(go => { if (go) location.assign(href) })
 }
 
 /** Where someone who has not signed in does so, back to this place after:

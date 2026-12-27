@@ -27,6 +27,7 @@
  *   again, as the one signed in now.
  * - A person not seen on the browser for 30 days loses what was kept for them.
  */
+import { whenSaved } from './unsaved'
 
 /** Who the browser is signed in as, as the last page that loaded found:
  *  a person's id, or '' for no one (a Studio of one, or a visitor). */
@@ -181,11 +182,13 @@ export function personOf(cfg: { signIn?: boolean; signedOut?: boolean; user?: { 
 /** How the page loads again (a test puts its own). */
 export const page = { reload: () => location.reload() }
 let leaving = false
-/** Loads the page again, as the one signed in now, once. */
+/** Loads the page again, as the one signed in now, once: where text in the
+ *  Library is not saved, once it is saved or discarded, so a sign-in in
+ *  another tab never takes it. */
 function again(): void {
   if (leaving) return
   leaving = true
-  page.reload()
+  whenSaved(() => page.reload())
 }
 
 /** Says who is signed in, as /api/config answers. The first answer settles

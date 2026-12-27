@@ -34,6 +34,7 @@ var deploymentUses = map[string]struct {
 	"core/brand.go":              {1, "housekeeping: the deployment's own icon from the platform"},
 	"extract/image.go":           {2, "housekeeping: image descriptions while indexing, when no person is present"},
 	"libapi/pwbucket.go":         {1, "storedKey: a Studio of one only"},
+	"pwcode/accountskey.go":      {1, "savedKey: compared, never used: the key saved under Settings, Accounts turns piko on only on a Studio of one where the deployment has no credential for its platform"},
 	"ragendpoint/ragendpoint.go": {2, "housekeeping: registering the grounded model at /v1 as the deployment, which the administrator turns on"},
 	"search/of.go":               {1, "OwnerKeys: a Studio of one only"},
 	"userlibs/userlibs.go":       {2, "keyOf: a Studio of one only; personsKey compares a key with it to word a refusal, never acts with it"},

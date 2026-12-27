@@ -563,7 +563,14 @@ func (m *Module) pwStamp() string {
 // studioSignedIn says whether this computer gives the Studio an ACTIVATE
 // credential (PW_API_KEY, or the pw CLI signed in), read afresh: cheap.
 func (m *Module) studioSignedIn() bool {
-	return m.pf != nil && m.pf.HasActivate()
+	return m.pf != nil && m.pf.HasActivate() || m.accountsKeyOn()
+}
+
+// accountsKeyOn: the ACTIVATE key saved under Settings, Accounts is what
+// turns piko on here (pwcode/accountskey.go).
+func (m *Module) accountsKeyOn() bool {
+	s := pwSites()
+	return s != nil && s.Daemon != nil && s.Daemon.AccountsKeyOn()
 }
 
 // forgetPWCodeAvailability drops what was kept of whether pw code is
@@ -583,7 +590,10 @@ func (m *Module) forgetPWCodeAvailability(owner string) {
 // the platform available to them and a gateway key.
 func (m *Module) chatSignedIn(r *http.Request) bool {
 	f := m.A.Providers.PlatformAvailable
-	return f != nil && f(r, userID(r)) && m.GatewayKey() != ""
+	if f == nil || !f(r, userID(r)) {
+		return false
+	}
+	return m.GatewayKey() != "" || m.accountsKeyOn()
 }
 
 // pwcodeCheck is pwcodeUnavailable's answer, whether it bars the viewer
@@ -616,6 +626,11 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (pikoAnswer, 
 		return no("", false, time.Minute)
 	}
 	needs := "piko needs ACTIVATE: sign the pw CLI in, or add your ACTIVATE API key under Settings, Accounts."
+	if m.pf != nil {
+		if host := pwcode.AccountsKeyElsewhere(m.pf); host != "" {
+			needs = "The ACTIVATE key under Settings, Accounts is for " + host + ", and this Studio uses " + m.pf.StudioHost() + ", so piko does not use it. Save a key for " + m.pf.StudioHost() + " there, or sign the pw CLI in to it."
+		}
+	}
 	signedIn := func() bool { return m.chatSignedIn(r) }
 	// The credential the chat keeps is read again by the routes that use
 	// it; a sign-in at a terminal reaches it here first.
@@ -954,11 +969,11 @@ func (m *Module) engineForMessage(r *http.Request, asked, hint, convID, picked, 
 }
 
 // localPWCodeRefused says why this computer's pw code is not used, on a
-// Studio of one: it signs in with the computer's ACTIVATE login, so with
-// none, or after Stop using the pw CLI, nothing reaches it (a daemon
-// already running included).
+// Studio of one: it signs in with the computer's ACTIVATE login, or the
+// key saved under Settings, Accounts, so with neither, or after Stop using
+// the pw CLI, nothing reaches it (a daemon already running included).
 func (m *Module) localPWCodeRefused() error {
-	if m.pf != nil && !m.pf.HasActivate() {
+	if m.pf != nil && !m.pf.HasActivate() && !m.accountsKeyOn() {
 		return pwErr(409, "piko needs ACTIVATE. Sign in with ACTIVATE under Settings, Accounts.")
 	}
 	return nil

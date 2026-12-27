@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ADD_LIBRARY_HASH } from '../src/components/UploadMenu'
 import { INDEXING_TABS, SettingsView, settingsSections, settingsTarget } from '../src/views/SettingsView'
+import { IndexStorageSettings } from '../src/components/IndexingSection'
+import { holdUnsaved } from '../src/unsaved'
 
 // A switch or checkbox forwards its press to its hidden input as a
 // PointerEvent, which jsdom does not define.
@@ -329,4 +331,31 @@ describe('Settings, Indexing, Memory limit', () => {
     const field = await screen.findByRole('textbox', { name: 'Memory limit' }, { timeout: 5000 })
     expect(field).not.toBeDisabled()
   }, 15000)
+})
+
+describe('Moving the index with text in the Library not saved', () => {
+  it('asks first: Keep editing moves nothing; Save or Discard moves it once', async () => {
+    stub({ ...INDEX_INFO, location: { ...INDEX_INFO.location, current: '/data/elsewhere' } })
+    const base = globalThis.fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>
+    const moves: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (String(input) === '/api/index/location') { moves.push(JSON.parse(String(init?.body))); return reply({ moved: true, restarting: false, note: 'Moved.' }) }
+      return base(input, init)
+    }))
+    const asks: { then: () => void; o?: { stay?: () => void } }[] = []
+    const drop = holdUnsaved({ path: 'notes/plan.md', ask: (then, o) => asks.push({ then, o }) })
+    try {
+      render(<IndexStorageSettings />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Back to the default' }))
+      await waitFor(() => expect(asks).toHaveLength(1))
+      asks[0].o?.stay?.()
+      await new Promise(r => setTimeout(r, 20))
+      expect(moves).toEqual([])
+      fireEvent.click(screen.getByRole('button', { name: 'Back to the default' }))
+      await waitFor(() => expect(asks).toHaveLength(2))
+      drop()
+      asks[1].then()
+      await waitFor(() => expect(moves).toEqual([{ path: '' }]))
+    } finally { drop() }
+  })
 })

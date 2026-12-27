@@ -19,6 +19,7 @@ import { readerItems } from '../src/components/ChatList'
 import { forgetModels } from '../src/api'
 import { reloadAppConfig, useAppConfig } from '../src/config'
 import { signInPlace } from '../src/signIn'
+import { holdUnsaved } from '../src/unsaved'
 import { ChatView } from '../src/views/ChatView'
 
 const ID = '11111111-0000-4000-8000-000000000000'
@@ -193,6 +194,28 @@ describe('a visitor who starts a chat', () => {
       cleanup()
       localStorage.clear()
     }
+  })
+
+  it('asks before Sign in takes the tab where text in the Library is not saved', async () => {
+    await openNew(oidc)
+    const asks: { then: () => void; o?: { stay?: () => void } }[] = []
+    const drop = holdUnsaved({ path: 'notes/plan.md', ask: (then, o) => asks.push({ then, o }) })
+    const real = window.location
+    const assign = vi.fn()
+    vi.stubGlobal('location', new Proxy({}, { get: (_, k) => k === 'assign' ? assign : Reflect.get(real, k) }))
+    try {
+      fireEvent.click(button())
+      await waitFor(() => expect(asks).toHaveLength(1))
+      asks[0].o?.stay?.()
+      await new Promise(r => setTimeout(r, 20))
+      expect(assign).not.toHaveBeenCalled()
+      fireEvent.click(button())
+      await waitFor(() => expect(asks).toHaveLength(2))
+      drop()
+      asks[1].then()
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(1))
+      expect(assign.mock.calls[0][0]).toMatch(/^\/api\/auth\/login\?returnTo=/)
+    } finally { drop() }
   })
 
   it('sends as ever when signed in', async () => {

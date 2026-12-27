@@ -62,6 +62,22 @@ describe('a tab left open as one person', () => {
     expect((await load({ as: 'bob' })).value).toBe('bob before, and after')
   })
 
+  it('while another signs in in another tab with text in the Library not saved: it loads again only once that is saved or discarded', async () => {
+    await load({ as: 'bob' })
+    const { reload } = await watched()
+    const { holdUnsaved } = await import('../src/unsaved')
+    const asks = vi.fn()
+    const release = holdUnsaved({ path: 'notes/plan.md', ask: asks })
+    studio({ as: 'dan' })
+    anotherTab('id-dan')
+    await new Promise(r => setTimeout(r, 300))
+    expect(reload).not.toHaveBeenCalled()
+    // Nobody pressed anything here, so nothing asks.
+    expect(asks).not.toHaveBeenCalled()
+    release()
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+  })
+
   it('while another tab signs out: it loads again', async () => {
     await load({ as: 'bob' })
     const { reload } = await watched()

@@ -7,7 +7,7 @@ import { rememberHash } from './lastLocation'
 import { dropItem, itemInAddress, openItem, replacedText } from './itemLinks'
 import { PartBoundary, PartTroubleStrip } from './components/PartBoundary'
 import { LinkNotice, LinkToCopy, type LinkState } from './components/LinkNotice'
-import { leaveUnsaved, unsavedPath } from './unsaved'
+import { leavePage, leaveUnsaved, unsavedPath } from './unsaved'
 import { ChatView } from './views/ChatView'
 import { LibraryPageFrame, useEmbedLibrary } from './components/LibraryImage'
 import { DagViewer } from './components/DagViewer'
@@ -392,7 +392,13 @@ export default function App() {
       if (!live) return
       if (o.state !== 'opened') {
         if (o.state === 'signed-out') {
-          if (o.signIn && !embedded()) { location.assign(signInHref(o.signIn)); return }
+          // Sign-in takes this tab: text not saved in the Library is
+          // asked about first, and keeping it shows the link as signed out.
+          if (o.signIn && !embedded()) {
+            const to = signInHref(o.signIn)
+            if (unsavedPath() === null) { location.assign(to); return }
+            void leavePage().then(go => { if (go) location.assign(to) })
+          }
         } else {
           dropItem()
           setView('library')
@@ -887,7 +893,12 @@ export default function App() {
       <PartBoundary><StatusPanel view={view} cfg={cfg} /></PartBoundary>
       <PartBoundary><FullViewHost /></PartBoundary>
       </div>
-      {setupOpen && <SetupWizard onClose={changed => { setSetupOpen(false); if (changed) location.reload() }} />}
+      {setupOpen && <SetupWizard onClose={changed => {
+        setSetupOpen(false)
+        // A folder changed: the page loads again on it, once text not
+        // saved in the Library is saved or discarded (asked first).
+        if (changed) void leavePage().then(go => { if (go) location.reload() })
+      }} />}
     </div>
   )
 }
