@@ -307,3 +307,45 @@ func TestAnotherMainFolder(t *testing.T) {
 		t.Errorf("that folder after: %v", h.a.FolderState())
 	}
 }
+
+// A change of the setting is let go as its job is seen to end: a second
+// change, sent the moment the first's job reads done, is not refused as
+// one under way.
+func TestAChangeIsFreeOnceItsJobReadsDone(t *testing.T) {
+	f := stepsFixture(t, false)
+	g := f.boot(f.kb)
+	for _, on := range []bool{true, false} {
+		place := ""
+		if on {
+			place = g.place()
+		}
+		code, body, raw := g.do("POST", "/api/index/access", map[string]any{"on": on, "place": place, "confirm": true})
+		if code != 200 {
+			t.Fatalf("on %v: %d %s", on, code, raw)
+		}
+		job, _ := body["job"].(map[string]any)
+		if job == nil {
+			continue
+		}
+		id := int(job["id"].(float64))
+		// The first moment the job is seen to end, under the lock that
+		// marks it ended.
+		for {
+			g.ix.mu.Lock()
+			end := g.ix.lastFinished
+			ended := end != nil && end.ID == id
+			busy := g.ix.changingAccess
+			g.ix.mu.Unlock()
+			if ended {
+				if end.State != "done" {
+					t.Fatalf("on %v: %s", on, end.State)
+				}
+				if busy {
+					t.Fatalf("on %v: the change is still held as its job reads done", on)
+				}
+				break
+			}
+			time.Sleep(50 * time.Microsecond)
+		}
+	}
+}
