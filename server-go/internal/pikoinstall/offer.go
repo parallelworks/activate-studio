@@ -394,9 +394,13 @@ func (m *Module) offer(r *http.Request, adopt bool) (o Offer) {
 	_, o.Ours = m.ours(found)
 	// Whether a new terminal finds it: the line for its folder, and whether
 	// the Studio's line is in that file already.
-	pl := PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH")}, filepath.Dir(found))
-	pl.Added = pl.has()
-	o.Path = &pl
+	// A program of another name (a development build, say) is not what a
+	// terminal's pw or piko runs, whatever folder is on its PATH: no line.
+	if filepath.Base(found) == "pw" {
+		pl := PathFor(Shells{Home: m.Home, Shell: m.Getenv("SHELL"), ZDotDir: m.Getenv("ZDOTDIR"), PathEnv: m.Getenv("PATH")}, filepath.Dir(found))
+		pl.Added = pl.has()
+		o.Path = &pl
+	}
 	if m.Connected(r) {
 		// Signed in as today: the Studio's chat is piko's, and nothing here
 		// changes it.

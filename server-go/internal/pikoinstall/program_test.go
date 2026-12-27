@@ -364,3 +364,21 @@ func waitFor(t *testing.T, ok func() bool) {
 	}
 	t.Fatal("not within 5 s")
 }
+
+// A program of another name, as a development build often is, is not what
+// a terminal's pw or piko runs whatever folder is on its PATH: Settings
+// gives no line to add for it. One called pw still has its line.
+func TestNoPathLineForAProgramOfAnotherName(t *testing.T) {
+	m, _, mux := programModule(t, nil)
+	dir := t.TempDir()
+	dev := pwStandIn(t, filepath.Join(dir, "src"), "pw-dev", "pw version v8.7.0-dev.3", "(devel)")
+	m.FindPW = func() string { return dev }
+	if _, got := ask(t, mux, "GET", "/api/piko/offer", ""); got["path"] != nil {
+		t.Fatalf("a line for %s: %v", dev, got["path"])
+	}
+	rel := pwStandIn(t, filepath.Join(dir, "bin"), "pw", "pw version v8.6.0", "v0.17.0")
+	m.FindPW = func() string { return rel }
+	if _, got := ask(t, mux, "GET", "/api/piko/offer", ""); got["path"] == nil {
+		t.Fatal("no line for a program called pw")
+	}
+}
