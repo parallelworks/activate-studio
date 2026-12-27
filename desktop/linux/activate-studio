@@ -13,6 +13,12 @@
 #                                         remove a per-user install (a package is removed
 #                                         with apt or dnf); --purge also removes the index,
 #                                         settings and logs; --dry-run lists what would go
+#   activate-studio --path | --no-path    add ~/.local/bin to your PATH (one marked line in
+#                                         the file your shell reads), or remove that line;
+#                                         a per-user install
+#   activate-studio --desktop-icon | --no-desktop-icon
+#                                         put an icon on the desktop, or remove it; a
+#                                         per-user install
 #   activate-studio --version
 #
 # The window is a shell (bin/activate-studio-wk41 or -wk40, by the WebKitGTK
@@ -256,7 +262,37 @@ uninstall() {
   exit 1
 }
 
+# The PATH line and the desktop icon of a per-user install (shortcuts.sh),
+# what install.sh asks for at a first install.
+shortcuts() {
+  kind="$(cut -d' ' -f1 "$TREE/install-kind" 2>/dev/null || true)"
+  if [ "$kind" = deb ] || [ "$kind" = rpm ]; then
+    say "ACTIVATE Studio was installed by your package manager: the command is in /usr/bin, which is on the PATH, and the applications menu has ACTIVATE Studio."
+    exit 1
+  fi
+  if [ "$kind" != user ] || [ ! -f "$TREE/shortcuts.sh" ]; then
+    say "This copy was not installed (it runs from where it was unpacked); run its install.sh."
+    exit 1
+  fi
+  # shellcheck source=desktop/linux/shortcuts.sh
+  . "$TREE/shortcuts.sh"
+  local a rc=0
+  for a in "$@"; do
+    case "$a" in
+      --path) sc_path_add || rc=1
+        sc_where
+        if ! sc_on_path && [ -n "$(sc_line_state)" ]; then echo "Open a new terminal, or in this one run: ${SC_LINE%  "$SC_MARK"}"; fi ;;
+      --no-path) sc_path_off || rc=1 ;;
+      --desktop-icon) sc_icon_add "${XDG_DATA_HOME:-$HOME/.local/share}/applications/activate-studio.desktop" || rc=1 ;;
+      --no-desktop-icon) sc_icon_off || rc=1 ;;
+      *) say "unknown option $a (see --help)"; exit 2 ;;
+    esac
+  done
+  exit "$rc"
+}
+
 case "${1:-}" in
+  --path|--no-path|--desktop-icon|--no-desktop-icon) shortcuts "$@" ;;
   --stop)
     stop_window
     stop_detached

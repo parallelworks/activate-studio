@@ -3,7 +3,7 @@
 # container, and runs it under Xvfb. Run as root, with the repository at /src,
 # the archive and packages at /in, and a folder for the evidence at /out:
 #
-#   test_install.sh tarball|deb|rpm
+#   test_install.sh tarball|deb|rpm|choices
 #
 #   tarball  the archive is unpacked as a plain user and install.sh run (no
 #            sudo). It is first tried without WebKitGTK, where the Studio must
@@ -11,6 +11,10 @@
 #            root and the window is tested.
 #   deb, rpm the package is installed as root with apt or dnf, which brings
 #            WebKitGTK as a dependency.
+#   choices  only the PATH line and desktop icon checks, which tarball runs
+#            first: install.sh's questions answered both ways at a terminal,
+#            its flags, no terminal, bash, zsh and fish, a second install,
+#            activate-studio's flags and the uninstall.
 #
 # The window tests, with the installed program, as a plain user:
 #   - launch with the check on: the Studio draws, the bridge answers, an index
@@ -30,7 +34,7 @@
 #      EXPECT_SHELL (wk41 or wk40: the shell that must be used)
 set -uo pipefail
 
-KIND="${1:?usage: test_install.sh tarball|deb|rpm}"
+KIND="${1:?usage: test_install.sh tarball|deb|rpm|choices}"
 OUT=/out
 T=/tmp/t
 mkdir -p "$OUT" "$T"
@@ -86,12 +90,16 @@ else
   dnf install -y -q epel-release >/dev/null 2>&1 || true
   # --nobest: an older build of a tool is as good, where the newest one's
   # dependencies are not on the mirror yet.
-  PM_FLAGS=--nobest pm_install xorg-x11-server-Xvfb dbus-x11 dbus-daemon procps-ng findutils ImageMagick dejavu-sans-fonts desktop-file-utils glibc-langpack-en python3
+  PM_FLAGS=--nobest pm_install xorg-x11-server-Xvfb dbus-x11 dbus-daemon procps-ng findutils ImageMagick dejavu-sans-fonts desktop-file-utils glibc-langpack-en python3 util-linux diffutils
 fi
 for t in Xvfb dbus-run-session ps desktop-file-validate python3; do
   command -v $t >/dev/null 2>&1 || stop "the test tools could not be installed ($t is missing)"
 done
 ok "Xvfb, a session bus, ImageMagick, desktop-file-utils and python3 installed"
+# The shells the PATH line is checked with; without one, its file is still checked.
+if [ "$KIND" = tarball ] || [ "$KIND" = choices ]; then
+  for s in zsh fish; do pm_install $s || note "$s could not be installed"; done
+fi
 # The checks' Python: the tree's own in a Node build, else the system's
 # (the Go version carries none).
 py_of() { if [ -x "$1/python/bin/python3" ]; then echo "$1/python/bin/python3"; else command -v python3; fi; }
@@ -99,6 +107,170 @@ py_of() { if [ -x "$1/python/bin/python3" ]; then echo "$1/python/bin/python3"; 
 # such as studio-server embed, run with arguments and are not counted).
 SERVER_RE='node/bin/node.*server/dist/main.js|app/bin/studio-server$'
 
+
+# --- the PATH line and the desktop icon ------------------------------------
+# install.sh's two questions (shortcuts.sh), at a terminal Python's pty
+# module makes; the flags that answer them ahead; no terminal; bash, zsh and
+# fish; a second install; activate-studio's flags; the uninstall. Each case
+# has a user of its own, and the main tests' user is not touched.
+if [ "$KIND" = tarball ] || [ "$KIND" = choices ]; then
+  section "The PATH line and the desktop icon"
+  ARCHIVE=/in/activate-studio-linux-x86_64.tar.gz
+  MARK='# added by ACTIVATE Studio for its command'
+  # shellcheck disable=SC2016 # the lines keep $HOME and $PATH
+  POSIX_LINE='export PATH="$HOME/.local/bin:$PATH"  '"$MARK"
+  # shellcheck disable=SC2016
+  FISH_LINE='fish_add_path -g "$HOME/.local/bin"  '"$MARK"
+  # PTY ANSWERS LOG CMD...: CMD at a terminal, each "[Y/n] " it prints
+  # answered in turn from ANSWERS (comma-separated, "enter" for Enter).
+  cat >"$T/answer.py" <<'PY'
+import os, pty, select, sys, time
+answers = [] if sys.argv[1] == "-" else ["" if a == "enter" else a for a in sys.argv[1].split(",")]
+log = open(sys.argv[2], "wb")
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[3], sys.argv[3:])
+buf, asked, end = b"", 0, time.time() + 300
+while time.time() < end:
+    r = select.select([fd], [], [], 1)[0]
+    if not r:
+        continue
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    log.write(data.replace(b"\r\n", b"\n"))
+    log.flush()
+    buf += data
+    while b"[Y/n] " in buf:
+        buf = buf.split(b"[Y/n] ", 1)[1]
+        os.write(fd, (answers[asked] if asked < len(answers) else "").encode() + b"\n")
+        asked += 1
+_, st = os.waitpid(pid, 0)
+sys.exit(os.WEXITSTATUS(st) if os.WIFEXITED(st) else 1)
+PY
+  chmod 644 "$T/answer.py"
+  # The logs the users' terminals write, copied to /out at the end.
+  L="$T/choices"
+  mkdir -p "$L" && chmod 777 "$L"
+  # One unpacked archive that each user installs from, so that the disk
+  # holds one copy for each install and no more.
+  mkdir -p "$T/unpacked"
+  tar -xzf "$ARCHIVE" -C "$T/unpacked"
+  chmod -R a+rX "$T/unpacked"
+  SRCTREE="$T/unpacked/activate-studio"
+  # chuser NAME: a user whose ~/.bashrc puts nothing on the PATH, with a
+  # desktop folder.
+  chuser() {
+    useradd -m -s /bin/bash "$1"
+    printf '# theirs\nalias ll="ls -l"\n' >"/home/$1/.bashrc"
+    mkdir -p "/home/$1/Desktop"
+    chown -R "$1:$1" "/home/$1"
+  }
+  # inst USER SHELL LOG [ARGS...]: install.sh with no terminal.
+  inst() { local u="$1" sh="$2" log="$3"; shift 3; as "$u" env SHELL="$sh" bash "$SRCTREE/install.sh" "$@" </dev/null >"$log" 2>&1; }
+  # inst_pty USER SHELL ANSWERS LOG [ARGS...]: at a terminal, asked as on a desktop.
+  inst_pty() { local u="$1" sh="$2" a="$3" log="$4"; shift 4; as "$u" env SHELL="$sh" STUDIO_INSTALL_ASK=1 python3 -I "$T/answer.py" "$a" "$log" bash "$SRCTREE/install.sh" "$@" >/dev/null 2>&1; }
+  # finds USER SHELL: a new interactive shell of that kind finds the command.
+  finds() {
+    case "$2" in
+      */fish) as "$1" env -i HOME="/home/$1" PATH=/usr/bin:/bin "$2" -c 'command -v activate-studio' ;;
+      *) as "$1" env -i HOME="/home/$1" PATH=/usr/bin:/bin "$2" -ic 'command -v activate-studio' ;;
+    esac 2>/dev/null | grep -qx "/home/$1/.local/bin/activate-studio"
+  }
+  icon_ok() { local f="/home/$1/Desktop/activate-studio.desktop"; test -x "$f" && grep -qx 'X-ActivateStudio-DesktopIcon=true' "$f" && desktop-file-validate "$f"; }
+
+  echo "  bash, at a terminal, Enter for both questions"
+  chuser tbash
+  cp /home/tbash/.bashrc "$T/tbash.bashrc"
+  inst_pty tbash /bin/bash enter,enter "$L/choices-bash.log"
+  sed 's/^/        /' "$L/choices-bash.log"
+  check "it asked both questions" sh -c "[ \$(grep -c '\[Y/n\]' '$L/choices-bash.log') = 2 ]"
+  check "the line is in ~/.bashrc once, after what was there" sh -c "[ \"\$(head -n 2 /home/tbash/.bashrc)\" = \"\$(cat '$T/tbash.bashrc')\" ] && [ \"\$(grep -cF -- '$MARK' /home/tbash/.bashrc)\" = 1 ] && grep -qxF -- '$POSIX_LINE' /home/tbash/.bashrc"
+  check "a new bash finds activate-studio" finds tbash /bin/bash
+  check "the desktop icon is there, may be run, and is a valid entry" icon_ok tbash
+  check "the end says where to click first, then the command" sh -c "grep -n 'icon on the desktop or from your applications menu' '$L/choices-bash.log' | grep -q . && grep -q 'From a new terminal, run: activate-studio' '$L/choices-bash.log' && grep -qF 'In this terminal, first run: export PATH=\"\$HOME/.local/bin:\$PATH\"' '$L/choices-bash.log'"
+  inst_pty tbash /bin/bash enter,enter "$L/choices-bash-again.log"
+  check "installed again: nothing asked, still one line and the icon" sh -c "! grep -q '\[Y/n\]' '$L/choices-bash-again.log' && [ \"\$(grep -cF -- '$MARK' /home/tbash/.bashrc)\" = 1 ] && test -x /home/tbash/Desktop/activate-studio.desktop"
+  as tbash /home/tbash/.local/bin/activate-studio --no-desktop-icon --no-path >"$L/choices-bash-off.log" 2>&1
+  sed 's/^/        /' "$L/choices-bash-off.log"
+  check "activate-studio --no-path --no-desktop-icon removes both, and only the line" sh -c "! test -e /home/tbash/Desktop/activate-studio.desktop && cmp -s /home/tbash/.bashrc '$T/tbash.bashrc'"
+  inst_pty tbash /bin/bash enter,enter "$L/choices-bash-update.log"
+  check "an update after that asks nothing and adds neither back" sh -c "! grep -q '\[Y/n\]' '$L/choices-bash-update.log' && ! test -e /home/tbash/Desktop/activate-studio.desktop && cmp -s /home/tbash/.bashrc '$T/tbash.bashrc'"
+  as tbash /home/tbash/.local/bin/activate-studio --path --desktop-icon >"$L/choices-bash-on.log" 2>&1
+  check "activate-studio --path --desktop-icon adds them again, once" sh -c "[ \"\$(grep -cF -- '$MARK' /home/tbash/.bashrc)\" = 1 ] && test -x /home/tbash/Desktop/activate-studio.desktop && grep -q 'Open a new terminal' '$L/choices-bash-on.log'"
+  as tbash /home/tbash/.local/bin/activate-studio --uninstall --dry-run >"$L/choices-bash-dry.log" 2>&1
+  check "the uninstall's dry run lists the icon and the line" sh -c "grep -qxF \"\$(printf 'remove\tdesktop icon\t/home/tbash/Desktop/activate-studio.desktop')\" '$L/choices-bash-dry.log' && grep -qxF \"\$(printf 'remove\tPATH line\t/home/tbash/.bashrc')\" '$L/choices-bash-dry.log'"
+  check "and removed nothing" sh -c "test -x /home/tbash/Desktop/activate-studio.desktop && grep -qF -- '$MARK' /home/tbash/.bashrc"
+  as tbash /home/tbash/.local/bin/activate-studio --uninstall >/dev/null 2>&1
+  check "the uninstall removes the icon and only the line" sh -c "! test -e /home/tbash/Desktop/activate-studio.desktop && cmp -s /home/tbash/.bashrc '$T/tbash.bashrc' && ! test -e /home/tbash/.local/bin/activate-studio"
+
+  echo "  zsh, at a terminal, n for both questions, then the flags on an update"
+  chuser tzsh
+  inst_pty tzsh /bin/zsh n,n "$L/choices-zsh.log"
+  sed 's/^/        /' "$L/choices-zsh.log"
+  check "it asked both, and added neither" sh -c "[ \$(grep -c '\[Y/n\]' '$L/choices-zsh.log') = 2 ] && ! grep -qF -- '$MARK' /home/tzsh/.zshrc && ! test -e /home/tzsh/Desktop/activate-studio.desktop"
+  check "the end gives the command's full path and the flag that adds it" sh -c "grep -q 'From a terminal, run: ~/.local/bin/activate-studio' '$L/choices-zsh.log' && grep -q 'activate-studio --path adds it' '$L/choices-zsh.log' && grep -qx 'Open ACTIVATE Studio from your applications menu.' '$L/choices-zsh.log'"
+  inst tzsh /bin/zsh "$L/choices-zsh-flags.log" --path --desktop-icon
+  check "install.sh --path --desktop-icon over it adds the line to the zshrc and the icon" sh -c "grep -qxF -- '$POSIX_LINE' /home/tzsh/.zshrc && test -x /home/tzsh/Desktop/activate-studio.desktop"
+  if command -v zsh >/dev/null 2>&1; then check "a new zsh finds activate-studio" finds tzsh /bin/zsh; else note "zsh is not installed here; its file was checked, not zsh itself"; fi
+  as tzsh /home/tzsh/.local/bin/activate-studio --uninstall >/dev/null 2>&1
+  check "the uninstall removes both" sh -c "! grep -qF -- '$MARK' /home/tzsh/.zshrc && ! test -e /home/tzsh/Desktop/activate-studio.desktop"
+
+  echo "  fish, with no terminal, then the flags"
+  chuser tfish
+  inst tfish /usr/bin/fish "$L/choices-fish.log"
+  sed 's/^/        /' "$L/choices-fish.log"
+  check "no terminal: nothing changed, and the exact line and file are given" sh -c "! test -e /home/tfish/.config/fish && ! test -e /home/tfish/Desktop/activate-studio.desktop && grep -qF 'add this line to ~/.config/fish/conf.d/activate-studio.fish:' '$L/choices-fish.log' && grep -qxF -- '  $FISH_LINE' '$L/choices-fish.log'"
+  inst tfish /usr/bin/fish "$L/choices-fish-flags.log" --path --no-desktop-icon
+  check "install.sh --path writes fish's file of its own" sh -c "[ \"\$(cat /home/tfish/.config/fish/conf.d/activate-studio.fish)\" = '$FISH_LINE' ] && ! test -e /home/tfish/Desktop/activate-studio.desktop"
+  if command -v fish >/dev/null 2>&1; then check "a new fish finds activate-studio" finds tfish /usr/bin/fish; else note "fish is not installed here; its file was checked, not fish itself"; fi
+  inst tfish /usr/bin/fish "$L/choices-fish-again.log" --path
+  check "--path again adds nothing" sh -c "[ \"\$(grep -cF -- '$MARK' /home/tfish/.config/fish/conf.d/activate-studio.fish)\" = 1 ]"
+  as tfish /home/tfish/.local/bin/activate-studio --uninstall >/dev/null 2>&1
+  check "the uninstall removes fish's file" test ! -e /home/tfish/.config/fish/conf.d/activate-studio.fish
+
+  echo "  in a container, at a terminal, with no flag"
+  chuser tcont
+  as tcont env SHELL=/bin/bash python3 -I "$T/answer.py" - "$L/choices-container.log" bash "$SRCTREE/install.sh" >/dev/null 2>&1
+  check "nothing is asked and nothing added" sh -c "! grep -q '\[Y/n\]' '$L/choices-container.log' && ! grep -qF -- '$MARK' /home/tcont/.bashrc && ! test -e /home/tcont/Desktop/activate-studio.desktop && grep -qxF -- '  $POSIX_LINE' '$L/choices-container.log'"
+  as tcont /home/tcont/.local/bin/activate-studio --uninstall >/dev/null 2>&1
+
+  echo "  with piko's line, and with pw in ~/.local/bin"
+  chuser tpiko
+  # shellcheck disable=SC2016
+  printf 'export PATH="$HOME/.local/bin:$PATH"  # added by ACTIVATE Studio for piko\n' >>/home/tpiko/.bashrc
+  inst tpiko /bin/bash "$L/choices-piko.log" --path
+  check "piko's line is there: none is added" sh -c "grep -q \"piko's line\" '$L/choices-piko.log' && [ \"\$(grep -c '.local/bin' /home/tpiko/.bashrc)\" = 1 ]"
+  sed -i '/for piko$/d' /home/tpiko/.bashrc
+  as tpiko env SHELL=/bin/bash /home/tpiko/.local/bin/activate-studio --path >/dev/null 2>&1
+  as tpiko sh -c 'printf "#!/bin/sh\n" >/home/tpiko/.local/bin/pw && chmod 755 /home/tpiko/.local/bin/pw'
+  as tpiko /home/tpiko/.local/bin/activate-studio --uninstall --dry-run >"$L/choices-piko-dry.log" 2>&1
+  check "with pw beside it, the uninstall keeps the line, and its dry run says so" sh -c "grep -q '^keep.PATH line./home/tpiko/.bashrc' '$L/choices-piko-dry.log'"
+  as tpiko /home/tpiko/.local/bin/activate-studio --uninstall >/dev/null 2>&1
+  check "and the line is still there after it" grep -qxF -- "$POSIX_LINE" /home/tpiko/.bashrc
+
+  echo "  a ~/.bashrc that puts the folder on the PATH itself, and a login shell that reads no ~/.bashrc"
+  chuser tskel
+  # shellcheck disable=SC2016 # what RHEL's /etc/skel/.bashrc has
+  printf 'if ! [[ "$PATH" =~ "$HOME/.local/bin:$HOME/bin:" ]]; then\n    PATH="$HOME/.local/bin:$HOME/bin:$PATH"\nfi\nexport PATH\n' >>/home/tskel/.bashrc
+  inst_pty tskel /bin/bash enter,n "$L/choices-skel.log"
+  check "nothing is asked about the PATH and no line is added" sh -c "[ \$(grep -c '\[Y/n\]' '$L/choices-skel.log') = 1 ] && ! grep -qF -- '$MARK' /home/tskel/.bashrc && grep -q 'From a new terminal, run: activate-studio' '$L/choices-skel.log'"
+  as tskel /home/tskel/.local/bin/activate-studio --uninstall >/dev/null 2>&1
+  chuser tlogin
+  printf '# a login shell here reads this, which reads no ~/.bashrc\n' >/home/tlogin/.bash_profile
+  chown tlogin:tlogin /home/tlogin/.bash_profile
+  inst tlogin /bin/bash "$L/choices-login.log" --path
+  check "the end names the file a login shell reads instead" grep -q 'A login shell (as over ssh) reads ~/.bash_profile' "$L/choices-login.log"
+
+  as tlogin /home/tlogin/.local/bin/activate-studio --uninstall >/dev/null 2>&1
+  rm -rf "$T/unpacked"
+  cp "$L"/*.log "$OUT/" 2>/dev/null
+  check "nothing was written outside the home folders" sh -c '! find /etc /usr /opt /var/lib -newer /tmp/t/answer.py \( -name "*activate*" -o -name "*.desktop" \) 2>/dev/null | grep -q .'
+  if [ "$KIND" = choices ]; then echo; echo "Result: $failures failure(s)"; [ "$failures" = 0 ]; exit; fi
+fi
 
 useradd -m tester
 useradd -m tester2
@@ -204,7 +376,8 @@ case "$KIND" in
     check "the menu entry names /usr/bin/activate-studio" grep -q '^Exec=/usr/bin/activate-studio$' /usr/share/applications/activate-studio.desktop
     check "the icons are in the system icon theme" test -s /usr/share/icons/hicolor/256x256/apps/activate-studio.png
     check "the tree is read-only for a user" as tester sh -c "! touch $R/x 2>/dev/null"
-    check "no install script is in the tree" sh -c "! test -e $R/install.sh -o -e $R/uninstall.sh"
+    check "no install script is in the tree" sh -c "! test -e $R/install.sh -o -e $R/uninstall.sh -o -e $R/shortcuts.sh"
+    check "activate-studio --path and --desktop-icon change nothing for a package, and say why" sh -c "! runuser -u tester -- env HOME=$H $BIN --path --desktop-icon >$T/pkg-path.log 2>&1 && grep -q 'which is on the PATH' $T/pkg-path.log && ! grep -rqs 'ACTIVATE Studio for its command' $H/.bashrc $H/.zshrc && ! ls $H/Desktop/activate-studio.desktop 2>/dev/null"
     ;;
 esac
 

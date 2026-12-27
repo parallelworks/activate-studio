@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Adds the desktop pieces to a payload tree (the activate-studio/ folder
 # build_app.sh makes): the two window shells, the launcher, the install and
-# uninstall scripts, the menu entry template and the icons in the sizes a
-# desktop looks for. Run by build_app.sh when SHELL_DIR is set.
+# uninstall scripts and the helper they share (shortcuts.sh), the menu entry
+# template and the icons in the sizes a desktop looks for. Run by
+# build_app.sh when SHELL_DIR is set.
 #
 # Usage: add_desktop.sh TREE SHELL_DIR   (SHELL_DIR holds activate-studio-wk41
 #                                         and activate-studio-wk40)
@@ -19,6 +20,7 @@ for v in wk41 wk40; do
 done
 install -m 755 "$HERE/activate-studio" "$APP/bin/activate-studio"
 install -m 755 "$HERE/install.sh" "$HERE/uninstall.sh" "$APP/"
+install -m 644 "$HERE/shortcuts.sh" "$APP/"
 install -m 644 "$HERE/activate-studio.desktop" "$APP/share/applications/activate-studio.desktop"
 
 # Icons from the 1024-pixel PNG build_app.sh put in share/: with ImageMagick,
