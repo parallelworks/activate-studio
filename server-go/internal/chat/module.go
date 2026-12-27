@@ -63,12 +63,18 @@ type Module struct {
 	// for its writes (where.go).
 	whereOnce sync.Once
 	where     *chatTouches
-	A         *app.App
-	Keys      *modelkeys.Store
-	LLM       *llm.Client
-	Conv      *conversations.Store
-	Tools     Tools
-	Convs     *conversations.Routes
+	// windows is the context size each model's endpoint gives it in its
+	// list (llm.ReportedWindow), by model id, as the last listing read it.
+	windows sync.Map
+	// endpointSizes is the sizes the Studio's own endpoint gives its
+	// models, for piko's entry of it (pikoendpoint.go).
+	endpointSizes endpointWindows
+	A             *app.App
+	Keys          *modelkeys.Store
+	LLM           *llm.Client
+	Conv          *conversations.Store
+	Tools         Tools
+	Convs         *conversations.Routes
 	// Ext is the deployment's extensions (skills, agents, custom tools).
 	Ext *extensions.Set
 	// MCP is the client for the attached MCP servers.
@@ -192,6 +198,7 @@ func New(a *app.App) *Module {
 	m.made = newRenderStore(a.Cfg.IndexBase)
 	m.Keys = modelkeys.New(a.Cfg.IndexBase, a.Cfg.AuthEnabled)
 	pikoinstall.Of(a).StudioEndpoint = m.studioEndpointForPiko
+	pikoinstall.Of(a).EndpointWindows = m.endpointWindowsForPiko
 	pikoinstall.Of(a).StartEndpoint = func(ctx context.Context) error {
 		s := pwSites()
 		if s == nil || !s.Daemon.EndpointsOn() {

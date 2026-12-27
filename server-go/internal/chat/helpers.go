@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
 	"github.com/parallelworks/activate-studio/server-go/internal/modelkeys"
+	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
 
 // The helpers of routes.ts above chatRoutes, in its order.
@@ -77,9 +78,35 @@ func anyIn(model string, keys []string) bool {
 func noStream(model string) bool      { return anyIn(model, noStreamModels) }
 func emulatesTools(model string) bool { return anyIn(model, systemInUserModel) }
 
-// windowFor is the chatModelWindows setting's window for model.
+// windowFor is model's context window, 0 where none is known (nothing is
+// trimmed then): the chatModelWindows setting's, where the person set it
+// (in Settings or CHAT_MODEL_WINDOWS); else the size the model's endpoint
+// gives it in its list (windows); else the built-in setting's guess by
+// name. A guess by name is never taken over a size the endpoint gives: a
+// model called qwen with a window of a million is not trimmed at 57,344.
 func (m *Module) windowFor(model string) int {
-	o, err := jsonobj.Parse([]byte(m.eff().ChatModelWindows))
+	set := m.eff().ChatModelWindows
+	builtIn := set == settings.DefaultChatModelWindows
+	if !builtIn {
+		if n := windowByName(set, model); n > 0 {
+			return n
+		}
+	}
+	if v, ok := m.windows.Load(model); ok {
+		if n, _ := v.(int64); n > 0 {
+			return int(min(n, math.MaxInt32))
+		}
+	}
+	if builtIn {
+		return windowByName(set, model)
+	}
+	return 0
+}
+
+// windowByName is the window of the first key of setting (a JSON object
+// of name parts and windows) that model's name holds, 0 for none.
+func windowByName(setting, model string) int {
+	o, err := jsonobj.Parse([]byte(setting))
 	if err != nil {
 		return 0
 	}

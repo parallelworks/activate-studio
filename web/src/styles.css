@@ -4397,6 +4397,10 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .piko-settings code, .piko-settings p { overflow-wrap: anywhere; }
 .piko-settings > p, .piko-path-state p { margin: 6px 0; }
 .piko-path-state { margin: 6px 0; }
+.piko-entry h3 { margin: 14px 0 4px; font-size: 13px; }
+.piko-sizes { margin: 4px 0; padding-left: 18px; }
+.piko-sizes li { margin: 4px 0; overflow-wrap: anywhere; }
+.piko-size-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin: 4px 0; }
 .piko-update { margin: 6px 0; }
 .piko-update p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; }
 .piko-update-compact { padding: 6px 10px; font-size: 12px; border-top: 1px solid var(--theme-border); }

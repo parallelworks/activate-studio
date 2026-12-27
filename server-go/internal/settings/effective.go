@@ -189,6 +189,11 @@ var PersonalSections = []string{"chat", "library", "transfers", "search", "query
 // 2 the Terminal.
 const SectionsGen = 2
 
+// DefaultChatModelWindows is chatModelWindows where neither Settings nor
+// CHAT_MODEL_WINDOWS sets it: windows guessed by a part of a model's name,
+// which a size the model's endpoint gives goes before (chat's windowFor).
+const DefaultChatModelWindows = `{"qwen":57344,"gpt-oss":65536}`
+
 // newPages are pages added after lists of sections were first saved,
 // each with the generation that added it and the page it follows. A page
 // that deployed asks for joins a list that came from a deployment's own
@@ -514,7 +519,7 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	e.HpcStatusURL = or(str("hpcStatusUrl"), env("HPC_STATUS_URL"))
 	e.HpcStatusWorkflow = or(str("hpcStatusWorkflow"), s.envOr("HPC_STATUS_WORKFLOW", "hpc_status"))
 	e.ChatTemplateKwargs = or(str("chatTemplateKwargs"), s.envOr("CHAT_TEMPLATE_KWARGS", `{"qwen":{"enable_thinking":false},"gpt-oss":{"reasoning_effort":"low"}}`))
-	e.ChatModelWindows = or(str("chatModelWindows"), s.envOr("CHAT_MODEL_WINDOWS", `{"qwen":57344,"gpt-oss":65536}`))
+	e.ChatModelWindows = or(str("chatModelWindows"), s.envOr("CHAT_MODEL_WINDOWS", DefaultChatModelWindows))
 	e.ServeWorkflows = or(str("serveWorkflows"), s.envOr("SERVE_WORKFLOWS", `{"vllm":{"workflow":"vllm-endpoint","inputs":{}},"ollama":{"workflow":"ollama-endpoint","inputs":{}}}`))
 	e.ChatEngine = or(str("chatEngine"), env("CHAT_ENGINE"))
 	if !slices.Contains(ChatEngines, e.ChatEngine) {
