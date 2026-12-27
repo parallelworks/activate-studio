@@ -220,6 +220,7 @@ var noRequestSites = map[string]string{
 	"folder kb/tags.go:Tags.rows":                              "the labels kept for the shared library, read as the Studio for the label and search routes, which the first line refuses while the setting is on (piece 3)",
 	"folder kb/tags.go:Tags.upsertOne":                         "called only by Apply, after its Require",
 	"folder kb/upload.go:Files.TargetDir":                      "asks reach(ctx) first",
+	"folder kb/upload.go:Files.fileOnTheWay":                   "called by TargetDir after reach(ctx)",
 	"folder kb/upload.go:Files.upload":                         "called after TargetDir, which asks reach(ctx)",
 	"folder kb/uploadparts.go:Module.clearUploads":             "removes the Studio's own unfinished uploads by the sweep",
 	"folder kb/copywhole.go:Module.clearCopies":                "removes the Studio's own copies a stop cut off, at the start, as clearUploads does",

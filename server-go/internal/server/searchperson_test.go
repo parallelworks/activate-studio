@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,9 +84,11 @@ func newTwoAccountBed(t *testing.T, off bool) *twoAccountBed {
 	spawn := filepath.Join(dir, "spawn")
 	os.WriteFile(spawn, []byte(twoAccountSpawn), 0o755)
 	// gufi_query as the Studio runs it, through a stand-in that notes, as
-	// it runs, its arguments, every command line on the machine (what any
-	// account there may read), and the search's values file it attaches,
-	// with the folder it is in.
+	// it runs, its arguments, the command line of every process this test
+	// started (the Studio's helpers and gufi_query: what any account on
+	// the machine may read; other processes there are not the test's), and
+	// the search's values file it attaches, with the folder it is in. Each
+	// run writes its notes whole, so runs side by side do not mix theirs.
 	wbin, gqLog := filepath.Join(dir, "gufi-bin"), filepath.Join(dir, "gq.log")
 	os.MkdirAll(wbin, 0o755)
 	tools, _ := os.ReadDir(gufi)
@@ -95,9 +98,14 @@ func newTwoAccountBed(t *testing.T, off bool) *twoAccountBed {
 		}
 	}
 	os.WriteFile(filepath.Join(wbin, "gufi_query"), []byte(`#!/bin/sh
-{ echo "== argv"; printf '%s\n' "$@"; echo "== ps"; ps -eo args; echo "== files"
+rec=$(mktemp)
+{ echo "== argv"; printf '%s\n' "$@"; echo "== ps"
+  ps -eo pid=,ppid=,args= | awk -v root=`+strconv.Itoa(os.Getpid())+` '{ pid = $1; par[pid] = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); args[pid] = $0 }
+    END { for (p in args) { q = p; n = 0; while (q != "" && n++ < 64) { if (q == root) { print args[p]; break }; q = par[q] } } }'
+  echo "== files"
   for a in "$@"; do printf '%s\n' "$a" | grep -o "ATTACH '[^']*'" | sed "s/^ATTACH '//; s/'$//" | while read -r f; do
-    printf '%s %s %s %s\n' "$(stat -c %a "$f")" "$(stat -c %U "$f")" "$(stat -c %a "${f%/*}")" "$f"; done; done; } >>`+gqLog+` 2>/dev/null
+    printf '%s %s %s %s\n' "$(stat -c %a "$f")" "$(stat -c %U "$f")" "$(stat -c %a "${f%/*}")" "$f"; done; done; } >"$rec" 2>/dev/null
+cat "$rec" >>`+gqLog+`; rm -f "$rec"
 exec `+filepath.Join(gufi, "gufi_query")+` "$@"
 `), 0o755)
 	os.WriteFile(gqLog, nil, 0o666)
@@ -287,6 +295,11 @@ func TestSearchWordsAreInNoCommandLine(t *testing.T) {
 	log, _ := os.ReadFile(b.gqLog)
 	if !strings.Contains(string(log), "== argv") {
 		t.Fatal("gufi_query was not run through the stand-in")
+	}
+	// The processes looked at are the test's: gufi_query's own line among
+	// them shows the look found them.
+	if ps, _, _ := strings.Cut(strings.SplitN(string(log), "== ps\n", 2)[1], "== files"); !strings.Contains(ps, "gufi_query") {
+		t.Fatalf("none of the test's processes was seen: %q", ps)
 	}
 	for _, w := range words {
 		for _, part := range strings.Fields(strings.NewReplacer("\\n", " ", "'", " ").Replace(w)) {

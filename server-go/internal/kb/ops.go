@@ -310,6 +310,9 @@ func (f *Files) Rename(ctx context.Context, rel, nameRaw string) (*Outcome, erro
 		return nil, err
 	}
 	st, err := os.Stat(abs)
+	if missing(err) {
+		return nil, notThere(cleaned)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -548,6 +551,10 @@ func (f *Files) DeletePaths(ctx context.Context, paths []string, progress Progre
 	return out, nil
 }
 
+// goneReason is a delete's skip reason for a path that is not there.
+// The page reads the word (web/src/transfers.ts), so it stays as it is.
+const goneReason = "not found"
+
 func (f *Files) deleteOne(cleaned string) (string, error) {
 	if protected(cleaned) {
 		return "protected path", Error(400, "protected path")
@@ -558,14 +565,21 @@ func (f *Files) deleteOne(cleaned string) (string, error) {
 	}
 	st, err := os.Stat(abs)
 	if err != nil && !link {
-		return "not found", err
+		// Exactly "not found": the page reads this word and takes a path a
+		// delete finds gone as done (web/src/transfers.ts), since an
+		// earlier delete answered too late took it. The path is beside it
+		// in the answer.
+		return goneReason, err
 	}
 	if !link && !st.Mode().IsRegular() {
 		e := Error(400, "directories are not deletable here")
 		return errMessage(e), e
 	}
 	if err := f.change(abs, os.Remove); err != nil {
-		return "not found", err
+		if missing(err) {
+			return goneReason, err
+		}
+		return errMessage(err), err
 	}
 	f.dropCaches(cleaned)
 	f.Links.Deleted("", PrimaryID, cleaned)

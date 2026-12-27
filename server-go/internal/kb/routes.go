@@ -1192,7 +1192,7 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 	}
 	st, err := reach.Stat(m.Roots.KBRoot, abs)
 	if err != nil {
-		return Error(404, "not found")
+		return notThere(cleaned)
 	}
 	if !st.IsDir() {
 		return Error(400, "not a directory; use the file delete")
@@ -1253,7 +1253,7 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	}
 	st, err := os.Stat(abs)
 	if err != nil && !linked {
-		return Error(404, "not found")
+		return notThere(rel)
 	}
 	if !linked && !st.Mode().IsRegular() {
 		return Error(400, "only files can be deleted")

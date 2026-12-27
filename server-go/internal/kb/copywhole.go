@@ -113,6 +113,28 @@ func (f *Files) copyWhole(src, dst string) error {
 	} else if record != "" {
 		os.Remove(record)
 	}
+	return asTheCopy(err, tmp, dst)
+}
+
+// asTheCopy is err with the name the copy was made under (tmp) written as
+// the one it would have had (dst), so that a reason a person reads (a full
+// disk, a folder that cannot be written) names their file, never the
+// copy's own name.
+func asTheCopy(err error, tmp, dst string) error {
+	fix := func(p string) string {
+		if p == tmp || strings.HasPrefix(p, tmp+string(filepath.Separator)) {
+			return dst + strings.TrimPrefix(p, tmp)
+		}
+		return p
+	}
+	var pe *fs.PathError
+	var le *os.LinkError
+	switch {
+	case errors.As(err, &pe):
+		pe.Path = fix(pe.Path)
+	case errors.As(err, &le):
+		le.Old, le.New = fix(le.Old), fix(le.New)
+	}
 	return err
 }
 
