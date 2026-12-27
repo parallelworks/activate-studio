@@ -540,6 +540,29 @@ on, a copy, a bucket, an index connected as it is, a library from
 `STUDIO_LIBRARIES`) it stays as it was, and a stored `write` counts for
 nothing.
 
+*Folders another library is made of:* a rename, move or delete of a
+folder that is, or holds, the folder of another library here is refused
+(409) wherever it is: in the main library or in a library written here,
+from the Library's routes and their background jobs, the assistant's
+tools, and Transfers (a move out, and a sync's deletes). The check is in
+one place, `kb.Files.Keep`, which every rename, move and delete asks, and
+transfers ask it through the location's `Keep`. It counts the libraries
+listed for everyone: one the Studio builds or connects here, and one from
+`STUDIO_LIBRARIES`. The reason names the library, and says to remove it
+first in Settings, Indexing, Libraries; with sign-in on, to anyone but an
+administrator, that its administrators remove it. A link is changed
+alone, so it is refused only where a library's folder, as it was given
+(its folders above followed, its own last part not), goes through the
+link: a library the Studio builds keeps its folder with the links
+followed, and a link to it is renamed or deleted as any link, as is a
+link the library does not follow. An app's own store (`appstore.Keep`,
+such as `~/Library` where the main library is the home folder on a Mac)
+is refused the same way, with 403, and a link to it is a link. Files hold
+no library: the libraries' folders are read for a folder or a link alone,
+once for one call. Moves inside such a folder, and of the files in it, go
+on. An upload never puts a file in place of a folder (409), and a
+transfer's Replace refuses a file over a folder.
+
 *Adding one:* the folder check (`POST /api/libraries/build/check`) answers
 `write: {offered, why}` and `overlap`. Where `offered` is true, Add a
 library shows **Access** with **Read and write** chosen, and the build

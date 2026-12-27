@@ -966,6 +966,9 @@ func (r *Registry) saveAddedLocked(defs []Def) error {
 	return nil
 }
 
+// PinnedDefs are the libraries the deployment gives (STUDIO_LIBRARIES).
+func (r *Registry) PinnedDefs() []Def { return r.pinnedDefs() }
+
 func (r *Registry) pinnedDefs() []Def {
 	raw := r.o.Getenv("STUDIO_LIBRARIES")
 	if raw == "" {

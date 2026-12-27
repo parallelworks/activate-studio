@@ -6,6 +6,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 )
 
 // Viewer is who asks: the signed-in user, or the one user of a Studio with
@@ -29,6 +31,20 @@ type Viewer struct {
 	// library though not change it (mainlib.Access): a transfer copies into
 	// it, never over what is there, and moves nothing out of it.
 	MainAddOnly bool
+	// User is the person signed in, as the request had them, for the words
+	// of a refusal (kb.LocalKeeper); nil where only the id is known.
+	User *auth.User
+}
+
+// who is the person, as kb takes them: the one signed in, or by id alone.
+func (v Viewer) who() *auth.User {
+	switch {
+	case v.User != nil:
+		return v.User
+	case v.ID != "":
+		return &auth.User{ID: v.ID}
+	}
+	return nil
 }
 
 // owner is the id a transfer is kept under.

@@ -12,9 +12,11 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
@@ -344,26 +346,124 @@ func (s *Service) alsoHeld(from string, abs []string) {
 	}
 }
 
-// localHolds is kb.LocalHolds: abs, in lib, is or holds the main
-// library's folder or another library's here.
-func (s *Service) localHolds(lib kb.Library, abs string) string {
-	real := appstore.Real(abs)
-	if s.a.Cfg.KBRoot != "" && appstore.Within(appstore.Real(s.a.Cfg.KBRoot), real) {
-		return "This folder holds " + s.kbLabel() + ", the main library of this Studio. Change its folder first."
-	}
-	for _, d := range s.Reg.AddedDefs() {
-		if d.ID == lib.ID || d.Build == nil || d.CopyOf != nil || d.Bucket != nil || d.SourceRoot == nil || *d.SourceRoot == "" {
-			continue
+// libFolder is a library's folder as localHolds reads it, once for a
+// call: where it really is, and where its path, as the library was given
+// it, and each folder above in that path are (appstore.Given), so a link
+// the path goes through is known.
+type libFolder struct {
+	label  string
+	main   bool // the main library
+	pinned bool // the deployment's
+	real   string
+	given  []string // the path's, then each folder's above it
+}
+
+func folderOf(label, root string) libFolder {
+	f := libFolder{label: label, real: appstore.Real(root)}
+	for q := filepath.Clean(root); ; q = filepath.Dir(q) {
+		if filepath.Dir(q) == q {
+			break
 		}
-		if appstore.Within(appstore.Real(*d.SourceRoot), real) {
+		f.given = append(f.given, appstore.Given(q))
+	}
+	return f
+}
+
+func samePath(a, b string) bool { return appstore.Within(a, b) && appstore.Within(b, a) }
+
+// takes says whether taking away abs, a folder or a link, takes f's folder
+// away. A folder does where f's folder is in it or is it, or f's path goes
+// through it; a link only where f's path goes through the link, since a
+// link to the folder is changed alone. is says abs is f's folder itself.
+func (f libFolder) takes(abs string, link bool) (is, takes bool) {
+	if link {
+		at := appstore.Given(abs)
+		for i, g := range f.given {
+			if samePath(g, at) {
+				return i == 0, true
+			}
+		}
+		return false, false
+	}
+	real := appstore.Real(abs)
+	if appstore.Within(f.real, real) {
+		return samePath(f.real, real), true
+	}
+	for _, g := range f.given {
+		if appstore.Within(g, real) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+// localHolds is kb.LocalHooks.Holds: for one call in lib, whether a folder
+// or link it takes away is or holds the main library's folder or another
+// library's here: one the Studio builds or connects, or one the deployment
+// gives, which are listed for everyone. The folders are read once.
+func (s *Service) localHolds(lib kb.Library, who *auth.User) func(abs string, link bool) string {
+	var folders []libFolder
+	if lib.ID != libraries.PrimaryID && s.a.Cfg.KBRoot != "" {
+		f := folderOf(s.kbLabel(), s.a.Cfg.KBRoot)
+		f.main = true
+		folders = append(folders, f)
+	}
+	for _, g := range []struct {
+		defs   []libraries.Def
+		pinned bool
+	}{{s.Reg.PinnedDefs(), true}, {s.Reg.AddedDefs(), false}} {
+		for _, d := range g.defs {
+			if d.ID == lib.ID || d.CopyOf != nil || d.Bucket != nil || d.ReadThrough != nil || d.SourceRoot == nil || *d.SourceRoot == "" {
+				continue
+			}
 			label := d.Label
 			if strings.TrimSpace(label) == "" {
 				label = d.ID
 			}
-			return "This folder holds " + label + ", a library of this Studio. Remove that library first."
+			f := folderOf(label, *d.SourceRoot)
+			f.pinned = g.pinned
+			folders = append(folders, f)
 		}
 	}
-	return ""
+	// With sign-in, the administrators remove a library: one of them is
+	// told to, anyone else that they do.
+	remove := " Remove that library first, in Settings, Indexing, Libraries."
+	if s.a.Cfg.AuthEnabled() && !adminOf(who) {
+		remove = " Its administrators remove that library first, in Settings, Indexing, Libraries."
+	}
+	return func(abs string, link bool) string {
+		for _, f := range folders {
+			is, takes := f.takes(abs, link)
+			switch {
+			case !takes:
+				continue
+			case f.main:
+				return "This folder holds " + f.label + ", the main library of this Studio. Change its folder first."
+			}
+			what := "This folder holds " + f.label + ", a library of this Studio."
+			if is {
+				what = "This folder is the folder of " + f.label + ", a library of this Studio."
+			}
+			if f.pinned {
+				return what + " It is set by the deployment, so it is not renamed, moved or deleted here."
+			}
+			return what + remove
+		}
+		return ""
+	}
+}
+
+// adminOf says whether who administers this Studio, as their sign-in
+// tells (mainlib.Admin).
+func adminOf(who *auth.User) bool {
+	if who == nil {
+		return false
+	}
+	p := mainlib.Person{AuthEnabled: true, ID: who.ID, Username: who.Username, Groups: who.Groups}
+	if e, ok := who.Claims["email"].(string); ok {
+		p.Email = e
+	}
+	return mainlib.Admin(p)
 }
 
 // localFollow is kb.LocalFollow: lib's own index follows rels, and so does
