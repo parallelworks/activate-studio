@@ -253,6 +253,7 @@ The endpoint's key goes in **Settings**, **Accounts**.
 
 - Without a sign-in and with pw not on this computer, a message for piko says that piko is not installed, with **Install piko** in a notice at the top of the chat.
 - Without a sign-in, a pw that cannot run here, or one older than the Studio needs, is named with its path and what is wrong. Where the Studio installed it, **Settings**, **piko** mends it (**Update**, or **Remove piko** and install it again); a pw installed by the person is left as it is.
+- **Update** reads the platform's piko version without a sign-in.
 - Without a sign-in, where piko cannot use the person's endpoint on this Studio (an administrator turned it off, the Studio runs as root, as a system account or in a container, or on Windows), a message for piko says why, not that piko needs ACTIVATE.
 - If piko is installed but cannot start on this computer, the **Install and use my endpoint** dialog says why, and **Settings**, **piko** says it too. Where trying again would meet the same, the dialog offers only **Close**. The menu keeps piko, greyed out with why.
 
