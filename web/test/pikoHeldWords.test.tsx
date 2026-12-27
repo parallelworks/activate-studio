@@ -922,6 +922,26 @@ describe('a chat opened in a fresh page while piko on this computer does not ans
     })
   }
 
+  it('where only the session\'s read says piko does not answer (a chat on the endpoint), keeps its record with the line and Try again', async () => {
+    SID = `s-ep${chatN}`
+    recordMessages = [
+      { id: 'r1', role: 'user', content: 'alpha one', createdAt: now },
+      { id: 'r2', role: 'assistant', content: 'It says hello.', createdAt: now },
+    ]
+    inTranscript = ['the newest turn']
+    readsFail = true; feedOpens = false
+    await act(async () => { await readEngine(CHAT) })
+    await readPikoOffer()
+    page = render(wrap(true))
+    const line = await screen.findByTestId('pwcode-old-copy', {}, { timeout: 8000 })
+    expect(line.textContent).toContain(OLD_COPY)
+    await screen.findByText('It says hello.', {}, { timeout: 3000 })
+    readsFail = false; feedOpens = true
+    fireEvent.click(within(line).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(said('the newest turn')).toBe(1), { timeout: 5000 })
+    expect(screen.queryByTestId('pwcode-old-copy')).toBeNull()
+  })
+
   it('with nothing to draw, says piko does not answer, with Try again', async () => {
     SID = `s-none${chatN}`
     readsFail = true; feedOpens = false; accountSilent = true
@@ -934,16 +954,18 @@ describe('a chat opened in a fresh page while piko on this computer does not ans
 })
 
 describe('a chat drawn from the kept copy while the Studio still says piko answers', () => {
-  it('asks the Studio afresh once its read takes a few seconds, and then says so', async () => {
+  it('says so from the read\'s words, with Try again, and asks the Studio afresh once its read takes a few seconds', async () => {
     SID = `s-kept-ask${chatN}`
     await open()
     await close()
     inTranscript = ['the newest turn']
     readsFail = true; feedOpens = false; accountSilent = true; engineKept = true
     page = render(wrap(true))
-    await settle(1000)
-    expect(screen.queryByTestId('pwcode-old-copy')).toBeNull()
-    await screen.findByTestId('pwcode-old-copy', {}, { timeout: 6000 })
-    expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u instanceof Request ? u.url : u).includes('/api/chat/engine?') && String(u instanceof Request ? u.url : u).includes('check=1'))).toBe(true)
+    const line = await screen.findByTestId('pwcode-old-copy', {}, { timeout: 3000 })
+    expect(within(line).getByRole('button', { name: 'Try again' })).toBeTruthy()
+    const askedAfresh = () => vi.mocked(fetch).mock.calls.some(([u]) => String(u instanceof Request ? u.url : u).includes('/api/chat/engine?') && String(u instanceof Request ? u.url : u).includes('check=1'))
+    await waitFor(() => expect(askedAfresh()).toBe(true), { timeout: 6000 })
+    // The Studio now says it, and the chat bar reads again by itself.
+    await waitFor(() => expect(within(screen.getByTestId('pwcode-old-copy')).queryByRole('button', { name: 'Try again' })).toBeNull(), { timeout: 5000 })
   })
 })

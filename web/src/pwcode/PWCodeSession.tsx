@@ -659,8 +659,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // While piko does not answer, what there is to draw stays drawn with the
   // line, whatever the session's read says: the copy the Studio kept, else
   // the chat's own record. The read's error shows only where there is
-  // nothing to draw.
-  const oldCopy = pikoSilent && (detail ? notRead : !!record?.length)
+  // nothing to draw. A chat whose engine answer never says so (one on an
+  // endpoint) learns it from the read's error, and nothing then reads it
+  // again by itself, so its line has Try again.
+  const readSilent = machine === STUDIO_MACHINE && !!read.error && saysNotAnswering(describeError(read.error))
+  const oldCopy = (pikoSilent || readSilent) && (detail ? notRead : !!record?.length)
   const failedShown = screen.failed && !oldCopy
   // The session's transcript holds what the Studio sent it, the turns it
   // missed before the person's message: the chat draws those turns from
@@ -928,7 +931,12 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   {!running && <ModelGoneNotice reply={goneReply} current={settings.model.value} ours={goneOurs} onRetry={send} />}
                   {move.notice}
                   {restart && !failedShown && <NoticeCard tone="warning">{restart}</NoticeCard>}
-                  {oldCopy && <NoticeCard tone="warning" testId="pwcode-old-copy">{OLD_COPY}</NoticeCard>}
+                  {oldCopy && (
+                    <NoticeCard tone="warning" testId="pwcode-old-copy">
+                      {OLD_COPY}
+                      {!pikoSilent && <> <button type="button" className="code-approval-more" onClick={screen.retry}>Try again</button></>}
+                    </NoticeCard>
+                  )}
                   {detail && <NotSent messages={unsent} send={sendInOrder} resend={resend} dismiss={dismiss} disabled={state.disabled} />}
                   {detail && unfinished && !running && pikoKeptItSilently(transcript?.messages, unfinished.text) && (
                     <Unfinished key={unfinished.id} turn={unfinished} retry={retryUnfinished} disabled={state.disabled} />

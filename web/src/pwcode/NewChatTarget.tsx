@@ -69,6 +69,12 @@ export const OWN_TRIES = 6
  *  often, since the Studio holds that it answers for a minute: a piko that
  *  stops answering is said within that. */
 export const QUIET_AGAIN_MS = 10_000
+/** How long a first message's Send waits for its ask of piko: past it, the
+ *  Send goes as where the Studio does not answer the ask. An answering piko
+ *  answers in milliseconds, one just started in under a second; a piko that
+ *  has just stopped is known as such once the Studio's own wait for it ends,
+ *  in 5 s, so this is a little longer: a shorter one would send into it. */
+export const SEND_ASK_MS = 6_000
 
 /** piko on the Studio's own machine is not answering now. */
 export const ownQuiet = (d: { machines: { id: string; notAnswering?: boolean }[] }) => !!d.machines.find(isOwn)?.notAnswering
@@ -478,9 +484,9 @@ const sendButtonOf = (composer: Element) => composer.querySelector<HTMLButtonEle
  * silent piko answers that at once, and an answering piko in a moment).
  * piko answering, the same Send goes on; else nothing is sent, the words
  * stay in the box, and the row says why. Where the Studio does not answer
- * the ask, a Send made while piko was said to answer goes on as it was;
- * one made while it was said not to waits. The page changes nothing else
- * by itself.
+ * the ask within SEND_ASK_MS, a Send made while piko was said to answer
+ * goes on as it was; one made while it was said not to waits. The page
+ * changes nothing else by itself.
  *
  * The Send goes on only as it was pressed: this chat's target still shown
  * (Studio chosen under What answers, or another chat opened, takes it
@@ -492,10 +498,13 @@ function useSendWhenAnswering(on: boolean, stalled: boolean, askNow: () => Promi
   const stalledNow = useRef(stalled)
   stalledNow.current = stalled
   const shown = useRef(false)
-  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
+  useLayoutEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
   const chatNow = useRef(chat)
   chatNow.current = chat
-  useEffect(() => {
+  // On as the row that says piko does not answer is committed, before the
+  // page is painted: a Send pressed as soon as the row shows is taken here,
+  // never the plain way.
+  useLayoutEffect(() => {
     if (!on) return
     let asking = false, passing = false
     const take = (e: Event, composer: Element) => {
@@ -507,7 +516,10 @@ function useSendWhenAnswering(on: boolean, stalled: boolean, askNow: () => Promi
       const words = box()?.value
       const pressedIn = chatNow.current
       const silentThen = stalledNow.current
-      void askNow().then(d => {
+      let timer = 0
+      const late = new Promise<null>(r => { timer = window.setTimeout(() => r(null), SEND_ASK_MS) })
+      void Promise.race([askNow(), late]).then(d => {
+        window.clearTimeout(timer)
         asking = false
         if (d ? !d.available : silentThen) return
         if (!shown.current || chatNow.current !== pressedIn || !composer.isConnected || box()?.value !== words) return
