@@ -279,12 +279,12 @@ func same(a, b any) bool { return a != nil && b != nil && fmt.Sprint(a) == fmt.S
 // found every id with a shell's or an option's characters refused, and two
 // presses at once opened one terminal.
 func (t *SelfTest) pikoTerminalChecked(r map[string]any) bool {
-	refused, _ := get(r, "checks", "bridge", "pikoTerminal", "refused").(map[string]any)
+	refused, _ := get(r, "checks", "bridge", "pikoTerminal", "refused").([]any)
 	if len(refused) == 0 {
 		return false
 	}
 	for _, v := range refused {
-		if s, _ := v.(string); s == "" {
+		if e, _ := get(map[string]any{"v": v}, "v", "error").(string); e == "" {
 			return false
 		}
 	}

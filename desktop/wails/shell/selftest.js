@@ -84,11 +84,15 @@
       // Open in a terminal (pikoterminal.go): an id with a shell's or an
       // option's characters is refused, and two presses at once open one
       // terminal (the shell notes it, in this test, and starts nothing).
-      var pk = out.bridge.pikoTerminal = { refused: {} };
+      // A list, not an object keyed by id: PowerShell 5.1's ConvertFrom-Json
+      // (the Windows install check) refuses an empty property name.
+      var pk = out.bridge.pikoTerminal = { refused: [] };
       try { pk.program = await h.postMessage({ action: 'terminalProgram' }); } catch (e) { pk.programError = String(e.message || e); }
       var bad = ['x;id', '-r', 'a b', "a'b", '$(id)', ''];
       for (var i = 0; i < bad.length; i++) {
-        try { await h.postMessage({ action: 'openPikoTerminal', id: bad[i] }); pk.refused[bad[i]] = false; } catch (e) { pk.refused[bad[i]] = String(e.message || e); }
+        var seen = { id: bad[i] };
+        try { await h.postMessage({ action: 'openPikoTerminal', id: bad[i] }); seen.error = ''; } catch (e) { seen.error = String(e.message || e); }
+        pk.refused.push(seen);
       }
       try {
         await Promise.all([h.postMessage({ action: 'openPikoTerminal', id: 'selftest-1' }), h.postMessage({ action: 'openPikoTerminal', id: 'selftest-1' })]);
