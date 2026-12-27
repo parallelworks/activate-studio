@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import createClient from 'openapi-fetch'
 import { createPwCodeApi, type PwCodePaths, useStartLocation } from '@parallelworks/piko'
@@ -34,6 +34,11 @@ export const startApi = createPwCodeApi(createClient<PwCodePaths>({
 /** GET /api/chat/pwcode/start: where a new pw code chat may start. */
 interface StartListing {
   available: boolean
+  /** Why piko is not offered, where it is not. */
+  reason?: string
+  /** The reason is piko on this computer not answering yet (its daemons
+   *  take requests and answer none): asked again by itself. */
+  stalled?: boolean
   machines: Machine[]
   /** The folders sessions worked in lately. */
   sessions: PageSession[]
@@ -71,6 +76,14 @@ export const ownQuiet = (d: { machines: { id: string; notAnswering?: boolean }[]
 export const quietSay = (m: { endpointAnswers?: boolean }) =>
   `piko on this computer is not answering.${m.endpointAnswers ? ' Chats on your endpoint go on.' : ''}`
 
+/** piko is not offered as piko on this computer is not answering yet. */
+export const startStalled = (d: StartListing | null | undefined) => !!d && !d.available && !!d.stalled
+
+/** What the row says then: the words stay in the box, and Send asks again. */
+export const STALLED_SAY = 'piko on this computer is not answering, so nothing is sent yet. Your words stay in the box; Send asks piko again.'
+/** And where the Studio's own assistant can answer: as its menu names it. */
+export const STUDIO_GOES_ON = 'To go on now, choose Studio under What answers this conversation.'
+
 /** The Studio's own machine's record names no limits: piko did not answer. */
 export const limitsUnread = (d: { machines: { id: string; remoteMaxPermissionMode?: string | null; permissionModes?: readonly string[] | null }[] }) => {
   const own = d.machines.find(isOwn)
@@ -86,12 +99,17 @@ export interface StartRead {
   remote: RemoteState
   /** Asks for the whole listing again. */
   retry: () => void
+  /** Asks afresh whether piko on this computer answers (a Send), and takes
+   *  what the Studio says: null where it did not answer. */
+  askNow: () => Promise<StartListing | null>
 }
 
-const startUrl = (persona: string | null, own: boolean) => {
+const startUrl = (persona: string | null, own: boolean, check = false) => {
   const q = new URLSearchParams()
   if (persona) q.set('persona', persona)
   if (own) q.set('machines', 'own')
+  // Whether piko answers, asked afresh (server-go chat/pwcodestart.go).
+  if (check) q.set('check', '1')
   const s = q.toString()
   return `/api/chat/pwcode/start${s ? `?${s}` : ''}`
 }
@@ -103,8 +121,10 @@ export function useStartListing(persona: string | null): StartRead {
   const [listing, setListing] = useState<StartListing | null>(null)
   const [remote, setRemote] = useState<RemoteState>({ state: 'loading' })
   const [tries, setTries] = useState(0)
+  const askRef = useRef<() => Promise<StartListing | null>>(async () => null)
   useEffect(() => {
-    let gone = false, at = 0, whole = false
+    // offered: what the listing shown says of piko being offered.
+    let gone = false, at = 0, whole = false, offered = true
     // The Studio's own machine, read again while it names no limits, a few
     // times; while piko there is not answering, every QUIET_AGAIN_MS, which
     // asks nothing of piko itself.
@@ -114,23 +134,46 @@ export function useStartListing(persona: string | null): StartRead {
       if (gone || again) return
       again = setTimeout(askOwn, ms)
     }
+    // Each answer of the Studio's own machine: where piko was not offered
+    // or now is, it is the listing (the others read again once it is back).
+    const took = (d: StartListing) => {
+      if (!d.available || !offered) {
+        const back = d.available && !offered
+        offered = d.available
+        setListing(d)
+        if (back) { whole = false; read(false) }
+        return
+      }
+      const own = d.machines.find(isOwn)
+      if (own) setListing(l => (l ? { ...l, machines: l.machines.map(m => (isOwn(m) ? own : m)) } : d))
+    }
     const soon = (d?: StartListing) => {
-      if (d && ownQuiet(d)) return later(QUIET_AGAIN_MS)
+      if (d && (ownQuiet(d) || startStalled(d))) return later(QUIET_AGAIN_MS)
       if ((d && !limitsUnread(d)) || gone || again || asked >= OWN_TRIES) return
       asked++
       later(OWN_AGAIN_MS)
     }
+    // While piko there is not answering, each read asks afresh: the
+    // Studio's mark of a silent piko answers it at once.
+    let quiet = false
     const askOwn = () => {
       again = undefined
-      fetch(startUrl(persona, true))
+      fetch(startUrl(persona, true, quiet))
         .then(r => (r.ok ? r.json() as Promise<StartListing> : null))
         .then(d => {
           if (gone || !d) return
-          const own = d.machines.find(isOwn)
-          if (own) setListing(l => (l ? { ...l, machines: l.machines.map(m => (isOwn(m) ? own : m)) } : d))
+          quiet = ownQuiet(d) || startStalled(d)
+          took(d)
           soon(d)
         })
         .catch(() => soon())
+    }
+    askRef.current = async () => {
+      const d = await fetch(startUrl(persona, true, true)).then(r => (r.ok ? r.json() as Promise<StartListing> : null)).catch(() => null)
+      if (gone || !d) return d
+      quiet = ownQuiet(d) || startStalled(d)
+      took(d)
+      return d
     }
     const read = (first: boolean) => {
       at = Date.now()
@@ -139,6 +182,8 @@ export function useStartListing(persona: string | null): StartRead {
           .then(r => (r.ok ? r.json() as Promise<StartListing> : null))
           .then(d => {
             if (gone || !d || whole) return
+            quiet = ownQuiet(d) || startStalled(d)
+            offered = d.available
             setListing(d)
             soon(d)
           })
@@ -152,6 +197,8 @@ export function useStartListing(persona: string | null): StartRead {
         .then(d => {
           if (gone) return
           whole = true
+          quiet = ownQuiet(d) || startStalled(d)
+          offered = d.available
           setListing(d)
           setRemote(d.remoteError ? { state: 'failed', why: d.remoteError } : { state: 'done' })
           soon(d)
@@ -175,7 +222,8 @@ export function useStartListing(persona: string | null): StartRead {
     }
   }, [persona, tries])
   const retry = useCallback(() => { setRemote({ state: 'loading' }); setTries(n => n + 1) }, [])
-  return { listing, remote, retry }
+  const askNow = useCallback(() => askRef.current(), [])
+  return { listing, remote, retry, askNow }
 }
 
 /** What the machine menu says of the person's other machines, after the
@@ -223,9 +271,12 @@ const factsOf = ({ id, name, claudeCodeAllowed, claudeInstalled }: MachineFacts 
  */
 export function NewChatTarget({ conversationId, persona }: { conversationId: string | null; persona: string | null }) {
   const t = useTranslations('agents')
-  const { isStreaming } = useChat()
+  const { isStreaming, models } = useChat()
   const read = useStartListing(persona)
   const { listing, remote } = read
+  // The Studio's own assistant has a model to answer with.
+  const studioCan = (models?.length ?? 0) > 0
+  useSendWhenAnswering(startStalled(listing), read.askNow, conversationId)
   const start = useSyncExternalStore(onStart, () => startOf(conversationId))
   // What Check again found since the listing was read, by machine id.
   const [checked, setChecked] = useState<Record<string, SignIn>>({})
@@ -351,7 +402,18 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
       </fieldset>
     )
   }
-  if (!listing.available) return null
+  if (!listing.available) {
+    // piko not answering yet: said where the row was, and the first message
+    // waits in the box (useSendWhenAnswering).
+    if (!listing.stalled) return null
+    return (
+      <fieldset className="pwcode-start" data-testid="pwcode-start" aria-label="Where this chat starts">
+        <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-stalled">
+          {STALLED_SAY}{studioCan && <> {STUDIO_GOES_ON}</>}
+        </p>
+      </fieldset>
+    )
+  }
   const location = { ...at, pickMachine, directory: folder }
   // The machine that holds the Library's folder is not there to start on:
   // the chat says so, and takes the place of neither by itself.
@@ -386,6 +448,74 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
       {tools.dialog}
     </fieldset>
   )
+}
+
+/** The new chat's composer: the chat package's, not a session's. */
+const newComposer = (el: EventTarget | null) => {
+  const c = el instanceof Element ? el.closest('.chat-composer') : null
+  return c && !c.closest('.pwcode-session') ? c : null
+}
+const sendButtonOf = (composer: Element) => composer.querySelector<HTMLButtonElement>('button[aria-label^="Send"]')
+
+/**
+ * While piko on this computer is not answering yet, a first message waits
+ * in the box: its Send (the button or Enter) is taken here first, and asks
+ * afresh whether piko answers (the Studio's mark of a silent piko answers
+ * that at once). piko answering, the same Send goes on; else nothing is
+ * sent, the words stay, and the row says why. The page changes nothing
+ * else by itself.
+ *
+ * The Send goes on only as it was pressed: this chat's target still shown
+ * (Studio chosen under What answers, or another chat opened, takes it
+ * away), its composer still in the page, and the same words in the box.
+ * Else nothing is sent, and the words stay. The listing becoming
+ * available ends the listeners, not a Send under way.
+ */
+function useSendWhenAnswering(on: boolean, askNow: () => Promise<StartListing | null>, chat: string | null): void {
+  const shown = useRef(false)
+  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
+  const chatNow = useRef(chat)
+  chatNow.current = chat
+  useEffect(() => {
+    if (!on) return
+    let asking = false, passing = false
+    const take = (e: Event, composer: Element) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (asking) return
+      asking = true
+      const box = () => composer.querySelector('textarea')
+      const words = box()?.value
+      const pressedIn = chatNow.current
+      void askNow().then(d => {
+        asking = false
+        if (!d?.available) return
+        if (!shown.current || chatNow.current !== pressedIn || !composer.isConnected || box()?.value !== words) return
+        // piko answers: the person's Send goes on, once.
+        const button = sendButtonOf(composer)
+        if (!button) return
+        passing = true
+        try { button.click() } finally { passing = false }
+      })
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (passing || e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
+      const composer = e.target instanceof HTMLTextAreaElement ? newComposer(e.target) : null
+      if (composer && e.target instanceof HTMLTextAreaElement && e.target.value.trim()) take(e, composer)
+    }
+    const onClick = (e: MouseEvent) => {
+      if (passing) return
+      const button = e.target instanceof Element ? e.target.closest('button') : null
+      const composer = button && newComposer(button)
+      if (composer && button === sendButtonOf(composer) && !button.disabled) take(e, composer)
+    }
+    document.addEventListener('keydown', onKey, true)
+    document.addEventListener('click', onClick, true)
+    return () => {
+      document.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('click', onClick, true)
+    }
+  }, [on, askNow])
 }
 
 /** The place over the open chat's composer, as a portal's host: the package

@@ -1134,6 +1134,7 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 ### piko does not answer
 
 - While piko on this computer does not answer, each message says so, with **Retry**. The menu greys piko out and asks again every few seconds; **Check again** asks at once.
+- **piko on this computer is not answering, so this is the copy the Studio kept, and its newest turns may be missing.** It is read again, and its notices go, once piko answers.
 - If piko cannot reach the Studio's tools, the Studio answers that message, and new chats start with the Studio for the next ten minutes.
 - If the machine drops the connection, the Studio tries again for about ten seconds, then says your message was not sent.
 
@@ -1153,7 +1154,7 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 - A model marked **not offered now**: the endpoint no longer lists it. **Pick another model**, then **Retry**.
 - **ACTIVATE's models are not available now**: piko for your ACTIVATE account does not answer, and your endpoint's models still do. Chats on your endpoint go on, and new ones start there. A chat begun on ACTIVATE waits. The model list asks again as it opens, and says so in its ACTIVATE group. ACTIVATE's models come back by themselves.
 - **Use** *model* **on your endpoint**, under a new chat on an ACTIVATE model at such a time, sets the picker to your endpoint's model and keeps what you typed, for you to send.
-- **piko on this computer is not answering.** over a new chat's machine and folder, with **Chats on your endpoint go on.** where your endpoint's piko answers. The page does not wait on it meanwhile, and the line goes within half a minute of piko answering again. Libraries reached over ssh show in the folder list once it does.
+- **piko on this computer is not answering.** over a new chat's machine and folder, with **Chats on your endpoint go on.** where your endpoint's piko answers; it goes within half a minute of piko answering. With no machine, nothing is sent: your first message stays in the box; **Send** asks again, or choose **Studio** under **What answers this conversation**.
 
 ### Another piko, another platform
 
