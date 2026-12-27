@@ -15,6 +15,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/nested"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 )
 
@@ -232,14 +233,124 @@ func (m *Module) statsRoute(w http.ResponseWriter, r *http.Request) error {
 		line.Set("files", e.c.Files).Set("dirs", e.c.Dirs).Set("totalBytes", e.c.Total).Set("available", e.c.Available)
 		lines = append(lines, line)
 	}
+	// A library inside another's folder: the files both hold are counted
+	// once in the total, each library's line keeping its own count.
+	counted := make([]corpus, len(libs))
+	for i, e := range got {
+		if e.err == nil && e.c.Available {
+			counted[i] = e.c
+		}
+	}
+	twice, said := m.nestedCounts(r, libs, counted)
+	files -= twice.Files
+	dirs -= twice.Dirs
+	total -= twice.Total
+	for _, x := range twice.ByExt {
+		if _, ok := byExt.n[x.Ext]; ok {
+			byExt.n[x.Ext] -= int(x.Count)
+			bytes[x.Ext] -= x.Bytes
+		}
+	}
 	exts := []extCount{}
 	for _, k := range byExt.keys {
-		exts = append(exts, extCount{k, int64(byExt.n[k]), bytes[k]})
+		if byExt.n[k] > 0 {
+			exts = append(exts, extCount{k, int64(byExt.n[k]), bytes[k]})
+		}
 	}
 	sort.SliceStable(exts, func(i, j int) bool { return exts[i].Count > exts[j].Count })
 	exts = exts[:min(len(exts), 25)]
-	writeJSON(w, 200, O("available", available, "files", files, "dirs", dirs, "totalBytes", total, "byExt", exts, "libraries", lines))
+	out := O("available", available, "files", files, "dirs", dirs, "totalBytes", total, "byExt", exts, "libraries", lines)
+	if said != "" {
+		out.Set("nested", said)
+	}
+	writeJSON(w, 200, out)
 	return nil
+}
+
+// nestedCounts is what the total over libs counts twice, of libraries
+// whose folders hold one another on one computer (nested.Nesting), with
+// what the total then says of them ("" where nothing is): for each library
+// inside another's folder, the smaller of its own counts and the outer
+// library's below its folder, kind by kind. That is exact where one holds
+// every file the other does there, which is the usual case: an inner
+// library that leaves files out (its skip list) or is behind by a sync,
+// or an outer one that does, holds fewer. The outer library's count below
+// the folder is read from its cached counts here; where it can't be (a
+// library on another system), the inner library's own count is taken.
+// counted are libs' counts, unavailable where a library did not answer.
+func (m *Module) nestedCounts(r *http.Request, libs []Library, counted []corpus) (corpus, string) {
+	var twice corpus
+	if len(libs) < 2 {
+		return twice, ""
+	}
+	var fs []nested.Folder
+	remotes := 0
+	for _, l := range libs {
+		if strings.HasPrefix(l.IndexRoot, remotePrefix) && !l.Bucket && !l.ReadThrough {
+			remotes++
+		}
+	}
+	for i, l := range libs {
+		if !counted[i].Available || l.Bucket || l.ReadThrough {
+			continue
+		}
+		if l.Site == "" && !strings.HasPrefix(l.IndexRoot, remotePrefix) {
+			if l.SourceRoot != "" {
+				fs = append(fs, nested.Folder{ID: l.ID, Root: nested.RealFolder(l.SourceRoot), IndexRoot: l.IndexRoot, Order: i})
+			}
+			continue
+		}
+		if remotes > 1 && LibraryFolders != nil {
+			if at, ok := LibraryFolders.Root(r, l); ok && at.Root != "" {
+				fs = append(fs, nested.Folder{ID: l.ID, Host: "site\x00" + at.Site, Root: strings.TrimRight(at.Root, "/"), IndexRoot: l.IndexRoot, Order: i})
+			}
+		}
+	}
+	n := nested.Of(fs)
+	if n == nil {
+		return twice, ""
+	}
+	at := map[string]int{}
+	byID := map[string]nested.Folder{}
+	for _, f := range fs {
+		at[f.ID] = f.Order
+		byID[f.ID] = f
+	}
+	var said []string
+	for _, p := range n.Pairs() {
+		inner, outer := byID[p[0]], byID[p[1]]
+		own := counted[at[inner.ID]]
+		below := own
+		if outer.Host == "" {
+			rel := strings.TrimPrefix(strings.TrimPrefix(inner.Root, outer.Root), "/")
+			if rows, _, ok := m.Tags.CountRows(r.Context(), outer.IndexRoot, rel, false); ok {
+				below = corpusOf(slices.DeleteFunc(rows, func(r []string) bool { return r[0] == "\x01mtime" }))
+			}
+		}
+		both := corpus{Files: min(own.Files, below.Files), Dirs: min(own.Dirs, below.Dirs), Total: min(own.Total, below.Total)}
+		for _, x := range own.ByExt {
+			for _, y := range below.ByExt {
+				if x.Ext == y.Ext {
+					both.ByExt = append(both.ByExt, extCount{x.Ext, min(x.Count, y.Count), min(x.Bytes, y.Bytes)})
+				}
+			}
+		}
+		if both.Files == 0 {
+			continue
+		}
+		twice.Files += both.Files
+		twice.Dirs += both.Dirs
+		twice.Total += both.Total
+		twice.ByExt = append(twice.ByExt, both.ByExt...)
+		said = append(said, libs[at[inner.ID]].Label+" is inside "+libs[at[outer.ID]].Label)
+	}
+	if len(said) == 0 {
+		return twice, ""
+	}
+	if len(said) == 1 {
+		return twice, said[0] + ": its files are counted once in these totals."
+	}
+	return twice, strings.Join(said, ", ") + ": their files are counted once in these totals."
 }
 
 // CorpusStats is gufi.ts's corpusStats for the main folder's index, for

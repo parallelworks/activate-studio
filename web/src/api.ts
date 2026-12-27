@@ -1154,7 +1154,7 @@ export const api = {
     if (!res.ok) throw failure(res.status, data, 'delete')
     return data as Job
   },
-  stats: () => getJson<{ available: boolean; files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[] }>(`/api/kb/stats`),
+  stats: () => getJson<{ available: boolean; files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[]; nested?: string }>(`/api/kb/stats`),
   /** The single search box's `q`, or a refined search's name, text and
    *  match; `library` is the page's scope ("all", an id, or ids with commas). */
   search: (q: string, tags?: string[], limit = 50, opts: SearchOpts = {}) => {

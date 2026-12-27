@@ -35,6 +35,8 @@ interface QueryResult {
   failed?: { library: string; error: string }[]
   /** Every library left out, or answered only in part, and why. */
   omitted?: Omission[]
+  /** Totals added up across libraries, one inside another's folder: which, whose files count in both. */
+  nested?: string
   /** The GUFI commands that produced the rows. */
   gufi?: GufiCommand[]
 }
@@ -499,6 +501,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
       {result && (
         <div className={`query-results card ${sel.size ? 'has-sel' : ''}`}>
           <OmittedLine omitted={result.omitted} what="query" />
+          {result.nested && <p className="muted query-nested">{result.nested}</p>}
           {result.rows.length > 0 && (
             <div className="results-head results-toolbar">
               <span>{labeling ? `${result.columns[pathCol] === 'directory' ? 'Label directories' : 'Label files'} from these results` : ''}</span>
