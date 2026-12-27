@@ -34,6 +34,7 @@ import { refreshNotices, setReplying } from '../notices'
 import { type Translate, useStartEffort } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
+import { modesOffered, pickPlan } from './planPick'
 import { KEPT_MORE_EVENT } from '../chatGone'
 import { notStoppedHolds } from './stopNotice'
 import { loadPikoWords } from './pwCommand'
@@ -879,8 +880,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   <PermissionPicker
                     mode={screen.permission.mode}
                     ceiling={screen.permission.ceiling}
-                    accepted={screen.permission.accepted}
-                    onPick={settings.setMode}
+                    accepted={modesOffered(screen.permission.accepted, machine, machineRead.machine)}
+                    onPick={m => { if (m !== 'plan') settings.setMode(m); else void pickPlan(machine, sessionId, screen.permission.mode).then(why => { if (why) showError(why) }) }}
                     disabled={screen.permission.disabled}
                   />
                   <AccountChip model={settings.model.value} account={settings.account.value} onOpen={openAccounts} />
