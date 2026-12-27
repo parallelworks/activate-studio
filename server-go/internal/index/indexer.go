@@ -145,12 +145,12 @@ type Indexer struct {
 	// removals removes set aside staging copies in the background.
 	removals removals
 	// syncs are the syncs running, and what comes with them (syncing).
-	syncs        sync.WaitGroup
-	seq          int
+	syncs sync.WaitGroup
+	seq   int
 	// jobsBefore is the id before this start's first job (jobIDStart):
 	// ids from jobsBefore+1 to seq are this start's.
-	jobsBefore int
-	recs       map[int]*jobRec
+	jobsBefore   int
+	recs         map[int]*jobRec
 	order        []int
 	queue        []*jobRec
 	current      *jobRec
