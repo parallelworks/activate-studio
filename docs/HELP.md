@@ -319,6 +319,7 @@ Where the session runs shows over the message box: the machine and the folder. C
 - **The model** is under the box, starting with the one you chose last.
 - **The permission mode**, beside the effort, says what piko may do: **Read only**, **Plan**, **Accept edits**, **Auto** or **Bypass permissions**. A chat starts at **Auto**, or at the widest mode the machine allows below it. The list offers only that, once piko has said it. Where **Plan** is greyed out, type `/plan`.
 - **Plan**, picked before the first message, starts the session planning: piko changes nothing until you approve its plan.
+- **A mode you pick** stays, even if piko is slow to answer for a moment. Only **Bypass permissions** waits for piko to allow it; without that, the chat starts as if nothing was picked.
 
 To start in a folder of the Library, right-click it and choose **New piko chat here**. **Add to chat**, on the same menu, puts a file or folder in the chat you have open.
 

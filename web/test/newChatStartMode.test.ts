@@ -103,6 +103,45 @@ describe('the mode a new piko chat starts in', () => {
     expect(firstMessageStart(null)).toMatchObject({ pwcodeMode: 'read-only', pwcodeMachine: 'm2' })
   })
 
+  it.each(['read-only', 'plan', 'accept-edits', 'auto'])('is %s where the person picked it and piko is silent at a later listing', (picked) => {
+    own('auto')
+    setMode(null, picked)
+    expect(modeOf(null)).toBe(picked)
+    // piko slow for a moment: a listing with neither field.
+    setMachineLimits([{ id: 'studio' }])
+    expect(modeOf(null)).toBe(picked)
+    expect(firstMessageStart('c9')).toEqual({ pwcodeMode: picked })
+  })
+
+  it('keeps a pick held to what the machine took when piko is silent at a later listing', () => {
+    // An older piko with no auto: auto picked is accept-edits, and stays so.
+    own('auto', ['read-only', 'accept-edits', 'bypass-permissions'])
+    setMode(null, 'auto')
+    expect(modeOf(null)).toBe('accept-edits')
+    setMachineLimits([{ id: 'studio' }])
+    expect(modeOf(null)).toBe('accept-edits')
+    expect(firstMessageStart('c10')).toEqual({ pwcodeMode: 'accept-edits' })
+  })
+
+  it('keeps a narrow pick on another machine before its limits are known', () => {
+    setStart(null, { machine: { id: 'm2' } })
+    setMode(null, 'read-only')
+    expect(modeOf(null)).toBe('read-only')
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMode: 'read-only', pwcodeMachine: 'm2' })
+    setStart(null, { machine: { id: 'm2' } })
+    setMode(null, 'plan')
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMode: 'read-only', pwcodeMachine: 'm2' })
+  })
+
+  it('lets bypass wait for the limits, and falls to the default without them', () => {
+    own('bypass-permissions')
+    setMode(null, 'bypass-permissions')
+    expect(modeOf(null)).toBe('bypass-permissions')
+    setMachineLimits([{ id: 'studio' }])
+    expect(modeOf(null)).toBe('auto')
+    expect(firstMessageStart('c11').pwcodeMode).toBeUndefined()
+  })
+
   it('is never wider than asked', () => {
     for (const ceiling of ['read-only', 'accept-edits', 'auto', 'bypass-permissions']) {
       for (const wanted of ['read-only', 'accept-edits', 'auto']) {
