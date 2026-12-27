@@ -125,6 +125,9 @@ type Module struct {
 	noCap    *noTokenCap
 	rag      *ragState
 
+	// pikoLists: ACTIVATE's models for piko's pickers (pikoactivatemodels.go).
+	pikoLists pikoListings
+
 	monitorMu sync.Mutex
 	monitor   monitorCache
 	// siteDefaults' answers per system, ten minutes each (tools.ts siteCache)

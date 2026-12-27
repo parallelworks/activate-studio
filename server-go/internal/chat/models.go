@@ -579,6 +579,10 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", AIOff))
 	}
 	m.refreshAccess(r, 8000)
+	if r.URL.Query().Get("for") == "piko" {
+		// ACTIVATE's models for piko's pickers, whatever this list follows.
+		return m.pikoActivateModels(w, r)
+	}
 	cred := m.cred(r)
 	if m.deploymentModelsKey() == "" && cred == nil && !m.LLM.SidecarConfigured() {
 		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", m.noCredential(r), "kind", "credential"))

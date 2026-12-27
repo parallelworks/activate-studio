@@ -34,6 +34,23 @@ export function claudeNamed(entries: ReturnType<typeof useModelPicker>['entries'
 }
 
 /**
+ * The entries with the platform's empty group saying why it is empty in
+ * the list's own words, where it failed with some: ACTIVATE's line while
+ * piko for the account does not answer (usePlatformModels), or why its
+ * list could not be read, in place of the package's general one.
+ */
+export function platformSaid(entries: ReturnType<typeof useModelPicker>['entries'], list: Pick<PwCodePlatformModelList, 'models' | 'error'>): typeof entries {
+  const said = list.models.length === 0 && list.error ? describeError(list.error) : ''
+  if (!said) return entries
+  let done = false
+  return entries.map(e => {
+    if (done || !('items' in e) || e.items.length) return e
+    done = true
+    return { ...e, description: said }
+  })
+}
+
+/**
  * The model, effort and allocation a session runs with, chosen as PW Code
  * on the web chooses them (its AgentModelControls, without the Claude
  * account chip): the platform's models from `platform`, else from the
@@ -105,7 +122,8 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   })
   // The endpoints' groups go below ACTIVATE's, before the choice that reads
   // the lists again.
-  const named = claudeNamed(picker.entries, machineName, !!onAccounts)
+  const listed = platform ?? { models, error: modelsError }
+  const named = platformSaid(claudeNamed(picker.entries, machineName, !!onAccounts), listed)
   const groups = endpointGroups(endpoints?.models ?? [], endpoints?.failed)
   const last = named.at(-1)
   const items = !groups.length ? named : last && !('items' in last) ? [...named.slice(0, -1), ...groups, last] : [...named, ...groups]
