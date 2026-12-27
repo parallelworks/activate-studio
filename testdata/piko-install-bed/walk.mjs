@@ -231,14 +231,13 @@ const steps = {
     try {
       await chatPage(page)
       if (await openMenu(page)) await page.locator('.persona-row', { hasText: 'piko' }).first().click().catch(() => {})
-      // With no model of the Studio's, a new piko chat waits for one: the
-      // endpoint's, from piko's own list.
-      const pick = page.getByText('Select a model').first()
-      if (await pick.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false)) {
-        await pick.click()
-        check('the model picker lists the endpoint\'s model', await page.getByRole('option', { name: 'bed-coder' }).first().waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false))
-        await page.getByRole('option', { name: 'bed-coder' }).first().click().catch(() => {})
-      }
+      // The Studio assistant has no model here; piko's own list has one, the
+      // endpoint added in a terminal, which is chosen for the person.
+      check('the endpoint\'s one model is chosen in the composer', await page.locator('[data-testid=pwcode-new-model] [data-testid=agents-model-chip]', { hasText: /bed-coder/ }).first().waitFor({ state: 'visible', timeout: 20000 }).then(() => true, () => false), await page.locator('[data-testid=agents-model-chip]').allInnerTexts().then(a => a.join(' | '), () => ''))
+      const canvas = await page.locator('.chat-canvas').innerText().catch(() => '')
+      check('the chat does not wait for a model, nor say piko lists none', !/Choose a model to start|piko lists no model/.test(canvas), canvas.slice(0, 300))
+      check('the Studio assistant\'s "No model credential" notice is not over the piko chat', !/No model credential/.test(canvas), canvas.slice(0, 300))
+      await shot(page, 'chat-piko-ready')
       const box = page.locator('.chat-canvas textarea').first()
       await box.fill(TASK).catch(() => {})
       await box.press('Enter').catch(() => {})

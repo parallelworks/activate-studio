@@ -85,6 +85,9 @@ function read(force = false): Promise<void> {
   return reading
 }
 
+/** Whether piko's list has been read, to an answer or to none. */
+export function endpointModelsRead(list: EndpointModels): boolean { return list !== NONE }
+
 /** Forgets the kept answer (tests). */
 export function forgetEndpointModels(): void { known = NONE; readAt = 0; seenChanges = null }
 

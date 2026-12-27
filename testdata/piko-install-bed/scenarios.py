@@ -616,28 +616,23 @@ def case_endpoints():
 
 
 def case_shared():
+    """A Studio several people sign in to offers no piko: not to a person,
+    not to an administrator (platform.PikoOff), and its routes answer 404
+    with a sentence, so nothing is installed or handed out."""
     mode(PW_NEXT)
-    code, o = offer(who="ada")
-    check("ada, who administers nothing, is not offered piko", code in (403, 404) or o.get("state") == "hidden", f"{code} {o.get('state')}", "main")
-    check("the offer route says hidden to her", code == 200 and o.get("state") == "hidden", f"{code} {o}")
-    for path, body in ((R["install"], {"install": True}), (R["update"], {}), (R["remove"], {})):
-        code, js, text = api("POST", path, body, who="ada")
-        check(f"POST {path} is refused to her (403), not only hidden", code == 403, f"{code} {text[:120]}")
-    walk("no-offer", who="ada")
-    code, o = offer(who=RUNNER)
-    check("olivia, an administrator, is offered piko", o.get("state") == "missing", o.get("state"))
-    walk("offer-visible", who=RUNNER)
-    code, seen, last = install(who=RUNNER)
-    check("olivia installs it", last.get("phase") == "done", last)
-    for u in ("ada", "bob"):
-        code, js, text = api("POST", R["endpoints"], {"name": f"{u}-ep", "url": MODEL_URL, "token": TOKEN + "-" + u, "models": ["bed-coder"]}, who=u)
-        check(f"{u} adds an endpoint of their own", code in (200, 201), f"{code} {text[:120]}")
-    for u, other in (("ada", "bob"), ("bob", "ada")):
-        code, js, text = api("GET", R["models"], who=u)
-        check(f"{u} sees their own endpoint", f"{u}-ep" in text, text[:200])
-        check(f"{u} never sees {other}'s", f"{other}-ep" not in text and TOKEN + "-" + other not in text, text[:200], "main")
-    code, js, text = api("GET", R["models"], who=RUNNER)
-    check("the administrator sees neither", "ada-ep" not in text and "bob-ep" not in text, text[:200], "main")
+    for who, what in (("ada", "ada, who administers nothing"), (RUNNER, "olivia, an administrator")):
+        code, o = offer(who=who)
+        check(f"{what} is not offered piko (the offer says hidden)", code == 404 or o.get("state") == "hidden", f"{code} {o.get('state')}", "main")
+        walk("no-offer", who=who)
+    for who in ("ada", RUNNER):
+        for path, body in ((R["install"], {"install": True}), (R["update"], {"update": True, "whenIdle": False}), (R["remove"], {"remove": True}),
+                           (R["endpoints"], {"use": "studio"})):
+            code, js, text = api("POST", path, body, who=who)
+            check(f"POST {path} answers {who} 404, saying piko is not offered here", code == 404 and "not offered on this Studio" in text, f"{code} {text[:120]}")
+        code, js, text = api("GET", R["models"], who=who)
+        check(f"{who} is listed no piko models", code in (200, 404) and "bed-coder" not in text, f"{code} {text[:120]}")
+    _, out = sh(f"ls -A {HOME}/.local/bin 2>/dev/null")
+    check("nothing was installed", out.strip() == "", out, "main")
 
 
 def case_offer_off():

@@ -7,7 +7,7 @@ import { useStartEffort } from '../code/parts'
 import { EffortPicker } from '../components/EffortPicker'
 import { HarnessAgentPicker } from '../components/HarnessAgentPicker'
 import { pwCode } from './api'
-import { type EndpointModel, useEndpointModels } from './endpoints'
+import { type EndpointModel, endpointModelsRead, useEndpointModels } from './endpoints'
 import { engineInfo, readEngine, useEngine } from '../chatEngine'
 import { type NewChatPick, pickModel, pickedModel, rememberPick } from './newChatPick'
 import { type MachineFacts, modeOf, onStart, setMode, shownLimits, startOf, STUDIO_MACHINE } from './newChatStart'
@@ -15,6 +15,7 @@ import { LimitNote } from './LimitNote'
 import { useOnlyHeldModel, usePlatformModels } from './session/usePlatformModels'
 import { PwCodeWords } from './PWCodeSession'
 import { useNewChatModel } from './useNewChatModel'
+import { setPikoListed } from './ownModel'
 
 /**
  * pw code's model picker and effort in a new pw code chat, before its first message:
@@ -54,9 +55,20 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
   const limits = useSyncExternalStore(onStart, () => shownLimits(conversationId))
   const on = chosen ?? machine
   const claudeReady = !!(on.claudeCodeAllowed && on.claudeInstalled)
-  // No model is set and there is one to choose: it is chosen. Claude's are
-  // several, so the machine is known to run none first.
-  const only = useOnlyHeldModel()
+  // What piko itself lists here: ACTIVATE's models it runs and its own
+  // list's, which may hold an endpoint the person set in piko before the
+  // Studio. The empty state goes by that count (ChatView), not by the
+  // Studio assistant's models.
+  const platformCount = platform?.models?.length ?? 0
+  const listsRead = endpointModelsRead(endpoints) && !platform?.isLoading
+  const pikoCount = listsRead ? platformCount + endpoints.models.length : -1
+  useEffect(() => { setPikoListed(pikoCount) }, [pikoCount])
+  useEffect(() => () => setPikoListed(-1), [])
+  // No model is set and there is one to choose: it is chosen, ACTIVATE's
+  // or the one of piko's own list, as the Studio's endpoint's is. Those a
+  // machine's own agent runs are several, so it must be known to run none first.
+  const ownOnly = listsRead && platformCount === 0 && endpoints.models.length === 1 && !shown && !pick?.model ? endpoints.models[0].id : ''
+  const only = useOnlyHeldModel() || ownOnly
   const alone = only && on.id && !claudeReady ? only : ''
   useEffect(() => { if (alone) pickModel(conversationId, { model: alone }) }, [alone, conversationId])
   const [panel, setPanel] = useState<PwCodePanel | null>(null)
