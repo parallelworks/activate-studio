@@ -140,9 +140,6 @@ export interface SettingsLibrary extends PublicLibrary {
   /** Why the viewer may not remove it: one of the deployment's libraries on a
    *  Studio with sign-in, for someone who does not administer it. */
   removeWhy?: string
-  /** A library of a folder on this computer written here: its index is
-   *  following a write. */
-  localIndexing?: boolean
 }
 /** Where a bucket library's listing comes from, how often Studio lists it,
  *  and what the last listing found (POST /api/libraries/bucket). */

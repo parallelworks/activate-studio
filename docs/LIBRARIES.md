@@ -566,8 +566,7 @@ Library page offers upload, new folder, rename, move, copy, delete and
 editing by them as for the main library. A delete there names the library
 in its question, since the files go from the disk. A read-only one says,
 in the switcher and in Details, why it is read only or that its card can
-make it Read and write. While its index follows a write, the card reads
-**Updating** (`localIndexing`).
+make it Read and write.
 
 While it builds, the card shows the phase and its counts
 (`build.progress.current`): "Extracting text, 12 of 340 documents",

@@ -662,7 +662,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
           { label: 'Left out', value: <LibraryLeaveOut id={l.id} label={l.label} disabled={busy !== null} /> },
         ],
         state: b.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
-          : b.state === 'updating' || l.localIndexing ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
+          : b.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
           : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
           // Its index was removed outside the Studio: search names it as left out.
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
