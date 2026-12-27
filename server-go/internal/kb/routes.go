@@ -1199,6 +1199,10 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 	if !st.IsDir() {
 		return Error(400, "not a directory; use the file delete")
 	}
+	// Refused at once, not in the job: another library's folder.
+	if err := m.Files.Keep(r.Context(), cleaned); err != nil {
+		return err
+	}
 	if qs(r, "async") == "1" {
 		first := func(h *JobHandle) { h.Phase("deleting", cleaned) }
 		job := m.Jobs.Start(context.WithoutCancel(r.Context()), "delete", 1, first, func(ctx context.Context, h *JobHandle) (any, error) {

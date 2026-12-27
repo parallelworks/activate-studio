@@ -51,8 +51,9 @@ type LocalHooks struct {
 	Roots func() []string
 	// Holds is why the folder abs, in the library lib, may not be
 	// renamed, moved or deleted: it is, or holds, the folder of another
-	// library of this Studio. "" where not.
-	Holds func(lib Library, abs string) string
+	// library of this Studio. viewer is who asks (their user id, "" for
+	// none known): a library they do not see is not named. "" where not.
+	Holds func(lib Library, abs, viewer string) string
 }
 
 // localHooks is read from requests and from index work that may outlive
@@ -146,8 +147,9 @@ func (l localFiles) abs(f *Files, rel string) (string, error) {
 // moved or deleted.
 const ownFolder = "This is the library's own folder, which Studio does not rename, move or delete."
 
-// keep refuses a rename, move or delete of rel: the library's own folder,
-// where appstore.Keep does, and a folder that holds another library's.
+// keep refuses a rename, move or delete of the library's own folder. An
+// app's store and a folder that holds another library's are refused by
+// Files itself (Files.Keep), as in the main library.
 func (l localFiles) keep(f *Files, rel string) error {
 	if strings.Trim(path.Clean("/"+filepath.ToSlash(rel)), "/") == "" {
 		return Error(400, "%s", ownFolder)
@@ -159,38 +161,34 @@ func (l localFiles) keep(f *Files, rel string) error {
 	if filepath.Clean(abs) == filepath.Clean(f.Roots.KBRoot) {
 		return Error(400, "%s", ownFolder)
 	}
-	if why := appstore.Keep(abs); why != "" {
-		return Error(403, "%s", why)
-	}
-	if why := keepWhy(f.Lib, abs); why != "" {
-		return Error(409, "%s", why)
-	}
 	return nil
 }
 
 // keepWhy is why the folder or file abs, in the library id, may not be
 // renamed, moved or deleted, or have files deleted in it: an app's store,
-// or a folder that holds one or another library's. "" where none holds.
-func keepWhy(id, abs string) string {
+// or a folder that is or holds another library's, named where viewer
+// sees it. "" where none holds.
+func keepWhy(id, abs, viewer string) string {
 	if why := appstore.Keep(abs); why != "" {
 		return why
 	}
 	if h := hooks(); h.Holds != nil {
-		return h.Holds(Library{ID: id}, abs)
+		return h.Holds(Library{ID: id}, abs, viewer)
 	}
 	return ""
 }
 
-// LocalKeep is why a transfer may not take rel out of the library id at
-// root, or delete in it what its source does not have: own says rel is
-// moved itself, so the library's own folder is refused too. "" where none
-// holds.
-func LocalKeep(id, root, rel string, own bool) string {
+// LocalKeep is why a transfer may not take rel out of the library id (the
+// main library or one built here) at root, or delete in it what its source
+// does not have: own says rel is moved itself, so the library's own folder
+// is refused too. viewer is who asks, as for LocalHooks.Holds. "" where
+// none holds.
+func LocalKeep(id, root, rel, viewer string, own bool) string {
 	rel = strings.Trim(path.Clean("/"+filepath.ToSlash(rel)), "/")
 	if own && rel == "" {
 		return ownFolder
 	}
-	return keepWhy(id, filepath.Join(root, filepath.FromSlash(rel)))
+	return keepWhy(id, filepath.Join(root, filepath.FromSlash(rel)), viewer)
 }
 
 func (l localFiles) List(r *http.Request, lib Library, rel string) ([]Entry, error) {

@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
@@ -345,25 +346,74 @@ func (s *Service) alsoHeld(from string, abs []string) {
 }
 
 // localHolds is kb.LocalHolds: abs, in lib, is or holds the main
-// library's folder or another library's here.
-func (s *Service) localHolds(lib kb.Library, abs string) string {
+// library's folder or another library's here: one the Studio builds or
+// connects, one the deployment gives, or a person's own whose folder is
+// on this computer's cluster. A person's library is named only to the
+// person it is listed for (viewer); every other is listed for everyone.
+func (s *Service) localHolds(lib kb.Library, abs, viewer string) string {
 	real := appstore.Real(abs)
-	if s.a.Cfg.KBRoot != "" && appstore.Within(appstore.Real(s.a.Cfg.KBRoot), real) {
+	if lib.ID != libraries.PrimaryID && s.a.Cfg.KBRoot != "" && appstore.Within(appstore.Real(s.a.Cfg.KBRoot), real) {
 		return "This folder holds " + s.kbLabel() + ", the main library of this Studio. Change its folder first."
 	}
-	for _, d := range s.Reg.AddedDefs() {
-		if d.ID == lib.ID || d.Build == nil || d.CopyOf != nil || d.Bucket != nil || d.SourceRoot == nil || *d.SourceRoot == "" {
-			continue
+	held := func(root string) (is, holds bool) {
+		r := appstore.Real(root)
+		return appstore.Within(real, r) && appstore.Within(r, real), appstore.Within(r, real)
+	}
+	say := func(label string, is, pinned bool) string {
+		what := "This folder holds " + label + ", a library of this Studio."
+		if is {
+			what = "This folder is the folder of " + label + ", a library of this Studio."
 		}
-		if appstore.Within(appstore.Real(*d.SourceRoot), real) {
-			label := d.Label
-			if strings.TrimSpace(label) == "" {
-				label = d.ID
+		switch {
+		case pinned:
+			return what + " It is set by the deployment, so it is not renamed, moved or deleted here."
+		case s.a.Cfg.AuthEnabled():
+			return what + " Its administrators remove that library first, in Settings, Indexing, Libraries."
+		}
+		return what + " Remove that library first, in Settings, Indexing, Libraries."
+	}
+	for _, g := range []struct {
+		defs   []libraries.Def
+		pinned bool
+	}{{s.Reg.PinnedDefs(), true}, {s.Reg.AddedDefs(), false}} {
+		for _, d := range g.defs {
+			if d.ID == lib.ID || d.CopyOf != nil || d.Bucket != nil || d.ReadThrough != nil || d.SourceRoot == nil || *d.SourceRoot == "" {
+				continue
 			}
-			return "This folder holds " + label + ", a library of this Studio. Remove that library first."
+			if is, holds := held(*d.SourceRoot); holds {
+				label := d.Label
+				if strings.TrimSpace(label) == "" {
+					label = d.ID
+				}
+				return say(label, is, g.pinned)
+			}
 		}
 	}
-	return ""
+	home := libraries.HomeCluster()
+	if home == "" || s.Reg.Users() == nil {
+		return ""
+	}
+	mine := ""
+	if viewer != "" {
+		mine = s.Reg.Users().OwnerOf(viewer)
+	}
+	why := ""
+	s.Reg.Users().Every(func(owner string, d libraries.UserDef) {
+		if why != "" || d.SourceRoot == nil || *d.SourceRoot == "" || (d.Site != home && remote.ShortName(d.Site) != remote.ShortName(home)) {
+			return
+		}
+		is, holds := held(*d.SourceRoot)
+		switch {
+		case !holds:
+		case owner == mine && mine != "":
+			why = say(d.ShownLabel(s.a.Cfg.AuthEnabled()), is, false)
+		case is:
+			why = "This folder is the folder of a person's own library on this Studio, so it is not renamed, moved or deleted here."
+		default:
+			why = "This folder holds the folder of a person's own library on this Studio, so it is not renamed, moved or deleted here."
+		}
+	})
+	return why
 }
 
 // localFollow is kb.LocalFollow: lib's own index follows rels, and so does

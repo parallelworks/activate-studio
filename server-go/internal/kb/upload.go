@@ -185,6 +185,10 @@ func (f *Files) upload(r *http.Request, dir string, noReplace bool) (saved []str
 		if err := reach.MkdirAll(f.Roots.KBRoot, filepath.Dir(dest), 0o777); err != nil {
 			return saved, cleaned, err
 		}
+		// A folder of that name stays: a file does not take its place.
+		if st, err := os.Lstat(dest); err == nil && st.IsDir() {
+			return saved, cleaned, Error(409, "%s is already there and is a folder", path.Join(cleaned, rel))
+		}
 		rewrote := f.rewriting(path.Join(cleaned, rel), dest)
 		if err := f.change(dest, func(p string) error { return saveLimited(p, part, maxUploadBytes, noReplace) }); err != nil {
 			return saved, cleaned, err
@@ -223,7 +227,11 @@ func saveLimited(dest string, r io.Reader, max int64, noReplace bool) error {
 	if noReplace {
 		return placeNew(tmp.Name(), dest)
 	}
-	return os.Rename(tmp.Name(), dest)
+	if err := os.Rename(tmp.Name(), dest); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
 }
 
 // placeNew gives the file at tmp the name dest only where nothing has it,

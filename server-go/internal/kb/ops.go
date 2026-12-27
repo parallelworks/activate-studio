@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -65,6 +67,30 @@ func (f *Files) extractPath(rel string) string {
 // whatever its caller checked before.
 func (f *Files) reach(ctx context.Context) error {
 	return foldergate.Require(ctx, f.FoldersOn != nil && f.FoldersOn())
+}
+
+// Keep is nil, or why rel may not be renamed, moved or deleted here: an
+// app's own store (appstore.Keep, 403), or a folder that is or holds the
+// folder of another library of this Studio (409), named where the viewer
+// in ctx sees it. Each rename, move and delete asks, whatever way it came
+// in; moves inside such a folder, and of what is in it, are not refused.
+func (f *Files) Keep(ctx context.Context, rel string) error {
+	abs, err := f.abs(rel)
+	if err != nil {
+		return err
+	}
+	viewer := ""
+	if u := auth.UserFromContext(ctx); u != nil {
+		viewer = u.ID
+	}
+	why := keepWhy(f.libID(), abs, viewer)
+	switch {
+	case why == "":
+		return nil
+	case appstore.Keep(abs) != "":
+		return Error(403, "%s", why)
+	}
+	return Error(409, "%s", why)
 }
 
 // Moved is one item a move, copy or rename did.
@@ -264,7 +290,7 @@ func (f *Files) Move(ctx context.Context, paths []string, destRaw string, progre
 		if progress != nil {
 			progress(done, cleaned)
 		}
-		if err := f.moveOne(cleaned, dest, out); err != nil {
+		if err := f.moveOne(ctx, cleaned, dest, out); err != nil {
 			out.Skipped = append(out.Skipped, Skipped{cleaned, skipReason(err)})
 		}
 		if progress != nil {
@@ -274,9 +300,12 @@ func (f *Files) Move(ctx context.Context, paths []string, destRaw string, progre
 	return out, nil
 }
 
-func (f *Files) moveOne(cleaned, dest string, out *Outcome) error {
+func (f *Files) moveOne(ctx context.Context, cleaned, dest string, out *Outcome) error {
 	if protected(cleaned) {
 		return Error(400, "protected path")
+	}
+	if err := f.Keep(ctx, cleaned); err != nil {
+		return err
 	}
 	abs, err := f.abs(cleaned)
 	if err != nil {
@@ -337,6 +366,9 @@ func (f *Files) Rename(ctx context.Context, rel, nameRaw string) (*Outcome, erro
 	}
 	if protected(cleaned) {
 		return nil, Error(400, "protected path")
+	}
+	if err := f.Keep(ctx, cleaned); err != nil {
+		return nil, err
 	}
 	parent := ""
 	if i := strings.LastIndexByte(cleaned, '/'); i >= 0 {
@@ -588,7 +620,7 @@ func (f *Files) DeletePaths(ctx context.Context, paths []string, progress Progre
 		if progress != nil {
 			progress(i, cleaned)
 		}
-		reason, err := f.deleteOne(cleaned)
+		reason, err := f.deleteOne(ctx, cleaned)
 		if err != nil {
 			out.Skipped = append(out.Skipped, Skipped{cleaned, reason})
 			continue
@@ -604,9 +636,12 @@ func (f *Files) DeletePaths(ctx context.Context, paths []string, progress Progre
 // The page reads the word (web/src/transfers.ts), so it stays as it is.
 const goneReason = "not found"
 
-func (f *Files) deleteOne(cleaned string) (string, error) {
+func (f *Files) deleteOne(ctx context.Context, cleaned string) (string, error) {
 	if protected(cleaned) {
 		return "protected path", Error(400, "protected path")
+	}
+	if err := f.Keep(ctx, cleaned); err != nil {
+		return errMessage(err), err
 	}
 	abs, link, err := f.linkOr(cleaned)
 	if err != nil {
@@ -647,6 +682,9 @@ func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
 	if err := f.reach(ctx); err != nil {
 		return err
 	}
+	if err := f.Keep(ctx, cleaned); err != nil {
+		return err
+	}
 	if err := f.change(abs, os.RemoveAll); err != nil {
 		return err
 	}
@@ -666,6 +704,9 @@ func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
 // is the caller's to re-index (indexAfter).
 func (f *Files) DeleteFile(ctx context.Context, rel, abs string) error {
 	if err := f.reach(ctx); err != nil {
+		return err
+	}
+	if err := f.Keep(ctx, rel); err != nil {
 		return err
 	}
 	if err := f.change(abs, os.Remove); err != nil {

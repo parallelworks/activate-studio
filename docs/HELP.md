@@ -730,7 +730,7 @@ On your own computer, a folder you add can be changed in the Studio. **Read and 
 
 A folder added before this was offered stays **Read only** until you choose **Read and write** on its card in **Settings**, **Indexing**, **Libraries**.
 
-The library's own folder, and a folder in it that holds another library, are not renamed, moved or deleted.
+The library's own folder, and a folder in it that holds another library, are not renamed, moved or deleted. The same holds in the main library: a folder that is another library's, or holds one, stays where it is until you remove that library in **Settings**, **Indexing**, **Libraries**.
 
 A folder the Studio's account cannot write, or one where an app keeps its own data, such as Mail, is **Read only**, with the reason.
 
