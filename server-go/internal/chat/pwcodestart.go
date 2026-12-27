@@ -90,10 +90,10 @@ func (m *Module) startFor(r *http.Request, body *streamBody, c *conversations.Co
 	if p.machine != "" {
 		return p, nil
 	}
-	// On the Studio's own machine the mode is any the Studio knows, or plan:
-	// the Studio holds a session it drives there to no ceiling (as its
-	// terminal is not), and the composer offers what the machine's pw code
-	// takes (planRefused says where that is not plan).
+	// On the Studio's own machine the mode is any the Studio knows, or plan,
+	// held at the start to piko's limit as piko gives it then (limitNow),
+	// and the composer offers what the machine's pw code takes
+	// (planRefused says where that is not plan).
 	if _, ok := modeRank[p.mode]; p.mode != "" && !ok && p.mode != pwcode.PlanMode {
 		return startPick{}, pwErr(400, "The Studio does not start a session in "+p.mode+" mode.")
 	}
@@ -845,14 +845,11 @@ func errNotListed(dir string) error {
 }
 
 // planRefused is why a session on this computer cannot start in plan mode,
-// the person's pick, or "": its piko does not list plan. The status is read
-// from the daemon the session goes to; where none answers, piko is left to
-// take it or refuse it.
-func (m *Module) planRefused(ctx context.Context, r *http.Request, t *pwTarget) string {
-	var st *jsonv.Object
-	if s := pwSites(); s != nil && t.client != nil {
-		st = s.Daemon.Status(ctx, t.client)
-	}
+// the person's pick, or "": its piko does not list plan. st is the status
+// read right before from the daemon the session goes to (limitNow); where
+// none answered, the endpoint daemon's, and where neither did, piko is left
+// to take it or refuse it.
+func (m *Module) planRefused(r *http.Request, t *pwTarget, st *jsonv.Object) string {
 	if st == nil && t.endpoint == "" {
 		st = m.endpointStatus(r)
 	}

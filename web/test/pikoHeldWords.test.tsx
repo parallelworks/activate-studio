@@ -61,9 +61,13 @@ let sockets: FakeSocket[] = []
 /** Each test's own chat. */
 let chatN = 0
 let CHAT = 'c1'
+/** The chat's session: another for a test whose view must not find one an earlier test drew. */
+let SID = 's1'
 
 /** piko's feed: it opens, unless piko does not answer. */
 let feedOpens: boolean
+/** The session's reads get no answer (502): its view cannot draw it. */
+let readsFail: boolean
 class FakeSocket extends EventTarget {
   static readonly CONNECTING = 0; static readonly OPEN = 1; static readonly CLOSING = 2; static readonly CLOSED = 3
   readyState = 0
@@ -92,7 +96,7 @@ class FakeSocket extends EventTarget {
 let release: () => void
 
 function studio() {
-  answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; failFrom = 0; sockets = []; feedOpens = true; release = () => {}
+  answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; failFrom = 0; sockets = []; feedOpens = true; readsFail = false; release = () => {}
   vi.stubGlobal('WebSocket', FakeSocket)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
@@ -102,15 +106,16 @@ function studio() {
     const body = req.method === 'POST' ? await req.json().catch(() => ({})) as Record<string, unknown> : {}
     const history = [{ kind: 'user', text: 'alpha one' }, { kind: 'assistant', text: 'It says hello.' }, { kind: 'turn_end', turnEnd: { durationMs: 1000, endedAt: now } },
       ...inTranscript.map(text => ({ kind: 'user', text, at: now }))]
-    const detail = { id: 's1', machineId: 'studio', workspace: '/w', model: 'm', status: queuedInPiko.length ? 'running' : 'idle', permissionMode: 'default', createdAt: now, updatedAt: now, messages: history.length, lastSeq: history.length, history,
+    const detail = { id: SID, machineId: 'studio', workspace: '/w', model: 'm', status: queuedInPiko.length ? 'running' : 'idle', permissionMode: 'default', createdAt: now, updatedAt: now, messages: history.length, lastSeq: history.length, history,
       ...(queuedInPiko.length ? { turnId: 'tq', turnStartedAt: now, queued: queuedInPiko.map((text, i) => ({ text, turnId: `tq${i + 1}` })) } : {}) }
+    if (readsFail && req.method === 'GET' && url.pathname.startsWith(`/api/code/machines/studio/sessions/${SID}`)) return json({ title: 'Bad Gateway', status: 502, detail: 'piko on this computer is not answering now.' }, 502)
     switch (url.pathname) {
       case '/api/config': return json(heldAs ? { signIn: true, user: { id: `id-${heldAs}`, username: heldAs } } : {})
       case '/api/piko/offer': return json({ state: 'ready', signIn: 'endpoint', installed: { path: '/home/alex/.local/bin/pw', kind: 'pw', version: 'v8.5.0' }, ours: true })
       case '/api/code/sessions': return json({ machines: [machine], sessions: [{ ...detail, history: undefined, messageCount: history.length }] })
-      case '/api/code/machines/studio/sessions/s1': return json(detail)
-      case '/api/code/machines/studio/sessions/s1/transcript': return json({ tail: detail, from: 0, total: history.length })
-      case '/api/code/machines/studio/sessions/s1/messages':
+      case `/api/code/machines/studio/sessions/${SID}`: return json(detail)
+      case `/api/code/machines/studio/sessions/${SID}/transcript`: return json({ tail: detail, from: 0, total: history.length })
+      case `/api/code/machines/studio/sessions/${SID}/messages`:
         tries.push(String(body.sendId ?? ''))
         if (answer === 'hang') return new Promise<Response>(r => { release = () => { got.push(String(body.text)); r(json({ turnId: 't9', queued: false })) } })
         if (answer === 'refuse') return json({ title: 'Service Unavailable', status: 503, detail: REFUSED, code: 'piko_not_running' }, 503)
@@ -121,8 +126,8 @@ function studio() {
         asked.push(url.searchParams.get('ids') ?? '')
         if (failAsks > 0 || asked.length === failAsk || (failFrom > 0 && asked.length >= failFrom)) { failAsks = Math.max(0, failAsks - 1); return json({ title: 'Bad Gateway', status: 502 }, 502) }
         try { return json(Object.fromEntries((url.searchParams.get('ids') ?? '').split(',').map(id => [id, kept[id] ?? 'none']))) } finally { kept = { ...kept, ...keptNext }; keptNext = {} }
-      case `/api/chat/conversations/${CHAT}`: return json({ id: CHAT, title: 't', pwcode: { session: 's1' }, messages: [] })
-      case '/api/code/machines/studio/sessions/s1/palette': return json({ commands: [{ name: 'help' }], prompts: [], notListed: [] })
+      case `/api/chat/conversations/${CHAT}`: return json({ id: CHAT, title: 't', pwcode: { session: SID }, messages: [] })
+      case `/api/code/machines/studio/sessions/${SID}/palette`: return json({ commands: [{ name: 'help' }], prompts: [], notListed: [] })
       default: return json({})
     }
   }))
@@ -141,7 +146,7 @@ const adapter = {
 
 const wrap = (view: boolean) => (
   <ChatProvider adapter={adapter} currentUser={{ id: 'alex', username: 'alex' } as never} navigation={{ toConversation() {}, toNewChat() {} } as never}>
-    {view && <PWCodeSession conversationId={CHAT} machine="studio" sessionId="s1" username="alex" />}
+    {view && <PWCodeSession conversationId={CHAT} machine="studio" sessionId={SID} username="alex" />}
   </ChatProvider>
 )
 let page: ReturnType<typeof render>
@@ -171,7 +176,7 @@ function left(e: { sendId: string; text: string; landed: boolean; pictures?: num
   localStorage.setItem(KEY, JSON.stringify([...held(), { chat: CHAT, machine: 'studio', session: 's1', pictures: 0, at: Date.now() - 1000, page: 'gone-page', ...e }]))
 }
 
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); CHAT = `c${++chatN}`; studio() })
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); CHAT = `c${++chatN}`; SID = 's1'; studio() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('a message from a piko chat whose page goes before its send ends', () => {
@@ -181,6 +186,8 @@ describe('a message from a piko chat whose page goes before its send ends', () =
     await send('keep these words')
     await waitFor(() => expect(held().map(e => e.text)).toEqual(['keep these words']), { timeout: 3000 })
     expect(held()[0]).toMatchObject({ chat: CHAT, landed: true, sendId: tries[0] })
+    // Its session drawn, the view shows the message: no line for it.
+    expect(screen.queryByTestId('held-going')).toBeNull()
     await act(async () => { release() })
     await waitFor(() => expect(held()).toEqual([]), { timeout: 3000 })
     expect(got).toEqual(['keep these words'])
@@ -612,5 +619,28 @@ describe.runIf(heldAs)('held while a person is signed in', () => {
     await act(async () => { release() })
     await waitFor(() => expect(held()).toEqual([]), { timeout: 3000 })
     expect(got).toEqual(['keep these words'])
+  })
+})
+
+describe('a message sent while piko does not answer and its session cannot be drawn', () => {
+  const GOING = 'Kept. It is sent when piko answers.'
+  it('shows its words with a line until it is sent, once', async () => {
+    SID = 's-silent'; readsFail = true; feedOpens = false
+    await open()
+    await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy(), { timeout: 5000 })
+    answer = 'hang'
+    await send('words kept meanwhile')
+    const line = await screen.findByTestId('held-going', {}, { timeout: 3000 })
+    expect(line.textContent).toBe(`words kept meanwhile ${GOING}`)
+    expect(box().value).toBe('')
+    expect(said('words kept meanwhile')).toBe(1)
+    // piko answers again: the send goes, and the session is read at once,
+    // its words there in place of the line.
+    readsFail = false; feedOpens = true; inTranscript = ['words kept meanwhile']
+    await act(async () => { release() })
+    await waitFor(() => expect(screen.queryByTestId('held-going')).toBeNull(), { timeout: 3000 })
+    await waitFor(() => expect(screen.queryByText('Try again')).toBeNull(), { timeout: 1500 })
+    expect(said('words kept meanwhile')).toBeGreaterThanOrEqual(1)
+    expect(got).toEqual(['words kept meanwhile'])
   })
 })

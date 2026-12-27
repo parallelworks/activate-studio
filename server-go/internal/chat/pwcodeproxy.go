@@ -693,6 +693,11 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if err := m.checkCommand(r, c, t, body); err != nil {
 			return m.writeErr(w, err)
 		}
+	case "POST /plan":
+		// Plan mode is a mode too: a limit of Read only leaves it out.
+		if _, err := m.limitNow(ctx, r, t, pwcode.PlanMode); err != nil {
+			return m.writeErr(w, err)
+		}
 	case "POST /direction", "POST /subagents/{sub}/messages", "POST /subagents/{sub}/direction":
 		if err := m.refusedLine(jsonv.String(jsonv.Path(body, "text"))); err != nil {
 			return m.writeErr(w, err)
@@ -918,8 +923,10 @@ func (m *Module) checkSettings(r *http.Request, c *conversations.Conversation, t
 	return m.checkMode(r, c, t, jsonv.String(jsonv.Path(o, "permissionMode")))
 }
 
-// checkMode refuses a permission mode the Studio does not know, or, for a
-// relayed session, one above what the machine takes from ACTIVATE. It
+// checkMode refuses a permission mode the Studio does not know; for a
+// session on this computer, one above piko's limit as piko gives it now
+// (limitNow); for a relayed session, one above what the machine takes from
+// ACTIVATE. For a relayed session it
 // fails closed: when the platform's listing cannot be read, or names a
 // ceiling the Studio does not rank, the machine is taken to allow
 // read-only, and the refusal says why.
@@ -928,7 +935,8 @@ func (m *Module) checkMode(r *http.Request, c *conversations.Conversation, t *pw
 		return pwErr(400, "Not a permission mode: "+mode+".")
 	}
 	if !t.relay {
-		return nil
+		_, err := m.limitNow(r.Context(), r, t, mode)
+		return err
 	}
 	name := firstNonEmpty(c.PWCode.MachineName, c.PWCode.Machine)
 	mach, err := codesessions.PlatformMachine(r, m.pf, c.PWCode.Machine)
@@ -1328,6 +1336,11 @@ func writeErr(w http.ResponseWriter, err error) error {
 	}
 	if mv := pwcode.EndpointMoved(err); mv != nil {
 		return writeProblemWith(w, http.StatusConflict, mv.Error(), "endpoint", mv.JSON())
+	}
+	// A mode refused at piko's limit on this computer: the page narrows its
+	// list to the limit at once (web pwcode/pikoLimit.ts).
+	if lr := limitRefusalOf(err); lr != nil {
+		return writeProblemWith(w, status, msg, "pikoLimit", lr.ceiling)
 	}
 	if pwcode.IsGone(err) {
 		// The chat says it in its own line, with Install piko, and asks

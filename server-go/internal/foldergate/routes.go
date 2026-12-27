@@ -501,6 +501,7 @@ var Routes = map[string]Entry{
 	"POST /api/mcp/bridge/remove":                 {},
 	"POST /api/mcp/bridge/setup":                  {},
 	"PUT /api/chat/conversations/{id}/engine":     {},
+	"PUT /api/chat/engine":                        {},
 
 	// A message of the person's own chat that was not sent, put away in
 	// the chat's record.

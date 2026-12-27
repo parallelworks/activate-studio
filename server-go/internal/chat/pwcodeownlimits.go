@@ -24,6 +24,17 @@ import (
 // daemon's. nil where none answered, which is logged; nothing of it is
 // kept, so the page's next read asks again.
 func (m *Module) ownStatus(r *http.Request, onEndpoint bool) (any, string) {
+	st, host := m.ownStatusRead(r, onEndpoint)
+	// Its limit is the last one known, should piko not answer at a start
+	// or a mode change (pwcodelimitnow.go).
+	if o, ok := st.(*jsonv.Object); ok {
+		m.noteLimit(r, o)
+	}
+	return st, host
+}
+
+// ownStatusRead is ownStatus, read.
+func (m *Module) ownStatusRead(r *http.Request, onEndpoint bool) (any, string) {
 	if onEndpoint || m.endpointOnlyHere(r) {
 		st := m.endpointStatus(r)
 		if st == nil {

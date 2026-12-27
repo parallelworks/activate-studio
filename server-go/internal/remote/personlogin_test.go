@@ -16,13 +16,14 @@ import (
 
 // loginStand is a host whose every login is a new one, with the groups
 // groups(n) gives the nth: each session's commands print its login's
-// number and groups.
+// number and groups. Login n starts once the file gates[n] is there.
 type loginStand struct {
 	mu    sync.Mutex
 	born  map[int]time.Time
 	cmds  map[int]*exec.Cmd
 	n     int
 	delay string
+	gates map[int]string
 }
 
 func (s *loginStand) pool(t *testing.T, groups func(int) string) *Pool {
@@ -31,8 +32,8 @@ func (s *loginStand) pool(t *testing.T, groups func(int) string) *Pool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.n++
-		c := exec.Command("bash", "-c", "sleep "+s.delay+"; exec bash -c \"$0\"", command)
-		c.Env = append(os.Environ(), "STAND_LOGIN="+strconv.Itoa(s.n), "STAND_GROUPS="+groups(s.n))
+		c := exec.Command("bash", "-c", "sleep "+s.delay+"; while [ -n \"$STAND_GATE\" ] && [ ! -e \"$STAND_GATE\" ]; do sleep 0.02; done; exec bash -c \"$0\"", command)
+		c.Env = append(os.Environ(), "STAND_LOGIN="+strconv.Itoa(s.n), "STAND_GROUPS="+groups(s.n), "STAND_GATE="+s.gates[s.n])
 		s.born[s.n] = time.Now()
 		s.cmds[s.n] = c
 		return c
@@ -53,6 +54,39 @@ func (s *loginStand) read(p *Pool, cmd string, limit time.Duration) (int, string
 	}
 	n, _ := strconv.Atoi(f[0])
 	return n, f[1], nil
+}
+
+// setAge makes login n d old to the pool: it sets the login's start as
+// the pool keeps it. A test that sets every age so has none that a stalled
+// runner passes. False when login n has no session in the pool.
+func (s *loginStand) setAge(p *Pool, n int, d time.Duration) bool {
+	s.mu.Lock()
+	cmd := s.cmds[n]
+	s.mu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, cs := range p.channels {
+		for _, c := range cs {
+			if c.cmd == cmd {
+				c.mu.Lock()
+				c.born = time.Now().Add(-d)
+				c.mu.Unlock()
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// waitFile waits up to 10 s for file to be there.
+func waitFile(t *testing.T, file string) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(file); err == nil {
+			return
+		}
+	}
+	t.Fatalf("%s is not there after 10 s", file)
 }
 
 var syscallZero = syscall.Signal(0)
@@ -141,32 +175,42 @@ func TestAGroupChangeIsReadWithinTheLoginsAge(t *testing.T) {
 // A reading that runs over its login's age finishes on it, within its own
 // limit, while the next login takes the readings after it; the old login
 // then ends. A reading at the change does not wait for the next login.
+// The test sets each login's age (setAge) and when the next login starts
+// (its gate), so a runner that stalls moves no login past an age.
 func TestAReadingRunsOverTheChange(t *testing.T) {
-	age := time.Second
+	age := time.Hour
 	withLoginAge(t, age)
-	s := &loginStand{delay: "0.5"}
+	dir := t.TempDir()
+	next, running, finish := filepath.Join(dir, "next"), filepath.Join(dir, "running"), filepath.Join(dir, "finish")
+	s := &loginStand{delay: "0", gates: map[int]string{2: next}}
 	p := s.pool(t, func(n int) string { return "g" + strconv.Itoa(n) })
 	if n, _, err := s.read(p, standRead, 10*time.Second); err != nil || n != 1 {
 		t.Fatalf("first: %d %v", n, err)
 	}
-	s.mu.Lock()
-	born1 := s.born[1]
-	s.mu.Unlock()
-	time.Sleep(time.Until(born1.Add(age * 17 / 20)))
-	t0 := time.Now()
-	n, _, err := s.read(p, standRead, 10*time.Second)
-	t.Logf("a reading at the change, the next login taking 0.5 s: %s", time.Since(t0).Round(time.Millisecond))
-	if err != nil || n != 1 || time.Since(t0) > 300*time.Millisecond {
-		t.Errorf("a reading at the change: login %d %v after %s", n, err, time.Since(t0))
+	// Past four fifths of its age, the next login opens beside it. That
+	// one does not start until the test says, so a reading that waited
+	// for it would not end.
+	if !s.setAge(p, 1, age*17/20) {
+		t.Fatal("login 1 has no session")
+	}
+	if n, _, err := s.read(p, standRead, 10*time.Second); err != nil || n != 1 || s.count() != 2 {
+		t.Errorf("a reading at the change, the next login not started: login %d of %d, %v", n, s.count(), err)
 	}
 	long := make(chan string, 1)
 	go func() {
-		n, _, err := s.read(p, "sleep 0.8; "+standRead, 10*time.Second)
+		n, _, err := s.read(p, `touch "`+running+`"; while [ ! -e "`+finish+`" ]; do sleep 0.02; done; `+standRead, 10*time.Second)
 		long <- fmt.Sprint(n, err)
 	}()
-	time.Sleep(time.Until(born1.Add(age + 100*time.Millisecond)))
+	waitFile(t, running)
+	s.setAge(p, 1, age+time.Second)
+	if err := os.WriteFile(next, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if n, _, err := s.read(p, standRead, 10*time.Second); err != nil || n != 2 {
 		t.Errorf("a reading past the age: login %d %v", n, err)
+	}
+	if err := os.WriteFile(finish, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if got := <-long; got != "1 <nil>" {
 		t.Errorf("the reading over the change: %s", got)

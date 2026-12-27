@@ -44,7 +44,8 @@ export function PikoPermissions({ installed, startMode, onStartMode, locked }: {
   const read = useCallback(() => { void readPolicy().then(setAnswer) }, [])
   useEffect(() => {
     if (installed) read()
-    return onPolicyChanged(d => { if (d?.policy) setAnswer(d) })
+    // A refusal at the limit names no policy: it is read again.
+    return onPolicyChanged(d => { if (d?.policy) setAnswer(d); else void readPolicy().then(setAnswer) })
   }, [read, installed])
 
   const saveStart = async (mode: string) => {

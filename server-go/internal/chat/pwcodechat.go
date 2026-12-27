@@ -100,13 +100,18 @@ type pwState struct {
 	// here is, by viewer, the daemon their pw code chat reached a moment
 	// ago, for the Code page's reads.
 	here map[string]pwHereAt
+	// limits is, by viewer, the last limit piko on this computer gave the
+	// Studio (pwcodelimitnow.go).
+	limits map[string]string
 	// needs is whether the viewer's pw code has no model of its own.
 	needs map[string]pwNeedsAt
 	// commands is pw code's own commands, by release; releases is the one
 	// on each of the viewer's machines, as the platform last listed it.
 	commands *pwCommandStore
 	// last is the model each person chose last.
-	last     *lastModelStore
+	last *lastModelStore
+	// engine is the engine last chosen on a Studio of one.
+	engine   *engineKeptStore
 	releases map[string]string
 	// sections: what the Studio's section of AGENTS.md was last written as, by
 	// person, machine and folder.
@@ -808,6 +813,11 @@ const engineNoteMark = "note=engine"
 // no ACTIVATE sign-in of theirs, say), the Studio assistant answers
 // instead, with a note; where pw code is only down, it does not.
 func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hint string) engineView {
+	// On a Studio of one the engine last chosen there, in any window,
+	// stands for the browser's own.
+	if kept := m.keptEngine(); kept != "" {
+		hint = kept
+	}
 	a := m.pwcodeAnswerFor(r, c)
 	if a.activateWhy != "" && onAccountDaemon(c) {
 		// A chat begun with the account's daemon is not answered while
@@ -1145,11 +1155,18 @@ func (m *Module) pwcodeSession(ctx context.Context, r *http.Request, t *pwTarget
 	// default its composer shows; another machine holds a session to its
 	// own ceiling.
 	mode := e.PWCodePermissionMode
-	// Plan the person picked starts as plan or not at all: never in a mode
-	// wider than the composer showed.
-	if !t.relay && t.start.mode == pwcode.PlanMode {
-		if why := m.planRefused(ctx, r, t); why != "" {
-			return nil, false, pwErr(409, why)
+	// A mode the person picked is held to piko's limit as piko gives it
+	// now (pwcodelimitnow.go). Plan they picked starts as plan or not at
+	// all: never in a mode wider than the composer showed.
+	if !t.relay && t.start.mode != "" {
+		st, err := m.limitNow(ctx, r, t, t.start.mode)
+		if err != nil {
+			return nil, false, err
+		}
+		if t.start.mode == pwcode.PlanMode {
+			if why := m.planRefused(r, t, st); why != "" {
+				return nil, false, pwErr(409, why)
+			}
 		}
 	}
 	if !t.relay && t.start.mode == "" && !planning {
@@ -1468,6 +1485,12 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		// piko's list: nothing went, and the page offers to go on there.
 		if mv := pwcode.EndpointMoved(err); mv != nil {
 			res.event("error", reqbody.O("message", mv.Error(), "kind", "pwcode", "endpoint", mv.JSON()))
+			return nil
+		}
+		// A mode refused at piko's limit on this computer: the page narrows
+		// its list to the limit at once (web pwcode/pikoLimit.ts).
+		if lr := limitRefusalOf(err); lr != nil {
+			res.event("error", reqbody.O("message", lr.Error(), "kind", "pwcode", "pikoLimit", lr.ceiling))
 			return nil
 		}
 		// The endpoint daemon found a sign-in in its empty folder: the page
@@ -2346,6 +2369,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			"pwcode", why == "", "reason", reason, "stalled", stalled, "onEndpoint", v.endpoint, "activateWhy", activateWhy, "platform", m.platformRefused(r, c, v.platformWhy()), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
 			"harnesses", m.harnessList(r), "harnessAgent", agent))
 	})
+	h("PUT /api/chat/engine", m.switchNewChat)
 	h("POST /api/chat/pwcode/restart", m.pwcodeRestart)
 	// Whether a new pw code chat needs a model chosen first.
 	h("GET /api/chat/pwcode/model", func(w http.ResponseWriter, r *http.Request) error {
@@ -2383,6 +2407,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		}
 		was := conversationEngine(c)
 		m.Conv.SetEngine(c.ID, engine)
+		m.keepEngine(engine)
 		// say: the person's Install and use moved this chat to piko; one
 		// that already has messages says who answers from here on.
 		noted := false
@@ -2542,6 +2567,11 @@ func (m *Module) answerApproval(w http.ResponseWriter, r *http.Request, c *conve
 	mode := ""
 	if in.Kind == "plan" && in.Allowed {
 		mode = planMode(in.Mode, t.relay)
+		// The mode it leaves plan mode into is held to piko's limit on
+		// this computer as piko gives it now (pwcodelimitnow.go).
+		if _, err := m.limitNow(r.Context(), r, t, mode); err != nil {
+			return err
+		}
 		answer.Set("mode", mode)
 	} else if in.Kind == "plan" && !in.Allowed {
 		if msg := sliceRunes(strings.TrimSpace(in.Message), 2000); msg != "" {
