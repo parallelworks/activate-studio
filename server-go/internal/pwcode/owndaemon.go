@@ -235,7 +235,11 @@ func (s *Service) dialFor(ctx context.Context, id string) (net.Conn, place, erro
 		conn, err := s.dialCheckedAt(ctx, accounts)
 		return conn, accounts, err
 	}
-	if s.ownHas(id) {
+	// With the key saved under Settings, Accounts as what turns piko on,
+	// a new session is the own daemon's, which has it (accountskey.go).
+	keyed := (id == "" || !stored(s.stateHome(), id)) && AccountsKey(s.p) != ""
+	if s.ownHas(id) || keyed {
+		s.SettleOwnKey(ctx)
 		conn, err := s.dialCheckedAt(ctx, studios)
 		if notRunning(err) {
 			if _, err = s.ensureOwn(ctx); err == nil {
@@ -313,9 +317,15 @@ func (s *Service) startOwn(ctx context.Context) (*jsonv.Object, error) {
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, &DaemonError{Message: "could not make the folder of the Studio's own piko: " + err.Error()}
 	}
-	st, err := s.start(ctx, s.own, map[string]string{"XDG_STATE_HOME": state})
+	env, mark := s.ownStartEnv(state)
+	// The key it runs with is kept only where this start began it.
+	ran := s.Status(ctx, s.own) != nil
+	st, err := s.start(ctx, s.own, env)
 	if err != nil {
 		return nil, err
+	}
+	if !ran && st != nil {
+		noteOwnMark(state, mark, pidOf(st))
 	}
 	if why := UnusableReason(st); why != "" {
 		return nil, &DaemonError{Message: why}
@@ -410,5 +420,10 @@ type ownFields struct {
 	ownStart    sync.Mutex
 	ownFailed   error
 	ownFailedAt time.Time
-	ownLog      *slog.Logger
+	// ownBusyAt: when SettleOwnKey last found a turn of it running.
+	ownBusyAt time.Time
+	// ownOtherStopped is the key (keyMark) for which SettleOwnKey stopped
+	// an own daemon the Studio did not start.
+	ownOtherStopped string
+	ownLog          *slog.Logger
 }
