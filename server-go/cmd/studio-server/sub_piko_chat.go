@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
+	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 )
 
 // chatInAddress is the chat ID at the end of a Studio page's address
@@ -29,17 +30,34 @@ func pikoIDOf(arg string) string {
 }
 
 // keptChat is what piko in a terminal reads of a chat in the Studio's
-// record of chats: its ID and where its piko session is.
+// record of chats: its ID, where its piko session is, and what answers it.
 type keptChat struct {
-	ID     string `json:"id"`
-	PWCode *struct {
+	ID       string                  `json:"id"`
+	Engine   string                  `json:"engine"`
+	Messages []conversations.Message `json:"messages"`
+	PWCode   *struct {
 		Site        string `json:"site"`
 		Session     string `json:"session"`
 		Relay       bool   `json:"relay"`
 		Machine     string `json:"machine"`
 		MachineName string `json:"machineName"`
+		Continued   bool   `json:"continued"`
 	} `json:"pwcode"`
 }
+
+// answeredBy is what answers the chat, as the Studio decides it
+// (conversations.Conversation.AnsweredBy).
+func (c keptChat) answeredBy() string {
+	conv := conversations.Conversation{Engine: c.Engine, Messages: c.Messages}
+	if c.PWCode != nil && c.PWCode.Continued {
+		conv.PWCode = &conversations.PWCodeLink{Continued: true}
+	}
+	return conv.AnsweredBy()
+}
+
+// errPikoNotYet: piko has not answered in the chat, as where its only
+// message was refused, so the chat has no piko session to continue.
+var errPikoNotYet = errors.New("piko has not answered in this chat yet, so there is nothing to continue. Send a message in it in the Studio, or start piko with `activate-studio piko`.")
 
 // errNoSuchChat: the Studio's record of chats has no chat by that ID.
 var errNoSuchChat = errors.New("no such chat")
@@ -48,8 +66,8 @@ var errNoSuchChat = errors.New("no such chat")
 // chats (conversations.json in indexBase), read only, whether the Studio
 // is open or not. errNoSuchChat where the record has no such chat (or
 // there is no record); otherwise an error that says why the chat is not
-// opened here: piko never answered in it, or its session is on another
-// machine.
+// opened here: the Studio answered it, piko has not answered in it yet,
+// or its session is on another machine.
 func pikoChatSession(indexBase, id string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(indexBase, "conversations.json"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -68,7 +86,10 @@ func pikoChatSession(indexBase, id string) (string, error) {
 		}
 		l := c.PWCode
 		if l == nil || l.Session == "" {
-			return "", errors.New("This chat was answered by the Studio, not by piko.")
+			if by := c.answeredBy(); by != "pwcode" && by != "" {
+				return "", errors.New("This chat was answered by the Studio, not by piko.")
+			}
+			return "", errPikoNotYet
 		}
 		if l.Relay || (l.Site != "" && l.Site != agentsites.Local) {
 			where := l.MachineName

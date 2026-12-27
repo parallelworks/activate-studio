@@ -340,6 +340,7 @@ piko searches with the index, reads files, writes reports into the library, appl
 - **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
 - **Continue in a terminal**, the terminal button under the message box, gives the command that opens the session in piko in a terminal. In the Linux app it is `activate-studio piko -r ID`; on a Mac, the app's own command. Under **Details** is pw's own command, for a terminal that does not find it. Copy it whole.
 - In the app's own window, **Open in a terminal** opens that command in this computer's terminal, and **Copy command** copies it. A browser tab shows the command only. Where piko cannot open the chat, the terminal says why and waits for Enter. Settings, piko names where chats on your endpoint are kept.
+- Where no terminal program on this computer opens, the dialog says what each one said. **Copy command** gives the command to run in a terminal of your own.
 - **/accounts** opens the AI accounts piko can use on that machine.
 - **Not sent** over the message box lists a message that did not reach piko, with **Retry** and **Dismiss**. See [When piko does not answer](#view=help:when-piko-does-not-answer).
 
@@ -1130,7 +1131,8 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 ### A message or reply that did not finish
 
 - **Not sent. Retry sends it at the end of this session.** The message did not reach piko. **Retry** sends it after the running turn; **Dismiss** puts it away.
-- **Kept. It is sent when piko answers.** after your message's words: piko on this computer took the connection but does not answer, so the chat cannot show its session. The message goes once by itself when piko answers, so do not send it again. A message gets **Not sent** instead when piko was not running and did not start.
+- **Kept. It is sent when piko answers.** piko on this computer did not answer your message: it is stopped, or busy. The message goes once when piko answers, however long that takes, on your endpoint too. Do not send it again. Where the chat cannot show its session, the line holds your words. **Stop** puts them back.
+- **piko answers again, and its session has these words already, so it is not known whether it took this message.** The words are back in the box. The chat could not show its session as you sent them, so cannot tell them from the same words sent before. Send them again only if piko lacks them.
 - **piko stopped while answering this and kept nothing of it. Retry sends it again at the end of this session.** piko had the message and began a reply, then stopped (its daemon ended, for example), and its session holds nothing of that turn. **Retry** and **Dismiss** work as for **Not sent**.
 - **Stopped.** under a message: you stopped the turn before piko's first word. Send the message again to have piko answer it.
 - piko stopped during a reply (it was upgraded, or the computer restarted): a line says why the reply did not finish, with **Retry**, which sends the message once.
