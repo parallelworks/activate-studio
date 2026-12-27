@@ -287,3 +287,126 @@ func TestKeepAliveStartsAStoppedServerAgain(t *testing.T) {
 		t.Fatalf("log:\n%s", b)
 	}
 }
+
+// At the session's end the window does not stop the background server's
+// server: that server is first in Windows' order and stops it itself. The
+// window waits for its connection to end, shows the page nothing of it, and
+// does not start a background server again.
+func TestAtTheSessionsEndTheWindowWaitsForTheBackgroundServer(t *testing.T) {
+	for _, how := range []string{"stopped", "killed"} {
+		t.Run(how, func(t *testing.T) {
+			shortRuntimeDir(t)
+			data := t.TempDir()
+			sock := hostSocketPath(data)
+			hosts := make(chan *fakeHost, 4)
+			w := newWindow(t, data, "/app/s.exe", func() {
+				f := startFakeHost(t, sock, "/app/s.exe")
+				f.h.event(ServerEvent{Kind: "ready", Port: 4181, Reason: "launch"})
+				hosts <- f
+			})
+			w.next("ready")
+			f := <-hosts
+			done := make(chan struct{})
+			go func() { w.h.endSession(); close(done) }()
+			select {
+			case <-done:
+				t.Fatal("the window did not wait for the background server")
+			case <-time.After(300 * time.Millisecond):
+			}
+			select {
+			case <-f.run.stopped:
+				t.Fatal("the window stopped the background server's server")
+			default:
+			}
+			if how == "stopped" {
+				f.run.Stop()
+			} else {
+				f.kill()
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the window still waits after the background server ended")
+			}
+			time.Sleep(500 * time.Millisecond)
+			if n := len(w.starts); n != 1 {
+				t.Fatalf("the background server was started %d times", n)
+			}
+			select {
+			case e := <-w.events:
+				t.Fatalf("the page was shown %+v", e)
+			default:
+			}
+		})
+	}
+}
+
+// A window with no background server to follow does not wait.
+func TestAtTheSessionsEndAWindowWithNothingToFollowGoesAtOnce(t *testing.T) {
+	h := newHostServer(t.TempDir(), "/app/s.exe", func() error { return nil }, nil, func(ServerEvent) {})
+	start := time.Now()
+	h.endSession()
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("waited %v", d)
+	}
+}
+
+// A sign-out the person cancels on Windows' own screen after the background
+// server stopped its server. A window not asked yet shows that the
+// background server was stopped, with Try Again, which starts it again. A
+// window that was asked, and still runs a while after, follows a background
+// server again on its own.
+func TestASignOutCancelledAfterTheBackgroundServerStopped(t *testing.T) {
+	t.Run("window not asked", func(t *testing.T) {
+		shortRuntimeDir(t)
+		data := t.TempDir()
+		sock := hostSocketPath(data)
+		w := newWindow(t, data, "/app/s.exe", func() {
+			f := startFakeHost(t, sock, "/app/s.exe")
+			f.h.event(ServerEvent{Kind: "ready", Port: 4181, Reason: "launch"})
+			go func() { time.Sleep(200 * time.Millisecond); f.run.Stop() }()
+		})
+		w.next("ready")
+		if e := w.next("failed"); !strings.Contains(e.Message, "background server was stopped") {
+			t.Fatalf("failed %+v", e)
+		}
+		if n := len(w.starts); n != 1 {
+			t.Fatalf("started %d times before Try Again", n)
+		}
+		w.h.Retry()
+		w.next("ready")
+		if n := len(w.starts); n != 2 {
+			t.Fatalf("Try Again started it %d times", n-1)
+		}
+	})
+	t.Run("window asked", func(t *testing.T) {
+		old := sessionResume
+		sessionResume = 300 * time.Millisecond
+		t.Cleanup(func() { sessionResume = old })
+		shortRuntimeDir(t)
+		data := t.TempDir()
+		sock := hostSocketPath(data)
+		hosts := make(chan *fakeHost, 4)
+		w := newWindow(t, data, "/app/s.exe", func() {
+			f := startFakeHost(t, sock, "/app/s.exe")
+			f.h.event(ServerEvent{Kind: "ready", Port: 4181, Reason: "launch"})
+			hosts <- f
+		})
+		w.next("ready")
+		f := <-hosts
+		done := make(chan struct{})
+		go func() { w.h.endSession(); close(done) }()
+		time.Sleep(100 * time.Millisecond)
+		f.run.Stop()
+		<-done
+		if e := w.next("ready"); e.Reason != "launch" {
+			t.Fatalf("ready %+v", e)
+		}
+		if n := len(w.starts); n != 2 {
+			t.Fatalf("started %d times", n)
+		}
+		if w.h.isEnding() {
+			t.Fatal("still ending")
+		}
+	})
+}

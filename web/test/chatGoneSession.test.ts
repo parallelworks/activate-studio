@@ -10,6 +10,7 @@ vi.hoisted(() => {
 import { pwClient } from '../src/pwcode/api'
 import { showSessionOf } from '../src/pwcode/sessionChat'
 import { KEPT_IN_EVENT, type KeptIn } from '../src/chatGone'
+import { CHAT_TURN_EVENT } from '../src/chatTurn'
 
 const CHAT = '22222222-0000-4000-8000-000000000001'
 const NEW = '33333333-0000-4000-8000-000000000002'
@@ -39,6 +40,23 @@ describe("a chat's piko session", () => {
     stop()
     await send()
     expect(seen.at(-1)!.headers.get('X-Studio-Chat')).toBeNull()
+  })
+
+  it('says a message the Studio kept in the chat, so its list reads its last turn again', async () => {
+    let status = 200
+    studio(() => new Response(status === 200 ? '{}' : JSON.stringify({ detail: 'busy' }), { status, headers: { 'Content-Type': 'application/json' } }))
+    const stop = showSessionOf(CHAT, 'studio', 's1')
+    const turned: string[] = []
+    const on = (e: Event) => turned.push((e as CustomEvent<string>).detail)
+    window.addEventListener(CHAT_TURN_EVENT, on)
+    await send()
+    status = 409
+    await pwClient.POST('/api/code/machines/{machine}/sessions/{id}/messages' as never, { params: { path: { machine: 'studio', id: 's1' } }, body: { text: 'again', sendId: 'snd-2' } } as never)
+    status = 200
+    await pwClient.GET('/api/code/machines/{machine}/sessions/{id}/palette', { params: { path: { machine: 'studio', id: 's1' } } })
+    window.removeEventListener(CHAT_TURN_EVENT, on)
+    stop()
+    expect(turned).toEqual([CHAT])
   })
 
   it('opens the new chat a message to it was kept in, once the chat is no longer there', async () => {

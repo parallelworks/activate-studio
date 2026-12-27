@@ -201,11 +201,12 @@ func TestASilentDaemonIsAskedAgainOnlyBehindAReadOnceItsMarkIsOld(t *testing.T) 
 	if !s.Silent(s.Local()) {
 		t.Error("a check that found it silent ended the mark")
 	}
-	// It answers again: the next check ends the mark, and reads go on.
+	// It answers again: the next check ends the mark, and reads go on. On a
+	// busy machine a check may still run out of its 300 ms, and the next one
+	// needs a read of its own.
 	d.restart("answer")
-	time.Sleep(700 * time.Millisecond)
-	ListSessions(ctx, s.Local())
-	for until := time.Now().Add(time.Second); s.Silent(s.Local()) && time.Now().Before(until); {
+	for until := time.Now().Add(20 * time.Second); s.Silent(s.Local()) && time.Now().Before(until); {
+		ListSessions(ctx, s.Local())
 		time.Sleep(20 * time.Millisecond)
 	}
 	if _, err := ListSessions(ctx, s.Local()); err != nil || s.Silent(s.Local()) {

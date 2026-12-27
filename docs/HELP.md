@@ -99,6 +99,8 @@ A save, rename, move, copy or delete under way when the server stops is finished
 
 Stopping can take up to 30 seconds while the server finishes what it was saving. After 3 seconds, a Restart or Reopen shows what it is waiting for. On Linux, opening the app while its last window is still closing shows a small window that says the same, and the app opens once that window has closed.
 
+On Windows, signing out or shutting down waits for that stop too, and Windows names ACTIVATE Studio as the app it waits for. Text you have not saved in the editor is named there; save it first, as it is not kept.
+
 ### The addresses it answers at
 
 A Studio without sign-in answers only at its own addresses: `localhost`, this computer's IP addresses, its name and the name's first part, and the address set in `STUDIO_SELF_URL`. A Studio the workflow started also answers at its session's address. On the computer it runs on, it always opens at `http://localhost` and its port.
@@ -348,6 +350,8 @@ To start in a folder of the Library, right-click it and choose **New piko chat h
 
 piko searches with the index, reads files, writes reports into the library, applies labels, runs workflows and delegates work. Tools that only read run without asking; those that write ask first. Deletes, cluster changes and transfers stay with the Studio's own assistant.
 
+Its rows read as in **Assistant**. A search says how many files it found; opened, it lists them, each opening in the viewer, then what the tool answered. A listing shows the folder, and a read or a query its summary. A call whose answer came from an older Studio shows that answer as it is.
+
 ### Elsewhere
 
 - **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
@@ -438,7 +442,9 @@ Where pw is not on this computer, the checklist's step is **Install pw yourself*
 
 ## The chat list
 
-The list beside the chat holds your conversations, newest first. Chats that are working or waiting for you are at the top, under **Active**.
+The list beside the chat holds your conversations by their last turn, the latest first: when you last sent a message or a reply came. A rename or a note does not move a chat.
+
+Chats that are working or waiting for you are at the top, under **Active**, and go back to their day when the turn ends. While the pointer is over the list, a row has the keyboard's focus or its menu is open, rows keep their places and move when you leave.
 
 ### What the marks mean
 

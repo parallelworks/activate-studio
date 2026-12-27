@@ -61,10 +61,17 @@ const WaitDelay = time.Second
 // bounded runs name in a session of its own, ending it, and it alone, at
 // limit; what it printed by then counts. What it left running stays.
 func bounded(limit time.Duration, dir, name string, args ...string) ([]byte, error) {
+	return boundedEnv(limit, dir, nil, name, args...)
+}
+
+// boundedEnv is bounded with env as the program's environment (nil: the
+// Studio's).
+func boundedEnv(limit time.Duration, dir string, env []string, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.Env = env
 	cmd.WaitDelay = WaitDelay
 	ownSession(cmd)
 	out, err := cmd.Output()

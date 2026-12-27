@@ -234,7 +234,13 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 		if person || chatGrant {
 			text = withCiteLinks(name, out)
 		}
-		return reqbody.OK(w, rpcResult(id, reqbody.O("content", []any{reqbody.O("type", "text", "text", text)}, "isError", false)))
+		res := reqbody.O("content", []any{reqbody.O("type", "text", "text", text)}, "isError", false)
+		if pikoRowCaller(person, chat) {
+			if row := rowContent(name, out); row != nil {
+				_ = res.SetValue("structuredContent", row)
+			}
+		}
+		return reqbody.OK(w, rpcResult(id, res))
 	}
 	shown := "(none)"
 	if !jsonobj.IsNullish(rawMethod) {

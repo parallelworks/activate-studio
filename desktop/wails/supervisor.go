@@ -337,6 +337,22 @@ func (s *Supervisor) Stop() {
 	}
 }
 
+// endSession stops the server and waits for it to end, also where a stop
+// was already under way, when Stop returns at once (sessionend.go).
+func (s *Supervisor) endSession() {
+	s.Stop()
+	s.mu.Lock()
+	c := s.child
+	s.mu.Unlock()
+	if c == nil {
+		return
+	}
+	select {
+	case <-c.done:
+	case <-time.After(sessionEndLimit):
+	}
+}
+
 func (s *Supervisor) emit(e ServerEvent) {
 	if s.Events != nil {
 		s.Events(e)

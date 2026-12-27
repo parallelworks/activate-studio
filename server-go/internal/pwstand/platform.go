@@ -99,25 +99,100 @@ func (p *Platform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// complete answers a model call, streamed as the gateway streams it.
+// complete answers a model call, streamed as the gateway streams it. A
+// last message from the person holding "stand-tool NAME {args}" calls the
+// tool offered whose name is NAME or ends in "__NAME" with those arguments,
+// so a real pw runs a tool (the Studio's, say) and keeps its answer; a
+// tool's answer is then said back in short.
 func (p *Platform) complete(w http.ResponseWriter, r *http.Request, a *Account) {
 	var q struct {
 		Messages []struct {
+			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
+		Tools []struct {
+			Function struct {
+				Name string `json:"name"`
+			} `json:"function"`
+		} `json:"tools"`
 	}
 	json.NewDecoder(r.Body).Decode(&q)
-	said := ""
+	said, role, review := "", "", false
 	if n := len(q.Messages); n > 0 {
-		json.Unmarshal(q.Messages[n-1].Content, &said)
+		role = q.Messages[n-1].Role
+		said = contentText(q.Messages[n-1].Content)
+	}
+	for _, m := range q.Messages {
+		// pw's review of an action asks for an assessment: allowed, as
+		// the stand-in runs only what its tests ask for.
+		if t := contentText(m.Content); strings.Contains(t, "`outcome`") && strings.Contains(t, "risk_level") {
+			review = true
+		}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	if role == "user" && !review {
+		if name, args, ok := standTool(said); ok {
+			for _, t := range q.Tools {
+				if t.Function.Name == name || strings.HasSuffix(t.Function.Name, "__"+name) {
+					call := map[string]any{"index": 0, "id": "call_stand_1", "type": "function", "function": map[string]any{"name": t.Function.Name, "arguments": args}}
+					c, _ := json.Marshal(map[string]any{"object": "chat.completion.chunk", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{call}}}}})
+					fmt.Fprintf(w, "data: %s\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n", c)
+					return
+				}
+			}
+		}
 	}
 	if r := []rune(said); len(r) > 60 {
 		said = string(r[:60])
 	}
 	reply := "The model answers " + a.Name + ": " + said
-	w.Header().Set("Content-Type", "text/event-stream")
+	if role == "tool" {
+		reply = "The model read the tool's answer: " + said
+	}
+	if review {
+		reply = `{"outcome": "allow"}`
+	}
 	c, _ := json.Marshal(map[string]any{"object": "chat.completion.chunk", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": reply}}}})
 	fmt.Fprintf(w, "data: %s\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", c)
+}
+
+// contentText is a message's text: a string, or its text parts.
+func contentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	json.Unmarshal(raw, &parts)
+	var b strings.Builder
+	for _, pt := range parts {
+		if pt.Type == "text" {
+			b.WriteString(pt.Text)
+		}
+	}
+	return b.String()
+}
+
+// standTool is the tool a message asks the stand-in's model to call:
+// "stand-tool NAME {args}", the arguments a JSON object to the line's end.
+func standTool(said string) (name, args string, ok bool) {
+	i := strings.Index(said, "stand-tool ")
+	if i < 0 {
+		return "", "", false
+	}
+	line, _, _ := strings.Cut(said[i+len("stand-tool "):], "\n")
+	name, args, _ = strings.Cut(strings.TrimSpace(line), " ")
+	args = strings.TrimSpace(args)
+	if args == "" {
+		args = "{}"
+	}
+	if name == "" || !json.Valid([]byte(args)) {
+		return "", "", false
+	}
+	return name, args, true
 }
 
 func machineID(k *Cluster) string {

@@ -111,6 +111,13 @@ func (b *Bridge) StudioMoved(port int, hash string) (bool, error) {
 	return true, nil
 }
 
+// Unsaved: the page's file editor holds text not saved (held), or no longer
+// does. Windows says so while a sign-out waits for the app (sessionend.go).
+func (b *Bridge) Unsaved(held bool) (bool, error) {
+	b.app.unsaved.Store(held)
+	return true, nil
+}
+
 // Relaunch: on macOS the app quits and opens again so an updated copy
 // runs. Here the server is a child of the shell, so the shell restarts it
 // through the payload's run script, which is the updated copy, and reloads

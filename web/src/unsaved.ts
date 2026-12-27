@@ -9,6 +9,8 @@ import { useSyncExternalStore } from 'react'
  * through leavePage before it starts, and a move the person did not ask
  * for waits through whenSaved.
  */
+import { tellUnsaved } from './nativeShell'
+
 export interface Held {
   path: string
   /** Asks what to do with it, and runs `then` once it is saved or dropped.
@@ -22,10 +24,18 @@ let held: Held | null = null
 const listeners = new Set<() => void>()
 const told = () => { for (const fn of [...listeners]) fn() }
 
+/** Holds h until the function returned is called. The app's window is told
+ *  each time (tellUnsaved). */
 export function holdUnsaved(h: Held): () => void {
   held = h
+  tellUnsaved(true)
   told()
-  return () => { if (held === h) { held = null; told() } }
+  return () => {
+    if (held !== h) return
+    held = null
+    tellUnsaved(false)
+    told()
+  }
 }
 
 /** Runs `then` now when nothing unsaved is in the way, else asks. With

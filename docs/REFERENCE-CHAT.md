@@ -174,7 +174,8 @@ A transfer asked for in a chat ("copy the reports/2026 folder from the library t
 
 ## The chat list
 
-- A piko chat names the machine its session is on, with the machine's icon. Chats that are working or waiting are first, under **Active**.
+- The list is by each chat's last turn, the latest first: `lastTurnAt` in `GET /api/chat/conversations`, when a message of the person's was sent or a reply kept (a rename or a note moves only `updatedAt`). The listing's `lastTurnAt` is the later of the stored one and the chat's last message's time that is not a note (a chat used on an older version after a roll back has newer messages than its stored field, and one kept before the field has messages only), else `updatedAt`, else `createdAt`, worked out as it is read and never written. The row's time and its day group are that same time.
+- A piko chat names the machine its session is on, with the machine's icon. Chats that are working or waiting are first, under **Active**, and the list is read again as a turn starts or ends, and when the Studio has kept the person's message (`chatTurn.ts`: a piko send answered, or the first word of a Studio reply's stream). While the pointer is over the rows, a row has focus that matches `:focus-visible` (the keyboard's, not a click's) or a row's menu is open, the order is held (times and marks still change, a deleted chat goes at once) and applied when they leave.
 - **Select chats** selects conversations by click, or a range with Shift-click, and deletes the selection after a confirmation. A copy of a chat saved to a library stays there.
 - A chat's **Download** writes a Markdown file, and a notice says where it went.
 - Where signing in is optional, a person signs in before their first chat: a notice at the top of the chat says **Sign in to chat**, with **Sign in**, and what they wrote is still in the box after.
@@ -253,6 +254,7 @@ The endpoint's key goes in **Settings**, **Accounts**.
 
 - Without a sign-in and with pw not on this computer, a message for piko says that piko is not installed, with **Install piko** in a notice at the top of the chat.
 - Without a sign-in, a pw that cannot run here, or one older than the Studio needs, is named with its path and what is wrong. Where the Studio installed it, **Settings**, **piko** mends it (**Update**, or **Remove piko** and install it again); a pw installed by the person is left as it is.
+- **Update** reads the platform's piko version without a sign-in.
 - Without a sign-in, where piko cannot use the person's endpoint on this Studio (an administrator turned it off, the Studio runs as root, as a system account or in a container, or on Windows), a message for piko says why, not that piko needs ACTIVATE.
 - If piko is installed but cannot start on this computer, the **Install and use my endpoint** dialog says why, and **Settings**, **piko** says it too. Where trying again would meet the same, the dialog offers only **Close**. The menu keeps piko, greyed out with why.
 
