@@ -123,7 +123,9 @@ export function useHarnessAgent(harness: string, conversationId: string | null):
 }
 
 /** The engine last chosen in this browser, for new chats. The server keeps
- *  each conversation's own, so a chat answers the same from any browser. */
+ *  each conversation's own, so a chat answers the same from any browser;
+ *  on a Studio of one it keeps the last chosen too, in place of this
+ *  (PUT /api/chat/engine), so every window starts new chats with it. */
 export function getLastEngine(): Engine {
   try { return validEngine(localStorage.getItem(ENGINE_LAST)) } catch { return '' }
 }
@@ -281,6 +283,13 @@ export async function switchEngine(value: Exclude<Engine, ''>, conversationId?: 
   try { localStorage.setItem(ENGINE_LAST, value) } catch { /* storage unavailable: the choice lasts until reload */ }
   if (conversationId) knowEngine(conversationId, value)
   else {
+    // Kept by the Studio before it is read again, which goes by it. A
+    // Studio without the route (older) has this browser's choice only.
+    const res = await fetch('/api/chat/engine', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: value }) })
+    if (!res.ok && res.status !== 404) {
+      const d = (await res.json().catch(() => ({}))) as { error?: string }
+      throw new Error(d.error ?? `${res.status}`)
+    }
     // A chat started from the Library keeps its own choice.
     setNewChatEngine(startOf(null).library ? value : '')
     await readEngine(null)

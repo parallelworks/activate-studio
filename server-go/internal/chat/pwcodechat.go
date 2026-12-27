@@ -106,7 +106,9 @@ type pwState struct {
 	// on each of the viewer's machines, as the platform last listed it.
 	commands *pwCommandStore
 	// last is the model each person chose last.
-	last     *lastModelStore
+	last *lastModelStore
+	// engine is the engine last chosen on a Studio of one.
+	engine   *engineKeptStore
 	releases map[string]string
 	// sections: what the Studio's section of AGENTS.md was last written as, by
 	// person, machine and folder.
@@ -799,6 +801,11 @@ const engineNoteMark = "note=engine"
 // no ACTIVATE sign-in of theirs, say), the Studio assistant answers
 // instead, with a note; where pw code is only down, it does not.
 func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hint string) engineView {
+	// On a Studio of one the engine last chosen there, in any window,
+	// stands for the browser's own.
+	if kept := m.keptEngine(); kept != "" {
+		hint = kept
+	}
 	a := m.pwcodeAnswerFor(r, c)
 	if a.activateWhy != "" && onAccountDaemon(c) {
 		// A chat begun with the account's daemon is not answered while
@@ -2337,6 +2344,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			"pwcode", why == "", "reason", reason, "stalled", stalled, "onEndpoint", v.endpoint, "activateWhy", activateWhy, "platform", m.platformRefused(r, c, v.platformWhy()), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
 			"harnesses", m.harnessList(r), "harnessAgent", agent))
 	})
+	h("PUT /api/chat/engine", m.switchNewChat)
 	h("POST /api/chat/pwcode/restart", m.pwcodeRestart)
 	// Whether a new pw code chat needs a model chosen first.
 	h("GET /api/chat/pwcode/model", func(w http.ResponseWriter, r *http.Request) error {
@@ -2374,6 +2382,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		}
 		was := conversationEngine(c)
 		m.Conv.SetEngine(c.ID, engine)
+		m.keepEngine(engine)
 		// say: the person's Install and use moved this chat to piko; one
 		// that already has messages says who answers from here on.
 		noted := false

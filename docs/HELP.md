@@ -296,7 +296,8 @@ How a piko chat works, from where it runs to its approvals, is under [A piko cha
 ### About switching
 
 - A chat keeps what answered it last, in any browser, until you switch it.
-- A new chat starts with your last choice in this browser, marked **default** in the menu. An administrator can make new chats start with the Studio.
+- A new chat starts with your last choice, marked **default** in the menu. An administrator can make new chats start with the Studio.
+- On a Studio only you use, that is the last choice in any window, so another browser or the app window starts with it too. **Install and use my endpoint** counts as choosing piko. On a Studio shared with others, it is your last choice in this browser.
 - Switching keeps the conversation: piko is given the turns it did not see. In a chat both have answered, each reply names which one gave it.
 - You cannot switch while a reply is being written.
 

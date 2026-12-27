@@ -384,6 +384,21 @@ def case_install_endpoint():
     token_nowhere(watch)
 
 
+def case_install_settings():
+    """Install and use my endpoint pressed in Settings, with no chat open."""
+    piko_on_here()
+    seed_endpoint()
+    code, o = offer()
+    check("with no pw, it says piko is missing", o.get("state") == "missing", o.get("state"))
+    walk("install-settings")
+    pw_installed_right(PW_BASE)
+    endpoint_in_piko()
+    code, js, _ = api("GET", "/api/chat/engine")
+    check("the Studio's new chats start with piko, for any window", code == 200 and (js or {}).get("default") == "pwcode", js)
+    code, out = sh(f"cat {HOME}/library/notes.txt")
+    check("piko's answer changed notes.txt in the library", "NEWWORD" in out, out)
+
+
 def case_install_no_endpoint():
     code, o = offer()
     check("with no pw and no endpoint, it says piko is missing", o.get("state") == "missing", o.get("state"))
@@ -920,7 +935,7 @@ def case_stall():
 
 
 CASES = {
-    "install-endpoint": case_install_endpoint, "install-no-endpoint": case_install_no_endpoint,
+    "install-endpoint": case_install_endpoint, "install-no-endpoint": case_install_no_endpoint, "install-settings": case_install_settings,
     "pw-there": case_pw_there, "update-remove": case_update_remove, "endpoints": case_endpoints,
     "shared": case_shared, "offer-off": case_offer_off, "broken-platform": case_broken, "release-key": case_release_key, "looks": case_looks,
     "other-site": case_other_site, "login-files": case_login_files, "other-shell": case_other_shell, "ticks": case_ticks,
