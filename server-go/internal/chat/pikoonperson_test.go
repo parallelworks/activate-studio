@@ -128,6 +128,10 @@ func runAsPikoPerson(t *testing.T, env map[string]string) personRun {
 	m, base, _ := pwModuleOn(t, pwstand.Handler(getenv), e)
 	mux := http.NewServeMux()
 	pikoinstall.Of(m.A).Routes(mux)
+	// Where it listens is set before the start, whose jobs read Cfg.
+	u, _ := url.Parse(base)
+	m.A.Cfg.Port, _ = strconv.Atoi(u.Port())
+	m.A.Cfg.Host = "127.0.0.1"
 	ctx, stop := context.WithCancel(context.Background())
 	m.A.Start(ctx)
 	time.Sleep(500 * time.Millisecond)
@@ -135,9 +139,6 @@ func runAsPikoPerson(t *testing.T, env map[string]string) personRun {
 
 	// A chat on the person's piko, through their daemon.
 	run.engine = fmt.Sprint(get(t, base+"/api/chat/engine")["default"])
-	u, _ := url.Parse(base)
-	m.A.Cfg.Port, _ = strconv.Atoi(u.Port())
-	m.A.Cfg.Host = "127.0.0.1"
 	pw := pwSites().Daemon.Local()
 	v, err := pw.Call(ctx, http.MethodPost, "/v1/sessions", map[string]any{"workspace": "~", "model": "stand/model-a"}, 0)
 	if err != nil {
