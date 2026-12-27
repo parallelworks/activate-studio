@@ -272,7 +272,7 @@ For anyone else `GET /api/updates` gives `current` and `adminsOnly: true`, with 
 The footer's version line carries the update status, except for someone `adminsOnly` is set for; nothing shows above the page.
 
 - While `available` is true it reads **update available** and opens the Build panel, whose **What's new** opens a dialog with `releases` and, for a clone or a package, `command`.
-- During an install it reads **updating…** and follows the same flow as Settings, one poll for the page, and reloads once `/api/version` reports the new version.
+- During an install it reads **updating…** and follows the same flow as Settings, one poll for the page, and reloads once `/api/version` reports the new version. Where text in the Library is not saved, an install or rollback asks about it before it starts, as **Reopen now** does, and the reload or reopen after waits, with no question, until that text is saved or discarded; Settings, Updates says so of a reload.
 - An install or rollback that ends in `state: "error"` on this page, or whose request is refused, reads **update failed**; a failed check does not.
 - On the collapsed rail a dot stands for each of these and opens Settings, Updates.
 

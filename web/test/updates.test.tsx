@@ -4,6 +4,7 @@ import type { UpdatesStatus } from '../src/api'
 import { StatusFooter } from '../src/components/StatusFooter'
 import { CLONE_UPDATE_COMMAND, UpdatesSection } from '../src/components/UpdatesSection'
 import { CHECK_EVENT } from '../src/updateFlow'
+import { holdUnsaved } from '../src/unsaved'
 
 // A switch forwards its press to its hidden input as a PointerEvent, which
 // jsdom does not define.
@@ -134,6 +135,38 @@ describe('the Updates section', () => {
     s.version = 'v1.141'
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
     expect(s.calls.some(c => c.url === '/api/updates/install' && c.method === 'POST')).toBe(true)
+  })
+
+  it('with text in the Library not saved: asks before installing, and the reload after waits for it with no question', async () => {
+    const s = server({ onPost: (url, srv) => { if (url === '/api/updates/install') srv.updates = status({ state: 'restarting' }) } })
+    stubServer(s)
+    const reload = vi.fn()
+    const asks: { then: () => void; o?: { stay?: () => void } }[] = []
+    let drop = holdUnsaved({ path: 'notes/plan.md', ask: (then, o) => asks.push({ then, o }) })
+    try {
+      render(<UpdatesSection pollMs={5} reload={reload} />)
+      // Keep editing: nothing is installed.
+      fireEvent.click(await screen.findByRole('button', { name: 'Update now' }))
+      await waitFor(() => expect(asks).toHaveLength(1))
+      asks[0].o?.stay?.()
+      await new Promise(r => setTimeout(r, 20))
+      expect(s.calls.filter(c => c.url === '/api/updates/install')).toEqual([])
+      // Saved: installed once.
+      fireEvent.click(screen.getByRole('button', { name: 'Update now' }))
+      await waitFor(() => expect(asks).toHaveLength(2))
+      drop()
+      asks[1].then()
+      await waitFor(() => expect(s.calls.filter(c => c.url === '/api/updates/install')).toHaveLength(1))
+      expect(await screen.findByText('Restarting…')).toBeInTheDocument()
+      // Typed again while it restarts: the new version running reloads nothing, and asks nothing.
+      drop = holdUnsaved({ path: 'notes/plan.md', ask: (then, o) => asks.push({ then, o }) })
+      s.version = 'v1.141'
+      expect(await screen.findByText(/Version v1\.141 is running\. This page reloads once your changes to plan\.md are saved or discarded\./)).toBeInTheDocument()
+      expect(asks).toHaveLength(2)
+      expect(reload).not.toHaveBeenCalled()
+      drop()
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+    } finally { drop() }
   })
 
   it('waits on a restart it finds under way, and says so when the new version does not come back in time', async () => {
@@ -447,6 +480,28 @@ describe('the Updates section', () => {
     expect(await screen.findByText('The new version is in place and runs once the app reopens.')).toBeInTheDocument()
     // Outside the app's window, the words in place of Reopen now.
     expect(screen.getByText('Quit and reopen ACTIVATE Studio to finish.')).toBeInTheDocument()
+  })
+
+  it('an install started here that needs the app to reopen: with text typed since not saved, waits for it with no question', async () => {
+    const s = server({ onPost: (url, srv) => { if (url === '/api/updates/install') srv.updates = status({ state: 'downloading' }) } })
+    stubServer(s)
+    const told: unknown[] = []
+    ;(window as unknown as { webkit: unknown }).webkit = { messageHandlers: { studioShell: { postMessage: async (m: unknown) => { told.push(m); return true } } } }
+    let drop = () => {}
+    try {
+      render(<UpdatesSection pollMs={5} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Update now' }))
+      await waitFor(() => expect(s.calls.filter(c => c.url === '/api/updates/install')).toHaveLength(1))
+      const asks: unknown[] = []
+      drop = holdUnsaved({ path: 'notes/plan.md', ask: then => asks.push(then) })
+      s.updates = status({ state: 'relaunch', available: false, reopen: true })
+      expect(await screen.findByText('The new version is in place and runs once the app reopens.')).toBeInTheDocument()
+      await new Promise(r => setTimeout(r, 50))
+      expect(told.filter(m => (m as { action?: string }).action === 'relaunch')).toEqual([])
+      expect(asks).toEqual([])
+      drop()
+      await waitFor(() => expect(told.filter(m => (m as { action?: string }).action === 'relaunch')).toHaveLength(1))
+    } finally { drop(); delete (window as { webkit?: unknown }).webkit }
   })
 })
 

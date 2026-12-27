@@ -9,7 +9,7 @@ import { PIKO_OFFER_EVENT } from '../pwcode/pikoOffer'
 import { useNewChatModel } from '../pwcode/useNewChatModel'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
 import { InfoIcon } from '@parallelworks/ui/icons'
-import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
+import { embedded, SIGN_IN_TO_CHAT, signInClick, signInPlace } from '../signIn'
 import {
   Button, Callout, Checkbox, EmptyState, Popover, PopoverClose, SearchInput, SegmentedControl, toast,
 } from '@parallelworks/ui'
@@ -78,6 +78,7 @@ import { setFrontChat } from '../notices'
 import { PIKO_PERMISSION_WORDS } from '../pwcode/permissionWords'
 import { chatListPlacement, TOUCH_QUERY, useMediaQuery } from '../phoneLayout'
 import { PWCodeToolsNote } from '../pwcode/ToolsNote'
+import { leavePage } from '../unsaved'
 
 const PWCODE_TOOL_FOOTERS = { [BACKGROUND_TOOL]: BackgroundCommandHint }
 
@@ -362,7 +363,7 @@ function SignInToChat({ place, saidBelow }: { place: string; saidBelow: boolean 
         variant="bar"
         tone="info"
         live
-        action={place ? <Button variant="primary" size="sm" href={place} reloadDocument {...(embedded() ? { target: '_blank' as const, rel: 'noopener' } : {})}>Sign in</Button> : undefined}
+        action={place ? <Button variant="primary" size="sm" href={place} reloadDocument onClick={signInClick} {...(embedded() ? { target: '_blank' as const, rel: 'noopener' } : {})}>Sign in</Button> : undefined}
       >
         {place ? SIGN_IN_BODY : `${SIGN_IN_BODY} ${SIGN_IN_ELSEWHERE}`}
       </Callout>
@@ -679,8 +680,9 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           else if (target.kind === 'external' && target.href === CHOOSE_MODEL) openModelPicker(canvasRef.current)
           else if (target.kind === 'external' && target.href === SIGN_PWCODE_IN) focusSignIn(canvasRef.current)
           else if (target.kind === 'external' && target.href.startsWith('#')) location.hash = target.href
-          // The sign-in comes back to this place, so it takes this tab.
-          else if (target.kind === 'external' && target.href === signInHere.current && !embedded()) location.assign(target.href)
+          // The sign-in comes back to this place, so it takes this tab, once
+          // text not saved in the Library is saved or discarded (asked).
+          else if (target.kind === 'external' && target.href === signInHere.current && !embedded()) { const to = target.href; void leavePage().then(go => { if (go) location.assign(to) }) }
           else if (target.kind === 'external') window.open(target.href, '_blank', 'noopener')
         }}
       >{breakable(children)}</a>

@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { useSyncExternalStore } from 'react'
+import { leavePage } from './unsaved'
 
 /**
  * The page's side of the app shell kept on the device (web/shell/sw.js):
@@ -118,6 +119,9 @@ export function registerShellWorker(): void {
  * most; the reload itself still asks the server first.
  */
 export async function reloadOntoNewest(): Promise<void> {
+  // Text not saved in the Library is asked about first; keeping it
+  // reloads nothing.
+  if (!(await leavePage())) return
   try {
     const reg = registration ?? (shellWorkerWanted() ? await navigator.serviceWorker.getRegistration() : undefined) ?? null
     if (reg) {

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import { setLibrary } from '../src/api'
+import { holdUnsaved } from '../src/unsaved'
 
 // Links to items are under test: the Library is real, the other pages stand-ins.
 const { page } = vi.hoisted(() => ({ page: (name: string) => ({ [name]: () => `${name} page` }) }))
@@ -139,6 +140,37 @@ describe('following a link to an item', () => {
     const d = await screen.findByRole('dialog')
     expect(within(d).getByText('Sign in to open this link.')).toBeInTheDocument()
     expect(location.search).toBe(`?item=${ID}`)
+  })
+
+  it('asks before sign-in takes the tab where text in the Library is not saved', async () => {
+    at('/')
+    render(<App />)
+    await screen.findByText('ChatView page')
+    const asks: { then: () => void; o?: { stay?: () => void } }[] = []
+    const drop = holdUnsaved({ path: 'kb/reports/2026/plan.md', ask: (then, o) => asks.push({ then, o }) })
+    const real = window.location
+    const assign = vi.fn()
+    try {
+      answers = [{ status: 401, body: { error: 'Sign in to open this link.', reason: 'signed-out', signIn: '/auth/login' } }]
+      vi.stubGlobal('location', new Proxy({}, { get: (_, k) => k === 'assign' ? assign : Reflect.get(real, k) }))
+      // Keep editing: the tab stays, and the link says to sign in.
+      history.pushState(null, '', `/#item=${ID}`)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+      await waitFor(() => expect(asks).toHaveLength(1))
+      asks[0].o?.stay?.()
+      expect(await screen.findByText('Sign in to open this link.')).toBeInTheDocument()
+      await new Promise(r => setTimeout(r, 20))
+      expect(assign).not.toHaveBeenCalled()
+      // Saved or discarded: sign-in takes the tab, once.
+      history.pushState(null, '', '/')
+      history.pushState(null, '', `/#item=${ID}`)
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+      await waitFor(() => expect(asks).toHaveLength(2))
+      drop()
+      asks[1].then()
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(1))
+      expect(assign.mock.calls[0][0]).toMatch(/^\/auth\/login\?returnTo=/)
+    } finally { drop() }
   })
 
   it('follows one put into the address of an open page', async () => {
