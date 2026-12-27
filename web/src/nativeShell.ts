@@ -70,6 +70,18 @@ export function inAppWindow(): boolean {
   return !!handler()
 }
 
+/** Tells the app's window whether the file editor holds text not saved; on
+ *  Windows a sign-out says so while it waits for the app (desktop/wails,
+ *  sessionend.go). Nothing outside the app's window, and a window that does
+ *  not know the request (the Mac's) refuses it, which is ignored. */
+export function tellUnsaved(held: boolean): void {
+  const h = handler()
+  if (!h) return
+  try {
+    void h.postMessage({ action: 'unsaved', held }).catch(() => {})
+  } catch { /* a window from before the request */ }
+}
+
 /** Asks the app's window to quit and open again, which runs the copy of the
  *  app an update put in place. False outside the app's window, and in a
  *  window from before the app could do this, which has to be reopened by

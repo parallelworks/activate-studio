@@ -99,6 +99,8 @@ A save, rename, move, copy or delete under way when the server stops is finished
 
 Stopping can take up to 30 seconds while the server finishes what it was saving. After 3 seconds, a Restart or Reopen shows what it is waiting for. On Linux, opening the app while its last window is still closing shows a small window that says the same, and the app opens once that window has closed.
 
+On Windows, signing out or shutting down waits for that stop too, and Windows names ACTIVATE Studio as the app it waits for. Text you have not saved in the editor is named there; save it first, as it is not kept.
+
 ### The addresses it answers at
 
 A Studio without sign-in answers only at its own addresses: `localhost`, this computer's IP addresses, its name and the name's first part, and the address set in `STUDIO_SELF_URL`. A Studio the workflow started also answers at its session's address. On the computer it runs on, it always opens at `http://localhost` and its port.

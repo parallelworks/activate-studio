@@ -63,6 +63,8 @@ func run() int {
 	// one of its terminals, or by piko, would otherwise clear it at its
 	// start and write its own there.
 	os.Unsetenv(app.StopStageEnv)
+	// The Windows shell's stop: its pipe as stdin ends (stopstdin.go).
+	stopOnStdin := takeStopOnStdin()
 	opts := &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}
 	var handler slog.Handler = slog.NewJSONHandler(os.Stderr, opts)
 	if cfg.LogFormat == "text" {
@@ -84,6 +86,18 @@ func run() int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, stopFromStdin := context.WithCancelCause(ctx)
+	defer stopFromStdin(nil)
+	if stopOnStdin {
+		if stdinIsPipe(os.Stdin) {
+			// Windows asks the shell's programs to end at sign-out before
+			// this one, which it reaches last (stopstdin_windows.go).
+			shutDownLast(log)
+			watchStdin(os.Stdin, stopFromStdin, log)
+		} else {
+			log.Warn(stopOnStdinEnv + " is set but stdin is not a pipe; the server stops on a signal only")
+		}
+	}
 
 	// The Studio's memory limit, from Settings, Indexing where an
 	// administrator set it there, else the deployment's: Govern keeps the
@@ -198,6 +212,9 @@ func run() int {
 	select {
 	case <-ctx.Done():
 		log.Info("stopping")
+		if errors.Is(context.Cause(ctx), errStdinClosed) {
+			reason = "stdin"
+		}
 	case code = <-restart:
 		reason = "restart"
 		log.Info("restarting for the launcher", "code", code)

@@ -42,7 +42,9 @@ func TestTheRealServerSaysItsStopAndClearsAnOldOne(t *testing.T) {
 	cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"), "HOME=" + filepath.Join(dir, "home"), "STUDIO_TEST_STOP_REPLY=1",
 		"KB_ROOT=" + filepath.Join(dir, "kb"), "INDEX_BASE=" + filepath.Join(dir, "data", "index"), "GUFI_BIN=" + filepath.Join(dir, "no-gufi"),
 		"STUDIO_NODE=off", "HOST=127.0.0.1", "PORT=" + strconv.Itoa(port), "STUDIO_WEB_DIST=" + filepath.Join(dir, "web"),
-		"STUDIO_UPDATE_URL=http://127.0.0.1:1", "STUDIO_STOP_STAGE=" + stage, "AI_ENABLED=1"}
+		"STUDIO_UPDATE_URL=http://127.0.0.1:1", "STUDIO_STOP_STAGE=" + stage, "AI_ENABLED=1",
+		// Not a pipe here, so not read; taken out of the environment all the same.
+		"STUDIO_STOP_ON_STDIN=1"}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -84,6 +86,9 @@ func TestTheRealServerSaysItsStopAndClearsAnOldOne(t *testing.T) {
 	}
 	if strings.Contains(string(ran), "STUDIO_STOP_STAGE=") {
 		t.Error("a program the server started has STUDIO_STOP_STAGE")
+	}
+	if strings.Contains(string(ran), "STUDIO_STOP_ON_STDIN=") {
+		t.Error("a program the server started has STUDIO_STOP_ON_STDIN")
 	}
 	term := time.Now()
 	cmd.Process.Signal(syscall.SIGTERM)

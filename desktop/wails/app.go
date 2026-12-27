@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -103,6 +104,9 @@ type App struct {
 		port int
 		hash string
 	}
+	// unsaved: the page's file editor holds text not saved, as the page
+	// last said (Bridge.Unsaved).
+	unsaved atomic.Bool
 }
 
 func NewApp(cfg Config) *App {
@@ -155,6 +159,10 @@ func (a *App) startup(ctx context.Context) {
 		a.sup.Stop()
 		wruntime.Quit(a.ctx)
 	}()
+	// Windows: the session's end (a sign-out, a restart or shut down)
+	// stops the server this window runs, or waits for the background
+	// server to stop its own (sessionend.go).
+	a.watchSessionEnd()
 	if a.test != nil {
 		a.test.start()
 	}
