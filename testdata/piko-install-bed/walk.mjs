@@ -136,8 +136,9 @@ async function installFromMenu(page, primary) {
   }
   if (!check('the dialog opens', await dialog(page).waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) return false
   const t = await dialog(page).innerText()
-  // The release the bed serves (run.sh's PW_BASE, from the platform's).
-  const version = (process.env.PW_BASE || '').replace(/^v/, '')
+  // The release the offer names: the platform's, or a case's stand-in.
+  const offered = await page.evaluate(async () => (await (await fetch('/api/piko/offer?install=1')).json())?.install?.version || '').catch(() => '')
+  const version = offered.replace(/^v/, '')
   check('the dialog says the version, the size and where from', (version ? t.includes(version) : /\d+\.\d+\.\d+/.test(t)) && /\d\s*(bytes|B|KB|MB)\b/.test(t) && /platform\.bed/.test(t), t.slice(0, 300))
   await shot(page, 'dialog')
   // Where it goes, and the command to install it yourself, are under

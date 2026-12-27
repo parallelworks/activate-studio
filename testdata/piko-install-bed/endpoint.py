@@ -93,9 +93,12 @@ def plan(body):
         return ("text", "Hello from the bed's model.")
     path, old, new = m.groups()
     results = [text_of(x.get("content")) for x in msgs[last_user + 1:] if x.get("role") == "tool"]
-    read = tool_named(tools, r"^(read|read_file|view|cat)$") or tool_named(tools, r"read", (r"many", r"mcp", r"web", r"url"))
-    edit = tool_named(tools, r"^(edit|edit_file|str_replace|replace)$") or tool_named(tools, r"edit", (r"notebook", r"multi"))
-    write = tool_named(tools, r"^(write|write_file|create)$")
+    # piko's own file tools (ReadFile, EditFile, WriteFile), never another's
+    # with the same word in its name, such as the Studio's
+    # mcp__studio__edit_kb_file, which comes first in some turns' lists.
+    read = tool_named(tools, r"^(read|read_?file|view|cat)$") or tool_named(tools, r"read", (r"many", r"mcp", r"web", r"url"))
+    edit = tool_named(tools, r"^(edit|edit_?file|str_replace|replace)$") or tool_named(tools, r"edit", (r"notebook", r"multi", r"mcp"))
+    write = tool_named(tools, r"^(write|write_?file|create)$")
     shell = tool_named(tools, r"^(bash|shell|run|exec|run_command)$")
     if len(results) == 0:
         if read:

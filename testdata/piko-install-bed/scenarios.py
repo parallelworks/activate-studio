@@ -341,7 +341,22 @@ def one_sentence(js):
 
 # ---- the cases ----
 
+def piko_on_here():
+    """piko is on in the bed's container. The Studio turns piko off in a
+    container, and start takes the container's mark away: with the mark
+    back, no case would see an offer and the bed would test nothing, so
+    this says so at once and the case stops."""
+    _, mark = sh("test -e /.dockerenv && echo present || echo absent")
+    _, o = offer()
+    on = mark.strip() == "absent" and o.get("state") not in (None, "hidden")
+    if not check("piko is on in the bed's container (no /.dockerenv, an offer that is not hidden)", on,
+                 f"/.dockerenv {mark.strip()}, offer state {o.get('state')}: the Studio turns piko off in a container, "
+                 "and start must take the mark away", "main"):
+        raise RuntimeError("piko is off in the bed's container, so this case tests nothing (see the check above)")
+
+
 def case_install_endpoint():
+    piko_on_here()
     seed_endpoint()
     watch = CmdlineWatch()
     code, o = offer()
