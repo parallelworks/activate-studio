@@ -83,6 +83,15 @@ type Chat struct {
 	Waiting bool          `json:"waiting,omitempty"`
 	// Unread is reply or note, for one they have not seen.
 	Unread string `json:"unread,omitempty"`
+	// Title is the chat's, for the menu's mark of one that is working or
+	// has something new.
+	Title string `json:"title,omitempty"`
+}
+
+// Working is a standing agent in a wake-up, for the Agents entry's mark.
+type Working struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Answer is GET /api/notices. Listed is whether the Code page's sessions
@@ -99,6 +108,8 @@ type Answer struct {
 	// Looking: whether a folder is shared with them is being asked now, for
 	// a page that reads again soon.
 	Looking bool `json:"looking,omitempty"`
+	// Agents is the person's standing agents in a wake-up now.
+	Agents []Working `json:"agents,omitempty"`
 }
 
 // Sources is where the notices come from, each for the person a request
@@ -218,11 +229,17 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 			}
 		}
 		if state != (Chat{}) {
+			if state.Working || state.Unread != "" {
+				state.Title = titled(c.Title)
+			}
 			a.Chats[c.ID] = state
 		}
 	}
 
 	for _, g := range src.Fleet(r) {
+		if g.State == "working" {
+			a.Agents = append(a.Agents, Working{ID: g.ID, Name: first(g.Name, "Agent")})
+		}
 		if g.State != "input-required" {
 			continue
 		}

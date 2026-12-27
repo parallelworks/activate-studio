@@ -458,3 +458,32 @@ func TestABodyThatIsNotWhatIsAskedIsA400(t *testing.T) {
 		}
 	}
 }
+
+// The menu's marks say what is working by name: a chat's title while it is
+// answered or has something new, and the standing agents in a wake-up.
+func TestWhatIsWorkingIsNamed(t *testing.T) {
+	s := newStudio(t, false)
+	busy := chatOf("c1", "r1", at(-60))
+	title := "Plan the move\nand more"
+	busy.Title, busy.Working = title, true
+	quiet := chatOf("c2", "r1", at(-60))
+	quiet.Session = "s9"
+	p := &person{chats: []chat.ChatState{busy, quiet}, agents: []fleet.Agent{
+		{ID: "a1", Name: "Reporter", State: "working"}, {ID: "a2", State: "working"}, {ID: "a3", Name: "Idle one", State: "idle"},
+	}}
+	s.people[""] = p
+	a := s.read("")
+	if a.Chats["c1"].Title != "Plan the move" || a.Chats["c2"].Title != "" {
+		t.Errorf("titles: %+v", a.Chats)
+	}
+	if len(a.Agents) != 2 || a.Agents[0] != (Working{ID: "a1", Name: "Reporter"}) || a.Agents[1].Name != "Agent" {
+		t.Errorf("agents: %+v", a.Agents)
+	}
+	// Once written, the new reply keeps the title for its mark.
+	s.now = at(3)
+	p.chats[0] = chatOf("c1", "r2", at(2))
+	p.chats[0].Title = title
+	if a := s.read(""); a.Chats["c1"].Unread != "reply" || a.Chats["c1"].Title != "Plan the move" {
+		t.Errorf("written: %+v", a.Chats["c1"])
+	}
+}

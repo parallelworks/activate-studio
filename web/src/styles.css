@@ -3754,8 +3754,21 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 .sidenav.collapsed .sidenav-item, .sidenav-item { position: relative; }
 .sidenav.collapsed .sidenav-item .nav-xfer-mark { display: inline-flex; position: absolute; top: 2px; left: 50%; margin: 0 0 0 3px; transform: scale(.82); transform-origin: left top; }
 .sidenav.collapsed .sidenav-item .nav-xfer-mark span:not(.sr-only) { display: inline-flex; }
+/* Assistant, Code and Agents: what is working there, and what ended unseen.
+   The running mark holds still where the system asks for less motion (ui). */
+.nav-run-mark, .nav-new-mark { display: inline-flex; align-items: center; gap: 3px; }
+.nav-run-mark svg { width: 14px; height: 14px; }
+.nav-run-count { font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--theme-muted-text-color); }
+/* On the icon alone, a count shows by itself; the rest stays in its words. */
+.sidenav.collapsed .nav-work-counted > .nav-run-mark, .sidenav.collapsed .nav-work-counted > .nav-new-mark {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
 .nav-notices-phone { display: none; }
 @media (max-width: 760px) {
+  .sidenav-items .nav-work-counted > .nav-run-mark,
+  .sidenav-items .nav-work-counted > .nav-new-mark {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
   .nav-notices-phone { display: flex; }
   .sidenav-item .nav-xfer-mark { display: inline-flex; position: absolute; top: 2px; left: 50%; margin: 0 0 0 3px; transform: scale(.82); transform-origin: left top; }
   .sidenav-item .nav-xfer-mark span:not(.sr-only) { display: inline-flex; }
