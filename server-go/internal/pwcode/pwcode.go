@@ -701,7 +701,7 @@ func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
 	if s.AccountsKeyOn() {
 		// The key saved under Settings, Accounts turns piko on: the
 		// Studio's own daemon has it (accountskey.go).
-		s.SettleOwnKey(ctx)
+		s.settleOwnKey(ctx, true)
 		return s.ensureOwn(ctx)
 	}
 	st, statusErr := s.statusOf(ctx, s.account)

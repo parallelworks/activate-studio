@@ -325,7 +325,7 @@ func (s *Service) startOwn(ctx context.Context) (*jsonv.Object, error) {
 		return nil, err
 	}
 	if !ran && st != nil {
-		noteOwnMark(state, mark)
+		noteOwnMark(state, mark, pidOf(st))
 	}
 	if why := UnusableReason(st); why != "" {
 		return nil, &DaemonError{Message: why}

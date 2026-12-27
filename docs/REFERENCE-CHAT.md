@@ -288,7 +288,8 @@ On a Studio without sign-in, where neither the Studio's environment nor pw's sig
 
 - A key for another ACTIVATE platform turns nothing on, and the menu names the key's platform and the Studio's.
 - New chats go to that piko while the key is what turns piko on. A chat stays on the piko its session is in, also once pw is signed in to the platform and new chats go to the person's own again.
-- Once the key is changed or removed, that piko starts again with the key as it is then, when none of its replies is running. A message sent meanwhile waits for the start and is sent once.
+- Once the key is changed or removed, that piko starts again with the key as it is then, at the next request once it has nothing a stop would cut off, as piko itself tells it: no reply running, no approval or question waiting, and no command or monitor left in the background. A message sent meanwhile waits for the start and is sent once.
+- That piko started by pw in a terminal (the command the chat shows, while it was not running) has no key; while the key is what turns piko on, the Studio starts it again with the key the same way.
 - The piko for the person's endpoint is never given the key, and its chats stay on their endpoint.
 
 ### Where a piko chat runs

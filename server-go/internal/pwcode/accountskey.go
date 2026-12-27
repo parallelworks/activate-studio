@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,8 +28,11 @@ import (
 // daemon its session is in. The endpoint daemon never gets it.
 //
 // The own daemon is started again with the key, or without it, when that
-// changes, and only while none of its turns runs: until then it goes on as
-// it was started.
+// changes, and only while it has nothing a stop would cut off (ownBusy):
+// until then it goes on as it was started. One the Studio did not start
+// (pw in a terminal started it, with a command the Studio showed) is
+// started again the same way while the key is what turns piko on, as its
+// environment cannot be read.
 
 // AccountsKey is the ACTIVATE key saved under Settings, Accounts where it is
 // what turns piko on here (above), "" otherwise. A key that names another
@@ -86,7 +90,8 @@ func keyMark(key string) string {
 }
 
 // ownMarkFile keeps, in the own daemon's state folder, which key (keyMark)
-// it was last started with, so a Studio started again knows.
+// it was last started with and the pid it had, so a Studio started again
+// knows.
 func ownMarkFile(state string) string { return filepath.Join(state, "studio-key-mark") }
 
 // ownStartEnv is the environment the own daemon is started with: its state
@@ -100,14 +105,16 @@ func (s *Service) ownStartEnv(state string) (map[string]string, string) {
 	return env, keyMark(key)
 }
 
-// noteOwnMark keeps the key the own daemon was started with.
-func noteOwnMark(state, mark string) {
-	_ = os.WriteFile(ownMarkFile(state), []byte(mark), 0o600)
+// noteOwnMark keeps the key the own daemon was started with, and its pid.
+func noteOwnMark(state, mark string, pid int) {
+	_ = os.WriteFile(ownMarkFile(state), []byte(mark+" "+strconv.Itoa(pid)), 0o600)
 }
 
 // ownMarkStale: the own daemon was started with another key than the one
-// it would be started with now, or with one and none is wanted now.
-func (s *Service) ownMarkStale() bool {
+// it would be started with now, or with one and none is wanted now; or,
+// with pid (the running one's, 0 for not asked) and a key wanted, it is
+// not the one the Studio started.
+func (s *Service) ownMarkStale(pid int) bool {
 	state := s.ownState()
 	if state == "" {
 		return false
@@ -116,19 +123,30 @@ func (s *Service) ownMarkStale() bool {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	return strings.TrimSpace(string(b)) != keyMark(AccountsKey(s.p))
+	mark, was, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
+	want := keyMark(AccountsKey(s.p))
+	if mark != want {
+		return true
+	}
+	return want != "" && pid > 0 && was != strconv.Itoa(pid)
 }
 
 // SettleOwnKey stops the own daemon where it was started with another key
-// than the one it would be started with now, and none of its turns runs:
-// the next message starts it again. It answers whether it stopped it.
-func (s *Service) SettleOwnKey(ctx context.Context) bool {
-	if !s.ownMarkStale() {
+// than the one it would be started with now, and it has nothing a stop
+// would cut off: the next message starts it again. It answers whether it
+// stopped it. Each request to the own daemon asks it; the daemon itself is
+// asked only where the mark says so.
+func (s *Service) SettleOwnKey(ctx context.Context) bool { return s.settleOwnKey(ctx, false) }
+
+// settleOwnKey is SettleOwnKey; asked, it also asks the daemon its pid,
+// to start again one the Studio did not start (EnsureDaemon does).
+func (s *Service) settleOwnKey(ctx context.Context, asked bool) bool {
+	if !asked && !s.ownMarkStale(0) {
 		return false
 	}
 	s.ownStart.Lock()
 	defer s.ownStart.Unlock()
-	if !s.ownMarkStale() {
+	if !asked && !s.ownMarkStale(0) {
 		return false
 	}
 	// Found busy a moment ago: not asked again on each request meanwhile.
@@ -140,7 +158,10 @@ func (s *Service) SettleOwnKey(ctx context.Context) bool {
 		// Not running: the next start has the key it should.
 		return false
 	}
-	if s.ownBusy(ctx) {
+	if !s.ownMarkStale(pidOf(st)) {
+		return false
+	}
+	if s.ownBusy(ctx, st) {
 		s.ownBusyAt = time.Now()
 		return false
 	}
@@ -168,8 +189,18 @@ func (s *Service) SettleOwnKey(ctx context.Context) bool {
 // asks it again.
 var busyAgain = 2 * time.Second
 
-// ownBusy: a turn of the own daemon's runs, or what it runs cannot be read.
-func (s *Service) ownBusy(ctx context.Context) bool {
+// ownBusy: the own daemon, with status st, has something a stop would cut
+// off, or what it has cannot be read. Its status's busy is piko's own
+// rule, the one its idle stop and its move to a newer pw go by: a turn, an
+// approval or a question waiting for an answer, a queued message, a goal,
+// a schedule, a subagent, a command or a monitor left running in the
+// background. And a session listed with any status but idle (what piko
+// also gives one not loaded) counts, a word not known here included: a
+// background command reads as running there.
+func (s *Service) ownBusy(ctx context.Context, st *jsonv.Object) bool {
+	if b, ok := jsonv.Path(st, "busy").(bool); ok && b {
+		return true
+	}
 	v, err := s.own.Call(ctx, http.MethodGet, "/v1/sessions", nil, 0)
 	if err != nil {
 		return true
@@ -179,7 +210,7 @@ func (s *Service) ownBusy(ctx context.Context) bool {
 		rows = jsonv.Arr(jsonv.Path(v, "sessions"))
 	}
 	for _, r := range rows {
-		if jsonv.String(jsonv.Path(r, "status")) == "running" {
+		if jsonv.String(jsonv.Path(r, "status")) != "idle" {
 			return true
 		}
 	}

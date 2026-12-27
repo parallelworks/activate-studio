@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,11 +23,14 @@ func keyFor(host string) string {
 }
 
 // ownStandIn is the Studio's own daemon as a test runs it: started by the
-// stand-in pw (asked), stopped by /v1/shutdown, with one session whose turn
-// runs while running is set.
+// stand-in pw (asked), stopped by /v1/shutdown, with one session listed
+// with state ("idle" for ""), and busy as its status says.
 type ownStandIn struct {
-	mu      sync.Mutex
-	running bool
+	mu    sync.Mutex
+	state string
+	busy  bool
+	// pid is what its status gives (ownStandInPID for 0).
+	pid int
 	srv     *http.Server
 	sock    string
 	stops   int
@@ -39,7 +43,11 @@ func (o *ownStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer o.mu.Unlock()
 	switch {
 	case r.URL.Path == "/v1/status":
-		send(w, 200, map[string]any{"protocolVersion": 2, "version": "v", "pid": ownStandInPID, "platformHost": studioHost})
+		pid := o.pid
+		if pid == 0 {
+			pid = ownStandInPID
+		}
+		send(w, 200, map[string]any{"protocolVersion": 2, "version": "v", "pid": pid, "platformHost": studioHost, "busy": o.busy})
 	case r.URL.Path == "/v1/shutdown":
 		o.stops++
 		w.WriteHeader(204)
@@ -50,14 +58,26 @@ func (o *ownStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && r.URL.Path == "/v1/sessions":
 		send(w, 200, map[string]any{"id": "made-own"})
 	case r.URL.Path == "/v1/sessions":
-		st := "idle"
-		if o.running {
-			st = "running"
+		st := o.state
+		if st == "" {
+			st = "idle"
 		}
 		send(w, 200, []any{map[string]any{"id": "made-own", "status": st}})
 	default:
 		send(w, 200, map[string]any{"id": "made-own", "on": 4343})
 	}
+}
+
+func (o *ownStandIn) set(state string, busy bool) {
+	o.mu.Lock()
+	o.state, o.busy = state, busy
+	o.mu.Unlock()
+}
+
+func (o *ownStandIn) stopped() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.stops
 }
 
 func (o *ownStandIn) up(t *testing.T, sock string) {
@@ -174,7 +194,7 @@ func TestAnAccountsKeyStartsTheOwnDaemonWithIt(t *testing.T) {
 	if err != nil || jsonv.Str(jsonv.Path(v, "id")) != "made-own" {
 		t.Fatal(v, err)
 	}
-	if b, _ := os.ReadFile(ownMarkFile(k.s.ownState())); string(b) != keyMark(keyFor(studioHost)) {
+	if b, _ := os.ReadFile(ownMarkFile(k.s.ownState())); string(b) != keyMark(keyFor(studioHost))+" "+strconv.Itoa(ownStandInPID) {
 		t.Errorf("mark %q", b)
 	}
 }
@@ -212,16 +232,12 @@ func TestTheOwnDaemonStartsAgainWithTheKeyOnlyWhenIdle(t *testing.T) {
 	if _, err := k.s.EnsureDaemon(ctx); err != nil {
 		t.Fatal(err)
 	}
-	k.own.mu.Lock()
-	k.own.running = true
-	k.own.mu.Unlock()
+	k.own.set("running", false)
 	*k.key = ""
 	if k.s.SettleOwnKey(ctx) || k.own.stops != 0 {
 		t.Fatal("stopped while a turn ran")
 	}
-	k.own.mu.Lock()
-	k.own.running = false
-	k.own.mu.Unlock()
+	k.own.set("idle", false)
 	if k.s.SettleOwnKey(ctx) {
 		t.Fatal("asked again at once after it was busy")
 	}
@@ -294,6 +310,76 @@ func TestAMessageSentAsTheKeyIsSavedWaitsForItsStart(t *testing.T) {
 	}
 	got := k.starts()
 	if len(got) != 2 || strings.Contains(got[0], "key=set") || !strings.Contains(got[1], "key=set") {
+		t.Fatalf("starts %v", got)
+	}
+}
+
+// What a stop would cut off keeps the own daemon as it is when the key
+// changes: a turn waiting for an approval, work piko's status counts as
+// busy (a command or a monitor in the background) while its sessions read
+// idle, a status word not known here. Once it is idle it starts again with
+// the key.
+func TestTheOwnDaemonWaitsOutWhatAStopWouldCutOff(t *testing.T) {
+	for name, c := range map[string]struct {
+		state string
+		busy  bool
+	}{
+		"an approval waiting":       {"awaiting_approval", true},
+		"background work":           {"idle", true},
+		"a word not known here":     {"thinking_hard", false},
+		"an approval, status quiet": {"awaiting_approval", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			k := newKeyedStudio(t, keyFor(studioHost))
+			if _, err := k.s.EnsureDaemon(ctx); err != nil {
+				t.Fatal(err)
+			}
+			k.own.set(c.state, c.busy)
+			*k.key = ""
+			if k.s.SettleOwnKey(ctx) || k.own.stopped() != 0 {
+				t.Fatal("stopped under it")
+			}
+			// The approval answered, the work done: the next request
+			// after the pause stops it, and the next start has no key.
+			k.own.set("idle", false)
+			k.s.ownBusyAt = time.Time{}
+			if !k.s.SettleOwnKey(ctx) || k.own.stopped() != 1 {
+				t.Fatal("not stopped once idle")
+			}
+			if _, err := k.s.EnsureOwn(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := k.starts(); len(got) != 2 || strings.Contains(got[1], "key=set") {
+				t.Fatalf("starts %v", got)
+			}
+		})
+	}
+}
+
+// A daemon the Studio did not start (pw in a terminal started it, with the
+// command the Studio showed, so without the key) is started again with the
+// key once idle, while the key is what turns piko on; one asked only for a
+// session's request is not asked its pid.
+func TestAnOwnDaemonStartedElsewhereStartsAgainWithTheKey(t *testing.T) {
+	ctx := context.Background()
+	k := newKeyedStudio(t, keyFor(studioHost))
+	if _, err := k.s.EnsureDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	k.own.mu.Lock()
+	k.own.pid = ownStandInPID - 1
+	k.own.mu.Unlock()
+	if k.s.SettleOwnKey(ctx) || k.own.stopped() != 0 {
+		t.Fatal("a request alone asked its pid")
+	}
+	if _, err := k.s.EnsureDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if k.own.stopped() != 1 {
+		t.Fatal("not started again")
+	}
+	if got := k.starts(); len(got) != 2 || !strings.Contains(got[1], "key=set") {
 		t.Fatalf("starts %v", got)
 	}
 }
