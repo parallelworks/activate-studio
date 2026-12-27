@@ -14,6 +14,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 )
@@ -51,7 +52,9 @@ func newTransferWorld(t *testing.T) *transferWorld {
 		Libraries: func(context.Context, transfers.Viewer) []transfers.LibraryLoc {
 			return []transfers.LibraryLoc{
 				{ID: "main", Label: "Knowledge base", Writable: true, FS: &transfers.LocalFS{Dir: w.kb}},
-				{ID: "ref", Label: "Reference", FS: &transfers.LocalFS{Dir: w.ro}},
+				// A folder library on this computer left Read only, as
+				// transfers lists it (libraryLocs).
+				{ID: "ref", Label: "Reference", ReadOnly: transfers.ChosenReadOnly, FS: &transfers.LocalFS{Dir: w.ro}},
 			}
 		},
 		Clusters: func(context.Context, transfers.Viewer) ([]string, error) { return nil, nil },
@@ -250,6 +253,79 @@ func TestTransferPlanRefusedAsksNothing(t *testing.T) {
 	plan := card["transfer"].(map[string]any)["plan"].(map[string]any)
 	if plan["replacesCount"].(float64) != 1 {
 		t.Errorf("plan %v", plan)
+	}
+}
+
+// transfer_files into a Read only folder library, or out of one, is
+// refused before anything is asked, with the reason for the model to say;
+// a copy out of it is planned.
+func TestTransferRefusesAReadOnlyLibraryBeforeAsking(t *testing.T) {
+	w := newTransferWorld(t)
+	os.WriteFile(filepath.Join(w.ro, "keep.md"), []byte("theirs"), 0o644)
+	os.WriteFile(filepath.Join(w.ro, "ref.md"), []byte("ref"), 0o644)
+	cases := map[string]string{
+		"copy into":           `{"source":"library:main","paths":["reports/a.txt"],"destination":"library:ref"}`,
+		"copy replacing into": `{"source":"library:main","paths":["keep.md"],"destination":"library:ref","replace":true}`,
+		"move out":            `{"action":"move","source":"library:ref","paths":["ref.md"],"destination":"library:main"}`,
+	}
+	for what, args := range cases {
+		card, problem := w.hold("transfer_files", args, "srv-1", "call_"+strings.ReplaceAll(what, " ", "_"))
+		if card != nil || !strings.Contains(problem, transfers.ChosenReadOnly) || !strings.Contains(problem, "Nothing was asked") {
+			t.Errorf("%s: held %v, problem %q", what, card, problem)
+		}
+	}
+	if hs, _ := w.tools.Held(w.r, w.conv); len(hs) != 0 || len(w.all()) != 0 {
+		t.Fatalf("held %+v, transfers %v", hs, w.all())
+	}
+	if b, _ := os.ReadFile(filepath.Join(w.ro, "keep.md")); string(b) != "theirs" {
+		t.Fatalf("replaced: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(w.ro, "ref.md")); err != nil {
+		t.Fatal("moved out")
+	}
+	if _, problem := w.hold("transfer_files", `{"source":"library:ref","paths":["ref.md"],"destination":"library:main"}`, "srv-1", "call_out"); problem != "" {
+		t.Fatalf("a copy out: %s", problem)
+	}
+}
+
+// The same with the Studio's own transfers service and library registry:
+// a library built here of a folder on this computer and left Read only is
+// one transfer_files refuses before asking, as it is.
+func TestTransferRefusesALibraryLeftReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	kbDir, ixDir, folder := filepath.Join(dir, "kb"), filepath.Join(dir, "ix"), filepath.Join(dir, "folder")
+	for _, f := range []string{filepath.Join(kbDir, "keep.md"), filepath.Join(folder, "keep.md"), filepath.Join(folder, "ref.md")} {
+		os.MkdirAll(filepath.Dir(f), 0o755)
+		os.WriteFile(f, []byte("theirs"), 0o644)
+	}
+	os.MkdirAll(ixDir, 0o755)
+	defs, _ := json.Marshal([]map[string]any{{"id": "folder", "label": "Folder", "indexRoot": filepath.Join(dir, "folder-index", "folder"), "sourceRoot": folder,
+		"build": map[string]any{"indexDir": filepath.Join(dir, "folder-index"), "cacheRoot": filepath.Join(dir, "folder-cache"), "managed": true, "state": "ready"}}})
+	os.WriteFile(filepath.Join(ixDir, "libraries.json"), defs, 0o644)
+	cfg, _ := config.Load(func(k string) string {
+		return map[string]string{"INDEX_BASE": ixDir, "KB_ROOT": kbDir, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
+	})
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	m := New(a)
+	m.xferViewer = func(*http.Request) (transfers.Viewer, error) { return transfers.Viewer{}, nil }
+	tools := goTools{m: m}
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	main := "library:" + libraries.PrimaryID
+	for what, args := range map[string]string{
+		"copy into":           `{"source":"` + main + `","paths":["keep.md"],"destination":"library:folder"}`,
+		"copy replacing into": `{"source":"` + main + `","paths":["keep.md"],"destination":"library:folder","replace":true}`,
+		"move out":            `{"action":"move","source":"library:folder","paths":["ref.md"],"destination":"` + main + `","replace":true}`,
+	} {
+		prep, err := tools.Prepare(r, "transfer_files", args, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(prep.Problem, transfers.ChosenReadOnly) || !strings.Contains(prep.Problem, "Nothing was asked") {
+			t.Errorf("%s: %q", what, prep.Problem)
+		}
+	}
+	if prep, _ := tools.Prepare(r, "transfer_files", `{"source":"library:folder","paths":["ref.md"],"destination":"`+main+`","replace":true}`, ""); prep.Problem != "" {
+		t.Fatalf("a copy out: %s", prep.Problem)
 	}
 }
 

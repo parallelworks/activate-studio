@@ -148,6 +148,23 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 		return nil
 	}))
 
+	// The app window's page on Windows holds text not saved, or no longer
+	// does: an install waits before it replaces the app (held.go). Only on
+	// a Studio of one person, whose own window it is; the page sends no
+	// file name.
+	held := func(on bool) http.HandlerFunc {
+		return h(func(w http.ResponseWriter, r *http.Request) error {
+			if u.o.AuthEnabled {
+				return apierr.New(409, "Only a Studio of one person waits to install for text not saved in its window.")
+			}
+			u.Hold(on)
+			apierr.JSON(w, 200, map[string]bool{"held": on})
+			return nil
+		})
+	}
+	mux.HandleFunc("PUT /api/updates/held", held(true))
+	mux.HandleFunc("DELETE /api/updates/held", held(false))
+
 	mux.HandleFunc("POST /api/updates/check", h(func(w http.ResponseWriter, r *http.Request) error {
 		if err := refuse(r); err != nil {
 			return err

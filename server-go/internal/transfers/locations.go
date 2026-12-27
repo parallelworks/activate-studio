@@ -101,9 +101,11 @@ func (s *Service) all(ctx context.Context, v Viewer, kind string) []*loc {
 				x.Detail = "files not reachable from Studio"
 			}
 			if !x.Writable {
-				if v.AuthOn {
+				if _, here := l.FS.(*LocalFS); v.AuthOn {
 					x.Hint = signedInHint(v)
-				} else {
+				} else if !here {
+					// A folder on this computer is read only by its card;
+					// another location for the same files is no answer.
 					x.Suggest = suggestFor(l)
 				}
 			}

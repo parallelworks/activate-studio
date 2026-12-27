@@ -83,6 +83,11 @@ type Timings struct {
 	// Retire is how often the server looks again whether the copy an update
 	// replaced can be removed (retire.go); 30 seconds when unset.
 	Retire time.Duration
+	// Held is how long the app window's lease on text not saved lasts
+	// (waitUnheld), 3 minutes when unset: a hidden WebView2 window runs its
+	// timers about once a minute. HeldPoll is how often the wait looks
+	// again, 5 seconds when unset.
+	Held, HeldPoll time.Duration
 }
 
 // DefaultTimings are updates.ts's.
@@ -172,6 +177,12 @@ type Updater struct {
 	// rollbackErr is the status's error where Roll back failed: the status
 	// says so while it is the error shown (RollbackFailed).
 	rollbackErr *string
+
+	// heldAt: when the app window's page last said it holds text not saved
+	// (PUT /api/updates/held); zero once it said it no longer does, or the
+	// lease ran out. heldWait: an install waits for it (waitUnheld).
+	heldAt   time.Time
+	heldWait bool
 
 	// ownCopyNoted: the log has said once that this server runs from the
 	// copy kept beside the app, so it is kept.
@@ -320,6 +331,12 @@ func New(o Options) *Updater {
 	}
 	if o.Timings.Retire <= 0 {
 		o.Timings.Retire = DefaultTimings.Retire
+	}
+	if o.Timings.Held <= 0 {
+		o.Timings.Held = 3 * time.Minute
+	}
+	if o.Timings.HeldPoll <= 0 {
+		o.Timings.HeldPoll = 5 * time.Second
 	}
 	if o.GOOS == "" {
 		o.GOOS = runtime.GOOS
@@ -1184,6 +1201,9 @@ type Status struct {
 	} `json:"moveToStable"`
 	StateFormat int     `json:"stateFormat"`
 	Snapshots   []Brief `json:"snapshots"`
+	// HeldForText: on Windows, the install waits before it replaces the app
+	// for text not saved in the app's window (waitUnheld).
+	HeldForText bool `json:"heldForText,omitempty"`
 	// ChannelFromInstall: Preview was saved at this Studio's first start,
 	// from a Preview build (firstchannel.go), and the updates policy has
 	// not been saved since.
@@ -1235,6 +1255,7 @@ func (u *Updater) status() Status {
 		s.CommandNote = strp("This copy was installed from " + what + ", so it does not update itself. To update, run " + these + " in a terminal, then quit and reopen ACTIVATE Studio:")
 	}
 	s.RollbackFailed = u.rollbackErr != nil && u.st.Error == u.rollbackErr && u.st.State == "error"
+	s.HeldForText = u.heldWait
 	if s.CanInstall && pol.Install == "auto" {
 		var back struct {
 			From string `json:"from"`
@@ -2314,6 +2335,9 @@ func (u *Updater) install(rel release, o installOpts) {
 		u.mu.Lock()
 		u.prepared = nil
 		u.mu.Unlock()
+		if err := u.waitUnheld(); err != nil {
+			return err
+		}
 		return u.swapIn(p, o.restoreState)
 	}()
 	u.mu.Lock()

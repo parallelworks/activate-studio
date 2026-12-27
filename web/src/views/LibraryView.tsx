@@ -231,8 +231,10 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       const error = e instanceof TextConflict && e.state === 'exists'
         ? `There is already something named ${d.value.trim()} in this folder. Choose another name.`
         : String((e as Error).message ?? e)
-      // A proxy gave up waiting; the folder shows whether it was done.
-      if (e instanceof NoAnswer) { setRefreshKey(k => k + 1); libraryWritten(lib) }
+      // A proxy gave up waiting; the folder shows whether it was done. What
+      // a Rename found not there (moved or deleted elsewhere) goes from the
+      // tree as it is read again.
+      if (e instanceof NoAnswer || (d.mode === 'rename' && statusOf(e) === 404)) { setRefreshKey(k => k + 1); libraryWritten(lib) }
       setNameDialog(cur => cur && { ...cur, busy: false, error })
     }
   }
@@ -348,8 +350,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   })
   // Which libraries a transfer can write in, as Transfers lists them: this
   // follows who reaches the files, which can differ from the Library's own
-  // writes (a library on this computer with sign-in off takes a transfer,
-  // and only the main library and spaces take the Library's edits).
+  // writes (a library on another host reached with sign-in off takes a
+  // transfer; a folder on this computer only where its card says Read and
+  // write).
   const [xferInto, setXferInto] = useState<Set<string> | null>(null)
   useEffect(() => {
     if (!canCopyOut) return

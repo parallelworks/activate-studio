@@ -316,6 +316,42 @@ func (s *Service) launch(r *rec) {
 	}()
 }
 
+// stillWritable is why a transfer that waited in the queue may no longer
+// run: its destination library, or the library a move takes from, is read
+// only now (a folder library made Read only on its card meanwhile). ""
+// where both still may be written. A copy library's own pull (Request.into)
+// names no library here.
+func (s *Service) stillWritable(ctx context.Context, r *rec, p *planRec) string {
+	s.store.mu.Lock()
+	v := r.viewer
+	s.store.mu.Unlock()
+	check := func(l *loc) string {
+		if l == nil || l.Kind != KindLibrary || s.d.Libraries == nil {
+			return ""
+		}
+		for _, now := range s.all(ctx, v, KindLibrary) {
+			if now.ID == l.ID {
+				if now.Writable {
+					return ""
+				}
+				return now.Label + " is read only" + readOnlyWhy(now)
+			}
+		}
+		return l.Label + " is no longer a library here"
+	}
+	if p.req.into == nil {
+		if why := check(p.dst); why != "" {
+			return why
+		}
+	}
+	if p.Action == ActionMove {
+		if why := check(p.src); why != "" {
+			return why + ", so nothing can be moved out of it"
+		}
+	}
+	return ""
+}
+
 func (s *Service) set(r *rec, fn func()) {
 	s.store.mu.Lock()
 	fn()
@@ -370,6 +406,10 @@ func (s *Service) execute(ctx context.Context, r *rec, h *run) {
 		if m.Name() == p.Mover {
 			mover = m
 		}
+	}
+	if why := s.stillWritable(ctx, r, p); why != "" {
+		s.finish(r, StateFailed, why)
+		return
 	}
 	dst := p.dst.fs
 	s.set(r, func() {

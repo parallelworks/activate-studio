@@ -623,6 +623,8 @@ You can also tick results in **Search** or **Query** and press **Transfer…**.
 
 **Copy to another library…** on a right-click, dragging an item to another library, and **Paste** into another library all copy through Transfers: choose the folder, check the plan, then start. A download that is too large offers **Copy with Transfers**.
 
+A library of a folder on this computer is a place to copy to only when its card in **Settings**, **Indexing**, **Libraries** says **Read and write**.
+
 ### The plan
 
 Every transfer is confirmed. The plan says what goes where, how many files and how large, what is replaced or deleted, the free space there, and how the files move. A name already at the destination stops the plan unless **Replace files that already exist at the destination** is ticked.
@@ -994,6 +996,8 @@ Your settings, chats and keys are saved before each change of version. If a new 
 A window left open while the Studio updates keeps working. A part that cannot load says so with **Reload**, and what you typed in a chat is kept.
 
 When an update changes the app's window, the app reopens, or offers **Reopen now**. It opens again on the chat or library file you had open; a chat deleted since, or one you cannot see, opens **New chat** instead.
+
+On Windows, an update waits while the app's window has changes not saved, and goes on once they are saved or discarded.
 
 To remove the macOS app, choose **Uninstall ACTIVATE Studio…** in its app menu. On Windows, use **Settings**, **Apps**, **Installed apps**. Neither removes your files.
 

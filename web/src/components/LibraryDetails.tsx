@@ -166,7 +166,13 @@ export function DetailsBody({ state }: { state: DetailsState }) {
         <div className="details-label">Library</div>
         <div><LibraryName library={d.library} /> <span className="details-muted">· <LibraryKind library={d.library} />{d.library.writable ? ', read and write' : ', read only'}</span></div>
         <ReadOnlyHint id={d.library.id} />
-        {d.index && (
+        {/* The main folder by its own folder, as Settings names it; any other library by its index. */}
+        {d.folder ? (
+          <div className="details-index">
+            <code title={d.folder}>{breakAtSlashes(d.folder)}</code>
+            <CopyButton text={d.folder} label="folder path" size="xs" />
+          </div>
+        ) : d.index && (
           <div className="details-index">
             <code title={d.index}>{breakAtSlashes(d.index)}</code>
             <CopyButton text={d.index} label="index path" size="xs" />
