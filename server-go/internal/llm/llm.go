@@ -629,6 +629,9 @@ type Health struct {
 	HasIDs      bool
 	Checked     string
 	NotFound    string
+	// NoKey: the endpoint asks for a key and none was sent (saved with
+	// none, as a server on this computer is), not one it rejected.
+	NoKey bool
 }
 
 // Object is the health as /api/ai/health and the key test send it.
@@ -660,6 +663,9 @@ func (h Health) Object() *jsonobj.Object {
 	}
 	if h.NotFound != "" {
 		_ = o.SetValue("notFound", h.NotFound)
+	}
+	if h.NoKey {
+		_ = o.SetValue("noKey", true)
 	}
 	return o
 }
@@ -787,6 +793,7 @@ func (c *Client) Health(ctx context.Context, key, baseURL string, ids bool, endp
 			// Saved with no key, as a server on this computer is: none
 			// was refused.
 			msg = NoKeySent(h.GatewayHost) + " Type its key and save again."
+			h.NoKey = true
 		case auth && baseURL != "":
 			msg = fmt.Sprintf("%s rejected this credential (%d). Check the key, and under Advanced the header the endpoint expects it in.", h.GatewayHost, status)
 		case auth:

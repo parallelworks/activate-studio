@@ -274,7 +274,7 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 ### In an answer
 
 - Equations are typeset. A picture, page or 3D model of a library file shows in place.
-- When a reply ends, chips above the box suggest what to do next.
+- When a reply ends, chips above the box, and above any card over it, suggest what to do next.
 
 ### Messages
 

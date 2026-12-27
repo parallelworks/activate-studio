@@ -48,6 +48,17 @@ describe('the key field of an endpoint saved with no key', () => {
     expect(keyField()).toHaveAttribute('placeholder', 'API key, if the server asks for one')
   })
 
+  // All of 127.0.0.0/8 is this computer, not only 127.0.0.1.
+  it('at another address of this computer (127.0.0.2) takes no key, as at 127.0.0.1', async () => {
+    const s = srv({ access: endpointAt('http://127.0.0.1:7790/v1', 'none') })
+    stub(s)
+    await open()
+    const box = document.getElementById('account-endpoint')!
+    fireEvent.change(within(box).getByDisplayValue('http://127.0.0.1:7790/v1'), { target: { value: 'http://127.0.0.2:7791/v1' } })
+    expect(keyField()).toHaveAttribute('placeholder', 'API key, if the server asks for one')
+    expect(within(box).getByRole('button', { name: 'Save and use' })).toBeEnabled()
+  })
+
   it('asks for a key before Save at an address elsewhere', async () => {
     const s = srv({ access: endpointAt('http://127.0.0.1:7790/v1', 'none') })
     stub(s)

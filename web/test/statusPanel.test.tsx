@@ -186,6 +186,8 @@ describe('the cards', () => {
     const ai = { ok: false, models: 0, gatewayHost: '', message: null, lastCallFailure: null, checkedAt: ago(1) }
     expect(modelSummary({ ...ai, status: 'off' }, null)).toEqual({ text: 'AI features off', tone: 'muted' })
     expect(modelSummary({ ...ai, status: 'auth' }, null)).toEqual({ text: 'model key rejected', tone: 'warning' })
+    // The endpoint asks for a key and none was sent: said so, not rejected.
+    expect(modelSummary({ ...ai, status: 'auth', noKey: true }, null)).toEqual({ text: 'model asks for a key', tone: 'warning' })
   })
 
   it('leave out agents where the Agents page is hidden, and runs and sessions without Workflows or a platform', async () => {

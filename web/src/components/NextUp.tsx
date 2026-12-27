@@ -106,9 +106,14 @@ export function NextUp({ canvas }: { canvas: React.RefObject<HTMLDivElement | nu
     const root = canvas.current
     if (!root) return
     let detach: (() => void) | null = null
+    // Above the whole composer dock, not the box alone: the dock's notices
+    // (a Not sent card among them) sit over the box and must stay readable.
+    const dockOf = (ta: HTMLTextAreaElement) => ta.closest<HTMLElement>('.chat-composer-dock')
     const place = (ta: HTMLTextAreaElement) => {
       const c = root.getBoundingClientRect(); const t = ta.getBoundingClientRect()
-      setPos({ left: t.left - c.left, bottom: c.bottom - t.top + 8, width: Math.min(720, Math.max(320, t.width)) })
+      const dock = dockOf(ta)
+      const above = dock ? dock.getBoundingClientRect().top : t.top - 8
+      setPos({ left: t.left - c.left, bottom: c.bottom - above, width: Math.min(720, Math.max(320, t.width)) })
     }
     const attach = () => {
       const ta = root.querySelector('textarea') as HTMLTextAreaElement | null
@@ -131,6 +136,9 @@ export function NextUp({ canvas }: { canvas: React.RefObject<HTMLDivElement | nu
       // The box grows when a long placeholder wraps, after it was placed.
       const sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => place(ta))
       sized?.observe(ta)
+      // A notice coming or going changes the dock's height, not the box's.
+      const dock = dockOf(ta)
+      if (dock) sized?.observe(dock)
       detach = () => { ta.removeEventListener('input', onInput); ta.removeEventListener('keydown', onKey); sized?.disconnect(); taRef.current = null }
     }
     attach()
