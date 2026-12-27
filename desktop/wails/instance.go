@@ -163,30 +163,44 @@ func waitClosing(f *os.File, path, runDir string, show func()) (*instance, bool,
 	dataDir, start := filepath.Dir(runDir), time.Now()
 	shellLog(dataDir, "a launch waits for the last window's shell to end: "+closingStage(runDir))
 	staged := false
-	for end := start.Add(closingWait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	// After noticeAfter, a small window says what it waits for.
+	notice := newStopNotice(noticeWindowFor(), func() string {
+		s, ok := readStage(stageFile(dataDir), time.Time{})
+		return stopWords(stopClosing, s, ok)
+	})
+	defer notice.close()
+	got := false
+	gone := func() bool { got = got || lockFile(f); return got }
+	opened := func(after string) (*instance, bool, error) {
+		notice.close()
+		shellLog(dataDir, after)
+		return firstInstance(f, path, runDir, show)
+	}
+	for end := start.Add(closingWait); time.Now().Before(end); notice.wait(100 * time.Millisecond) {
 		if !staged {
 			if s, ok := readStage(stageFile(dataDir), time.Time{}); ok {
 				staged, end = true, start.Add(closingStaged)
 				shellLog(dataDir, "its server is stopping, so this launch waits up to "+closingStaged.String()+": it waits for "+stageWords(s))
 			}
 		}
-		if lockFile(f) {
-			shellLog(dataDir, fmt.Sprintf("the last window's shell ended after %.1f s of waiting; this launch opens the window", time.Since(start).Seconds()))
-			return firstInstance(f, path, runDir, show)
+		if gone() {
+			return opened(fmt.Sprintf("the last window's shell ended after %.1f s of waiting; this launch opens the window", time.Since(start).Seconds()))
 		}
 		if c, err := net.DialTimeout("unix", path, time.Second); err == nil && askShow(c) == answerShown {
 			f.Close()
 			return nil, true, nil
+		}
+		if notice.update(gone) {
+			return opened(fmt.Sprintf("the last window's shell ended after %.1f s of waiting, as the small window opened; this launch opens the window", time.Since(start).Seconds()))
 		}
 	}
 	// It has not ended: it is ended, and this launch opens the window.
 	stage := closingStage(runDir)
 	if pid, ok := endShell(runDir); ok {
 		shellLog(dataDir, fmt.Sprintf("the last window's shell (PID %d) had not ended after %.0f s of waiting (%s); this launch ended it", pid, time.Since(start).Seconds(), stage))
-		for end := time.Now().Add(endedWait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-			if lockFile(f) {
-				shellLog(dataDir, "this launch opens the window")
-				return firstInstance(f, path, runDir, show)
+		for end := time.Now().Add(endedWait); time.Now().Before(end); notice.wait(100 * time.Millisecond) {
+			if gone() {
+				return opened("this launch opens the window")
 			}
 		}
 	}
@@ -194,6 +208,10 @@ func waitClosing(f *os.File, path, runDir string, show func()) (*instance, bool,
 	f.Close()
 	return nil, false, errClosing
 }
+
+// noticeWindowFor is the small window a waiting launch shows; tests put
+// their own in its place.
+var noticeWindowFor = newNoticeWindow
 
 // endedWait is how long a launch waits for the lock of a shell it ended.
 var endedWait = 5 * time.Second

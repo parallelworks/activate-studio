@@ -110,8 +110,10 @@ func main() {
 	}
 	// Started again by a window that is closing (reopen.go): let it end first.
 	if v := os.Getenv("STUDIO_WAIT_PID"); v != "" {
+		data := os.Getenv("STUDIO_WAIT_DATA")
 		os.Unsetenv("STUDIO_WAIT_PID")
-		waitForPID(v)
+		os.Unsetenv("STUDIO_WAIT_DATA")
+		waitForPID(v, data)
 	}
 	// macOS: the launcher's flags (--install, --stop, --uninstall, --help)
 	// and piko.

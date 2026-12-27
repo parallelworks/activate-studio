@@ -28,8 +28,9 @@
 </style>
 </head>
 <body>
-<!-- The shell's own page: shown while the Studio's server starts, and
-     with Try Again when it stopped. It reads the shell's state through the
+<!-- The shell's own page: shown while the Studio's server starts, while
+     a Restart or Reopen waits for the server's stop (with what it waits
+     for), and with Try Again when it stopped. It reads the shell's state through the
      Wails bindings (window.go.main.Bridge) and opens the Studio once the
      server answers. -->
 <main>
@@ -51,7 +52,7 @@
     document.getElementById('spin').hidden = failed;
     document.getElementById('message').textContent = lines[0];
     var detail = document.getElementById('detail');
-    detail.hidden = !failed || lines.length < 2;
+    detail.hidden = !(failed || s.phase === 'stopping') || lines.length < 2;
     detail.textContent = lines.slice(1).join('\n\n');
     document.getElementById('buttons').hidden = !failed;
   }
@@ -59,7 +60,9 @@
     var b = bridge();
     if (!b) { setTimeout(tick, 100); return; }
     b.ShellState().then(function (s) {
-      if (s.phase === 'ready') { location.replace(s.studioURL); return; }
+      // The hash a Restart left here (App.showStartHere) takes the Studio
+      // back to its place.
+      if (s.phase === 'ready') { location.replace(s.studioURL + location.hash); return; }
       show(s);
       setTimeout(tick, 300);
     }, function () { setTimeout(tick, 500); });
