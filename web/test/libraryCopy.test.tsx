@@ -141,6 +141,65 @@ describe('dragging between libraries (All libraries)', () => {
     expect(await within(dialog).findByText('To Projects: notes')).toBeInTheDocument()
   })
 
+  it('says why a read-only folder does not take a drop, while over it and once let go there', async () => {
+    await openAll()
+    const note = () => document.querySelector('.drop-note')
+    const dt = transfer()
+    fireEvent.dragStart(row('kb/reports'), { dataTransfer: dt })
+    await waitFor(() => expect(row('reference/docs').className).toContain('drop-refused'))
+    fireEvent.dragOver(row('reference/docs'), { dataTransfer: dt })
+    expect(dt.dropEffect).toBe('none')
+    expect(row('reference/docs').className).toContain('drop-why-over')
+    expect(within(row('reference/docs')).getByRole('status').textContent).toBe('Reference is read only')
+    // The browser fires no drop on a folder that refused it, and WebKit no
+    // dragleave either; the drag ends.
+    fireEvent.dragEnd(row('kb/reports'), { dataTransfer: dt })
+    await waitFor(() => expect(note()?.textContent).toBe('Reference is read only.'))
+    expect(note()?.getAttribute('role')).toBe('status')
+    expect(row('reference/docs').className).not.toContain('drop-why-over')
+    expect(kbPosts).toHaveLength(0)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('says nothing for a drag that left the read-only folder before it ended', async () => {
+    await openAll()
+    const dt = transfer()
+    fireEvent.dragStart(row('kb/reports'), { dataTransfer: dt })
+    await waitFor(() => expect(row('reference/docs').className).toContain('drop-refused'))
+    fireEvent.dragOver(row('reference/docs'), { dataTransfer: dt })
+    fireEvent.dragLeave(row('reference/docs'), { dataTransfer: dt })
+    expect(row('reference/docs').className).not.toContain('drop-why-over')
+    fireEvent.dragOver(document.querySelector('.library-card')!, { dataTransfer: dt })
+    fireEvent.dragEnd(row('kb/reports'), { dataTransfer: dt })
+    await new Promise(r => setTimeout(r, 20))
+    expect(document.querySelector('.drop-note')).toBeNull()
+  })
+
+  it('says nothing for a drag that was over the read-only folder and was dropped where it is taken', async () => {
+    await openAll()
+    const dt = transfer()
+    fireEvent.dragStart(row('kb/reports'), { dataTransfer: dt })
+    await waitFor(() => expect(row('reference/docs').className).toContain('drop-refused'))
+    fireEvent.dragOver(row('reference/docs'), { dataTransfer: dt })
+    // A drop the page takes elsewhere (WebKit's dragend says what was
+    // allowed, not what was done).
+    fireEvent.drop(document.querySelector('.library-card')!, { dataTransfer: dt })
+    dt.dropEffect = 'copyMove'
+    fireEvent.dragEnd(row('kb/reports'), { dataTransfer: dt })
+    await new Promise(r => setTimeout(r, 20))
+    expect(document.querySelector('.drop-note')?.textContent ?? '').not.toContain('Reference')
+  })
+
+  it('says why files from the desktop are not added to a read-only folder', async () => {
+    await openAll()
+    const dt = transfer()
+    fireEvent.dragOver(row('reference/docs'), { dataTransfer: dt })
+    expect(within(row('reference/docs')).getByRole('status').textContent).toBe('Reference is read only')
+    fireEvent.drop(row('reference/docs'), { dataTransfer: dt })
+    await waitFor(() => expect(document.querySelector('.drop-note')?.textContent).toBe('Reference is read only.'))
+    expect(kbPosts).toHaveLength(0)
+  })
+
   it('pastes a cut across libraries as a copy through Transfers', async () => {
     await openAll()
     fireEvent.contextMenu(row('kb/reports'))

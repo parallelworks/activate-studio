@@ -209,15 +209,15 @@ func reindexed(ctx context.Context, o *kb.Outcome) string {
 
 func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx ToolCtx) (*Outcome, error) {
 	paths := pathArgs(args["paths"])
-	p, paths, err := m.opPlace(r, tctx, args, paths)
+	p, paths, err := m.fromPlace(r, tctx, args, paths)
 	if err != nil {
-		return nil, err
-	}
-	if err := p.writable(); err != nil {
 		return nil, err
 	}
 	name := jsTrim(argString(args, "name"))
 	rawDest, hasDest := args["dest"].(string)
+	if err := m.refusal(r, p, rawDest, true); err != nil {
+		return nil, err
+	}
 	if len(paths) == 0 {
 		return &Outcome{Result: "paths is required: one or more library paths to move.", Summary: "error", Failed: true}, nil
 	}
@@ -326,14 +326,14 @@ func (m *Module) toolRenameKBFile(r *http.Request, args map[string]any, tc ToolC
 
 func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx ToolCtx) (*Outcome, error) {
 	paths := pathArgs(args["paths"])
-	p, paths, err := m.opPlace(r, tctx, args, paths)
+	p, paths, err := m.fromPlace(r, tctx, args, paths)
 	if err != nil {
 		return nil, err
 	}
-	if err := p.addable(); err != nil {
+	rawDest, _ := args["dest"].(string)
+	if err := m.refusal(r, p, rawDest, false); err != nil {
 		return nil, err
 	}
-	rawDest, _ := args["dest"].(string)
 	if jsTrim(rawDest) != "" {
 		d, err := m.destIn(r, p, rawDest)
 		if err != nil {

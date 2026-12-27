@@ -81,6 +81,12 @@ interface NodeProps {
   /** What dropping these paths on this folder does: none when it cannot
    *  take them (a read-only library, or a folder into itself). */
   dropKind: (dir: string, paths: string[]) => DropKind
+  /** Why this folder does not take what is dragged over it (paths, or
+   *  null for files from the desktop), said on the row while it is over
+   *  it; null where it takes it or there is nothing to say. */
+  dropWhy?: (dir: string, paths: string[] | null) => string | null
+  /** A drag let go over a folder that does not take it: why. */
+  onRefused?: (why: string) => void
   /** The paths being dragged in the tree now, null for none. */
   dragging: string[] | null
   onDragging: (paths: string[] | null) => void
@@ -99,7 +105,7 @@ interface NodeProps {
 
 /** Corpus paths carried by an internal drag. A drag from the desktop has
  *  no such type, which is how a move is told apart from an upload. */
-const DRAG_TYPE = 'application/x-studio-paths'
+export const DRAG_TYPE = 'application/x-studio-paths'
 
 /** A drag from a row: a move within its library, a copy to another one
  *  (from a read-only library, only that), or either. */
@@ -133,9 +139,22 @@ function startRowDrag(e: React.DragEvent, path: string, multiSelected: Set<strin
   setTimeout(() => chip.remove(), 0)
 }
 
-function endRowDrag(onDragging: (p: string[] | null) => void): void {
+/** The folder row last dragged over that does not take the drag, with
+ *  why and when: the browser fires no drop there, so the drag's end says
+ *  why when it was let go over that row. Any other dragover, and any drop,
+ *  clears it. (WebKit's dragend does not say whether a drop was made: its
+ *  dropEffect is what was allowed.) */
+let refused: { why: string; at: number } | null = null
+/** How long after its last dragover a refused row still counts as where
+ *  the drag was let go (dragover repeats while the pointer rests). */
+const REFUSED_MS = 1000
+
+function endRowDrag(onDragging: (p: string[] | null) => void, e?: React.DragEvent, onRefused?: (why: string) => void): void {
   current = null
   onDragging(null)
+  const r = refused
+  refused = null
+  if (e && onRefused && r && Date.now() - r.at < REFUSED_MS) onRefused(r.why)
 }
 
 /** A drag over a folder row: whether it takes it, with the cursor that
@@ -234,6 +253,10 @@ function DirNode(props: NodeProps) {
   // empty tree there would look like an empty library.
   const [failed, setFailed] = useState('')
   const [dropOver, setDropOver] = useState(false)
+  // Why the drag over this row cannot be dropped here, while it is; gone
+  // when the drag ends, which WebKit does not tell the row it refused.
+  const [hoverWhy, setHoverWhy] = useState<string | null>(null)
+  useEffect(() => { if (!props.dragging) setHoverWhy(null) }, [props.dragging])
 
   // Re-fetch on every open and on tagsTick so a just-applied label shows
   // without collapsing the expanded tree.
@@ -290,23 +313,26 @@ function DirNode(props: NodeProps) {
           {...nameTip(name, rowDetail(shown(path)))}
           data-path={path}
           data-drop={takes ?? undefined}
-          className={`tree-row dir ${reveal?.path === path ? 'selected' : ''} ${multiSelected.has(path) ? 'multi' : ''} ${dropOver ? 'drop-target' : ''} ${takes === 'none' ? 'drop-refused' : takes ? 'drop-ok' : ''}`}
+          className={`tree-row dir ${reveal?.path === path ? 'selected' : ''} ${multiSelected.has(path) ? 'multi' : ''} ${dropOver ? 'drop-target' : ''} ${takes === 'none' ? 'drop-refused' : takes ? 'drop-ok' : ''} ${hoverWhy ? 'drop-why-over' : ''}`}
           style={{ paddingLeft: 8 + depth * 14 }}
           draggable={kind !== null}
           onDragStart={e => { e.stopPropagation(); if (kind) startRowDrag(e, path, multiSelected, kind, onDragging); else e.preventDefault() }}
-          onDragEnd={() => endRowDrag(onDragging)}
+          onDragEnd={e => endRowDrag(onDragging, e, props.onRefused)}
           onDragOver={e => {
             e.stopPropagation()
             const over = overRow(e, path, dropKind)
-            if (over === 'none') { setDropOver(false); return }
+            const why = over === 'none' || over === 'upload' ? props.dropWhy?.(path, over === 'upload' ? null : (current ?? [])) ?? null : null
+            setHoverWhy(why)
+            if (over === 'none') { refused = why ? { why, at: Date.now() } : null; setDropOver(false); return }
             e.preventDefault()
             setDropOver(true)
           }}
-          onDragLeave={() => setDropOver(false)}
+          onDragLeave={() => { setDropOver(false); setHoverWhy(null) }}
           onDrop={e => {
             e.preventDefault()
             e.stopPropagation()
             setDropOver(false)
+            setHoverWhy(null)
             const dragged = draggedPaths(e)
             endRowDrag(onDragging)
             if (!dragged.length) { onDropInto(path, e.dataTransfer.items); return }
@@ -329,6 +355,7 @@ function DirNode(props: NodeProps) {
             <span className="tree-label" data-tip-text="">{name}</span>
             <TreeTags tags={tags} show={showLabels} />
           </span>
+          {hoverWhy && <span className="drop-why" role="status">{hoverWhy}</span>}
           <IconButton className="row-tag" data-tip-cover="" size="xs" icon={<TagIcon />} label="Labels for this directory (applies to everything beneath it)"
             onClick={e => { e.stopPropagation(); onLabel(path) }} />
         </div>
@@ -362,7 +389,7 @@ function DirNode(props: NodeProps) {
               if (k) startRowDrag(ev, e.path, multiSelected, k, onDragging)
               else ev.preventDefault()
             }}
-            onDragEnd={() => endRowDrag(onDragging)}
+            onDragEnd={ev => endRowDrag(onDragging, ev, props.onRefused)}
             onClick={ev => {
               if (ev.shiftKey) { onSelectRange(e.path); return }
               if (ev.ctrlKey || ev.metaKey) { onToggleMulti(e.path); return }
@@ -386,7 +413,7 @@ function DirNode(props: NodeProps) {
   )
 }
 
-export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, dragKind, dropKind, reveal }: {
+export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, dragKind, dropKind, dropWhy, onRefused, reveal }: {
   onOpen: (path: string) => void
   onDirFocus: (path: string) => void
   selected: string | null
@@ -408,9 +435,23 @@ export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, m
   refreshTick: number
   dragKind: (path: string) => DragKind
   dropKind: (dir: string, paths: string[]) => DropKind
+  dropWhy?: (dir: string, paths: string[] | null) => string | null
+  onRefused?: (why: string) => void
   reveal?: { path: string } | null
 }) {
   const [dragging, setDragging] = useState<string[] | null>(null)
+  // A dragover anywhere clears the refused row, and so does a drop; a
+  // refused row's own dragover, which comes after, sets it again.
+  useEffect(() => {
+    if (!dragging) return
+    const clear = () => { refused = null }
+    window.addEventListener('dragover', clear, true)
+    window.addEventListener('drop', clear, true)
+    return () => {
+      window.removeEventListener('dragover', clear, true)
+      window.removeEventListener('drop', clear, true)
+    }
+  }, [dragging])
   const tree = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = tree.current
@@ -441,7 +482,7 @@ export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, m
         onOpen={onOpen} onDirFocus={onDirFocus} selected={selected}
         multiSelected={multiSelected} onToggleMulti={onToggleMulti}
         onDropInto={onDropInto} onSelectRange={onSelectRange} onMoveInto={onMoveInto} onCopyInto={onCopyInto}
-        dragKind={dragKind} dropKind={dropKind} dragging={dragging} onDragging={setDragging}
+        dragKind={dragKind} dropKind={dropKind} dropWhy={dropWhy} onRefused={onRefused} dragging={dragging} onDragging={setDragging}
         onLabel={onLabel} onContext={onContext} selectMode={selectMode}
         showLabels={showLabels} showHidden={showHidden} tagsTick={tagsTick} refreshTick={refreshTick} reveal={reveal}
       />

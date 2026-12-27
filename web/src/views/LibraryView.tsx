@@ -10,7 +10,7 @@ import type { Display } from '../App'
 import { api } from '../api'
 import { onLibrariesChanged } from '../libraryWatch'
 import { NoAnswer, statusOf } from '../requestErrors'
-import { Explorer, visibleRowPaths, type DragKind, type DropKind } from '../components/Explorer'
+import { DRAG_TYPE, Explorer, visibleRowPaths, type DragKind, type DropKind } from '../components/Explorer'
 import { Viewer } from '../components/Viewer'
 import { DagViewer } from '../components/DagViewer'
 import { ADD_LIBRARY_HASH, LibraryAddMenu } from '../components/UploadMenu'
@@ -46,6 +46,8 @@ import { TreeResize, clampTree, treeMax } from '../components/TreeResize'
 const FILE_MIN = 480
 /** The divider between the tree and the file. */
 const DIVIDER = 5
+/** How long the line a refused drop leaves stays, in ms. */
+const DROP_NOTE_MS = 8000
 /** Said before a delete in the main library of a Studio people sign in to. */
 const SHARED_DELETE = 'This is the shared main library: it goes for everyone who uses this Studio, and cannot be restored.'
 /** What a delete in libraries of folders on this computer says first: which
@@ -395,6 +397,24 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     if (!writableAt(dir) || paths.some(p => p === dir || dir.startsWith(`${p}/`))) return 'none'
     return paths.every(p => writableAt(p)) ? 'move' : 'none'
   }
+  // Why a folder does not take what is dragged onto it (paths, or files
+  // from the desktop as null), in Paste's words: the library a copy would
+  // add to, and for a move either side. null where it takes it, or where
+  // there is no library to name (a folder into itself).
+  const dropWhy = (dir: string, paths: string[] | null): string | null => {
+    if (paths === null) return addWhyAt(dir)
+    if (dropKind(dir, paths) !== 'none' || (inAll && !dir)) return null
+    if (paths.some(p => libOf(p) !== libOf(dir))) return addWhyAt(dir)
+    return readOnlyAt(dir) ?? paths.map(readOnlyAt).find(Boolean) ?? null
+  }
+  // What a drop that did nothing says, in one line, until the next.
+  const [dropNote, setDropNote] = useState<string | null>(null)
+  const sayRefused = (why: string | null) => { if (why) setDropNote(/[.!?]$/.test(why) ? why : `${why}.`) }
+  useEffect(() => {
+    if (!dropNote) return
+    const t = setTimeout(() => setDropNote(null), DROP_NOTE_MS)
+    return () => clearTimeout(t)
+  }, [dropNote])
   // A selection in a read-only library can be labeled but not moved or deleted.
   const selLocked = selPaths.map(p => readOnlyAt(p)).find(Boolean) ?? null
   const selLabelsLocked = selPaths.map(p => labelsLockedAt(p)).find(Boolean) ?? null
@@ -730,7 +750,8 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       }
     }
     if (addableAt(dir)) await uploadItems(dir, files)
-  }, [libOffer.allowed, uploadItems, addableAt])
+    else sayRefused(addWhyAt(dir))
+  }, [libOffer.allowed, uploadItems, addableAt, addWhyAt, sayRefused])
 
   const uploadTo = useCallback(async (dir: string, items: DataTransferItemList) => {
     await dropped(dir, await collectDropped(items))
@@ -819,7 +840,14 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       className={`library${display ? ' has-open' : ''}${dropOver ? ' drop-over' : ''}`}
       onDragOver={e => { e.preventDefault(); setDropOver(true) }}
       onDragLeave={() => setDropOver(false)}
-      onDrop={e => { e.preventDefault(); setDropOver(false); if (addableAt(targetDir) || libOffer.allowed) void uploadTo(targetDir, e.dataTransfer.items) }}
+      onDrop={e => {
+        e.preventDefault()
+        setDropOver(false)
+        // A row dragged in the tree and let go beside it adds nothing.
+        if (e.dataTransfer.types.includes(DRAG_TYPE)) return
+        if (addableAt(targetDir) || libOffer.allowed) void uploadTo(targetDir, e.dataTransfer.items)
+        else sayRefused(addWhyAt(targetDir))
+      }}
     >
       <div ref={cardRef} className="library-card card">
         {collapsed && (
@@ -916,6 +944,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                   </ConfirmModal>
                 </div>
               )}
+              {dropNote && <p className="drop-note" role="status">{dropNote}</p>}
               <Explorer
                 refreshTick={refreshKey}
                 onOpen={p => { anchor.current = p; onDisplay({ kind: 'file', target: p }) }}
@@ -928,12 +957,14 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                   : 'Nothing here yet.'}
                 multiSelected={multiSel}
                 onToggleMulti={toggleMulti}
-                onDropInto={(dir, items) => { if (addableAt(dir) || libOffer.allowed) void uploadTo(dir, items) }}
+                onDropInto={(dir, items) => { if (addableAt(dir) || libOffer.allowed) void uploadTo(dir, items); else sayRefused(addWhyAt(dir)) }}
                 onSelectRange={selectRange}
                 onMoveInto={(dir, paths) => void moveInto(dir, paths)}
                 onCopyInto={copyInto}
                 dragKind={dragKind}
                 dropKind={dropKind}
+                dropWhy={dropWhy}
+                onRefused={sayRefused}
                 onLabel={p => { setMultiSel(new Set([p])); setTagMenuOpen(true); setSelectMode(true) }}
                 onContext={openContextMenu}
                 selectMode={selectMode}
