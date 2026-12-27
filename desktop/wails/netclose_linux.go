@@ -12,10 +12,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// WebKit's network process writes the page's localStorage and cookies a
-// moment after the page sets them. When its connection to the shell
-// closes, it finishes those writes and ends (WebKit's
-// NetworkProcess::didClose); TERM ends it without them. The shell's end of
+// WebKit's network process writes the page's localStorage a moment after
+// the page sets it (WebKitGTK 2.52 commits 500 ms after the first change).
+// When its connection to the shell closes, it finishes that write and ends
+// (WebKit's NetworkProcess::didClose, which flushes cookies too, though the
+// window keeps none on disk); TERM ends it without the write. The shell's end of
 // that connection is a Unix-domain socket whose peer is one of the network
 // process's sockets: closeConnectionTo finds it through the kernel's
 // socket diagnostics (what ss -x reads) and shuts it down, which the

@@ -52,9 +52,9 @@ var networkWait = 5 * time.Second
 // endWebKit ends the page's helper processes once the window is gone, in
 // place of waiting for them to end on their own, which they do not while
 // the shell runs. The page's own process and the GPU process are sent
-// TERM at once. The network process writes the page's localStorage and
-// cookies a moment after the page sets them, and TERM would end it
-// without that, so its connection to the shell is closed instead
+// TERM at once. The network process writes the page's localStorage a
+// moment after the page sets it, and TERM would end it without that
+// write, so its connection to the shell is closed instead
 // (closeConnectionTo): it finishes the writes and ends, as when the shell
 // itself ends. TERM, then KILL, only after networkWait. It runs beside the
 // server's stop (App.shutdown) and says what happened, for the log.
