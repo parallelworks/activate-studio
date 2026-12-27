@@ -23,3 +23,20 @@ it('edits in a plain field when the code editor cannot load, and saves from it',
   expect(save).toHaveBeenCalledWith('notes.md', 'mine', 'v1')
   expect(saved).toHaveBeenCalled()
 })
+
+// A save the Studio refuses as it stops: the editor keeps the text, says
+// it was not saved in the server's words, and the file is not taken as
+// saved.
+it('keeps the text and says it was not saved when the Studio is stopping', async () => {
+  const words = 'The Studio is stopping, so this was not saved. Your text is still here; save it again once the Studio is open.'
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: words }), { status: 503 })))
+  const saved = vi.fn()
+  render(<TextEditor open={{ path: 'notes.md', text: '# Notes\n', form: { bom: false, crlf: false }, version: 'v1' }} onClose={() => {}} onSaved={saved} onCopied={() => {}} />)
+  const field = await screen.findByRole('textbox', { name: 'Text of notes.md' })
+  fireEvent.change(field, { target: { value: 'mine' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })) })
+  expect(await screen.findByText(words)).toBeTruthy()
+  expect(field).toHaveValue('mine')
+  expect(saved).not.toHaveBeenCalled()
+  vi.unstubAllGlobals()
+})

@@ -12,6 +12,9 @@ const (
 	// Transfer starts the name of the folder a transfer is copied to first
 	// (internal/transfers).
 	Transfer = ".studio-transfer-"
+	// Copy starts the name a copy is made under in its folder, until it is
+	// whole and takes its own name (internal/kb).
+	Copy = ".studio-copy-"
 )
 
 // Name reports whether a file or folder of this name is one. Case is
@@ -21,7 +24,7 @@ func Name(name string) bool {
 		return false
 	}
 	n := strings.ToLower(name)
-	return strings.HasPrefix(n, Upload) || strings.HasPrefix(n, Transfer)
+	return strings.HasPrefix(n, Upload) || strings.HasPrefix(n, Transfer) || strings.HasPrefix(n, Copy)
 }
 
 // In reports whether path, its parts parted by slashes, goes through one.

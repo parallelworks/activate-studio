@@ -48,6 +48,8 @@ type Module struct {
 
 	stats statsCache
 	up    uploads
+	// wr is the writes under way, which the stop waits for (stopwrites.go).
+	wr writes
 
 	// own is which AGENTS.md files of spaces are the Studio's (ownInSpace).
 	ownMu sync.Mutex
@@ -122,7 +124,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 	a.AddBusy(m.Jobs.Running)
 	a.AddBusy(m.up.active)
 	a.OnStopWait("files: end uploads", func() int { m.cutUploads(); return 0 }, m.waitUploads)
+	a.OnStopWait("files: writes under way", m.wr.stop, m.waitWrites)
 	a.OnIndexWork("files: clear ended uploads", func(context.Context) { m.clearUploads() })
+	a.OnIndexWork("files: clear cut copies", func(context.Context) { m.clearCopies() })
 	// An empty overlay beside an index that still carries labels is a lost
 	// overlay; recover once the index is up. With Node behind the Go
 	// server, Node's own timer does it (tags.ts).
@@ -149,7 +153,7 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	h("GET /api/kb/file", m.file)
 	h("GET /api/kb/stat", m.stat)
 	h("GET /api/kb/text", m.openText)
-	h("PUT /api/kb/text", m.saveText)
+	h("PUT /api/kb/text", m.writing("saved", m.saveText))
 	h("GET /api/kb/download", m.download)
 	h("POST /api/kb/download-items", m.downloadItems)
 	h("GET /api/kb/download-items/{id}", m.downloadSelection)
@@ -164,22 +168,22 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	h("GET /api/kb/office-media", m.officeMedia)
 	h("GET /api/kb/dirs", m.dirs)
 	h("GET /api/kb/stats", m.statsRoute)
-	h("POST /api/kb/move", m.spaceAware("move", m.move))
-	h("POST /api/kb/copy", added(m.spaceAware("copy", m.copy)))
-	h("POST /api/kb/rename", m.spaceAware("rename", m.rename))
-	h("POST /api/kb/delete", m.spaceAware("delete", m.bulkDelete))
-	h("DELETE /api/kb/dir", m.spaceAware("dir", m.deleteDir))
-	h("DELETE /api/kb/file", m.spaceAware("file", m.deleteFile))
-	h("POST /api/kb/mkdir", m.spaceAware("mkdir", m.mkdir))
-	h("POST /api/kb/upload", added(m.spaceAware("upload", m.upload)))
-	h("POST /api/kb/upload-parts", m.startParts)
+	h("POST /api/kb/move", m.writing("moved", m.spaceAware("move", m.move)))
+	h("POST /api/kb/copy", m.writing("copied", added(m.spaceAware("copy", m.copy))))
+	h("POST /api/kb/rename", m.writing("renamed", m.spaceAware("rename", m.rename)))
+	h("POST /api/kb/delete", m.writing("deleted", m.spaceAware("delete", m.bulkDelete)))
+	h("DELETE /api/kb/dir", m.writing("deleted", m.spaceAware("dir", m.deleteDir)))
+	h("DELETE /api/kb/file", m.writing("deleted", m.spaceAware("file", m.deleteFile)))
+	h("POST /api/kb/mkdir", m.writing("made", m.spaceAware("mkdir", m.mkdir)))
+	h("POST /api/kb/upload", m.writing("added", added(m.spaceAware("upload", m.upload))))
+	h("POST /api/kb/upload-parts", m.writing("added", m.startParts))
 	h("PUT /api/kb/upload-parts/{id}/{n}", m.putPart)
-	h("POST /api/kb/upload-parts/{id}/finish", added(m.finishParts))
+	h("POST /api/kb/upload-parts/{id}/finish", m.writing("added", added(m.finishParts)))
 	h("DELETE /api/kb/upload-parts/{id}", m.dropParts)
-	h("POST /api/kb/upload-url", added(m.spaceAware("upload-url", m.uploadURL)))
+	h("POST /api/kb/upload-url", m.writing("added", added(m.spaceAware("upload-url", m.uploadURL))))
 	h("GET /api/tags", m.vocabulary)
 	h("GET /api/kb/tags", m.getTags)
-	h("POST /api/kb/tags", m.postTags)
+	h("POST /api/kb/tags", m.writing("labelled", m.postTags))
 	h("POST /api/kb/tags/recover", m.recoverTags)
 	h("GET /api/jobs/{id}", m.job)
 	h("POST /api/links", m.makeLink)
@@ -1028,8 +1032,13 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 		paths := capPaths(b.list("paths"))
 		dest, _ := b.str("dest")
 		if b.truthy("async") {
+			// The stop waits for the files to be moved, as for the request.
+			m.wr.also()
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "move", len(paths), nil, func(ctx context.Context, h *JobHandle) (any, error) {
+				held := sync.OnceFunc(m.wr.end)
+				defer held()
 				o, err := m.Files.Move(ctx, paths, dest, func(done int, cur string) { h.Progress("moving", done, cur) })
+				held()
 				if err != nil {
 					return nil, err
 				}
@@ -1067,8 +1076,13 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 		paths := capPaths(b.list("paths"))
 		dest, _ := b.str("dest")
 		if b.truthy("async") {
+			// The stop waits for the files to be copied, as for the request.
+			m.wr.also()
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "move", len(paths), nil, func(ctx context.Context, h *JobHandle) (any, error) {
+				held := sync.OnceFunc(m.wr.end)
+				defer held()
 				o, err := m.Files.Copy(ctx, paths, dest, func(done int, cur string) { h.Progress("copying", done, cur) })
+				held()
 				if err != nil {
 					return nil, err
 				}
