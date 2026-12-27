@@ -65,6 +65,7 @@ import { useQueuedToSession } from './session/queuedToSession'
 import { useTakeHandedBack } from './session/useTakeHandedBack'
 import { type StopNote, type StoppedTurn, stoppedTurnsOf, useKeptRecall, useStopHold, useStopSeen, withStopped } from './session/stoppedTurns'
 import { usePlatformModels } from './session/usePlatformModels'
+import { useEngine } from '../chatEngine'
 import { AgentModelControls } from '../code/AgentModelControls'
 import { useSession } from '../components/PWCodeEngine'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
@@ -675,8 +676,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
         {noticeText}
       </NoticeCard>
     ))
-  // The platform models pw code can run, for the model picker.
-  const platformModels = usePlatformModels()
+  // The platform models pw code can run, for the model picker: ACTIVATE's
+  // one line in their place while piko for the account does not answer.
+  const platformModels = usePlatformModels(useEngine(conversationId ?? null).info?.activateWhy)
 
   // A question, plan or approval that arrives waits for the person: the
   // thread goes to it, as it would while following the turn, even when a

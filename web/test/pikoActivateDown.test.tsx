@@ -14,9 +14,11 @@ vi.mock('../src/code/AgentModelControls', () => ({
 }))
 vi.mock('../src/pwcode/PWCodeSession', () => ({ PwCodeWords: ({ children }: { children: React.ReactNode }) => <>{children}</> }))
 const refresh = vi.fn()
+// The hook gives ACTIVATE's group as the one line while piko for the
+// account does not answer (usePlatformModels.test.tsx has the rest).
 vi.mock('../src/pwcode/session/usePlatformModels', () => ({
   useOnlyHeldModel: () => '',
-  usePlatformModels: () => platformList,
+  usePlatformModels: (why?: string | null) => (why ? { ...platformList, models: [], error: { message: why } } : platformList),
 }))
 const platformList = { models: [{ id: 'me:openai/gpt-5' }], providerIssues: [], isLoading: false, error: null, refresh: () => refresh() }
 
@@ -71,13 +73,12 @@ describe("a new piko chat while ACTIVATE's piko does not answer and the Studio's
     expect(vi.mocked(fetch).mock.calls.some(([u, init]) => String(u).includes('/api/chat/stream') || (init as RequestInit | undefined)?.method === 'POST')).toBe(false)
   })
 
-  it("goes back by itself when ACTIVATE's piko answers again: the line goes and ACTIVATE's models are read again", async () => {
+  it("goes back by itself when ACTIVATE's piko answers again: the line goes and ACTIVATE's models are listed", async () => {
     render(<ComposerEngineSlot conversationId={null} hasSession={false} />, { container: canvas.appendChild(document.createElement('div')) })
     await screen.findByTestId('pwcode-activate-down')
     engine = { ...engine, activateWhy: null, onEndpoint: false }
     await act(async () => { await readEngine(null) })
     await waitFor(() => expect(screen.queryByTestId('pwcode-activate-down')).toBeNull())
     expect(screen.getByTestId('activate-group')).toHaveTextContent('1 models')
-    expect(refresh).toHaveBeenCalledTimes(1)
   })
 })

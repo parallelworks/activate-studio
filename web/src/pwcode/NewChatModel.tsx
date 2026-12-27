@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Button } from '@parallelworks/ui'
 import type { PwCodePanel } from '@parallelworks/piko'
 import { type BoundSetting, PermissionPicker } from '@parallelworks/ui/ai'
@@ -41,18 +41,12 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
     return () => { gone = true }
   }, [conversationId])
   const { model: shown, pick } = useNewChatModel(conversationId)
-  const listed = usePlatformModels()
-  const endpoints = useEndpointModels()
   // Only the Studio's own endpoint answers now (piko for the ACTIVATE
   // account does not): ACTIVATE's group is the one line that says why, and
-  // its models come back when that goes.
+  // its models come back when that goes (usePlatformModels).
   const activateWhy = info?.activateWhy || ''
-  const platform = useMemo(() => (activateWhy ? { ...listed, models: [], providerIssues: [], isLoading: false, error: { message: activateWhy } } : listed), [activateWhy, listed])
-  const wasDown = useRef(false)
-  useEffect(() => {
-    if (wasDown.current && !activateWhy) listed?.refresh?.()
-    wasDown.current = !!activateWhy
-  }, [activateWhy, listed])
+  const platform = usePlatformModels(activateWhy)
+  const endpoints = useEndpointModels()
   // The machine the chat is set to start on, whose models these are.
   const chosen = useSyncExternalStore(onStart, () => startOf(conversationId)).machine
   const mode = useSyncExternalStore(onStart, () => modeOf(conversationId))
