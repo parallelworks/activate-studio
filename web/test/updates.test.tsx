@@ -67,7 +67,8 @@ function stubServer(s: Server) {
       return reply(s.updates)
     }
     if (url === '/api/settings' && method === 'PUT') {
-      if (s.updates) s.updates = { ...s.updates, policy: (body as { updates: UpdatesStatus['policy'] }).updates }
+      // The server saves the whole policy, so the channel is no longer the install's.
+      if (s.updates) s.updates = { ...s.updates, policy: (body as { updates: UpdatesStatus['policy'] }).updates, channelFromInstall: false }
       return reply({})
     }
     if (url === '/api/version') return reply({ version: s.version, commit: s.version, builtAt: null, startedAt: '2026-10-21T08:00:00Z', source: 'bundle' })
@@ -309,6 +310,22 @@ describe('the Updates section', () => {
     await waitFor(() => expect(saved).toHaveBeenLastCalledWith({ check: false, install: 'auto', channel: 'preview' }))
     await waitFor(() => expect(s.calls.some(c => c.url === '/api/updates/check' && c.method === 'POST')).toBe(true))
     expect(s.calls.filter(c => c.url === '/api/settings').length).toBe(3)
+  })
+
+  it('says the Studio gets Previews because it was first installed from one, until the policy is saved', async () => {
+    const line = 'This Studio was first installed from a Preview, so it gets Previews. Change it here.'
+    stubServer(server({ updates: status({ policy: { check: true, install: 'manual', channel: 'preview' }, channelFromInstall: true }) }))
+    render(<UpdatesSection />)
+    expect(await screen.findByText(line)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: 'Check for updates automatically' }))
+    await waitFor(() => expect(screen.queryByText(line)).not.toBeInTheDocument())
+  })
+
+  it('says nothing of the install where the channel was chosen', async () => {
+    stubServer(server({ updates: status({ policy: { check: true, install: 'manual', channel: 'preview' } }) }))
+    render(<UpdatesSection />)
+    await screen.findByRole('combobox', { name: 'Channel' })
+    expect(screen.queryByText(/first installed from a Preview/)).not.toBeInTheDocument()
   })
 
   it('rolls back to the previous version after asking', async () => {

@@ -1184,6 +1184,10 @@ type Status struct {
 	} `json:"moveToStable"`
 	StateFormat int     `json:"stateFormat"`
 	Snapshots   []Brief `json:"snapshots"`
+	// ChannelFromInstall: Preview was saved at this Studio's first start,
+	// from a Preview build (firstchannel.go), and the updates policy has
+	// not been saved since.
+	ChannelFromInstall bool `json:"channelFromInstall,omitempty"`
 }
 
 // Status is the update status (the caller holds no lock).
@@ -1263,6 +1267,7 @@ func (u *Updater) status() Status {
 		s.Versions = append(s.Versions, UpdateVersion{Version: r.Tag, PublishedAt: r.PublishedAt, URL: r.URL, Channel: releaseChannel(r),
 			Current: sameVersion(r.Tag, cur.Version), Newer: IsNewer(r.Tag, cur.Version)})
 	}
+	s.ChannelFromInstall = pol.Channel == "preview" && u.channelFromInstall()
 	return s
 }
 
