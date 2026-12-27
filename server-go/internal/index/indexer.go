@@ -492,6 +492,9 @@ type jobRec struct {
 	// the job is marked done: what it sets is seen as soon as Running
 	// says the job ended, never after.
 	doneLocked func()
+	// endLocked, set by the job's own run, is called with ix.mu held as
+	// the job ends, in any state, with the same guarantee.
+	endLocked func()
 }
 
 // jobCtx is what a running job's work gets.
@@ -796,6 +799,9 @@ func (ix *Indexer) pump() {
 		*job = fin
 		if job.State == "done" && rec.doneLocked != nil {
 			rec.doneLocked()
+		}
+		if rec.endLocked != nil {
+			rec.endLocked()
 		}
 		snap := job.clone()
 		ix.lastFinished = &snap

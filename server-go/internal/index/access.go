@@ -1669,7 +1669,7 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 	// One change at a time, from before its record is written to its
 	// job's end: a second, sent with the first, would write the record
 	// over the first's and, failing, remove the tree the first saved.
-	release, err := ix.claimAccessChange()
+	release, releaseLocked, err := ix.claimAccessChangeHeld()
 	if err != nil {
 		return IndexJob{}, err
 	}
@@ -1752,7 +1752,15 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 	}
 	movedFrom := ix.inUse.MovedFrom
 	wasOff := ix.inUse.State == config.IndexOff
+	// Before the job is queued, as its end clears it (releaseLocked); a
+	// refusal clears it too.
+	ix.mu.Lock()
+	ix.changingTo = map[bool]string{true: "on", false: "off"}[on]
+	ix.mu.Unlock()
 	rec, err := ix.enqueue("build", "", label, func(c *jobCtx) (err error) {
+		// Let go as the job is marked ended, once its writes are done: a
+		// change sent as soon as it reads done is not refused.
+		c.rec.endLocked = releaseLocked
 		c.mirror, c.apart = nil, true
 		saved, madeCopy := false, false
 		if on {
@@ -1870,9 +1878,6 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 		return IndexJob{}, err
 	}
 	queued = true
-	ix.mu.Lock()
-	ix.changingTo = map[bool]string{true: "on", false: "off"}[on]
-	ix.mu.Unlock()
 	go func() {
 		<-rec.done
 		release()
@@ -1890,6 +1895,14 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 // under way, or a job of the setting's queued or running (the rebuild a
 // start began), refuses it.
 func (ix *Indexer) claimAccessChange() (func(), error) {
+	release, _, err := ix.claimAccessChangeHeld()
+	return release, err
+}
+
+// claimAccessChangeHeld is claimAccessChange, with also the release to call
+// where ix.mu is held. Either lets the claim go once: one called after the
+// other does nothing, so it never lets go a later change's claim.
+func (ix *Indexer) claimAccessChangeHeld() (release, releaseLocked func(), err error) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	busy := ix.changingAccess
@@ -1899,17 +1912,19 @@ func (ix *Indexer) claimAccessChange() (func(), error) {
 		}
 	}
 	if busy {
-		return nil, apierr.New(409, "%s", changingNow)
+		return nil, nil, apierr.New(409, "%s", changingNow)
 	}
 	ix.changingAccess = true
 	var once sync.Once
-	return func() {
-		once.Do(func() {
-			ix.mu.Lock()
-			ix.changingAccess, ix.changingTo = false, ""
-			ix.mu.Unlock()
-		})
-	}, nil
+	releaseLocked = func() {
+		once.Do(func() { ix.changingAccess, ix.changingTo = false, "" })
+	}
+	release = func() {
+		ix.mu.Lock()
+		defer ix.mu.Unlock()
+		releaseLocked()
+	}
+	return release, releaseLocked, nil
 }
 
 // changingNow is why a change of the setting waits for the one under way.
