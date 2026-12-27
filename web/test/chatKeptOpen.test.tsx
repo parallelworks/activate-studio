@@ -95,7 +95,8 @@ function studio() {
       return json({ error: SAID, keptIn: NEW }, 404)
     }
     if (path === '/api/code/machines/studio/sessions/s-old/messages') {
-      const body = JSON.parse(await (req as Request).clone().text()) as { text: string }
+      // Read, not cloned: a browser gives a sent request's body once.
+      const body = JSON.parse(await (req as Request).text()) as { text: string }
       await new Promise(r => setTimeout(r, 300))
       gone = true
       kept = [...kept, keptOf(body.text)]
