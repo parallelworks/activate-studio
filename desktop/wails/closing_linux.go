@@ -17,6 +17,14 @@ static void startup_dialog(const char *title, const char *msg) {
   gtk_widget_destroy(d);
   while (gtk_events_pending()) gtk_main_iteration();
 }
+
+// Sends what GTK has queued for the display. Wails destroys the window
+// after its main loop has ended, so the request that takes it off the
+// screen waits in the queue until something sends it.
+static void flush_display(void) {
+  GdkDisplay *d = gdk_display_get_default();
+  if (d) gdk_display_flush(d);
+}
 */
 import "C"
 
@@ -32,6 +40,11 @@ import (
 // time waits for it to end and opens its own window (instance.go), where it
 // was told before that this window, already gone, had been brought forward.
 func (a *App) markClosing() { a.inst.MarkClosing() }
+
+// windowGone takes the closed window off the screen now, on GTK's thread
+// (OnShutdown runs there, after Wails destroyed the window). It stayed on
+// the screen, its page drawn, until the process ended.
+func windowGone() { C.flush_display() }
 
 // startupDialog shows why the window cannot open, for a launch from the
 // desktop, which has no terminal to read stderr in. From a terminal, and in

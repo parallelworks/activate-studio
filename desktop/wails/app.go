@@ -263,13 +263,57 @@ func (a *App) show() {
 }
 
 // shutdown runs after the window closed (Wails OnShutdown): the server and
-// everything it started stop before the shell exits.
+// everything it started stop before the shell exits. The window leaves the
+// screen first, and the page's WebKit processes end beside the server's
+// stop (endWebKit); what the shell still waits for is in run/shell-closing
+// for a launch made meanwhile (instance.go).
 func (a *App) shutdown(ctx context.Context) {
 	if a.test != nil {
 		log.Printf("close: the window's loop ended; stopping")
 	}
 	a.markClosing()
+	windowGone()
+	start := time.Now()
+	var mu sync.Mutex
+	serverDone, pageDone := false, false
+	stage := func() {
+		switch {
+		case !serverDone && !pageDone:
+			a.inst.Stage("the server's stop and the page's WebKit processes")
+		case !serverDone:
+			a.inst.Stage("the server's stop")
+		case !pageDone:
+			a.inst.Stage("the page's WebKit processes")
+		}
+	}
+	stage()
+	page := make(chan struct{})
+	var pageSays string
+	go func() {
+		defer close(page)
+		says := endWebKit()
+		mu.Lock()
+		pageSays = says
+		pageDone = true
+		stage()
+		mu.Unlock()
+	}()
 	a.sup.Stop()
+	mu.Lock()
+	serverDone = true
+	stage()
+	mu.Unlock()
+	serverTook := time.Since(start)
+	<-page
+	if dir := a.cfg.DataDir; dir != "" {
+		mu.Lock()
+		says := pageSays
+		mu.Unlock()
+		if says != "" {
+			says = "; " + says
+		}
+		shellLog(dir, fmt.Sprintf("the window closed; the server stopped after %.1f s%s; the shell ends after %.1f s", serverTook.Seconds(), says, time.Since(start).Seconds()))
+	}
 	if a.local != nil {
 		_ = a.local.Close()
 	}

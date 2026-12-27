@@ -28,6 +28,8 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -70,8 +72,13 @@ type App struct {
 	busy     []func() bool
 	started  bool
 	ctx      context.Context
+	// endEarly ends the context of the jobs started before Start, once
+	// Start's context ends (the stop).
+	endEarly context.CancelFunc
 	jobs     sync.WaitGroup
-	streams  atomic.Int64
+	// running counts the jobs still running, by name (Wait names them).
+	running map[string]int
+	streams atomic.Int64
 	// stopping: Drain has begun.
 	stopping atomic.Bool
 	// folderInUse is FolderInUse.
@@ -114,7 +121,10 @@ func New(cfg config.Config, log *slog.Logger, store *settings.Store, node *Node)
 	}
 	office.SetAlone(!cfg.AuthEnabled())
 	reach.Set(reach.Policy{Own: ownFiles(cfg), Hold: cfg.AuthEnabled(), Allow: LinkFolders(cfg.IndexBase)})
-	a := &App{Cfg: cfg, Log: log, Settings: store, NodeAPI: node, ctx: context.Background(), startedAt: time.Now().Truncate(time.Millisecond)}
+	a := &App{Cfg: cfg, Log: log, Settings: store, NodeAPI: node, startedAt: time.Now().Truncate(time.Millisecond), running: map[string]int{}}
+	// Jobs a module starts as it registers, before Start, get this
+	// context, which Start ties to its own, so they end at the stop too.
+	a.ctx, a.endEarly = context.WithCancel(context.Background())
 	a.Gufi = gufi.NewRunner(gufi.NewLocal(cfg.GufiBin), log, gufi.OptionsFrom(cfg.Gufi))
 	a.Lock = NewIndexLock(cfg.IndexBase, cfg.Port)
 	a.Providers = defaultProviders(a)
@@ -228,10 +238,21 @@ func (a *App) OnNoIndexWork(name string, fn func(ctx context.Context)) {
 func (a *App) Go(name string, fn func(ctx context.Context)) {
 	a.mu.Lock()
 	ctx := a.ctx
+	if a.running == nil {
+		a.running = map[string]int{}
+	}
+	a.running[name]++
 	a.mu.Unlock()
 	a.jobs.Add(1)
 	go func() {
 		defer a.jobs.Done()
+		defer func() {
+			a.mu.Lock()
+			if a.running[name]--; a.running[name] <= 0 {
+				delete(a.running, name)
+			}
+			a.mu.Unlock()
+		}()
 		defer func() {
 			if p := recover(); p != nil {
 				// main.ts keeps the deployment up after an uncaught error:
@@ -311,6 +332,9 @@ func (a *App) Start(ctx context.Context) {
 	lockIndex := a.GoIndexes()
 	a.mu.Lock()
 	a.ctx = ctx
+	if a.endEarly != nil {
+		context.AfterFunc(ctx, a.endEarly)
+	}
 	a.started = true
 	starts, indexers, others := a.starts, a.indexers, a.others
 	a.mu.Unlock()
@@ -368,14 +392,24 @@ func (a *App) Drain(reason string, grace time.Duration) {
 }
 
 // Wait waits for the background jobs, up to d, after their context ended.
-func (a *App) Wait(d time.Duration) {
+// It returns the names of those still running then, which it logs.
+func (a *App) Wait(d time.Duration) []string {
 	done := make(chan struct{})
 	go func() { a.jobs.Wait(); close(done) }()
 	select {
 	case <-done:
+		return nil
 	case <-time.After(d):
-		a.Log.Warn("background jobs still running at exit")
 	}
+	a.mu.Lock()
+	left := make([]string, 0, len(a.running))
+	for name := range a.running {
+		left = append(left, name)
+	}
+	a.mu.Unlock()
+	sort.Strings(left)
+	a.Log.Warn("background jobs still running at exit", "jobs", strings.Join(left, ", "))
+	return left
 }
 
 // FolderState is whether the shared library's index in use was built with
