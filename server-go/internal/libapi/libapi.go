@@ -81,6 +81,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	a.Providers.SharedReadCheck = s.sharedReadCheck
 	s.Reg.Users().Shared = s.sharedReading
 	kb.BucketFiles, kb.BucketText = bucketFiles{s}, bucketFiles{s}
+	s.wireLocalWrite()
 	kb.BucketWritable = func(id string) (bool, string) {
 		if d := s.Reg.BuiltDef(id); d != nil && d.Bucket != nil {
 			return s.bucketWritable(*d)
@@ -204,6 +205,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("POST /api/libraries/suggestions/full-disk-access", h(s.openFullDiskAccess))
 		mux.HandleFunc("POST /api/libraries/{id}/rebuild", manage(s.rebuild))
 		mux.HandleFunc("PUT /api/libraries/{id}/download", manage(s.setDownload))
+		mux.HandleFunc("PUT /api/libraries/{id}/write", manage(s.setWrite))
 		mux.HandleFunc("GET /api/libraries/{id}/skip", manage(s.skipGet))
 		mux.HandleFunc("PUT /api/libraries/{id}/skip", manage(s.skipPut))
 		mux.HandleFunc("GET /api/libraries/{id}/log", manage(s.libraryLog))

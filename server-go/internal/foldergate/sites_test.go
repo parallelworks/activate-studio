@@ -23,6 +23,32 @@ import (
 const whyLinkNumbers = "the Studio's own look at an item's identity and the inode numbers on its way, for a link that opens only where the person's account names the path itself (kb followAsPerson)"
 
 var noRequestSites = map[string]string{
+	// Libraries of a folder on this computer that the person writes in.
+	"folder kb/localfiles.go:localFiles.CreateText":      whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.Get":             whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.List":            whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.OpenText":        whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.SaveText":        whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.files":           whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.partsDir":        whyLocalWrite,
+	"root kb/localfiles.go:localFiles.files":             whyLocalWrite,
+	"root agentsmd/service.go:Service.Folder":            whyLocalWrite,
+	"folder libapi/localwrite.go:Service.alsoHeld":       whyLocalWrite + "; re-indexes the main library's folders a write elsewhere touched, as its own sync would",
+	"root libapi/localwrite.go:Service.alsoHeld":         whyLocalWrite,
+	"folder libapi/localwrite.go:Service.mainFollowed":   whyLocalWrite + "; names the main folder to find the libraries inside or around it",
+	"root libapi/localwrite.go:Service.mainFollowed":     whyLocalWrite,
+	"nocontext libapi/localwrite.go:Service.localLanded": whyLocalWrite + "; reads the library's record after a transfer landed in it",
+	"root libapi/localwrite.go:Service.localFollow":      whyLocalWrite,
+	"root libapi/localwrite.go:Service.localRoots":       whyRecord,
+	"root libapi/localwrite.go:Service.setWrite":         whyRecord,
+	"root libapi/localwrite.go:Service.wireLocalWrite":   whyRecord,
+	"folder kb/localfiles.go:localFiles.keep":            whyLocalWrite,
+	"folder libapi/localwrite.go:Service.localHolds":     "names the main folder only to refuse taking it away from a library of a folder on this computer; opens nothing",
+	"root libapi/localwrite.go:Service.localHolds":       whyRecord,
+	"folder libapi/localwrite.go:Service.overlaps":       "Add a library's check, as the rest of the check: names the main folder to say a folder is in it; opens nothing",
+	"root libapi/localwrite.go:Service.overlaps":         whyRecord,
+	"root libraries/localwrite.go:LocalWriteOffered":     whyRecord,
+	"root libraries/localwrite.go:Registry.writeChoice":  whyRecord,
 	// Marks.
 	"open app/seed.go:App.SeedKnowledgeBase":    "the Studio laying out its own empty library at start",
 	"open core/core.go:register":                "the Studio labeling its own personas at start",
@@ -203,7 +229,7 @@ var noRequestSites = map[string]string{
 	"folder kb/ops.go:Files.change":                            "every Files change asks reach(ctx) first",
 	"folder kb/ops.go:Files.DeleteDir":                         "asks reach(ctx) first",
 	"folder kb/ops.go:Files.linkOr":                            "every Files change asks reach(ctx) first",
-	"folder kb/ops.go:Files.moveCaches":                        "called by Move after reach(ctx)",
+	"folder kb/ops.go:Files.extractCache":                      "called by moveCaches, which Move calls after reach(ctx)",
 	"folder kb/overlay.go:Overlay.Adopt":                       "the labels' store, keyed by path; called by Tags, whose routes ask Require or are refused by the first line (piece 3)",
 	"folder kb/overlay.go:Overlay.atPaths":                     "the labels' store, keyed by path; called by Tags, whose routes ask Require or are refused by the first line (piece 3)",
 	"folder kb/overlay.go:Overlay.Get":                         "the labels' store, keyed by path; called by Tags, whose routes ask Require or are refused by the first line (piece 3)",
@@ -330,7 +356,7 @@ var noRequestSites = map[string]string{
 	"root libapi/build.go:builds.indexAlone":              whyBuild,
 	"root libapi/build.go:builds.indexSubtree":            whyBuild,
 	"root libapi/build.go:builds.paths":                   whyBuild,
-	"root libapi/build.go:builds.sync":                    whyBuild,
+	"root libapi/build.go:builds.syncIn":                  whyBuild,
 	"root libapi/build.go:Service.buildAdd":               whyBuild,
 	"root libapi/build.go:Service.buildCheck":             whyBuild,
 	"root libapi/build.go:sourceOf":                       whyBuild,
@@ -376,7 +402,11 @@ const (
 	whyRecord   = "copies, compares or shows the path in a library's record; opens nothing in the folder"
 	whyConfig   = "reads or writes the library settings (start, import check, export of the list); opens nothing in a folder"
 	whyBuild    = "builds, probes or copies a library's index as the Studio, for an administrator (Manages routes) or on the Studio's own schedule; no person's reading"
-	whyOwn      = "a person's own library (internal/userlibs), never the shared one"
+	// whyLocalWrite: a library of a folder on this computer that the person
+	// writes in (kb.LocalFiles), only on a Studio nobody signs in to, where
+	// the shared library follows no folder's permissions.
+	whyLocalWrite = "a library of a folder on this computer written by the one person of a Studio nobody signs in to (kb.LocalFiles, kb.LocalAllowed); never the shared library, which follows no permissions there"
+	whyOwn        = "a person's own library (internal/userlibs), never the shared one"
 )
 
 // noRequestMethods take a context first and reach the shared library with

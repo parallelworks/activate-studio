@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -132,6 +133,87 @@ func (p *Platform) FindCLI() (string, string) {
 	}
 	set(env, SourceNone)
 	return "", SourceNone
+}
+
+// UsualCLI is the pw FindCLI finds with no location chosen and no PW_CLI:
+// the first on the PATH, else in the usual folders; "" and SourceNone
+// where there is none.
+func (p *Platform) UsualCLI() (string, string) {
+	for _, d := range filepath.SplitList(p.Getenv("PATH")) {
+		if d != "" && runnableFile(filepath.Join(d, "pw")) {
+			return filepath.Join(d, "pw"), SourcePath
+		}
+	}
+	for _, d := range p.CommonCLIDirs() {
+		if runnableFile(filepath.Join(d, "pw")) {
+			return filepath.Join(d, "pw"), SourceCommon
+		}
+	}
+	return "", SourceNone
+}
+
+// FoundCLI is a pw where FindCLI looks, with each place it is found in.
+type FoundCLI struct {
+	Path  string
+	Where []string
+}
+
+// FoundCLIs is every pw in the places FindCLI looks, in its order: the
+// chosen location, each folder of the PATH, then the usual folders. A
+// file found in two places is listed once, with both.
+func (p *Platform) FoundCLIs() []FoundCLI {
+	var out []FoundCLI
+	at := map[string]int{}
+	add := func(f, where string) {
+		if i, ok := at[f]; ok {
+			if !slices.Contains(out[i].Where, where) {
+				out[i].Where = append(out[i].Where, where)
+			}
+			return
+		}
+		at[f] = len(out)
+		out = append(out, FoundCLI{Path: f, Where: []string{where}})
+	}
+	if c := p.ChosenCLI(); c != "" && runnableFile(c) {
+		add(c, SourceChosen)
+	}
+	for _, d := range filepath.SplitList(p.Getenv("PATH")) {
+		if f := filepath.Join(d, "pw"); d != "" && runnableFile(f) {
+			add(f, SourcePath)
+		}
+	}
+	for _, d := range p.CommonCLIDirs() {
+		if f := filepath.Join(d, "pw"); runnableFile(f) {
+			add(f, SourceCommon)
+		}
+	}
+	return out
+}
+
+// ChosenCLIGone is the location chosen in Settings where no program runs
+// there now, "" otherwise: FindCLI goes on to the next place, and Settings
+// says so, so the change is not made in silence.
+func (p *Platform) ChosenCLIGone() string {
+	if c := p.ChosenCLI(); c != "" && !runnableFile(c) {
+		return c
+	}
+	return ""
+}
+
+// ProbeCLI runs path --version, as Info runs the pw found, for a program
+// not chosen yet: its version, or why it is not taken, in a sentence.
+func (p *Platform) ProbeCLI(ctx context.Context, path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", errors.New("The location has to be a full path, such as /Users/me/bin/pw.")
+	}
+	if !runnableFile(path) {
+		return "", errors.New("There is no program at " + path + ", or it cannot be run.")
+	}
+	out, _ := p.ExecFile(ctx, path, []string{"--version"}, ExecOptions{Timeout: 8 * time.Second, Env: tokenEnv})
+	if v := versionRe.FindString(out); v != "" {
+		return v, nil
+	}
+	return "", errors.New(path + " did not answer --version as the pw CLI does, so it was not kept.")
 }
 
 // CLIFoundOnce is whether pw was found on this computer once since the

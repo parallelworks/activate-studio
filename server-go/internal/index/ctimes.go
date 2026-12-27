@@ -48,6 +48,9 @@ func LoadCtimes(state string) Ctimes {
 
 func (c Ctimes) Recorded() bool { return c.saved != nil && c.inos != nil }
 
+// Of is a folder's ctime and inode as last recorded, 0 where none is.
+func (c Ctimes) Of(rel string) (int64, uint64) { return c.saved[rel], c.inos[rel] }
+
 // Moved is whether a folder's ctime in the scan is newer than recorded, or
 // the folder at its path is another than the one recorded there.
 func (c Ctimes) Moved(sc Scan, rel string) bool {

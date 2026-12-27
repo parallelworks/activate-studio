@@ -404,11 +404,19 @@ Signed in and with an endpoint of the Studio's own, piko's model picker lists AC
 
 An endpoint added after piko is given to it with **Give it to piko** in **Settings**, **piko**, which leaves what answers your chats as it is, or says why piko cannot take it.
 
+### Choose which pw is used
+
+**Settings**, **piko** and **Settings**, **Accounts** show the **Program** piko runs from: its path, versions, and how it was found. **Change…** lists each pw on this computer, or takes the full path of another of any name, such as a development build. The Studio runs it first, and says why if it refuses it.
+
+**Use the usual one** goes back to the first pw on your PATH or in the usual folders. Where `PW_CLI` names the program, it is changed where the Studio starts.
+
+A running piko keeps its program until it starts again. The Studio's own start again once idle; piko for your sign-in, shared with your terminal, starts again with **Start it again**. **Update** never replaces a development build.
+
 ### A model's context size
 
 **Settings**, **piko** lists each model of your endpoint with its context size: how much of a chat piko keeps before it compacts it. A llama.cpp server's size is the one it was started with. Where the endpoint reports none, it says piko uses 128k. **Set size** gives the real one, and a new chat has it.
 
-A size you set wins over the endpoint's; one in piko's own file stays as you put it. Set no more than the model takes: a chat that outgrows it is refused by the endpoint, and piko may then go on without its tools.
+A size you set wins over the endpoint's; one in piko's own file stays as you put it. Where piko's file has settings for a model the endpoint does not list, it says so. Set no more than the model takes: a chat that outgrows it is refused by the endpoint, and piko may then go on without its tools.
 
 ### Permissions
 
@@ -706,6 +714,15 @@ The folder is checked as soon as you choose it, as you.
 - **Name** is the library's name, the folder's to begin with.
 - **Index depth** says how much of each file is indexed; see [Indexing](#view=help:indexing).
 - **Who sees it** is **Only me** or **Shared**, for a folder you own.
+- **Access**, for a folder on this computer, is **Read and write** or **Read only**, as below.
+
+### A folder on this computer
+
+On your own computer, a folder you add can be changed in the Studio. **Read and write** is chosen to begin with where the Studio's account may write there. Uploads, new folders, renames, moves, deletes and edits then work as in the main library, and the index follows each change.
+
+A folder the Studio's account cannot write, or one where an app keeps its own data, such as Mail, is **Read only**, with the reason.
+
+A folder that is in a library already, such as the main one, says so before you press **Index**, with **Open in** to go to it there.
 
 ### An index that is already built
 
@@ -755,6 +772,10 @@ What the platform lets you do in that bucket, done with your own ACTIVATE sign-i
 ## Your libraries in Settings
 
 **Settings**, **Indexing**, **Libraries** shows each library as a card: what you may do in it, its state and counts, its folder and index, and the button that keeps its index current, such as **Update index**, **Rebuild** or **List again**.
+
+### Read only or Read and write
+
+On your own computer, the card of a folder you added has **Access**: **Read only** or **Read and write**. It is saved as soon as you choose. A library added before this was offered stays **Read only** until you change it here.
 
 ### Rename a library
 

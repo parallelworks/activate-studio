@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -462,5 +463,28 @@ func TestTheSizesRoute(t *testing.T) {
 	}
 	if code, out := put(`{"model":"writer","tokens":-3}`, false); code != http.StatusUnprocessableEntity {
 		t.Errorf("negative: %d %v", code, out)
+	}
+}
+
+// Every model an entry's modelOverrides names is given, whatever it sets,
+// so Settings can say one the endpoint does not list.
+func TestAnEntrySaysEveryModelItsFileNames(t *testing.T) {
+	b := newSizeBed(t, gw, nil)
+	list := map[string]any{"lab": map[string]any{
+		"url":            "http://127.0.0.1:9/v1",
+		"models":         []any{map[string]any{"id": "coder"}},
+		"modelOverrides": map[string]any{"coder": map[string]any{"contextWindow": 32_768}, "granite-3b": map[string]any{"name": "Granite"}},
+	}}
+	d, _ := json.Marshal(list)
+	os.MkdirAll(filepath.Dir(b.m.ListFile()), 0o700)
+	if err := os.WriteFile(b.m.ListFile(), d, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	es, err := b.m.Endpoints()
+	if err != nil || len(es) != 1 {
+		t.Fatalf("%v %v", es, err)
+	}
+	if got := es[0].Overrides; len(got) != 2 || got[0] != "coder" || got[1] != "granite-3b" {
+		t.Fatalf("overrides: %v", got)
 	}
 }

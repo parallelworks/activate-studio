@@ -69,7 +69,7 @@ func (f *Files) takeName(tmp, dst string) (left bool, err error) {
 	if _, err := os.Lstat(dst); err == nil {
 		return false, taken
 	}
-	return false, f.rename(tmp, dst)
+	return false, f.renameHere(tmp, dst)
 }
 
 // sameFile is whether a and b are one file.
@@ -91,7 +91,8 @@ func (f *Files) copyWhole(src, dst string) error {
 	record := ""
 	if f.Roots.IndexBase != "" {
 		dir := filepath.Join(f.Roots.IndexBase, "copies")
-		b, _ := json.Marshal(map[string]string{"path": tmp})
+		// The library's folder too, which a start checks the copy is in.
+		b, _ := json.Marshal(map[string]string{"path": tmp, "root": f.Roots.KBRoot})
 		if os.MkdirAll(dir, 0o700) == nil && os.WriteFile(filepath.Join(dir, name+".json"), b, 0o600) == nil {
 			record = filepath.Join(dir, name+".json")
 		}
@@ -139,7 +140,8 @@ func asTheCopy(err error, tmp, dst string) error {
 }
 
 // clearCopies removes the copies a stop cut off, as INDEX_BASE/copies
-// keeps them: only a name of staging.Copy's in the main library.
+// keeps them: only a name of staging.Copy's, in the main library or in
+// the folder of a library built here that its record names.
 func (m *Module) clearCopies() {
 	dir := filepath.Join(m.Roots.IndexBase, "copies")
 	names, _ := os.ReadDir(dir)
@@ -147,17 +149,36 @@ func (m *Module) clearCopies() {
 		f := filepath.Join(dir, e.Name())
 		var l struct {
 			Path string `json:"path"`
+			Root string `json:"root"`
 		}
 		raw, err := os.ReadFile(f)
 		if err != nil || json.Unmarshal(raw, &l) != nil || filepath.Base(l.Path)+".json" != e.Name() {
 			continue
 		}
-		rel, err := filepath.Rel(m.Roots.KBRoot, l.Path)
+		root := m.Roots.KBRoot
+		if l.Root != "" && filepath.Clean(l.Root) != filepath.Clean(root) {
+			known := false
+			roots := hooks().Roots
+			if roots != nil {
+				for _, r := range roots() {
+					known = known || filepath.Clean(r) == filepath.Clean(l.Root)
+				}
+			}
+			if !known {
+				if roots != nil {
+					// A library gone since: its record goes, what it names stays.
+					os.Remove(f)
+				}
+				continue
+			}
+			root = l.Root
+		}
+		rel, err := filepath.Rel(root, l.Path)
 		if _, open := copying.Load(l.Path); open {
 			continue
 		}
 		if err == nil && !strings.HasPrefix(rel, "..") && strings.HasPrefix(filepath.Base(l.Path), staging.Copy) {
-			if err := reach.Change(m.Roots.KBRoot, l.Path, os.RemoveAll); err != nil && !os.IsNotExist(err) {
+			if err := reach.Change(root, l.Path, os.RemoveAll); err != nil && !os.IsNotExist(err) {
 				m.A.Log.Warn("files: a copy a stop cut off could not be removed", "path", rel, "err", err.Error())
 				continue
 			}

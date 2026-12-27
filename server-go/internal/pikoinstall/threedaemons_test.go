@@ -90,6 +90,9 @@ func (s *fakeSource) start(c *fakeClient) (*jsonv.Object, error) {
 	return jsonv.NewObject(), nil
 }
 
+// Busy: these stand-ins say busy only by their turns.
+func (s *fakeSource) Busy(context.Context, pwcode.Client) bool { return false }
+
 func (s *fakeSource) EnsureDaemon(context.Context) (*jsonv.Object, error) { return s.start(s.account) }
 func (s *fakeSource) EnsureOwn(context.Context) (*jsonv.Object, error)    { return s.start(s.own) }
 func (s *fakeSource) EnsureEndpoint(context.Context) (*jsonv.Object, error) {

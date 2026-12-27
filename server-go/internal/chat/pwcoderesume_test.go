@@ -3,6 +3,7 @@
 package chat
 
 import (
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"io/fs"
 	"net/http"
 	"os"
@@ -84,18 +85,22 @@ func TestAnEndpointChatIsListedWithTheEndpointDaemonsResumeCommand(t *testing.T)
 }
 
 // pw is named bare where every new terminal finds it, and by its path
-// elsewhere.
+// elsewhere: a pw chosen in Settings, or set by PW_CLI, always by its
+// path, as a terminal may find another pw first.
 func TestPWIsNamedByItsPathWhereANewTerminalDoesNotLook(t *testing.T) {
-	for cli, want := range map[string]string{
-		"":                       "pw",
-		"/usr/local/bin/pw":      "pw",
-		"/usr/bin/pw":            "pw",
-		"/home/me/.local/bin/pw": "/home/me/.local/bin/pw",
-		"/opt/my tools/pw":       "'/opt/my tools/pw'",
-		"/usr/local/bin/pw-8.6":  "/usr/local/bin/pw-8.6",
+	for _, c := range []struct{ cli, source, want string }{
+		{"", platform.SourceNone, "pw"},
+		{"/usr/local/bin/pw", platform.SourcePath, "pw"},
+		{"/usr/bin/pw", platform.SourcePath, "pw"},
+		{"/usr/local/bin/pw", platform.SourceCommon, "/usr/local/bin/pw"},
+		{"/usr/local/bin/pw", platform.SourceChosen, "/usr/local/bin/pw"},
+		{"/usr/bin/pw", platform.SourceEnv, "/usr/bin/pw"},
+		{"/home/me/.local/bin/pw", platform.SourcePath, "/home/me/.local/bin/pw"},
+		{"/opt/my tools/pw", platform.SourceChosen, "'/opt/my tools/pw'"},
+		{"/usr/local/bin/pw-8.6", platform.SourcePath, "/usr/local/bin/pw-8.6"},
 	} {
-		if got := pwWord(cli); got != want {
-			t.Errorf("pwWord(%q) = %q, want %q", cli, got, want)
+		if got := pwWord(c.cli, c.source); got != c.want {
+			t.Errorf("pwWord(%q, %s) = %q, want %q", c.cli, c.source, got, c.want)
 		}
 	}
 }

@@ -96,7 +96,8 @@ func New(a *app.App) *Module {
 	m.Previews = &Previews{Roots: roots}
 	m.Links, m.Audit = links.New(roots.IndexBase), links.NewAudit(roots.IndexBase)
 	m.Links.Warn = func(msg string, args ...any) { a.Log.Warn(msg, args...) }
-	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: ix, Links: m.Links, FoldersOn: a.FolderGateOn}
+	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: followingIndexer{ix}, Links: m.Links, FoldersOn: a.FolderGateOn}
+	LocalFiles = localFiles{m}
 	m.lookups()
 	runner := a.Gufi
 	if runner == nil {

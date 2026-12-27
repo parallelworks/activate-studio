@@ -217,8 +217,12 @@ func TestCLIPathRoute(t *testing.T) {
 	if st, body, _ = s.do("PUT", "/api/access/cli/path", map[string]any{"path": other}); st != 400 || body["error"] != other+" did not answer --version as the pw CLI does, so it was not kept." {
 		t.Fatal(st, body)
 	}
-	if s.p.ChosenCLI() != "" {
-		t.Fatal("a refused program is not kept, and the earlier choice is forgotten as in Node")
+	// A refused program is not kept, and the choice made before it stays.
+	if s.p.ChosenCLI() != cli {
+		t.Fatalf("the earlier choice went: %q", s.p.ChosenCLI())
+	}
+	if _, body, _ := s.do("GET", "/api/access?fresh=1", nil); body["cli"].(map[string]any)["path"] != cli {
+		t.Fatal(body["cli"])
 	}
 	_, _, raw = s.do("PUT", "/api/access/cli/path", map[string]any{"path": nil})
 	if raw != `{"cli":{"available":true,"version":"v7.1.0","path":"`+onPath+`","source":"path"}}` {

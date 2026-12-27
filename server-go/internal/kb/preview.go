@@ -112,7 +112,19 @@ func (p *Previews) pageDir(lib, rel string) string {
 // PreviewPaths are the cached renderings of a file in the main library, so
 // a move can carry them: its PDF and its page images.
 func (p *Previews) PreviewPaths(rel string) (file, pages string) {
-	return p.pdfOut("", rel), p.pageDir("", rel)
+	return p.PreviewPathsIn("", rel)
+}
+
+// PreviewPathsIn is PreviewPaths in the library lib (its StateKey, "" the
+// main library).
+func (p *Previews) PreviewPathsIn(lib, rel string) (file, pages string) {
+	return p.pdfOut(lib, rel), p.pageDir(lib, rel)
+}
+
+// RemovePreviewIn is RemovePreview in the library lib.
+func (p *Previews) RemovePreviewIn(lib, rel string) {
+	os.Remove(p.pdfOut(lib, rel))
+	os.RemoveAll(p.pageDir(lib, rel))
 }
 
 // RemovePreview drops the cached renderings of a file in the main library.

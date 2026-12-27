@@ -299,6 +299,11 @@ type Def struct {
 	ReadThrough *ReadThrough `json:"readThrough,omitempty"`
 	CopyOf      *CopyOf      `json:"copyOf,omitempty"`
 	Bucket      *BucketOf    `json:"bucket,omitempty"`
+	// Write: the person chose Read and write for a library built here of a
+	// folder on this computer (WriteChoice). It counts only where that
+	// choice is offered; anywhere else, and with sign-in on, it is read
+	// only whatever this says. An older Studio ignores it.
+	Write bool `json:"write,omitempty"`
 	// Owner is the person whose bucket library it is, on a Studio where
 	// people sign in (owned.go); "" for the Studio's own. It comes from the
 	// folder the definition is in, never from the definition.
@@ -355,6 +360,11 @@ type Library struct {
 	Bucket *BucketOf
 	// Owner is the person whose own bucket library it is (Def.Owner).
 	Owner string
+	// WriteChoice is set for a library built here of a folder on this
+	// computer on a Studio nobody signs in to; Local is that it is written
+	// here now (kb.LocalFiles).
+	WriteChoice *WriteChoice
+	Local       bool
 	// Space: written as the viewer (their own space, or a folder shared
 	// with them for writing).
 	Space bool
@@ -455,6 +465,10 @@ type PublicLibrary struct {
 	// permissions (foldergate.PagesWhy): what each page part closed to the
 	// viewer says before anything is tried, by part.
 	ClosedWhy map[string]string `json:"closedWhy,omitempty"`
+	// WriteChoice: a library built here of a folder on this computer, on a
+	// Studio nobody signs in to, which may be made Read and write (or is),
+	// and why it cannot be where it cannot.
+	WriteChoice *WriteChoice `json:"writeChoice,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -472,7 +486,7 @@ func Public(l Library) PublicLibrary {
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
 		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,
-		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase}
+		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.

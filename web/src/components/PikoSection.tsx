@@ -10,6 +10,7 @@ import { PikoGiveEndpoint } from './PikoGiveEndpoint'
 import { PikoPermissions } from './PikoPermissions'
 import { PikoLinks, PikoNextStep } from './PikoSetup'
 import { PikoUpdateLine } from './PikoUpdate'
+import { PwProgram } from './PwProgram'
 
 /** The folder a pw is in, as the line says it. */
 const folderOf = (p: string) => p.replace(/\/[^/]*$/, '') || '/'
@@ -127,6 +128,8 @@ export function PikoSection({ startMode = '', onStartMode = () => {}, locked }: 
   locked?: string
 } = {}) {
   const { offer, progress, update, stop } = usePikoUpdate(true)
+  // Another pw chosen: the offer, its update and its path line are read again.
+  const pikoMoved = () => window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT))
   const [asking, setAsking] = useState(false)
   const [removed, setRemoved] = useState<PikoRemoved | null>(null)
   // What Remove took is said until piko is here again: gone from the offer,
@@ -175,9 +178,11 @@ export function PikoSection({ startMode = '', onStartMode = () => {}, locked }: 
       )}
       {pw ? (
         <>
-          <p data-testid="piko-installed">
-            pw {pw.version || '(its version could not be read)'}{pw.pikoVersion ? `, with piko ${pikoSaid(pw.pikoVersion)}` : ''}, at <code>{pw.path}</code>{offer.ours ? ', installed by the Studio' : ''}.
-          </p>
+          <PwProgram ours={!!offer.ours} onChanged={pikoMoved} fallback={
+            <p data-testid="piko-installed">
+              pw {pw.version || '(its version could not be read)'}{pw.pikoVersion ? `, with piko ${pikoSaid(pw.pikoVersion)}` : ''}, at <code>{pw.path}</code>{offer.ours ? ', installed by the Studio' : ''}.
+            </p>
+          } />
           <PikoUpdateLine offer={offer} progress={progress} update={update} stop={stop} />
           <PathState offer={offer} />
           <ChatsKept />
@@ -186,6 +191,7 @@ export function PikoSection({ startMode = '', onStartMode = () => {}, locked }: 
       ) : (
         <>
           <p>piko is not on this computer.{offer.reason ? ` ${offer.reason}` : ''}</p>
+          <PwProgram onlyIfSaid onChanged={pikoMoved} />
           <PikoNextStep offer={offer} size="md" />
         </>
       )}
