@@ -1061,14 +1061,9 @@ func (m *Module) writeMachine(w http.ResponseWriter, r *http.Request, l *convers
 		}
 		return reqbody.OK(w, codesessions.ClaudeCodeShown(r, mach))
 	}
-	name := l.MachineName
-	var st any
-	if h, err := m.pwcodeHereCached(r.Context(), r); err == nil && h != nil {
-		st = h.status
-		if name == "" {
-			name = h.hostname
-		}
-	}
+	// Its limits from the daemon the chat runs in (pwcodeownlimits.go).
+	st, host := m.ownStatus(r, l.Endpoint != "")
+	name := firstNonEmpty(l.MachineName, host)
 	if name == "" {
 		name, _ = os.Hostname()
 	}
