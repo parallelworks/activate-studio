@@ -65,8 +65,20 @@ export const OWN_AGAIN_MS = 3_000
 export const OWN_TRIES = 6
 /** How often the Studio's own machine is read while piko there is not
  *  answering: the Studio answers that at once, and asks piko again itself
- *  every 10 s behind such a read. */
+ *  every 10 s behind such a read. While piko answers it is asked afresh as
+ *  often, since the Studio holds that it answers for a minute: a piko that
+ *  stops answering is said within that. */
 export const QUIET_AGAIN_MS = 10_000
+/** How recent an answer that piko answers lets a first message's Send go
+ *  at once, asking nothing: the row asks every QUIET_AGAIN_MS while shown,
+ *  and the Studio may take 5 s over it where piko has just stopped. */
+export const SEND_FRESH_MS = 15_000
+/** How long a first message's Send waits for its ask of piko: past it, the
+ *  Send goes as where the Studio does not answer the ask. An answering piko
+ *  answers in milliseconds, one just started in under a second; a piko that
+ *  has just stopped is known as such once the Studio's own wait for it ends,
+ *  in 5 s, so this is a little longer: a shorter one would send into it. */
+export const SEND_ASK_MS = 6_000
 
 /** piko on the Studio's own machine is not answering now. */
 export const ownQuiet = (d: { machines: { id: string; notAnswering?: boolean }[] }) => !!d.machines.find(isOwn)?.notAnswering
@@ -102,7 +114,12 @@ export interface StartRead {
   /** Asks afresh whether piko on this computer answers (a Send), and takes
    *  what the Studio says: null where it did not answer. */
   askNow: () => Promise<StartListing | null>
+  /** The Studio's last answer of this computer: when it came, and whether
+   *  it said piko answers. */
+  heard: () => Heard
 }
+
+export interface Heard { at: number; answers: boolean }
 
 const startUrl = (persona: string | null, own: boolean, check = false) => {
   const q = new URLSearchParams()
@@ -122,7 +139,9 @@ export function useStartListing(persona: string | null): StartRead {
   const [remote, setRemote] = useState<RemoteState>({ state: 'loading' })
   const [tries, setTries] = useState(0)
   const askRef = useRef<() => Promise<StartListing | null>>(async () => null)
+  const heardRef = useRef<Heard>({ at: 0, answers: false })
   useEffect(() => {
+    const hear = (d: StartListing) => { heardRef.current = { at: Date.now(), answers: d.available && !startStalled(d) } }
     // offered: what the listing shown says of piko being offered.
     let gone = false, at = 0, whole = false, offered = true
     // The Studio's own machine, read again while it names no limits, a few
@@ -130,8 +149,11 @@ export function useStartListing(persona: string | null): StartRead {
     // asks nothing of piko itself.
     let asked = 0
     let again: ReturnType<typeof setTimeout> | undefined
-    const later = (ms: number) => {
+    // watch: the next read asks afresh whether piko answers.
+    let watch = false
+    const later = (ms: number, fresh = false) => {
       if (gone || again) return
+      watch = fresh
       again = setTimeout(askOwn, ms)
     }
     // Each answer of the Studio's own machine: where piko was not offered
@@ -149,19 +171,27 @@ export function useStartListing(persona: string | null): StartRead {
     }
     const soon = (d?: StartListing) => {
       if (d && (ownQuiet(d) || startStalled(d))) return later(QUIET_AGAIN_MS)
-      if ((d && !limitsUnread(d)) || gone || again || asked >= OWN_TRIES) return
-      asked++
-      later(OWN_AGAIN_MS)
+      if ((!d || limitsUnread(d)) && !gone && !again && asked < OWN_TRIES) {
+        asked++
+        return later(OWN_AGAIN_MS)
+      }
+      // piko answers: asked afresh now and then all the same, so the row
+      // learns by itself that it stopped (the Studio holds an answer of
+      // piko's for a minute, and the chat bar asks only once it knows).
+      if (d?.available) later(QUIET_AGAIN_MS, true)
     }
     // While piko there is not answering, each read asks afresh: the
     // Studio's mark of a silent piko answers it at once.
     let quiet = false
     const askOwn = () => {
       again = undefined
-      fetch(startUrl(persona, true, quiet))
+      // A hidden page asks nothing; it reads again once shown (back).
+      if (watch && document.hidden) return later(QUIET_AGAIN_MS, true)
+      fetch(startUrl(persona, true, quiet || watch))
         .then(r => (r.ok ? r.json() as Promise<StartListing> : null))
         .then(d => {
           if (gone || !d) return
+          hear(d)
           quiet = ownQuiet(d) || startStalled(d)
           took(d)
           soon(d)
@@ -171,6 +201,7 @@ export function useStartListing(persona: string | null): StartRead {
     askRef.current = async () => {
       const d = await fetch(startUrl(persona, true, true)).then(r => (r.ok ? r.json() as Promise<StartListing> : null)).catch(() => null)
       if (gone || !d) return d
+      hear(d)
       quiet = ownQuiet(d) || startStalled(d)
       took(d)
       return d
@@ -182,6 +213,7 @@ export function useStartListing(persona: string | null): StartRead {
           .then(r => (r.ok ? r.json() as Promise<StartListing> : null))
           .then(d => {
             if (gone || !d || whole) return
+            hear(d)
             quiet = ownQuiet(d) || startStalled(d)
             offered = d.available
             setListing(d)
@@ -197,6 +229,7 @@ export function useStartListing(persona: string | null): StartRead {
         .then(d => {
           if (gone) return
           whole = true
+          hear(d)
           quiet = ownQuiet(d) || startStalled(d)
           offered = d.available
           setListing(d)
@@ -223,7 +256,8 @@ export function useStartListing(persona: string | null): StartRead {
   }, [persona, tries])
   const retry = useCallback(() => { setRemote({ state: 'loading' }); setTries(n => n + 1) }, [])
   const askNow = useCallback(() => askRef.current(), [])
-  return { listing, remote, retry, askNow }
+  const heard = useCallback(() => heardRef.current, [])
+  return { listing, remote, retry, askNow, heard }
 }
 
 /** What the machine menu says of the person's other machines, after the
@@ -276,7 +310,10 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   const { listing, remote } = read
   // The Studio's own assistant has a model to answer with.
   const studioCan = (models?.length ?? 0) > 0
-  useSendWhenAnswering(startStalled(listing), read.askNow, conversationId)
+  // A first message asks piko afresh before it goes, piko answering or
+  // not as the listing last said: the Studio may hold an answer of piko's
+  // that is no longer so.
+  useSendWhenAnswering(!!listing && (listing.available || startStalled(listing)), startStalled(listing), read.askNow, read.heard, conversationId)
   const start = useSyncExternalStore(onStart, () => startOf(conversationId))
   // What Check again found since the listing was read, by machine id.
   const [checked, setChecked] = useState<Record<string, SignIn>>({})
@@ -457,45 +494,93 @@ const newComposer = (el: EventTarget | null) => {
 }
 const sendButtonOf = (composer: Element) => composer.querySelector<HTMLButtonElement>('button[aria-label^="Send"]')
 
+/** Puts text in a composer's box as typing would, so the composer's own
+ *  state takes it. */
+function setBox(box: HTMLTextAreaElement, text: string): void {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text)
+  box.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
 /**
- * While piko on this computer is not answering yet, a first message waits
- * in the box: its Send (the button or Enter) is taken here first, and asks
- * afresh whether piko answers (the Studio's mark of a silent piko answers
- * that at once). piko answering, the same Send goes on; else nothing is
- * sent, the words stay, and the row says why. The page changes nothing
- * else by itself.
+ * A first message's Send (the button or Enter) goes at once where the
+ * Studio said within SEND_FRESH_MS that piko on this computer answers, as
+ * before. Else (piko said not to answer, or nothing heard of it lately, as
+ * after the page was hidden) the Send is taken here first and asks afresh,
+ * waiting at most SEND_ASK_MS. Where piko does not answer (stalled), or the
+ * Studio did not answer the ask and piko was said not to answer, nothing is
+ * sent and the words stay in the box; the row says why. Otherwise (piko
+ * answers, or the Studio gives another reason, which the chat then says)
+ * the same Send goes on.
  *
  * The Send goes on only as it was pressed: this chat's target still shown
  * (Studio chosen under What answers, or another chat opened, takes it
- * away), its composer still in the page, and the same words in the box.
- * Else nothing is sent, and the words stay. The listing becoming
- * available ends the listeners, not a Send under way.
+ * away), its composer still in the page, and its words still first in the
+ * box. What was typed after them while the ask was out stays in the box as
+ * text of its own: after the words that went, or, where they stay, on a
+ * line below them. The listing becoming available ends the listeners, not
+ * a Send under way.
  */
-function useSendWhenAnswering(on: boolean, askNow: () => Promise<StartListing | null>, chat: string | null): void {
+function useSendWhenAnswering(on: boolean, stalled: boolean, askNow: () => Promise<StartListing | null>, heard: () => Heard, chat: string | null): void {
+  const stalledNow = useRef(stalled)
+  stalledNow.current = stalled
   const shown = useRef(false)
-  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
+  useLayoutEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
   const chatNow = useRef(chat)
   chatNow.current = chat
-  useEffect(() => {
+  // On as the row that says piko does not answer is committed, before the
+  // page is painted: a Send pressed as soon as the row shows is taken here,
+  // never the plain way.
+  useLayoutEffect(() => {
     if (!on) return
     let asking = false, passing = false
+    // piko said to answer a moment ago: the Send goes as it is.
+    const answersNow = () => {
+      const h = heard()
+      return h.answers && !stalledNow.current && Date.now() - h.at < SEND_FRESH_MS
+    }
     const take = (e: Event, composer: Element) => {
+      if (!asking && answersNow()) return
       e.preventDefault()
       e.stopPropagation()
       if (asking) return
       asking = true
       const box = () => composer.querySelector('textarea')
-      const words = box()?.value
+      const words = box()?.value ?? ''
       const pressedIn = chatNow.current
-      void askNow().then(d => {
+      const silentThen = stalledNow.current
+      let timer = 0
+      const late = new Promise<null>(r => { timer = window.setTimeout(() => r(null), SEND_ASK_MS) })
+      void Promise.race([askNow(), late]).then(d => {
+        window.clearTimeout(timer)
         asking = false
-        if (!d?.available) return
-        if (!shown.current || chatNow.current !== pressedIn || !composer.isConnected || box()?.value !== words) return
-        // piko answers: the person's Send goes on, once.
+        const b = box()
+        const now = b?.value ?? ''
+        // What was typed after the words while the ask was out.
+        const after = now !== words && now.startsWith(words) ? now.slice(words.length) : ''
+        if (d ? startStalled(d) : silentThen) {
+          // The words stay; what came after them goes on a line of its own.
+          if (b && after && !after.startsWith('\n')) setBox(b, `${words}\n${after}`)
+          return
+        }
+        if (!shown.current || chatNow.current !== pressedIn || !composer.isConnected || !b || (now !== words && !after)) return
+        // The person's Send goes on, once, with the words pressed; what was
+        // typed after them stays in the box.
         const button = sendButtonOf(composer)
         if (!button) return
+        if (after) setBox(b, words)
         passing = true
         try { button.click() } finally { passing = false }
+        if (!after) return
+        // Back once the composer has emptied its box for the words sent, as
+        // if typed then; where it keeps them, on a line below.
+        let tries = 0
+        const put = () => {
+          const left = composer.isConnected ? box() : null
+          if (!left) return
+          if (left.value === words && ++tries < 20) { window.setTimeout(put, 10); return }
+          setBox(left, left.value ? `${left.value}\n${after.replace(/^\n+/, '')}` : after)
+        }
+        put()
       })
     }
     const onKey = (e: KeyboardEvent) => {
@@ -515,7 +600,7 @@ function useSendWhenAnswering(on: boolean, askNow: () => Promise<StartListing | 
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('click', onClick, true)
     }
-  }, [on, askNow])
+  }, [on, askNow, heard])
 }
 
 /** The place over the open chat's composer, as a portal's host: the package
