@@ -56,6 +56,13 @@ func (m *Module) destIn(r *http.Request, p place, raw string) (string, error) {
 		}
 		return rest, nil
 	}
+	if p.lib.Primary {
+		// A Read only library named as the destination: refused, not made
+		// as a folder of the main library.
+		if _, err := m.readOnlyAt(r, t, true); err != nil {
+			return "", err
+		}
+	}
 	return raw, nil
 }
 

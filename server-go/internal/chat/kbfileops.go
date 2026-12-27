@@ -224,6 +224,9 @@ func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx Tool
 	if p.space {
 		return m.moveInSpace(r, tctx, p, paths, name, rawDest, hasDest)
 	}
+	if err := p.onMain(); err != nil {
+		return nil, err
+	}
 	files := kb.Default.Files
 	parent := path.Dir(paths[0])
 	if parent == "." {
@@ -332,6 +335,9 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 	dest := folderArg(rawDest)
 	if p.space {
 		return m.copyInSpace(r, tctx, p, paths, dest)
+	}
+	if err := p.onMain(); err != nil {
+		return nil, err
 	}
 	if err := m.ensureFolder(r, dest); err != nil {
 		return nil, err

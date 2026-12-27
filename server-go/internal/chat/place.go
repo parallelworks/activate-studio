@@ -107,10 +107,21 @@ func (p place) writable() error {
 // library: writable, or the main library where they may only add to it
 // (kb.RequireAddable); a copy writes over nothing.
 func (p place) addable() error {
-	if p.space {
+	if p.space || !p.lib.Primary {
 		return p.writable()
 	}
 	return mainLibraryAddable(p.r)
+}
+
+// onMain refuses, with writable's reason, an action on the main library's
+// folder for a place that is another library the Studio does not write
+// through (a Read only folder library): a tool that forgot to ask
+// writable or addable fails here, and nothing lands in the main library.
+func (p place) onMain() error {
+	if !p.space && !p.lib.Primary {
+		return p.writable()
+	}
+	return nil
 }
 
 // check refuses a path that leaves the library or names a hidden or
@@ -189,6 +200,9 @@ func (p place) exists(rel string) bool {
 
 // write puts data at rel whole, making its folder.
 func (p place) write(rel string, data []byte) error {
+	if err := p.onMain(); err != nil {
+		return err
+	}
 	if !p.space {
 		abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
 		if err != nil {
@@ -217,6 +231,9 @@ func (p place) writeNew(rel string, data []byte) error {
 	if p.space {
 		return p.write(rel, data)
 	}
+	if err := p.onMain(); err != nil {
+		return err
+	}
 	abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
 	if err != nil {
 		return err
@@ -231,6 +248,9 @@ func (p place) writeNew(rel string, data []byte) error {
 // mkdirs makes dir and the folders above it in a space; an error from a
 // folder already there is not one.
 func (p place) mkdirs(dir string) error {
+	if err := p.onMain(); err != nil {
+		return err
+	}
 	if dir == "" {
 		return nil
 	}
@@ -253,6 +273,9 @@ func (p place) mkdirs(dir string) error {
 func (p place) reindex(ctx context.Context, rels ...string) int64 {
 	if p.space {
 		kb.FilesOf(p.lib).Changed(p.r, p.lib, rels)
+		return 0
+	}
+	if p.onMain() != nil {
 		return 0
 	}
 	var ms int64

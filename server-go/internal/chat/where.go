@@ -162,7 +162,35 @@ func (m *Module) namedPlace(r *http.Request, libArg, rel string) (p place, rest 
 	if q, rest, ok := m.splitNamed(r, rel); ok {
 		return q, rest, true, nil
 	}
+	if q, err := m.readOnlyAt(r, rel, false); err != nil {
+		return q, rel, true, err
+	}
 	return place{}, rel, false, nil
+}
+
+// readOnlyAt is the refusal for a change whose path starts with the name
+// or id of a library the person may only read, where libraryNameAt does
+// not take that name (a Read only folder library on a Studio one person
+// uses), so the change would otherwise make a folder of that name in the
+// main library. A folder of that name at the main library's top is that
+// folder, as before: nil. whole says rel is a folder (a destination), so
+// the name alone counts; a file's path needs a part after it.
+func (m *Module) readOnlyAt(r *http.Request, rel string, whole bool) (place, error) {
+	first, rest, _ := strings.Cut(strings.Trim(rel, "/"), "/")
+	if first == "" || rest == "" && !whole {
+		return place{}, nil
+	}
+	if _, taken := m.libraryNameAt(r, first); taken {
+		return place{}, nil
+	}
+	q, ok := m.placeNamed(r, first)
+	if !ok || q.lib.Primary || m.mainPlace(r).folderAt(first) {
+		return place{}, nil
+	}
+	if err := q.writable(); err != nil {
+		return q, err
+	}
+	return place{}, nil
 }
 
 /* ---- the chat's context ---- */
