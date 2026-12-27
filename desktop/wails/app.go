@@ -574,10 +574,46 @@ func (a *App) followTo(port int, hash string) {
 	if ready {
 		a.moved = nil
 	}
+	starts := a.starts
 	a.mu.Unlock()
 	if ready {
 		a.showStudio(hash)
+		return
 	}
+	go a.whileMoving(port, starts)
+}
+
+// moveLimit is how long a move waits for the next server, as the page's
+// own wait (ServerSection.tsx, waitForAddress).
+var moveLimit = 90 * time.Second
+
+// whileMoving shows the stop of a server moving to port as a Restart's
+// stop is shown (whileStopping): Settings, General, Port saves the port and
+// the server stops and exits to be started again on it, which can take
+// many seconds while what it was saving is stored. The stop is over once
+// the next server has started (starts went up) or the supervisor is at
+// port already; one that has not after moveLimit is said to have failed.
+func (a *App) whileMoving(port, starts int) {
+	moved := func() bool {
+		a.mu.Lock()
+		n := a.starts
+		a.mu.Unlock()
+		return n != starts || a.sup.Port() == port
+	}
+	until := time.Now().Add(moveLimit)
+	a.whileStopping(stopRestart, func() {
+		for !moved() && time.Now().Before(until) {
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	if moved() {
+		return
+	}
+	a.mu.Lock()
+	if a.starts == starts && a.state.Phase == "stopping" {
+		a.state = ShellState{Phase: "failed", Message: fmt.Sprintf("ACTIVATE Studio did not restart on port %d.", port)}
+	}
+	a.mu.Unlock()
 }
 
 // studioOrigin is the origin the Studio's pages are shown from: the

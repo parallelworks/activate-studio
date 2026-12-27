@@ -50,14 +50,23 @@ export function leaveUnsaved(then: () => void, paths?: string[]): void {
   h.ask(then)
 }
 
+/** The event that brings the Library, with the text not saved, to the
+ *  front (App): sent where the person keeps editing after leavePage asked
+ *  from another page, such as Settings. */
+export const SHOW_UNSAVED = 'ade-show-unsaved'
+
 /** Before something that takes the page away (a restart, a reload, another
  *  address, a sign-in): true at once when nothing is unsaved, else asks and
  *  is true once the text is saved or discarded, false where the person
- *  keeps editing (or a save meets a change made elsewhere). */
+ *  keeps editing (or a save meets a change made elsewhere), who is then
+ *  taken back to the text (SHOW_UNSAVED). */
 export function leavePage(): Promise<boolean> {
   const h = held
   if (!h) return Promise.resolve(true)
-  return new Promise(resolve => h.ask(() => resolve(true), { stay: () => resolve(false), page: true }))
+  return new Promise(resolve => h.ask(() => resolve(true), {
+    stay: () => { window.dispatchEvent(new CustomEvent(SHOW_UNSAVED)); resolve(false) },
+    page: true,
+  }))
 }
 
 /** Runs `fn` once nothing unsaved is in the way: now, or when the text is

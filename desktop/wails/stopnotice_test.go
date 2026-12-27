@@ -189,3 +189,63 @@ func TestTheSmallWindowPicksTheDisplayAsWailsDoes(t *testing.T) {
 		}
 	}
 }
+
+// portRunner stands in for the server runner, at a port.
+type portRunner struct {
+	mu   sync.Mutex
+	port int
+}
+
+func (r *portRunner) Run()           {}
+func (r *portRunner) Restart(string) {}
+func (r *portRunner) Retry()         {}
+func (r *portRunner) Stop()          {}
+func (r *portRunner) Port() int      { r.mu.Lock(); defer r.mu.Unlock(); return r.port }
+
+// Settings, General, Port: the page tells the window the Studio moves
+// (StudioMoved), and the server stops and exits to be started on the new
+// port. A stop that takes longer than noticeAfter says what it waits for,
+// as a Restart's does, until the next server starts; a quick one shows
+// nothing; one that never ends is said to have failed.
+func TestAPortMoveSaysWhatItWaitsFor(t *testing.T) {
+	shortNotice(t, 100*time.Millisecond)
+	data := t.TempDir()
+	os.MkdirAll(filepath.Join(data, "run"), 0o755)
+	b, _ := json.Marshal(serverStage{PID: os.Getpid(), Began: time.Now(), Left: []string{"files being saved"}})
+	os.WriteFile(stageFile(data), b, 0o644)
+	a := &App{cfg: Config{DataDir: data}, proxy: &Proxy{}, sup: &portRunner{port: 4180}}
+	a.state = ShellState{Phase: "ready"}
+	br := &Bridge{app: a}
+	if ok, err := br.StudioMoved(4190, "#view=settings"); !ok || err != nil {
+		t.Fatalf("StudioMoved: %v %v", ok, err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if s := a.State(); s.Phase != "stopping" || s.Message != "ACTIVATE Studio is restarting.\n\nWaiting for files being saved." {
+		t.Fatalf("during the stop: %+v", s)
+	}
+	a.onServerEvent(ServerEvent{Kind: "starting", Port: 4190})
+	time.Sleep(400 * time.Millisecond)
+	if s := a.State(); s.Phase != "starting" {
+		t.Errorf("after the next start: %+v", s)
+	}
+
+	// A quick one shows nothing.
+	a.state = ShellState{Phase: "ready"}
+	br.StudioMoved(4200, "")
+	a.onServerEvent(ServerEvent{Kind: "starting", Port: 4200})
+	a.onServerEvent(ServerEvent{Kind: "ready", Port: 4200})
+	time.Sleep(250 * time.Millisecond)
+	if s := a.State(); s.Phase != "ready" {
+		t.Errorf("a quick move showed %+v", s)
+	}
+
+	// One whose server never starts again.
+	was := moveLimit
+	moveLimit = 300 * time.Millisecond
+	t.Cleanup(func() { moveLimit = was })
+	br.StudioMoved(4210, "")
+	time.Sleep(600 * time.Millisecond)
+	if s := a.State(); s.Phase != "failed" || s.Message != "ACTIVATE Studio did not restart on port 4210." {
+		t.Errorf("a move that never ended: %+v", s)
+	}
+}

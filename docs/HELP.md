@@ -1009,7 +1009,7 @@ A roll back to a version before v1.237.11 shows your folder libraries as **Read 
 
 A window left open while the Studio updates keeps working. A part that cannot load says so with **Reload**, and what you typed in a chat is kept.
 
-When an update changes the app's window, the app reopens, or offers **Reopen now**. It opens again on the chat or library file you had open; a chat deleted since, or one you cannot see, opens **New chat** instead.
+When an update changes the app's window, the app reopens, or offers **Reopen now**. It opens again on the chat or library file you had open; a chat deleted since, or one you cannot see, opens **New chat** instead. After an update from v1.237.10 or older, it opens as a launch does.
 
 On Windows, an update waits while the app's window has changes not saved, and goes on once they are saved or discarded.
 
