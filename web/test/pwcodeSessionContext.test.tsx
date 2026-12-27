@@ -147,6 +147,21 @@ describe('The terminal handoff', () => {
     expect(screen.queryByRole('button', { name: /Open in terminal/ })).toBeNull()
   })
 
+  it("gives the server's command for a session on this computer, which reaches the daemon it is in", async () => {
+    const resume = 'XDG_STATE_HOME=/home/me/.pw-studio/e1 PW_CREDENTIALS_DIR=/home/me/.pw-studio/e1/none /home/me/.local/bin/pw code --resume s9'
+    api.listing = {
+      machines: [{ id: 'studio', name: 'box', hostname: 'box', kind: 'local', status: 'connected' }],
+      sessions: [{ id: 's9', machineId: 'studio', resumeCommand: resume }],
+    }
+    const onOpenTerminal = vi.fn()
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" onOpenTerminal={onOpenTerminal} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    expect(await screen.findByText(/XDG_STATE_HOME=/)).toHaveTextContent('/home/me/.local/bin/pw code --resume s9')
+    expect(screen.queryByText(/pw code -r/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Open in terminal/ }))
+    expect(onOpenTerminal).toHaveBeenCalledWith(resume)
+  })
+
   it('says so while the machine is not listed', async () => {
     withIntl(<TerminalHandoff machine="m1" sessionId="s1" username="user" />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' })) })

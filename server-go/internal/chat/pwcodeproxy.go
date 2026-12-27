@@ -226,6 +226,7 @@ func (m *Module) pwcodeProxyRoutes(h func(pattern string, fn func(http.ResponseW
 	h("POST /api/chat/pwcode/names", m.codeNames)
 	// Followed by an open page (internal/live), which reads with GET.
 	h("GET /api/chat/pwcode/names", m.codeNames)
+	h("GET /api/chat/pwcode/kept", m.endpointKept)
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		h(method+" /api/code/machines/{machine}/claude-code/{rest...}", m.codeAccounts)
 	}
@@ -1453,6 +1454,15 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	}
 	for _, s := range rows {
 		m.sessionNamed(own[jsonv.String(jsonv.Path(s, "id"))], s)
+	}
+	// A session on this computer opens in a terminal here with the command
+	// of the daemon it is in (pwcoderesume.go).
+	if sites := pwSites(); sites != nil {
+		for _, s := range rows {
+			if o := jsonv.Obj(s); o != nil && jsonv.String(jsonv.Path(o, "machineId")) == directMachine {
+				o.Set("resumeCommand", resumeHere(sites, jsonv.String(jsonv.Path(o, "id"))))
+			}
+		}
 	}
 	return machines, rows
 }

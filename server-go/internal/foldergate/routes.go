@@ -411,6 +411,7 @@ var Routes = map[string]Entry{
 	"DELETE /api/code/machines/{machine}/sessions/{id}":                {},
 	"DELETE /api/code/machines/{machine}/sessions/{id}/{rest...}":      {},
 	"GET /api/chat/pwcode/here":                                        {},
+	"GET /api/chat/pwcode/kept":                                        {},
 	"GET /api/chat/pwcode/model":                                       {},
 	"GET /api/chat/pwcode/names":                                       {},
 	"GET /api/chat/pwcode/signin":                                      {},

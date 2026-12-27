@@ -25,6 +25,7 @@ function serve(offer: Record<string, unknown>, posts: Record<string, Answer[]> =
     if (method === 'POST') a = posts[url]?.shift() ?? { status: 500, body: { error: 'unexpected' } }
     else if (url.startsWith('/api/piko/offer')) a = { body: offer }
     else if (url === '/api/piko/models') a = { body: { models: listed, failed: [] } }
+    else if (url === '/api/chat/pwcode/kept') a = { body: kept }
     // The last answer stays, as the server's does.
     else if (url === '/api/piko/update') a = { body: (progress.length > 1 ? progress.shift() : progress[0]) ?? { phase: 'idle' } }
     return new Response(JSON.stringify(a.body), { status: a.status ?? 200, headers: { 'Content-Type': 'application/json' } })
@@ -34,7 +35,9 @@ function serve(offer: Record<string, unknown>, posts: Record<string, Answer[]> =
 
 /** The models of piko's list, as GET /api/piko/models gives them. */
 let listed: unknown[] = []
-afterEach(() => { vi.unstubAllGlobals(); listed = []; forgetEndpointModels() })
+/** Where chats on the endpoint are kept, as GET /api/chat/pwcode/kept says. */
+let kept: Record<string, unknown> = {}
+afterEach(() => { vi.unstubAllGlobals(); listed = []; kept = {}; forgetEndpointModels() })
 
 describe('Settings, piko', () => {
   it('is listed only where piko is offered', () => {
@@ -51,7 +54,19 @@ describe('Settings, piko', () => {
     expect(screen.getByTestId('piko-update')).toHaveTextContent('A newer version is available: pw v8.5.0')
     expect(screen.getByTestId('piko-path')).toHaveTextContent('A new terminal finds piko: the Studio added its line to ~/.zshrc.')
     expect(calls).toContain('GET /api/piko/offer?look=1')
+    // No chat on the endpoint: nothing about where they are kept.
+    expect(calls).toContain('GET /api/chat/pwcode/kept')
+    expect(screen.queryByTestId('piko-chats-kept')).toBeNull()
     expect(screen.getByRole('link', { name: 'Settings, Accounts' })).toHaveAttribute('href', '#view=settings:accounts?open=activate')
+  })
+
+  it('names the folder chats on the endpoint are kept in, where there are some', async () => {
+    kept = { folder: '/home/ada/.pw-studio/e1a2b3c4/pw/code-sessions' }
+    serve(OURS)
+    render(<PikoSection />)
+    const line = await screen.findByTestId('piko-chats-kept')
+    expect(line).toHaveTextContent("Chats on your endpoint are kept apart from piko's own, so piko in a terminal does not list them. To open one there, use Continue in a terminal in the chat.")
+    expect(line).toHaveTextContent('Kept in /home/ada/.pw-studio/e1a2b3c4/pw/code-sessions')
   })
 
   it('never cuts a turn short: Update offers to wait for it, which can be called off', async () => {
