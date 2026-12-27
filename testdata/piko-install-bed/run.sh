@@ -179,6 +179,7 @@ unit() {  # case variant engine
     -v "$payload:/opt/studio:ro" -v "$server:/opt/studio/app/bin/studio-server:ro" "${web_mount[@]}" "${web_env[@]}" \
     -v "$work/bed:/opt/bed:ro" -v "$cache/pw-linux-amd64:/opt/pw-real:ro" -v "$work/releases:/opt/releases:ro" -v "$d:/run/bed" \
     -e ACCOUNTS="$accounts" -e RUNNER="$runner" -e SHARED="$shared" -e PROXY="$proxy" \
+    -e PW_BASE="$PW_BASE" -e PW_NEXT="$PW_NEXT" -e PW_AFTER="$PW_AFTER" -e PW_OLD="$PW_OLD" \
     --entrypoint /opt/bed/start piko-bed:1 >/dev/null 2>"$d/docker.err" || {
       echo "FAIL [$case${variant:+-$variant}/$engine] [main] the container started  ($(tr '\n' ' ' < "$d/docker.err" | cut -c1-300))" | tee "$d/out.txt"
       echo "{\"where\":\"$case/$engine\",\"name\":\"the container started\",\"kind\":\"main\",\"ok\":false}" >> "$d/results.jsonl"

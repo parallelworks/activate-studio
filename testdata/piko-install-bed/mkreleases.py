@@ -7,8 +7,9 @@
            the bed never serves a pw that is not the real one.
   PW_NEXT, PW_AFTER, PW_OLD
            the bed's stand-in pw (a short bash script: it answers --version
-           and upgrade itself, and runs the real PW_BASE at /opt/pw-real
-           for everything else), in manifests signed by a key made for the
+           and upgrade itself, and runs the test copy of the real PW_BASE
+           made for its version at bed start, /opt/pw-test/<version>, for
+           everything else), in manifests signed by a key made for the
            run. Each also has manifest-wrong-digest.json (rightly signed, a
            wrong digest) and manifest-wrong-signature.json (one byte of the
            signature changed).
@@ -80,7 +81,9 @@ open(os.path.join(out, "trust.pem"), "wb").write(sk.public_key().public_bytes(se
 STANDIN = r'''#!/bin/bash
 # The piko install bed's stand-in pw, version @V@. Not the real pw: it
 # answers --version and upgrade itself and runs the real pw @BASE@ for
-# everything else. See testdata/piko-install-bed/mkreleases.py.
+# everything else: /opt/pw-test/@V@ is a test copy of it with the version
+# text changed, made at bed start, never served as a release (see start).
+# See testdata/piko-install-bed/mkreleases.py.
 V=@V@
 me=$(basename "$0")
 case "$1" in
@@ -89,7 +92,9 @@ case "$1" in
   upgrade|version-update)
     exec python3 /opt/bed/pw-upgrade.py "$0" "$V" /opt/bed/trust.pem "$@" ;;
 esac
-exec -a "$0" /opt/pw-real "$@"
+real=/opt/pw-test/$V
+[ -x "$real" ] || real=/opt/pw-real
+exec -a "$0" "$real" "$@"
 '''
 
 
