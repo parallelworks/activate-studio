@@ -812,6 +812,11 @@ func (s *routes) pageSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
+	if key == "POST /fork" {
+		f := &forkAnswer{ResponseWriter: w}
+		defer f.send(machine)
+		w = f
+	}
 	if t.local != nil {
 		var b any
 		if body != nil {
