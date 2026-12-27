@@ -97,7 +97,22 @@ export interface PublicLibrary {
    *  tried (Query, the meaning map, the Stats page, which shows both, and
    *  attachments where the viewer's would go into it). */
   closedWhy?: ClosedWhy
+  /** A library built here of a folder on this computer, on a Studio nobody
+   *  signs in to: whether the person chose Read and write (on), and why the
+   *  folder cannot be written now (then writable is false, whatever on
+   *  says). Absent for every other library. */
+  writeChoice?: WriteChoice
 }
+/** PublicLibrary.writeChoice. */
+export interface WriteChoice { on: boolean; why?: string }
+/** A library here that a folder being added is in (in) or holds: its id
+ *  ('kb' for the main one), its name, the folder in it ('' for its top), and
+ *  the line Add shows (POST /api/libraries/build/check). */
+export interface LibraryOverlap { library: string; label: string; path: string; in: boolean; text: string }
+/** Whether Read and write may be chosen for a folder on this computer being
+ *  added, and why not where it may not. Absent where the choice does not
+ *  apply (sign-in on). */
+export interface WriteOffer { offered: boolean; why?: string }
 /** The parts of pages PublicLibrary.closedWhy speaks for. */
 export interface ClosedWhy { query?: string; map?: string; stats?: string; attachments?: string }
 /** How much of a library search by meaning covers; follows the depth. */
@@ -1378,6 +1393,15 @@ export const api = {
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status}`)
     return data as { id: string; depth: IndexDepth; meaning: MeaningLevel }
+  },
+
+  /** Read and write (true) or Read only for a library of a folder on this
+   *  computer; saved at once. A 409 says why it cannot be written. */
+  setLibraryWrite: async (id: string, write: boolean) => {
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/write`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ write }) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status}`)
+    return data as { library: SettingsLibrary }
   },
 
   saveIndexSettings: async (patch: Partial<IndexSettings>) => {

@@ -23,6 +23,12 @@ export const libraryAccess = (l: Named) => {
   return `${kind}${on ? ` (on ${on})` : ''}`
 }
 
+/** Why a library of a folder on this computer is read only, where it could
+ *  be written (PublicLibrary.writeChoice): the folder's reason, or where to
+ *  make it Read and write. '' for any other library. */
+export const readOnlyHint = (l: Pick<PublicLibrary, 'writable' | 'writeChoice'> | undefined): string =>
+  l?.writeChoice && !l.writable ? l.writeChoice.why ?? 'Its card in Settings, Libraries can make it Read and write.' : ''
+
 /** What libraryAccess says of a library, with its machine as a label. */
 export function LibraryAccessText({ library }: { library: Named }) {
   return <AccessText text={libraryAccess(library)} machine={libraryMachine(library)} />

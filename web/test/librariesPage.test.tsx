@@ -395,7 +395,7 @@ describe('Settings, Indexing, Libraries', () => {
     await renderPage(s)
     await waitFor(() => rowOf('Notes'))
     // Without sign-in the main library is the person's own folder here.
-    expect(screen.getByText(/your folder on this computer, is written here\. The libraries you index on your remote computers are written as your account there/)).toBeInTheDocument()
+    expect(screen.getByText(/your folder on this computer, is written here, and so is another folder on this computer whose card says Read and write\. The libraries you index on your remote computers are written as your account there/)).toBeInTheDocument()
     expect(screen.getByText(/The others are read only/)).toBeInTheDocument()
     expect(screen.queryByText(/only one written to/)).toBeNull()
   })
