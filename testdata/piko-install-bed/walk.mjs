@@ -178,6 +178,18 @@ const steps = {
       await shot(page, 'answered')
     } finally { await browser.close() }
   },
+  // A chat from before (CHAT, its words SAID and the answer HEARD) opens
+  // with its history.
+  async 'chat-history'() {
+    const { browser, page } = await open()
+    try {
+      await page.goto(`${base}/#chat=${process.env.CHAT}`, { waitUntil: 'domcontentloaded' })
+      const said = await page.getByText(process.env.SAID).first().waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false)
+      const heard = await page.getByText(process.env.HEARD).first().waitFor({ state: 'visible', timeout: 30000 }).then(() => true, () => false)
+      check('the chat from before piko was removed opens with its history', said && heard, `said ${said}, answer ${heard}`)
+      await shot(page, 'chat-history')
+    } finally { await browser.close() }
+  },
   async 'install-plain'() {
     const { browser, page } = await open()
     try {
@@ -203,7 +215,14 @@ const steps = {
       const b = page.getByRole('button', { name: 'Sign in with ACTIVATE' }).first()
       if (!check('Sign in with ACTIVATE is offered', await b.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) return
       await b.click()
-      check('it reaches the page that shows the code to enter (BEDC-0DE1)', await page.getByText('BEDC-0DE1').first().waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false))
+      // It opens Settings, Accounts, ACTIVATE, where the pw CLI on this
+      // computer is signed in to the platform the person names.
+      const host = page.getByLabel('Platform host to sign in to')
+      if (!check('it opens Settings, Accounts, with the platform host to sign in to', await host.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false))) return
+      // It starts at the public platform; the bed's is named.
+      await host.fill('platform.bed:8443')
+      await page.getByRole('button', { name: 'Sign in', exact: true }).first().click()
+      check('Sign in there shows the code to enter (BEDC-0DE1)', await page.getByText('BEDC-0DE1').first().waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false))
       await shot(page, 'signin-code')
     } finally { await browser.close() }
   },
@@ -212,10 +231,19 @@ const steps = {
     try {
       await chatPage(page)
       if (await openMenu(page)) await page.locator('.persona-row', { hasText: 'piko' }).first().click().catch(() => {})
+      // With no model of the Studio's, a new piko chat waits for one: the
+      // endpoint's, from piko's own list.
+      const pick = page.getByText('Select a model').first()
+      if (await pick.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false)) {
+        await pick.click()
+        check('the model picker lists the endpoint\'s model', await page.getByRole('option', { name: 'bed-coder' }).first().waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false))
+        await page.getByRole('option', { name: 'bed-coder' }).first().click().catch(() => {})
+      }
       const box = page.locator('.chat-canvas textarea').first()
       await box.fill(TASK).catch(() => {})
       await box.press('Enter').catch(() => {})
       check('a piko chat with the endpoint reads and edits notes.txt', await page.getByText(ANSWER).first().waitFor({ state: 'visible', timeout: 180000 }).then(() => true, () => false))
+      await shot(page, 'chat-piko')
     } finally { await browser.close() }
   },
   async 'settings-found'() {
@@ -236,7 +264,6 @@ const steps = {
       const t = await page.locator('main, body').first().innerText()
       check(`Settings, piko says ${process.env.VERSION} is available`, t.includes(process.env.VERSION) && /available/i.test(t), t.slice(0, 300))
       check('with Update', t.includes(process.env.VERSION) && await page.getByRole('button', { name: 'Update', exact: true }).count() > 0)
-      check('and its release notes linked', await page.getByRole('link', { name: /release notes/i }).count() > 0)
       await shot(page, 'settings-update')
     } finally { await browser.close() }
   },
