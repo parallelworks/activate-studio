@@ -9,6 +9,7 @@ package main
 // a file's name, a chat's title or a path.
 
 import (
+	"os"
 	"strings"
 	"time"
 )
@@ -117,5 +118,20 @@ func (n *stopNotice) close() {
 	if n != nil && n.win != nil && n.opened {
 		n.win.close()
 		n.win = nil
+	}
+}
+
+// gdkBackendAsWails applies the rule Wails applies before its own GTK start
+// (frontend.go, NewFrontend): X11 unless GDK_BACKEND is set or the session
+// says otherwise. The small window starts GTK before Wails does, and GTK
+// keeps the display it opened first. The terminal Open in a terminal gives
+// takes startEnviron, read before this.
+func gdkBackendAsWails() {
+	if os.Getenv("GDK_BACKEND") != "" {
+		return
+	}
+	switch os.Getenv("XDG_SESSION_TYPE") {
+	case "", "unspecified", "x11":
+		os.Setenv("GDK_BACKEND", "x11")
 	}
 }

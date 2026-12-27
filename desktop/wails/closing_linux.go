@@ -132,6 +132,7 @@ func newNoticeWindow() noticeWindow {
 }
 
 func (gtkNotice) open(title, text string) bool {
+	gdkBackendAsWails()
 	t, m := C.CString(title), C.CString(text)
 	defer C.free(unsafe.Pointer(t))
 	defer C.free(unsafe.Pointer(m))

@@ -29,6 +29,9 @@ var shimJS string
 //go:embed shell/selftest.js
 var selftestJS string
 
+//go:embed shell/starthere.js
+var startHereJS string
+
 type Config struct {
 	Tree      string // the payload tree (Linux app); empty when run from a checkout
 	RunScript string // Tree/studio-run.sh
@@ -506,9 +509,13 @@ func (a *App) setStopping(done <-chan struct{}, starts int, words string) bool {
 }
 
 // showStartHere shows the start page, keeping the Studio page's place
-// (its hash), which the page opened afterwards goes back to.
-func (a *App) showStartHere() {
-	a.execJS(fmt.Sprintf("location.replace(%s + (window.__studioShell ? location.hash : ''))", jsString(a.cfg.StartOrigin+"/__shell/")))
+// (its hash), which the page opened afterwards goes back to; a page with
+// unsaved text stays (shell/starthere.js).
+func (a *App) showStartHere() { a.execJS(startHereScript(a.cfg.StartOrigin + "/__shell/")) }
+
+// startHereScript is shell/starthere.js for the start page at u.
+func startHereScript(u string) string {
+	return strings.Replace(startHereJS, "__STUDIO_START__", jsString(u), 1)
 }
 
 // followTo: the server is restarting on port; open hash there once it

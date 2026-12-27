@@ -27,3 +27,10 @@ export function leaveUnsaved(then: () => void, paths?: string[]): void {
 
 /** The file whose edit is not saved, or null. */
 export function unsavedPath(): string | null { return held?.path ?? null }
+
+/** For the desktop window (desktop/wails, App.showStartHere): whether text
+ *  being edited is not saved. A Restart or Reopen that takes a while then
+ *  leaves the page where it is, with the text, and does not show its own
+ *  page in its place. */
+declare global { interface Window { __studioUnsaved?: () => boolean } }
+if (typeof window !== 'undefined') window.__studioUnsaved = () => held !== null

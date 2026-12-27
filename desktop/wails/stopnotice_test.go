@@ -162,3 +162,30 @@ func TestARestartFromTheWindowSaysWhatItWaitsFor(t *testing.T) {
 		t.Errorf("a quick stop showed %+v", s)
 	}
 }
+
+// Wails picks X11 where the session does not say Wayland (its frontend.go,
+// NewFrontend); the small window starts GTK first and must pick the same.
+func TestTheSmallWindowPicksTheDisplayAsWailsDoes(t *testing.T) {
+	cases := []struct{ backend, session, want string }{
+		{"", "", "x11"},
+		{"", "unspecified", "x11"},
+		{"", "x11", "x11"},
+		{"", "wayland", ""},
+		{"wayland", "", "wayland"},
+		{"x11", "wayland", "x11"},
+	}
+	for _, c := range cases {
+		t.Setenv("GDK_BACKEND", c.backend)
+		t.Setenv("XDG_SESSION_TYPE", c.session)
+		if c.backend == "" {
+			os.Unsetenv("GDK_BACKEND")
+		}
+		if c.session == "" {
+			os.Unsetenv("XDG_SESSION_TYPE")
+		}
+		gdkBackendAsWails()
+		if got := os.Getenv("GDK_BACKEND"); got != c.want {
+			t.Errorf("GDK_BACKEND=%q XDG_SESSION_TYPE=%q: got %q, want %q", c.backend, c.session, got, c.want)
+		}
+	}
+}
