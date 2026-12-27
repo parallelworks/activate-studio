@@ -273,7 +273,12 @@
     zoom = z;
     if (rowAt) setRow(rowAt[0], rowAt[1]);
   }
-  call('Zoom', ['']).then(setZoom, function () { /* an older shell: no zoom */ });
+  // The shell says the level after each change it applies, in the order
+  // applied. A call's own answer can come after a later change's word, so
+  // it counts only until the shell has said a level.
+  var told = false;
+  function answered(z) { if (!told) setZoom(z); }
+  call('Zoom', ['']).then(answered, function () { /* an older shell: no zoom */ });
   if (cfg.zoomKeys) {
     window.addEventListener('keydown', function (e) {
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
@@ -281,7 +286,7 @@
       if (!op) return;
       e.preventDefault();
       e.stopPropagation();
-      call('Zoom', [op]).then(setZoom, function () { /* the zoom stays as it was */ });
+      call('Zoom', [op]).then(answered, function () { /* the zoom stays as it was */ });
     }, true);
   }
 
@@ -295,7 +300,7 @@
     readyStateAtInstall: readyStateAtInstall,
     nativeOpen: nativeOpen,
     setDownloads: function (mode) { downloads = mode; },
-    setZoom: setZoom,
+    setZoom: function (z) { told = true; setZoom(z); },
     zoom: function () { return zoom; },
     fileDrop: function (x, y, files) {
       // The drop's place is in the window's points; the page's px are

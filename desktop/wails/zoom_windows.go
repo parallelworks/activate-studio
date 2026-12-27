@@ -30,9 +30,23 @@ const zoomKeys = true
 
 func initPageZoom(float64) {}
 
+// setPageZoom applies the level on the window's thread, with the level as
+// it is when that runs (launchZoom), not z: a menu item runs on that thread
+// at once, while a change from the page's keys waits in its queue, so an
+// older change can be applied after a newer one (setZoom), and each apply
+// that runs takes the newest level.
 func (a *App) setPageZoom(z float64) {
+	if onWindowThread(a.ctx, func() { a.applyZoom(a.launchZoom()) }) {
+		return
+	}
+	a.applyZoom(z)
+}
+
+// applyZoom gives the web view, the pop-ups' web views (as on the Mac,
+// popup_windows.go) and their pages' shims the level z. On the window's
+// thread each part runs at once.
+func (a *App) applyZoom(z float64) {
 	webviewZoom(a.ctx, z)
-	// The pop-ups' web views too, as on the Mac (popup_windows.go).
 	a.popupsZoom(z)
 	a.execJS(fmt.Sprintf("window.__studioShell && window.__studioShell.setZoom && window.__studioShell.setZoom(%g)", z))
 }
