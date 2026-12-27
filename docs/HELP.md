@@ -962,6 +962,8 @@ Your settings, chats and keys are saved before each change of version. If a new 
 
 A window left open while the Studio updates keeps working. A part that cannot load says so with **Reload**, and what you typed in a chat is kept.
 
+When an update changes the app's window, the app reopens, or offers **Reopen now**. On macOS and Linux it opens again on the chat or library file you had open; a chat deleted since, or one you cannot see, opens **New chat** instead. On Windows it opens on its start page.
+
 To remove the macOS app, choose **Uninstall ACTIVATE Studio…** in its app menu. On Windows, use **Settings**, **Apps**, **Installed apps**. Neither removes your files.
 
 ## Feature previews

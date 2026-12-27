@@ -65,6 +65,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/desktop/wails/reopenplace"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/logger"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -154,6 +155,8 @@ func main() {
 	// for the app to be reopened has had it (macOS: launcher.sh does the
 	// same). Without this, Settings kept offering Reopen now.
 	clearReopenMark(cfg.DataDir)
+	// The first window takes the place a reopened one left, used or not.
+	app.place = reopenplace.Take(cfg.DataDir)
 
 	// Before Run: the window's allowed origins name this port.
 	if err := app.listenLocal(); err != nil {

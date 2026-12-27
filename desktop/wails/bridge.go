@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/desktop/wails/reopenplace"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -122,9 +123,10 @@ func (b *Bridge) Unsaved(held bool) (bool, error) {
 // runs. Here the server is a child of the shell, so the shell restarts it
 // through the payload's run script, which is the updated copy, and reloads
 // the page. The window itself keeps running the shell it started with until
-// it is next opened.
-func (b *Bridge) Relaunch() (bool, error) {
-	b.app.relaunch()
+// it is next opened. place and by are where the page was and who for: a
+// window that opens again as a new program opens there (package reopenplace).
+func (b *Bridge) Relaunch(place, by string) (bool, error) {
+	b.app.relaunch(reopenplace.Place{Place: place, By: by})
 	return true, nil
 }
 
