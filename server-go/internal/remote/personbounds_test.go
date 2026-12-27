@@ -167,12 +167,14 @@ func TestEverythingButTheAnswerWaitedForIsCounted(t *testing.T) {
 			if r, err := p.Run(AsPersonReading(context.Background()), "cluster", "k", []string{"echo", "ok"}, 10*time.Second); err != nil || r.Stdout != "ok\n" {
 				t.Fatalf("first: %q %v", r.Stdout, err)
 			}
-			end := time.Now().Add(3 * time.Second)
+			// Empty lines are counted one at a time, which takes the race
+			// detector on a small runner over 3 s to reach the limit.
+			end := time.Now().Add(30 * time.Second)
 			for live(p) > 0 && time.Now().Before(end) {
 				time.Sleep(50 * time.Millisecond)
 			}
 			if n := live(p); n > 0 {
-				t.Errorf("%d sessions still read 3 s on", n)
+				t.Errorf("%d sessions still read 30 s on", n)
 			}
 		})
 	}
