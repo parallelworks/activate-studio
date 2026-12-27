@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/staging"
 )
 
 // A change to a path that is not there, or below a file, is answered with
@@ -111,6 +113,58 @@ func TestAFileErrorNamesTheFileNotItsPath(t *testing.T) {
 	} {
 		if got := errMessage(err); got != want || strings.Contains(got, "/srv") {
 			t.Errorf("%v: %q", err, got)
+		}
+	}
+}
+
+// A copy that cannot be made names the person's file, never the name the
+// copy is made under: into a folder that cannot be written, and part way
+// through a folder's tree.
+func TestACopyThatFailsNamesThePersonsFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not hold for root")
+	}
+	b := mainAddBed(t, false)
+	shut := filepath.Join(b.root, "shut")
+	os.MkdirAll(shut, 0o755)
+	os.Chmod(shut, 0o555)
+	deep := filepath.Join(b.root, "tree", "deep")
+	os.MkdirAll(deep, 0o755)
+	os.WriteFile(filepath.Join(b.root, "tree", "top.md"), []byte("top"), 0o644)
+	os.WriteFile(filepath.Join(deep, "low.md"), []byte("low"), 0o644)
+	os.Chmod(deep, 0o555)
+	os.MkdirAll(filepath.Join(b.root, "box"), 0o755)
+	t.Cleanup(func() { os.Chmod(shut, 0o755); os.Chmod(deep, 0o755) })
+	for _, c := range []struct{ body, says string }{
+		{`{"paths":["notes/a.md"],"dest":"shut"}`, `"reason":"a.md: permission denied"`},
+		{`{"paths":["tree"],"dest":"box"}`, `"reason":"low.md: permission denied"`},
+	} {
+		code, o := b.json("cy", true, "POST", "/api/kb/copy", c.body)
+		if code != 200 || !strings.Contains(o, c.says) || strings.Contains(o, staging.Copy) || strings.Contains(o, b.root) {
+			t.Errorf("copy %s: %d %s", c.body, code, o)
+		}
+	}
+	for _, d := range []string{"shut", "box"} {
+		if names, _ := os.ReadDir(filepath.Join(b.root, d)); len(names) != 0 {
+			t.Errorf("%s holds %v after a copy that failed", d, names)
+		}
+	}
+}
+
+// What a copy's own name gave is given as the name the copy would have
+// had, the file itself or one below it.
+func TestACopysErrorIsGivenAsItsName(t *testing.T) {
+	dir := "/srv/library/box"
+	tmp, dst := filepath.Join(dir, staging.Copy+"3f00aa"), filepath.Join(dir, "a.md")
+	for err, want := range map[error]string{
+		&fs.PathError{Op: "open", Path: tmp, Err: syscall.ENOSPC}:                               "a.md: no space left on device",
+		&fs.PathError{Op: "open", Path: filepath.Join(tmp, "sub", "x.md"), Err: syscall.ENOSPC}: "x.md: no space left on device",
+		&fs.PathError{Op: "open", Path: tmp, Err: syscall.ENAMETOOLONG}:                         "a.md: name too long",
+		&os.LinkError{Op: "link", Old: tmp, New: dst, Err: syscall.EPERM}:                       "a.md: operation not permitted",
+		&fs.PathError{Op: "open", Path: "/srv/library/notes/src.md", Err: syscall.EACCES}:       "src.md: permission denied",
+	} {
+		if got := errMessage(asTheCopy(err, tmp, dst)); got != want || strings.Contains(got, staging.Copy) {
+			t.Errorf("%v: %q, want %q", err, got, want)
 		}
 	}
 }

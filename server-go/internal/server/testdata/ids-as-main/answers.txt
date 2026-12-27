@@ -100,7 +100,7 @@ false  POST /api/index/location	d86fd475a0d42178937c373887fe814654788ec9fc30e0be
 false  POST /api/index/log/reveal	5e79f83ed2f8c6819a46a8799772a6273c1655a7259a694ee29244c0f4df588f
 false  POST /api/index/sweep	482b15ab516e1d7cefbdad9b0a809cc6653c0fcc284ac4d9c7cce5a90d5d895b
 false  POST /api/kb/copy	ae1b17170d2c63424bd8cd58ab1d06fb24a30d5165d2ca371b1fd3bbdece836b
-false  POST /api/kb/delete	98d00a71c89f901d06961b84fdda9f82fa4324c18f0a6f2b11f887c2383b9346
+false  POST /api/kb/delete	3bee988e7d7eee14edcde5e12584a473c21bb4345cfbb6888407d1594b531bd7
 false  POST /api/kb/download-items	8c61f5f151b7b471a60455c91b74883ea2f749863b1b7793d62bbc8aa85a9f7e
 false  POST /api/kb/history/capture	43291aeae586fbd927b38be3d4d801df541494c81fd8519de829e0d5460130e8
 false  POST /api/kb/history/prune	2bcbcc40a35c361b42a699141e66c079173679b1ca7b0f4a266bf2ec90ad22de
@@ -453,8 +453,8 @@ true  POST /api/index/sweep	f06ff61c177a2ac13032600c9befbdb26ce942d159eb1fe8ff52
 true ada POST /api/kb/copy	9b57c99d4d559ce98c16bb6af56f4f5e5715d8eab539885c041df56d13ba2f57
 true boss POST /api/kb/copy	3c3fd3f93502ce8e4916d36631e923485c87737696ebc40da6d96c20e81bd509
 true  POST /api/kb/copy	2a9d5e820cad7997aecd8c0eab4fba02ae71b2a53a3969d08b0729270cf773ab
-true ada POST /api/kb/delete	7716085e542edac4b7908298faf4a6b2eb90b268af0ed1947b163cb40417b04c
-true boss POST /api/kb/delete	710ea67f01ab5015e532d1cfc27da26fd5fa869a742a95903450809dd39ee3c5
+true ada POST /api/kb/delete	cfaaf881719e3dd9cb869b97cbf652bb83cbefd9a83c6b6b1121b75179085688
+true boss POST /api/kb/delete	7f651609ffece0879f3f685752e48a10f3baddeb0a09e73807592dd1b9bd0c95
 true  POST /api/kb/delete	25a97004e3c416a3404d2fb8c2cd59c7ba2e95435d5add6c1bd42af67c58280f
 true ada POST /api/kb/download-items	d4fb963602791c558007bc263ea372111db9fbe47cff31a953159dad042c9f47
 true boss POST /api/kb/download-items	b7a942d1dba20d958f101ab0ae80370de2d565625e5ccf18cb90c11f05108285
