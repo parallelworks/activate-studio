@@ -234,7 +234,9 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 		if person || chatGrant {
 			text = withCiteLinks(name, out)
 		}
-		res := reqbody.O("content", []any{reqbody.O("type", "text", "text", text)}, "isError", false)
+		// A call that did not do what was asked is an error to the client,
+		// whose row is then a failed one.
+		res := reqbody.O("content", []any{reqbody.O("type", "text", "text", text)}, "isError", out.Failed)
 		if pikoRowCaller(person, chat) {
 			if row := rowContent(name, out); row != nil {
 				_ = res.SetValue("structuredContent", row)

@@ -36,6 +36,18 @@ export function recoveredSteps(parts: readonly Call[]): Set<string> {
   return out
 }
 
+/**
+ * A saved call that did not do what was asked, stored as ok before the
+ * server marked it failed: a Studio tool's result summed up as "error", or
+ * one that begins "Tool error:" (a piko row keeps the text). Its row is
+ * red, as the same call's is now while a reply streams.
+ */
+export function failedByResult<T extends Call>(parts: T[]): T[] {
+  const failed = (p: T) => p.kind === 'tool_call' && p.status === 'ok' && (p.result === 'error' || (p.result ?? '').startsWith('Tool error:'))
+  if (!parts.some(failed)) return parts
+  return parts.map(p => (failed(p) ? { ...p, status: 'error' } : p))
+}
+
 /** A saved message's parts, with each recovered failure settled. */
 export function foldRecovered<T extends Call>(parts: T[]): T[] {
   const ids = recoveredSteps(parts)

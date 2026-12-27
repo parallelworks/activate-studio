@@ -166,7 +166,12 @@ func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx
 		out, err = m.runCustomTool(r.Context(), *custom, args)
 	}
 	if err != nil {
-		return &Outcome{Result: "Tool error: " + err.Error(), Summary: "error"}, true
+		return &Outcome{Result: "Tool error: " + err.Error(), Summary: "error", Failed: true}, true
+	}
+	if out != nil && out.Summary == "error" {
+		// A result summed up as "error" did not do what was asked: its row
+		// is a failed one, as it is in a chat opened again (markNotes).
+		out.Failed = true
 	}
 	return out, true
 }
