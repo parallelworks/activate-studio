@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppConfig } from '../src/config'
 import { reloadPanelState, setPanelView, setSideShown } from '../src/panelState'
-import { share } from '../src/statusShare'
+import { share, type AiHealth } from '../src/statusShare'
 import { PageSideViewHost } from '../src/components/RunPane'
 import {
   PanelToggle, StatusPanel, activitySummary, delegatedState, connectionsSummary, connectionLines, freshLibraries, librariesSummary, libraryLines, modelSummary, resetStatusPanelForTests,
@@ -188,6 +188,29 @@ describe('the cards', () => {
     expect(modelSummary({ ...ai, status: 'auth' }, null)).toEqual({ text: 'model key rejected', tone: 'warning' })
     // The endpoint asks for a key and none was sent: said so, not rejected.
     expect(modelSummary({ ...ai, status: 'auth', noKey: true }, null)).toEqual({ text: 'model asks for a key', tone: 'warning' })
+  })
+
+  it("say the platform row as far as it was checked, where the models come from an endpoint of the Studio's own", () => {
+    const health = { ok: true, status: 'ok' as const, models: 1, gatewayHost: '127.0.0.1:7792', message: null, lastCallFailure: null, checkedAt: ago(1) }
+    const platform = (o: { platform: boolean; authEnabled: boolean; ai: AiHealth }) => {
+      const rows = connectionLines({ ...o, mcp: null, libs: [], userLibs: null })
+      return { row: rows.find(r => r.key === 'platform'), summary: connectionsSummary(rows) }
+    }
+    // An endpoint beside an ACTIVATE sign-in: the endpoint's key never goes
+    // to the platform, and the sign-in is not tried here. No warning.
+    const beside = platform({ platform: true, authEnabled: false, ai: { ...health, platformAccess: false, endpoint: true } })
+    expect(beside.row).toMatchObject({ name: 'Platform', meta: 'not checked', sub: "Signed in to ACTIVATE. The assistant uses this Studio's own endpoint.", tone: 'muted' })
+    expect(beside.summary).toEqual({ text: '1 not checked', tone: null })
+    // An endpoint and no sign-in: as before.
+    expect(platform({ platform: false, authEnabled: true, ai: { ...health, platformAccess: false, endpoint: true } }).row)
+      .toMatchObject({ meta: 'sign in with ACTIVATE to use it', tone: 'warning' })
+    expect(platform({ platform: false, authEnabled: false, ai: { ...health, platformAccess: false, endpoint: true } }).row).toBeUndefined()
+    // A platform key the models take and the platform refuses: still warns.
+    const refused = platform({ platform: true, authEnabled: false, ai: { ...health, platformAccess: false, endpoint: false } })
+    expect(refused.row).toMatchObject({ meta: 'your key does not reach it', tone: 'warning' })
+    expect(refused.summary.text).toBe('1 needs attention')
+    // A platform key the platform takes.
+    expect(platform({ platform: true, authEnabled: false, ai: { ...health, platformAccess: true, endpoint: false } }).row).toMatchObject({ meta: 'connected', tone: 'success' })
   })
 
   it('leave out agents where the Agents page is hidden, and runs and sessions without Workflows or a platform', async () => {

@@ -106,7 +106,7 @@ The checklist at the foot of the page lists four first steps. Each has a button 
 
 ### Steps that do not apply
 
-A step that cannot apply here says why and does not hold up the rest. **Use piko** on a Studio that is not connected to ACTIVATE is one. The count beside the title, such as **1 of 3 done**, leaves such steps out, and an optional step not yet done.
+A step that cannot apply here says why and does not hold up the rest. **Use piko** on a Studio that is not connected to ACTIVATE is one. The count beside the title leaves such steps out, and an optional step not yet done, and names them after it: **1 of 3 done, 1 optional**.
 
 ### Fold, close and bring it back
 

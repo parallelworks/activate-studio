@@ -769,6 +769,11 @@ func (m *Module) health(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	reqbody.Put(o, "platformAccess", access)
+	// The models come from an endpoint of the person's own: its key is not
+	// a platform credential, so platformAccess false says nothing of their
+	// ACTIVATE sign-in, which is not tried here (an endpoint goes on
+	// working offline without waiting on the platform).
+	reqbody.Put(o, "endpoint", cred != nil && cred.Base() != "")
 	return reqbody.OK(w, o)
 }
 
