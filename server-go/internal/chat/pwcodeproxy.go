@@ -1193,11 +1193,15 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer up.Close()
 	timed := pwcode.Heartbeats(t.client)
+	// A message the session takes, from the page or typed into piko in a
+	// terminal, moves the chat's last turn, as the page shows that turn.
+	convID, session := c.ID, c.PWCode.Session
+	took := func() { m.Conv.PikoTurnSeen(convID, session) }
 	srv := websocket.Server{
 		// The origin was checked above, against the host the page was sent from.
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
 		Handler: func(ws *websocket.Conn) {
-			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed, first)
+			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed, first, took)
 		},
 	}
 	srv.ServeHTTP(hijacker{w}, r)
@@ -1217,7 +1221,9 @@ func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // up that says nothing for three of its heartbeats is taken as lost, so the
 // view reconnects. What first gives, where not "", is sent unless one of
 // up's frames was sent before it (then the daemon holds the session).
-func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string) {
+// took, where not nil, is told of each message of the person's (piko's
+// user_message) before it is passed on.
+func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string, took func()) {
 	ws.PayloadType = websocket.TextFrame
 	up.MaxPayloadBytes = 32 << 20
 	ws.MaxPayloadBytes = 4 << 10
@@ -1283,6 +1289,9 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 					continue
 				}
 			}
+			if took != nil && personSaid(s) {
+				took()
+			}
 			if sendUp(s) != nil {
 				return
 			}
@@ -1306,6 +1315,21 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 			}
 		}
 	}
+}
+
+// personSaid reports whether frame is a message of the person's that the
+// session took: piko's user_message, with a place in the feed (a frame
+// with seq 0 is one the feed adds, never replayed).
+func personSaid(frame string) bool {
+	if !strings.Contains(frame, `"user_message"`) {
+		return false
+	}
+	v, err := jsonv.DecodeString(frame)
+	if err != nil {
+		return false
+	}
+	seq, _ := jsonv.Num(jsonv.Path(v, "seq"))
+	return jsonv.String(jsonv.Path(v, "type")) == "user_message" && seq > 0
 }
 
 // apiStatus is an apierr's status, or 0.

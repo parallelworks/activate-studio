@@ -114,6 +114,21 @@ func (p *Platform) DaemonTargetWith(key string) ([]string, error) {
 	return args, nil
 }
 
+// ScreenTarget is the flags a piko screen the Studio opens on one of its
+// daemons on this computer is given (pw code in a terminal, which signs in
+// for itself): the daemon's own, DaemonTarget's, so piko's header names the
+// platform the chat runs on and not the CLI's current context. Only where
+// they name a context: --platform-host by itself would send the current
+// context's sign-in, another platform's, to the Studio's host, so a daemon
+// that runs on a key alone gives the screen none. No key is in them.
+func (p *Platform) ScreenTarget() []string {
+	args, err := p.DaemonTarget()
+	if err != nil || len(args) < 2 || args[0] != "--context" {
+		return nil
+	}
+	return args
+}
+
 // httpsPlatform is whether the Studio's platform is one pw reaches by its
 // host name alone.
 func (p *Platform) httpsPlatform() bool {

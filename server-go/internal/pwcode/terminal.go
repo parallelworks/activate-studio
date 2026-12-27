@@ -122,9 +122,10 @@ func (s *Service) Terminal(ctx context.Context, id string, rest, environ []strin
 		return Terminal{}, &TerminalError{Why: "piko could not be opened: " + err.Error()}
 	}
 	args := []string{"code"}
-	// The endpoint daemon has no sign-in, so no context is named for it.
-	if c := s.p.StudioContext(); c != "" && at != endpoints {
-		args = append(args, "--context", c)
+	// The flags the Studio's daemons start with, so piko's header names the
+	// Studio's platform. The endpoint daemon has no sign-in, so none for it.
+	if at != endpoints {
+		args = append(args, s.p.ScreenTarget()...)
 	}
 	dir := ""
 	switch {

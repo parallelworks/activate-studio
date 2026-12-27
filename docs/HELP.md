@@ -459,7 +459,7 @@ Where pw is not on this computer, the checklist's step is **Install pw yourself*
 
 ## The chat list
 
-The list beside the chat holds your conversations by their last turn, the latest first: when you last sent a message or a reply came. A rename or a note does not move a chat.
+The list beside the chat holds your conversations by their last turn, the latest first: when you last sent a message or a reply came. A message typed into a piko chat elsewhere, such as in a terminal, moves it too while the chat is open here. A rename or a note does not move a chat.
 
 Chats that are working or waiting for you are at the top, under **Active**, and go back to their day when the turn ends. While the pointer is over the list, a row has the keyboard's focus or its menu is open, rows keep their places and move when you leave.
 

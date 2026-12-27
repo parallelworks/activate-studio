@@ -159,3 +159,36 @@ func TestAChatUsedAfterARollBackIsListedByItsLatestMessage(t *testing.T) {
 		t.Errorf("listing %s", r)
 	}
 }
+
+// A message a chat's session took in a terminal, seen on the feed its page
+// follows, moves the chat's last turn and nothing else; for another
+// session (the chat went on in a new one) it moves nothing.
+func TestATurnSeenInTheSessionMovesTheChat(t *testing.T) {
+	s, _ := serve(t, "", false)
+	at := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return at }
+	a := s.CreateWith(strp("A"), "me", []Message{{ID: "m1", Role: "user", Content: strp("x"), Timestamp: "2026-12-27T09:00:00.000Z"}}, &PWCodeLink{Site: "local", Session: "s1"})
+	at = at.Add(time.Minute)
+	b := s.Create(strp("B"), "me")
+	if got := strings.Join(listed(t, s), ","); got != b.ID+","+a.ID {
+		t.Fatalf("before: %s", got)
+	}
+	at = at.Add(time.Hour)
+	if s.PikoTurnSeen(a.ID, "s2") {
+		t.Error("another session moved the chat")
+	}
+	if !s.PikoTurnSeen(a.ID, "s1") {
+		t.Fatal("the chat's session did not move it")
+	}
+	c := s.Get(a.ID)
+	if c.LastTurnAt != "2026-12-27T11:01:00.000Z" || c.LastTurn() != c.LastTurnAt || len(c.Messages) != 1 {
+		t.Errorf("last turn %q (%q), %d messages", c.LastTurnAt, c.LastTurn(), len(c.Messages))
+	}
+	if got := strings.Join(listed(t, s), ","); got != a.ID+","+b.ID {
+		t.Errorf("after: %s", got)
+	}
+	at = at.Add(-time.Hour)
+	if s.PikoTurnSeen(a.ID, "s1") || s.Get(a.ID).LastTurnAt != "2026-12-27T11:01:00.000Z" {
+		t.Error("an earlier time moved the last turn back")
+	}
+}
