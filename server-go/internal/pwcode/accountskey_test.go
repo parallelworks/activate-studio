@@ -33,6 +33,8 @@ type ownStandIn struct {
 	pid int
 	// noHost: its status names no platform, as pw v8.6.0's does not.
 	noHost bool
+	// noBusy: its status has no busy at all.
+	noBusy bool
 	srv    *http.Server
 	sock   string
 	stops  int
@@ -52,6 +54,9 @@ func (o *ownStandIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		st := map[string]any{"protocolVersion": 2, "version": "v", "pid": pid, "platformHost": studioHost, "busy": o.busy}
 		if o.noHost {
 			delete(st, "platformHost")
+		}
+		if o.noBusy {
+			delete(st, "busy")
 		}
 		send(w, 200, st)
 	case r.URL.Path == "/v1/shutdown":

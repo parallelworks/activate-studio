@@ -686,6 +686,11 @@ func (m *Module) accountCheck(ctx context.Context) (pikoAnswer, time.Duration) {
 		if pe := pwcode.OnAnotherPlatform(err); pe != nil {
 			return no(pe.Error(), false, platformWhyTTL)
 		}
+		if pwcode.OwnWaits(err) != nil {
+			// Left to finish before it starts again with the key under
+			// Accounts: said so, and asked again soon.
+			return no(err.Error(), false, stallKeep)
+		}
 		if pwcode.IsGone(err) {
 			// Kept until pw is back (pwStamp), said as it is.
 			return no(pwcode.PikoGone, false, keepOfFailure(err))
