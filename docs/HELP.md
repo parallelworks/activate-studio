@@ -95,6 +95,14 @@ On macOS, a folder in Desktop, Documents, Downloads or iCloud Drive, or on a rem
 
 On macOS and Windows the Studio's server keeps running after you close the window, so it opens at once next time. **Stop Background Server**, in the app's menu, stops it until you open the app again. On Linux, `activate-studio --stop` stops it.
 
+### The addresses it answers at
+
+A Studio without sign-in answers only at its own addresses: `localhost`, this computer's IP addresses, its name and the name's first part, and the address set in `STUDIO_SELF_URL`. A Studio the workflow started also answers at its session's address. On the computer it runs on, it always opens at `http://localhost` and its port.
+
+At any other address, such as a name the computer has elsewhere, a page says **This Studio answers only at its own addresses** and what to set: `STUDIO_SELF_URL` set to that address where the Studio is started, then a restart.
+
+A Studio the workflow started, or one in a container, only logs for now: it answers at an address it does not know as its own too, and notes it in its log. Launching it again from the current workflow gives it its address.
+
 ## Getting started
 
 The checklist at the foot of the page lists four first steps. Each has a button that opens the place to do it. A step ticks itself once the Studio sees it done; nothing is ticked by hand.

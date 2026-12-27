@@ -516,7 +516,7 @@ permissions:
             default: true
             tooltip: Off for a deployment holding CUI unless it needs them. A custom tool runs a command as the Studio's own account, which reads every person's chats and kept sign-ins. Off sets STUDIO_CUSTOM_TOOLS=0, which hides them in Settings and runs none; saved ones are kept.
 jobs:
-  # For both placements: where the Studio's two folders are (docs/DEPLOY.md, Where the Studio keeps its data).
+  # Both placements: the Studio's folders (docs/DEPLOY.md).
   setup:
     outputs:
       WORKDIR: ${{ needs.setup.steps.dirs.outputs.WORKDIR }}
@@ -830,7 +830,7 @@ jobs:
       - name: Stop dangling processes from a prior launch
         run: |
           cd "${{ needs.setup.outputs.WORKDIR }}" || exit 1
-          # Patterns have a [bracket] so that no shell holding this text matches itself.
+          # Patterns have a [bracket] so no shell holding this text matches itself.
           cat > studio-procs.sh << 'PROCS'
           # Which processes are a Studio's: a process id alone may since be another program's.
           # Sourced by what starts and stops the Studio in this folder.
@@ -880,7 +880,7 @@ jobs:
           NAME="$(eval echo "${{ inputs.session_settings.session_name }}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed -E 's/-+/-/g; s/^-//; s/-$//')"
           [ -n "$NAME" ] || NAME="studio"
           HERE="$(pwd -P)"
-          # The session this folder was last launched as, and its agent's, which an older launch did not note.
+          # The session this folder last launched as, and its agent's (older launches noted none).
           OTHER="$(cat .session 2>/dev/null)"; [ "$OTHER" != "$NAME" ] || OTHER=
           for a in $(pgrep -u "$(id -u)" -f 'pw endpoints [h]ttp '); do
             d="$(readlink "/proc/$a/cwd" 2>/dev/null)"; n="$(session_of "$a")"
@@ -1220,6 +1220,8 @@ jobs:
             echo "$! $(began $!)" >> app-custom.pids
             echo "$!" > agent.pid
             echo "$PREFIX" > .session
+            # Containers cannot see endpoint.log.
+            [ "${{ inputs.app_settings.source }}" = container ] && (for i in $(seq 60); do grep -om1 'https://[^ ]*' endpoint.log > "$INDEX_BASE/self-url" && break; sleep 5; done &>/dev/null &)
             # The watchdog restarts a server that stops answering; with the agent gone, it re-runs
             # this script. By pid: matching the agent's command line is unreliable.
             RUN_SCRIPT="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
@@ -1594,7 +1596,7 @@ jobs:
           fi
 
 
-          # The agent joins its command into one string, which breaks values with spaces, so
+          # The agent joins its command into one string, breaking values with spaces, so
           # it runs one script that reads job.env. Deleting the session ends the job.
           printf 'RUNTIME=%q\nGATEWAY_URL=%q\nGATEWAY_KEY=%q\nSIDECAR_URL=%q\n' \
             "$RUNTIME" "$GATEWAY_URL" "$GATEWAY_KEY" "${SIDECAR_URL:-}" >> "$JOB_ENV"
@@ -1645,6 +1647,7 @@ jobs:
             ${OIDC_ISS:+--env OIDC_SCOPES="openid profile email groups offline_access"} \
             ${SIDECAR_URL:+--env SIDECAR_MODEL_URL="$SIDECAR_URL"} \
             ${SIDECAR_URL:+--env SIDECAR_ENDPOINT="$MODEL_EP"} \
+            --env PW_ENDPOINT_URL="${PW_ENDPOINT_URL:-}" \
             --env PW_CLI="/usr/local/bin/pw" --env HOME="$HOME" \
             --bind "$PW_BIN:/usr/local/bin/pw" \
             --bind "$KB:$KB" --bind "$IDX:$IDX" \
@@ -1685,7 +1688,7 @@ jobs:
             if [ "$STYPE" = "slurm" ]; then
               scancel --name "$JOB_NAME" 2>/dev/null || true
             elif [ "$STYPE" = "pbs" ]; then
-              # PBS caps job names, so a longer one may be another session's: then by where its output goes.
+              # PBS caps job names, so a longer one may be another session's: check where its output goes.
               for id in $(qselect -u "$(id -un)" -N "$(echo "$JOB_NAME" | cut -c1-15)" 2>/dev/null); do
                 if [ "${#JOB_NAME}" -gt 15 ] && ! qstat -f "$id" 2>/dev/null | tr -d ' \t\n' | grep -qF "$RUNDIR/job-"; then continue; fi
                 qdel "$id" 2>/dev/null || true

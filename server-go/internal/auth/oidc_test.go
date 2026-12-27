@@ -583,7 +583,7 @@ func TestWrongPKCEVerifier(t *testing.T) {
 func TestIssParameterRefusedBeforeCodeUse(t *testing.T) {
 	p := newProvider(t)
 	s := newStudio(t, p, opts{})
-	p.setMode(mode{respondIss: "https://evil.example.org/api/oidc"})
+	p.setMode(mode{respondIss: "https://other.example.org/api/oidc"})
 	calls := len(p.tokenCalls)
 	if res, _ := s.signIn(t, "/"); res.status != 400 {
 		t.Fatal(res.status)
@@ -830,7 +830,7 @@ func TestAHarnessRelayGoesPastTheFront(t *testing.T) {
 }
 
 func TestReturnToStaysOnThisOrigin(t *testing.T) {
-	for in, want := range map[string]string{"//evil.example.org/x": "/", `/\evil.example.org`: "/", "https://evil.example.org/": "/", "/api/auth/logout": "/", "/library?a=1#b": "/library?a=1#b", "/a\r\nb": "/"} {
+	for in, want := range map[string]string{"//other.example.org/x": "/", `/\other.example.org`: "/", "https://other.example.org/": "/", "/api/auth/logout": "/", "/library?a=1#b": "/library?a=1#b", "/a\r\nb": "/"} {
 		if got := SafeReturnTo(in); got != want {
 			t.Errorf("%q: %q", in, got)
 		}

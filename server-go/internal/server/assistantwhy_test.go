@@ -20,7 +20,7 @@ func TestTheConfigSaysTheAssistantDoesNotReadTheSharedLibrary(t *testing.T) {
 	why := func() map[string]string {
 		t.Helper()
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest("GET", "/api/config", nil))
+		s.ServeHTTP(w, localRequest("GET", "/api/config", nil))
 		var cfg struct {
 			Libraries []map[string]any `json:"libraries"`
 		}
@@ -50,7 +50,7 @@ func TestTheConfigSaysTheAssistantDoesNotReadTheSharedLibrary(t *testing.T) {
 	// that names no library goes on without it.
 	send := func(body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest("POST", "/api/chat/stream", strings.NewReader(body))
+		r := localRequest("POST", "/api/chat/stream", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		s.ServeHTTP(w, r)
 		return w
@@ -78,7 +78,7 @@ func TestTheConfigSaysWhatThePagesWouldBeTold(t *testing.T) {
 	closed := func() map[string]any {
 		t.Helper()
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest("GET", "/api/config", nil))
+		s.ServeHTTP(w, localRequest("GET", "/api/config", nil))
 		var cfg struct {
 			Libraries []map[string]any `json:"libraries"`
 		}
@@ -104,7 +104,7 @@ func TestTheConfigSaysWhatThePagesWouldBeTold(t *testing.T) {
 		t.Fatalf("with the setting on: %v", got)
 	}
 	w := httptest.NewRecorder()
-	s.ServeHTTP(w, httptest.NewRequest("POST", "/api/query", strings.NewReader(`{"canned":"largest","n":8}`)))
+	s.ServeHTTP(w, localRequest("POST", "/api/query", strings.NewReader(`{"canned":"largest","n":8}`)))
 	var body struct {
 		Error string `json:"error"`
 	}

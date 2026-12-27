@@ -20,7 +20,7 @@ func TestAMessageTheFolderGateRefusesIsKeptInItsChat(t *testing.T) {
 	do := func(method, path, body string) (int, map[string]any) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r := localRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		s.ServeHTTP(w, r)
 		var out map[string]any

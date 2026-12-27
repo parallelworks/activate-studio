@@ -246,7 +246,7 @@ func TestInstallIsAskedByThisStudioAlone(t *testing.T) {
 	skipWindows(t)
 	s := newStand(t, []byte("pw"))
 	m, mux := installing(t, s)
-	for _, h := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Sec-Fetch-Site", "same-site"}, {"Origin", "https://evil.example"}} {
+	for _, h := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Sec-Fetch-Site", "same-site"}, {"Origin", "https://other.example"}} {
 		if w := call(mux, "POST", "/api/piko/install", `{"install":true}`, h...); w.Code != http.StatusForbidden {
 			t.Errorf("POST from %v: %d", h, w.Code)
 		}

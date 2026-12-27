@@ -227,6 +227,11 @@ const relayTimeout = 60 * time.Second
 // the viewer's key: only hosts of sessions the key can see, the address
 // from the platform's record, never from the request.
 func (s *Routes) relay(w http.ResponseWriter, r *http.Request) (any, error) {
+	// Only the Studio's own pages frame a session, and what the framed
+	// page asks for is the Studio's own origin too.
+	if f := r.Header.Get("Sec-Fetch-Site"); f == "cross-site" || f == "same-site" {
+		return nil, platform.KbError(403, "A session opens only in the Studio's own pages.")
+	}
 	host := r.PathValue("host")
 	key, err := s.keyOf(r)
 	if err != nil {

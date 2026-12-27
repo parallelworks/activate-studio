@@ -225,7 +225,10 @@ func (r *recorder) Flush() {}
 var handshake = []string{"Connection", "Upgrade", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Extensions",
 	"Sec-Websocket-Protocol", "Accept-Encoding", "If-None-Match", "If-Modified-Since", "Range", "Content-Length", "Content-Type"}
 
-// get reads path as r's sender would.
+// get reads path as r's sender would. It copies r's headers, those of the
+// request that opened the socket or of Read: a path added to paths that
+// needs a header the page's own reads send (X-Studio-Request) gets it only
+// where live sets it after its own check.
 func (s *Service) get(ctx context.Context, r *http.Request, path string) (a answer) {
 	// A context of its own: what the gate found of the person when the
 	// socket opened is not this read's.

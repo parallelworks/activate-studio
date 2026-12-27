@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
 // policyDaemon is a piko daemon's /v1/remote-policy, as pw v8.6.0 answers
@@ -278,46 +279,33 @@ func TestStartPikoIsOnlyFromTheStudiosOwnPage(t *testing.T) {
 	}
 }
 
-// A page at a name of its own, even one pointed at this computer so that
-// Host and Origin agree, changes no limit and starts nothing; an address,
-// localhost, or STUDIO_SELF_URL's host does.
-func TestTheLimitIsChangedOnlyFromTheStudiosOwnAddress(t *testing.T) {
-	d := newPolicyDaemon()
-	_, base := pwModule(t, &fakePW{script: helloTurn, routes: d.routes()}, nil)
-	named := func(r *http.Request) {
-		r.Host = "studio.example.org:5981"
-		r.Header.Set("Origin", "http://studio.example.org:5981")
+// A change of the limit the server answered only in warn mode (a Studio the
+// workflow started, or in a container, that knows no address of its own) is
+// made only from a page at an IP address, localhost or a name under
+// .localhost, as before the server's check; any other the server decided.
+func TestAWarnedChangeOfTheLimitKeepsItsOwnRule(t *testing.T) {
+	page := func(host, origin string, warned bool) *http.Request {
+		r := httptest.NewRequest(http.MethodPatch, "/api/chat/pwcode/policy", nil)
+		r.Host = host
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		if warned {
+			r = sessions.MarkWarned(r)
+		}
+		return r
 	}
-	for name, set := range map[string]func(*http.Request){
-		"a name":                       named,
-		"a name, forwarded as itself":  func(r *http.Request) { named(r); r.Header.Set("X-Forwarded-Host", "studio.example.org:5981") },
-		"a name, forwarded localhost":  func(r *http.Request) { named(r); r.Header.Set("X-Forwarded-Host", "localhost:5981") },
-		"a name, forwarded an address": func(r *http.Request) { named(r); r.Header.Set("X-Forwarded-Host", "127.0.0.1:5981") },
+	for name, c := range map[string]struct {
+		r   *http.Request
+		why string
+	}{
+		"warned, a name":             {page("studio.example.org:5981", "http://studio.example.org:5981", true), policyOwnAddress},
+		"warned, the session's name": {page("studio-1.sessions.example.net", "https://studio-1.sessions.example.net", true), policyOwnAddress},
+		"warned, localhost":          {page("localhost:5981", "http://localhost:5981", true), ""},
+		"warned, an address":         {page("127.0.0.1:5981", "http://127.0.0.1:5981", true), ""},
+		"not warned, a name":         {page("workstation:5981", "http://workstation:5981", false), ""},
 	} {
-		code, out := fromPage(t, base, `{"maxPermissionMode":"bypass-permissions","confirm":true}`, set)
-		if code != 403 || out["error"] != policyOwnAddress {
-			t.Errorf("%s: %d %v", name, code, out)
+		if got := policyFromPage(c.r); got != c.why {
+			t.Errorf("%s: %q, want %q", name, got, c.why)
 		}
-		req, _ := http.NewRequest(http.MethodPost, base+"/api/chat/pwcode/policy/start", nil)
-		set(req)
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		if res.StatusCode != 403 {
-			t.Errorf("%s: Start piko %d", name, res.StatusCode)
-		}
-	}
-	if s := d.sent(); len(s) != 0 {
-		t.Fatalf("sent %v", s)
-	}
-	t.Setenv("STUDIO_SELF_URL", "http://studio.example.org:5981/")
-	if code, out := fromPage(t, base, `{"maxPermissionMode":"auto"}`, named); code != 200 {
-		t.Fatalf("STUDIO_SELF_URL's host: %d %v", code, out)
-	}
-	t.Setenv("STUDIO_SELF_URL", "")
-	if code, out := fromPage(t, base, `{"maxPermissionMode":"auto"}`, func(r *http.Request) { r.Host = "localhost"; r.Header.Set("Origin", "http://localhost") }); code != 200 {
-		t.Fatalf("localhost: %d %v", code, out)
 	}
 }

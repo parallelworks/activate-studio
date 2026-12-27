@@ -151,7 +151,7 @@ func onePagePDF() []byte {
 
 func (b *linkBed) as(who, method, u, ctype string, body []byte) (int, string) {
 	b.t.Helper()
-	r := httptest.NewRequest(method, u, bytes.NewReader(body))
+	r := localRequest(method, u, bytes.NewReader(body))
 	if ctype != "" {
 		r.Header.Set("Content-Type", ctype)
 	}
@@ -457,7 +457,7 @@ func TestNoRouteGoesThroughALinkOutOfTheLibrary(t *testing.T) {
 			if method != "GET" {
 				j, _ = json.Marshal(body)
 			}
-			r := httptest.NewRequest(method, u, bytes.NewReader(j))
+			r := localRequest(method, u, bytes.NewReader(j))
 			r.Header.Set("Content-Type", "application/json")
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			w := httptest.NewRecorder()

@@ -70,7 +70,7 @@ var OwnNames = map[string]bool{
 	"gufi": false, "libraries": false, "users": false, "remote-previews": false, "uploads": false,
 	// Holding no names or text of the library's files.
 	".credentials-secret": false, ".soffice": false, ".studio-instance": false, "access.json": false,
-	"agents-md": false, "branding": false, "chat-engine.json": false, "chat-write-places.json": false,
+	"agents-md": false, "branding": false, "chat-engine.json": false, "chat-write-places.json": false, "self-url": false,
 	"delegation": false, "embed-wheels": false, "embed-window.json": false, "embed-endpoint.json": false,
 	"extensions": false, "extractors.json": false, "fleet": false, "harness": false,
 	"index-on-launch": false, "indexed-root": false, "indexing.json": false, "libraries.json": false,

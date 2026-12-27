@@ -90,13 +90,13 @@ func TestNodeFreeAnswers501ForUnported(t *testing.T) {
 	}
 	for _, c := range checks {
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest(c.method, c.path, nil))
+		s.ServeHTTP(w, localRequest(c.method, c.path, nil))
 		if w.Code != c.status {
 			t.Errorf("%s %s: %d, want %d (%s)", c.method, c.path, w.Code, c.status, w.Body)
 		}
 	}
 	w := httptest.NewRecorder()
-	s.App.Node().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/x", nil))
+	s.App.Node().ServeHTTP(w, localRequest(http.MethodGet, "/api/x", nil))
 	if w.Code != 501 {
 		t.Errorf("App.Node() without Node: %d", w.Code)
 	}
@@ -114,7 +114,7 @@ func TestClientCannotClaimAnInternalCall(t *testing.T) {
 	s := New(cfg, slog.New(slog.DiscardHandler), nil, nil)
 	u, _ := url.Parse(node.URL)
 	s.AttachNode(u)
-	r := httptest.NewRequest("GET", "/api/node-only", nil)
+	r := localRequest("GET", "/api/node-only", nil)
 	r.Header.Set("X-Studio-Internal", "1")
 	r.Header.Set("X-Other", "kept")
 	s.ServeHTTP(httptest.NewRecorder(), r)
