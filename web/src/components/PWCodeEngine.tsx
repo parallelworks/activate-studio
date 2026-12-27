@@ -36,6 +36,10 @@ export function shortModel(id?: string): string {
 /** How often the chat bar asks again while piko stalls. */
 export const STALL_ASK_MS = 3000
 
+/** How often it asks again while only the Studio's own endpoint answers
+ *  (EngineInfo.activateWhy), so ACTIVATE's models come back by themselves. */
+export const ACTIVATE_ASK_MS = 15_000
+
 const ENGINES: { value: 'pwcode' | 'studio'; label: string; hint: string }[] = [
   { value: 'pwcode', label: 'piko', hint: 'The ACTIVATE agent harness: works in files, runs commands you approve, searches these libraries, and shows in piko on the web.' },
   { value: 'studio', label: 'Studio', hint: "Answers from the libraries with this Studio's own tools and the model chosen below." },
@@ -169,6 +173,14 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
     const t = window.setInterval(() => { if (document.visibilityState === 'visible') read() }, STALL_ASK_MS)
     return () => window.clearInterval(t)
   }, [stalled, read])
+  // Only the Studio's own endpoint answers: asked again now and then while
+  // the page is shown, so ACTIVATE's models come back by themselves.
+  const activateDown = !!info?.activateWhy
+  useEffect(() => {
+    if (!activateDown) return
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') read() }, ACTIVATE_ASK_MS)
+    return () => window.clearInterval(t)
+  }, [activateDown, read])
   const [tools, setTools] = useState<ToolsState | null>(null)
   useEffect(() => {
     setTools(null)

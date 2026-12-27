@@ -207,7 +207,9 @@ type pwAvail struct {
 	// endpoint: the answer is piko's on an endpoint of its own here
 	// (pikoAnswer.endpoint).
 	endpoint bool
-	at       time.Time
+	// activateWhy: pikoAnswer.activateWhy.
+	activateWhy string
+	at          time.Time
 	// ttl is how long the answer holds for the page's own reads: a minute;
 	// a failed start 15 seconds, or 5 minutes on a machine reached over pw
 	// ssh (keepOfFailure). A person's press asks afresh what failed.
@@ -389,6 +391,10 @@ func (m *Module) pwcodeAvailability(ctx context.Context, r *http.Request) (strin
 type pikoAnswer struct {
 	why                       string
 	barred, stalled, endpoint bool
+	// activateWhy: piko answers here on the Studio's own endpoint only, as
+	// the account's daemon does not answer now, and this is why (Studio of
+	// one, signed in: pwcodeactivatedown.go). why is "" then.
+	activateWhy string
 }
 
 // pwcodeAnswer is pwcodeAvailability's answer, with whether it is a stall.
@@ -401,7 +407,7 @@ func (m *Module) pwcodeAnswer(ctx context.Context, r *http.Request) pikoAnswer {
 		m.pw.mu.Lock()
 		if a, ok := m.pw.avail[who]; ok && m.pwNowLocked().Sub(a.at) < a.ttl && a.cli == cli && a.ep == ep && a.pw == stamp && !(press && a.why != "") {
 			m.pw.mu.Unlock()
-			return pikoAnswer{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint}
+			return pikoAnswer{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy}
 		}
 		if f := m.pw.checking[who]; f != nil {
 			m.pw.mu.Unlock()
@@ -444,7 +450,7 @@ func (m *Module) checkFor(ctx context.Context, r *http.Request, who string, f *a
 	if m.pw.avail == nil {
 		m.pw.avail = map[string]pwAvail{}
 	}
-	m.pw.avail[who] = pwAvail{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
+	m.pw.avail[who] = pwAvail{why: a.why, barred: a.barred, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy, at: m.pwNowLocked(), ttl: ttl, cli: cli, ep: ep, pw: stamp}
 	f.answer, f.learned = a, ttl > 0
 	m.pw.mu.Unlock()
 	return a
@@ -600,6 +606,23 @@ func (m *Module) pwcodeCheck(ctx context.Context, r *http.Request) (pikoAnswer, 
 		}
 		return no(m.noSignInWhy(needs), true, time.Minute)
 	}
+	a, ttl := m.accountCheck(ctx)
+	// The account's daemon does not answer: piko goes on with the Studio's
+	// own endpoint where it has one (pwcodeactivatedown.go), and the
+	// account's is asked again after failKeep.
+	if e, ok := m.endpointInstead(ctx, r, a); ok {
+		return e, failKeep
+	}
+	return a, ttl
+}
+
+// accountCheck is pwcodeCheck's answer for a viewer signed in on a Studio
+// of one: whether the account's daemon on this computer answers.
+func (m *Module) accountCheck(ctx context.Context) (pikoAnswer, time.Duration) {
+	no := func(why string, barred bool, ttl time.Duration) (pikoAnswer, time.Duration) {
+		return pikoAnswer{why: why, barred: barred}, ttl
+	}
+	s := pwSites()
 	if err := m.localPWCodeRefused(); err != nil {
 		return no(apiMessage(err), true, time.Minute)
 	}
@@ -678,6 +701,11 @@ func (m *Module) pwcodeAnswerFor(r *http.Request, c *conversations.Conversation)
 		// endpoint goes nowhere else.
 		return pikoAnswer{why: endpointWhy(c.PWCode)}
 	}
+	if endpointFirst(r.Context()) {
+		// Its session starts on the Studio's own endpoint: the account's
+		// daemon is not asked (pwcodeactivatedown.go).
+		return m.endpointAnswer(r.Context())
+	}
 	if c != nil && c.PWCode != nil && c.PWCode.Relay {
 		why := m.relayUnavailable(r)
 		if why == "" {
@@ -706,6 +734,9 @@ type engineView struct {
 	// endpoint: piko answers here on an endpoint of its own, or would but
 	// cannot now (pikoAnswer.endpoint).
 	endpoint bool
+	// activateWhy: only the Studio's own endpoint answers now, and why
+	// ACTIVATE's models do not (pikoAnswer.activateWhy).
+	activateWhy string
 	// toolsDown says why auto answers with the Studio assistant for now.
 	toolsDown string
 	// fallback is the note on a reply the Studio assistant gives in pw
@@ -755,8 +786,13 @@ const engineNoteMark = "note=engine"
 // instead, with a note; where pw code is only down, it does not.
 func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hint string) engineView {
 	a := m.pwcodeAnswerFor(r, c)
+	if a.activateWhy != "" && onAccountDaemon(c) {
+		// A chat begun with the account's daemon is not answered while
+		// only the Studio's endpoint is, and is moved nowhere.
+		a.why = a.activateWhy
+	}
 	why, barred := a.why, a.barred
-	v := engineView{why: why, stalled: a.stalled, endpoint: a.endpoint}
+	v := engineView{why: why, stalled: a.stalled, endpoint: a.endpoint, activateWhy: a.activateWhy}
 	switch setting := m.eff().ChatEngine; {
 	case setting == engineStudio:
 		v.newChat = engineStudio
@@ -818,6 +854,14 @@ func (m *Module) engineState(r *http.Request, c *conversations.Conversation, hin
 // answered in pw code's place stays with it, as after any switch, until
 // the person switches it back.
 func (m *Module) engineFor(r *http.Request, asked, hint, convID string) (string, string, error) {
+	return m.engineForMessage(r, asked, hint, convID, "", "")
+}
+
+// engineForMessage is engineFor for a message whose composer picked a
+// model (picked) and a machine to start at: one whose session starts on
+// the Studio's own endpoint does not ask the account's daemon
+// (pwcodeactivatedown.go).
+func (m *Module) engineForMessage(r *http.Request, asked, hint, convID, picked, machine string) (string, string, error) {
 	c := m.Conv.Get(convID)
 	engine, note := asked, ""
 	if h := m.harnessNamed(asked); h != nil {
@@ -825,14 +869,23 @@ func (m *Module) engineFor(r *http.Request, asked, hint, convID string) (string,
 			return "", "", pwErr(409, why)
 		}
 	}
-	var why string
+	var why, activateWhy string
 	if engine == enginePWCode || engine == "" {
 		// A message sent (a new chat's first, Retry) is a person's press.
-		v := m.engineState(r.WithContext(withPress(r.Context())), c, hint)
-		why = v.why
+		ctx := withPress(r.Context())
+		if m.firstOnOurEndpoint(r, c, picked, machine) {
+			ctx = withEndpointFirst(ctx)
+		}
+		v := m.engineState(r.WithContext(ctx), c, hint)
+		why, activateWhy = v.why, v.activateWhy
 		if engine == "" {
 			engine, note = v.current, v.fallback
 		}
+	}
+	if engine == enginePWCode && why == "" && activateWhy != "" {
+		// Only the Studio's own endpoint answers now, and this message is
+		// for the account's daemon: sent nothing, moved nowhere.
+		return "", "", pwErr(409, activateRefused(activateWhy, c))
 	}
 	if engine != enginePWCode {
 		if m.harnessNamed(engine) == nil {
@@ -2244,7 +2297,10 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 		}
 		v := m.engineState(r, c, r.URL.Query().Get("last"))
 		def, current, why, down, stalled := v.newChat, v.current, v.why, v.toolsDown, v.stalled
-		var reason, tools any
+		var reason, tools, activateWhy any
+		if v.activateWhy != "" {
+			activateWhy = v.activateWhy
+		}
 		if why != "" {
 			reason = why
 		}
@@ -2261,7 +2317,7 @@ func (m *Module) pwcodeRoutes(h func(pattern string, fn func(http.ResponseWriter
 			agent = c.Harness.Agent
 		}
 		return reqbody.OK(w, reqbody.O("setting", m.eff().ChatEngine, "default", def, "current", current, "answered", conversationEngine(c) != "",
-			"pwcode", why == "", "reason", reason, "stalled", stalled, "onEndpoint", v.endpoint, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
+			"pwcode", why == "", "reason", reason, "stalled", stalled, "onEndpoint", v.endpoint, "activateWhy", activateWhy, "platform", m.platformRefused(r, c, why), "toolsDown", tools, "model", m.eff().PWCodeModel, "lastModel", last.Model, "lastAllocation", last.Allocation,
 			"harnesses", m.harnessList(r), "harnessAgent", agent))
 	})
 	h("POST /api/chat/pwcode/restart", m.pwcodeRestart)

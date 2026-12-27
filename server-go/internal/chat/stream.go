@@ -376,7 +376,7 @@ func (m *Module) streamTo(w http.ResponseWriter, r *http.Request, out **sseWrite
 	// pw code answers where it is chosen or, by default, offered; a
 	// resumed Studio approval is the Studio assistant's.
 	if _, isResume := body.Resume.(map[string]any); !isResume {
-		engine, note, err := m.engineFor(r, deref(body.Engine), deref(body.NewChatEngine), convID)
+		engine, note, err := m.engineForMessage(r, deref(body.Engine), deref(body.NewChatEngine), convID, strings.TrimSpace(deref(body.PWCodeModel)), strings.TrimSpace(deref(body.PWCodeMachine)))
 		if err != nil {
 			said, kind := pwSaid(apiMessage(err)), "pwcode"
 			if m.harnessNamed(deref(body.Engine)) != nil {

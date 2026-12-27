@@ -1190,6 +1190,10 @@ code, pre, kbd, .text-body, .viewer-path, .sql-box, [data-streamdown='code-block
 /* A long model name is cut short before the effort is. */
 .pwcode-new-model { display: flex; min-width: 0; }
 .pwcode-new-model > .code-effort-chip { flex: none; }
+.pwcode-new-model:has(> .pwcode-activate-down) { flex-wrap: wrap; row-gap: 4px; }
+/* The line why ACTIVATE's models are missing wraps under the picker, as
+   long as it is, where the picker's own row is cut short. */
+.pwcode-activate-down { flex: 1 0 100%; order: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 12px; line-height: 1.4; color: var(--pw-muted); white-space: normal; overflow-wrap: anywhere; }
 /* The package's find bar (Ctrl+F in a conversation) spans the top of the
    thread, under these controls. It stops short of them, or sits below them
    where the thread is too narrow, so its count and buttons stay in view;
