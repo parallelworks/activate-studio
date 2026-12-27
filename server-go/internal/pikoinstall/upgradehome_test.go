@@ -32,7 +32,7 @@ func TestUpgradeRunsWithNoSignIn(t *testing.T) {
 
 	rec := filepath.Join(t.TempDir(), "rec")
 	pw := filepath.Join(t.TempDir(), "pw")
-	script := "#!/bin/sh\n{ echo \"pwd=$(pwd)\"; echo \"args=$*\"; env; echo \"files=$(ls -A \"$HOME\" | tr '\\n' ' ')\"; } > " + rec + "\necho 'pw upgraded'\n"
+	script := "#!/bin/sh\n{ echo \"pwd=$(pwd -P)\"; echo \"homereal=$(cd \"$HOME\" && pwd -P)\"; echo \"args=$*\"; env; echo \"files=$(ls -A \"$HOME\" | tr '\\n' ' ')\"; } > " + rec + "\necho 'pw upgraded'\n"
 	if err := os.WriteFile(pw, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -50,9 +50,12 @@ func TestUpgradeRunsWithNoSignIn(t *testing.T) {
 			got[k] = v
 		}
 	}
+	// Compared as the folders really are (macOS's temporary folder is
+	// reached through a link), read while pw upgrade's home was there.
 	home := got["HOME"]
-	if home == "" || home == m.Home || got["pwd"] != home || strings.TrimSpace(got["files"]) != "" {
-		t.Errorf("home %q, folder %q, in it %q; the person's home is %q", home, got["pwd"], got["files"], m.Home)
+	personal, _ := filepath.EvalSymlinks(m.Home)
+	if home == "" || got["homereal"] == "" || got["homereal"] == personal || got["pwd"] != got["homereal"] || strings.TrimSpace(got["files"]) != "" {
+		t.Errorf("home %q (%q), folder %q, in it %q; the person's home is %q", home, got["homereal"], got["pwd"], got["files"], personal)
 	}
 	if _, err := os.Stat(home); !os.IsNotExist(err) {
 		t.Errorf("the home pw upgrade had is still there: %v", err)
