@@ -62,7 +62,7 @@ func TestTheStopSaysWhatItWaitsForBeforeItCutsAnything(t *testing.T) {
 	if atCut.PID != os.Getpid() || atCut.Began.IsZero() || time.Since(atCut.Began) > time.Minute {
 		t.Errorf("the stage does not name this server's stop: %+v", atCut)
 	}
-	if !slices.Equal(atCut.Left, []string{"answers being written to be stored", "uploads to end"}) {
+	if !slices.Equal(atCut.Left, []string{"answers being saved", "uploads to end"}) {
 		t.Errorf("at the cut it waits for %q", atCut.Left)
 	}
 	if !slices.Equal(midway, []string{"uploads to end"}) {
@@ -125,10 +125,30 @@ func TestTheNextStartRemovesAnEarlierStage(t *testing.T) {
 	}
 }
 
-// Without STUDIO_STOP_STAGE the stage is in INDEX_BASE.
-func TestTheStageIsInTheIndexFolderUnlessNamed(t *testing.T) {
-	a := testApp(t, nil, nil)
-	if a.Cfg.StopStage != filepath.Join(a.Cfg.IndexBase, "server-stopping.json") {
-		t.Errorf("stage at %s", a.Cfg.StopStage)
+// Without STUDIO_STOP_STAGE nothing is written anywhere, and the stop runs
+// as before: every cut, then every wait.
+func TestWithoutTheVariableNoStageIsWritten(t *testing.T) {
+	a := testApp(t, map[string]string{"STUDIO_NODE": "off"}, nil)
+	if a.Cfg.StopStage != "" {
+		t.Fatalf("a stage at %q with no variable", a.Cfg.StopStage)
+	}
+	var order []string
+	a.OnStopWait("chat replies", func() int { order = append(order, "cut"); return 0 }, func() { order = append(order, "wait") })
+	a.Drain("SIGTERM", 0)
+	a.SetStopStage(StageConnections)
+	if !slices.Equal(order, []string{"cut", "wait"}) {
+		t.Errorf("the stop ran %v", order)
+	}
+	var found []string
+	for _, dir := range []string{a.Cfg.IndexBase, a.Cfg.KBRoot} {
+		filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err == nil && strings.Contains(d.Name(), "stopping") {
+				found = append(found, p)
+			}
+			return nil
+		})
+	}
+	if len(found) > 0 {
+		t.Errorf("a stage was written: %v", found)
 	}
 }

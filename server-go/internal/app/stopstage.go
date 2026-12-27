@@ -1,7 +1,7 @@
 package app
 
 // The stop's stage: what a server that has begun its stop still waits for,
-// in Cfg.StopStage, so that whoever ends it (the desktop shell, its guard,
+// in Cfg.StopStage (STUDIO_STOP_STAGE; without it, nothing), so that whoever ends it (the desktop shell, its guard,
 // a launch waiting for an old window) can tell a server that is stopping,
 // which it gives up to 30 seconds, from one that does not answer the TERM
 // at all (frozen, stopped by SIGSTOP, in a deadlock), which it ends after
@@ -26,6 +26,10 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
+// StopStageEnv names the file; without it nothing is written. The server
+// takes it out of its environment once read, so nothing it starts has it.
+const StopStageEnv = "STUDIO_STOP_STAGE"
+
 // StopStage is the file's content.
 type StopStage struct {
 	PID    int       `json:"pid"`
@@ -38,7 +42,7 @@ type StopStage struct {
 // here is said by its name, which is fixed in the code.
 var stageWords = map[string]string{
 	"outside harnesses":            "outside agents to stop",
-	"chat replies":                 "answers being written to be stored",
+	"chat replies":                 "answers being saved",
 	"index jobs":                   "indexing to stop",
 	"files: end uploads":           "uploads to end",
 	"files: writes under way":      "files being saved",

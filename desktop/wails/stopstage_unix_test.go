@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -174,5 +175,40 @@ func TestWhatCountsAsAStage(t *testing.T) {
 		if _, got := readStage(path, c.since); got != c.want {
 			t.Errorf("%s: counted %v", c.what, got)
 		}
+	}
+}
+
+// A server killed in the middle of its stop leaves its stage behind. The
+// next server's close does not wait the longer limit on it: here the next
+// server neither removes the file nor writes its own (frozen), as when
+// its start had not got that far, and it is ended at the short limit.
+func TestAStageLeftByAKilledServerDoesNotMakeTheNextCloseWait(t *testing.T) {
+	shortLimits(t, 300*time.Millisecond, 10*time.Second)
+	stage := filepath.Join(t.TempDir(), "server-stopping.json")
+	first := startStandIn(t, stoppingServer(stage, false), stage)
+	_ = syscall.Kill(-first.pgid, syscall.SIGTERM)
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, ok := readStage(stage, first.since); ok {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the first server wrote no stage")
+		}
+	}
+	first.killTree()
+	select {
+	case <-first.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first server still runs after the kill")
+	}
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatal("the killed server's stage is gone; the test needs it left")
+	}
+	os.Remove(stage + ".up")
+	next := startStandIn(t, stoppingServer(stage, true), stage)
+	t0 := time.Now()
+	next.stop()
+	if took := time.Since(t0); took > 2*time.Second {
+		t.Errorf("the killed server's stage gave the next server %v", took)
 	}
 }

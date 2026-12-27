@@ -59,6 +59,10 @@ func run() int {
 		slog.Error("config", "err", err.Error())
 		return 2
 	}
+	// The stage's file is this server's alone: a Studio server started from
+	// one of its terminals, or by piko, would otherwise clear it at its
+	// start and write its own there.
+	os.Unsetenv(app.StopStageEnv)
 	opts := &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}
 	var handler slog.Handler = slog.NewJSONHandler(os.Stderr, opts)
 	if cfg.LogFormat == "text" {

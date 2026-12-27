@@ -854,8 +854,9 @@ func (m *Module) stopUploads() {
 // uploadStopWait is how long the Studio's stop waits for the parts it cut
 // off to end: 2 s, since a cut part ends at once on a disk that answers.
 // One still written then (a write on a file server that does not answer)
-// leaves its upload's folder and record to the next start (clearUploads),
-// and the page sends the file again.
+// leaves its upload's folder and record to the next start (clearUploads).
+// The page tries a part again but not an upload the stop dropped, so the
+// person adds the file again.
 const uploadStopWait = 2 * time.Second
 
 // cutUploads is stopUploads' first half, which the Studio's stop runs with

@@ -28,7 +28,7 @@ type Config struct {
 	IndexDir  string // STUDIO_INDEX_DIR, else IndexBase
 	// StopStage is where the stop says what it still waits for
 	// (internal/app, stopstage.go): STUDIO_STOP_STAGE, which the desktop
-	// shell sets beside its own files, else IndexBase/server-stopping.json.
+	// shell sets beside its own files; empty, nothing is written.
 	StopStage string
 	GufiIndex string // IndexDir/gufi/<basename of KBRoot>, or where IndexAccess puts it
 	// IndexInUse is ResolveIndex's answer: the main library's tree,
@@ -183,7 +183,7 @@ func Load(env Getenv) (Config, error) {
 	}
 	c.IndexBase = orDefault(env("INDEX_BASE"), filepath.Join(c.ProjectRoot, "index"))
 	c.IndexDir = orDefault(env("STUDIO_INDEX_DIR"), c.IndexBase)
-	c.StopStage = orDefault(env("STUDIO_STOP_STAGE"), filepath.Join(c.IndexBase, "server-stopping.json"))
+	c.StopStage = env("STUDIO_STOP_STAGE")
 	c.GufiIndex = filepath.Join(c.IndexDir, "gufi", filepath.Base(c.KBRoot))
 	cfgDir := env("STUDIO_CONFIG_DIR")
 	if !filepath.IsAbs(cfgDir) {

@@ -73,7 +73,7 @@ var OwnNames = map[string]bool{
 	// Holding no names or text of the library's files.
 	".credentials-secret": false, ".soffice": false, ".studio-instance": false, "access.json": false,
 	"agents-md": false, "branding": false, "chat-engine.json": false, "chat-write-places.json": false, "self-url": false,
-	"server-stopping.json": false, "delegation": false, "embed-wheels": false, "embed-window.json": false, "embed-endpoint.json": false,
+	"delegation": false, "embed-wheels": false, "embed-window.json": false, "embed-endpoint.json": false,
 	"extensions": false, "extractors.json": false, "fleet": false, "harness": false,
 	"index-on-launch": false, "indexed-root": false, "indexing.json": false, "libraries.json": false,
 	"library-caps.json": false, "library-names.json": false, "links.json": false, "memory-limit": false,
