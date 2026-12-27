@@ -1414,6 +1414,7 @@ wherever it is, on this computer or over the session:
 | `labels.own`, `labels.inherited` | for the main folder, the labels search uses; elsewhere the entry's own xattr |
 | a file's `size`, `mtime`, and labels | its entry in its folder's index, or the file itself before it is indexed |
 | `library`, `index` | the library and, on a single-user Studio or for the viewer's own remote libraries, where its index is |
+| `folder` | the main folder's own folder, on a single-user Studio; the card shows it in place of `index`, as Settings, Indexing names it |
 
 A library on another system is not counted as a whole when it is
 selected, since on a large index that walk takes minutes on the remote

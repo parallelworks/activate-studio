@@ -342,6 +342,7 @@ var noRequestSites = map[string]string{
 	"root libraries/users.go:Users.Target":                whyRecord,
 	"root libapi/suggest.go:Service.takenPaths":           whyRecord,
 	"root libraries/omissions.go:FailureReason":           whyRecord,
+	"root search/details.go:folderOf":                     whyRecord,
 	"record chat/savechat.go:Module.mainLabel":            whyRecord,
 	"root libconfig/check.go:earlier":                     whyConfig,
 	"root libconfig/check.go:present":                     whyConfig,

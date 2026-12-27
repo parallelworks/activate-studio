@@ -231,8 +231,10 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       const error = e instanceof TextConflict && e.state === 'exists'
         ? `There is already something named ${d.value.trim()} in this folder. Choose another name.`
         : String((e as Error).message ?? e)
-      // A proxy gave up waiting; the folder shows whether it was done.
-      if (e instanceof NoAnswer) { setRefreshKey(k => k + 1); libraryWritten(lib) }
+      // A proxy gave up waiting; the folder shows whether it was done. What
+      // a Rename found not there (moved or deleted elsewhere) goes from the
+      // tree as it is read again.
+      if (e instanceof NoAnswer || (d.mode === 'rename' && statusOf(e) === 404)) { setRefreshKey(k => k + 1); libraryWritten(lib) }
       setNameDialog(cur => cur && { ...cur, busy: false, error })
     }
   }

@@ -13,12 +13,15 @@ const lib = (id: string, label: string, extra: Record<string, unknown> = {}) => 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
 const file = (path: string) => ({ name: path.split('/').pop(), path, type: 'file', size: 10, mtime: 0 })
 
-function serve(renameReply: unknown) {
+let treeReads = 0
+let treeEntries = () => [file('notes.md'), file('other.md')]
+function serve(renameReply: unknown, renameStatus = 200) {
+  treeReads = 0
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input)
     if (url.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Projects', libraries: [lib('kb', 'Projects'), lib('u-mine', 'My library', { mine: true })] })
-    if (url.startsWith('/api/kb/tree')) return json({ path: '', entries: [file('notes.md'), file('other.md')] })
-    if (url.startsWith('/api/kb/rename')) return json(renameReply)
+    if (url.startsWith('/api/kb/tree')) { treeReads++; return json({ path: '', entries: treeEntries() }) }
+    if (url.startsWith('/api/kb/rename')) return json(renameReply, renameStatus)
     if (url.startsWith('/api/kb/file') && init?.method === 'DELETE') return json({ deleted: ['other.md'], indexMs: 0, reindexing: true })
     if (url.startsWith('/api/kb/file')) return json({ path: 'notes.md', type: 'text', content: '# Notes\n', size: 8, mtime: 0 })
     if (url.startsWith('/api/kb/tags')) return json({ own: [], inherited: [], tags: [] })
@@ -34,7 +37,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {}
   setLibrary('u-mine')
 })
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); setLibrary('kb') })
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); setLibrary('kb'); treeEntries = () => [file('notes.md'), file('other.md')] })
 
 async function renameOpenFile(onDisplay: (d: unknown) => void) {
   render(<LibraryView display={{ kind: 'file', target: 'notes.md' }} onDisplay={onDisplay} />)
@@ -62,6 +65,24 @@ describe('Rename in My library', () => {
     await renameOpenFile(onDisplay)
     expect(onDisplay).not.toHaveBeenCalledWith({ kind: 'file', target: undefined })
     expect(onDisplay.mock.calls.every(([d]) => d === null || typeof (d as { target?: unknown }).target === 'string')).toBe(true)
+  })
+
+  it('reads the tree again where what was renamed is not there, so it goes from the tree', async () => {
+    serve({ error: 'notes.md is not there; it may have been moved or deleted' }, 404)
+    render(<LibraryView display={null} onDisplay={() => {}} />)
+    await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 20)) })
+    const rows = await screen.findAllByText('notes.md')
+    // Deleted elsewhere since the tree was read.
+    treeEntries = () => [file('other.md')]
+    const before = treeReads
+    fireEvent.contextMenu(rows[0])
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Rename/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Rename' })
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'New name' }), { target: { value: 'plan.md' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Rename' }))
+    expect(await within(dialog).findByText(/notes\.md is not there; it may have been moved or deleted/)).toBeTruthy()
+    await waitFor(() => expect(treeReads).toBeGreaterThan(before))
+    await waitFor(() => expect(screen.queryAllByText('notes.md').filter(n => !dialog.contains(n))).toHaveLength(0))
   })
 
   it('reads a rename reply as from and to', async () => {

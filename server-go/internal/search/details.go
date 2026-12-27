@@ -69,6 +69,9 @@ type Details struct {
 	// as the person): Files and Dirs are 0 then, and not to be shown.
 	Unknown bool  `json:"unknown,omitempty"`
 	MS      int64 `json:"ms"`
+	// Folder is the main folder's own path, which its card shows in place
+	// of its index, as Settings does; nil for every other library.
+	Folder *string `json:"folder,omitempty"`
 }
 
 // TreeStats is gufi.ts's TreeStats.
@@ -489,6 +492,16 @@ func (e *Engine) indexOf(l libraries.Library, authEnabled bool) *string {
 	return &s
 }
 
+// folderOf is the main folder's path on a Studio that signs no one in,
+// where Index gives its index too.
+func folderOf(l libraries.Library, authEnabled bool) *string {
+	if !l.Primary || authEnabled || l.SourceRoot == "" {
+		return nil
+	}
+	s := l.SourceRoot
+	return &s
+}
+
 type detailsEntry struct {
 	at time.Time
 	v  Details
@@ -548,7 +561,7 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 		name = path.Base(sub)
 	}
 	v := Details{Path: sub, Name: name, Library: DetailsLibrary{ID: l.ID, Label: l.Label, Kind: e.kindOf(l, viewer), Site: strPtr(l.Site), Writable: l.Writable},
-		Index: e.indexOf(l, authEnabled), FullText: !e.Reg.Lacks(l, "fullText"), Types: []TypeCount{}}
+		Index: e.indexOf(l, authEnabled), Folder: folderOf(l, authEnabled), FullText: !e.Reg.Lacks(l, "fullText"), Types: []TypeCount{}}
 	dir := ""
 	if i := strings.LastIndex(sub, "/"); i >= 0 {
 		dir = sub[:i]
