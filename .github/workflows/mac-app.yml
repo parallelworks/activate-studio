@@ -236,6 +236,15 @@ jobs:
         working-directory: desktop/wails
         run: go test -p 4 ./...
 
+      # `ACTIVATE Studio piko` through the built app's own executable: the
+      # refusal on an account never opened (one line, exit 1, no window, no
+      # file), and a stand-in pw run with the chat's id.
+      - name: piko from the app's command
+        if: matrix.arch == 'arm64'
+        env:
+          OUT_DIR: ${{ runner.temp }}/out
+        run: deploy/mac/check_piko_command.sh "$OUT_DIR/ACTIVATE Studio.app"
+
       # The Intel app gets the static checks here (check_app.sh runs only
       # what is built for this Mac); hardened and sign run it on an Intel Mac.
       - name: check it on this Mac

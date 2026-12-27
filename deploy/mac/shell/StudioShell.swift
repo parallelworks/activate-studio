@@ -26,7 +26,17 @@ import WebKit
 let launcher = Bundle.main.resourceURL!.appendingPathComponent("launcher.sh")
 
 // `ACTIVATE Studio --install`, `--stop`, `--uninstall` and `--help` from a
-// terminal go to the launcher, with no window.
+// terminal go to the launcher, with no window. `ACTIVATE Studio piko` too,
+// and there the launcher takes this process's place, so piko owns the
+// terminal with nothing between.
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "piko" {
+  let words: [String] = ["/bin/bash", launcher.path] + CommandLine.arguments.dropFirst()
+  var argv: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) }
+  argv.append(nil)
+  execv("/bin/bash", &argv)
+  perror("piko could not be started")
+  exit(1)
+}
 let passThrough: Set<String> = ["--install", "--stop", "--uninstall", "--help", "-h"]
 if CommandLine.arguments.count > 1, passThrough.contains(CommandLine.arguments[1]) {
   let p = Process()

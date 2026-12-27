@@ -15,7 +15,8 @@ package main
 //
 // What the window adds to the shared code: the bundle's own paths and data
 // folder, the launcher's command line flags passed through (--install,
-// --stop, --uninstall, --help), the app menu (About, Check for Updates, Run
+// --stop, --uninstall, --help, and piko, which the launcher runs in place of
+// this process), the app menu (About, Check for Updates, Run
 // Setup, Stop Background Server, Uninstall, Hide, Hide Others, Quit), Edit, View and
 // Window menus, the About panel, and the reopen after an update, which
 // opens the bundle again once this process has ended.
@@ -45,8 +46,9 @@ import (
 const bundleID = "com.parallelworks.activate-studio"
 
 // The launcher's flags the app passes on, as `ACTIVATE Studio --stop` does
-// from a terminal.
-var passThrough = map[string]bool{"--install": true, "--stop": true, "--uninstall": true, "--help": true, "-h": true}
+// from a terminal, and piko (`ACTIVATE Studio piko -r ID`, piko in this
+// terminal on the Studio's chats).
+var passThrough = map[string]bool{"--install": true, "--stop": true, "--uninstall": true, "--help": true, "-h": true, "piko": true}
 
 // bundlePaths: the .app this executable is in (Contents/MacOS/<name>) and
 // its launcher, or "" when it is not in a bundle with one.
@@ -67,7 +69,8 @@ func bundlePaths() (bundle, launcher string) {
 }
 
 // maybePassThrough runs the launcher with the command line's flag, and
-// reports whether it did (the process then exits with its status).
+// reports whether it did (the process then exits with its status). For
+// piko the launcher replaces this process.
 func maybePassThrough() (int, bool) {
 	if len(os.Args) < 2 || !passThrough[os.Args[1]] {
 		return 0, false
@@ -76,6 +79,13 @@ func maybePassThrough() (int, bool) {
 	if launcher == "" {
 		fmt.Fprintln(os.Stderr, "this program is not inside ACTIVATE Studio.app")
 		return 2, true
+	}
+	if os.Args[1] == "piko" {
+		// piko owns the terminal: the launcher takes this process's place,
+		// with nothing between it and the terminal.
+		err := syscall.Exec("/bin/bash", append([]string{"/bin/bash", launcher}, os.Args[1:]...), os.Environ())
+		fmt.Fprintln(os.Stderr, "piko could not be started: "+err.Error())
+		return 1, true
 	}
 	cmd := exec.Command("/bin/bash", append([]string{launcher}, os.Args[1:]...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

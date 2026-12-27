@@ -110,7 +110,8 @@ func main() {
 		os.Unsetenv("STUDIO_WAIT_PID")
 		waitForPID(v)
 	}
-	// macOS: the launcher's flags (--install, --stop, --uninstall, --help).
+	// macOS: the launcher's flags (--install, --stop, --uninstall, --help)
+	// and piko.
 	if code, ok := maybePassThrough(); ok {
 		os.Exit(code)
 	}
