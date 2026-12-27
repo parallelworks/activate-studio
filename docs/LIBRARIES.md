@@ -599,6 +599,15 @@ in its question, since the files go from the disk. A read-only one says,
 in the switcher and in Details, why it is read only or that its card can
 make it Read and write.
 
+*In another tab or window:* a change made in one (Access, a library added
+or removed) shows in the others as each comes back to the front. On
+`visibilitychange` to visible, or `focus` after `blur`, the page reads
+`/api/config` once; where its `libraries` differ from what the page shows,
+it reads the configuration again and sends `studio:libraries-changed`, as
+after a change made there (`followLibrariesOnReturn` in
+`web/src/libraryWatch.ts`). Nothing is read while the page is away, and
+nothing is polled.
+
 *Transfers:* a transfer copies into such a library, and moves out of it,
 only where `writable` holds. One left Read only, one that can only be
 Read only, and an index connected as it is are read only for transfers,

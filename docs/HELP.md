@@ -796,7 +796,7 @@ What the platform lets you do in that bucket, done with your own ACTIVATE sign-i
 
 ### Read only or Read and write
 
-On your own computer, the card of a folder you added has **Access**: **Read only** or **Read and write**. It is saved as soon as you choose. A library added before this was offered stays **Read only** until you change it here.
+On your own computer, the card of a folder you added has **Access**: **Read only** or **Read and write**. It is saved as soon as you choose. A library added before this was offered stays **Read only** until you change it here. Another tab or window of the Studio shows the change when you go back to it.
 
 In a **Read only** folder the Studio does not change files. piko can, when you start it in the folder and allow it.
 
