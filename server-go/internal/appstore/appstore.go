@@ -129,15 +129,42 @@ func Within(p, dir string) bool {
 	return rules{fold: GOOS == "darwin" || GOOS == "windows"}.under(p, dir)
 }
 
+// Given is p with the links in the folders above it followed, and its own
+// last part as it is: where a link p itself is, not where it points.
+func Given(p string) string {
+	p = filepath.Clean(p)
+	dir := filepath.Dir(p)
+	if dir == p {
+		return p
+	}
+	return filepath.Join(Real(dir), filepath.Base(p))
+}
+
 // Keep is why p may not be renamed, moved or deleted: it is in a store,
 // holds one, or is a cloud drive's folder or the root of an account in it.
 // "" where none holds.
 func Keep(p string) string {
-	r, on := current()
-	if !on || p == "" {
+	if p == "" {
 		return ""
 	}
-	real := Real(p)
+	return keep(Real(p))
+}
+
+// KeepLink is Keep for a link p, which is renamed, moved or deleted as
+// the link it is: by where it is (Given), not where it points. A link to
+// ~/Library is not the store.
+func KeepLink(p string) string {
+	if p == "" {
+		return ""
+	}
+	return keep(Given(p))
+}
+
+func keep(real string) string {
+	r, on := current()
+	if !on {
+		return ""
+	}
 	switch {
 	case r.inStore(real):
 		return r.store

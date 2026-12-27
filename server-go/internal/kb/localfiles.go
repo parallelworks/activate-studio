@@ -11,9 +11,11 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
@@ -49,11 +51,14 @@ type LocalHooks struct {
 	// Roots are the folders of the libraries built here, which a copy may
 	// have been made in.
 	Roots func() []string
-	// Holds is why the folder abs, in the library lib, may not be
-	// renamed, moved or deleted: it is, or holds, the folder of another
-	// library of this Studio. viewer is who asks (their user id, "" for
-	// none known): a library they do not see is not named. "" where not.
-	Holds func(lib Library, abs, viewer string) string
+	// Holds is, for one call that renames, moves or deletes in the
+	// library lib, the check of each folder or link abs it would take
+	// away: why it may not be, since it is or holds the folder of another
+	// library of this Studio, or that folder, as the library was given it,
+	// goes through the link. who is who asks, nil where nobody is known.
+	// The libraries' folders are read once, when the call first asks. ""
+	// where none holds.
+	Holds func(lib Library, who *auth.User) func(abs string, link bool) string
 }
 
 // localHooks is read from requests and from index work that may outlive
@@ -155,40 +160,81 @@ func (l localFiles) keep(f *Files, rel string) error {
 		return Error(400, "%s", ownFolder)
 	}
 	abs, err := f.abs(rel)
-	if err != nil {
+	switch {
+	case reach.Refused(err):
+		// A link the library does not follow, deleted as the link it is
+		// (linkOr); the call itself judges it.
+		return nil
+	case err != nil:
 		return err
-	}
-	if filepath.Clean(abs) == filepath.Clean(f.Roots.KBRoot) {
+	case filepath.Clean(abs) == filepath.Clean(f.Roots.KBRoot):
 		return Error(400, "%s", ownFolder)
 	}
 	return nil
 }
 
-// keepWhy is why the folder or file abs, in the library id, may not be
-// renamed, moved or deleted, or have files deleted in it: an app's store,
-// or a folder that is or holds another library's, named where viewer
-// sees it. "" where none holds.
-func keepWhy(id, abs, viewer string) string {
-	if why := appstore.Keep(abs); why != "" {
-		return why
-	}
-	if h := hooks(); h.Holds != nil {
-		return h.Holds(Library{ID: id}, abs, viewer)
-	}
-	return ""
+// keeping is the check of one call's renames, moves and deletes in the
+// library id: an app's store, for any path, and another library's folder,
+// for a folder or a link alone, which is all that may hold one. The
+// libraries' folders are read once, when the call first needs them.
+type keeping struct {
+	id    string
+	who   *auth.User
+	once  sync.Once
+	holds func(abs string, link bool) string
 }
 
-// LocalKeep is why a transfer may not take rel out of the library id (the
-// main library or one built here) at root, or delete in it what its source
-// does not have: own says rel is moved itself, so the library's own folder
-// is refused too. viewer is who asks, as for LocalHooks.Holds. "" where
-// none holds.
-func LocalKeep(id, root, rel, viewer string, own bool) string {
-	rel = strings.Trim(path.Clean("/"+filepath.ToSlash(rel)), "/")
-	if own && rel == "" {
-		return ownFolder
+// why is why abs may not be renamed, moved or deleted, and the status a
+// refusal has: 403 for an app's store, 409 for another library. A link is
+// looked at as the link it is, not as what it points at. "" where none
+// holds, and for a path not there.
+func (k *keeping) why(abs string) (string, int) {
+	st, err := os.Lstat(abs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", 0
 	}
-	return keepWhy(id, filepath.Join(root, filepath.FromSlash(rel)), viewer)
+	link := err == nil && st.Mode()&os.ModeSymlink != 0
+	why := ""
+	if link {
+		why = appstore.KeepLink(abs)
+	} else {
+		why = appstore.Keep(abs)
+	}
+	if why != "" {
+		return why, 403
+	}
+	if err == nil && !link && !st.IsDir() {
+		return "", 0
+	}
+	k.once.Do(func() {
+		if h := hooks(); h.Holds != nil {
+			k.holds = h.Holds(Library{ID: k.id}, k.who)
+		}
+	})
+	if k.holds == nil {
+		return "", 0
+	}
+	if why := k.holds(abs, link); why != "" {
+		return why, 409
+	}
+	return "", 0
+}
+
+// LocalKeeper is, for one transfer's plan or run, why it may not take rel
+// out of the library id (the main library or one built here) at root, or
+// delete in it what its source does not have: own says rel is moved
+// itself, so the library's own folder is refused too. who is who asks, as
+// for LocalHooks.Holds. "" where none holds.
+func LocalKeeper(id, root string, who *auth.User) func(rel string, own bool) string {
+	k := &keeping{id: id, who: who}
+	return func(rel string, own bool) string {
+		rel = strings.Trim(path.Clean("/"+filepath.ToSlash(rel)), "/")
+		if own && rel == "" {
+			return ownFolder
+		}
+		why, _ := k.why(filepath.Join(root, filepath.FromSlash(rel)))
+		return why
+	}
 }
 
 func (l localFiles) List(r *http.Request, lib Library, rel string) ([]Entry, error) {
@@ -446,6 +492,7 @@ func (l localFiles) Delete(r *http.Request, lib Library, rels []string) ([]strin
 	}
 	deleted := []string{}
 	var skipped []Skipped
+	keep := f.keeper(r.Context())
 	for _, rel := range rels {
 		cleaned := trimSlashes(rel)
 		if err := l.keep(f, cleaned); err != nil {
@@ -458,14 +505,14 @@ func (l localFiles) Delete(r *http.Request, lib Library, rels []string) ([]strin
 			continue
 		}
 		if st, err := os.Lstat(abs); err == nil && st.IsDir() && !link && !protected(cleaned) {
-			if err := f.DeleteDir(r.Context(), cleaned, abs); err != nil {
+			if err := f.deleteDir(r.Context(), cleaned, abs, keep); err != nil {
 				skipped = append(skipped, Skipped{cleaned, errMessage(err)})
 				continue
 			}
 			deleted = append(deleted, cleaned)
 			continue
 		}
-		d, err := f.DeletePaths(r.Context(), []string{cleaned}, nil)
+		d, err := f.deletePaths(r.Context(), []string{cleaned}, nil, keep)
 		if err != nil {
 			return deleted, skipped, err
 		}

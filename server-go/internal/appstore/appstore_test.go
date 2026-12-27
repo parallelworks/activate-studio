@@ -142,3 +142,29 @@ func TestAppData(t *testing.T) {
 		t.Errorf("Keep of Documents: %q", got)
 	}
 }
+
+// A link is kept by where it is, not where it leads: a link to ~/Library
+// is renamed or deleted as any link, and a link in it is in the store.
+func TestKeepLink(t *testing.T) {
+	link, real := mac(t)
+	to := filepath.Join(link, "notes", "to-library")
+	if err := os.Symlink(filepath.Join(real, "Library"), to); err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(real, "Library", "Mail", "to-notes")
+	if err := os.Symlink(filepath.Join(real, "notes"), in); err != nil {
+		t.Fatal(err)
+	}
+	if got := Keep(to); got != storeWhy {
+		t.Fatalf("Keep of what the link leads to: %q", got)
+	}
+	if got := KeepLink(to); got != "" {
+		t.Fatalf("KeepLink of a link to ~/Library: %q", got)
+	}
+	if got := KeepLink(in); got != storeWhy {
+		t.Fatalf("KeepLink of a link in ~/Library: %q", got)
+	}
+	if got := Given(to); got != filepath.Join(real, "notes", "to-library") {
+		t.Fatalf("Given: %q", got)
+	}
+}

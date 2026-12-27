@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
@@ -24,17 +25,19 @@ func TestTheAssistantKeepsTheLibrariesInTheMainOne(t *testing.T) {
 	}
 	inner, deep := filepath.Join(b.kb, "inner"), filepath.Join(b.kb, "notes", "deep")
 	// As libapi says it (localHolds), for these two libraries.
-	kbpkg.SetLocalHooks(&kbpkg.LocalHooks{Holds: func(lib kbpkg.Library, abs, viewer string) string {
-		switch {
-		case lib.ID != kbpkg.PrimaryID:
-		case abs == inner:
-			return "This folder is the folder of inner, a library of this Studio. Remove that library first, in Settings, Indexing, Libraries."
-		case abs == deep:
-			return "This folder is the folder of deep, a library of this Studio. Remove that library first, in Settings, Indexing, Libraries."
-		case strings.HasPrefix(deep, abs+string(filepath.Separator)):
-			return "This folder holds deep, a library of this Studio. Remove that library first, in Settings, Indexing, Libraries."
+	kbpkg.SetLocalHooks(&kbpkg.LocalHooks{Holds: func(lib kbpkg.Library, _ *auth.User) func(string, bool) string {
+		return func(abs string, _ bool) string {
+			switch {
+			case lib.ID != kbpkg.PrimaryID:
+			case abs == inner:
+				return "This folder is the folder of inner, a library of this Studio. Remove that library first, in Settings, Indexing, Libraries."
+			case abs == deep:
+				return "This folder is the folder of deep, a library of this Studio. Remove that library first, in Settings, Indexing, Libraries."
+			case strings.HasPrefix(deep, abs+string(filepath.Separator)):
+				return "This folder holds deep, a library of this Studio. Remove that library first, in Settings, Indexing, Libraries."
+			}
+			return ""
 		}
-		return ""
 	}})
 	t.Cleanup(func() { kbpkg.SetLocalHooks(nil) })
 	tree := func() []string {

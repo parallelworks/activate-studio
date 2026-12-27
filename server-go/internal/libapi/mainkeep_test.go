@@ -3,7 +3,9 @@ package libapi
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
+	"log/slog"
 	"mime/multipart"
 	"net/url"
 	"os"
@@ -14,9 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 )
 
@@ -181,22 +187,63 @@ func TestTheMainLibraryKeepsTheLibrariesInIt(t *testing.T) {
 	}
 	same("a transfer replacing with a file of the folder's name")
 
-	// A library the viewer is not listed for is not named.
-	t.Setenv("STUDIO_HOME_CLUSTER", "pw://someone/home")
-	evesRoot := filepath.Join(f.kb, "shared", "eve")
-	os.MkdirAll(evesRoot, 0o755)
-	if err := f.s.Reg.Users().Save("eve", []libraries.UserDef{{ID: "u-eve-notes", Label: "Eve's notes", Site: "pw://someone/home", SourceRoot: &evesRoot}}); err != nil {
+	// A link in the main library to a library's folder elsewhere is a
+	// link: it is renamed and deleted alone, and the library keeps its
+	// folder. A library given by a path through the link is another
+	// matter: the link is part of its folder's path.
+	outside := filepath.Join(f.dir, "outside")
+	put(t, filepath.Join(outside, "sub", "o.md"), "o\n")
+	outsideID := f.addLocal(outside, false)
+	door := filepath.Join(f.kb, "link-to-lib")
+	if err := os.Symlink(outside, door); err != nil {
 		t.Fatal(err)
 	}
-	shared := filepath.Join(f.kb, "shared")
-	if why := f.s.localHolds(kb.Library{ID: main}, shared, "bob"); why != "This folder holds the folder of a person's own library on this Studio, so it is not renamed, moved or deleted here." {
-		t.Fatalf("to another person: %q", why)
+	if code, b := f.call("POST", "/api/kb/rename", map[string]any{"path": "link-to-lib", "name": "link-renamed"}); code != 200 {
+		t.Fatalf("rename of a link to a library's folder: %d %v", code, b)
 	}
-	if why := f.s.localHolds(kb.Library{ID: main}, shared, "eve"); !strings.Contains(why, "Eve's notes") {
-		t.Fatalf("to its owner: %q", why)
+	if code, b := f.call("DELETE", "/api/kb/dir?path=link-renamed", nil); code != 200 {
+		t.Fatalf("delete of a link to a library's folder: %d %v", code, b)
 	}
-	os.RemoveAll(shared)
+	if _, err := os.Lstat(filepath.Join(f.kb, "link-renamed")); !os.IsNotExist(err) {
+		t.Fatalf("the link is there: %v", err)
+	}
+	if onDisk(t, filepath.Join(outside, "sub", "o.md")) != "o\n" {
+		t.Fatal("the library lost a file to a change of a link to it")
+	}
+	// A library the Studio builds of a path through the link keeps its
+	// folder where it really is, so the link is still a link.
+	os.Symlink(outside, door)
+	throughID := f.addLocal(filepath.Join(door, "sub"), false)
+	if code, b := f.call("POST", "/api/kb/rename", map[string]any{"path": "link-to-lib", "name": "link-renamed"}); code != 200 {
+		t.Fatalf("rename of a link a built library's folder was added through: %d %v", code, b)
+	}
+	os.Rename(filepath.Join(f.kb, "link-renamed"), door)
+	// The deployment's libraries keep their folders as given: one through
+	// the link, and one that is the link.
+	ix := filepath.Join(f.dir, "pinned-ix")
+	os.MkdirAll(ix, 0o755)
+	t.Setenv("STUDIO_LIBRARIES", `[{"id":"through","label":"Through","indexRoot":"`+ix+`","sourceRoot":"`+filepath.Join(door, "sub")+`"},`+
+		`{"id":"by-link","label":"By link","indexRoot":"`+ix+`","sourceRoot":"`+door+`"}]`)
+	const pinned = ", a library of this Studio. It is set by the deployment, so it is not renamed, moved or deleted here."
+	if why := f.s.localHolds(kb.Library{ID: main}, nil)(door, true); why != "This folder holds Through"+pinned {
+		t.Fatalf("a link a library's folder is given through: %q", why)
+	}
+	t.Setenv("STUDIO_LIBRARIES", `[{"id":"by-link","label":"By link","indexRoot":"`+ix+`","sourceRoot":"`+door+`"}]`)
+	isLink := "This folder is the folder of By link" + pinned
 	before = treeOf(t, f.kb)
+	if code, b := f.call("POST", "/api/kb/rename", map[string]any{"path": "link-to-lib", "name": "link-renamed"}); code != 409 || !strings.Contains(b["error"].(string), isLink) {
+		t.Fatalf("rename of a link a library's folder is given as: %d %v", code, b)
+	}
+	if code, b := f.call("DELETE", "/api/kb/dir?path=link-to-lib", nil); code != 409 || !strings.Contains(b["error"].(string), isLink) {
+		t.Fatalf("delete of a link a library's folder is given as: %d %v", code, b)
+	}
+	_, b = f.call("POST", "/api/kb/move", map[string]any{"paths": []string{"link-to-lib"}, "dest": "other"})
+	words["link-to-lib"] = isLink
+	skipped("move", b, "link-to-lib")
+	same("a link a library's folder is given as")
+	t.Setenv("STUDIO_LIBRARIES", "")
+	f.s.builds.followed(outsideID)
+	f.s.builds.followed(throughID)
 
 	// An app's own store in the main library (the home folder, on a Mac).
 	goos, home := appstore.GOOS, appstore.Home
@@ -212,6 +259,17 @@ func TestTheMainLibraryKeepsTheLibrariesInIt(t *testing.T) {
 		t.Fatalf("rename of ~/Library: %d %v", code, b)
 	}
 	same("an app's store")
+	// A link to it is a link.
+	if err := os.Symlink(filepath.Join(f.kb, "Library"), filepath.Join(f.kb, "to-library")); err != nil {
+		t.Fatal(err)
+	}
+	if code, b := f.call("POST", "/api/kb/rename", map[string]any{"path": "to-library", "name": "to-library-2"}); code != 200 {
+		t.Fatalf("rename of a link to ~/Library: %d %v", code, b)
+	}
+	if code, b := f.call("DELETE", "/api/kb/dir?path=to-library-2", nil); code != 200 {
+		t.Fatalf("delete of a link to ~/Library: %d %v", code, b)
+	}
+	same("a link to an app's store")
 	appstore.GOOS, appstore.Home = goos, home
 
 	// What is in such a folder moves and is renamed as any file.
@@ -232,4 +290,40 @@ func TestTheMainLibraryKeepsTheLibrariesInIt(t *testing.T) {
 	f.s.builds.followed(innerID)
 	f.s.builds.followed(deepID)
 	eventually(t, "the main library's index", func() bool { return !f.s.ix().Indexing() })
+}
+
+// With sign-in, a library is removed by the administrators: one of them
+// is told to remove it, anyone else that its administrators do.
+func TestWhoIsToldToRemoveTheLibraryFirst(t *testing.T) {
+	dir := t.TempDir()
+	kbDir, held := filepath.Join(dir, "kb"), filepath.Join(dir, "kb", "held")
+	os.MkdirAll(held, 0o755)
+	env := map[string]string{"KB_ROOT": kbDir, "INDEX_BASE": filepath.Join(dir, "ix"), "STUDIO_NODE": "off", "SWEEP_INTERVAL_SEC": "0",
+		"PW_USER": "owner", "STUDIO_ADMINS": "ada@platform.example,group:keepers", "AUTH_JWKS_URL": "http://127.0.0.1:1/jwks", "AUTH_REQUIRED": "1"}
+	defer func(g func(string) string) { mainlib.Getenv = g }(mainlib.Getenv)
+	mainlib.Getenv = func(k string) string { return env[k] }
+	cfg, err := config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(app.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil))
+	t.Cleanup(func() { s.builds.stop() })
+	if _, err := s.Reg.AddBuilt(libraries.Def{ID: "held", Label: "Held", SourceRoot: &held, IndexRoot: filepath.Join(dir, "ix", "held"), Build: &libraries.LocalBuild{}}); err != nil {
+		t.Fatal(err)
+	}
+	const is = "This folder is the folder of Held, a library of this Studio."
+	for _, c := range []struct {
+		who  *auth.User
+		want string
+	}{
+		{&auth.User{ID: "o1", Username: "owner"}, is + " Remove that library first, in Settings, Indexing, Libraries."},
+		{&auth.User{ID: "a1", Username: "ada", Claims: auth.Claims{"email": "ada@platform.example"}}, is + " Remove that library first, in Settings, Indexing, Libraries."},
+		{&auth.User{ID: "k1", Username: "kit", Groups: []string{"keepers"}}, is + " Remove that library first, in Settings, Indexing, Libraries."},
+		{&auth.User{ID: "e1", Username: "eve"}, is + " Its administrators remove that library first, in Settings, Indexing, Libraries."},
+		{nil, is + " Its administrators remove that library first, in Settings, Indexing, Libraries."},
+	} {
+		if got := s.localHolds(kb.Library{ID: libraries.PrimaryID}, c.who)(held, false); got != c.want {
+			t.Errorf("%v: %q", c.who, got)
+		}
+	}
 }

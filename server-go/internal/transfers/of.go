@@ -15,6 +15,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -130,6 +131,9 @@ func ViewerOf(a *app.App, r *http.Request) (Viewer, error) {
 		own = v.PlatformKey()
 	}
 	out := Viewer{ID: v.UserID(), Account: mainlib.Account(r), AuthOn: v.AuthEnabled, Key: (&agentsites.Sites{P: p}).AgentKey(own, v.AuthEnabled)}
+	if u := auth.UserOf(r); u != nil && u.ID == out.ID {
+		out.User = u
+	}
 	if write, add, why := mainlib.Access(a, r); !write {
 		out.MainReadOnly, out.MainAddOnly = why, add
 	}
@@ -167,13 +171,13 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 			// store, nor taking away one or another library's folder.
 			id, root := l.ID, l.SourceRoot
 			x.FS, by = &LocalFS{Dir: root, Refuse: appstore.Store}, AccessHere
-			x.Keep = func(rel string, own bool) string { return kb.LocalKeep(id, root, rel, v.ID, own) }
+			x.Keep = kb.LocalKeeper(id, root, v.who())
 		case l.SourceRoot != "" && l.Primary:
 			// The main library: never taking away an app's store, or a
 			// folder that is or holds another library's.
 			root := l.SourceRoot
 			x.FS, by = &LocalFS{Dir: root}, AccessHere
-			x.Keep = func(rel string, own bool) string { return kb.LocalKeep(libraries.PrimaryID, root, rel, v.ID, own) }
+			x.Keep = kb.LocalKeeper(libraries.PrimaryID, root, v.who())
 		case l.SourceRoot != "":
 			// Any other folder here, which follows its card
 			// (LibraryWritable).

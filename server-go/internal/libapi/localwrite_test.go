@@ -460,10 +460,10 @@ func TestTheFoldersALocalLibraryKeeps(t *testing.T) {
 	if _, err := kb.LocalFiles.Rename(r, lib, "inner/a.md", "c.md"); err != nil {
 		t.Fatal(err)
 	}
-	if why := f.s.localHolds(kb.Library{ID: id}, filepath.Dir(f.kb), ""); !strings.Contains(why, ", the main library of this Studio. Change its folder first.") {
+	if why := f.s.localHolds(kb.Library{ID: id}, nil)(filepath.Dir(f.kb), false); !strings.Contains(why, ", the main library of this Studio. Change its folder first.") {
 		t.Fatalf("holding the main library: %q", why)
 	}
-	if why := f.s.localHolds(kb.Library{ID: id}, filepath.Join(wide, "other"), ""); why != "" {
+	if why := f.s.localHolds(kb.Library{ID: id}, nil)(filepath.Join(wide, "other"), false); why != "" {
 		t.Fatalf("a plain folder: %q", why)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
@@ -71,26 +70,29 @@ func (f *Files) reach(ctx context.Context) error {
 
 // Keep is nil, or why rel may not be renamed, moved or deleted here: an
 // app's own store (appstore.Keep, 403), or a folder that is or holds the
-// folder of another library of this Studio (409), named where the viewer
-// in ctx sees it. Each rename, move and delete asks, whatever way it came
-// in; moves inside such a folder, and of what is in it, are not refused.
-func (f *Files) Keep(ctx context.Context, rel string) error {
-	abs, err := f.abs(rel)
-	if err != nil {
-		return err
-	}
-	viewer := ""
-	if u := auth.UserFromContext(ctx); u != nil {
-		viewer = u.ID
-	}
-	why := keepWhy(f.libID(), abs, viewer)
-	switch {
-	case why == "":
+// folder of another library of this Studio, or a link that folder was
+// given through (LocalHooks.Holds, 409), named where the person in ctx
+// sees it. Each rename, move and delete asks, whatever way it came in;
+// moves inside such a folder, and of what is in it, are not refused.
+func (f *Files) Keep(ctx context.Context, rel string) error { return f.keeper(ctx)(rel) }
+
+// keeper is Keep for the paths of one call, which reads the libraries'
+// folders once, and only for a folder or a link.
+func (f *Files) keeper(ctx context.Context) func(rel string) error {
+	k := &keeping{id: f.libID(), who: auth.UserFromContext(ctx)}
+	return func(rel string) error {
+		// By the path alone, not by what the library follows: a link it
+		// does not follow is still deleted as the link it is (linkOr), and
+		// a path it does not reach the call itself refuses.
+		abs, err := resolvePath(rel, f.Roots.KBRoot)
+		if err != nil {
+			return nil
+		}
+		if why, code := k.why(abs); why != "" {
+			return Error(code, "%s", why)
+		}
 		return nil
-	case appstore.Keep(abs) != "":
-		return Error(403, "%s", why)
 	}
-	return Error(409, "%s", why)
 }
 
 // Moved is one item a move, copy or rename did.
@@ -285,12 +287,13 @@ func (f *Files) Move(ctx context.Context, paths []string, destRaw string, progre
 		return nil, err
 	}
 	out := newOutcome()
+	keep := f.keeper(ctx)
 	for done, rel := range paths {
 		cleaned := trimSlashes(rel)
 		if progress != nil {
 			progress(done, cleaned)
 		}
-		if err := f.moveOne(ctx, cleaned, dest, out); err != nil {
+		if err := f.moveOne(keep, cleaned, dest, out); err != nil {
 			out.Skipped = append(out.Skipped, Skipped{cleaned, skipReason(err)})
 		}
 		if progress != nil {
@@ -300,11 +303,11 @@ func (f *Files) Move(ctx context.Context, paths []string, destRaw string, progre
 	return out, nil
 }
 
-func (f *Files) moveOne(ctx context.Context, cleaned, dest string, out *Outcome) error {
+func (f *Files) moveOne(keep func(string) error, cleaned, dest string, out *Outcome) error {
 	if protected(cleaned) {
 		return Error(400, "protected path")
 	}
-	if err := f.Keep(ctx, cleaned); err != nil {
+	if err := keep(cleaned); err != nil {
 		return err
 	}
 	abs, err := f.abs(cleaned)
@@ -610,6 +613,10 @@ type Deleted struct {
 
 // DeletePaths is the routes' deletePaths: files only, with their caches.
 func (f *Files) DeletePaths(ctx context.Context, paths []string, progress ProgressFunc) (*Deleted, error) {
+	return f.deletePaths(ctx, paths, progress, f.keeper(ctx))
+}
+
+func (f *Files) deletePaths(ctx context.Context, paths []string, progress ProgressFunc, keep func(string) error) (*Deleted, error) {
 	if err := f.reach(ctx); err != nil {
 		return nil, err
 	}
@@ -620,7 +627,7 @@ func (f *Files) DeletePaths(ctx context.Context, paths []string, progress Progre
 		if progress != nil {
 			progress(i, cleaned)
 		}
-		reason, err := f.deleteOne(ctx, cleaned)
+		reason, err := f.deleteOne(keep, cleaned)
 		if err != nil {
 			out.Skipped = append(out.Skipped, Skipped{cleaned, reason})
 			continue
@@ -636,11 +643,11 @@ func (f *Files) DeletePaths(ctx context.Context, paths []string, progress Progre
 // The page reads the word (web/src/transfers.ts), so it stays as it is.
 const goneReason = "not found"
 
-func (f *Files) deleteOne(ctx context.Context, cleaned string) (string, error) {
+func (f *Files) deleteOne(keep func(string) error, cleaned string) (string, error) {
 	if protected(cleaned) {
 		return "protected path", Error(400, "protected path")
 	}
-	if err := f.Keep(ctx, cleaned); err != nil {
+	if err := keep(cleaned); err != nil {
 		return errMessage(err), err
 	}
 	abs, link, err := f.linkOr(cleaned)
@@ -679,11 +686,19 @@ func (f *Files) dropCaches(rel string) {
 // DeleteDir is DELETE /api/kb/dir's removal: the subtree, its caches and
 // its slice of the index, then the caches built from the index are told.
 func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
+	return f.deleteDir(ctx, cleaned, abs, f.keeper(ctx))
+}
+
+// deleteDir is DeleteDir with the call's keep, nil where the caller has
+// asked it already.
+func (f *Files) deleteDir(ctx context.Context, cleaned, abs string, keep func(string) error) error {
 	if err := f.reach(ctx); err != nil {
 		return err
 	}
-	if err := f.Keep(ctx, cleaned); err != nil {
-		return err
+	if keep != nil {
+		if err := keep(cleaned); err != nil {
+			return err
+		}
 	}
 	if err := f.change(abs, os.RemoveAll); err != nil {
 		return err

@@ -398,26 +398,6 @@ func (u *Users) Load(owner string) []UserDef {
 	return defs
 }
 
-// Every calls fn with each person's libraries and whose they are, for
-// the checks the Studio makes for everyone; a list that cannot be read
-// gives none.
-func (u *Users) Every(fn func(owner string, d UserDef)) {
-	dirs, _ := os.ReadDir(filepath.Join(u.IndexBase, "users"))
-	for _, e := range dirs {
-		if !e.IsDir() || !hash16.MatchString(e.Name()) {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(u.IndexBase, "users", e.Name(), "owner"))
-		if err != nil || len(b) == 0 {
-			continue
-		}
-		owner := string(b)
-		for _, d := range u.Load(owner) {
-			fn(owner, d)
-		}
-	}
-}
-
 // Fault is the refusal of a change while the owner's list cannot be read,
 // nil where it reads (or is not JSON, which a change moves aside).
 func (u *Users) Fault(owner string) error {
