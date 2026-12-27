@@ -279,7 +279,7 @@ When the model is a platform model, `<connection>:<provider>/<model>`, that the 
 
 ### A new chat's machine list
 
-A new piko chat reads `GET /api/chat/pwcode/start` twice at once (`web/src/pwcode/NewChatTarget.tsx`). With `machines=own` the Studio answers with its own machine alone and `partial: true`, without asking the platform, so the machine and folder can be chosen while the platform is slow. The whole answer carries `remote` (the platform was asked for the person's other machines) and, where it did not list them, `remoteError`, a plain sentence; the platform's own error goes to the log.
+A new piko chat reads `GET /api/chat/pwcode/start` twice at once (`web/src/pwcode/NewChatTarget.tsx`). With `machines=own` the Studio answers with its own machine alone and `partial: true`, without asking the platform, so the machine and folder can be chosen while the platform is slow. The whole answer carries `remote` (the platform was asked for the person's other machines) and, where it did not list them, `remoteError`, a plain sentence; the platform's own error goes to the log. Where piko is not offered, the answer is `available: false` with its `reason`, and `stalled: true` where that is piko on this computer not answering yet: the page then reads it again every 10 seconds with `check=1`, which asks piko afresh, as a **Send** does first.
 
 The machine menu says **Loading clusters…** until the whole answer is in, the error with **Retry** when it failed or the request itself did, and **No clusters** only when the platform was asked and listed none but the Studio's own. A machine chosen before the whole answer, as from the Library, is kept, with the chip waiting, until that answer says whether it is there.
 

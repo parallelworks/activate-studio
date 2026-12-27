@@ -2,10 +2,11 @@ import { Activity } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
-import { PWCodeSession } from '../src/pwcode/PWCodeSession'
+import { OLD_COPY, PWCodeSession } from '../src/pwcode/PWCodeSession'
 import { readPikoOffer } from '../src/pwcode/pikoOffer'
 import { heldAnswer, heldTry, heldWhile } from '../src/pwcode/session/heldSends'
 import { KEPT_NOT_KNOWN, setKeptAsk } from '../src/pwcode/session/keptUntilAnswer'
+import { forgetEngines, readEngine } from '../src/chatEngine'
 
 // A message from a piko chat's session view is the page's alone until its
 // send ends: tried again while no answer comes, or held while the Studio
@@ -33,14 +34,18 @@ const KEY = 'studio.pwcode.held'
 const heldAs = (globalThis as { heldAs?: string }).heldAs
 const NOT_SENT = 'This message was not sent: the page was closed before it went. It is back in the box.'
 const REFUSED = 'piko did not start on this computer, so this was not sent.'
+const STALL = 'piko on this computer is not answering now. It may be busy, or the computer may have just woken up. Try again in a moment.'
 const now = new Date().toISOString()
 const machine = { id: 'studio', name: 'box', kind: 'existing', status: 'connected', remoteStart: true, hostname: 'box.example', daemonId: 'd1', sendIds: true }
 
 /** How piko's daemon answers a message: taken, refused as not running
  *  (nothing went), no answer (502, it may have landed), or none yet. */
-let answer: 'take' | 'refuse' | 'lost' | 'hang' | 'took-lost'
+let answer: 'take' | 'refuse' | 'lost' | 'hang' | 'took-lost' | 'silent'
 /** A message the daemon takes goes in its session's transcript. */
 let shows: boolean
+/** Reads of the session's transcript wait for this, where set; how many wait. */
+let readGate: Promise<void> | null = null
+let gated = 0
 /** The messages the daemon took, and the names of every try. */
 let got: string[]
 let tries: string[]
@@ -71,6 +76,12 @@ let SID = 's1'
 let feedOpens: boolean
 /** The session's reads get no answer (502): its view cannot draw it. */
 let readsFail: boolean
+/** The chat bar's engine read says piko is not answering now (a stall). */
+let engineStalled = false
+/** Only the Studio's own endpoint answers: the account's daemon does not. */
+let accountSilent = false
+/** The Studio still says piko answers, as it kept, except to a fresh ask (check=1). */
+let engineKept = false
 class FakeSocket extends EventTarget {
   static readonly CONNECTING = 0; static readonly OPEN = 1; static readonly CLOSING = 2; static readonly CLOSED = 3
   readyState = 0
@@ -99,7 +110,7 @@ class FakeSocket extends EventTarget {
 let release: () => void
 
 function studio() {
-  shows = false; answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; failFrom = 0; sockets = []; feedOpens = true; readsFail = false; release = () => {}
+  shows = false; readGate = null; gated = 0; answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; failFrom = 0; sockets = []; feedOpens = true; readsFail = false; engineStalled = false; accountSilent = false; engineKept = false; forgetEngines(); release = () => {}
   vi.stubGlobal('WebSocket', FakeSocket)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
@@ -113,15 +124,21 @@ function studio() {
       ...(queuedInPiko.length ? { turnId: 'tq', turnStartedAt: now, queued: queuedInPiko.map((text, i) => ({ text, turnId: `tq${i + 1}` })) } : {}) }
     if (readsFail && req.method === 'GET' && url.pathname.startsWith(`/api/code/machines/studio/sessions/${SID}`)) return json({ title: 'Bad Gateway', status: 502, detail: 'piko on this computer is not answering now.' }, 502)
     switch (url.pathname) {
+      case '/api/chat/engine':
+        if (engineKept && url.searchParams.get('check') !== '1') return json({ setting: 'auto', default: 'pwcode', current: 'pwcode', answered: true, pwcode: true, reason: null })
+        return json({ setting: 'auto', default: 'pwcode', current: 'pwcode', answered: true, pwcode: !engineStalled, reason: engineStalled ? 'piko on this computer is not answering now.' : null, ...(engineStalled ? { stalled: true } : {}), ...(accountSilent ? { activateWhy: 'piko on this computer is not answering now.' } : {}) })
       case '/api/config': return json(heldAs ? { signIn: true, user: { id: `id-${heldAs}`, username: heldAs } } : {})
       case '/api/piko/offer': return json({ state: 'ready', signIn: 'endpoint', installed: { path: '/home/alex/.local/bin/pw', kind: 'pw', version: 'v8.5.0' }, ours: true })
       case '/api/code/sessions': return json({ machines: [machine], sessions: [{ ...detail, history: undefined, messageCount: history.length }] })
       case `/api/code/machines/studio/sessions/${SID}`: return json(detail)
-      case `/api/code/machines/studio/sessions/${SID}/transcript`: return json({ tail: detail, from: 0, total: history.length })
+      case `/api/code/machines/studio/sessions/${SID}/transcript`:
+        if (readGate) { gated++; await readGate }
+        return json({ tail: detail, from: 0, total: history.length })
       case `/api/code/machines/studio/sessions/${SID}/messages`:
         tries.push(String(body.sendId ?? ''))
         if (answer === 'hang') return new Promise<Response>(r => { release = () => { got.push(String(body.text)); r(json({ turnId: 't9', queued: false })) } })
         if (answer === 'refuse') return json({ title: 'Service Unavailable', status: 503, detail: REFUSED, code: 'piko_not_running' }, 503)
+        if (answer === 'silent') return json({ title: 'Service Unavailable', status: 503, detail: STALL }, 503)
         if (answer === 'lost') return json({ title: 'Bad Gateway', status: 502, detail: 'piko on this computer is not answering now.' }, 502)
         // Taken, and piko went silent before it answered.
         if (answer === 'took-lost') { got.push(String(body.text)); if (shows) inTranscript.push(String(body.text)); return json({ title: 'Bad Gateway', status: 502, detail: 'piko on this computer is not answering now.' }, 502) }
@@ -649,6 +666,21 @@ describe('a message sent while piko does not answer and its session cannot be dr
     expect(said('words kept meanwhile')).toBeGreaterThanOrEqual(1)
     expect(got).toEqual(['words kept meanwhile'])
   })
+
+  it('is drawn by itself once the chat bar finds piko answering again', async () => {
+    SID = 's-stalled'; readsFail = true; feedOpens = false; engineStalled = true
+    await open()
+    await act(async () => { await readEngine(CHAT) })
+    await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy(), { timeout: 5000 })
+    await settle(500)
+    // Both daemons answer again: the chat bar's next ask finds it, and the
+    // session is read then, not at its next try seconds later, though the
+    // Studio still keeps the account's daemon as not answering a while.
+    readsFail = false; feedOpens = true; engineStalled = false; accountSilent = true
+    await act(async () => { await readEngine(CHAT) })
+    await waitFor(() => expect(screen.queryByText('Try again')).toBeNull(), { timeout: 1500 })
+    expect(screen.getByText('It says hello.')).toBeTruthy()
+  })
 })
 
 describe('a message to piko on this computer while piko gives it no answer', () => {
@@ -773,5 +805,104 @@ describe('a message to piko on this computer while piko gives it no answer', () 
     await settle(400)
     expect(tries).toHaveLength(n)
     expect(got).toEqual([])
+  })
+
+  it('sends nothing after a Stop pressed while its read of the session is under way', async () => {
+    SID = 's-kept-10'
+    await open()
+    answer = 'lost'
+    let open_ = () => {}
+    readGate = new Promise<void>(r => { open_ = r })
+    await send('stopped during the read')
+    // The hold's read waits; Stop comes meanwhile, and piko then answers
+    // without the words.
+    await waitFor(() => expect(gated).toBeGreaterThan(0), { timeout: 3000 })
+    expect(tries).toHaveLength(1)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /stop/i })) })
+    answer = 'take'
+    await act(async () => { readGate = null; open_() })
+    await waitFor(() => expect(box().value).toBe('stopped during the read'), { timeout: 3000 })
+    await settle(400)
+    expect(tries).toHaveLength(1)
+    expect(got).toEqual([])
+  })
+})
+
+describe('a notice that piko on this computer is not answering', () => {
+  /** A message sent while the session cannot be drawn, refused as piko does not answer. */
+  async function refused() {
+    SID = `s-n${chatN}`; readsFail = true; feedOpens = false; engineStalled = true
+    await open()
+    await act(async () => { await readEngine(CHAT) })
+    await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy(), { timeout: 5000 })
+    answer = 'silent'
+    await send('first try')
+    await waitFor(() => expect(said(STALL)).toBeGreaterThanOrEqual(1), { timeout: 3000 })
+  }
+
+  it('goes once a later message is taken', async () => {
+    await refused()
+    answer = 'take'
+    await send('second try')
+    await waitFor(() => expect(said(STALL)).toBe(0), { timeout: 3000 })
+    expect(got).toEqual(['second try'])
+  })
+
+  it('stays while piko still does not answer', async () => {
+    await refused()
+    await send('second try')
+    await settle(1000)
+    expect(said(STALL)).toBeGreaterThanOrEqual(1)
+    expect(got).toEqual([])
+  })
+
+  it('goes once the session is drawn again', async () => {
+    await refused()
+    readsFail = false; feedOpens = true; engineStalled = false
+    await act(async () => { await readEngine(CHAT) })
+    await waitFor(() => expect(screen.queryByText('Try again')).toBeNull(), { timeout: 3000 })
+    await waitFor(() => expect(said(STALL)).toBe(0), { timeout: 3000 })
+  })
+})
+
+describe('a chat drawn from the copy the Studio kept while piko on this computer does not answer', () => {
+  for (const [which, silent] of [['both its daemons', () => { engineStalled = true }], ['the account\'s daemon', () => { accountSilent = true }]] as const) {
+    it(`says so with ${which} silent, and is read once piko answers`, async () => {
+      SID = `s-old${chatN}`
+      await open()
+      expect(screen.queryByTestId('pwcode-old-copy')).toBeNull()
+      await close()
+      // piko took a turn the kept copy does not have, then went silent.
+      inTranscript = ['the newest turn']
+      readsFail = true; feedOpens = false; silent()
+      await act(async () => { await readEngine(CHAT) })
+      page = render(wrap(true))
+      const line = await screen.findByTestId('pwcode-old-copy', {}, { timeout: 5000 })
+      expect(line.textContent).toBe(OLD_COPY)
+      expect(screen.getByText('It says hello.')).toBeTruthy()
+      expect(said('the newest turn')).toBe(0)
+      readsFail = false; feedOpens = true; engineStalled = false; accountSilent = false
+      // Still so once the visit's read failed.
+      await settle(1000)
+      expect(screen.getByTestId('pwcode-old-copy')).toBeTruthy()
+      await act(async () => { await readEngine(CHAT) })
+      await waitFor(() => expect(said('the newest turn')).toBe(1), { timeout: 3000 })
+      expect(screen.queryByTestId('pwcode-old-copy')).toBeNull()
+    })
+  }
+})
+
+describe('a chat drawn from the kept copy while the Studio still says piko answers', () => {
+  it('asks the Studio afresh once its read takes a few seconds, and then says so', async () => {
+    SID = `s-kept-ask${chatN}`
+    await open()
+    await close()
+    inTranscript = ['the newest turn']
+    readsFail = true; feedOpens = false; accountSilent = true; engineKept = true
+    page = render(wrap(true))
+    await settle(1000)
+    expect(screen.queryByTestId('pwcode-old-copy')).toBeNull()
+    await screen.findByTestId('pwcode-old-copy', {}, { timeout: 6000 })
+    expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u instanceof Request ? u.url : u).includes('/api/chat/engine?') && String(u instanceof Request ? u.url : u).includes('check=1'))).toBe(true)
   })
 })

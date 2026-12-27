@@ -4,7 +4,7 @@ import { ChatProvider, useChat, type ChatAdapter } from '@parallelworks/ui/ai'
 import { PWCodeSession } from '../src/pwcode/PWCodeSession'
 import { forgetChat } from '../src/chatRecord'
 import { readPikoOffer } from '../src/pwcode/pikoOffer'
-import { notSentAsNotRunning } from '../src/pwcode/pikoStarting'
+import { notSentAsNotRunning, saysNotAnswering } from '../src/pwcode/pikoStarting'
 
 // A notice over the box that a message was not sent, as piko was not
 // running then (server-go chat, pwcodesendstart.go), speaks of that
@@ -104,5 +104,14 @@ describe('a notice that a message was not sent as piko was not running', () => {
       'piko started and stopped again before it took this message, so it was not sent.',
     ]) expect(notSentAsNotRunning(why)).toBe(true)
     for (const other of ['piko is not on this computer any more.', 'piko did not answer.', 'This message was not sent: the page was closed before it went. It is back in the box.', undefined]) expect(notSentAsNotRunning(other)).toBe(false)
+  })
+
+  it('that piko does not answer is each of the server\'s lines for that, and no other', () => {
+    for (const why of [
+      'piko on this computer is not answering now. It may be busy, or the computer may have just woken up. Try again in a moment.',
+      'piko does not answer for you on this Studio\'s machine now. Try again in a moment; if it goes on, tell the Studio\'s administrator.',
+      'piko on node1 does not answer for you now. Check that it runs there, then try again.',
+    ]) expect(saysNotAnswering(why)).toBe(true)
+    for (const other of [WHY, 'piko is not on this computer any more.', 'piko did not start on this computer. Check that pw runs in a terminal, then try again; the Studio\'s log has what pw said.', undefined]) expect(saysNotAnswering(other)).toBe(false)
   })
 })

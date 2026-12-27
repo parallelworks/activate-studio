@@ -2,12 +2,12 @@ import { useRef } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const chat = { isStreaming: false }
+const chat: { isStreaming: boolean; models?: unknown[] } = { isStreaming: false }
 vi.mock('@parallelworks/ui/ai', async original => ({ ...(await original<object>()), useChat: () => chat }))
 
 import { createStudioAdapter } from '../src/adapter'
 import { holdForSignIn } from '../src/pwcode/signIn'
-import { NewChatTargetSlot } from '../src/pwcode/NewChatTarget'
+import { NewChatTargetSlot, QUIET_AGAIN_MS, STALLED_SAY, STUDIO_GOES_ON } from '../src/pwcode/NewChatTarget'
 import { pickModel, pickedModel } from '../src/pwcode/newChatPick'
 import { bindLibraryStart, firstMessageStart, forgetStarts, lastStart, modeOf, setMode, setStart, setStartViewer, startOf } from '../src/pwcode/newChatStart'
 
@@ -828,5 +828,157 @@ describe('how piko on the machine stands, as the page opens', () => {
     expect(note).not.toHaveTextContent('not signed in')
     expect(note.querySelector('details')).not.toHaveAttribute('open')
     expect(screen.queryByTestId('pwcode-device-start')).toBeNull()
+  })
+})
+
+describe('a new chat while piko on this computer is not answering yet (both its daemons silent)', () => {
+  const REASON = 'piko on this computer is not answering now. It may be busy, or the computer may have just woken up. Try again in a moment.'
+  let stalled = true
+  let sent: string[] = []
+  /** A fresh ask (check=1) waits for this, where set. */
+  let askGate: Promise<void> | null = null
+  let held = 0
+  function stalledStudio() {
+    stalled = true
+    sent = []
+    askGate = null
+    held = 0
+    const asked = studio()
+    const fetchNow = globalThis.fetch as unknown as (i: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
+      if (url.pathname === '/api/chat/pwcode/start' && url.searchParams.get('check') === '1' && askGate) { held++; await askGate }
+      if (url.pathname === '/api/chat/pwcode/start' && stalled) {
+        asked.push(`GET ${url.pathname}${url.search}`)
+        return new Response(JSON.stringify({ available: false, stalled: true, reason: REASON, machines: [], sessions: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return fetchNow(input, init)
+    }))
+    return asked
+  }
+  /** The chat with a composer that sends what its box holds. */
+  function ChatSends({ composer = 1, words }: { composer?: number; words?: string } = {}) {
+    const canvas = useRef<HTMLDivElement>(null)
+    const box = useRef<HTMLTextAreaElement>(null)
+    const send = () => { if (box.current?.value) sent.push(box.current.value) }
+    return (
+      <div ref={canvas} className="chat-canvas" data-engine="pwcode">
+        <div className="chat-composer-dock"><div><div className="relative"><div className="chat-composer" key={composer}>
+          <textarea ref={box} aria-label="Ask" defaultValue={words} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
+          <button type="button" aria-label="Send message (Enter)" onClick={send}>Send</button>
+        </div></div></div></div>
+        <NewChatTargetSlot conversationId={null} hasSession={false} persona={null} canvas={canvas} />
+      </div>
+    )
+  }
+  const checks = (asked: string[]) => asked.filter(a => a.includes('machines=own') && a.includes('check=1')).length
+  afterEach(() => { delete chat.models })
+
+  it('says so where the row was, and that the Studio can go on now where it has a model', async () => {
+    chat.models = [{ id: 'gw-1m' }]
+    stalledStudio()
+    render(<ChatSends />)
+    expect(await screen.findByTestId('pwcode-start-stalled')).toHaveTextContent(`${STALLED_SAY} ${STUDIO_GOES_ON}`)
+    expect(screen.getByTestId('pwcode-start-stalled').textContent).not.toMatch(/restart/i)
+  })
+
+  it('says nothing of the Studio where it has no model of its own', async () => {
+    stalledStudio()
+    render(<ChatSends />)
+    expect(await screen.findByTestId('pwcode-start-stalled')).toHaveTextContent(new RegExp(`^${STALLED_SAY.replace(/[.;]/g, '\\$&')}$`))
+  })
+
+  it('keeps a first message in the box: Send asks piko afresh first, and goes on once piko answers', async () => {
+    const asked = stalledStudio()
+    render(<ChatSends />)
+    await screen.findByTestId('pwcode-start-stalled')
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
+    fireEvent.change(box, { target: { value: 'first words' } })
+    const before = checks(asked)
+    fireEvent.click(screen.getByRole('button', { name: /^Send/ }))
+    await waitFor(() => expect(checks(asked)).toBe(before + 1))
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(checks(asked)).toBe(before + 2))
+    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+    expect(sent).toEqual([])
+    expect(box.value).toBe('first words')
+    expect(screen.getByTestId('pwcode-start-stalled')).toBeTruthy()
+    // piko answers: the next Send asks, finds it, and goes on, once.
+    stalled = false
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(sent).toEqual(['first words']))
+    expect(checks(asked)).toBe(before + 3)
+    await waitFor(() => expect(screen.queryByTestId('pwcode-start-stalled')).toBeNull())
+    expect(await machineChip()).toHaveTextContent('box')
+  })
+
+  /** A Send pressed while piko is not answering, whose fresh ask waits until `answer`, when piko answers. */
+  async function sendWhileAsking() {
+    await screen.findByTestId('pwcode-start-stalled')
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
+    fireEvent.change(box, { target: { value: 'first words' } })
+    let open = () => {}
+    askGate = new Promise<void>(r => { open = r })
+    fireEvent.click(screen.getByRole('button', { name: /^Send/ }))
+    await waitFor(() => expect(held).toBe(1))
+    return { box, answer: async () => { stalled = false; askGate = null; await act(async () => { open(); await new Promise(r => setTimeout(r, 100)) }) } }
+  }
+
+  it('sends what was pressed once, where piko answers the ask it waits on', async () => {
+    stalledStudio()
+    render(<ChatSends />)
+    const { answer } = await sendWhileAsking()
+    await answer()
+    await waitFor(() => expect(sent).toEqual(['first words']))
+    await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+    expect(sent).toEqual(['first words'])
+  })
+
+  it('sends nothing where Studio was chosen while the ask was out, and the words stay', async () => {
+    stalledStudio()
+    render(<ChatSends />)
+    const { box, answer } = await sendWhileAsking()
+    await act(async () => { document.querySelector('.chat-canvas')!.setAttribute('data-engine', 'studio'); await new Promise(r => setTimeout(r, 50)) })
+    await waitFor(() => expect(screen.queryByTestId('pwcode-start-stalled')).toBeNull())
+    await answer()
+    expect(sent).toEqual([])
+    expect(box.value).toBe('first words')
+  })
+
+  it('sends nothing where the composer it was pressed in went while the ask was out', async () => {
+    stalledStudio()
+    const page = render(<ChatSends />)
+    const { answer } = await sendWhileAsking()
+    page.rerender(<ChatSends composer={2} words="first words" />)
+    await answer()
+    expect(sent).toEqual([])
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' }).value).toBe('first words')
+  })
+
+  it('sends nothing where the words changed while the ask was out, and the new words stay', async () => {
+    stalledStudio()
+    render(<ChatSends />)
+    const { box, answer } = await sendWhileAsking()
+    fireEvent.change(box, { target: { value: 'other words' } })
+    await answer()
+    expect(sent).toEqual([])
+    expect(box.value).toBe('other words')
+  })
+
+  it('goes by itself once piko answers, asking afresh every 10 s meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const asked = stalledStudio()
+      render(<ChatSends />)
+      await screen.findByTestId('pwcode-start-stalled')
+      const before = checks(asked)
+      await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_AGAIN_MS * 2 + 100) })
+      expect(checks(asked)).toBe(before + 2)
+      stalled = false
+      await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_AGAIN_MS + 100) })
+      await waitFor(() => expect(screen.queryByTestId('pwcode-start-stalled')).toBeNull())
+      expect(await machineChip()).toHaveTextContent('box')
+      expect(sent).toEqual([])
+    } finally { vi.useRealTimers() }
   })
 })
