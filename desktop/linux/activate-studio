@@ -19,6 +19,10 @@
 #   activate-studio --desktop-icon | --no-desktop-icon
 #                                         put an icon on the desktop, or remove it; a
 #                                         per-user install
+#   activate-studio piko [-r ID] [piko's arguments]
+#                                         piko in this terminal on the Studio's chats: their
+#                                         list, or with -r the chat ID; the rest of the line
+#                                         goes to piko, and the Studio need not be open
 #   activate-studio --version
 #
 # The window is a shell (bin/activate-studio-wk41 or -wk40, by the WebKitGTK
@@ -305,6 +309,7 @@ case "${1:-}" in
     [ -n "$shell_bin" ] && "$shell_bin" --version
     ;;
   --browser) shift; browser_mode ;;
+  piko) shift; exec /bin/bash "$TREE/studio-run.sh" --piko "$DATA" "$@" ;;
   --help|-h) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//' ;;
   '')
     shell_bin=

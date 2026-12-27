@@ -390,6 +390,10 @@ A size you set wins over the endpoint's; one in piko's own file stays as you put
 - **Remove piko**, in the same place, takes away what the Studio installed and the line it added. Your sessions stay saved.
 - After piko is gone, a piko chat says so in one line, with **Install piko**. To go on without it, choose **Studio** at the top right.
 
+### In a terminal
+
+`activate-studio piko` opens piko in a terminal on this Studio's chats, starting with the list of them to resume. `activate-studio piko -r ID` opens one chat, and the rest of the line goes to piko. The Studio need not be open; where it is, both show every reply. On a Mac, see [Running on a Mac](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
+
 ### On Windows
 
 Where pw is not on this computer, the checklist's step is **Install pw yourself**. It gives one PowerShell command to paste, which installs pw from your platform and adds it to your own Path. piko on Windows needs bash, which comes with Git for Windows. Then sign in with ACTIVATE.
