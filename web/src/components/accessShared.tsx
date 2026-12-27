@@ -96,7 +96,8 @@ export const PRESETS: { value: string; label: string; url: string }[] = [
   { value: 'other', label: 'Other, such as a site AI portal', url: '' },
 ]
 /** A server on this computer takes no key; anything else needs one. */
-export const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url.trim())
+/** An address on this computer: localhost, any of 127.0.0.0/8, or ::1. */
+export const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(:\d+)?(\/|$)/i.test(url.trim())
 export const presetOf = (url: string | null | undefined) => PRESETS.find(p => p.url && p.url === String(url ?? '').replace(/\/+$/, ''))?.value ?? 'other'
 /** Anthropic's own API, which a new endpoint's protocol follows until it is
  *  chosen. */

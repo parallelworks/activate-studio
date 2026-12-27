@@ -165,13 +165,14 @@ export const AI_LABEL: Record<AiHealth['status'], string> = {
 }
 
 /** The footer's words for the models' state; a kept ACTIVATE sign-in that
- *  stopped working asks to sign in again. */
-export const aiLabel = (status: AiHealth['status'], stopped?: boolean) =>
-  status === 'key-required' && stopped ? 'sign in again' : AI_LABEL[status]
+ *  stopped working asks to sign in again, and an endpoint that asks for a
+ *  key where none was sent (noKey) says so, not that a key was rejected. */
+export const aiLabel = (status: AiHealth['status'], stopped?: boolean, noKey?: boolean) =>
+  status === 'key-required' && stopped ? 'sign in again' : status === 'auth' && noKey ? 'model asks for a key' : AI_LABEL[status]
 
 function AiPanel({ trigger, ai, stopped, onRecheck }: { trigger: ReactElement; ai: AiHealth; stopped?: boolean; onRecheck: () => void }) {
   const rows: [string, string][] = [
-    ['Status', aiLabel(ai.status, stopped) + (ai.status === 'ok' ? ` (${ai.models} ${ai.models === 1 ? 'model' : 'models'})` : '')],
+    ['Status', aiLabel(ai.status, stopped, ai.noKey) + (ai.status === 'ok' ? ` (${ai.models} ${ai.models === 1 ? 'model' : 'models'})` : '')],
     ['Gateway', ai.gatewayHost],
     ['Checked', new Date(ai.checkedAt).toLocaleTimeString()],
   ]
@@ -185,7 +186,7 @@ function AiPanel({ trigger, ai, stopped, onRecheck }: { trigger: ReactElement; a
           The provider locked this key, which it does on a schedule.{' '}
           <a href={ai.unlockUrl} target="_blank" rel="noopener noreferrer">Unlock your key</a>, then re-check.
         </p>
-      ) : ai.status === 'auth' ? (
+      ) : ai.status === 'auth' && !ai.noKey ? (
         <p className="identity-note">The gateway rejected the credential. Some providers lock keys on a schedule; unlock the key at your provider, then re-check.</p>
       ) : null}
       <p className="identity-note">Checked via the model listing; a key can also fail at call time, which shows under last call failure.</p>
@@ -603,7 +604,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
             trigger={
               <button className="identity-btn">
                 <StatusDot variant={ai.status === 'ok' ? 'success' : ai.status === 'unconfigured' ? 'muted' : 'warning'} size={7} />
-                <span className="identity-text">{sentence(ai.status === 'ok' ? modelsReady(ai.models) : aiLabel(ai.status, cfg.signInStopped))}</span>
+                <span className="identity-text">{sentence(ai.status === 'ok' ? modelsReady(ai.models) : aiLabel(ai.status, cfg.signInStopped, ai.noKey))}</span>
               </button>
             }
           />

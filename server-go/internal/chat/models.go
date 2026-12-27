@@ -290,7 +290,7 @@ func (m *Module) listingKey(cred *modelkeys.Cred, viewer string) string {
 var (
 	rejected401Re  = regexp.MustCompile(`(?i)\b(401|403)\b|unauthorized|forbidden`)
 	lockedRe       = regexp.MustCompile(`(?i)401|403|locked|unauthorized`)
-	localBaseRe    = regexp.MustCompile(`(^|//)(localhost|127\.0\.0\.1)`)
+	localBaseRe    = regexp.MustCompile(`(^|//)(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3})(:|/|$)`)
 	studioRagIDRe  = regexp.MustCompile(`/studio-(agent|rag)$`)
 	sessionModelRe = regexp.MustCompile(`^session:[^:]+:([^/]+)/(.+)$`)
 	engineName     = map[string]string{"vllm": "vLLM", "ollama": "Ollama", "llamacpp": "llama.cpp"}

@@ -17,6 +17,9 @@ export interface AiHealth {
   lastCallFailure: { at: string; message: string; auth: boolean } | null
   checkedAt: string
   unlockUrl?: string | null
+  /** status auth: the endpoint asks for a key and none was sent, not one
+   *  it rejected. */
+  noKey?: boolean
   /** Whether the viewer's own key reaches the platform API; null when not known. */
   platformAccess?: boolean | null
 }

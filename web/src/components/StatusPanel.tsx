@@ -212,7 +212,7 @@ export function librariesSummary(lines: LibLine[], idx: IndexStatus | null): Sum
 export function modelSummary(ai: AiHealth | null, model: string | null, stopped?: boolean): Summary {
   if (!ai) return { text: model ?? '', tone: null }
   if (ai.status === 'ok') return { text: model ?? `${ai.models} models`, tone: 'success' }
-  return { text: aiLabel(ai.status, stopped), tone: ai.status === 'unconfigured' || ai.status === 'off' ? 'muted' : 'warning' }
+  return { text: aiLabel(ai.status, stopped, ai.noKey), tone: ai.status === 'unconfigured' || ai.status === 'off' ? 'muted' : 'warning' }
 }
 
 /** What a connection is: the ACTIVATE platform, an attached MCP server, a
@@ -550,7 +550,7 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
           {model && <Row tone={shared.ai?.status === 'ok' ? 'success' : 'muted'} name={model} sub={shared.modelSub ?? undefined} meta={shared.modelProvider ?? 'selected'} title={shared.modelTitle ?? model} />}
           {shared.ai && (
             <Row tone={shared.ai.status === 'ok' ? 'success' : shared.ai.status === 'unconfigured' || shared.ai.status === 'off' ? 'muted' : 'warning'}
-              name={shared.ai.status === 'ok' ? modelsReady(shared.ai.models) : aiLabel(shared.ai.status, cfg.signInStopped)}
+              name={shared.ai.status === 'ok' ? modelsReady(shared.ai.models) : aiLabel(shared.ai.status, cfg.signInStopped, shared.ai.noKey)}
               sub={shared.ai.status === 'ok' ? undefined : shared.ai.message ?? undefined}
               title={shared.ai.gatewayHost ? `Through ${shared.ai.gatewayHost}` : undefined} />
           )}
