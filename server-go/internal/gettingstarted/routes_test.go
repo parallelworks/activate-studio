@@ -212,3 +212,19 @@ func TestPikoTurnedOffSaysSo(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// pw on this computer signed in only to another platform still gives the
+// Code page this computer (LocalCode), but no ACTIVATE sign-in here: Sign
+// in with ACTIVATE is not ticked. The platform available to the person is.
+func TestASignInElsewhereIsNotTicked(t *testing.T) {
+	b := newBed(t, false)
+	b.a.Providers.LocalCode = func(*http.Request) bool { return true }
+	b.a.Providers.PlatformAvailable = func(*http.Request, string) bool { return false }
+	if s := stateOf(b.get(""), StepSignIn); s == Done {
+		t.Fatalf("ticked: %s", s)
+	}
+	b.a.Providers.PlatformAvailable = func(*http.Request, string) bool { return true }
+	if s := stateOf(b.get(""), StepSignIn); s != Done {
+		t.Fatalf("not ticked with the platform: %s", s)
+	}
+}

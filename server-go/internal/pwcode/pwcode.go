@@ -69,6 +69,9 @@ type DaemonError struct {
 	// kept: a page's read refused at once, as its daemon is kept as
 	// silent (silent.go); nothing was asked.
 	kept bool
+	// NotStarted: this computer's daemon was not reached, and the Studio
+	// starts none here; Message says why (Service.NotStarted).
+	NotStarted bool
 }
 
 // notReached is a dial that found no daemon: refused, or no socket.
@@ -273,12 +276,44 @@ func (l *localClient) gone(err error) error {
 	}
 	if f, _ := l.s.p.FindCLI(); f != "" {
 		l.s.pwGone.Store(false)
-		return err
+		return l.notStarted(err, de)
 	}
 	if !l.s.pwGone.Load() && !l.s.p.CLIFoundOnce() {
-		return err
+		return l.notStarted(err, de)
 	}
 	return Gone()
+}
+
+// notStarted is err, a daemon of this computer's not reached, or where the
+// Studio starts none here (Service.NotStarted) the reason, so each page says
+// the same as the chat. The endpoint daemon is not one of these.
+func (l *localClient) notStarted(err error, de *DaemonError) error {
+	if l.at == endpoints || de.Late || de.Site != "" {
+		return err
+	}
+	why := l.s.NotStarted()
+	if why == nil {
+		return err
+	}
+	return &DaemonError{Message: why.Error(), Status: http.StatusConflict, Unreached: true, NotSent: de.NotSent, NotStarted: true}
+}
+
+// NotStarted is why the Studio starts no daemon on this computer for the
+// chats (the account's or its own), in the words the chat says it with:
+// what start finds (platform.DaemonTarget). nil where it would start one.
+func (s *Service) NotStarted() error {
+	_, err := s.p.DaemonTarget()
+	return err
+}
+
+// NotStartedWhy is why no daemon was started on this computer where err
+// is a daemon not reached for that reason, "" otherwise.
+func NotStartedWhy(err error) string {
+	var de *DaemonError
+	if errors.As(err, &de) && de.NotStarted {
+		return de.Message
+	}
+	return ""
 }
 
 // call is Call without the endpoint daemon's rules.
@@ -769,6 +804,7 @@ func (s *Service) start(ctx context.Context, c *localClient, env map[string]stri
 	}
 	target, err := s.p.DaemonTarget()
 	if err != nil {
+		s.logRefused(err)
 		return nil, &DaemonError{Message: err.Error()}
 	}
 	args := append([]string{"code", "daemon", "start"}, target...)
@@ -1021,4 +1057,19 @@ func SetSessionModel(ctx context.Context, c Client, id, model string) (any, erro
 func Reauthenticate(ctx context.Context, c Client, id string) error {
 	_, err := c.Call(ctx, http.MethodPost, sid(id)+"/reauthenticate", jsonv.NewObject(), 0)
 	return err
+}
+
+// logRefused logs, once until it changes, why the Studio does not start a
+// daemon on this computer.
+func (s *Service) logRefused(err error) {
+	if s.ownLog == nil {
+		return
+	}
+	s.refusedMu.Lock()
+	said := s.refusedSaid == err.Error()
+	s.refusedSaid = err.Error()
+	s.refusedMu.Unlock()
+	if !said {
+		s.ownLog.Warn("piko: no daemon started on this computer", "why", err.Error())
+	}
 }

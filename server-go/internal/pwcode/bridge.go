@@ -218,6 +218,23 @@ func (s *Service) SetBridgeSpawn(fn func(resource, key string) *exec.Cmd) {
 	s.bridges.mu.Unlock()
 }
 
+// SetBridgeSpawnRead replaces only what runs in place of the read-only
+// `pw ssh … daemon proxy`, which starts nothing; the Studio decides which
+// of the two to run as it does outside tests (tests).
+func (s *Service) SetBridgeSpawnRead(fn func(resource, key string) *exec.Cmd) {
+	s.bridges.mu.Lock()
+	s.bridges.spawn, s.bridges.spawnRead = nil, fn
+	s.bridges.mu.Unlock()
+}
+
+// SetContextsSpawn replaces the command that lists pw's sign-ins on a
+// machine (`pw ssh … pw context ls`) (tests).
+func (s *Service) SetContextsSpawn(fn func(resource, key, remote string) *exec.Cmd) {
+	s.bridges.mu.Lock()
+	s.bridges.command = fn
+	s.bridges.mu.Unlock()
+}
+
 // Remote is remoteDaemon: a client for the user's daemon on resource,
 // authenticated with key.
 func (s *Service) Remote(resource, key string) Client {

@@ -92,6 +92,9 @@ func policyAnswer(v any, err error, daemon string) map[string]any {
 		o["missing"] = "This pw is older than the Studio's piko settings. Update piko above, or in piko run /settings."
 	case errors.As(err, &de) && de.Code == "machine_managed":
 		o["managed"] = true
+	case errors.As(err, &de) && de.NotStarted:
+		// The Studio starts none here: why, as the chat says it.
+		o["unread"] = de.Message
 	case errors.As(err, &de) && de.Unreached && !de.Late:
 		// No daemon runs yet (piko just installed, no chat so far): the
 		// page offers to start the one the chats would use.

@@ -396,7 +396,7 @@ func (s *routes) pageListing(w http.ResponseWriter, r *http.Request) {
 func (t *pageTarget) localListing(r *http.Request) (machines, sessions []any, err error) {
 	list, err := pwcode.ListSessions(r.Context(), t.local)
 	if err != nil {
-		return nil, nil, platform.KbError(502, "piko on this computer did not answer: "+err.Error())
+		return nil, nil, didNotAnswer(err)
 	}
 	rows := jsonv.Arr(list)
 	if rows == nil {

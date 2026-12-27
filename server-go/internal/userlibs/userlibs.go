@@ -310,10 +310,11 @@ func (w who) owner() string {
 	return single
 }
 
-// keyOf is the key an owner acts with: their own; the deployment's only on
-// a one-person Studio.
+// keyOf is the key an owner acts with: their own (on a one-person Studio
+// the ACTIVATE key saved under Settings, Accounts), then the deployment's
+// only on a one-person Studio: platform.KeyFor's order.
 func (m *Module) keyOf(w who, owner string) string {
-	if owner != single && w.Own != "" {
+	if w.Own != "" {
 		return w.Own
 	}
 	if w.Auth {
@@ -398,7 +399,7 @@ func (m *Module) pwKey(w who) (owner, key string, err error) {
 	key = m.keyOf(w, owner)
 	if key == "" {
 		if owner == single {
-			return "", "", apierr.New(409, "The pw CLI on this computer is not signed in. Run pw auth, then test again.")
+			return "", "", apierr.New(409, "The pw CLI on this computer is not signed in. Run pw auth, or add your ACTIVATE API key under Settings, Accounts, then test again.")
 		}
 		return "", "", apierr.New(409, "Indexes on your clusters are read with your own platform key: add your ACTIVATE API key under Settings, Accounts.")
 	}

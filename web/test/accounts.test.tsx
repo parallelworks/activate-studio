@@ -470,6 +470,13 @@ describe('the pw CLI card with no sign-ins', () => {
     expect(screen.getByText(/Type the platform's host to sign in to/)).toBeInTheDocument()
   })
 
+  it('fills in the Studio\'s platform, not another one pw is signed in to', async () => {
+    const none = { source: 'none' as const, host: null, context: null }
+    stub(srv({ access: accessOf({ models: none, platform: none, deployment: none, cli: { ...accessOf().cli!, contexts: [{ ...accessOf().cli!.contexts[1], current: true }], active: 'lab', used: null } }) }))
+    render(<AccountsSection />)
+    expect(await screen.findByLabelText('Platform host to sign in to')).toHaveValue('platform-a.example.com')
+  })
+
   it('says once, in the card, that it stopped', async () => {
     const s = srv()
     stub(s)
