@@ -331,7 +331,7 @@ function counted(text: string, t: Seen): { at: number[]; other: number } {
  *  it had as the send began. A transcript read again may begin later in
  *  the history (its last items only), so only the places it still holds
  *  are compared. */
-function pikoHas(e: HeldSend, t: Seen): boolean {
+function pikoHas(e: Pick<HeldSend, 'text' | 'had' | 'hadElse'>, t: Seen): boolean {
   const now = counted(e.text, t)
   const msgs = (t.messages ?? []).slice(t.paged ?? 0)
   const placed = msgs.flatMap(m => (typeof m.historyIndex === 'number' ? [m.historyIndex] : []))
@@ -342,6 +342,38 @@ function pikoHas(e: HeldSend, t: Seen): boolean {
 
 // The session as each chat's view last drew it: what a send began with.
 const views = new Map<string, Seen | null | undefined>()
+
+/** A session as a transcript read gives it (its tail, or the whole of it):
+ *  its history from historyStart, and what waits in piko's queue or as a
+ *  steer. */
+export interface SessionRead {
+  history?: readonly { kind?: string; text?: string; turnId?: string }[] | null
+  historyStart?: number
+  queued?: readonly { text?: string; turnId?: string }[] | null
+  steered?: readonly { text?: string }[] | null
+}
+const seenOfRead = (r: SessionRead): Seen => ({
+  messages: (r.history ?? []).map((h, i) => ({ role: h.kind, content: h.text, historyIndex: (r.historyStart ?? 0) + i })),
+  queued: (r.queued ?? []).map(q => ({ content: q.text })),
+  steered: (r.steered ?? []).map(q => ({ content: q.text })),
+})
+
+/** Whether piko has a message this page sends under the name sendId, by
+ *  its session as read now. Where the chat's view had drawn the session as
+ *  the send began, as pikoHas tells it: the words more times than then, by
+ *  history places. Where it had not (or this page does not hold the send),
+ *  false while the session has the words nowhere, else undefined: it is
+ *  not known whether they are this message's. */
+export function pikoHasNamed(sendId: string, text: string, read: SessionRead): boolean | undefined {
+  const t = seenOfRead(read)
+  const seen = byName.get(sendId)?.seen
+  if (seen) {
+    const had = counted(text, seen)
+    return pikoHas({ text, had: had.at, hadElse: had.other }, t)
+  }
+  const now = counted(text, t)
+  return now.at.length + now.other > 0 ? undefined : false
+}
 
 // The line over a chat's box: the chat's, so a view drawn again keeps it.
 // Words put back are said until dismissed or the chat sends; a send kept as

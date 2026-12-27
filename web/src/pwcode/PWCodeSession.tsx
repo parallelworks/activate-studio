@@ -40,7 +40,7 @@ import { loadPikoWords } from './pwCommand'
 import { STUDIO_MACHINE } from './newChatStart'
 import { DO_NOT_SEND, PIKO_STARTING, endWait, notSentAsNotRunning, usePikoStarting, usePikoStartingWhile, watchStart } from './pikoStarting'
 import { HELD_GOING, heldWhile, useHeldSends, useSendsGoing } from './session/heldSends'
-import { endKept } from './session/keptUntilAnswer'
+import { endKept, useKept } from './session/keptUntilAnswer'
 import { canRestart, RestartPWCode } from './platform'
 import { ofMachine, useRefused } from './refused'
 import { type Owed, withEarlier, withoutCarried } from './carried'
@@ -437,6 +437,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // What this page still sends, where the session cannot be drawn (piko
   // does not answer): its words with a line, as they are nowhere else on
   // the page while the send waits for piko.
+  // A send held while piko gives no answer, its words in their bubble.
+  const keptHere = useKept(machine === STUDIO_MACHINE ? sessionId : '')
   const sendsGoing = useSendsGoing(conversationId)
   const switcher = useSwitcherState()
   const agents = useSessionAgents(conversation)
@@ -856,6 +858,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   {screen.failed && sendsGoing.map((words, i) => (
                     <NoticeCard key={i} testId="held-going"><span role="status"><q className="pwcode-held-words">{words}</q> {HELD_GOING}</span></NoticeCard>
                   ))}
+                  {!screen.failed && keptHere && <NoticeCard testId="held-kept"><span role="status">{HELD_GOING}</span></NoticeCard>}
                   {pikoStarting && <NoticeCard testId="piko-starting"><span role="status">{PIKO_STARTING}</span>{' '}<Button size="sm" variant="secondary" onClick={() => { void endWait(machine, sessionId) }}>{DO_NOT_SEND}</Button></NoticeCard>}
                   {screen.untrusted && <NoticeCard tone="warning">{screen.untrusted}</NoticeCard>}
                   {pwUpdate.notice && (

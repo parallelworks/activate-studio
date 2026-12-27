@@ -5,7 +5,7 @@ import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
 import { PWCodeSession } from '../src/pwcode/PWCodeSession'
 import { readPikoOffer } from '../src/pwcode/pikoOffer'
 import { heldAnswer, heldTry, heldWhile } from '../src/pwcode/session/heldSends'
-import { setKeptAsk } from '../src/pwcode/session/keptUntilAnswer'
+import { KEPT_NOT_KNOWN, setKeptAsk } from '../src/pwcode/session/keptUntilAnswer'
 
 // A message from a piko chat's session view is the page's alone until its
 // send ends: tried again while no answer comes, or held while the Studio
@@ -38,7 +38,9 @@ const machine = { id: 'studio', name: 'box', kind: 'existing', status: 'connecte
 
 /** How piko's daemon answers a message: taken, refused as not running
  *  (nothing went), no answer (502, it may have landed), or none yet. */
-let answer: 'take' | 'refuse' | 'lost' | 'hang'
+let answer: 'take' | 'refuse' | 'lost' | 'hang' | 'took-lost'
+/** A message the daemon takes goes in its session's transcript. */
+let shows: boolean
 /** The messages the daemon took, and the names of every try. */
 let got: string[]
 let tries: string[]
@@ -97,7 +99,7 @@ class FakeSocket extends EventTarget {
 let release: () => void
 
 function studio() {
-  answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; failFrom = 0; sockets = []; feedOpens = true; readsFail = false; release = () => {}
+  shows = false; answer = 'take'; got = []; tries = []; kept = {}; keptNext = {}; inTranscript = []; queuedInPiko = []; asked = []; failAsks = 0; failAsk = 0; failFrom = 0; sockets = []; feedOpens = true; readsFail = false; release = () => {}
   vi.stubGlobal('WebSocket', FakeSocket)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
@@ -121,7 +123,10 @@ function studio() {
         if (answer === 'hang') return new Promise<Response>(r => { release = () => { got.push(String(body.text)); r(json({ turnId: 't9', queued: false })) } })
         if (answer === 'refuse') return json({ title: 'Service Unavailable', status: 503, detail: REFUSED, code: 'piko_not_running' }, 503)
         if (answer === 'lost') return json({ title: 'Bad Gateway', status: 502, detail: 'piko on this computer is not answering now.' }, 502)
+        // Taken, and piko went silent before it answered.
+        if (answer === 'took-lost') { got.push(String(body.text)); if (shows) inTranscript.push(String(body.text)); return json({ title: 'Bad Gateway', status: 502, detail: 'piko on this computer is not answering now.' }, 502) }
         got.push(String(body.text))
+        if (shows) inTranscript.push(String(body.text))
         return json({ turnId: `t${got.length + 1}`, queued: false })
       case `/api/chat/pwcode/${CHAT}/sends`:
         asked.push(url.searchParams.get('ids') ?? '')
@@ -665,7 +670,7 @@ describe('a message to piko on this computer while piko gives it no answer', () 
     expect(box().value).toBe('')
     expect(screen.getByTestId('held-going')).toBeTruthy()
     // piko answers again: the same request goes once more, and is taken.
-    answer = 'take'; readsFail = false; feedOpens = true; inTranscript = ['kept until piko answers']
+    answer = 'take'; shows = true; readsFail = false; feedOpens = true
     await waitFor(() => expect(got).toEqual(['kept until piko answers']), { timeout: 3000 })
     expect(tries).toHaveLength(2)
     sameName()
@@ -685,11 +690,72 @@ describe('a message to piko on this computer while piko gives it no answer', () 
     await waitFor(() => expect(tries.length).toBeGreaterThan(2), { timeout: 3000 })
     expect(got).toEqual([])
     expect(box().value).toBe('')
-    answer = 'take'; feedOpens = true; inTranscript = ['still no answer']
+    answer = 'take'; shows = true; feedOpens = true
     await waitFor(() => expect(got).toEqual(['still no answer']), { timeout: 3000 })
     sameName()
     await settle(300)
     expect(got).toEqual(['still no answer'])
+  })
+
+  // piko restarted while the message was held (Restart piko, pw, a new
+  // sign-in) has forgotten its name: a repeat would be taken as new.
+  // Each repeat the mock takes, as a restarted piko would.
+  async function restartedWhileHeld(text: string, took: boolean) {
+    shows = true
+    await open()
+    const before = said(text)
+    readsFail = true; feedOpens = false
+    answer = took ? 'took-lost' : 'lost'
+    await send(text)
+    await waitFor(() => expect(tries).toHaveLength(1), { timeout: 3000 })
+    await settle(300)
+    expect(tries).toHaveLength(1)
+    // Held: the view says so, its words in their bubble or in the line.
+    expect((screen.queryByTestId('held-kept') ?? screen.getByTestId('held-going')).textContent).toContain(GOING)
+    answer = 'take'; readsFail = false; feedOpens = true
+    await waitFor(() => expect(got).toEqual([text]), { timeout: 3000 })
+    await waitFor(() => expect(said(text)).toBe(before + 1), { timeout: 5000 })
+    await settle(400)
+    expect(screen.queryByTestId('held-kept')).toBeNull()
+    expect(got).toEqual([text])
+    expect(tries).toHaveLength(took ? 1 : 2)
+    sameName()
+    expect(box().value).toBe('')
+    expect(said(text)).toBe(before + 1)
+  }
+
+  it('that piko took before it went silent, then restarted with it in its session, is shown once and not sent again', async () => {
+    SID = 's-kept-5'
+    await restartedWhileHeld('taken, then piko restarted', true)
+  })
+
+  it('that never reached piko, then restarted without it, goes once', async () => {
+    SID = 's-kept-6'
+    await restartedWhileHeld('lost, then piko restarted', false)
+  })
+
+  it('with the same words sent earlier in the chat: taken, then restarted, is not sent again', async () => {
+    SID = 's-kept-7'; inTranscript = ['yes, go on']
+    await restartedWhileHeld('yes, go on', true)
+  })
+
+  it('with the same words sent earlier in the chat: never reached piko, then restarted, goes once', async () => {
+    SID = 's-kept-8'; inTranscript = ['yes, go on']
+    await restartedWhileHeld('yes, go on', false)
+  })
+
+  it('whose session its view had not drawn, and piko has its words: comes back in the box with a line, not sent again', async () => {
+    SID = 's-kept-9'; shows = true; readsFail = true; feedOpens = false
+    await open()
+    answer = 'took-lost'
+    await send('cannot tell whose')
+    await screen.findByTestId('held-going', {}, { timeout: 3000 })
+    answer = 'take'; readsFail = false; feedOpens = true
+    await waitFor(() => expect(box().value).toBe('cannot tell whose'), { timeout: 5000 })
+    await waitFor(() => expect(document.body.textContent).toContain(KEPT_NOT_KNOWN), { timeout: 3000 })
+    await settle(400)
+    expect(got).toEqual(['cannot tell whose'])
+    expect(tries).toHaveLength(1)
   })
 
   it('ends at Stop: the words come back in the box, and nothing goes when piko answers', async () => {
