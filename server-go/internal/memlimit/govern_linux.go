@@ -6,27 +6,11 @@ import (
 	"log/slog"
 	"math"
 	"os"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
-
-// alive says whether the server id names is still running.
-func aliveID(id string) bool {
-	p, s, ok := strings.Cut(id, ".")
-	if !ok {
-		return false
-	}
-	pid, err := strconv.Atoi(p)
-	if err != nil {
-		return false
-	}
-	start, _ := strconv.ParseUint(s, 10, 64)
-	return pid > 0 && procStart(pid) == start
-}
 
 // Govern keeps the server and every process it started under the limit,
 // until ctx ends, reading the limit again each time it looks (Set changes

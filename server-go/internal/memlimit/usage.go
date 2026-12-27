@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -17,6 +18,21 @@ const ServerEnv = "STUDIO_SERVER_ID"
 
 func serverID(pid int) string {
 	return strconv.Itoa(pid) + "." + strconv.FormatUint(procStart(pid), 10)
+}
+
+// aliveID says whether the server id names is still running: its pid
+// runs, and started when the id says (procStart).
+func aliveID(id string) bool {
+	p, s, ok := strings.Cut(id, ".")
+	if !ok {
+		return false
+	}
+	pid, err := strconv.Atoi(p)
+	if err != nil {
+		return false
+	}
+	start, _ := strconv.ParseUint(s, 10, 64)
+	return pid > 0 && procStart(pid) == start
 }
 
 // identify gives the server's environment its id, before it starts

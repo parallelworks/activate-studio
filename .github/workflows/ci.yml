@@ -737,6 +737,13 @@ jobs:
       - name: go test (the system rsync)
         working-directory: server-go
         run: go test -v -run 'TestSystemRsync|TestRsync|TestRemotePathThroughShell' ./internal/transfers
+      # The index's programs a Studio that was killed left running, which
+      # macOS does not end with their parent: ended at the next start, and
+      # a pass's helpers left without it at the stop, read from this Mac's
+      # own process table (internal/memlimit, leftindex_darwin.go).
+      - name: go test (programs a killed Studio left)
+        working-directory: server-go
+        run: go test -v -count=1 -run 'TestAStartEndsWhatAKilledStudioOfItsDataFolderLeft|TestTheStopEndsItsOwnThatLostTheirParent' ./internal/memlimit
       # Where the pw CLI's daemon listens on a Mac, which the CLI names after
       # the hardware (ioreg).
       - name: go test (the pw code daemon's socket and process)
