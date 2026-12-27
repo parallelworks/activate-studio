@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -18,6 +19,32 @@ func NormalPlatformHost(h string) string {
 	}
 	h = strings.TrimSuffix(h, ":443")
 	return strings.TrimSuffix(h, ".")
+}
+
+// CLIHost is what pw's --platform-host names for the platform at base, a
+// gateway or platform address. Where base is https it is its host with its
+// port (none for 443), which every pw the Studio takes (from v8.3.0)
+// reaches as it is, so a platform on another port is reached there and not
+// on 443. Where base is not https it is the host name alone, as before:
+// pw reaches a platform over TLS only. DaemonTarget leaves the flag out
+// for such a platform, since a daemon is started with a context of the
+// Studio's platform and takes its server from it; a command run with a
+// person's key keeps naming the host instead, since pw with a key and no
+// flag goes to the key's own platform, or the CLI's current context,
+// which can be another. "" where base has no host.
+func CLIHost(base string) string {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if port := u.Port(); strings.EqualFold(u.Scheme, "https") && port != "" && port != "443" {
+		return net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
 }
 
 // StudioHost is the host of the ACTIVATE platform the Studio itself uses,

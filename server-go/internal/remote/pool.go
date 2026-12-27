@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +25,8 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwhome"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
 
 const (
@@ -655,8 +656,8 @@ func (p *Pool) spawnLogin(site, key, command, login string) (*exec.Cmd, error) {
 // in to it: never the CLI's current context, which can be another's.
 func (p *Pool) pwTarget(key string) []string {
 	var args []string
-	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
-		args = append(args, "--platform-host", u.Hostname())
+	if h := platform.CLIHost(p.o.GatewayBase()); h != "" {
+		args = append(args, "--platform-host", h)
 	}
 	if key == "" && p.o.Context != nil {
 		if c := p.o.Context(); c != "" {
@@ -764,8 +765,8 @@ func (p *Pool) InteractiveCommand(site, key, dir string) (*exec.Cmd, error) {
 		return exec.Command("ssh", argv...), nil
 	}
 	args := []string{"ssh"}
-	if u, err := url.Parse(p.o.GatewayBase()); err == nil && u.Hostname() != "" {
-		args = append(args, "--platform-host", u.Hostname())
+	if h := platform.CLIHost(p.o.GatewayBase()); h != "" {
+		args = append(args, "--platform-host", h)
 	}
 	cmd := exec.Command(p.o.PwCLI(), append(args, site)...)
 	// Without a key of its own the CLI uses its own sign-in.
