@@ -237,6 +237,7 @@ var noRequestSites = map[string]string{
 	"folder platform/fromapp.go:FromApp":                       "start-up and configuration: names the folder, reads nothing for a request",
 	"folder platform/platform.go:New":                          "start-up and configuration: names the folder, reads nothing for a request",
 	"folder platform/platform.go:Platform.KBRoot":              "the accessor; its callers are listed",
+	"folder pwcode/terminal.go:Service.Terminal":               "the folder piko's list opens in when no chat is named, for the piko subcommand, which runs only on a Studio with no sign-in and as the account that owns its data (pikoWhose); reads nothing",
 	"folder search/details.go:Engine.treeStatsNow":             "an empty root means the shared library's; its callers pass a library's own root, from the registry or the reading as the person",
 	"folder search/engine.go:Engine.QueryAggregate":            "an empty root means the shared library's; its callers pass a library's own root, from the registry or the reading as the person",
 	"folder search/engine.go:Engine.QueryPerDir":               "an empty root means the shared library's; its callers pass a library's own root, from the registry or the reading as the person",

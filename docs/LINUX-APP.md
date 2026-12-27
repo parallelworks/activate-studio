@@ -74,9 +74,16 @@ The `.deb` carries the WebKitGTK 4.1 window shell and depends on `libwebkit2gtk-
 | `activate-studio --browser` | runs the server in the background and opens the default browser |
 | `activate-studio --stop` | closes the window and stops the server, or stops the background server |
 | `activate-studio --uninstall [--purge] [--dry-run]` | removes a per-user install |
+| `activate-studio piko [-r ID] [piko's arguments]` | piko in this terminal on the Studio's chats: the list of them to resume, or with `-r` the chat ID |
 | `activate-studio --version` | the version, and which window shell would be used |
 
 `STUDIO_NO_BROWSER=1` starts the background server and opens nothing. In the browser mode the server keeps running after the browser closes, until `--stop`.
+
+`activate-studio piko` runs `studio-run.sh --piko`, which sets the server's environment from `studio.env` and runs the server's `piko` subcommand in place of itself. That finds the daemon the chat is in (the endpoint daemon, the Studio's own, or the account's), starts it as the Studio does where it is not running, and then runs the Studio's pw with that daemon's folders, with no shell between. The rest of the line goes to piko. With no chat named it opens piko's list of sessions to resume, in the Studio's main folder. The Studio's window need not be open; a daemon the command started is the one the Studio uses when it opens, and the other way round. A chat on an endpoint goes to the endpoint daemon only, with no ACTIVATE sign-in and only that daemon's short environment. For the Studio's own daemon and the account's, pw gets the terminal's environment from before `studio.env` was read, with only the daemon's folders set over it, so the commands piko runs see none of the Studio's keys or settings. Exported shell functions come with it, such as `module` from Lmod or environment modules, where `env` takes `-0`. The launcher hands that environment to the server on a file descriptor, so it is never on disk or in the arguments.
+
+For an endpoint chat or one of the Studio's own, the command first prints how to open the chat again, such as `To open this chat again: activate-studio piko -r ID`, and the line stays on the screen after piko closes. piko's own resume line under it, `pw piko -r ID`, opens the account's chats and so does not find these.
+
+It only reads the Studio's data: it takes no port and no lock, and changes no setting. What it writes is a daemon's, as the Studio would: the daemon's folders where they are not there yet, and the record that this Studio started the endpoint daemon. It refuses, in one line, on a Studio that was never opened, on a Studio people sign in to, as root or a system account, in a container, and as an account other than the one that owns the Studio's data.
 
 In v1.221 and earlier, `activate-studio` typed in a terminal could leave the window waiting for the server and then, after 90 seconds, show "The Studio's server stopped (exit status -1)". **Try Again** could fail the same way. Run `activate-studio --stop` with the same `STUDIO_DATA_DIR` as the hung launch, then open the app from the applications menu or with `setsid -f activate-studio`. If you must end a stuck process by hand, first verify its PID belongs to that launch; other Studio windows under your account may still be working.
 

@@ -19,6 +19,10 @@
 #   activate-studio --desktop-icon | --no-desktop-icon
 #                                         put an icon on the desktop, or remove it; a
 #                                         per-user install
+#   activate-studio piko [-r ID] [piko's arguments]
+#                                         piko in this terminal on the Studio's chats: their
+#                                         list, or with -r the chat ID; the rest of the line
+#                                         goes to piko, and the Studio need not be open
 #   activate-studio --version
 #
 # The window is a shell (bin/activate-studio-wk41 or -wk40, by the WebKitGTK
@@ -57,6 +61,10 @@ default_kb() {
   case "$d" in ''|"$HOME"|"$HOME"/) d="$HOME/Documents" ;; esac
   printf '%s/ACTIVATE Studio' "$d"
 }
+# Named for piko in a terminal, which is given the terminal's environment
+# without what this script adds (studio-run.sh, --piko).
+PIKO_ADDED=
+[ -n "${STUDIO_DEFAULT_KB:-}" ] || PIKO_ADDED=STUDIO_DEFAULT_KB
 export STUDIO_DEFAULT_KB="${STUDIO_DEFAULT_KB:-$(default_kb)}"
 
 have_lib() {
@@ -89,7 +97,7 @@ live_pid() {
   local p
   p="$(head -n 1 "$1" 2>/dev/null || true)"
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
-  if tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q -- "$2"; then printf '%s\n' "$p"; return 0; fi
+  if tr '\0' ' ' 2>/dev/null <"/proc/$p/cmdline" | grep -q -- "$2"; then printf '%s\n' "$p"; return 0; fi
   return 1
 }
 
@@ -305,6 +313,14 @@ case "${1:-}" in
     [ -n "$shell_bin" ] && "$shell_bin" --version
     ;;
   --browser) shift; browser_mode ;;
+  piko)
+    shift
+    # The command a new terminal finds this script by, for piko's line on
+    # how to open the chat again: activate-studio where it is on the PATH.
+    cmd="$SELF"
+    [ "$(readlink -f "$(command -v activate-studio 2>/dev/null)" 2>/dev/null)" = "$SELF" ] && cmd=activate-studio
+    STUDIO_PIKO_ADDED="$PIKO_ADDED" STUDIO_PIKO_COMMAND="$cmd" exec /bin/bash "$TREE/studio-run.sh" --piko "$DATA" "$@"
+    ;;
   --help|-h) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//' ;;
   '')
     shell_bin=

@@ -134,6 +134,12 @@ The same from Terminal:
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" --uninstall --dry-run [--purge]
 ```
 
+The same command opens piko in Terminal on the Studio's chats, as `activate-studio piko` does on Linux (see LINUX-APP.md, Use): with `-r ID` the chat ID, without it the list of chats to resume, and the rest of the line goes to piko. The Studio need not be open. The line it prints to open a chat again names the command by this full path.
+
+```
+"$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" piko [-r ID]
+```
+
 `--uninstall` removes the background server (its LaunchAgent, or the server
 the app started itself), the app and the copies of it kept for updates. An
 agent file in a read-only `~/Library/LaunchAgents` stays, disabled. `--purge` also removes:

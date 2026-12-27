@@ -375,13 +375,12 @@ func (s *Service) ResumeCommand(id string) string {
 // Command is cmd, a pw command for a terminal on this host, as it reaches
 // the daemon session id is in.
 func (s *Service) Command(id, cmd string) string {
-	if s.EndpointHas(id) {
-		return "XDG_STATE_HOME=" + shellWord(s.endpointState()) + " PW_CREDENTIALS_DIR=" + shellWord(s.NoSignIn()) + " " + cmd
+	var words []string
+	for _, kv := range s.daemonVars(s.daemonOf(id)) {
+		k, v, _ := strings.Cut(kv, "=")
+		words = append(words, k+"="+shellWord(v))
 	}
-	if s.ownHas(id) {
-		return "XDG_STATE_HOME=" + shellWord(s.ownState()) + " " + cmd
-	}
-	return cmd
+	return strings.Join(append(words, cmd), " ")
 }
 
 // shellWord is v as one word of a shell's.

@@ -38,16 +38,23 @@
 # window that supervises the server itself and has counted the stops:
 # studio-run.sh --rollback DATA_DIR [STOPS].
 #
-# Usage: studio-run.sh [--once | --rollback] DATA_DIR
+# With --piko the script runs piko in the terminal on the Studio's chats in
+# place of itself (activate-studio piko; the server's `piko` subcommand):
+# studio-run.sh --piko DATA_DIR [piko's arguments]. It sets the server's
+# environment and only reads: it takes no port and no lock, stops or starts
+# no Studio, and writes nothing of its own.
+#
+# Usage: studio-run.sh [--once | --rollback | --piko] DATA_DIR
 set -u
 
-ONCE=0 ROLLBACK_ONLY=0
+ONCE=0 ROLLBACK_ONLY=0 PIKO=0
 case "${1:-}" in
   --once) ONCE=1; shift ;;
   --rollback) ROLLBACK_ONLY=1; shift ;;
+  --piko) PIKO=1; shift ;;
 esac
 RES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-DATA="${1:?usage: studio-run.sh [--once | --rollback] DATA_DIR}"
+DATA="${1:?usage: studio-run.sh [--once | --rollback | --piko] DATA_DIR}"
 CONFIG="$DATA/studio.env"
 LOG="$DATA/logs/studio.log"
 DEFAULT_KB="${STUDIO_DEFAULT_KB:-$HOME/Documents/ACTIVATE Studio}"
@@ -55,6 +62,81 @@ RESTART=75
 RELAUNCH=76
 PENDING="$DATA/updates/pending.json"
 PREVIOUS="$(dirname "$RES")/.$(basename "$RES").previous"
+
+# The server's environment, as each start sets it, with nothing written:
+# the defaults, then studio.env, which may change them (everything it sets
+# is exported), then what is not a setting. KB_DEFAULT is 1 where the
+# documents folder is the default one, which the server's start makes.
+studio_env() {
+  unset KB_ROOT
+  export PORT="${STUDIO_RUN_PORT:-4180}" INDEX_BASE="$DATA/index" PYTHON_BIN="$RES/python/bin/python3" \
+    STUDIO_GUFI_PREFIX="$RES/gufi" NODE_ENV=production
+  if [ -f "$CONFIG" ]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "$CONFIG"
+    set +a
+  fi
+  KB_DEFAULT=0
+  if [ -n "${KB_ROOT:-}" ]; then
+    # A folder the person chose holds their own material: no starter
+    # folders are written into it.
+    [ -n "${KB_STARTER_DIRS+set}" ] || export KB_STARTER_DIRS=
+  else
+    # The default folder; on first start the server writes a README and
+    # a few starter folders into it.
+    export KB_ROOT="$DEFAULT_KB"
+    KB_DEFAULT=1
+  fi
+  # Not settings: loopback only, the restart and settings file, and where
+  # the data is. Python writes no bytecode caches, which would land inside
+  # the payload (read-only when a package installed it). The payload's own
+  # path is not given as STUDIO_APP_BUNDLE, which is the macOS app's
+  # updater: the server finds the payload it runs from (see
+  # docs/LINUX-APP.md, Updates).
+  export HOST=127.0.0.1 STUDIO_CONFIG_FILE="$CONFIG" STUDIO_RESTARTABLE=1 \
+    STUDIO_DATA_DIR="$DATA" PYTHONDONTWRITEBYTECODE=1
+}
+
+if [ "$PIKO" = 1 ]; then
+  shift
+  # piko is given the terminal's own environment, as it was before this
+  # script and the launcher changed it: written on a pipe (descriptor 3),
+  # each KEY=VALUE ended by a NUL, before studio_env, and read by the
+  # subcommand, which keeps the server's environment for itself. Nothing
+  # goes to disk or into the arguments. What the launcher added
+  # (STUDIO_PIKO_ADDED names it), its own two variables and bash's $_ are
+  # left out. env -0 has the exported functions too (as Lmod's module,
+  # BASH_FUNC_module%%); where env has no -0, compgen -e has the variables
+  # only.
+  terminal_env() {
+    local kv v skip=" ${STUDIO_PIKO_ADDED:-} STUDIO_PIKO_ADDED STUDIO_PIKO_COMMAND _ "
+    if env -0 </dev/null >/dev/null 2>&1; then
+      while IFS= read -r -d '' kv; do
+        case "$skip" in *" ${kv%%=*} "*) continue ;; esac
+        printf '%s\0' "$kv"
+      done < <(env -0)
+      return
+    fi
+    for v in $(compgen -e); do
+      case "$skip" in *" $v "*) continue ;; esac
+      printf '%s=%s\0' "$v" "${!v}"
+    done
+  }
+  exec 3< <(terminal_env)
+  unset STUDIO_PIKO_ADDED
+  export STUDIO_PIKO_TERMINAL_ENV=3
+  studio_env
+  # pw where the server looks for it too; the terminal's PATH is the
+  # person's own already.
+  export STUDIO_PROJECT_ROOT="$RES/app" PATH="${PATH:-/usr/bin:/bin}:/usr/local/bin:$HOME/.local/bin"
+  go_bin="${STUDIO_GO_SERVER_BIN:-$RES/app/bin/studio-server}"
+  if [ ! -x "$go_bin" ]; then
+    echo "This version of ACTIVATE Studio has no piko command: update it, then try again." >&2
+    exit 1
+  fi
+  exec "$go_bin" piko "$@"
+fi
 
 mkdir -p "$DATA/index/models" "$DATA/logs"
 
@@ -200,39 +282,14 @@ while [ "$stopping" = 0 ]; do
   # One previous log is kept.
   if [ -f "$LOG" ] && [ $(( $(wc -c <"$LOG") )) -gt 10485760 ]; then mv -f "$LOG" "$LOG.1"; fi
   (
-    unset KB_ROOT
-    # Defaults that studio.env may change; everything it sets is exported.
-    export PORT="${STUDIO_RUN_PORT:-4180}" INDEX_BASE="$DATA/index" PYTHON_BIN="$RES/python/bin/python3" \
-      STUDIO_GUFI_PREFIX="$RES/gufi" NODE_ENV=production
-    if [ -f "$CONFIG" ]; then
-      set -a
-      # shellcheck source=/dev/null
-      . "$CONFIG"
-      set +a
-    fi
-    if [ -n "${KB_ROOT:-}" ]; then
-      # A folder the person chose holds their own material: no starter
-      # folders are written into it.
-      [ -n "${KB_STARTER_DIRS+set}" ] || export KB_STARTER_DIRS=
-    else
-      # The default folder; on first start the server writes a README and
-      # a few starter folders into it.
-      export KB_ROOT="$DEFAULT_KB"
-      mkdir -p "$KB_ROOT"
-    fi
-    # Not settings: loopback only, the restart and settings file, and where
-    # the data is. Python writes no bytecode caches, which would land
-    # inside the payload (read-only when a package installed it). The
-    # payload's own path is not given as STUDIO_APP_BUNDLE, which is the
-    # macOS app's updater: the server finds the payload it runs from (see
-    # docs/LINUX-APP.md, Updates). STUDIO_RUN_LOOP is this loop's process
-    # id, which tells the server that something starts it again on a new
-    # payload (the window, with --once).
+    studio_env
+    [ "$KB_DEFAULT" = 1 ] && mkdir -p "$KB_ROOT"
+    # STUDIO_RUN_LOOP is this loop's process id, which tells the server
+    # that something starts it again on a new payload (the window, with
+    # --once).
     STUDIO_RUN_LOOP="$$"
     [ "$ONCE" = 1 ] && STUDIO_RUN_LOOP="$$ window"
     export STUDIO_RUN_LOOP
-    export HOST=127.0.0.1 STUDIO_CONFIG_FILE="$CONFIG" STUDIO_RESTARTABLE=1 \
-      STUDIO_DATA_DIR="$DATA" PYTHONDONTWRITEBYTECODE=1
     # The payload's Node and tesseract come ahead of any other, with its
     # English model and configs, unless studio.env names another
     # TESSDATA_PREFIX.
