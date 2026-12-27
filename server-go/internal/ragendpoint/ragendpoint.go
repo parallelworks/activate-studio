@@ -347,8 +347,9 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) *Endpoint {
 var hop = map[string]bool{"Connection": true, "Keep-Alive": true, "Transfer-Encoding": true, "Upgrade": true, "Proxy-Connection": true, "Te": true, "Trailer": true}
 
 // Forwarder is the FORWARDER script: every request on PORT goes to the
-// Studio at 127.0.0.1:STUDIO_TARGET_PORT with its headers as they came
-// (Host included), plus the deployment key as a bearer and
+// Studio at 127.0.0.1:STUDIO_TARGET_PORT with its headers as they came,
+// addressed to that port (Host and X-Forwarded-Host are the forwarder's,
+// not the caller's), plus the deployment key as a bearer and
 // x-studio-injected-key: 1 when it carries no authorization; the answer
 // streams back with its status and headers, and ends 400 ms after the
 // Studio's does, as the script's; a failed request is an empty 502.
@@ -364,11 +365,10 @@ func Forwarder(targetPort, injectKey string) http.Handler {
 			return
 		}
 		for k, vs := range q.Header {
-			if !hop[k] {
+			if !hop[k] && k != "X-Forwarded-Host" {
 				out.Header[k] = vs
 			}
 		}
-		out.Host = q.Host
 		out.ContentLength = q.ContentLength
 		if q.Header.Get("Authorization") == "" && injectKey != "" {
 			out.Header.Set("Authorization", "Bearer "+injectKey)

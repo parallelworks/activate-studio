@@ -163,6 +163,7 @@ func TestForwarder(t *testing.T) {
 
 	req, _ := http.NewRequest("POST", fwd.URL+"/v1/chat/completions?x=1", strings.NewReader("hello"))
 	req.Host = "public.example"
+	req.Header.Set("X-Forwarded-Host", "public.example")
 	start := time.Now()
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -175,7 +176,7 @@ func TestForwarder(t *testing.T) {
 	if time.Since(start) < 400*time.Millisecond {
 		t.Fatal("the answer ends 400 ms after the Studio's, as the script's")
 	}
-	if seen.Header.Get("Authorization") != "Bearer inject" || seen.Header.Get("X-Studio-Injected-Key") != "1" || seen.Host != "public.example" || seen.URL.RequestURI() != "/v1/chat/completions?x=1" {
+	if seen.Header.Get("Authorization") != "Bearer inject" || seen.Header.Get("X-Studio-Injected-Key") != "1" || seen.Host != "127.0.0.1:"+port || seen.Header.Get("X-Forwarded-Host") != "" || seen.URL.RequestURI() != "/v1/chat/completions?x=1" {
 		t.Fatal(seen.Header, seen.Host, seen.URL)
 	}
 	// A caller's own bearer goes through untouched.
