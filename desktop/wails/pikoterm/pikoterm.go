@@ -9,6 +9,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -112,4 +113,65 @@ func (o *OnePerSecond) Allow(now time.Time) bool {
 	}
 	o.last = now
 	return true
+}
+
+// Grace is how long a terminal program has to fail before it counts as
+// opened: one that cannot open a window (gnome-terminal with no session
+// bus, say) ends within it with an error.
+const Grace = 2 * time.Second
+
+// Ending is how a started terminal program ended: its exit status (-1
+// where a signal ended it) and the last line it wrote on stderr.
+type Ending struct {
+	Code int
+	Said string
+}
+
+// Start starts terminal program name; the channel gets its Ending once,
+// when it ends.
+type Start func(name string) (<-chan Ending, error)
+
+// Open has each terminal program in names (in order) open the chat, until
+// one does: one counts as opened where it is still running after grace,
+// or ends with status 0 within it. One that cannot be started, or ends
+// with another status within grace, is passed over with what it said.
+// Where none opens, the error names each and what it said, for the person
+// to copy the command instead; ErrNoTerminal where names is empty.
+func Open(names []string, start Start, grace time.Duration) error {
+	if len(names) == 0 {
+		return ErrNoTerminal
+	}
+	var said []string
+	for _, name := range names {
+		ended, err := start(name)
+		if err != nil {
+			said = append(said, name+" could not be started: "+err.Error())
+			continue
+		}
+		select {
+		case e := <-ended:
+			if e.Code == 0 {
+				return nil
+			}
+			if e.Said != "" {
+				said = append(said, name+" ended at once: "+e.Said)
+			} else {
+				said = append(said, name+" ended at once with status "+strconv.Itoa(e.Code))
+			}
+		case <-time.After(grace):
+			return nil
+		}
+	}
+	return errors.New("No terminal opened. " + strings.Join(said, "; ") + ". Copy the command and run it in a terminal.")
+}
+
+// LastLine is the last line of out that is not blank, trimmed, at most
+// 300 bytes of it.
+func LastLine(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	l := strings.TrimSpace(lines[len(lines)-1])
+	if len(l) > 300 {
+		l = strings.ToValidUTF8(l[:300], "")
+	}
+	return l
 }

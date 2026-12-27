@@ -115,3 +115,87 @@ func TestOnePressASecond(t *testing.T) {
 		}
 	}
 }
+
+// Each terminal program is tried in order until one opens: one that ends
+// at once with an error is passed over with what it said, and one still
+// running after the grace, or ending with status 0, is opened. Where none
+// opens, the error names each and what it said, and says to copy the
+// command.
+func TestATerminalThatFailsAtOnceIsPassedOver(t *testing.T) {
+	const grace = 100 * time.Millisecond
+	ending := func(e Ending) <-chan Ending {
+		c := make(chan Ending, 1)
+		c <- e
+		return c
+	}
+	running := func() <-chan Ending { return make(chan Ending) }
+	gone := Ending{Code: 1, Said: "# Error constructing proxy for org.gnome.Terminal: no session bus"}
+	for _, c := range []struct {
+		what  string
+		ends  map[string]func() (<-chan Ending, error)
+		tried []string
+		err   string
+	}{
+		{"the first ends with an error, the next keeps running",
+			map[string]func() (<-chan Ending, error){
+				"gnome-terminal": func() (<-chan Ending, error) { return ending(gone), nil },
+				"konsole":        func() (<-chan Ending, error) { return running(), nil },
+				"xterm":          func() (<-chan Ending, error) { return running(), nil },
+			}, []string{"gnome-terminal", "konsole"}, ""},
+		{"the first ends with status 0 at once (it handed the window on)",
+			map[string]func() (<-chan Ending, error){
+				"gnome-terminal": func() (<-chan Ending, error) { return ending(Ending{}), nil },
+				"konsole":        func() (<-chan Ending, error) { return running(), nil },
+			}, []string{"gnome-terminal"}, ""},
+		{"one cannot be started, one ends with no words, one opens",
+			map[string]func() (<-chan Ending, error){
+				"gnome-terminal": func() (<-chan Ending, error) { return nil, os.ErrPermission },
+				"konsole":        func() (<-chan Ending, error) { return ending(Ending{Code: -1}), nil },
+				"xterm":          func() (<-chan Ending, error) { return running(), nil },
+			}, []string{"gnome-terminal", "konsole", "xterm"}, ""},
+		{"none opens",
+			map[string]func() (<-chan Ending, error){
+				"gnome-terminal": func() (<-chan Ending, error) { return ending(gone), nil },
+				"xterm":          func() (<-chan Ending, error) { return ending(Ending{Code: 2}), nil },
+			}, []string{"gnome-terminal", "xterm"},
+			"No terminal opened. gnome-terminal ended at once: # Error constructing proxy for org.gnome.Terminal: no session bus; xterm ended at once with status 2. Copy the command and run it in a terminal."},
+	} {
+		var names, tried []string
+		for _, t := range LinuxTerminals {
+			if c.ends[t.Name] != nil {
+				names = append(names, t.Name)
+			}
+		}
+		err := Open(names, func(name string) (<-chan Ending, error) {
+			tried = append(tried, name)
+			return c.ends[name]()
+		}, grace)
+		if !slices.Equal(tried, c.tried) {
+			t.Errorf("%s: tried %v, want %v", c.what, tried, c.tried)
+		}
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if got != c.err {
+			t.Errorf("%s: %q, want %q", c.what, got, c.err)
+		}
+	}
+	if err := Open(nil, nil, grace); err != ErrNoTerminal {
+		t.Errorf("no terminal found: %v", err)
+	}
+}
+
+// What a terminal program said is its last line that is not blank.
+func TestLastLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                       "",
+		"one\n":                  "one",
+		"one\n  two  \n\n":       "two",
+		strings.Repeat("é", 200): strings.Repeat("é", 150),
+	} {
+		if got := LastLine([]byte(in)); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

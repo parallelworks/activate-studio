@@ -340,6 +340,7 @@ piko searches with the index, reads files, writes reports into the library, appl
 - **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
 - **Continue in a terminal**, the terminal button under the message box, gives the command that opens the session in piko in a terminal. In the Linux app it is `activate-studio piko -r ID`; on a Mac, the app's own command. Under **Details** is pw's own command, for a terminal that does not find it. Copy it whole.
 - In the app's own window, **Open in a terminal** opens that command in this computer's terminal, and **Copy command** copies it. A browser tab shows the command only. Where piko cannot open the chat, the terminal says why and waits for Enter. Settings, piko names where chats on your endpoint are kept.
+- Where no terminal program on this computer opens, the dialog says what each one said. **Copy command** gives the command to run in a terminal of your own.
 - **/accounts** opens the AI accounts piko can use on that machine.
 - **Not sent** over the message box lists a message that did not reach piko, with **Retry** and **Dismiss**. See [When piko does not answer](#view=help:when-piko-does-not-answer).
 
