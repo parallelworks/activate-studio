@@ -1120,6 +1120,14 @@ there (`userlibs.writeTool`), checks its digest, and runs it as the person.
   beside the name, then renames. CONDUIT writes by path, as a service of its
   own, so it does not carry a transfer into a folder others can change.
   rclone never writes on another system.
+- A write that stops midway, through the helper, the shell helper, a part
+  of a large file or SFTP, says why: a helper that was not there is a 503
+  to try again, and it is sent again; what the helper said is said with the
+  status of its code; with nothing said, "The connection to <machine> ended
+  before the file was written." (502). A command that stops reading has two
+  seconds to end by itself before it is stopped, so how it ended is not
+  lost. What was written stays in the staging folder, never under the
+  file's name.
 - Sharing is applied by the helper on descriptors (`studio-write share`),
   after a shell has turned the account or group into its number. Where
   others can write in the folder, a file with more than one name is left as

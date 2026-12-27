@@ -1030,40 +1030,88 @@ func (r *RemoteFS) Write(ctx context.Context, rel string, src io.Reader, mtime i
 	if err := cmd.Start(); err != nil {
 		return 0, r.named(502, err.Error())
 	}
-	n, cerr := io.Copy(in, src)
+	from := &failing{r: src}
+	n, cerr := io.Copy(in, from)
 	in.Close()
 	if cerr != nil {
-		cmd.Kill()
-		err := cmd.Wait()
-		// A helper that refused stopped reading: what it said is why.
-		msg := lastLine(remote.QuietStderr(stderr.String()))
+		var err error
+		if from.err != nil {
+			// The file did not arrive whole: the command is stopped.
+			cmd.Kill()
+			err = cmd.Wait()
+		} else {
+			// The command stopped reading. It is given a while to end by
+			// itself, so that how it ended, and what it said, is not lost to
+			// the kill.
+			err = waitOrKill(cmd, endGrace)
+		}
 		code := exitOf(err)
 		if again(code) {
 			lost(w)
 		}
-		if w != nil && code > 0 && msg != "" {
-			return n, r.named(statusOfCode(code), msg)
+		if from.err != nil {
+			return n, cerr
 		}
-		return n, cerr
+		return n, r.ended(ctx, w, code, err, stderr.String())
 	}
 	if err := cmd.Wait(); err != nil {
 		code := exitOf(err)
 		if again(code) {
 			lost(w)
 		}
-		if w != nil && code == ToolGone {
-			return n, errToolGone(r.Name)
-		}
-		msg := lastLine(remote.QuietStderr(stderr.String()))
-		if msg == "" {
-			msg = err.Error()
-		}
-		if code == codeGuard && w == nil {
-			msg = r.refused(ctx, msg)
-		}
-		return n, r.named(statusOfCode(code), msg)
+		return n, r.ended(ctx, w, code, err, stderr.String())
 	}
 	return n, nil
+}
+
+// endGrace is how long a command that stopped reading what is written to
+// it has to end by itself before it is stopped.
+const endGrace = 2 * time.Second
+
+// waitOrKill waits for cmd to end, and stops it after d.
+func waitOrKill(cmd Cmd, d time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+		cmd.Kill()
+		return <-done
+	}
+}
+
+// ended is what a write the command did not finish answers, from how it
+// ended (code, err) and what it said: the 503 to try again where the
+// helper was not there, what it said with the status of its code, or, with
+// nothing said and no code the helper gives, that the connection ended.
+func (r *RemoteFS) ended(ctx context.Context, w *WriteTool, code int, err error, stderr string) error {
+	if w != nil && code == ToolGone {
+		return errToolGone(r.Name)
+	}
+	msg := lastLine(remote.QuietStderr(stderr))
+	if msg == "" {
+		if statusOfCode(code) == 502 || err == nil {
+			return r.endedEarly()
+		}
+		msg = err.Error()
+	}
+	if code == codeGuard && w == nil {
+		msg = r.refused(ctx, msg)
+	}
+	return r.named(statusOfCode(code), msg)
+}
+
+// endedEarly is a write whose connection to the machine ended before the
+// file was written, with nothing said of why.
+func (r *RemoteFS) endedEarly() error {
+	where := r.Name
+	if where == "" {
+		where = "the machine"
+	}
+	return apierr.New(502, "The connection to %s ended before the file was written.", where)
 }
 
 // exitOf is how a command ended: its exit status, 0 for none.
