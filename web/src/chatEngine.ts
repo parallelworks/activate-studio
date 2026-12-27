@@ -57,6 +57,11 @@ export interface EngineInfo {
    *  here), answering or not: the menu keeps it, greyed with the reason
    *  where it does not answer now. */
   onEndpoint?: boolean
+  /** Only the Studio's own endpoint answers now, as piko for the ACTIVATE
+   *  account does not (a Studio of one signed in): the one line that says
+   *  why ACTIVATE's models are missing. The page asks again by itself
+   *  until it goes. */
+  activateWhy?: string | null
   /** Where the reason is that pw code runs on another ACTIVATE platform. */
   platform?: PWCodePlatform | null
   toolsDown?: string | null

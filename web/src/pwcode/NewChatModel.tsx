@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Button } from '@parallelworks/ui'
 import type { PwCodePanel } from '@parallelworks/piko'
 import { type BoundSetting, PermissionPicker } from '@parallelworks/ui/ai'
 import { AgentModelControls } from '../code/AgentModelControls'
@@ -6,7 +7,7 @@ import { useStartEffort } from '../code/parts'
 import { EffortPicker } from '../components/EffortPicker'
 import { HarnessAgentPicker } from '../components/HarnessAgentPicker'
 import { pwCode } from './api'
-import { useEndpointModels } from './endpoints'
+import { type EndpointModel, useEndpointModels } from './endpoints'
 import { engineInfo, readEngine, useEngine } from '../chatEngine'
 import { type NewChatPick, pickModel, pickedModel, rememberPick } from './newChatPick'
 import { limitsOf, type MachineFacts, modeOf, onStart, setMode, startOf, STUDIO_MACHINE } from './newChatStart'
@@ -40,8 +41,18 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
     return () => { gone = true }
   }, [conversationId])
   const { model: shown, pick } = useNewChatModel(conversationId)
-  const platform = usePlatformModels()
+  const listed = usePlatformModels()
   const endpoints = useEndpointModels()
+  // Only the Studio's own endpoint answers now (piko for the ACTIVATE
+  // account does not): ACTIVATE's group is the one line that says why, and
+  // its models come back when that goes.
+  const activateWhy = info?.activateWhy || ''
+  const platform = useMemo(() => (activateWhy ? { ...listed, models: [], providerIssues: [], isLoading: false, error: { message: activateWhy } } : listed), [activateWhy, listed])
+  const wasDown = useRef(false)
+  useEffect(() => {
+    if (wasDown.current && !activateWhy) listed?.refresh?.()
+    wasDown.current = !!activateWhy
+  }, [activateWhy, listed])
   // The machine the chat is set to start on, whose models these are.
   const chosen = useSyncExternalStore(onStart, () => startOf(conversationId)).machine
   const mode = useSyncExternalStore(onStart, () => modeOf(conversationId))
@@ -69,11 +80,27 @@ export function NewChatModel({ conversationId }: { conversationId: string | null
       <AgentModelControls key={chosen?.id ?? STUDIO_MACHINE} api={pwCode} platform={platform} machine={chosen?.id ?? STUDIO_MACHINE} machineName={on.name}
         claudeReady={claudeReady} canStart
         model={model} effort={{ value: effort, onChange: rememberEffort, disabled: false }} allocation={allocation} account={undefined} endpoints={endpoints} panel={panel} onPanelChange={open => setPanel(open ? 'models' : null)} />
+      {activateWhy && <ActivateDown why={activateWhy} shown={shown} models={endpoints.models} onUse={id => choose({ model: id })} />}
       {limits && (
         <span className="pwcode-new-mode" data-testid="pwcode-new-mode">
           <PermissionPicker mode={mode} ceiling={limits.ceiling} accepted={limits.accepted} onPick={m => setMode(conversationId, m)} />
         </span>
       )}
+    </span>
+  )
+}
+
+/** The line a new chat on an ACTIVATE model has while only the Studio's own
+ *  endpoint answers: why, and a press that sets the picker to the
+ *  endpoint's model, leaving what is typed in the box, and puts the
+ *  cursor back in it. Nothing is sent until the person sends it. */
+function ActivateDown({ why, shown, models, onUse }: { why: string; shown: string; models: EndpointModel[]; onUse: (id: string) => void }) {
+  const ours = models.find(m => m.ours)
+  if (models.some(m => m.id === shown)) return null
+  return (
+    <span className="pwcode-activate-down" role="status" data-testid="pwcode-activate-down">
+      {why}
+      {ours && <Button size="sm" variant="secondary" data-testid="pwcode-use-endpoint" onClick={e => { const box = e.currentTarget.closest('.chat-composer')?.querySelector<HTMLTextAreaElement>('textarea:not([disabled])'); onUse(ours.id); box?.focus() }}>Use {ours.model} on your endpoint</Button>}
     </span>
   )
 }
