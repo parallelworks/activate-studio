@@ -42,6 +42,23 @@ function secretOk(given: unknown): boolean {
   return timingSafeEqual(Buffer.from(given), Buffer.from(want))
 }
 
+/** Behind the Go server that started it (STUDIO_BEHIND_GO=1, with the
+ *  bridge secret), this server answers only requests that carry the secret:
+ *  the Go server sends it with every request it hands on and with its own
+ *  calls (server-go internal/server newProxy, internal/app Node.Do), and with
+ *  its readiness probe. /internal/gufi-vt keeps its own per-process secret
+ *  (gufiVt.ts). A Node started any other way answers as before. */
+export function fromGoOnly(app: FastifyInstance): void {
+  if (process.env.STUDIO_BEHIND_GO !== '1' || !bridgeSecret()) return
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.url.split('?')[0] === '/internal/gufi-vt') return
+    if (!secretOk(req.headers[BRIDGE_HEADER])) {
+      reply.code(404).send({ error: 'not found' })
+      return reply
+    }
+  })
+}
+
 /** A call to the Go server's bridge; rejects on any failure. */
 export async function callFront<T = unknown>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${frontUrl()}${path}`, {

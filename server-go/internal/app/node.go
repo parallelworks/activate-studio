@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 )
 
 // InternalHeader marks a request the Go server makes to Node on behalf of
@@ -67,6 +68,7 @@ func (n *Node) Do(r *http.Request, method, path string, body any, out any) error
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set(InternalHeader, "1")
+	bridge.Sign(req)
 	if r != nil {
 		req.Host = r.Host
 		if n.Front != nil {
