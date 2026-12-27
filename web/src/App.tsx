@@ -7,7 +7,7 @@ import { rememberHash } from './lastLocation'
 import { dropItem, itemInAddress, openItem, replacedText } from './itemLinks'
 import { PartBoundary, PartTroubleStrip } from './components/PartBoundary'
 import { LinkNotice, LinkToCopy, type LinkState } from './components/LinkNotice'
-import { leavePage, leaveUnsaved, unsavedPath } from './unsaved'
+import { leavePage, leaveUnsaved, SHOW_UNSAVED, unsavedPath } from './unsaved'
 import { ChatView } from './views/ChatView'
 import { LibraryPageFrame, useEmbedLibrary } from './components/LibraryImage'
 import { DagViewer } from './components/DagViewer'
@@ -575,6 +575,14 @@ export default function App() {
       window.removeEventListener('hashchange', applyHash)
       window.removeEventListener('click', onClick, true)
     }
+  }, [])
+
+  // Keep editing, asked before the page goes from another page (leavePage):
+  // the Library comes to the front with the text it asked about.
+  useEffect(() => {
+    const show = () => setView('library')
+    window.addEventListener(SHOW_UNSAVED, show)
+    return () => window.removeEventListener(SHOW_UNSAVED, show)
   }, [])
 
   // Push a history entry whenever the navigation state changes, so the
