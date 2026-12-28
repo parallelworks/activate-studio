@@ -328,6 +328,8 @@ export interface LibraryCopyOf {
   files: number; deleted: number; error: string | null
   /** The last look found the location's folder with no files, and kept the copy's `kept` files. */
   sourceEmpty?: boolean; kept?: number
+  /** The Update now look the last look was, as its answer named it; none for a timed look. */
+  look?: string
   /** The transfer of a look running now. */
   /** A look for changes is asked for or running. */
   looking: boolean
@@ -1585,7 +1587,8 @@ export const api = {
   },
   /** A copy library: look for changes at its location now, in the background. */
   /** empty: the card said the location's folder has no files, and the copy may be emptied. */
-  updateCopy: (id: string, empty = false) => postJson<{ library: SettingsLibrary; started: boolean }>(`/api/libraries/${encodeURIComponent(id)}/update`, empty ? { empty: true } : {}),
+  /** Update now: look stands for this press's look, which the copy's state names once it ends (`copyOf.look`). */
+  updateCopy: (id: string, empty = false) => postJson<{ library: SettingsLibrary; started: boolean; look?: string }>(`/api/libraries/${encodeURIComponent(id)}/update`, empty ? { empty: true } : {}),
   /** How often a bucket library is listed again, in minutes (0: only when asked). */
   setBucketEvery: async (id: string, every: number) => {
     const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket`, { method: 'PUT', headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify({ every }) })

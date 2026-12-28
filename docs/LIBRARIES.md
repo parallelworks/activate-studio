@@ -1036,9 +1036,15 @@ keeps, say so, and the card says **Location folder empty**: "The folder
 at <location> has no files now, so the copy is kept as it was. If it is
 on a drive that is not connected, connect it, or press Update now to
 empty the copy." The next look with files there clears it. **Update now**
-on such a card asks first, with the number of files, and then posts
-`{ "empty": true }`, the only look that empties the copy; a timed look,
-Update now without it, and **Rebuild** keep it. A source that empties
+looks first, without emptying anything: its answer names the look
+(`look`), and the state the look records names it too (`copyOf.look`;
+none for a timed look). Only where the look of that press ends with the
+folder still empty does the page ask, with the number of files, and a
+yes posts `{ "empty": true }`, the only look that empties the copy. So
+someone who has just connected the drive is not asked, a timed look and
+another page's press ask nothing, and a yes that comes when the folder
+has files again is an ordinary look, deleting only what is gone there.
+A timed look, Update now without it, and **Rebuild** keep the copy. A source that empties
 between a look's plan and its start keeps the copy too. The library shows as
 updating while a look that changes something runs, and cannot be removed
 then. **Remove** deletes the copy, its index and caches, and never touches

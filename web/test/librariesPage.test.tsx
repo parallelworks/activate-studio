@@ -108,11 +108,13 @@ interface Server {
   /** When the main library last synced, as the index status says. */
   lastSweepAt?: string | null
   calls: { method: string; url: string; body: unknown }[]
+  /** The looks Update now answered with, in order. */
+  looks: string[]
 }
 
 const server = (over: Partial<Server> = {}): Server => ({
   platform: false, standalone: true, ssh: true, libs: [PRIMARY, SITE], user: [], primary: '/home/u/Notes', indexed: true,
-  startedAt: 'first start', jobDone: false, build: 'none', calls: [], ...over,
+  startedAt: 'first start', jobDone: false, build: 'none', calls: [], looks: [], ...over,
 })
 
 function stubServer(s: Server) {
@@ -197,7 +199,9 @@ function stubServer(s: Server) {
     if (/^\/api\/libraries\/[^/]+\/update$/.test(path)) {
       // The look is on from the answer until it ends.
       s.libs = s.libs.map(l => (l.copyOf && path.includes(String(l.id)) ? { ...l, copyOf: { ...(l.copyOf as object), looking: true } } : l))
-      return reply({ library: s.libs.find(l => path.includes(String(l.id))), started: true })
+      // Each press's look is named in the answer.
+      s.looks.push(`look-${s.looks.length + 1}`)
+      return reply({ library: s.libs.find(l => path.includes(String(l.id))), started: true, look: s.looks.at(-1) })
     }
     if (path === '/api/libraries/bucket') {
       s.libs = [...s.libs, { ...BUCKET, build: { ...BUCKET.build, state: 'building', builtAt: null, files: null, dirs: null, progress: { phase: 'Listing store, research', done: 0, total: 0, current: '12,000 objects' } }, bucket: { ...BUCKET.bucket, listedAt: null, objects: 0, bytes: 0, requests: 0 } }]
@@ -814,23 +818,67 @@ describe('Settings, Indexing, Libraries', () => {
     expect(row.textContent).toMatch(/the last look failed: its location, Drop, upload, is no longer in Transfers/)
   })
 
-  it('a copy library whose location folder has no files keeps its copy, says so, and asks before Update now empties it', async () => {
+  // A look of a copy library ends: the listing has what it found.
+  const lookEnds = (s: ReturnType<typeof server>, found: Record<string, unknown>) => {
+    s.libs = s.libs.map(l => (l.id === 'upload' ? { ...l, copyOf: { ...COPY.copyOf, checkedAt: '2026-11-16T12:45:00Z', ...found } } : l))
+  }
+  const updates = (s: ReturnType<typeof server>) => s.calls.filter(c => c.url === '/api/libraries/upload/update').map(c => c.body)
+
+  it('a copy library whose location folder has no files says so, and its Update now looks first: with the files back it asks nothing and the line goes', { timeout: 15_000 }, async () => {
     const s = server({ libs: [PRIMARY, { ...COPY, copyOf: { ...COPY.copyOf, sourceEmpty: true, kept: 3 } }] })
     await renderPage(s)
     const row = await waitFor(() => rowOf('upload'))
     expect(within(row).getByText('Location folder empty')).toBeInTheDocument()
     expect(row.textContent).toContain('The folder at Drop, upload has no files now, so the copy is kept as it was. If it is on a drive that is not connected, connect it, or press Update now to empty the copy.')
+    // The drive is connected again: Update now looks, without emptying.
     fireEvent.click(within(row).getByRole('button', { name: 'Update now' }))
-    const ask = await screen.findByRole('alertdialog', { name: 'Update upload?' })
+    await waitFor(() => expect(updates(s)).toEqual([{}]))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    lookEnds(s, { look: s.looks.at(-1) })
+    await waitFor(() => expect(within(rowOf('upload')).getByText('Ready')).toBeInTheDocument(), { timeout: 5000 })
+    expect(rowOf('upload').textContent).not.toContain('has no files now')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(updates(s)).toEqual([{}])
+  })
+
+  it('Update now asks, with the count, only when its own look finds the location folder empty, and a yes posts empty', { timeout: 15_000 }, async () => {
+    const s = server({ libs: [PRIMARY, COPY] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('upload'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(updates(s)).toEqual([{}]))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    lookEnds(s, { look: s.looks.at(-1), sourceEmpty: true, kept: 3 })
+    const ask = await screen.findByRole('alertdialog', { name: 'Update upload?' }, { timeout: 5000 })
     expect(ask.textContent).toContain('The folder at Drop, upload has no files now, so Update now deletes the copy\'s 3 files and empties the index of upload; if it is on a drive that is not connected, connect the drive instead.')
-    expect(posted(s, '/api/libraries/upload/update')).toHaveLength(0)
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(posted(s, '/api/libraries/upload/update')).toHaveLength(0)
+    expect(updates(s)).toEqual([{}])
+    expect(within(rowOf('upload')).getByText('Location folder empty')).toBeInTheDocument()
+    // Pressed again, its look finds the folder still empty: asked again,
+    // and the yes posts empty.
     fireEvent.click(within(rowOf('upload')).getByRole('button', { name: 'Update now' }))
-    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Update upload?' })).getByRole('button', { name: 'Update now' }))
-    await waitFor(() => expect(posted(s, '/api/libraries/upload/update')).toHaveLength(1))
-    expect(s.calls.find(c => c.url === '/api/libraries/upload/update')?.body).toEqual({ empty: true })
+    await waitFor(() => expect(updates(s)).toEqual([{}, {}]))
+    lookEnds(s, { look: s.looks.at(-1), sourceEmpty: true, kept: 3 })
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Update upload?' }, { timeout: 5000 })).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(updates(s)).toEqual([{}, {}, { empty: true }]))
+  })
+
+  it('a look that is not this page\'s press asks nothing: a timed look, or another page\'s Update now', { timeout: 15_000 }, async () => {
+    // Another page pressed, and its look found the folder empty.
+    const s = server({ libs: [PRIMARY, { ...COPY, copyOf: { ...COPY.copyOf, sourceEmpty: true, kept: 3, look: 'look-elsewhere' } }] })
+    await renderPage(s)
+    await waitFor(() => rowOf('upload'))
+    expect(within(rowOf('upload')).getByText('Location folder empty')).toBeInTheDocument()
+    // This page presses, and a timed look's result is what the listing
+    // has when the look ends: its own look did not run.
+    fireEvent.click(within(rowOf('upload')).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(updates(s)).toEqual([{}]))
+    lookEnds(s, { sourceEmpty: true, kept: 3 })
+    await waitFor(() => expect(within(rowOf('upload')).getByText('Location folder empty')).toBeInTheDocument(), { timeout: 5000 })
+    await new Promise(r => setTimeout(r, 300))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(updates(s)).toEqual([{}])
   })
 
   it('Update now on a copy library whose location has files asks nothing and posts no empty', async () => {
