@@ -20,7 +20,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { okJSON, unmarkedModelId } from '../api'
 import {
   ActionMenu, Autocomplete, Button, Callout, type CalloutTone, Checkbox, CopyButton, CopyCodeBlock,
-  DescriptionList, DescriptionListItem, DisclosurePanel, EmptyState, Field, Input, Loader, NumberInput,
+  DescriptionList, DescriptionListItem, DisclosurePanel, EmptyState, Field, Input, Loader,
   RefreshButton, SegmentedControl, Select, type SelectItem, StatusLabel, Switch, Table, TabPanel, Tabs, Textarea, cx, fieldBox, formatBytes,
 } from '@parallelworks/ui'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
@@ -38,7 +38,7 @@ import { SidebarSwitches, THEME_OPTIONS, saveThemeChoice } from './SetupWizard'
 import { bannerInk } from '../components/ClassificationBanner'
 import { leavePage } from '../unsaved'
 import { useStudioAddress } from '../studioAddress'
-import { unreadableLine, useUnreadableNumbers } from '../numberEntry'
+import { NumberEntry, unreadableLine, useUnreadableNumbers } from '../numberEntry'
 import { AddressCopy, CommandCopy } from '../components/StudioAddress'
 
 interface Effective {
@@ -659,10 +659,12 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   // Each row reports its own save; the others wait while one runs.
   const saveRow = (where: string, reload = true) => {
     const mine = savedAt === where
+    // A "Saved." from before is not left beside a box marked red since.
+    const shown = unreadable.names.size && note.startsWith('Saved.') ? '' : note
     return (
       <div className="query-actions">
         <Button variant="primary" onClick={() => void save(where, reload)} loading={busy && mine} disabled={busy && !mine}>{busy && mine ? 'Saving…' : 'Save settings'}</Button>
-        {note && mine && <span className="muted" role="status">{note}</span>}
+        {shown && mine && <span className="muted" role="status">{shown}</span>}
       </div>
     )
   }
@@ -983,8 +985,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   </IndexGroup>
                   <IndexGroup title="Sync and history" help="How often the background sync looks for changes, and how often the corpus history records a point.">
                     <Field label="Background sync interval (seconds, 0 pauses)">
-                      <NumberInput min={0} max={86400}
-                        {...unreadable.field('Background sync interval', form.sweepIntervalSec, n => setForm({ ...form, sweepIntervalSec: n ?? 0 }))} />
+                      <NumberEntry min={0} max={86400} entry={unreadable} name="Background sync interval" value={form.sweepIntervalSec} set={n => setForm({ ...form, sweepIntervalSec: n ?? 0 })} />
                     </Field>
                     <Field label="Corpus history snapshot (seconds between points)"
                       description={<>
@@ -992,8 +993,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                         every index pass, which is a churn log on a busy corpus. Days with no change are recorded as a
                         check either way.
                       </>}>
-                      <NumberInput min={0} max={2592000} step={3600}
-                        {...unreadable.field('Corpus history snapshot', form.historyIntervalSec, n => setForm({ ...form, historyIntervalSec: n ?? 0 }))} />
+                      <NumberEntry min={0} max={2592000} step={3600} entry={unreadable} name="Corpus history snapshot" value={form.historyIntervalSec} set={n => setForm({ ...form, historyIntervalSec: n ?? 0 })} />
                     </Field>
                   </IndexGroup>
                   </div>
@@ -1051,8 +1051,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <div className="settings-grid">
                 <Field label="Most tool rounds per reply"
                   description="Each round is one model call and the tools it asks for. At the limit the assistant answers from what it has and says it stopped.">
-                  <NumberInput min={5} max={200}
-                    {...unreadable.field('Most tool rounds per reply', form.maxToolRounds, n => setForm({ ...form, maxToolRounds: n ?? 0 }))} />
+                  <NumberEntry min={5} max={200} entry={unreadable} name="Most tool rounds per reply" value={form.maxToolRounds} set={n => setForm({ ...form, maxToolRounds: n ?? 0 })} />
                 </Field>
               </div>
               </Locked>
@@ -1311,8 +1310,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   />
                 </Field>
                 <Field label="Retrieved context blocks (top K)">
-                  <NumberInput min={1} max={20}
-                    {...unreadable.field('Retrieved context blocks', form.ragTopK, n => setForm({ ...form, ragTopK: n ?? 0 }))} />
+                  <NumberEntry min={1} max={20} entry={unreadable} name="Retrieved context blocks" value={form.ragTopK} set={n => setForm({ ...form, ragTopK: n ?? 0 })} />
                 </Field>
               </div>
               <label className="key-persist">

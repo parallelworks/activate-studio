@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { useUnreadableNumbers } from '../numberEntry'
+import { NumberEntry, useUnreadableNumbers } from '../numberEntry'
 import {
-  ActionMenu, Button, buttonClasses, Callout, CopyButton, Field, IconButton, Input, NumberInput, Select, Table, Tabs, Textarea, toast,
+  ActionMenu, Button, buttonClasses, Callout, CopyButton, Field, IconButton, Input, Select, Table, Tabs, Textarea, toast,
   type SelectItem, type TabItem,
 } from '@parallelworks/ui'
 import { ChevronDownIcon, CloseIcon } from '@parallelworks/ui/icons'
@@ -131,11 +131,19 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   // Limit holding text it can't read: kept as typed, and the builder's query
   // waits for it (numberEntry.ts).
   const unreadable = useUnreadableNumbers()
+  // Why the builder's query can't be read as the form shows it, for each
+  // reader of the form: run, SQL and save refuse alike.
+  const limitWhy = (what: string) => (mode === 'builder' && unreadable.names.size ? `Limit is not a number as typed, so ${what}.` : '')
   // the SQL mode's own scope; the builder's is in b
   const [subtree, setSubtree] = useState('')
   const [sql, setSql] = useState("SELECT rpath(sname, sroll)||'/'||vrpentries.name, size FROM vrpentries WHERE size > 1000000")
   const [result, setResult] = useState<QueryResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Read as a number again, the line about it goes.
+  const limitOk = unreadable.names.size === 0
+  useEffect(() => {
+    if (limitOk) setError(e => (e?.startsWith('Limit is not a number as typed') ? null : e))
+  }, [limitOk])
   // The commands a failed query ran, with their error output.
   const [failedGufi, setFailedGufi] = useState<GufiCommand[] | undefined>(undefined)
   const [busy, setBusy] = useState(false)
@@ -175,6 +183,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
       const p = (e as CustomEvent).detail
       if (!p?.builder) return
       setMode('builder')
+      unreadable.clear()
       setB(toState(p.builder))
       void runQuery(p)
     }
@@ -186,10 +195,8 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const currentPayload = () => (mode === 'builder' ? payloadOf(b) : { sql, subtree })
 
   const runQuery = async (payload?: any, over: Scope = scopeRef.current) => {
-    if (!payload && mode === 'builder' && unreadable.names.size) {
-      setError('Limit is not a number as typed, so the query did not run.')
-      return
-    }
+    const why = payload ? '' : limitWhy('the query did not run')
+    if (why) { setError(why); return }
     const asked = payload ?? currentPayload()
     setBusy(true)
     setError(null)
@@ -277,6 +284,8 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
 
   const saveQuery = async () => {
     if (!saveName.trim()) return
+    const why = limitWhy('the query was not saved')
+    if (why) { setError(why); return }
     const res = await fetch('/api/query/saved', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -297,6 +306,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
     const canned = p.canned ? fromCanned(p) : null
     if (p.builder || canned) {
       const next = canned ?? toState(p.builder)
+      unreadable.clear()
       setMode('builder')
       setB(next)
       void runQuery(canned ? payloadOf(next) : p)
@@ -317,6 +327,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const choosePreset = (state: Omit<BuilderState, 'subtree'>) => {
     const next = { ...state, filters: state.filters.length ? state.filters : [newFilter()], subtree: b.subtree }
     setMode('builder')
+    unreadable.clear()
     setB(next)
     void runQuery(payloadOf(next))
   }
@@ -432,7 +443,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                 <Select className="query-pick" items={ORDERS} value={b.dir} onValueChange={v => { if (v) set({ dir: v }) }} />
               </Field>
               <Field label="Limit" size="sm" className="query-cell">
-                <NumberInput className="query-num" min={1} max={2000} {...unreadable.field('Limit', b.limit, limit => set({ limit }))} />
+                <NumberEntry className="query-num" min={1} max={2000} entry={unreadable} name="Limit" value={b.limit} set={limit => set({ limit })} />
               </Field>
             </div>
             <div className="query-match">
@@ -475,7 +486,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
             onClick={() => {
               setResult(null); setResultPayload(null); setResultScope(null); setError(null); setFailedGufi(undefined); setSel(new Set()); setTagMenuOpen(false); setTransferOpen(false)
               setExported(null); setExportError(null)
-              setB(BLANK); setSubtree('')
+              setB(BLANK); setSubtree(''); unreadable.clear()
             }}
           >Reset</Button>
           {savingOpen ? (
@@ -488,7 +499,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
           ) : (
             <Button onClick={() => setSavingOpen(true)}>Save query</Button>
           )}
-          {mode === 'builder' && <SavedQuerySql name="this query" payload={currentPayload()} button="Show SQL" />}
+          {mode === 'builder' && <SavedQuerySql name="this query" payload={currentPayload()} button="Show SQL" why={limitWhy('there is no SQL to show')} />}
           {result && <span className="muted">{result.rows.length} {result.rows.length === 1 ? 'row' : 'rows'} in {result.elapsedMs} ms{result.truncated ? ' (truncated)' : ''}{!result.omitted && result.failed?.length ? `; not answered: ${result.failed.map(f => `${f.library} (${f.error})`).join(', ')}` : ''}</span>}
         </div>
         {saved.length > 0 && savingOpen === false && (

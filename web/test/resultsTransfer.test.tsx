@@ -242,6 +242,36 @@ describe('the dialog', () => {
     })
   })
 
+  it('keeps what was typed or chosen: Escape closes the dialog only while nothing is', async () => {
+    await search([hit('kb', 'Projects', 'datasets/labels.json')])
+    tick(rowOf('datasets/labels.json'))
+    const u = userEvent.setup()
+    // Nothing typed or chosen yet: Escape closes it, as before.
+    let dialog = await openDialog()
+    await destListed(dialog, 'dataset-v2.tar.gz')
+    await u.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Transfer / })).toBeNull())
+    // A folder typed, then Escape on the picker, closed, twice, and once in
+    // the folder box: the dialog, the folder and the location all stay.
+    dialog = await openDialog()
+    await destListed(dialog, 'dataset-v2.tar.gz')
+    const path = within(dialog).getByRole('textbox', { name: 'Destination: path' })
+    await u.type(path, '/projects')
+    const picker = within(dialog).getByRole('combobox', { name: 'Destination: location' })
+    await u.click(picker)
+    await u.keyboard('{Escape}')
+    await u.keyboard('{Escape}')
+    await u.click(path)
+    await u.keyboard('{Escape}')
+    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+    expect(screen.getByRole('dialog', { name: /^Transfer / })).toBeInTheDocument()
+    expect(path).toHaveValue('/projects')
+    expect(picker).toHaveValue('Downloads')
+    // Cancel still closes it.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Transfer / })).toBeNull())
+  })
+
   it('steps through one plan per library, "1 of 2", and Cancel stops the rest', async () => {
     await search([hit('kb', 'Projects', 'datasets/labels.json'), hit('archive', 'Archive', '2025/run-001/out.h5'), hit('kb', 'Projects', 'reports/q3-review.pdf')])
     fireEvent.click(screen.getByRole('button', { name: 'Select all' }))

@@ -26,17 +26,21 @@ const STAGE: Record<QuerySql['stages'][number]['flag'], string> = {
  * server when opened, for the library the page is on, so it is the SQL a
  * run would use, labels and scope included.
  */
-export function SavedQuerySql({ name, payload, button }: {
+export function SavedQuerySql({ name, payload, button, why = '' }: {
   name: string
   payload: Record<string, unknown>
   /** A text button that opens it, in place of the code icon. */
   button?: string
+  /** Why the payload can't be read as the form shows it: said in place of
+   *  the SQL, and nothing is asked of the server. */
+  why?: string
 }) {
   const cfg = useAppConfig()
   const [sql, setSql] = useState<QuerySql | null>(null)
   const [error, setError] = useState('')
   const load = async () => {
     setError('')
+    if (why) { setSql(null); setError(why); return }
     try {
       // The libraries the Query page has ticked, as a run would use.
       const lib = readScope('query')

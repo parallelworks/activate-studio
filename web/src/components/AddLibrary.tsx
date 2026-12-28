@@ -88,7 +88,7 @@ type AnyCheck = Partial<SpaceCheck> & Partial<IndexCheck> & Partial<Pick<BuildCh
 const EMPTY = { indexRoot: '', sourceRoot: '', gufiBin: '', sshOptions: '', id: '' }
 const say = (e: unknown) => String((e as Error)?.message ?? e)
 
-export function AddLibrary({ options, browse = false, onAdded, onStarted, onImported }: {
+export function AddLibrary({ options, browse = false, onAdded, onStarted, onImported, onEdit }: {
   options: AddOptions
   /** Suggested folders on this computer are offered (a single-user install). */
   browse?: boolean
@@ -101,6 +101,9 @@ export function AddLibrary({ options, browse = false, onAdded, onStarted, onImpo
   /** Offers importing a library list in place of the form; called with
    *  how many were added once the import is done. */
   onImported?: (added: number) => void
+  /** Something was typed or chosen in the form, as a dialog around it
+   *  needs to know before Escape throws it away. */
+  onEdit?: () => void
 }) {
   const [importing, setImporting] = useState(false)
   const flow = useRef<HTMLDivElement>(null)
@@ -144,11 +147,11 @@ export function AddLibrary({ options, browse = false, onAdded, onStarted, onImpo
   const [mode, setMode] = useState<'build' | 'connect'>('build')
   const connect = mode === 'connect' && offered.connect(target)
   const [naming, setNaming] = useState<'ssh' | 'cluster' | null>(null)
-  const pick = (t: Target) => { holdHeight(); setNaming(null); setPicked(t) }
+  const pick = (t: Target) => { holdHeight(); setNaming(null); setPicked(t); onEdit?.() }
 
   if (importing) {
     return (
-      <div className="lib-add-flow">
+      <div className="lib-add-flow" onInput={onEdit}>
         <div><Button variant="ghost" size="sm" onClick={() => setImporting(false)}>Back to adding one library</Button></div>
         <p className="muted lib-add-about">A library list exported from another Studio, such as one your administrator shares. Each library is checked and added as this form adds it.</p>
         <LibraryImport onDone={n => onImported?.(n)} />
@@ -167,10 +170,10 @@ export function AddLibrary({ options, browse = false, onAdded, onStarted, onImpo
   // Buckets can be chosen while the clusters are still being found.
   const finding = offered.finding && !target && !naming && !buckets.buckets.length
   return (
-    <div className="lib-add-flow" ref={flow}>
+    <div className="lib-add-flow" ref={flow} onInput={onEdit}>
       <FolderForm key={`${targetKey(target)}/${connect ? 'connect' : 'build'}`} target={naming ? null : target} place={chosen} connect={connect}
         options={options} browse={browse} systems={systems} buckets={buckets} holdHeight={holdHeight}
-        onSignedIn={() => setRound(n => n + 1)}
+        onSignedIn={() => setRound(n => n + 1)} onEdit={onEdit}
         chip={(
           <SystemChip label={chosen && !naming ? `${target?.kind === 'bucket' || target?.kind === 'pwbucket' ? 'Bucket' : 'Computer'}: ${chosen}` : options.buckets ? 'Choose a computer or a bucket' : 'Choose a computer'}
             text={naming ? (naming === 'ssh' ? 'Another host…' : 'Another cluster…') : finding ? 'Finding your clusters…' : chip}
@@ -185,7 +188,7 @@ export function AddLibrary({ options, browse = false, onAdded, onStarted, onImpo
         below={(
           <>
             {offered.connect(target) && !naming && (
-              <Button variant="ghost" size="sm" onClick={() => { holdHeight(); setMode(connect ? 'build' : 'connect') }}>
+              <Button variant="ghost" size="sm" onClick={() => { holdHeight(); setMode(connect ? 'build' : 'connect'); onEdit?.() }}>
                 {connect ? 'Index a folder instead' : 'Connect an existing index'}
               </Button>
             )}
@@ -295,7 +298,7 @@ function PathOption({ label, description, placeholder, place, value, onChange }:
  * per computer and per way of adding, so nothing chosen for one is carried
  * to another.
  */
-function FolderForm({ target, place, connect, options, browse, systems, buckets, holdHeight, chip, naming, below, onSignedIn, onAdded }: {
+function FolderForm({ target, place, connect, options, browse, systems, buckets, holdHeight, chip, naming, below, onSignedIn, onAdded, onEdit }: {
   target: Target | null
   place: string
   connect: boolean
@@ -310,6 +313,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   /** The person signed in here: what their sign-in reaches is read again. */
   onSignedIn: () => void
   onAdded: (lib: { id: string; label: string }, started: boolean, here?: boolean, count?: number) => void
+  onEdit?: () => void
 }) {
   const cfg = useAppConfig()
   const signIn = !!cfg.signIn
@@ -341,7 +345,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
 
   const [typedFolder, setFolder] = useState<string | null>(null)
   const [form, setForm] = useState(EMPTY)
-  const set = (patch: Partial<typeof EMPTY>) => { setForm(f => ({ ...f, ...patch })); setError('') }
+  const set = (patch: Partial<typeof EMPTY>) => { setForm(f => ({ ...f, ...patch })); setError(''); onEdit?.() }
   const [typedName, setName] = useState<string | null>(null)
   const [depth, setDepth] = useState<IndexDepth>(here ? DEFAULT_LIBRARY_DEPTH : DEFAULT_REMOTE_LIBRARY_DEPTH)
   const [who, setWho] = useState<'me' | 'shared'>('me')
@@ -494,7 +498,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   // Not typed, the server names it as the form shows.
   const label = typedName?.trim() || (suggested && suggested.path === folder && !myLibrary ? suggested.label : undefined)
 
-  const choose = (path: string) => { holdHeight(); setError(''); setFolder(path) }
+  const choose = (path: string) => { holdHeight(); setError(''); setFolder(path); onEdit?.() }
   const picks: FolderPick[] = [
     ...(found?.choices ?? []).map(c => ({ kind: 'meant' as const, path: c.path, onPick: () => (c.field === 'index' ? set({ indexRoot: c.path }) : choose(c.path)) })),
     ...(lasting && lasting !== folder ? [{ kind: 'storage' as const, path: lasting, onPick: () => choose(lasting) }] : []),

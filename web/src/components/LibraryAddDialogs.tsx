@@ -121,6 +121,11 @@ export function AddLibraryDialog({ open, onClose, offer, onAdded }: {
     window.addEventListener(REVEAL_FOLDER, onClose)
     return () => window.removeEventListener(REVEAL_FOLDER, onClose)
   }, [open, onClose])
+  // Once something is typed or chosen, Escape and a press outside no
+  // longer close the dialog; its close button still does.
+  const [kept, setKept] = useState(false)
+  useEffect(() => { if (!open) setKept(false) }, [open])
+  const keep = useCallback(() => setKept(true), [])
   const done = (message: string) => {
     toast.success(message)
     // A build that finishes later joins the switcher then, though Settings
@@ -133,9 +138,9 @@ export function AddLibraryDialog({ open, onClose, offer, onAdded }: {
     // One size whatever the choice shows, so switching Where or How, or a
     // check's results appearing, never resizes the dialog: the form
     // scrolls inside it.
-    <Modal open={open} onClose={onClose} size="lg" align="center" className="lib-add-modal" title="Add a library" closeButton>
+    <Modal open={open} onClose={onClose} dismissible={!kept} size="lg" align="center" className="lib-add-modal" title="Add a library" closeButton>
       {open && (
-        <AddLibrary options={offer.options} browse={offer.browse}
+        <AddLibrary options={offer.options} browse={offer.browse} onEdit={keep}
           onAdded={(lib, started, here, count) => done(addedMessage(lib, started, here, count))}
           onStarted={() => done(CLUSTER_STARTED)} />
       )}

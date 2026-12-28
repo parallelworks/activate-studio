@@ -82,9 +82,43 @@ describe('the Query builder', () => {
     expect(runs).toHaveLength(0)
     fireEvent.change(box, { target: { value: '25' } })
     fireEvent.blur(box)
+    // Read as a number again, the line about it goes.
+    await waitFor(() => expect(screen.queryByText('Limit is not a number as typed, so the query did not run.')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
     await waitFor(() => expect(runs).toHaveLength(1))
     expect(runs[0].builder.limit).toBe(25)
+  })
+
+  // Every reader of the form refuses as Run does: Show SQL and Save query
+  // never use the 12 read before the comma.
+  it('with a Limit it can\'t read, Show SQL and Save query refuse as Run does', async () => {
+    const posts: any[] = []
+    const plain = (globalThis.fetch as any).getMockImplementation()
+    ;(globalThis.fetch as any).mockImplementation(async (input: string, init?: RequestInit) => {
+      if (String(input) === '/api/query/saved' && init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return json({ id: 'n', name: 'x', createdAt: '', payload: {} }) }
+      return plain(input, init)
+    })
+    render(<QueryView onOpen={() => {}} />)
+    const box = screen.getByRole('textbox', { name: 'Limit' })
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box, { target: { value: text } })
+    fireEvent.blur(box)
+    fireEvent.click(screen.getByRole('button', { name: 'SQL for this query' }))
+    expect(await screen.findByText('Limit is not a number as typed, so there is no SQL to show.')).toBeInTheDocument()
+    expect(sqlAsked).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Save query' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Query name' }), { target: { value: 'Big ones' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Limit is not a number as typed, so the query was not saved.')).toBeInTheDocument()
+    expect(posts).toHaveLength(0)
+    expect(screen.getByRole('textbox', { name: 'Query name' })).toHaveValue('Big ones')
+    // A preset puts its own number in, and the form reads it again.
+    fireEvent.click(screen.getByRole('button', { name: 'Changed in the last 7 days' }))
+    await waitFor(() => expect(runs).toHaveLength(1))
+    expect(box).not.toHaveAttribute('aria-invalid', 'true')
+    expect(box).toHaveValue(String(runs[0].builder.limit))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0].payload.builder.limit).toBe(runs[0].builder.limit)
   })
 
   it('rows match all by default, or any; empty rows are left out; a row can be removed', async () => {
