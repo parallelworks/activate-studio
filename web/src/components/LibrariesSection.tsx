@@ -288,6 +288,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
   const [asked, setAsked] = useState<{ id: string; from: IndexDepth } | null>(null)
   const ready = useRef(new Set<string>())
   const readyHere = useRef<Set<string> | null>(null)
+  // The main folder as the listing last said it: gone, empty or neither.
+  const mainWas = useRef<string | null>(null)
 
   const loadLibs = () => api.libraries().then(r => {
     setLibs(r.libraries); setCanBuild(!!r.canBuild); setBuckets(!!r.buckets); setEndpoints(r.bucketEndpoints ?? []); setLoadError('')
@@ -298,6 +300,13 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     // A folder gone or put back since the page loaded: the switcher, Details
     // and Status read the app's config, so it is read again.
     if (r.libraries.some(l => { const c = cfg.libraries?.find(x => x.id === l.id); return c && (c.writable !== l.writable || c.missing !== l.missing || c.empty !== l.empty) })) reloadAppConfig()
+    // The main card reads its folder's details from the setup status, read
+    // as the page opens: read again when the listing says the folder went
+    // or came back, so the card and Update index follow it.
+    const main = r.libraries.find(l => l.primary)
+    const mainNow = main ? `${main.missing ?? ''}\n${main.empty ?? ''}` : ''
+    if (mainWas.current !== null && mainWas.current !== mainNow) void loadStatus()
+    mainWas.current = mainNow
   }).catch(e => setLoadError(errText(e)))
   // The list reloads while a build runs; one toast stands for a failure
   // that repeats rather than stacking another each time.

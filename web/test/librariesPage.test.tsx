@@ -85,6 +85,8 @@ interface Server {
   cfgLibs?: Record<string, unknown>[]
   user: Record<string, unknown>[]
   primary: string
+  /** Whether the main folder is there, as the setup status says; there unless false. */
+  primaryThere?: boolean
   indexed: boolean
   startedAt: string
   jobDone: boolean
@@ -269,7 +271,7 @@ function stubServer(s: Server) {
       if (!s.standalone) return reply({ firstRun: false, standalone: false, canRestart: false })
       return reply({
         firstRun: false, standalone: true, canRestart: true, launcher: true,
-        primary: { path: s.primary, exists: true, writable: true, indexed: s.indexed, ...(url.includes('files=1') ? { files: 12 } : {}) },
+        primary: { path: s.primary, exists: s.primaryThere !== false, writable: true, indexed: s.indexed, ...(url.includes('files=1') ? { files: 12 } : {}) },
         gufi: { found: true, bin: '/opt/gufi/bin', semantic: false }, job: null,
       })
     }
@@ -1330,6 +1332,28 @@ describe('a library whose folder or index is gone', () => {
     const main = await waitFor(() => rowOf('Notes'))
     expect(within(main).getByText('Folder not found')).toBeInTheDocument()
     expect(within(main).getByTestId('library-missing')).toHaveTextContent('Its folder, /home/u/Notes, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or choose another with Change folder. Until then it is not synced, nothing is written in it, and search finds its files as they were.')
+  })
+
+  // Put back while the page is open: the listing says so (the page reads
+  // it again when the libraries change), and the card follows it, with
+  // Update index again, not only once the page is left.
+  it('the main folder put back while the page is open: the card follows the listing', async () => {
+    const s = server({ libs: [{ ...PRIMARY, writable: false, missing: '/home/u/Notes' }, READY_HERE], primaryThere: false })
+    await renderPage(s)
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Folder not found')).toBeInTheDocument())
+    expect(within(rowOf('Notes')).queryByRole('button', { name: 'Update index' })).toBeNull()
+    s.libs = [PRIMARY, READY_HERE]
+    s.primaryThere = true
+    window.dispatchEvent(new Event('studio:libraries-changed'))
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Ready')).toBeInTheDocument())
+    expect(within(rowOf('Notes')).queryByText('Folder not found')).toBeNull()
+    expect(await within(rowOf('Notes')).findByRole('button', { name: 'Update index' })).toBeEnabled()
+    // And gone again.
+    s.libs = [{ ...PRIMARY, writable: false, missing: '/home/u/Notes' }, READY_HERE]
+    s.primaryThere = false
+    window.dispatchEvent(new Event('studio:libraries-changed'))
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Folder not found')).toBeInTheDocument())
+    await waitFor(() => expect(within(rowOf('Notes')).queryByRole('button', { name: 'Update index' })).toBeNull())
   })
 
   it('the main folder found empty: said on its card, not as an error', async () => {
