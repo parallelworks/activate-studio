@@ -141,9 +141,15 @@ func (c Ctimes) heldBelow(sc Scan, rel string) (held, other bool) {
 	return true, was != 0 && now != 0
 }
 
-// testMounts are the folders, by inode, a scan reads as mounts, for a
-// test that cannot mount a drive (SetTestDevices).
-var testMounts atomic.Pointer[map[uint64]bool]
+// testMounts are the folders a scan reads as mounts, for a test that cannot
+// mount a drive (SetTestDevices): by path and inode, since the file system
+// may give the inode of one deleted to a folder made elsewhere.
+var testMounts atomic.Pointer[map[testMountKey]bool]
+
+type testMountKey struct {
+	path string
+	ino  uint64
+}
 
 // SetTestDevices has a scan read each folder in dirs, the folder there now
 // (by its inode), as on a device of its own, as a drive mounted there
@@ -154,13 +160,13 @@ func SetTestDevices(dirs ...string) error {
 		testMounts.Store(nil)
 		return nil
 	}
-	m := map[uint64]bool{}
+	m := map[testMountKey]bool{}
 	for _, d := range dirs {
 		st, err := os.Stat(d)
 		if err != nil {
 			return err
 		}
-		m[inodeOf(d, st)] = true
+		m[testMountKey{filepath.Clean(d), inodeOf(d, st)}] = true
 	}
 	testMounts.Store(&m)
 	return nil
@@ -169,7 +175,7 @@ func SetTestDevices(dirs ...string) error {
 // testMount says SetTestDevices named the folder abs.
 func testMount(abs string, st os.FileInfo) bool {
 	m := testMounts.Load()
-	return m != nil && (*m)[inodeOf(abs, st)]
+	return m != nil && (*m)[testMountKey{filepath.Clean(abs), inodeOf(abs, st)}]
 }
 
 // deviceOf is the device of the folder abs as a scan reads it.
