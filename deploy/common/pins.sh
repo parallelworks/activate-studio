@@ -39,14 +39,16 @@ LIBWEBP_SHA256=e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564
 GIFLIB_VERSION=6.1.3
 GIFLIB_SHA256=b65b66b99f0424b93525f987386f22fc5efb9da2bfc92ad4a532249aaffbab0e
 # English from tessdata_fast, the integer versions of tesseract's LSTM
-# models, and that repository's license.
+# models, and that repository's license (Apache 2.0, kept in
+# deploy/common/licenses).
 TESSDATA_TAG=4.1.0
 ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
 TESSDATA_LICENSE_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 
 # The license texts of GCC's runtime libraries (libgomp and libatomic, which
 # the Linux app ships), from the GCC 11 source tag: GPL 3 and the runtime
-# library exception. Their package in the build container carries none.
+# library exception. Their package in the build container carries none. The
+# texts are kept in deploy/common/licenses; a new tag needs them again.
 GCC_LICENSE_TAG=releases/gcc-11.5.0
 GCC_COPYING3_SHA256=8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903
 GCC_RUNTIME_EXCEPTION_SHA256=9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74

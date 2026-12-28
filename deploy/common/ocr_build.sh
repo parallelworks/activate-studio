@@ -2,7 +2,7 @@
 # deploy/linux/build_ocr.sh): tesseract, leptonica and the static image
 # libraries leptonica reads, from the sources deploy/common/pins.sh pins.
 # Sourced after the script has set CACHE_DIR, WORK, DEPS, STAGE, JOBS and
-# NAME, and sourced lib.sh and pins.sh. ocr_fetch_sources fetches and unpacks
+# NAME, and sourced lib.sh, pins.sh and license_texts.sh. ocr_fetch_sources fetches and unpacks
 # the sources; ocr_build builds them once the script has set its compilers
 # and these, which differ by platform:
 #   CM                 CMake arguments every project is built with
@@ -32,8 +32,9 @@ fetch "https://downloads.sourceforge.net/project/giflib/giflib-6.x/giflib-$GIFLI
   "$CACHE_DIR/giflib-$GIFLIB_VERSION.tar.gz" "$GIFLIB_SHA256"
 fetch "https://github.com/tesseract-ocr/tessdata_fast/raw/$TESSDATA_TAG/eng.traineddata" \
   "$CACHE_DIR/eng-fast-$TESSDATA_TAG.traineddata" "$ENG_SHA256"
-fetch "https://github.com/tesseract-ocr/tessdata_fast/raw/$TESSDATA_TAG/LICENSE" \
-  "$CACHE_DIR/tessdata_fast-LICENSE-$TESSDATA_TAG" "$TESSDATA_LICENSE_SHA256"
+# tessdata_fast's LICENSE at the tag is the Apache 2.0 text in
+# deploy/common/licenses, byte for byte.
+copy_license "$LICENSES/apache-2.0.txt" "$WORK/tessdata_fast-LICENSE" "$TESSDATA_LICENSE_SHA256"
 for f in tesseract-$TESSERACT_VERSION leptonica-$LEPTONICA_VERSION libpng-$LIBPNG_VERSION \
   libjpeg-turbo-$JPEG_TURBO_VERSION tiff-$LIBTIFF_VERSION libwebp-$LIBWEBP_VERSION giflib-$GIFLIB_VERSION; do
   tar -xzf "$CACHE_DIR/$f.tar.gz" -C "$WORK"

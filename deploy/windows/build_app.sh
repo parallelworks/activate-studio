@@ -55,8 +55,7 @@ NAME=build_app
 . "$HERE/../common/download.sh"
 # shellcheck source=../common/pins.sh
 . "$HERE/../common/pins.sh"
-# copy_license, and a gcc_licenses that copies the texts in the repository;
-# it replaces lib.sh's.
+# copy_license and gcc_licenses: the license texts kept in the repository.
 # shellcheck source=../common/license_texts.sh
 . "$HERE/../common/license_texts.sh"
 OUT_DIR="${OUT_DIR:-$HERE/out}"

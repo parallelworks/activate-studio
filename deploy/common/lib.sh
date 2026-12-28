@@ -114,14 +114,3 @@ el8_tools() {
   set -u
   ln -sf /usr/bin/python3.11 /usr/local/bin/python3
 }
-
-# gcc_licenses DIR PREFIX: the GPL 3 and the GCC Runtime Library Exception
-# into DIR, as PREFIX-COPYING3.txt and PREFIX-COPYING.RUNTIME.txt (needs
-# CACHE_DIR and the pins).
-gcc_licenses() {
-  local dir="$1" prefix="$2" base="https://raw.githubusercontent.com/gcc-mirror/gcc/$GCC_LICENSE_TAG"
-  fetch "$base/COPYING3" "$CACHE_DIR/gcc-COPYING3" "$GCC_COPYING3_SHA256"
-  fetch "$base/COPYING.RUNTIME" "$CACHE_DIR/gcc-COPYING.RUNTIME" "$GCC_RUNTIME_EXCEPTION_SHA256"
-  cp "$CACHE_DIR/gcc-COPYING3" "$dir/$prefix-COPYING3.txt"
-  cp "$CACHE_DIR/gcc-COPYING.RUNTIME" "$dir/$prefix-COPYING.RUNTIME.txt"
-}

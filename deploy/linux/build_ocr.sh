@@ -41,6 +41,8 @@ NAME=build_ocr
 . "$HERE/../common/lib.sh"
 # shellcheck source=../common/pins.sh
 . "$HERE/../common/pins.sh"
+# shellcheck source=../common/license_texts.sh
+. "$HERE/../common/license_texts.sh"
 # shellcheck source=../common/ocr_build.sh
 . "$HERE/../common/ocr_build.sh"
 OUT_DIR="${OUT_DIR:-$HERE/out}"
@@ -103,7 +105,7 @@ license() {
   cp "$1" "$TREE/licenses/$2"
 }
 license "$WORK/tesseract-$TESSERACT_VERSION/LICENSE" tesseract-LICENSE.txt
-license "$CACHE_DIR/tessdata_fast-LICENSE-$TESSDATA_TAG" tessdata_fast-LICENSE.txt
+license "$WORK/tessdata_fast-LICENSE" tessdata_fast-LICENSE.txt
 license "$WORK/leptonica-$LEPTONICA_VERSION/leptonica-license.txt" leptonica-LICENSE.txt
 license "$WORK/libpng-$LIBPNG_VERSION/LICENSE" libpng-LICENSE.txt
 license "$WORK/libjpeg-turbo-$JPEG_TURBO_VERSION/LICENSE.md" libjpeg-turbo-LICENSE.md

@@ -11,7 +11,7 @@ answered 503 for minutes (28 December 2026).
 
 | File | From | Pinned in |
 | --- | --- | --- |
-| apache-2.0.txt | https://www.apache.org/licenses/LICENSE-2.0.txt (the same bytes as tessdata_fast's LICENSE at tag 4.1.0) | APACHE2_SHA256, deploy/windows/build_app.sh |
+| apache-2.0.txt | https://www.apache.org/licenses/LICENSE-2.0.txt (the same bytes as tessdata_fast's LICENSE at tag 4.1.0) | APACHE2_SHA256, deploy/windows/build_app.sh; TESSDATA_LICENSE_SHA256, deploy/common/pins.sh |
 | lgpl-2.1.txt | https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt | LGPL21_SHA256, deploy/windows/build_app.sh |
 | lgpl-3.0.txt | https://www.gnu.org/licenses/lgpl-3.0.txt | LGPL3_SHA256, deploy/windows/build_app.sh |
 | gcc-COPYING3.txt | COPYING3 in https://github.com/gcc-mirror/gcc at tag releases/gcc-11.5.0 | GCC_COPYING3_SHA256, deploy/common/pins.sh |

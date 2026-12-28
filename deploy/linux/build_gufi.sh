@@ -45,6 +45,9 @@ NAME=build_gufi
 . "$HERE/../common/lib.sh"
 # shellcheck source=../common/pins.sh
 . "$HERE/../common/pins.sh"
+# gcc_licenses: GCC's license texts, kept in the repository.
+# shellcheck source=../common/license_texts.sh
+. "$HERE/../common/license_texts.sh"
 OUT_DIR="${OUT_DIR:-$HERE/out}"
 CACHE_DIR="${CACHE_DIR:-$HERE/.cache}"
 ASSET=gufi-linux-x86_64
@@ -184,7 +187,7 @@ fi
   [ "$LEMBED" = 0 ] || stock "$B0/sqlite-lembed/vendor/llama.cpp/LICENSE" llama.cpp-LICENSE
   stock "$B0/jemalloc-dev/COPYING" jemalloc-COPYING
   # GUFI's install names an OpenMP license; the runtime here is GCC's libgomp.
-  cat "$CACHE_DIR/gcc-COPYING3" "$CACHE_DIR/gcc-COPYING.RUNTIME" >"$BUILD/licenses/openmp-LICENSE.TXT"
+  cat "$WORK/gcc-COPYING3.txt" "$WORK/gcc-COPYING.RUNTIME.txt" >"$BUILD/licenses/openmp-LICENSE.TXT"
   printf '%s\n' "sqlite-lembed has no license file in its repository; its sqlite-dist.toml lists MIT OR Apache." \
     "See the licenses of sqlite-vec, which are the same, from the same author." >"$BUILD/licenses/sqlite-lembed"
   run env DESTDIR="$WORK/root" cmake --install "$BUILD" --component Local --prefix "$STAGE"

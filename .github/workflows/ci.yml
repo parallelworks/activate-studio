@@ -220,8 +220,8 @@ jobs:
     outputs:
       key: ${{ steps.cache.outputs.cache-primary-key }}
     steps:
-      # GitHub (GUFI's repository, and PCRE2's release and GCC's license
-      # texts, which build_gufi.sh fetches), the Actions cache, and the
+      # GitHub (GUFI's repository and the dependencies its build fetches,
+      # and PCRE2's release), the Actions cache, and the
       # Ubuntu mirrors for the build tools.
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -258,7 +258,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gufi
-          key: gufi-vec-ubuntu-24.04-${{ hashFiles('deploy/linux/build_gufi.sh', 'deploy/linux/elf_check.py', 'deploy/common/lib.sh', 'deploy/common/pins.sh', 'deploy/common/gufi-no-lembed.patch', '.github/workflows/ci.yml') }}
+          key: gufi-vec-ubuntu-24.04-${{ hashFiles('deploy/linux/build_gufi.sh', 'deploy/linux/elf_check.py', 'deploy/common/lib.sh', 'deploy/common/license_texts.sh', 'deploy/common/pins.sh', 'deploy/common/gufi-no-lembed.patch', '.github/workflows/ci.yml') }}
           lookup-only: true
       # What build_gufi.sh needs (it installs its tools itself only where
       # there is dnf).

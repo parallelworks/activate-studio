@@ -10,6 +10,6 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 {
-  cat "$HERE/build_ocr.sh" "$HERE/../common/ocr_build.sh"
+  cat "$HERE/build_ocr.sh" "$HERE/../common/ocr_build.sh" "$HERE/../common/license_texts.sh"
   grep -E '^(TESSERACT|LEPTONICA|LIBPNG|JPEG_TURBO|LIBTIFF|LIBWEBP|GIFLIB|TESSDATA|ENG)_' "$HERE/../common/pins.sh"
 } | shasum -a 256 | cut -c1-12

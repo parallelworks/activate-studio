@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The identity of a GUFI or OCR tree that a Windows or Linux build script
-# makes: a short hash of the script, every file it reads, the pins in
+# makes: a short hash of the script, every file it reads (the license texts
+# in deploy/common/licenses through their SHA-256 pins), the pins in
 # deploy/common/pins.sh it builds from and, for Linux, the image it is built
 # in. A release of the tree is a prerelease of this repository named
 # NAME-KEY-SYSTEM (gufi-KEY-windows, gufi-KEY-linux, ocr-KEY-linux; made by
@@ -21,11 +22,11 @@ inputs() {
       cat "$D/windows/build_gufi.sh" "$D/windows/cygdlls.sh" "$D/windows/cygwin_packages" "$HERE/lib.sh" "$HERE/gufi-no-lembed.patch"
       pins 'GUFI|GCC' ;;
     gufi-linux)
-      cat "$D/linux/build_gufi.sh" "$D/linux/ci_mirrors.sh" "$D/linux/elf_check.py" "$HERE/lib.sh" "$HERE/gufi-no-lembed.patch"
+      cat "$D/linux/build_gufi.sh" "$D/linux/ci_mirrors.sh" "$D/linux/elf_check.py" "$HERE/lib.sh" "$HERE/license_texts.sh" "$HERE/gufi-no-lembed.patch"
       pins 'GUFI|PCRE2_SRC|GCC'
       echo "GUFI_LEMBED=0 image=${BUILD_IMAGE:?BUILD_IMAGE names the image the Linux trees are built in}" ;;
     ocr-linux)
-      cat "$D/linux/build_ocr.sh" "$D/linux/ci_mirrors.sh" "$D/linux/elf_check.py" "$HERE/lib.sh" "$HERE/ocr_build.sh"
+      cat "$D/linux/build_ocr.sh" "$D/linux/ci_mirrors.sh" "$D/linux/elf_check.py" "$HERE/lib.sh" "$HERE/license_texts.sh" "$HERE/ocr_build.sh"
       pins 'TESSERACT|LEPTONICA|LIBPNG|JPEG_TURBO|LIBTIFF|LIBWEBP|GIFLIB|TESSDATA|ENG|GCC'
       echo "image=${BUILD_IMAGE:?BUILD_IMAGE names the image the Linux trees are built in}" ;;
     *) echo "usage: native_key.sh gufi-windows | gufi-linux | ocr-linux" >&2; exit 2 ;;
