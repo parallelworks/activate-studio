@@ -69,9 +69,10 @@ import (
 // is stopped, and a message left there while none listened is taken up, with
 // those the same run of the Studio was sent and has not answered, where its
 // shim still waits: the Studio knows them by their id, and runs none twice
-// (serve). It ends when the
-// Studio has sent nothing for 90 seconds, since a pw ssh whose own end went
-// away (a computer that sleeps) leaves it there.
+// (serve). The run is written before the first heartbeat: a shim reads it
+// once it finds the relay up, and takes a message for lost when it changes
+// after that. It ends when the Studio has sent nothing for 90 seconds, since
+// a pw ssh whose own end went away (a computer that sleeps) leaves it there.
 const toolsRelayScript = `umask 077
 s=$HOME/.local/state/studio-mcp
 d=$s/$(uname -n)-$(printf %s "$1" | cksum | cut -d' ' -f1)
@@ -82,6 +83,7 @@ command -v mkfifo >/dev/null 2>&1 || no "mkfifo is not installed"
 if [ -f "$d/pid" ]; then for o in $(cat "$d/pid"); do case $o in *[!0-9]*) ;; *) { cat "/proc/$o/cmdline" 2>/dev/null || ps -ww -o args= -p "$o" 2>/dev/null; } | grep -aq studio-relay && kill "$o" 2>/dev/null ;; esac; done; fi
 find "$d" -name '[aptqw].*' -mmin +60 -exec rm -f {} + 2>/dev/null
 if [ ! -p "$d/in" ]; then rm -f "$d/in"; mkfifo -m 600 "$d/in" || no "cannot make a FIFO in $d"; fi
+if [ "$(cat "$d/boot" 2>/dev/null)" != "$2" ]; then rm -f "$d"/p.*; printf '%s\n' "$2" >"$d/boot"; fi
 chmod 600 "$d/in"
 exec 3<>"$d/in"
 beat() { date +%s >"$d/alive.new" && mv -f "$d/alive.new" "$d/alive"; }
@@ -101,7 +103,6 @@ beat
 w=$!
 trap bye EXIT
 echo "$$ $r $w" >"$d/pid"
-if [ "$(cat "$d/boot" 2>/dev/null)" != "$2" ]; then rm -f "$d"/p.*; printf '%s\n' "$2" >"$d/boot"; fi
 echo "@@relay up"
 for f in "$d"/[qp].*; do i=${f##*/}; i=${i#?.}; if [ -f "$f" ] && [ -p "$d/w.$i" ]; then echo "$i" >&3; fi; done
 while IFS= read -r l; do

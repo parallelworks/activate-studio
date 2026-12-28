@@ -325,11 +325,38 @@ func TestTheRelayOpensAgain(t *testing.T) {
 	s.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/list"}`, s.n))
 	time.Sleep(time.Second)
 	m.toolsRelayTouch(r)
-	if n := toolNames(s.read()); !slices.Contains(n, "search_kb") {
-		t.Fatalf("after the Studio restarted: %v", n)
+	if v := s.read(); !slices.Contains(toolNames(v), "search_kb") {
+		t.Fatalf("after the Studio restarted: %v", v)
 	}
 	if f.relays() != 3 {
 		t.Errorf("%d relays opened", f.relays())
+	}
+}
+
+// A relay of another run of the Studio is that run's from when a session
+// there finds it up: a message sent the moment it is, is answered, and not
+// said to be lost with the run before.
+func TestAMessageSentAsTheRelayComesUpIsAnswered(t *testing.T) {
+	m, f := relayStudio(t)
+	if code, out := localSetup(t, m, `{"machineId":"workspace"}`); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	s := f.shim(m.relayAddress(r), "pw")
+	s.ask("initialize", `{}`)
+	relaysEnd(m)
+	// The relay stays longer than the session's look for it (once a
+	// second) at what comes after its first sign of being up.
+	mv := "#!/bin/sh\n/bin/mv \"$@\" || exit\ncase \"$*\" in */alive) [ -f \"$HOME/slow\" ] || { : >\"$HOME/slow\"; sleep 1.5; } ;; esac\n"
+	if err := os.WriteFile(filepath.Join(f.bin, "mv"), []byte(mv), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.toolsRelayTouch(r)
+	if v := s.ask("tools/list", `{}`); !slices.Contains(toolNames(v), "search_kb") {
+		t.Fatalf("%v", v)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, "slow")); err != nil {
+		t.Error("the relay was not held as it came up")
 	}
 }
 
