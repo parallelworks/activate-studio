@@ -124,6 +124,9 @@ type Request struct {
 	// into is the destination in place of Destination.Location's: a copy
 	// library's folder, which Pull writes and no request can name.
 	into *loc
+	// emptyAccepted: a copy library's pull that empties the copy where the
+	// source has no files, as Update now does once asked (PullRequest).
+	emptyAccepted bool
 	// confirming: the plan is listed again to start it (confirm), with
 	// the mover already chosen; only that mover is asked, so a start does
 	// not wait on every mover's checks of both ends again.

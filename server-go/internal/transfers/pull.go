@@ -32,6 +32,10 @@ type PullRequest struct {
 	LibraryID, Label, Dir string
 	// Progress, when set, is given the transfer while it runs.
 	Progress func(Transfer)
+	// EmptyAccepted lets the pull empty the copy where the source has no
+	// files; without it such a pull sends and deletes nothing
+	// (PullResult.SourceEmpty).
+	EmptyAccepted bool
 }
 
 // PullResult is what a pull did.
@@ -40,6 +44,10 @@ type PullResult struct {
 	Transfer       string
 	Files, Deleted int
 	Bytes          int64
+	// SourceEmpty: the source has no files while the copy has Kept, so
+	// the pull sent and deleted nothing (EmptySourceError).
+	SourceEmpty bool
+	Kept        int
 }
 
 // OwnerViewer is who a pull acts as with no request: the Studio's single
@@ -59,20 +67,19 @@ func (s *Service) Pull(ctx context.Context, v Viewer, in PullRequest) (PullResul
 	if v.AuthOn {
 		return PullResult{}, apierr.New(403, "a copy library is kept with the Studio account's own access, which a Studio with sign-in on does not lend")
 	}
-	// The copy's folder as the destination. Its library location is read
-	// only for transfers a person or the assistant asks for, since a pull
-	// would delete what they put there.
-	into := &loc{Location: Location{ID: KindLibrary + ":" + in.LibraryID, Kind: KindLibrary, Label: in.Label,
-		Writable: true, Browsable: true, Available: true}, fs: &LocalFS{Dir: in.Dir}, libID: in.LibraryID,
-		refresh: "as soon as this update ends"}
-	q := Request{Action: ActionSync}
-	q.Source.Location, q.Source.Paths = in.Location, []string{in.Path}
-	q.Destination.Location = into.ID
-	q.Options.DeleteExtra = true
-	q.Options.Label = "Update " + in.Label
-	q.into = into
+	q := pullRequest(in)
+	empty := func(err error) (PullResult, bool) {
+		var ee *EmptySourceError
+		if errors.As(err, &ee) {
+			return PullResult{SourceEmpty: true, Kept: ee.Files}, true
+		}
+		return PullResult{}, false
+	}
 	p, err := s.Plan(ctx, v, q)
 	if err != nil {
+		if r, ok := empty(err); ok {
+			return r, nil
+		}
 		return PullResult{}, err
 	}
 	out := PullResult{Files: max(p.Files, 0), Deleted: p.DeletesCount, Bytes: max(p.Bytes, 0)}
@@ -82,6 +89,10 @@ func (s *Service) Pull(ctx context.Context, v Viewer, in PullRequest) (PullResul
 	}
 	t, err := s.Start(ctx, v, p.ID, ByLibrary, "")
 	if err != nil {
+		// The source went between the plan and its start (confirm).
+		if r, ok := empty(err); ok {
+			return r, nil
+		}
 		return out, err
 	}
 	out.Transfer = t.ID
@@ -110,4 +121,23 @@ func (s *Service) Pull(ctx context.Context, v Viewer, in PullRequest) (PullResul
 		return out, errors.New(why)
 	}
 	return out, nil
+}
+
+// pullRequest is the sync Pull plans: in.Location's folder into the copy's
+// folder, deleting what the source no longer has.
+func pullRequest(in PullRequest) Request {
+	// The copy's folder as the destination. Its library location is read
+	// only for transfers a person or the assistant asks for, since a pull
+	// would delete what they put there.
+	into := &loc{Location: Location{ID: KindLibrary + ":" + in.LibraryID, Kind: KindLibrary, Label: in.Label,
+		Writable: true, Browsable: true, Available: true}, fs: &LocalFS{Dir: in.Dir}, libID: in.LibraryID,
+		refresh: "as soon as this update ends"}
+	q := Request{Action: ActionSync}
+	q.Source.Location, q.Source.Paths = in.Location, []string{in.Path}
+	q.Destination.Location = into.ID
+	q.Options.DeleteExtra = true
+	q.Options.Label = "Update " + in.Label
+	q.into = into
+	q.emptyAccepted = in.EmptyAccepted
+	return q
 }

@@ -54,6 +54,8 @@ func Register(mux *http.ServeMux, a *app.App) {
 	ix.Hooks.RequireWritable = ix.defaultRequireWritable
 	ix.Hooks.RequireAddable = ix.defaultRequireAddable
 	ix.History = newHistory(ix)
+	// Before the server listens, so no write is taken into a folder held.
+	ix.LookAtStart()
 	ix.register(mux)
 	a.Providers.StartBuild = func(r *http.Request) (json.RawMessage, error) {
 		j, err := ix.StartBuild()
