@@ -377,6 +377,8 @@ describe('the setup wizard', () => {
 
     // Other libraries: one on this machine picked by browsing, and one on a cluster.
     heading('Other libraries')
+    // What the Studio may do in the folder is said by the form, for that folder.
+    expect(screen.queryByText(/only reads it/)).toBeNull()
     expect(await screen.findByText('Building the index in the background: papers (1 of 3)')).toBeInTheDocument()
     s.jobDone = true
     expect(await screen.findByText('Index built')).toBeInTheDocument()
