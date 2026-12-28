@@ -2,6 +2,7 @@ package libapi
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -119,8 +120,9 @@ func copyWhere(c *libraries.CopyOf) string {
 // Where the location's folder has no files while the copy has some, most
 // likely a drive not connected there, it sends and deletes nothing and
 // records it (CopyState.SourceEmpty), unless accept, Update now asked
-// after the card said so, lets it empty the copy.
-func (b *builds) pull(ctx context.Context, id string, wait, accept bool, progress progressFn) (res transfers.PullResult, ran bool, err error) {
+// after its look said so, lets it empty the copy. look is the Update now
+// look it runs for ("" for any other), recorded with what it found.
+func (b *builds) pull(ctx context.Context, id string, wait, accept bool, look string, progress progressFn) (res transfers.PullResult, ran bool, err error) {
 	d := b.s.Reg.AddedDef(id)
 	if d == nil || d.CopyOf == nil || d.SourceRoot == nil {
 		return res, false, fmt.Errorf("%s is not a copy of a location", id)
@@ -174,6 +176,7 @@ func (b *builds) pull(ctx context.Context, id string, wait, accept bool, progres
 	now := isoNow()
 	st := b.s.Reg.CopyState(id)
 	st.CheckedAt = &now
+	st.Look = look
 	if err != nil {
 		msg := truncRunes(libraries.PlainBuildError(err.Error()), 400)
 		st.Error = &msg
@@ -196,14 +199,15 @@ func (b *builds) pull(ctx context.Context, id string, wait, accept bool, progres
 
 // update looks for changes to a copy library's location now, and indexes
 // what the look brought. Nothing when a look or a build is running. accept
-// lets it empty the copy where the location's folder has no files (pull).
-func (b *builds) update(ctx context.Context, id string, accept bool) {
+// lets it empty the copy where the location's folder has no files, and
+// look names an Update now look (pull).
+func (b *builds) update(ctx context.Context, id string, accept bool, look string) {
 	b.copies.look(id, 1)
 	defer b.copies.look(id, -1)
 	if b.jobOf(id) != nil {
 		return
 	}
-	res, ran, err := b.pull(ctx, id, false, accept, nil)
+	res, ran, err := b.pull(ctx, id, false, accept, look, nil)
 	switch {
 	case !ran:
 	case err != nil:
@@ -245,7 +249,7 @@ func (b *builds) startCopies(ctx context.Context) {
 			if d == nil || d.CopyOf == nil || d.Build == nil || d.Build.State != "ready" || !copyDue(d.CopyOf, b.s.Reg.CopyState(id), now) {
 				continue
 			}
-			b.goWork(func() { b.update(b.ctx, id, false) })
+			b.goWork(func() { b.update(b.ctx, id, false, "") })
 		}
 	}
 }
@@ -378,17 +382,20 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	if d.Build == nil || d.Build.State != "ready" || s.builds.jobOf(id) != nil {
 		return apierr.New(409, "%s is being built; it looks for changes when the build has finished", d.Label)
 	}
-	// {"empty": true}: the card said the location's folder has no files and
-	// the person agreed to empty the copy.
+	// {"empty": true}: this page's last look found the location's folder
+	// with no files, and the person agreed to empty the copy.
 	body, err := reqbody.Read(r)
 	if err != nil {
 		return err
 	}
 	accept := body.Get("empty") == true
+	// The look is named in the answer and in the state it records, so the
+	// page that pressed, and no other, asks on what it found.
+	look := rand.Text()
 	s.builds.copies.look(id, 1)
 	started := s.builds.goWork(func() {
 		defer s.builds.copies.look(id, -1)
-		copyLook(s.builds, s.builds.ctx, id, accept)
+		copyLook(s.builds, s.builds.ctx, id, accept, look)
 	})
 	if !started {
 		s.builds.copies.look(id, -1)
@@ -400,7 +407,8 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	apierr.JSON(w, 200, struct {
 		Library libraries.SettingsLibrary `json:"library"`
 		Started bool                      `json:"started"`
-	}{lib, started})
+		Look    string                    `json:"look"`
+	}{lib, started, look})
 	return nil
 }
 

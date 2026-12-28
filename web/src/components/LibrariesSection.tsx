@@ -417,6 +417,32 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     setBusy(key)
     try { await fn(); if (done) toast.success(done) } catch (e) { toast.error(errText(e)) } finally { setBusy(null) }
   }
+  // A copy library's Update now looks first, without emptying anything,
+  // and only where the look this press started (named in its answer) ends
+  // with the location's folder empty does the page ask, with the count; a
+  // yes looks again, allowed to empty the copy. A timed look, or another
+  // page's press, names no look of this page's, so nothing is asked here.
+  const pressed = useRef(new Map<string, { look: string; from: string }>())
+  const updateCopy = (id: string, from: string, empty = false) => act(id, async () => {
+    const r = await api.updateCopy(id, empty)
+    if (r.look && !empty) pressed.current.set(id, { look: r.look, from })
+    await loadLibs()
+  }, `Looking for changes at ${from}.`)
+  useEffect(() => {
+    for (const [id, p] of pressed.current) {
+      const l = libs?.find(x => x.id === id)
+      const c = l?.copyOf
+      if (!l || !c) { pressed.current.delete(id); continue }
+      if (c.looking || c.running) continue
+      pressed.current.delete(id)
+      if (c.look !== p.look || !c.sourceEmpty) continue
+      void confirm({
+        title: `Update ${l.label}?`, confirmLabel: 'Update now', destructive: true, onConfirm: () => updateCopy(id, p.from, true),
+        description: `The folder at ${p.from} has no files now, so Update now deletes the copy's ${plural(c.kept ?? l.build?.files ?? 0, 'file')} and empties the index of ${l.label}; if it is on a drive that is not connected, connect the drive instead.`,
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [libs])
   // Reading a bucket's text asks first, with what it would read and cost.
   const askText = (id: string, label: string) => void act(id, async () => {
     const e = await api.bucketTextEstimate(id)
@@ -680,15 +706,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
             <Button variant="secondary" size="sm" disabled={busyHere}
               onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)}>Rebuild</Button>
             <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
-              onClick={() => {
-                const run = (empty: boolean) => act(l.id, async () => { await api.updateCopy(l.id, empty); await loadLibs() }, `Looking for changes at ${from}.`)
-                // The location's folder has no files: emptying the copy is asked first.
-                if (c.sourceEmpty) void confirm({
-                  title: `Update ${l.label}?`, confirmLabel: 'Update now', destructive: true, onConfirm: () => run(true),
-                  description: `The folder at ${from} has no files now, so Update now deletes the copy's ${plural(c.kept ?? b.files ?? 0, 'file')} and empties the index of ${l.label}; if it is on a drive that is not connected, connect the drive instead.`,
-                })
-                else void run(false)
-              }}>Update now</Button>
+              onClick={() => void updateCopy(l.id, from)}>Update now</Button>
           </>
         ),
         more: [removeEntry(l.label, busyHere, true, () => askRemove(l.label,

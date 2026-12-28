@@ -86,7 +86,7 @@ func TestCopyLibrary(t *testing.T) {
 	// A change at the location: a look brings it and the sync indexes it.
 	put(t, filepath.Join(share, "notes", "later.md"), "The quokka appendix.\n")
 	os.Remove(filepath.Join(share, "data", "runs.csv"))
-	f.s.builds.update(context.Background(), id, false)
+	f.s.builds.update(context.Background(), id, false, "")
 	if h := f.hits("quokka", id); !slices.Equal(h, []string{"notes/later.md"}) {
 		t.Fatalf("hits after the update %v", h)
 	}
@@ -114,7 +114,10 @@ func TestCopyLibrary(t *testing.T) {
 	// Its answer, and each read until the look ends, say a look is on. The
 	// look waits here: one at a folder this small can end before the answer.
 	begin := make(chan struct{})
-	copyLook = func(b *builds, ctx context.Context, id string, accept bool) { <-begin; b.update(ctx, id, accept) }
+	copyLook = func(b *builds, ctx context.Context, id string, accept bool, look string) {
+		<-begin
+		b.update(ctx, id, accept, look)
+	}
 	t.Cleanup(func() { copyLook = (*builds).update })
 	if code, b := f.call("POST", "/api/libraries/"+id+"/update", nil); code != 200 || b["started"] != true || b["library"].(map[string]any)["copyOf"].(map[string]any)["looking"] != true {
 		t.Fatalf("update now: %d %v", code, b)
@@ -132,7 +135,7 @@ func TestCopyLibrary(t *testing.T) {
 
 	// A location that is gone is said plainly, and the copy stays.
 	f.s.Reg.ModifyAdded(id, func(d *libraries.Def) { c := *d.CopyOf; c.Location = "computer:Gone"; d.CopyOf = &c })
-	f.s.builds.update(context.Background(), id, false)
+	f.s.builds.update(context.Background(), id, false, "")
 	if st := f.s.Reg.CopyState(id); st.Error == nil || !strings.Contains(*st.Error, "is no longer in Transfers") {
 		t.Fatalf("state with the location gone %+v", st)
 	}

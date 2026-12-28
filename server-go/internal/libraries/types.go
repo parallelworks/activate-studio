@@ -194,6 +194,10 @@ type CopyState struct {
 	// while the copy had Kept, and sent and deleted nothing.
 	SourceEmpty bool `json:"sourceEmpty,omitempty"`
 	Kept        int  `json:"kept,omitempty"`
+	// Look is the Update now look this state is from, as its answer named
+	// it; empty for a timed look and a build's. A page asks about emptying
+	// the copy only where its own press's look found the folder empty.
+	Look string `json:"look,omitempty"`
 }
 
 // BucketOf is where a bucket library's listing comes from: an ACTIVATE
