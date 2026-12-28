@@ -48,6 +48,11 @@ export function LocationDialog({ first, prefill, note, onClose, onSave }: {
     label: start?.label ?? '', host: start?.host ?? '', root: start?.root ?? '',
     port: start?.port ? String(start.port) : '', sshOptions: start?.sshOptions ?? '',
   })
+  // What the fields opened with: once they differ, Escape and a press
+  // outside no longer close the dialog, so what was typed is not lost to
+  // one key. Cancel still closes it.
+  const [opened] = useState(d)
+  const typed = (Object.keys(d) as (keyof typeof d)[]).some(k => d[k] !== opened[k])
   const [touched, setTouched] = useState({ host: !!first, root: !!first })
   const [busy, setBusy] = useState<'test' | 'save' | null>(null)
   const [result, setResult] = useState<SettingTest | null>(null)
@@ -96,7 +101,7 @@ export function LocationDialog({ first, prefill, note, onClose, onSave }: {
   const shown = (f: 'host' | 'root') => (touched[f] ? problems[f] : undefined)
 
   return (
-    <Modal open onClose={onClose} size="md" title={first ? 'Edit saved location' : 'Add a saved location'}
+    <Modal open onClose={onClose} dismissible={!typed} size="md" title={first ? 'Edit saved location' : 'Add a saved location'}
       description="A folder on another computer that Studio reaches over ssh."
       onSubmit={() => void testThenSave()}
       footer={

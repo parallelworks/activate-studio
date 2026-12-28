@@ -140,6 +140,10 @@ export function ResultsTransferDialog({
   const [steps, setSteps] = useState<Step[] | null>(null)
   const [at, setAt] = useState(0)
   const [started, setStarted] = useState<Transfer[]>([])
+  // Once something is typed or chosen here, Escape and a press outside
+  // no longer close the dialog, so a folder typed and a location chosen
+  // are not lost to one key; Cancel still closes it.
+  const [kept, setKept] = useState(false)
   // One toast for this dialog's starts, updated as each starts.
   const toastId = useRef(`results-transfer-${++toastSeq}`)
   const refusedRef = useRef<HTMLDivElement>(null)
@@ -186,7 +190,7 @@ export function ResultsTransferDialog({
   const destWhy = locations === null ? null : destinationWhy(destLoc)
 
   // Any change makes the plans in hand stale.
-  const changed = () => { setRefused([]); setReady([]) }
+  const changed = () => { setRefused([]); setReady([]); setKept(true) }
 
   const requestFor = (g: ItemGroup): PlanRequest => ({
     action,
@@ -242,7 +246,7 @@ export function ResultsTransferDialog({
   const blocked = !destLoc || !!destWhy || !usable.length || locations === null
   const why = locations === null ? '' : !usable.length ? 'Nothing selected can be sent.' : destWhy ?? ''
   return (
-    <Modal open onClose={onClose} size="lg" className="xfer-results-dialog"
+    <Modal open onClose={onClose} dismissible={!kept} size="lg" className="xfer-results-dialog"
       title={copyOnly ? `Copy ${plural(total, 'item')} to another library` : `Transfer ${plural(total, 'item')}`}
       description={groupsText(groups, noun)}
       footer={
@@ -255,7 +259,7 @@ export function ResultsTransferDialog({
         </>
       }
     >
-      <div className="xfer-results">
+      <div className="xfer-results" onInput={() => setKept(true)}>
         <div className="xfer-results-row">
           {!copyOnly && (
             <SegmentedControl<Action> label="Action" size="sm" value={action} onValueChange={v => { setAction(v); changed() }}

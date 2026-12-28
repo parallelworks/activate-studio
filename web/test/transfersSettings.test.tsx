@@ -202,7 +202,9 @@ describe('Settings, Transfers', () => {
     expect(box).toHaveValue('12,5')
     expect(box).toHaveAttribute('aria-invalid', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('Files at once is not a number as typed, so nothing was saved.')).toBeInTheDocument()
+    // Said in the Save row, where it is seen, not below the section.
+    const why = await screen.findByText('Files at once is not a number as typed, so nothing was saved.')
+    expect(why.closest('.xfer-settings-save')).not.toBeNull()
     expect(saved()).toHaveLength(1)
   })
 

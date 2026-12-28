@@ -180,6 +180,45 @@ describe('Settings, Indexing', () => {
     expect(s.puts[1].sweepIntervalSec).toBe(0)
   })
 
+  // Another tab or section and back: what was typed is shown again, still
+  // marked, as Save still refuses it. A "Saved." from before goes once a
+  // box is red.
+  it('text it can\'t read stays shown and marked over a tab or section change', async () => {
+    const s = stub()
+    at('#view=settings:sync-search')
+    render(<SettingsView />)
+    await screen.findByRole('tab', { name: 'Sync and search' })
+    const box = () => within(panel()).getByRole('textbox', { name: 'Background sync interval (seconds, 0 pauses)' })
+    fireEvent.change(box(), { target: { value: '600' } })
+    fireEvent.blur(box())
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(s.puts).toHaveLength(1))
+    expect(await within(panel()).findByText('Saved.')).toBeInTheDocument()
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box(), { target: { value: text } })
+    fireEvent.blur(box())
+    expect(within(panel()).queryByText('Saved.')).toBeNull()
+    fireEvent.click(tabNamed('Building'))
+    await screen.findByRole('heading', { level: 2, name: 'How the index is built' })
+    fireEvent.click(tabNamed('Sync and search'))
+    expect(box()).toHaveValue('12,5')
+    expect(box()).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'General' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Indexing' }))
+    fireEvent.click(tabNamed('Sync and search'))
+    expect(box()).toHaveValue('12,5')
+    expect(box()).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(saveButton()!)
+    expect(await within(panel()).findByText('Background sync interval is not a number as typed, so nothing was saved.')).toBeInTheDocument()
+    expect(s.puts).toHaveLength(1)
+    // Changed to a number there, it saves.
+    fireEvent.change(box(), { target: { value: '900' } })
+    fireEvent.blur(box())
+    expect(box()).not.toHaveAttribute('aria-invalid')
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(s.puts).toHaveLength(2))
+    expect(s.puts[1].sweepIntervalSec).toBe(900)
+  })
+
   it('the rail opens the section on Libraries, and each tab has its own address', async () => {
     stub()
     at('#view=settings:general')
@@ -326,9 +365,13 @@ describe('Settings, Indexing, Threads', () => {
     expect(box).toHaveValue('12,5')
     expect(box).toHaveAttribute('aria-invalid', 'true')
     expect(save).toBeDisabled()
+    // The greyed Save says why, beside it.
+    const row = box.closest('.ix-threads') as HTMLElement
+    expect(within(row).getByText('Threads is not a number as typed.')).toBeInTheDocument()
     fireEvent.change(box, { target: { value: '4' } })
     fireEvent.blur(box)
     expect(save).not.toBeDisabled()
+    expect(within(row).queryByText('Threads is not a number as typed.')).toBeNull()
     fireEvent.click(save)
     await waitFor(() => expect(s.indexPuts).toEqual([{ threads: 4 }]))
   }, 15000)

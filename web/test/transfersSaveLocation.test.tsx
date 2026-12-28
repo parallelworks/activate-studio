@@ -106,6 +106,32 @@ describe('saving a location from the Transfers page', () => {
     expect(screen.getByRole('combobox', { name: 'Second location: location', hidden: true })).toHaveValue('Downloads')
   })
 
+  it('closes on Escape while its fields are as they opened, and keeps them once something is typed', async () => {
+    serve()
+    await openNew()
+    const open = async () => {
+      await withChooser('Second location', async u => {
+        await u.clear(screen.getByRole('combobox', { name: 'Second location: location' }))
+        await u.keyboard('Save')
+        await u.click(await screen.findByRole('option', { name: /^Save a location…/ }))
+      })
+      return await screen.findByRole('dialog', { name: 'Add a saved location' })
+    }
+    const u = userEvent.setup()
+    let dialog = await open()
+    await u.click(within(dialog).getByLabelText('Host'))
+    await u.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a saved location' })).toBeNull())
+    dialog = await open()
+    await u.type(within(dialog).getByLabelText('Host'), 'me@archive')
+    await u.keyboard('{Escape}')
+    await new Promise(r => setTimeout(r, 50))
+    expect(screen.getByRole('dialog', { name: 'Add a saved location' })).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Host')).toHaveValue('me@archive')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a saved location' })).toBeNull())
+  })
+
   it('says why a library cannot be written and offers to save a location for its files, prefilled', async () => {
     serve()
     await openNew()

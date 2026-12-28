@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useUnreadableNumbers } from '../numberEntry'
+import { NumberEntry, useUnreadableNumbers } from '../numberEntry'
 import {
-  ActionMenu, Button, Callout, CopyButton, ExternalLink, Field, Input, Loader, Modal, NumberInput, SegmentedControl, Select, type SelectItem, Switch, Table,
+  ActionMenu, Button, Callout, CopyButton, ExternalLink, Field, Input, Loader, Modal, SegmentedControl, Select, type SelectItem, StatusLabel, Switch, Table,
   useConfirm,
 } from '@parallelworks/ui'
 import { MoreIcon } from '@parallelworks/ui/icons'
@@ -159,11 +159,13 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
           </section>
           <Field label="Threads"
             description={`Each phase runs this many workers at once. Empty uses one per processor core: ${info.cpus} here.`}>
+            <div className="ix-threads">
             <div className="ix-inline">
-              <NumberInput min={1} max={256} placeholder={String(info.cpus)} aria-label="Threads" disabled={!!locked}
-                {...unreadable.field('Threads', threads ?? undefined, setThreads)} />
+              <NumberEntry min={1} max={256} placeholder={String(info.cpus)} aria-label="Threads" disabled={!!locked} entry={unreadable} name="Threads" value={threads ?? undefined} set={setThreads} />
               <Button variant="secondary" loading={saving === 'threads'} disabled={!!locked || threads === s.threads || unreadable.names.size > 0}
                 onClick={() => void save({ threads }, 'threads')}>Save</Button>
+            </div>
+            {unreadable.names.size > 0 && <div role="status"><StatusLabel variant="error">Threads is not a number as typed.</StatusLabel></div>}
             </div>
           </Field>
           <MemoryLimitField />
