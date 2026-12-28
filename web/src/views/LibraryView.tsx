@@ -46,8 +46,8 @@ import { TreeResize, clampTree, treeMax } from '../components/TreeResize'
 const FILE_MIN = 480
 /** The divider between the tree and the file. */
 const DIVIDER = 5
-/** How long the line a refused drop leaves stays, in ms. */
-const DROP_NOTE_MS = 8000
+/** The one notice a refused drop shows: another replaces it. */
+const DROP_REFUSED_TOAST = 'library-drop-refused'
 /** Said before a delete in the main library of a Studio people sign in to. */
 const SHARED_DELETE = 'This is the shared main library: it goes for everyone who uses this Studio, and cannot be restored.'
 /** What a delete in libraries of folders on this computer says first: which
@@ -407,14 +407,10 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     if (paths.some(p => libOf(p) !== libOf(dir))) return addWhyAt(dir)
     return readOnlyAt(dir) ?? paths.map(readOnlyAt).find(Boolean) ?? null
   }
-  // What a drop that did nothing says, in one line, until the next.
-  const [dropNote, setDropNote] = useState<string | null>(null)
-  const sayRefused = (why: string | null) => { if (why) setDropNote(/[.!?]$/.test(why) ? why : `${why}.`) }
-  useEffect(() => {
-    if (!dropNote) return
-    const t = setTimeout(() => setDropNote(null), DROP_NOTE_MS)
-    return () => clearTimeout(t)
-  }, [dropNote])
+  // What a drop that did nothing says, in a notice over the page, as other
+  // refusals here do: a line above the tree moved every row down under the
+  // pointer.
+  const sayRefused = (why: string | null) => { if (why) toast.info(/[.!?]$/.test(why) ? why : `${why}.`, { id: DROP_REFUSED_TOAST }) }
   // A selection in a read-only library can be labeled but not moved or deleted.
   const selLocked = selPaths.map(p => readOnlyAt(p)).find(Boolean) ?? null
   const selLabelsLocked = selPaths.map(p => labelsLockedAt(p)).find(Boolean) ?? null
@@ -944,7 +940,6 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                   </ConfirmModal>
                 </div>
               )}
-              {dropNote && <p className="drop-note" role="status">{dropNote}</p>}
               <Explorer
                 refreshTick={refreshKey}
                 onOpen={p => { anchor.current = p; onDisplay({ kind: 'file', target: p }) }}

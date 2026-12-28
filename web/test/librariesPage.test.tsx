@@ -98,6 +98,9 @@ interface Server {
   /** What /api/user-libraries/there says is gone. */
   gone?: { id: string; folderGone: boolean; indexGone: boolean; line: string }[]
   fail?: Record<string, string>
+  /** Answered 409 with this text, as the server refuses a change to a
+   *  library whose folder is not there. */
+  refused?: Record<string, string>
   calls: { method: string; url: string; body: unknown }[]
 }
 
@@ -115,6 +118,7 @@ function stubServer(s: Server) {
     s.calls.push({ method, url, body })
     const path = url.split('?')[0]
     if (s.fail?.[`${method} ${path}`]) return reply({ error: s.fail[`${method} ${path}`] }, 400)
+    if (s.refused?.[`${method} ${path}`]) return reply({ error: s.refused[`${method} ${path}`] }, 409)
     const skip = path.match(/^\/api\/libraries\/([^/]+)\/skip$/)
     if (skip && method === 'GET') return reply({ dirs: ['.git', '.snapshot'], types: ['.iso'], ownDirs: false, ownTypes: true, all: { dirs: ['.git', '.snapshot'], types: [] } })
     if (path === '/api/config') {
@@ -1319,6 +1323,27 @@ describe('a library whose folder or index is gone', () => {
     const row = await waitFor(() => rowOf('Papers'))
     await waitFor(() => expect(row.querySelector('.lib-access')).toHaveTextContent('Read and write'))
     await waitFor(() => expect(s.calls.filter(c => c.url === '/api/config').length).toBeGreaterThan(1))
+  })
+
+  // The folder went away after the card was read: the server refuses a
+  // Rebuild or a change of Access with 409, and the card reads the list
+  // again, so it says Folder not found and offers neither.
+  const GONE_WHY = 'Its folder is not there now: it was moved, renamed or deleted, or its drive is not connected.'
+  it.each([
+    ['Rebuild', 'POST /api/libraries/papers/rebuild', (row: HTMLElement) => fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))],
+    ['Access', 'PUT /api/libraries/papers/write', (row: HTMLElement) => fireEvent.click(within(row).getByRole('button', { name: 'Read only' }))],
+  ])('a %s refused because its folder went away reads the list again', async (_what, route, act) => {
+    const s = server({ libs: [PRIMARY, READY_HERE] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    await waitFor(() => expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeEnabled())
+    const reads = s.calls.filter(c => c.url === '/api/libraries').length
+    s.libs = [PRIMARY, { ...READY_HERE, writable: false, missing: '/home/u/papers', writeChoice: { on: true, why: GONE_WHY } }]
+    s.refused = { [route]: GONE_WHY }
+    act(row)
+    await waitFor(() => expect(within(rowOf('Papers')).getByText('Folder not found')).toBeInTheDocument())
+    expect(s.calls.filter(c => c.url === '/api/libraries').length).toBeGreaterThan(reads)
+    expect(within(rowOf('Papers')).getByRole('button', { name: 'Rebuild' })).toBeDisabled()
   })
 
   it('a folder there, read and write, says neither', async () => {

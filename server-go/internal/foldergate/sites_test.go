@@ -109,6 +109,7 @@ var noRequestSites = map[string]string{
 	"folder chat/module.go:New":                                "start-up and configuration: names the folder, reads nothing for a request",
 	"folder chat/place.go:place.check":                         "ResolveShared asks the gate of the request first",
 	"folder chat/place.go:place.folderAt":                      "ResolveShared asks the gate of the request first",
+	"folder chat/place.go:place.removeEmpty":                   "ResolveShared asks the gate of the request first",
 	"folder chat/place.go:place.images":                        "asks mainGate first",
 	"folder chat/place.go:place.lockKey":                       "ResolveShared asks the gate of the request first",
 	"folder chat/place.go:place.read":                          "ResolveShared asks the gate of the request first",

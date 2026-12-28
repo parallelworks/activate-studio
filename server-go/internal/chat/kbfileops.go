@@ -262,10 +262,14 @@ func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx Tool
 	} else if sk := noneThere(p, paths); sk != nil {
 		o = &kb.Outcome{Moved: []kb.Moved{}, Skipped: sk}
 	} else {
-		if err := m.ensureFolder(r, dest); err != nil {
+		undo, err := p.mkdirsUndo(dest)
+		if err != nil {
 			return nil, err
 		}
 		mv, err := files.Move(r.Context(), paths, dest, nil)
+		if err != nil || len(mv.Moved) == 0 {
+			undo()
+		}
 		if err != nil {
 			return &Outcome{Result: "Could not move: " + err.Error(), Summary: "error", Failed: true}, nil
 		}
@@ -359,10 +363,14 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 	}
 	o := &kb.Outcome{Moved: []kb.Moved{}, Skipped: noneThere(p, paths)}
 	if o.Skipped == nil {
-		if err := m.ensureFolder(r, dest); err != nil {
+		undo, err := p.mkdirsUndo(dest)
+		if err != nil {
 			return nil, err
 		}
-		if o, err = kb.Default.Files.Copy(r.Context(), paths, dest, nil); err != nil {
+		if o, err = kb.Default.Files.Copy(r.Context(), paths, dest, nil); err != nil || len(o.Moved) == 0 {
+			undo()
+		}
+		if err != nil {
 			return &Outcome{Result: "Could not copy: " + err.Error(), Summary: "error", Failed: true}, nil
 		}
 	}

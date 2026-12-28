@@ -20,10 +20,23 @@ export async function okJSON<T = unknown>(r: Response): Promise<T> {
 /** How the server begins a write a bucket refused (internal/libapi). */
 export const BUCKET_REFUSED = 'The bucket refused this change'
 
+/** How the server begins its refusal of a change to a library of a folder
+ *  on this computer whose folder is not there (internal/libraries
+ *  FolderGone). */
+export const FOLDER_GONE = 'Its folder is not there now'
+
 /** A bucket that refused a write leaves its library read only: the
- *  libraries are read again, so its controls grey out at once. */
+ *  libraries are read again, so its controls grey out at once. So does a
+ *  library whose folder went away since the page read them (a 409 on
+ *  Rebuild or Access): every list of them, its card's included, reads its
+ *  own again (libraryWatch.ts LIBRARIES_CHANGED_EVENT). */
 export function noticeRefusal(status: number, message: string | undefined): void {
-  if (status === 403 && message?.startsWith(BUCKET_REFUSED) && typeof window !== 'undefined') window.dispatchEvent(new Event('ade:config-changed'))
+  if (typeof window === 'undefined') return
+  if (status === 403 && message?.startsWith(BUCKET_REFUSED)) window.dispatchEvent(new Event('ade:config-changed'))
+  if (status === 409 && message?.startsWith(FOLDER_GONE)) {
+    window.dispatchEvent(new Event('ade:config-changed'))
+    window.dispatchEvent(new Event('studio:libraries-changed'))
+  }
 }
 
 /** A mounted library, as the server describes it. Paths stay on the server. */
@@ -1418,6 +1431,7 @@ export const api = {
   setLibraryWrite: async (id: string, write: boolean) => {
     const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/write`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ write }) })
     const data = await res.json().catch(() => ({}))
+    noticeRefusal(res.status, (data as { error?: string }).error)
     if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status}`)
     return data as { library: SettingsLibrary }
   },
