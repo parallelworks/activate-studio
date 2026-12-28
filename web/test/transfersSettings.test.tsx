@@ -184,6 +184,28 @@ describe('Settings, Transfers', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
+  // Text the number field can't read ("12,5" in English) stays in the box,
+  // marked invalid: Save saves nothing and says so, never 12 (read before
+  // the comma) or the default of 4.
+  it('Files at once keeps text it can\'t read, and Save waits for it', async () => {
+    serve()
+    render(<TransfersSettingsSection />)
+    await screen.findByRole('table', { name: 'Saved locations' })
+    const box = screen.getByRole('textbox', { name: 'Files at once' })
+    fireEvent.change(box, { target: { value: '8' } })
+    fireEvent.blur(box)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved()).toHaveLength(1))
+    expect(saved()[0].defaults.parallel).toBe(8)
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box, { target: { value: text } })
+    fireEvent.blur(box)
+    expect(box).toHaveValue('12,5')
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Files at once is not a number as typed, so nothing was saved.')).toBeInTheDocument()
+    expect(saved()).toHaveLength(1)
+  })
+
   it('keeps a long folder path inside the section, whole in its title, with Remove beside it', async () => {
     const long = `/home/user/${'very-long-folder-name-'.repeat(8)}end`
     const st = mockSettings()

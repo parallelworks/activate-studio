@@ -38,6 +38,7 @@ import { SidebarSwitches, THEME_OPTIONS, saveThemeChoice } from './SetupWizard'
 import { bannerInk } from '../components/ClassificationBanner'
 import { leavePage } from '../unsaved'
 import { useStudioAddress } from '../studioAddress'
+import { unreadableLine, useUnreadableNumbers } from '../numberEntry'
 import { AddressCopy, CommandCopy } from '../components/StudioAddress'
 
 interface Effective {
@@ -343,6 +344,9 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const cfg = useAppConfig()
   const main = libraryNames(cfg).main
   const [form, setForm] = useState<Effective | null>(null)
+  // Number fields holding text they can't read: kept as typed and marked,
+  // and Save settings waits for them (numberEntry.ts).
+  const unreadable = useUnreadableNumbers()
   // Whether piko is offered for this computer: its section shows then.
   const pikoOffer = usePikoOffer()
   // The Studio's address for other programs (studioAddress.ts): in the
@@ -506,6 +510,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   // what the wizard changed.
   const loadForm = () => {
     setTheme(null)
+    unreadable.clear()
     fetch('/api/settings').then(r => r.json())
       .then(d => { setSavedUrsa(d.effective.ursaPreview ? d.effective.ursaDashboard ?? '' : null); return d })
       .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedEmbedPreview(!!d.effective.embedEndpointPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setUnreadNote(d.unread || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
@@ -598,6 +603,13 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   }
   const save = async (where: string, reload = true) => {
     if (!form) return
+    // A number field holding text it can't read: nothing is saved, and the
+    // line says which.
+    if (unreadable.names.size) {
+      setSavedAt(where)
+      setNote(unreadableLine(unreadable.names))
+      return
+    }
     // The reload after it takes the page away: text not saved in the
     // Library is asked about first, and keeping it saves nothing.
     if (reload && !(await leavePage())) return
@@ -971,8 +983,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   </IndexGroup>
                   <IndexGroup title="Sync and history" help="How often the background sync looks for changes, and how often the corpus history records a point.">
                     <Field label="Background sync interval (seconds, 0 pauses)">
-                      <NumberInput min={0} max={86400} value={form.sweepIntervalSec}
-                        onValueChange={v => setForm({ ...form, sweepIntervalSec: v ?? 0 })} />
+                      <NumberInput min={0} max={86400}
+                        {...unreadable.field('Background sync interval', form.sweepIntervalSec, n => setForm({ ...form, sweepIntervalSec: n ?? 0 }))} />
                     </Field>
                     <Field label="Corpus history snapshot (seconds between points)"
                       description={<>
@@ -980,8 +992,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                         every index pass, which is a churn log on a busy corpus. Days with no change are recorded as a
                         check either way.
                       </>}>
-                      <NumberInput min={0} max={2592000} step={3600} value={form.historyIntervalSec}
-                        onValueChange={v => setForm({ ...form, historyIntervalSec: v ?? 0 })} />
+                      <NumberInput min={0} max={2592000} step={3600}
+                        {...unreadable.field('Corpus history snapshot', form.historyIntervalSec, n => setForm({ ...form, historyIntervalSec: n ?? 0 }))} />
                     </Field>
                   </IndexGroup>
                   </div>
@@ -1039,8 +1051,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <div className="settings-grid">
                 <Field label="Most tool rounds per reply"
                   description="Each round is one model call and the tools it asks for. At the limit the assistant answers from what it has and says it stopped.">
-                  <NumberInput min={5} max={200} value={form.maxToolRounds}
-                    onValueChange={v => setForm({ ...form, maxToolRounds: v ?? 0 })} />
+                  <NumberInput min={5} max={200}
+                    {...unreadable.field('Most tool rounds per reply', form.maxToolRounds, n => setForm({ ...form, maxToolRounds: n ?? 0 }))} />
                 </Field>
               </div>
               </Locked>
@@ -1299,8 +1311,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   />
                 </Field>
                 <Field label="Retrieved context blocks (top K)">
-                  <NumberInput min={1} max={20} value={form.ragTopK}
-                    onValueChange={v => setForm({ ...form, ragTopK: v ?? 0 })} />
+                  <NumberInput min={1} max={20}
+                    {...unreadable.field('Retrieved context blocks', form.ragTopK, n => setForm({ ...form, ragTopK: n ?? 0 }))} />
                 </Field>
               </div>
               <label className="key-persist">

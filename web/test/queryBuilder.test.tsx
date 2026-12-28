@@ -68,6 +68,25 @@ describe('the Query builder', () => {
     expect(await screen.findByText('reports/q1.pdf')).toBeInTheDocument()
   })
 
+  // Text the Limit field can't read ("12,5" in English) stays in it, marked
+  // invalid, and the query waits: never run with 12, read before the comma.
+  it('a Limit it can\'t read keeps its text, and the query waits for a number', async () => {
+    render(<QueryView onOpen={() => {}} />)
+    const box = screen.getByRole('textbox', { name: 'Limit' })
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box, { target: { value: text } })
+    fireEvent.blur(box)
+    expect(box).toHaveValue('12,5')
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
+    expect(await screen.findByText('Limit is not a number as typed, so the query did not run.')).toBeInTheDocument()
+    expect(runs).toHaveLength(0)
+    fireEvent.change(box, { target: { value: '25' } })
+    fireEvent.blur(box)
+    fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
+    await waitFor(() => expect(runs).toHaveLength(1))
+    expect(runs[0].builder.limit).toBe(25)
+  })
+
   it('rows match all by default, or any; empty rows are left out; a row can be removed', async () => {
     render(<QueryView onOpen={() => {}} />)
     fireEvent.change(values()[0], { target: { value: 'report' } })
