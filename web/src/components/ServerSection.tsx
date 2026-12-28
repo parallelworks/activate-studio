@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Callout, type CalloutTone, CopyButton, Loader, NumberInput } from '@parallelworks/ui'
 import { followStudioToPort } from '../nativeShell'
-import { studioAddress } from '../studioAddress'
+import { useStudioAddress } from '../studioAddress'
 import { leavePage, unsavedPath } from '../unsaved'
 import { errText, json, post, type SetupStatus } from './PrimaryFolder'
+import { AddressCopy } from './StudioAddress'
 
 /**
  * Settings, General, Server: the port the Studio listens on, which its MCP
@@ -67,8 +68,7 @@ export function ServerSection({ pollMs = 1000, stillHereMs = 3000, navigate = (u
   const running = status?.port ?? (Number(location.port) || null)
   // In the app's window, the Studio's own port, which stays; the window's
   // own port can change from one start to the next.
-  const own = studioAddress(status ? status.port ?? null : undefined)
-  const mcp = own && `${own}/api/mcp`
+  const own = useStudioAddress(status?.port)
 
   /** To the new address, asked first where text is not saved. */
   const goTo = async (to: number) => {
@@ -154,13 +154,13 @@ export function ServerSection({ pollMs = 1000, stillHereMs = 3000, navigate = (u
         </p>
       )}
       {note && <Callout tone={note.tone} live>{note.text}</Callout>}
-      {mcp && <>
-        <p className="field-label">MCP endpoint</p>
-        <p className="muted view-sub">
-          <code>{mcp}</code><CopyButton text={mcp} label="MCP address" /> Settings, External access has the commands that
-          connect a client to it.
-        </p>
-      </>}
+      <p className="field-label">MCP endpoint</p>
+      <p className="muted view-sub">
+        {own === null
+          ? <>The Studio&apos;s port is not known now, so its MCP endpoint, <code>/api/mcp</code> on that port, is not shown.</>
+          : <><AddressCopy base={own} path="/api/mcp" label="MCP address" /> Settings, External access has the commands that
+            connect a client to it.</>}
+      </p>
       {status?.macApp && <Uninstall app={status.macApp} />}
     </div>
   )

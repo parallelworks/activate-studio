@@ -38,6 +38,7 @@ import { SidebarSwitches, THEME_OPTIONS, saveThemeChoice } from './SetupWizard'
 import { bannerInk } from '../components/ClassificationBanner'
 import { leavePage } from '../unsaved'
 import { useStudioAddress } from '../studioAddress'
+import { AddressCopy, CommandCopy } from '../components/StudioAddress'
 
 interface Effective {
   appName: string
@@ -345,8 +346,9 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   // Whether piko is offered for this computer: its section shows then.
   const pikoOffer = usePikoOffer()
   // The Studio's address for other programs (studioAddress.ts): in the
-  // app's window its own port, which the page waits for.
-  const studio = useStudioAddress()
+  // app's window its own port, never the window's. Only the lines that
+  // show it wait for it.
+  const ownAddress = useStudioAddress()
   // The GUFI preview as saved: its library list shows only once it is on.
   const [savedExtdb, setSavedExtdb] = useState(false)
   const [savedEmbedPreview, setSavedEmbedPreview] = useState(false)
@@ -629,7 +631,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
     }
   }
 
-  if (!form || studio === null) return (
+  if (!form) return (
     <div className="settings-view">
       <div className="card settings-card">
         {note ? <Callout tone="error">{note}</Callout> : <p className="muted pad"><Loader inline size={16} label="Loading…" /></p>}
@@ -641,7 +643,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
 
   const sections = settingsSections({ authEnabled: !!me?.authEnabled, platform: !!cfg.platform, single: !!me?.single, aiEnabled, transfers: hasTransfers, piko: !!pikoOffer && ['missing', 'endpoint', 'no-model', 'ready'].includes(pikoOffer.state) })
 
-  const mcpJson = JSON.stringify({ mcpServers: { 'studio-kb': { type: 'http', url: `${studio}/api/mcp`, ...(me?.authEnabled ? { headers: { Authorization: 'Bearer <platform token>' } } : {}) } } }, null, 2)
+  const mcpJson = (base: string) => JSON.stringify({ mcpServers: { 'studio-kb': { type: 'http', url: `${base}/api/mcp`, ...(me?.authEnabled ? { headers: { Authorization: 'Bearer <platform token>' } } : {}) } } }, null, 2)
   // Each row reports its own save; the others wait while one runs.
   const saveRow = (where: string, reload = true) => {
     const mine = savedAt === where
@@ -1142,7 +1144,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               )}
               <div className="tool-group">Knowledge tools over MCP (your model, our tools)</div>
               <p className="muted view-sub">
-                <code>{studio}/api/mcp</code><CopyButton text={`${studio}/api/mcp`} label="MCP address" /> serves
+                <AddressCopy base={ownAddress} path="/api/mcp" label="MCP address" /> serves
                 this knowledge base over the Model Context Protocol: the client brings its own model and calls the corpus tools
                 directly (search, read, list, query, labels, docs). Read-only; adding material, labels, and platform actions stay
                 with {aiEnabled ? 'this assistant' : 'the Studio'}. {me?.authEnabled
@@ -1154,9 +1156,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 <span>Serve MCP at /api/mcp.{aiEnabled && ' Individual tools can be disabled under Assistant tools.'}</span>
               </div>
               <p className="field-label">piko</p>
-              <CopyCodeBlock className="mcp-snippet" text={`pw code mcp add --transport http studio-kb ${studio}/api/mcp`} label="piko command">
-                pw code mcp add --transport http studio-kb {studio}/api/mcp
-              </CopyCodeBlock>
+              <CommandCopy className="mcp-snippet" base={ownAddress} text={b => `pw code mcp add --transport http studio-kb ${b}/api/mcp`} label="piko command" />
               <p className="muted key-note">piko signs its platform requests with your existing CLI login, so no token goes in the command.</p>
               {aiEnabled && <>
               {/* pw code needs ACTIVATE: a Studio run on its own answers with the
@@ -1255,7 +1255,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               </>}
 
               <p className="field-label">Other MCP clients (settings JSON)</p>
-              <CopyCodeBlock className="mcp-snippet" text={mcpJson} label="MCP settings">{mcpJson}</CopyCodeBlock>
+              <CommandCopy className="mcp-snippet" base={ownAddress} text={mcpJson} label="MCP settings" />
               {saveRow('mcp-clients', false)}
 
               {aiEnabled && <>
@@ -1274,7 +1274,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               {form.ragProxyEnabled && (<>
               <p className="muted view-sub">
                 The endpoint at{' '}
-                <code>{studio}/v1</code><CopyButton text={`${studio}/v1`} label="endpoint address" /> lets
+                <AddressCopy base={ownAddress} path="/v1" label="endpoint address" /> lets
                 any OpenAI-speaking client (piko, SDKs, other agents) use the knowledge base as a grounded model.
                 Callers authenticate with their own gateway API key as the bearer token; the endpoint holds no credentials of its own.
               </p>

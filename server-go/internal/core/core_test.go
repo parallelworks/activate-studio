@@ -375,6 +375,22 @@ func TestSettingsValidation(t *testing.T) {
 	}
 }
 
+// /api/config gives the port the Studio listens on where no one signs in,
+// which Settings offers in the desktop app's window in place of the
+// window's own; with sign-in it gives none.
+func TestConfigPort(t *testing.T) {
+	c := newEnv(t, map[string]string{"PORT": "5970"}).do("GET", "/api/config", nil)
+	if c.status != 200 || c.body["port"] != float64(5970) {
+		t.Fatalf("sign-in off: %s", c.raw)
+	}
+	e := newEnv(t, map[string]string{"PORT": "5970", "AUTH_JWKS_URL": "http://127.0.0.1:9/keys"})
+	if c = e.do("GET", "/api/config", nil); c.status != 200 {
+		t.Fatalf("sign-in on: %s", c.raw)
+	} else if _, ok := c.body["port"]; ok {
+		t.Fatalf("sign-in on gives a port: %s", c.raw)
+	}
+}
+
 func TestConfigAndManifest(t *testing.T) {
 	e := newEnv(t, nil)
 	c := e.do("GET", "/api/config", nil)
