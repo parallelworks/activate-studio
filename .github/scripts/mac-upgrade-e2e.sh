@@ -69,14 +69,16 @@ open "$DEST" &
 v="$(wait_server)" || fail "the server of $FROM did not answer"
 log "the server answers: $v"
 
-# 2. A folder with the shapes the Studio meets, and a library of it at each depth.
-SRC="$HOME/e2e-docs"
-python3 "$HERE/mac-upgrade-e2e.py" corpus "$SRC" || fail "could not make the corpus"
+# 2. A folder with the shapes the Studio meets, and a library of it at each
+# depth. Each library has its own copy: of libraries that share a folder, a
+# search across them lists each file once.
 curl -fsS -X POST "$API/api/setup/complete" -H 'content-type: application/json' -d '{}' >/dev/null || true
 for spec in "names:names" "text:text" "meaning:meaning-documents"; do
   id="${spec%%:*}"; depth="${spec##*:}"
+  src="$HOME/e2e-$id/e2e-docs"
+  python3 "$HERE/mac-upgrade-e2e.py" corpus "$src" || fail "could not make the corpus"
   out="$(curl -sS -X POST "$API/api/libraries/build" -H 'content-type: application/json' \
-    -d "{\"sourceRoot\":\"$SRC\",\"label\":\"$id\",\"id\":\"e2e-$id\",\"depth\":\"$depth\"}")"
+    -d "{\"sourceRoot\":\"$src\",\"label\":\"$id\",\"id\":\"e2e-$id\",\"depth\":\"$depth\"}")"
   case "$out" in *'"library"'*) log "building e2e-$id at depth $depth" ;; *) fail "the build of e2e-$id did not start: $out" ;; esac
 done
 python3 "$HERE/mac-upgrade-e2e.py" wait "$API" 900 || fail "the libraries did not finish building under $FROM"
