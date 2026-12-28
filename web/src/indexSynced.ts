@@ -19,6 +19,8 @@ export function indexSynced(): void {
   if (typeof window === 'undefined' || pending) return
   pending = setTimeout(() => {
     pending = null
+    // A test's page can be gone by now.
+    if (typeof window === 'undefined') return
     window.dispatchEvent(new Event(INDEX_SYNCED_EVENT))
   }, GATHER_MS)
 }
