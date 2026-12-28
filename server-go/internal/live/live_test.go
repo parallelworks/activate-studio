@@ -529,3 +529,71 @@ func TestAPokeForAPersonReadsTheirPathAtOnce(t *testing.T) {
 		t.Fatalf("poked for nobody: %v", f)
 	}
 }
+
+// A page reads a path itself as it loads, then opens its socket and
+// follows the path there, due a period after its own read. A poke made in
+// between, which no socket followed, has the path read at once as it is
+// followed; one made before the page's read, or for another person, does
+// not, and neither does a path not poked.
+func TestAPathPokedBeforeItIsFollowedIsReadAtOnce(t *testing.T) {
+	st, s, base := start(t)
+	names := "/api/chat/pwcode/names"
+	stat := "/api/kb/stat?path=a.md&library=kb"
+	st.set(names, `{"turned":0}`)
+	st.set("/api/kb/stat", `{"size":1}`)
+	ada, err := dial(t, base, "/api/live", "ada", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The page read both a second ago; then a look moved a chat, and a
+	// library's file was written.
+	st.set(names, `{"turned":1}`)
+	st.set("/api/kb/stat", `{"size":2}`)
+	s.PokeFor("ada", names)
+	s.Poke()
+	began := time.Now()
+	say(t, ada, want(map[string][2]int64{names: {30_000, 29_000}, stat: {30_000, 29_000}}))
+	for seen := map[any]bool{}; len(seen) < 2; {
+		f := next(t, ada)
+		seen[f["path"]] = true
+	}
+	if took := time.Since(began); took > 2*time.Second {
+		t.Fatalf("read after %v", took)
+	}
+
+	// Another person's page, and a page whose own read came after the
+	// poke, follow it at their pace.
+	bob, err := dial(t, base, "/api/live", "bob", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.PokeFor("ada", names)
+	say(t, bob, want(map[string][2]int64{names: {30_000, 29_000}}))
+	quiet(t, bob)
+	eve, err := dial(t, base, "/api/live", "eve", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	for k := range s.poked {
+		s.poked[k] = time.Now().Add(-10 * time.Second)
+	}
+	s.mu.Unlock()
+	say(t, eve, want(map[string][2]int64{names: {30_000, 25_000}, stat: {30_000, 25_000}}))
+	quiet(t, eve)
+}
+
+// quiet: no reading comes on ws for a second and a half.
+func quiet(t *testing.T, ws *websocket.Conn) {
+	t.Helper()
+	_ = ws.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+	for {
+		var m map[string]any
+		if err := websocket.JSON.Receive(ws, &m); err != nil {
+			return
+		}
+		if m["path"] != nil {
+			t.Fatalf("read at once: %v", m)
+		}
+	}
+}

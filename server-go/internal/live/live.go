@@ -70,6 +70,10 @@ const (
 	// Reads that say nothing new within this of one another are one frame.
 	sameFor = time.Second
 	maxBody = 16 << 20
+	// pokeSlack is how much before a page says it read a path a poke still
+	// has the path read at once as the page follows it: the read's way to
+	// the page and back.
+	pokeSlack = 2 * time.Second
 )
 
 // Service holds the open sockets.
@@ -84,6 +88,8 @@ type Service struct {
 	beat, life time.Duration
 	// listEvery is how often a listing feed reads.
 	listEvery time.Duration
+	// poked is when each poke was last made (poke).
+	poked map[pokeKey]time.Time
 
 	mu    sync.Mutex
 	conns map[string]map[*conn]bool
@@ -108,19 +114,61 @@ func (s *Service) Routes(mux *http.ServeMux) {
 // files (a file's size and time, a folder's listing): one may have
 // changed (mainlib.Touch). A path read within the last second is read
 // when the second is over, so a burst of writes is a read or two.
-func (s *Service) Poke() {
+func (s *Service) Poke() { s.poke(pokeKey{path: "/api/kb/", prefix: true}) }
+
+// PokeFor reads path again at once on the sockets of the person signed in
+// as username, every socket where username is "" (a Studio of one): what
+// it answers for them changed (chat.SetTurned). A path read within the last
+// second is read when the second is over.
+func (s *Service) PokeFor(username, path string) { s.poke(pokeKey{name: username, path: path}) }
+
+// pokeKey is what a poke reads again: path (every path under it, with
+// prefix; else it with any query) on the sockets of the person signed in as
+// name, every socket for "".
+type pokeKey struct {
+	name, path string
+	prefix     bool
+}
+
+func (k pokeKey) reads(name, p string) bool {
+	if k.name != "" && k.name != name {
+		return false
+	}
+	if k.prefix {
+		return strings.HasPrefix(p, k.path)
+	}
+	return p == k.path || strings.HasPrefix(p, k.path+"?")
+}
+
+// poke reads what k names again on the sockets that follow it, and keeps
+// when: a page that reads a path by itself first (as it loads, before its
+// socket is open) and follows it on the socket after, has it read at once
+// where it was poked since that read (want), which no socket followed then.
+func (s *Service) poke(k pokeKey) {
+	now := time.Now()
 	s.mu.Lock()
-	var all []*conn
+	if s.poked == nil {
+		s.poked = map[pokeKey]time.Time{}
+	}
+	for old, at := range s.poked {
+		if now.Sub(at) > maxEvery {
+			delete(s.poked, old)
+		}
+	}
+	s.poked[k] = now
+	var them []*conn
 	for _, cs := range s.conns {
 		for c := range cs {
-			all = append(all, c)
+			if k.name == "" || c.name == k.name {
+				them = append(them, c)
+			}
 		}
 	}
 	s.mu.Unlock()
-	for _, c := range all {
+	for _, c := range them {
 		c.fmu.Lock()
 		for p, f := range c.follow {
-			if strings.HasPrefix(p, "/api/kb/") {
+			if k.reads(c.name, p) {
 				select {
 				case f.poke <- struct{}{}:
 				default:
@@ -131,33 +179,16 @@ func (s *Service) Poke() {
 	}
 }
 
-// PokeFor reads path again at once on the sockets of the person signed in
-// as username, every socket where username is "" (a Studio of one): what
-// it answers for them changed (chat.SetTurned). A path read within the last
-// second is read when the second is over.
-func (s *Service) PokeFor(username, path string) {
+// pokedSince is whether path p was poked for name since at.
+func (s *Service) pokedSince(name, p string, at time.Time) bool {
 	s.mu.Lock()
-	var them []*conn
-	for _, cs := range s.conns {
-		for c := range cs {
-			if username == "" || c.name == username {
-				them = append(them, c)
-			}
+	defer s.mu.Unlock()
+	for k, when := range s.poked {
+		if when.After(at) && k.reads(name, p) {
+			return true
 		}
 	}
-	s.mu.Unlock()
-	for _, c := range them {
-		c.fmu.Lock()
-		for p, f := range c.follow {
-			if p == path || strings.HasPrefix(p, path+"?") {
-				select {
-				case f.poke <- struct{}{}:
-				default:
-				}
-			}
-		}
-		c.fmu.Unlock()
-	}
+	return false
 }
 
 // Drop closes a person's sockets: their cookies changed (a sign-in, a key),
@@ -580,6 +611,12 @@ func (c *conn) want(m map[string][2]int64) {
 		path := allowed(p)
 		if path == "" || len(c.follow) >= maxPaths {
 			continue
+		}
+		// The page read it itself every-first ago (or never): poked since,
+		// it is read now. Checked under fmu, as poke reads follow under it
+		// after it keeps its time: a poke is seen one way or the other.
+		if first > 0 && c.s.pokedSince(c.name, p, time.Now().Add(first-every-pokeSlack)) {
+			first = 0
 		}
 		ctx, stop := context.WithCancel(c.ctx)
 		f := &followed{path: p, every: every, stop: stop, pace: make(chan time.Duration, 1), now: make(chan int64, 16), poke: make(chan struct{}, 1)}
