@@ -55,6 +55,10 @@ NAME=build_app
 . "$HERE/../common/download.sh"
 # shellcheck source=../common/pins.sh
 . "$HERE/../common/pins.sh"
+# copy_license, and a gcc_licenses that copies the texts in the repository;
+# it replaces lib.sh's.
+# shellcheck source=../common/license_texts.sh
+. "$HERE/../common/license_texts.sh"
 OUT_DIR="${OUT_DIR:-$HERE/out}"
 CACHE_DIR="${CACHE_DIR:-$HERE/.cache}"
 APP_NAME="ACTIVATE Studio"
@@ -200,30 +204,16 @@ PY
   fi
 }
 
-# copy_license SRC DST SHA256: a license text from deploy/windows/licenses,
-# checked against its pin. The texts are in the repository because the FSF's
-# site is not reachable from GitHub's Windows runners (www.gnu.org timed out
-# every attempt on 2026-12-10), and they are static.
-copy_license() {
-  local src="$1" dst="$2" sum="$3" got
-  [ -f "$src" ] || die "$src is missing"
-  got="$(sha256_of "$src")"
-  [ "$got" = "$sum" ] || die "$src has SHA-256 $got, expected $sum"
-  cp "$src" "$dst"
-}
-
 echo "GUFI${GUFI_DIR:+ from $GUFI_DIR}${GUFI_ZIP:+ from $GUFI_ZIP}..."
 unpack_into "$APP/gufi" "$GUFI_DIR" "${GUFI_ZIP:-}" gufi
 for f in bin/gufi_query.exe bin/gufi_dir2index.exe bin/gufi_sqlite3.exe bin/cygwin1.dll bin/getfattr.exe bin/setfattr.exe; do
   [ -f "$APP/gufi/$f" ] || die "GUFI has no $f; it is not what deploy/windows/build_gufi.sh makes"
 done
 mkdir -p "$APP/gufi/licenses"
-fetch "https://raw.githubusercontent.com/mar-file-system/GUFI/$GUFI_COMMIT/LICENSE.txt" \
-  "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$GUFI_LICENSE_SHA256"
-cp "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$APP/gufi/licenses/GUFI-LICENSE.txt"
+copy_license "$LICENSES/GUFI-LICENSE.txt" "$APP/gufi/licenses/GUFI-LICENSE.txt" "$GUFI_LICENSE_SHA256"
 gcc_licenses "$APP/gufi/licenses" gcc
-copy_license "$HERE/licenses/lgpl-3.0.txt" "$APP/gufi/licenses/cygwin-LGPL-3.0.txt" "$LGPL3_SHA256"
-copy_license "$HERE/licenses/lgpl-2.1.txt" "$APP/gufi/licenses/attr-LGPL-2.1.txt" "$LGPL21_SHA256"
+copy_license "$LICENSES/lgpl-3.0.txt" "$APP/gufi/licenses/cygwin-LGPL-3.0.txt" "$LGPL3_SHA256"
+copy_license "$LICENSES/lgpl-2.1.txt" "$APP/gufi/licenses/attr-LGPL-2.1.txt" "$LGPL21_SHA256"
 cat >"$APP/gufi/README.txt" <<README
 GUFI, the Grand Unified File Index (Los Alamos National Laboratory)
 https://github.com/mar-file-system/GUFI, commit $GUFI_COMMIT
@@ -255,7 +245,7 @@ if [ -n "$OCR_DIR" ] || [ -n "${OCR_ZIP:-}" ]; then
   # package of the upstream sources, and the package's license text is not on
   # the build computer, so the full Apache text goes in.
   mkdir -p "$APP/ocr/licenses"
-  copy_license "$HERE/licenses/apache-2.0.txt" "$APP/ocr/licenses/tesseract-Apache-2.0.txt" "$APACHE2_SHA256"
+  copy_license "$LICENSES/apache-2.0.txt" "$APP/ocr/licenses/tesseract-Apache-2.0.txt" "$APACHE2_SHA256"
   cat >"$APP/ocr/README.txt" <<OCRREADME
 tesseract for native Windows, from MSYS2's tesseract-ocr package (CLANG64
 for x64, CLANGARM64 for ARM64; deploy/windows/build_ocr.sh), with English

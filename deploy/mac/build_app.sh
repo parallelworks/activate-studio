@@ -75,6 +75,9 @@ NAME=build_app
 # shellcheck source=../common/download.sh
 . "$HERE/../common/download.sh"
 . "$HERE/../common/pins.sh"
+# copy_license, and the license texts kept in the repository.
+# shellcheck source=../common/license_texts.sh
+. "$HERE/../common/license_texts.sh"
 NODE_SHA256=751fdf7439f115d87ee2a8f3f18c065b6151852068e3e666ac60ac2996f75ac9
 PY_SHA256=9866e11cf2ae9caa1e671383786f248859a52dd8bfb702fb4c0dc2c65f1d36de
 GUFI_PKG_URL=https://github.com/mar-file-system/GUFI/releases/download/0.8.1/gufi-0.8.1.macOS.arm64.pkg
@@ -343,9 +346,7 @@ else
   chmod 755 "$G/lib/libomp.dylib" "$G/lib/libpcre2-8.0.dylib"
   cp "$WORK/libomp/$LIBOMP_VERSION/LICENSE.TXT" "$G/licenses/libomp-LICENSE.txt"
   cp "$WORK/pcre2/$PCRE2_VERSION/LICENCE.md" "$G/licenses/pcre2-LICENCE.md"
-  fetch "https://raw.githubusercontent.com/mar-file-system/GUFI/$GUFI_COMMIT/LICENSE.txt" \
-    "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$GUFI_LICENSE_SHA256"
-  cp "$CACHE_DIR/GUFI-LICENSE-$GUFI_COMMIT.txt" "$G/licenses/GUFI-LICENSE.txt"
+  copy_license "$LICENSES/GUFI-LICENSE.txt" "$G/licenses/GUFI-LICENSE.txt" "$GUFI_LICENSE_SHA256"
   CHANGED="$(python3 "$HERE/macho_relink.py" "$G" | wc -l)"
   echo "  relinked $((CHANGED)) files to load their libraries from the app (macho_relink.py)"
   cat >"$G/README.txt" <<README
