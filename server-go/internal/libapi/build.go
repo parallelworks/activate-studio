@@ -1188,7 +1188,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		// A copy library's folder is brought in step with its location first.
 		if d.CopyOf != nil {
 			progress("Copying from "+copyWhere(d.CopyOf), 0, nil)
-			if _, _, err := b.pull(b.ctx, id, true, progress); err != nil {
+			if _, _, err := b.pull(b.ctx, id, true, false, progress); err != nil {
 				return fmt.Errorf("copying from %s: %w", copyWhere(d.CopyOf), err)
 			}
 		}

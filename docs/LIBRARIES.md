@@ -1023,7 +1023,21 @@ again. What the last look found is kept in
 `INDEX_BASE/libraries/<id>/copy.json` and shown on the card: when it
 looked, what it last brought or removed with a link to that transfer, and
 why it failed. A location that is gone or cannot be reached leaves the
-copy and its index as they were and says why. The library shows as
+copy and its index as they were and says why.
+
+*A location folder with no files:* where the location's folder lists no
+file, a file manager's own and hidden ones aside, while the copy has
+some, a look sends and deletes nothing (`transfers.EmptySourceError`,
+`PullResult.SourceEmpty`): that is most likely a drive not connected at
+the location. `copyOf.sourceEmpty` and `copyOf.kept`, the files the copy
+keeps, say so, and the card says **Location folder empty**: "The folder
+at <location> has no files now, so the copy is kept as it was. If it is
+on a drive that is not connected, connect it, or press Update now to
+empty the copy." The next look with files there clears it. **Update now**
+on such a card asks first, with the number of files, and then posts
+`{ "empty": true }`, the only look that empties the copy; a timed look,
+Update now without it, and **Rebuild** keep it. A source that empties
+between a look's plan and its start keeps the copy too. The library shows as
 updating while a look that changes something runs, and cannot be removed
 then. **Remove** deletes the copy, its index and caches, and never touches
 the location.

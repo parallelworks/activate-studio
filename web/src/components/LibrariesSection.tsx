@@ -639,6 +639,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       const notes: ReactNode[] = [
         c.changedAt && c.transfer && <>last brought {c.files} {c.files === 1 ? 'file' : 'files'}{c.deleted ? ` and removed ${c.deleted}` : ''} <a href={transferHash(c.transfer)}>{when(c.changedAt)}</a></>,
         c.error && `the last look failed: ${c.error}`,
+        c.sourceEmpty && `The folder at ${from} has no files now, so the copy is kept as it was. If it is on a drive that is not connected, connect it, or press Update now to empty the copy.`,
         b.error,
       ].filter(Boolean)
       const looking = c.looking || !!c.running
@@ -662,6 +663,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
           : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
           : c.error || b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
+          : c.sourceEmpty ? { tone: 'warning', text: 'Location folder empty', facts, notes }
           : { tone: 'success', text: 'Ready', facts, notes },
         fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
@@ -670,7 +672,15 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
             <Button variant="secondary" size="sm" disabled={busyHere}
               onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)}>Rebuild</Button>
             <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
-              onClick={() => void act(l.id, async () => { await api.updateCopy(l.id); await loadLibs() }, `Looking for changes at ${from}.`)}>Update now</Button>
+              onClick={() => {
+                const run = (empty: boolean) => act(l.id, async () => { await api.updateCopy(l.id, empty); await loadLibs() }, `Looking for changes at ${from}.`)
+                // The location's folder has no files: emptying the copy is asked first.
+                if (c.sourceEmpty) void confirm({
+                  title: `Update ${l.label}?`, confirmLabel: 'Update now', destructive: true, onConfirm: () => run(true),
+                  description: `The folder at ${from} has no files now, so Update now deletes the copy's ${plural(c.kept ?? b.files ?? 0, 'file')} and empties the index of ${l.label}; if it is on a drive that is not connected, connect the drive instead.`,
+                })
+                else void run(false)
+              }}>Update now</Button>
           </>
         ),
         more: [removeEntry(l.label, busyHere, true, () => askRemove(l.label,

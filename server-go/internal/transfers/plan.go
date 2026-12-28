@@ -568,16 +568,20 @@ func (s *Service) planSync(ctx context.Context, p *planRec, all []item, srcDirOu
 // the destination; nobody needs a sync for that, since the files can be
 // deleted there. It is asked again when the plan starts (confirm), so a
 // source that went after the plan deletes nothing either. A copy library's
-// pull (into) is the Studio's own copy, which the next pull brings back,
-// and is not refused. had is how many files the destination has.
+// pull (into) gives EmptySourceError in its place, unless its Update was
+// asked to empty the copy (emptyAccepted). had is how many files the
+// destination has.
 func emptySource(p *planRec, all []item, had int) error {
-	if p.req.into != nil || len(p.deleteList) == 0 {
+	if len(p.deleteList) == 0 || (p.req.into != nil && p.req.emptyAccepted) {
 		return nil
 	}
 	for _, f := range all {
 		if !index.FinderFile(path.Base(f.Rel)) {
 			return nil
 		}
+	}
+	if p.req.into != nil {
+		return &EmptySourceError{Files: len(p.deleteList)}
 	}
 	source := p.src.Label
 	if it := p.items[0]; it != "" {
@@ -593,6 +597,18 @@ func emptySource(p *planRec, all []item, had int) error {
 	}
 	return apierr.New(400, "The source, %s, has no files, so this sync would delete %s at the destination. "+
 		"If it is on a drive that is not connected, connect the drive and plan again. To empty the destination, delete its files there.", source, deletes)
+}
+
+// EmptySourceError is a copy library's pull whose source has no files
+// while the copy has some: most likely a drive not connected at the
+// location. Pull sends and deletes nothing then (PullResult.SourceEmpty).
+type EmptySourceError struct {
+	// Files is how many files the pull would have deleted from the copy.
+	Files int
+}
+
+func (e *EmptySourceError) Error() string {
+	return fmt.Sprintf("the source has no files, so the copy's %s are kept", count(e.Files, "file", "files"))
 }
 
 // finish fills the numbers the page shows.

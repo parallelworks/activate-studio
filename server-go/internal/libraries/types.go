@@ -190,6 +190,10 @@ type CopyState struct {
 	Deleted   int     `json:"deleted"`
 	// Error is why the last look failed; nil when it did not.
 	Error *string `json:"error"`
+	// SourceEmpty: the last look found the location's folder with no files
+	// while the copy had Kept, and sent and deleted nothing.
+	SourceEmpty bool `json:"sourceEmpty,omitempty"`
+	Kept        int  `json:"kept,omitempty"`
 }
 
 // BucketOf is where a bucket library's listing comes from: an ACTIVATE

@@ -2,6 +2,7 @@ package transfers
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,18 +98,43 @@ func TestASyncFromAnEmptySourceDeletesNothing(t *testing.T) {
 	}
 }
 
-// A copy library's pull from an empty source still empties the copy: it
-// is the Studio's own, and the next pull brings it back.
-func TestAPullFromAnEmptySourceStillDeletes(t *testing.T) {
+// A copy library's pull from an empty source, most likely a drive not
+// connected at the location, sends and deletes nothing and says so, with
+// the files the copy keeps; a source with only a file manager's file is
+// empty too. Accepted (Update now, once asked), it empties the copy. A
+// source with a file deletes as before, and an empty copy has nothing to
+// keep.
+func TestAPullFromAnEmptySourceKeepsTheCopy(t *testing.T) {
 	r := newRig(t)
-	os.MkdirAll(filepath.Join(r.hostA, "share"), 0o755)
+	share := filepath.Join(r.hostA, "share")
+	write(t, filepath.Join(share, ".DS_Store"), "finder")
 	dir := filepath.Join(r.dir, "copy")
 	write(t, filepath.Join(dir, "a.txt"), "alpha")
-	res, err := r.s.Pull(context.Background(), single, PullRequest{Location: "saved:a", Path: "share", LibraryID: "share", Label: "Share", Dir: dir})
-	if err != nil || res.Deleted != 1 {
+	write(t, filepath.Join(dir, "sub", "b.txt"), "beta")
+	in := PullRequest{Location: "saved:a", Path: "share", LibraryID: "share", Label: "Share", Dir: dir}
+	res, err := r.s.Pull(context.Background(), single, in)
+	if err != nil || !res.SourceEmpty || res.Kept != 2 || res.Deleted != 0 || res.Transfer != "" {
 		t.Fatalf("pull %+v %v", res, err)
 	}
+	read(t, filepath.Join(dir, "a.txt"))
+	read(t, filepath.Join(dir, "sub", "b.txt"))
+	in.EmptyAccepted = true
+	if res, err = r.s.Pull(context.Background(), single, in); err != nil || res.SourceEmpty || res.Deleted != 2 {
+		t.Fatalf("accepted %+v %v", res, err)
+	}
 	gone(t, filepath.Join(dir, "a.txt"))
+	// Nothing in the copy: nothing to keep.
+	in.EmptyAccepted = false
+	if res, err = r.s.Pull(context.Background(), single, in); err != nil || res.SourceEmpty {
+		t.Fatalf("an empty copy %+v %v", res, err)
+	}
+	// A file at the source: the rest goes, as before.
+	write(t, filepath.Join(dir, "old.txt"), "old")
+	write(t, filepath.Join(share, "new.txt"), "new")
+	if res, err = r.s.Pull(context.Background(), single, in); err != nil || res.SourceEmpty || res.Deleted != 1 || res.Files != 1 {
+		t.Fatalf("a source with a file %+v %v", res, err)
+	}
+	gone(t, filepath.Join(dir, "old.txt"))
 }
 
 // The same refusal from a host reached over SFTP alone.
@@ -142,4 +168,27 @@ func TestASyncFromAnEmptySFTPFolderDeletesNothing(t *testing.T) {
 		t.Fatalf("with a file %+v", p)
 	}
 	read(t, filepath.Join(kb, "mirror", "b.txt"))
+}
+
+// A pull planned while the source had files and started after it went
+// deletes nothing: its start gives EmptySourceError, which Pull takes as
+// SourceEmpty.
+func TestAPullWhoseSourceWentBeforeItsStartKeepsTheCopy(t *testing.T) {
+	r := newRig(t)
+	share := filepath.Join(r.hostA, "share")
+	write(t, filepath.Join(share, "a.txt"), "alpha")
+	dir := filepath.Join(r.dir, "copy")
+	write(t, filepath.Join(dir, "a.txt"), "alpha")
+	write(t, filepath.Join(dir, "old.txt"), "old")
+	p, err := r.s.Plan(context.Background(), single, pullRequest(PullRequest{Location: "saved:a", Path: "share", LibraryID: "share", Label: "Share", Dir: dir}))
+	if err != nil || p.DeletesCount != 1 {
+		t.Fatalf("plan %+v %v", p, err)
+	}
+	os.Remove(filepath.Join(share, "a.txt"))
+	_, err = r.s.Start(context.Background(), single, p.ID, ByLibrary, "")
+	var ee *EmptySourceError
+	if !errors.As(err, &ee) || ee.Files != 2 {
+		t.Fatalf("start: %v", err)
+	}
+	read(t, filepath.Join(dir, "old.txt"))
 }
