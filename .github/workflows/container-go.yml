@@ -59,6 +59,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
 
       - name: download the release's Linux app
         env:
@@ -83,8 +93,8 @@ jobs:
           gh release download "v${SINGULARITY_VERSION}" \
             --repo sylabs/singularity --pattern "$deb" --dir "$RUNNER_TEMP"
           echo "${SINGULARITY_DEB_SHA256}  $RUNNER_TEMP/$deb" | sha256sum -c -
-          sudo apt-get update
-          sudo apt-get install -y "$RUNNER_TEMP/$deb"
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get update
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get install -y "$RUNNER_TEMP/$deb"
           singularity --version
 
       - name: build studio.sif
