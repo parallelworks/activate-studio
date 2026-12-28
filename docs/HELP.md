@@ -97,7 +97,11 @@ On macOS and Windows the Studio's server keeps running after you close the windo
 
 A save, rename, move, copy or delete under way when the server stops is finished first. One asked for after that is not done and says so, and the editor keeps your text. A copy cut off leaves nothing under its name.
 
-Stopping can take up to 30 seconds while the server finishes what it was saving. After 3 seconds, a Restart or Reopen shows what it is waiting for. On Linux, opening the app while its last window is still closing shows a small window that says the same, and the app opens once that window has closed.
+Stopping can take up to 30 seconds while the server finishes what it was saving.
+
+After 3 seconds, a Restart, a Reopen, or **Save and restart** with a new port shows what it is waiting for. On Linux, opening the app while its last window is still closing shows a small window that says the same, and the app opens once that window has closed.
+
+With text not saved in the Library's editor, anything that restarts the Studio or reloads its page, such as an update, a new port or a sign-in, asks **Save your changes?** first. Nothing starts until you save or discard, and **Keep editing** goes back to your text.
 
 On Windows, signing out or shutting down waits for that stop too, and Windows names ACTIVATE Studio as the app it waits for. Text you have not saved in the editor is named there; save it first, as it is not kept.
 
@@ -907,6 +911,7 @@ The terminal is a panel that opens over the foot of any page. Open it with the t
 
 - **+** opens a shell. The arrow beside it picks where: **This computer**, **Your workspace** on ACTIVATE, a library's folder, a host the Studio reaches over ssh, or a cluster that is up.
 - **piko**, on the same list, opens piko on this computer with its list of chats. A chat's **Open in the Studio's terminal** opens that chat in a tab named after it. When piko ends, the tab says so, with **Open piko again**; the chat goes on in the Studio.
+- piko's header names the ACTIVATE platform a chat on ACTIVATE runs on. Where piko runs on a saved key alone, it names the one the pw CLI is set to.
 - **Split** puts a second shell beside the first, **Maximize** fills the window, and **Hide terminal** puts it away. Each tab's **×** ends its shells.
 
 On a Studio people sign in to, **+** opens a shell on your own ACTIVATE workspace, as you, after your ACTIVATE sign-in. Shells on the Studio's own computer are not offered there, since they would run as the Studio's account. A cluster login always uses your own ACTIVATE sign-in.
@@ -933,6 +938,8 @@ Choose how you sign in:
 On a Studio several people use, every ACTIVATE part runs as you. Without your sign-in none runs.
 
 Signing in to the Studio itself tells it who you are; acting for you on the platform takes **Sign in with ACTIVATE**. Your name at the foot of the sidebar has **Sign out**, which ends your session here, not your organization's.
+
+On a Studio people sign in to, what you typed and did not send, the **Code** page's session groups and messages waiting for piko are kept for you alone on that browser; the next person there does not see them. They go after 30 days away from it. Choices such as the theme stay shared.
 <!-- ai -->
 ### Your own model endpoint
 
@@ -945,6 +952,8 @@ Signing in to the Studio itself tells it who you are; acting for you on the plat
 ### Where models come from
 
 **Settings**, **Model access** says where the assistant's models come from, with the models found or what failed; **Re-check** asks again. The assistant uses your endpoint while one is saved, then your ACTIVATE sign-in, then your ACTIVATE API key.
+
+A model whose provider refused a test request is marked **[unavailable]** in the picker, or **[locked]** where the provider says the key is locked, and a note in the chat says why. Unlock the key, or wait until the provider answers, then **Re-check**.
 
 Where piko runs for you here, a row lists the accounts it signs in with and how much of each one's limits is used.
 <!-- /ai -->
