@@ -131,6 +131,35 @@ func (s *Service) Poke() {
 	}
 }
 
+// PokeFor reads path again at once on the sockets of the person signed in
+// as username, every socket where username is "" (a Studio of one): what
+// it answers for them changed (chat.SetTurned). A path read within the last
+// second is read when the second is over.
+func (s *Service) PokeFor(username, path string) {
+	s.mu.Lock()
+	var them []*conn
+	for _, cs := range s.conns {
+		for c := range cs {
+			if username == "" || c.name == username {
+				them = append(them, c)
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range them {
+		c.fmu.Lock()
+		for p, f := range c.follow {
+			if p == path || strings.HasPrefix(p, path+"?") {
+				select {
+				case f.poke <- struct{}{}:
+				default:
+				}
+			}
+		}
+		c.fmu.Unlock()
+	}
+}
+
 // Drop closes a person's sockets: their cookies changed (a sign-in, a key),
 // and the page opens others with the new ones.
 func (s *Service) Drop(user string) {
@@ -170,6 +199,13 @@ func (s *Service) remove(c *conn) {
 func userID(r *http.Request) string {
 	if u := auth.UserOf(r); u != nil {
 		return u.ID
+	}
+	return ""
+}
+
+func username(r *http.Request) string {
+	if u := auth.UserOf(r); u != nil {
+		return u.Username
 	}
 	return ""
 }
@@ -315,6 +351,8 @@ type conn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	user   string
+	// name is the username of whom the socket is for, "" for nobody.
+	name string
 	// fmu guards follow, which Poke reads.
 	fmu    sync.Mutex
 	follow map[string]*followed
@@ -337,7 +375,7 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, fn func(c *conn))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.life)
 	defer cancel()
-	c := &conn{s: s, r: r, ctx: ctx, cancel: cancel, user: userID(r), follow: map[string]*followed{}}
+	c := &conn{s: s, r: r, ctx: ctx, cancel: cancel, user: userID(r), name: username(r), follow: map[string]*followed{}}
 	if !s.add(c) {
 		apierr.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "too many pages follow the Studio as you"})
 		return
