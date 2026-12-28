@@ -147,6 +147,13 @@ type pwState struct {
 	// lostRead is the chats' last turns the session was read for as the
 	// chat was opened, by chat and message (settleLostOnOpen).
 	lostRead map[string]bool
+	// looking is the chats whose session's end is being read for the
+	// list, and looked when each session was saved as it was last read
+	// (pwcodelook.go); turned counts, by whose pages show the chat, the
+	// chats' last turns such reads moved.
+	looking map[string]bool
+	looked  map[string]time.Time
+	turned  map[string]int
 }
 
 // following: the Studio still follows a turn in the conversation.

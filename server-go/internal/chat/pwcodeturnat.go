@@ -30,8 +30,8 @@ import (
 //
 // Only ever later than what the chat has, and never past now. piko's list
 // of sessions has no such time (its updatedAt is when the session was last
-// saved, a change of its settings included), so nothing more is read for
-// the list of chats.
+// saved, which need not be a turn): it only says which sessions
+// to look at for the list of chats (pwcodelook.go).
 
 // replaySlack is how much earlier than its message was seen a turn's end
 // may say it ended, a live one on a machine whose clock is behind, before
@@ -113,7 +113,7 @@ func (m *Module) keepTurnEnd(c *conversations.Conversation, d any) {
 		return
 	}
 	if at := lastTurnEnd(d); !at.IsZero() {
-		m.Conv.PikoTurnAt(c.ID, c.PWCode.Session, at)
+		m.pikoTurnAt(c.ID, c.PWCode.Session, at)
 	}
 }
 
@@ -148,7 +148,7 @@ func (m *Module) transcriptTurnEnd(c *conversations.Conversation) io.WriteCloser
 		}
 		for i := len(tail.History) - 1; i >= 0; i-- {
 			if h := tail.History[i]; h.Kind == "turn_end" && h.TurnEnd != nil && !h.TurnEnd.EndedAt.IsZero() {
-				m.Conv.PikoTurnAt(conv, session, h.TurnEnd.EndedAt)
+				m.pikoTurnAt(conv, session, h.TurnEnd.EndedAt)
 				return
 			}
 		}

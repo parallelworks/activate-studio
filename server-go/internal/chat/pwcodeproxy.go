@@ -1413,7 +1413,9 @@ func (m *Module) codeNames(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	return reqbody.OK(w, reqbody.O("changed", changed))
+	// turned: how many times a read moved a chat's last turn, which the
+	// page reads its chats again for when it changes (pwcodelook.go).
+	return reqbody.OK(w, reqbody.O("changed", changed, "turned", m.turnedFor(m.viewerTurnKey(r))))
 }
 
 // ownListing is the viewer's own machines and sessions codeListing answers;
@@ -1461,6 +1463,10 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	// the answer on it.
 	farReq, machineReq, rowsReq := r.WithContext(ctx), r.WithContext(ctx), r.WithContext(ctx)
 	var farMachines, farRows, nearMachines, nearRows []any
+	// The rows of chats' sessions each daemon listed, which are looked at
+	// for turns that went on elsewhere (pwcodelook.go).
+	var nearClient pwcode.Client
+	var nearLook []*jsonv.Object
 	if len(relayed) > 0 {
 		wg.Go(func() {
 			ms, ss, err := codesessions.PlatformListing(farReq, m.pf)
@@ -1513,8 +1519,10 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 				if o := jsonv.Obj(s); o != nil && shown(o, false, directMachine) && !onEndpoint(own[jsonv.String(jsonv.Path(o, "id"))]) {
 					o.Set("machineId", directMachine)
 					nearRows = append(nearRows, o)
+					nearLook = append(nearLook, o)
 				}
 			}
+			nearClient = client
 		})
 	}
 	// The sessions of chats on an endpoint, from the endpoint daemon
@@ -1530,6 +1538,10 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 		wg.Go(func() { endpointRead = endpointRows(ctx, onEndpoints) })
 	}
 	wg.Wait()
+	m.lookAtSessions(own, nearClient, nearLook)
+	if s := pwSites(); s != nil && len(endpointRead) > 0 {
+		m.lookAtSessions(own, s.Daemon.Endpoint(), endpointRead)
+	}
 	machines = append(append(machines, farMachines...), nearMachines...)
 	rows = append(append(rows, farRows...), nearRows...)
 	for _, o := range endpointRead {

@@ -445,7 +445,7 @@ func (m *Module) fillOnTranscript(c *conversations.Conversation, client pwcode.C
 		}
 		defer done(true)
 		if at := lastTurnEnd(d); !at.IsZero() {
-			m.Conv.PikoTurnAt(convID, session, at)
+			m.pikoTurnAt(convID, session, at)
 		}
 		m.fillFromHistory(convID, session, jsonv.Arr(jsonv.Path(d, "history")), runningTurn(d), nil)
 		m.catchUpOpen(convID, session, d)

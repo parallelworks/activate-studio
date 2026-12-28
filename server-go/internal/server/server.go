@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/chat"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/live"
@@ -108,6 +109,9 @@ func (s *Server) routes() {
 	// A write to a library reads again at once what the pages show of
 	// its files (the open file, its folder).
 	mainlib.Touched = s.live.Poke
+	// A read that moved a piko chat's last turn reads the person's names
+	// again at once, which tell their pages to list the chats again.
+	chat.SetTurned(func(username string) { s.live.PokeFor(username, "/api/chat/pwcode/names") })
 }
 
 // read answers one read of the live socket (internal/live) as the same
