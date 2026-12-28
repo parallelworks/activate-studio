@@ -546,3 +546,29 @@ func TestTransferNoteWaitsForTheReply(t *testing.T) {
 		t.Errorf("note %q", note)
 	}
 }
+
+// A sync with deleteExtra from a folder with no files is refused before
+// anything is asked, with the sentence for the model to say.
+func TestTransferRefusesASyncFromAnEmptyFolder(t *testing.T) {
+	w := newTransferWorld(t)
+	os.MkdirAll(filepath.Join(w.kb, "drive"), 0o755)
+	dst := filepath.Join(w.downloads, "mirror")
+	os.MkdirAll(dst, 0o755)
+	os.WriteFile(filepath.Join(dst, "stale.txt"), []byte("old"), 0o644)
+	card, problem := w.hold("transfer_files", `{"action":"sync","source":"library:main","paths":["drive"],"destination":"computer:Downloads","folder":"mirror","deleteExtra":true}`, "srv-1", "call_1")
+	want := "The source, drive in Knowledge base, has no files, so this sync would delete the only file at the destination."
+	if card != nil || !strings.Contains(problem, want) || !strings.Contains(problem, "connect the drive and plan again") {
+		t.Fatalf("held %v, problem %q", card, problem)
+	}
+	if n := len(w.all()); n != 0 {
+		t.Errorf("a refused plan left %d transfers", n)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "stale.txt")); err != nil {
+		t.Error("deleted")
+	}
+	// Without the tick it is a plan that sends nothing and deletes nothing.
+	card, problem = w.hold("transfer_files", `{"action":"sync","source":"library:main","paths":["drive"],"destination":"computer:Downloads","folder":"mirror"}`, "srv-1", "call_2")
+	if problem != "" || card["transfer"].(map[string]any)["plan"].(map[string]any)["deletesCount"].(float64) != 0 {
+		t.Fatalf("without the tick %v %q", card, problem)
+	}
+}

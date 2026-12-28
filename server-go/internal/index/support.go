@@ -58,6 +58,10 @@ type Scan struct {
 // it again. Nor do they keep a folder from being empty (EmptyNow).
 var finderFiles = map[string]bool{".DS_Store": true, ".localized": true, "desktop.ini": true, "Thumbs.db": true}
 
+// FinderFile says name is one of finderFiles: a transfer's sync counts a
+// source with only those as one with no files.
+func FinderFile(name string) bool { return finderFiles[name] }
+
 // ScanLatest is dirScan.ts's scanLatestDetail over what gufi_dir2index
 // indexes: the folders the skip file names (and the defaults skipfile.Set
 // adds) are passed over, and every other folder and file is taken, dot
