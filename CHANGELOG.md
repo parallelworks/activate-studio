@@ -2,6 +2,232 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.238 (2026-12-28)
+
+### The help, written again (#1494, #1407)
+
+The user guide, **Help**, is written again: an overview and 38 pages in eight groups (Start here, Find and read, Assistant and piko, Files and libraries, Run work, Your account and the app, For administrators, If something goes wrong), about 13,600 words where it was about 29,000. Each page answers one task with the names on the screen. **For administrators** opens with what to decide first on a new Studio, and **Choose what answers: piko or the Studio** is a page of its own (#1407).
+
+- A link from one page to another opens it in Help, and **Back** and **Forward** go between the pages read. Each page opens at its top. On a phone, the strip of sections keeps the page being read in view.
+- An address of an old page leads to its new page.
+- The assistant's answers about the Studio itself come from the passage that answers the question, and are shorter.
+
+### Folders on this computer can be written (#1582, #1584, #1597, #1598, #1599, #1601, #1602, #1603, #1605, #1607, #1610, #1611, #1615, #1617, #1624, #1627)
+
+On your own computer, a folder you add to the Library can be written: uploads, new folders, renames, moves, copies, deletes and edits, with search following in under a second. **Add a library** has **Access**, with **Read and write** chosen.
+
+- A folder you added before stays **Read only** until you choose **Read and write** on its card in **Settings**, **Indexing**, **Libraries**.
+- In the first-run setup, a folder chosen under **Other libraries** is added **Read and write** where the Studio's account can write in it, and the step says so (#1627).
+- **Read only** means the Studio does not change the files there. piko can, when you start it in the folder and allow it (#1607).
+- A folder that is in a library already says so before you index it, with a button that opens it there.
+- A folder where an app keeps its own data, such as Mail, stays **Read only**.
+- A folder that is another library's folder, or holds one, is not renamed, moved or deleted, in My library too. The Studio says which library uses it (#1601).
+- A folder you set to **Read only** is left alone by Transfers too: nothing is copied or moved into it, or moved out of it, from the Library, the Transfers page or a chat. Copying out of it works as before. The same goes for a connected index whose files are in a folder on this computer (#1597).
+- Asked to save, copy or move into a **Read only** library, the assistant says it is **Read only** and names the library that stops it. A drop on a folder of a **Read only** library says why in a notice (#1599, #1610, #1617).
+- A copy or move by the assistant into a folder that is not there yet makes the folder, in every library. A copy that finds nothing to copy, or a copy or move that is refused, leaves no empty folder (#1598, #1617).
+- An upload into a folder library that is cut off, by closing the window or by a restart, leaves no hidden parts behind (#1602).
+- When a folder library's folder was moved, renamed or deleted, or its drive is not connected, the card, **Details** and **Status** all say so, and give the same file count. A window left open shows within about a minute that the folder was moved away or is back (#1605, #1617).
+- When a drive is not connected and leaves an empty folder in its place, a library there keeps its index. Before, the next sync emptied it. The card says **Folder empty**, search still finds the files, and the Studio writes nothing in that folder until the drive is back. A folder you emptied yourself is followed as before; if the drive is not coming back, **Rebuild** uses the folder as it is. My library does the same, with **Update index**, and where its folder is not there at all it says **Folder not found** and keeps its index (#1615).
+- A file in a library inside another library's folder shows once in a search and counts once in the total (#1603).
+- A second window or tab shows a library's new **Access**, and libraries added or removed elsewhere, when you go back to it (#1611).
+- On a Studio people sign in to, folders stay as they were.
+- On every Studio, a sync with **Delete files at the destination that are not in the source** whose source has no files, as a folder on a drive that is not connected, is refused when it is planned and when it starts, from any kind of location, and nothing at the destination is deleted. The message says how many files it would have deleted. To empty a folder, delete its files there (#1624).
+
+### The shared library can follow its folders' permissions (Preview) (#1328, #1409, #1413, #1423, #1436, #1441, #1442, #1453, #1455, #1456, #1459, #1464, #1466, #1467, #1493, #1509)
+
+Off by default, until an administrator turns it on; with it off, nothing changes for anyone. On a Studio people sign in to, **Only people the folder permissions allow**, under **Who can open it** on the shared library's card, has each person open only the folders their own account on the cluster may open, in the Studio and in search. Each person needs login access to the cluster and their own ACTIVATE sign-in.
+
+- **While it is on.** For everyone, administrators included, the assistant and piko stop reading the shared library, and transfers, Query's runs, the meaning map, attachments, personas, agents, AGENTS.md and past tasks close. Only administrators change files: **Who may change files** shows **Administrators only**. Search, the Library, My library and other libraries stay open.
+- **The assistant and piko.** They go on with the shared library left out: with **All libraries** they read your other libraries, and the chat says in a line that the shared library is left out; with no other library they answer without one, and piko works in your own folder. A message about the shared library alone is refused and stays in its chat as not sent, with the reason and **Retry**. An assistant chat begun before the setting came into use does not go on: start a new one. A piko chat from before answers only from what it holds (#1455, #1456, #1459).
+- **Said as they open.** Query, **Stats** and the chat's **Attachments** say they are closed as they open, with the reason a try would get. Before the main library's first build, the bottom of the navigation and the Status panel say **Not indexed yet**, with no **Sync now**, in place of **Synced** (#1464, #1466, #1467).
+- **Turning it on.** Make a folder for the index, owned by the Studio's account, on a disk that outlives the machine. Choose the setting on the card, type the folder and press **Check**: the dialog says first what closes, then which folders close to whom and anything that stops it. Press **Turn it on** once. The card says **Being turned on** while the index is built, then the Studio restarts by itself, or the card says how to restart it. Until then everything is as before (#1453).
+- **Turning it off.** Choose **Everyone who signs in**: the index is built again as it was, and from the next start everything is as before, the earlier choice of who may change files included. While it is on, **Settings**, **Updates** installs no older version, v1.237 included (#1493).
+- A change of the setting is taken also when it comes the moment the one before it ended (#1509).
+- The Studio runs a GUFI program only where no other account can change it, and where other accounts cannot run the Studio's GUFI it makes a copy beside the index that they can (#1409, #1436, #1441, #1442).
+- HELP has the steps under **Folder permissions (preview)**.
+
+### Files the Studio cannot read are never written over (#1469, #1471, #1472, #1473, #1474, #1475, #1476, #1477, #1478, #1482, #1486)
+
+Where the Studio finds a file of its own and cannot read it (its permissions, another owner, a disk error, or a file that is not JSON), it no longer takes it as empty and writes over it. That holds for the settings, the secret saved keys are sealed with, the sign-in files, the files of what is indexed, the lists of libraries, labels, saved queries, saved keys, shared folders and delegations, and the Studio's smaller records. While one cannot be read, what an administrator had closed stays closed and nothing is indexed from defaults in its place. A change that needs the file is refused, and names it (#1471, #1472, #1474, #1477, #1478).
+
+- **On Notices.** Administrators see each such file on the **Notices** page, with its full path, why and what to do. Everyone else is told only where chats from before, or the settings, could not be read (#1475, #1476, #1486).
+- **Kept, and read again.** A file that is not JSON is kept in the `unread` folder of the Studio's data folder before a new one is written in its place. The copy stays on **Notices** for administrators, after a restart too, with the full path of the file and of the copy, whose list it is, what is out of use since, and that putting the copy back drops what was saved since. A person whose own list of libraries is affected sees "Some of your libraries may be missing" (#1482, #1486). The settings, the choice of ACTIVATE sign-in, the key secret, the shared folders' record, the record of which machines have the Studio's tools, the files of what is indexed and the folder permissions setting are only refused, never replaced. Put right, a file is read again with no restart, and its notice goes by itself; the sign-in files are read again only when the Studio restarts.
+- Turning on folder permissions, where the launch requires it, never writes over a setting file it cannot read (#1473).
+- An update that cannot save the Studio's state first, as on a full or read-only disk, stops before anything changes and says why. Where the record of a roll back cannot be read, updates do not install by themselves, and **Settings**, **Updates** says so beside the version available (#1469).
+
+### A first index that was cut off is finished at the next start (#1503)
+
+A library's first index that was cut off, as by closing or updating the app, is finished by itself at the next start. Before, search by meaning, or all search by words, could stay missing until **Rebuild**. What the cut-off build had read and embedded comes from the caches, and the page shows it as **Building the index**.
+
+- An index an earlier version left like that, with names and no words, or words and no vectors where the library embeds, is found and finished once, at the first start after the update.
+- A build a person stopped with **Stop**, or that failed, is not begun again by itself: the next sync finishes it, and clears **Index incomplete**.
+- A build cut off three times in a row at the same place is not begun again by itself. The page says **Index incomplete**, and **Update index** begins it. The Studio's own stop, for an update or a quit, does not count.
+
+### When the Studio closes or restarts (#1426, #1430, #1433, #1434, #1559, #1563, #1567, #1569, #1572, #1577, #1580, #1581, #1585, #1590, #1593, #1595, #1596, #1613)
+
+The Studio's stop waits up to 10 seconds for an index job, sync or meaning map it cut off, before the index lock is released; the next start removes what they left, in the background. A job shows as ended only once its lines are logged and its run is recorded.
+
+- A reply of the Studio's own assistant that is being written when the server stops is kept, with what it had, and says that it ends there. Before, it was lost (#1559).
+- A save, rename, move, copy or delete under way is finished first. One asked for after that is not done and says so, and the editor keeps your text. A copy that is cut off leaves nothing under its name (#1563).
+- Closing the app several times during a long first index build no longer leaves the index marked incomplete. On a Mac, index programs left running by a server that was killed are ended at the next start (#1567).
+- A Studio that is still saving when you close it gets up to 30 seconds to finish. One that does not answer is still ended after 5 (#1569).
+- After 3 seconds, a Restart, a Reopen, or **Save and restart** with a new port shows what it is waiting for (#1613). On Linux, opening the app while its last window is still closing shows a small window that says the same. A page with unsaved text in the file editor stays as it is (#1572).
+- On Windows, closing the server waits until it has saved, as on Linux and macOS. Signing out or shutting down waits for it too, up to 30 seconds (#1577).
+- With unsaved text in the Library, anything that restarts the Studio or reloads its page asks "Save your changes?" first. Nothing starts if you choose **Keep editing**, which goes back to the text (#1613). A reload that comes by itself waits until the text is saved or discarded, also when the open file is renamed or moved (#1581, #1595).
+- On Windows, an update waits while the app's window has changes not saved, and **Settings**, **Updates** says so (#1596).
+- If the Studio restarts during a move, copy or delete, its row names the folder to check (#1585).
+- If it restarts while an upload or a saved text is indexed, its row says what indexes it, where it said that indexing failed (#1590).
+- When an update changes the app's window, it opens again on the chat or library file you had open, on macOS, Linux and Windows. This holds from the update after this one (#1580, #1593).
+
+### piko: a message goes once, also while piko is not running (#1377, #1389, #1390, #1392, #1393, #1395, #1397, #1403, #1414, #1416, #1418, #1422, #1435, #1451, #1457)
+
+- **A message while piko is not running.** On a Studio no one signs in to, a message, steer or picture for piko on this computer starts it and goes once, under **piko is starting**. **Do not send**, or **Stop**, ends the wait and puts the message back in the box (#1435).
+- **A message sent again under its name.** Where the connection drops before piko answers, the chat sends the message or steer again by itself for up to a minute, with pw 8.6. piko takes it once, also where it restarted in between (#1414, #1418, #1422).
+- **A message not gone when the page went.** A message to piko that had not gone when the page was reloaded or closed is found again as the chat opens: sent, shown as **Not sent** with **Retry**, or back in the message box with a line that says so. While piko does not answer, a line quotes it. A picture sent with it is not kept (#1451, #1457).
+- Also: one line while the endpoint cannot be reached, with the reply's words kept (#1390); library calls read as the Studio's (#1393); an address change cut by a stop finished at the next start (#1389, #1397); queued messages kept right (#1403, #1416); less read per send (#1377, #1392, #1395).
+
+### piko that is missing or cannot start (#1396, #1399, #1401, #1429, #1460, #1481)
+
+- **piko on your own endpoint says what is wrong.** A pw too old for the Studio, or one that cannot run here, is named with its path and what is wrong; where the Studio installed it, **Settings**, **piko** mends it (#1429). Without a sign-in, where piko cannot use your endpoint on this Studio, as in a container or on Windows, it says why in place of asking for ACTIVATE (#1460). Where piko cannot start, the menu keeps it, greyed out with why (#1399).
+- **piko gone.** **Stop**, a new chat's first message, and a message in an ACTIVATE chat after pw went each say piko is not on this computer any more, with **Install piko** (#1396, #1401).
+- A piko download that stalled, or that you stopped with **Cancel**, says so, whatever late answer the platform gave as it closed (#1481).
+
+### piko chats (#1450, #1452, #1502, #1529, #1530, #1531, #1533, #1535, #1542, #1552, #1568, #1570, #1578, #1586, #1594)
+
+- **A session that comes back.** A chat that said its piko session was gone stops saying so once the same session answers a message again (#1450).
+- **A chat's title after a handover.** A piko chat that goes on in a new session keeps its title, and one without a title is named after your message, not after the text that hands the earlier messages over (#1452).
+- **piko back.** Under the line that piko is not on this computer any more, the first **Send** after pw is back goes, once, as the session opens. Where pictures are kept under the line, the first **Send** still only checks, and the words stay with their pictures for the next (#1502).
+- **Notes that no longer hold go.** The note that a session does not have the Studio's tools is not shown beside the line that piko is gone, and goes once the next message is sent. A notice that a message was not sent while piko was not running goes once a later message goes (#1502).
+- **A turn piko stopped while answering.** In a chat from v1.236.1 or v1.237, a turn the daemon cut off reads "piko stopped while answering this and kept nothing of it", with **Retry** (#1502).
+- **A reply finished while the Studio was closed** is in the chat when you open it again (#1529, #1542). A piko reply that ended while the Studio was closed keeps what each tool was asked and what it answered (#1570).
+- A new chat starts with the engine you last chose, in any window. After **Install and use my endpoint**, that is piko (#1531).
+- A new piko chat goes by piko's own models. Where there is one, it is chosen for you, and the assistant's credential message is not shown over it (#1533).
+- When piko on this computer does not answer, the Studio's pages no longer wait on it (#1530, #1535).
+- A message you send while piko does not answer is kept and sent by itself once piko answers, however long that takes, in every piko chat on this computer. It is never sent twice, also when you restart piko meanwhile (#1552).
+- When piko on this computer is not answering, a new chat says so, and your words stay in the box. **Send** asks piko once more before anything goes, and the line goes by itself once piko answers. A new chat learns by itself, before you send, that piko does not answer (#1568, #1586).
+- A first message where piko is not signed in on the computer gets a line that says why (#1594).
+- While piko does not answer, the turns of a chat stay on screen with a line that its newest turns may be missing. They are drawn afresh as soon as piko answers, and the notices about piko not answering go then too (#1568, #1586).
+- A search in a piko chat says how many files it found and lists them, each opening in the viewer. A listing shows its folder (#1578).
+
+### piko on your own endpoint (#1516, #1521, #1524, #1527, #1545, #1549)
+
+- **The context size.** A model with a window of 1M was shown as 128k in piko, and its chat was compacted at about 100k. The Studio now reads each model's size from your endpoint's list of models and gives it to piko, for an endpoint you added before too. A new chat has it; a chat already open keeps the size it started with (#1516).
+- **Set a size yourself.** **Settings**, **piko** lists each model with its context size and who set it. Where your endpoint reports none, it says that piko uses 128k, and **Set size** takes a number such as `1M` or `200k` (#1516).
+- The assistant without piko follows the same sizes. Before, a model with qwen or gpt-oss in its name was held to a fixed size (#1516).
+- The context size of a model on a llama.cpp server is read from the server (#1527).
+- On a Studio signed in to ACTIVATE, chats on your endpoint go on when piko for your ACTIVATE account does not answer. One line says so, and ACTIVATE's models come back by themselves (#1521).
+- When piko stops answering, a model list says so as soon as you open it, and the reason is shown in full (#1545).
+- piko's list of models has ACTIVATE's models beside your endpoint's where you are signed in to ACTIVATE. Before, setting your own endpoint took them away (#1524).
+- An endpoint you add to the Studio after signing in to ACTIVATE is given to piko with one button, **Give it to piko**, in **Settings**, **piko**. What answers your chats stays as it is (#1549).
+
+### piko in a terminal (#1518, #1519, #1523, #1525, #1538, #1558, #1604, #1614, #1616)
+
+`activate-studio piko` opens piko in a terminal on the Studio's chats. `activate-studio piko -r ID` opens one chat. The Studio need not be open, and where it is, both show every reply.
+
+- **Continue in a terminal** gives `activate-studio piko -r ID`, and in the app's window **Open in a terminal** opens it for you. pw's own command is under **Details**: it says where the Studio keeps the session, and names pw by its full path where a new terminal does not find it (#1519, #1525).
+- `activate-studio piko -r` takes the ID in the page's address, the whole address, or piko's session ID (#1538).
+- When you leave piko, the last line is the command that opens the chat again, also for a chat on your own endpoint (#1538).
+- `activate-studio piko -r` on a chat piko has not answered yet says so. **Open in a terminal** tries each terminal program on the computer, and says why if none opens (#1558).
+- **Continue in a terminal**, under a piko chat's message box, has **Open in the Studio's terminal**: the chat opens in piko in the panel at the foot of the page, in the app or a browser tab, on macOS and Linux. The page and the terminal follow the same chat, and closing the tab leaves it going (#1604).
+- The arrow beside the terminal's **+** has **piko**, which opens piko's list of chats (#1604).
+- **Open in the Studio's terminal** is there for a piko chat on a cluster too: piko opens on that cluster with your own ACTIVATE sign-in, also on a Studio people sign in to (#1614).
+- piko's header in the terminal names the ACTIVATE platform the chat runs on. Where piko runs on a saved key alone, it names the one `pw` is set to (#1616).
+- A message you type in piko in the terminal moves the chat up the list while the chat is open in the Studio (#1616).
+
+### piko in Settings (#1562, #1573, #1579, #1583, #1587, #1612)
+
+- **Settings**, **piko** and **Settings**, **Accounts** show which pw piko runs from. **Change…** lists each pw on the computer and takes the path of any other, such as a development build, and **Use the usual one** goes back. The Studio's own piko moves over once it is idle, piko for your sign-in has **Start it again**, and **Update** never replaces a development build (#1583).
+- An ACTIVATE key saved under **Settings**, **Accounts** turns piko on, as the page says, also where piko was already running from an earlier pw sign-in that has gone since. Where piko is busy, a new chat says that it waits for it to finish (#1579, #1587, #1612).
+- The Studio reads the platform's piko version without a sign-in (#1573).
+- Where pw on this computer is signed in to other platforms only, **Settings**, **Accounts** and the chat say which, and that sign-in is not sent to the Studio's platform. A key saved under **Settings**, **Accounts** then runs piko (#1562).
+
+### piko permissions (#1513, #1517, #1522, #1528, #1536, #1548, #1553, #1560)
+
+- **Settings**, **piko** has a **Permissions** part: the mode new chats start in, and piko's limit on this computer, up to **Bypass permissions**, which asks you to confirm. No terminal is needed. A chat that is already open has the new choices at once, also one on your own endpoint (#1528).
+- The limit is changed from the Studio's own address only: `localhost`, an IP address, or `STUDIO_SELF_URL`. Where you open the Studio by a computer's name, set it in piko with `/settings` (#1528).
+- Where the limit is below **Auto**, a new chat has **Allow Auto** beside its mode list (#1528).
+- On the **Code** page, where no machine allows remote start, **Allow remote start on this computer** turns it on (#1528).
+- **On your own endpoint.** On a Studio with no ACTIVATE sign-in and an endpoint of its own, the permission list under a piko chat goes as far as piko allows on that computer, and new chats start in **Auto**. Before, it ended at **Accept edits**, and new chats started there (#1513).
+- A new chat no longer starts at **Accept edits** because piko was slow to answer. The list waits for piko, and the chat starts in **Auto**, or in the widest mode this computer allows below it (#1517).
+- Where **Plan** is greyed out, its row says to type `/plan`, which works (#1517).
+- The mode you pick before a chat's first message is the one it starts in. Before, **Plan** started the chat in **Auto**, and any pick could be lost while piko was slow to answer (#1522).
+- piko's limit is read again when a chat starts or its mode changes, so a limit you lower in piko's own settings holds at once. A wider mode is refused, and the message says what the limit is (#1536).
+- A session started on the Code page is held to piko's limit too, and a chat that starts while piko gives no limit is in **Read only**, unless you picked a mode under **New chats start in** (#1548).
+- **Plan** can be picked in an open chat too, for a chat on this computer. piko then changes nothing until you approve its plan (#1560).
+- An open chat shows the mode and model piko runs it in. Before, it could keep showing the old mode after a change (#1553).
+
+### Models (#1402, #1404, #1431, #1439, #1443, #1463, #1507, #1588)
+
+- A model marked [unavailable] or [locked] shows so in the picker at once, and the open chat keeps its model and its place (#1439).
+- A chat that goes on with another model says so once, where its own is not offered now (#1404).
+- An endpoint that does not answer is not said to be gone: its models show **not answering now**, the chat keeps its model, and a message that gets no answer says so by name (#1431).
+- A model your endpoint no longer serves: in a piko chat on it, a failed reply says the model is no longer served and to pick another, for vLLM, Ollama, OpenAI, llama.cpp's server and LiteLLM alike, with what the endpoint answered under **Details**. Where piko has just read the endpoint's list, the box marks the model **not offered now** before you send (#1443, #1463).
+- An endpoint saved with no key that asks for one says none was sent (#1402). Where your endpoint asks for a key and none was sent, the status and the Model card say "model asks for a key", not that the key was rejected (#1507).
+- **Settings** names the variable a key in the Studio's environment is in, `PW_API_KEY` or `OPENAI_API_KEY`, and the model picker says **Your endpoint** (#1588).
+
+### Chats (#1400, #1412, #1415, #1428, #1432, #1480, #1483, #1484, #1489, #1492, #1507, #1508, #1510, #1512, #1574, #1606)
+
+- **A message added during a reply** is taken whole by the Studio's assistant, or, where it does not fit, goes after the reply as its own message, with a line saying why (#1400).
+- **Copies hold what was said.** After **Retry**, a message shows once in the chat, in **Download** and in a saved copy, and a dismissed one is left out (#1412, #1432).
+- **A chat that is no longer there.** On a Studio people sign in to, a message sent to a chat the Studio no longer has, as one deleted in another tab, is kept in a new chat, not sent, with **Retry**, along with any queued with it. This holds for a piko chat too. The new chat goes on with the engine and model of the old one, takes its title from its first message, and says the chat is no longer on the Studio and that it has none of the earlier messages. Each kept message shows in the new chat as it is kept. What you typed in the old chat's box comes along where the new chat's box is empty (#1480, #1483, #1484, #1489, #1492, #1502, #1508). When a chat moves to its kept copy, the cursor stays in the message box (#1512).
+- A reply whose connection dropped says it was cut (#1415). A message whose reply failed before any of it came says why when the chat is opened again. Before, it could say it was stopped by a restart that had not happened (#1510). **Retry** right after **Stop** is answered, and a piko turn stopped before its first word stays once (#1428). The suggestions shown after a reply sit above a card that says a message was not sent, and no longer cover it (#1507).
+- Chats are listed by their last turn, and rows keep their places while the pointer is over the list (#1574).
+- A step that failed or was refused is marked as failed, also in a chat opened again later (#1606).
+
+### The menu shows what is working (#1515)
+
+From any other page, **Assistant** in the menu has a moving ring while a chat is being answered, with how many from two on, and a blue dot once there is a reply you have not seen. Hover over it for which chats. **Code** and **Agents** have the same marks for their own work.
+
+- The number on **Assistant** is now only of chats that wait for an answer from you. A new reply has the blue dot, as in the chat list.
+
+### Installing on Linux: the PATH and a desktop icon (#1514)
+
+The first time it runs at a terminal, `install.sh` asks whether to add `~/.local/bin` to your PATH and whether to put an icon on the desktop. Its last lines say where to click and what to type.
+
+- For an install you have already, run `~/.local/bin/activate-studio --path --desktop-icon`. `--no-path` and `--no-desktop-icon` take them away again, and so does uninstalling.
+- On KDE, the menu shows ACTIVATE Studio straight after the install.
+
+### A browser several people use (#1497, #1499, #1506)
+
+On a Studio people sign in to, what someone typed in a chat box and did not send is kept for them alone, on a browser several people use. They find it again when they come back; the next person to sign in there does not see it. The same holds for the Code page's session groups and for messages on their way to piko. What someone typed while signed out goes into the next sign-in, as before. Words typed with no one signed in are added to what a person had typed in that box, theirs first, not put in its place. What is kept for a person goes once they have not been on the browser for 30 days. Choices such as the theme, model and library scope stay shared on the browser, as before.
+
+### Safety (#1532, #1534, #1539, #1541, #1546, #1550, #1555)
+
+- A Studio without sign-in answers only at its own addresses. One the ACTIVATE workflow started, or one in a container, only logs for now (#1546).
+- The Studio sends your ACTIVATE key for a workflow's icon, or its own for the Studio's icon, only to the platform's own address (#1539).
+- The Studio's inner server answers only the Studio itself (#1534).
+- Reading a run's file starts your ACTIVATE workspace only from the Studio's own page (#1532).
+- The Status Monitor tool gets your ACTIVATE key only at your own running sessions (#1541).
+- When a model endpoint or an attached MCP server redirects, its key is not sent on to another site, nor from `https` to `http` (#1550, #1555).
+
+### Fixes (#1398, #1421, #1425, #1427, #1438, #1440, #1454, #1458, #1485, #1498, #1504, #1511, #1512, #1540, #1543, #1547, #1554, #1556, #1557, #1566, #1592, #1609)
+
+- Image descriptions and embeddings from an endpoint trust the same certificates as chat, `STUDIO_SYSTEM_CA=0` included. Before, on a computer whose list of certificates was missing or out of date, they could fail while chat to the same gateway worked (#1498).
+- After a roll back, **Settings**, **Updates** says the version rolled back from does not install by itself, and that **Update now** still installs it (#1504). A roll back that cannot download says so beside **Roll back**, and nothing is changed (#1427).
+- The desktop app first installed from a Preview starts on the **Preview** channel, and **Settings**, **Updates** says so. A Studio already in use keeps the channel it has (#1554).
+- In the Linux app, a picture pasted from a screenshot or copied in a browser reaches the message box (#1398, #1438).
+- When you close the Linux app, its window is gone at once, and what you typed or folded just before is kept. Opening it again right away shows the window in about a second, where it took about 10 (#1547).
+- In the Windows and Linux app, pressing the zoom keys twice quickly ends at the right size (#1609).
+- In the Linux browser mode, a piko left running no longer holds up the next start (#1543).
+- Where ACTIVATE needs your own sign-in, as to connect a ChatGPT plan, the Studio asks for it (#1425).
+- A part of the page that fails to load, as after an update, waits for the Studio (#1421). A change in your own library is not refused while its list is saved (#1440).
+- In a remote desktop's **Clipboard**, **Send what this computer copied** says so where the browser does not let the page read the clipboard, as at a plain http address, and puts the focus in the box to paste into (#1454).
+- As a page loads, it asks once for the counts, labels and configuration: the Library page makes 66 requests where it made 105 (#1458).
+- The **Getting started** checklist's third step is now called **Add a library**, the name of its button (#1485). **Getting started** names the steps its count leaves out, and **Connections** says when the platform was not checked in place of a warning (#1540).
+- piko, and the Studio's other pw commands, reach an ACTIVATE platform that is on a port other than 443 (#1557).
+- When the connection drops while a file on another machine is being written, the message says so and names the machine. Before, it could be only "broken pipe" (#1556).
+- Renaming a file that is no longer there, or making a folder below a file, says what is wrong and names the file. Before, it was only "internal error". A copy or move that fails names the file and why, without the path on the server (#1566).
+- On the Code page, a fork opens the copy straight away, without saying it is not among your sessions (#1512). On a Studio with no platform, **Fork** while a turn runs is offered where pw on this computer takes it, and **Move to group** is greyed with why where pw keeps no groups (#1511).
+- A Rename of something moved or deleted elsewhere says so, and the item goes from the tree. The main folder's Details card shows its own folder, where it showed its index (#1592).
+
+### Documentation (#1495, #1496, #1500, #1501, #1591, #1622)
+
+The documentation for administrators and developers is brought in line with the code: the reference in five files by the app's parts, with REFERENCE.md their index; deployment settings in DEPLOY.md; the platform and app pages, delegation, and the architecture as the Go server has it. A test checks that every link in it leads to a page and heading that exist.
+
+### Tests, CI and dependencies (#1227, #1369, #1391, #1394, #1406, #1408, #1410, #1417, #1419, #1420, #1424, #1437, #1445, #1448, #1461, #1462, #1465, #1479, #1487, #1488, #1505, #1520, #1526, #1537, #1544, #1551, #1561, #1564, #1565, #1571, #1575, #1576, #1589, #1600, #1608, #1618, #1621, #1623, #1628)
+
+Test, CI and dependency changes, among them @testing-library/jest-dom 8.0.0 and the GitHub Actions bumps.
+
 ## v1.237 (2026-12-26)
 
 ### Install piko from the Studio, on Mac and Linux, and use it with your own endpoint (#1303, #1305, #1308, #1311, #1315, #1318, #1319, #1324, #1327, #1330, #1343, #1344, #1348, #1349, #1351, #1352, #1354, #1363, #1378, #1384, #1405, #1411)
@@ -13459,7 +13685,7 @@ When the platform refuses a request, the pw CLI exits non-zero with the platform
 
 The problem document's `detail` and each `errors[].pointer` and `detail` now form the error, and the CLI's upgrade notice is dropped from stderr. Since the message names a missing required field, `run_workflow`'s existing remedy now applies: take the account and QoS from a saved configuration for that system, or ask the user.
 
-`list_sessions` `match` now takes several words, any of which may match. A model passed `"MODO|dettrain|00006"` and matched nothing.
+`list_sessions` `match` now takes several words, any of which may match. A model passed `"mesh|solver|00006"` and matched nothing.
 
 Tests: `problemMessage` on the 400 document the platform returned, on a JSON listing, and on plain text.
 
