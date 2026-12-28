@@ -811,12 +811,14 @@ func TestFolderZipStopsWhereTheSystemDoes(t *testing.T) {
 	}
 	os.Remove(down)
 
-	// The system is silent at the check: refused at the limit, no file tried.
+	// The system is silent at the check: refused at the limit, no file
+	// tried, in the check's own words or, where the reading's own wait ends
+	// a moment before it, in that reading's.
 	cat(`exec /bin/cat "$@"`)
 	os.WriteFile(checkThen, []byte("exec sleep 300\n"), 0o644)
 	t0 = time.Now()
 	code, out = b.as("boss", "/api/kb/download?path=open&folder=1")
-	if took, n := time.Since(t0), count(reads); code != http.StatusGatewayTimeout || took > 20*time.Second || n != 0 || count(checks) != 1 || !strings.Contains(out, "within 3 seconds") {
+	if took, n := time.Since(t0), count(reads); code != http.StatusGatewayTimeout || took > 20*time.Second || n != 0 || count(checks) != 1 || !strings.Contains(out, "within 3 seconds") && !strings.Contains(out, "did not answer in time. Try again") {
 		t.Errorf("the system is silent at the check: %d after %v, %d files tried, %d checks: %.300s", code, took, n, count(checks), out)
 	}
 
