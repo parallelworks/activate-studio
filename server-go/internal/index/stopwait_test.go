@@ -278,10 +278,13 @@ func TestTheStopEndsTheSyncAndWaitsForIt(t *testing.T) {
 	case <-time.After(jobStopWait):
 		t.Fatal("the stop did not end once the sync did")
 	}
+	// That the stop waits for the sync is checked above, while the walk is
+	// held. The stop waits for ix.syncs, which a sync lets go of just before
+	// Sweep returns, so it can be over a moment before synced is closed.
 	select {
 	case <-synced:
-	default:
-		t.Error("the stop was over before the sync")
+	case <-time.After(10 * time.Second):
+		t.Error("the sync did not end with the stop")
 	}
 	if n := visits.Load(); n > 100 {
 		t.Errorf("the walk read %d folders after the stop began", n)
