@@ -1321,12 +1321,13 @@ describe('a library whose folder or index is gone', () => {
 
   it('a folder found empty that is not the one indexed: read only until its drive is back, said once', async () => {
     const why = '/home/u/papers is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press Rebuild to use the folder as it is.'
-    await renderPage(server({ libs: [PRIMARY, { ...READY_HERE, writable: false, empty: '/home/u/papers', emptyOther: true, writeChoice: { on: true, why } }] }))
+    await renderPage(server({ libs: [PRIMARY, { ...READY_HERE, writable: false, empty: '/home/u/papers', emptyOther: true, writeChoice: { on: true, why }, heldWhy: why }] }))
     const row = await waitFor(() => rowOf('Papers'))
     expect(within(row).getByTestId('library-write-why')).toHaveTextContent('Read onlyUntil its drive is connected, or Rebuild uses the folder as it is.')
     expect(row.textContent).not.toContain(why)
     expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeEnabled()
-    expect(row.querySelector('.lib-access')).toHaveTextContent('Read only')
+    expect(row.querySelector('.lib-access')).toHaveTextContent('Folder empty')
+    expect(row.querySelector('.lib-access')).not.toHaveTextContent('Read only')
   })
 
   it('the main folder not there: Folder not found, with the folder and what to do', async () => {
@@ -1396,6 +1397,62 @@ describe('a library whose folder or index is gone', () => {
     const main = await waitFor(() => rowOf('Notes'))
     expect(within(main).getByText('Ready')).toBeInTheDocument()
     expect(within(main).getByTestId('library-held')).toHaveTextContent('Folders in it, /home/u/Notes/nas and 2 more, are empty now. If they are on drives that are not connected, connect them, or press Update index to use the folder as it is. Their part of the index is kept as it was.')
+  })
+
+  it('the main folder held keeps its count, as a folder library\'s card does, and says Folder empty or Folder not found', async () => {
+    await renderPage(server({ libs: [{ ...PRIMARY, writable: false, empty: '/home/u/Notes', emptyOther: true, heldWhy: 'held' }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    await waitFor(() => expect(within(main).getByText('12 files')).toBeInTheDocument())
+    expect(main.querySelector('.lib-access')).toHaveTextContent('Folder empty')
+    cleanup()
+    await renderPage(server({ libs: [{ ...PRIMARY, writable: false, missing: '/home/u/Notes' }, READY_HERE] }))
+    const gone = await waitFor(() => rowOf('Notes'))
+    await waitFor(() => expect(within(gone).getByText('12 files')).toBeInTheDocument())
+    expect(gone.querySelector('.lib-access')).toHaveTextContent('Folder not found')
+  })
+
+  it('Rebuild on a card whose folder is held asks first, with how many files the index holds', async () => {
+    const s = server({ libs: [PRIMARY, { ...READY_HERE, writable: false, empty: '/home/u/papers', emptyOther: true, heldWhy: 'held' }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Its folder is empty now, so Rebuild empties the index of Papers, which holds 100 files; if the folder is on a drive that is not connected, connect the drive instead.')
+    expect(posted(s, '/api/libraries/papers/rebuild')).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Rebuild' }))
+    await waitFor(() => expect(posted(s, '/api/libraries/papers/rebuild')).toHaveLength(1))
+  })
+
+  it('and on a card with a folder in it held, naming that folder', async () => {
+    const s = server({ libs: [PRIMARY, { ...READY_HERE, heldFolders: ['/home/u/papers/nas'] }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('A folder in it, /home/u/papers/nas, is empty now, so Rebuild empties its part of the index of Papers; if it is on a drive that is not connected, connect the drive instead.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(posted(s, '/api/libraries/papers/rebuild')).toHaveLength(0)
+  })
+
+  it('Update index on the main folder held asks first too, with its count; not held, it does not ask', async () => {
+    const s = server({ libs: [{ ...PRIMARY, writable: false, empty: '/home/u/Notes', emptyOther: true, heldWhy: 'held' }, READY_HERE] })
+    await renderPage(s)
+    const main = await waitFor(() => rowOf('Notes'))
+    await waitFor(() => expect(within(main).getByText('12 files')).toBeInTheDocument())
+    fireEvent.click(within(main).getByRole('button', { name: 'Update index' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Its folder is empty now, so Update index empties the index of Notes, which holds 12 files; if the folder is on a drive that is not connected, connect the drive instead.')
+    expect(posted(s, '/api/index/build')).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Update index' }))
+    await waitFor(() => expect(posted(s, '/api/index/build')).toHaveLength(1))
+    cleanup()
+    const t = server()
+    await renderPage(t)
+    const ready = await waitFor(() => rowOf('Notes'))
+    fireEvent.click(within(ready).getByRole('button', { name: 'Update index' }))
+    await waitFor(() => expect(posted(t, '/api/index/build')).toHaveLength(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('where people sign in, the main folder found empty says to ask an administrator', async () => {

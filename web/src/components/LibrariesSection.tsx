@@ -396,6 +396,15 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
   const askRemove = (label: string, what: ReactNode, deletes: boolean, run: () => Promise<unknown>) => void confirm({
     title: `Remove ${label}?`, description: what, confirmLabel: 'Remove', destructive: deletes, onConfirm: run,
   })
+  // Rebuild (Update index for the main folder) on a card whose folder, or a
+  // folder in it, a sync holds would empty what it keeps, where the drive may
+  // only be unplugged: it asks first, with how much the index holds.
+  const askRebuild = (label: string, button: string, folder: string | null, files: number | null, run: () => Promise<unknown>) => void confirm({
+    title: `${button} ${label}?`, confirmLabel: button, destructive: true, onConfirm: run,
+    description: folder
+      ? `A folder in it, ${folder}, is empty now, so ${button} empties its part of the index of ${label}; if it is on a drive that is not connected, connect the drive instead.`
+      : `Its folder is empty now, so ${button} empties the index of ${label}${files !== null ? `, which holds ${plural(files, 'file')}` : ''}; if the folder is on a drive that is not connected, connect the drive instead.`,
+  })
   const act = async (key: string, fn: () => Promise<unknown>, done?: string) => {
     setBusy(key)
     try { await fn(); if (done) toast.success(done) } catch (e) { toast.error(errText(e)) } finally { setBusy(null) }
@@ -504,10 +513,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       if (job) state = { tone: 'info', text: job.kind === 'delete' ? 'Deleting' : job.kind === 'move' ? 'Moving' : job.kind === 'build' ? 'Indexing' : 'Syncing', pulse: true, facts, notes }
       else if ((p && !p.exists) || l.missing) {
         state = { tone: 'error', text: 'Folder not found', facts, notes }
+        if (p?.files !== undefined) facts.push(plural(p.files, 'file'))
         if (l.missing) notes.push(<span data-testid="library-missing">{missingFolderText(l.missing, MAIN_FOLDER_OTHER)} Until then it is not synced, nothing is written in it, and search finds its files as they were.</span>)
       }
       else if (indexed && l.empty) {
         state = { tone: 'warning', text: 'Folder empty', facts, notes }
+        if (p?.files !== undefined) facts.push(plural(p.files, 'file'))
         notes.push(<span data-testid="library-empty">{emptyFolderText(l.empty, standalone ? 'Update index' : 'a new build of the index', !!cfg.signIn)}</span>)
       } else if (indexed) {
         // Ready, as every other library that can be searched says.
@@ -538,7 +549,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
           <>
             {standalone && <Button variant="secondary" size="sm" disabled={indexing} onClick={() => setChanging(true)}>Change folder</Button>}
             {/* A hosted Studio's deployment builds its index; this page shows it and its log. */}
-            <IndexControls part="primary" canDelete={!!standalone} canBuild={!!standalone && !!gufi?.found && !!p?.exists} folder={l.sourceRoot} />
+            <IndexControls part="primary" canDelete={!!standalone} canBuild={!!standalone && !!gufi?.found && !!p?.exists} folder={l.sourceRoot}
+              ask={indexed && (l.empty || l.heldFolders?.length) ? build => askRebuild(l.label, 'Update index', l.empty ? null : l.heldFolders?.[0] ?? null, p?.files ?? null, build) : undefined} />
           </>
         ),
         // Delete index, on a computer of its own: never the folder's files.
@@ -707,7 +719,11 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere || !!l.missing}
-            onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)}>Rebuild</Button>
+            onClick={() => {
+              const rebuild = () => act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)
+              if ((l.empty && l.caps.index) || l.heldFolders?.length) askRebuild(l.label, 'Rebuild', l.empty ? null : l.heldFolders?.[0] ?? null, b.files ?? null, rebuild)
+              else void rebuild()
+            }}>Rebuild</Button>
         ),
         more: [removeEntry(l.label, busyHere, b.managed, () => askRemove(l.label, b.managed
           ? <>Its index, which {cfg.appName} keeps in a folder of its own, is deleted. The files in {l.sourceRoot ? <code>{l.sourceRoot}</code> : 'the folder'} are not touched.</>

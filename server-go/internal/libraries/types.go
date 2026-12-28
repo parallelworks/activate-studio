@@ -400,6 +400,11 @@ type Library struct {
 	// HeldFolders are the folders in it a sync keeps as the last pass
 	// indexed them (LocalBuild.HeldFolders), by their full paths.
 	HeldFolders []string
+	// HeldWhy is why nothing is written in its folder now (heldWhy): the
+	// folder found empty and another than the one indexed, or the main
+	// folder not there. Writable is false then, whatever the person chose;
+	// ReadOnlyWhy keeps the reasons that are of the person or the library.
+	HeldWhy string
 	// Space: written as the viewer (their own space, or a folder shared
 	// with them for writing).
 	Space bool
@@ -522,6 +527,10 @@ type PublicLibrary struct {
 	// HeldFolders are the folders in it a sync keeps as the last pass
 	// indexed them, by their full paths: a line on its card.
 	HeldFolders []string `json:"heldFolders,omitempty"`
+	// HeldWhy is why nothing is written in its folder now, where a sync
+	// holds it (Library.HeldWhy): what the pages say where they would
+	// otherwise call it read only.
+	HeldWhy string `json:"heldWhy,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -539,7 +548,7 @@ func Public(l Library) PublicLibrary {
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
 		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,
-		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing, Empty: l.Empty, EmptyOther: l.EmptyOther, HeldFolders: l.HeldFolders}
+		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing, Empty: l.Empty, EmptyOther: l.EmptyOther, HeldFolders: l.HeldFolders, HeldWhy: l.HeldWhy}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.

@@ -1005,8 +1005,8 @@ func (r *Registry) primaryLibrary(label string) Library {
 	} else {
 		l.HeldFolders = heldPaths(r.o.KBRoot, PrimaryHeld())
 	}
-	if r.heldWhy(l) != "" {
-		l.Writable = false
+	if why := r.heldWhy(l); why != "" {
+		l.Writable, l.HeldWhy = false, why
 	}
 	return l
 }
@@ -1054,7 +1054,7 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 		l.Writable, l.Local = true, true
 	}
 	if why := r.heldWhy(l); why != "" {
-		l.Writable, l.Local = false, false
+		l.Writable, l.Local, l.HeldWhy = false, false, why
 		if l.WriteChoice != nil {
 			l.WriteChoice = &WriteChoice{On: l.WriteChoice.On, Why: why}
 		}

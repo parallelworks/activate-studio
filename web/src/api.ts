@@ -136,6 +136,10 @@ export interface PublicLibrary {
    *  their full paths: empty now where the index holds files, most likely
    *  drives not connected. */
   heldFolders?: string[]
+  /** Why nothing is written in its folder now, where a sync holds it (found
+   *  empty and another than the one indexed, or the main folder not there):
+   *  what the pages say where they would otherwise call it read only. */
+  heldWhy?: string
 }
 /** PublicLibrary.writeChoice. */
 export interface WriteChoice { on: boolean; why?: string }

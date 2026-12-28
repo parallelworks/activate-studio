@@ -145,8 +145,8 @@ func TestAFolderFoundEmptyKeepsItsIndex(t *testing.T) {
 		t.Fatalf("what search says: %+v", g)
 	}
 	why := src + " is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press Rebuild to use the folder as it is."
-	if l["emptyOther"] != true || l["writable"] != false || l["writeChoice"].(map[string]any)["why"] != why || f.s.Reg.HeldWhy(id) != why {
-		t.Fatalf("held, its card: %v %v %v", l["emptyOther"], l["writable"], l["writeChoice"])
+	if l["emptyOther"] != true || l["writable"] != false || l["writeChoice"].(map[string]any)["why"] != why || f.s.Reg.HeldWhy(id) != why || l["heldWhy"] != why || l["readOnlyWhy"] != nil {
+		t.Fatalf("held, its card: %v %v %v %v %v", l["emptyOther"], l["writable"], l["writeChoice"], l["heldWhy"], l["readOnlyWhy"])
 	}
 	f.refused(id, why)
 	if entries, _ := os.ReadDir(src); len(entries) != 2 {
@@ -164,7 +164,7 @@ func TestAFolderFoundEmptyKeepsItsIndex(t *testing.T) {
 	if err != nil || !slices.Equal(done, []string{"(top folder)"}) {
 		t.Fatalf("the sync with its files back: %v %v", done, err)
 	}
-	if l := f.library(id); l["empty"] != nil || l["emptyOther"] != nil || l["writable"] != true || l["build"].(map[string]any)["error"] != nil {
+	if l := f.library(id); l["empty"] != nil || l["emptyOther"] != nil || l["heldWhy"] != nil || l["writable"] != true || l["build"].(map[string]any)["error"] != nil {
 		t.Fatalf("its files back, the card: %v %v %v", l["empty"], l["writable"], l["build"])
 	}
 	if !stOf().Equal(subAt) {
@@ -301,9 +301,10 @@ func TestTheMainFolderFoundEmptyOnItsCard(t *testing.T) {
 		t.Fatalf("what search says: %+v", g)
 	}
 	want(t, "found empty", f.hits("gear", "kb"), []string{"projects/gear.md"})
-	f.refused("kb", f.kb+" is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press Update index to use the folder as it is.")
-	if l := f.library(libraries.PrimaryID); l["emptyOther"] != true || l["writable"] != false {
-		t.Fatalf("the main library held: %v %v", l["emptyOther"], l["writable"])
+	mainWhy := f.kb + " is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press Update index to use the folder as it is."
+	f.refused("kb", mainWhy)
+	if l := f.library(libraries.PrimaryID); l["emptyOther"] != true || l["writable"] != false || l["heldWhy"] != mainWhy || l["readOnlyWhy"] != nil {
+		t.Fatalf("the main library held: %v %v %v %v", l["emptyOther"], l["writable"], l["heldWhy"], l["readOnlyWhy"])
 	}
 	back()
 	sweep()

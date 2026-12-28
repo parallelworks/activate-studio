@@ -86,8 +86,13 @@ func (p place) unkey(k string) string {
 	return strings.TrimPrefix(k, p.keyTop())
 }
 
-// writable is nil when the person may change this library.
+// writable is nil when the person may change this library. One whose
+// folder a sync holds (kb.Library.Held) is refused with the hold's
+// sentence alone, as the main library is: it is not read only.
 func (p place) writable() error {
+	if p.lib.Held && p.lib.ReadOnlyWhy != "" {
+		return &toolError{p.lib.ReadOnlyWhy}
+	}
 	if p.space {
 		if kb.FilesOf(p.lib) == nil {
 			return &toolError{p.label() + " is read only here."}

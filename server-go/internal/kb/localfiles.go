@@ -105,7 +105,7 @@ func held(lib Library) string {
 // withHeld is lib, read only with the reason where held says so.
 func withHeld(lib Library) Library {
 	if why := held(lib); why != "" {
-		lib.Writable, lib.Local, lib.AddOnly, lib.ReadOnlyWhy = false, false, false, why
+		lib.Writable, lib.Local, lib.AddOnly, lib.ReadOnlyWhy, lib.Held = false, false, false, why, true
 	}
 	return lib
 }

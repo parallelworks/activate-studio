@@ -684,6 +684,21 @@ moves, the assistant's tools, saved chats, conversions), and transfers take
 it as the library's `readOnly`. The card's Access says Read only, "until
 its drive is connected, or Rebuild uses the folder as it is".
 
+The listing carries the sentence as `heldWhy` (`Library.HeldWhy`, for the
+main folder not there `FolderGone`), apart from `readOnlyWhy`, which keeps
+the reasons that are the person's or the library's. Where a page would say
+Read only, it says **Folder empty** or **Folder not found** (`libraryAccess`),
+and gives the sentence as its reason: the switcher, the Library page's
+notice on Add and the other changes (`libraryReadOnlyText`), and Details
+("folder empty" after the kind). `list_libraries` tells the assistant
+"nothing is written in it now", with the sentence. The Library's
+libraries from the registry carry it as their `ReadOnlyWhy` with `Held`
+(`libapi.ToKB`), so a refusal gives it alone, as the assistant's does
+(`place.writable`). A held card keeps its count of files, and its Rebuild
+(Update index for the main library) asks first, with how many files the
+index holds, since the drive may only be unplugged; a card with a folder in
+it held asks too, naming that folder. Elsewhere Rebuild starts at once.
+
 The sync state is not written while held, so once the files are back the
 next sync finds them as they were and indexes again only what changed; the
 line goes. A Rebuild (Update index) builds from the folder as it is, and so

@@ -12,13 +12,16 @@ import { useAppConfig } from '../config'
  *  read only. */
 /** A library as the switcher names it: where it is, a remote system's or the
  *  cluster the Studio runs beside, else whether it is read only. */
-type Named = Pick<PublicLibrary, 'label' | 'site' | 'host' | 'writable'> & Partial<Pick<PublicLibrary, 'access' | 'sharedFrom' | 'primary' | 'fromBucket'>>
+type Named = Pick<PublicLibrary, 'label' | 'site' | 'host' | 'writable'> & Partial<Pick<PublicLibrary, 'access' | 'sharedFrom' | 'primary' | 'fromBucket' | 'missing' | 'heldWhy'>>
 
 /** What the viewer may do in a library and where it is: Read and write,
- *  Read only or Shared, then "(on <system>)" for one on a cluster or host. */
+ *  Read only or Shared, then "(on <system>)" for one on a cluster or host.
+ *  One whose folder is held says what it is in place of Read only: Folder
+ *  not found, or Folder empty (PublicLibrary.heldWhy). */
 export const libraryAccess = (l: Named) => {
   const a = l.access
-  const kind = (a?.sharedFrom ?? l.sharedFrom) ? 'Shared' : (a?.write ?? l.writable) ? 'Read and write' : 'Read only'
+  const held = l.missing ? 'Folder not found' : l.heldWhy ? 'Folder empty' : ''
+  const kind = (a?.sharedFrom ?? l.sharedFrom) ? 'Shared' : (a?.write ?? l.writable) ? 'Read and write' : held || 'Read only'
   const on = a?.where === 'system' ? (a.system || l.site) : a?.where === 'bucket' ? null : (l.site || l.host)
   return `${kind}${on ? ` (on ${on})` : ''}`
 }
@@ -59,9 +62,14 @@ export const heldFoldersText = (folders: string[], rebuild = 'Rebuild', signIn =
  *  be written (PublicLibrary.writeChoice): that its folder is not there, the
  *  folder's reason, or where to make it Read and write. '' for any other
  *  library. */
-export const readOnlyHint = (l: Pick<PublicLibrary, 'writable' | 'writeChoice' | 'missing'> | undefined): string =>
-  l?.missing ? missingFolderText(l.missing)
-    : l?.writeChoice && !l.writable ? l.writeChoice.why ?? 'Its card in Settings, Libraries can make it Read and write.' : ''
+export const readOnlyHint = (l: Pick<PublicLibrary, 'writable' | 'writeChoice' | 'missing'> & Partial<Pick<PublicLibrary, 'primary' | 'heldWhy'>> | undefined): string =>
+  heldHint(l) || (l?.writeChoice && !l.writable ? l.writeChoice.why ?? 'Its card in Settings, Libraries can make it Read and write.' : '')
+
+/** Why nothing is written in a library whose folder a sync holds: that its
+ *  folder is not there, with what to do, or the hold's sentence
+ *  (PublicLibrary.heldWhy). '' for any other library. */
+export const heldHint = (l: Partial<Pick<PublicLibrary, 'missing' | 'primary' | 'heldWhy'>> | undefined): string =>
+  l?.missing ? missingFolderText(l.missing, l.primary ? MAIN_FOLDER_OTHER : undefined) : l?.heldWhy ?? ''
 
 /** What libraryAccess says of a library, with its machine as a label. */
 export function LibraryAccessText({ library }: { library: Named }) {
