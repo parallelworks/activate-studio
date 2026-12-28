@@ -1,5 +1,6 @@
 import type { PublicLibrary } from './api'
 import { useEffect, useState } from 'react'
+import { onIndexSynced } from './indexSynced'
 import { sharedRead } from './sharedRead'
 import { pagePerson, personOf, signedInAs } from './keptByPerson'
 import { settleHashFor } from './lastLocation'
@@ -238,9 +239,13 @@ export function useAppConfig(): AppConfig {
     const reload = () => { void load() }
     window.addEventListener('ade:config-changed', reload)
     window.addEventListener('ade:model-access-changed', reload)
+    // A sync ended: a folder it found held, or back, shows in the libraries
+    // only (indexSynced.ts).
+    const synced = onIndexSynced(reload)
     return () => {
       window.removeEventListener('ade:config-changed', reload)
       window.removeEventListener('ade:model-access-changed', reload)
+      synced()
     }
   }, [])
   return cfg

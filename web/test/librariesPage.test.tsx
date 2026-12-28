@@ -105,6 +105,8 @@ interface Server {
   refused?: Record<string, string>
   /** People sign in to this Studio (config's signIn). */
   signIn?: boolean
+  /** When the main library last synced, as the index status says. */
+  lastSweepAt?: string | null
   calls: { method: string; url: string; body: unknown }[]
 }
 
@@ -293,11 +295,12 @@ function stubServer(s: Server) {
       const last = s.build === 'done' || s.build === 'cancelled' ? buildJob(s.build) : null
       return reply({
         running: !!job, job, queued: [], last, lastBuild: last, runs: last ? [last] : [], indexed: s.indexed && !s.deleted,
-        incomplete: s.build === 'cancelled', threads: 8, lastSweepAt: null, lastSweepMs: null, lastChanges: [], lastError: null, sweepIntervalSec: 300,
+        incomplete: s.build === 'cancelled', threads: 8, lastSweepAt: s.lastSweepAt ?? null, lastSweepMs: null, lastChanges: [], lastError: null, sweepIntervalSec: 300,
         log: { path: '/data/logs/indexing.log', bytes: 10, reveal: false },
       })
     }
     if (path === '/api/index/build') { s.build = 'running'; return reply(buildJob('running')) }
+    if (path === '/api/index/sweep' && method === 'POST') { s.lastSweepAt = new Date().toISOString(); return reply({ changed: [] }) }
     if (path === '/api/index/cancel') { s.build = 'cancelled'; return reply({ stopped: 1 }) }
     if (path === '/api/index' && method === 'DELETE') { s.deleted = true; s.indexed = false; return reply({ id: 8, kind: 'delete', state: 'queued' }) }
     if (path === '/api/index/log') return new Response('2026-10-01 00:00:00 [7 build] Updating the index: started on 8 threads\n', { status: 200 })
@@ -1632,5 +1635,54 @@ describe('removing a library from the list', () => {
     await waitFor(() => expect(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' })).toBeEnabled())
     fireEvent.click(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' }))
     await waitFor(() => expect(s.calls.some(c => c.method === 'POST' && c.url === '/api/user-libraries/u-c1-papers/move')).toBe(true))
+  })
+})
+
+// A sync that holds a folder of the main library (a drive inside it that is
+// not connected), or finds it back, changes nothing in the index: no job
+// runs and nothing is counted. The card's line follows it all the same,
+// after Sync now's answer and after a timed sync the index status shows,
+// with no reading of its own between syncs.
+describe('a held folder\'s line after a sync', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  const HELD = { ...PRIMARY, heldFolders: ['/home/u/Notes/nas'] }
+  const reads = (s: Server, path: string) => s.calls.filter(c => c.method === 'GET' && c.url.split('?')[0] === path).length
+
+  it('comes and goes with Sync now\'s answer', async () => {
+    const s = server({ lastSweepAt: '2026-12-28T08:00:00Z' })
+    await renderPage(s)
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Ready')).toBeInTheDocument())
+    expect(within(rowOf('Notes')).queryByTestId('library-held')).toBeNull()
+    const { syncIndex } = await import('../src/statusShare')
+    s.libs = [HELD, SITE]
+    const configs = reads(s, '/api/config')
+    await syncIndex()
+    await waitFor(() => expect(within(rowOf('Notes')).getByTestId('library-held')).toHaveTextContent('A folder in it, /home/u/Notes/nas, is empty now.'))
+    // The switcher, Details and Status read the app's config: read again.
+    await waitFor(() => expect(reads(s, '/api/config')).toBeGreaterThan(configs))
+    s.libs = [PRIMARY, SITE]
+    await syncIndex()
+    await waitFor(() => expect(within(rowOf('Notes')).queryByTestId('library-held')).toBeNull())
+  })
+
+  it('follows a timed sync the index status shows, and reads nothing more between syncs', async () => {
+    const s = server({ lastSweepAt: '2026-12-28T08:00:00Z' })
+    await renderPage(s)
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Ready')).toBeInTheDocument())
+    // The index status is read every 10 ms here; with no sync, the list is not.
+    const statuses = reads(s, '/api/index/status')
+    await waitFor(() => expect(reads(s, '/api/index/status')).toBeGreaterThan(statuses + 5))
+    const lists = reads(s, '/api/libraries')
+    const configs = reads(s, '/api/config')
+    await waitFor(() => expect(reads(s, '/api/index/status')).toBeGreaterThan(statuses + 15))
+    expect(reads(s, '/api/libraries')).toBe(lists)
+    expect(reads(s, '/api/config')).toBe(configs)
+    s.libs = [HELD, SITE]
+    s.lastSweepAt = '2026-12-28T08:05:00Z'
+    await waitFor(() => expect(within(rowOf('Notes')).getByTestId('library-held')).toBeInTheDocument())
+    expect(reads(s, '/api/config')).toBeGreaterThan(configs)
+    s.libs = [PRIMARY, SITE]
+    s.lastSweepAt = '2026-12-28T08:10:00Z'
+    await waitFor(() => expect(within(rowOf('Notes')).queryByTestId('library-held')).toBeNull())
   })
 })

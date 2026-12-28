@@ -1249,7 +1249,9 @@ export const api = {
   // page keeps an image it already holds for a URL whatever the headers say.
   pdfPageUrl: (path: string, page: number, version?: number) => withLibrary(`/api/kb/pdf-page?path=${encodeURIComponent(path)}&page=${page}${version ? `&v=${version}` : ''}`),
   indexStatus: () => getJson<IndexStatus>(`/api/index/status`),
-  sweepNow: () => postJson<{ changed: string[] }>(`/api/index/sweep`, {}),
+  // A sync is of the main library's index, whatever library the switcher
+  // shows, so it names none: the chosen library's access is no part of it.
+  sweepNow: () => postJson<{ changed: string[] }>(`/api/index/sweep`, {}, true),
   uploadUrl: async (url: string, dir: string) => {
     const r = await postJson<{ saved: string[]; indexMs: number }>(`/api/kb/upload-url`, { url, dir })
     return { ...r, saved: r.saved.map(prefixFor(dir)) }
