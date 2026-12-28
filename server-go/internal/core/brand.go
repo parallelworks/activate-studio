@@ -570,6 +570,13 @@ func (c *Core) config(w http.ResponseWriter, r *http.Request) error {
 	// Whether people sign in: it decides what the main library is called
 	// (theirs, or the one they share) and what My library means.
 	set("signIn", c.a.Cfg.AuthEnabled())
+	// The port the Studio listens on, where no one signs in, as
+	// /api/setup/status gives it but without reading a folder. The desktop
+	// app's window shows the page through a port of its own, so Settings
+	// offers this one to MCP and other clients (web studioAddress.ts).
+	if !c.a.Cfg.AuthEnabled() {
+		set("port", c.a.Cfg.Port)
+	}
 	// Whether the one who asks has not signed in, on a Studio where that is
 	// not required, and the Studio's own sign-in page where it has one.
 	if c.a.Cfg.AuthEnabled() && c.a.Cfg.FrontAuth && auth.UserOf(r) == nil {

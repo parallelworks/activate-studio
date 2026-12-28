@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Callout, type CalloutTone, CopyButton, Loader, NumberInput } from '@parallelworks/ui'
 import { followStudioToPort } from '../nativeShell'
+import { useStudioAddress } from '../studioAddress'
 import { leavePage, unsavedPath } from '../unsaved'
 import { errText, json, post, type SetupStatus } from './PrimaryFolder'
+import { AddressCopy } from './StudioAddress'
 
 /**
  * Settings, General, Server: the port the Studio listens on, which its MCP
- * endpoint (/api/mcp) shares. The macOS app saves a new port for its
- * launcher and restarts on it, and its window follows; elsewhere the port
+ * endpoint (/api/mcp) shares, shown at that port (studioAddress.ts). The
+ * macOS app saves a new port for its launcher and restarts on it, and its window follows; elsewhere the port
  * is the PORT environment variable, read at startup. In the macOS app it
  * also says how the app is uninstalled; the page itself never removes it.
  */
@@ -64,7 +66,9 @@ export function ServerSection({ pollMs = 1000, stillHereMs = 3000, navigate = (u
   }, [])
 
   const running = status?.port ?? (Number(location.port) || null)
-  const mcp = `${location.origin}/api/mcp`
+  // In the app's window, the Studio's own port, which stays; the window's
+  // own port can change from one start to the next.
+  const own = useStudioAddress(status?.port)
 
   /** To the new address, asked first where text is not saved. */
   const goTo = async (to: number) => {
@@ -152,8 +156,10 @@ export function ServerSection({ pollMs = 1000, stillHereMs = 3000, navigate = (u
       {note && <Callout tone={note.tone} live>{note.text}</Callout>}
       <p className="field-label">MCP endpoint</p>
       <p className="muted view-sub">
-        <code>{mcp}</code><CopyButton text={mcp} label="MCP address" /> Settings, External access has the commands that
-        connect a client to it.
+        {own === null
+          ? <>The Studio&apos;s port is not known now, so its MCP endpoint, <code>/api/mcp</code> on that port, is not shown.</>
+          : <><AddressCopy base={own} path="/api/mcp" label="MCP address" /> Settings, External access has the commands that
+            connect a client to it.</>}
       </p>
       {status?.macApp && <Uninstall app={status.macApp} />}
     </div>

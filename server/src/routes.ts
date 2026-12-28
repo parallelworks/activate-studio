@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import fs, { createReadStream } from 'node:fs'
 import fsp from 'node:fs/promises'
-import { EXCLUDE_DIRS, GATEWAY_BASE, GUFI_INDEX, INDEX_BASE, KB_ROOT, PROJECT_ROOT, PW_CLI, gufiAvailable, gufiInstalled, indexerEnv } from './config.js'
+import { EXCLUDE_DIRS, GATEWAY_BASE, GUFI_INDEX, INDEX_BASE, KB_ROOT, PORT, PROJECT_ROOT, PW_CLI, gufiAvailable, gufiInstalled, indexerEnv } from './config.js'
 import { KbError, extractPath, hiddenName, listDir, moveCacheEntry, readFileContent, resolveKb } from './kb.js'
 import { indexSettings, isIndexDepth, isMeaningLevel, saveIndexSettings } from './indexSettings.js'
 import { CONVERTIBLE, mimeFor, officeToPdf, OfficePreviewUnavailable, pdfPageCount, pdfPagePng, pdfPreviewPaths, previewPdfFor, removePdfPreview } from './preview.js'
@@ -303,6 +303,10 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
       // (a Studio off ACTIVATE) the tab is not offered.
       platform: platformAvailable(req.user?.id),
       workflowCount: curatedNames().length,
+      // The port the Studio listens on, where no one signs in: Settings
+      // offers it in the desktop app's window, which shows the page
+      // through a port of its own (web studioAddress.ts).
+      port: authEnabled() ? undefined : PORT,
       user,
     }
   })

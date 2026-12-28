@@ -62,6 +62,8 @@ export interface AppConfig {
   /** The address links to items start with, where the Studio has a lasting
    *  one; empty, and the page's own is used. */
   linkBase?: string
+  /** The port the Studio listens on, where no one signs in. */
+  port?: number
   user: { id: string; username: string; name?: string }
   loaded: boolean
   /** True when the name and icon came from the previous visit, so the header
@@ -211,6 +213,7 @@ export function useAppConfig(): AppConfig {
           aiEnabled: d.aiEnabled !== false,
           workflowCount: typeof d.workflowCount === 'number' ? d.workflowCount : 0,
           linkBase: typeof d.linkBase === 'string' ? d.linkBase : '',
+          port: typeof d.port === 'number' && d.port > 0 ? d.port : undefined,
           loaded: true,
         }
         rememberBrand(cached)
@@ -318,6 +321,9 @@ export function readLibraries(): Promise<PublicLibrary[] | undefined> {
 
 /** Asks the app to fetch its configuration again, as after a library is added. */
 export function reloadAppConfig(): void { window.dispatchEvent(new Event('ade:config-changed')) }
+
+/** For tests: the next part that mounts reads the configuration afresh. */
+export function forgetAppConfigForTests(): void { cached = null; asked = 0; kept = 0 }
 
 /** Sidebar pages that can be switched off, in sidebar order. */
 export const SECTION_SWITCHES: { id: string; label: string }[] = [
