@@ -808,9 +808,11 @@ rule, held only as another folder; a hold whose inode is not known lets
 writes go on and is the first sync's); and each folder below it that the
 last pass recorded as a mount, by `heldBelow` and `IndexHolds`. Each is a
 stat, and a walk that stops at the first file where the inode changed.
+Of folders found held one inside another, only the outer one is held.
 Each folder is looked at on its own, and the look ends after three
-seconds: a drive that does not answer by then is left to the first sync,
-and what it answers later is not used. A Studio that does not do the
+seconds, the check that the main folder was indexed before included,
+since it reads the main folder's path: a drive that does not answer by
+then is left to the first sync, and what it answers later is not used. A Studio that does not do the
 index work (another holds the index lock) drops what it found, since it
 has no sync to keep it up.
 

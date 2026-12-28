@@ -1,12 +1,12 @@
 package index
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +23,10 @@ var startLookWait = 3 * time.Second
 // folder, as a drive that does not answer would hold it.
 var startLookAt func(rel string)
 
+// startLookBegins, in a test, is called as the bounded part of the look
+// at start begins, before anything there touches the main folder.
+var startLookBegins func()
+
 // LookAtStart finds again, as the Studio starts, the holds of the main
 // library that live in memory only (folderEmpty, heldFolders), before the
 // server takes a write: until the first sync, which scans the whole folder
@@ -37,58 +41,33 @@ var startLookAt func(rel string)
 // top: only one the last pass recorded as a mount, its inode against the
 // one recorded (heldBelow), and where heldBelow keeps it, whether it holds
 // a file now and its index does (IndexHolds). Each is looked at on its
-// own, and the whole look ends after startLookWait: a drive that does not
-// answer by then is left to the first sync, and what it finds later is
-// not used. Only where the main folder was indexed before, as for the
-// sync.
+// own. Only where the main folder was indexed before, as for the sync,
+// and that is part of the look: the whole look ends after startLookWait,
+// a drive that does not answer by then is left to the first sync, and
+// what it finds later is not used.
 func (ix *Indexer) LookAtStart() {
-	if ix.library != "" || !ix.IndexedBefore() {
+	if ix.library != "" {
 		return
-	}
-	ct := LoadCtimes(ix.P.SweepState)
-	if ct.inos == nil {
-		return
-	}
-	skip := ix.SkipDirs()
-	var rels []string
-	if _, recorded := ct.inos[""]; recorded {
-		rels = append(rels, "")
-	}
-	for rel := range ct.inos {
-		if rel != "" && ct.MountOf(rel) == AMount {
-			rels = append(rels, rel)
-		}
-	}
-	if len(rels) == 0 {
-		return
-	}
-	type found struct {
-		rel         string
-		hold, other bool
 	}
 	var (
 		mu    sync.Mutex
 		done  bool
-		got   []found
-		wg    sync.WaitGroup
+		got   []startHold
 		ended = make(chan struct{})
 	)
-	for _, rel := range rels {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if startLookAt != nil {
-				startLookAt(rel)
-			}
-			hold, other := ix.heldAtStart(ct, rel, skip)
+	// The test hooks are read here, so that a look left behind reads no
+	// variable a test sets after it.
+	begins, at := startLookBegins, startLookAt
+	go func() {
+		defer close(ended)
+		ix.lookAtStart(begins, at, func(f startHold) {
 			mu.Lock()
 			defer mu.Unlock()
-			if !done && hold {
-				got = append(got, found{rel, hold, other})
+			if !done {
+				got = append(got, f)
 			}
-		}()
-	}
-	go func() { wg.Wait(); close(ended) }()
+		})
+	}()
 	select {
 	case <-ended:
 	case <-time.After(startLookWait):
@@ -97,21 +76,7 @@ func (ix *Indexer) LookAtStart() {
 	done = true
 	got = slices.Clone(got)
 	mu.Unlock()
-	sort.Slice(got, func(i, j int) bool {
-		return strings.Count(got[i].rel, "/") < strings.Count(got[j].rel, "/") || got[i].rel < got[j].rel
-	})
-	var held []HeldFolder
-	top := false
-	for _, f := range got {
-		if f.rel == "" {
-			top = true
-			continue
-		}
-		if slices.ContainsFunc(held, func(h HeldFolder) bool { return strings.HasPrefix(f.rel, h.Rel+"/") }) {
-			continue
-		}
-		held = append(held, HeldFolder{Rel: f.rel, Other: f.other})
-	}
+	top, held := outermost(got)
 	if !top && len(held) == 0 {
 		return
 	}
@@ -129,6 +94,71 @@ func (ix *Indexer) LookAtStart() {
 	for _, h := range held {
 		ix.note("index: " + filepath.Join(ix.P.KBRoot, h.Rel) + " is empty as the Studio starts; its part of the index is kept as it was until it has files again or the index is rebuilt")
 	}
+}
+
+// startHold is a folder LookAtStart found held.
+type startHold struct {
+	rel   string
+	other bool
+}
+
+// lookAtStart is LookAtStart's look, all of it under its bound: whether
+// the main folder was indexed before touches the main folder's path
+// (config.SameFolder), and each folder is looked at on its own; add is
+// called for each folder found held. begins and at are the test hooks.
+func (ix *Indexer) lookAtStart(begins func(), at func(rel string), add func(startHold)) {
+	if begins != nil {
+		begins()
+	}
+	if !ix.IndexedBefore() {
+		return
+	}
+	ct := LoadCtimes(ix.P.SweepState)
+	if ct.inos == nil {
+		return
+	}
+	skip := ix.SkipDirs()
+	var wg sync.WaitGroup
+	for rel := range ct.inos {
+		if rel != "" && ct.MountOf(rel) != AMount {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if at != nil {
+				at(rel)
+			}
+			if hold, other := ix.heldAtStart(ct, rel, skip); hold {
+				add(startHold{rel, other})
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// outermost is what LookAtStart holds of the folders it found: the main
+// folder (top), or else each folder found that no other folder found
+// holds, outer folders first.
+func outermost(got []startHold) (top bool, held []HeldFolder) {
+	got = slices.Clone(got)
+	slices.SortFunc(got, func(a, b startHold) int {
+		if c := cmp.Compare(strings.Count(a.rel, "/"), strings.Count(b.rel, "/")); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.rel, b.rel)
+	})
+	for _, f := range got {
+		if f.rel == "" {
+			top = true
+			continue
+		}
+		if slices.ContainsFunc(held, func(h HeldFolder) bool { return strings.HasPrefix(f.rel, h.Rel+"/") }) {
+			continue
+		}
+		held = append(held, HeldFolder{Rel: f.rel, Other: f.other})
+	}
+	return top, held
 }
 
 // heldAtStart is LookAtStart's look at one folder: the main folder ("")
