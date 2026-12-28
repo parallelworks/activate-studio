@@ -998,6 +998,8 @@ func (r *Registry) primaryLibrary(label string) Library {
 		ExtText: c.ExtTextOnly, ExtVectorsOnly: c.ExtVectorsOnly}
 	if r.mainGone() {
 		l.Missing = r.o.KBRoot
+	} else if Gone(r.o.KBRoot) {
+		l.NotMade = r.o.KBRoot
 	} else if empty, other := PrimaryEmpty(); empty {
 		l.Empty, l.EmptyOther = r.o.KBRoot, other
 	}

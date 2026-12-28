@@ -1356,6 +1356,22 @@ describe('a library whose folder or index is gone', () => {
     await waitFor(() => expect(within(rowOf('Notes')).queryByRole('button', { name: 'Update index' })).toBeNull())
   })
 
+  // Never indexed and not there: nothing was lost, so the listing says it
+  // is not made yet rather than missing. Once it is there (made by hand, or
+  // by a first write) the card follows, with Build index.
+  it('a main folder never indexed that appears while the page is open: the card follows the listing', async () => {
+    const notIndexed = { ...PRIMARY, caps: caps(false) }
+    const s = server({ libs: [{ ...notIndexed, notMade: '/home/u/Notes' }, READY_HERE], primaryThere: false, indexed: false })
+    await renderPage(s)
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Folder not found')).toBeInTheDocument())
+    expect(within(rowOf('Notes')).queryByRole('button', { name: 'Build index' })).toBeNull()
+    s.libs = [notIndexed, READY_HERE]
+    s.primaryThere = true
+    window.dispatchEvent(new Event('studio:libraries-changed'))
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Not indexed yet')).toBeInTheDocument())
+    expect(await within(rowOf('Notes')).findByRole('button', { name: 'Build index' })).toBeEnabled()
+  })
+
   it('the main folder found empty: said on its card, not as an error', async () => {
     await renderPage(server({ libs: [{ ...PRIMARY, empty: '/home/u/Notes' }, READY_HERE] }))
     const main = await waitFor(() => rowOf('Notes'))

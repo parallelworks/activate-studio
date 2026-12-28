@@ -288,7 +288,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
   const [asked, setAsked] = useState<{ id: string; from: IndexDepth } | null>(null)
   const ready = useRef(new Set<string>())
   const readyHere = useRef<Set<string> | null>(null)
-  // The main folder as the listing last said it: gone, empty or neither.
+  // The main folder as the listing last said it: gone, not made yet, empty
+  // or none of these.
   const mainWas = useRef<string | null>(null)
 
   const loadLibs = () => api.libraries().then(r => {
@@ -302,9 +303,10 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     if (r.libraries.some(l => { const c = cfg.libraries?.find(x => x.id === l.id); return c && (c.writable !== l.writable || c.missing !== l.missing || c.empty !== l.empty) })) reloadAppConfig()
     // The main card reads its folder's details from the setup status, read
     // as the page opens: read again when the listing says the folder went
-    // or came back, so the card and Update index follow it.
+    // or came back, or one never indexed is there now, so the card and
+    // Update index follow it.
     const main = r.libraries.find(l => l.primary)
-    const mainNow = main ? `${main.missing ?? ''}\n${main.empty ?? ''}` : ''
+    const mainNow = main ? `${main.missing ?? ''}\n${main.notMade ?? ''}\n${main.empty ?? ''}` : ''
     if (mainWas.current !== null && mainWas.current !== mainNow) void loadStatus()
     mainWas.current = mainNow
   }).catch(e => setLoadError(errText(e)))

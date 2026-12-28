@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -79,6 +80,45 @@ func TestAFileOfAMainFolderNotThereIsNotThere(t *testing.T) {
 	}
 	if _, err := os.Stat(kb); err == nil {
 		t.Fatal("the main folder made")
+	}
+}
+
+// The listing says a main folder not there and never indexed is not made
+// yet, writable, and says it no more once it is there: the page follows
+// it (the card reads the folder again), as it follows one gone and back.
+// One indexed and gone is missing instead.
+func TestTheListingSaysAMainFolderNotMadeYet(t *testing.T) {
+	for _, c := range mainNotThereCases {
+		t.Run(c.name, func(t *testing.T) {
+			mux, kb := mainNotThere(t, c.mark, c.index)
+			main := func() map[string]any {
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/libraries", nil))
+				var out struct{ Libraries []map[string]any }
+				json.Unmarshal(rec.Body.Bytes(), &out)
+				for _, l := range out.Libraries {
+					if l["primary"] == true {
+						return l
+					}
+				}
+				t.Fatalf("no main library: %d %s", rec.Code, rec.Body.String())
+				return nil
+			}
+			l := main()
+			if c.made {
+				if l["notMade"] != kb || l["missing"] != nil || l["writable"] != true {
+					t.Fatalf("not there, never indexed: %v", l)
+				}
+			} else if l["notMade"] != nil || l["missing"] != kb || l["writable"] != false {
+				t.Fatalf("indexed and gone: %v", l)
+			}
+			if err := os.MkdirAll(kb, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if l = main(); l["notMade"] != nil || l["missing"] != nil {
+				t.Fatalf("there: %v", l)
+			}
+		})
 	}
 }
 
