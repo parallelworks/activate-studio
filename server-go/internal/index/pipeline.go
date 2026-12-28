@@ -1849,16 +1849,7 @@ func isCrossDevice(err error) bool {
 	return errors.As(err, &le) && strings.Contains(le.Err.Error(), "cross-device")
 }
 
-func sameFolder(a, b string) bool {
-	x, _ := filepath.Abs(a)
-	y, _ := filepath.Abs(b)
-	if x == y {
-		return true
-	}
-	ra, e1 := filepath.EvalSymlinks(a)
-	rb, e2 := filepath.EvalSymlinks(b)
-	return e1 == nil && e2 == nil && ra == rb
-}
+func sameFolder(a, b string) bool { return config.SameFolder(a, b) }
 
 // ReconcileFolder is reconcileFolder: the index of the folder used before
 // put aside, and one put aside for this folder brought back. One at a time.

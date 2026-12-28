@@ -686,12 +686,24 @@ empties the index and records the new folder. A folder empty from the start
 has an index that holds no file, and a delete in the Studio is followed as
 a write (`syncIn` with a region), so neither is held.
 
-The main library's folder not there at all is kept too: the listing carries
-`missing`, the card says **Folder not found** with what to do, and writes
-refuse with `libraries.FolderGone`, since a write would make the folder
-again. A Studio started with the main folder empty or not there seeds it
-with its README and starter folders only where no index of it exists
-(`App.SeedKnowledgeBase`): a folder indexed before is not a first run.
+The main library's folder not there at all is kept too, where it was
+indexed before: the listing carries `missing`, the card says **Folder not
+found** with what to do, and writes refuse with `libraries.FolderGone`,
+since a write would make the folder again. A Studio started with the main
+folder empty or not there seeds it with its README and starter folders
+only where it was not indexed before (`App.SeedKnowledgeBase`). A main
+folder never indexed lost nothing: it is not held, and its first write
+makes it, as before.
+
+Indexed before is one function, `config.MainIndexedBefore`, which the
+seed, `Registry.HeldWhy`, the listing's `missing` and the sync's own hold
+all ask: the index tree has its top database, and the mark
+`ReconcileFolder` keeps (`indexed-root` in INDEX_DIR, else INDEX_BASE)
+names this folder. Two folders of the same base name share
+`gufi/<name>`, so after Change folder, and before `ReconcileFolder` has put
+the old index aside, that tree can be the other folder's; its mark names
+the other folder, so it does not count. No mark at all is an index from
+before the mark, which `ReconcileFolder` takes as this folder's.
 
 *Details:* on a Studio that signs no one in, `GET /api/kb/details` of any
 file or folder in such a library carries `folder`, the library's folder,

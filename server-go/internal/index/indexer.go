@@ -79,8 +79,8 @@ func PathsOf(c config.Config) Paths {
 	p.DepthState = filepath.Join(c.IndexBase, "index-depth.json")
 	p.EmbedModel = filepath.Join(c.IndexBase, "models", "minilm384.gguf")
 	p.RunsFile = filepath.Join(c.IndexBase, "index-runs.json")
-	p.RootMark = filepath.Join(c.IndexDir, "indexed-root")
-	p.OldRootMark = filepath.Join(c.IndexBase, "indexed-root")
+	p.RootMark = filepath.Join(c.IndexDir, config.RootMarkName)
+	p.OldRootMark = filepath.Join(c.IndexBase, config.RootMarkName)
 	p.Stash = filepath.Join(c.IndexDir, "folders")
 	p.LogDir = app.LogDir(c.IndexBase)
 	return p

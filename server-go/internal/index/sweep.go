@@ -560,18 +560,26 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	if ctx.Err() != nil {
 		return []string{}
 	}
-	// A main folder not there now is most likely a drive not connected, or
-	// not mounted yet: nothing of the index is taken for removed. One with
-	// nothing at all in it is kept as HoldOf says. One the Studio may not
-	// list is Denied, and kept below.
+	// A main folder not there now, that was indexed before, is most likely
+	// a drive not connected, or not mounted yet: nothing of the index is
+	// taken for removed. One with nothing at all in it is kept as HoldOf
+	// says. One never indexed (config.MainIndexedBefore) has nothing to keep, and
+	// its first write makes it. One the Studio may not list is Denied, and
+	// kept below.
+	before := ix.IndexedBefore()
 	if _, listed := scan.Latest[""]; !listed && !slices.Contains(scan.Denied, "") {
-		log("sweep: " + ix.P.KBRoot + " is not there now; the index is kept as it was")
+		if before {
+			log("sweep: " + ix.P.KBRoot + " is not there now; the index is kept as it was")
+		}
 		ix.mu.Lock()
 		ix.status.LastChanges = []string{}
 		ix.mu.Unlock()
 		return []string{}
 	}
-	hold := HoldOf(scan, ctimes, ix.P.GufiIndex)
+	hold := NoHold
+	if before {
+		hold = HoldOf(scan, ctimes, ix.P.GufiIndex)
+	}
 	empty := hold != NoHold
 	ix.mu.Lock()
 	was := ix.folderEmpty

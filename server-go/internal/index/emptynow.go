@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 )
 
@@ -118,4 +119,9 @@ func IndexHolds(tree string) bool {
 		}
 	})
 	return err != nil
+}
+
+// IndexedBefore is config.MainIndexedBefore of this indexer's main folder.
+func (ix *Indexer) IndexedBefore() bool {
+	return config.MainIndexedBefore(ix.P.KBRoot, ix.P.GufiIndex, filepath.Dir(ix.P.RootMark), filepath.Dir(ix.P.OldRootMark))
 }

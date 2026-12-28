@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 )
 
 // WriteChoice is, for a library the Studio builds of a folder on this
@@ -94,7 +95,7 @@ func NotTheFolderIndexed(folder, rebuild string) string {
 func (r *Registry) HeldWhy(id string) string {
 	if id == PrimaryID {
 		l := Library{Primary: true}
-		if Gone(r.o.KBRoot) {
+		if r.mainGone() {
 			l.Missing = r.o.KBRoot
 		} else if empty, other := PrimaryEmpty(); empty {
 			l.Empty, l.EmptyOther = r.o.KBRoot, other
@@ -110,6 +111,14 @@ func (r *Registry) HeldWhy(id string) string {
 		return r.heldWhy(Library{Empty: root, EmptyOther: d.Build.FolderOther})
 	}
 	return ""
+}
+
+// mainGone says the main folder is not there and was indexed before
+// (config.MainIndexedBefore): Folder not found, and nothing written, since a
+// write would make it again with only that in it. One never indexed lost
+// nothing, and its first write makes it.
+func (r *Registry) mainGone() bool {
+	return Gone(r.o.KBRoot) && config.MainIndexedBefore(r.o.KBRoot, r.o.GufiIndex, r.o.IndexDir, r.o.IndexBase)
 }
 
 func (r *Registry) heldWhy(l Library) string {
