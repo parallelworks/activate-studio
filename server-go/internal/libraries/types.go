@@ -380,6 +380,10 @@ type Library struct {
 	// computer, where it is not there now (moved, renamed or deleted, or on
 	// a drive that is not connected); "" where it is.
 	Missing string
+	// NotMade is the main folder where it is not there and was never
+	// indexed (not mainGone): nothing was lost, it stays writable, and its
+	// first write makes it. "" where it is there, or Missing says it.
+	NotMade string
 	// Empty is the folder of a library built here, or the main folder,
 	// where the last sync found nothing at all in it and kept the index as
 	// it was (index.HoldOf); "" otherwise. EmptyOther: it was another
@@ -494,6 +498,10 @@ type PublicLibrary struct {
 	// there any more: its sync waits, and nothing in it is written, until it
 	// is put back or the library is removed.
 	Missing string `json:"missing,omitempty"`
+	// NotMade is the main library's folder where it is not there and was
+	// never indexed: it stays writable and its first write makes it. The
+	// page reads the folder's details again once this goes.
+	NotMade string `json:"notMade,omitempty"`
 	// Empty is the library's folder where the last sync found nothing at
 	// all in it, most likely a drive not connected: the index is kept as
 	// it was until the folder has files again, or Rebuild empties it.
@@ -514,7 +522,7 @@ func strOrNil(s string) *string {
 
 // Public is publicLibrary.
 func Public(l Library) PublicLibrary {
-	return PublicLibrary{ID: l.ID, Label: l.Label, Primary: l.Primary, Writable: l.Writable, Pinned: l.Pinned,
+	return PublicLibrary{ID: l.ID, NotMade: l.NotMade, Label: l.Label, Primary: l.Primary, Writable: l.Writable, Pinned: l.Pinned,
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
 		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,

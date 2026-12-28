@@ -196,7 +196,7 @@ func (m *Module) saveText(w http.ResponseWriter, r *http.Request) error {
 	case lib.WrittenThrough():
 		err = TextOf(lib).SaveText(r, lib, rel, b, base)
 	case base == NoBase:
-		err = createLocalText(lib.SourceRoot, rel, b)
+		err = createLocalText(lib.SourceRoot, rel, b, lib.Primary)
 	default:
 		err = saveLocalText(lib.SourceRoot, rel, b, base)
 	}
@@ -249,9 +249,20 @@ func newTextPath(rel string) (string, error) {
 }
 
 // textRoot opens the library's folder so that no path in it, through a
-// link or otherwise, leads outside it.
-func textRoot(root string, do func(*os.Root) error) error {
+// link or otherwise, leads outside it. A folder not there holds no file
+// (TextMissing), unless mayMake: then it is made, as an upload makes it. Only
+// the main library's first write asks that; where its folder was indexed
+// and is gone, the write was refused before (LocalHooks.Held).
+func textRoot(root string, mayMake bool, do func(*os.Root) error) error {
 	r, err := os.OpenRoot(root)
+	if missing(err) && mayMake {
+		if err = reach.MkdirAll(root, root, 0o777); err == nil {
+			r, err = os.OpenRoot(root)
+		}
+	}
+	if missing(err) {
+		return &TextConflict{State: TextMissing}
+	}
 	if err != nil {
 		return err
 	}
@@ -303,12 +314,8 @@ func openLocal(r *os.Root, root, rel string) (*os.File, error) {
 }
 
 func readLocalText(root, rel string) (b []byte, err error) {
-	err = textRoot(root, func(r *os.Root) error {
+	err = textRoot(root, false, func(r *os.Root) error {
 		f, err := openLocal(r, root, rel)
-		var c *TextConflict
-		if errors.As(err, &c) && c.State == TextMissing {
-			return Error(404, "no such file")
-		}
 		if err != nil {
 			return err
 		}
@@ -316,12 +323,16 @@ func readLocalText(root, rel string) (b []byte, err error) {
 		b, err = io.ReadAll(io.LimitReader(f, MaxEditBytes+1))
 		return err
 	})
+	if c := (*TextConflict)(nil); errors.As(err, &c) && c.State == TextMissing {
+		return nil, Error(404, "no such file")
+	}
 	return b, err
 }
 
-// createLocalText makes a new file, its folder first as an upload's is.
-func createLocalText(root, rel string, b []byte) error {
-	return textRoot(root, func(r *os.Root) error {
+// createLocalText makes a new file, its folder first as an upload's is;
+// main is the main library's, whose folder a first write makes.
+func createLocalText(root, rel string, b []byte, main bool) error {
+	return textRoot(root, main, func(r *os.Root) error {
 		name := filepath.FromSlash(rel)
 		if err := reach.Check(root, filepath.Join(root, name)); err != nil {
 			return err
@@ -366,7 +377,7 @@ func saveLocalText(root, rel string, b []byte, base string) error {
 	mu := l.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
-	return textRoot(root, func(r *os.Root) error {
+	return textRoot(root, false, func(r *os.Root) error {
 		f, err := openLocal(r, root, rel)
 		if err != nil {
 			return err

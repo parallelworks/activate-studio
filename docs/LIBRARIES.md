@@ -644,7 +644,12 @@ library's folder is the Studio's own and is made again by its next look,
 so it never carries `missing`.
 Once the folder is back, the listing looks again each time it is read, so
 `missing` goes and the sync's line is no longer shown, before the next sync
-runs.
+runs. The main library's folder carries `missing` only where it was
+indexed. One never indexed lost nothing: it carries `notMade`, the folder,
+stays writable, and its first write (an upload, a new folder, a new file,
+the assistant's) makes it. The main card reads the folder's details again
+(`/api/setup/status`) when the listing's `missing`, `notMade` or `empty`
+changes, so it and **Update index** follow while the page stays open.
 
 *Its folder empty:* a sync that finds nothing at all in the folder, while
 the index holds files, asks which folder it is (`index.HoldOf`). Nothing at

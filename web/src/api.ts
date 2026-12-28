@@ -120,6 +120,9 @@ export interface PublicLibrary {
    *  folder. Its sync waits and nothing is written in it until it is put
    *  back or the library is removed. */
   missing?: string
+  /** The main library, where its folder is not there and was never
+   *  indexed: the folder. It stays writable, and its first write makes it. */
+  notMade?: string
   /** A library built here, or the main library, whose folder the last sync
    *  found with nothing at all in it, most likely a drive not connected:
    *  the folder. The index is kept as it was until the folder has files

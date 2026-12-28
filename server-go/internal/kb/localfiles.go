@@ -624,7 +624,7 @@ func (l localFiles) CreateText(r *http.Request, lib Library, rel string, data []
 	if err := f.reach(r.Context()); err != nil {
 		return err
 	}
-	return createLocalText(f.Roots.KBRoot, rel, data)
+	return createLocalText(f.Roots.KBRoot, rel, data, lib.Primary)
 }
 
 func (l localFiles) SaveText(r *http.Request, lib Library, rel string, data []byte, base string) (err error) {
