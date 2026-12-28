@@ -21,7 +21,9 @@ type lookBed struct {
 	reads        int
 	asked        []string
 	hold         chan struct{}
-	told         []string
+	// fail is the statuses the next reads of the transcript answer.
+	fail []int
+	told []string
 }
 
 func newLookBed(t *testing.T) *lookBed {
@@ -49,7 +51,17 @@ func newLookBed(t *testing.T) *lookBed {
 			l.reads++
 			l.asked = append(l.asked, r.URL.RawQuery)
 			ended, hold := l.ended, l.hold
+			fail := 0
+			if len(l.fail) > 0 {
+				fail, l.fail = l.fail[0], l.fail[1:]
+			}
 			l.mu.Unlock()
+			if fail != 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(fail)
+				w.Write([]byte(`{"detail":"no"}`))
+				return
+			}
 			if hold != nil {
 				<-hold
 			}
@@ -221,5 +233,52 @@ func TestOpeningAChatThatMovesItTellsThePages(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if _, told := l.count(); told != 1 {
 		t.Errorf("told %d times", told)
+	}
+}
+
+// A look the machine failed is made once more; one it refused (a daemon
+// without the route) is not, and waits for the session to be saved again.
+func TestALookTheMachineFailedIsMadeOnceMore(t *testing.T) {
+	l := newLookBed(t)
+	time.Sleep(60 * time.Millisecond)
+	ended := time.Now().Add(-20 * time.Millisecond).UTC().Truncate(time.Millisecond)
+	l.mu.Lock()
+	l.fail = []int{http.StatusBadGateway, http.StatusBadGateway, http.StatusBadGateway}
+	l.mu.Unlock()
+	l.set(ended.Add(3*time.Millisecond), ended)
+	l.names(t)
+	if !eventually(func() bool { reads, _ := l.count(); return reads == 2 }) {
+		t.Fatal("a failed look was not made once more")
+	}
+	time.Sleep(150 * time.Millisecond)
+	if reads, _ := l.count(); reads != 2 {
+		t.Fatalf("read %d times; want twice", reads)
+	}
+	l.names(t)
+	time.Sleep(150 * time.Millisecond)
+	if reads, _ := l.count(); reads != 2 {
+		t.Errorf("looked at again unsaved: %d reads", reads)
+	}
+	// Saved again; the daemon refuses: read once.
+	l.mu.Lock()
+	l.fail = []int{http.StatusNotFound, http.StatusNotFound}
+	l.mu.Unlock()
+	l.set(ended.Add(time.Second), ended)
+	l.names(t)
+	if !eventually(func() bool { reads, _ := l.count(); return reads == 3 }) {
+		t.Fatal("not looked at once saved again")
+	}
+	time.Sleep(150 * time.Millisecond)
+	if reads, _ := l.count(); reads != 3 {
+		t.Errorf("a refusal was read %d times", reads-2)
+	}
+	// Saved again, failed once: the second read moves the chat.
+	l.mu.Lock()
+	l.fail = []int{http.StatusBadGateway}
+	l.mu.Unlock()
+	l.set(ended.Add(2*time.Second), ended)
+	l.names(t)
+	if !eventually(func() bool { return l.lastTurnOf(t).Equal(ended) }) {
+		t.Errorf("last turn %s; want %s after the read made once more", l.lastTurnOf(t), ended)
 	}
 }

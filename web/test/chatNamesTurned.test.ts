@@ -33,4 +33,19 @@ describe('the list of chats after a read of a piko session moved a chat', () => 
     unmount()
     window.removeEventListener('ade:chats-changed', on)
   })
+
+  it('reads the chats again when a chat moved between the page reading them and its first names', async () => {
+    // The page opens on a piko chat: it reads its chats, and the chat's
+    // transcript moves the chat before the names are first read.
+    answer = { changed: 0, turned: 1 }
+    const { useNames } = await import('../src/pwcode/chatNames')
+    let reads = 0
+    const on = () => { reads++ }
+    window.addEventListener('ade:chats-changed', on)
+    const { renderHook, waitFor } = await import('@testing-library/react')
+    const { unmount } = renderHook(() => useNames())
+    await waitFor(() => expect(reads).toBe(1))
+    unmount()
+    window.removeEventListener('ade:chats-changed', on)
+  })
 })

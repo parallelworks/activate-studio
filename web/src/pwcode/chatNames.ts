@@ -17,12 +17,16 @@ type NamesRead = { changed?: number; turned?: number }
 // turned is how many times the Studio has moved a chat's last turn by a read
 // of its session (as it was opened, or as piko's list said it went on
 // elsewhere: server-go/internal/chat/pwcodelook.go), as the names last said.
+// Before the first answer it is taken as 0: a page reads its chats and opens
+// a chat side by side, and a move between the two is in the first answer
+// (as is any since the Studio started), so a first answer above 0 reads the
+// chats again.
 let turned: number | undefined
 
 /** Takes a read of the names: the chats are read again when a name changed,
  *  or when a read of a session moved a chat since the last one. */
 function took(d: NamesRead | null | undefined): void {
-  const moved = typeof d?.turned === 'number' && turned !== undefined && d.turned !== turned
+  const moved = typeof d?.turned === 'number' && d.turned !== (turned ?? 0)
   if (typeof d?.turned === 'number') turned = d.turned
   if (d?.changed || moved) changed()
 }

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"sync/atomic"
@@ -142,11 +143,19 @@ func (m *Module) lookAtSessions(own map[string]*conversations.Conversation, clie
 		started++
 		m.pw.bg.Go(func() {
 			defer m.endLook(convID, saved)
-			ctx, cancel := context.WithTimeout(context.Background(), lookWait)
-			defer cancel()
 			// The tail alone, as piko's view reads it first; a daemon
 			// without the route (an older pw) is not read whole for it.
-			v, err := client.Call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(session)+"/transcript?tail="+lookTail+"&older=omit", nil, 0)
+			read := func() (any, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), lookWait)
+				defer cancel()
+				return client.Call(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(session)+"/transcript?tail="+lookTail+"&older=omit", nil, 0)
+			}
+			// Read once more where the machine did not answer, or failed
+			// (not where it refused: no route, no session).
+			v, err := read()
+			if de := (*pwcode.DaemonError)(nil); err != nil && !(errors.As(err, &de) && de.Status >= 400 && de.Status < 500) {
+				v, err = read()
+			}
 			if err != nil {
 				m.A.Log.Info("piko chat: the end of the session was not read for the list of chats", "conversation", convID, "session", session, "err", err)
 				return
