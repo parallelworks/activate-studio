@@ -624,7 +624,7 @@ A transfer runs on its own while the Studio runs, and the page lists each one wi
 
 - **Copy** puts what you ticked in the open folder on the other side.
 - **Move** copies, checks the copy, and only then removes the originals.
-- **Sync** makes the other side match one folder by sending new and changed files. It deletes nothing unless you tick **Delete files at the destination that are not in the source**.
+- **Sync** makes the other side match one folder by sending new and changed files. It deletes nothing unless you tick **Delete files at the destination that are not in the source**. A sync with that tick from a folder with no files is refused, since it would empty the destination; most often the folder's drive is not connected.
 
 **Transfer options** holds **Replace files that already exist at the destination**, **Compare by checksum**, **Keep modification times** and the **Mover**, which **Automatic** chooses for you.
 
