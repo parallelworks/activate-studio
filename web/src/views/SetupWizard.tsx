@@ -605,8 +605,8 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
           <>
             <p style={{ margin: 0 }}>
               Optional: another folder on this computer to search beside My library, such as one of the suggested folders.
-              It is indexed here, in the background, and the Studio only reads it. Libraries can be added or removed at any
-              time in Settings, Indexing, Libraries.
+              It is indexed here, in the background. Libraries can be added or removed at any time in Settings, Indexing,
+              Libraries.
             </p>
             {fromList ? (
               <>

@@ -557,7 +557,7 @@ func TestTransferRefusesASyncFromAnEmptyFolder(t *testing.T) {
 	os.WriteFile(filepath.Join(dst, "stale.txt"), []byte("old"), 0o644)
 	card, problem := w.hold("transfer_files", `{"action":"sync","source":"library:main","paths":["drive"],"destination":"computer:Downloads","folder":"mirror","deleteExtra":true}`, "srv-1", "call_1")
 	want := "The source, drive in Knowledge base, has no files, so this sync would delete the only file at the destination."
-	if card != nil || !strings.Contains(problem, want) || !strings.Contains(problem, "connect the drive and plan again") {
+	if card != nil || !strings.Contains(problem, want) || !strings.Contains(problem, "connect the drive and plan again") || strings.Contains(problem, "..") {
 		t.Fatalf("held %v, problem %q", card, problem)
 	}
 	if n := len(w.all()); n != 0 {
