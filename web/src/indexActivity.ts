@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { type IndexJob, type IndexPhase, type IndexStatus } from './api'
+import { indexSynced } from './indexSynced'
 import { readNow, watch, type Watch } from './live'
 import { plural } from './plural'
 
@@ -20,7 +21,7 @@ const PATH = '/api/index/status'
 let state: IndexStatus | null = null
 const subs = new Set<() => void>()
 let watching: Watch | null = null
-let seen: { running: boolean; searchable: string | null; changes: number | null; scan: boolean } = { running: false, searchable: null, changes: null, scan: false }
+let seen: { running: boolean; searchable: string | null; changes: number | null; scan: boolean; read: boolean; synced: string | null } = { running: false, searchable: null, changes: null, scan: false, read: false, synced: null }
 
 let FAST_MS = 1000
 let SLOW_MS = 15_000
@@ -28,7 +29,7 @@ let SLOW_MS = 15_000
 /** Tests poll faster. */
 export function setIndexPollingForTests(fastMs: number, slowMs: number): void { FAST_MS = fastMs; SLOW_MS = slowMs }
 /** Tests start from nothing read. */
-export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null, scan: false } }
+export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null, scan: false, read: false, synced: null } }
 
 function notify(): void { for (const fn of subs) fn() }
 
@@ -42,11 +43,18 @@ function take(s: IndexStatus): void {
   // A scan begins between two readings of a page that was not told: read once
   // more now, so its first count shows, and go on at the running job's pace.
   const scanStarted = !!s.scan && !seen.scan
-  seen = { running: s.running, searchable, changes, scan: !!s.scan }
+  // A sync ended since the last reading (a timed one, or one asked for
+  // elsewhere): what it found of a library's folders shows in the lists of
+  // libraries only, so their views read them again (indexSynced.ts). Not
+  // at the first reading, which the views made as they opened.
+  const synced = s.lastSweepAt ?? null
+  const syncEnded = seen.read && !!synced && synced !== seen.synced
+  seen = { running: s.running, searchable, changes, scan: !!s.scan, read: true, synced }
   state = s
   // A scan runs before the job exists; read it at the pace of a running job.
   watching?.every(s.running || s.scan ? FAST_MS : SLOW_MS)
   if (changed) window.dispatchEvent(new Event('ade-kb-changed'))
+  if (syncEnded) indexSynced()
   if (scanStarted) void readNow<IndexStatus>(PATH).then(s2 => { if (s2) take(s2) }).catch(() => {})
   notify()
 }

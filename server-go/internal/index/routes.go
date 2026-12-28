@@ -243,6 +243,7 @@ func (ix *Indexer) requireAccess(r *http.Request, library string, adding bool) e
 			Writable    bool   `json:"writable"`
 			ReadOnlyWhy string `json:"readOnlyWhy"`
 			AddOnly     bool   `json:"addOnly"`
+			HeldWhy     string `json:"heldWhy"`
 		}
 		if json.Unmarshal(raw, &l) != nil || l.ID != want {
 			continue
@@ -252,6 +253,11 @@ func (ix *Indexer) requireAccess(r *http.Request, library string, adding bool) e
 		}
 		if l.ReadOnlyWhy != "" {
 			return apierr.New(403, "%s", l.ReadOnlyWhy)
+		}
+		// A library a sync holds (its folder empty and not the one indexed,
+		// or the main folder not there) says so, as its card does.
+		if !l.Writable && l.HeldWhy != "" {
+			return apierr.New(403, "%s", l.HeldWhy)
 		}
 		if !l.Writable {
 			return apierr.New(403, "%s is read only", l.Label)

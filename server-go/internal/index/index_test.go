@@ -866,3 +866,26 @@ func TestPruneLeftOut(t *testing.T) {
 		}
 	}
 }
+
+// A write refused in a library a sync holds says why it is held: its
+// folder empty and not the one indexed, most likely a drive not connected.
+// "Read only" is for a library the person may not change.
+func TestAHeldLibraryRefusesWithItsHeldSentence(t *testing.T) {
+	f := newFixture(t)
+	const why = "/media/disk is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press Rebuild to use the folder as it is."
+	quoted, _ := json.Marshal(why)
+	f.a.Providers.Libraries = func(*http.Request, string, string) ([]json.RawMessage, error) {
+		return []json.RawMessage{
+			json.RawMessage(`{"id":"kb","label":"My library","writable":true}`),
+			json.RawMessage(`{"id":"disk","label":"Disk","writable":false,"heldWhy":` + string(quoted) + `}`),
+			json.RawMessage(`{"id":"ro","label":"Papers","writable":false}`),
+		}, nil
+	}
+	code, body, _ := f.do("POST", "/api/index/job", map[string]any{"path": "alpha", "library": "disk"})
+	if code != 403 || body["error"] != why {
+		t.Fatalf("an index job in a held library: %d %v", code, body)
+	}
+	if code, body, _ = f.do("POST", "/api/index/job", map[string]any{"path": "alpha", "library": "ro"}); code != 403 || body["error"] != "Papers is read only" {
+		t.Fatalf("an index job in a read only library: %d %v", code, body)
+	}
+}

@@ -6,7 +6,8 @@ import {
 import { AddIcon, CloseIcon, MoreIcon } from '@parallelworks/ui/icons'
 import { BUCKET_EVERY, COPY_EVERY, api, userMachine, bucketWhere, copyWhere, endpointItems, listingCost, textCost, type BucketTextEstimate, type BucketTextPass, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
 import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './IndexDepth'
-import { reloadAppConfig, useAppConfig } from '../config'
+import { knownLibraries, reloadAppConfig, useAppConfig } from '../config'
+import { onIndexSynced } from '../indexSynced'
 import { LibraryMark } from '../libraryLabel'
 import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
 import { AccessText, emptyFolderText, heldFoldersText, libraryAccess, MAIN_FOLDER_OTHER, missingFolderText } from './LibraryScope'
@@ -298,9 +299,11 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     const now = new Set(r.libraries.filter(l => l.build && !isBuilding(l.build.state) && l.caps.index).map(l => l.id))
     if (readyHere.current && [...now].some(id => !readyHere.current!.has(id))) reloadAppConfig()
     readyHere.current = now
-    // A folder gone or put back since the page loaded: the switcher, Details
-    // and Status read the app's config, so it is read again.
-    if (r.libraries.some(l => { const c = cfg.libraries?.find(x => x.id === l.id); return c && (c.writable !== l.writable || c.missing !== l.missing || c.empty !== l.empty) })) reloadAppConfig()
+    // A folder gone, put back or held since the page loaded: the switcher,
+    // Details and Status read the app's config, so it is read again. As the
+    // page last read it, not as this list's first render had it.
+    const known = knownLibraries() ?? cfg.libraries
+    if (r.libraries.some(l => { const c = known?.find(x => x.id === l.id); return c && (c.writable !== l.writable || c.missing !== l.missing || c.empty !== l.empty || c.heldWhy !== l.heldWhy || `${c.heldFolders ?? ''}` !== `${l.heldFolders ?? ''}`) })) reloadAppConfig()
     // The main card reads its folder's details from the setup status, read
     // as the page opens: read again when the listing says the folder went
     // or came back, or one never indexed is there now, so the card and
@@ -346,7 +349,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     void loadStatus()
     // A library added elsewhere, such as the Library page's dialog, while
     // this list stays mounted in hidden Settings.
-    return onLibrariesChanged(() => { void loadLibs(); void loadUser() })
+    const changed = onLibrariesChanged(() => { void loadLibs(); void loadUser() })
+    // A sync of the main library ended (Sync now, or a timed one the index
+    // status shows): a folder in it it held, or found back, is on its card.
+    // Such a sync is no index job, so the job's end below does not see it.
+    const synced = onIndexSynced(() => { void loadLibs() })
+    return () => { changed(); synced() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // A library named in a search's or a query's "left out" line: its row is
