@@ -372,8 +372,12 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 	// session, read past this answer.
 	m.fillOnTranscript(c, t.client)
 	m.settleLostOnOpen(r.Context(), c, t.client)
+	// The chat's last turn is read from the transcript on its way.
+	turns := m.transcriptTurnEnd(c)
+	defer turns.Close()
 	writeStreamed(w, r, func(out io.Writer, flush func()) {
 		buf := make([]byte, 32<<10)
+		reading := true
 		for {
 			n, rerr := s.Body.Read(buf)
 			if n > 0 {
@@ -381,6 +385,10 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 					return
 				}
 				flush()
+				if reading {
+					_, terr := turns.Write(buf[:n])
+					reading = terr == nil
+				}
 			}
 			if rerr != nil {
 				// The status is sent: a transcript cut short is not JSON,
@@ -414,6 +422,7 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 		return writeProblem(w, http.StatusBadGateway, "The session's machine did not answer with a transcript.")
 	}
 	// The chat opened is filled from what was read for it.
+	m.keepTurnEnd(c, v)
 	m.fillOnOpen(c, v)
 	m.settleLost(c.ID, v, readAt)
 	m.settleSteers(c.ID, v, readAt)
@@ -795,6 +804,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			o.Set("machineId", directMachine)
 		}
 		m.sessionNamed(c, v)
+		m.keepTurnEnd(c, v)
 		m.fillOnOpen(c, v)
 		m.settleLost(c.ID, v, readAt)
 		m.settleSteers(c.ID, v, readAt)
@@ -805,6 +815,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if tail == nil {
 			tail = v
 		}
+		m.keepTurnEnd(c, tail)
 		m.settleLost(c.ID, tail, readAt)
 		m.settleSteers(c.ID, tail, readAt)
 	case "PATCH /settings":
@@ -1193,10 +1204,10 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer up.Close()
 	timed := pwcode.Heartbeats(t.client)
-	// A message the session takes, from the page or typed into piko in a
-	// terminal, moves the chat's last turn, as the page shows that turn.
-	convID, session := c.ID, c.PWCode.Session
-	took := func() { m.Conv.PikoTurnSeen(convID, session) }
+	// A turn of the session, from the page or typed into piko in a
+	// terminal, moves the chat's last turn, as the page shows that turn
+	// (feedTurns).
+	took := newFeedTurns(m, c.ID, c.PWCode.Session).frame
 	srv := websocket.Server{
 		// The origin was checked above, against the host the page was sent from.
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
@@ -1221,9 +1232,9 @@ func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // up that says nothing for three of its heartbeats is taken as lost, so the
 // view reconnects. What first gives, where not "", is sent unless one of
 // up's frames was sent before it (then the daemon holds the session).
-// took, where not nil, is told of each message of the person's (piko's
-// user_message) before it is passed on.
-func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string, took func()) {
+// took, where not nil, is given each of up's frames before it is passed
+// on, from one goroutine.
+func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string, took func(frame string)) {
 	ws.PayloadType = websocket.TextFrame
 	up.MaxPayloadBytes = 32 << 20
 	ws.MaxPayloadBytes = 4 << 10
@@ -1289,8 +1300,8 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 					continue
 				}
 			}
-			if took != nil && personSaid(s) {
-				took()
+			if took != nil {
+				took(s)
 			}
 			if sendUp(s) != nil {
 				return
@@ -1315,21 +1326,6 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 			}
 		}
 	}
-}
-
-// personSaid reports whether frame is a message of the person's that the
-// session took: piko's user_message, with a place in the feed (a frame
-// with seq 0 is one the feed adds, never replayed).
-func personSaid(frame string) bool {
-	if !strings.Contains(frame, `"user_message"`) {
-		return false
-	}
-	v, err := jsonv.DecodeString(frame)
-	if err != nil {
-		return false
-	}
-	seq, _ := jsonv.Num(jsonv.Path(v, "seq"))
-	return jsonv.String(jsonv.Path(v, "type")) == "user_message" && seq > 0
 }
 
 // apiStatus is an apierr's status, or 0.

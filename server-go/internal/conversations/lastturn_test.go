@@ -174,10 +174,10 @@ func TestATurnSeenInTheSessionMovesTheChat(t *testing.T) {
 		t.Fatalf("before: %s", got)
 	}
 	at = at.Add(time.Hour)
-	if s.PikoTurnSeen(a.ID, "s2") {
+	if _, now := s.PikoTurnSeen(a.ID, "s2"); now != "" {
 		t.Error("another session moved the chat")
 	}
-	if !s.PikoTurnSeen(a.ID, "s1") {
+	if was, now := s.PikoTurnSeen(a.ID, "s1"); now == "" || was == now {
 		t.Fatal("the chat's session did not move it")
 	}
 	c := s.Get(a.ID)
@@ -188,7 +188,31 @@ func TestATurnSeenInTheSessionMovesTheChat(t *testing.T) {
 		t.Errorf("after: %s", got)
 	}
 	at = at.Add(-time.Hour)
-	if s.PikoTurnSeen(a.ID, "s1") || s.Get(a.ID).LastTurnAt != "2026-12-27T11:01:00.000Z" {
+	if _, now := s.PikoTurnSeen(a.ID, "s1"); now != "" || s.Get(a.ID).LastTurnAt != "2026-12-27T11:01:00.000Z" {
 		t.Error("an earlier time moved the last turn back")
+	}
+}
+
+// A turn of a chat's session that ended while no page followed it, as a
+// read of the session says it, moves the chat's last turn to when it
+// ended: forward only, never past now, and only on the chat's session.
+func TestATurnEndedInTheSessionMovesTheChatToItsEnd(t *testing.T) {
+	s, _ := serve(t, "", false)
+	at := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return at }
+	a := s.CreateWith(strp("A"), "me", nil, &PWCodeLink{Site: "local", Session: "s1"})
+	at = at.Add(2 * time.Hour)
+	ended := time.Date(2026, 12, 27, 11, 30, 0, 0, time.UTC)
+	if s.PikoTurnAt(a.ID, "s2", ended) {
+		t.Error("another session moved the chat")
+	}
+	if !s.PikoTurnAt(a.ID, "s1", ended) || s.Get(a.ID).LastTurnAt != "2026-12-27T11:30:00.000Z" {
+		t.Fatalf("last turn %q, want when the turn ended", s.Get(a.ID).LastTurnAt)
+	}
+	if s.PikoTurnAt(a.ID, "s1", ended.Add(-time.Minute)) || s.Get(a.ID).LastTurnAt != "2026-12-27T11:30:00.000Z" {
+		t.Errorf("an earlier end moved the last turn back: %q", s.Get(a.ID).LastTurnAt)
+	}
+	if !s.PikoTurnAt(a.ID, "s1", at.Add(time.Hour)) || s.Get(a.ID).LastTurnAt != "2026-12-27T12:00:00.000Z" {
+		t.Errorf("an end to come: %q, want now", s.Get(a.ID).LastTurnAt)
 	}
 }
