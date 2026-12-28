@@ -62,6 +62,7 @@ var noRequestSites = map[string]string{
 	"root kb/localfiles.go:held":                         whyHeld + "; the hook kb asks with, for the library its own request looked up",
 	"folder libraries/localwrite.go:Registry.mainGone":   whyHeld + "; asks whether the main folder was indexed before (config.MainIndexedBefore)",
 	"folder index/emptynow.go:Indexer.IndexedBefore":     "the Studio's own sync looks whether the main folder was indexed before, by its index and the mark of the folder it is of; opens nothing in the folder",
+	"folder index/emptynow.go:Indexer.holdOnFollow":      "the index's job that follows a write, run by the Studio: lists the folder the write was in to see whether it is held, and only keeps the index then; what it writes is read only through routes the gate checks",
 	// Marks.
 	"open app/seed.go:App.SeedKnowledgeBase":    "the Studio laying out its own empty library at start",
 	"open core/core.go:register":                "the Studio labeling its own personas at start",

@@ -355,3 +355,47 @@ func makeEntriesDB(t *testing.T, file string, names ...string) {
 		}
 	}
 }
+
+// HeldOnFollow holds only a folder whose inode is known and changed: a
+// folder its owner emptied (same inode), one new since the last pass, and
+// one whose inode was not recorded are followed. The top folder is read
+// even where the scan took it from the record.
+func TestHeldOnFollow(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"same", "new", "unknown", "deep/inner"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	write(t, filepath.Join(root, "kept.md"), "x")
+	sc := ScanLatest(root, skipfile.Default)
+	ct := LoadCtimes(filepath.Join(t.TempDir(), "sweep-state.json"))
+	ct.inos = map[string]uint64{"": sc.Ino[""], "same": sc.Ino["same"], "unknown": 0, "deep": sc.Ino["deep"] + 1, "deep/inner": sc.Ino["deep/inner"] + 1}
+	ct.saved = map[string]int64{}
+	ix := t.TempDir()
+	for _, d := range []string{"same", "new", "unknown", "deep/inner"} {
+		makeEntriesDB(t, filepath.Join(ix, filepath.FromSlash(d), "db.db"), "a.md")
+	}
+	makeEntriesDB(t, filepath.Join(ix, "db.db"), "kept.md")
+	hold, held := HeldOnFollow(sc, ct, root, ix, skipfile.Default)
+	if hold != NoHold || len(held) != 1 || held[0] != (HeldFolder{Rel: "deep", Other: true}) {
+		t.Fatalf("held: %v %v", hold, held)
+	}
+	// No inodes recorded at all: nothing held.
+	if hold, held := HeldOnFollow(sc, LoadCtimes(filepath.Join(t.TempDir(), "none.json")), root, ix, skipfile.Default); hold != NoHold || len(held) != 0 {
+		t.Fatalf("no record: %v %v", hold, held)
+	}
+	// The top folder empty with another inode, though the scan says it is
+	// the one recorded.
+	os.Remove(filepath.Join(root, "kept.md"))
+	for _, d := range []string{"same", "new", "unknown", "deep"} {
+		os.RemoveAll(filepath.Join(root, d))
+	}
+	ct.inos[""]++
+	if hold, _ := HeldOnFollow(sc, ct, root, ix, skipfile.Default); hold != HoldOther {
+		t.Fatalf("the top folder: %v", hold)
+	}
+	// Its owner emptied it: the inode is the one recorded.
+	ct.inos[""]--
+	if hold, _ := HeldOnFollow(sc, ct, root, ix, skipfile.Default); hold != NoHold {
+		t.Fatalf("emptied by its owner: %v", hold)
+	}
+}

@@ -235,3 +235,138 @@ func (sc Scan) Untouched() []string {
 	}
 	return append(slices.Clone(sc.Denied), sc.Kept...)
 }
+
+// HeldOnFollow is HoldOf's rule, and HeldFolders', for a sync that follows
+// a write (a write's own sync). Such a sync reads again only the folders
+// the write touched (sc) and takes the rest from the last pass's record
+// (ct), so the top folder of the library at root is read here at each
+// follow. The top folder, or a folder in sc, whose inode is known and not
+// the one recorded, with nothing at all in it now, read whole, and whose
+// part of the index under tree holds files, is held: the top folder as
+// HoldOther, the others as HeldFolders, outermost first. That is a drive
+// that went between the write and its follow: the follow keeps its part of
+// the index as the timed sync does and records no inode for it, so the
+// next sync holds it too. A folder whose inode is not known is followed;
+// the timed sync keeps such a folder as HoldUnknown. An inode the file
+// system gives again to a folder deleted and made again (rm -rf, then
+// mkdir) counts as the same folder, here as for the timed sync: such a
+// folder emptied is followed and its part of the index emptied.
+func HeldOnFollow(sc Scan, ct Ctimes, root, tree string, skip []string) (Hold, []HeldFolder) {
+	if ct.inos == nil {
+		return NoHold, nil
+	}
+	// The top folder is read at each follow: a scan of the folders a write
+	// touched takes it from the record.
+	if was, now := ct.inos[""], ScanOne(root, skip).Ino[""]; was != 0 && now != 0 && was != now &&
+		EmptyNow(ScanLatest(root, skip)) && IndexHolds(tree) {
+		return HoldOther, nil
+	}
+	rels := slices.Clone(sc.Order)
+	sort.SliceStable(rels, func(i, j int) bool { return strings.Count(rels[i], "/") < strings.Count(rels[j], "/") })
+	var held []HeldFolder
+	for _, rel := range rels {
+		if rel == "" || slices.ContainsFunc(held, func(h HeldFolder) bool { return strings.HasPrefix(rel, h.Rel+"/") }) {
+			continue
+		}
+		was, now := ct.inos[rel], sc.Ino[rel]
+		if was == 0 || now == 0 || was == now {
+			continue
+		}
+		if !EmptyNow(ScanLatest(filepath.Join(root, filepath.FromSlash(rel)), skip)) || !IndexHolds(filepath.Join(tree, filepath.FromSlash(rel))) {
+			continue
+		}
+		held = append(held, HeldFolder{Rel: rel, Other: true})
+	}
+	return NoHold, held
+}
+
+// under is the scan sc of the folder top of a tree, with its paths as the
+// tree's: "" is top.
+func (sc Scan) under(top string) Scan {
+	key := func(k string) string {
+		if k == "" {
+			return top
+		}
+		return top + "/" + k
+	}
+	out := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Files: map[string]int{}}
+	if sc.Held != nil {
+		out.Held = map[string]int{}
+	}
+	for _, k := range sc.Order {
+		n := key(k)
+		out.Order = append(out.Order, n)
+		out.Latest[n], out.Ctime[n], out.Ino[n], out.Files[n] = sc.Latest[k], sc.Ctime[k], sc.Ino[k], sc.Files[k]
+		if sc.Held != nil {
+			out.Held[n] = sc.Held[k]
+		}
+	}
+	for _, d := range sc.Denied {
+		out.Denied = append(out.Denied, key(d))
+	}
+	return out
+}
+
+// holdOnFollow says a write's follow of the main folder, the index job of
+// its top folder top or of the files at its top (""), must not run: the
+// folder it would read is held by HoldOf's rule, or a folder in it by
+// HeldFolders', as the timed sync holds them, so the job would empty what
+// they keep. That is a drive that went between the write and the job,
+// which can wait behind another. The job does nothing then, the hold is
+// kept as the sync's own (folderEmpty, heldFolders), and the timed sync
+// indexes the rest of that top folder. Only where the folder was indexed
+// before (IndexedBefore), as for the timed sync. The files at the top are
+// held only where the main folder's inode is known and another than the
+// one recorded, so a write reads the whole folder only then; that holds
+// the job of a top folder too, which would otherwise fail on a folder no
+// longer there.
+func (ix *Indexer) holdOnFollow(top string) bool {
+	if !ix.IndexedBefore() {
+		return false
+	}
+	ct := LoadCtimes(ix.P.SweepState)
+	if ct.inos == nil {
+		return false
+	}
+	skip := ix.SkipDirs()
+	_, was := ct.Of("")
+	now := ScanOne(ix.P.KBRoot, skip).Ino[""]
+	if was != 0 && now != 0 && was != now && HoldOf(ScanLatest(ix.P.KBRoot, skip), ct, ix.P.GufiIndex) == HoldOther {
+		ix.mu.Lock()
+		before := ix.folderEmpty
+		ix.folderEmpty, ix.folderOther = true, true
+		ix.mu.Unlock()
+		if !before {
+			ix.note("index: " + ix.P.KBRoot + " is empty now, after a write; the index is kept as it was until it has files again or is rebuilt")
+		}
+		return true
+	}
+	if top == "" {
+		return false
+	}
+	held := HeldFolders(ScanLatest(filepath.Join(ix.P.KBRoot, top), skip).under(top), ct, ix.P.GufiIndex)
+	if len(held) == 0 {
+		return false
+	}
+	ix.mu.Lock()
+	had := ix.heldFolders
+	for _, h := range held {
+		if !slices.ContainsFunc(ix.heldFolders, func(w HeldFolder) bool { return w.Rel == h.Rel }) {
+			ix.heldFolders = append(ix.heldFolders, h)
+		}
+	}
+	ix.mu.Unlock()
+	for _, h := range held {
+		if !slices.ContainsFunc(had, func(w HeldFolder) bool { return w.Rel == h.Rel }) {
+			ix.note("index: " + filepath.Join(ix.P.KBRoot, h.Rel) + " is empty now, after a write; its part of the index is kept as it was until it has files again or the index is rebuilt")
+		}
+	}
+	return true
+}
+
+// note writes msg to the index log, where there is one.
+func (ix *Indexer) note(msg string) {
+	if ix.Log != nil {
+		ix.Log.Write(msg)
+	}
+}

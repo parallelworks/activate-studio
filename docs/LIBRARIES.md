@@ -746,6 +746,21 @@ write in a library of a folder on this computer (`kb.localFiles.abs`), the
 assistant's writes in the main library, and what transfers land
 (`LibraryLoc.Lands`). Rebuild (Update index) uses the folder as it is.
 
+*A write's own sync:* a write is followed a few seconds after its answer
+(`syncIn` with a region, or for the main library an index job of the top
+folder the write is in, or of the files at its top, which can wait behind
+another job). A drive that goes in that time is held by the same rule
+(`index.HeldOnFollow`, `Indexer.holdOnFollow`): the library's own folder
+is read at each follow, and a folder the follow reads that is empty now,
+with an inode known and not the one recorded, and whose part of the index
+holds files, is held as the timed sync holds it. The follow then indexes
+nothing in it, removes nothing of it and records no inode for it, so the
+next sync holds it too; the main library's job does nothing then and the
+timed sync indexes the rest of that top folder. A folder whose inode is
+not known is followed. An inode the file system gives again to a folder
+deleted and made again counts as the same folder, for the follow as for
+the timed sync, so such a folder emptied is followed.
+
 Where people sign in, only an administrator rebuilds an index, so the
 sentence and the card end "or ask an administrator to rebuild its index to
 use the folder as it is" (`NotTheFolderIndexed`, `emptyFolderText`).

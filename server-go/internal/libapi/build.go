@@ -1542,10 +1542,19 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 	// says so till a sync finds files again (with nothing indexed again
 	// that did not change) or Rebuild empties it. A folder its owner
 	// emptied is synced as any. A write the Studio made itself (rg) is
-	// followed as it is.
+	// followed as it is, unless a folder it reads is empty and not the
+	// folder recorded (index.HeldOnFollow): a drive that went between the
+	// write and its follow, held as here, with no inode of it recorded.
 	hold := index.NoHold
+	var followHeld []index.HeldFolder
 	if rg == nil {
 		hold = index.HoldOf(sc, ct, d.IndexRoot)
+	} else {
+		hold, followHeld = index.HeldOnFollow(sc, ct, *d.SourceRoot, d.IndexRoot, b.skipDirs(id))
+		if hold != index.NoHold && !d.Build.FolderEmpty {
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.FolderEmpty, lb.FolderOther = true, true })
+			b.logLib(id, fmt.Sprintf("library %s: its folder %s is empty now, after a write; its index is kept as it was until it has files again or is rebuilt", b.libName(id), *d.SourceRoot))
+		}
 	}
 	empty, other := hold != index.NoHold, hold == index.HoldOther
 	if rg == nil && (empty != d.Build.FolderEmpty || other != d.Build.FolderOther) {
@@ -1570,6 +1579,18 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 					b.logLib(id, fmt.Sprintf("library %s: %s is empty now; its part of the index is kept as it was until it has files again or is rebuilt", b.libName(id), filepath.Join(*d.SourceRoot, h.Rel)))
 				}
 			}
+		}
+	} else if len(followHeld) > 0 {
+		sc.Keep(followHeld)
+		var add []index.HeldFolder
+		for _, h := range followHeld {
+			if !slices.ContainsFunc(d.Build.HeldFolders, func(w index.HeldFolder) bool { return w.Rel == h.Rel }) {
+				add = append(add, h)
+				b.logLib(id, fmt.Sprintf("library %s: %s is empty now, after a write; its part of the index is kept as it was until it has files again or is rebuilt", b.libName(id), filepath.Join(*d.SourceRoot, h.Rel)))
+			}
+		}
+		if len(add) > 0 {
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.HeldFolders = append(slices.Clone(lb.HeldFolders), add...) })
 		}
 	}
 	index.OpenIndex(d.IndexRoot, sc.Locked)
