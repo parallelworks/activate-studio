@@ -120,13 +120,13 @@ func TestAWriteFollowedAfterTheMainDriveWentIsHeld(t *testing.T) {
 	nas := filepath.Join(f.kb, "nas")
 	put(t, filepath.Join(f.kb, "root.md"), "notes on the ibex at the top\n")
 	put(t, filepath.Join(f.kb, "projects", "gear.md"), "the gear ratio is odd\n")
-	put(t, filepath.Join(nas, "n.md"), "notes on the narwhal\n")
+	put(t, filepath.Join(nas, "n.md"), "notes on the walrus\n")
 	put(t, filepath.Join(nas, "deep", "d.md"), "notes on the dugong\n")
 	asMounts(t, nas)
 	if code, b := f.call("POST", "/api/index/build", map[string]any{}); code != 200 {
 		t.Fatalf("index main: %d %v", code, b)
 	}
-	eventually(t, "the main library's build", func() bool { return !f.s.ix().Indexing() && len(f.hits("narwhal", "kb")) > 0 })
+	eventually(t, "the main library's build", func() bool { return !f.s.ix().Indexing() && len(f.hits("walrus", "kb")) > 0 })
 	sweep := func() { f.s.ix().Sweep(context.Background(), func(string) {}) }
 	sweep()
 	ctx := context.Background()
@@ -140,7 +140,7 @@ func TestAWriteFollowedAfterTheMainDriveWentIsHeld(t *testing.T) {
 	if l := f.library(libraries.PrimaryID); !slices.Equal(heldOn(l), []string{nas}) {
 		t.Fatalf("after the follow: held %v", heldOn(l))
 	}
-	want(t, "nas kept after the follow", f.hits("narwhal", "kb"), []string{"nas/n.md"})
+	want(t, "nas kept after the follow", f.hits("walrus", "kb"), []string{"nas/n.md"})
 	want(t, "nas/deep kept after the follow", f.hits("dugong", "kb"), []string{"nas/deep/d.md"})
 	sweep()
 	if l := f.library(libraries.PrimaryID); !slices.Equal(heldOn(l), []string{nas}) {

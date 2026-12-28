@@ -147,12 +147,12 @@ func TestADriveInsideTheMainLibraryIsKept(t *testing.T) {
 	kb.Register(f.mux, f.a)
 	nas := filepath.Join(f.kb, "nas")
 	put(t, filepath.Join(f.kb, "projects", "gear.md"), "the gear ratio is odd\n")
-	put(t, filepath.Join(nas, "n.md"), "notes on the narwhal\n")
+	put(t, filepath.Join(nas, "n.md"), "notes on the walrus\n")
 	asMounts(t, nas)
 	if code, b := f.call("POST", "/api/index/build", map[string]any{}); code != 200 {
 		t.Fatalf("index main: %d %v", code, b)
 	}
-	eventually(t, "the main library's build", func() bool { return !f.s.ix().Indexing() && len(f.hits("narwhal", "kb")) > 0 })
+	eventually(t, "the main library's build", func() bool { return !f.s.ix().Indexing() && len(f.hits("walrus", "kb")) > 0 })
 	sweep := func() { f.s.ix().Sweep(context.Background(), func(string) {}) }
 	sweep()
 	back := emptiedOut(t, nas, filepath.Join(f.dir, "nas-away"))
@@ -160,7 +160,7 @@ func TestADriveInsideTheMainLibraryIsKept(t *testing.T) {
 	if l := f.library(libraries.PrimaryID); !slices.Equal(heldOn(l), []string{nas}) || l["empty"] != nil || l["writable"] != true {
 		t.Fatalf("the main library's card: held %v, empty %v, writable %v", heldOn(l), l["empty"], l["writable"])
 	}
-	want(t, "nas kept", f.hits("narwhal", "kb"), []string{"nas/n.md"})
+	want(t, "nas kept", f.hits("walrus", "kb"), []string{"nas/n.md"})
 	why := nas + " is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press Update index to use the folder as it is."
 	if code, b := f.upload("kb", "nas", "x.md", "x"); code != 403 || b["error"] != why {
 		t.Fatalf("an upload into nas: %d %v", code, b)
