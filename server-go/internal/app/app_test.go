@@ -292,6 +292,33 @@ func TestSeed(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(a.Cfg.KBRoot, "README.md")); string(b) != "mine" {
 		t.Fatal("seeded a folder with files in it")
 	}
+	// Empty, or not there, after it was indexed: as a drive not connected
+	// leaves it. Nothing is written there.
+	for _, gone := range []bool{false, true} {
+		os.RemoveAll(a.Cfg.KBRoot)
+		if !gone {
+			os.MkdirAll(a.Cfg.KBRoot, 0o755)
+		}
+		os.MkdirAll(a.Cfg.GufiIndex, 0o755)
+		os.WriteFile(filepath.Join(a.Cfg.GufiIndex, "db.db"), nil, 0o644)
+		a.SeedKnowledgeBase(context.Background(), func(string) {})
+		if _, err := os.Stat(filepath.Join(a.Cfg.KBRoot, "README.md")); err == nil {
+			t.Fatalf("seeded a folder indexed before (not there: %v)", gone)
+		}
+		if _, err := os.Stat(a.Cfg.KBRoot); gone && err == nil {
+			t.Fatal("made a folder indexed before again")
+		}
+	}
+	// The index under its base name is another folder's (the mark names
+	// it, as after Change folder): this folder was never indexed, so it is
+	// a first run and seeded.
+	os.MkdirAll(a.Cfg.IndexDir, 0o755)
+	os.WriteFile(filepath.Join(a.Cfg.IndexDir, config.RootMarkName), []byte("/elsewhere/"+filepath.Base(a.Cfg.KBRoot)+"\n"), 0o644)
+	os.RemoveAll(a.Cfg.KBRoot)
+	a.SeedKnowledgeBase(context.Background(), func(string) {})
+	if _, err := os.Stat(filepath.Join(a.Cfg.KBRoot, "README.md")); err != nil {
+		t.Fatal("did not seed a folder another folder's index has the name of")
+	}
 }
 
 // Where another Studio holds the index lock, the hooks for a process

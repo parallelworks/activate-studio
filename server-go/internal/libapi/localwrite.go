@@ -526,6 +526,7 @@ func (s *Service) wireLocalWrite() {
 			return d != nil && d.Write && libraries.LocalWriteOffered(*d, false, s.a.Cfg.AuthEnabled()) &&
 				libraries.FolderWriteWhy(*d.SourceRoot) == ""
 		},
+		Held: s.Reg.HeldWhy,
 	})
 }
 

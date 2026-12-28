@@ -59,6 +59,31 @@ type LocalHooks struct {
 	// The libraries' folders are read once, when the call first asks. ""
 	// where none holds.
 	Holds func(lib Library, who *auth.User) func(abs string, link bool) string
+	// Held is why nothing may be written in the folder of library id (the
+	// main one or one built here) now, "" where it may
+	// (libraries.Registry.HeldWhy): a folder a sync found empty that is not
+	// the one indexed, so most likely a drive not connected. The libraries
+	// this module hands out carry it as their ReadOnlyWhy, so every write
+	// through them refuses with it.
+	Held func(id string) string
+}
+
+// held is LocalHooks.Held of lib, "" where unset or for a library not on
+// this computer.
+func held(lib Library) string {
+	h := hooks()
+	if h.Held == nil || lib.Site != "" || lib.SourceRoot == "" {
+		return ""
+	}
+	return h.Held(lib.ID)
+}
+
+// withHeld is lib, read only with the reason where held says so.
+func withHeld(lib Library) Library {
+	if why := held(lib); why != "" {
+		lib.Writable, lib.Local, lib.AddOnly, lib.ReadOnlyWhy = false, false, false, why
+	}
+	return lib
 }
 
 // localHooks is read from requests and from index work that may outlive

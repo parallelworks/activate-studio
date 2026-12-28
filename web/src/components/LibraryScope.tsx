@@ -25,8 +25,18 @@ export const libraryAccess = (l: Named) => {
 
 /** What the card, Details, Status and the switcher say of a library whose
  *  folder on this computer is not there any more (PublicLibrary.missing). */
-export const missingFolderText = (folder: string) =>
-  `Its folder, ${folder}, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or remove the library.`
+export const missingFolderText = (folder: string, other = 'remove the library') =>
+  `Its folder, ${folder}, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or ${other}.`
+
+/** missingFolderText's way out for the main library, whose folder is changed, not removed. */
+export const MAIN_FOLDER_OTHER = 'choose another with Change folder'
+
+
+/** What the card and Status say of a library whose folder the last sync
+ *  found with nothing at all in it (PublicLibrary.empty); rebuild names the
+ *  button that empties the index. */
+export const emptyFolderText = (folder: string, rebuild = 'Rebuild') =>
+  `Its folder, ${folder}, is empty now. If it is on a drive that is not connected, connect it. The index is kept as it was; ${rebuild} empties it.`
 
 /** Why a library of a folder on this computer is read only, where it could
  *  be written (PublicLibrary.writeChoice): that its folder is not there, the

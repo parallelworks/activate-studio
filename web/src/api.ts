@@ -120,6 +120,15 @@ export interface PublicLibrary {
    *  folder. Its sync waits and nothing is written in it until it is put
    *  back or the library is removed. */
   missing?: string
+  /** A library built here, or the main library, whose folder the last sync
+   *  found with nothing at all in it, most likely a drive not connected:
+   *  the folder. The index is kept as it was until the folder has files
+   *  again, or Rebuild empties it. */
+  empty?: string
+  /** That folder is another than the one indexed, so its drive is most
+   *  likely not connected: nothing is written in it until it is back, or
+   *  Rebuild uses it as it is. */
+  emptyOther?: boolean
 }
 /** PublicLibrary.writeChoice. */
 export interface WriteChoice { on: boolean; why?: string }

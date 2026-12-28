@@ -646,6 +646,65 @@ Once the folder is back, the listing looks again each time it is read, so
 `missing` goes and the sync's line is no longer shown, before the next sync
 runs.
 
+*Its folder empty:* a sync that finds nothing at all in the folder, while
+the index holds files, asks which folder it is (`index.HoldOf`). Nothing at
+all is no file but what a file manager leaves (`finderFiles`: `.DS_Store`,
+`.localized`, `desktop.ini`, `Thumbs.db`) in folders the scan lists;
+folders it passes over (the skip list) and folders with no files, such as
+`lost+found`, do not count. The inode of the top folder decides, against
+the one the last pass recorded (`Ctimes`). The same inode is the folder its
+owner emptied: the sync goes on as before and empties the index. Another
+inode is another folder, which is what a drive not connected leaves (the
+mount point under it, also for a bind mount on the same disk), and what a
+folder deleted and made again is: the index is kept as it was. The device
+number is not used, since a network file system or a restart can change it
+for the same folder. Where either inode is not known (an index from before
+they were recorded, or a file system that gives none), the index is kept
+too.
+
+A folder held carries `empty`, the folder (`build.folderEmpty` for a
+library built here, `Indexer.FolderEmpty` for the main one), and
+`emptyOther` where its inode was another. The card and Status say **Folder
+empty**, not as an error, with "The index is kept as it was; Rebuild
+empties it." (Update index for the main library); Status's heading counts
+"folders empty", not "unavailable". Search says "its folder, X, is empty
+now; results are from its last pass". With `emptyOther`, nothing is written
+in the folder, since it would land beside the mount and be taken for all
+there is at the next sync: `Registry.HeldWhy` gives "X is empty and is not
+the folder that was indexed, so its drive is probably not connected.
+Connect it, or press Rebuild to use the folder as it is.", which the
+Library's libraries carry as their reason (`kb.LocalHooks.Held`), so every
+write through them refuses with it (uploads, new files and folders, copies,
+moves, the assistant's tools, saved chats, conversions), and transfers take
+it as the library's `readOnly`. The card's Access says Read only, "until
+its drive is connected, or Rebuild uses the folder as it is".
+
+The sync state is not written while held, so once the files are back the
+next sync finds them as they were and indexes again only what changed; the
+line goes. A Rebuild (Update index) builds from the folder as it is, and so
+empties the index and records the new folder. A folder empty from the start
+has an index that holds no file, and a delete in the Studio is followed as
+a write (`syncIn` with a region), so neither is held.
+
+The main library's folder not there at all is kept too, where it was
+indexed before: the listing carries `missing`, the card says **Folder not
+found** with what to do, and writes refuse with `libraries.FolderGone`,
+since a write would make the folder again. A Studio started with the main
+folder empty or not there seeds it with its README and starter folders
+only where it was not indexed before (`App.SeedKnowledgeBase`). A main
+folder never indexed lost nothing: it is not held, and its first write
+makes it, as before.
+
+Indexed before is one function, `config.MainIndexedBefore`, which the
+seed, `Registry.HeldWhy`, the listing's `missing` and the sync's own hold
+all ask: the index tree has its top database, and the mark
+`ReconcileFolder` keeps (`indexed-root` in INDEX_DIR, else INDEX_BASE)
+names this folder. Two folders of the same base name share
+`gufi/<name>`, so after Change folder, and before `ReconcileFolder` has put
+the old index aside, that tree can be the other folder's; its mark names
+the other folder, so it does not count. No mark at all is an index from
+before the mark, which `ReconcileFolder` takes as this folder's.
+
 *Details:* on a Studio that signs no one in, `GET /api/kb/details` of any
 file or folder in such a library carries `folder`, the library's folder,
 which Details shows in place of its index, as for the main library.

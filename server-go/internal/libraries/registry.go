@@ -53,6 +53,7 @@ type KnownCaps struct {
 type Options struct {
 	KBRoot      string
 	IndexBase   string
+	IndexDir    string // INDEX_DIR, where the main index's mark is; IndexBase where ""
 	GufiIndex   string // the main folder's index
 	GufiBin     string
 	AuthEnabled bool
@@ -992,9 +993,18 @@ func (r *Registry) primaryLibrary(label string) Library {
 	} else {
 		c = Caps{}
 	}
-	return Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
+	l := Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
 		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a),
 		ExtText: c.ExtTextOnly, ExtVectorsOnly: c.ExtVectorsOnly}
+	if r.mainGone() {
+		l.Missing = r.o.KBRoot
+	} else if empty, other := PrimaryEmpty(); empty {
+		l.Empty, l.EmptyOther = r.o.KBRoot, other
+	}
+	if r.heldWhy(l) != "" {
+		l.Writable = false
+	}
+	return l
 }
 
 func (r *Registry) formatOf(a string) *FormatRecord {
@@ -1030,10 +1040,18 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 		// A copy's folder is the Studio's own, made again by its next look.
 		if l.SourceRoot != "" && d.CopyOf == nil && d.Bucket == nil && Gone(l.SourceRoot) {
 			l.Missing = l.SourceRoot
+		} else if d.Build.FolderEmpty && l.SourceRoot != "" {
+			l.Empty, l.EmptyOther = l.SourceRoot, d.Build.FolderOther
 		}
 	}
 	if l.WriteChoice = r.writeChoice(d, pinned); l.WriteChoice != nil && l.WriteChoice.On && l.WriteChoice.Why == "" {
 		l.Writable, l.Local = true, true
+	}
+	if why := r.heldWhy(l); why != "" {
+		l.Writable, l.Local = false, false
+		if l.WriteChoice != nil {
+			l.WriteChoice = &WriteChoice{On: l.WriteChoice.On, Why: why}
+		}
 	}
 	return l
 }

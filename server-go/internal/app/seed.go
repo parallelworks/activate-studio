@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"os"
 	"path/filepath"
@@ -80,6 +81,14 @@ func (a *App) SeedKnowledgeBase(ctx context.Context, log func(string)) {
 		}
 	}
 	if _, err := os.Stat(root); err == nil && !isEmptyDir(root) {
+		return
+	}
+	// A folder indexed before is not a first run: empty now, it is most
+	// likely the mount point of a drive not connected, and what this wrote
+	// there would be taken for all there is at the next sync, which would
+	// empty the index (index.HoldOf).
+	if config.MainIndexedBefore(root, a.Cfg.GufiIndex, a.Cfg.IndexDir, a.Cfg.IndexBase) {
+		log("the knowledge base folder " + root + " is empty or not there, and was indexed before: not seeded")
 		return
 	}
 	err := os.MkdirAll(root, 0o755)

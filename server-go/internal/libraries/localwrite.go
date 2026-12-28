@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 )
 
 // WriteChoice is, for a library the Studio builds of a folder on this
@@ -74,4 +75,60 @@ func (r *Registry) writeChoice(d Def, pinned bool) *WriteChoice {
 		return nil
 	}
 	return &WriteChoice{On: d.Write, Why: FolderWriteWhy(abs(*d.SourceRoot))}
+}
+
+// NotTheFolderIndexed is why nothing is written in a library's folder that
+// a sync found empty and another than the one indexed (index.HoldOther):
+// it would land beside the mount of a drive not connected, and the next
+// sync would take it for all there is. rebuild names the button that
+// builds the index of the folder as it is.
+func NotTheFolderIndexed(folder, rebuild string) string {
+	return folder + " is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press " + rebuild + " to use the folder as it is."
+}
+
+// HeldWhy is why nothing may be written in library id's folder now, ""
+// where it may: a folder a sync found empty and another than the one
+// indexed, or the main library's folder not there at all (a write would
+// make it again, empty but for what was written). Every write here asks
+// it: the libraries the Library writes in (kb, through its hooks) and the
+// places transfers write to.
+func (r *Registry) HeldWhy(id string) string {
+	if id == PrimaryID {
+		l := Library{Primary: true}
+		if r.mainGone() {
+			l.Missing = r.o.KBRoot
+		} else if empty, other := PrimaryEmpty(); empty {
+			l.Empty, l.EmptyOther = r.o.KBRoot, other
+		}
+		return r.heldWhy(l)
+	}
+	d := r.AddedDef(id)
+	if d == nil || d.Build == nil || d.SourceRoot == nil || !d.Build.FolderEmpty || d.CopyOf != nil || d.Bucket != nil {
+		return ""
+	}
+	// A folder not there is refused by FolderWriteWhy already.
+	if root := abs(*d.SourceRoot); !Gone(root) {
+		return r.heldWhy(Library{Empty: root, EmptyOther: d.Build.FolderOther})
+	}
+	return ""
+}
+
+// mainGone says the main folder is not there and was indexed before
+// (config.MainIndexedBefore): Folder not found, and nothing written, since a
+// write would make it again with only that in it. One never indexed lost
+// nothing, and its first write makes it.
+func (r *Registry) mainGone() bool {
+	return Gone(r.o.KBRoot) && config.MainIndexedBefore(r.o.KBRoot, r.o.GufiIndex, r.o.IndexDir, r.o.IndexBase)
+}
+
+func (r *Registry) heldWhy(l Library) string {
+	switch {
+	case l.Primary && l.Missing != "":
+		return FolderGone
+	case l.EmptyOther && l.Primary:
+		return NotTheFolderIndexed(l.Empty, "Update index")
+	case l.EmptyOther:
+		return NotTheFolderIndexed(l.Empty, "Rebuild")
+	}
+	return ""
 }

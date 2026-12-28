@@ -79,8 +79,8 @@ func PathsOf(c config.Config) Paths {
 	p.DepthState = filepath.Join(c.IndexBase, "index-depth.json")
 	p.EmbedModel = filepath.Join(c.IndexBase, "models", "minilm384.gguf")
 	p.RunsFile = filepath.Join(c.IndexBase, "index-runs.json")
-	p.RootMark = filepath.Join(c.IndexDir, "indexed-root")
-	p.OldRootMark = filepath.Join(c.IndexBase, "indexed-root")
+	p.RootMark = filepath.Join(c.IndexDir, config.RootMarkName)
+	p.OldRootMark = filepath.Join(c.IndexBase, config.RootMarkName)
 	p.Stash = filepath.Join(c.IndexDir, "folders")
 	p.LogDir = app.LogDir(c.IndexBase)
 	return p
@@ -162,6 +162,11 @@ type Indexer struct {
 	sweepTimerOn bool
 	kickTimer    *time.Timer
 	kbDenied     []string
+	// folderEmpty: the last sync found nothing at all in the main folder
+	// while its index holds files, and kept the index as it was (HoldOf);
+	// folderOther, that the folder was another than the one indexed, so
+	// nothing is written in it.
+	folderEmpty, folderOther bool
 	// prunedAll is when a sync last pruned the whole caches.
 	prunedAll time.Time
 
@@ -1371,6 +1376,17 @@ func (ix *Indexer) PrimaryIndexing() bool {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	return ix.current != nil && ix.current.pub.Kind == "build"
+}
+
+// FolderEmpty says the last sync of the main folder found nothing at all in
+// it while its index holds files, and kept the index as it was: the line on
+// its card, and search's note, until a sync finds files again or Update
+// index empties it. other says the folder was another than the one indexed
+// (HoldOther), so the Studio writes nothing in it meanwhile.
+func (ix *Indexer) FolderEmpty() (empty, other bool) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ix.folderEmpty, ix.folderOther
 }
 
 // ---- the status every view reads ----

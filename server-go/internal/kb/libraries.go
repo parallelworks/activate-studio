@@ -160,8 +160,8 @@ func (l *Libraries) primary() Library {
 	if label == "" {
 		label = settings.MainLabelFor(l.AuthEnabled)
 	}
-	return Library{ID: PrimaryID, Label: label, IndexRoot: l.Roots.GufiIndex, SourceRoot: l.Roots.KBRoot,
-		Writable: true, Primary: true, Pinned: true, Indexed: true}
+	return withHeld(Library{ID: PrimaryID, Label: label, IndexRoot: l.Roots.GufiIndex, SourceRoot: l.Roots.KBRoot,
+		Writable: true, Primary: true, Pinned: true, Indexed: true})
 }
 
 func fromDef(d libraryDef, pinned bool) Library {
@@ -192,7 +192,7 @@ func fromDef(d libraryDef, pinned bool) Library {
 	if !pinned && !lib.Bucket && !lib.ReadThrough && lib.SourceRoot != "" && localWritable(d.ID) {
 		lib.Writable, lib.Local = true, true
 	}
-	return lib
+	return withHeld(lib)
 }
 
 // localWritable says whether a library added here (by id) is one the

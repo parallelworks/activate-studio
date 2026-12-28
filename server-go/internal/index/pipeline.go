@@ -1849,16 +1849,7 @@ func isCrossDevice(err error) bool {
 	return errors.As(err, &le) && strings.Contains(le.Err.Error(), "cross-device")
 }
 
-func sameFolder(a, b string) bool {
-	x, _ := filepath.Abs(a)
-	y, _ := filepath.Abs(b)
-	if x == y {
-		return true
-	}
-	ra, e1 := filepath.EvalSymlinks(a)
-	rb, e2 := filepath.EvalSymlinks(b)
-	return e1 == nil && e2 == nil && ra == rb
-}
+func sameFolder(a, b string) bool { return config.SameFolder(a, b) }
 
 // ReconcileFolder is reconcileFolder: the index of the folder used before
 // put aside, and one put aside for this folder brought back. One at a time.
@@ -2099,6 +2090,13 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 	ix := c.ix
 	if err := ix.ReconcileFolder(c.log); err != nil {
 		return err
+	}
+	if ix.library == "" {
+		// Built of the folder as it is: an empty one makes an empty index,
+		// which is no folder found empty (FolderEmpty).
+		ix.mu.Lock()
+		ix.folderEmpty, ix.folderOther = false, false
+		ix.mu.Unlock()
 	}
 	snapshot, snapScan := ix.sweepSnapshot()
 	live := exists(filepath.Join(dest, "db.db"))
