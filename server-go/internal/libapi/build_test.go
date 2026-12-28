@@ -91,7 +91,10 @@ func newBuildFixtureIn(t *testing.T, dir string) *buildFixture {
 		dir = t.TempDir()
 	}
 	f := &buildFixture{t: t, dir: dir, kb: filepath.Join(dir, "kb"), base: filepath.Join(dir, "ix")}
-	put(t, filepath.Join(f.kb, "main.md"), "# main\n")
+	// A main folder a Studio before it left, even emptied, stays as it is.
+	if _, err := os.Stat(f.kb); err != nil {
+		put(t, filepath.Join(f.kb, "main.md"), "# main\n")
+	}
 	exe, _ := os.Executable()
 	wrapper := filepath.Join(dir, "extract")
 	put(t, wrapper, "#!/bin/sh\nLIBAPI_TEST_CHILD=extract exec '"+exe+"' \"$@\"\n")

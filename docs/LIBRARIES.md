@@ -794,12 +794,27 @@ it too; the main library's job does nothing then and the timed sync
 indexes the rest of that top folder. A Rename then New folder of the same
 name within the follow's wait is followed, as the folder was no mount.
 
-*After a restart:* a folder library's held folders are part of its build
-record and stay across a restart. The main library's are kept in memory
-and found again by its first sync, which runs at start but scans the
-whole folder first; until then a write into such a folder is taken, lands
-beside the mount, and its follow replaces that folder's part of the
-index.
+*At start:* a folder library's held folders, and its own folder's hold,
+are part of its build record and stay across a restart. The main
+library's live in memory, and its first sync, which scans the whole folder
+first, finds them again; until then a write into such a folder would be
+taken, land beside the mount, and its follow would replace that folder's
+part of the index. So the Studio looks for them as the index module is
+registered, before the server listens (`Indexer.LookAtStart`), where the
+main folder was indexed before. It looks only where the record says a
+drive may be gone: the main folder's inode against the one recorded, and
+where it changed, whether it has a file and its index does (`HoldOf`'s
+rule, held only as another folder; a hold whose inode is not known lets
+writes go on and is the first sync's); and each folder below it that the
+last pass recorded as a mount, by `heldBelow` and `IndexHolds`. Each is a
+stat, and a walk that stops at the first file where the inode changed.
+Of folders found held one inside another, only the outer one is held.
+Each folder is looked at on its own, and the look ends after three
+seconds, the check that the main folder was indexed before included,
+since it reads the main folder's path: a drive that does not answer by
+then is left to the first sync, and what it answers later is not used. A Studio that does not do the
+index work (another holds the index lock) drops what it found, since it
+has no sync to keep it up.
 
 Where people sign in, only an administrator rebuilds an index, so the
 sentence and the card end "or ask an administrator to rebuild its index to
@@ -1010,7 +1025,21 @@ again. What the last look found is kept in
 `INDEX_BASE/libraries/<id>/copy.json` and shown on the card: when it
 looked, what it last brought or removed with a link to that transfer, and
 why it failed. A location that is gone or cannot be reached leaves the
-copy and its index as they were and says why. The library shows as
+copy and its index as they were and says why.
+
+*A location folder with no files:* where the location's folder lists no
+file, a file manager's own and hidden ones aside, while the copy has
+some, a look sends and deletes nothing (`transfers.EmptySourceError`,
+`PullResult.SourceEmpty`): that is most likely a drive not connected at
+the location. `copyOf.sourceEmpty` and `copyOf.kept`, the files the copy
+keeps, say so, and the card says **Location folder empty**: "The folder
+at <location> has no files now, so the copy is kept as it was. If it is
+on a drive that is not connected, connect it, or press Update now to
+empty the copy." The next look with files there clears it. **Update now**
+on such a card asks first, with the number of files, and then posts
+`{ "empty": true }`, the only look that empties the copy; a timed look,
+Update now without it, and **Rebuild** keep it. A source that empties
+between a look's plan and its start keeps the copy too. The library shows as
 updating while a look that changes something runs, and cannot be removed
 then. **Remove** deletes the copy, its index and caches, and never touches
 the location.

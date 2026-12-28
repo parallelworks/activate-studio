@@ -814,6 +814,35 @@ describe('Settings, Indexing, Libraries', () => {
     expect(row.textContent).toMatch(/the last look failed: its location, Drop, upload, is no longer in Transfers/)
   })
 
+  it('a copy library whose location folder has no files keeps its copy, says so, and asks before Update now empties it', async () => {
+    const s = server({ libs: [PRIMARY, { ...COPY, copyOf: { ...COPY.copyOf, sourceEmpty: true, kept: 3 } }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('upload'))
+    expect(within(row).getByText('Location folder empty')).toBeInTheDocument()
+    expect(row.textContent).toContain('The folder at Drop, upload has no files now, so the copy is kept as it was. If it is on a drive that is not connected, connect it, or press Update now to empty the copy.')
+    fireEvent.click(within(row).getByRole('button', { name: 'Update now' }))
+    const ask = await screen.findByRole('alertdialog', { name: 'Update upload?' })
+    expect(ask.textContent).toContain('The folder at Drop, upload has no files now, so Update now deletes the copy\'s 3 files and empties the index of upload; if it is on a drive that is not connected, connect the drive instead.')
+    expect(posted(s, '/api/libraries/upload/update')).toHaveLength(0)
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(posted(s, '/api/libraries/upload/update')).toHaveLength(0)
+    fireEvent.click(within(rowOf('upload')).getByRole('button', { name: 'Update now' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Update upload?' })).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(posted(s, '/api/libraries/upload/update')).toHaveLength(1))
+    expect(s.calls.find(c => c.url === '/api/libraries/upload/update')?.body).toEqual({ empty: true })
+  })
+
+  it('Update now on a copy library whose location has files asks nothing and posts no empty', async () => {
+    const s = server({ libs: [PRIMARY, COPY] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('upload'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(posted(s, '/api/libraries/upload/update')).toHaveLength(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(s.calls.find(c => c.url === '/api/libraries/upload/update')?.body).toEqual({})
+  })
+
   it('indexes a bucket of an rclone remote from its listing', async () => {
     const s = server({ ssh: true, canBuild: true, rclone: true })
     await renderPage(s)

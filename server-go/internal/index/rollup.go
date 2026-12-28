@@ -374,6 +374,11 @@ func (ix *Indexer) othersIndex() {
 		return
 	}
 	ix.App.SetFolderChecking(false)
+	// What LookAtStart found is kept up by this process's syncs, and it has
+	// none: the Studio that does the index work keeps its own.
+	ix.mu.Lock()
+	ix.folderEmpty, ix.folderOther, ix.heldFolders = false, false, nil
+	ix.mu.Unlock()
 	if ix.inUse.State == config.IndexOn && ix.unknown == "" && ix.App.FolderState() == app.FoldersNotKnown {
 		ix.App.SetFolderState(app.FoldersOn)
 	}

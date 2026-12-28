@@ -116,7 +116,11 @@ func copyWhere(c *libraries.CopyOf) string {
 // pull brings a copy library's folder in step with its location and
 // records what it found. With wait it takes its turn behind a look that is
 // running (a build); without, it returns ran false when one is running.
-func (b *builds) pull(ctx context.Context, id string, wait bool, progress progressFn) (res transfers.PullResult, ran bool, err error) {
+// Where the location's folder has no files while the copy has some, most
+// likely a drive not connected there, it sends and deletes nothing and
+// records it (CopyState.SourceEmpty), unless accept, Update now asked
+// after the card said so, lets it empty the copy.
+func (b *builds) pull(ctx context.Context, id string, wait, accept bool, progress progressFn) (res transfers.PullResult, ran bool, err error) {
 	d := b.s.Reg.AddedDef(id)
 	if d == nil || d.CopyOf == nil || d.SourceRoot == nil {
 		return res, false, fmt.Errorf("%s is not a copy of a location", id)
@@ -142,6 +146,7 @@ func (b *builds) pull(ctx context.Context, id string, wait bool, progress progre
 		marked := false
 		var e error
 		res, e = xs.Pull(ctx, v, transfers.PullRequest{Location: c.Location, Path: c.Path, LibraryID: id, Label: d.Label, Dir: *d.SourceRoot,
+			EmptyAccepted: accept,
 			Progress: func(t transfers.Transfer) {
 				b.copies.setRunning(id, t.ID)
 				// A look that changes something shows as an update, and the
@@ -174,6 +179,10 @@ func (b *builds) pull(ctx context.Context, id string, wait bool, progress progre
 		st.Error = &msg
 	} else {
 		st.Error = nil
+		if res.SourceEmpty && !st.SourceEmpty {
+			b.logLib(id, fmt.Sprintf("library %s: its location's folder, %s, has no files; the copy's %d files are kept until it has files again or Update now empties the copy", b.libName(id), copyWhere(c), res.Kept))
+		}
+		st.SourceEmpty, st.Kept = res.SourceEmpty, res.Kept
 		if res.Transfer != "" {
 			t := res.Transfer
 			st.ChangedAt, st.Transfer, st.Files, st.Deleted = &now, &t, res.Files, res.Deleted
@@ -186,14 +195,15 @@ func (b *builds) pull(ctx context.Context, id string, wait bool, progress progre
 }
 
 // update looks for changes to a copy library's location now, and indexes
-// what the look brought. Nothing when a look or a build is running.
-func (b *builds) update(ctx context.Context, id string) {
+// what the look brought. Nothing when a look or a build is running. accept
+// lets it empty the copy where the location's folder has no files (pull).
+func (b *builds) update(ctx context.Context, id string, accept bool) {
 	b.copies.look(id, 1)
 	defer b.copies.look(id, -1)
 	if b.jobOf(id) != nil {
 		return
 	}
-	res, ran, err := b.pull(ctx, id, false, nil)
+	res, ran, err := b.pull(ctx, id, false, accept, nil)
 	switch {
 	case !ran:
 	case err != nil:
@@ -235,7 +245,7 @@ func (b *builds) startCopies(ctx context.Context) {
 			if d == nil || d.CopyOf == nil || d.Build == nil || d.Build.State != "ready" || !copyDue(d.CopyOf, b.s.Reg.CopyState(id), now) {
 				continue
 			}
-			b.goWork(func() { b.update(b.ctx, id) })
+			b.goWork(func() { b.update(b.ctx, id, false) })
 		}
 	}
 }
@@ -368,10 +378,17 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	if d.Build == nil || d.Build.State != "ready" || s.builds.jobOf(id) != nil {
 		return apierr.New(409, "%s is being built; it looks for changes when the build has finished", d.Label)
 	}
+	// {"empty": true}: the card said the location's folder has no files and
+	// the person agreed to empty the copy.
+	body, err := reqbody.Read(r)
+	if err != nil {
+		return err
+	}
+	accept := body.Get("empty") == true
 	s.builds.copies.look(id, 1)
 	started := s.builds.goWork(func() {
 		defer s.builds.copies.look(id, -1)
-		copyLook(s.builds, s.builds.ctx, id)
+		copyLook(s.builds, s.builds.ctx, id, accept)
 	})
 	if !started {
 		s.builds.copies.look(id, -1)
