@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 )
 
 // item is one file a transfer sends: Rel at the source (relative to its
@@ -537,10 +538,48 @@ func (s *Service) planSync(ctx context.Context, p *planRec, all []item, srcDirOu
 				p.deleteDirs = append(p.deleteDirs, join(p.dstPath, d))
 			}
 		}
+		if err := emptySource(p, all, len(dstFiles)); err != nil {
+			return err
+		}
 	}
 	sort.Slice(p.files, func(i, j int) bool { return p.files[i].Out < p.files[j].Out })
 	p.finish()
 	return nil
+}
+
+// emptySource refuses a sync with deleteExtra, asked for by a person or
+// the assistant, whose source lists no file at all (all: a file manager's
+// own files count as none, and hidden ones are left out as everywhere) and
+// which would delete files at the destination. That is what a folder on a
+// drive not connected lists, on any kind of location, and it would empty
+// the destination; nobody needs a sync for that, since the files can be
+// deleted there. It is asked again when the plan starts (confirm), so a
+// source that went after the plan deletes nothing either. A copy library's
+// pull (into) is the Studio's own copy, which the next pull brings back,
+// and is not refused. had is how many files the destination has.
+func emptySource(p *planRec, all []item, had int) error {
+	if p.req.into != nil || len(p.deleteList) == 0 {
+		return nil
+	}
+	for _, f := range all {
+		if !index.FinderFile(path.Base(f.Rel)) {
+			return nil
+		}
+	}
+	source := p.src.Label
+	if it := p.items[0]; it != "" {
+		source = it + " in " + p.src.Label
+	}
+	n := len(p.deleteList)
+	deletes := count(n, "file", "files")
+	switch {
+	case n == had && n == 1:
+		deletes = "the only file"
+	case n == had:
+		deletes = fmt.Sprintf("all %d files", n)
+	}
+	return apierr.New(400, "The source, %s, has no files, so this sync would delete %s at the destination. "+
+		"If it is on a drive that is not connected, connect the drive and plan again. To empty the destination, delete its files there.", source, deletes)
 }
 
 // finish fills the numbers the page shows.

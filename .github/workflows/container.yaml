@@ -190,8 +190,8 @@ jobs:
           gh release download "v${SINGULARITY_VERSION}" \
             --repo sylabs/singularity --pattern "$deb" --dir "$RUNNER_TEMP"
           echo "${SINGULARITY_DEB_SHA256}  $RUNNER_TEMP/$deb" | sha256sum -c -
-          sudo bash deploy/linux/pkg_try.sh apt-get update
-          sudo bash deploy/linux/pkg_try.sh apt-get install -y "$RUNNER_TEMP/$deb"
+          sudo apt-get update
+          sudo apt-get install -y "$RUNNER_TEMP/$deb"
           singularity --version
 
       # GUFI as an earlier build of this same app.def compiled it, which is

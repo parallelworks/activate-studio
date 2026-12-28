@@ -515,7 +515,7 @@ func (m *Module) prepareTransfer(r *http.Request, name, raw string) *Prepared {
 	}
 	plan, err := s.Plan(r.Context(), v, q)
 	if err != nil {
-		return &Prepared{Problem: "The transfer was not planned: " + errText(err) + ". Nothing was asked and nothing ran."}
+		return &Prepared{Problem: "The transfer was not planned: " + strings.TrimSuffix(errText(err), ".") + ". Nothing was asked and nothing ran."}
 	}
 	kept["plan"] = plan.ID
 	card, _ := json.Marshal(map[string]any{"plan": plan})
