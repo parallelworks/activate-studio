@@ -417,7 +417,10 @@ func TestProxyIsFullDuplex(t *testing.T) {
 	t.Cleanup(func() { pw.CloseWithError(io.ErrUnexpectedEOF) }) // runs before the servers close
 	req, _ := http.NewRequest("POST", f.URL+"/api/__test/duplex", pr)
 	req.Header.Set("Content-Type", "application/json")
-	go pw.Write([]byte(`{"half":`))
+	// The answer can come before the first half is on its way, so the second
+	// waits for it: written by two goroutines, either could be first.
+	half := make(chan struct{})
+	go func() { defer close(half); pw.Write([]byte(`{"half":`)) }()
 	type result struct {
 		res *http.Response
 		err error
@@ -438,6 +441,11 @@ func TestProxyIsFullDuplex(t *testing.T) {
 	br := bufio.NewReader(res.Body)
 	if l, _ := br.ReadString('\n'); l != "data: ready\n" {
 		t.Fatalf("first event %q", l)
+	}
+	select {
+	case <-half:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first half of the body was not read")
 	}
 	pw.Write([]byte(`2}`))
 	pw.Close()
