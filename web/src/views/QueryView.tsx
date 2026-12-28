@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useUnreadableNumbers } from '../numberEntry'
 import {
   ActionMenu, Button, buttonClasses, Callout, CopyButton, Field, IconButton, Input, NumberInput, Select, Table, Tabs, Textarea, toast,
   type SelectItem, type TabItem,
@@ -127,6 +128,9 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const [mode, setMode] = useState<Mode>('builder')
   const [b, setB] = useState<BuilderState>(BLANK)
   const set = (patch: Partial<BuilderState>) => setB(s => ({ ...s, ...patch }))
+  // Limit holding text it can't read: kept as typed, and the builder's query
+  // waits for it (numberEntry.ts).
+  const unreadable = useUnreadableNumbers()
   // the SQL mode's own scope; the builder's is in b
   const [subtree, setSubtree] = useState('')
   const [sql, setSql] = useState("SELECT rpath(sname, sroll)||'/'||vrpentries.name, size FROM vrpentries WHERE size > 1000000")
@@ -182,6 +186,10 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const currentPayload = () => (mode === 'builder' ? payloadOf(b) : { sql, subtree })
 
   const runQuery = async (payload?: any, over: Scope = scopeRef.current) => {
+    if (!payload && mode === 'builder' && unreadable.names.size) {
+      setError('Limit is not a number as typed, so the query did not run.')
+      return
+    }
     const asked = payload ?? currentPayload()
     setBusy(true)
     setError(null)
@@ -424,7 +432,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                 <Select className="query-pick" items={ORDERS} value={b.dir} onValueChange={v => { if (v) set({ dir: v }) }} />
               </Field>
               <Field label="Limit" size="sm" className="query-cell">
-                <NumberInput className="query-num" min={1} max={2000} value={b.limit} onValueChange={limit => set({ limit })} />
+                <NumberInput className="query-num" min={1} max={2000} {...unreadable.field('Limit', b.limit, limit => set({ limit }))} />
               </Field>
             </div>
             <div className="query-match">

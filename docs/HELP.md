@@ -1124,7 +1124,7 @@ Where the card says something else, as after a move or when the index's folder i
 
 On a Studio people sign in to, the settings belong to its administrators: the deployment's owner and the accounts it names. Everyone else sees them read only, with the reason at the top. Each person's theme, sidebar width, accounts, keys and own libraries stay theirs.
 
-Most settings save as they change; where a **Save** button shows, click it.
+Most settings save as they change; where a **Save** button shows, click it. A number box holding text it can't read as a number, such as `12,5`, is outlined in red, and **Save** keeps nothing until it holds a number.
 
 - **Settings**, **General**, **Appearance**: the product name, the icon, the accent color, and a classification banner.
 - **Sidebar**: which pages show. Workflows starts hidden on a new install.

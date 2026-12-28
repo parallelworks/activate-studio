@@ -35,7 +35,7 @@ const EFFECTIVE = {
   sections: [], aiEnabled: true,
 }
 
-const SETTINGS = { threads: null, depth: 'text', documents: true, pdfReader: 'auto', ocr: false, imageDescriptions: false, legacyOffice: false, meaning: 'off', meaningSpeed: 'standard' }
+const SETTINGS = { threads: null as number | null, depth: 'text', documents: true, pdfReader: 'auto', ocr: false, imageDescriptions: false, legacyOffice: false, meaning: 'off', meaningSpeed: 'standard' }
 const INDEX_INFO = {
   settings: SETTINGS, defaults: SETTINGS, single: true, cpus: 8, threads: 8,
   readers: { extractors: [], formats: [{ formats: 'PDF', readers: ['pdftotext'], ok: true, note: '' }], missing: [], install: { platform: 'linux', brew: null, apt: true, items: [] } },
@@ -147,6 +147,37 @@ describe('Settings, Indexing', () => {
     fireEvent.click(saveButton()!)
     await waitFor(() => expect(s.puts.at(-1)?.sweepIntervalSec).toBe(600))
     expect(s.puts.at(-1)?.searchEngine).toBe('parallel')
+  })
+
+  // The number field gives null for text it can't read ("12,5" in English)
+  // and keeps that text, marked invalid. Save settings saves nothing then
+  // and says which field, never 0 (which pauses the sync), 12 (read before
+  // the comma) or 125. An emptied box is still 0.
+  it('a number field holding text it can\'t read keeps it, and Save waits for it', async () => {
+    const s = stub()
+    at('#view=settings:sync-search')
+    render(<SettingsView />)
+    await screen.findByRole('tab', { name: 'Sync and search' })
+    const box = within(panel()).getByRole('textbox', { name: 'Background sync interval (seconds, 0 pauses)' })
+    // Typed a key at a time, as a person does: "12" reads before the comma.
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box, { target: { value: text } })
+    fireEvent.blur(box)
+    expect(box).toHaveValue('12,5')
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(saveButton()!)
+    expect(await within(panel()).findByText('Background sync interval is not a number as typed, so nothing was saved.')).toBeInTheDocument()
+    expect(s.puts).toHaveLength(0)
+    fireEvent.change(box, { target: { value: '600' } })
+    fireEvent.blur(box)
+    expect(box).not.toHaveAttribute('aria-invalid')
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(s.puts).toHaveLength(1))
+    expect(s.puts[0].sweepIntervalSec).toBe(600)
+    fireEvent.change(box, { target: { value: '' } })
+    fireEvent.blur(box)
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(s.puts).toHaveLength(2))
+    expect(s.puts[1].sweepIntervalSec).toBe(0)
   })
 
   it('the rail opens the section on Libraries, and each tab has its own address', async () => {
@@ -278,6 +309,29 @@ describe('Settings, Indexing', () => {
     expect(await screen.findByText('/data/index')).toBeInTheDocument()
     expect(screen.getByText('The index of My library and its caches, on this computer.')).toBeInTheDocument()
   })
+})
+
+describe('Settings, Indexing, Threads', () => {
+  // Text the number field can't read stays in the box, marked invalid, and
+  // its Save waits for it: never 12, read before the comma.
+  it('keeps text it can\'t read, and Save waits for a number', async () => {
+    // Saved as 8: null, the default, is not what was typed either.
+    const s = stub({ ...INDEX_INFO, settings: { ...SETTINGS, threads: 8 } })
+    at('#view=settings:building')
+    render(<SettingsView />)
+    const box = await screen.findByRole('textbox', { name: 'Threads' })
+    const save = within(box.closest('.ix-inline') as HTMLElement).getByRole('button', { name: 'Save' })
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box, { target: { value: text } })
+    fireEvent.blur(box)
+    expect(box).toHaveValue('12,5')
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    expect(save).toBeDisabled()
+    fireEvent.change(box, { target: { value: '4' } })
+    fireEvent.blur(box)
+    expect(save).not.toBeDisabled()
+    fireEvent.click(save)
+    await waitFor(() => expect(s.indexPuts).toEqual([{ threads: 4 }]))
+  }, 15000)
 })
 
 describe('Settings, Indexing, Memory limit', () => {

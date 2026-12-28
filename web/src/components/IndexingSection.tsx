@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useUnreadableNumbers } from '../numberEntry'
 import {
   ActionMenu, Button, Callout, CopyButton, ExternalLink, Field, Input, Loader, Modal, NumberInput, SegmentedControl, Select, type SelectItem, Switch, Table,
   useConfirm,
@@ -83,6 +84,8 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
   const cfg = useAppConfig()
   const [saving, setSaving] = useState<string | null>(null)
   const [threads, setThreads] = useState<number | null>(null)
+  // Threads holding text it can't read: kept as typed, and Save waits.
+  const unreadable = useUnreadableNumbers()
   const status = useIndexStatus()
   const controls = useIndexControls()
   // The threads box starts from what was read, once; a save keeps what was typed.
@@ -157,9 +160,9 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
           <Field label="Threads"
             description={`Each phase runs this many workers at once. Empty uses one per processor core: ${info.cpus} here.`}>
             <div className="ix-inline">
-              <NumberInput min={1} max={256} value={threads ?? undefined} placeholder={String(info.cpus)} aria-label="Threads" disabled={!!locked}
-                onValueChange={v => setThreads(v ?? null)} />
-              <Button variant="secondary" loading={saving === 'threads'} disabled={!!locked || threads === s.threads}
+              <NumberInput min={1} max={256} placeholder={String(info.cpus)} aria-label="Threads" disabled={!!locked}
+                {...unreadable.field('Threads', threads ?? undefined, setThreads)} />
+              <Button variant="secondary" loading={saving === 'threads'} disabled={!!locked || threads === s.threads || unreadable.names.size > 0}
                 onClick={() => void save({ threads }, 'threads')}>Save</Button>
             </div>
           </Field>

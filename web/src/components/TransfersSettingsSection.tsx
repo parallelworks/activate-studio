@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { unreadableLine, useUnreadableNumbers } from '../numberEntry'
 import {
   Button, Callout, Checkbox, ConfirmModal, Input, Loader, NumberInput, Select, StatusLabel, Switch, toast, type SelectItem,
 } from '@parallelworks/ui'
@@ -202,6 +203,7 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
   const [locations, setLocations] = useState<TransferLocation[]>([])
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
+  const unreadable = useUnreadableNumbers()
   const [saveError, setSaveError] = useState('')
   const [changed, setChanged] = useState<{ elsewhere: string[]; conflicts: string[] } | null>(null)
   const [dialog, setDialog] = useState<{ id: string | null } | null>(null)
@@ -296,6 +298,9 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
    *  laid over it; with no conflict they are saved on top at once, and
    *  what changed elsewhere is said. A conflict waits for the person. */
   const save = async () => {
+    // Files at once holding text it can't read: nothing is saved, and the
+    // line says so (numberEntry.ts).
+    if (unreadable.names.size) { setSaveError(unreadableLine(unreadable.names)); return }
     setBusy(true); setSaveError(''); setChanged(null)
     const send = () => {
       const cur = stRef.current!
@@ -554,8 +559,8 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
             onValueChange={v => { if (v) defaults({ mover: v }) }} />
         </label>
         <label className="xfer-option-field"><span>Files at once</span>
-          <NumberInput aria-label="Files at once" size="sm" min={1} max={16} step={1} value={s.defaults.parallel} disabled={off}
-            onValueChange={v => defaults({ parallel: Math.min(16, Math.max(1, Math.round(v ?? 4))) })} />
+          <NumberInput aria-label="Files at once" size="sm" min={1} max={16} step={1} disabled={off}
+            {...unreadable.field('Files at once', s.defaults.parallel, n => defaults({ parallel: Math.min(16, Math.max(1, Math.round(n ?? 4))) }))} />
         </label>
         <label className="xfer-check"><Checkbox checked={s.defaults.checksum} disabled={off} onCheckedChange={v => defaults({ checksum: !!v })} /> Compare by checksum</label>
         <label className="xfer-check"><Checkbox checked={s.defaults.preserveTimes} disabled={off} onCheckedChange={v => defaults({ preserveTimes: !!v })} /> Keep modification times</label>
