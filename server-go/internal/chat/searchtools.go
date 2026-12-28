@@ -518,6 +518,18 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 		case l.WriteChoice != nil:
 			kind = " (a folder on this computer, read only: the Studio does not change its files)"
 		}
+		// Its folder held by a sync (a drive not connected): not read only,
+		// and the model is told why nothing is written there now.
+		if l.HeldWhy != "" {
+			what := "a folder on this computer"
+			switch {
+			case spaces && l.Primary:
+				what = "the shared library"
+			case l.Primary:
+				what = "the knowledge base"
+			}
+			kind = " (" + what + "; nothing is written in it now: " + strings.TrimSuffix(l.HeldWhy, ".") + ")"
+		}
 		s := l.ID + ": " + l.Label + kind
 		// The other names it answers to: the one everyone else sees, and the
 		// one it had before it was renamed.

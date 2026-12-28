@@ -12,6 +12,7 @@
 package libraries
 
 import (
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"strings"
 
 	"encoding/json"
@@ -64,6 +65,11 @@ type LocalBuild struct {
 	// nothing is written in it meanwhile (Registry.HeldWhy).
 	FolderEmpty bool `json:"folderEmpty,omitempty"`
 	FolderOther bool `json:"folderOther,omitempty"`
+	// HeldFolders are the folders in it the last sync kept as the last pass
+	// indexed them (index.HeldFolders), until a sync finds files there
+	// again or Rebuild uses the folder as it is; writes in one that is
+	// another folder than the one indexed refuse (Registry.HeldWhyAt).
+	HeldFolders []index.HeldFolder `json:"heldFolders,omitempty"`
 	BuildNotes
 }
 
@@ -99,15 +105,16 @@ type localBuildJSON struct {
 	Dirs      *int64  `json:"dirs"`
 	// FolderEmpty is after them, and left out where false: entries from
 	// before it are written as they were.
-	FolderEmpty bool `json:"folderEmpty,omitempty"`
-	FolderOther bool `json:"folderOther,omitempty"`
+	FolderEmpty bool               `json:"folderEmpty,omitempty"`
+	FolderOther bool               `json:"folderOther,omitempty"`
+	HeldFolders []index.HeldFolder `json:"heldFolders,omitempty"`
 	BuildNotes
 }
 
 // MarshalJSON writes the keys in the order Node's entries have them, with
 // pending last and only where the entry has it.
 func (b LocalBuild) MarshalJSON() ([]byte, error) {
-	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.FolderEmpty, b.FolderOther, b.BuildNotes})
+	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.FolderEmpty, b.FolderOther, b.HeldFolders, b.BuildNotes})
 	if err != nil || !(b.HasPending || b.Pending != nil) {
 		return base, err
 	}
@@ -126,7 +133,7 @@ func (b *LocalBuild) UnmarshalJSON(data []byte) error {
 	}
 	var keys map[string]json.RawMessage
 	json.Unmarshal(data, &keys)
-	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, FolderEmpty: j.FolderEmpty, FolderOther: j.FolderOther, BuildNotes: j.BuildNotes}
+	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, FolderEmpty: j.FolderEmpty, FolderOther: j.FolderOther, HeldFolders: j.HeldFolders, BuildNotes: j.BuildNotes}
 	if raw, ok := keys["pending"]; ok {
 		b.HasPending = true
 		var s *string
@@ -380,12 +387,24 @@ type Library struct {
 	// computer, where it is not there now (moved, renamed or deleted, or on
 	// a drive that is not connected); "" where it is.
 	Missing string
+	// NotMade is the main folder where it is not there and was never
+	// indexed (not mainGone): nothing was lost, it stays writable, and its
+	// first write makes it. "" where it is there, or Missing says it.
+	NotMade string
 	// Empty is the folder of a library built here, or the main folder,
 	// where the last sync found nothing at all in it and kept the index as
 	// it was (index.HoldOf); "" otherwise. EmptyOther: it was another
 	// folder than the one indexed, so nothing is written in it (HeldWhy).
 	Empty      string
 	EmptyOther bool
+	// HeldFolders are the folders in it a sync keeps as the last pass
+	// indexed them (LocalBuild.HeldFolders), by their full paths.
+	HeldFolders []string
+	// HeldWhy is why nothing is written in its folder now (heldWhy): the
+	// folder found empty and another than the one indexed, or the main
+	// folder not there. Writable is false then, whatever the person chose;
+	// ReadOnlyWhy keeps the reasons that are of the person or the library.
+	HeldWhy string
 	// Space: written as the viewer (their own space, or a folder shared
 	// with them for writing).
 	Space bool
@@ -494,6 +513,10 @@ type PublicLibrary struct {
 	// there any more: its sync waits, and nothing in it is written, until it
 	// is put back or the library is removed.
 	Missing string `json:"missing,omitempty"`
+	// NotMade is the main library's folder where it is not there and was
+	// never indexed: it stays writable and its first write makes it. The
+	// page reads the folder's details again once this goes.
+	NotMade string `json:"notMade,omitempty"`
 	// Empty is the library's folder where the last sync found nothing at
 	// all in it, most likely a drive not connected: the index is kept as
 	// it was until the folder has files again, or Rebuild empties it.
@@ -501,6 +524,13 @@ type PublicLibrary struct {
 	// EmptyOther: that folder is another than the one indexed, so its
 	// drive is most likely not connected, and nothing is written in it.
 	EmptyOther bool `json:"emptyOther,omitempty"`
+	// HeldFolders are the folders in it a sync keeps as the last pass
+	// indexed them, by their full paths: a line on its card.
+	HeldFolders []string `json:"heldFolders,omitempty"`
+	// HeldWhy is why nothing is written in its folder now, where a sync
+	// holds it (Library.HeldWhy): what the pages say where they would
+	// otherwise call it read only.
+	HeldWhy string `json:"heldWhy,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -514,11 +544,11 @@ func strOrNil(s string) *string {
 
 // Public is publicLibrary.
 func Public(l Library) PublicLibrary {
-	return PublicLibrary{ID: l.ID, Label: l.Label, Primary: l.Primary, Writable: l.Writable, Pinned: l.Pinned,
+	return PublicLibrary{ID: l.ID, NotMade: l.NotMade, Label: l.Label, Primary: l.Primary, Writable: l.Writable, Pinned: l.Pinned,
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
 		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,
-		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing, Empty: l.Empty, EmptyOther: l.EmptyOther}
+		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing, Empty: l.Empty, EmptyOther: l.EmptyOther, HeldFolders: l.HeldFolders, HeldWhy: l.HeldWhy}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.

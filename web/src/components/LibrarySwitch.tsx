@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Select, cx, fieldBox } from '@parallelworks/ui'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { currentLibrary, onLibraryChange, setLibrary, type PublicLibrary } from '../api'
-import { libraryAccess, LibraryAccessText, readOnlyHint } from './LibraryScope'
+import { heldHint, libraryAccess, LibraryAccessText, readOnlyHint } from './LibraryScope'
 import { LibraryGlyph, libraryMachine } from './MachineLabel'
 import { leaveUnsaved } from '../unsaved'
 import { useLibraryLabel } from '../libraryLabel'
@@ -62,6 +62,15 @@ export const ALL_LIBRARIES = 'all'
  *  them and not the library (the main library on a shared Studio). */
 export function libraryReadOnlyWhy(libraries: PublicLibrary[] | undefined, id: string): string | null {
   return libraries?.find(l => l.id === id)?.readOnlyWhy || null
+}
+
+/** What the Library page says on the actions that would change library id
+ *  where it may not be changed: that its folder is held, with the hold's
+ *  sentence (heldHint), else why the viewer may not, else that it is read
+ *  only. */
+export function libraryReadOnlyText(libraries: PublicLibrary[] | undefined, id: string): string {
+  const l = libraries?.find(x => x.id === id)
+  return heldHint(l) || libraryReadOnlyWhy(libraries, id) || `${l?.label ?? 'This library'} is read only`
 }
 
 /** Whether the viewer may only add new files and folders to a library

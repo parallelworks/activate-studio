@@ -65,6 +65,12 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("STUDIO_EXTRACT_BIN", wrapper)
 	os.Setenv("STUDIO_EMBED_BIN", filepath.Join(tools, "no-embedder"))
+	// A record of the setting not written or read in config.RecordWait is
+	// taken as a folder that does not answer, which refuses turning the
+	// setting on. A slow runner can take the product's 2 s for a folder
+	// that answers, so the tests that are not about the limit wait longer;
+	// those that are (TestARecordReadThatHangs) set their own.
+	config.RecordWait = time.Minute
 	code := offlinetest.Run(m)
 	os.RemoveAll(tools)
 	if mine != "" {

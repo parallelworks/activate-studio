@@ -594,6 +594,23 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 		}
 		return []string{}
 	}
+	// The same rule for a folder in it, such as a drive mounted inside the
+	// main folder: that folder is kept as the last pass indexed it, and the
+	// rest syncs as always.
+	var held []HeldFolder
+	if before {
+		held = HeldFolders(scan, ctimes, ix.P.GufiIndex)
+	}
+	scan.Keep(held)
+	ix.mu.Lock()
+	wasHeld := ix.heldFolders
+	ix.heldFolders = held
+	ix.mu.Unlock()
+	for _, h := range held {
+		if !slices.ContainsFunc(wasHeld, func(w HeldFolder) bool { return w.Rel == h.Rel }) {
+			log("sweep: " + filepath.Join(ix.P.KBRoot, h.Rel) + " is empty now; its part of the index is kept as it was until it has files again or the index is rebuilt")
+		}
+	}
 	rootChanged := false
 	var changed []string
 	for _, rel := range scan.Order {
@@ -614,7 +631,7 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 		if rel == "" || rel == "." {
 			continue
 		}
-		if _, ok := scan.Latest[rel]; !ok && !ix.underDenied(rel) {
+		if _, ok := scan.Latest[rel]; !ok && !ix.underDenied(rel) && !underAny(rel, scan.Kept) {
 			removed = append(removed, rel)
 		}
 	}
@@ -802,11 +819,11 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 					next.set(key, float64(scan.Latest[rel]))
 				}
 			}
-			// What is below a folder that cannot be listed now is kept as it
-			// was recorded, so that one gone meanwhile is removed once the
-			// folder is listed again.
+			// What is below a folder that cannot be listed now, or is kept,
+			// is kept as it was recorded, so that one gone meanwhile is
+			// removed once the folder is listed again.
 			for _, rel := range state.keys {
-				if _, ok := scan.Latest[rel]; !ok && ix.underDenied(rel) {
+				if _, ok := scan.Latest[rel]; !ok && (ix.underDenied(rel) || underAny(rel, scan.Kept)) {
 					next.set(rel, state.m[rel])
 				}
 			}
@@ -906,7 +923,8 @@ const (
 // every folder in it; a lone change stays a step of its own. The costs are
 // rough, so a merge must save more than a job. Either way the same folders
 // end up indexed from the same files. Never at the top, nor over a folder
-// the scan could not read, which a job over it would drop.
+// the scan could not read or keeps (Scan.Kept), which a job over it would
+// drop.
 func MergeSyncSteps(steps []SyncStep, scan Scan) []SyncStep {
 	out := make([]SyncStep, 0, len(steps))
 	if len(steps) < 2 {
@@ -939,7 +957,7 @@ func MergeSyncSteps(steps []SyncStep, scan Scan) []SyncStep {
 		}
 	}
 	keep := make([]bool, n)
-	for _, d := range scan.Denied {
+	for _, d := range scan.Untouched() {
 		for p := d; p != ""; {
 			j := strings.LastIndexByte(p, '/')
 			if j < 0 {

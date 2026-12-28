@@ -30,7 +30,6 @@ import {
 } from '@parallelworks/piko'
 import { createTranslator, IntlProvider } from 'use-intl'
 import { CitedPaths } from '../citedPaths'
-import { refreshNotices, setReplying } from '../notices'
 import { type Translate, useStartEffort } from '../code/parts'
 import { followCleared, pwCode } from './api'
 import { describeError } from './describeError'
@@ -60,6 +59,7 @@ import { SubagentView, type SubagentTasks } from './session/SubagentView'
 import { TerminalHandoff } from './session/TerminalHandoff'
 import { UsageLimitWait } from './session/UsageLimitWait'
 import { useAwayRecap } from './session/useAwayRecap'
+import { personsMessages, useNoticeState } from './session/noticeState'
 import { type KeptImages, useComposerImages } from './session/useComposerImages'
 import { useFirstMessage } from './session/useFirstMessage'
 import { sendWhenOpen } from './firstMessage'
@@ -234,22 +234,6 @@ export interface PWCodeSessionProps {
 }
 
 const noop = () => {}
-
-/** How long after a turn ends the Studio has stored its reply. */
-const STORED_MS = 1500
-
-/** Tells the notices when the session's turn starts or ends, and when it
- *  asks or is answered, rather than leaving them to their next read. */
-function useNoticeState(conversationId: string | undefined, running: boolean, waiting: number) {
-  const was = useRef({ running, waiting })
-  useEffect(() => {
-    if (conversationId) setReplying(conversationId, running && waiting === 0)
-    const ended = was.current.running && !running
-    if (ended || was.current.waiting !== waiting) refreshNotices({ after: ended ? STORED_MS : undefined })
-    was.current = { running, waiting }
-  }, [conversationId, running, waiting])
-  useEffect(() => () => { if (conversationId) setReplying(conversationId, false) }, [conversationId])
-}
 
 // The platform's model list sets when a paste is saved as a file rather than
 // sent as text, before the session reports its own limit; the Studio's chat
@@ -559,7 +543,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // The chat list and the menu mark the chat as the session is now, and a
   // reply that ends in front of the person is seen.
   const running = page.turn.running
-  useNoticeState(conversationId, running, transcript ? pendingApprovals(transcript).length : 0)
+  useNoticeState(conversationId, running, transcript ? pendingApprovals(transcript).length : 0, personsMessages(transcript?.messages))
 
   // Until the session's transcript first arrives, the chat's own record of
   // it (read as this person, chatRecord.ts) is drawn, as before the session

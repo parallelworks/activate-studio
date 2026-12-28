@@ -120,6 +120,9 @@ export interface PublicLibrary {
    *  folder. Its sync waits and nothing is written in it until it is put
    *  back or the library is removed. */
   missing?: string
+  /** The main library, where its folder is not there and was never
+   *  indexed: the folder. It stays writable, and its first write makes it. */
+  notMade?: string
   /** A library built here, or the main library, whose folder the last sync
    *  found with nothing at all in it, most likely a drive not connected:
    *  the folder. The index is kept as it was until the folder has files
@@ -129,6 +132,14 @@ export interface PublicLibrary {
    *  likely not connected: nothing is written in it until it is back, or
    *  Rebuild uses it as it is. */
   emptyOther?: boolean
+  /** Folders in it the last sync kept as the last pass indexed them, by
+   *  their full paths: empty now where the index holds files, most likely
+   *  drives not connected. */
+  heldFolders?: string[]
+  /** Why nothing is written in its folder now, where a sync holds it (found
+   *  empty and another than the one indexed, or the main folder not there):
+   *  what the pages say where they would otherwise call it read only. */
+  heldWhy?: string
 }
 /** PublicLibrary.writeChoice. */
 export interface WriteChoice { on: boolean; why?: string }

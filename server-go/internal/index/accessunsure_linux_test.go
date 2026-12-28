@@ -25,6 +25,10 @@ func TestAFolderTheStudioCannotList(t *testing.T) {
 			os.Chmod(alpha, 0o700)
 			os.Rename(alpha, alpha+".away")
 			os.MkdirAll(filepath.Join(alpha, "in"), 0o755)
+			// With a file of its own: another folder found empty is kept
+			// as the last pass indexed it (HeldFolders), which is not
+			// what this test is about.
+			os.WriteFile(filepath.Join(alpha, "in", "other.md"), []byte("another folder's note\n"), 0o644)
 			os.Chmod(alpha, 0o055)
 		},
 		"the Studio shut out": func(alpha string) {

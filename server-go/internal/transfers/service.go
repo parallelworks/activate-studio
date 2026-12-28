@@ -87,6 +87,10 @@ type LibraryLoc struct {
 	// delete in it, when own, rel itself, and otherwise what is in rel
 	// that its source does not have (kb.LocalKeep); nil, and none.
 	Keep func(rel string, own bool) string
+	// Lands is why nothing may land at rel in the library now, "" where it
+	// may: a folder in it that a sync keeps, found another than the one
+	// indexed (libraries.Registry.HeldWhyAt); nil, and none.
+	Lands func(rel string) string
 	// Space is the index root of a person's space, a library written as
 	// the viewer (their My library, or a folder shared with them for
 	// writing); "" for any other library. A transfer that changes a space

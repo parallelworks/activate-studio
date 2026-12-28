@@ -20,6 +20,10 @@ type Ctimes struct {
 	path, inoPath string
 	saved         map[string]int64
 	inos          map[string]uint64
+	// mounts are the folders whose mount (Mount) the last pass recorded
+	// as other than NotAMount, read only where mountsRecorded.
+	mounts         map[string]Mount
+	mountsRecorded bool
 }
 
 // CtimePath is where the ctimes of the state file state are kept.
@@ -41,6 +45,7 @@ func LoadCtimes(state string) Ctimes {
 		var m map[string]uint64
 		if json.Unmarshal(b, &m) == nil && m != nil {
 			c.inos = m
+			c.takeMounts()
 		}
 	}
 	return c
@@ -61,7 +66,7 @@ func (c Ctimes) Moved(sc Scan, rel string) bool {
 	return was != 0 && now != 0 && was != now
 }
 
-// Save records the scan's ctimes and inodes. A folder keep names keeps its
+// Save records the scan's ctimes and inodes, with the folders' mounts. A folder keep names keeps its
 // recorded ones (none, when it had none), so a folder whose sync failed is
 // looked at again; so does one the scan could not read.
 func (c Ctimes) Save(sc Scan, keep func(rel string) bool) error {
@@ -77,8 +82,10 @@ func (c Ctimes) Save(sc Scan, keep func(rel string) bool) error {
 
 // encode is what Save writes, the ctimes' file and the inodes'.
 func (c Ctimes) encode(sc Scan, keep func(rel string) bool) (ctime, ino []byte) {
-	ctime, _ = json.Marshal(merged(c.saved, sc.Ctime, keep, sc.Denied))
-	ino, _ = json.Marshal(merged(c.inos, sc.Ino, keep, sc.Denied))
+	ctime, _ = json.Marshal(merged(c.saved, sc.Ctime, keep, sc.Untouched()))
+	inos := merged(c.inos, sc.Ino, keep, sc.Untouched())
+	c.putMounts(inos, sc, keep)
+	ino, _ = json.Marshal(inos)
 	return ctime, ino
 }
 

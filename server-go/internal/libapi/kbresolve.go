@@ -17,12 +17,19 @@ import (
 // system or read through another host.
 type kbResolver struct{ s *Service }
 
-// ToKB is a registry library as internal/kb takes it.
+// ToKB is a registry library as internal/kb takes it. A folder a sync
+// holds gives its reason as the library's ReadOnlyWhy, as kb's own do
+// (kb.LocalHooks.Held), so every write refused there says it.
 func ToKB(l libraries.Library) kb.Library {
+	why := l.ReadOnlyWhy
+	if l.HeldWhy != "" {
+		why = l.HeldWhy
+	}
 	return kb.Library{
 		ID: l.ID, Label: l.Label, IndexRoot: l.IndexRoot, SourceRoot: l.SourceRoot, CacheRoot: l.CacheRoot,
 		Writable: l.Writable, Primary: l.Primary, Pinned: l.Pinned, Indexed: l.Caps.Index,
-		ReadThrough: l.ReadThrough != nil, Site: l.Site, Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, Bucket: l.Bucket != nil, ReadOnlyWhy: l.ReadOnlyWhy, Local: l.Local,
+		ReadThrough: l.ReadThrough != nil, Site: l.Site, Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, Bucket: l.Bucket != nil, ReadOnlyWhy: why, Local: l.Local,
+		Held: l.HeldWhy != "",
 	}
 }
 

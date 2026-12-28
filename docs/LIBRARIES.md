@@ -644,7 +644,12 @@ library's folder is the Studio's own and is made again by its next look,
 so it never carries `missing`.
 Once the folder is back, the listing looks again each time it is read, so
 `missing` goes and the sync's line is no longer shown, before the next sync
-runs.
+runs. The main library's folder carries `missing` only where it was
+indexed. One never indexed lost nothing: it carries `notMade`, the folder,
+stays writable, and its first write (an upload, a new folder, a new file,
+the assistant's) makes it. The main card reads the folder's details again
+(`/api/setup/status`) when the listing's `missing`, `notMade` or `empty`
+changes, so it and **Update index** follow while the page stays open.
 
 *Its folder empty:* a sync that finds nothing at all in the folder, while
 the index holds files, asks which folder it is (`index.HoldOf`). Nothing at
@@ -679,6 +684,21 @@ moves, the assistant's tools, saved chats, conversions), and transfers take
 it as the library's `readOnly`. The card's Access says Read only, "until
 its drive is connected, or Rebuild uses the folder as it is".
 
+The listing carries the sentence as `heldWhy` (`Library.HeldWhy`, for the
+main folder not there `FolderGone`), apart from `readOnlyWhy`, which keeps
+the reasons that are the person's or the library's. Where a page would say
+Read only, it says **Folder empty** or **Folder not found** (`libraryAccess`),
+and gives the sentence as its reason: the switcher, the Library page's
+notice on Add and the other changes (`libraryReadOnlyText`), and Details
+("folder empty" after the kind). `list_libraries` tells the assistant
+"nothing is written in it now", with the sentence. The Library's
+libraries from the registry carry it as their `ReadOnlyWhy` with `Held`
+(`libapi.ToKB`), so a refusal gives it alone, as the assistant's does
+(`place.writable`). A held card keeps its count of files, and its Rebuild
+(Update index for the main library) asks first, with how many files the
+index holds, since the drive may only be unplugged; a card with a folder in
+it held asks too, naming that folder. Elsewhere Rebuild starts at once.
+
 The sync state is not written while held, so once the files are back the
 next sync finds them as they were and indexes again only what changed; the
 line goes. A Rebuild (Update index) builds from the folder as it is, and so
@@ -704,6 +724,86 @@ names this folder. Two folders of the same base name share
 the old index aside, that tree can be the other folder's; its mark names
 the other folder, so it does not count. No mark at all is an index from
 before the mark, which `ReconcileFolder` takes as this folder's.
+
+*A folder in it empty:* below the top, a folder is held only where it was
+a mount, such as a drive mounted inside a library (`index.HeldFolders`).
+A folder with nothing at all in it or below it, recorded by the last pass,
+and whose part of the index holds files, goes by one rule
+(`Ctimes.heldBelow`). With the inode the last pass recorded it is the
+folder its owner emptied, and a folder new since the last pass is new:
+both are followed. Otherwise the mount the last pass recorded decides. A
+folder that was no mount was moved aside or deleted and made again
+(`mv results results-old && mkdir results`, or `rm -rf results && mkdir
+results`), and is followed, so search has its files only under their new
+name and writes go on. A folder deleted and made again whose inode the
+file system hands on (ext4 and tmpfs can, APFS does not) counts as the
+same folder, and is followed too. A folder that was a
+mount is held as another folder where both inodes are known. One whose
+mount was not recorded, or whose inode is not known, is held, but writes
+go on.
+
+A mount is a folder whose device is another than its parent folder's in
+the same scan (`Scan.Mounts`): two devices of one scan, never one device
+over time, so the reason the top folder's rule gives for not using the
+device (a restart or a network file system can change it) does not apply.
+A bind of a folder on the same disk is therefore not seen as a mount below
+the top, and is followed when it goes. On Windows the scan reads no device
+and every folder is no mount, so folders there are followed. The top
+folder's rule (`HoldOf`) is unchanged and uses no mount.
+
+Each pass records the mounts beside the inodes, in the inodes' file
+(`sweep-state-ino.json`, or a library's), as keys no path has (a folder
+name has no NUL): `<folder>\u0000mount` for a mount, `<folder>\u0000unknown`
+for a folder whose mount is not known (a parent the scan could not read),
+and `\u0000mounts`, the mark that the record is there. An older Studio
+reads them as inodes of no folder, and drops them and the mark at its next
+write; with no mark every folder's mount is not known, as at the first
+sync after the record began, and such a folder is held with writes going
+on till a pass records it. A folder kept, or one the scan could not list,
+keeps the mount recorded, as its inode does (`Scan.Untouched`). The file
+is one of the sync state files already, so nothing else changes for
+`posixaccess.OwnNames`, the seal and the moves of the state.
+
+A folder held is taken out of the scan (`Scan.Keep`, outermost folders
+only) and treated as a folder the sync cannot list (`Scan.Untouched`).
+Nothing in it is indexed again or removed, nothing is merged over it, and
+its sync state, inodes and mount stay as recorded, while the rest of the
+library syncs and records its state as always. Only a folder that is
+empty now, with its inode changed and not recorded as no mount, has its
+index read, so a sync with none pays a walk over the scan. The folders
+kept are `build.heldFolders` (`Indexer.HeldFolders` for the main
+library), and the card stays Ready with one line naming the first and how
+many more. A write at a path in one kept as another folder refuses with
+the sentence above, naming that folder (`Registry.HeldWhyAt`), asked where
+a write's path is resolved: an upload's folder and each file in it, a
+move's or copy's folder, a text saved, every write in a library of a
+folder on this computer (`kb.localFiles.abs`), the assistant's writes in
+the main library, and what transfers land (`LibraryLoc.Lands`). Rebuild
+(Update index) uses the folder as it is.
+
+*A write's own sync:* a write is followed a few seconds after its answer
+(`syncIn` with a region, or for the main library an index job of the top
+folder the write is in, or of the files at its top, which can wait behind
+another job). A drive that goes in that time is held by the same rules:
+the library's own folder is read at each follow and held by `HoldOf`'s
+rule, and a folder the follow reads that is empty now goes by
+`Ctimes.heldBelow` (`index.HeldOnFollow`, `Indexer.holdOnFollow`, which
+goes through `HeldFolders`). The follow then indexes nothing in it,
+removes nothing of it and records no inode for it, so the next sync holds
+it too; the main library's job does nothing then and the timed sync
+indexes the rest of that top folder. A Rename then New folder of the same
+name within the follow's wait is followed, as the folder was no mount.
+
+*After a restart:* a folder library's held folders are part of its build
+record and stay across a restart. The main library's are kept in memory
+and found again by its first sync, which runs at start but scans the
+whole folder first; until then a write into such a folder is taken, lands
+beside the mount, and its follow replaces that folder's part of the
+index.
+
+Where people sign in, only an administrator rebuilds an index, so the
+sentence and the card end "or ask an administrator to rebuild its index to
+use the folder as it is" (`NotTheFolderIndexed`, `emptyFolderText`).
 
 *Details:* on a Studio that signs no one in, `GET /api/kb/details` of any
 file or folder in such a library carries `folder`, the library's folder,

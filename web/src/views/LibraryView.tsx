@@ -1,4 +1,4 @@
-import { ALL_LIBRARIES, LibrarySwitch, libraryReadOnlyWhy, libraryAddOnly, libraryWritable } from '../components/LibrarySwitch'
+import { ALL_LIBRARIES, LibrarySwitch, libraryReadOnlyText, libraryReadOnlyWhy, libraryAddOnly, libraryWritable } from '../components/LibrarySwitch'
 import { currentLibrary, libraryOf, onLibraryChange, warmRemoteHosts, type PublicLibrary } from '../api'
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -290,8 +290,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // except where the viewer may not change the library at all (labelsLockedAt).
   const readOnlyAt = (p: string): string | null => {
     if (writableAt(p)) return null
-    const id = libraryAt(p)
-    return libraryReadOnlyWhy(cfg.libraries, id) ?? `${cfg.libraries?.find(l => l.id === id)?.label ?? 'This library'} is read only`
+    return libraryReadOnlyText(cfg.libraries, libraryAt(p))
   }
   // Why labels cannot be set at a path: the main library on a shared
   // Studio where Settings leaves it read only for this person.

@@ -751,7 +751,9 @@ If the folder is moved, renamed or deleted, or its drive is not connected, its c
 
 If a sync finds the folder empty and it is not the folder that was indexed, its card and **Status** say **Folder empty**. That is most often a drive that is not connected. The index is kept, and nothing is written in the folder. Once the drive is back, the next sync goes on by itself.
 
-A folder you emptied yourself is still the same folder, so the index follows it as usual. If the drive is not coming back, **Rebuild** uses the folder as it is. The main library does the same with **Update index**, and says **Folder not found** when its folder is not there at all.
+A folder you emptied yourself is the same folder, so the index follows it. If the drive is not coming back, **Rebuild** uses the folder as it is, after asking. The main library does this with **Update index**, and says **Folder not found** when its folder is gone.
+
+A drive mounted inside a library is treated the same way when it is not connected: the card stays **Ready** and names the folder, search keeps its files, and nothing is written in it. A folder there that you move aside, or delete and make again, is followed as usual.
 
 ### An index that is already built
 

@@ -335,6 +335,19 @@ func (s *Service) planListed(ctx context.Context, p *planRec) error {
 			}
 		}
 	}
+	if p.dst.lands != nil {
+		at := []string{p.dstPath}
+		if req.Action != ActionSync {
+			for _, it := range p.items {
+				at = append(at, join(p.dstPath, path.Base(it)))
+			}
+		}
+		for _, rel := range at {
+			if why := p.dst.lands(rel); why != "" {
+				return apierr.New(409, "%s", why)
+			}
+		}
+	}
 	if req.Options.DeleteExtra && p.dst.keep != nil {
 		if why := p.dst.keep(p.dstPath, false); why != "" {
 			return apierr.New(409, "%s", why)

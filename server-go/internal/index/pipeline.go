@@ -1692,14 +1692,25 @@ func (ix *Indexer) cleanRel(rel string) (string, error) {
 	return cleaned, nil
 }
 
+// folderJob indexes the main folder's top folder top again, or the files at
+// its top (""), as a write's follow does; one whose folder is held when it
+// runs does nothing (holdOnFollow).
 func (ix *Indexer) folderJob(top string) (*jobRec, error) {
 	if top == "" {
-		return ix.enqueue("folder", "", "Updating the files at the top", func(c *jobCtx) error { return c.indexRootFiles() }, "folder:")
+		return ix.enqueue("folder", "", "Updating the files at the top", func(c *jobCtx) error {
+			if ix.holdOnFollow("") {
+				return nil
+			}
+			return c.indexRootFiles()
+		}, "folder:")
 	}
 	return ix.enqueue("folder", top, "Updating "+top, func(c *jobCtx) error {
 		cl, err := ix.cleanRel(top)
 		if err != nil {
 			return err
+		}
+		if ix.holdOnFollow(cl) {
+			return nil
 		}
 		return c.indexSubtree(cl)
 	}, "folder:"+top)
@@ -1714,7 +1725,12 @@ func (ix *Indexer) IndexDir(ctx context.Context, rel string) (int64, error) {
 	if cleaned == "" {
 		return 0, errors.New("use a full rebuild for the root")
 	}
-	rec, err := ix.enqueue("folder", cleaned, "Updating "+cleaned, func(c *jobCtx) error { return c.indexSubtree(cleaned) }, "folder:"+cleaned)
+	rec, err := ix.enqueue("folder", cleaned, "Updating "+cleaned, func(c *jobCtx) error {
+		if ix.holdOnFollow(cleaned) {
+			return nil
+		}
+		return c.indexSubtree(cleaned)
+	}, "folder:"+cleaned)
 	if err != nil {
 		return 0, err
 	}
@@ -2095,7 +2111,7 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 		// Built of the folder as it is: an empty one makes an empty index,
 		// which is no folder found empty (FolderEmpty).
 		ix.mu.Lock()
-		ix.folderEmpty, ix.folderOther = false, false
+		ix.folderEmpty, ix.folderOther, ix.heldFolders = false, false, nil
 		ix.mu.Unlock()
 	}
 	snapshot, snapScan := ix.sweepSnapshot()
